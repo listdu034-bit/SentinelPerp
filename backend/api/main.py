@@ -34,7 +34,11 @@ from backend.api.routes import (
     status,
     trades,
 )
+from backend.api.routes import (
+    settings as settings_routes,
+)
 from backend.collector.instrument_discovery import InstrumentDiscovery
+from backend.config.key_store import load_openai_key
 from backend.config.settings import get_settings
 from backend.features.runtime import M2Runtime
 from backend.storage.redis_client import RedisClient
@@ -45,6 +49,7 @@ from backend.storage.timescale_client import TimescaleClient
 async def lifespan(app):
     settings = app.state.settings
     app.state.auth = AuthService(settings)
+    load_openai_key(settings)
     database, redis = TimescaleClient(settings), RedisClient(settings)
     discovery = InstrumentDiscovery(settings, None)
     app.state.database, app.state.redis = database, redis
@@ -87,6 +92,7 @@ def create_app(settings=None):
         ),
     )
     app.state.settings = settings or get_settings()
+    app.state.auth = AuthService(app.state.settings)
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.add_middleware(SlowAPIMiddleware)
@@ -151,6 +157,9 @@ def create_app(settings=None):
 
     # Authentication routes
     app.include_router(auth_router, tags=["Authentication"])
+    app.include_router(
+        settings_routes.router, prefix="/api/settings", tags=["Settings"]
+    )
 
     app.include_router(health.router, tags=["Health"])
     for module in (

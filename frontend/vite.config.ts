@@ -8,8 +8,8 @@ export default defineConfig(({ mode }) => {
     server: {
       proxy: {
         "/api": { target },
-        "/auth/": { target },
-        "/users/": { target },
+        "/auth": { target },
+        "/users": { target },
         "/ws": { target, ws: true },
       },
     },

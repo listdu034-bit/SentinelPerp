@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     analysis_concurrency: int = Field(2, ge=1, le=16)
     analysis_queue_size: int = Field(100, ge=1, le=1000)
     ai_timeout_seconds: float = Field(120, gt=0, le=600)
+    settings_encryption_key: SecretStr = SecretStr("")
+    openai_key_file: str = "data/openai-key.enc"
     openai_api_key: SecretStr = SecretStr("")
     openai_analysis_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
