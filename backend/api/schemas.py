@@ -70,5 +70,5 @@ class SystemStatusResponse(BaseModel):
     collection: dict[str, dict[str, Any]]
     redis: dict[str, Any]
     database: dict[str, Any]
-    quality_score: float
+    quality_score: float | None
     quality_window: str = "24h"

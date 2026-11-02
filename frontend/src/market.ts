@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import useWebSocket, { ReadyState } from "react-use-websocket";
+import { get } from "./api";
 import type { MarketSnapshot } from "./types";
 export function marketSocketUrl() {
   if (import.meta.env.VITE_WS_BASE_URL)
@@ -27,9 +28,8 @@ export function useMarket() {
   });
   const query = useQuery<MarketSnapshot>({
     queryKey: ["market"],
-    queryFn: skipToken,
-    enabled: false,
-    refetchInterval: false,
+    queryFn: ({ signal }) => get<MarketSnapshot>("/market", signal),
+    refetchInterval: 30000,
   });
   useEffect(() => {
     if (lastJsonMessage?.type === "ping") sendJsonMessage({ type: "pong" });

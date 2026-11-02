@@ -1,5 +1,7 @@
 """Short-lived cached operational statistics."""
 
+import asyncio
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
@@ -20,65 +22,108 @@ TABLES = (
 
 
 async def system_status(db, redis):
-    """Cache expensive exact retained-row counts for 30 seconds."""
-    cached = await redis.get("api:status")
-    if cached:
-        return SystemStatusResponse.model_validate_json(cached)
-    collection, sizes = {}, {}
-    for table in TABLES:
-        row = await db.fetchrow(
-            f"SELECT count(*) AS count, max(time) AS latest_time FROM {table}"
-        )
-        collection[table] = dict(row)
-        sizes[table] = await db.fetchval("SELECT hypertable_size($1::regclass)", table)
-    memory = await redis.info("memory")
-    connections = await db.fetchval(
-        "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()"
-    )
-    incidents = await db.fetchval(
-        "SELECT count(*) FROM quality_logs WHERE time >= now() - interval '24 hours'"
-    )
-    observations = await db.fetchval(
-        "SELECT count(*) FROM trades WHERE time >= now() - interval '24 hours'"
-    )
+    """Use catalog estimates, never scan retained event tables."""
     result = SystemStatusResponse(
         time=datetime.now(timezone.utc),
-        collection=collection,
-        redis={"keys": await redis.dbsize(), "used_memory": memory["used_memory"]},
-        database={"table_bytes": sizes, "connections": connections},
-        quality_score=round(100 * max(0, 1 - incidents / max(1, observations)), 2),
+        collection={},
+        redis={},
+        database={"table_bytes": {}, "counts_estimated": True},
+        quality_score=None,
+        quality_window="unavailable",
     )
-    await redis.set("api:status", result.model_dump_json(), ex=30)
+    try:
+        async with asyncio.timeout(1.5):
+            cached = await redis.get("api:status:v2")
+            if cached:
+                return SystemStatusResponse.model_validate_json(cached)
+            rows = await db.fetch(
+                "WITH relations AS ("
+                "SELECT hypertable_name AS name, "
+                "chunk_schema AS schema, chunk_name AS rel "
+                "FROM timescaledb_information.chunks UNION ALL "
+                "SELECT name, 'public', name FROM unnest($1::text[]) AS name) "
+                "SELECT r.name, sum(greatest(c.reltuples, 0))::bigint AS count, "
+                "sum(c.relpages::bigint * "
+                "current_setting('block_size')::bigint) AS bytes "
+                "FROM relations r JOIN pg_namespace n ON n.nspname=r.schema "
+                "JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=r.rel "
+                "WHERE r.name=ANY($1::text[]) GROUP BY r.name",
+                list(TABLES),
+                timeout=0.6,
+            )
+            for row in rows:
+                result.collection[row["name"]] = {
+                    "count": row["count"],
+                    "latest_time": None,
+                    "estimated": True,
+                }
+                result.database["table_bytes"][row["name"]] = int(row["bytes"])
+            result.database["connections"] = await db.fetchval(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname=current_database()",
+                timeout=0.3,
+            )
+            memory = await redis.info("memory")
+            result.redis = {
+                "keys": await redis.dbsize(),
+                "used_memory": memory["used_memory"],
+            }
+            await redis.set("api:status:v2", result.model_dump_json(), ex=30)
+    except TimeoutError:
+        result.database["degraded"] = True
     return result
 
 
 @router.get("/status", response_model=SystemStatusResponse)
 async def status(db=Depends(get_db), redis=Depends(get_redis)):
-    """Retained counts, latest timestamps, storage sizes and 24h quality score.
-
-    Score = max(0, 1 - incident count / max(1, trade count)) * 100.
-    This is an operational indicator, not an exchange completeness guarantee.
-    """
+    """Catalog estimates with a 1.5 second statistics budget."""
     return await system_status(db, redis)
+
+
+@router.get("/market")
+async def market(db=Depends(get_db), redis=Depends(get_redis)):
+    """Observed 24h candle changes, top 20 in each direction."""
+    return await market_snapshot(db, redis)
 
 
 async def market_snapshot(db, redis):
     """Rank observed 24h candle open-to-close changes; return both tails."""
-    rows = await db.fetch(
-        "WITH changes AS (SELECT symbol, "
-        "100 * (last(close,time) / NULLIF(first(open,time),0) - 1) AS change_percent "
-        "FROM candles WHERE interval='1m' AND time >= now() - interval '24 hours' "
-        "GROUP BY symbol) "
-        "(SELECT *, 'gainer' AS ranking FROM changes "
-        "ORDER BY change_percent DESC, symbol LIMIT 10) "
-        "UNION ALL "
-        "(SELECT *, 'loser' AS ranking FROM changes "
-        "ORDER BY change_percent, symbol LIMIT 10)"
-    )
-    return {
+    cached = await redis.get("api:market:v3")
+    if cached:
+        snapshot = json.loads(cached)
+        snapshot["status"] = (await system_status(db, redis)).model_dump(mode="json")
+        return snapshot
+    async with db.transaction():
+        await db.execute("SET LOCAL jit = off", timeout=0.3)
+        await db.execute("SET LOCAL max_parallel_workers_per_gather = 0", timeout=0.3)
+        rows = await db.fetch(
+            "WITH changes AS (SELECT symbol, "
+            "100 * (last(close,time) / NULLIF(first(open,time),0) - 1) "
+            "AS change_percent "
+            "FROM candles WHERE interval='1m' AND time >= now() - interval '24 hours' "
+            "GROUP BY symbol HAVING first(open,time) > 0) "
+            "(SELECT *, 'gainer' AS ranking FROM changes "
+            "ORDER BY change_percent DESC NULLS LAST, symbol LIMIT 20) "
+            "UNION ALL "
+            "(SELECT *, 'loser' AS ranking FROM changes "
+            "ORDER BY change_percent NULLS LAST, symbol LIMIT 20)",
+            timeout=5,
+        )
+    snapshot = {
         "type": "market",
         "time": datetime.now(timezone.utc).isoformat(),
-        "gainers": [dict(r) for r in rows if r["ranking"] == "gainer"],
-        "losers": [dict(r) for r in rows if r["ranking"] == "loser"],
+        "gainers": [
+            {**dict(r), "change_percent": float(r["change_percent"])}
+            for r in rows
+            if r["ranking"] == "gainer"
+        ],
+        "losers": [
+            {**dict(r), "change_percent": float(r["change_percent"])}
+            for r in rows
+            if r["ranking"] == "loser"
+        ],
         "status": (await system_status(db, redis)).model_dump(mode="json"),
     }
+
+    await redis.set("api:market:v3", json.dumps(snapshot, default=str), ex=30)
+    return snapshot

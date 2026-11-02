@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -254,8 +254,10 @@ def test_readiness_and_dependency_errors(api):
 
 async def test_status_cache_and_score():
     db = SimpleNamespace(
-        fetchrow=AsyncMock(return_value={"count": 100, "latest_time": NOW}),
-        fetchval=AsyncMock(side_effect=[100] * 7 + [2, 3, 100]),
+        fetch=AsyncMock(
+            return_value=[{"name": "trades", "count": 3590000, "bytes": 8192}]
+        ),
+        fetchval=AsyncMock(return_value=2),
     )
     redis = SimpleNamespace(
         get=AsyncMock(return_value=None),
@@ -264,10 +266,52 @@ async def test_status_cache_and_score():
         dbsize=AsyncMock(return_value=5),
     )
     result = await system_status(db, redis)
-    assert result.quality_score == 97 and result.database["connections"] == 2
+    assert result.quality_score is None
+    assert result.database["connections"] == 2
+    assert result.collection["trades"]["count"] == 3590000
+    assert "FROM quality_logs" not in db.fetch.call_args.args[0]
+    assert db.fetch.call_args.kwargs["timeout"] < 1
     redis.get.return_value = result.model_dump_json()
     await system_status(db, redis)
-    assert db.fetchrow.await_count == 7
+    assert db.fetch.await_count == 1
+
+
+async def test_status_timeout_returns_partial_status():
+    db = SimpleNamespace(fetch=AsyncMock(side_effect=TimeoutError))
+    redis = SimpleNamespace(get=AsyncMock(return_value=None))
+    result = await system_status(db, redis)
+    assert result.database["degraded"] is True
+    assert result.quality_score is None
+
+
+async def test_market_top_twenty():
+    from backend.api.routes.status import market_snapshot
+
+    db = SimpleNamespace(
+        fetch=AsyncMock(
+            return_value=[
+                {"symbol": "BTC-USDT-SWAP", "change_percent": 5, "ranking": "gainer"}
+            ]
+        )
+    )
+    db.transaction = MagicMock(return_value=AsyncMock())
+    db.execute = AsyncMock()
+    status = {
+        "time": NOW.isoformat(),
+        "collection": {},
+        "redis": {},
+        "database": {},
+        "quality_score": None,
+    }
+    redis = SimpleNamespace(
+        get=AsyncMock(side_effect=[None, json.dumps(status)]), set=AsyncMock()
+    )
+    result = await market_snapshot(db, redis)
+    assert result["gainers"][0]["change_percent"] == 5
+    sql = db.fetch.call_args.args[0]
+    assert sql.count("LIMIT 20") == 2
+    assert "interval '24 hours'" in sql
+    assert db.fetch.call_args.kwargs["timeout"] == 5
 
 
 class PubSub:
