@@ -3,7 +3,6 @@ import { Alert, Button, Layout, Menu, Result, Spin, Typography } from "antd";
 import {
   SettingOutlined,
   DashboardOutlined,
-  SettingOutlined,
   FundOutlined,
   LineChartOutlined,
   SafetyCertificateOutlined,
