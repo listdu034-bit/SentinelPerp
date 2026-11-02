@@ -7,18 +7,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-sentinelperp}
       POSTGRES_USER: ${POSTGRES_USER:-sentinel}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    command:
-      - "postgres"
-      - "-c"
-      - "shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}"
-      - "-c"
-      - "work_mem=${POSTGRES_WORK_MEM:-4MB}"
-      - "-c"
-      - "maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-64MB}"
-      - "-c"
-      - "max_parallel_workers_per_gather=0"
-      - "-c"
-      - "max_parallel_workers=0"
     volumes:
       - timescale-data:/var/lib/postgresql/data
       - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
@@ -56,6 +44,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - api-settings:/app/settings
     stop_grace_period: 60s
     restart: unless-stopped
   api:
@@ -67,13 +57,13 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: redis://redis:6379/0
       OPENAI_KEY_FILE: /app/settings/openai-key.enc
-    volumes:
-      - api-settings:/app/settings
     depends_on:
       timescaledb:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - api-settings:/app/settings
     ports:
       - "0.0.0.0:8000:8000"
     restart: unless-stopped
@@ -89,5 +79,5 @@ services:
       - "0.0.0.0:${FRONTEND_PORT:-8080}:80"
     restart: unless-stopped
 volumes:
-  timescale-data:
   api-settings:
+  timescale-data:

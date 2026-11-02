@@ -18,26 +18,37 @@ class EmbeddingService:
     def __init__(self, settings, client=None):
         self.settings = settings
         self.client = client
+        self.injected_client = client is not None
 
     def configured(self):
-        return self.client is not None or bool(
-            self.settings.openai_api_key.get_secret_value()
-        )
+        if self.injected_client:
+            return True
+        config = self.settings.ai_config()
+        return config is not None and config.provider == "openai"
 
     async def embed(self, snapshot):
         if not self.configured():
             raise RuntimeError("Embeddings service is not configured")
-        if self.client is None:
-            self.client = AsyncOpenAI(
-                api_key=self.settings.openai_api_key.get_secret_value(),
+        config = self.settings.ai_config() if not self.injected_client else None
+        client = (
+            self.client
+            if self.injected_client
+            else AsyncOpenAI(
+                api_key=config.api_key.get_secret_value(),
+                base_url=config.base_url,
                 timeout=self.settings.ai_timeout_seconds,
                 max_retries=2,
             )
-        response = await self.client.embeddings.create(
-            model=self.settings.openai_embedding_model,
-            input=embedding_text(snapshot),
-            dimensions=DIMENSIONS,
         )
+        try:
+            response = await client.embeddings.create(
+                model=self.settings.openai_embedding_model,
+                input=embedding_text(snapshot),
+                dimensions=DIMENSIONS,
+            )
+        finally:
+            if not self.injected_client:
+                await client.close()
         return valid_vector(response.data[0].embedding)
 
     async def close(self):

@@ -1,88 +1,128 @@
-"""Authenticated operator API key management. Never return or log credentials."""
+"""Authenticated AI configuration; credentials never appear in response bodies."""
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from openai import AsyncOpenAI, OpenAIError
-from pydantic import BaseModel, SecretStr, field_validator
 
 from backend.api.auth import current_user
-from backend.config.key_store import KeyStore
+from backend.config.key_store import MODELS, AIConfig
 
-router = APIRouter(dependencies=[Depends(current_user)])
-
-
-class KeyInput(BaseModel):
-    key: SecretStr
-
-    @field_validator("key")
-    @classmethod
-    def validate_key(cls, value):
-        import re
-
-        if not re.fullmatch(r"sk-[A-Za-z0-9_-]{20,250}", value.get_secret_value()):
-            raise ValueError("请输入 sk- 开头的有效 API Key（不含空格）")
-        return value
+router = APIRouter(prefix="/settings/ai-config", dependencies=[Depends(current_user)])
 
 
-def stored_key(request):
-    settings = request.app.state.settings
-    try:
-        override = KeyStore(settings).read()
-    except (ValueError, OSError):
-        raise HTTPException(503, "无法读取加密配置，请联系管理员检查配置") from None
-    return settings.openai_api_key.get_secret_value() if override is None else override
-
-
-def status(request, response):
-    response.headers["Cache-Control"] = "no-store"
-    key = stored_key(request)
-    active = request.app.state.settings.openai_api_key.get_secret_value()
+def config_status(config):
+    if config is None:
+        return {
+            "configured": False,
+            "ai_enabled": False,
+            "provider": None,
+            "model": None,
+            "base_url": None,
+            "masked_api_key": None,
+        }
     return {
-        "configured": bool(key),
-        "masked_key": "sk-***" + key[-3:] if key else None,
-        "ai_enabled": bool(active),
-        "restart_required": key != active,
+        "configured": True,
+        "ai_enabled": True,
+        "provider": config.provider,
+        "model": config.model,
+        "base_url": config.base_url,
+        "masked_api_key": "••••••••" + config.api_key.get_secret_value()[-4:],
+        "embeddings_enabled": config.provider == "openai",
     }
 
 
-@router.get("/openai-key/status")
-async def key_status(request: Request, response: Response):
-    return status(request, response)
-
-
-def persist(request, key):
-    try:
-        KeyStore(request.app.state.settings).write(key)
-    except (ValueError, OSError):
-        raise HTTPException(
-            503, "保存失败，请联系管理员检查加密主密钥及配置目录权限"
-        ) from None
-
-
-@router.post("/openai-key")
-async def save_key(body: KeyInput, request: Request, response: Response):
-    persist(request, body.key.get_secret_value())
-    return status(request, response)
-
-
-@router.delete("/openai-key")
-async def delete_key(request: Request, response: Response):
-    persist(request, "")
-    return status(request, response)
-
-
-@router.post("/openai-key/test")
-async def test_key(request: Request, response: Response, body: KeyInput | None = None):
+@router.get("/status")
+async def status(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    key = body.key.get_secret_value() if body else stored_key(request)
-    if not key:
-        raise HTTPException(400, "请先输入或保存 API Key")
+    return config_status(request.app.state.settings.ai_config())
+
+
+@router.post("")
+async def save(config: AIConfig, request: Request):
+    request.app.state.settings.ai_store().save(config)
+    return config_status(config)
+
+
+@router.delete("", status_code=204)
+async def delete(request: Request):
+    request.app.state.settings.ai_store().delete()
+    return Response(status_code=204)
+
+
+async def fetch_models(config):
+    if config.provider == "claude":
+        return {"models": MODELS["claude"], "source": "predefined"}
     try:
-        async with AsyncOpenAI(api_key=key, timeout=10, max_retries=0) as client:
-            await client.models.retrieve(
-                request.app.state.settings.openai_analysis_model
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+            response = await client.get(
+                config.base_url + "/models",
+                headers={
+                    "Authorization": "Bearer " + config.api_key.get_secret_value()
+                },
             )
-    except OpenAIError:
+            response.raise_for_status()
+            models = sorted(
+                {
+                    item["id"]
+                    for item in response.json()["data"]
+                    if isinstance(item.get("id"), str) and item["id"]
+                }
+            )
+            if not models:
+                raise ValueError("Empty model list")
+            return {"models": models, "source": "api"}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return {
+            "models": MODELS["openai"],
+            "source": "fallback",
+            "warning": "获取模型列表失败，已显示常用模型；请检查地址、Key 和网络。",
+        }
+
+
+@router.get("/models")
+async def models(request: Request):
+    config = request.app.state.settings.ai_config()
+    if config is None:
+        raise HTTPException(400, "请先保存 AI 配置")
+    return await fetch_models(config)
+
+
+@router.post("/models")
+async def draft_models(config: AIConfig):
+    return await fetch_models(config)
+
+
+@router.post("/test")
+async def test(config: AIConfig):
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+            if config.provider == "openai":
+                response = await client.post(
+                    config.base_url + "/chat/completions",
+                    headers={
+                        "Authorization": "Bearer " + config.api_key.get_secret_value()
+                    },
+                    json={
+                        "model": config.model,
+                        "messages": [{"role": "user", "content": "Say OK"}],
+                        "max_tokens": 8,
+                    },
+                )
+            else:
+                response = await client.post(
+                    config.base_url + "/v1/messages",
+                    headers={
+                        "x-api-key": config.api_key.get_secret_value(),
+                        "anthropic-version": "2023-06-01",
+                    },
+                    json={
+                        "model": config.model,
+                        "max_tokens": 8,
+                        "messages": [{"role": "user", "content": "Say OK"}],
+                    },
+                )
+            response.raise_for_status()
+        return {"success": True, "message": "连接成功，模型可用"}
+    except httpx.HTTPError:
         raise HTTPException(
-            400, "连接验证失败，请检查 Key、模型访问权限、账户状态及网络连接"
+            502, "连接测试失败，请检查 API Key、Base URL、模型名称和网络"
         ) from None
-    return {"valid": True, "message": "连接验证成功"}

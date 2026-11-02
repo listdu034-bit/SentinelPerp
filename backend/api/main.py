@@ -35,7 +35,7 @@ from backend.api.routes import (
     trades,
 )
 from backend.api.routes import (
-    settings as settings_routes,
+    settings as ai_settings,
 )
 from backend.collector.instrument_discovery import InstrumentDiscovery
 from backend.config.key_store import load_openai_key
@@ -175,6 +175,7 @@ def create_app(settings=None):
         app.include_router(
             module.router, prefix="/api/v1", tags=[module.__name__.split(".")[-1]]
         )
+    app.include_router(ai_settings.router, prefix="/api", tags=["Settings"])
     app.include_router(m2.router, prefix="/api", tags=["M2"])
     app.include_router(websocket.router)
     add_pagination(app)

@@ -1,52 +1,170 @@
-"""Encrypted, atomic operator configuration; the encryption key stays in env."""
+"""Encrypted, atomic storage for the active AI provider configuration."""
 
+import json
 import os
 import tempfile
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+
+DEFAULT_URLS = {
+    "openai": "https://api.openai.com/v1",
+    "claude": "https://api.anthropic.com",
+}
+MODELS = {
+    "openai": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"],
+    "claude": [
+        "claude-3-5-sonnet-20241022",
+        "claude-3-5-haiku-20241022",
+        "claude-3-opus-20240229",
+    ],
+}
+
+
+class AIConfig(BaseModel):
+    provider: Literal["openai", "claude"] = "openai"
+    api_key: SecretStr
+    base_url: str = ""
+    model: str = Field(min_length=1, max_length=200)
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_key(cls, value):
+        key = value.get_secret_value()
+        if not 8 <= len(key) <= 4096 or any(ord(c) < 33 or ord(c) > 126 for c in key):
+            raise ValueError("API Key must contain 8–4096 non-whitespace characters")
+        return value
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, value):
+        if not value.strip() or any(ord(c) < 32 for c in value):
+            raise ValueError("Invalid model name")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_url(self):
+        self.base_url = (self.base_url.strip() or DEFAULT_URLS[self.provider]).rstrip(
+            "/"
+        )
+        if any(c.isspace() or ord(c) < 33 for c in self.base_url):
+            raise ValueError("Base URL cannot contain whitespace")
+        url = urlsplit(self.base_url)
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or url.username
+            or url.password
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError(
+                "Base URL must be an HTTP(S) URL without credentials, query or fragment"
+            )
+        try:
+            url.port
+        except ValueError as exc:
+            raise ValueError("Invalid Base URL port") from exc
+        return self
 
 
 class KeyStore:
-    def __init__(self, settings):
-        self.path = Path(settings.openai_key_file)
-        self.secret = settings.settings_encryption_key.get_secret_value()
+    def __init__(
+        self,
+        directory="/app/settings",
+        encryption_key="",
+        legacy_path=None,
+        legacy_model="gpt-4o-mini",
+    ):
+        self.directory = Path(directory)
+        self.secret = encryption_key
+        self.legacy_model = legacy_model
+        self.path = self.directory / "ai_config.enc"
+        self.key_path = self.directory / "fernet.key"
+        self.disabled_path = self.directory / "ai_config.disabled"
+        self.legacy_path = self.directory / "openai_key.enc"
+        self.legacy_paths = tuple(
+            dict.fromkeys(
+                [
+                    Path(legacy_path) if legacy_path else self.legacy_path,
+                    self.legacy_path,
+                    self.directory / "openai-key.enc",
+                ]
+            )
+        )
 
-    def cipher(self):
-        try:
+    def _cipher(self):
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.secret and not self.key_path.exists():
             return Fernet(self.secret.encode())
-        except (ValueError, TypeError):
-            raise ValueError("请配置有效的 SETTINGS_ENCRYPTION_KEY") from None
+        if not self.key_path.exists():
+            fd, temporary = tempfile.mkstemp(dir=self.directory)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(Fernet.generate_key())
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                try:
+                    # Publish the complete key atomically, without replacing a
+                    # key concurrently created by another API process.
+                    os.link(temporary, self.key_path)
+                except FileExistsError:
+                    pass
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+        return Fernet(self.key_path.read_bytes())
 
-    def read(self):
-        if not self.path.exists():
-            return None  # No override: use deployment environment.
+    def save(self, config):
+        payload = config.model_dump()
+        payload["api_key"] = config.api_key.get_secret_value()
+        encrypted = self._cipher().encrypt(json.dumps(payload).encode())
+        fd, temporary = tempfile.mkstemp(dir=self.directory)
         try:
-            return self.cipher().decrypt(self.path.read_bytes()).decode()
-        except (InvalidToken, UnicodeError):
-            raise ValueError(
-                "密钥配置无法解密，请检查 SETTINGS_ENCRYPTION_KEY"
-            ) from None
-
-    def write(self, key):
-        encrypted = self.cipher().encrypt(key.encode())
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "wb") as output:
-                output.write(encrypted)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(name, self.path)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(encrypted)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+            self.disabled_path.unlink(missing_ok=True)
+            for legacy in self.legacy_paths:
+                legacy.unlink(missing_ok=True)
         finally:
-            if os.path.exists(name):
-                os.unlink(name)
+            Path(temporary).unlink(missing_ok=True)
+
+    def load(self):
+        if self.path.exists():
+            return AIConfig.model_validate_json(
+                self._cipher().decrypt(self.path.read_bytes())
+            )
+        for legacy in self.legacy_paths:
+            if not legacy.exists():
+                continue
+            cipher = Fernet(self.secret.encode()) if self.secret else self._cipher()
+            key = cipher.decrypt(legacy.read_bytes()).decode()
+            if not key:
+                self.delete()
+                return None
+            config = AIConfig(api_key=key, model=self.legacy_model)
+            self.save(config)
+            return config
+        return None
+
+    def delete(self):
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.disabled_path.touch(mode=0o600)
+        self.path.unlink(missing_ok=True)
+        for legacy in self.legacy_paths:
+            legacy.unlink(missing_ok=True)
 
 
 def load_openai_key(settings):
-    """Apply a persisted override before constructing any AI clients."""
-    from pydantic import SecretStr
-
-    value = KeyStore(settings).read()
-    if value is not None:
-        settings.openai_api_key = SecretStr(value)
+    """Compatibility for deployments whose startup still calls the legacy loader."""
+    config = settings.ai_config()
+    settings.openai_api_key = SecretStr(
+        config.api_key.get_secret_value()
+        if config is not None and config.provider == "openai"
+        else ""
+    )

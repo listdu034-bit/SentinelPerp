@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
     && rm -rf /wheels && useradd --create-home sentinel
 RUN mkdir -p /app/settings && chown sentinel:sentinel /app/settings
 COPY backend /app/backend
+RUN install -d -m 0700 -o sentinel -g sentinel /app/settings
 USER sentinel
 EXPOSE 8000
 CMD ["uvicorn", "backend.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
