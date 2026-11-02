@@ -13,5 +13,6 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.txt \
     && rm -rf /wheels && useradd --create-home collector
 COPY backend /app/backend
+RUN install -d -m 0700 -o collector -g collector /app/settings
 USER collector
 CMD ["python", "-m", "backend.collector"]

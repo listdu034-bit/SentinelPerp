@@ -37,6 +37,55 @@ PROMPT = ChatPromptTemplate.from_messages(
 )
 
 
+async def openai_analysis(config, inputs, timeout):
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        model = ChatOpenAI(
+            model=config.model,
+            api_key=config.api_key.get_secret_value(),
+            base_url=config.base_url,
+            timeout=timeout,
+            max_retries=2,
+            http_async_client=client,
+        )
+        chain = PROMPT | model.with_structured_output(AnalysisResult)
+        return await chain.ainvoke(inputs)
+
+
+async def claude_analysis(config, inputs, timeout):
+    messages = PROMPT.format_messages(**inputs)
+    schema = AnalysisResult.model_json_schema()
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            config.base_url + "/v1/messages",
+            headers={
+                "x-api-key": config.api_key.get_secret_value(),
+                "anthropic-version": "2023-06-01",
+            },
+            json={
+                "model": config.model,
+                "max_tokens": 4096,
+                "system": messages[0].content,
+                "messages": [{"role": "user", "content": messages[1].content}],
+                "tools": [
+                    {
+                        "name": "analysis_result",
+                        "description": "Return structured market analysis",
+                        "input_schema": schema,
+                    }
+                ],
+                "tool_choice": {"type": "tool", "name": "analysis_result"},
+            },
+        )
+        response.raise_for_status()
+        for block in response.json()["content"]:
+            if (
+                block.get("type") == "tool_use"
+                and block.get("name") == "analysis_result"
+            ):
+                return AnalysisResult.model_validate(block["input"])
+        raise ValueError("Claude returned no structured analysis")
+
+
 def decode_task(row):
     data = dict(row)
     if isinstance(data.get("result"), str):
@@ -48,7 +97,6 @@ class FeatureExtractionService:
     def __init__(self, pool, settings, chain=None):
         self.pool, self.settings = pool, settings
         self.chain = chain
-        self.http_client = None
         self.jobs = set()
         self.semaphore = asyncio.Semaphore(settings.analysis_concurrency)
         self.accepting = True
@@ -58,9 +106,7 @@ class FeatureExtractionService:
         self.recovery = None
 
     def configured(self):
-        return self.chain is not None or bool(
-            self.settings.openai_api_key.get_secret_value()
-        )
+        return self.chain is not None or self.settings.ai_config() is not None
 
     async def create(self, request):
         if not self.configured():
@@ -173,26 +219,26 @@ class FeatureExtractionService:
                         else [i * (len(rows) - 1) // (count - 1) for i in range(count)]
                     )
                     samples = [dict(rows[i]) for i in indexes]
-                    if self.chain is None:
-                        self.http_client = httpx.AsyncClient()
-                        model = ChatOpenAI(
-                            model=self.settings.openai_analysis_model,
-                            api_key=self.settings.openai_api_key.get_secret_value(),
-                            timeout=self.settings.ai_timeout_seconds,
-                            max_retries=2,
-                            http_async_client=self.http_client,
-                        )
-                        self.chain = PROMPT | model.with_structured_output(
-                            AnalysisResult
-                        )
-                    output = await self.chain.ainvoke(
-                        dict(
-                            symbol=request.symbol,
-                            start=request.start_time.isoformat(),
-                            end=request.end_time.isoformat(),
-                            observations=json.dumps(samples, default=str),
-                        )
+                    chain = self.chain
+                    config = self.settings.ai_config() if chain is None else None
+                    if chain is None and config is None:
+                        raise RuntimeError("AI service is not configured")
+                    inputs = dict(
+                        symbol=request.symbol,
+                        start=request.start_time.isoformat(),
+                        end=request.end_time.isoformat(),
+                        observations=json.dumps(samples, default=str),
                     )
+                    if chain is not None:
+                        output = await chain.ainvoke(inputs)
+                    elif config.provider == "claude":
+                        output = await claude_analysis(
+                            config, inputs, self.settings.ai_timeout_seconds
+                        )
+                    else:
+                        output = await openai_analysis(
+                            config, inputs, self.settings.ai_timeout_seconds
+                        )
                     result = AnalysisResult.model_validate(output)
                     last_end = request.start_time
                     for stage in result.stages:
@@ -250,6 +296,3 @@ class FeatureExtractionService:
             for job in jobs:
                 job.cancel()
             await asyncio.gather(*jobs, return_exceptions=True)
-
-        if self.http_client:
-            await self.http_client.aclose()

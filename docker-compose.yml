@@ -44,6 +44,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - ai-settings:/app/settings
     stop_grace_period: 60s
     restart: unless-stopped
   api:
@@ -59,6 +61,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - ai-settings:/app/settings
     ports:
       - "0.0.0.0:8000:8000"
     restart: unless-stopped
@@ -74,4 +78,5 @@ services:
       - "0.0.0.0:${FRONTEND_PORT:-8080}:80"
     restart: unless-stopped
 volumes:
+  ai-settings:
   timescale-data:

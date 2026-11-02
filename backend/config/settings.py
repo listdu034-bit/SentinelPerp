@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     analysis_concurrency: int = Field(2, ge=1, le=16)
     analysis_queue_size: int = Field(100, ge=1, le=1000)
     ai_timeout_seconds: float = Field(120, gt=0, le=600)
+    ai_settings_dir: str = "/app/settings"
     openai_api_key: SecretStr = SecretStr("")
     openai_analysis_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
@@ -65,6 +66,26 @@ class Settings(BaseSettings):
     orderbook_snapshot_seconds: float = Field(60, gt=0)
     feed_timeout_seconds: int = Field(30, gt=0)
     feed_reconnect_seconds: float = Field(5, gt=0)
+
+    def ai_store(self):
+        from backend.config.key_store import KeyStore
+
+        return KeyStore(self.ai_settings_dir)
+
+    def ai_config(self):
+        from backend.config.key_store import AIConfig
+
+        store = self.ai_store()
+        if store.disabled_path.exists():
+            return None
+        config = store.load()
+        if config is not None:
+            return config
+        key = self.openai_api_key
+        key = key.get_secret_value() if isinstance(key, SecretStr) else key
+        if key:
+            return AIConfig(api_key=key, model=self.openai_analysis_model)
+        return None
 
     @model_validator(mode="after")
     def validate_limits(self) -> "Settings":

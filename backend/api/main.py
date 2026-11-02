@@ -33,6 +33,9 @@ from backend.api.routes import (
     status,
     trades,
 )
+from backend.api.routes import (
+    settings as ai_settings,
+)
 from backend.collector.instrument_discovery import InstrumentDiscovery
 from backend.config.settings import get_settings
 from backend.features.runtime import M2Runtime
@@ -164,6 +167,7 @@ def create_app(settings=None):
         app.include_router(
             module.router, prefix="/api/v1", tags=[module.__name__.split(".")[-1]]
         )
+    app.include_router(ai_settings.router, prefix="/api", tags=["Settings"])
     app.include_router(m2.router, prefix="/api", tags=["M2"])
     app.include_router(websocket.router)
     add_pagination(app)

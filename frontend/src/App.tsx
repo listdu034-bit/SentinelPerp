@@ -2,6 +2,7 @@ import { Suspense, lazy, useState } from "react";
 import { Alert, Button, Layout, Menu, Result, Spin, Typography } from "antd";
 import {
   DashboardOutlined,
+  SettingOutlined,
   FundOutlined,
   LineChartOutlined,
   SafetyCertificateOutlined,
@@ -12,11 +13,13 @@ import { errorMessage } from "./api";
 import Login from "./pages/Login";
 const FeatureAnalysis = lazy(() => import("./pages/FeatureAnalysis"));
 const Opportunities = lazy(() => import("./pages/Opportunities"));
+const Settings = lazy(() => import("./pages/Settings"));
 const Status = lazy(() => import("./pages/Status"));
 const Rankings = lazy(() => import("./pages/Rankings"));
 const Market = lazy(() => import("./pages/Market"));
 const Quality = lazy(() => import("./pages/Quality"));
 const items = [
+  ["/settings", "AI 设置", <SettingOutlined />],
   ["/status", "系统状态", <DashboardOutlined />],
   ["/rankings", "涨跌幅榜单", <FundOutlined />],
   ["/markets/BTC-USDT-SWAP", "市场详情", <LineChartOutlined />],
@@ -102,6 +105,7 @@ function AuthenticatedApp() {
           <Suspense fallback={<Spin size="large" />}>
             <Routes>
               <Route path="/" element={<Navigate to="/status" replace />} />
+              <Route path="/settings" element={<Settings />} />
               <Route path="/status" element={<Status />} />
               <Route path="/rankings" element={<Rankings />} />
               <Route
