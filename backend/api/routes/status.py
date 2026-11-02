@@ -80,6 +80,7 @@ async def status(db=Depends(get_db), redis=Depends(get_redis)):
     return await system_status(db, redis)
 
 
+@router.get("/market/snapshot")
 @router.get("/market")
 async def market(db=Depends(get_db), redis=Depends(get_redis)):
     """Observed 24h candle changes, top 20 in each direction."""

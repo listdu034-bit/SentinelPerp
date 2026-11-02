@@ -399,3 +399,14 @@ async def test_redis_resubscription(monkeypatch):
         await broadcast(ws, ["events:trade:BTC-USDT-SWAP"])
     assert first.closed and second.closed
     assert {"type": "reconnecting"} in [c.args[0] for c in ws.send_json.call_args_list]
+
+
+@pytest.mark.parametrize("path", ["/api/v1/market", "/api/v1/market/snapshot"])
+def test_market_http_paths_share_snapshot(api, monkeypatch, path):
+    snapshot = {"type": "market", "gainers": [], "losers": [], "status": {}}
+    handler = AsyncMock(return_value=snapshot)
+    monkeypatch.setattr("backend.api.routes.status.market_snapshot", handler)
+    response = TestClient(api[0]).get(path)
+    assert response.status_code == 200
+    assert response.json() == snapshot
+    handler.assert_awaited_once()
