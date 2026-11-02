@@ -47,7 +47,7 @@ def test_production_startup_initializes_auth_and_login(monkeypatch):
             database.connect.assert_awaited_once()
             redis_client.connect.assert_awaited_once()
             response = client.post(
-                "/auth/auth/jwt/login",
+                "/auth/jwt/login",
                 data={"username": "admin", "password": "startup-test-password"},
             )
             assert response.status_code == 200, response.text

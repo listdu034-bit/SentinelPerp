@@ -10,6 +10,7 @@ from jose import jwt
 from prometheus_client import REGISTRY
 from starlette.websockets import WebSocketDisconnect
 
+from backend.api.auth import AuthService
 from backend.api.dependencies import get_redis
 from backend.api.limiter import limiter
 from backend.api.main import create_app
@@ -28,6 +29,7 @@ def auth_api():
             m2_scheduler_enabled=False,
         )
     )
+    app.state.auth = AuthService(app.state.settings)
     revoked = {}
 
     async def get(key):
@@ -62,7 +64,7 @@ def login(client):
 
 
 @pytest.mark.parametrize(
-    "path", ["/auth/users/me", "/api/v1/status", "/api/opportunities", "/metrics"]
+    "path", ["/users/me", "/api/v1/status", "/api/opportunities", "/metrics"]
 )
 def test_no_anonymous_business_access(auth_api, path):
     assert auth_api[0].get(path).status_code == 401
@@ -73,14 +75,14 @@ def test_login_me_and_revocation(auth_api):
     token = login(client)
     headers = {"Authorization": f"Bearer {token}"}
     assert (
-        client.get("/auth/users/me", headers=headers).json()["username"] == "operator"
+        client.get("/users/me", headers=headers).json()["username"] == "operator"
     )
     assert client.post("/auth/jwt/logout", headers=headers).status_code == 204
     assert redis.delete.await_count == 1
-    assert client.get("/auth/users/me", headers=headers).status_code == 401
+    assert client.get("/users/me", headers=headers).status_code == 401
     assert (
         client.get(
-            "/auth/users/me", headers={"Authorization": f"Bearer {login(client)}"}
+            "/users/me", headers={"Authorization": f"Bearer {login(client)}"}
         ).status_code
         == 200
     )
@@ -109,7 +111,7 @@ def test_invalid_expired_and_wrong_algorithm(auth_api):
     for invalid in [token + "tampered", "garbage", expired, wrong_alg]:
         assert (
             client.get(
-                "/auth/users/me", headers={"Authorization": f"Bearer {invalid}"}
+                "/users/me", headers={"Authorization": f"Bearer {invalid}"}
             ).status_code
             == 401
         )
@@ -175,7 +177,7 @@ def test_missing_redis_session_invalidates_signed_token(auth_api):
     redis.get.return_value = None
     assert (
         client.get(
-            "/auth/users/me", headers={"Authorization": f"Bearer {token}"}
+            "/users/me", headers={"Authorization": f"Bearer {token}"}
         ).status_code
         == 401
     )
@@ -211,7 +213,7 @@ def test_auth_openapi_paths(auth_api):
     paths = response.json()["paths"]
     for path, method in (
         ("/auth/jwt/login", "post"),
-        ("/auth/users/me", "get"),
+        ("/users/me", "get"),
         ("/auth/jwt/logout", "post"),
     ):
         assert method in paths[path]
