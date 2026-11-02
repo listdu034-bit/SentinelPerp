@@ -156,3 +156,61 @@ it.each([
   },
   30000,
 );
+
+it.each(["/login", "/quality?window=24h"])("completes fresh login from %s and opens a protected page", async (path) => {
+  setToken(null);
+  authMock.onPost("/auth/jwt/login").reply(200, { access_token: "new-token" });
+  authMock.onGet("/users/me").reply((config) => [
+    config.headers?.Authorization === "Bearer new-token" ? 200 : 401,
+    { username: "admin", expires_at: Math.floor(Date.now() / 1000) + 3600 },
+  ]);
+  const mock = new MockAdapter(http);
+  mock.onGet("/status").reply(200, { collection: {}, redis: {}, database: {}, quality_score: 100 });
+  mock.onGet("/quality/summary").reply(200, { by_symbol: {}, by_issue_type: {} });
+  mock.onGet("/quality/logs").reply(200, { items: [], total: 0 });
+  const client = renderRoute(path);
+  try {
+    fireEvent.change(await screen.findByLabelText("用户名"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "test-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录工作台" }));
+    expect(await screen.findByText("admin")).toBeTruthy();
+    expect(getToken()).toBe("new-token");
+    expect(await screen.findByRole("heading", { name: path === "/login" ? "系统状态" : "数据质量" })).toBeTruthy();
+    expect(authMock.history.get).toHaveLength(1);
+    expect(mock.history.get[0]?.headers?.Authorization).toBe("Bearer new-token");
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it.each([
+  [200, "<html>SPA fallback</html>", "无法验证登录会话"],
+  [503, {}, "503"],
+])("shows profile failures after a successful login (%s)", async (status, profile, message) => {
+  setToken(null);
+  authMock.onPost("/auth/jwt/login").reply(200, { access_token: "new-token" });
+  authMock.onGet("/users/me").reply(status, profile);
+  const client = renderRoute("/login");
+  fireEvent.change(await screen.findByLabelText("用户名"), { target: { value: "admin" } });
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "test-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "登录工作台" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain(message);
+  expect(getToken()).toBeNull();
+  expect(screen.getByLabelText("用户名")).toBeTruthy();
+  client.clear();
+});
+
+it("rejects an HTML login response instead of silently staying on login", async () => {
+  setToken(null);
+  authMock.onPost("/auth/jwt/login").reply(200, "<html>SPA fallback</html>");
+  const client = renderRoute("/login");
+  fireEvent.change(await screen.findByLabelText("用户名"), { target: { value: "admin" } });
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "test-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "登录工作台" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("登录响应无效");
+  expect(getToken()).toBeNull();
+  expect(authMock.history.get).toHaveLength(0);
+  client.clear();
+});

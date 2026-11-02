@@ -32,3 +32,47 @@ body {
     display: none;
   }
 }
+
+.login-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+  box-sizing: border-box;
+  background: #f4f6f9;
+}
+.login-card {
+  width: 100%;
+  max-width: 420px;
+  box-shadow: 0 8px 32px rgb(16 29 50 / 6%);
+}
+.login-card .ant-card-body {
+  padding: 36px 32px;
+}
+.login-heading {
+  text-align: center;
+  margin-bottom: 28px;
+}
+.login-logo {
+  color: #176bcb;
+  font-size: 36px;
+  margin-bottom: 16px;
+}
+.login-heading h2.ant-typography {
+  margin: 0 0 8px;
+}
+.login-error {
+  margin-bottom: 24px;
+}
+.login-footnote.ant-typography {
+  margin: 24px 0 0;
+  text-align: center;
+  font-size: 12px;
+}
+@media (max-width: 480px) {
+  .login-card .ant-card-body {
+    padding: 28px 24px;
+  }
+}
