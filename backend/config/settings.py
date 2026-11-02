@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     analysis_queue_size: int = Field(100, ge=1, le=1000)
     ai_timeout_seconds: float = Field(120, gt=0, le=600)
     ai_settings_dir: str = "/app/settings"
+    settings_encryption_key: SecretStr = SecretStr("")
+    openai_key_file: str = "data/openai-key.enc"
     openai_api_key: SecretStr = SecretStr("")
     openai_analysis_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
@@ -70,7 +72,12 @@ class Settings(BaseSettings):
     def ai_store(self):
         from backend.config.key_store import KeyStore
 
-        return KeyStore(self.ai_settings_dir)
+        return KeyStore(
+            self.ai_settings_dir,
+            encryption_key=self.settings_encryption_key.get_secret_value(),
+            legacy_path=self.openai_key_file,
+            legacy_model=self.openai_analysis_model,
+        )
 
     def ai_config(self):
         from backend.config.key_store import AIConfig
@@ -81,6 +88,8 @@ class Settings(BaseSettings):
         config = store.load()
         if config is not None:
             return config
+        if store.disabled_path.exists():
+            return None
         key = self.openai_api_key
         key = key.get_secret_value() if isinstance(key, SecretStr) else key
         if key:

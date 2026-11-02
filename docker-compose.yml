@@ -45,7 +45,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ai-settings:/app/settings
+      - api-settings:/app/settings
     stop_grace_period: 60s
     restart: unless-stopped
   api:
@@ -56,13 +56,14 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: redis://redis:6379/0
+      OPENAI_KEY_FILE: /app/settings/openai-key.enc
     depends_on:
       timescaledb:
         condition: service_healthy
       redis:
         condition: service_healthy
     volumes:
-      - ai-settings:/app/settings
+      - api-settings:/app/settings
     ports:
       - "0.0.0.0:8000:8000"
     restart: unless-stopped
@@ -78,5 +79,5 @@ services:
       - "0.0.0.0:${FRONTEND_PORT:-8080}:80"
     restart: unless-stopped
 volumes:
-  ai-settings:
+  api-settings:
   timescale-data:

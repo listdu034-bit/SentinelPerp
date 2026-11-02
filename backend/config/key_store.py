@@ -72,15 +72,34 @@ class AIConfig(BaseModel):
 
 
 class KeyStore:
-    def __init__(self, directory="/app/settings"):
+    def __init__(
+        self,
+        directory="/app/settings",
+        encryption_key="",
+        legacy_path=None,
+        legacy_model="gpt-4o-mini",
+    ):
         self.directory = Path(directory)
+        self.secret = encryption_key
+        self.legacy_model = legacy_model
         self.path = self.directory / "ai_config.enc"
         self.key_path = self.directory / "fernet.key"
         self.disabled_path = self.directory / "ai_config.disabled"
         self.legacy_path = self.directory / "openai_key.enc"
+        self.legacy_paths = tuple(
+            dict.fromkeys(
+                [
+                    Path(legacy_path) if legacy_path else self.legacy_path,
+                    self.legacy_path,
+                    self.directory / "openai-key.enc",
+                ]
+            )
+        )
 
     def _cipher(self):
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.secret and not self.key_path.exists():
+            return Fernet(self.secret.encode())
         if not self.key_path.exists():
             fd, temporary = tempfile.mkstemp(dir=self.directory)
             try:
@@ -110,7 +129,8 @@ class KeyStore:
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
             self.disabled_path.unlink(missing_ok=True)
-            self.legacy_path.unlink(missing_ok=True)
+            for legacy in self.legacy_paths:
+                legacy.unlink(missing_ok=True)
         finally:
             Path(temporary).unlink(missing_ok=True)
 
@@ -119,9 +139,15 @@ class KeyStore:
             return AIConfig.model_validate_json(
                 self._cipher().decrypt(self.path.read_bytes())
             )
-        if self.legacy_path.exists():
-            key = self._cipher().decrypt(self.legacy_path.read_bytes()).decode()
-            config = AIConfig(api_key=key, model="gpt-4o-mini")
+        for legacy in self.legacy_paths:
+            if not legacy.exists():
+                continue
+            cipher = Fernet(self.secret.encode()) if self.secret else self._cipher()
+            key = cipher.decrypt(legacy.read_bytes()).decode()
+            if not key:
+                self.delete()
+                return None
+            config = AIConfig(api_key=key, model=self.legacy_model)
             self.save(config)
             return config
         return None
@@ -130,4 +156,15 @@ class KeyStore:
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.disabled_path.touch(mode=0o600)
         self.path.unlink(missing_ok=True)
-        self.legacy_path.unlink(missing_ok=True)
+        for legacy in self.legacy_paths:
+            legacy.unlink(missing_ok=True)
+
+
+def load_openai_key(settings):
+    """Compatibility for deployments whose startup still calls the legacy loader."""
+    config = settings.ai_config()
+    settings.openai_api_key = SecretStr(
+        config.api_key.get_secret_value()
+        if config is not None and config.provider == "openai"
+        else ""
+    )

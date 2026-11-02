@@ -164,9 +164,15 @@ configuration; a successful save applies to subsequent analysis requests.
 
 Configuration JSON is Fernet encrypted at `/app/settings/ai_config.enc`.
 `AI_SETTINGS_DIR` overrides the directory. Keep `fernet.key` private and back it
-up with the encrypted file; Docker Compose shares a persistent `ai-settings`
+up with the encrypted file; Docker Compose shares a persistent `api-settings`
 volume. A legacy `openai_key.enc` encrypted with the same `fernet.key` is migrated
 on first read; the legacy file is removed only after the new file is saved.
 `OPENAI_API_KEY` remains a fallback when no file or deletion marker exists.
 Claude supports analysis but does not provide the embedding endpoint used by
 case storage and similarity search; those features require OpenAI protocol.
+
+Existing deployments using `SETTINGS_ENCRYPTION_KEY` and `OPENAI_KEY_FILE`
+continue to use their environment encryption key. Migration also recognizes
+`openai-key.enc`, including the existing `api-settings` Compose volume. An
+encrypted empty legacy key migrates to a persistent disabled marker. The
+`load_openai_key` startup entry point remains available during integration.

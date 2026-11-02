@@ -245,3 +245,80 @@ async def test_claude_analysis_uses_saved_protocol():
             15,
         )
         assert result.summary == "Test"
+
+
+@pytest.mark.parametrize("legacy_name", ["openai-key.enc", "openai_key.enc"])
+def test_production_environment_key_migration(tmp_path, legacy_name):
+    from cryptography.fernet import Fernet
+
+    secret = Fernet.generate_key()
+    legacy = tmp_path / legacy_name
+    legacy.write_bytes(Fernet(secret).encrypt(b"sk-production-legacy-key"))
+    settings = Settings(
+        _env_file=None,
+        ai_settings_dir=str(tmp_path),
+        settings_encryption_key=secret.decode(),
+        openai_key_file=str(legacy),
+        openai_analysis_model="custom-old-model",
+    )
+    config = settings.ai_config()
+    assert config.api_key.get_secret_value() == "sk-production-legacy-key"
+    assert config.model == "custom-old-model"
+    assert not legacy.exists()
+    assert not (tmp_path / "fernet.key").exists()
+    assert settings.ai_config() == config
+    assert (
+        AIConfig.model_validate_json(
+            Fernet(secret).decrypt((tmp_path / "ai_config.enc").read_bytes())
+        )
+        == config
+    )
+
+
+def test_legacy_empty_key_stays_disabled_after_restart(tmp_path):
+    from cryptography.fernet import Fernet
+
+    secret = Fernet.generate_key()
+    legacy = tmp_path / "openai-key.enc"
+    legacy.write_bytes(Fernet(secret).encrypt(b""))
+    args = dict(
+        _env_file=None,
+        ai_settings_dir=str(tmp_path),
+        settings_encryption_key=secret.decode(),
+        openai_key_file=str(legacy),
+        openai_api_key="sk-environment-fallback",
+    )
+    assert Settings(**args).ai_config() is None
+    assert Settings(**args).ai_config() is None
+    assert not legacy.exists()
+
+
+def test_failed_legacy_migration_preserves_file(tmp_path):
+    from cryptography.fernet import Fernet, InvalidToken
+
+    legacy = tmp_path / "openai-key.enc"
+    encrypted = Fernet(Fernet.generate_key()).encrypt(b"sk-production-key")
+    legacy.write_bytes(encrypted)
+    settings = Settings(
+        _env_file=None,
+        ai_settings_dir=str(tmp_path),
+        settings_encryption_key=Fernet.generate_key().decode(),
+        openai_key_file=str(legacy),
+    )
+    with pytest.raises(InvalidToken):
+        settings.ai_config()
+    assert legacy.read_bytes() == encrypted
+    assert not (tmp_path / "ai_config.enc").exists()
+
+
+def test_legacy_loader_accepts_both_new_protocols(tmp_path):
+    from backend.config.key_store import load_openai_key
+
+    settings = Settings(_env_file=None, ai_settings_dir=str(tmp_path))
+    for provider in ("openai", "claude"):
+        settings.ai_store().save(config(provider))
+        load_openai_key(settings)
+        assert bool(settings.openai_api_key.get_secret_value()) == (
+            provider == "openai"
+        )
+        assert settings.ai_config().provider == provider
