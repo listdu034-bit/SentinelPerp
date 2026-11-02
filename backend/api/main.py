@@ -19,6 +19,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette.exceptions import HTTPException
 
 from backend.api import websocket
+from backend.api.auth import AuthService
 from backend.api.auth import router as auth_router
 from backend.api.limiter import limiter
 from backend.api.routes import (
@@ -43,6 +44,7 @@ from backend.storage.timescale_client import TimescaleClient
 @asynccontextmanager
 async def lifespan(app):
     settings = app.state.settings
+    app.state.auth = AuthService(settings)
     database, redis = TimescaleClient(settings), RedisClient(settings)
     discovery = InstrumentDiscovery(settings, None)
     app.state.database, app.state.redis = database, redis
