@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from "react";
 import { Alert, Button, Layout, Menu, Result, Spin, Typography } from "antd";
 import {
+  SettingOutlined,
   DashboardOutlined,
   FundOutlined,
   LineChartOutlined,
@@ -15,8 +16,10 @@ const Opportunities = lazy(() => import("./pages/Opportunities"));
 const Status = lazy(() => import("./pages/Status"));
 const Rankings = lazy(() => import("./pages/Rankings"));
 const Market = lazy(() => import("./pages/Market"));
+const Settings = lazy(() => import("./pages/Settings"));
 const Quality = lazy(() => import("./pages/Quality"));
 const items = [
+  ["/settings", "设置", <SettingOutlined />],
   ["/status", "系统状态", <DashboardOutlined />],
   ["/rankings", "涨跌幅榜单", <FundOutlined />],
   ["/markets/BTC-USDT-SWAP", "市场详情", <LineChartOutlined />],
@@ -111,6 +114,7 @@ function AuthenticatedApp() {
               <Route path="/markets/:symbol" element={<Market />} />
               <Route path="/feature-analysis" element={<FeatureAnalysis />} />
               <Route path="/opportunities" element={<Opportunities />} />
+              <Route path="/settings" element={<Settings />} />
               <Route path="/quality" element={<Quality />} />
               <Route
                 path="*"

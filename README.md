@@ -168,3 +168,27 @@ CONSOLE_TEST_URL=http://127.0.0.1:5184 npm run test:integration --prefix fronten
 M2 的数据库升级、环境配置、特征算法、异步分析、案例搜索、容器管理和机会 API
 详见 [M2 API 与运行指南](docs/M2_API.md)。交互接口文档位于 `/docs`。
 已有 M1 数据卷须手动执行 `scripts/migrate_m2.sql`，并使用含 pgvector 的数据库镜像。
+
+### 前端配置 OpenAI API Key
+
+登录后在“设置”（`/settings`）输入 `sk-` 开头的 Key。保存后自动验证
+OpenAI 分析模型访问权限，也可单独测试输入的 Key 或已保存的 Key。
+测试不会执行收费的分析请求；实际分析及向量调用仍需要模型权限和账户额度。
+
+部署前设置 `SETTINGS_ENCRYPTION_KEY`，使用下面命令生成 Fernet 主密钥：
+
+```sh
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+主密钥仅放入后端环境变量/受保护的 `.env`，不得提交到 Git。Key 以 Fernet
+认证加密保存在 `OPENAI_KEY_FILE`（默认 `data/openai-key.enc`），采用 0600
+权限和原子替换。Docker Compose 为 API 服务挂载独立持久卷。备份密文时也要
+安全保管主密钥；不要更换或遗失主密钥。
+
+保存或删除后重启 API 服务（Compose：`docker compose restart api`），才会应用到
+分析和向量服务。尚未保存过页面配置时回退到 `OPENAI_API_KEY`；删除会保存加密的
+禁用标记，重启后不会回退到环境变量 Key。状态接口区分已保存配置和当前运行中的
+AI 启用状态。生产环境必须通过 HTTPS 反向代理访问，禁止记录请求体或完整 Key。
+接口均需要登录：`POST/DELETE /api/settings/openai-key`、
+`GET /api/settings/openai-key/status`、`POST /api/settings/openai-key/test`。

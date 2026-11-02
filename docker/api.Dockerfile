@@ -12,6 +12,7 @@ COPY --from=build /wheels /wheels
 COPY requirements.txt .
 RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.txt \
     && rm -rf /wheels && useradd --create-home sentinel
+RUN mkdir -p /app/settings && chown sentinel:sentinel /app/settings
 COPY backend /app/backend
 USER sentinel
 EXPOSE 8000

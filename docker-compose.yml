@@ -54,6 +54,9 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: redis://redis:6379/0
+      OPENAI_KEY_FILE: /app/settings/openai-key.enc
+    volumes:
+      - api-settings:/app/settings
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -75,3 +78,4 @@ services:
     restart: unless-stopped
 volumes:
   timescale-data:
+  api-settings:
