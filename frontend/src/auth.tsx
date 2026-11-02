@@ -22,6 +22,16 @@ interface User {
   username: string;
   expires_at: number;
 }
+function validateUser(user: User) {
+  if (
+    !user ||
+    typeof user.username !== "string" ||
+    !Number.isFinite(user.expires_at) ||
+    user.expires_at * 1000 <= Date.now()
+  ) {
+    throw new Error("无法验证登录会话，请检查认证服务后重试");
+  }
+}
 interface Auth {
   user: User | null;
   loading: boolean;
@@ -40,6 +50,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const user = session?.token === token ? session.user : null;
   useEffect(() => {
     let active = true;
+    if (token && session?.token === token) {
+      setLoading(false);
+      return;
+    }
     setSession(null);
     setFailedToken(null);
     void client.cancelQueries();
@@ -52,7 +66,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     authHttp
       .get<User>("/users/me")
       .then(({ data }) => {
-        if (active) setSession({ token, user: data });
+        if (active) {
+          validateUser(data);
+          setSession({ token, user: data });
+          console.log("[auth] Session restored");
+        }
       })
       .catch(() => {
         if (active && getToken() === token) setToken(null);
@@ -81,11 +99,26 @@ export function AuthProvider({ children }: PropsWithChildren) {
         user,
         loading: loading || (!!token && !user && failedToken !== token),
         login: async (username, password) => {
+          console.log("[auth] Login started");
           const { data } = await authHttp.post<{ access_token: string }>(
             "/auth/jwt/login",
             new URLSearchParams({ username, password }),
           );
+          if (typeof data.access_token !== "string" || !data.access_token) {
+            throw new Error("登录响应无效，请检查认证服务代理配置");
+          }
+          console.log("[auth] Token received; loading profile");
+          // Verify the profile before publishing the session so failures stay on
+          // the login form and are visible to the user.
+          const { data: profile } = await authHttp.get<User>("/users/me", {
+            headers: { Authorization: `Bearer ${data.access_token}` },
+          });
+          validateUser(profile);
+          await client.cancelQueries();
+          client.clear();
+          setSession({ token: data.access_token, user: profile });
           setToken(data.access_token);
+          console.log("[auth] Profile verified; session stored");
         },
         logout: async () => {
           // Remain on the current page if revocation fails, so the user can retry.

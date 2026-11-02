@@ -148,7 +148,7 @@ def create_app(settings=None):
         app.add_exception_handler(error_type, unexpected_error)
 
     # Authentication routes
-    app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
+    app.include_router(auth_router, tags=["Authentication"])
 
     app.include_router(health.router, tags=["Health"])
     for module in (
