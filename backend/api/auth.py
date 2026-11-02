@@ -91,7 +91,7 @@ async def current_user(
     return await request.app.state.auth.validate(token, redis)
 
 
-@router.post("/auth/jwt/login")
+@router.post("/jwt/login")
 @limiter.limit("5/minute")
 async def login(
     request: Request,
@@ -129,7 +129,7 @@ async def me(response: Response, user=Depends(current_user)):
     return {"username": user["sub"], "expires_at": user["exp"]}
 
 
-@router.post("/auth/jwt/logout", status_code=204)
+@router.post("/jwt/logout", status_code=204)
 async def logout(user=Depends(current_user), redis=Depends(get_redis)):
     await redis.delete(f"auth:session:{user['jti']}")
     return Response(status_code=204)

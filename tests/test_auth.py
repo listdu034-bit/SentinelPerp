@@ -62,7 +62,7 @@ def login(client):
 
 
 @pytest.mark.parametrize(
-    "path", ["/users/me", "/api/v1/status", "/api/opportunities", "/metrics"]
+    "path", ["/auth/users/me", "/api/v1/status", "/api/opportunities", "/metrics"]
 )
 def test_no_anonymous_business_access(auth_api, path):
     assert auth_api[0].get(path).status_code == 401
@@ -72,13 +72,15 @@ def test_login_me_and_revocation(auth_api):
     client, _, redis = auth_api
     token = login(client)
     headers = {"Authorization": f"Bearer {token}"}
-    assert client.get("/users/me", headers=headers).json()["username"] == "operator"
+    assert (
+        client.get("/auth/users/me", headers=headers).json()["username"] == "operator"
+    )
     assert client.post("/auth/jwt/logout", headers=headers).status_code == 204
     assert redis.delete.await_count == 1
-    assert client.get("/users/me", headers=headers).status_code == 401
+    assert client.get("/auth/users/me", headers=headers).status_code == 401
     assert (
         client.get(
-            "/users/me", headers={"Authorization": f"Bearer {login(client)}"}
+            "/auth/users/me", headers={"Authorization": f"Bearer {login(client)}"}
         ).status_code
         == 200
     )
@@ -107,7 +109,7 @@ def test_invalid_expired_and_wrong_algorithm(auth_api):
     for invalid in [token + "tampered", "garbage", expired, wrong_alg]:
         assert (
             client.get(
-                "/users/me", headers={"Authorization": f"Bearer {invalid}"}
+                "/auth/users/me", headers={"Authorization": f"Bearer {invalid}"}
             ).status_code
             == 401
         )
@@ -173,7 +175,7 @@ def test_missing_redis_session_invalidates_signed_token(auth_api):
     redis.get.return_value = None
     assert (
         client.get(
-            "/users/me", headers={"Authorization": f"Bearer {token}"}
+            "/auth/users/me", headers={"Authorization": f"Bearer {token}"}
         ).status_code
         == 401
     )
@@ -201,3 +203,16 @@ def test_logout_closes_existing_websocket(auth_api, monkeypatch):
         with pytest.raises(WebSocketDisconnect) as exc:
             ws.receive_json()
         assert exc.value.code == 1008
+
+
+def test_auth_openapi_paths(auth_api):
+    response = auth_api[0].get("/openapi.json")
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+    for path, method in (
+        ("/auth/jwt/login", "post"),
+        ("/auth/users/me", "get"),
+        ("/auth/jwt/logout", "post"),
+    ):
+        assert method in paths[path]
+    assert not any(path.startswith("/auth/auth/") for path in paths)
