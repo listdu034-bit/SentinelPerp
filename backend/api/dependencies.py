@@ -12,8 +12,13 @@ async def get_db(request: Request):
     pool = request.app.state.database.pool
     if pool is None:
         raise HTTPException(503, "Database unavailable")
-    async with pool.acquire() as connection:
-        yield connection
+    try:
+        async with pool.acquire(
+            timeout=0.25 if request.url.path == "/api/v1/status" else None
+        ) as connection:
+            yield connection
+    except TimeoutError:
+        raise HTTPException(503, "Database request timed out") from None
 
 
 def get_redis(request: Request):

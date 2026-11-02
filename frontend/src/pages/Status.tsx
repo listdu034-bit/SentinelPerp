@@ -51,7 +51,7 @@ export default function Status() {
           columns={[
             { title: "数据流", dataIndex: "name" },
             {
-              title: "保留记录",
+              title: "保留记录（估算）",
               dataIndex: "count",
               render: number,
               sorter: (a, b) => a.count - b.count,
@@ -71,7 +71,7 @@ export default function Status() {
         />
         <Typography.Text type="secondary">
           质量评分窗口：{data?.quality_window || "24h"}
-          。评分基于事件数与交易数，不代表交易所数据完整率。服务端快照：
+          。记录数和存储大小来自数据库统计估算；最近采集时间和质量评分暂不可用。服务端快照：
           {timestamp(data?.time)}
         </Typography.Text>
       </Card>

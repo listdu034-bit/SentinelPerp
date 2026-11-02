@@ -46,7 +46,7 @@ export interface SystemStatusResponse {
   collection: Record<string, { count: number; latest_time: string | null }>;
   redis: { keys?: number; used_memory?: number };
   database: { table_bytes?: Record<string, number>; connections?: number };
-  quality_score: number;
+  quality_score: number | null;
   quality_window: string;
 }
 export interface Page<T> {
