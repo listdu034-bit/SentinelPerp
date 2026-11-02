@@ -247,4 +247,3 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
   expect(authMock.history.delete).toHaveLength(1);
   client.clear();
 }, 60000);
->>>>>>> ao/api-key-settings/root
