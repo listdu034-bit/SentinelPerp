@@ -1,6 +1,7 @@
 """Encrypted, atomic storage for the active AI provider configuration."""
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -168,3 +169,23 @@ def load_openai_key(settings):
         if config is not None and config.provider == "openai"
         else ""
     )
+
+
+def warn_encryption_key(settings):
+    """Report deployment key selection without reading or logging secrets."""
+    logger = logging.getLogger(__name__)
+    try:
+        store = settings.ai_store()
+        if not store.secret:
+            logger.warning(
+                "SETTINGS_ENCRYPTION_KEY is unset; using colocated fernet.key "
+                "(generated automatically if absent). "
+                "Set an environment key in production."
+            )
+        elif store.key_path.exists():
+            logger.warning(
+                "SETTINGS_ENCRYPTION_KEY is ignored because fernet.key exists; "
+                "use python -m backend.config.migrate_key with the API stopped."
+            )
+    except Exception:
+        logger.warning("Unable to check encryption key deployment configuration")

@@ -38,7 +38,7 @@ from backend.api.routes import (
     settings as ai_settings,
 )
 from backend.collector.instrument_discovery import InstrumentDiscovery
-from backend.config.key_store import load_openai_key
+from backend.config.key_store import load_openai_key, warn_encryption_key
 from backend.config.settings import get_settings
 from backend.features.runtime import M2Runtime
 from backend.storage.redis_client import RedisClient
@@ -49,6 +49,7 @@ from backend.storage.timescale_client import TimescaleClient
 async def lifespan(app):
     settings = app.state.settings
     app.state.auth = AuthService(settings)
+    warn_encryption_key(settings)
     load_openai_key(settings)
     database, redis = TimescaleClient(settings), RedisClient(settings)
     discovery = InstrumentDiscovery(settings, None)

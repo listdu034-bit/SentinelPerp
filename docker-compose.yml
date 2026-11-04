@@ -21,7 +21,7 @@ services:
     restart: unless-stopped
   redis:
     image: redis:7.4-alpine
-    command: ["redis-server", "--maxmemory", "1536mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--maxmemory", "1536mb", "--maxmemory-policy", "volatile-ttl"]
     # Redis 仅供 Docker 网络内部访问，不暴露到宿主机
     # ports:
     #   - "127.0.0.1:${REDIS_PORT:-6379}:6379"
@@ -76,7 +76,7 @@ services:
     depends_on:
       - api
     ports:
-      - "0.0.0.0:${FRONTEND_PORT:-8080}:80"
+      - "${FRONTEND_BIND:-0.0.0.0}:${FRONTEND_PORT:-8080}:80"
     restart: unless-stopped
 volumes:
   api-settings:

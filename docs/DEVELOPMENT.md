@@ -965,7 +965,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --maxmemory 1536mb --maxmemory-policy allkeys-lru
+    command: redis-server --maxmemory 1536mb --maxmemory-policy volatile-ttl
     volumes:
       - redis-data:/data
     deploy:

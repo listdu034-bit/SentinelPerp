@@ -42,8 +42,9 @@ Compose 的 Redis 不发布宿主机端口；数据库只绑定 `127.0.0.1`，AP
 将 `API_CORS_ORIGINS` 配为实际 HTTPS 控制台 Origin（协议、主机、端口），同时供 CORS 和
 WebSocket Origin 检查使用。外部流量应经 TLS 入口，避免直接访问明文 8080。
 
-HTTPS 反向代理与 frontend 部署在同一台机器时，8080 仍在所有网卡上明文开放，
-必须用防火墙限制为只有代理能访问，阻止外部绕过 HTTPS 入口直连。
+HTTPS 反向代理与 frontend 部署在同一台机器时，首选在部署环境设置
+`FRONTEND_BIND=127.0.0.1`，使 8080 只接受本机连接。代理在其他机器时，
+保留所需网卡绑定，并用防火墙限制只有代理能访问，阻止绕过 HTTPS 入口直连。
 Docker 发布的端口通常会绕过 `ufw`，不能只配置 `ufw`；应在云厂商安全组或
 Docker 的 `DOCKER-USER` 链（使用 iptables 后端时）上限制访问，并从外部验证限制生效。
 参见 [Docker 与防火墙](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
@@ -69,14 +70,33 @@ python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().
 将输出保存到受保护的部署环境中，不提交 Git。密文与解密密钥均需安全备份；密钥丢失则
 已保存配置无法解密。不要只备份密文，也不要直接删除或替换仍用于现有密文的密钥。
 
-已有 `fernet.key` 的部署仅设置环境变量不会生效。切换前停止所有共享该目录的 API/collector
-进程并备份整个设置目录，确认能使用旧密钥恢复。若环境变量使用原文件的同一个密钥，可在
-受控维护期间配置该值，再将原密钥文件移出活动目录，重启并验证读取；保留受保护备份。
-若要使用不同的新密钥，必须先用旧密钥安全解密，再用新密钥重新加密；当前没有自动轮换工具。
-另一种做法是在备份后移出旧密文和密钥，再用已知的原始 AI 凭据重新保存配置。
-后一做法涉及禁用标记、旧版密文和环境变量回退，应核查整个目录并在维护期间验证 AI 状态。
-切勿让新密钥直接读取旧密文；失败时恢复旧文件及旧环境设置后再启动。
-旧版 Key 的迁移读取另有路径分支，详见 [API 文档](API.md#ai-provider-settings)。
+已有 `fernet.key` 的部署仅设置环境变量不会生效，启动日志会告警。优先使用离线迁移工具；
+默认只预览，只有 `--apply` 才写入。不要手动删除旧密钥或让新密钥直接读取旧密文。
+工具处理活动配置和所有存在的旧版密文，保留禁用标记；中断后保持服务停止并重跑。
+
+Compose 完整维护步骤（在项目根目录执行，不使用 `down -v`）：
+
+1. 停止所有共享设置卷的进程：`docker compose stop api backend`。
+2. 备份整个设置卷到宿主机受保护目录（包含旧密钥，妥善保护）：
+
+   ```sh
+   mkdir -m 700 settings-backup
+   docker compose run --rm --no-deps -T api python -c 'import sys, tarfile; t=tarfile.open(fileobj=sys.stdout.buffer, mode="w|"); t.add("/app/settings", arcname="settings"); t.close()' > settings-backup/settings.tar
+   chmod 600 settings-backup/settings.tar
+   ```
+
+3. 在受保护的 `.env` 或部署环境配置合法的新 `SETTINGS_ENCRYPTION_KEY`。
+4. 预览：`docker compose run --rm --no-deps api python -m backend.config.migrate_key`。
+5. 应用：`docker compose run --rm --no-deps api python -m backend.config.migrate_key --apply`。
+6. 成功后 `docker compose up -d api backend`，确认 AI 配置可读取且 AI 功能正常。
+7. 将卷中 `backup-<UTC时间>-*/` 移到安全位置并从卷删除；其中有旧密钥和原密文。
+   工具不会自动删除备份。迁移失败时保留全部备份并停止服务，核查后重跑或完整恢复
+   原文件及旧环境设置，避免混用新旧密文。
+
+只读核对：Compose 的服务名是 `api`，挂载 `api-settings:/app/settings`，
+镜像工作目录 `/app`，含 `backend` 模块，无 ENTRYPOINT，命令可覆盖默认 CMD；
+以 `sentinel` 用户运行，镜像创建的设置目录归该用户所有。已有卷若被人为更改权限，
+需先由运维恢复正确属主；不要通过提权迁移绕过权限问题。
 
 `/metrics` 的令牌同样在 24 小时后失效，匿名 Prometheus 抓取返回 401；长期抓取的令牌管理
 方案尚未确定，不应假设匿名抓取或自动续期可用。

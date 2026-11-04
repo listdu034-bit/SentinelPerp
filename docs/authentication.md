@@ -79,3 +79,5 @@ npm run build
 依赖审计：新增 ProLayout 传递依赖的高危公告已通过覆盖 path-to-regexp 8.4+ 修复。
 原有 React Router 6 仍有两项中危审计记录，修复需迁移至 7.18+；当前仍使用 v6。
 应用没有 SSR hydration，登录回跳仅接受本应用内且不含反斜杠的相对路径。
+
+Redis 使用 `volatile-ttl`，优先淘汰剩余 TTL 最短的键。因此长期有效的登录会话不易被淘汰，但并非绝对不会；内存压力下会话仍可能提前失效。
