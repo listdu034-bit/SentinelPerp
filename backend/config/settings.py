@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     feature_concurrency: int = Field(4, ge=1, le=32)
     analysis_concurrency: int = Field(2, ge=1, le=16)
     analysis_queue_size: int = Field(100, ge=1, le=1000)
+    api_docs_enabled: bool = False
+    ai_sync_timeout_seconds: float = Field(60, ge=1, le=60)
     ai_timeout_seconds: float = Field(120, gt=0, le=600)
     ai_settings_dir: str = "/app/settings"
     settings_encryption_key: SecretStr = SecretStr("")

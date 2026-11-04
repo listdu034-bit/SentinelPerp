@@ -36,7 +36,7 @@ class RedisClient:
             max_connections=self.settings.redis_max_connections,
             decode_responses=True,
             socket_timeout=10,
-            socket_connect_timeout=10,
+            socket_connect_timeout=3,
         )
         async for attempt in io_retry(self.settings):
             with attempt:

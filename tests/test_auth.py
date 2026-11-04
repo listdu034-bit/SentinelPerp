@@ -23,6 +23,7 @@ def auth_api():
     app = create_app(
         Settings(
             _env_file=None,
+            api_docs_enabled=True,
             api_auth_username="operator",
             api_auth_password="correct password",
             api_jwt_secret="test-signing-key-" * 4,

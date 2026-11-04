@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Card, Col, Descriptions, Form, Input, Radio, Row, Select, Space, Tag, Typography } from "antd";
 import { ApiOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { AI_SYNC_TIMEOUT_MS } from "../timeouts";
 import { authHttp } from "../auth";
 import { errorMessage } from "../api";
 type Provider = "openai" | "claude";
@@ -54,12 +55,12 @@ export default function Settings() {
             setBusy(action);
             setNotice(undefined);
             if (action === "models") {
-                const { data } = await authHttp.post(endpoint + "/models", config);
+                const { data } = await authHttp.post(endpoint + "/models", config, { timeout: AI_SYNC_TIMEOUT_MS });
                 setModels(Array.from(new Set([config.model, ...data.models])));
                 setNotice({ type: data.warning ? "warning" : "success", text: data.warning || `已加载 ${data.models.length} 个模型${data.source === "predefined" ? "（预定义列表）" : ""}` });
             }
             else if (action === "test") {
-                const { data } = await authHttp.post(endpoint + "/test", config, { timeout: 25000 });
+                const { data } = await authHttp.post(endpoint + "/test", config, { timeout: AI_SYNC_TIMEOUT_MS });
                 setNotice({ type: "success", text: data.message });
             }
             else {

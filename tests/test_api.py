@@ -66,7 +66,7 @@ def clean_inprogress_metric():
 @pytest.fixture
 def api():
     limiter.reset()
-    app = create_app(Settings(_env_file=None))
+    app = create_app(Settings(_env_file=None, api_docs_enabled=True))
     app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
     db = Database()
     redis = SimpleNamespace(get=AsyncMock(return_value=None), set=AsyncMock())

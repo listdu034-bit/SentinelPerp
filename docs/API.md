@@ -9,7 +9,7 @@ docker compose up -d --build
 curl http://localhost:8000/health/detailed
 ```
 
-Swagger: <http://localhost:8000/docs>; ReDoc: <http://localhost:8000/redoc>.
+Requires `API_DOCS_ENABLED=true` (disabled by default). Swagger: <http://localhost:8000/docs>; ReDoc: <http://localhost:8000/redoc>.
 Prometheus scrapes `GET /metrics` (request totals, latency, in-progress requests;
 error rates can be calculated from status-labelled totals). `GET /health` is
 liveness; `GET /health/detailed` returns 503 when either dependency is unhealthy.

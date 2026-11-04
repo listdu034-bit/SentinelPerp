@@ -83,7 +83,11 @@ async def lifespan(app):
 
 
 def create_app(settings=None):
+    settings = settings or get_settings()
     app = FastAPI(
+        docs_url="/docs" if settings.api_docs_enabled else None,
+        redoc_url="/redoc" if settings.api_docs_enabled else None,
+        openapi_url="/openapi.json" if settings.api_docs_enabled else None,
         title="SentinelPerp API",
         version="1.0.0",
         lifespan=lifespan,
@@ -91,7 +95,7 @@ def create_app(settings=None):
             "USDT perpetual history and live data. All time filters require a timezone."
         ),
     )
-    app.state.settings = settings or get_settings()
+    app.state.settings = settings
     app.state.auth = AuthService(app.state.settings)
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)

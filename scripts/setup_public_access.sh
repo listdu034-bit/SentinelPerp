@@ -64,7 +64,7 @@ echo "✅ JWT configuration ready. View credentials in .env (permissions 600)."
 echo ""
 echo "📋 Current Configuration:"
 echo "  - Frontend: 0.0.0.0:8080 (Public)"
-echo "  - API:      0.0.0.0:8000 (Public, Auth Required)"
+echo "  - API:      127.0.0.1:8000 (Local Only, Auth Required)"
 echo "  - Database: 127.0.0.1:5432 (Local Only)"
 echo "  - Redis:    Internal Only"
 echo ""
@@ -76,7 +76,8 @@ if [ "$SERVER_IP" != "Unable to detect" ]; then
     echo ""
     echo "📍 Access URLs:"
     echo "  Frontend: http://$SERVER_IP:8080"
-    echo "  API Docs: http://$SERVER_IP:8000/docs"
+    echo "  API: via http://$SERVER_IP:8080/api/ (Auth Required)"
+    echo "  API Docs: localhost:8000/docs (Local Only; requires API_DOCS_ENABLED=true)"
     echo ""
 fi
 

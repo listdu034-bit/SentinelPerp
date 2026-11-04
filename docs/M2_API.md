@@ -1,7 +1,7 @@
 # M2 后端 API 与运行指南
 
 M2 在 M1 FastAPI 应用内提供特征计算、异步市场分析、案例库、容器管理和机会扫描。
-接口前缀为 `/api`，M1 的 `/api/v1` 保持可用。交互文档：`/docs`；完整机器可读契约：`/openapi.json`。
+接口前缀为 `/api`，M1 的 `/api/v1` 保持可用。需设置 `API_DOCS_ENABLED=true`（默认关闭）才能访问文档。交互文档：`/docs`；完整机器可读契约：`/openapi.json`。
 时间均须带时区，开始时间包含、结束时间不包含；推荐使用 UTC `Z`。
 
 ## 安装与迁移
@@ -187,3 +187,11 @@ TEST_M2_DATABASE_URL=postgresql://... python -m pytest tests/test_m2_integration
 
 单元测试不访问外部 AI；模型和 Embeddings 用确定性替身。
 集成测试执行真实迁移和 pgvector 操作，验证 SQL 兼容性、金额换算、任务与案例持久化、相似度排序和级联关系。
+
+## GET /api/analysis
+
+返回 AnalysisTask[]，按 created_at 倒序；limit 默认 100，范围 1–500。跳过无法解码的历史记录。
+
+## GET /api/opportunities/{symbol}
+
+返回单个 Opportunity，matches 解码规则与列表一致；不存在或已过期返回 404，非法 symbol 返回 422。

@@ -1,3 +1,4 @@
+import { AI_SYNC_TIMEOUT_MS } from "../timeouts";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -54,6 +55,7 @@ function OpportunityDetail({ selected }: { selected: Opportunity }) {
         "/cases/search",
         { ...bounds, limit: 10, min_similarity: 0.7 },
         signal,
+        AI_SYNC_TIMEOUT_MS,
       ),
   });
   const features = useQuery({

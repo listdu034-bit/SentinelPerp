@@ -1,6 +1,7 @@
 """M2 feature, analysis, case library and opportunity endpoints."""
 
 import json
+import logging
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -14,6 +15,7 @@ from backend.cases.representation import feature_snapshot
 from backend.features.models import MarketFeature1Min
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 DB = Annotated[object, Depends(get_db)]
 
 
@@ -112,6 +114,20 @@ async def create_analysis(body: AnalysisRequest, runtime: Runtime):
         raise HTTPException(422, str(error)) from error
 
 
+@router.get("/analysis", response_model=list[AnalysisTask])
+async def list_analysis(db: DB, limit: int = Query(100, ge=1, le=500)):
+    rows = await db.fetch(
+        "SELECT * FROM feature_analysis_tasks ORDER BY created_at DESC LIMIT $1", limit
+    )
+    tasks = []
+    for row in rows:
+        try:
+            tasks.append(AnalysisTask.model_validate(decode_task(row)))
+        except (ValueError, TypeError, KeyError):
+            log.warning("Skipping invalid historical analysis task")
+    return tasks
+
+
 @router.get("/analysis/{task_id}", response_model=AnalysisTask)
 async def analysis_task(task_id: UUID, db: DB):
     row = await db.fetchrow("SELECT * FROM feature_analysis_tasks WHERE id=$1", task_id)
@@ -126,6 +142,10 @@ async def save_case(body: CaseRequest, runtime: Runtime):
         raise HTTPException(503, "Embeddings service is not configured")
     try:
         return await runtime.cases.save(body)
+    except TimeoutError as error:
+        raise HTTPException(
+            504, "Case embedding timed out; retry the request"
+        ) from error
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
@@ -160,7 +180,12 @@ async def search_cases(
     )
     if not rows:
         raise HTTPException(404, "No features in window")
-    vector = await runtime.embeddings.embed(feature_snapshot(rows))
+    try:
+        vector = await runtime.embeddings.embed(feature_snapshot(rows))
+    except TimeoutError as error:
+        raise HTTPException(
+            504, "Case embedding timed out; retry the request"
+        ) from error
     return await runtime.cases.search(vector, limit, min_similarity, container_id)
 
 
@@ -231,10 +256,21 @@ async def opportunities(
         min_confidence,
         limit,
     )
-    items = []
-    for row in rows:
-        item = dict(row)
-        if isinstance(item["matches"], str):
-            item["matches"] = json.loads(item["matches"])
-        items.append(item)
-    return items
+    return [decode_opportunity(row) for row in rows]
+
+
+def decode_opportunity(row):
+    item = dict(row)
+    if isinstance(item["matches"], str):
+        item["matches"] = json.loads(item["matches"])
+    return item
+
+
+@router.get("/opportunities/{symbol}", response_model=Opportunity)
+async def opportunity(symbol: Symbol, db: DB):
+    row = await db.fetchrow(
+        "SELECT * FROM opportunities WHERE symbol=$1 AND expires_at > now()", symbol
+    )
+    if not row:
+        raise HTTPException(404, "Opportunity not found")
+    return decode_opportunity(row)

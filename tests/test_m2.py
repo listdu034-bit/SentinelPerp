@@ -342,7 +342,9 @@ def api():
     collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
     if collector is not None:
         REGISTRY.unregister(collector)
-    app = create_app(Settings(_env_file=None, m2_scheduler_enabled=False))
+    app = create_app(
+        Settings(_env_file=None, m2_scheduler_enabled=False, api_docs_enabled=True)
+    )
     app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
     db = pool()
     db.fetchrow = AsyncMock(return_value=None)

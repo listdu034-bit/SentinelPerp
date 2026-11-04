@@ -1,5 +1,6 @@
 """OpenAI embeddings and atomic pgvector case storage / cosine matching."""
 
+import asyncio
 import json
 from uuid import uuid4
 
@@ -36,16 +37,17 @@ class EmbeddingService:
             else AsyncOpenAI(
                 api_key=config.api_key.get_secret_value(),
                 base_url=config.base_url,
-                timeout=self.settings.ai_timeout_seconds,
+                timeout=self.settings.ai_sync_timeout_seconds,
                 max_retries=2,
             )
         )
         try:
-            response = await client.embeddings.create(
-                model=self.settings.openai_embedding_model,
-                input=embedding_text(snapshot),
-                dimensions=DIMENSIONS,
-            )
+            async with asyncio.timeout(self.settings.ai_sync_timeout_seconds):
+                response = await client.embeddings.create(
+                    model=self.settings.openai_embedding_model,
+                    input=embedding_text(snapshot),
+                    dimensions=DIMENSIONS,
+                )
         finally:
             if not self.injected_client:
                 await client.close()

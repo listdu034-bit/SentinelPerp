@@ -65,7 +65,7 @@ services:
     volumes:
       - api-settings:/app/settings
     ports:
-      - "0.0.0.0:8000:8000"
+      - "127.0.0.1:8000:8000"
     restart: unless-stopped
   frontend:
     build:

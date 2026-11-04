@@ -1,3 +1,4 @@
+import { AI_SYNC_TIMEOUT_MS } from "./timeouts";
 import axios from "axios";
 import { authenticated } from "./session";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -90,6 +91,7 @@ export async function request<T>(
   path: string,
   data?: unknown,
   signal?: AbortSignal,
+  timeout?: number,
 ): Promise<T> {
   if (demoMode) return mockRequest(method, path, data) as Promise<T>;
   return (
@@ -98,6 +100,7 @@ export async function request<T>(
       url: path,
       ...(method === "get" ? { params: data } : { data }),
       signal,
+      timeout,
     })
   ).data;
 }
@@ -207,7 +210,7 @@ export function useCreateAnalysis() {
 export function saveCase(values: SaveCase) {
   // Rating/tags are not accepted by the current backend (extra=forbid).
   const { rating, tags, ...body } = values;
-  return request<{ id: string }>("post", "/cases", demoMode ? values : body);
+  return request<{ id: string }>("post", "/cases", demoMode ? values : body, undefined, AI_SYNC_TIMEOUT_MS);
 }
 export function useOpportunityCandles(symbol?: string) {
   return useQuery({

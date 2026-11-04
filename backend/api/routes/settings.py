@@ -1,5 +1,7 @@
 """Authenticated AI configuration; credentials never appear in response bodies."""
 
+import asyncio
+
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
@@ -48,11 +50,16 @@ async def delete(request: Request):
     return Response(status_code=204)
 
 
-async def fetch_models(config):
+async def fetch_models(config, timeout_seconds=60):
     if config.provider == "claude":
         return {"models": MODELS["claude"], "source": "predefined"}
     try:
-        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        async with (
+            asyncio.timeout(timeout_seconds),
+            httpx.AsyncClient(
+                timeout=timeout_seconds, follow_redirects=False
+            ) as client,
+        ):
             response = await client.get(
                 config.base_url + "/models",
                 headers={
@@ -70,6 +77,12 @@ async def fetch_models(config):
             if not models:
                 raise ValueError("Empty model list")
             return {"models": models, "source": "api"}
+    except TimeoutError:
+        return {
+            "models": MODELS["openai"],
+            "source": "fallback",
+            "warning": "获取模型列表超时，已显示常用模型；请稍后重试。",
+        }
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return {
             "models": MODELS["openai"],
@@ -83,18 +96,28 @@ async def models(request: Request):
     config = request.app.state.settings.ai_config()
     if config is None:
         raise HTTPException(400, "请先保存 AI 配置")
-    return await fetch_models(config)
+    return await fetch_models(
+        config, request.app.state.settings.ai_sync_timeout_seconds
+    )
 
 
 @router.post("/models")
-async def draft_models(config: AIConfig):
-    return await fetch_models(config)
+async def draft_models(config: AIConfig, request: Request):
+    return await fetch_models(
+        config, request.app.state.settings.ai_sync_timeout_seconds
+    )
 
 
 @router.post("/test")
-async def test(config: AIConfig):
+async def test(config: AIConfig, request: Request):
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with (
+            asyncio.timeout(request.app.state.settings.ai_sync_timeout_seconds),
+            httpx.AsyncClient(
+                timeout=request.app.state.settings.ai_sync_timeout_seconds,
+                follow_redirects=False,
+            ) as client,
+        ):
             if config.provider == "openai":
                 response = await client.post(
                     config.base_url + "/chat/completions",
@@ -122,6 +145,8 @@ async def test(config: AIConfig):
                 )
             response.raise_for_status()
         return {"success": True, "message": "连接成功，模型可用"}
+    except TimeoutError:
+        raise HTTPException(502, "连接测试超时，请稍后重试") from None
     except httpx.HTTPError:
         raise HTTPException(
             502, "连接测试失败，请检查 API Key、Base URL、模型名称和网络"
