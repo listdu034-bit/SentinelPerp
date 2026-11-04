@@ -14,6 +14,7 @@ from prometheus_client import REGISTRY
 from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.websockets import WebSocketDisconnect
 
+from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
 from backend.api.limiter import limiter
 from backend.api.main import create_app
@@ -66,6 +67,7 @@ def clean_inprogress_metric():
 def api():
     limiter.reset()
     app = create_app(Settings(_env_file=None))
+    app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
     db = Database()
     redis = SimpleNamespace(get=AsyncMock(return_value=None), set=AsyncMock())
 
@@ -341,12 +343,14 @@ def test_websocket_multi_symbol_and_cleanup(api):
         await asyncio.Event().wait()
 
     pubsub.get_message.side_effect = message
+    app.state.auth.validate = AsyncMock(return_value={"sub": "operator"})
     app.state.redis = SimpleNamespace(
         connection=lambda: SimpleNamespace(pubsub=lambda: pubsub)
     )
     with TestClient(app).websocket_connect(
         "/ws/trades/BTC-USDT-SWAP,ETH-USDT-SWAP"
     ) as ws:
+        ws.send_json({"type": "authenticate", "token": "business-test"})
         assert ws.receive_json()["type"] == "subscribed"
         assert ws.receive_json()["data"]["trade_id"] == "10"
     assert pubsub.closed
@@ -357,13 +361,16 @@ def test_websocket_multi_symbol_and_cleanup(api):
 
 
 def test_websocket_reject_invalid_symbol_and_origin(api):
+    api[0].state.auth.validate = AsyncMock(return_value={"sub": "operator"})
+    api[0].state.redis = SimpleNamespace(connection=lambda: None)
     for path, headers in [
         ("/ws/trades/INVALID", {}),
         ("/ws/market", {"origin": "https://untrusted.example"}),
     ]:
         with pytest.raises(WebSocketDisconnect) as error:
-            with TestClient(api[0]).websocket_connect(path, headers=headers):
-                pass
+            with TestClient(api[0]).websocket_connect(path, headers=headers) as ws:
+                ws.send_json({"type": "authenticate", "token": "business-test"})
+                ws.receive_json()
         assert error.value.code == 1008
 
 

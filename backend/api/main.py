@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager, suppress
 
 import asyncpg
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -19,7 +19,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette.exceptions import HTTPException
 
 from backend.api import websocket
-from backend.api.auth import AuthService
+from backend.api.auth import AuthService, current_user
 from backend.api.auth import router as auth_router
 from backend.api.limiter import limiter
 from backend.api.routes import (
@@ -157,9 +157,6 @@ def create_app(settings=None):
 
     # Authentication routes
     app.include_router(auth_router, tags=["Authentication"])
-    app.include_router(
-        settings_routes.router, prefix="/api/settings", tags=["Settings"]
-    )
 
     app.include_router(health.router, tags=["Health"])
     for module in (
@@ -173,16 +170,23 @@ def create_app(settings=None):
         status,
     ):
         app.include_router(
-            module.router, prefix="/api/v1", tags=[module.__name__.split(".")[-1]]
+            module.router,
+            prefix="/api/v1",
+            tags=[module.__name__.split(".")[-1]],
+            dependencies=[Depends(current_user)],
         )
     app.include_router(ai_settings.router, prefix="/api", tags=["Settings"])
-    app.include_router(m2.router, prefix="/api", tags=["M2"])
+    app.include_router(
+        m2.router, prefix="/api", tags=["M2"], dependencies=[Depends(current_user)]
+    )
     app.include_router(websocket.router)
     add_pagination(app)
     Instrumentator(
         should_instrument_requests_inprogress=True,
         excluded_handlers=["/metrics"],
-    ).instrument(app).expose(app, endpoint="/metrics")
+    ).instrument(app).expose(
+        app, endpoint="/metrics", dependencies=[Depends(current_user)]
+    )
     return app
 
 

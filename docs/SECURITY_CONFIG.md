@@ -20,7 +20,7 @@ API_AUTH_PASSWORD=your-secure-password-here
 建议使用复杂密码，例如：
 - 至少 16 个字符
 - 包含大小写字母、数字、特殊字符
-- 示例格式：`SentinelPerp@2026!SecurePass`
+- 示例说明：使用独立生成的强随机密码，不要使用文档示例值。
 
 3. **重启服务**
 

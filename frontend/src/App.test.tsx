@@ -216,34 +216,38 @@ it("rejects an HTML login response instead of silently staying on login", async 
 });
 
 it("settings saves, verifies, clears secret and deletes configuration", async () => {
-  const endpoint = "/api/settings/openai-key";
+  const endpoint = "/api/settings/ai-config";
   authMock.onGet(`${endpoint}/status`).reply(200, {
-    configured: false, masked_key: null, ai_enabled: false, restart_required: false,
+    configured: false, masked_api_key: null, ai_enabled: false,
   });
   authMock.onPost(endpoint).reply(200, {
-    configured: true, masked_key: "sk-***aaa", ai_enabled: false, restart_required: true,
+    configured: true, masked_api_key: "sk-***aaa", ai_enabled: true,
+    provider: "openai", model: "gpt-4o-mini", base_url: "https://api.openai.com/v1",
   });
-  authMock.onPost(`${endpoint}/test`).reply(200, { valid: true });
-  authMock.onDelete(endpoint).reply(200, {
-    configured: false, masked_key: null, ai_enabled: false, restart_required: false,
-  });
+  authMock.onPost(`${endpoint}/test`).reply(200, { message: "连接验证成功" });
+  authMock.onDelete(endpoint).reply(204);
   const client = renderRoute("/settings");
-  const input = await screen.findByLabelText("OpenAI API Key", {}, { timeout: 30000 });
+  const input = await screen.findByLabelText("API Key", {}, { timeout: 30000 });
   await screen.findByText("未配置");
   fireEvent.change(input, { target: { value: "invalid" } });
-  fireEvent.click(screen.getByRole("button", { name: "保 存" }));
-  await screen.findByText("请输入有效的 sk- 开头密钥（不含空格）", {}, { timeout: 10000 });
+  fireEvent.click(screen.getByRole("button", { name: /保存配置/ }));
+  await screen.findByText("Key 至少 8 位，不能包含空白字符", {}, { timeout: 10000 });
   expect(authMock.history.post).toHaveLength(0);
-  fireEvent.change(input, { target: { value: "sk-" + "a".repeat(40) } });
-  fireEvent.click(screen.getByRole("button", { name: "保 存" }));
-  await screen.findByText("保存成功，连接验证成功；重启 backend API 服务后生效。", {}, { timeout: 10000 });
-  expect((screen.getByLabelText("OpenAI API Key") as HTMLInputElement).value).toBe("");
-  expect(authMock.history.post.map((entry) => entry.url)).toEqual([endpoint, `${endpoint}/test`]);
-  expect(authMock.history.post[1].data).toBeUndefined();
+  const key = "sk-" + "a".repeat(40);
+  fireEvent.change(input, { target: { value: key } });
+  fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+  await screen.findByText("连接验证成功", {}, { timeout: 10000 });
+  expect(JSON.parse(authMock.history.post[0].data).api_key).toBe(key);
+  fireEvent.click(screen.getByRole("button", { name: /保存配置/ }));
+  await screen.findByText("配置已加密保存，后续 AI 请求将使用此配置。", {}, { timeout: 10000 });
+  expect((screen.getByLabelText("API Key") as HTMLInputElement).value).toBe("");
+  expect(authMock.history.post.map((entry) => entry.url)).toEqual([`${endpoint}/test`, endpoint]);
+  expect(JSON.parse(authMock.history.post[1].data)).toEqual({
+    provider: "openai", api_key: key, base_url: "https://api.openai.com/v1", model: "gpt-4o-mini",
+  });
   await screen.findByText("sk-***aaa");
-  fireEvent.click(screen.getByRole("button", { name: "删 除" }));
-  fireEvent.click(await screen.findByRole("button", { name: "确 定" }));
-  await screen.findByText("密钥已删除；请重启 backend API 服务以停用 AI。");
+  fireEvent.click(screen.getByRole("button", { name: "删除配置" }));
+  await screen.findByText("配置已删除，AI 分析已停用。");
   expect(authMock.history.delete).toHaveLength(1);
   client.clear();
 }, 60000);

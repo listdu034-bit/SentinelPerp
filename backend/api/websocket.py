@@ -10,6 +10,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from redis.exceptions import RedisError
 
+from backend.api.auth import socket_user, watch_socket_auth
 from backend.api.routes.status import market_snapshot
 from backend.api.schemas import TradeResponse
 
@@ -109,14 +110,18 @@ async def market_publisher(app):
         await asyncio.sleep(30)
 
 
-async def serve(ws, producer):
-    origin = ws.headers.get("origin")
-    if origin and origin not in ws.app.state.settings.api_cors_origins:
+async def serve(ws, producer, symbols=None):
+    if not await socket_user(ws):
+        return
+    if symbols is not None and (
+        not 1 <= len(symbols) <= 50
+        or any(not re.fullmatch(r"[A-Z0-9]{1,65}-USDT-SWAP", s) for s in symbols)
+    ):
         await ws.close(code=1008)
         return
-    await ws.accept()
     pong = asyncio.Event()
     tasks = [
+        asyncio.create_task(watch_socket_auth(ws)),
         asyncio.create_task(heartbeat(ws, pong)),
         asyncio.create_task(receive(ws, pong)),
         asyncio.create_task(producer(ws)),
@@ -145,13 +150,10 @@ async def serve(ws, producer):
 @router.websocket("/ws/trades/{symbol}")
 async def trades(ws: WebSocket, symbol: str):
     symbols = list(dict.fromkeys(symbol.split(",")))
-    if not 1 <= len(symbols) <= 50 or any(
-        not re.fullmatch(r"[A-Z0-9]{1,65}-USDT-SWAP", s) for s in symbols
-    ):
-        await ws.close(code=1008)
-        return
     await serve(
-        ws, lambda socket: broadcast(socket, [f"events:trade:{s}" for s in symbols])
+        ws,
+        lambda socket: broadcast(socket, [f"events:trade:{s}" for s in symbols]),
+        symbols,
     )
 
 

@@ -74,9 +74,7 @@ def test_login_me_and_revocation(auth_api):
     client, _, redis = auth_api
     token = login(client)
     headers = {"Authorization": f"Bearer {token}"}
-    assert (
-        client.get("/users/me", headers=headers).json()["username"] == "operator"
-    )
+    assert client.get("/users/me", headers=headers).json()["username"] == "operator"
     assert client.post("/auth/jwt/logout", headers=headers).status_code == 204
     assert redis.delete.await_count == 1
     assert client.get("/users/me", headers=headers).status_code == 401
@@ -218,3 +216,183 @@ def test_auth_openapi_paths(auth_api):
     ):
         assert method in paths[path]
     assert not any(path.startswith("/auth/auth/") for path in paths)
+
+
+def test_all_registered_business_routes_reject_anonymous(auth_api):
+    from fastapi.routing import APIRoute, APIWebSocketRoute
+
+    client, app, _ = auth_api
+    public = {"/health", "/health/detailed", "/auth/jwt/login"}
+    checked = set()
+    for route in app.routes:
+        if not isinstance(route, (APIRoute, APIWebSocketRoute)):
+            continue
+        if route.path in public:
+            continue
+        path = route.path
+        for parameter in route.param_convertors:
+            path = path.replace("{" + parameter + "}", "BTC-USDT-SWAP")
+        if isinstance(route, APIWebSocketRoute):
+            with client.websocket_connect(path) as ws:
+                ws.send_json({"type": "authenticate", "token": "invalid"})
+                with pytest.raises(WebSocketDisconnect) as exc:
+                    ws.receive_json()
+                assert exc.value.code == 1008, route.path
+            checked.add(("WEBSOCKET", route.path))
+            continue
+        for method in route.methods:
+            response = client.request(method, path)
+            assert response.status_code == 401, (method, route.path, response.text)
+            checked.add((method, route.path))
+    assert checked
+    assert ("GET", "/api/v1/status") in checked
+    assert ("GET", "/api/opportunities") in checked
+    assert ("GET", "/metrics") in checked
+    assert ("GET", "/users/me") in checked
+    assert ("POST", "/auth/jwt/logout") in checked
+    assert ("WEBSOCKET", "/ws/market") in checked
+    assert ("WEBSOCKET", "/ws/trades/{symbol}") in checked
+
+
+@pytest.mark.parametrize(
+    "password,secret,field",
+    [
+        ("changeme", "s" * 32, "API_AUTH_PASSWORD"),
+        ("your-secure-password-here", "s" * 32, "API_AUTH_PASSWORD"),
+        ("your-long-unique-password", "s" * 32, "API_AUTH_PASSWORD"),
+        ("replace-me", "s" * 32, "API_AUTH_PASSWORD"),
+        ("password", "short", "API_JWT_SECRET"),
+        (
+            "password",
+            "your-independent-random-signing-secret-at-least-32-characters",
+            "API_JWT_SECRET",
+        ),
+    ],
+)
+def test_auth_rejects_placeholders(password, secret, field):
+    with pytest.raises(ValueError, match=field):
+        Settings(_env_file=None, api_auth_password=password, api_jwt_secret=secret)
+
+
+async def test_unconfigured_auth_rejects_even_signed_tokens():
+    from fastapi import HTTPException
+
+    service = AuthService(Settings(_env_file=None))
+    assert not service.configured
+    with pytest.raises(HTTPException) as exc:
+        await service.validate(service.issue(), SimpleNamespace(get=AsyncMock()))
+    assert exc.value.status_code == 401
+
+
+def test_unconfigured_login_is_unavailable_before_redis(auth_api):
+    client, app, _ = auth_api
+    app.state.auth = AuthService(Settings(_env_file=None))
+    app.dependency_overrides.clear()
+    del app.state.redis
+    response = client.post(
+        "/auth/jwt/login", data={"username": "admin", "password": "anything"}
+    )
+    assert response.status_code == 503
+    assert client.get("/api/v1/status").status_code == 401
+
+
+def test_websocket_authentication_timeout(auth_api):
+    with auth_api[0].websocket_connect("/ws/market") as ws:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+        assert exc.value.code == 1008
+
+
+def test_authenticated_metrics_still_available(auth_api):
+    client, _, _ = auth_api
+    response = client.get(
+        "/metrics", headers={"Authorization": f"Bearer {login(client)}"}
+    )
+    assert response.status_code == 200
+    assert "http_requests_total" in response.text
+
+
+@pytest.mark.parametrize("stage", ["first_frame", "connected"])
+@pytest.mark.parametrize("failure", ["connection", "get"])
+def test_websocket_redis_failure_is_retryable(auth_api, monkeypatch, stage, failure):
+    import asyncio
+
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    client, app, redis = auth_api
+    token = login(client)
+    producer = AsyncMock()
+
+    async def business(ws):
+        await producer()
+        await ws.send_json({"type": "authenticated"})
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("backend.api.websocket.market", business)
+
+    def fail():
+        if failure == "connection":
+
+            def connection():
+                raise RedisConnectionError("unavailable")
+
+            app.state.redis.connection = connection
+        else:
+            redis.get.side_effect = RedisConnectionError("unavailable")
+
+    if stage == "first_frame":
+        fail()
+    with client.websocket_connect("/ws/market") as ws:
+        ws.send_json({"type": "authenticate", "token": token})
+        if stage == "connected":
+            assert ws.receive_json()["type"] == "authenticated"
+            fail()
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+        assert exc.value.code == 1013
+    if stage == "first_frame":
+        producer.assert_not_awaited()
+    else:
+        producer.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        None,
+        [],
+        "authenticate",
+        {"type": "authenticate", "token": None},
+        {"type": "authenticate", "token": 1},
+        {"type": "authenticate", "token": {}},
+        {"type": "authenticate", "token": "x" * 8193},
+    ],
+)
+def test_websocket_rejects_malformed_auth_input(auth_api, message, monkeypatch):
+    producer = AsyncMock()
+    monkeypatch.setattr("backend.api.websocket.market", producer)
+    with auth_api[0].websocket_connect("/ws/market") as ws:
+        ws.send_json(message)
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+        assert exc.value.code == 1008
+    producer.assert_not_awaited()
+
+
+def test_websocket_rejects_binary_auth_frame(auth_api, monkeypatch):
+    producer = AsyncMock()
+    monkeypatch.setattr("backend.api.websocket.market", producer)
+    with auth_api[0].websocket_connect("/ws/market") as ws:
+        ws.send_bytes(b"not a text authentication frame")
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+        assert exc.value.code == 1008
+    producer.assert_not_awaited()
+
+
+def test_websocket_disconnect_before_auth_is_quiet(auth_api, monkeypatch):
+    producer = AsyncMock()
+    monkeypatch.setattr("backend.api.websocket.market", producer)
+    with auth_api[0].websocket_connect("/ws/market") as ws:
+        ws.close()
+    producer.assert_not_awaited()

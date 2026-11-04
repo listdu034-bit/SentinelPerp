@@ -65,6 +65,7 @@ export default function Settings() {
             else {
                 const { data } = await authHttp.post<Status>(endpoint, config);
                 setStatus(data);
+                form.setFieldValue("api_key", "");
                 setNotice({ type: "success", text: "配置已加密保存，后续 AI 请求将使用此配置。" });
             }
         }

@@ -14,7 +14,7 @@
 API_AUTH_USERNAME=your-operator
 API_AUTH_PASSWORD=your-long-unique-password
 API_JWT_SECRET=your-independent-random-signing-secret-at-least-32-characters
-API_JWT_TTL_SECONDS=3600
+API_JWT_TTL_SECONDS=86400
 ```
 
 用 `python3 -c "import secrets; print(secrets.token_urlsafe(48))"` 生成独立签名密钥。

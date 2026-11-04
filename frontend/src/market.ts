@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import useWebSocket, { ReadyState } from "react-use-websocket";
 import { get } from "./api";
+import { getToken, subscribeSession } from "./session";
 import type { MarketSnapshot } from "./types";
 export function marketSocketUrl() {
   if (import.meta.env.VITE_WS_BASE_URL)
@@ -18,13 +19,22 @@ export function marketSocketUrl() {
 }
 export function useMarket() {
   const client = useQueryClient();
+  const token = useSyncExternalStore(subscribeSession, getToken);
+  const [rejectedToken, setRejectedToken] = useState<string | null>(null);
   const { lastJsonMessage, readyState, sendJsonMessage } = useWebSocket<
     Record<string, unknown>
-  >(marketSocketUrl(), {
-    shouldReconnect: () => true,
+  >(token && token !== rejectedToken ? marketSocketUrl() : null, {
+    onOpen: () => {
+      const current = getToken();
+      if (current) sendJsonMessage({ type: "authenticate", token: current });
+    },
+    onClose: (event) => {
+      if (event.code === 1008) setRejectedToken(token);
+    },
+    shouldReconnect: (event) => event.code !== 1008,
     reconnectAttempts: Infinity,
     reconnectInterval: (attempt) => Math.min(1000 * 2 ** attempt, 30000),
-    retryOnError: true,
+    retryOnError: false,
   });
   const query = useQuery<MarketSnapshot>({
     queryKey: ["market"],

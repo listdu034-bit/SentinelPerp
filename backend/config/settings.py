@@ -10,7 +10,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """All runtime tuning knobs; names map directly to environment variables."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     api_cors_origins: list[str] = [
         "http://localhost:3000",
@@ -19,11 +21,9 @@ class Settings(BaseSettings):
     ]
     # JWT Authentication
     api_auth_username: str = Field("admin", description="API username")
-    api_auth_password: SecretStr = Field(
-        SecretStr("changeme"), description="API password"
-    )
+    api_auth_password: SecretStr = Field(SecretStr(""), description="API password")
     api_jwt_secret: SecretStr = Field(SecretStr(""), description="JWT signing secret")
-    api_jwt_ttl_seconds: int = Field(3600, gt=0, description="JWT expiry seconds")
+    api_jwt_ttl_seconds: int = Field(86400, gt=0, description="JWT expiry seconds")
     m2_scheduler_enabled: bool = True
     feature_concurrency: int = Field(4, ge=1, le=32)
     analysis_concurrency: int = Field(2, ge=1, le=16)
@@ -95,6 +95,23 @@ class Settings(BaseSettings):
         if key:
             return AIConfig(api_key=key, model=self.openai_analysis_model)
         return None
+
+    @model_validator(mode="after")
+    def validate_auth(self) -> "Settings":
+        password = self.api_auth_password.get_secret_value()
+        secret = self.api_jwt_secret.get_secret_value()
+        if password in {
+            "changeme",
+            "your-secure-password-here",
+            "your-long-unique-password",
+            "replace-me",
+        }:
+            raise ValueError("API_AUTH_PASSWORD must not be a placeholder")
+        if secret == ("your-independent-random-signing-secret-at-least-32-characters"):
+            raise ValueError("API_JWT_SECRET must not be a placeholder")
+        if self.api_auth_username and password and len(secret) < 32:
+            raise ValueError("API_JWT_SECRET must contain at least 32 characters")
+        return self
 
     @model_validator(mode="after")
     def validate_limits(self) -> "Settings":

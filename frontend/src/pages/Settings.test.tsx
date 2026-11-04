@@ -46,6 +46,8 @@ it("switches protocols, restores defaults, saves and tests a custom model", asyn
     });
     fireEvent.click(screen.getByRole("button", { name: /保存配置/ }));
     expect(await screen.findByText(/配置已加密保存/)).toBeTruthy();
+    expect((screen.getByLabelText("API Key") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-ant-test-secret" } });
     mock.onPost("/api/settings/ai-config/test").reply(200, { message: "模拟连接成功" });
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     expect(await screen.findByText("模拟连接成功")).toBeTruthy();

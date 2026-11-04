@@ -1,24 +1,28 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PropsWithChildren } from "react";
 const socket = vi.hoisted(() => ({
   message: null as Record<string, unknown> | null,
   send: vi.fn(),
+  connect: vi.fn(),
 }));
 vi.mock("react-use-websocket", () => ({
-  default: () => ({
+  default: (url: unknown, options: unknown) => {
+    socket.connect(url, options);
+    return ({
     lastJsonMessage: socket.message,
     readyState: 1,
     sendJsonMessage: socket.send,
-  }),
+  }); },
   ReadyState: { OPEN: 1 },
 }));
 vi.mock("./api", () => ({ get: vi.fn(() => new Promise(() => {})) }));
 import { get } from "./api";
 import { useMarket } from "./market";
-beforeEach(() => { vi.mocked(get).mockImplementation(() => new Promise(() => {})); });
+import { setToken } from "./session";
+beforeEach(() => { setToken("market-test-token"); socket.connect.mockClear(); vi.mocked(get).mockImplementation(() => new Promise(() => {})); });
 afterEach(() => {
   cleanup();
   socket.message = null;
@@ -68,5 +72,48 @@ it("loads rankings over HTTP before the socket sends data", async () => {
   const hook = renderHook(() => useMarket(), {wrapper});
   await waitFor(() => expect(hook.result.current.data?.gainers[0].change_percent).toBe(5));
   expect(get).toHaveBeenCalledWith("/market", expect.any(AbortSignal));
+  client.clear();
+});
+
+it("authenticates immediately on open without putting the token in the URL", () => {
+  const { client, wrapper } = setup();
+  renderHook(() => useMarket(), { wrapper });
+  const [url, options] = socket.connect.mock.lastCall!;
+  expect(url).not.toContain("market-test-token");
+  options.onOpen();
+  expect(socket.send).toHaveBeenCalledWith({ type: "authenticate", token: "market-test-token" });
+  client.clear();
+});
+it("does not connect without a session token", () => {
+  setToken(null);
+  const { client, wrapper } = setup();
+  renderHook(() => useMarket(), { wrapper });
+  expect(socket.connect.mock.lastCall![0]).toBeNull();
+  client.clear();
+});
+it("stops reconnecting after 1008 and resumes after a new login", () => {
+  const { client, wrapper } = setup();
+  renderHook(() => useMarket(), { wrapper });
+  const options = socket.connect.mock.lastCall![1];
+  expect(options.shouldReconnect({ code: 1008 })).toBe(false);
+  expect(options.shouldReconnect({ code: 1006 })).toBe(true);
+  act(() => options.onClose({ code: 1008 }));
+  expect(socket.connect.mock.lastCall![0]).toBeNull();
+  act(() => setToken("new-login-token"));
+  expect(socket.connect.mock.lastCall![0]).toContain("/ws/market");
+  client.clear();
+});
+
+it("reconnects after 1013 without rejecting the current token", () => {
+  const { client, wrapper } = setup();
+  renderHook(() => useMarket(), { wrapper });
+  const [url, options] = socket.connect.mock.lastCall!;
+  expect(options.shouldReconnect({ code: 1013 })).toBe(true);
+  act(() => options.onClose({ code: 1013 }));
+  expect(socket.connect.mock.lastCall![0]).toBe(url);
+  socket.connect.mock.lastCall![1].onOpen();
+  expect(socket.send).toHaveBeenCalledWith({
+    type: "authenticate", token: "market-test-token",
+  });
   client.clear();
 });

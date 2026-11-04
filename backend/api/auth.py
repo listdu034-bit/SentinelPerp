@@ -13,6 +13,7 @@ from fastapi import (
     Request,
     Response,
     WebSocket,
+    WebSocketDisconnect,
     WebSocketException,
 )
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
@@ -38,8 +39,7 @@ class AuthService:
         password = settings.api_auth_password.get_secret_value()
         self.configured = bool(self.username and password)
         self.password_hash = passwords.hash(password or secrets.token_urlsafe(32))
-        # Configured deployments require a stable signing key.
-        self.key = settings.api_jwt_secret.get_secret_value() or secrets.token_hex(32)
+        self.key = settings.api_jwt_secret.get_secret_value()
         self.ttl = settings.api_jwt_ttl_seconds
 
     def issue(self):
@@ -59,6 +59,8 @@ class AuthService:
 
     async def validate(self, token, redis):
         try:
+            if not self.configured:
+                raise JWTError("Authentication is not configured")
             claims = jwt.decode(
                 token,
                 self.key,
@@ -72,7 +74,7 @@ class AuthService:
                     "require_jti": True,
                 },
             )
-            if not self.configured or claims["sub"] != self.username:
+            if claims["sub"] != self.username:
                 raise JWTError("Unknown user")
             if await redis.get(f"auth:session:{claims['jti']}") != self.username:
                 raise JWTError("Session expired or revoked")
@@ -91,7 +93,12 @@ async def current_user(
     return await request.app.state.auth.validate(token, redis)
 
 
-@router.post("/auth/jwt/login")
+def login_available(request: Request):
+    if not request.app.state.auth.configured:
+        raise HTTPException(503, "请先配置 API_AUTH_USERNAME 和 API_AUTH_PASSWORD")
+
+
+@router.post("/auth/jwt/login", dependencies=[Depends(login_available)])
 @limiter.limit("5/minute")
 async def login(
     request: Request,
@@ -100,8 +107,6 @@ async def login(
     redis=Depends(get_redis),
 ):
     auth = request.app.state.auth
-    if not auth.configured:
-        raise HTTPException(503, "请先配置 API_AUTH_USERNAME 和 API_AUTH_PASSWORD")
     # Always check both fields; run password verification off the event loop.
     valid_password = await asyncio.to_thread(
         passwords.verify, form.password, auth.password_hash
@@ -151,8 +156,15 @@ async def socket_user(ws: WebSocket):
         redis = ws.app.state.redis.connection()
         await ws.app.state.auth.validate(token, redis)
         ws.state.auth_token = token
-    except (TimeoutError, ValueError, HTTPException):
-        raise WebSocketException(code=1008)
+    except WebSocketDisconnect:
+        return False
+    except (TimeoutError, ValueError, KeyError) as exc:
+        raise WebSocketException(code=1008) from exc
+    except HTTPException as exc:
+        raise WebSocketException(code=1008 if exc.status_code == 401 else 1013) from exc
+    except RedisError as exc:
+        raise WebSocketException(code=1013) from exc
+    return True
 
 
 async def watch_socket_auth(ws):
@@ -163,6 +175,9 @@ async def watch_socket_auth(ws):
             await ws.app.state.auth.validate(
                 ws.state.auth_token, ws.app.state.redis.connection()
             )
-        except HTTPException:
-            await ws.close(code=1008)
+        except HTTPException as exc:
+            await ws.close(code=1008 if exc.status_code == 401 else 1013)
+            return
+        except RedisError:
+            await ws.close(code=1013)
             return

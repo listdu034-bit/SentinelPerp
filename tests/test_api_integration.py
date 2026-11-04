@@ -32,6 +32,9 @@ pytestmark = pytest.mark.skipif(
 def test_api_real_database_and_redis_broadcast():
     settings = Settings(
         _env_file=None,
+        api_auth_username="integration-operator",
+        api_auth_password=uuid4().hex,
+        api_jwt_secret=uuid4().hex + uuid4().hex,
         database_url=os.environ["TEST_DATABASE_URL"],
         redis_url=os.environ["TEST_REDIS_URL"],
         write_retry_attempts=1,
@@ -74,6 +77,16 @@ def test_api_real_database_and_redis_broadcast():
                         now - timedelta(days=3),
                         now + timedelta(days=2),
                     )
+                # Status reads pg_class estimates; refresh them after seeding.
+                for table in (
+                    "trades",
+                    "candles",
+                    "funding_rates",
+                    "open_interest",
+                    "liquidations",
+                    "quality_logs",
+                ):
+                    await db.execute(f"ANALYZE {table}")
             await redis.connection().delete("api:status")
             await redis.connection().set(
                 "api:instruments",
@@ -113,6 +126,16 @@ def test_api_real_database_and_redis_broadcast():
     app = create_app(settings)
     try:
         with TestClient(app) as client:
+            login = client.post(
+                "/auth/jwt/login",
+                data={
+                    "username": settings.api_auth_username,
+                    "password": settings.api_auth_password.get_secret_value(),
+                },
+            )
+            assert login.status_code == 200, login.text
+            token = login.json()["access_token"]
+            client.headers["Authorization"] = f"Bearer {token}"
             assert client.get("/health/detailed").status_code == 200
             for resource in ("trades", "funding", "open-interest", "liquidations"):
                 response = client.get(f"/api/v1/{resource}/{symbol}")
@@ -136,18 +159,23 @@ def test_api_real_database_and_redis_broadcast():
             assert response.status_code == 200, response.text
             assert response.json()["database"]["table_bytes"]["trades"] > 0
             with client.websocket_connect(f"/ws/trades/{symbol}") as ws:
+                ws.send_json({"type": "authenticate", "token": token})
                 assert ws.receive_json()["type"] == "subscribed"
                 client.portal.call(app.state.redis.set_latest, "trade", trade)
                 event = ws.receive_json()
                 assert event["type"] == "trade" and event["data"]["price"] == 123.125
             with client.websocket_connect("/ws/market") as ws:
+                ws.send_json({"type": "authenticate", "token": token})
                 snapshot = ws.receive_json()
                 assert snapshot["type"] == "market"
                 assert "status" in snapshot and len(snapshot["gainers"]) <= 10
-            metrics = client.get("/metrics").text
+            metrics_response = client.get("/metrics")
+            assert metrics_response.status_code == 200
+            metrics = metrics_response.text
             assert (
                 "http_requests_total" in metrics
                 and "http_requests_inprogress" in metrics
             )
+            assert client.post("/auth/jwt/logout").status_code == 204
     finally:
         asyncio.run(cleanup())

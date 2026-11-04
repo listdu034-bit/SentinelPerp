@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Opt in against an isolated API seeded with the acceptance dataset in README.
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PropsWithChildren } from "react";
@@ -13,16 +13,39 @@ import {
   useQualitySummary,
   useStatus,
 } from "./api";
+import { authHttp } from "./auth";
+import { setToken } from "./session";
 import { useMarket } from "./market";
 import { candleSeries } from "./components/CandleChart";
 import type { Page, QualityLogResponse, SystemStatusResponse } from "./types";
 const base = process.env.CONSOLE_TEST_URL;
-describe.skipIf(!base)(
+const username = process.env.CONSOLE_TEST_USERNAME;
+const password = process.env.CONSOLE_TEST_PASSWORD;
+describe.skipIf(!base || !username || !password)(
   "live frontend/nginx/FastAPI/TimescaleDB/Redis integration",
   () => {
-    beforeAll(() => {
+    const originalApiBase = http.defaults.baseURL;
+    const originalAuthBase = authHttp.defaults.baseURL;
+    beforeAll(async () => {
       http.defaults.baseURL = `${base}/api/v1`;
       vi.stubEnv("VITE_WS_BASE_URL", base!.replace(/^http/, "ws"));
+      authHttp.defaults.baseURL = base;
+      setToken(null);
+      const { data } = await authHttp.post("/auth/jwt/login",
+        new URLSearchParams({ username: username!, password: password! }));
+      expect(typeof data.access_token).toBe("string");
+      expect(data.access_token.length).toBeGreaterThan(0);
+      setToken(data.access_token);
+    });
+    afterAll(async () => {
+      try {
+        await authHttp.post("/auth/jwt/logout");
+      } finally {
+        setToken(null);
+        http.defaults.baseURL = originalApiBase;
+        authHttp.defaults.baseURL = originalAuthBase;
+        vi.unstubAllEnvs();
+      }
     });
     afterEach(() => {
       cleanup();

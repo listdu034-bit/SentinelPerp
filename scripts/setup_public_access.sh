@@ -13,20 +13,53 @@ if [ ! -f .env ]; then
     exit 1
 fi
 
-# Check if auth config already exists
-if grep -q "API_AUTH_ENABLED" .env; then
-    echo "✅ Authentication config already exists in .env"
-else
-    echo "📝 Adding authentication configuration to .env..."
-    cat >> .env << 'EOF'
+# Generate missing/placeholder JWT credentials without displaying secrets.
+chmod 600 .env
+python3 - <<'PYTHON'
+import os
+import re
+import secrets
+from pathlib import Path
 
-# API Authentication (HTTP Basic Auth)
-API_AUTH_ENABLED=true
-API_AUTH_USERNAME=admin
-API_AUTH_PASSWORD=SentinelPerp@2026!Secure
-EOF
-    echo "✅ Authentication config added"
-fi
+path = Path(".env")
+lines = path.read_text().splitlines()
+values = {}
+for line in lines:
+    match = re.match(r"^\s*(?:export\s+)?(API_AUTH_USERNAME|API_AUTH_PASSWORD|API_JWT_SECRET)\s*=(.*)$", line)
+    if match:
+        value = match[2].strip()
+        quoted = re.fullmatch(r"""(['"])(.*?)\1\s*(?:#.*)?""", value)
+        if quoted:
+            value = quoted[2]
+        else:
+            value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
+        values[match[1]] = value
+
+updates = {}
+if not values.get("API_AUTH_USERNAME"):
+    updates["API_AUTH_USERNAME"] = "admin"
+if values.get("API_AUTH_PASSWORD", "") in {
+    "", "changeme", "replace-me", "your-secure-password-here",
+    "your-long-unique-password",
+}:
+    updates["API_AUTH_PASSWORD"] = secrets.token_urlsafe(48)
+secret = values.get("API_JWT_SECRET", "")
+if len(secret) < 32 or secret == (
+    "your-independent-random-signing-secret-at-least-32-characters"
+):
+    updates["API_JWT_SECRET"] = secrets.token_urlsafe(48)
+
+result = []
+for line in lines:
+    match = re.match(r"^\s*(?:export\s+)?(API_AUTH_ENABLED|API_AUTH_USERNAME|API_AUTH_PASSWORD|API_JWT_SECRET)\s*=", line)
+    if match and (match[1] == "API_AUTH_ENABLED" or match[1] in updates):
+        continue
+    result.append(line)
+result.extend(f"{key}={value}" for key, value in updates.items())
+path.write_text("\n".join(result) + "\n")
+os.chmod(path, 0o600)
+PYTHON
+echo "✅ JWT configuration ready. View credentials in .env (permissions 600)."
 
 echo ""
 echo "📋 Current Configuration:"
@@ -47,11 +80,7 @@ if [ "$SERVER_IP" != "Unable to detect" ]; then
     echo ""
 fi
 
-echo "🔑 Default Credentials:"
-echo "  Username: admin"
-echo "  Password: (see .env file - API_AUTH_PASSWORD)"
-echo ""
-echo "⚠️  IMPORTANT: Please change the default password in .env file!"
+echo "🔑 Login credentials: see API_AUTH_USERNAME and API_AUTH_PASSWORD in .env"
 echo ""
 
 read -p "Rebuild and restart services now? (y/N) " -n 1 -r
@@ -79,7 +108,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     fi
 
     # Test API without auth (should fail)
-    if curl -s http://localhost:8000/api/v1/instruments 2>&1 | grep -q "401\|credentials"; then
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/v1/instruments)" = "401" ]; then
         echo "  ✅ Authentication: ENABLED"
     else
         echo "  ⚠️  Authentication: May not be working"

@@ -7,6 +7,10 @@ OKX USDT 永续合约采集基础服务（M1 第一阶段），Python 3.12。
 ```bash
 cp .env.example .env
 # 修改 POSTGRES_PASSWORD，同时更新 DATABASE_URL 中的密码（URL 特殊字符需编码）
+# 将以下命令生成的两个独立随机值分别写入 .env 的 API_AUTH_PASSWORD 和 API_JWT_SECRET
+python3 -c "import secrets; print(secrets.token_urlsafe(48)); print(secrets.token_urlsafe(48))"
+# 保留/设置 API_AUTH_USERNAME；必须替换示例密码和签名密钥，否则 api 和 collector 都会拒绝启动。
+# 直接复制示例但不设置上述值也会被拒绝；API_JWT_SECRET 至少 32 字符。
 docker compose up -d --build
 docker compose logs -f backend
 ```
