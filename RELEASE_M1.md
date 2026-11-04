@@ -1,3 +1,10 @@
+> 状态说明：这是设计或规划阶段的文档（发布记录按历史材料保留），部分内容可能与当前实现不同。接口和部署以 [README](README.md)、[API](docs/API.md)、[M2 API](docs/M2_API.md)、[认证](docs/authentication.md)、[安全配置](docs/SECURITY_CONFIG.md) 和代码为准。下文代码示例为历史设计，不能直接作为当前迁移或部署脚本执行。
+
+## 与实现的主要差异
+
+当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
+原始七张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+
 # M1 Release 推送指南
 
 ## 当前状态
@@ -41,7 +48,7 @@ git push origin v1.0.0-m1
 - ✅ 双模式去重引擎（内存 + Redis）
 - ✅ 实时质量监控（1.3M+ 质量日志）
 - ✅ TimescaleDB 15 张表 + 8 个聚合视图
-- ✅ 数据保留策略：7 天详细 + 60 天压缩
+- ✅ 数据保留策略：7 天明细，汇总保留 60 天（覆盖第 8–60 天；不是额外保留 60 天明细）
 - ✅ 17 个行为测试通过
 
 **Phase 2A: FastAPI 后端服务**

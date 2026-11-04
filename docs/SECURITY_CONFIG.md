@@ -1,209 +1,82 @@
-# 安全配置指南
+# 部署与安全配置
 
-## API 认证配置
+## JWT 与必需配置
 
-M2 集成测试版本已启用 HTTP Basic Auth 认证机制，保护所有 API 端点（除 `/health`）。
+控制台通过 `POST /auth/jwt/login` 提交用户名和密码，取得 JWT；业务 HTTP 请求携带
+`Authorization: Bearer <token>`。登录有效期为 24 小时（`API_JWT_TTL_SECONDS=86400`），
+Redis 保存带 TTL 的有效会话，退出会撤销当前会话。WebSocket 首帧认证和关闭码见
+[认证说明](authentication.md)。`/metrics` 同样需要 Bearer 令牌；健康探针不要求登录。
+API 文档默认关闭，只有 `API_DOCS_ENABLED=true` 时开放 `/docs`、`/redoc`、`/openapi.json`。
 
-### 配置步骤
+部署必须配置：
 
-1. **编辑 `.env` 文件**，添加以下配置：
+- `POSTGRES_PASSWORD` 和密码一致的 `DATABASE_URL`，URL 特殊字符需编码。
+- 非空的 `API_AUTH_USERNAME`、独立随机的 `API_AUTH_PASSWORD`、至少 32 字符的 `API_JWT_SECRET`。
+- 生产环境的 `SETTINGS_ENCRYPTION_KEY`，以及实际控制台来源的 `API_CORS_ORIGINS`。
 
-```bash
-# API Authentication (HTTP Basic Auth)
-API_AUTH_ENABLED=true
-API_AUTH_USERNAME=admin
-API_AUTH_PASSWORD=your-secure-password-here
+可分别生成独立的密码与 JWT 密钥：
+
+```sh
+python3 -c "import secrets; print(secrets.token_urlsafe(48)); print(secrets.token_urlsafe(48))"
 ```
 
-2. **设置强密码**
+`backend/config/settings.py` 的认证配置校验由 API 和 collector 共用：
 
-建议使用复杂密码，例如：
-- 至少 16 个字符
-- 包含大小写字母、数字、特殊字符
-- 示例说明：使用独立生成的强随机密码，不要使用文档示例值。
+- 账号和密码都已配置，但签名密钥缺失或不足 32 字符：拒绝启动。
+- 使用已知密码或签名密钥占位值：拒绝启动。
+- 账号或密码为空：可以启动，但登录返回 503，所有业务接口拒绝访问（安全失败）。部署时必须配置，否则控制台无法使用。
 
-3. **重启服务**
+Compose 另行拒绝缺失或为空的数据库密码和连接串。
 
-```bash
-cd /root/SentinelPerp
-docker compose restart api backend
+曾有明文密码进入 Git 历史；若在任何环境使用过，必须更换，不要继续复用。
+不要在日志、文档、前端 `VITE_*` 或版本库中保存真实凭据。
+
+## 网络与 HTTPS
+
+Compose 的 Redis 不发布宿主机端口；数据库只绑定 `127.0.0.1`，API 8000 也只绑定
+`127.0.0.1`；frontend 默认将 8080 绑定所有网卡。数据库仍可由本机进程访问。
+对外必须在 8080 前使用 HTTPS 反向代理，否则密码和令牌会以明文 HTTP 传输。
+
+可使用 Nginx 或 Caddy 在入口终止 TLS，再转发到本机 8080；配置受信任证书、HTTP 到 HTTPS
+跳转，并透传 WebSocket Upgrade/Connection 与正确的 Host 和来源信息，确保浏览器使用 WSS。
+将 `API_CORS_ORIGINS` 配为实际 HTTPS 控制台 Origin（协议、主机、端口），同时供 CORS 和
+WebSocket Origin 检查使用。外部流量应经 TLS 入口，避免直接访问明文 8080。
+
+HTTPS 反向代理与 frontend 部署在同一台机器时，8080 仍在所有网卡上明文开放，
+必须用防火墙限制为只有代理能访问，阻止外部绕过 HTTPS 入口直连。
+Docker 发布的端口通常会绕过 `ufw`，不能只配置 `ufw`；应在云厂商安全组或
+Docker 的 `DOCKER-USER` 链（使用 iptables 后端时）上限制访问，并从外部验证限制生效。
+参见 [Docker 与防火墙](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+及 [DOCKER-USER 规则](https://docs.docker.com/engine/network/firewall-iptables/)。
+
+
+## AI 配置加密与密钥迁移
+
+AI 配置保存到 `AI_SETTINGS_DIR/ai_config.enc`（默认 `/app/settings/ai_config.enc`），
+Compose 将该目录挂载到共享的 `api-settings` 持久卷。保存配置无需重启。
+`backend/config/key_store.py` 的 `_cipher` 优先级为：
+
+1. 存在 `fernet.key` 时使用该文件，即使设置了环境变量也优先使用文件。
+2. 文件不存在且 `SETTINGS_ENCRYPTION_KEY` 非空时使用环境变量。
+3. 两者都没有时自动生成并持久保存 `fernet.key`。
+
+生产环境应在首次保存配置前设置环境变量，生成命令：
+
+```sh
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
----
+将输出保存到受保护的部署环境中，不提交 Git。密文与解密密钥均需安全备份；密钥丢失则
+已保存配置无法解密。不要只备份密文，也不要直接删除或替换仍用于现有密文的密钥。
 
-## 网络配置
+已有 `fernet.key` 的部署仅设置环境变量不会生效。切换前停止所有共享该目录的 API/collector
+进程并备份整个设置目录，确认能使用旧密钥恢复。若环境变量使用原文件的同一个密钥，可在
+受控维护期间配置该值，再将原密钥文件移出活动目录，重启并验证读取；保留受保护备份。
+若要使用不同的新密钥，必须先用旧密钥安全解密，再用新密钥重新加密；当前没有自动轮换工具。
+另一种做法是在备份后移出旧密文和密钥，再用已知的原始 AI 凭据重新保存配置。
+后一做法涉及禁用标记、旧版密文和环境变量回退，应核查整个目录并在维护期间验证 AI 状态。
+切勿让新密钥直接读取旧密文；失败时恢复旧文件及旧环境设置后再启动。
+旧版 Key 的迁移读取另有路径分支，详见 [API 文档](API.md#ai-provider-settings)。
 
-当前配置已开放到公网 (0.0.0.0)：
-
-- **前端**: `0.0.0.0:8080` → 公网可访问
-- **API**: `0.0.0.0:8000` → 公网可访问，**需要认证**
-- **数据库**: `127.0.0.1:5432` → 仅本地访问 ✅
-- **Redis**: 无端口暴露 → 仅 Docker 内部 ✅
-
----
-
-## 访问示例
-
-### 前端访问（无需认证）
-
-```bash
-# 通过公网 IP 访问
-http://<your-server-ip>:8080
-```
-
-### API 访问（需要认证）
-
-#### 使用 curl
-
-```bash
-# 使用 Basic Auth
-curl -u admin:your-password http://<your-server-ip>:8000/api/v1/instruments
-
-# 或使用 Authorization header
-curl -H "Authorization: Basic $(echo -n 'admin:your-password' | base64)" \
-  http://<your-server-ip>:8000/api/v1/instruments
-```
-
-#### 使用浏览器
-
-访问 API 文档时会自动弹出认证对话框：
-```
-http://<your-server-ip>:8000/docs
-```
-
-输入用户名和密码即可。
-
-#### 使用 Python
-
-```python
-import requests
-
-response = requests.get(
-    "http://<your-server-ip>:8000/api/v1/instruments",
-    auth=("admin", "your-password")
-)
-```
-
----
-
-## 前端 API 配置
-
-前端需要配置 API 凭证。编辑 `frontend/.env`：
-
-```bash
-VITE_API_BASE_URL=http://<your-server-ip>:8000
-VITE_API_USERNAME=admin
-VITE_API_PASSWORD=your-password
-```
-
-**注意**：前端环境变量会暴露在浏览器中，因此不应在生产环境使用此方式。生产环境建议使用反向代理 + Session 管理。
-
----
-
-## 安全建议
-
-### 1. 防火墙配置
-
-```bash
-# 只允许特定 IP 访问
-ufw allow from <trusted-ip> to any port 8000
-ufw allow from <trusted-ip> to any port 8080
-
-# 或允许所有（需要强认证）
-ufw allow 8000/tcp
-ufw allow 8080/tcp
-```
-
-### 2. 使用 Nginx 反向代理 + HTTPS
-
-```nginx
-server {
-    listen 443 ssl http2;
-    server_name sentinelperp.example.com;
-
-    ssl_certificate /path/to/cert.pem;
-    ssl_certificate_key /path/to/key.pem;
-
-    # 前端
-    location / {
-        proxy_pass http://localhost:8080;
-    }
-
-    # API
-    location /api {
-        proxy_pass http://localhost:8000;
-        proxy_set_header Authorization $http_authorization;
-        proxy_pass_header Authorization;
-    }
-}
-```
-
-### 3. 定期更换密码
-
-建议每 90 天更换一次 `API_AUTH_PASSWORD`。
-
-### 4. 监控访问日志
-
-```bash
-# 查看 API 访问日志
-docker compose logs -f api | grep -E "(401|403)"
-```
-
-### 5. 禁用认证（仅开发环境）
-
-如果在完全受信任的内网环境，可以禁用认证：
-
-```bash
-API_AUTH_ENABLED=false
-```
-
----
-
-## 故障排除
-
-### 问题 1: 前端无法连接 API
-
-**症状**: 前端报 401 错误
-
-**解决**:
-1. 检查 API 认证配置是否正确
-2. 确认前端环境变量已设置
-3. 查看浏览器 Network 面板，确认 Authorization header
-
-### 问题 2: API 返回 401 Unauthorized
-
-**原因**: 用户名或密码错误
-
-**解决**:
-1. 检查 `.env` 文件中的配置
-2. 确认没有多余的空格或引号
-3. 重启 API 服务
-
-### 问题 3: WebSocket 连接失败
-
-**原因**: WebSocket 也需要认证
-
-**解决**: 前端 WebSocket 连接需要在 URL 中包含认证信息：
-```javascript
-ws://admin:password@<server-ip>:8000/ws/market
-```
-
----
-
-## 状态检查
-
-```bash
-# 检查认证是否启用
-curl -s http://localhost:8000/health | jq
-
-# 测试认证（应返回 401）
-curl -s http://localhost:8000/api/v1/instruments
-# 输出: {"error":{"code":401,"message":"Not authenticated"}}
-
-# 测试认证（应返回数据）
-curl -s -u admin:your-password http://localhost:8000/api/v1/instruments
-```
-
----
-
-**重要**: 完成认证配置后，请删除此文档中的示例密码，并妥善保管实际密码。
+`/metrics` 的令牌同样在 24 小时后失效，匿名 Prometheus 抓取返回 401；长期抓取的令牌管理
+方案尚未确定，不应假设匿名抓取或自动续期可用。

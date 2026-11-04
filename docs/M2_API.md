@@ -34,9 +34,13 @@ docker compose up -d api backend
 
 ## 配置与生命周期
 
-参见 `.env.example`。没有 `OPENAI_API_KEY` 时，特征计算与查询仍可运行；
-创建分析和案例、向量搜索返回 503，机会扫描跳过，不生成模拟结果。
-AI 模型和 Embeddings 模型分别由 `OPENAI_ANALYSIS_MODEL`、`OPENAI_EMBEDDING_MODEL` 配置。
+参见根目录 `.env.example`。所有接口都要求 JWT Bearer 认证，登录有效期为 24 小时。
+没有有效 AI 配置时，特征计算与查询仍可运行，创建分析返回 503。
+AI 设置支持 OpenAI 和 Claude 协议，保存后无需重启；Claude 可分析但不支持本项目的向量接口。
+没有 OpenAI 协议配置时，创建案例、向量搜索返回 503，机会扫描跳过。
+保存配置优先于 `OPENAI_API_KEY` 环境变量回退；删除标记会禁用回退。
+分析使用保存的模型；环境回退模型为 `OPENAI_ANALYSIS_MODEL`，向量模型为 `OPENAI_EMBEDDING_MODEL`。
+加密存储与密钥优先级见 [API 设置说明](API.md#ai-provider-settings)。
 Embeddings 固定为 1536 维；更换模型后旧模型向量不会参与新模型搜索，需重新保存案例。
 
 APScheduler 3.x 在 FastAPI lifespan 启动，UTC 每分钟第 10 秒计算两分钟前的已结束分钟，
@@ -89,7 +93,7 @@ symbol 示例：`BTC-USDT-SWAP`。返回 `MarketFeature1Min[]`，按分钟倒序
 | only_final | false；当前无 final 保证，true 时通常返回空数组 |
 
 ```bash
-curl 'http://localhost:8000/api/features/BTC-USDT-SWAP?limit=60&min_quality=0.7'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/features/BTC-USDT-SWAP?limit=60&min_quality=0.7'
 ```
 
 ## POST /api/analysis/create
@@ -134,7 +138,7 @@ title 长度 1..200；container_id 可选；outcome 为 `success / failure / nul
 
 ## GET /api/cases/search
 
-必填：symbol、start_time、end_time；窗口限制同分析。
+必填：symbol、start_time、end_time；窗口须带时区、整分钟对齐，长度 1 分钟至 24 小时；搜索路由不检查结束时间是否在未来。
 可选：`limit=10`（1..100）、`min_similarity=.7`（0..1）、container_id。
 使用窗口各数值特征的均值形成 `market-window-v1` 规范 JSON，经 OpenAI Embeddings 转为 1536 维向量。
 历史和实时窗口共用同一表示；缺失指标明确为 null。
@@ -174,7 +178,7 @@ matches 包含 case id、symbol、title、similarity、outcome。
 不合法 symbol、无时区时间、窗口范围、UUID 和数值参数返回 422。
 依赖连接错误 / OpenAI API 错误返回 503；队列满 429；未找到记录 404。
 分析开始后发生的模型错误通过任务 failed 状态体现，不改变已返回的 202。
-接口沿用 M1 部署边界；本版本未添加用户身份、权限或多租户隔离。
+接口沿用 M1 部署边界；本版本使用单操作员 JWT 认证，未实现多用户权限或多租户隔离。
 
 ## 测试
 
@@ -195,3 +199,27 @@ TEST_M2_DATABASE_URL=postgresql://... python -m pytest tests/test_m2_integration
 ## GET /api/opportunities/{symbol}
 
 返回单个 Opportunity，matches 解码规则与列表一致；不存在或已过期返回 404，非法 symbol 返回 422。
+
+## 接口状态码对照
+
+下表依据 `backend/api/routes/m2.py`；除 DELETE 外，未特别标注的成功响应为 200。
+全部接口未认证返回 401，认证 Redis 不可用返回 503；参数或请求体校验失败返回 422，
+依赖故障通常返回 503，未处理的其他异常为 500。
+
+| 方法与路径 | 参数或请求体 | 成功 / 路由特有错误 |
+| --- | --- | --- |
+| GET /api/features/{symbol} | symbol；可选 start_time、end_time；limit=1000 (1..10000)、min_quality=0 (0..1)、only_final=false | 200，数组 |
+| POST /api/analysis/create | symbol、start_time、end_time | 202；队列满 429；AI 未配置/停止接收 503；未来结束时间 422 |
+| GET /api/analysis | limit=100 (1..500) | 200，数组 |
+| GET /api/analysis/{task_id} | UUID | 200；不存在 404 |
+| POST /api/cases | task_id UUID、title (1..200)、container_id 可空 UUID、outcome success/failure/null | 201；未配置向量 503；向量超时 504；任务未完成/不存在、缺快照或容器不存在 422 |
+| GET /api/cases/search | 必填 symbol、start_time、end_time；limit=10 (1..100)、min_similarity=0.7 (0..1)、可选 container_id UUID | 200，数组；未配置向量 503；窗口无特征 404；向量超时 504 |
+| POST /api/containers | name (1..100)、description="" (最多 2000) | 201；名称冲突 409 |
+| GET /api/containers | limit=100 (1..1000) | 200，数组 |
+| PUT /api/containers/{container_id} | UUID；请求体同创建（替换） | 200；不存在 404；名称冲突 409 |
+| DELETE /api/containers/{container_id} | UUID | 204，无响应体；不存在 404 |
+| GET /api/opportunities | limit=100 (1..1000)、min_confidence=0 (0..1) | 200，数组；confidence 相同按 symbol 排序 |
+| GET /api/opportunities/{symbol} | symbol | 200；不存在或已过期 404 |
+
+所有 symbol 遵循 `^[A-Z0-9]+-USDT-SWAP$`，最多 80 字符。分析、案例、容器请求体
+拒绝额外字段，评分和标签尚不支持。分析创建检查未来结束时间，搜索只验证窗口长度和分钟对齐。

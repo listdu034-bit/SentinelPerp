@@ -1,6 +1,6 @@
 # SentinelPerp
 
-OKX USDT 永续合约采集基础服务（M1 第一阶段），Python 3.12。
+OKX USDT 永续合约数据平台，包含实时采集、REST/WebSocket API、React 控制台，以及 M2 特征计算、AI 分析、案例搜索和机会发现。后端使用 Python 3.12。
 
 ## 启动
 
@@ -17,7 +17,7 @@ docker compose logs -f backend
 
 TimescaleDB 使用 PostgreSQL 15，首次空数据卷启动时执行
 `scripts/init_db.sql`。已有数据卷不会再次运行初始化脚本；升级 schema 应通过显式迁移完成。
-Redis 和数据库端口仅绑定本机。后端当前运行 collector，API/UI 留待后续阶段。
+Redis 仅在 Docker 网络内访问，不发布宿主机端口；数据库端口绑定本机，API 8000 也只绑定本机，控制台默认通过对外的 8080 端口提供同源代理。`backend` 负责采集，`api` 提供 API 与 M2，`frontend` 提供控制台。
 停止服务使用 `docker compose down`，不带 `-v` 以保留数据库。
 
 本地开发：
@@ -28,7 +28,7 @@ python3.12 -m venv .venv
 pip install -r requirements-dev.txt
 # Cryptofeed/yapic.json 可能需要 C/C++ 编译器；Docker 构建已包含。
 docker compose up -d timescaledb redis
-# 将 .env 的 DATABASE_URL / REDIS_URL 主机改为 localhost
+# 将 DATABASE_URL 主机改为 localhost；Redis 无宿主机端口，需另行提供本地 Redis 并设置 REDIS_URL
 python -m backend.collector
 ```
 
@@ -63,8 +63,8 @@ python -m backend.collector
 `funding_daily`、`liquidations_daily` 保留 60 天（形成第 8–60 天压缩汇总层）。
 这些视图独立从明细聚合，刷新最近 6 天，避免刷新已删除源区间导致历史聚合消失。
 
-L4 的 `market_features_1m`（60 天）及永久特征聚合属于后续特征阶段，当前没有占位特征表
-或计算器。不要把 P0 的 7 天明细策略直接应用到将来的 L4 表。
+M2 已实现 L4 特征计算器：`market_features_1m` 保留 60 天，
+`market_features_5m/1h/1d` 连续聚合永久保留。不要将 P0 的 7 天策略应用于 L4。
 保留天数是 SQL schema 策略，修改需显式数据库迁移；其余运行参数参见 `.env.example`。
 
 ## 验证
@@ -107,7 +107,8 @@ Ant Design Charts 和 Lightweight Charts 4。HTTP 查询共享缓存，10 秒内
 每 30 秒自动刷新，失败最多重试 2 次（除 429 外的 4xx 不重试）。切回窗口自动校验。
 
 页面：`/status` 系统统计与采集表；`/rankings` 24h 榜单；
-`/markets/BTC-USDT-SWAP` K 线（1m/5m/1h/1d）；`/quality` 事件统计和服务端分页日志。
+`/markets/BTC-USDT-SWAP` K 线（1m/5m/1h/1d）；`/quality` 事件统计和服务端分页日志；
+`/feature-analysis` 特征分析；`/opportunities` 机会发现；`/settings` AI 设置。
 时间标签使用浏览器本地时间，K 线使用 UTC。统计图使用全部历史质量日志，
 系统质量评分使用后端 24h 窗口；两者口径不同。
 
@@ -170,29 +171,21 @@ CONSOLE_TEST_URL=http://127.0.0.1:5184 npm run test:integration --prefix fronten
 ## M2 后端：特征识别与机会发现
 
 M2 的数据库升级、环境配置、特征算法、异步分析、案例搜索、容器管理和机会 API
-详见 [M2 API 与运行指南](docs/M2_API.md)。交互接口文档位于 `/docs`。
+详见 [M2 API 与运行指南](docs/M2_API.md)。设置 `API_DOCS_ENABLED=true` 后可访问 `/docs`（默认关闭）。
 已有 M1 数据卷须手动执行 `scripts/migrate_m2.sql`，并使用含 pgvector 的数据库镜像。
 
-### 前端配置 OpenAI API Key
+### AI 设置
 
-登录后在“设置”（`/settings`）输入 `sk-` 开头的 Key。保存后自动验证
-OpenAI 分析模型访问权限，也可单独测试输入的 Key 或已保存的 Key。
-测试不会执行收费的分析请求；实际分析及向量调用仍需要模型权限和账户额度。
+登录后在 `/settings` 选择 OpenAI 或 Claude 协议，填写 API Key、Base URL 和模型。
+接口为 `/api/settings/ai-config`，支持状态查询、保存、删除、模型列表和连接测试。
+保存后后续分析请求直接使用新配置，无需重启；连接测试会发送少量生成请求，可能计费。
+Claude 支持分析，案例向量和机会扫描需要 OpenAI 协议的 Embeddings。
+接口、加密文件和环境变量回退规则见 [API 文档](docs/API.md#ai-provider-settings)。
 
-部署前设置 `SETTINGS_ENCRYPTION_KEY`，使用下面命令生成 Fernet 主密钥：
+### 部署与安全
 
-```sh
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-主密钥仅放入后端环境变量/受保护的 `.env`，不得提交到 Git。Key 以 Fernet
-认证加密保存在 `OPENAI_KEY_FILE`（默认 `data/openai-key.enc`），采用 0600
-权限和原子替换。Docker Compose 为 API 服务挂载独立持久卷。备份密文时也要
-安全保管主密钥；不要更换或遗失主密钥。
-
-保存或删除后重启 API 服务（Compose：`docker compose restart api`），才会应用到
-分析和向量服务。尚未保存过页面配置时回退到 `OPENAI_API_KEY`；删除会保存加密的
-禁用标记，重启后不会回退到环境变量 Key。状态接口区分已保存配置和当前运行中的
-AI 启用状态。生产环境必须通过 HTTPS 反向代理访问，禁止记录请求体或完整 Key。
-接口均需要登录：`POST/DELETE /api/settings/openai-key`、
-`GET /api/settings/openai-key/status`、`POST /api/settings/openai-key/test`。
+部署必须设置数据库密码及匹配的 `DATABASE_URL`，配置 `API_AUTH_USERNAME`、独立的
+`API_AUTH_PASSWORD` 和至少 32 字符的 `API_JWT_SECRET`；登录有效期为 24 小时。
+生产环境在首次保存 AI 配置前设置 `SETTINGS_ENCRYPTION_KEY`，对外必须使用 HTTPS/WSS。
+`API_DOCS_ENABLED` 默认关闭。启动校验的边界、密钥优先级及迁移风险见
+[安全配置](docs/SECURITY_CONFIG.md)。

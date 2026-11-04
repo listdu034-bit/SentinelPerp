@@ -14,7 +14,11 @@ Prometheus scrapes `GET /metrics` (request totals, latency, in-progress requests
 error rates can be calculated from status-labelled totals). `GET /health` is
 liveness; `GET /health/detailed` returns 503 when either dependency is unhealthy.
 Startup requires both dependencies; shutdown closes pools and subscriptions.
-No authentication is enabled. Compose binds the API to loopback by default.
+Business endpoints require JWT Bearer authentication; see [authentication](authentication.md).
+Compose binds API 8000 and PostgreSQL to loopback, publishes frontend 8080 externally,
+and does not publish Redis. Public access must use an HTTPS/WSS proxy in front of 8080.
+`/metrics` requires a Bearer token, which expires after 24 hours. Anonymous Prometheus
+scrapes return 401; the long-term scrape authentication scheme is not yet decided.
 
 For local development set DATABASE_URL/REDIS_URL to host-accessible addresses:
 
@@ -23,15 +27,17 @@ pip install -r requirements-dev.txt
 uvicorn backend.api.main:app --reload
 ```
 
-`API_CORS_ORIGINS` is a JSON array, default `["http://localhost:3000"]`.
+`API_CORS_ORIGINS` is a JSON array, default `["http://localhost:3000","http://localhost:5173","http://localhost:8080"]`
+in Settings; `.env.example` additionally includes the 127.0.0.1 development origins.
 WebSocket browser origins use the same allowlist. No-Origin native clients are
-supported. CORS permits GET plus preflight. HTTP requests are limited to 100 per
+supported. CORS allows GET, POST, PUT and DELETE with preflight, credentials and all headers. HTTP requests are limited to 100 per
 minute per client IP per API process using slowapi; excess requests return 429.
 Only trust forwarded client IP headers from a configured, trusted reverse proxy.
 
 ## REST conventions
 
-All histories return the fastapi-pagination envelope:
+The `/api/v1` paginated histories return the fastapi-pagination envelope
+(M2 collections instead return arrays; see [M2 API](M2_API.md)):
 
 ```json
 {"items": [], "total": 0, "page": 1, "size": 50, "pages": 0}
@@ -46,15 +52,15 @@ values are JSON numbers and timestamps are ISO 8601. Quality logs originate
 from OKX and expose that exchange default because storage has no exchange column.
 
 ```sh
-curl 'http://localhost:8000/api/v1/instruments?symbol=BTC&page=1&size=50'
-curl 'http://localhost:8000/api/v1/trades/BTC-USDT-SWAP?limit=100&start_time=2026-11-01T00:00:00Z'
-curl 'http://localhost:8000/api/v1/candles/BTC-USDT-SWAP?interval=1h'
-curl 'http://localhost:8000/api/v1/funding/BTC-USDT-SWAP'
-curl 'http://localhost:8000/api/v1/open-interest/BTC-USDT-SWAP'
-curl 'http://localhost:8000/api/v1/liquidations/BTC-USDT-SWAP?side=sell'
-curl 'http://localhost:8000/api/v1/quality/logs?symbol=BTC-USDT-SWAP&severity=error&issue_type=gap'
-curl 'http://localhost:8000/api/v1/quality/summary'
-curl 'http://localhost:8000/api/v1/status'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/instruments?symbol=BTC&page=1&size=50'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/trades/BTC-USDT-SWAP?limit=100&start_time=2026-11-01T00:00:00Z'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/candles/BTC-USDT-SWAP?interval=1h'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/funding/BTC-USDT-SWAP'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/open-interest/BTC-USDT-SWAP'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/liquidations/BTC-USDT-SWAP?side=sell'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/quality/logs?symbol=BTC-USDT-SWAP&severity=error&issue_type=gap'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/quality/summary'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/status'
 ```
 
 `instruments` is the active OKX linear USDT perpetual catalog obtained through
@@ -80,6 +86,27 @@ Error bodies use `{"error":{"code":422,"message":"..."}}`; validation errors
 also include field locations. Internal errors and connection credentials are
 not exposed. slowapi's 429 response uses its native error message format.
 
+## Market rankings
+
+`GET /api/v1/market` and `GET /api/v1/market/snapshot` are aliases handled by
+one function. Both require a Bearer token and return 200 with a 24-hour market
+ranking snapshot, without pagination or query parameters:
+
+```sh
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/market'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/market/snapshot'
+```
+
+The response contains `type: "market"`, `time`, `gainers`, `losers` and `status`.
+Each ranking entry contains `symbol`, `change_percent` and `ranking` (`gainer`
+or `loser`). Each side includes up to 20 symbols, ordered by percentage change
+(descending for gainers, ascending for losers), with symbol as the tie breaker.
+Changes use the first observed open and last close of raw 1m candles within the
+last 24 hours: `100 * (last_close / first_open - 1)`. These are observed candle
+changes rather than exchange ticker changes; incomplete histories cover partial
+windows. With no qualifying candles both arrays are empty. Rankings are cached
+for 30 seconds; `status` is obtained through the system status helper on each request.
+
 ## Live WebSockets
 
 Trades: `/ws/trades/BTC-USDT-SWAP,ETH-USDT-SWAP` (maximum 50 distinct symbols).
@@ -97,6 +124,7 @@ ticker 24h changes; short histories represent partial windows.
 
 ```js
 const socket = new WebSocket('ws://localhost:8000/ws/trades/BTC-USDT-SWAP');
+socket.onopen = () => socket.send(JSON.stringify({type: 'authenticate', token: '<access_token>'}));
 socket.onmessage = ({data}) => {
   const event = JSON.parse(data);
   if (event.type === 'ping') socket.send(JSON.stringify({type: 'pong'}));
@@ -108,6 +136,9 @@ The server sends an application ping every 30 seconds and requires pong within
 10 seconds. Client pings also receive pong. Slow sends time out after 10 seconds.
 Disconnects cancel producers and release subscriptions. Redis outages emit
 `reconnecting` and trigger resubscription; missed data must be fetched by REST.
+Authenticate within 5 seconds of connection. Close code 1008 means authentication
+failed: stop reconnecting with that token. Code 1013 means authentication is
+temporarily unavailable and can be retried (see [authentication](authentication.md)).
 Clients should reconnect with exponential backoff after transport disconnects,
 resubscribe, and backfill REST from their last observed timestamp, deduplicating
 by exchange/symbol/trade_id/time. The server cannot reconnect a closed client.
@@ -163,16 +194,30 @@ configuration; a successful save applies to subsequent analysis requests.
   a predefined list with `source: "predefined"`; custom model IDs remain usable.
 
 Configuration JSON is Fernet encrypted at `/app/settings/ai_config.enc`.
-`AI_SETTINGS_DIR` overrides the directory. Keep `fernet.key` private and back it
+`AI_SETTINGS_DIR` overrides the directory. `_cipher` uses an existing `fernet.key` before `SETTINGS_ENCRYPTION_KEY`;
+without the file it uses a nonempty environment key, otherwise it generates `fernet.key`.
+Set the environment key before the first production save. Merely setting it on a
+deployment with `fernet.key` does not switch keys. Keep the effective key private and back it
 up with the encrypted file; Docker Compose shares a persistent `api-settings`
-volume. A legacy `openai_key.enc` encrypted with the same `fernet.key` is migrated
-on first read; the legacy file is removed only after the new file is saved.
+volume. Legacy candidates are `OPENAI_KEY_FILE`, `AI_SETTINGS_DIR/openai_key.enc`, and
+`AI_SETTINGS_DIR/openai-key.enc`. On legacy reads a nonempty environment key is
+used directly, otherwise `_cipher` is used; this differs from the active-config
+file-first precedence. Migration removes legacy files after saving the new file.
+Do not change keys blindly; see [migration steps and risks](SECURITY_CONFIG.md#ai-配置加密与密钥迁移).
 `OPENAI_API_KEY` remains a fallback when no file or deletion marker exists.
 Claude supports analysis but does not provide the embedding endpoint used by
 case storage and similarity search; those features require OpenAI protocol.
 
-Existing deployments using `SETTINGS_ENCRYPTION_KEY` and `OPENAI_KEY_FILE`
-continue to use their environment encryption key. Migration also recognizes
+Legacy reads with `SETTINGS_ENCRYPTION_KEY` use that environment key; after migration,
+active configuration reads follow the file-first `_cipher` priority above. Migration also recognizes
 `openai-key.enc`, including the existing `api-settings` Compose volume. An
 encrypted empty legacy key migrates to a persistent disabled marker. The
 `load_openai_key` startup entry point remains available during integration.
+
+AI settings success codes are 200 except DELETE (204). Invalid bodies return 422;
+GET models without saved/effective configuration returns 400. Connection-test
+HTTP errors and timeouts return 502. Model-list fetch errors return 200 with
+fallback models and a warning. All settings routes require authentication.
+Keys must contain 8–4096 printable non-whitespace ASCII characters; model names
+are nonempty, at most 200 characters. Base URLs accept HTTP(S) without credentials,
+query or fragment; production provider connections should use HTTPS.

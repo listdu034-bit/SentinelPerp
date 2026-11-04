@@ -1,3 +1,10 @@
+> 状态说明：这是设计或规划阶段的文档（发布记录按历史材料保留），部分内容可能与当前实现不同。接口和部署以 [README](../README.md)、[API](API.md)、[M2 API](M2_API.md)、[认证](authentication.md)、[安全配置](SECURITY_CONFIG.md) 和代码为准。下文代码示例为历史设计，不能直接作为当前迁移或部署脚本执行。
+
+## 与实现的主要差异
+
+当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
+原始七张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+
 # SentinelPerp 开发文档
 
 ## 目录
@@ -1017,6 +1024,8 @@ volumes:
 
 ### 数据库迁移
 
+下列 SQL 是已被取代的历史示例，含旧的 3 天明细策略；当前 `scripts/init_db.sql` 的七张 P0 表保留 7 天，P0 汇总保留 60 天，请勿执行这里的旧脚本。
+
 ```sql
 -- scripts/init_db.sql
 
@@ -1042,6 +1051,11 @@ SELECT create_hypertable('trades', 'time');
 CREATE INDEX idx_trades_symbol_time ON trades (symbol, time DESC);
 CREATE INDEX idx_trades_trade_id ON trades (trade_id);
 
+```
+
+下列 3 天策略已被取代：当前 `scripts/init_db.sql` 中 `trades` 明细实际保留 7 天。
+
+```sql
 -- 设置数据保留策略（3 天详细数据）
 SELECT add_retention_policy('trades', INTERVAL '3 days');
 

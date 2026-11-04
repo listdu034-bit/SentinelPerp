@@ -19,7 +19,13 @@ API_JWT_TTL_SECONDS=86400
 
 用 `python3 -c "import secrets; print(secrets.token_urlsafe(48))"` 生成独立签名密钥。
 所有 API 实例必须使用同一密钥和 Redis。修改配置后重启 API。
-未配置账号密码时登录返回 503，业务 API 仍拒绝匿名访问；配置账号密码时必须同时配置至少 32 字符签名密钥。
+部署时必须配置账号、密码和至少 32 字符签名密钥，否则控制台无法使用。认证配置行为如下：
+
+- 账号密码都已配置，但签名密钥缺失或不足 32 字符：API 和 collector 拒绝启动。
+- 使用已知密码或签名密钥占位值：API 和 collector 拒绝启动。
+- 账号或密码为空：服务可以启动，但登录返回 503，所有业务接口拒绝访问（安全失败）。
+
+详见 [安全配置](SECURITY_CONFIG.md)。
 Docker Compose 已使用 `env_file: .env`，本地从仓库根目录运行 uvicorn。
 安装 `requirements-dev.txt` 后运行 `uvicorn backend.api.main:app`；前端执行 `npm ci && npm run dev`。
 生产使用 HTTPS/WSS；`API_CORS_ORIGINS` 应仅包含实际控制台来源。
@@ -35,8 +41,13 @@ Docker Compose 已使用 `env_file: .env`，本地从仓库根目录运行 uvico
   `{"type":"authenticate","token":"<access_token>"}`，随后才发送业务数据；认证失败关闭码为 1008。
   已连接会话每 2 秒检查到期和撤销。令牌不放入 WebSocket URL。
 
+关闭码 1008 表示认证失败；前端停止使用被拒绝的令牌重连，新登录取得新令牌后恢复。
+1013 表示认证服务暂不可用，可重试；前端保留令牌并指数退避重连（1 秒起、最多 30 秒，无次数上限）。
+登录有效期为 24 小时（86400 秒），无自动续期。
+
 JWT 使用固定 HS256 算法并验证 issuer、audience、subject、expiry、jti。
-Redis 使用带 TTL 的有效会话表；退出、Redis 重启或键淘汰后，旧 JWT 均无法继续访问。
+Redis 使用带 TTL 的有效会话表；退出、Redis 数据丢失或会话键淘汰后，相应旧 JWT 无法继续访问。
+Redis 正常重启且保留会话数据时，未过期的令牌仍然有效；重启本身不会撤销令牌。
 Redis 不可用时认证失败关闭，不降级为匿名访问。每个来源登录限速 5 次/分钟（当前限速器按 API 进程计数）。
 令牌存储在当前标签页 sessionStorage；刷新后通过 `/users/me` 恢复，关闭标签页结束本地会话。
 退出必须服务端成功才清除本地会话，失败会显示重试提示。
@@ -66,5 +77,5 @@ npm run build
 这些变量必须指向隔离的测试服务。
 
 依赖审计：新增 ProLayout 传递依赖的高危公告已通过覆盖 path-to-regexp 8.4+ 修复。
-原有 React Router 6 仍有两项中危审计记录，修复需迁移至 7.18+；本任务未作路由器大版本迁移。
+原有 React Router 6 仍有两项中危审计记录，修复需迁移至 7.18+；当前仍使用 v6。
 应用没有 SSR hydration，登录回跳仅接受本应用内且不含反斜杠的相对路径。
