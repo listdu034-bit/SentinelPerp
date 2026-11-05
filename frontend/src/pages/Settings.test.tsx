@@ -6,7 +6,7 @@ import { ConfigProvider } from "antd";
 import MockAdapter from "axios-mock-adapter";
 import Settings from "./Settings";
 import { authHttp } from "../auth";
-vi.mock("@ant-design/icons", () => ({ ApiOutlined: () => null, ReloadOutlined: () => null, SaveOutlined: () => null }));
+vi.mock("@ant-design/icons", () => ({ ApiOutlined: () => null, ReloadOutlined: () => null, SaveOutlined: () => null, CheckCircleOutlined:()=>null,ClockCircleOutlined:()=>null,ExclamationCircleFilled:()=>null,WarningOutlined:()=>null }));
 vi.setConfig({ testTimeout: 120000 });
 configure({ asyncUtilTimeout: 15000, defaultHidden: true });
 beforeAll(() => {
@@ -53,6 +53,11 @@ it("switches protocols, restores defaults, saves and tests a custom model", asyn
     expect(await screen.findByText("模拟连接成功")).toBeTruthy();
     mock.onDelete("/api/settings/ai-config").reply(204);
     fireEvent.click(screen.getByRole("button", { name: "删除配置" }));
+    expect(mock.history.delete).toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button',{name:/^取\s*消$/}));
+    expect(mock.history.delete).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button',{name:'删除配置'}));
+    fireEvent.click(await screen.findByRole('button',{name:'确认删除'}));
     expect(await screen.findByText("配置已删除，AI 分析已停用。")).toBeTruthy();
 });
 it("shows fallback model warning and keeps manual input available", async () => {

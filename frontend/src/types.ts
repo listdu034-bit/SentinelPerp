@@ -61,6 +61,8 @@ export interface QualitySummary {
   by_issue_type: Record<string, number>;
 }
 export interface MarketRow {
+  last_price: number | null;
+  volume_24h: number | null;
   symbol: string;
   change_percent: number | null;
   ranking: "gainer" | "loser";

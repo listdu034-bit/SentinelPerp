@@ -109,7 +109,7 @@ Ant Design Charts 和 Lightweight Charts 4。HTTP 查询共享缓存，10 秒内
 页面：`/status` 系统统计与采集表；`/rankings` 24h 榜单；
 `/markets/BTC-USDT-SWAP` K 线（1m/5m/1h/1d）；`/quality` 事件统计和服务端分页日志；
 `/feature-analysis` 特征分析；`/opportunities` 机会发现；`/settings` AI 设置。
-时间标签使用浏览器本地时间，K 线使用 UTC。统计图使用全部历史质量日志，
+所有界面时间（包括 K 线坐标轴与十字线）使用浏览器本地时间，原始数据时间不变。统计图使用全部历史质量日志，
 系统质量评分使用后端 24h 窗口；两者口径不同。
 
 API 契约对照第二阶段后端 `backend/api/schemas.py`：

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import MockAdapter from "axios-mock-adapter";
 import App from "./App";
 import { http } from "./api";
 import { authHttp } from "./auth";
+import { m2Http } from "./m2";
 import { getToken, setToken } from "./session";
 vi.mock("./market", () => ({
   useMarket: () => ({
@@ -19,12 +20,13 @@ vi.mock("./market", () => ({
     },
   }),
 }));
-vi.mock("@ant-design/charts", () => ({ Column: () => <div>质量统计图</div> }));
+vi.mock("@ant-design/charts", () => ({ Bar: () => <div>质量统计图</div> }));
+let viewportWidth = 1440;
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
     writable: true,
-    value: vi.fn().mockImplementation(() => ({
-      matches: false,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('min-width') ? viewportWidth >= Number(query.match(/min-width:\s*(\d+)/)?.[1]) : query.includes('max-width') ? viewportWidth <= Number(query.match(/max-width:\s*(\d+)/)?.[1]) : false,
       addListener: vi.fn(),
       removeListener: vi.fn(),
       addEventListener: vi.fn(),
@@ -40,9 +42,14 @@ beforeAll(() => {
   window.getComputedStyle = (element) => original(element);
 });
 let authMock: MockAdapter;
+let featureMock: MockAdapter;
 beforeEach(() => {
+  viewportWidth = 1440;
   setToken("test-token");
   authMock = new MockAdapter(authHttp);
+  featureMock = new MockAdapter(m2Http);
+  featureMock.onGet("/analysis").reply(200, []);
+  featureMock.onGet("/features/BTC-USDT-SWAP").reply(200, []);
   authMock.onGet("/users/me").reply(200, {
     username: "operator",
     expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -51,6 +58,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   authMock.restore();
+  featureMock.restore();
   setToken(null);
 });
 function renderRoute(path: string) {
@@ -140,6 +148,8 @@ it.each([
           { timeout: 15000 },
         ),
       ).toBeTruthy();
+      // The heading now belongs to the persistent header; wait for lazy page content.
+      await act(async () => { await vi.dynamicImportSettled(); });
       if (path === "/rankings")
         expect(
           await screen.findByRole(
@@ -247,7 +257,30 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
   });
   await screen.findByText("sk-***aaa");
   fireEvent.click(screen.getByRole("button", { name: "删除配置" }));
+  expect(authMock.history.delete).toHaveLength(0);
+  fireEvent.click(await screen.findByRole('button', {name:'确认删除'}));
   await screen.findByText("配置已删除，AI 分析已停用。");
   expect(authMock.history.delete).toHaveLength(1);
   client.clear();
 }, 60000);
+
+it('places mobile navigation and account in a drawer and closes it after navigation', async () => {
+  viewportWidth = 390;
+  const mock = new MockAdapter(http);
+  mock.onGet('/quality/summary').reply(200, {by_symbol:{},by_issue_type:{}});
+  mock.onGet('/quality/logs').reply(200, {items:[],total:0});
+  const client = renderRoute('/rankings');
+  try {
+    const menu = await screen.findByRole('button', {name:'打开导航菜单'});
+    const header = screen.getByRole('banner');
+    expect(within(header).queryByText('operator')).toBeNull();
+    expect(within(header).queryByRole('button', {name:'退出登录'})).toBeNull();
+    fireEvent.click(menu);
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText('operator')).toBeTruthy();
+    expect(within(drawer).getByRole('button', {name:'退出登录'})).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole('link', {name:'数据质量'}));
+    expect(await screen.findByRole('heading', {name:'数据质量',level:1})).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  } finally { client.clear(); mock.restore(); }
+}, 30000);

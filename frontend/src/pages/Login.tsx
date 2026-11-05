@@ -4,6 +4,7 @@ import { LockOutlined, SafetyCertificateOutlined, UserOutlined } from "@ant-desi
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
 import { errorMessage } from "../api";
+import StatusTag from '../components/StatusTag';
 
 export default function Login() {
   const { user, login } = useAuth();
@@ -44,7 +45,7 @@ export default function Login() {
             }
           }}
         >
-          {error && <Alert type="error" showIcon message={error} className="login-error" />}
+          {error && <Alert type="warning" showIcon message={<><StatusTag value="error"/> {error}</>} className="login-error" />}
           <Form.Item name="username" label="用户名" rules={[{ required: true, message: "请输入用户名" }]}>
             <Input prefix={<UserOutlined />} autoComplete="username" placeholder="请输入用户名" />
           </Form.Item>

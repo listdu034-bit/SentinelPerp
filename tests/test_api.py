@@ -292,7 +292,20 @@ async def test_market_top_twenty():
     db = SimpleNamespace(
         fetch=AsyncMock(
             return_value=[
-                {"symbol": "BTC-USDT-SWAP", "change_percent": 5, "ranking": "gainer"}
+                {
+                    "symbol": "BTC-USDT-SWAP",
+                    "change_percent": 5,
+                    "ranking": "gainer",
+                    "last_price": 70204.6,
+                    "volume_24h": 4443.8,
+                },
+                {
+                    "symbol": "ETH-USDT-SWAP",
+                    "change_percent": None,
+                    "ranking": "loser",
+                    "last_price": None,
+                    "volume_24h": None,
+                },
             ]
         )
     )
@@ -310,9 +323,18 @@ async def test_market_top_twenty():
     )
     result = await market_snapshot(db, redis)
     assert result["gainers"][0]["change_percent"] == 5
+    assert result["gainers"][0]["last_price"] == 70204.6
+    assert result["gainers"][0]["volume_24h"] == 4443.8
+    assert result["losers"][0]["last_price"] is None
+    assert result["losers"][0]["volume_24h"] is None
+    assert result["losers"][0]["change_percent"] is None
+    assert redis.get.call_args_list[0].args == ("api:market:v4",)
+    assert redis.set.call_args.args[0] == "api:market:v4"
     sql = db.fetch.call_args.args[0]
     assert sql.count("LIMIT 20") == 2
     assert "interval '24 hours'" in sql
+    assert "last(close,time) AS last_price" in sql
+    assert "sum(volume) AS volume_24h" in sql
     assert db.fetch.call_args.kwargs["timeout"] == 5
 
 

@@ -88,8 +88,8 @@ async def market(db=Depends(get_db), redis=Depends(get_redis)):
 
 
 async def market_snapshot(db, redis):
-    """Rank observed 24h candle open-to-close changes; return both tails."""
-    cached = await redis.get("api:market:v3")
+    """Rank 24h changes with latest close and volume in contracts (not USD)."""
+    cached = await redis.get("api:market:v4")
     if cached:
         snapshot = json.loads(cached)
         snapshot["status"] = (await system_status(db, redis)).model_dump(mode="json")
@@ -100,7 +100,8 @@ async def market_snapshot(db, redis):
         rows = await db.fetch(
             "WITH changes AS (SELECT symbol, "
             "100 * (last(close,time) / NULLIF(first(open,time),0) - 1) "
-            "AS change_percent "
+            "AS change_percent, last(close,time) AS last_price, "
+            "sum(volume) AS volume_24h "
             "FROM candles WHERE interval='1m' AND time >= now() - interval '24 hours' "
             "GROUP BY symbol HAVING first(open,time) > 0) "
             "(SELECT *, 'gainer' AS ranking FROM changes "
@@ -114,17 +115,29 @@ async def market_snapshot(db, redis):
         "type": "market",
         "time": datetime.now(timezone.utc).isoformat(),
         "gainers": [
-            {**dict(r), "change_percent": float(r["change_percent"])}
+            {
+                **dict(r),
+                **{
+                    key: float(r[key]) if r[key] is not None else None
+                    for key in ("change_percent", "last_price", "volume_24h")
+                },
+            }
             for r in rows
             if r["ranking"] == "gainer"
         ],
         "losers": [
-            {**dict(r), "change_percent": float(r["change_percent"])}
+            {
+                **dict(r),
+                **{
+                    key: float(r[key]) if r[key] is not None else None
+                    for key in ("change_percent", "last_price", "volume_24h")
+                },
+            }
             for r in rows
             if r["ranking"] == "loser"
         ],
         "status": (await system_status(db, redis)).model_dump(mode="json"),
     }
 
-    await redis.set("api:market:v3", json.dumps(snapshot, default=str), ex=30)
+    await redis.set("api:market:v4", json.dumps(snapshot, default=str), ex=30)
     return snapshot

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -15,8 +15,10 @@ import {
   Timeline,
   Typography,
   message,
+  Skeleton,
 } from "antd";
-import { errorMessage } from "../api";
+import { errorMessage, get } from "../api";
+import type {CandleResponse, Page} from '../types';
 import {
   demoMode,
   saveCase,
@@ -25,7 +27,12 @@ import {
   type Analysis,
   type SaveCase,
 } from "../m2";
-import { timestamp } from "../format";
+import { shortTime } from "../format";
+import { phaseLabel, turningLabel } from '../labels';
+import {translateBackendError} from '../errorMessages';
+import CandleChart from '../components/CandleChart';
+import ContractName from '../components/ContractName';
+import StatusTag from '../components/StatusTag';
 import QueryNotice from "../components/QueryNotice";
 import AnalysisProgress from "../components/AnalysisProgress";
 import M2Notice from "../components/M2Notice";
@@ -45,51 +52,48 @@ export default function FeatureAnalysis() {
     onError: (error) => void feedback.error(errorMessage(error)),
   });
   const task = detail.data;
+  const candles = useQuery({queryKey:['analysis-candles',id,task?.start_time,task?.end_time],enabled:!!task?.result,
+    queryFn:({signal})=>get<Page<CandleResponse>>(`/candles/${encodeURIComponent(task!.symbol)}`,signal,{interval:'5m',size:500,start_time:task!.start_time,end_time:task!.end_time})});
   return (
     <>
       {context}
-      <Typography.Title level={2}>特征分析</Typography.Title>
       <M2Notice />
       <QueryNotice query={list} />
-      <Card title="分析任务">
+      <div className="analysis-layout"><section className="panel"><h2 className="panel-heading">分析任务</h2>
+        {list.isPending ? <Skeleton active/> :
         <Table<Analysis>
+          size="small"
           rowKey="id"
-          loading={list.isPending}
           dataSource={list.data || []}
-          scroll={{ x: 700 }}
-          pagination={{ pageSize: 10 }}
+          scroll={{ x: 410 }}
+          rowClassName={row => row.id === id ? 'selected-row' : ''}
+          onRow={row => ({onClick:()=>setParams(previous=>{const next=new URLSearchParams(previous);next.set('id',row.id);return next;}),tabIndex:0,onKeyDown:event=>{if(event.target===event.currentTarget && (event.key==='Enter'||event.key===' ')){event.preventDefault();setParams(previous=>{const next=new URLSearchParams(previous);next.set('id',row.id);return next;});}}})}
+          locale={{emptyText:'暂无分析任务，请到涨跌幅榜单添加合约分析'}}
+          pagination={{ pageSize: 10, hideOnSinglePage:true }}
           columns={[
-            { title: "合约", dataIndex: "symbol" },
+            { title: "合约", dataIndex: "symbol",render:symbol=><ContractName symbol={symbol} compactOnMobile/> },
             { title: "窗口", dataIndex: "timeframe" },
-            { title: "创建时间", dataIndex: "created_at", render: timestamp },
             {
-              title: "分析进度",
+              title: "状态",
               render: (_, row) => <AnalysisProgress task={row} />,
             },
-            {
-              title: "操作",
-              render: (_, row) => (
-                <Button onClick={() => setParams({ id: row.id })}>
-                  查看分析
-                </Button>
-              ),
-            },
+            { title: "创建时间（本地）", dataIndex: "created_at", render: value=>shortTime(value) },
           ]}
-        />
-      </Card>
+        />}
+      </section><section className="analysis-detail">
       {id ? (
-        <Space direction="vertical" style={{ width: "100%", marginTop: 16 }}>
+        <Space direction="vertical" style={{ width: "100%" }}>
           <QueryNotice query={detail} />
           <Card
             title={task ? `${task.symbol} · AI 分析结果` : "AI 分析结果"}
-            loading={detail.isPending}
           >
+            {detail.isPending && <Skeleton active/>}
             {task && <AnalysisProgress task={task} />}
             {task?.status === "failed" && (
               <Alert
-                type="error"
+                type="warning"
                 showIcon
-                message={task.error || "分析失败，请从榜单重新提交"}
+                message={<>{translateBackendError(task.error || "分析失败")}；请到榜单重新提交分析。</>}
               />
             )}
             {task?.result ? (
@@ -97,26 +101,23 @@ export default function FeatureAnalysis() {
                 <Typography.Paragraph style={{ marginTop: 16 }}>
                   {task.result.summary}
                 </Typography.Paragraph>
+                <QueryNotice query={candles}/>
+                {candles.isPending ? <Skeleton active/> : candles.data?.items.length ? <CandleChart rows={candles.data.items} phases={task.result.phases}/> : <Empty description="暂无 K 线数据，请稍后刷新；阶段分析仍可查看"/>}
                 <Typography.Title level={4}>市场阶段</Typography.Title>
                 <Timeline
                   items={task.result.phases.map((phase) => ({
                     children: (
-                      <>
-                        <strong>{phase.stage}</strong>
-                        <p>
-                          {timestamp(phase.start_time)} —{" "}
-                          {timestamp(phase.end_time)}
-                        </p>
+                      <div className="phase-entry">
+                        <div className="phase-meta"><StatusTag value={phase.stage} label={phaseLabel(phase.stage)}/><span>{shortTime(phase.start_time)} — {shortTime(phase.end_time)}</span><span>置信度：{phase.confidence == null ? '—' : `${Math.round(phase.confidence*100)}%`}</span></div>
                         <p>{phase.description}</p>
-                      </>
+                      </div>
                     ),
                   }))}
                 />
                 <Typography.Title level={4}>关键转折点</Typography.Title>
                 <Timeline
                   items={task.result.turning_points.map((point) => ({
-                    color: "red",
-                    children: `${timestamp(point.time)} · ${point.kind} · ${point.description}`,
+                    children: `${shortTime(point.time)} · ${turningLabel(point.kind)} · ${point.description}`,
                   }))}
                 />
                 <Form
@@ -213,9 +214,10 @@ export default function FeatureAnalysis() {
       ) : (
         <Empty
           style={{ marginTop: 24 }}
-          description="选择任务查看 AI 分析结果"
+          description="选择左侧任务查看分析结果"
         />
       )}
+      </section></div>
     </>
   );
 }

@@ -1,4 +1,5 @@
 import axios from "axios";
+import {translateBackendError} from './errorMessages';
 import { authenticated } from "./session";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import type {
@@ -72,7 +73,10 @@ export const useQualitySummary = () =>
     queryFn: ({ signal }) => get<QualitySummary>("/quality/summary", signal),
   });
 export function errorMessage(error: unknown) {
-  if (axios.isAxiosError(error))
-    return error.response?.data?.error?.message || error.message;
-  return error instanceof Error ? error.message : "请求失败";
+  if (axios.isAxiosError(error)) {
+    const data=error.response?.data;
+    const message=data?.error?.message || data?.detail;
+    return translateBackendError(typeof message==='string' ? message : error.message);
+  }
+  return translateBackendError(error instanceof Error ? error.message : typeof error==='string' ? error : "请求失败");
 }

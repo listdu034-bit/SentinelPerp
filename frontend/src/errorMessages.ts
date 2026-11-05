@@ -1,0 +1,33 @@
+// Exact backend messages only: unknown and provider-specific text is preserved.
+export const backendErrorMessages: Readonly<Record<string,string>> = {
+  'AI service is not configured':'AI 服务未配置，请先在 AI 设置中配置',
+  'Analysis failed; retry the request':'分析失败',
+  'Analysis interrupted by service shutdown':'分析因服务关闭而中断',
+  'Embeddings service is not configured':'向量服务未配置，请先在 AI 设置中配置支持向量的服务',
+  'M2 service unavailable':'分析服务暂不可用，请稍后重试',
+  'Analysis queue is full or shutting down':'分析队列已满或服务正在关闭，请稍后重试',
+  'Analysis end must be in the past':'分析结束时间必须早于当前时间',
+  'Analysis task not found':'分析任务不存在',
+  'Case embedding timed out; retry the request':'案例向量生成超时，请重试',
+  'Invalid analysis window':'分析时间窗口无效',
+  'No features in window':'所选时间窗口内没有特征数据',
+  'Container name already exists':'特征库名称已存在',
+  'Container not found':'特征库不存在',
+  'Opportunity not found':'机会不存在或已过期',
+  'Completed analysis task not found':'未找到已完成的分析任务',
+  'Analysis has no feature snapshot; create a new analysis':'分析缺少特征快照，请重新创建分析任务',
+  'No market features in window':'所选时间窗口内没有市场特征数据',
+  'Embedding must be a finite nonzero 1536-dimensional vector':'向量必须为非零的 1536 维有效数值',
+  'Analysis window must span 1 minute to 24 hours':'分析窗口须为 1 分钟至 24 小时',
+  'Analysis bounds must be minute aligned':'分析起止时间须对齐到分钟',
+  'Database unavailable':'数据库暂不可用，请稍后重试',
+  'Database request timed out':'数据库请求超时，请重试',
+  'start_time must precede end_time':'开始时间必须早于结束时间',
+  'Invalid request':'请求参数无效，请检查后重试',
+  'Dependency unavailable':'依赖服务暂不可用，请稍后重试',
+  'Internal server error':'服务内部错误，请稍后重试',
+  'Not authenticated':'请先登录',
+  'Invalid authentication credentials':'登录凭据无效，请重新登录',
+};
+export const translateBackendError = (message:string) =>
+  Object.prototype.hasOwnProperty.call(backendErrorMessages,message) ? backendErrorMessages[message] : message;

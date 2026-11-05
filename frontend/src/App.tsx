@@ -1,16 +1,21 @@
 import { Suspense, lazy, useState } from "react";
-import { Alert, Button, Layout, Menu, Result, Spin, Typography } from "antd";
+import { Alert, Button, Drawer, Grid, Layout, Menu, Result, Skeleton, Typography } from "antd";
 import {
   SettingOutlined,
   DashboardOutlined,
   FundOutlined,
   LineChartOutlined,
   SafetyCertificateOutlined,
+  ExperimentOutlined,
+  RadarChartOutlined,
+  MenuOutlined,
 } from "@ant-design/icons";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import { errorMessage } from "./api";
 import Login from "./pages/Login";
+import ConnectionStatus from "./components/ConnectionStatus";
+import StatusTag from './components/StatusTag';
 const FeatureAnalysis = lazy(() => import("./pages/FeatureAnalysis"));
 const Opportunities = lazy(() => import("./pages/Opportunities"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -19,14 +24,25 @@ const Rankings = lazy(() => import("./pages/Rankings"));
 const Market = lazy(() => import("./pages/Market"));
 const Quality = lazy(() => import("./pages/Quality"));
 const items = [
-  ["/settings", "AI 设置", <SettingOutlined />],
-  ["/status", "系统状态", <DashboardOutlined />],
   ["/rankings", "涨跌幅榜单", <FundOutlined />],
   ["/markets/BTC-USDT-SWAP", "市场详情", <LineChartOutlined />],
-  ["/feature-analysis", "特征分析", <LineChartOutlined />],
-  ["/opportunities", "机会发现", <FundOutlined />],
+  ["/feature-analysis", "特征分析", <ExperimentOutlined />],
+  ["/opportunities", "机会发现", <RadarChartOutlined />],
+  ["/status", "系统状态", <DashboardOutlined />],
   ["/quality", "数据质量", <SafetyCertificateOutlined />],
+  ["/settings", "AI 设置", <SettingOutlined />],
 ] as const;
+const menuItems = [
+  { label: "市场", entries: items.slice(0, 2) },
+  { label: "分析", entries: items.slice(2, 4) },
+  { label: "系统", entries: items.slice(4) },
+].map(({ label, entries }) => ({
+  type: "group" as const,
+  label,
+  children: entries.map(([key, title, icon]) => ({
+    key, icon, label: <Link to={key}>{title}</Link>,
+  })),
+}));
 export default function App() {
   return (
     <AuthProvider>
@@ -40,7 +56,10 @@ function AuthenticatedApp() {
   const { pathname } = location;
   const [logoutError, setLogoutError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
-  if (loading) return <Spin size="large" />;
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const screens = Grid.useBreakpoint();
+  const mobile = screens.lg === false;
+  if (loading) return <Skeleton active />;
   if (pathname === "/login") return <Login />;
   if (!user) {
     return (
@@ -54,55 +73,41 @@ function AuthenticatedApp() {
   const active = pathname.startsWith("/markets")
     ? "/markets/BTC-USDT-SWAP"
     : pathname;
+  const navigation = <Menu theme="dark" mode="inline" selectedKeys={[active]}
+    items={menuItems} onClick={() => setDrawerOpen(false)} />;
+  const account = <div className="account">
+    <Typography.Text>{user.username}</Typography.Text>
+    <Button loading={loggingOut} onClick={async () => {
+      setLogoutError("");
+      setLoggingOut(true);
+      try { await logout(); }
+      catch (cause) { setLogoutError(errorMessage(cause)); }
+      finally { setLoggingOut(false); }
+    }}>退出登录</Button>
+  </div>;
   return (
     <Layout style={{ minHeight: "100vh" }}>
-      <Layout.Sider breakpoint="lg" collapsedWidth={0} width={232}>
+      {!mobile && <Layout.Sider width={176} trigger={null}>
         <div className="brand">
           <SafetyCertificateOutlined /> SentinelPerp
-          <Typography.Text
-            style={{ color: "#9eb0c9", display: "block", fontSize: 12 }}
-          >
-            永续合约数据控制台
-          </Typography.Text>
         </div>
-        <Menu
-          theme="dark"
-          mode="inline"
-          selectedKeys={[active]}
-          items={items.map(([key, label, icon]) => ({
-            key,
-            icon,
-            label: <Link to={key}>{label}</Link>,
-          }))}
-        />
-      </Layout.Sider>
+        {navigation}
+      </Layout.Sider>}
+      {mobile && <Drawer title="SentinelPerp" placement="left" width={240}
+        open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        {navigation}{account}
+      </Drawer>}
       <Layout>
         <Layout.Header className="header">
-          <Typography.Text strong>市场数据监控</Typography.Text>
-          <Typography.Text type="secondary">
-            OKX / USDT PERPETUAL
-          </Typography.Text>
-          <Typography.Text>{user.username}</Typography.Text>
-          <Button
-            loading={loggingOut}
-            onClick={async () => {
-              setLogoutError("");
-              setLoggingOut(true);
-              try {
-                await logout();
-              } catch (cause) {
-                setLogoutError(errorMessage(cause));
-              } finally {
-                setLoggingOut(false);
-              }
-            }}
-          >
-            退出登录
-          </Button>
+          {mobile && <Button type="text" icon={<MenuOutlined />} aria-label="打开导航菜单"
+            onClick={() => setDrawerOpen(true)} />}
+          <h1>{items.find(([key]) => key === active)?.[1] ?? 'SentinelPerp'}</h1>
+          <ConnectionStatus showClock={!mobile} />
+          {!mobile && account}
         </Layout.Header>
         <Layout.Content className="content">
-          {logoutError && <Alert type="error" showIcon message={logoutError} />}
-          <Suspense fallback={<Spin size="large" />}>
+          {logoutError && <Alert type="warning" showIcon message={<><StatusTag value="error"/> {logoutError}</>} />}
+          <Suspense fallback={<Skeleton active />}>
             <Routes>
               <Route path="/" element={<Navigate to="/status" replace />} />
               <Route path="/settings" element={<Settings />} />
@@ -115,7 +120,6 @@ function AuthenticatedApp() {
               <Route path="/markets/:symbol" element={<Market />} />
               <Route path="/feature-analysis" element={<FeatureAnalysis />} />
               <Route path="/opportunities" element={<Opportunities />} />
-              <Route path="/settings" element={<Settings />} />
               <Route path="/quality" element={<Quality />} />
               <Route
                 path="*"
@@ -130,9 +134,6 @@ function AuthenticatedApp() {
             </Routes>
           </Suspense>
         </Layout.Content>
-        <Layout.Footer style={{ textAlign: "center" }}>
-          SentinelPerp · 市场特征分析控制台
-        </Layout.Footer>
       </Layout>
     </Layout>
   );

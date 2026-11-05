@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Col, Descriptions, Form, Input, Radio, Row, Select, Space, Tag, Typography } from "antd";
-import { ApiOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Col, Descriptions, Form, Input, Popconfirm, Radio, Row, Select, Skeleton, Space, Typography } from "antd";
+import StatusTag from '../components/StatusTag';
+import { ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { AI_SYNC_TIMEOUT_MS } from "../timeouts";
 import { authHttp } from "../auth";
 import { errorMessage } from "../api";
@@ -78,13 +79,11 @@ export default function Settings() {
             setBusy("");
         }
     }
-    return <div style={{ maxWidth: 1160, margin: "0 auto" }}>
-    <Typography.Text type="secondary">工作空间 / 设置</Typography.Text>
-    <Typography.Title level={2} style={{ marginTop: 8 }}><ApiOutlined /> AI 提供商配置</Typography.Title>
+    return <div className="settings-page">
     <Typography.Paragraph type="secondary">选择 API 协议，连接官方或兼容服务，为市场特征分析配置模型。</Typography.Paragraph>
-    {notice && <Alert style={{ marginBottom: 20 }} showIcon type={notice.type} message={notice.text}/>}
-    <Row gutter={[24, 24]}>
-      <Col xs={24} xl={15}><Card title="连接配置" extra={<Tag>Fernet 加密存储</Tag>}>
+    {notice && <Alert className="query-error" showIcon type={notice.type==='error'?'warning':notice.type} message={<>{notice.type!=='success'&&<StatusTag value={notice.type}/>}<span>{notice.text}</span></>}/>}
+    <Skeleton active loading={busy==='load'}><Row gutter={[10, 10]}>
+      <Col xs={24} xl={15}><Card size="small" title="连接配置" extra={<span className="note">加密存储</span>}>
         <Form form={form} layout="vertical" initialValues={{ provider: "openai", api_key: "", base_url: defaults.openai, model: common.openai[0] }} disabled={!!busy}>
           <Form.Item label="提供商协议" name="provider"><Radio.Group onChange={event => {
             const next = event.target.value as Provider;
@@ -117,8 +116,8 @@ export default function Settings() {
           <Space wrap><Button type="primary" icon={<SaveOutlined />} loading={busy === "save"} onClick={() => void run("save")}>保存配置</Button><Button loading={busy === "test"} onClick={() => void run("test")}>测试连接</Button><Button icon={<ReloadOutlined />} loading={busy === "models"} onClick={() => void run("models")}>获取模型列表</Button></Space>
         </Form>
       </Card></Col>
-      <Col xs={24} xl={9}><Card title="当前配置" extra={<Tag color={status?.configured ? "green" : "default"}>{busy === "load" ? "读取中" : status?.configured ? "已配置" : "未配置"}</Tag>}>
-        <Descriptions column={1} layout="vertical" items={[
+      <Col xs={24} xl={9}><Card size="small" title="当前配置" extra={<StatusTag value={status?.configured?'completed':'unknown'} label={status?.configured?'已配置':'未配置'}/>}>
+        <Descriptions size="small" column={1} layout="horizontal" items={[
             { key: "provider", label: "当前提供商", children: status?.provider ? `${status.provider === "openai" ? "OpenAI" : "Claude"} 协议` : "—" },
             { key: "model", label: "当前模型", children: status?.model || "—" },
             { key: "url", label: "Base URL", children: <span style={{ overflowWrap: "anywhere" }}>{status?.base_url || "—"}</span> },
@@ -126,7 +125,7 @@ export default function Settings() {
             { key: "ai", label: "AI 功能状态", children: status?.ai_enabled ? "已配置 · 可发起分析（连接需测试）" : "未启用" },
         ]}/>
         {status?.provider === "claude" && <Alert type="info" showIcon message="Claude 支持特征分析；案例向量检索仍需要 OpenAI 兼容的 Embedding 服务。" style={{ marginBottom: 16 }}/>}
-        <Button danger disabled={!status?.configured || !!busy} loading={busy === "delete"} onClick={async () => {
+        <Popconfirm title="删除已保存的配置？" description="删除后将停用 AI 分析。" okText="确认删除" cancelText="取消" disabled={!status?.configured || !!busy} onConfirm={async () => {
             setBusy("delete");
             try {
                 await authHttp.delete(endpoint);
@@ -141,8 +140,8 @@ export default function Settings() {
             finally {
                 setBusy("");
             }
-        }}>删除配置</Button>
+        }}><Button disabled={!status?.configured || !!busy} loading={busy === "delete"}>删除配置</Button></Popconfirm>
       </Card><Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>左侧为编辑草稿，右侧显示已保存配置。测试连接会调用所选模型，可能产生少量 API 费用。</Typography.Paragraph></Col>
-    </Row>
+    </Row></Skeleton>
   </div>;
 }

@@ -117,3 +117,17 @@ it("reconnects after 1013 without rejecting the current token", () => {
   });
   client.clear();
 });
+
+it("shares one socket and retains market receipt age across heartbeats", async () => {
+  const { client, wrapper } = setup();
+  const hook = renderHook(() => useMarket(), { wrapper });
+  expect(socket.connect.mock.lastCall![1].share).toBe(true);
+  socket.message = { type: "market", time: "2026-01-01T00:00:00Z", gainers: [], losers: [], status: {} };
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.lastMarketAt).toBeGreaterThan(0));
+  const received = hook.result.current.lastMarketAt;
+  socket.message = { type: "ping" };
+  hook.rerender();
+  expect(hook.result.current.lastMarketAt).toBe(received);
+  client.clear();
+});

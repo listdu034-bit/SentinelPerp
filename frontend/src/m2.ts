@@ -1,4 +1,5 @@
 import { AI_SYNC_TIMEOUT_MS } from "./timeouts";
+import {phaseLabel} from './labels';
 import axios from "axios";
 import { authenticated } from "./session";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -104,14 +105,7 @@ export async function request<T>(
     })
   ).data;
 }
-export const stageName = (stage: string) =>
-  ({
-    accumulation: "吸筹",
-    markup: "拉升",
-    distribution: "派发",
-    markdown: "下跌",
-    unknown: "未知",
-  })[stage] || stage;
+export const stageName = phaseLabel;
 export function phases(result: AnalysisResult): Phase[] {
   return result.stages.map((stage) => ({
     ...stage,

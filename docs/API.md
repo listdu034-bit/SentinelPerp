@@ -221,3 +221,11 @@ fallback models and a warning. All settings routes require authentication.
 Keys must contain 8–4096 printable non-whitespace ASCII characters; model names
 are nonempty, at most 200 characters. Base URLs accept HTTP(S) without credentials,
 query or fragment; production provider connections should use HTTPS.
+
+### 市场快照的价格与成交量
+
+`GET /api/v1/market`、`GET /api/v1/market/snapshot` 以及市场 WebSocket 的
+`gainers` / `losers` 行包含 `last_price`（最近收盘价）与 `volume_24h`
+（最近 24 小时成交量，单位为**合约张数**，不是美元）。两字段为 JSON 数字或
+`null`，与 `change_percent` 使用相同的 24 小时 K 线查询。缓存版本为
+`api:market:v4`。
