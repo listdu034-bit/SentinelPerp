@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from redis.asyncio import Redis
+from redis.asyncio import BlockingConnectionPool, Redis
 
 from backend.config.settings import Settings
 from backend.storage.models import MarketEvent
@@ -30,14 +30,16 @@ class RedisClient:
         self.client: Redis | None = None
 
     async def connect(self) -> None:
-        """Create a bounded connection pool and verify connectivity."""
-        self.client = Redis.from_url(
+        """Verify connectivity; queue up to 10s when the connection pool is full."""
+        pool = BlockingConnectionPool.from_url(
             self.settings.redis_url.get_secret_value(),
             max_connections=self.settings.redis_max_connections,
+            timeout=10,
             decode_responses=True,
             socket_timeout=10,
             socket_connect_timeout=3,
         )
+        self.client = Redis.from_pool(pool)
         async for attempt in io_retry(self.settings):
             with attempt:
                 await self.client.ping()

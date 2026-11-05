@@ -132,6 +132,7 @@ class CryptofeedWrapper:
         self.failure = asyncio.get_running_loop().create_future()
         self.last_message: dict[str, float] = {}
         self.last_snapshot: dict[str, float] = {}
+        self.last_book_processed: dict[str, float] = {}
         self.closing = False
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
@@ -170,6 +171,16 @@ class CryptofeedWrapper:
             feed.start(asyncio.get_running_loop())
             self.feed_tasks = asyncio.all_tasks() - before
             self.symbols = set(symbols)
+            self.last_snapshot = {
+                key: value
+                for key, value in self.last_snapshot.items()
+                if key in symbols
+            }
+            self.last_book_processed = {
+                key: value
+                for key, value in self.last_book_processed.items()
+                if key in symbols
+            }
             self.quality.retain_symbols(symbols)
             for symbol in symbols:
                 self.quality.watch("trade", symbol)
@@ -393,9 +404,21 @@ class CryptofeedWrapper:
         )
 
     async def on_book(self, obj, receipt: float) -> None:
-        """Sample full reconstructed books once per minute; inspect all updates."""
+        """Monitor books at orderbook_live_seconds; persist historical snapshots."""
         symbol = self.native_symbol(obj.symbol)
         self.last_message["orderbook"] = receipt
+        history_due = (
+            symbol not in self.last_snapshot
+            or receipt - self.last_snapshot[symbol]
+            >= self.settings.orderbook_snapshot_seconds
+        )
+        if (
+            not history_due
+            and symbol in self.last_book_processed
+            and receipt - self.last_book_processed[symbol]
+            < self.settings.orderbook_live_seconds
+        ):
+            return
         try:
             depth = self.settings.orderbook_depth
 
@@ -424,10 +447,9 @@ class CryptofeedWrapper:
                 },
             )
             return
-        # Every update is monitored, even when not selected for history.
-        if receipt - self.last_snapshot.get(symbol, 0) < (
-            self.settings.orderbook_snapshot_seconds
-        ):
+        self.last_book_processed[symbol] = receipt
+        # Monitor sampled live updates at orderbook_live_seconds between snapshots.
+        if not history_due:
             await self.quality.check("orderbook", event)
             await self.redis.set_latest("orderbook", event)
             return

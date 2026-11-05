@@ -37,6 +37,13 @@ Compose 的 Redis 不发布宿主机端口；数据库只绑定 `127.0.0.1`，AP
 `127.0.0.1`；frontend 默认将 8080 绑定所有网卡。数据库仍可由本机进程访问。
 对外必须在 8080 前使用 HTTPS 反向代理，否则密码和令牌会以明文 HTTP 传输。
 
+若选择无 HTTPS 公开 8080，密码和令牌将明文传输，这是使用者接受的风险。
+必须将 `API_CORS_ORIGINS` 设为实际访问地址，使用 JSON 格式，例如
+`["http://203.0.113.10:8080"]`，否则 WebSocket 会被 Origin 检查拒绝。
+限流按真实客户端 IP 计算，依赖 Nginx 在认证、API 和 WebSocket 三处用
+`X-Forwarded-For $remote_addr` 覆盖转发头，以及 API 设置 `FORWARDED_ALLOW_IPS="*"`；
+8000 必须保持仅绑定 `127.0.0.1`，不得对外开放，外部流量只经 Nginx。
+
 可使用 Nginx 或 Caddy 在入口终止 TLS，再转发到本机 8080；配置受信任证书、HTTP 到 HTTPS
 跳转，并透传 WebSocket Upgrade/Connection 与正确的 Host 和来源信息，确保浏览器使用 WSS。
 将 `API_CORS_ORIGINS` 配为实际 HTTPS 控制台 Origin（协议、主机、端口），同时供 CORS 和

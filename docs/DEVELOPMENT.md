@@ -393,7 +393,7 @@ class InstrumentDiscovery:
     
     async def discover_instruments(self):
         """
-        从 OKX REST API 获取所有 USDT 永续合约
+        从 OKX REST API 获取 instCategory=1 的 USDT 加密永续合约（排除股票和大宗商品）
         返回: List[Instrument]
         """
         pass

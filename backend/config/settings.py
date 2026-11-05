@@ -60,13 +60,15 @@ class Settings(BaseSettings):
     retry_max_seconds: float = Field(10, gt=0)
     dedup_mode: Literal["memory", "dual"] = "dual"
     dedup_bucket_seconds: int = Field(3600, gt=0)
-    dedup_ttl_seconds: int = Field(86400, gt=0)
+    dedup_ttl_seconds: int = Field(3600, gt=0)
     trade_max_latency_ms: float = Field(5000, ge=0)
     out_of_order_tolerance_ms: float = Field(2000, ge=0)
     trade_stale_seconds: float = Field(15, gt=0)
+    quality_issue_min_interval_seconds: float = Field(60, ge=0)
     quality_check_seconds: float = Field(5, gt=0)
     trade_id_gap_detection: bool = True
     orderbook_depth: int = Field(20, gt=0)
+    orderbook_live_seconds: float = Field(1, gt=0)
     orderbook_snapshot_seconds: float = Field(60, gt=0)
     feed_timeout_seconds: int = Field(30, gt=0)
     feed_reconnect_seconds: float = Field(5, gt=0)

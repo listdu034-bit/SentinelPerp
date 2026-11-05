@@ -34,7 +34,7 @@ python -m backend.collector
 
 ## 数据与可靠性
 
-- CCXT 每 300 秒发现活跃、线性、USDT 结算的 `*-USDT-SWAP` 合约；变更自动替换订阅。
+- CCXT 每 300 秒发现活跃、线性、USDT 结算且 `instCategory=1` 的 `*-USDT-SWAP` 加密合约（排除股票和大宗商品）；变更自动替换订阅。
 - Cryptofeed 订阅 trades、L2 book、funding、OI、liquidations，以及 1m candles。
   public/business 端点分流。清算由 Cryptofeed REST 轮询提供，不是逐条 WS 推送；
   只保存交易所确认收盘的 K 线，不将中途更新误当作最终 K 线。

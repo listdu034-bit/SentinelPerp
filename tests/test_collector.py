@@ -148,6 +148,7 @@ async def test_insert_retry_and_conflict_safety(settings):
 
 
 async def test_quality_all_issues_and_nonregressing_watermarks(settings):
+    settings.quality_issue_min_interval_seconds = 0
     db, redis = (
         SimpleNamespace(submit=AsyncMock()),
         SimpleNamespace(set_quality=AsyncMock()),
@@ -263,13 +264,27 @@ async def test_real_book_and_closed_candles(settings):
 async def test_discovery_filters_and_notifies(settings):
     callback = AsyncMock()
     discovery = InstrumentDiscovery(settings, callback)
-    base = dict(swap=True, linear=True, quote="USDT", settle="USDT", active=True)
+    base = dict(
+        swap=True,
+        linear=True,
+        quote="USDT",
+        settle="USDT",
+        active=True,
+        info={"instCategory": "1"},
+    )
     discovery.exchange.load_markets = AsyncMock(
         return_value={
             "a": dict(base, id="BTC-USDT-SWAP"),
             "b": dict(base, id="ETH-USDT-SWAP", active=False),
             "c": dict(base, id="BTC-USD-SWAP", quote="USD"),
             "d": dict(base, id="BTC-USDT", swap=False),
+            "stock": dict(base, id="STOCK-USDT-SWAP", info={"instCategory": "3"}),
+            "commodity": dict(base, id="GOLD-USDT-SWAP", info={"instCategory": "4"}),
+            "missing_category": dict(base, id="UNKNOWN-USDT-SWAP", info={}),
+            "missing_info": {
+                k: v for k, v in dict(base, id="NONE-USDT-SWAP").items() if k != "info"
+            },
+            "null_info": dict(base, id="NULL-USDT-SWAP", info=None),
         }
     )
     await discovery.refresh_subscriptions()
@@ -349,9 +364,13 @@ async def test_feed_replacement_and_liquidation_shutdown(settings):
     wrapper, db, _ = await make_wrapper(settings)
     old = SimpleNamespace(stop=MagicMock(), shutdown=AsyncMock())
     new = SimpleNamespace(start=MagicMock(), stop=MagicMock(), shutdown=AsyncMock())
+    wrapper.last_snapshot = {"BTC-USDT-SWAP": 1, "REMOVED": 1}
+    wrapper.last_book_processed = {"BTC-USDT-SWAP": 1, "REMOVED": 1}
     wrapper.feed = old
     wrapper._build_feed = MagicMock(return_value=new)
     await wrapper.setup_feeds({"BTC-USDT-SWAP"})
+    assert wrapper.last_snapshot == {"BTC-USDT-SWAP": 1}
+    assert wrapper.last_book_processed == {"BTC-USDT-SWAP": 1}
     old.stop.assert_called_once()
     old.shutdown.assert_awaited_once()
     new.start.assert_called_once()
@@ -384,3 +403,106 @@ async def test_aggregated_trades_do_not_report_false_gaps(settings):
     assert not database.submit.called
     await monitor.check("trade", trade(ts=1700000002, trade_id="126"))
     assert database.submit.call_args.args[0].details["missing"] == 2
+
+
+async def test_book_sampling_skips_construction_and_keeps_history(settings):
+    settings.orderbook_live_seconds = 10
+    settings.orderbook_snapshot_seconds = 15
+    wrapper, db, redis = await make_wrapper(settings)
+    book = FeedBook(
+        "OKX",
+        "BTC-USDT-PERP",
+        bids={Decimal(99): Decimal(2)},
+        asks={Decimal(101): Decimal(3)},
+    )
+    book.timestamp = 1700000000.0
+    await wrapper.on_book(book, 1700000000)
+    await asyncio.gather(*wrapper.writes)
+    redis.set_latest.reset_mock()
+    wrapper.quality.check = AsyncMock()
+
+    class SkippedBook:
+        symbol = "BTC-USDT-PERP"
+
+        @property
+        def book(self):
+            raise AssertionError("Skipped update must not access the book")
+
+    await wrapper.on_book(SkippedBook(), 1700000001)
+    assert wrapper.last_message["orderbook"] == 1700000001
+    redis.set_latest.assert_not_awaited()
+    wrapper.quality.check.assert_not_awaited()
+    book.timestamp = 1700000010.0
+    await wrapper.on_book(book, 1700000010)
+    redis.set_latest.assert_awaited_once()
+    wrapper.quality.check.assert_awaited_once()
+    book.timestamp = 1700000015.0
+    await wrapper.on_book(book, 1700000015)  # History bypasses the live window.
+    await wrapper.close()
+    await db.close()
+    rows = [row for call in db.insert_batch.call_args_list for row in call.args[0]]
+    assert sum(type(row).__name__ == "OrderBookSnapshot" for row in rows) == 2
+
+
+@pytest.mark.parametrize("issue", ["latency", "staleness"])
+async def test_quality_incident_throttle_counts_and_suppression(settings, issue):
+    db = SimpleNamespace(submit=AsyncMock())
+    monitor = QualityMonitor(settings, db, SimpleNamespace())
+    with (
+        patch("backend.collector.quality_monitor.time.monotonic") as clock,
+        patch("backend.collector.quality_monitor.log.warning") as warning,
+    ):
+        clock.return_value = 100
+        await monitor.issue("trade", "BTC", issue, {"value": 1})
+        clock.return_value = 101
+        await monitor.issue("trade", "BTC", issue, {"value": 2})
+        assert db.submit.await_count == warning.call_count == 1
+        assert monitor.metrics["BTC"][issue] == 2
+        assert "suppressed" not in db.submit.call_args.args[0].details
+        await monitor.issue("trade", "ETH", issue, {})
+        await monitor.issue("orderbook", "BTC", issue, {})
+        assert db.submit.await_count == warning.call_count == 3
+        clock.return_value = 160
+        await monitor.issue("trade", "BTC", issue, {"value": 3})
+        assert db.submit.call_args.args[0].details == {"value": 3, "suppressed": 1}
+        assert monitor.metrics["BTC"][issue] == 4
+        assert db.submit.await_count == warning.call_count == 4
+        clock.return_value = 220
+        await monitor.issue("trade", "BTC", issue, {})
+        assert "suppressed" not in db.submit.call_args.args[0].details
+    monitor.retain_symbols({"ETH"})
+    assert set(monitor.issue_limits) == {("trade", "ETH", issue)}
+
+
+@pytest.mark.parametrize("issue", ["gap", "out_of_order", "validation"])
+async def test_quality_discrete_incidents_are_not_throttled(settings, issue):
+    db = SimpleNamespace(submit=AsyncMock())
+    monitor = QualityMonitor(settings, db, SimpleNamespace())
+    for _ in range(2):
+        await monitor.issue("trade", "BTC", issue, {})
+    assert db.submit.await_count == monitor.metrics["BTC"][issue] == 2
+    assert not monitor.issue_limits
+
+
+@pytest.mark.parametrize("issue", ["latency", "staleness"])
+async def test_quality_zero_interval_disables_throttle(settings, issue):
+    settings.quality_issue_min_interval_seconds = 0
+    db = SimpleNamespace(submit=AsyncMock())
+    monitor = QualityMonitor(settings, db, SimpleNamespace())
+    for _ in range(2):
+        await monitor.issue("trade", "BTC", issue, {})
+    assert db.submit.await_count == monitor.metrics["BTC"][issue] == 2
+    assert not monitor.issue_limits
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("orderbook_live_seconds", 0),
+        ("orderbook_live_seconds", -1),
+        ("quality_issue_min_interval_seconds", -1),
+    ],
+)
+def test_collector_sampling_setting_bounds(field, value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{field: value})

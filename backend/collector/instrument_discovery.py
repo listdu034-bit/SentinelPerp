@@ -15,6 +15,8 @@ from tenacity import (
 
 from backend.config.settings import Settings
 
+OKX_CRYPTO_INST_CATEGORY = "1"
+
 log = structlog.get_logger(__name__)
 
 
@@ -39,6 +41,8 @@ class InstrumentDiscovery:
             market["id"]
             for market in markets.values()
             if market.get("swap")
+            and (market.get("info") or {}).get("instCategory")
+            == OKX_CRYPTO_INST_CATEGORY
             and market.get("linear")
             and market.get("quote") == "USDT"
             and market.get("settle") == "USDT"

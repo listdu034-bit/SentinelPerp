@@ -15,7 +15,7 @@ log = structlog.get_logger(__name__)
 
 
 class QualityMonitor:
-    """Record all problems; high watermarks never move backwards."""
+    """Count all problems and throttle repeated latency/staleness incidents."""
 
     def __init__(
         self,
@@ -27,6 +27,7 @@ class QualityMonitor:
         self.last_event: dict[tuple[str, str], float] = {}
         self.last_received: dict[tuple[str, str], float] = {}
         self.trade_ids: dict[str, int] = {}
+        self.issue_limits: dict[tuple[str, str, str], tuple[float, int]] = {}
         self.stale_reported: set[tuple[str, str]] = set()
         self.metrics: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
@@ -46,6 +47,9 @@ class QualityMonitor:
             key: value for key, value in self.trade_ids.items() if key in symbols
         }
         self.stale_reported.intersection_update(self.last_received)
+        self.issue_limits = {
+            key: value for key, value in self.issue_limits.items() if key[1] in symbols
+        }
 
     async def issue(
         self,
@@ -54,8 +58,19 @@ class QualityMonitor:
         issue: str,
         details: dict,
     ) -> None:
-        """Queue a durable incident; writer failures terminate the service."""
+        """Count every incident; rate-limit durable latency/staleness reports."""
         self.metrics[symbol][issue] += 1
+        interval = self.settings.quality_issue_min_interval_seconds
+        if issue in ("latency", "staleness") and interval > 0:
+            key = kind, symbol, issue
+            now = time.monotonic()
+            previous = self.issue_limits.get(key)
+            if previous is not None and now - previous[0] < interval:
+                self.issue_limits[key] = previous[0], previous[1] + 1
+                return
+            if previous is not None and previous[1]:
+                details = {**details, "suppressed": previous[1]}
+            self.issue_limits[key] = now, 0
         log.warning(
             "data_quality",
             data_type=kind,
