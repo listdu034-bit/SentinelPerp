@@ -9,3 +9,7 @@ line-length = 88
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
+
+[tool.ruff.format]
+# Design documents contain illustrative fragments, including embedded SQL.
+exclude = ["*.md"]

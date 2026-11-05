@@ -48,21 +48,38 @@ class DeduplicationEngine:
             if token in self.pending or self.committed.get(token, 0) > now:
                 self.counts["memory_hits"] += 1
                 return None
-            if self.settings.dedup_mode == "dual":
-                if await self.redis.seen(token):
-                    self.counts["redis_hits"] += 1
-                    self.committed[token] = now + self.settings.dedup_ttl_seconds
-                    return None
             self.pending.add(token)
-            return token
+        try:
+            if self.settings.dedup_mode == "dual" and await self.redis.seen(token):
+                async with self.lock:
+                    self.pending.discard(token)
+                    self.counts["redis_hits"] += 1
+                    self._remember(token)
+                return None
+        except Exception:
+            # Redis is a cache. The durable primary key remains authoritative.
+            self.counts["redis_failures"] += 1
+        except BaseException:
+            await self.rollback(token)
+            raise
+        return token
+
+    def _remember(self, token):
+        # Eviction only costs a Redis lookup / PK conflict, never completeness.
+        if len(self.committed) >= self.settings.buffer_max_size:
+            self.committed.pop(next(iter(self.committed)))
+        self.committed[token] = time.monotonic() + self.settings.dedup_ttl_seconds
 
     async def commit(self, token: str) -> None:
         """Publish a dedup marker only after persistence succeeded."""
         if self.settings.dedup_mode == "dual":
-            await self.redis.mark_seen(token, self.settings.dedup_ttl_seconds)
+            try:
+                await self.redis.mark_seen(token, self.settings.dedup_ttl_seconds)
+            except Exception:
+                self.counts["redis_failures"] += 1
         async with self.lock:
             self.pending.discard(token)
-            self.committed[token] = time.monotonic() + self.settings.dedup_ttl_seconds
+            self._remember(token)
             self.counts["accepted"] += 1
 
     async def rollback(self, token: str) -> None:

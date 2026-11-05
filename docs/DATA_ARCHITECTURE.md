@@ -278,7 +278,7 @@ unique_key = f"{symbol}:{trade_id}"
 
 # 两级去重
 # 1. 内存哈希表（最近 1 小时）
-# 2. Redis Set（24 小时 TTL）
+# 2. Redis key（1 小时 TTL；数据库主键兜底）
 
 # PostgreSQL 唯一约束
 CREATE UNIQUE INDEX idx_trades_unique 
@@ -616,7 +616,9 @@ def calculate_obi(orderbook: dict, depth: int = 10) -> float:
 ### 8. Liquidation (清算/爆仓)
 
 **数据来源**：
-- WebSocket: `liquidation-orders`
+- Public WebSocket: `liquidation-orders` (`instType=SWAP`)，仅保留订阅的加密合约。
+- REST: 启动回补及每轮结束后 300 秒追补（每请求间隔 0.5 秒）。
+- [实现、去重与特征修订说明](COLLECTOR_LATENCY.md)
 
 **采集范围**：
 - 所有 USDT 永续合约
@@ -627,7 +629,7 @@ def calculate_obi(orderbook: dict, depth: int = 10) -> float:
   "instId": "BTC-USDT-SWAP",
   "details": [
     {
-      "side": "long",           // 被清算方向：long/short
+      "side": "sell",           // 订单方向：buy/sell；sell 平多，buy 平空
       "bkPx": "67000.0",        // 破产价格
       "sz": "1.5",              // 清算数量
       "bkLoss": "150.0",        // 亏损金额

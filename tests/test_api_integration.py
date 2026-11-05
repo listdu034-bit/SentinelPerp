@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
 from backend.api.limiter import limiter
 from backend.api.main import create_app
@@ -178,4 +179,9 @@ def test_api_real_database_and_redis_broadcast():
             )
             assert client.post("/auth/jwt/logout").status_code == 204
     finally:
+        # The middleware owns a process-global gauge; release it before the
+        # next test creates an app, as the unit-test fixtures already do.
+        collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+        if collector is not None:
+            REGISTRY.unregister(collector)
         asyncio.run(cleanup())

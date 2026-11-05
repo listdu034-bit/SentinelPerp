@@ -196,3 +196,12 @@ SELECT add_continuous_aggregate_policy('liquidations_daily',
     schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE);
 SELECT add_retention_policy('liquidations_daily', INTERVAL '60 days', if_not_exists => TRUE);
 CREATE INDEX IF NOT EXISTS idx_liquidations_daily_symbol_time ON liquidations_daily (symbol, time DESC);
+
+-- Apply before deploying the collector/API. Also included in fresh init_db.sql.
+-- A generation prevents acknowledging a range extended by concurrent ingestion.
+CREATE TABLE IF NOT EXISTS feature_invalidations (
+    symbol TEXT PRIMARY KEY,
+    first_minute TIMESTAMPTZ NOT NULL,
+    last_minute TIMESTAMPTZ NOT NULL,
+    generation BIGINT NOT NULL DEFAULT 0
+);

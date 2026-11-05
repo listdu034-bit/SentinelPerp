@@ -258,6 +258,10 @@ class MarketFeatureCalculator:
                     end,
                 )
                 feature = calculate_features(symbol, minute, sources, contract_size)
+                # Six minutes exceeds the observed 286s P99 plus flush margin.
+                feature.is_final = end <= datetime.now(timezone.utc) - timedelta(
+                    minutes=6
+                )
                 data = feature.model_dump()
                 columns = list(data)
                 updates = ", ".join(

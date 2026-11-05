@@ -269,3 +269,122 @@ async def test_migration_calculation_analysis_cases_vectors_and_opportunities():
         ]:
             await pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
         await pool.close()
+
+
+async def test_late_liquidation_insert_only_invalidation_and_expired_redis_replay():
+    """Real SQL: replay and pre-collection history cannot schedule repairs."""
+    from backend.collector.deduplication import DeduplicationEngine
+    from backend.storage.models import Liquidation
+    from backend.storage.redis_client import RedisClient
+    from backend.storage.timescale_client import TimescaleClient
+
+    pool = await asyncpg.create_pool(
+        os.environ["TEST_M2_DATABASE_URL"], min_size=2, max_size=5
+    )
+    root = Path(__file__).resolve().parents[1]
+    symbol = f"TEST{uuid4().hex.upper()}-USDT-SWAP"
+    settings = Settings(_env_file=None, dedup_mode="memory")
+    database = TimescaleClient(settings)
+    database.pool = pool
+    redis = None
+    token = None
+    try:
+        async with pool.acquire() as db:
+            await db.execute((root / "scripts/init_db.sql").read_text())
+            await db.execute((root / "scripts/migrate_m2.sql").read_text())
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        minute = now - timedelta(minutes=10)
+        calculator = MarketFeatureCalculator(pool)
+        original = await calculator.calculate(symbol, minute, 1)
+        assert original.liq_count is None
+        late = Liquidation(
+            time=minute + timedelta(seconds=3),
+            receipt_timestamp=now,
+            symbol=symbol,
+            liquidation_id="late",
+            side="sell",
+            quantity=2,
+            price=100,
+        )
+        history = late.model_copy(
+            update={"time": minute - timedelta(days=1), "liquidation_id": "startup"}
+        )
+        await database.insert_batch([history])
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+            )
+            == 0
+        )
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM market_features_1m WHERE symbol=$1", symbol
+            )
+            == 1
+        )
+        await database.insert_batch([late])
+        dirty = await pool.fetchrow(
+            "SELECT * FROM feature_invalidations WHERE symbol=$1", symbol
+        )
+        assert dirty["first_minute"] == dirty["last_minute"] == minute
+        repaired = await calculator.calculate(symbol, minute, 1)
+        assert repaired.liq_count == 1
+        assert (
+            await pool.fetchval(
+                "SELECT revision_count FROM market_features_1m WHERE symbol=$1", symbol
+            )
+            == 1
+        )
+        await pool.execute("DELETE FROM feature_invalidations WHERE symbol=$1", symbol)
+
+        # Recreate the engine after the real Redis marker has expired, so this
+        # replay reaches the database rather than being hidden by memory dedup.
+        if os.getenv("TEST_REDIS_URL"):
+            settings = Settings(
+                _env_file=None,
+                redis_url=os.environ["TEST_REDIS_URL"],
+                dedup_ttl_seconds=1,
+            )
+            redis = RedisClient(settings)
+            await redis.connect()
+            engine = DeduplicationEngine(settings, redis)
+            token = await engine.reserve(
+                "liquidation", f"{symbol}:late", late.time.timestamp()
+            )
+            await engine.commit(token)
+            await redis.connection().pexpire(token, 1)
+            await asyncio.sleep(0.01)
+            engine = DeduplicationEngine(settings, redis)
+            assert (
+                await engine.reserve(
+                    "liquidation", f"{symbol}:late", late.time.timestamp()
+                )
+                == token
+            )
+        await database.insert_batch([history, late])
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+            )
+            == 0
+        )
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM market_features_1m WHERE symbol=$1", symbol
+            )
+            == 1
+        )
+        assert (
+            await pool.fetchval(
+                "SELECT liq_count FROM market_features_1m WHERE symbol=$1", symbol
+            )
+            == 1
+        )
+    finally:
+        if redis is not None:
+            if token:
+                await redis.connection().delete(token)
+            await redis.close()
+        for table in ("feature_invalidations", "market_features_1m", "liquidations"):
+            await pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
+        await pool.close()

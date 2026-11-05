@@ -11,7 +11,8 @@ import asyncpg
 from pydantic import BaseModel
 
 from backend.config.settings import Settings
-from backend.storage.models import EVENT_TABLES
+from backend.features.invalidation import invalidate
+from backend.storage.models import EVENT_TABLES, MarketEvent
 from backend.utils.retry import io_retry
 
 
@@ -61,6 +62,7 @@ class TimescaleClient:
         async for attempt in io_retry(self.settings):
             with attempt:
                 async with self.transaction() as connection:
+                    inserted = []
                     for model, rows in groups.items():
                         columns = list(model.model_fields)
                         placeholders = ", ".join(
@@ -82,7 +84,37 @@ class TimescaleClient:
                                     for c in columns
                                 )
                             )
-                        await connection.executemany(sql, values)
+                        if issubclass(model, MarketEvent):
+                            # One INSERT per chunk, with RETURNING: rejected PK
+                            # duplicates must never schedule feature repair.
+                            representatives = {(r.time, r.symbol): r for r in rows}
+                            chunk_size = min(1000, 32767 // len(columns))
+                            for offset in range(0, len(values), chunk_size):
+                                chunk = values[offset : offset + chunk_size]
+                                tuples = [
+                                    "("
+                                    + ", ".join(
+                                        f"${i * len(columns) + j + 1}"
+                                        for j in range(len(columns))
+                                    )
+                                    + ")"
+                                    for i in range(len(chunk))
+                                ]
+                                returning = sql.split("VALUES ")[0] + "VALUES "
+                                returning += ", ".join(tuples)
+                                returning += (
+                                    " ON CONFLICT DO NOTHING RETURNING time, symbol"
+                                )
+                                accepted = await connection.fetch(
+                                    returning, *(v for row in chunk for v in row)
+                                )
+                                inserted.extend(
+                                    representatives[(r["time"], r["symbol"])]
+                                    for r in accepted
+                                )
+                        else:
+                            await connection.executemany(sql, values)
+                    await invalidate(connection, inserted)
 
     async def submit(self, event: BaseModel) -> asyncio.Future:
         """Enqueue an event; return a future completed after commit."""

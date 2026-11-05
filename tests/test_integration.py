@@ -4,6 +4,8 @@ Set TEST_DATABASE_URL and TEST_REDIS_URL after running init_db.sql. These tests
 write uniquely named test symbols and remove their own data afterwards.
 """
 
+import asyncio
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -58,6 +60,7 @@ async def test_database_retention_durable_dedup_and_latest():
         await redis.set_latest("trade", event)
         older = event.model_copy(update={"time": now - timedelta(days=365)})
         await redis.set_latest("trade", older)
+        await redis.flush_latest()
         assert (await redis.get_latest("trade", symbol))["trade_id"] == "1"
         assert await redis.connection().ttl(f"latest:trade:{symbol}") > 0
         dedup = DeduplicationEngine(settings, redis)
@@ -86,3 +89,52 @@ async def test_database_retention_durable_dedup_and_latest():
             await redis.connection().delete(token)
         await database.close()
         await redis.close()
+
+
+@pytest.mark.skipif(not os.getenv("TEST_REDIS_URL"), reason="Requires dedicated Redis")
+async def test_real_redis_trade_stream_is_complete_ordered_and_latest_coalesced():
+    settings = Settings(_env_file=None, redis_url=os.environ["TEST_REDIS_URL"])
+    client = RedisClient(settings)
+    await client.connect()
+    symbol = f"TEST{uuid4().hex}-USDT-SWAP"
+    channel = f"events:trade:{symbol}"
+    pubsub = client.connection().pubsub()
+    try:
+        await pubsub.subscribe(channel)
+        await pubsub.get_message(timeout=1)  # subscription acknowledgement
+        now = datetime.now(timezone.utc)
+        for i in range(20):
+            await client.set_latest(
+                "trade",
+                Trade(
+                    time=now,
+                    receipt_timestamp=now,
+                    symbol=symbol,
+                    trade_id=str(i),
+                    price=100,
+                    quantity=1,
+                    side="buy",
+                ),
+            )
+        received = []
+        async with asyncio.timeout(1):
+            while len(received) < 20:
+                message = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=0.25
+                )
+                if message:
+                    received.append(json.loads(message["data"])["trade_id"])
+        assert received == [str(i) for i in range(20)]
+        assert await client.get_latest("trade", symbol) is None
+        await client.flush_latest()
+        assert (await client.get_latest("trade", symbol))["trade_id"] == "19"
+        assert (
+            await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1)
+            is None
+        )
+        assert client.trade_publish_dropped == 0
+    finally:
+        await pubsub.aclose()
+        await client.flush_latest()
+        await client.connection().delete(f"latest:trade:{symbol}")
+        await client.close()

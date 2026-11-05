@@ -69,22 +69,73 @@ class M2Runtime:
 
     async def feature_tick(self):
         async def calculate():
-            # Delay one full minute for collector flush and late arrivals.
-            minute = datetime.now(timezone.utc).replace(
-                second=0, microsecond=0
-            ) - timedelta(minutes=2)
+            now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+            # Revisit provisional rows through their finalization watermark.
+            minutes = [now - timedelta(minutes=i) for i in (2, 7)]
             semaphore = asyncio.Semaphore(self.settings.feature_concurrency)
+            catalog = await self.instruments()
+            async with self.pool.acquire() as db:
+                dirty = await db.fetch("SELECT * FROM feature_invalidations")
+                # Recover provisional rows after a scheduler outage as well.
+                provisional = await db.fetch(
+                    "SELECT symbol, time FROM market_features_1m WHERE NOT is_final "
+                    "AND time <= $1 ORDER BY time LIMIT 2000",
+                    minutes[-1],
+                )
+            work = {(s, minutes[0]) for s in catalog}
+            work.update(
+                (r["symbol"], r["time"]) for r in provisional if r["symbol"] in catalog
+            )
+            chunks = []
+            async with self.pool.acquire() as db:
+                for row in dirty:
+                    if row["symbol"] not in catalog:
+                        continue
+                    end = min(
+                        row["last_minute"], row["first_minute"] + timedelta(minutes=59)
+                    )
+                    existing = await db.fetch(
+                        "SELECT time FROM market_features_1m WHERE symbol=$1 "
+                        "AND time >= $2 AND time <= $3",
+                        row["symbol"],
+                        row["first_minute"],
+                        end,
+                    )
+                    required = {(row["symbol"], r["time"]) for r in existing}
+                    work.update(required)
+                    chunks.append((row, end, required))
+            succeeded = set()
 
-            async def one(symbol, size):
+            async def one(symbol, minute):
                 async with semaphore:
                     try:
-                        await self.calculator.calculate(symbol, minute, size)
+                        await self.calculator.calculate(symbol, minute, catalog[symbol])
+                        succeeded.add((symbol, minute))
                     except Exception:
                         log.exception("Feature calculation failed for %s", symbol)
 
-            await asyncio.gather(
-                *(one(s, size) for s, size in (await self.instruments()).items())
-            )
+            ordered = sorted(work, key=lambda item: (-item[1].timestamp(), item[0]))
+            await asyncio.gather(*(one(s, m) for s, m in ordered))
+            async with self.pool.acquire() as db:
+                for row, end, required in chunks:
+                    if not required <= succeeded:
+                        continue
+                    cursor = end + timedelta(minutes=1)
+                    if end == row["last_minute"]:
+                        await db.execute(
+                            "DELETE FROM feature_invalidations "
+                            "WHERE symbol=$1 AND generation=$2",
+                            row["symbol"],
+                            row["generation"],
+                        )
+                    else:
+                        await db.execute(
+                            "UPDATE feature_invalidations SET first_minute=$3 "
+                            "WHERE symbol=$1 AND generation=$2",
+                            row["symbol"],
+                            row["generation"],
+                            cursor,
+                        )
 
         await self._job("features", calculate)
 

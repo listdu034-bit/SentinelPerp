@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from decimal import Decimal
+from time import time
 
 import structlog
 from cryptofeed.connection import WebsocketEndpoint
@@ -16,6 +17,7 @@ from cryptofeed.defines import (
     TRADES,
 )
 from cryptofeed.exchanges import OKX
+from cryptofeed.types import Liquidation as FeedLiquidation
 from pydantic import ValidationError
 
 from backend.collector.deduplication import DeduplicationEngine
@@ -40,8 +42,8 @@ log = structlog.get_logger(__name__)
 class PublicOKX(OKX):
     """Route candles to OKX business WS; bound subscriptions per connection.
 
-    Cryptofeed 2.5.0 still routes candles to public. Liquidations remain the
-    upstream REST poller and are started by OKX.subscribe().
+    Cryptofeed 2.5.0 still routes candles to public. Liquidations use public
+    WebSocket with a single low-rate REST catch-up owner.
     """
 
     websocket_endpoints = [
@@ -82,25 +84,85 @@ class PublicOKX(OKX):
             if channel != LIQUIDATIONS
             for pair in pairs
         ]
+        if (
+            LIQUIDATIONS in connection.subscription
+            and min(self.subscription[LIQUIDATIONS])
+            in connection.subscription[LIQUIDATIONS]
+        ):
+            channels.append({"channel": "liquidation-orders", "instType": "SWAP"})
         if channels:
             await connection.write(json.dumps({"op": "subscribe", "args": channels}))
 
+    async def _emit_liquidations(self, data, receipt, backfill=False):
+        allowed = set(self.subscription.get(LIQUIDATIONS, []))
+        if not hasattr(self, "_rest_liquidation_watermarks"):
+            self._rest_liquidation_watermarks = {}
+        previous_watermarks = dict(self._rest_liquidation_watermarks)
+        for row in data:
+            symbol = row["instId"]
+            if symbol not in allowed:
+                continue
+            watermark, identities = previous_watermarks.get(symbol, (0, set()))
+            # Capture the previous sweep boundary; newest-first response ordering
+            # must not suppress older entries in this same response.
+            newest, current = self._rest_liquidation_watermarks.get(symbol, (0, set()))
+            boundary = set(current)
+            for entry in row.get("details", []):
+                ts = int(entry["ts"])
+                identity = (entry["side"], Decimal(entry["sz"]), Decimal(entry["bkPx"]))
+                if backfill and (
+                    ts < watermark or (ts == watermark and identity in identities)
+                ):
+                    continue
+                event = FeedLiquidation(
+                    self.id,
+                    symbol,
+                    entry["side"],
+                    Decimal(entry["sz"]),
+                    Decimal(entry["bkPx"]),
+                    None,
+                    "filled",
+                    int(entry["ts"]) / 1000,
+                    raw={"backfill": backfill},
+                )
+                await self.callback(LIQUIDATIONS, event, receipt)
+                if backfill:
+                    if ts > newest:
+                        newest, boundary = ts, {identity}
+                    elif ts == newest:
+                        boundary.add(identity)
+            if backfill:
+                self._rest_liquidation_watermarks[symbol] = newest, boundary
+
+    async def message_handler(self, msg, conn, timestamp):
+        # Avoid decoding every hot-path trade/book message twice.
+        if '"liquidation-orders"' in msg:
+            payload = json.loads(msg)
+            if (
+                payload.get("arg", {}).get("channel") == "liquidation-orders"
+                and "data" in payload
+            ):
+                await self._emit_liquidations(payload["data"], timestamp)
+                return
+        await super().message_handler(msg, conn, timestamp)
+
     async def _liquidations(self, pairs: list) -> None:
-        # Upstream subscribe starts this coroutine on every reconnect. Keep one
-        # owner per feed and retry the REST poller independently of WS traffic.
-        existing = getattr(self, "_liquidation_owner", None)
-        if existing is not None and not existing.done():
-            return
-        self._liquidation_owner = asyncio.current_task()
-        try:
-            while True:
+        # Startup backfill, then catch-up. Only filled liquidations are executions.
+        while True:
+            for pair in pairs:
                 try:
-                    await super()._liquidations(pairs)
+                    family = pair.removesuffix("-SWAP")
+                    url = (
+                        self.rest_endpoints[0]
+                        .route("liquidations", sandbox=self.sandbox)
+                        .format("SWAP", "filled", family)
+                    )
+                    data = json.loads(await self.http_conn.read(url))
+                    await self._emit_liquidations(data["data"], time(), backfill=True)
                 except Exception:
-                    log.exception("liquidation_poll_failed")
-                    await asyncio.sleep(5)
-        finally:
-            self._liquidation_owner = None
+                    log.exception("liquidation_poll_failed", symbol=pair)
+                await asyncio.sleep(0.5)
+            await asyncio.sleep(300)
 
     async def shutdown(self) -> None:
         owner = getattr(self, "_liquidation_task", None)
@@ -134,6 +196,7 @@ class CryptofeedWrapper:
         self.last_snapshot: dict[str, float] = {}
         self.last_book_processed: dict[str, float] = {}
         self.closing = False
+        self.trade_publish_tails = {}
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
         # Cryptofeed symbol lookup uses synchronous requests; call in a thread.
@@ -207,6 +270,8 @@ class CryptofeedWrapper:
             "connections": len(handlers),
             "last_message": dict(self.last_message),
             "pending_writes": len(self.writes),
+            "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
+            "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),
         }
 
     async def monitor(self) -> None:
@@ -248,18 +313,22 @@ class CryptofeedWrapper:
         event: MarketEvent,
         token: str,
         durability: asyncio.Future,
+        previous=None,
+        published=None,
     ) -> None:
         try:
             await asyncio.shield(durability)
+            if previous is not None:
+                await asyncio.shield(previous)
             await self.redis.set_latest(kind, event)
+            if published is not None and not published.done():
+                published.set_result(None)
             await self.dedup.commit(token)
         except BaseException as error:
             await self.dedup.rollback(token)
             if not self.failure.done():
                 self.failure.set_result(error)
             log.exception("event_persistence_failed", kind=kind, symbol=event.symbol)
-        finally:
-            self.slots.release()
 
     async def _handle(self, kind: str, obj, receipt: float, make_event) -> None:
         symbol = self.native_symbol(obj.symbol)
@@ -284,7 +353,8 @@ class CryptofeedWrapper:
                     "time": utc_timestamp(obj.timestamp or receipt),
                 }
             )
-        await self.quality.check(kind, checked)
+        if not (isinstance(event, Liquidation) and (obj.raw or {}).get("backfill")):
+            await self.quality.check(kind, checked)
         if isinstance(event, Trade):
             identity = f"{symbol}:{event.trade_id}"
         elif isinstance(event, Candle):
@@ -295,21 +365,39 @@ class CryptofeedWrapper:
             payload = event.model_dump(mode="json", exclude={"receipt_timestamp"})
             identity = json.dumps(payload, sort_keys=True)
         await self.slots.acquire()
+        previous = published = None
+        if kind == "trade":
+            previous = self.trade_publish_tails.get(symbol)
+            published = asyncio.get_running_loop().create_future()
+            self.trade_publish_tails[symbol] = published
+        task = asyncio.create_task(
+            self._admit(kind, event, identity, previous, published)
+        )
+        self.writes.add(task)
+        task.add_done_callback(self.writes.discard)
+
+    async def _admit(self, kind, event, identity, previous=None, published=None):
         token = None
         try:
             token = await self.dedup.reserve(kind, identity, event.time.timestamp())
             if token is None:
-                self.slots.release()
                 return
             durability = await self.database.submit(event)
-            task = asyncio.create_task(self._persist(kind, event, token, durability))
-            self.writes.add(task)
-            task.add_done_callback(self.writes.discard)
-        except BaseException:
+            await self._persist(kind, event, token, durability, previous, published)
+        except BaseException as error:
             if token is not None:
                 await self.dedup.rollback(token)
+            if not self.failure.done():
+                self.failure.set_result(error)
+        finally:
+            if previous is not None:
+                await asyncio.shield(previous)
+            if published is not None:
+                if not published.done():
+                    published.set_result(None)
+                if self.trade_publish_tails.get(event.symbol) is published:
+                    del self.trade_publish_tails[event.symbol]
             self.slots.release()
-            raise
 
     async def on_trade(self, obj, receipt: float) -> None:
         """Normalize one executed trade."""
@@ -359,12 +447,15 @@ class CryptofeedWrapper:
 
     async def on_liquidation(self, obj, receipt: float) -> None:
         """Use an exchange ID or a stable hash when OKX supplies none."""
+        if self.symbols and self.native_symbol(obj.symbol) not in self.symbols:
+            return
         identity = (
             str(obj.id)
             if obj.id is not None
             else hashlib.sha256(
-                f"{obj.symbol}:{obj.timestamp}:{obj.side}:{obj.quantity}:"
-                f"{obj.price}:{obj.status}".encode()
+                f"{self.native_symbol(obj.symbol)}:{round(obj.timestamp * 1000)}:"
+                f"{obj.side}:{Decimal(obj.quantity).normalize()}:"
+                f"{Decimal(obj.price).normalize()}".encode()
             ).hexdigest()
         )
         await self._handle(

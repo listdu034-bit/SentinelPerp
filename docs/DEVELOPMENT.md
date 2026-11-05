@@ -106,7 +106,7 @@ SentinelPerp 是一个面向加密货币现货与永续合约市场的观测系�
 │  │  Deduplication Engine                                │   │
 │  │  - Dual mode (memory + Redis)                        │   │
 │  │  - 60-minute buckets                                 │   │
-│  │  - 24h TTL                                           │   │
+│  │  - 1h TTL; DB primary-key backstop                                           │   │
 │  └──────────────────────────────────────────────────────┘   │
 └────────────────────┬────────────────────────────────────────┘
                      │
@@ -414,7 +414,7 @@ class DeduplicationEngine:
     - Memory mode: 内存哈希表（快速但不持久）
     - Dual mode: 内存 + Redis（推荐）
     - 60 分钟时间桶
-    - 24 小时 TTL
+    - 1 小时 TTL；数据库主键兜底
     """
     
     def __init__(self, mode: str, redis_client):
@@ -426,7 +426,7 @@ class DeduplicationEngine:
         """检查是否重复"""
         pass
     
-    def mark_seen(self, data_type: str, key: str, ttl: int = 86400):
+    def mark_seen(self, data_type: str, key: str, ttl: int = 3600):
         """标记已处理"""
         pass
 ```
@@ -605,7 +605,7 @@ OKX WebSocket
     ├─ Key: "okx:BTC-USDT-SWAP:1234567890"
     ├─ Check Memory Cache: Not Found ✓
     ├─ Check Redis: Not Found ✓
-    └─ Mark as Seen (TTL: 24h)
+    └─ Mark as Seen (TTL: 1h; DB primary-key backstop)
     │
     ▼
 [Parallel Write]
@@ -1396,3 +1396,5 @@ docker compose exec timescaledb psql -U sentinel -d sentinelperp -c \
 **文档版本**: v0.1.0  
 **最后更新**: 2024-10-30  
 **维护者**: SentinelPerp 开发团队
+
+Current collector implementation: [latency, liquidation transport and late feature repair](COLLECTOR_LATENCY.md). Apply the invalidation queue migration before starting the updated services.
