@@ -1,3 +1,5 @@
+> 特征识别所用数据口径见 [MARKET_FEATURES](MARKET_FEATURES.md)：UTC 日内 CVD 与前 10 档 OBI 已实现；跨日须累加 delta_usd，缺口标记、收盘盘口对齐与 Composite State 待实现。
+
 > 状态说明：这是设计或规划阶段的文档（发布记录按历史材料保留），部分内容可能与当前实现不同。接口和部署以 [README](../README.md)、[API](API.md)、[M2 API](M2_API.md)、[认证](authentication.md)、[安全配置](SECURITY_CONFIG.md) 和代码为准。下文代码示例为历史设计，不能直接作为当前迁移或部署脚本执行。
 
 ## 与实现的主要差异
@@ -534,7 +536,7 @@ class FeatureExtractionService:
 ### CVD（累计成交量差）
 - 起始 CVD: {data['cvd'][0]}
 - 结束 CVD: {data['cvd'][-1]}
-- CVD 变化: {data['cvd'][-1] - data['cvd'][0]}
+- 窗口 Delta 累计: {sum(data['delta_usd'])}（跨日不能相减日内 CVD；仅限窗口完整，缺口标记待实现）
 
 ## 分析要求
 

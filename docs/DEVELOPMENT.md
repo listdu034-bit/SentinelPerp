@@ -1,3 +1,9 @@
+> 核心数据层为 market_features_1m，定义、四层职责及实现状态见 [MARKET_FEATURES](MARKET_FEATURES.md)。已实现 pandas / numpy 计算，继续使用 OI、盘口实时流；不迁移 Polars，不改用 REST，不做当前分钟持续增量计算。
+
+采集范围、清洗规范及现有表字段缺口以 [OKX 采集清单与清洗规范](DATA_ARCHITECTURE.md#okx-采集清单与清洗规范) 为准；优先补现有表字段，存储时间待清单和规范落实后复核。
+
+**清洗约束（完整落实待实现）：清洗不是把所有异常值删除，而是判断数据是否足够可靠；0、NULL、STALE、INVALID 必须区别对待。** 具体规则与当前缺口见 [市场特征清洗原则](MARKET_FEATURES.md#最重要的清洗原则)。
+
 > 状态说明：这是设计或规划阶段的文档（发布记录按历史材料保留），部分内容可能与当前实现不同。接口和部署以 [README](../README.md)、[API](API.md)、[M2 API](M2_API.md)、[认证](authentication.md)、[安全配置](SECURITY_CONFIG.md) 和代码为准。下文代码示例为历史设计，不能直接作为当前迁移或部署脚本执行。
 
 ## 与实现的主要差异
@@ -5,7 +11,7 @@
 当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
 原始八张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
 
-当前仅采集已订阅的加密货币 USDT 永续合约，暂不采集现货、股票或商品。后台按数据库缺口回填最近 7 天的已确认 1m K 线，并持续自动修复 K 线和成交缺口；不是 60 天回填。Mark / Index 每分钟采样一次，总共两次 REST 请求：`GET /api/v5/public/mark-price?instType=SWAP` 和 `GET /api/v5/market/index-tickers?quoteCcy=USDT`，不增加 WebSocket 频道。原始数据共八张表（含 `mark_index_prices`），保留 7 天、按 1 天分块；`trade_repaired_minutes` 是修复并发控制元数据，不是新增市场数据源。
+当前仅采集已订阅的加密货币 USDT 永续合约，现货暂不采集，不设排期；股票或商品暂不采集。后台按数据库缺口回填最近 7 天的已确认 1m K 线，并持续自动修复 K 线和成交缺口；不是 60 天回填。Mark / Index 每分钟采样一次，总共两次 REST 请求：`GET /api/v5/public/mark-price?instType=SWAP` 和 `GET /api/v5/market/index-tickers?quoteCcy=USDT`，不增加 WebSocket 频道。原始数据共八张表（含 `mark_index_prices`），保留 7 天、按 1 天分块；`trade_repaired_minutes` 是修复并发控制元数据，不是新增市场数据源。
 
 K 线连续聚合的自动刷新只覆盖最近 6 天。本次选择保留此窗口，不在低优先级回填中显式刷新：回填最早一天可从原始 1m 查询，但不会自动进入 `candles_5m/1h/1d`，不能承诺完整 7 天聚合历史。独立数据库回归测试覆盖此边界。已有汇总与特征的长期保留不代表原始数据或回填窗口为 60 天。
 

@@ -1,18 +1,111 @@
-> 状态说明：这是设计或规划阶段的文档（发布记录按历史材料保留），部分内容可能与当前实现不同。接口和部署以 [README](../README.md)、[API](API.md)、[M2 API](M2_API.md)、[认证](authentication.md)、[安全配置](SECURITY_CONFIG.md) 和代码为准。下文代码示例为历史设计，不能直接作为当前迁移或部署脚本执行。
-
-## 与实现的主要差异
-
-当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
-原始八张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
-
-当前仅采集已订阅的加密货币 USDT 永续合约，暂不采集现货、股票或商品。后台按数据库缺口回填最近 7 天的已确认 1m K 线，并持续自动修复 K 线和成交缺口；不是 60 天回填。Mark / Index 每分钟采样一次，总共两次 REST 请求：`GET /api/v5/public/mark-price?instType=SWAP` 和 `GET /api/v5/market/index-tickers?quoteCcy=USDT`，不增加 WebSocket 频道。原始数据共八张表（含 `mark_index_prices`），保留 7 天、按 1 天分块；`trade_repaired_minutes` 是修复并发控制元数据，不是新增市场数据源。
-
-K 线连续聚合的自动刷新只覆盖最近 6 天。本次选择保留此窗口，不在低优先级回填中显式刷新：回填最早一天可从原始 1m 查询，但不会自动进入 `candles_5m/1h/1d`，不能承诺完整 7 天聚合历史。独立数据库回归测试覆盖此边界。已有汇总与特征的长期保留不代表原始数据或回填窗口为 60 天。
-
 # SentinelPerp 数据架构与采集优先级
+
+## OKX 采集清单与清洗规范
+
+**其余章节如有冲突，以本节为准。** 本节按 **已实现 / 待实现 / 暂不采集** 区分代码现状与目标；下文旧示例和路线图仅为历史设计，不是当前表结构或迁移脚本。先确定采集清单和清洗规范，再决定存储时间；优先核对现有表缺失字段，不继续按数据概念新增表。
+
+### 分级原则与范围
+
+- **P0 必须采集（目标，部分待实现）：** 直接支持涨跌事件、OI、多空比、CVD、Funding、Basis、盘口和清算研究；多空比、Funding 与 OI 是核心信号。
+- **P1 补充采集（待实现）：** 解释 P0 无法解释的现象，或补充市场环境。
+- **P2 暂不采集：** 当前研究价值有限，或成本明显高于收益。
+- **已实现：** OKX 加密货币 USDT 永续为主市场，目录动态发现活跃、线性、USDT 结算且 `instCategory=1` 的合约，不固定合约数量。其他交易所、股票和商品**暂不采集**。
+- **现货暂不采集，不设排期：** 先把永续合约数据整理好，之后再评估。当前范围只有 OKX USDT 永续合约，优先完善合约信息（含规格版本化）、K 线、成交、OI、Funding、Mark / Index、L2、爆仓的字段和清洗规则。
+
+### 采集清单
+
+来源列列出目标接口类别，不代表所有 REST / WS 均在使用；OI、盘口继续使用实时流。
+
+| 优先级 | 数据 | OKX 来源 | 范围 | 用途 | 当前状态 |
+|---|---|---|---|---|---|
+| P0 | Instruments 合约信息 | Public Instruments REST / WS | 永续 | 合约单位、精度、上下架 | 永续经 CCXT REST 目录发现**已实现**；规格持久化与版本化**待实现** |
+| P0 | K 线 OHLCV | Candles REST / WS | 永续 | 价格及涨跌事件 | 永续 WS 与 REST 缺口回填**已实现** |
+| P0 | Trades 逐笔成交 | Trades WS；REST 用于缺口修复 | 永续 | Delta、CVD、成交结构 | 永续 WS 与 REST 整分钟修复**已实现** |
+| P0 | Open Interest | REST / WS | 永续 | 杠杆仓位变化 | WS **已实现**，不改用 REST；多口径字段保留**待实现** |
+| P0 | Funding Rate | REST / WS | 永续 | 资金费率及拥挤程度 | WS 观测费率**已实现**；完整结算字段**待实现** |
+| P0 | Mark / Index Price | REST / WS | 永续 | Basis、价格偏离 | 两个批量 REST 每分钟采样**已实现**；特征层基差及价格时差校验**待实现** |
+| P0 | Order Book L2 | Books WS | 永续 | OBI、流动性、盘口深度 | 永续实时重建与 20 档默认采样**已实现**；bps 深度及收盘对齐**待实现** |
+| P0 | Liquidation | Liquidation Orders WS | 永续 | 强平活动、Squeeze 研究 | WS 与 REST 追补**已实现**；原始消息和破产价格保留**待实现** |
+| P1 | Tickers | REST / WS | OKX USDT 永续 | 最新报价、24h 排名校验 | 专门采集**待实现**，现有分钟 K 线排名不等于 Tickers 采集 |
+| P0 | 多空账户比（全体 / 大户） | Rubik contracts REST，按 instId、period=5m | OKX USDT 永续 | 与 Funding、OI 联合研究拥挤与变化 | **待实现**，尚未采集；接口实测与分钟对齐规则见下文 |
+| P2 | 完整 L2 历史增量 | Books WS | 选定永续合约 | 秒级盘口重放 | **暂不采集** |
+| P2 | 现货数据 | 不启用采集 | 现货 | 潜在比较研究 | **暂不采集**，不设排期；等永续合约数据整理好后再评估 |
+
+核对依据：[目录发现](../backend/collector/instrument_discovery.py)、[实时采集](../backend/collector/cryptofeed_wrapper.py)、[回填与采样](../backend/collector/completeness.py)、[默认盘口深度](../backend/config/settings.py:82)。
+
+### 每种数据的清洗规范与当前差距
+
+| 数据 | 规范 | 已实现与当前差距 |
+|---|---|---|
+| Instruments | 至少保留 instId、instType、基础币、报价币、结算币、ctVal、ctValCcy、tickSz、lotSz、交易状态和配置生效时间。规格必须版本化，禁止用今天的规格重新解释过去成交 | 当前目录发现**已实现**，但无 Instruments 持久化表及历史版本，以上字段持久化**待实现**。`backend/features/runtime.py:51` 将当前 contractSize 传入历史分钟计算，违反历史规格约束；修复**待实现** |
+| Trades | 保留 tradeId、成交时间、接收时间、主动方向、价格、原始数量与单位、换算后基础币数量及报价币成交额；统一 quote_notional 供 Delta/CVD 使用。按交易所、市场、成交 ID 去重并处理乱序、延迟与重放；主动买卖方向不得解释成开多或开空 | trade_id、time、receipt_timestamp、side、price、quantity、trade_count 与事件去重、延迟/乱序监控**已实现**；显式原始单位、基础币数量、quote_notional、规格版本**待实现**。当前特征计算临时使用 quantity × price × 当前 contractSize |
+| OI | 明确区分 oi（合约张数）、oiCcy（币）、oiUsd（美元）；保留交易所时间、接收时间及原始值，检查无效值、重复更新与延迟 | time、receipt_timestamp、非负 open_interest 及主键去重**已实现**；oiCcy、交易所 oiUsd、原始值和显式单位**待实现**。不能把特征层估算 oi_usd 当成交易所原始 oiUsd；价格上涨可能带动 OI USD 上涨，不等于新增同比例仓位 |
+| Funding | 保留当前/预估费率、结算费率、fundingTime、nextFundingTime，以及可用公式与结算状态；不能把所有更新视为已结算。间隔不能假定为 8 小时，须按各合约返回的结算时间确定 | 观测 time、接收时间、funding_rate、next_funding_time **已实现**；分开的 fundingTime / nextFundingTime、结算费率与状态、formulaType、impactValue **待实现**。当前适配将 nextFundingTime 或 fundingTime 写入同一 next_funding_time，语义需拆清 |
+| Mark / Index | 两种价格及来源时间分别保存，清洗后按时间对齐；Basis 在特征层计算，禁止使用未来 Mark / Index 补过去时间点 | 同一 mark_index_prices 表中独立价格列与来源时间**已实现**，不需为两种价格另建表；配对时差校验和 basis_mark_index_bps **待实现** |
+| L2 | Cryptofeed 实时维护，检查序列、快照恢复、买一卖一、价差、交叉与时效；不必永久保存完整盘口 | 实时重建、非空/排序/重复档位/交叉校验、默认保存 20 档及特征前 10 档深度**已实现**。序列状态与恢复关联、收盘对齐、5/10/25/50 bps 买卖深度**待实现**；obi_10bps 是这组范围指标的 10 bps 项。按2026-11-05 线上盘口观察，20 档覆盖不到 BTC、ETH 的 10 bps，需要更深盘口；所需档数及成本仍需测量 |
+| Liquidation | 保留原始方向、被清算仓位方向、数量、成交或破产价格、美元价值、事件时间及原始消息；计算金额仅称“公开观测到的清算量” | 事件时间、接收时间、side、quantity、price、事件标识去重及分钟换算汇总**已实现**；原始消息、独立仓位方向、价格类型/破产价格及基础表美元价值**待实现**。未知方向不能强行归类 |
+
+**单位约束（换算基础已实现，显式原始单位与历史规格待实现）：** 永续 sz 不能直接当作币数量；衍生品通常为合约张数，现货通常为基础币。必须按面值、面值币种和计价规则换算，不能只看到 quantity 就假定同一单位。
+
+**成交修复语义（已实现）：** WS 成交为聚合行，使用消息 count；REST 修复可能拆为多行，每行 trade_count 默认 1。缺口修复在 K 线成交量核对通过后，在事务中按整分钟替换并防止旧 WS 聚合行回写（`backend/collector/completeness.py:370-425`）。因此 trade_count 取决于来源粒度，不能当作稳定可比的消息行数；显式标注来源及粒度**待实现**。
+
+**外部字段证据边界：** 2026-11-05 线上 REST 实测已确认：OI 返回 oi、oiCcy、oiUsd，Funding 返回 fundingRate、fundingTime、formulaType、impactValue。Funding 其他字段可用性**待核对**，采集保留**待实现**。公开强平频道是否覆盖全部清算：**来源为用户资料，待核对 OKX 文档**，不能将公开观测额当成完整清算总额。分钟末快照不能用于秒级撤单或盘口重放，这类研究所需完整增量当前**暂不采集**。
+
+### 统一规则与字段缺口
+
+**清洗不是删除所有异常，而是区分真实行情异常和采集错误；0、NULL、STALE、INVALID 必须区别对待。** 分钟清洗原则与状态见 [MARKET_FEATURES](MARKET_FEATURES.md#最重要的清洗原则)。
+
+| 规则 | 当前状态 |
+|---|---|
+| UTC 时间，区分 event_time、receive_time 与入库时间 | 基础事件 time、receipt_timestamp **已实现**；Mark/Index 还保留各自来源时间。独立入库时间**待实现**；time 在 K 线为分钟起点、在 Mark/Index 为采样时间，不能一概当作原始事件时间 |
+| 保留 market_id、交易所、市场类型、数据源、Schema Version | symbol 与 exchange **已实现**；独立 market_id、市场类型、WS/REST 数据源标识与 Schema Version **待实现** |
+| 明确价格、合约张数、基础币数量、USDT/USD 名义金额单位 | 当前永续 quantity 与合约面值计算**已实现**；原始单位、持久化换算数量/quote_notional、报价币与 USD 区分**待实现**，不能隐含 USDT 恒等 USD |
+| 记录重复、延迟、乱序、缺口及来源质量 | 去重、质量日志与监控、缺口扫描**已实现**；逐行审计来源及分钟 VALID/MISSING/STALE/INVALID **待实现** |
+| MISSING 不等于真实 0；STALE 不得无限向后填充 | 有限 OI/Funding/盘口回看与 NULL **已实现**；状态、无事件与中断区分**待实现** |
+| 原始异常留存审计，明确的数据错误才排除有效计算 | 日志记录部分错误**已实现**；校验失败可提前丢弃、无完整原始消息审计，完整异常留存**待实现** |
+| 最终分钟记录 final、revision 和来源版本 | is_final、revision_count **已实现**；来源版本和计算版本**待实现**。final 是计算水位，不保证不会再修订 |
+
+### 现有表缺失字段清单
+
+下列均为**待实现**的字段保留或语义补全，优先修改现有表设计；不表示本次执行数据库变更。
+
+| 现有表 | 待补字段或语义 |
+|---|---|
+| 七张已存储市场基础表共性（trades、candles、open_interest、funding_rates、orderbook_snapshots、liquidations、mark_index_prices；不含尚未持久化的 Instruments） | 独立 market_id、市场类型、数据源、Schema Version、入库时间、规格版本及明确单位；不重复添加已有 exchange、symbol、receipt_timestamp |
+| trades | 原始数量单位、基础币数量、quote_notional 与报价币、规格版本、WS/REST 来源及聚合粒度；quantity 已保留原始合约数量 |
+| candles | volume 单位与来源版本；如需统一成交额核对，保留基础币/报价币成交量口径，现有 volume 不能替代所有口径 |
+| open_interest | oiCcy、交易所 oiUsd、显式单位及原始值/来源映射；已有 open_interest、time、receipt_timestamp |
+| funding_rates | 独立 fundingTime 与 nextFundingTime、费率类型、实际结算费率/状态、formulaType、impactValue；其他外部字段待核对 |
+| mark_index_prices | 时间配对有效性及质量/来源版本；两价格与两来源时间已存在，不另建价格表 |
+| orderbook_snapshots | 序列/恢复状态、深度覆盖范围与有效性；5/10/25/50 bps 深度及 obi_10bps 优先补到特征层，基础采样需足够深 |
+| liquidations | 原始消息、原始方向与独立清算仓位方向、价格类型与破产价格、美元名义金额及换算依据 |
+| quality_logs | 原始异常内容或可追溯审计引用、来源版本；现有 details 仅保存部分错误详情，不等于原始消息全集 |
+| market_features_1m | 各来源时间/状态/版本、计算版本、basis_mark_index_bps、5/10/25/50 bps 深度与 obi_10bps、零活动与缺失语义；OI 多口径和 Funding 结算来源应可追溯 |
+| 多空账户比（尚无对应基础表） | 全体/大户口径、instId、period、来源时间、接收时间、比值、来源与版本；新增一张小型基础表为必要例外，采集与表设计均待实现 |
+| Instruments（无现有持久化表） | 上述规格字段、配置生效时间与历史版本；这是需要持久化实体的例外，理由是历史换算必须引用当时规格，内存中的当前目录无法满足 |
+
+核对表结构与模型：[基础表](../scripts/init_db.sql)、[Mark/Index 表](../scripts/migrate_mark_index_prices.sql)、[特征表](../scripts/migrate_m2.sql)、[基础模型](../backend/storage/models.py)、[分钟模型](../backend/features/models.py)。
+
+### 现有表与资料名称对照
+
+| 资料中的名称 | 仓库实际 | 状态 |
+|---|---|---|
+| market_bars | candles | **已实现**，K 线表名以仓库为准 |
+| liquidation_events | liquidations | **已实现**，清算表名以仓库为准 |
+| market_samples | 无对应表；最接近的是分来源状态采样表 open_interest、funding_rates、orderbook_snapshots、mark_index_prices；综合分钟结构为 market_features_1m | 分来源采样与分钟特征**已实现**，不建立虚构的一一映射，不因此新增通用采样表 |
+
+### 存储时间与当前运行事实
+
+**先定清单和规范，再定存储时间；当前策略待清单和规范落实后复核。** 新表必须有理由，优先给现有表补字段。Instruments 版本持久化与多空账户比的一张小型基础表是有理由的例外（待实现），此处仅记录设计，不执行建表。
+
+- **已实现（现状）：** 八张原始表（七张市场表加 quality_logs）保留 7 天、按 1 天分块；P0 汇总独立从明细计算并保留 60 天；market_features_1m 保留 60 天，5m/1h/1d 特征聚合永久保留。这里“聚合永久”仅指特征聚合，不代表所有 K 线或 P0 汇总永久保留（`scripts/init_db.sql`、`scripts/migrate_m2.sql`）。
+- **已实现：** 后台按缺口回填最近 7 天已确认 1m K 线，持续修复 K 线和成交缺口，不是回填 60 天。K 线聚合自动刷新最近 6 天，最早一天回填不保证自动进入聚合。trade_repaired_minutes 为修复元数据，不是市场数据源。
+- **已实现：** Mark/Index 每分钟两次批量 REST（mark-price?instType=SWAP、index-tickers?quoteCcy=USDT），不增加 WS 频道。
+- **已实现（相关运行栈）：** Python 3.12、LangChain 1.x、Ant Design；分析任务 asyncio，定时计算 APScheduler，Claude 协议经 httpx。历史容量、工期与示例不构成当前验收保证，部署入口见 [README](../README.md)。
 
 ## 目录
 
+- [OKX 采集清单与清洗规范](#okx-采集清单与清洗规范)
 - [数据优先级定义](#数据优先级定义)
 - [P0 核心数据](#p0-核心数据)
 - [P1 辅助数据](#p1-辅助数据)
@@ -30,9 +123,9 @@ K 线连续聚合的自动刷新只覆盖最近 6 天。本次选择保留此窗
 
 ### 优先级说明
 
-- **P0 (Critical)**：系统核心数据，必须 100% 可靠，缺失会导致系统不可用
+- **P0 (Critical)**：必须采集的研究目标；覆盖率与可靠性需按来源验证，不能宣称当前全部已实现或 100% 可靠
 - **P1 (High)**：重要辅助数据，提升分析准确性，缺失会降低系统价值
-- **P2 (Nice to Have)**：增强功能数据，按需采集，缺失不影响核心功能
+- **P2 (Nice to Have)**：当前暂不采集，后续按研究价值与成本评估
 
 ---
 
@@ -46,7 +139,7 @@ K 线连续聚合的自动刷新只覆盖最近 6 天。本次选择保留此窗
 
 **采集范围**：
 - 所有 USDT 永续合约 (`*-USDT-SWAP`)
-- 现货暂不采集（对应交易对仅属历史规划）
+- 现货暂不采集，不设排期
 
 **数据字段**：
 ```json
@@ -67,7 +160,7 @@ K 线连续聚合的自动刷新只覆盖最近 6 天。本次选择保留此窗
 **核心用途**：
 - 合约精度计算（价格、数量）
 - 合约上下架监控
-- 现货-永续配对
+- 现货-永续配对（暂不采集）
 - CVD 计算时的单位转换
 
 **采集频率**：
@@ -289,7 +382,7 @@ CREATE UNIQUE INDEX idx_trades_unique
 ON trades (symbol, trade_id);
 ```
 
-**CVD 计算**：
+**CVD 计算（已实现口径；下方为历史示意）**：USD CVD 按 UTC 自然日累计 `价格 × 合约数量 × 合约面值` 的买卖差额，每日 0 点重置；缺口标记待实现，跨日窗口应累加 `delta_usd`。
 ```python
 def calculate_cvd(trades: List[Trade]) -> float:
     """
@@ -299,7 +392,7 @@ def calculate_cvd(trades: List[Trade]) -> float:
     """
     cvd = 0.0
     for trade in trades:
-        volume = trade.size * trade.contract_value  # 转换为基础货币数量
+        volume = trade.price * trade.size * trade.contract_value  # 转换为 USD 金额
         if trade.side == 'buy':
             cvd += volume
         else:
@@ -312,7 +405,7 @@ def calculate_cvd(trades: List[Trade]) -> float:
 ### 4. Open Interest (持仓量)
 
 **数据来源**：
-- REST API: `GET /api/v5/public/open-interest`
+- WebSocket `open-interest` 实时流（已实现）；不改用 REST，REST 端点仅作接口背景。
 - WebSocket: `open-interest`
 
 **采集范围**：
@@ -393,7 +486,7 @@ def validate_open_interest(oi_data: dict, symbol: str) -> bool:
 **核心用途**：
 - 资金费率拥挤程度分析
 - 极端费率预警（>0.1% 或 <-0.1%）
-- 套利机会识别（现货-永续 Basis）
+- 套利机会识别（现货-永续 Basis 为 暂不采集）
 
 **采集频率**：
 - WebSocket 实时推送（费率变化时）
@@ -420,10 +513,7 @@ def validate_funding_rate(funding: dict, symbol: str) -> bool:
             logger.warning(f"Past funding time: {symbol} {funding_time}")
             return False
         
-        # 下次结算时间应该在 8 小时内（OKX 是 8 小时一次）
-        if funding_time - now_ms > 8 * 3600 * 1000 + 60000:  # 允许 1 分钟误差
-            logger.warning(f"Invalid funding time: {symbol} {funding_time}")
-            return False
+        # 不假定 8 小时间隔；按各合约返回的结算时间与状态校验（完整字段待实现）
         
         return True
     except (ValueError, KeyError) as e:
@@ -455,7 +545,7 @@ def validate_funding_rate(funding: dict, symbol: str) -> bool:
 ```
 
 **核心用途**：
-- **Basis 计算**：永续价格 - 指数价格（现货价格）
+- **基差特征（待实现）**：`basis_mark_index_bps = (标记价格 - 指数价格) / 指数价格 × 10000`；指数价格不能当作所采集的现货价格。
 - 价格偏离监控
 - 套利机会识别
 
@@ -589,9 +679,9 @@ def validate_orderbook(book: dict, symbol: str) -> bool:
         return False
 ```
 
-**OBI 计算**：
+**OBI 计算（已实现前 10 档 USD 深度；下方为公式示意）**：收盘对齐和 10 bps 深度待实现；分母为零返回 null。
 ```python
-def calculate_obi(orderbook: dict, depth: int = 10) -> float:
+def calculate_obi(orderbook: dict, contract_size: float, depth: int = 10) -> float | None:
     """
     计算订单簿失衡度（Order Book Imbalance）
     
@@ -604,11 +694,11 @@ def calculate_obi(orderbook: dict, depth: int = 10) -> float:
     asks = orderbook['asks'][:depth]
     bids = orderbook['bids'][:depth]
     
-    ask_volume = sum(float(ask[1]) for ask in asks)
-    bid_volume = sum(float(bid[1]) for bid in bids)
+    ask_volume = sum(float(ask[0]) * float(ask[1]) * contract_size for ask in asks)
+    bid_volume = sum(float(bid[0]) * float(bid[1]) * contract_size for bid in bids)
     
     if ask_volume + bid_volume == 0:
-        return 0.0
+        return None
     
     obi = (bid_volume - ask_volume) / (bid_volume + ask_volume)
     return obi
@@ -665,7 +755,7 @@ def validate_liquidation(liq: dict, symbol: str) -> bool:
             ts = int(detail['ts'])
             
             # 方向有效性
-            if side not in ['long', 'short']:
+            if side not in ['buy', 'sell']:
                 logger.error(f"Invalid liquidation side: {symbol} {side}")
                 return False
             
@@ -686,7 +776,7 @@ def validate_liquidation(liq: dict, symbol: str) -> bool:
         return False
 ```
 
-**Squeeze 检测**：
+**Squeeze 检测（待实现，以下为历史示意）**：
 ```python
 def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
     """
@@ -699,8 +789,8 @@ def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
     # 查询最近 5 分钟的清算数据
     recent_liqs = get_liquidations(symbol, minutes=window_minutes)
     
-    long_liq_volume = sum(l.size for l in recent_liqs if l.side == 'long')
-    short_liq_volume = sum(l.size for l in recent_liqs if l.side == 'short')
+    long_liq_volume = sum(l.size for l in recent_liqs if l.side == 'sell')
+    short_liq_volume = sum(l.size for l in recent_liqs if l.side == 'buy')
     total_liq_volume = long_liq_volume + short_liq_volume
     
     if total_liq_volume == 0:
@@ -739,6 +829,21 @@ def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
 
 ---
 
+### 多空账户比（P0，待实现）
+
+多空比、Funding 与 OI 是核心信号。多空账户比采集、基础存储与分钟特征接入均**待实现**，目前没有采集；现有 liquidation_long_short_ratio 是清算金额比，不能代替账户多空比。
+
+2026-11-05 线上 REST 实测已确认以下接口按 instId、period=5m 可用：
+
+- `GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract`
+- `GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader`
+
+period=1m 返回 code 51000，**5 分钟是目前确认的最细粒度**，不是一分钟观测。一次调用返回 100 行，约 8.2 小时；更深历史和翻页能力未核实。样本最新值约有 96 秒时龄，该观察不是固定延迟保证。
+
+**清洗与对齐（待实现）：** 区分全体账户与大户账户口径，保留 instId、来源接口/指标类型、period、来源时间、接收时间、原始比值、单位/Schema 版本；不得把账户比解释为仓位金额比。在分钟结束时取来源时间不晚于该边界的最新有效值（as-of），保留来源时间及 age，禁止用未来样本回填过去。没有有效记录为 NULL/MISSING；超过明确配置的新鲜度期限标记 STALE 并从有效信号计算中排除，不能无限前填。期限具体值待按 5 分钟发布粒度与实测延迟确定，不以 96 秒样本直接设阈值。
+
+**新增一张小型基础表（待实现，必要例外）：** 现有表没有按合约、指标类型、5 分钟来源时间保存账户比的对应实体，不能混入 OI、Funding 或清算比值。两接口共用一张基础表，以指标类型区分，支持去重、历史 as-of 与来源审计；最终表名、字段和保留期按规范评审后确定。此例外不改变优先补现有表字段的原则，不为每个接口分别建表。
+
 ## P1 辅助数据
 
 ### 9. Tickers (行情快照)
@@ -748,7 +853,7 @@ def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
 - WebSocket: `tickers`
 
 **采集范围**：
-- 所有目标市场
+- OKX USDT 永续合约
 
 **数据字段**：
 ```json
@@ -780,34 +885,6 @@ def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
 
 ---
 
-### 10. 多空比等统计
-
-**数据来源**：
-- REST API: `GET /api/v5/rubik/stat/trading-data/long-short-ratio`
-- REST API: `GET /api/v5/rubik/stat/taker-volume`
-
-**采集范围**：
-- OKX 支持的主要币种
-
-**数据字段**：
-```json
-{
-  "ts": "1698674400000",
-  "longShortRatio": "1.25",  // 多空比（>1 多头占优）
-  "longAccount": "0.556",    // 多头账户占比
-  "shortAccount": "0.444"    // 空头账户占比
-}
-```
-
-**核心用途**：
-- 辅助分析多空拥挤程度
-- 与持仓量、资金费率结合判断市场情绪
-
-**采集频率**：
-- 每 5 分钟
-
----
-
 ## P2 可选数据
 
 ### 11. 完整 L2 历史增量
@@ -834,7 +911,7 @@ def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
 ### 清洗流程
 
 ```
-原始数据 → 格式验证 → 逻辑校验 → 去重 → 时效性检查 → 异常值过滤 → 存储
+原始数据 → 标准化 → 格式与逻辑校验 → 去重 → 时效与覆盖检查 → 可靠性判断与质量标记 → 分钟对齐和特征计算 → 存储
 ```
 
 ### 清洗规则汇总
@@ -849,14 +926,14 @@ def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
 | 时效性 | 延迟 < 10 秒 | 超过 10 秒标记 `stale`，但不拒绝 |
 | 乱序容忍 | 时间戳回退 < 2 秒 | 接受但标记 `out_of_order` |
 | 去重 | 唯一键冲突 | 拒绝，增加去重计数器 |
-| 序列号连续性 | WebSocket seqId 连续 | 断开重连，请求快照 |
+| 序列号连续性（分钟状态待实现） | 检查 WebSocket 序列缺口 | 分钟行标记 INVALID 并关联恢复流程待实现，不能视为现有能力 |
 | 突变检测 | OI/价格变化 < 50% | 标记 `spike`，发送告警 |
-| Basis 合理性 | 永续-现货价差 < 1% | 超过 1% 标记 `large_basis` |
+| Basis 合理性 | 标记价格与指数价格偏离绝对值 > 1%；现货暂不采集 | 基础采样 `large_basis` 标记已实现（`backend/collector/completeness.py:94`）；分钟基差特征待实现 |
 | 资金费率极值 | abs(funding_rate) < 0.375% | 超过标记 `extreme_funding` |
 
 ### 数据标记（Flags）
 
-每条数据附带质量标记：
+以下为历史标记设计；当前分钟行没有逐来源 VALID / MISSING / STALE / INVALID 状态（待实现），不能把日志告警等同于已保存这些标记：
 
 ```python
 class DataQualityFlags:
@@ -994,6 +1071,8 @@ class QualityAlerts:
 
 ### 分层存储
 
+以下为历史分层示意；实际保留策略及复核要求以上方权威节为准。
+
 ```
 ┌─────────────────────────────────────────────────────────┐
 │  L1: Redis (实时层)                                      │
@@ -1016,7 +1095,7 @@ class QualityAlerts:
 │  - 5分钟/15分钟/1小时/1天 K 线                           │
 │  - 每日持仓量汇总                                        │
 │  - 每日资金费率汇总                                      │
-│  - 保留期: 永久（或 2 年）                               │
+│  - P0 汇总保留期: 60 天（待清单和规范落实后复核）                               │
 └─────────────────────────────────────────────────────────┘
                         ↓
 ┌─────────────────────────────────────────────────────────┐
@@ -1030,7 +1109,7 @@ class QualityAlerts:
 
 ### 数据表设计
 
-详见 `DEVELOPMENT.md` 中的数据库设计部分，增加质量字段：
+以下为历史字段草案（待实现），不用于新增同名表；以现有表补字段为优先，实际结构见 scripts/init_db.sql：
 
 ```sql
 -- 增强的 trades 表
@@ -1073,6 +1152,7 @@ CREATE UNIQUE INDEX idx_trades_dedup ON trades (symbol, trade_id);
 - [ ] K 线实时采集和历史回填
 - [ ] Trades 采集和 CVD 计算
 - [ ] Open Interest 采集
+- [ ] P0 多空账户比采集与一张小型基础表（待实现）
 
 **Week 5-6: P0 数据采集（后 4 项）**
 - [ ] Funding Rate 采集
@@ -1097,7 +1177,6 @@ CREATE UNIQUE INDEX idx_trades_dedup ON trades (symbol, trade_id);
 
 **Week 10-11:**
 - [ ] Tickers 采集
-- [ ] 多空比统计采集
 - [ ] 数据完整性校验
 
 ### Phase 4: 上层应用（在数据稳定后）
@@ -1114,7 +1193,7 @@ CREATE UNIQUE INDEX idx_trades_dedup ON trades (symbol, trade_id);
 ### 核心原则
 
 1. **数据质量第一**：没有高质量的数据，上层功能都是空中楼阁
-2. **P0 优先级绝对**：8 项 P0 数据必须 100% 可靠
+2. **P0 优先级绝对**：落实采集清单、来源覆盖与清洗规范；不能以优先级代替可靠性证明
 3. **清洗比采集更重要**：每条数据都经过严格验证
 4. **监控不可缺**：实时监控数据质量，快速发现问题
 5. **分层存储**：实时层 + 历史层 + 特征层
@@ -1123,7 +1202,7 @@ CREATE UNIQUE INDEX idx_trades_dedup ON trades (symbol, trade_id);
 
 - [ ] P0 数据全部采集，质量评分 > 0.95
 - [ ] 7x24 小时稳定运行，无重大故障
-- [ ] 数据延迟 < 5 秒（P99）
+- [ ] 收线后约 7 分钟内定稿、定稿特征行与基础数据核对一致、每分钟每个合约一行；5 秒延迟（P99）保留为监控参考，不作验收标准（待验收）
 - [ ] 数据拒绝率 < 1%
 - [ ] 数据去重率 > 99.9%
 - [ ] WebSocket 断线自动重连，数据无缺口

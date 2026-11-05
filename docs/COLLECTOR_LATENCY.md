@@ -1,3 +1,5 @@
+> 分钟计算时机与验收口径见 [MARKET_FEATURES](MARKET_FEATURES.md)：初版 now-2、定稿 now-7 与迟到修订已实现；5 秒延迟仅为监控参考。合约数量由 OKX 目录动态决定，下文 289 合约为历史测试规模。
+
 # Collector latency and late feature repair
 
 The 289-contract profile identified per-event Redis requests as 34% of collector main-thread work. Event admission now uses bounded tasks (`buffer_max_size`) so dedup checks from a connection can share a pipeline. Memory is checked/reserved first, without holding a lock across network I/O. Redis checks and durable markers batch over 5ms, with a configurable 2s total budget; cache failure falls back to database primary keys and increments `redis_failures`. Database failures release reservations and fail the collector. Only durable writes publish seen markers. Memory markers and pending writes are bounded; marker eviction can cause another lookup or primary-key conflict, never loss of source rows. Redis dedup TTL is **one hour**, not 24 hours.
