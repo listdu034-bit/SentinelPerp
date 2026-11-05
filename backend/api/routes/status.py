@@ -14,6 +14,7 @@ TABLES = (
     "trades",
     "candles",
     "funding_rates",
+    "mark_index_prices",
     "open_interest",
     "liquidations",
     "orderbook_snapshots",

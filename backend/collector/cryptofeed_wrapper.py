@@ -4,7 +4,8 @@ import asyncio
 import hashlib
 import json
 from decimal import Decimal
-from time import time
+from time import monotonic, time
+from urllib.parse import urlsplit
 
 import structlog
 from cryptofeed.connection import WebsocketEndpoint
@@ -72,6 +73,7 @@ class PublicOKX(OKX):
 
     async def subscribe(self, connection) -> None:
         """Send only this connection's channels to its assigned endpoint."""
+        connection._funding_seen = set()
         if LIQUIDATIONS in self.subscription:
             owner = getattr(self, "_liquidation_task", None)
             if owner is None or owner.done():
@@ -135,6 +137,13 @@ class PublicOKX(OKX):
                 self._rest_liquidation_watermarks[symbol] = newest, boundary
 
     async def message_handler(self, msg, conn, timestamp):
+        # A socket may already hold thousands of book frames. Awaiting its read
+        # then completes synchronously: explicitly let Redis/timers run between
+        # small CPU slices, without changing any book updates or subscriptions.
+        now = monotonic()
+        if now - getattr(self, "_last_cooperative_yield", 0) >= 0.005:
+            self._last_cooperative_yield = now
+            await asyncio.sleep(0)
         # Avoid decoding every hot-path trade/book message twice.
         if '"liquidation-orders"' in msg:
             payload = json.loads(msg)
@@ -143,6 +152,23 @@ class PublicOKX(OKX):
                 and "data" in payload
             ):
                 await self._emit_liquidations(payload["data"], timestamp)
+                return
+        if '"funding-rate"' in msg:
+            payload = json.loads(msg)
+            if (
+                payload.get("arg", {}).get("channel") == "funding-rate"
+                and "data" in payload
+            ):
+                # Initial subscriptions legitimately replay the latest observation.
+                # Track this on the connection so reconnects reset the boundary.
+                seen = getattr(conn, "_funding_seen", None)
+                if seen is None:
+                    seen = conn._funding_seen = set()
+                for row in payload.get("data", []):
+                    symbol = row["instId"]
+                    row["_subscription_snapshot"] = symbol not in seen
+                    seen.add(symbol)
+                await self._funding(payload, timestamp)
                 return
         await super().message_handler(msg, conn, timestamp)
 
@@ -157,8 +183,14 @@ class PublicOKX(OKX):
                         .route("liquidations", sandbox=self.sandbox)
                         .format("SWAP", "filled", family)
                     )
-                    data = json.loads(await self.http_conn.read(url))
-                    await self._emit_liquidations(data["data"], time(), backfill=True)
+                    rest = getattr(self, "collection_rest", None)
+                    if rest is None:
+                        data = json.loads(await self.http_conn.read(url))["data"]
+                    else:
+                        parts = urlsplit(url)
+                        path = parts.path + ("?" + parts.query if parts.query else "")
+                        data = await rest.get(path, 1)
+                    await self._emit_liquidations(data, time(), backfill=True)
                 except Exception:
                     log.exception("liquidation_poll_failed", symbol=pair)
                 await asyncio.sleep(0.5)
@@ -197,10 +229,12 @@ class CryptofeedWrapper:
         self.last_book_processed: dict[str, float] = {}
         self.closing = False
         self.trade_publish_tails = {}
+        self.rest = None
+        self.completeness = None
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
         # Cryptofeed symbol lookup uses synchronous requests; call in a thread.
-        mapping = PublicOKX.symbol_mapping(refresh=True)
+        mapping = PublicOKX.symbol_mapping(refresh=self.rest is None)
         inverse = {native: normalized for normalized, native in mapping.items()}
         normalized = [inverse[s] for s in sorted(symbols)]
         return PublicOKX(
@@ -227,7 +261,16 @@ class CryptofeedWrapper:
         async with self.lock:
             if self.closing:
                 return
+            if self.rest is not None:
+                from cryptofeed.symbols import Symbols
+
+                data = await self.rest.get(
+                    "/api/v5/public/instruments?instType=SWAP", 1
+                )
+                mapping, info = PublicOKX._parse_symbol_data([{"data": data}])
+                Symbols.set(PublicOKX.id, mapping, info)
             feed = await asyncio.to_thread(self._build_feed, symbols)
+            feed.collection_rest = self.rest
             await self._stop_feed()
             self.feed = feed
             before = asyncio.all_tasks()
@@ -270,6 +313,10 @@ class CryptofeedWrapper:
             "connections": len(handlers),
             "last_message": dict(self.last_message),
             "pending_writes": len(self.writes),
+            "source_rows_inserted": getattr(self.database, "inserted_rows", 0),
+            "source_rows_duplicate": getattr(self.database, "duplicate_rows", 0),
+            "completeness": dict(self.completeness.counts) if self.completeness else {},
+            "rest": dict(self.rest.pacer.counts) if self.rest else {},
             "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
             "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),
         }
@@ -318,6 +365,8 @@ class CryptofeedWrapper:
     ) -> None:
         try:
             await asyncio.shield(durability)
+            if kind == "trade" and self.completeness is not None:
+                self.completeness.observe_trade(event)
             if previous is not None:
                 await asyncio.shield(previous)
             await self.redis.set_latest(kind, event)
@@ -353,7 +402,9 @@ class CryptofeedWrapper:
                     "time": utc_timestamp(obj.timestamp or receipt),
                 }
             )
-        if not (isinstance(event, Liquidation) and (obj.raw or {}).get("backfill")):
+        if kind != "funding" and not (
+            isinstance(event, Liquidation) and (obj.raw or {}).get("backfill")
+        ):
             await self.quality.check(kind, checked)
         if isinstance(event, Trade):
             identity = f"{symbol}:{event.trade_id}"
@@ -371,17 +422,34 @@ class CryptofeedWrapper:
             published = asyncio.get_running_loop().create_future()
             self.trade_publish_tails[symbol] = published
         task = asyncio.create_task(
-            self._admit(kind, event, identity, previous, published)
+            self._admit(
+                kind,
+                event,
+                identity,
+                previous,
+                published,
+                (getattr(obj, "raw", None) or {}).get("_subscription_snapshot", False),
+            )
         )
         self.writes.add(task)
         task.add_done_callback(self.writes.discard)
 
-    async def _admit(self, kind, event, identity, previous=None, published=None):
+    async def _admit(
+        self,
+        kind,
+        event,
+        identity,
+        previous=None,
+        published=None,
+        subscription_snapshot=False,
+    ):
         token = None
         try:
             token = await self.dedup.reserve(kind, identity, event.time.timestamp())
             if token is None:
                 return
+            if kind == "funding" and not subscription_snapshot:
+                await self.quality.check(kind, event)
             durability = await self.database.submit(event)
             await self._persist(kind, event, token, durability, previous, published)
         except BaseException as error:

@@ -57,8 +57,8 @@ python -m backend.collector
 
 ## 保留与聚合（方案 C）
 
-七张 P0 超表：`trades`、`candles`、`funding_rates`、`open_interest`、
-`liquidations`、`orderbook_snapshots`、`quality_logs`。明细保留 7 天。
+八张 P0 超表：`trades`、`candles`、`funding_rates`、`open_interest`、
+`liquidations`、`orderbook_snapshots`、`quality_logs`、`mark_index_prices`。明细保留 7 天。
 `candles_5m/1h/1d`、`trades_hourly`、`orderbook_hourly`、`oi_daily`、
 `funding_daily`、`liquidations_daily` 保留 60 天（形成第 8–60 天压缩汇总层）。
 这些视图独立从明细聚合，刷新最近 6 天，避免刷新已删除源区间导致历史聚合消失。

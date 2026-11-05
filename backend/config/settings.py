@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     api_jwt_secret: SecretStr = Field(SecretStr(""), description="JWT signing secret")
     api_jwt_ttl_seconds: int = Field(86400, gt=0, description="JWT expiry seconds")
     m2_scheduler_enabled: bool = True
+    repair_recent_interval_seconds: float = Field(300, gt=0)
+    candle_backfill_enabled: bool = True
+    candle_history_interval_seconds: float = Field(3600, gt=0)
+    trade_repair_minutes_per_sweep: int = Field(200, ge=1, le=1000)
+    feature_tick_budget_seconds: float = Field(45, gt=0, lt=55)
+    feature_max_calculations_per_tick: int = Field(1200, ge=1, le=10000)
+    feature_startup_batch_size: int = Field(100, ge=1, le=1000)
+    integrity_lookback_hours: float = Field(2, gt=0, le=24)
+    integrity_check_timeout_seconds: float = Field(20, gt=0, le=30)
+    integrity_invalidation_max_age_seconds: int = Field(900, gt=0)
     feature_concurrency: int = Field(4, ge=1, le=32)
     analysis_concurrency: int = Field(2, ge=1, le=16)
     analysis_queue_size: int = Field(100, ge=1, le=1000)
@@ -45,6 +55,8 @@ class Settings(BaseSettings):
     instrument_refresh_seconds: float = Field(300, gt=0)
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
     redis_max_connections: int = Field(50, gt=0)
+    redis_publish_timeout_seconds: float = Field(2, gt=0)
+    redis_dedup_timeout_seconds: float = Field(2, gt=0)
     redis_latest_ttl: int = Field(3600, gt=0)
     redis_quality_ttl: int = Field(86400, gt=0)
     database_url: SecretStr = SecretStr(

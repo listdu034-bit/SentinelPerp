@@ -3,7 +3,11 @@
 ## 与实现的主要差异
 
 当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
-原始七张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+原始八张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+
+当前仅采集已订阅的加密货币 USDT 永续合约，暂不采集现货、股票或商品。后台按数据库缺口回填最近 7 天的已确认 1m K 线，并持续自动修复 K 线和成交缺口；不是 60 天回填。Mark / Index 每分钟采样一次，总共两次 REST 请求：`GET /api/v5/public/mark-price?instType=SWAP` 和 `GET /api/v5/market/index-tickers?quoteCcy=USDT`，不增加 WebSocket 频道。原始数据共八张表（含 `mark_index_prices`），保留 7 天、按 1 天分块；`trade_repaired_minutes` 是修复并发控制元数据，不是新增市场数据源。
+
+K 线连续聚合的自动刷新只覆盖最近 6 天。本次选择保留此窗口，不在低优先级回填中显式刷新：回填最早一天可从原始 1m 查询，但不会自动进入 `candles_5m/1h/1d`，不能承诺完整 7 天聚合历史。独立数据库回归测试覆盖此边界。已有汇总与特征的长期保留不代表原始数据或回填窗口为 60 天。
 
 # SentinelPerp 数据架构与采集优先级
 
@@ -42,7 +46,7 @@
 
 **采集范围**：
 - 所有 USDT 永续合约 (`*-USDT-SWAP`)
-- 对应的现货交易对 (`*-USDT`)
+- 现货暂不采集（对应交易对仅属历史规划）
 
 **数据字段**：
 ```json
@@ -104,7 +108,7 @@ def validate_instrument(inst: dict) -> bool:
 
 **采集范围**：
 - 永续合约：所有 USDT-SWAP
-- 现货：对应的 USDT 现货对
+- 现货：暂不采集
 
 **数据字段**：
 ```json
@@ -128,7 +132,7 @@ def validate_instrument(inst: dict) -> bool:
 
 **采集频率**：
 - 实时：1 分钟 K 线（WebSocket）
-- 历史回填：启动时回填最近 60 天
+- 历史回填：最近 7 天已确认的 1m K 线；持续自动修复 K 线和成交缺口
 
 **质量检查**：
 ```python
@@ -198,7 +202,7 @@ ON candles (symbol, interval, time);
 
 **采集范围**：
 - 永续合约：所有 USDT-SWAP
-- 现货：主要币种的 USDT 现货对
+- 现货：暂不采集
 
 **数据字段**：
 ```json
@@ -432,9 +436,9 @@ def validate_funding_rate(funding: dict, symbol: str) -> bool:
 ### 6. Mark Price / Index Price (标记价格 / 指数价格)
 
 **数据来源**：
-- REST API: `GET /api/v5/market/mark-price`
-- REST API: `GET /api/v5/market/index-tickers`
-- WebSocket: `mark-price`, `index-tickers`
+- REST API: `GET /api/v5/public/mark-price?instType=SWAP`
+- REST API: `GET /api/v5/market/index-tickers?quoteCcy=USDT`
+- 不订阅 Mark / Index WebSocket 频道
 
 **采集范围**：
 - 永续合约的标记价格
@@ -456,8 +460,7 @@ def validate_funding_rate(funding: dict, symbol: str) -> bool:
 - 套利机会识别
 
 **采集频率**：
-- WebSocket 实时推送（每秒）
-- REST API 补充（每 10 秒）
+- REST 每分钟采样一次（全部合约总计两次请求，按当前订阅集合过滤）
 
 **质量检查**：
 ```python
@@ -501,7 +504,7 @@ def validate_mark_index_price(data: dict, symbol: str) -> bool:
 
 **采集范围**：
 - 永续合约：所有 USDT-SWAP
-- 现货：按需选择流动性好的币种
+- 现货：暂不采集
 
 **数据字段**：
 ```json
@@ -1005,7 +1008,7 @@ class QualityAlerts:
 │  - 1分钟 K 线                                            │
 │  - Order Book 快照（每分钟）                             │
 │  - 清算数据                                              │
-│  - 保留期: 60 天                                         │
+│  - 原始保留期: 7 天                                      │
 └─────────────────────────────────────────────────────────┘
                         ↓
 ┌─────────────────────────────────────────────────────────┐

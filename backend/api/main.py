@@ -29,6 +29,7 @@ from backend.api.routes import (
     instruments,
     liquidations,
     m2,
+    mark_index,
     open_interest,
     quality,
     status,
@@ -43,11 +44,13 @@ from backend.config.settings import get_settings
 from backend.features.runtime import M2Runtime
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
+from backend.utils.logger import configure_logging
 
 
 @asynccontextmanager
 async def lifespan(app):
     settings = app.state.settings
+    configure_logging(settings.log_level)
     app.state.auth = AuthService(settings)
     warn_encryption_key(settings)
     load_openai_key(settings)
@@ -171,6 +174,7 @@ def create_app(settings=None):
         funding,
         open_interest,
         liquidations,
+        mark_index,
         quality,
         status,
     ):

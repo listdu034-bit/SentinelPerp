@@ -3,7 +3,11 @@
 ## 与实现的主要差异
 
 当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
-原始七张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+原始八张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+
+当前仅采集已订阅的加密货币 USDT 永续合约，暂不采集现货、股票或商品。后台按数据库缺口回填最近 7 天的已确认 1m K 线，并持续自动修复 K 线和成交缺口；不是 60 天回填。Mark / Index 每分钟采样一次，总共两次 REST 请求：`GET /api/v5/public/mark-price?instType=SWAP` 和 `GET /api/v5/market/index-tickers?quoteCcy=USDT`，不增加 WebSocket 频道。原始数据共八张表（含 `mark_index_prices`），保留 7 天、按 1 天分块；`trade_repaired_minutes` 是修复并发控制元数据，不是新增市场数据源。
+
+K 线连续聚合的自动刷新只覆盖最近 6 天。本次选择保留此窗口，不在低优先级回填中显式刷新：回填最早一天可从原始 1m 查询，但不会自动进入 `candles_5m/1h/1d`，不能承诺完整 7 天聚合历史。独立数据库回归测试覆盖此边界。已有汇总与特征的长期保留不代表原始数据或回填窗口为 60 天。
 
 # SentinelPerp 开发文档
 
@@ -25,7 +29,7 @@
 
 ## 项目概述
 
-SentinelPerp 是一个面向加密货币现货与永续合约市场的观测系统，旨在持续采集交易所市场数据，将实时数据转化为可验证的结构化特征，最终沉淀为市场状态、历史行情案例（Episode）与交易行为模板（Playbook）。
+SentinelPerp 是一个面向加密货币永续合约市场的观测系统（现货暂不采集），旨在持续采集交易所市场数据，将实时数据转化为可验证的结构化特征，最终沉淀为市场状态、历史行情案例（Episode）与交易行为模板（Playbook）。
 
 ### 核心目标
 
@@ -1024,7 +1028,7 @@ volumes:
 
 ### 数据库迁移
 
-下列 SQL 是已被取代的历史示例，含旧的 3 天明细策略；当前 `scripts/init_db.sql` 的七张 P0 表保留 7 天，P0 汇总保留 60 天，请勿执行这里的旧脚本。
+下列 SQL 是已被取代的历史示例，含旧的 3 天明细策略；当前 `scripts/init_db.sql` 的八张 P0 表保留 7 天，P0 汇总保留 60 天，请勿执行这里的旧脚本。
 
 ```sql
 -- scripts/init_db.sql

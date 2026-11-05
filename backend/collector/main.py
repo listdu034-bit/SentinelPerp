@@ -6,10 +6,12 @@ from contextlib import AsyncExitStack
 
 import structlog
 
+from backend.collector.completeness import Completeness
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
 from backend.collector.instrument_discovery import InstrumentDiscovery
 from backend.collector.quality_monitor import QualityMonitor
+from backend.collector.rest import RestClient, RestPacer
 from backend.config.settings import get_settings
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
@@ -38,8 +40,21 @@ async def run() -> None:
             quality = QualityMonitor(settings, database, redis)
             dedup = DeduplicationEngine(settings, redis)
             wrapper = CryptofeedWrapper(settings, database, redis, dedup, quality)
+            pacer = RestPacer()
+            rest = RestClient(settings.okx_rest_url, pacer)
+            stack.push_async_callback(pacer.close)
+            stack.push_async_callback(rest.close)
             stack.push_async_callback(wrapper.close)
-            discovery = InstrumentDiscovery(settings, wrapper.setup_feeds)
+            wrapper.rest = rest
+            completeness = Completeness(
+                database,
+                rest,
+                quality,
+                lambda: wrapper.symbols,
+                listing_times=lambda: discovery.listing_times,
+            )
+            wrapper.completeness = completeness
+            discovery = InstrumentDiscovery(settings, wrapper.setup_feeds, pacer)
             stack.push_async_callback(discovery.close)
             await discovery.refresh_subscriptions()
 
@@ -50,6 +65,9 @@ async def run() -> None:
 
             tasks = [
                 asyncio.create_task(discovery.run(), name="discovery"),
+                asyncio.create_task(completeness.prices_loop(), name="mark-index"),
+                asyncio.create_task(completeness.candles_loop(), name="candle-repair"),
+                asyncio.create_task(completeness.trades_loop(), name="trade-repair"),
                 asyncio.create_task(wrapper.monitor(), name="feed-monitor"),
                 asyncio.create_task(quality_loop(), name="quality"),
                 asyncio.create_task(stop.wait(), name="shutdown-signal"),

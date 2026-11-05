@@ -104,7 +104,7 @@ class RedisClient:
             await self.flush_trades()
 
     async def flush_trades(self):
-        """Ordered live stream; bound batching plus Redis wait to 250ms.
+        """Ordered live stream with a bounded background command budget.
 
         Pub/sub has no acknowledgement. A failed/ambiguous batch is counted as
         dropped and is not retried, so it cannot reorder or duplicate later trades.
@@ -116,7 +116,7 @@ class RedisClient:
             if not batch:
                 return
             try:
-                async with asyncio.timeout(0.075):
+                async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):
                     async with self.connection().pipeline(transaction=False) as pipe:
                         for symbol, payload in batch:
                             pipe.publish(f"events:trade:{symbol}", payload)
@@ -182,7 +182,7 @@ class RedisClient:
         await asyncio.sleep(0.005)
         batch, self.batches[operation] = self.batches[operation], []
         try:
-            async with asyncio.timeout(0.5):
+            async with asyncio.timeout(self.settings.redis_dedup_timeout_seconds):
                 async for attempt in io_retry(self.settings):
                     with attempt:
                         async with self.connection().pipeline(

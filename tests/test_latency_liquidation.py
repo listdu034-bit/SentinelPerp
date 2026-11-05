@@ -205,9 +205,11 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
     conn = SimpleNamespace(
         fetch=AsyncMock(
             side_effect=[
-                [dirty],
+                [],
+                [],
                 [{"symbol": symbol, "time": now - timedelta(minutes=7)}],
-                [{"time": dirty["first_minute"]}],
+                [dirty],
+                [{"symbol": symbol, "time": dirty["first_minute"]}],
             ]
         ),
         execute=AsyncMock(),
@@ -224,13 +226,20 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
         await callback()
 
     runtime._job = job
+    from backend.storage.collection_floors import CollectionFloors
+
+    runtime.floors = CollectionFloors()
+    for source in ["trades", "market_features_1m"]:
+        runtime.floors.observe(source, symbol, now - timedelta(days=1))
+    runtime.startup_cursor = now - timedelta(minutes=60)
+    runtime.startup_end = runtime.startup_cursor
     await runtime.feature_tick()
     minutes = {c.args[1] for c in runtime.calculator.calculate.call_args_list}
     assert now - timedelta(minutes=7) in minutes
     assert dirty["first_minute"] in minutes
     assert dirty["last_minute"] not in minutes  # a hole is never synthesized
     conn.execute.assert_awaited_once()
-    assert conn.execute.call_args.args[1:] == (symbol, 5)
+    assert conn.execute.call_args.args[1:] == (symbol, 5, dirty["last_minute"])
 
 
 async def test_dual_dedup_not_marked_before_durability_and_rollback_on_failure():
@@ -284,7 +293,12 @@ async def test_calculator_watermark_and_revision_upsert():
 
 
 async def test_redis_timeout_falls_back_to_pk_and_memory_cache_is_bounded():
-    settings = Settings(_env_file=None, buffer_max_size=2, batch_size=2)
+    settings = Settings(
+        _env_file=None,
+        buffer_max_size=2,
+        batch_size=2,
+        redis_dedup_timeout_seconds=0.05,
+    )
     client, pipe = cache(settings)
 
     async def stalled():

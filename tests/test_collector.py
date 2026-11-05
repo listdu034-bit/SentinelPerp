@@ -131,13 +131,13 @@ async def test_writer_failure_reaches_pending_and_future_admission(settings):
 async def test_insert_retry_and_conflict_safety(settings):
     db = TimescaleClient(settings)
     conn = AsyncMock()
-    conn.fetch.side_effect = [ConnectionResetError(), []]
+    conn.fetch.side_effect = [ConnectionResetError(), [], []]
     conn.transaction = MagicMock(return_value=AsyncMock())
     pool_context = AsyncMock()
     pool_context.__aenter__.return_value = conn
     db.pool = SimpleNamespace(acquire=lambda: pool_context)
     await db.insert_batch([trade()])
-    assert conn.fetch.await_count == 2
+    assert conn.fetch.await_count == 3
     conn.executemany.assert_not_awaited()  # PK rejected rows cannot invalidate
     sql = conn.fetch.call_args.args[0]
     assert "ON CONFLICT DO NOTHING" in sql

@@ -3,7 +3,7 @@
 ## 与实现的主要差异
 
 当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
-原始七张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+原始八张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
 
 # SentinelPerp 项目开发大纲
 

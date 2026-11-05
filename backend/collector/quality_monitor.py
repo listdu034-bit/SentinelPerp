@@ -61,7 +61,10 @@ class QualityMonitor:
         """Count every incident; rate-limit durable latency/staleness reports."""
         self.metrics[symbol][issue] += 1
         interval = self.settings.quality_issue_min_interval_seconds
-        if issue in ("latency", "staleness") and interval > 0:
+        if (
+            issue in ("latency", "staleness", "large_basis", "missing_index")
+            and interval > 0
+        ):
             key = kind, symbol, issue
             now = time.monotonic()
             previous = self.issue_limits.get(key)

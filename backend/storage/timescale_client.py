@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from backend.config.settings import Settings
 from backend.features.invalidation import invalidate
-from backend.storage.models import EVENT_TABLES, MarketEvent
+from backend.storage.models import EVENT_TABLES, MarketEvent, Trade
 from backend.utils.retry import io_retry
 
 
@@ -29,6 +29,8 @@ class TimescaleClient:
         self.queue: asyncio.Queue = asyncio.Queue(settings.buffer_max_size)
         self.worker: asyncio.Task | None = None
         self.accepting = False
+        self.inserted_rows = 0
+        self.duplicate_rows = 0
 
     async def connect(self) -> None:
         """Open the pool and start the single batch writer."""
@@ -63,7 +65,43 @@ class TimescaleClient:
             with attempt:
                 async with self.transaction() as connection:
                     inserted = []
+                    # Serialize only same-symbol trade writes with minute replacement.
+                    trade_symbols = sorted(
+                        {e.symbol for e in events if isinstance(e, Trade)}
+                    )
+                    if trade_symbols:
+                        # One round trip for the sorted lock set, not one per symbol.
+                        await connection.execute(
+                            "SELECT pg_advisory_xact_lock(hashtext(symbol)) "
+                            "FROM unnest($1::text[]) AS symbol",
+                            trade_symbols,
+                        )
+                    repaired = set()
+                    if trade_symbols:
+                        first = min(e.time for e in events if isinstance(e, Trade))
+                        last = max(e.time for e in events if isinstance(e, Trade))
+                        repaired = {
+                            (r["symbol"], r["time"])
+                            for r in await connection.fetch(
+                                "SELECT symbol,time FROM trade_repaired_minutes "
+                                "WHERE symbol=ANY($1::text[]) "
+                                "AND time >= date_trunc('minute',$2::timestamptz) "
+                                "AND time <= $3",
+                                trade_symbols,
+                                first,
+                                last,
+                            )
+                        }
                     for model, rows in groups.items():
+                        if model is Trade:
+                            rows = [
+                                r
+                                for r in rows
+                                if (r.symbol, r.time.replace(second=0, microsecond=0))
+                                not in repaired
+                            ]
+                            if not rows:
+                                continue
                         columns = list(model.model_fields)
                         placeholders = ", ".join(
                             f"${i}" for i in range(1, len(columns) + 1)
@@ -115,6 +153,11 @@ class TimescaleClient:
                         else:
                             await connection.executemany(sql, values)
                     await invalidate(connection, inserted)
+                # Count committed source rows only, including natural-key conflicts.
+                self.inserted_rows += len(inserted)
+                self.duplicate_rows += sum(
+                    isinstance(e, MarketEvent) for e in events
+                ) - len(inserted)
 
     async def submit(self, event: BaseModel) -> asyncio.Future:
         """Enqueue an event; return a future completed after commit."""

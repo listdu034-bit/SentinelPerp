@@ -35,12 +35,18 @@ async def summary(bounds: TimeRange = Depends(), db=Depends(get_db)):
     """Count incidents by symbol and issue type over the selected time window."""
     where, args = filters(None, bounds)
     rows = await db.fetch(
-        f"SELECT symbol, issue_type, count(*) AS count FROM quality_logs WHERE {where} "
-        "GROUP BY symbol, issue_type ORDER BY symbol, issue_type",
+        f"SELECT data_type, symbol, issue_type, count(*) AS count "
+        f"FROM quality_logs WHERE {where} "
+        "GROUP BY data_type, symbol, issue_type ORDER BY symbol, issue_type",
         *args,
     )
-    by_symbol, by_issue = {}, {}
+    by_symbol, by_issue, integrity = {}, {}, {}
     for row in rows:
+        if row.get("data_type") == "integrity":
+            integrity[row["issue_type"]] = (
+                integrity.get(row["issue_type"], 0) + row["count"]
+            )
+            continue
         by_symbol[row["symbol"]] = by_symbol.get(row["symbol"], 0) + row["count"]
         by_issue[row["issue_type"]] = by_issue.get(row["issue_type"], 0) + row["count"]
-    return {"by_symbol": by_symbol, "by_issue_type": by_issue}
+    return {"by_symbol": by_symbol, "by_issue_type": by_issue, "integrity": integrity}

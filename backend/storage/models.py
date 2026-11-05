@@ -61,6 +61,15 @@ class Candle(MarketEvent):
         return self
 
 
+class MarkIndexPrice(MarketEvent):
+    """Minute sample, retaining both exchange observation timestamps."""
+
+    mark_price: Positive
+    index_price: Positive | None = None
+    mark_timestamp: AwareDatetime
+    index_timestamp: AwareDatetime | None = None
+
+
 class FundingRate(MarketEvent):
     """Current funding observation and optional settlement time."""
 
@@ -116,6 +125,7 @@ class QualityLog(BaseModel):
 
 
 EVENT_TABLES = {
+    MarkIndexPrice: "mark_index_prices",
     Trade: "trades",
     Candle: "candles",
     FundingRate: "funding_rates",

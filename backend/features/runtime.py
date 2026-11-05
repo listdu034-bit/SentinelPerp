@@ -3,13 +3,16 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from backend.analysis.service import FeatureExtractionService
 from backend.cases.service import CaseService, EmbeddingService
 from backend.features.calculator import MarketFeatureCalculator
+from backend.features.integrity import IntegrityChecks
 from backend.opportunities.service import OpportunityFinder
+from backend.storage.collection_floors import CollectionFloors
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +31,10 @@ class M2Runtime:
         self.catalog_lock = asyncio.Lock()
         self.catalog = {}
         self.catalog_at = None
+        self.floors = CollectionFloors()
+        self.integrity = IntegrityChecks(pool, settings, self.floors)
+        self.startup_cursor = None
+        self.startup_end = None
 
     async def instruments(self):
         async with self.catalog_lock:
@@ -58,7 +65,11 @@ class M2Runtime:
             # Separate job keys permit a scan and a feature tick to run together.
             async with self.pool.acquire() as db:
                 async with db.transaction():
-                    key = 420210 if name == "features" else 420211
+                    key = {
+                        "features": 420210,
+                        "opportunities": 420211,
+                        "integrity": 420212,
+                    }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
                     ):
@@ -67,77 +78,259 @@ class M2Runtime:
         finally:
             self.running.discard(task)
 
-    async def feature_tick(self):
-        async def calculate():
-            now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-            # Revisit provisional rows through their finalization watermark.
-            minutes = [now - timedelta(minutes=i) for i in (2, 7)]
-            semaphore = asyncio.Semaphore(self.settings.feature_concurrency)
-            catalog = await self.instruments()
-            async with self.pool.acquire() as db:
-                dirty = await db.fetch("SELECT * FROM feature_invalidations")
-                # Recover provisional rows after a scheduler outage as well.
-                provisional = await db.fetch(
-                    "SELECT symbol, time FROM market_features_1m WHERE NOT is_final "
-                    "AND time <= $1 ORDER BY time LIMIT 2000",
-                    minutes[-1],
-                )
-            work = {(s, minutes[0]) for s in catalog}
-            work.update(
-                (r["symbol"], r["time"]) for r in provisional if r["symbol"] in catalog
-            )
-            chunks = []
-            async with self.pool.acquire() as db:
-                for row in dirty:
-                    if row["symbol"] not in catalog:
-                        continue
-                    end = min(
-                        row["last_minute"], row["first_minute"] + timedelta(minutes=59)
-                    )
-                    existing = await db.fetch(
-                        "SELECT time FROM market_features_1m WHERE symbol=$1 "
-                        "AND time >= $2 AND time <= $3",
-                        row["symbol"],
-                        row["first_minute"],
-                        end,
-                    )
-                    required = {(row["symbol"], r["time"]) for r in existing}
-                    work.update(required)
-                    chunks.append((row, end, required))
-            succeeded = set()
+    async def _feature_holes(self, db, catalog, start, end, limit):
+        """Only candle-backed, closed minutes may create a historical feature."""
+        floors = await self.floors.load(db, "market_features_1m", set(catalog))
+        trades = await self.floors.load(db, "trades", set(catalog))
+        floors = {
+            s: max(t, trades[s])
+            for s, t in floors.items()
+            if s in trades and max(t, trades[s]) < end
+        }
+        if not floors:
+            return []
+        symbols = sorted(floors)
+        return await db.fetch(
+            "SELECT c.symbol,c.time FROM candles c "
+            "JOIN unnest($3::text[],$5::timestamptz[]) b(symbol,first_feature) "
+            "ON b.symbol=c.symbol AND c.time>=b.first_feature WHERE c.exchange='OKX' "
+            "AND c.interval='1m' AND c.time >= $1 AND c.time < $2 "
+            "AND NOT EXISTS (SELECT 1 FROM market_features_1m f "
+            "WHERE f.symbol=c.symbol AND f.time=c.time "
+            "AND f.time >= $1 AND f.time < $2) "
+            "ORDER BY c.time,c.symbol LIMIT $4",
+            start,
+            end,
+            symbols,
+            limit,
+            [floors[s] for s in symbols],
+        )
 
-            async def one(symbol, minute):
-                async with semaphore:
+    async def feature_tick(self):
+        began = monotonic()
+        completed = set()
+        scheduled = 0
+        exhausted = False
+
+        async def calculate():
+            nonlocal scheduled
+            now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+            end = now - timedelta(
+                minutes=1
+            )  # preserve the normal now-2 admission watermark
+            recent_start = now - timedelta(minutes=60)
+            if self.startup_cursor is None:
+                self.startup_cursor = now - timedelta(hours=24)
+                self.startup_end = end
+            catalog = await self.instruments()
+            if not catalog:
+                return
+            cap = self.settings.feature_max_calculations_per_tick
+            work = []
+            identities = set()
+
+            def add(rows):
+                for row in rows:
+                    key = row["symbol"], row["time"]
+                    if key not in identities and len(work) < cap:
+                        work.append(key)
+                        identities.add(key)
+
+            chunks = []
+            startup_window = None
+            async with self.pool.acquire() as db:
+                # Recover skipped minutes first, oldest first. A later tick simply
+                # re-queries durable holes, so a timeout/restart cannot forget them.
+                add(await self._feature_holes(db, catalog, recent_start, end, cap))
+                # Only the normal now-2 tick may establish a feature baseline.
+                # No stored trade means collection has not demonstrably started.
+                trade_floors = await self.floors.load(db, "trades", set(catalog))
+                if trade_floors and len(work) < cap:
+                    names = sorted(trade_floors)
+                    add(
+                        await db.fetch(
+                            "SELECT c.symbol,c.time FROM candles c "
+                            "JOIN unnest($1::text[],$2::timestamptz[]) "
+                            "b(symbol,first_trade) "
+                            "ON c.symbol=b.symbol AND c.time>=b.first_trade "
+                            "WHERE c.time=$3 AND c.interval='1m' AND c.exchange='OKX'",
+                            names,
+                            [trade_floors[s] for s in names],
+                            now - timedelta(minutes=2),
+                        )
+                    )
+                if len(work) < cap:
+                    add(
+                        await db.fetch(
+                            "SELECT symbol,time FROM market_features_1m "
+                            "WHERE symbol=ANY($1::text[]) AND NOT is_final "
+                            "AND time <= $2 ORDER BY time,symbol LIMIT $3",
+                            list(catalog),
+                            now - timedelta(minutes=7),
+                            cap - len(work),
+                        )
+                    )
+                # Startup history uses small slices and a separate quota. Advance
+                # only after all selected holes commit; an incomplete slice is
+                # queried again next tick rather than skipped.
+                for _ in range(6):
+                    if self.startup_cursor >= self.startup_end or len(work) >= cap:
+                        break
+                    stop = min(
+                        self.startup_end, self.startup_cursor + timedelta(minutes=10)
+                    )
+                    limit = min(
+                        cap - len(work), self.settings.feature_startup_batch_size
+                    )
+                    rows = await self._feature_holes(
+                        db, catalog, self.startup_cursor, stop, limit
+                    )
+                    if rows:
+                        add(rows)
+                        startup_window = (self.startup_cursor, stop)
+                        break
+                    self.startup_cursor = stop
+                if len(work) < cap:
+                    dirty = await db.fetch(
+                        "SELECT * FROM feature_invalidations "
+                        "WHERE symbol=ANY($1::text[]) "
+                        "ORDER BY first_minute,symbol LIMIT $2",
+                        list(catalog),
+                        cap - len(work),
+                    )
+                    for row in dirty:
+                        if len(work) >= cap:
+                            break
+                        stop = min(
+                            row["last_minute"],
+                            row["first_minute"] + timedelta(minutes=59),
+                        )
+                        existing = await db.fetch(
+                            "SELECT symbol,time FROM market_features_1m "
+                            "WHERE symbol=$1 AND time >= $2 AND time <= $3 "
+                            "ORDER BY time LIMIT $4",
+                            row["symbol"],
+                            row["first_minute"],
+                            stop,
+                            cap - len(work),
+                        )
+                        # A truncated chunk can acknowledge only its selected prefix.
+                        if existing:
+                            stop = min(stop, existing[-1]["time"])
+                        required = {(r["symbol"], r["time"]) for r in existing}
+                        add(existing)
+                        chunks.append((row, stop, required))
+            scheduled = len(work)
+            queue = asyncio.Queue()
+            for item in work:
+                queue.put_nowait(item)
+
+            async def worker():
+                while not queue.empty():
+                    symbol, minute = queue.get_nowait()
                     try:
                         await self.calculator.calculate(symbol, minute, catalog[symbol])
-                        succeeded.add((symbol, minute))
+                        completed.add((symbol, minute))
+                        self.floors.observe("market_features_1m", symbol, minute)
                     except Exception:
-                        log.exception("Feature calculation failed for %s", symbol)
-
-            ordered = sorted(work, key=lambda item: (-item[1].timestamp(), item[0]))
-            await asyncio.gather(*(one(s, m) for s, m in ordered))
-            async with self.pool.acquire() as db:
-                for row, end, required in chunks:
-                    if not required <= succeeded:
-                        continue
-                    cursor = end + timedelta(minutes=1)
-                    if end == row["last_minute"]:
-                        await db.execute(
-                            "DELETE FROM feature_invalidations "
-                            "WHERE symbol=$1 AND generation=$2",
-                            row["symbol"],
-                            row["generation"],
-                        )
-                    else:
-                        await db.execute(
-                            "UPDATE feature_invalidations SET first_minute=$3 "
-                            "WHERE symbol=$1 AND generation=$2",
-                            row["symbol"],
-                            row["generation"],
-                            cursor,
+                        log.exception(
+                            "Feature calculation failed for %s at %s", symbol, minute
                         )
 
-        await self._job("features", calculate)
+            # At most feature_concurrency tasks, never one task per backlog row.
+            try:
+                await asyncio.gather(
+                    *(
+                        worker()
+                        for _ in range(
+                            min(self.settings.feature_concurrency, len(work))
+                        )
+                    )
+                )
+            finally:
+                # Persist any successfully completed prefix even after a deadline.
+                # Otherwise an expensive dirty chunk could retry its first rows forever.
+                async with asyncio.timeout(3):
+                    async with self.pool.acquire() as db:
+                        for row, stop, required in chunks:
+                            for symbol, minute in sorted(
+                                required, key=lambda item: item[1]
+                            ):
+                                if (symbol, minute) not in completed:
+                                    stop = min(stop, minute - timedelta(minutes=1))
+                                    break
+                            if stop < row["first_minute"]:
+                                continue
+                            if stop == row["last_minute"]:
+                                await db.execute(
+                                    "DELETE FROM feature_invalidations "
+                                    "WHERE symbol=$1 AND generation=$2",
+                                    row["symbol"],
+                                    row["generation"],
+                                )
+                            else:
+                                await db.execute(
+                                    "UPDATE feature_invalidations "
+                                    "SET first_minute=greatest(first_minute,$3) "
+                                    "WHERE symbol=$1 AND generation=$2",
+                                    row["symbol"],
+                                    row["generation"],
+                                    stop + timedelta(minutes=1),
+                                )
+                        if startup_window:
+                            remaining = await self._feature_holes(
+                                db, catalog, *startup_window, 1
+                            )
+                            if not remaining:
+                                self.startup_cursor = startup_window[1]
+
+        try:
+            async with asyncio.timeout(self.settings.feature_tick_budget_seconds):
+                await self._job("features", calculate)
+        except TimeoutError:
+            exhausted = True
+        finally:
+            log.info(
+                "feature_tick_summary duration_seconds=%.3f scheduled=%d "
+                "completed=%d budget_exhausted=%s startup_cursor=%s",
+                monotonic() - began,
+                scheduled,
+                len(completed),
+                exhausted,
+                self.startup_cursor,
+            )
+
+    async def integrity_tick(self):
+        async def check():
+            catalog = await self.instruments()
+            if not catalog:
+                log.warning("Integrity checks deferred: crypto catalog unavailable")
+                return
+            listed_at = {}
+            crypto_scope = set()
+            exchange = getattr(self.discovery, "exchange", None)
+            for market in getattr(exchange, "markets", {}).values():
+                # Historical observations of a delisted crypto contract are still
+                # crypto. Current active subscriptions drive gap expectations only.
+                if (
+                    market.get("swap")
+                    and market.get("linear")
+                    and market.get("quote") == "USDT"
+                    and market.get("settle") == "USDT"
+                    and (market.get("info") or {}).get("instCategory") == "1"
+                ):
+                    crypto_scope.add(market["id"])
+                stamp = (market.get("info") or {}).get("listTime")
+                if market.get("id") in catalog and stamp:
+                    value = datetime.fromtimestamp(int(stamp) / 1000, timezone.utc)
+                    listed_at[market["id"]] = (
+                        value + timedelta(seconds=59, microseconds=999999)
+                    ).replace(second=0, microsecond=0)
+            await self.integrity.run(
+                catalog, listed_at, scope_symbols=crypto_scope or set(catalog)
+            )
+
+        await self._job("integrity", check)
 
     async def opportunity_tick(self):
         async def scan():
@@ -159,6 +352,7 @@ class M2Runtime:
             for identifier, callback, minutes in [
                 ("features", self.feature_tick, 1),
                 ("opportunities", self.opportunity_tick, 5),
+                ("integrity", self.integrity_tick, 15),
             ]:
                 self.scheduler.add_job(
                     callback,

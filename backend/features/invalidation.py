@@ -12,6 +12,8 @@ def affected_range(event, now):
     if minute > latest - timedelta(minutes=1):
         return None
     table = EVENT_TABLES[type(event)]
+    if table == "mark_index_prices":
+        return None
     horizons = {
         "candles": 59,
         "open_interest": 5,

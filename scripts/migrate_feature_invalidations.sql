@@ -4,5 +4,6 @@ CREATE TABLE IF NOT EXISTS feature_invalidations (
     symbol TEXT PRIMARY KEY,
     first_minute TIMESTAMPTZ NOT NULL,
     last_minute TIMESTAMPTZ NOT NULL,
-    generation BIGINT NOT NULL DEFAULT 0
+    generation BIGINT NOT NULL DEFAULT 0,
+    pending_since TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

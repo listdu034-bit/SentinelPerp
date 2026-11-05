@@ -56,6 +56,7 @@ curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/ins
 curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/trades/BTC-USDT-SWAP?limit=100&start_time=2026-11-01T00:00:00Z'
 curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/candles/BTC-USDT-SWAP?interval=1h'
 curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/funding/BTC-USDT-SWAP'
+curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/mark-index/BTC-USDT-SWAP?size=100'
 curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/open-interest/BTC-USDT-SWAP'
 curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/liquidations/BTC-USDT-SWAP?side=sell'
 curl -H 'Authorization: Bearer <access_token>' 'http://localhost:8000/api/v1/quality/logs?symbol=BTC-USDT-SWAP&severity=error&issue_type=gap'
@@ -229,3 +230,7 @@ query or fragment; production provider connections should use HTTPS.
 （最近 24 小时成交量，单位为**合约张数**，不是美元）。两字段为 JSON 数字或
 `null`，与 `change_percent` 使用相同的 24 小时 K 线查询。缓存版本为
 `api:market:v4`。
+
+## Minute mark/index history
+
+Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and timezone-aware range filters above. It returns the UTC sampled minute, `mark_price`, nullable `index_price`, native `mark_timestamp`/nullable `index_timestamp`, and `receipt_timestamp`. There is one row per exchange/symbol/minute, retained seven days. It uses two bulk REST calls per minute, not additional WebSocket channels.

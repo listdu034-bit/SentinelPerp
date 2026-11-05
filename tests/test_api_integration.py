@@ -17,6 +17,7 @@ from backend.storage.models import (
     Candle,
     FundingRate,
     Liquidation,
+    MarkIndexPrice,
     OpenInterest,
     QualityLog,
     Trade,
@@ -61,6 +62,13 @@ def test_api_real_database_and_redis_broadcast():
                     ),
                     Candle(**common, open=100, high=130, low=99, close=125, volume=2),
                     FundingRate(**common, funding_rate="0.0001"),
+                    MarkIndexPrice(
+                        **common,
+                        mark_price=123,
+                        index_price=122,
+                        mark_timestamp=now,
+                        index_timestamp=now,
+                    ),
                     OpenInterest(**common, open_interest=100),
                     Liquidation(
                         **common, liquidation_id="1", side="sell", quantity=1, price=120
@@ -83,6 +91,7 @@ def test_api_real_database_and_redis_broadcast():
                     "trades",
                     "candles",
                     "funding_rates",
+                    "mark_index_prices",
                     "open_interest",
                     "liquidations",
                     "quality_logs",
@@ -110,6 +119,7 @@ def test_api_real_database_and_redis_broadcast():
                     "trades",
                     "candles",
                     "funding_rates",
+                    "mark_index_prices",
                     "open_interest",
                     "liquidations",
                     "quality_logs",
@@ -138,6 +148,9 @@ def test_api_real_database_and_redis_broadcast():
             token = login.json()["access_token"]
             client.headers["Authorization"] = f"Bearer {token}"
             assert client.get("/health/detailed").status_code == 200
+            price = client.get(f"/api/v1/mark-index/{symbol}")
+            assert price.status_code == 200, price.text
+            assert price.json()["items"][0]["mark_price"] == 123
             for resource in ("trades", "funding", "open-interest", "liquidations"):
                 response = client.get(f"/api/v1/{resource}/{symbol}")
                 assert response.status_code == 200, response.text
@@ -169,7 +182,7 @@ def test_api_real_database_and_redis_broadcast():
                 ws.send_json({"type": "authenticate", "token": token})
                 snapshot = ws.receive_json()
                 assert snapshot["type"] == "market"
-                assert "status" in snapshot and len(snapshot["gainers"]) <= 10
+                assert "status" in snapshot and len(snapshot["gainers"]) <= 20
             metrics_response = client.get("/metrics")
             assert metrics_response.status_code == 200
             metrics = metrics_response.text

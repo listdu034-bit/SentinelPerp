@@ -198,6 +198,7 @@ def test_quality_filters_and_summary(api):
     assert client.get("/api/v1/quality/summary").json() == {
         "by_symbol": {"BTC-USDT-SWAP": 3, "ETH-USDT-SWAP": 1},
         "by_issue_type": {"gap": 4},
+        "integrity": {},
     }
 
 
@@ -439,3 +440,44 @@ def test_market_http_paths_share_snapshot(api, monkeypatch, path):
     assert response.status_code == 200
     assert response.json() == snapshot
     handler.assert_awaited_once()
+
+
+def test_mark_index_history_nullable_index_and_auth(api):
+    app, db, _ = api
+    db.rows = [
+        dict(
+            time=NOW,
+            symbol="BTC-USDT-SWAP",
+            exchange="OKX",
+            mark_price=123.25,
+            index_price=None,
+            mark_timestamp=NOW,
+            index_timestamp=None,
+            receipt_timestamp=NOW,
+        )
+    ]
+    client = TestClient(app)
+    response = client.get("/api/v1/mark-index/BTC-USDT-SWAP")
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["index_price"] is None
+    assert response.json()["items"][0]["mark_price"] == 123.25
+    assert "FROM mark_index_prices" in db.calls[-1][0]
+    app.dependency_overrides.pop(current_user)
+    assert client.get("/api/v1/mark-index/BTC-USDT-SWAP").status_code == 401
+
+
+def test_integrity_incidents_are_separate_from_symbol_quality(api):
+    app, db, _ = api
+    db.rows = [
+        dict(data_type="trade", symbol="BTC-USDT-SWAP", issue_type="gap", count=3),
+        dict(
+            data_type="integrity",
+            symbol="__system__",
+            issue_type="integrity_missing_features",
+            count=2,
+        ),
+    ]
+    result = TestClient(app).get("/api/v1/quality/summary").json()
+    assert result["by_symbol"] == {"BTC-USDT-SWAP": 3}
+    assert result["by_issue_type"] == {"gap": 3}
+    assert result["integrity"] == {"integrity_missing_features": 2}
