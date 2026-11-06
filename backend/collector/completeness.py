@@ -475,6 +475,21 @@ class Completeness:
                     [e.quantity for e in events],
                     [e.side for e in events],
                 )
+                await conn.execute(
+                    "DELETE FROM trade_notional_1m WHERE symbol=$1 AND time=$2",
+                    symbol,
+                    minute,
+                )
+                await conn.execute(
+                    "INSERT INTO trade_notional_1m "
+                    "SELECT time_bucket('1 minute',time),symbol,"
+                    "sum(CASE WHEN side='buy' THEN price*quantity "
+                    "ELSE -price*quantity END),sum(trade_count) FROM trades "
+                    "WHERE symbol=$1 AND time >= $2 AND time < $3 GROUP BY 1,2",
+                    symbol,
+                    minute,
+                    minute + MINUTE,
+                )
                 await invalidate(conn, events)
             self.counts["trade_minutes_repaired"] += 1
             return True

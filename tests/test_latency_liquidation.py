@@ -7,6 +7,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from cryptofeed.defines import LIQUIDATIONS
 from cryptofeed.symbols import Symbols
 
@@ -265,17 +266,24 @@ async def test_dual_dedup_not_marked_before_durability_and_rollback_on_failure()
     await db.close()
 
 
-async def test_calculator_watermark_and_revision_upsert():
+@pytest.mark.parametrize("rollup_ready", [False, True])
+async def test_calculator_watermark_and_revision_upsert(rollup_ready):
     from backend.features.calculator import MarketFeatureCalculator
 
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+
+    async def fetchval(sql, *args):
+        if "cvd_rollup_ready" in sql:
+            return now.replace(hour=0, minute=0) if rollup_ready else None
+        return 0
+
     db = SimpleNamespace(
         transaction=MagicMock(return_value=AsyncMock()),
         fetch=AsyncMock(return_value=[]),
         fetchrow=AsyncMock(
             side_effect=[{"trade_count": 0}, None, {"liq_count": 0}] * 2
         ),
-        fetchval=AsyncMock(return_value=0),
+        fetchval=AsyncMock(side_effect=fetchval),
         execute=AsyncMock(),
     )
     context = AsyncMock()

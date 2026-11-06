@@ -103,8 +103,9 @@ class TimescaleClient:
                     if trade_symbols:
                         # One round trip for the sorted lock set, not one per symbol.
                         await connection.execute(
-                            "SELECT pg_advisory_xact_lock(hashtext(symbol)) "
-                            "FROM unnest($1::text[]) AS symbol",
+                            "SELECT pg_advisory_xact_lock(symbol) "
+                            "FROM (SELECT DISTINCT hashtext(s) AS symbol "
+                            "FROM unnest($1::text[]) AS s ORDER BY symbol) locks",
                             trade_symbols,
                         )
                     repaired = set()
@@ -174,6 +175,26 @@ class TimescaleClient:
                                 returning += (
                                     " ON CONFLICT DO NOTHING RETURNING time, symbol"
                                 )
+                                if model is Trade:
+                                    returning = (
+                                        "WITH accepted AS ("
+                                        + returning.replace(
+                                            "RETURNING time, symbol",
+                                            "RETURNING time,symbol,price,quantity,"
+                                            "side,trade_count",
+                                        )
+                                        + "), rolled AS (INSERT INTO trade_notional_1m "
+                                        "SELECT time_bucket('1 minute',time),symbol,"
+                                        "sum(CASE WHEN side='buy' THEN price*quantity "
+                                        "ELSE -price*quantity END),sum(trade_count) "
+                                        "FROM accepted GROUP BY 1,2 ORDER BY 2,1 "
+                                        "ON CONFLICT (symbol,time) DO UPDATE SET "
+                                        "signed_notional=trade_notional_1m.signed_notional"
+                                        "+excluded.signed_notional,"
+                                        "trade_count=trade_notional_1m.trade_count"
+                                        "+excluded.trade_count RETURNING 1) "
+                                        "SELECT time,symbol FROM accepted"
+                                    )
                                 accepted = await connection.fetch(
                                     returning, *(v for row in chunk for v in row)
                                 )

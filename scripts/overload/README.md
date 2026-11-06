@@ -77,3 +77,44 @@ separately. It does not establish OKX's sustained-backpressure policy.
 For lower-CPU full regression tests add `-f scripts/overload/compose.review.yml`
 to the Compose commands (DB 0.25 CPU, Redis 0.10 CPU). Existing `__pycache__/`
 ignore rules exclude the generated Python bytecode.
+
+## CVD rollup review
+
+Use the same resource-limited disposable stack and Python environment. Do not run
+pytest concurrently with these commands. `TEST_DATABASE_URL` and `TEST_REDIS_URL`
+must point to the disposable services above. Keep JSONL under ignored `data/`.
+
+```bash
+nice -n 15 python -m scripts.overload.cvd_bench --day
+nice -n 15 python -m scripts.overload.cvd_features
+nice -n 15 python -m scripts.overload.cvd_features --ticks-only --tick-minutes 4
+```
+
+`cvd_bench` alternates three A/B pairs with 150 batches per arm, resetting the
+source/rollup/feature tables each time. Its p99 interpolates all batch durations.
+The replay's `--writer-ref HEAD` loads only the pre-change writer and repair;
+all queue, socket, dedup, invalidation and batch settings remain identical.
+`--cvd-reset` empties the disposable tables before each arm and leaves feature
+recovery on raw CVD for both arms. Summary `rows_s` counts committed trades over
+source-to-drain wall time, and `commit_p99_ms` is the interpolated 99th percentile
+of insert-batch transaction latency. JSON samples also support a burst-only rate.
+
+Review 2 accepts the existing writer A/B and burst numbers; do not repeat whole-path
+bursts on the shared production host.
+
+`--day` replaces the fixture with 5M trades across 289 contracts (1.8M in the
+heaviest), times candidate backfill slices and the paced production backfill,
+then compares midnight CVD at 00:10, 12:00 and 23:50. It interrupts after 1,000
+committed backfill slices and resumes on a new connection, with today-first
+readiness and full raw/rollup reconciliation assertions. `cvd_features` must follow
+that fixture: it compares all 289 stored CVDs and runs real 45-second scheduler
+ticks with four workers and 578 pending calculations at 23:50. Only the scheduler
+admission clock is frozen; actual calculation SQL, storage and timeout are used.
+It also compares incremental vs touched-minute maintenance aggregation costs
+(using parameterized LATERAL index scans for recomputation). `--ticks-only` skips
+the already verified stored-CVD/maintenance passes; `--maintenance-only` runs just
+the aggregation comparison. `--tick-minutes 4` schedules 1,156 late-day rows to
+measure backlog capacity with the same real 45s tick deadline.
+
+The CVD baseline is the original task commit at HEAD, unlike the historical
+`--baseline` overload option above (which changes several earlier writer fixes).

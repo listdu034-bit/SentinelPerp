@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 import numpy as np
 import pandas as pd
@@ -170,6 +171,18 @@ def calculate_features(symbol, minute, sources, contract_size):
 class MarketFeatureCalculator:
     def __init__(self, pool):
         self.pool = pool
+        self.ready_from = None
+        self.ready_checked_at = float("-inf")
+        self.ready_ttl_seconds = 2.0
+
+    async def rollup_ready_from(self, db):
+        now = monotonic()
+        if now - self.ready_checked_at >= self.ready_ttl_seconds:
+            self.ready_from = await db.fetchval(
+                "SELECT ready_from FROM cvd_rollup_ready WHERE singleton"
+            )
+            self.ready_checked_at = now
+        return self.ready_from
 
     async def calculate(self, symbol, minute, contract_size):
         if minute.tzinfo is None or minute.second or minute.microsecond:
@@ -179,6 +192,9 @@ class MarketFeatureCalculator:
         if end > datetime.now(timezone.utc):
             raise ValueError("Only closed minutes can be calculated")
         async with self.pool.acquire() as db:
+            # Read readiness before the source snapshot, so a published backfill
+            # can never be used with a snapshot taken before it committed.
+            ready = await self.rollup_ready_from(db)
             async with db.transaction(isolation="repeatable_read"):
                 candles = await db.fetch(
                     "SELECT * FROM candles WHERE symbol=$1 AND interval='1m' "
@@ -199,14 +215,21 @@ class MarketFeatureCalculator:
                     minute,
                     end,
                 )
-                cvd = await db.fetchval(
-                    "SELECT coalesce(sum(CASE WHEN side='buy' THEN price*quantity "
-                    "ELSE -price*quantity END),0) FROM trades "
-                    "WHERE symbol=$1 AND time >= $2 AND time < $3",
-                    symbol,
-                    minute.replace(hour=0, minute=0),
-                    end,
-                )
+                day = minute.replace(hour=0, minute=0)
+                if ready is not None and day >= ready:
+                    cvd_sql = (
+                        "SELECT coalesce(sum(signed_notional),0) "
+                        "FROM trade_notional_1m "
+                        "WHERE symbol=$1 AND time >= $2 AND time < $3"
+                    )
+                else:
+                    # Keep historical backlog and incomplete deployments exact.
+                    cvd_sql = (
+                        "SELECT coalesce(sum(CASE WHEN side='buy' THEN price*quantity "
+                        "ELSE -price*quantity END),0) FROM trades "
+                        "WHERE symbol=$1 AND time >= $2 AND time < $3"
+                    )
+                cvd = await db.fetchval(cvd_sql, symbol, day, end)
                 sources = dict(
                     candles=[dict(c) for c in candles], trades=dict(trades), cvd=cvd
                 )

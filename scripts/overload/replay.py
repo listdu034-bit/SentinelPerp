@@ -13,6 +13,7 @@ import resource
 import subprocess
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from statistics import quantiles
 from time import monotonic, time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -49,6 +50,15 @@ def baseline():
 async def run(args):
     if args.baseline:
         baseline()
+    if args.writer_ref:
+        for path, module in [
+            ("backend/storage/timescale_client.py", timescale_client),
+            ("backend/collector/completeness.py", completeness),
+        ]:
+            code = subprocess.check_output(
+                ["git", "show", args.writer_ref + ":" + path], text=True
+            )
+            exec(compile(code, path, "exec"), module.__dict__)
     settings = Settings(
         _env_file=None,
         database_url=os.environ["TEST_DATABASE_URL"],
@@ -70,6 +80,15 @@ async def run(args):
         db._writer = stalled_writer
     await db.connect()
     await redis.connect()
+    if args.cvd_reset:
+        async with db.transaction() as conn:
+            await conn.execute(
+                "TRUNCATE trades,trade_notional_1m,trade_repaired_minutes,candles,"
+                "market_features_1m,feature_invalidations,orderbook_snapshots"
+            )
+            # Before arm uses an old writer. Keep feature recovery on raw scans
+            # for both arms; CVD query/tick acceleration is measured separately.
+            await conn.execute("DELETE FROM cvd_rollup_ready")
     symbols = [f"REPLAY{uuid4().hex[:10].upper()}{i}-USDT-SWAP" for i in range(289)]
     minute = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(
         minutes=10
@@ -155,10 +174,16 @@ async def run(args):
     burst_done = None
     produced = 0
     latencies = []
+    commits = []
+    last_commit = None
     original_insert = db.insert_batch
 
     async def measured_insert(events):
+        nonlocal last_commit
+        began = monotonic()
         await original_insert(events)
+        commits.append(monotonic() - began)
+        last_commit = monotonic()
         latencies.extend(
             time() - e.receipt_timestamp.timestamp()
             for e in events
@@ -363,6 +388,11 @@ async def run(args):
                     summary=True,
                     baseline=args.baseline,
                     produced=produced,
+                    writer_ref=args.writer_ref,
+                    rows_s=produced / (last_commit - start),
+                    commit_p99_ms=quantiles(commits, n=100, method="inclusive")[98]
+                    * 1000,
+                    commit_batches=len(commits),
                     seconds=monotonic() - start,
                     drain_recovery_seconds=drain_recovery_seconds,
                     recovery_seconds=recovered_at - burst_done
@@ -405,6 +435,14 @@ if __name__ == "__main__":
     parser.add_argument("--rate", type=int, default=1200)
     parser.add_argument("--batch", type=int, default=1000)
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument(
+        "--writer-ref", help="CVD A/B only: load writer/repair from git"
+    )
+    parser.add_argument(
+        "--cvd-reset",
+        action="store_true",
+        help="Empty the disposable stack for a comparable CVD A/B arm",
+    )
     parser.add_argument("--book-share", type=float, default=0.45)
     parser.add_argument("--stall-seconds", type=float, default=0)
     parser.add_argument("--repair-spacing", type=float, default=None)

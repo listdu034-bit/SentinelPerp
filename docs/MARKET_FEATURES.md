@@ -64,7 +64,7 @@ market_features_1m：分钟特征 + 来源时间 + 数据质量 + 版本信息
 
 **已实现：** 用交易所 Trade ID / 事件标识去重，避免重连重复统计；以 UTC 事件时间归分钟，接收时间用于监控。校验价格、数量、方向，按合约面值换算统一数量和美元名义金额；按分钟汇总主动买卖与成交次数。逐笔成交的主要用途是计算主动买卖结构。
 
-`Delta_1m = BuyNotional - SellNotional`；`CVD_t = CVD_{t-1} + Delta_t`。**已实现：** CVD 以 UTC 自然日 0 点为累计起点，每日重置；当前直接查询当日已保存成交累计。跨日或任意窗口应累加 `delta_usd`，不能相减跨日 CVD，该滚动层**待实现**。
+`Delta_1m = BuyNotional - SellNotional`；`CVD_t = CVD_{t-1} + Delta_t`。**已实现：** CVD 以 UTC 自然日 0 点为累计起点，每日重置；正常路径累计与成交同事务维护的 `trade_notional_1m.signed_notional`，每个 symbol 每日最多 1440 行，避免扫描随时间增长的全天成交。未完成回填的日期仍使用原始成交查询；分钟内自身成交聚合保持不变。部署、回填和回退步骤见 [CVD_ROLLUP.md](CVD_ROLLUP.md)。跨日或任意窗口应累加 `delta_usd`，不能相减跨日 CVD，该滚动层**待实现**。
 
 **待实现：** 分钟行对迟到数据、时间缺口与覆盖完整性的明确标记。缺失分钟必须标记，不能无标记继续累加，否则跨缺失区间的 CVD 可能失真。当前 `trade_count=0` 时，买卖金额、Delta、CVD、成交次数等均留空，无法区分确实无成交与采集中断；不能直接补 0。
 
@@ -173,7 +173,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 计算版本 | **待实现（分钟行）**；案例表示版本不能代替计算版本 | `backend/features/models.py`；`backend/cases/representation.py:8` |
 | 质量分有区分度 | **待实现**：据 2026-11-05 生产环境最近 3 小时统计，约 87% 的行集中在 quality=0.857、coverage=0.714：覆盖率分母 7 包含从不采集的现货，无爆仓的分钟也会丢失一个来源位，尽管并无数据缺失。公式存在，但尚不能有效区分好分钟与坏分钟 | `backend/features/calculator.py:30-73` |
 | 按分钟批量计算（一次查询算完同一分钟所有合约） | **待实现**：当前按合约、按分钟查询是主要计算成本；据 2026-11-05 隔离环境重启样本实测，一轮 2550 次计算约执行 25500 条 SQL。应优化查询模式，因此不需要迁移 Polars | `backend/features/runtime.py` 的逐合约调用；`backend/features/calculator.py:182-260` 的来源查询 |
-| CVD 缺失分钟标记 | **待实现** | `backend/features/calculator.py:202-209` 直接累加成交 |
+| CVD 缺失分钟标记 | **待实现** | `backend/features/calculator.py` 累加分钟成交汇总；未覆盖日期回退原始成交 |
 | Squeeze | **待实现** | `backend/features/models.py` 无相关输出字段 |
 | 流动性评分 | **待实现** | `backend/features/models.py` 无 `liquidity_score` |
 | 资金费率分位数 | **待实现** | `backend/features/models.py` 仅费率与趋势 |
