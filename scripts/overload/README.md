@@ -118,3 +118,41 @@ measure backlog capacity with the same real 45s tick deadline.
 
 The CVD baseline is the original task commit at HEAD, unlike the historical
 `--baseline` overload option above (which changes several earlier writer fixes).
+
+## Trade repair reach
+
+Use a fresh dedicated project and the existing baseline venv (do not create one
+or cache under `/tmp`). Run probes sequentially, separately from pytest:
+
+```bash
+nice -n 15 docker compose -p trade-reach-test -f scripts/overload/compose.yml -f scripts/overload/compose.review.yml up -d --wait
+export TEST_DATABASE_URL=postgresql://writer_test:writer_test_disposable@127.0.0.1:55439/writer_test
+export TEST_REDIS_URL=redis://127.0.0.1:56389/0
+export TEST_M2_DATABASE_URL="$TEST_DATABASE_URL"
+export REACH_PY=/root/.herdr/worktrees/SentinelPerp/baseline-2026-11-04/.venv/bin/python
+PROBE_BEFORE=1 nice -n 15 "$REACH_PY" -m scripts.overload.trade_reach_bench
+nice -n 15 "$REACH_PY" -m scripts.overload.trade_reach_bench
+PROBE_MODE=scan nice -n 15 "$REACH_PY" -m scripts.overload.trade_reach_bench
+PROBE_MODE=memory nice -n 15 "$REACH_PY" -m scripts.overload.trade_reach_bench
+PROBE_ROWS=100000 PROBE_COMPACT=1 PROBE_LABEL=100k nice -n 15 "$REACH_PY" -m scripts.overload.trade_reach_bench
+nice -n 15 "$REACH_PY" -m pytest -q
+nice -n 15 docker compose -p trade-reach-test -f scripts/overload/compose.yml -f scripts/overload/compose.review.yml down -v
+```
+
+The lock probe uses 70k rows and starts a two-symbol current-minute batch as soon
+as the repair lock is acquired. Each arm verifies raw/rollup counts and an actual
+invalidation. Baseline repair is loaded from task HEAD with `git show`; no checkout
+or production access occurs. `scan` creates 200k interleaved trades across 289
+symbols and times three real hourly gap queries, printing a labelled 4x linear
+projection for 800k. Run `scan` once per fresh DB. SQL fixture generation explicitly
+rebuilds its rollup. `memory` measures the 100k-row pagination cap and the 100k-row
+repair Python allocations (SQL sink), printing tracemalloc and RSS separately.
+`PROBE_ROWS=100000 PROBE_COMPACT=1` also measures actual 100k-row SQL encoding
+and commit RSS from synthetic compact input, independently of the REST boundary
+probe cap; it verifies raw/rollup counts and a durable invalidation.
+
+`PROBE_MODE=okx` is an explicit network probe, **not** part of normal reproduction
+or tests. It pages only BTC 2026-11-05 15:30 UTC, waits at least 550ms between
+request starts, and never retries. This task's one allowed attempt already got
+HTTP 403 on page one; do not run it again on this shared production IP.
+Results and limitations: [TRADE_REPAIR_REACH.md](../../docs/TRADE_REPAIR_REACH.md).

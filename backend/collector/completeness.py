@@ -5,22 +5,51 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from time import monotonic
+from typing import NamedTuple
 from urllib.parse import urlencode
 
 import structlog
+from pydantic import TypeAdapter
 
 from backend.collector.minute_attempts import MinuteAttempts
 from backend.config.settings import Settings
 from backend.features.invalidation import invalidate
 from backend.storage.collection_floors import CollectionFloors
-from backend.storage.models import Candle, MarkIndexPrice, Trade, utc_timestamp
+from backend.storage.models import (
+    Candle,
+    MarkIndexPrice,
+    Positive,
+    Trade,
+    utc_timestamp,
+)
 
 log = structlog.get_logger(__name__)
 MINUTE = timedelta(minutes=1)
+POSITIVE = TypeAdapter(Positive)
 
 
 def minute_now():
     return datetime.now(timezone.utc).replace(second=0, microsecond=0)
+
+
+class TradePageLimit(ValueError):
+    """A deterministic incomplete minute; retrying cannot increase the cap."""
+
+    def __init__(self, pages):
+        self.pages = pages
+        super().__init__(f"trade history page limit exceeded ({pages} pages)")
+
+
+class Execution(NamedTuple):
+    ts: int
+    trade_id: str
+    price: str
+    quantity: str
+    side: str
+
+    @classmethod
+    def from_okx(cls, row):
+        return cls(int(row["ts"]), row["tradeId"], row["px"], row["sz"], row["side"])
 
 
 class Completeness:
@@ -43,6 +72,7 @@ class Completeness:
                 "price_poll_failures": 0,
                 "candle_failures": 0,
                 "trade_repair_failures": 0,
+                "trade_repair_page_limit_excluded": 0,
             }
         )
         self.listing_floor = {}
@@ -380,7 +410,7 @@ class Completeness:
         start = int(minute.timestamp() * 1000)
         query = dict(instId=symbol, type=2, after=start + 60000, limit=100)
         rows_by_id = {}
-        for _ in range(200):  # Bound memory and calls even for pathological minutes.
+        for _ in range(1000):  # At most 100,000 compact executions.
             await self.wait_for_live()
             page = await self.rest.get(
                 "/api/v5/market/history-trades?" + urlencode(query), 2
@@ -389,46 +419,70 @@ class Completeness:
                 return list(rows_by_id.values())
             for row in page:
                 if start <= int(row["ts"]) < start + 60000:
-                    rows_by_id[row["tradeId"]] = row
+                    rows_by_id[row["tradeId"]] = Execution.from_okx(row)
             if min(int(row["ts"]) for row in page) < start:
                 return list(rows_by_id.values())
             cursor = min(int(row["tradeId"]) for row in page)
             if query["type"] == 1 and cursor >= int(query["after"]):
                 raise ValueError("trade history cursor did not advance")
             query.update(type=1, after=cursor)
-        raise ValueError("trade history page limit exceeded")
+        raise TradePageLimit(1000)
 
     async def repair_trade(self, symbol, minute, volume):
         await self.wait_for_live()
-        async with self.database.transaction() as conn:
-            floors = await self.floors.load(conn, "trades", {symbol})
-        if symbol not in floors or minute < floors[symbol]:
-            return False
         key = symbol, minute
         if self.attempts.get(key, 0) >= 3:
             return False
         self.attempts[key] = self.attempts.get(key, 0) + 1
         try:
             rows = await self.trade_minute(symbol, minute)
-            events = [
-                Trade(
-                    time=utc_timestamp(int(r["ts"]) / 1000),
-                    symbol=symbol,
-                    receipt_timestamp=datetime.now(timezone.utc),
-                    trade_id=r["tradeId"],
-                    price=r["px"],
-                    quantity=r["sz"],
-                    side=r["side"],
-                )
-                for r in rows
-            ]
-            if sum((e.quantity for e in events), Decimal(0)) != volume:
+            # Validate the same field rules as Trade, without per-row models.
+            times, ids, prices, quantities, sides = [], [], [], [], []
+            for r in rows:
+                price = POSITIVE.validate_python(r.price)
+                quantity = POSITIVE.validate_python(r.quantity)
+                if not isinstance(r.trade_id, str) or not r.trade_id:
+                    raise ValueError("trade_id must be a non-empty string")
+                if r.side not in ("buy", "sell"):
+                    raise ValueError("side must be buy or sell")
+                times.append(utc_timestamp(r.ts / 1000))
+                ids.append(r.trade_id)
+                prices.append(price)
+                quantities.append(quantity)
+                sides.append(r.side)
+            del rows
+            if sum(quantities, Decimal(0)) != volume:
                 raise ValueError("REST volume differs from candle")
+            # All executions have the same dependency minute. One event suffices
+            # for the existing transactional invalidation range calculation.
+            dependency = Trade(
+                time=minute,
+                symbol=symbol,
+                receipt_timestamp=minute,
+                trade_id="repair",
+                price=1,
+                quantity=1,
+                side="buy",
+            )
+            # No database transaction starts until the entire REST minute passes
+            # validation. Sweeps already gate candidates by collection floor.
+            async with self.database.transaction() as conn:
+                floors = await self.floors.load(conn, "trades", {symbol})
+            if symbol not in floors or minute < floors[symbol]:
+                return False
             await self.wait_for_live()
             async with self.database.transaction() as conn:
-                # The writer takes this same advisory lock for live trades. A late
-                # pre-repair WS batch cannot append aggregate rows after replacement.
-                await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", symbol)
+                # Backfill takes the exclusive symbol lock. Writers/repairs share
+                # it, then serialize only the affected minute in a separate lock
+                # namespace. Delayed WS aggregates still see the repair tombstone.
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock_shared(hashtext($1)::bigint)", symbol
+                )
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext($1),$2::integer)",
+                    symbol,
+                    int(minute.timestamp()) // 60,
+                )
                 candle = await conn.fetchval(
                     "SELECT volume FROM candles WHERE symbol=$1 AND exchange='OKX' "
                     "AND time=$2 AND interval='1m' FOR UPDATE",
@@ -449,7 +503,7 @@ class Completeness:
                 if current > volume:
                     raise ValueError("minute already exceeds candle volume")
                 # Array binds keep the statement count and parameter count constant,
-                # including REST minutes with up to 20,000 individual executions.
+                # including REST minutes with up to 100,000 individual executions.
                 # The aggregate dependency ensures DELETE precedes INSERT, even
                 # when replacement IDs overlap the old WS representation.
                 await conn.execute(
@@ -469,11 +523,11 @@ class Completeness:
                     minute,
                     minute + MINUTE,
                     datetime.now(timezone.utc),
-                    [e.time for e in events],
-                    [e.trade_id for e in events],
-                    [e.price for e in events],
-                    [e.quantity for e in events],
-                    [e.side for e in events],
+                    times,
+                    ids,
+                    prices,
+                    quantities,
+                    sides,
                 )
                 await conn.execute(
                     "DELETE FROM trade_notional_1m WHERE symbol=$1 AND time=$2",
@@ -490,11 +544,20 @@ class Completeness:
                     minute,
                     minute + MINUTE,
                 )
-                await invalidate(conn, events)
+                await invalidate(conn, [dependency])
             self.counts["trade_minutes_repaired"] += 1
             return True
         except Exception as error:
             self.counts["trade_repair_failures"] += 1
+            if isinstance(error, TradePageLimit):
+                self.attempts[key] = 3
+                self.counts["trade_repair_page_limit_excluded"] += 1
+                log.warning(
+                    "trade_page_limit_excluded",
+                    symbol=symbol,
+                    minute=minute.isoformat(),
+                    pages=error.pages,
+                )
             log.warning(
                 "trade_repair_failed",
                 symbol=symbol,
@@ -514,11 +577,14 @@ class Completeness:
     async def trade_sweep(self):
         await self.wait_for_live()
         end = minute_now() - 2 * MINUTE
+        lookback = end - timedelta(hours=self.settings.trade_repair_lookback_hours)
         if self.startup_cursor is None:
             self.startup_cursor = end - timedelta(hours=2)
-            self.startup_start = end - timedelta(hours=24)
+            self.startup_start = lookback
         self.attempts = {
-            k: v for k, v in self.attempts.items() if k[1] >= end - timedelta(hours=24)
+            k: v
+            for k, v in self.attempts.items()
+            if k[1] >= lookback and k[0] in self.symbols()
         }
         async with self.database.transaction() as conn:
             floors = await self.floors.load(conn, "trades", set(self.symbols()))
@@ -527,6 +593,11 @@ class Completeness:
             self.counts["short_trade_minutes"] = 0
             self.counts["trade_minutes_attempted_last_sweep"] = 0
             return
+        lower_bound = max(
+            self.startup_start,
+            lookback,
+            min(floors.values()).replace(second=0, microsecond=0),
+        )
         budget = self.settings.trade_repair_minutes_per_sweep
         attempted = set()
         remaining_short = 0
@@ -534,12 +605,14 @@ class Completeness:
         async def window(start, stop):
             nonlocal budget, remaining_short
             await self.wait_for_live()
+            query_started = monotonic()
             rows = await self.short_trade_minutes(start, stop, budget + 1)
+            self.counts["trade_gap_query_seconds"] = monotonic() - query_started
             more = len(rows) > budget
             pending = False
             for row in rows[:budget]:
                 key = row["symbol"], row["time"]
-                if key in attempted:
+                if key in attempted or self.attempts.get(key, 0) >= 3:
                     continue
                 attempted.add(key)
                 budget -= 1
@@ -548,24 +621,36 @@ class Completeness:
                     pending |= self.attempts.get(key, 0) < 3
             return more or pending
 
-        await window(end - timedelta(hours=2), end)
-        while budget and self.startup_cursor > max(
-            self.startup_start, end - timedelta(hours=24)
-        ):
-            lower = max(self.startup_start, self.startup_cursor - timedelta(hours=1))
+        pending = await window(max(lookback, end - timedelta(hours=2)), end)
+        while budget and self.startup_cursor > lower_bound:
+            lower = max(lower_bound, self.startup_cursor - timedelta(hours=1))
             if await window(lower, self.startup_cursor):
+                pending = True
                 break  # retry on the next sweep, never burn three attempts at once
             self.startup_cursor = lower
+            await asyncio.sleep(
+                max(
+                    self.settings.trade_repair_scan_pause_seconds,
+                    self.counts["trade_gap_query_seconds"],
+                )
+            )
         self.counts["short_trade_minutes"] = remaining_short
         self.counts["trade_minutes_attempted_last_sweep"] = len(attempted)
+        # An excluded-only/empty sweep must never schedule a fast retry.
+        return bool(attempted) and (budget == 0 or pending)
 
     async def trades_loop(self):
         if not self.settings.trade_repair_enabled:
             return
         while True:
+            again = False
             try:
-                await self.trade_sweep()
+                again = await self.trade_sweep()
             except Exception:
                 self.counts["trade_sweep_failures"] += 1
                 log.exception("trade_gap_query_failed")
-            await asyncio.sleep(self.settings.repair_recent_interval_seconds)
+            await asyncio.sleep(
+                self.settings.trade_repair_continue_interval_seconds
+                if again
+                else self.settings.repair_recent_interval_seconds
+            )

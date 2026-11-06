@@ -96,17 +96,32 @@ class TimescaleClient:
             with attempt:
                 async with self.transaction() as connection:
                     inserted = []
-                    # Serialize only same-symbol trade writes with minute replacement.
+                    # Shared symbol locks exclude CVD backfill; minute locks exclude
+                    # replacement without blocking current-minute live traffic.
                     trade_symbols = sorted(
                         {e.symbol for e in events if isinstance(e, Trade)}
                     )
                     if trade_symbols:
                         # One round trip for the sorted lock set, not one per symbol.
                         await connection.execute(
-                            "SELECT pg_advisory_xact_lock(symbol) "
+                            "SELECT pg_advisory_xact_lock_shared(symbol) "
                             "FROM (SELECT DISTINCT hashtext(s) AS symbol "
                             "FROM unnest($1::text[]) AS s ORDER BY symbol) locks",
                             trade_symbols,
+                        )
+                    if trade_symbols:
+                        trade_minutes = {
+                            (e.symbol, int(e.time.timestamp()) // 60)
+                            for e in events
+                            if isinstance(e, Trade)
+                        }
+                        await connection.execute(
+                            "SELECT pg_advisory_xact_lock(symbol,minute) "
+                            "FROM (SELECT DISTINCT hashtext(s) AS symbol,m AS minute "
+                            "FROM unnest($1::text[],$2::integer[]) r(s,m) "
+                            "ORDER BY symbol,minute) locks",
+                            [s for s, _ in trade_minutes],
+                            [m for _, m in trade_minutes],
                         )
                     repaired = set()
                     if trade_symbols:

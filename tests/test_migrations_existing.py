@@ -11,7 +11,7 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
-from backend.collector.completeness import Completeness
+from backend.collector.completeness import Completeness, Execution
 from backend.config.settings import Settings
 from backend.storage.models import Liquidation
 from backend.storage.timescale_client import TimescaleClient
@@ -174,12 +174,14 @@ async def test_all_migrations_preserve_existing_rows_and_first_replays():
         rest.get.assert_not_awaited()
         worker.trade_minute = AsyncMock(
             return_value=[
-                dict(
-                    ts=str(int(minute.timestamp() * 1000)),
-                    tradeId="rest-split",
-                    px="100",
-                    sz="2",
-                    side="buy",
+                Execution.from_okx(
+                    dict(
+                        ts=str(int(minute.timestamp() * 1000)),
+                        tradeId="rest-split",
+                        px="100",
+                        sz="2",
+                        side="buy",
+                    )
                 )
             ]
         )

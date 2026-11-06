@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     api_jwt_ttl_seconds: int = Field(86400, gt=0, description="JWT expiry seconds")
     m2_scheduler_enabled: bool = True
     repair_recent_interval_seconds: float = Field(300, gt=0)
+    trade_repair_lookback_hours: float = Field(72, gt=0, lt=168)
+    trade_repair_continue_interval_seconds: float = Field(10, gt=0)
+    trade_repair_scan_pause_seconds: float = Field(1, gt=0)
     trade_repair_enabled: bool = True
     candle_repair_enabled: bool = True
     mark_index_enabled: bool = True

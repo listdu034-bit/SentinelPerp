@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from backend.collector.completeness import Completeness
+from backend.collector.completeness import Completeness, Execution
 from backend.config.settings import Settings
 from backend.storage.models import Candle, Trade
 from backend.storage.timescale_client import TimescaleClient
@@ -103,12 +103,14 @@ async def test_trade_atomic_exact_idempotent_and_late_ws_guard(fixture):
         )
     w.trade_minute = AsyncMock(
         return_value=[
-            dict(
-                ts=str(int(m.timestamp() * 1000)),
-                tradeId=str(i),
-                px="100",
-                sz="5",
-                side="buy",
+            Execution.from_okx(
+                dict(
+                    ts=str(int(m.timestamp() * 1000)),
+                    tradeId=str(i),
+                    px="100",
+                    sz="5",
+                    side="buy",
+                )
             )
             for i in [1, 2]
         ]
@@ -146,12 +148,14 @@ async def test_mismatch_leaves_original_and_no_invalidation(fixture):
     )
     w.trade_minute = AsyncMock(
         return_value=[
-            dict(
-                ts=str(int(m.timestamp() * 1000)),
-                tradeId="1",
-                px="100",
-                sz="9",
-                side="sell",
+            Execution.from_okx(
+                dict(
+                    ts=str(int(m.timestamp() * 1000)),
+                    tradeId="1",
+                    px="100",
+                    sz="9",
+                    side="sell",
+                )
             )
         ]
     )
@@ -324,12 +328,14 @@ async def test_large_repair_constant_binds_and_short_lock(fixture):
                 "SELECT pg_try_advisory_xact_lock(hashtext($1))", symbol
             )
         return [
-            dict(
-                ts=str(int(minute.timestamp() * 1000)),
-                tradeId=str(i),
-                px="100",
-                sz="1",
-                side="buy",
+            Execution.from_okx(
+                dict(
+                    ts=str(int(minute.timestamp() * 1000)),
+                    tradeId=str(i),
+                    px="100",
+                    sz="1",
+                    side="buy",
+                )
             )
             for i in range(20000)
         ]
@@ -344,3 +350,138 @@ async def test_large_repair_constant_binds_and_short_lock(fixture):
             symbol,
         )
         assert row["n"] == row["volume"] == 20000
+
+
+async def test_repair_minute_lock_allows_current_and_serializes_late_batch(fixture):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    db, worker, symbol, minute = fixture
+    await db.insert_batch(
+        [
+            Candle(
+                time=minute,
+                symbol=symbol,
+                receipt_timestamp=minute,
+                open=1,
+                high=1,
+                low=1,
+                close=1,
+                volume=2,
+            ),
+            Trade(
+                time=minute,
+                symbol=symbol,
+                receipt_timestamp=minute,
+                trade_id="old",
+                price=1,
+                quantity=1,
+                side="buy",
+            ),
+        ]
+    )
+    worker.trade_minute = AsyncMock(
+        return_value=[
+            Execution.from_okx(
+                dict(
+                    ts=str(int(minute.timestamp() * 1000)),
+                    tradeId="new",
+                    px="1",
+                    sz="2",
+                    side="buy",
+                )
+            )
+        ]
+    )
+    original = db.transaction
+    locked = asyncio.Event()
+    release = asyncio.Event()
+
+    class Paused:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def __getattr__(self, key):
+            return getattr(self.conn, key)
+
+        async def execute(self, sql, *args):
+            result = await self.conn.execute(sql, *args)
+            if sql == "SELECT pg_advisory_xact_lock(hashtext($1),$2::integer)":
+                locked.set()
+                await release.wait()
+            return result
+
+    @asynccontextmanager
+    async def transaction():
+        async with original() as conn:
+            yield Paused(conn)
+
+    db.transaction = transaction
+    repair = asyncio.create_task(worker.repair_trade(symbol, minute, Decimal(2)))
+    late = None
+    try:
+        await asyncio.wait_for(locked.wait(), 5)
+        # Shared symbol protocol still excludes the existing backfill owner.
+        async with original() as conn:
+            assert not await conn.fetchval(
+                "SELECT pg_try_advisory_xact_lock(hashtext($1))", symbol
+            )
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        await asyncio.wait_for(
+            db.insert_batch(
+                [
+                    Trade(
+                        time=now,
+                        symbol=s,
+                        receipt_timestamp=now,
+                        trade_id="live",
+                        price=1,
+                        quantity=1,
+                        side="buy",
+                    )
+                    for s in [symbol, "OTHER" + symbol]
+                ]
+            ),
+            3,
+        )
+        late = asyncio.create_task(
+            db.insert_batch(
+                [
+                    Trade(
+                        time=minute,
+                        symbol=symbol,
+                        receipt_timestamp=now,
+                        trade_id="late",
+                        trade_count=3,
+                        price=1,
+                        quantity=3,
+                        side="buy",
+                    )
+                ]
+            )
+        )
+        await asyncio.sleep(0.05)
+        assert not late.done()
+    finally:
+        release.set()
+        await repair
+        if late:
+            await late
+    assert repair.result()
+    async with original() as conn:
+        assert (
+            await conn.fetchval(
+                "SELECT sum(quantity) FROM trades WHERE symbol=$1 AND time=$2",
+                symbol,
+                minute,
+            )
+            == 2
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT trade_count FROM trade_notional_1m WHERE symbol=$1 AND time=$2",
+                symbol,
+                minute,
+            )
+            == 1
+        )

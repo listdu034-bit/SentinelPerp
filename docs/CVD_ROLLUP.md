@@ -17,14 +17,36 @@ of `backend/` find these as the only raw trade writers; collector backfill and
 WebSocket ingestion both go through `insert_batch`. Direct SQL in tests and
 benchmark fixture generators must explicitly rebuild the rollup.
 
-All three paths (writer, repair, backfill) take the same per-symbol transaction
-advisory lock. The writer orders **distinct numeric hash keys**, including hash
-collisions, before taking any locks. Repair and backfill take only one symbol
-lock. Backfill job creation/publication has a separate lock and never holds a
-symbol lock simultaneously. Rollup writes are ordered symbol/minute as well.
-After a backfill/repair waits for the symbol lock, its READ COMMITTED rebuild
-statement sees all prior committed trades; writers arriving afterwards add only
-new accepted rows. Both overlap orders end exact.
+Writer and repair first take shared per-symbol transaction advisory locks in the
+one-bigint namespace, then exclusive `(hashtext(symbol), UTC epoch minute)` locks
+in PostgreSQL's separate two-integer namespace. The writer orders distinct numeric
+symbol hashes first and distinct numeric hash/minute pairs second, including hash
+collisions. Repair takes just one of each. Thus current-minute live trades can
+commit while a large historical minute is replaced; same-minute late batches
+wait, then see the repair tombstone and cannot double-count WS aggregates.
+Backfill retains its exclusive one-bigint symbol lock, excluding both writer and
+repair, and never holds more than one symbol. Backfill job publication's separate
+lock is never held simultaneously with a symbol lock. Rollup writes remain ordered
+by symbol/minute. READ COMMITTED rebuilds see all prior committed trades after
+lock acquisition. Trades, rollup, tombstone and invalidation remain one transaction.
+
+While `scripts/backfill_cvd_rollup.py` runs, **trade repair must be off**
+(`TRADE_REPAIR_ENABLED=false`). PostgreSQL queues advisory lock requests fairly:
+a backfill exclusive symbol-lock request waiting behind a repair's shared lock
+(up to about 10s for a huge minute) also makes later live shared-lock requests
+queue behind it. Every live batch containing that symbol can then stall despite
+using different minute keys. Disable repair and let its in-flight transaction
+finish before starting the script; keep repair off through all backfill slices
+and restarts, and re-enable only after the script has exited.
+
+Production has one collector (`backend`) container. A configuration change needs
+only a container recreate, **no image build**: after updating its environment,
+`docker compose up -d --no-deps backend` stops the old container (60s stop grace)
+before starting the new one, so that replacement does not mix lock protocols.
+For an explicit recreate use `--force-recreate`. Never run two live writers or an
+extra old collector alongside it; all old in-flight writers must finish before
+new writers start. No schema migration is needed for the minute-lock change.
+The measured follow-up is in [TRADE_REPAIR_REACH.md](TRADE_REPAIR_REACH.md).
 
 ## Deployment and rollback
 
@@ -40,9 +62,11 @@ by the benchmark scripts.
    ```
 
    Repeatable, no raw-table rewrite, no readiness seeding.
-2. Deploy the collector. Ensure **all** old collectors/writers and in-flight old
-   transactions have stopped before starting backfill. The API may keep running
-   its old raw query throughout this phase.
+2. Deploy/recreate the single collector with `TRADE_REPAIR_ENABLED=false`.
+   The replacement stops the old container (60s grace) before starting the new
+   one. Never run an extra live writer. Let any in-flight trade repair finish
+   before starting backfill, and keep trade repair off while the script runs.
+   The API may keep running its old raw query throughout this phase.
 3. The production backend image has `WORKDIR /app` and copies only `backend/`,
    so mount the host scripts read-only when launching backfill from the production
    repository root:
@@ -202,7 +226,8 @@ both CVD source branches; watermark, finalization and revision assertions remain
   created minute; no trade or rollup row survives.
 - Repair replaces an aggregate with mixed-side REST executions, including an
   overlapping old trade ID. A failure after rebuilding rolls back replacement,
-  rollup and tombstone. Repair, live writer and backfill overlap successfully;
+  rollup and tombstone. Repair, live writer and backfill overlap correctly in
+  tests; operationally repair must be off during backfill to avoid lock queues;
   delayed WS aggregates remain excluded after repair.
 - Rollup and original raw CVD produce the same stored `market_features_1m.cvd`
   with high-precision prices/quantities, UTC midnight and half-open minute bounds.

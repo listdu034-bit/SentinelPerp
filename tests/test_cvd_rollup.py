@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from backend.collector.completeness import Execution
 from backend.config.settings import Settings
 from backend.storage.models import Trade
 from backend.storage.timescale_client import TimescaleClient
@@ -189,19 +190,23 @@ async def test_repair_writer_backfill_and_failed_repair_are_atomic(
     )
     worker.trade_minute = AsyncMock(
         return_value=[
-            dict(
-                ts=str(int(minute.timestamp() * 1000)),
-                tradeId="same",
-                px="12.345",
-                sz="6",
-                side="sell",
+            Execution.from_okx(
+                dict(
+                    ts=str(int(minute.timestamp() * 1000)),
+                    tradeId="same",
+                    px="12.345",
+                    sz="6",
+                    side="sell",
+                )
             ),
-            dict(
-                ts=str(int((minute + timedelta(seconds=59)).timestamp() * 1000)),
-                tradeId="other",
-                px="20.123",
-                sz="4",
-                side="buy",
+            Execution.from_okx(
+                dict(
+                    ts=str(int((minute + timedelta(seconds=59)).timestamp() * 1000)),
+                    tradeId="other",
+                    px="20.123",
+                    sz="4",
+                    side="buy",
+                )
             ),
         ]
     )

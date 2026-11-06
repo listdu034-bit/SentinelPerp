@@ -54,9 +54,37 @@ One candle repair loop scans the latest two hours with one all-symbol query ever
 
 We deliberately retain the six-day continuous aggregate refresh window. The oldest backfill day remains available through raw 1m candles but is not automatically materialized into 5m/1h/1d views. This avoids an expensive global refresh on the production host and preserves the safety boundary inside raw retention. The dedicated integration test inserts a 6.5-day-old candle, refreshes the six-day range and proves all three aggregate views omit it.
 
-Trade sweeps use one recent all-symbol query every five minutes, plus a one-time startup scan in all-symbol hour slices through the last 24 hours. Each symbol is bounded by its cached earliest stored trade (exact timestamp, excluding a partially collected first minute); without trades it is never repaired. Indexed first-row lookups load new symbols once; live durable arrivals populate negative caches immediately. Each sweep attempts at most 200 minutes, newest first, and only one attempt per minute. Three failed sweeps log `trade_gap_unrepaired`, rather than burning all retries immediately. Older work continues on later sweeps. REST timestamp/ID pagination still caps each attempt at 200 pages. No pre-collection trade backfill is performed.
+Trade sweeps scan the recent two hours, plus a one-time startup walk in all-symbol
+hour slices through `TRADE_REPAIR_LOOKBACK_HOURS` (default 72, strictly between 0
+and 168 hours). Attempts are pruned at the same moving boundary. Each symbol is
+bounded by its cached earliest stored trade (exact timestamp, excluding a partially
+collected first minute); without trades it is never repaired. Each sweep attempts
+at most `TRADE_REPAIR_MINUTES_PER_SWEEP` (default 200), newest first, once per
+minute. Budget exhaustion or retryable remaining work schedules another sweep
+in `TRADE_REPAIR_CONTINUE_INTERVAL_SECONDS` (default 10s). Empty/excluded-only
+sweeps and sweep errors wait `REPAIR_RECENT_INTERVAL_SECONDS` (default 300s).
+Candle scheduling is unchanged. Startup hour queries yield for at least their
+own query duration and `TRADE_REPAIR_SCAN_PAUSE_SECONDS` (default 1s), outside
+the transaction. Back-pressure gates remain before queries, every REST page and
+writes. Three ordinary failures exclude a minute; a deterministic 1000-page cap
+excludes it immediately, logs symbol/minute/pages and increments
+`trade_repair_page_limit_excluded`. Exclusions last for the owner lifetime or
+until pruned, and are reset on restart. No pre-collection trade backfill occurs.
 
-Real samples show shared trade IDs can have different quantities (WS aggregates versus REST split executions). Therefore a repair validates exact Decimal total equality with its candle, rechecks under a transaction and replaces the whole minute. Writer and repair share a per-symbol advisory lock; `trade_repaired_minutes` (seven-day operational metadata, not a ninth raw market source) prevents a delayed WS batch from appending aggregate rows after replacement. Feature invalidation is in the same transaction. Mismatched REST totals leave original rows intact. Repeating a repair does not rewrite a complete minute.
+At the observed 200 minutes / five active minutes, dropping the post-sweep pause
+from 300s to 10s projects roughly **2320 symbol-minutes/hour**, versus 1200 before.
+This is a planning estimate; busy BTC/ETH minutes can need hundreds of paced REST
+requests each. The shared five-starts/s pacer, other REST owners, DB scan cost and
+live back-pressure still bound actual progress. Increase
+`TRADE_REPAIR_CONTINUE_INTERVAL_SECONDS` (e.g. 300) to restore the old duty cycle;
+reduce the sweep budget to yield more frequently, increase the scan pause to slow
+startup discovery, or set `TRADE_REPAIR_ENABLED=false` to stop automatic repair.
+Changing `REPAIR_RECENT_INTERVAL_SECONDS` also affects candle repair; prefer the
+trade-specific knobs. Measured lock, memory and startup costs are in
+[TRADE_REPAIR_REACH.md](TRADE_REPAIR_REACH.md).
+
+Real samples show shared trade IDs can have different quantities (WS aggregates versus REST split executions). Therefore a repair validates exact Decimal total equality with its candle, rechecks under a transaction and replaces the whole minute. Writer and repair take a shared per-symbol advisory lock (exclusive for CVD
+backfill), then an exclusive `(symbol hash, UTC epoch minute)` lock; `trade_repaired_minutes` (seven-day operational metadata, not a ninth raw market source) prevents a delayed WS batch from appending aggregate rows after replacement. Feature invalidation is in the same transaction. Mismatched REST totals leave original rows intact. Repeating a repair does not rewrite a complete minute.
 
 `collector_status` exposes discovered outstanding candle/trade minutes, scan symbols, rows/minutes repaired, request/failure/rate-limit counters. Gap counts are scan progress, not a synchronous full-universe census. Pool, command, cancellation and heartbeat measurements were obtained with an external validation harness; the temporary backend instrumentation has been removed. Socket frames yield cooperatively every 5ms of CPU processing so buffered book messages cannot monopolize the event loop. Queues and timing samples remain bounded. The external validation harness measures live receipt/durability lag separately from repaired history: historical `receipt_timestamp - time` is intentionally large and must not be used as a live SLO.
 
