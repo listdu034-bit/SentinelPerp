@@ -17,7 +17,7 @@ from backend.utils.retry import io_retry
 
 
 class TimescaleClient:
-    """Batch at 100 rows or one second, retaining failed batches for retry.
+    """Flush at the row limit or deadline, retaining failed batches for retry.
 
     submit() returns a durability future. Callers acknowledge dedup only after
     that future completes. The queue is bounded to apply backpressure.
@@ -31,6 +31,37 @@ class TimescaleClient:
         self.accepting = False
         self.inserted_rows = 0
         self.duplicate_rows = 0
+        self.pending_writes = lambda: 0
+        self.background_paused = False
+        self.background_pause_count = 0
+
+    def background_status(self) -> dict:
+        """Latch historical work off until the live queue drains below low water."""
+        depth = self.queue.qsize()
+        pending = self.pending_writes()
+        pressure = max(depth, pending)  # The queue is a subset, not extra work.
+        if pressure >= max(
+            1, int(self.settings.buffer_max_size * self.settings.background_pause_ratio)
+        ):
+            if not self.background_paused:
+                self.background_pause_count += 1
+            self.background_paused = True
+        elif pressure <= int(
+            self.settings.buffer_max_size * self.settings.background_resume_ratio
+        ):
+            self.background_paused = False
+        return {
+            "paused": self.background_paused,
+            "pause_count": self.background_pause_count,
+            "queue_size": depth,
+            "pending_writes": pending,
+            "pressure": pressure,
+            "queue_capacity": self.settings.buffer_max_size,
+        }
+
+    async def wait_for_background(self):
+        while self.background_status()["paused"]:
+            await asyncio.sleep(0.1)
 
     async def connect(self) -> None:
         """Open the pool and start the single batch writer."""
@@ -188,6 +219,7 @@ class TimescaleClient:
                 enqueue.cancel()
                 await asyncio.gather(enqueue, return_exceptions=True)
             raise
+        self.background_status()
         return future
 
     async def store(self, event: BaseModel) -> None:

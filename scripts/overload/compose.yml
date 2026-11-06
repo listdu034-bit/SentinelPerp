@@ -1,0 +1,26 @@
+# Explicit disposable project; never use the production compose file.
+name: writer-overload-test
+services:
+  db:
+    image: sentinelperp-timescaledb
+    mem_limit: 512m
+    cpus: 0.5
+    environment:
+      POSTGRES_DB: writer_test
+      POSTGRES_USER: writer_test
+      POSTGRES_PASSWORD: writer_test_disposable
+    command: [postgres, -c, shared_buffers=64MB, -c, max_connections=30, -c, timescaledb.max_background_workers=4, -c, max_worker_processes=8]
+    ports: ["127.0.0.1:55439:5432"]
+    volumes:
+      - ../../scripts/init_db.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+      - ../../scripts/migrate_m2.sql:/docker-entrypoint-initdb.d/002-m2.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U writer_test -d writer_test]
+      interval: 2s
+      retries: 30
+  redis:
+    image: redis:7.4-alpine
+    mem_limit: 128m
+    cpus: 0.15
+    command: [redis-server, --maxmemory, 40mb, --maxmemory-policy, volatile-ttl]
+    ports: ["127.0.0.1:56389:6379"]

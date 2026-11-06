@@ -49,6 +49,38 @@ class Completeness:
         self.attempts = {}
         self.startup_cursor = None
 
+    def enabled_status(self):
+        return {
+            "trade_repair": self.settings.trade_repair_enabled,
+            "candle_repair": self.settings.candle_repair_enabled,
+            "candle_backfill": self.settings.candle_backfill_enabled,
+            "mark_index": self.settings.mark_index_enabled,
+        }
+
+    def start_tasks(self):
+        """Schedule enabled owners only; disabled tasks must not stop live feeds."""
+        owners = [
+            (self.settings.mark_index_enabled, self.prices_loop, "mark-index"),
+            (
+                self.settings.candle_repair_enabled
+                or self.settings.candle_backfill_enabled,
+                self.candles_loop,
+                "candle-repair",
+            ),
+            (self.settings.trade_repair_enabled, self.trades_loop, "trade-repair"),
+        ]
+        return [
+            asyncio.create_task(callback(), name=name)
+            for enabled, callback, name in owners
+            if enabled
+        ]
+
+    async def wait_for_live(self):
+        """Pause historical work with hysteresis; prices have an independent loop."""
+        gate = getattr(self.database, "wait_for_background", None)
+        if gate is not None:
+            await gate()
+
     async def poll_prices(self, sample=None):
         sample = sample or minute_now()
         # Both bulk calls happen even if one fails. Never poll per instrument.
@@ -114,6 +146,8 @@ class Completeness:
             await self.quality.issue(*issue)
 
     async def prices_loop(self):
+        if not self.settings.mark_index_enabled:
+            return
         while True:
             sample = minute_now()
             try:
@@ -177,6 +211,7 @@ class Completeness:
         return result
 
     async def candle_page(self, symbol, missing, priority):
+        await self.wait_for_live()
         requested = self.candle_request(symbol, missing)
         if not requested:
             return False
@@ -212,6 +247,7 @@ class Completeness:
             if str(r[8]) == "1" and utc_timestamp(int(r[0]) / 1000) in wanted
         ]
         if events:
+            await self.wait_for_live()
             await self.database.insert_batch(events)
             self.counts["candles_written"] += len(events)
         accepted = {e.time for e in events}
@@ -229,6 +265,7 @@ class Completeness:
         return oldest
 
     async def candle_sweep(self, start, end, priority=2):
+        await self.wait_for_live()
         active = set(self.symbols())
         self.candle_attempts.retain_symbols(active)
         self.listing_floor = {
@@ -260,7 +297,12 @@ class Completeness:
                     break
 
     async def candles_loop(self):
-        recent_due = history_due = 0.0
+        if not (
+            self.settings.candle_repair_enabled or self.settings.candle_backfill_enabled
+        ):
+            return
+        recent_due = 0.0 if self.settings.candle_repair_enabled else float("inf")
+        history_due = 0.0
         cursor = lower_bound = None
         while True:
             try:
@@ -282,7 +324,7 @@ class Completeness:
                             monotonic() + self.settings.candle_history_interval_seconds
                         )
                 elif self.settings.candle_backfill_enabled and now >= history_due:
-                    # Recent history has just been scanned; do not scan it twice.
+                    # Keep the seven-day scan separate from the recent owner.
                     cursor = end - timedelta(hours=2)
                     lower_bound = end - timedelta(days=7)
                 else:
@@ -339,6 +381,7 @@ class Completeness:
         query = dict(instId=symbol, type=2, after=start + 60000, limit=100)
         rows_by_id = {}
         for _ in range(200):  # Bound memory and calls even for pathological minutes.
+            await self.wait_for_live()
             page = await self.rest.get(
                 "/api/v5/market/history-trades?" + urlencode(query), 2
             )
@@ -356,6 +399,7 @@ class Completeness:
         raise ValueError("trade history page limit exceeded")
 
     async def repair_trade(self, symbol, minute, volume):
+        await self.wait_for_live()
         async with self.database.transaction() as conn:
             floors = await self.floors.load(conn, "trades", {symbol})
         if symbol not in floors or minute < floors[symbol]:
@@ -380,6 +424,7 @@ class Completeness:
             ]
             if sum((e.quantity for e in events), Decimal(0)) != volume:
                 raise ValueError("REST volume differs from candle")
+            await self.wait_for_live()
             async with self.database.transaction() as conn:
                 # The writer takes this same advisory lock for live trades. A late
                 # pre-repair WS batch cannot append aggregate rows after replacement.
@@ -403,24 +448,32 @@ class Completeness:
                     return True
                 if current > volume:
                     raise ValueError("minute already exceeds candle volume")
+                # Array binds keep the statement count and parameter count constant,
+                # including REST minutes with up to 20,000 individual executions.
+                # The aggregate dependency ensures DELETE precedes INSERT, even
+                # when replacement IDs overlap the old WS representation.
                 await conn.execute(
-                    "DELETE FROM trades WHERE symbol=$1 AND exchange='OKX' "
-                    "AND time >= $2 AND time < $3",
+                    "WITH deleted AS (DELETE FROM trades "
+                    "WHERE symbol=$1 AND exchange='OKX' AND time >= $2 "
+                    "AND time < $3 RETURNING 1), written AS ("
+                    "INSERT INTO trades (time,exchange,symbol,receipt_timestamp,"
+                    "trade_id,trade_count,price,quantity,side) "
+                    "SELECT r.time,'OKX',$1,$4,r.id,1,r.price,r.quantity,r.side "
+                    "FROM unnest($5::timestamptz[],$6::text[],$7::numeric[],"
+                    "$8::numeric[],$9::text[]) r(time,id,price,quantity,side) "
+                    "CROSS JOIN (SELECT count(*) FROM deleted) barrier RETURNING 1) "
+                    "INSERT INTO trade_repaired_minutes (time,symbol) "
+                    "SELECT $2,$1 FROM (SELECT count(*) FROM written) barrier "
+                    "ON CONFLICT DO NOTHING",
                     symbol,
                     minute,
                     minute + MINUTE,
-                )
-                await conn.executemany(
-                    "INSERT INTO trades (time,exchange,symbol,receipt_timestamp,"
-                    "trade_id,trade_count,price,quantity,side) "
-                    "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-                    [tuple(e.model_dump().values()) for e in events],
-                )
-                await conn.execute(
-                    "INSERT INTO trade_repaired_minutes (time,symbol) VALUES ($1,$2) "
-                    "ON CONFLICT DO NOTHING",
-                    minute,
-                    symbol,
+                    datetime.now(timezone.utc),
+                    [e.time for e in events],
+                    [e.trade_id for e in events],
+                    [e.price for e in events],
+                    [e.quantity for e in events],
+                    [e.side for e in events],
                 )
                 await invalidate(conn, events)
             self.counts["trade_minutes_repaired"] += 1
@@ -444,6 +497,7 @@ class Completeness:
             return False
 
     async def trade_sweep(self):
+        await self.wait_for_live()
         end = minute_now() - 2 * MINUTE
         if self.startup_cursor is None:
             self.startup_cursor = end - timedelta(hours=2)
@@ -464,6 +518,7 @@ class Completeness:
 
         async def window(start, stop):
             nonlocal budget, remaining_short
+            await self.wait_for_live()
             rows = await self.short_trade_minutes(start, stop, budget + 1)
             more = len(rows) > budget
             pending = False
@@ -490,6 +545,8 @@ class Completeness:
         self.counts["trade_minutes_attempted_last_sweep"] = len(attempted)
 
     async def trades_loop(self):
+        if not self.settings.trade_repair_enabled:
+            return
         while True:
             try:
                 await self.trade_sweep()

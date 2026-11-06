@@ -47,6 +47,8 @@ class PublicOKX(OKX):
     WebSocket with a single low-rate REST catch-up owner.
     """
 
+    # Cryptofeed otherwise leaves raw frame/message buffers unlimited, outside
+    # the application admission semaphore. Apply TCP backpressure here too.
     websocket_endpoints = [
         WebsocketEndpoint(
             "wss://ws.okx.com/ws/v5/public",
@@ -61,13 +63,13 @@ class PublicOKX(OKX):
                 )
             ),
             limit=100,
-            options={"compression": None},
+            options={"compression": None, "max_queue": 4, "max_size": 2**20},
         ),
         WebsocketEndpoint(
             "wss://ws.okx.com/ws/v5/business",
             channel_filter=(OKX.websocket_channels[CANDLES],),
             limit=100,
-            options={"compression": None},
+            options={"compression": None, "max_queue": 4, "max_size": 2**20},
         ),
     ]
 
@@ -221,6 +223,7 @@ class CryptofeedWrapper:
         self.symbols: set[str] = set()
         self.feed_tasks: set[asyncio.Task] = set()
         self.writes: set[asyncio.Task] = set()
+        self.database.pending_writes = lambda: len(self.writes)
         self.slots = asyncio.Semaphore(settings.buffer_max_size)
         self.lock = asyncio.Lock()
         self.failure = asyncio.get_running_loop().create_future()
@@ -313,9 +316,15 @@ class CryptofeedWrapper:
             "connections": len(handlers),
             "last_message": dict(self.last_message),
             "pending_writes": len(self.writes),
+            "write_backpressure": self.database.background_status()
+            if hasattr(self.database, "background_status")
+            else {},
             "source_rows_inserted": getattr(self.database, "inserted_rows", 0),
             "source_rows_duplicate": getattr(self.database, "duplicate_rows", 0),
             "completeness": dict(self.completeness.counts) if self.completeness else {},
+            "completeness_enabled": self.completeness.enabled_status()
+            if self.completeness
+            else {},
             "rest": dict(self.rest.pacer.counts) if self.rest else {},
             "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
             "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),

@@ -187,10 +187,11 @@ async def test_invalidation_dependency_ranges_and_transaction_merge():
     assert first == event.time.replace(second=0, microsecond=0)
     assert last == now.replace(second=0, microsecond=0) - timedelta(minutes=1)
     assert affected_range(event, event.time) is None
-    conn = SimpleNamespace(executemany=AsyncMock())
+    conn = SimpleNamespace(execute=AsyncMock())
     await invalidate(conn, [event, event])
-    assert len(conn.executemany.call_args.args[1]) == 1
-    assert "generation+1" in conn.executemany.call_args.args[0]
+    conn.execute.assert_awaited_once()
+    assert len(conn.execute.call_args.args[1]) == 1
+    assert "generation+1" in conn.execute.call_args.args[0]
 
 
 async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation():

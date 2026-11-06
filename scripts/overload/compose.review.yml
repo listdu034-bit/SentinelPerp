@@ -1,0 +1,6 @@
+# Low-CPU override for review regression tests on the shared host.
+services:
+  db:
+    cpus: 0.25
+  redis:
+    cpus: 0.10

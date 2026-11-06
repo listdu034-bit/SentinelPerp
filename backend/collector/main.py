@@ -65,9 +65,7 @@ async def run() -> None:
 
             tasks = [
                 asyncio.create_task(discovery.run(), name="discovery"),
-                asyncio.create_task(completeness.prices_loop(), name="mark-index"),
-                asyncio.create_task(completeness.candles_loop(), name="candle-repair"),
-                asyncio.create_task(completeness.trades_loop(), name="trade-repair"),
+                *completeness.start_tasks(),
                 asyncio.create_task(wrapper.monitor(), name="feed-monitor"),
                 asyncio.create_task(quality_loop(), name="quality"),
                 asyncio.create_task(stop.wait(), name="shutdown-signal"),

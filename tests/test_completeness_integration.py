@@ -199,3 +199,148 @@ async def test_aggregate_six_day_window_does_not_cover_oldest_backfill(fixture):
                 await conn.fetchval(f"SELECT count(*) FROM {view} WHERE symbol=$1", s)
                 == 0
             )
+
+
+async def test_source_and_set_invalidation_roll_back_together(fixture, monkeypatch):
+    from backend.storage import timescale_client
+
+    db, _, symbol, minute = fixture
+    async with db.transaction() as conn:
+        await conn.execute(
+            "INSERT INTO market_features_1m "
+            "(time,symbol,coverage,quality,age_seconds,source_flags) "
+            "VALUES ($1,$2,1,1,0,1)",
+            minute,
+            symbol,
+        )
+    original = timescale_client.invalidate
+
+    async def fail_after_invalidation(conn, events):
+        await original(conn, events)
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+            )
+            == 1
+        )
+        raise ValueError("abort source transaction")
+
+    monkeypatch.setattr(timescale_client, "invalidate", fail_after_invalidation)
+    trade = Trade(
+        time=minute,
+        receipt_timestamp=minute,
+        symbol=symbol,
+        trade_id="atomic",
+        price=100,
+        quantity=1,
+        side="buy",
+    )
+    with pytest.raises(ValueError, match="abort source transaction"):
+        await db.insert_batch([trade])
+    async with db.transaction() as conn:
+        assert (
+            await conn.fetchval("SELECT count(*) FROM trades WHERE symbol=$1", symbol)
+            == 0
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+            )
+            == 0
+        )
+    monkeypatch.setattr(timescale_client, "invalidate", original)
+    await db.insert_batch([trade])
+    async with db.transaction() as conn:
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+            )
+            == 1
+        )
+
+
+async def test_large_repair_constant_binds_and_short_lock(fixture):
+    from contextlib import asynccontextmanager
+    from time import monotonic
+
+    db, worker, symbol, minute = fixture
+    await db.insert_batch(
+        [
+            Candle(
+                time=minute,
+                receipt_timestamp=minute,
+                symbol=symbol,
+                open=100,
+                high=100,
+                low=100,
+                close=100,
+                volume=20000,
+            ),
+            Trade(
+                time=minute,
+                receipt_timestamp=minute,
+                symbol=symbol,
+                trade_id="0",
+                price=100,
+                quantity=1,
+                side="buy",
+            ),
+        ]
+    )
+    original_transaction = db.transaction
+    timings = []
+    replacement_binds = []
+
+    class MeasuredConnection:
+        def __init__(self, conn):
+            self.conn = conn
+            self.locked_at = None
+
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
+        async def execute(self, sql, *args):
+            result = await self.conn.execute(sql, *args)
+            if "pg_advisory_xact_lock" in sql:
+                self.locked_at = monotonic()
+            if "WITH deleted" in sql:
+                replacement_binds.append(len(args))
+            return result
+
+    @asynccontextmanager
+    async def measured_transaction():
+        async with original_transaction() as conn:
+            measured = MeasuredConnection(conn)
+            yield measured
+        if measured.locked_at is not None:
+            timings.append(monotonic() - measured.locked_at)
+
+    db.transaction = measured_transaction
+
+    async def rest(*args):
+        # REST must not be under the symbol lock, including a slow request.
+        async with original_transaction() as conn:
+            assert await conn.fetchval(
+                "SELECT pg_try_advisory_xact_lock(hashtext($1))", symbol
+            )
+        return [
+            dict(
+                ts=str(int(minute.timestamp() * 1000)),
+                tradeId=str(i),
+                px="100",
+                sz="1",
+                side="buy",
+            )
+            for i in range(20000)
+        ]
+
+    worker.trade_minute = rest
+    assert await worker.repair_trade(symbol, minute, Decimal(20000))
+    assert replacement_binds == [9]
+    assert len(timings) == 1 and timings[0] < 5, timings
+    async with original_transaction() as conn:
+        row = await conn.fetchrow(
+            "SELECT count(*) n,sum(quantity) volume FROM trades WHERE symbol=$1",
+            symbol,
+        )
+        assert row["n"] == row["volume"] == 20000

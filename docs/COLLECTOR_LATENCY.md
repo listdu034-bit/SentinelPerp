@@ -85,3 +85,52 @@ With 289 symbols, 2,913,120 complete candles and 416,160 trades, idle recent can
 Historical candle scans now use 100-minute slices, allowing a contiguous gap to fill the OKX maximum of 100 candles per request (the last slice may be shorter). The prior 166-query measurement above describes the old 60-minute slicing, not the new configuration. Integrity query SQL is unchanged; the default per-check timeout increases from 5s to 20s for contention during real-data scans.
 
 Mark/index scheduling uses the sampled minute plus one minute as its next deadline. If a poll crosses that boundary, the next poll runs immediately instead of sleeping past the new minute. `receipt_timestamp - time` includes rounding the sample label down to the UTC minute; it is not the actual HTTP/poll duration. An external priority-zero cold probe measured about 0.39s despite a 51.55s receipt-minus-minute value. The boundary regression reproduces 60.2s of label age with only 0.4s elapsed and verifies consecutive minute rows. No request-start trace was provided for the original copied-data run, so its exact breakdown cannot be reconstructed from the stored minute label alone.
+
+## Writer review: independent completeness rollout
+
+`TRADE_REPAIR_ENABLED`, `CANDLE_REPAIR_ENABLED`, and `MARK_INDEX_ENABLED` all default
+to `true`. They independently control the trade repair owner, recent two-hour
+candle repair, and mark/index polling. `CANDLE_BACKFILL_ENABLED` independently
+controls the older seven-day priority-3 candle scan. Disabling recent candle
+repair does not disable history or extend history into the recent two-hour window.
+Disabled owners are not scheduled; their return cannot shut down the live feed.
+With all four flags false there are no completeness REST calls, scans, or repair
+locks. Live WebSocket collection, liquidation polling, instrument discovery and
+quality monitoring continue. Direct helper methods remain callable for explicit
+maintenance; these flags control the automatic owners. Recreate the collector to
+apply environment changes.
+
+`collector_status.completeness_enabled` reports `trade_repair`, `candle_repair`,
+`candle_backfill`, and `mark_index`, including when all are false.
+`write_backpressure` reports `queue_size`, `pending_writes`, `pressure`, `paused`,
+`pause_count` and `queue_capacity`. Pressure is the **maximum** of queue depth and
+pending persistence tasks, not their sum: queued writes are already represented
+in those tasks. This also covers time spent in dedup admission and after commit.
+Pause at 50% of capacity, resume at 20%; both values must fall to the low water
+mark. Mark/index never waits on the historical-work gate.
+
+For staged production releases, start the new code with all four flags explicitly
+`false`. Keep the intended baseline batch size explicit: `BATCH_SIZE` in the real
+`.env` overrides the new code default of 1000. An existing `BATCH_SIZE=100` stays
+100; changing it to 1000 should be a separate measured release if that comparison
+has not yet been made. Do not assume replacing the image changes an existing env
+value. No new schema migration is required for these controls.
+
+Then enable only one flag per release: mark/index first, recent candle repair,
+trade repair, and seven-day backfill last. Observe each relevant scheduling cycle
+and compare queue/pending pressure, receipt-to-commit latency, RSS, repair counts,
+invalidations and final feature/base trade counts before proceeding. Keep the
+other flags at their previously measured values. Disable just the last flag to
+roll back that owner. This is a rollout plan, not a deployment performed by the
+coding task.
+
+With `max_queue=4`, pausing reads also delays WebSocket control frames. A local
+40-second stall with the actual endpoint's `ping_timeout=None` kept the connection
+alive and delayed a pong by about 39 seconds. A control with a local 20-second
+ping timeout closed at about 31 seconds (10-second ping interval plus timeout and
+1-second close grace). A peer enforcing the same deadline can also disconnect;
+the paused client may discover that only after reads resume. Our local
+`ping_timeout=None` does not control the exchange's deadline or resource policy.
+No overloaded live OKX connection was tested, and its sustained TCP-backpressure
+policy is unverified; there is no evidence here guaranteeing that OKX will retain
+such a connection or that no reconnect/gap will occur.

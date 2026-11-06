@@ -1,0 +1,79 @@
+# Disposable writer overload reproduction
+
+Run from the repository root. Never use the production Compose file or project.
+`compose.yml` uses the existing local DB image and starts only a 512 MiB / 0.5 CPU
+TimescaleDB and a 128 MiB / 0.15 CPU Redis on loopback ports 55439 / 56389.
+No collector connects to OKX. The replay uses a local WebSocket source and the real
+`OKX._book`, writer, Redis dedup/publishing and feature recovery code.
+
+```bash
+docker compose -f scripts/overload/compose.yml up -d
+export TEST_DATABASE_URL=postgresql://writer_test:writer_test_disposable@127.0.0.1:55439/writer_test
+export TEST_M2_DATABASE_URL="$TEST_DATABASE_URL"
+export TEST_REDIS_URL=redis://127.0.0.1:56389/0
+.venv/bin/python -m pytest -q
+.venv/bin/python -m scripts.overload.bench
+.venv/bin/python -m scripts.overload.replay --baseline --seconds 180
+.venv/bin/python -m scripts.overload.replay --seconds 180
+.venv/bin/python -m scripts.overload.socket_probe
+.venv/bin/python -m scripts.overload.socket_probe --bounded
+docker compose -f scripts/overload/compose.yml down -v
+```
+
+Save JSONL output under `data/writer-overload/` (gitignored). `--baseline` loads
+writer/repair/invalidation code from `45071e2`, selects the original batch size 100 and
+unbounded socket buffers. Both versions receive 1200 trades/s for 180 seconds,
+then 400/s for 30 seconds, across 289 symbols with an existing final feature and
+invalidation for each. A repair of 2000 rows runs for the first 32 symbols, every 180/32 seconds. All trades
+are deliberately late, to exercise invalidation throughout. The local source
+retains original receipt times so socket backlog is included in durability lag.
+A real OKX book update loop takes approximately 45% of the same event loop; it
+uses synthetic 20-level updates, so this is not a production order-book profile.
+`--rate` and `--book-share` allow further overload and capacity experiments.
+
+The writer throughput excludes repair rows. RSS is process high water, in MiB.
+Recovery is the first post-burst sample whose maximum committed receipt lag is
+under two seconds. This is reported only when observed. The additional `drain_recovery_seconds` measures all socket/admission/write
+backlog draining after the burst, including the 30-second normal-volume tail.
+If receipt lag never falls below two seconds before the source stops, report the
+drain time separately rather than interpreting a missing lag measurement as zero.
+The summary also reports
+final feature row count and mismatches after the normal M2 feature tick processes
+the invalidation backlog. All replay rows remain in the disposable stack until
+it is removed. Benchmarks use unique symbols; no production schema is accessed.
+
+`socket_probe` holds the consumer after the first frame, simulating admission
+blocked by a full queue, and emits 8 KiB frames. A WebSocket `max_queue` is a flow
+control high-water mark; one transport read may contain additional frames. The
+bounded result should plateau rather than equal exactly four buffered frames.
+
+For an exact queue-capacity memory test, use `--stall-seconds 180 --seconds 180
+--rate 1200 --repair-spacing 0`. This deliberately delays the writer's first dequeue while leaving
+admission active, so all 10,000 slots and queue entries fill. Only the disposable
+writer is stalled; the original process resumes and drains without a restart.
+
+For a shorter capacity/recovery check, use `--stall-seconds 60 --seconds 90
+--rate 3600 --repair-spacing 0`, then compare with `--seconds 30 --rate 3600
+--book-share 0 --repair-spacing 0`. Compare intervals where both queues exceed
+4000 and historical repair is paused. A backpressured source cannot maintain its
+nominal emission rate indefinitely; use actual source counts from JSONL. The
+controlled 1200/s three-minute baseline comparison must report all 228,000 trades.
+The local client reuses the real endpoint's ping/size/queue options; the source
+sends an end marker and waits for the client to close after consumption, so socket
+flow control cannot be mistaken for a keepalive or server-close failure.
+
+Review 1 low-CPU probes (no Docker needed):
+
+```bash
+nice -n 15 .venv/bin/python -m scripts.overload.review_pressure
+nice -n 15 .venv/bin/python -m scripts.overload.review_socket
+```
+
+The first holds 10,000 tasks before admission and after commit, with paced task
+creation and an in-memory SQL sink. The second stalls reads for 40 seconds on
+three local connections: actual endpoint settings, a 20-second client deadline,
+and a 20-second peer deadline. Peer closure and client detection are recorded
+separately. It does not establish OKX's sustained-backpressure policy.
+For lower-CPU full regression tests add `-f scripts/overload/compose.review.yml`
+to the Compose commands (DB 0.25 CPU, Redis 0.10 CPU). Existing `__pycache__/`
+ignore rules exclude the generated Python bytecode.

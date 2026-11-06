@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     api_jwt_ttl_seconds: int = Field(86400, gt=0, description="JWT expiry seconds")
     m2_scheduler_enabled: bool = True
     repair_recent_interval_seconds: float = Field(300, gt=0)
+    trade_repair_enabled: bool = True
+    candle_repair_enabled: bool = True
+    mark_index_enabled: bool = True
     candle_backfill_enabled: bool = True
     candle_history_interval_seconds: float = Field(3600, gt=0)
     trade_repair_minutes_per_sweep: int = Field(200, ge=1, le=1000)
@@ -65,8 +68,10 @@ class Settings(BaseSettings):
     db_pool_min_size: int = Field(2, gt=0)
     db_pool_size: int = Field(20, gt=0)
     db_command_timeout: float = Field(30, gt=0)
-    batch_size: int = Field(100, gt=0)
+    batch_size: int = Field(1000, gt=0, le=10000)
     batch_flush_seconds: float = Field(1, gt=0)
+    background_pause_ratio: float = Field(0.5, gt=0, le=1)
+    background_resume_ratio: float = Field(0.2, ge=0, lt=1)
     buffer_max_size: int = Field(10000, gt=0)
     write_retry_attempts: int = Field(5, gt=0)
     retry_max_seconds: float = Field(10, gt=0)
@@ -136,6 +141,8 @@ class Settings(BaseSettings):
             raise ValueError("M2 scheduler requires db_pool_size >= 3")
         if self.db_pool_min_size > self.db_pool_size:
             raise ValueError("db_pool_min_size exceeds db_pool_size")
+        if self.background_resume_ratio >= self.background_pause_ratio:
+            raise ValueError("background_resume_ratio must be < background_pause_ratio")
         if self.buffer_max_size < self.batch_size:
             raise ValueError("buffer_max_size must be >= batch_size")
         return self

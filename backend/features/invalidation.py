@@ -43,15 +43,21 @@ async def invalidate(connection, events):
     if ranges:
         # Intersect with calculated minutes inside the same source transaction.
         # A pre-collection REST history row must not manufacture feature rows.
-        await connection.executemany(
+        await connection.execute(
             "INSERT INTO feature_invalidations (symbol, first_minute, last_minute) "
-            "SELECT $1, min(time), max(time) FROM market_features_1m "
-            "WHERE symbol=$1 AND time >= $2 AND time <= $3 "
-            "HAVING count(*) > 0 ON CONFLICT (symbol) DO UPDATE SET "
+            "SELECT r.symbol, min(f.time), max(f.time) "
+            "FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) "
+            "r(symbol, first_minute, last_minute) "
+            "JOIN market_features_1m f ON f.symbol=r.symbol "
+            "AND f.time >= r.first_minute AND f.time <= r.last_minute "
+            "GROUP BY r.symbol ORDER BY r.symbol "
+            "ON CONFLICT (symbol) DO UPDATE SET "
             "first_minute=least(feature_invalidations.first_minute,"
             "EXCLUDED.first_minute), "
             "last_minute=greatest(feature_invalidations.last_minute,"
             "EXCLUDED.last_minute), "
             "generation=feature_invalidations.generation+1",
-            [(symbol, *bounds) for symbol, bounds in ranges.items()],
+            list(ranges),
+            [bounds[0] for bounds in ranges.values()],
+            [bounds[1] for bounds in ranges.values()],
         )
