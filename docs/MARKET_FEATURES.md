@@ -18,7 +18,7 @@
 |---|---|---|
 | 价格与成交量 | OHLC、Volume、Spot Price、Perp Price | 判断价格变化、成交活跃程度；OHLC 与合约成交量**已实现**，来自 `candles`。Perp Price 对应永续 K 线价格，不另设现有模型字段；Spot Price 定义为对应现货价格，**暂不采集** |
 | Trade / Order Flow | Buy/Sell Notional、Delta、CVD、Trade Count | 判断主动买卖压力；基础计算**已实现**，按独立K线总量判断分钟覆盖**已实现**；CVD跨缺口可靠性仍待实现 |
-| Open Interest / 多空比 | OI、OI USD、OI Delta、OI Change %、全体/大户账户多空比 | 观察未平仓合约规模变化；基础计算**已实现**，STALE 标记**已实现**，连续有效分钟约束**待实现**；多空比为 P0 核心信号，**待实现，尚未采集**，按 5 分钟来源 as-of 对齐并保留来源时间 |
+| Open Interest / 多空比 | OI、OI USD、OI Delta、OI Change %、全体/大户账户多空比 | 观察未平仓合约规模变化；基础计算**已实现**，STALE 标记**已实现**，连续有效分钟约束**待实现**；多空比为 P0 核心信号，**采集/原始存储已实现、未部署**；5分钟来源的可用时间as-of与feature接入待实现 |
 | Funding / Basis | Funding Rate、Basis、Basis bps | 费率观测**已实现**；早期定义用于观察永续与现货偏离，`Basis = 永续价格 - 现货价格`、`Basis bps = Basis / 现货价格 × 10000` **暂不采集**。当前范围改用标记价/指数价 `basis_mark_index_bps`，特征**待实现** |
 | L2 OrderBook | Bid/Ask Depth、OBI、Spread | 衡量盘口流动性和不平衡；前 10 档字段及收盘前 REST 采样**已实现**（2026-11-07已部署，96d24da），`obi_10bps` **待实现** |
 | Liquidation | Long/Short Liquidation USD、Count、Imbalance | 观察公开可见的强制平仓事件；有观测时的汇总和 OBSERVED/NONE_OBSERVED **已实现**；公共频道无法证明真零或中断 |
@@ -80,9 +80,11 @@ OI 是周期性状态快照，分钟内不能相加。**已实现：** 统一合
 
 ### 多空账户比
 
-**待实现，尚未采集：** 全体与大户账户多空比为 P0 核心信号。2026-11-05 线上 REST 实测确认 `/api/v5/rubik/stat/contracts/long-short-account-ratio-contract` 与 `/api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader` 按 instId、period=5m 可用；period=1m 返回 code 51000，5 分钟为目前确认的最细粒度。一次返回 100 行、约 8.2 小时，更深历史未核实；最新样本约 96 秒旧，不构成固定延迟保证。
+**已实现，未部署：** 全体账户/大户账户比的采集与原始存储是P0；新增long_short_ratios表按(time,symbol,metric,period,receipt_timestamp)保存观测版本，ratio保持原值。大户指按仓位价值排序前5%的交易者，但这里的比值是账户数量比，**不是仓位金额比**，也不是liquidation_long_short_ratio。两接口period=5m，返回[ts,ratio]；limit默认/上限100，可用limit=5实测返回5条，不能把文档“最新1440条”当作一页1440条。
 
-分钟行取不晚于分钟末的最新有效来源值（as-of），保留来源时间、age 与指标口径，不冒充每分钟测量。无有效值标 MISSING；超过明确的新鲜度期限标 STALE 并排除有效计算，阈值待按发布粒度和延迟确定，禁止无限前填或未来值回填。需要新增一张小型基础表保存两类账户比的来源记录，这是现有表无对应实体、保证历史对齐与审计所需的例外，**待实现**；详见 [采集规范](DATA_ARCHITECTURE.md#多空账户比p0待实现)。
+2026-11-07已完成20分53秒连续观测：4个新槽的24个品种/metric记录首次出现晚于ts 7.882至39.454秒，同ts累计219次改值。完整证据与全合约实盘数据见[LONG_SHORT.md](LONG_SHORT.md)。连续观测发现ts对应时间槽内反复改值且可能在ts+300秒后修订，因此不能把ts称为“该值已知的时刻”，也不能将首次写入值称为最终5分钟bar。表保留真实ts和实际receipt_timestamp；相对近期槽缓存末值改变时新增版本，同值跳过；重启缓存空时新receipt同值重插无害，不加比值查询。恢复补回的历史值只有补回时才被本系统看到。
+
+**待实现：** 分钟特征接入、来源状态、STALE期限及可用时间as-of。下一步对close C必须取receipt_timestamp<=C的最新版本，再用届时确定的STALE期限；不得只按ts把修订/补回值填到过去。receipt记录网络时间，整轮提交更晚。此次不添加feature列、不改calculator，也不改变既有五来源coverage。详见[采集规范](DATA_ARCHITECTURE.md#多空账户比p0采集已实现未部署)。
 
 ### Funding / Basis
 
@@ -198,7 +200,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 机会发现质量过滤有效性 | **已实现**来源变化影响平均quality；历史/新公式混合、案例表示版本与阈值校准需后续评估 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
 | 基差价格时间差校验 | **待实现**：基础表已有两价格来源时间，尚无分钟基差和配对时差校验 | `backend/storage/models.py:64-71`；`backend/collector/completeness.py:78-103` |
 | 合约规格版本化 | **待实现**：无持久化历史规格；当前 contractSize 用于历史回算，存在单位解释风险 | `backend/features/runtime.py:51` |
-| 多空账户比（全体 / 大户） | **待实现，尚未采集**：P0；确认最细 5m，分钟 as-of，保留来源时间与 STALE 规则；需一张小型基础表 | `backend/features/models.py` 无账户比字段；接口证据与历史边界见采集规范 |
+| 多空账户比（全体 / 大户） | **采集/原始存储已实现，未部署**；feature接入及可用时间as-of/STALE仍待实现 | `backend/collector/long_short.py`；`scripts/migrate_long_short.sql`；`docs/LONG_SHORT.md` |
 | OI 多口径 | **待实现**：基础表仅 open_interest，缺交易所 oiCcy、oiUsd 与原始单位 | `backend/storage/models.py:80-83`；`scripts/init_db.sql:29-35` |
 | Funding 结算字段 | **待实现**：仅 funding_rate、next_funding_time，缺独立结算时间、费率类型、结算状态及公式字段；其他可用字段待核对 | `backend/storage/models.py:73-77`；`backend/collector/cryptofeed_wrapper.py:498-514` |
 

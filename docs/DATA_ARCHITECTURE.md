@@ -27,7 +27,7 @@
 | P0 | Order Book L2 | Books WS | 永续 | OBI、流动性、盘口深度 | 永续实时重建与 20 档默认采样**已实现**；bps 深度及收盘对齐**待实现** |
 | P0 | Liquidation | Liquidation Orders WS | 永续 | 强平活动、Squeeze 研究 | WS 与 REST 追补**已实现**；原始消息和破产价格保留**待实现** |
 | P1 | Tickers | REST / WS | OKX USDT 永续 | 最新报价、24h 排名校验 | 专门采集**待实现**，现有分钟 K 线排名不等于 Tickers 采集 |
-| P0 | 多空账户比（全体 / 大户） | Rubik contracts REST，按 instId、period=5m | OKX USDT 永续 | 与 Funding、OI 联合研究拥挤与变化 | **待实现**，尚未采集；接口实测与分钟对齐规则见下文 |
+| P0 | 多空账户比（全体 / 大户） | Rubik contracts REST，按 instId、period=5m | OKX USDT 永续 | 与 Funding、OI 联合研究拥挤与变化 | **采集/原始存储已实现，未部署**；分钟feature接入待实现，见LONG_SHORT.md |
 | P2 | 完整 L2 历史增量 | Books WS | 选定永续合约 | 秒级盘口重放 | **暂不采集** |
 | P2 | 现货数据 | 不启用采集 | 现货 | 潜在比较研究 | **暂不采集**，不设排期；等永续合约数据整理好后再评估 |
 
@@ -81,7 +81,7 @@
 | liquidations | 原始消息、原始方向与独立清算仓位方向、价格类型与破产价格、美元名义金额及换算依据 |
 | quality_logs | 原始异常内容或可追溯审计引用、来源版本；现有 details 仅保存部分错误详情，不等于原始消息全集 |
 | market_features_1m | 各来源时间/状态/版本、计算版本、basis_mark_index_bps、5/10/25/50 bps 深度与 obi_10bps、零活动与缺失语义；OI 多口径和 Funding 结算来源应可追溯 |
-| 多空账户比（尚无对应基础表） | 全体/大户口径、instId、period、来源时间、接收时间、比值、来源与版本；新增一张小型基础表为必要例外，采集与表设计均待实现 |
+| long_short_ratios | **已实现，未部署**：两种metric的账户数量比、symbol、period、time与receipt_timestamp；一张7天观测版本表。feature接入与其他来源版本化待实现 |
 | Instruments（无现有持久化表） | 上述规格字段、配置生效时间与历史版本；这是需要持久化实体的例外，理由是历史换算必须引用当时规格，内存中的当前目录无法满足 |
 
 核对表结构与模型：[基础表](../scripts/init_db.sql)、[Mark/Index 表](../scripts/migrate_mark_index_prices.sql)、[特征表](../scripts/migrate_m2.sql)、[基础模型](../backend/storage/models.py)、[分钟模型](../backend/features/models.py)。
@@ -96,7 +96,7 @@
 
 ### 存储时间与当前运行事实
 
-**先定清单和规范，再定存储时间；当前策略待清单和规范落实后复核。** 新表必须有理由，优先给现有表补字段。Instruments 版本持久化与多空账户比的一张小型基础表是有理由的例外（待实现），此处仅记录设计，不执行建表。
+**先定清单和规范，再定存储时间；当前策略待清单和规范落实后复核。** 新表必须有理由，优先给现有表补字段。Instruments版本持久化仍待实现；多空账户比单表已实现、未部署，是新增原始表的明确例外。
 
 - **已实现（现状）：** 八张原始表（七张市场表加 quality_logs）保留 7 天、按 1 天分块；P0 汇总独立从明细计算并保留 60 天；market_features_1m 保留 60 天，5m/1h/1d 特征聚合永久保留。这里“聚合永久”仅指特征聚合，不代表所有 K 线或 P0 汇总永久保留（`scripts/init_db.sql`、`scripts/migrate_m2.sql`）。
 - **已实现：** 后台按缺口回填最近 7 天已确认 1m K 线，持续修复 K 线和成交缺口，不是回填 60 天。K 线聚合自动刷新最近 6 天，最早一天回填不保证自动进入聚合。trade_repaired_minutes 为修复元数据，不是市场数据源。
@@ -829,20 +829,17 @@ def detect_squeeze(symbol: str, window_minutes: int = 5) -> dict:
 
 ---
 
-### 多空账户比（P0，待实现）
+### 多空账户比（P0，采集已实现、未部署）
 
-多空比、Funding 与 OI 是核心信号。多空账户比采集、基础存储与分钟特征接入均**待实现**，目前没有采集；现有 liquidation_long_short_ratio 是清算金额比，不能代替账户多空比。
+多空账户比、Funding与OI是核心信号。账户比的采集、单表存储**已实现，未部署**；分钟特征接入仍待实现。现有liquidation_long_short_ratio是清算金额比，不能代替账户比。
 
-2026-11-05 线上 REST 实测已确认以下接口按 instId、period=5m 可用：
+使用两个独立metric：all_accounts来自`GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract`，top_accounts来自同路径`-top-trader`。大户为按仓位价值前5%的交易者，但响应ratio是账户数量比，不能解释为仓位金额比。period=5m，响应[ts,ratio]，limit默认/最大100，文档最新1440条指可检索记录量；此次不做深分页。官方限额为5请求/2秒/IP+Instrument ID；新owner独立全局约4.76/s，两metric合并每instrument每轮仅两次，留出真实余量。
 
-- `GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract`
-- `GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader`
+long_short_ratios的PK为(time,symbol,metric,period,receipt_timestamp)，另有NUMERIC ratio与receipt_timestamp，7天保留、1天chunk及恢复水位索引。有限正ratio才接受，异常按原因计数，不钳值；同槽相对内存缓存末值改变才新增receipt版本，一轮最多一个INSERT；重启空缓存可同值重插，不查询比值缓存，不经Redis latest或feature失效路径。LONG_SHORT_ENABLED默认true，部署值由用户决定。
 
-period=1m 返回 code 51000，**5 分钟是目前确认的最细粒度**，不是一分钟观测。一次调用返回 100 行，约 8.2 小时；更深历史和翻页能力未核实。样本最新值约有 96 秒时龄，该观察不是固定延迟保证。
+首次空库取12个点（约一小时），重启从已落库水位计算请求量，正常每次重叠少量点，最多100个点（时间标签跨度8小时15分）；API有记录时可自行补回约8小时内停机缺口，超过窗口不能声称完整恢复。不存在独立backfill。请求前及批量提交前均使用现有wait_for_background反压。失败的symbol/metric本轮不重试，下一轮再取；详情与实测见[LONG_SHORT.md](LONG_SHORT.md)。
 
-**清洗与对齐（待实现）：** 区分全体账户与大户账户口径，保留 instId、来源接口/指标类型、period、来源时间、接收时间、原始比值、单位/Schema 版本；不得把账户比解释为仓位金额比。在分钟结束时取来源时间不晚于该边界的最新有效值（as-of），保留来源时间及 age，禁止用未来样本回填过去。没有有效记录为 NULL/MISSING；超过明确配置的新鲜度期限标记 STALE 并从有效信号计算中排除，不能无限前填。期限具体值待按 5 分钟发布粒度与实测延迟确定，不以 96 秒样本直接设阈值。
-
-**新增一张小型基础表（待实现，必要例外）：** 现有表没有按合约、指标类型、5 分钟来源时间保存账户比的对应实体，不能混入 OI、Funding 或清算比值。两接口共用一张基础表，以指标类型区分，支持去重、历史 as-of 与来源审计；最终表名、字段和保留期按规范评审后确定。此例外不改变优先补现有表字段的原则，不为每个接口分别建表。
+**时间与下游对齐：** 不再以2026-11-05“约96秒旧”的单次样本当发布时间保证。此次连续观测记录首次出现与同ts修订，值在ts时可能尚不可知，当前槽还会改变。持久化保存已观测改值的版本及接收时间，不冒充最终bar。下一步feature在close C取receipt_timestamp<=C的最新版本，并用届时设定的STALE期限；不能只按ts把新见历史/修订前填。receipt是网络时间，整轮提交更晚。分钟状态、STALE阈值及feature接入留待下一步；此次没有calculator或feature列变更。
 
 ## P1 辅助数据
 
@@ -882,6 +879,7 @@ period=1m 返回 code 51000，**5 分钟是目前确认的最细粒度**，不�
 **采集频率**：
 - REST API：每 10 秒
 - WebSocket：实时推送
+
 
 ---
 
@@ -1152,7 +1150,7 @@ CREATE UNIQUE INDEX idx_trades_dedup ON trades (symbol, trade_id);
 - [ ] K 线实时采集和历史回填
 - [ ] Trades 采集和 CVD 计算
 - [ ] Open Interest 采集
-- [ ] P0 多空账户比采集与一张小型基础表（待实现）
+- [x] P0 多空账户比采集与一张小型基础表（代码已实现、未部署；feature接入另步）
 
 **Week 5-6: P0 数据采集（后 4 项）**
 - [ ] Funding Rate 采集

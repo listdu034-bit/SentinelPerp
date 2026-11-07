@@ -11,6 +11,7 @@ from backend.collector.completeness import Completeness
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
 from backend.collector.instrument_discovery import InstrumentDiscovery
+from backend.collector.long_short import LongShortCollector, LongShortPacer
 from backend.collector.quality_monitor import QualityMonitor
 from backend.collector.rest import RestClient, RestPacer
 from backend.config.settings import get_settings
@@ -96,7 +97,21 @@ async def run() -> None:
                     ),
                 ]
 
+            long_short_tasks = []
+            if settings.long_short_enabled:
+                ratio_pacer = LongShortPacer()
+                ratio_rest = RestClient(settings.okx_rest_url, ratio_pacer)
+                stack.push_async_callback(ratio_pacer.close)
+                stack.push_async_callback(ratio_rest.close)
+                wrapper.long_short = LongShortCollector(
+                    database, ratio_rest, lambda: wrapper.symbols
+                )
+                long_short_tasks = [
+                    asyncio.create_task(wrapper.long_short.run(), name="long-short")
+                ]
+
             tasks = [
+                *long_short_tasks,
                 *book_tasks,
                 asyncio.create_task(discovery.run(), name="discovery"),
                 *completeness.start_tasks(),

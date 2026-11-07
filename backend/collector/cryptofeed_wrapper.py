@@ -271,6 +271,7 @@ class CryptofeedWrapper:
         self.rest = None
         self.completeness = None
         self.book_sampler = None
+        self.long_short = None
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
         # Cryptofeed symbol lookup uses synchronous requests; call in a thread.
@@ -371,6 +372,7 @@ class CryptofeedWrapper:
             if self.settings.orderbook_rest_enabled
             else "websocket",
             "book_rest": self.book_sampler.status() if self.book_sampler else {},
+            "long_short": self.long_short.status() if self.long_short else {},
             "rest": dict(self.rest.pacer.counts) if self.rest else {},
             "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
             "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),

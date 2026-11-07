@@ -113,6 +113,18 @@ class OrderBookSnapshot(MarketEvent):
         return self
 
 
+class LongShortRatio(BaseModel):
+    """Account count ratio; top metric selects top 5% by position value."""
+
+    model_config = ConfigDict(extra="forbid")
+    time: AwareDatetime
+    symbol: str = Field(pattern=r"^[A-Z0-9]+-USDT-SWAP$")
+    metric: Literal["all_accounts", "top_accounts"]
+    period: Literal["5m"] = "5m"
+    ratio: Positive
+    receipt_timestamp: AwareDatetime
+
+
 class QualityLog(BaseModel):
     """A persisted data quality incident."""
 
