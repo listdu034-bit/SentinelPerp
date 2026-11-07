@@ -78,6 +78,9 @@ class Completeness:
         self.listing_floor = {}
         self.attempts = {}
         self.startup_cursor = None
+        self.undrained_since = None
+        self.escaped_cursor = None
+        self.escaped_floor = None
 
     def enabled_status(self):
         return {
@@ -562,7 +565,7 @@ class Completeness:
                 "trade_repair_failed",
                 symbol=symbol,
                 minute=str(minute),
-                error=str(error),
+                error=str(error) or type(error).__name__,
                 attempt=self.attempts[key],
             )
             if self.attempts[key] == 3:
@@ -621,7 +624,36 @@ class Completeness:
                     pending |= self.attempts.get(key, 0) < 3
             return more or pending
 
-        pending = await window(max(lookback, end - timedelta(hours=2)), end)
+        recent_start = max(lookback, end - timedelta(hours=2))
+        pending = await window(recent_start, end)
+        if pending or budget == 0:
+            self.undrained_since = min(
+                self.undrained_since or recent_start, recent_start
+            )
+        else:
+            if self.undrained_since is not None and self.undrained_since < recent_start:
+                self.escaped_cursor = recent_start
+                self.escaped_floor = min(
+                    self.escaped_floor or self.undrained_since, self.undrained_since
+                )
+            self.undrained_since = None
+        if self.escaped_cursor is not None:
+            escaped_bound = max(lower_bound, self.escaped_floor)
+            while budget and self.escaped_cursor > escaped_bound:
+                lower = max(escaped_bound, self.escaped_cursor - timedelta(hours=1))
+                if await window(lower, self.escaped_cursor):
+                    pending = True
+                    break
+                self.escaped_cursor = lower
+                await asyncio.sleep(
+                    max(
+                        self.settings.trade_repair_scan_pause_seconds,
+                        self.counts["trade_gap_query_seconds"],
+                    )
+                )
+            # Clear even when retention/collection bounds overtook the whole range.
+            if self.escaped_cursor <= escaped_bound:
+                self.escaped_cursor = self.escaped_floor = None
         while budget and self.startup_cursor > lower_bound:
             lower = max(lower_bound, self.startup_cursor - timedelta(hours=1))
             if await window(lower, self.startup_cursor):

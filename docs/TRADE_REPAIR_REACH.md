@@ -156,3 +156,100 @@ Review1 最终验证：真实独立 TimescaleDB + Redis 上 **327 passed、0 ski
 独立项目 `trade-reach-review1-test`，DB 0.25 CPU / 512MiB、Redis 0.10 CPU / 128MiB，
 测试进程 nice=15，复用既有 venv。日志：`data/trade-reach/pytest-review1.log`。
 测试后以该项目的 `down -v` 清理容器、网络和匿名数据卷；未操作生产、未提交。
+
+
+## 后续：近期积压滑出窗口（fix/trade-repair-stranded，Review 2）
+
+近期查询固定为 `end - 2h` 到 `end`，起点按 lookback 裁剪，保持最新分钟优先。
+`undrained_since` 初始为 None，记录近期仍有 pending（overflow 或可重试失败）或用满
+预算时最早的 recent_start。近期排空且标记早于当前 recent_start 时，只需回查从标记到
+recent_start 这段曾未排空期间滑出窗口的区间，**不再上移 startup_cursor**。
+
+新增一对初始为 None 的字段，保存唯一的待回查范围：
+
+- 检测 escape 时，`escaped_cursor = recent_start`，
+  `escaped_floor = min(原 escaped_floor 或 undrained_since, undrained_since)`。
+  排空时无论是否 escape 都清空 undrained_since。
+- 每轮先近期，再 escaped，最后 startup，共用默认 200 的总预算。escaped 从新到旧按
+  最多一小时切片，起点为 `max(lower_bound, escaped_floor, escaped_cursor - 1h)`。
+  仍有工作时保留当前范围到下一轮；片内排空才向下移动游标，沿用原有 scan pause。
+- 到达 `max(lower_bound, escaped_floor)` 后同时清空两个字段。即使整个范围已过
+  lookback/采集起点边界，也直接清空，不发零长度查询，不会陷入循环。
+- startup_cursor 恢复单向向过去推进；其原有小时扫描不变。原有 SQL 的 trades/candles
+  `time >= start AND time < end` 谓词不变。近期查询最多两小时，两种切片最多一小时。
+
+回查成本现在与 **实际滑出区间长度**成比例，约每个逃逸小时一次查询，不保证其中真有
+短分钟。十分钟 overflow 后只多一个十分钟查询，不扫描更老的干净小时；15:29 的情形
+只检查它实际失去覆盖的那几小时。按已测 **5–20 秒/查询**的量级，保守规划为
+`ceil(逃逸小时数) × 5–20 秒` 的累计查询工作，再加已有逐片暂停、REST 和 live 反压。
+不足一小时的片可能更便宜；预算耗尽、失败重试或新范围合并可能重复切片，另计成本。
+这是既有量级的估算，本轮没有数据库实测。
+
+已逐项检查并用离线回归覆盖：
+
+- **跨分钟排空**：所有模拟排空都推进时钟。预算 2、积压 3，十分钟后排空时恰好增加
+  一个十分钟查询，startup_cursor 不变；单次可重试失败五分钟后成功也只多一个小查询。
+- **14:38**：积压大于预算，14:38 滑出两小时后，先在 escaped 中修复，再处理更老
+  startup 分钟；escaped 严格止于 escaped_floor，不继续扫更老干净小时。
+- **异常**：已设置 undrained_since 后，近期查询抛异常不会清掉标记；下一轮推进时钟
+  后仍可生成逃逸范围并修复。
+- **escaped 内重试**：失败时保留 cursor/floor；第三次失败排除后切片可完成并清空范围，
+  后续只有近期查询，不反复回查。近期内第三次失败也只导致一次小区间检查。
+- **中途合并新 escape**：优先处理新近期突发。新的 escape 将 escaped_cursor 上移到
+  新 recent_start，escaped_floor 保留较老最小值；允许重查部分片，两个 escape 之间
+  的分钟不会漏掉，不突破预算，startup_cursor 不会被上移。
+- **长范围和过期范围**：旧 floor 早于 lower_bound 时，切片仍止于 lower_bound；
+  每次历史查询最多一小时。整个 range 过期时无额外查询且直接结束。
+- **返回值**：仅有逃逸状态、扫描干净区间或只剩排除分钟不会制造 10 秒续扫。
+  原有预算耗尽判断不变；恰好用满但实际已清空时仍可能先短暂停一次，下一轮只检查
+  期间滑出的微小范围，随后长休眠，不会扫描整段历史或自行循环。
+- **重启**：进程内的 undrained/escaped 状态丢失是安全的。新进程的 startup_cursor 从
+  当前近期起点开始往过去扫描，在 lookback 内经过这些已滑出当前两小时的分钟；
+  当前两小时仍由近期查询覆盖。attempts 也按现有设计重置。
+- 保留空异常消息回退 `error=str(error) or type(error).__name__`，指标名不变。
+
+没有修改修复写入、两级锁、pacing、反压或设置。本轮仅运行 nice=15 离线测试及检查，
+未启动容器、未进行数据库或 OKX 实跑、未操作生产、未提交。数据库验证等待用户授权。
+
+
+Review2 验证：捕获 Review1 版本动态加载后，十分钟 overflow 和单次失败后成功两项
+新回归均失败（**2 failed**）；修复后 stranded 与既有 trade_reach 离线测试合计
+**42 passed**。清除所有测试数据库/Redis 环境变量后，完整离线 pytest
+**299 passed、39 skipped**，70.64 秒；39 项集成测试按限制未运行。
+`ruff check .`、`ruff format --check .`、`git diff --check` 全部通过，测试和 Ruff
+均以 nice=15 执行。日志在 gitignored
+`data/trade-stranded/{review2-regression,offline-review2}.log`。未提交。
+
+## stranded 数据库验证（US session 结束后获准）
+
+没有再改动已通过 Review2 的实现或测试设计。使用独立 Compose 项目
+`trade-stranded-db-test`，实际 inspect 确认 DB **0.25 CPU / 512MiB**、Redis
+**0.10 CPU / 128MiB**。复用 baseline-2026-11-04/.venv，测试和测量均 nice=15，
+顺序执行；没有 OKX 请求、生产操作、新 venv 或 `/tmp` 缓存。
+
+完整 pytest 设置三个测试连接变量指向一次性服务，结果 **338 passed、0 skipped**，
+210.52 秒。`ruff check .`、`ruff format --check .`、`git diff --check` 全部通过。
+
+仅一次成对测量：在同一一次性数据库中分批、带暂停生成 **120000 笔成交 / 32 symbols /
+48 小时 / 两个日分块**，以及 **92160 根 minute candles** 和对应 rollup。ANALYZE 后，
+复用 `short_trade_minutes` 原查询和正常绑定（LIMIT 201），直接加上
+`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`；10 分钟和 1 小时窗口各执行一次。
+预载 collection floors，未强制索引或修改规划器参数。复现脚本为
+`scripts/overload/trade_stranded_plan.py`，操作约束见 overload README。
+
+- **10 分钟**（2026-11-05 00:10–00:20 UTC）：trades 的
+  `_hyper_1_23_chunk_trades_time_idx` **Index Scan** 读取 **417 行**；candles 的
+  `_hyper_2_25_chunk_idx_candles_symbol_time` **Index Scan** 每次 10 行、32 loops。
+- **1 小时**（2026-11-05 00:00–01:00 UTC）：同样两个 **Index Scan**，成交读取
+  **2500 行**；candles 每次 60 行、32 loops。两份计划的这两个 Index Cond 都明确包含
+  `time >= 窗口起点 AND time < 窗口终点`，只访问对应日分块，无 trades/candles Seq Scan。
+
+两次执行耗时分别 **5.539ms / 32.396ms**；成交扫描节点 shared hit/read blocks
+分别 **8/3、39/10**。这是每小时约 2500 笔的合成数据，用来验证时间范围进入索引条件，
+不是生产约 800k 笔/小时的延迟预测。本轮未验证生产规模执行计划、生产查询耗时、
+真实 OKX 或部署效果。
+
+测试与测量命令的 EXIT trap 已执行本项目 `down -v`；容器、网络和匿名数据卷清理完毕，
+再次按项目 label 检查无残留容器。pytest 与测量进程均退出 0，未提交。
+日志在 gitignored `data/trade-stranded/`：`db-pytest.log`、`db-plan.jsonl`、
+`db-plan.stderr`（空）、`db-cleanup.log`。

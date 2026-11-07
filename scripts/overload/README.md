@@ -156,3 +156,31 @@ or tests. It pages only BTC 2026-11-05 15:30 UTC, waits at least 550ms between
 request starts, and never retries. This task's one allowed attempt already got
 HTTP 403 on page one; do not run it again on this shared production IP.
 Results and limitations: [TRADE_REPAIR_REACH.md](../../docs/TRADE_REPAIR_REACH.md).
+
+## Stranded trade repair: gap-query plans
+
+After the full suite, run `scripts.overload.trade_stranded_plan` once against a
+fresh, disposable stack using `compose.yml` plus `compose.review.yml`, with an
+explicit project name (this task uses `trade-stranded-db-test`). The override
+limits DB to 0.25 CPU / 512MiB and Redis to 0.10 CPU / 128MiB. Reuse the baseline
+venv and run both tests and measurement with `nice -n 15`. Set
+`TEST_DATABASE_URL`, `TEST_M2_DATABASE_URL` and `TEST_REDIS_URL` to those disposable
+services for the full suite; never run pytest concurrently with measurement.
+Always use a shell EXIT trap to execute the same project's `down -v`, including
+on failure. No OKX requests, production services or whole-path bursts are used.
+
+The measurement seeds 120k interleaved trades for 32 symbols across 48 hours/two
+daily chunks in paced 20k SQL batches, plus 92,160 minute candles and the matching
+rollup. After ANALYZE, it invokes the actual `short_trade_minutes` query with its
+normal binds and LIMIT 201. A connection adapter prefixes only that exact query
+with `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`, for a 10-minute and a 1-hour window,
+once each. It does not force planner settings or indexes. Collection floors are
+preloaded so the measured query is the gap query itself. Raw plans are JSONL:
+
+```bash
+nice -n 15 /root/.herdr/worktrees/SentinelPerp/baseline-2026-11-04/.venv/bin/python -m scripts.overload.trade_stranded_plan > data/trade-stranded/db-plan.jsonl
+```
+
+Run once per disposable DB; the fixed synthetic symbols are not intended for
+repeated seeding into the same database. This is a time-bound plan check, not a
+production-scale latency or throughput benchmark.

@@ -54,7 +54,18 @@ One candle repair loop scans the latest two hours with one all-symbol query ever
 
 We deliberately retain the six-day continuous aggregate refresh window. The oldest backfill day remains available through raw 1m candles but is not automatically materialized into 5m/1h/1d views. This avoids an expensive global refresh on the production host and preserves the safety boundary inside raw retention. The dedicated integration test inserts a 6.5-day-old candle, refreshes the six-day range and proves all three aggregate views omit it.
 
-Trade sweeps scan the recent two hours, plus a one-time startup walk in all-symbol
+Trade sweeps query exactly the recent two hours (clamped to lookback), newest
+first. `undrained_since`, initially None, records the earliest recent-window
+start that left pending work or used the whole sweep budget. Once recent drains,
+if its start has passed that marker, only `[undrained_since, recent_start)` is
+queued for re-checking. `escaped_cursor` starts at recent_start; `escaped_floor`
+keeps the minimum of the old floor and undrained_since. Both start as None and
+clear after the range is scanned. The marker clears in either drained case.
+A new escape can move escaped_cursor up and retain the older floor; it may repeat
+some clean slices but skips none. `startup_cursor` only moves backwards again.
+Each sweep processes recent, then escaped, then startup, using one shared budget.
+Both range walks use at most one-hour slices, the existing scan pauses and
+lower_bound. The startup walk still scans the configured lookback in
 hour slices through `TRADE_REPAIR_LOOKBACK_HOURS` (default 72, strictly between 0
 and 168 hours). Attempts are pruned at the same moving boundary. Each symbol is
 bounded by its cached earliest stored trade (exact timestamp, excluding a partially
@@ -70,6 +81,23 @@ writes. Three ordinary failures exclude a minute; a deterministic 1000-page cap
 excludes it immediately, logs symbol/minute/pages and increments
 `trade_repair_page_limit_excluded`. Exclusions last for the owner lifetime or
 until pruned, and are reset on restart. No pre-collection trade backfill occurs.
+Excluded minutes cannot keep marking recent as undrained: the attempts dictionary
+and existing SQL exclude them. A failed recent query leaves an existing marker
+intact; retryable escaped work keeps its range for the next sweep. Third failures
+are excluded and permit progress. A range already older than lower_bound clears
+without issuing a zero-width query. Empty range re-checks do not themselves
+request the 10s continue path; existing full-budget/retryable-work logic remains.
+A restart safely loses these states because its startup scan covers the same
+minutes inside lookback.
+
+Re-check cost is proportional to the escaped interval: about one query per
+escaped hour, or one extra 10-minute query after a 10-minute overflow. At the
+measured 5–20s/query scale this is about `ceil(escaped_hours) * 5–20s` query work,
+plus existing pauses, REST and back-pressure; partial slices can be cheaper.
+An exactly full successful sweep may conservatively mark recent as undrained,
+but the next drained sweep checks only the small interval that has since aged
+out, rather than restarting the history walk. No new pacing or settings.
+
 
 At the observed 200 minutes / five active minutes, dropping the post-sweep pause
 from 300s to 10s projects roughly **2320 symbol-minutes/hour**, versus 1200 before.
