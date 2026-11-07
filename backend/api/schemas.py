@@ -72,6 +72,7 @@ class SystemStatusResponse(BaseModel):
     database: dict[str, Any]
     quality_score: float | None
     quality_window: str = "24h"
+    collector: dict[str, Any] = {}
 
 
 class MarkIndexPriceResponse(EventResponse):

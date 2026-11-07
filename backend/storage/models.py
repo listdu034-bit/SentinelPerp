@@ -95,6 +95,7 @@ class Liquidation(MarketEvent):
 class OrderBookSnapshot(MarketEvent):
     """Reconstructed L2 levels, sorted best price first."""
 
+    book_timestamp: AwareDatetime | None = None
     bids: list[tuple[Positive, Positive]]
     asks: list[tuple[Positive, Positive]]
 

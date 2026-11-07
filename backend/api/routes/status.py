@@ -37,6 +37,14 @@ async def system_status(db, redis):
             cached = await redis.get("api:status:v2")
             if cached:
                 return SystemStatusResponse.model_validate_json(cached)
+            collector = await redis.get("collector:status")
+            if collector:
+                state = json.loads(collector)
+                result.collector = {
+                    "source": state.get("orderbook_source"),
+                    "last_message": state.get("last_message", {}).get("orderbook"),
+                    **state.get("book_rest", {}),
+                }
             rows = await db.fetch(
                 "WITH relations AS ("
                 "SELECT hypertable_name AS name, "

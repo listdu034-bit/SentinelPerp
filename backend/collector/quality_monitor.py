@@ -32,7 +32,7 @@ class QualityMonitor:
         self.metrics: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
     def watch(self, kind: str, symbol: str) -> None:
-        """Monitor a high-frequency stream even before its first event."""
+        """Monitor a source even before its first event."""
         self.last_received.setdefault((kind, symbol), time.time())
 
     def retain_symbols(self, symbols: set[str]) -> None:
@@ -95,7 +95,8 @@ class QualityMonitor:
         """Check latency, ordering, staleness and numeric trade-ID gaps."""
         symbol = event.symbol
         key = kind, symbol
-        ts = event.time.timestamp()
+        source = getattr(event, "book_timestamp", None)
+        ts = (source or event.time).timestamp()
         receipt = event.receipt_timestamp.timestamp()
         self.metrics[symbol]["received"] += 1
         latency = (receipt - ts) * 1000
@@ -151,7 +152,8 @@ class QualityMonitor:
         """Detect silent trade/book streams independently of callbacks.
 
         Funding/OI/liquidations are sparse by nature and are excluded from
-        the 15-second no-message rule; their event latency is still checked.
+        the trade no-message rule; their event latency is still checked.
+        REST books use a 120-second silence threshold.
         """
         now = time.time() if now is None else now
         for (kind, symbol), last in list(self.last_received.items()):
@@ -159,7 +161,12 @@ class QualityMonitor:
             if kind not in ("trade", "orderbook"):
                 continue
             if (
-                now - last > self.settings.trade_stale_seconds
+                now - last
+                > (
+                    120
+                    if kind == "orderbook" and self.settings.orderbook_rest_enabled
+                    else self.settings.trade_stale_seconds
+                )
                 and key not in self.stale_reported
             ):
                 await self.issue(

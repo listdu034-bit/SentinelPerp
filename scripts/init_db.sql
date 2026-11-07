@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS orderbook_snapshots (
     exchange TEXT NOT NULL DEFAULT 'OKX',
     symbol TEXT NOT NULL,
     receipt_timestamp TIMESTAMPTZ NOT NULL,
+    book_timestamp TIMESTAMPTZ,
     bids JSONB NOT NULL, asks JSONB NOT NULL, PRIMARY KEY (time, exchange, symbol)
 );
 

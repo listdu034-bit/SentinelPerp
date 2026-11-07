@@ -6,6 +6,7 @@ from contextlib import AsyncExitStack
 
 import structlog
 
+from backend.collector.book_rest import BookPacer, BookRestSampler
 from backend.collector.completeness import Completeness
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
@@ -63,7 +64,40 @@ async def run() -> None:
                     await quality.check_silence()
                     await asyncio.sleep(settings.quality_check_seconds)
 
+            book_tasks = []
+            if settings.orderbook_rest_enabled:
+                book_pacer = BookPacer()
+                book_rest = RestClient(settings.okx_rest_url, book_pacer)
+                stack.push_async_callback(book_pacer.close)
+                stack.push_async_callback(book_rest.close)
+
+                async def rank_books():
+                    # Existing minute features contain traded USD notional.
+                    async with database.transaction() as db:
+                        rows = await db.fetch(
+                            "SELECT symbol,sum(volume_usd) AS notional "
+                            "FROM market_features_1m "
+                            "WHERE time >= now()-interval '1 hour' "
+                            "GROUP BY symbol",
+                            timeout=3,
+                        )
+                    return {r["symbol"]: float(r["notional"] or 0) for r in rows}
+
+                wrapper.book_sampler = BookRestSampler(
+                    book_rest,
+                    lambda: wrapper.symbols,
+                    wrapper.publish_rest_book,
+                    rank_books,
+                )
+                book_tasks = [
+                    asyncio.create_task(wrapper.book_sampler.run(), name="book-rest"),
+                    asyncio.create_task(
+                        wrapper.book_sampler.refresh_priority(), name="book-rank"
+                    ),
+                ]
+
             tasks = [
+                *book_tasks,
                 asyncio.create_task(discovery.run(), name="discovery"),
                 *completeness.start_tasks(),
                 asyncio.create_task(wrapper.monitor(), name="feed-monitor"),

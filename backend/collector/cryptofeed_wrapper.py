@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from contextlib import suppress
 from decimal import Decimal
 from time import monotonic, time
 from urllib.parse import urlsplit
@@ -96,6 +97,34 @@ class PublicOKX(OKX):
             channels.append({"channel": "liquidation-orders", "instType": "SWAP"})
         if channels:
             await connection.write(json.dumps({"op": "subscribe", "args": channels}))
+        owners = getattr(self, "_keepalive_tasks", None)
+        if owners is None:
+            owners = self._keepalive_tasks = {}
+        previous = owners.pop(id(connection), None)
+        if previous is not None:
+            previous.cancel()
+            await asyncio.gather(previous, return_exceptions=True)
+        owners[id(connection)] = asyncio.create_task(self._keepalive(connection))
+
+    async def _keepalive(self, connection):
+        """Text pong is a received message; protocol pong bypasses the watcher."""
+        started = time()
+        try:
+            while connection.is_open:
+                await asyncio.sleep(10)
+                if not connection.is_open:
+                    return
+                last = connection.last_message
+                if last is None and time() - started > self.timeout > 0:
+                    await connection.close()
+                    return
+                if last is None or time() - last >= 10:
+                    async with asyncio.timeout(5):
+                        await connection.write("ping")
+        except Exception as error:
+            log.warning("feed_keepalive_failed", error_type=type(error).__name__)
+            with suppress(Exception):
+                await connection.close()
 
     async def _emit_liquidations(self, data, receipt, backfill=False):
         allowed = set(self.subscription.get(LIQUIDATIONS, []))
@@ -139,6 +168,8 @@ class PublicOKX(OKX):
                 self._rest_liquidation_watermarks[symbol] = newest, boundary
 
     async def message_handler(self, msg, conn, timestamp):
+        if msg == "pong":
+            return  # WSAsyncConn.read already advanced last_message.
         # A socket may already hold thousands of book frames. Awaiting its read
         # then completes synchronously: explicitly let Redis/timers run between
         # small CPU slices, without changing any book updates or subscriptions.
@@ -199,6 +230,11 @@ class PublicOKX(OKX):
             await asyncio.sleep(300)
 
     async def shutdown(self) -> None:
+        keepalives = getattr(self, "_keepalive_tasks", {})
+        for task in keepalives.values():
+            task.cancel()
+        await asyncio.gather(*keepalives.values(), return_exceptions=True)
+        keepalives.clear()
         owner = getattr(self, "_liquidation_task", None)
         if owner is not None:
             owner.cancel()
@@ -234,6 +270,7 @@ class CryptofeedWrapper:
         self.trade_publish_tails = {}
         self.rest = None
         self.completeness = None
+        self.book_sampler = None
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
         # Cryptofeed symbol lookup uses synchronous requests; call in a thread.
@@ -242,10 +279,15 @@ class CryptofeedWrapper:
         normalized = [inverse[s] for s in sorted(symbols)]
         return PublicOKX(
             symbols=normalized,
-            channels=[TRADES, L2_BOOK, FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES],
+            channels=[TRADES, FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES]
+            + ([] if self.settings.orderbook_rest_enabled else [L2_BOOK]),
             callbacks={
                 TRADES: self.on_trade,
-                L2_BOOK: self.on_book,
+                **(
+                    {}
+                    if self.settings.orderbook_rest_enabled
+                    else {L2_BOOK: self.on_book}
+                ),
                 FUNDING: self.on_funding,
                 OPEN_INTEREST: self.on_open_interest,
                 LIQUIDATIONS: self.on_liquidation,
@@ -325,6 +367,10 @@ class CryptofeedWrapper:
             "completeness_enabled": self.completeness.enabled_status()
             if self.completeness
             else {},
+            "orderbook_source": "rest"
+            if self.settings.orderbook_rest_enabled
+            else "websocket",
+            "book_rest": self.book_sampler.status() if self.book_sampler else {},
             "rest": dict(self.rest.pacer.counts) if self.rest else {},
             "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
             "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),
@@ -342,6 +388,15 @@ class CryptofeedWrapper:
                         if error:
                             log.error("feed_task_failed", error=str(error))
                 await self.setup_feeds(self.symbols)
+            try:
+                async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):
+                    await self.redis.connection().set(
+                        "collector:status", json.dumps(self.connection_status()), ex=120
+                    )
+            except Exception as error:
+                log.warning(
+                    "collector_status_cache_failed", error_type=type(error).__name__
+                )
             log.info(
                 "collector_status",
                 **self.connection_status(),
@@ -570,6 +625,32 @@ class CryptofeedWrapper:
                 volume=obj.volume,
             ),
         )
+
+    async def publish_rest_book(self, event) -> None:
+        """Use the normal writer and publish latest only after durability."""
+        await self.slots.acquire()
+        try:
+            await self.quality.check("orderbook", event)
+            durability = await self.database.submit(event)
+        except BaseException:
+            self.slots.release()
+            raise
+
+        async def finish():
+            try:
+                await asyncio.shield(durability)
+                self.last_message["orderbook"] = event.receipt_timestamp.timestamp()
+                await self.redis.set_latest("orderbook", event)
+            except BaseException as error:
+                if not self.failure.done():
+                    self.failure.set_result(error)
+            finally:
+                self.slots.release()
+
+        # The sweep deadline cancels HTTP work, never an admitted writer future.
+        task = asyncio.create_task(finish())
+        self.writes.add(task)
+        task.add_done_callback(self.writes.discard)
 
     async def on_book(self, obj, receipt: float) -> None:
         """Monitor books at orderbook_live_seconds; persist historical snapshots."""

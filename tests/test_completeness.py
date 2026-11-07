@@ -170,7 +170,7 @@ async def test_funding_packet_snapshot_reset_and_subscription_ack():
 
     feed = PublicOKX.__new__(PublicOKX)
     feed.subscription = {}
-    conn = SimpleNamespace(subscription={})
+    conn = SimpleNamespace(subscription={}, is_open=False)
     feed._funding = AsyncMock()
     packet = json.dumps(
         {"arg": {"channel": "funding-rate"}, "data": [{"instId": "BTC-USDT-SWAP"}]}

@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     quality_issue_min_interval_seconds: float = Field(60, ge=0)
     quality_check_seconds: float = Field(5, gt=0)
     trade_id_gap_detection: bool = True
+    orderbook_rest_enabled: bool = True
     orderbook_depth: int = Field(20, gt=0)
     orderbook_live_seconds: float = Field(1, gt=0)
     orderbook_snapshot_seconds: float = Field(60, gt=0)

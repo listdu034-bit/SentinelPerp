@@ -10,7 +10,7 @@
 
 `market_features_1m` 是项目的核心数据层，也是 **1 分钟市场特征数据层**：把 OKX 采集到的 Trade、OI、Funding、L2 OrderBook、Liquidation、K 线等不同频率、不同格式的已保存基础数据，经过清洗、标准化、时间对齐和特征计算，形成**每个永续合约、每分钟一条可用于市场研究的特征记录**。它不只是清洗原始数据，还负责计算市场特征。
 
-**已实现：** 基础分钟计算与按 `(time, symbol)` 保存。它不是交易所直接提供的表，也不只是每分钟最后一个数值。`10:00` 行描述 `[10:00:00, 10:01:00)` 的成交活动，以及按规定时间点对齐的其他市场状态。完整的来源状态、收盘盘口和质量区分**待实现**；采集起点、K 线缺口与任务预算也会影响覆盖，不能宣称每分钟已经无缺口。
+**已实现：** 基础分钟计算与按 `(time, symbol)` 保存。它不是交易所直接提供的表，也不只是每分钟最后一个数值。`10:00` 行描述 `[10:00:00, 10:01:00)` 的成交活动，以及按规定时间点对齐的其他市场状态。完整的来源状态和质量区分**待实现**；收盘前 REST 盘口采样已实现、待部署验收；采集起点、K 线缺口与任务预算也会影响覆盖，不能宣称每分钟已经无缺口。
 
 ## 七类数据
 
@@ -20,7 +20,7 @@
 | Trade / Order Flow | Buy/Sell Notional、Delta、CVD、Trade Count | 判断主动买卖压力；基础计算**已实现**，缺口与完整覆盖识别**待实现** |
 | Open Interest / 多空比 | OI、OI USD、OI Delta、OI Change %、全体/大户账户多空比 | 观察未平仓合约规模变化；基础计算**已实现**，连续有效分钟约束与 STALE 标记**待实现**；多空比为 P0 核心信号，**待实现，尚未采集**，按 5 分钟来源 as-of 对齐并保留来源时间 |
 | Funding / Basis | Funding Rate、Basis、Basis bps | 费率观测**已实现**；早期定义用于观察永续与现货偏离，`Basis = 永续价格 - 现货价格`、`Basis bps = Basis / 现货价格 × 10000` **暂不采集**。当前范围改用标记价/指数价 `basis_mark_index_bps`，特征**待实现** |
-| L2 OrderBook | Bid/Ask Depth、OBI、Spread | 衡量盘口流动性和不平衡；前 10 档字段**已实现**，分钟收盘对齐与 `obi_10bps` **待实现** |
+| L2 OrderBook | Bid/Ask Depth、OBI、Spread | 衡量盘口流动性和不平衡；前 10 档字段及收盘前 REST 采样**已实现**（待部署验收），`obi_10bps` **待实现** |
 | Liquidation | Long/Short Liquidation USD、Count、Imbalance | 观察公开可见的强制平仓事件；有观测时的汇总**已实现**，无事件与采集缺失区分**待实现** |
 | 数据质量 | Coverage、Quality、Age、Final、Revision | 判断特征是否可信；字段和公式**已实现**，质量分有区分度、各来源状态与细分缺口标记**待实现** |
 
@@ -52,7 +52,7 @@ market_features_1m：分钟特征 + 来源时间 + 数据质量 + 版本信息
 ```
 
 - **已实现：** 采集适配与 Schema 校验、事件标识去重、延迟和乱序监控；按事件时间查询分钟成交、as-of 状态查询及基础派生计算。依据：`backend/collector/cryptofeed_wrapper.py`、`backend/collector/quality_monitor.py`、`backend/storage/models.py`、`backend/features/calculator.py`。
-- **待实现：** 完整来源状态及覆盖语义、连续有效分钟 OI 变化、严格收盘盘口、基差特征、特征行来源时间及计算版本。现有质量日志与来源位不能替代这些能力。
+- **待实现：** 完整来源状态及覆盖语义、连续有效分钟 OI 变化、严格同瞬间收盘盘口（当前为收盘前分阶段采样）、基差特征、特征行来源时间及计算版本。现有质量日志与来源位不能替代这些能力。
 
 ## 各类数据的清洗规则
 
@@ -92,9 +92,12 @@ OI 是周期性状态快照，分钟内不能相加。**已实现：** 统一合
 
 ### L2 OrderBook
 
-**已实现：** Cryptofeed 维护实时盘口，继续使用实时流；保存采样快照，不永久记录全部增量。基础模型检查盘口非空、档位排序、重复价格与买卖价交叉；统一数量、美元深度单位，计算前 10 档深度与价差。`OBI = (BidDepth - AskDepth) / (BidDepth + AskDepth)`，范围 -1 到 +1；分母为零返回 NULL，不能强行设为 0。
+**已实现（preclose）：** 每个UTC收盘C之前，通过REST请求20档盘口，关闭WS books；C−24秒开始冷阶段，低成交额先采；C−2.5秒固定开始Top20热阶段，BTC/ETH先请求。采用66.7ms（15/s，官方40/2秒IP限额的75%）启动预算、一个会话和原排名来源。book_timestamp>C的响应拒绝；已在途响应可在C+5秒内返回，只要来源ts<=C。每品种每分钟一行，time=C−1微秒，book_timestamp保留真实ts，旧/回退WS行为NULL。**一分钟行只保存不晚于该分钟收盘的状态，禁止look-ahead。** 详见[BOOK_REST_CLOSE.md](BOOK_REST_CLOSE.md)。
 
-**待实现：** 检查序列缺口并在分钟行标记 INVALID，关联恢复流程；选取分钟末尾最近且有效的收盘快照（开发中）。当前仅选分钟结束前 2 分钟内最新已存快照，无 STALE / INVALID。保留现有前 10 档字段，新增距中间价 5/10/25/50 bps 买卖深度，`obi_10bps` 是其中 10 bps 范围的失衡指标，使不同合约可比；默认 20 档不足以覆盖所提供 BTC/ETH 样本的 10 bps，需更深盘口并测成本。无效盘口应记缺失或无效，不能补 OBI=0。
+失败最多重试一次且必须在C前发出；截止未到达的品种记not_reached，不写行，不沿用上一轮。计算器不改：新REST行仅接受目标分钟，历史NULL行仍保留旧两分钟回看以保持重算兼容。缺失盘口字段为NULL。冷/热都是收盘前已知观测，receipt−book_timestamp用于既有质量检查；不是严格同一瞬间的所有品种同步状态。
+
+基础校验保持非空、排序、唯一、非交叉及有限正档位。前10档深度、spread和OBI公式不变，分母为零返回NULL。5/10/25/50bps深度及obi_10bps、逐来源STALE/INVALID和旧WS序列恢复仍待实现；默认20档的范围限制不变。
+
 
 ### Liquidation
 
@@ -126,9 +129,9 @@ OI 是周期性状态快照，分钟内不能相加。**已实现：** 统一合
 ## 计算时机与注意事项
 
 - **已实现：** 不做当前分钟持续增量计算。调度每分钟第 10 秒运行，初版目标分钟为 `now-2`（按分钟起点算约 2 分钟，实际距收线约 1 分 10 秒）；不能把“收线后约 2 分钟”理解为固定等待两分钟。迟到的新增基础数据使已存在的受影响分钟失效并重算，upsert 增加 `revision_count`。收线约 6 分钟后符合 `is_final` 条件（调度以 `now-7` 选取），对应分钟起点后约 7 分钟。`final` 表示已按规则完成计算，不代表以后绝不可能发现交易所数据错误或再次修订。预算和积压可能延后完成。
-- **待实现（收盘对齐）；已确认的当前范围：** 分钟末盘口不等于分钟内全过程，短暂撤单再恢复看不到。用户只看分钟结果，当前不做分钟内统计；未来如有需要，可增加分钟内最大值、最小值或变化统计，不必保存全部增量。
+- **已实现（收盘前分阶段采样，待部署验收）；当前范围：** 分钟末盘口不等于分钟内全过程，短暂撤单再恢复看不到。用户只看分钟结果，当前不做分钟内统计；未来如有需要，可增加分钟内最大值、最小值或变化统计，不必保存全部增量。
 - **已实现（保留策略）：** 基础数据只保留 7 天，过期后无法仅凭基础明细重算特征，所以特征行正确性优先；分钟特征保留 60 天，5m/1h/1d 聚合永久保留。
-- **已实现（技术选型与范围）：** 当前使用 pandas 和 numpy，不迁移 Polars；当前慢在按合约、按分钟查询的模式，主要成本在 SQL 查询，不在计算库。按分钟批量查询优化**待实现**，无需为此迁移 Polars；OI、盘口继续使用实时流，不改用 REST。合约数量由 OKX 目录动态决定，不写死；289 仅为 2026-11-05 的任务背景快照，不是容量或覆盖保证。
+- **已实现（技术选型与范围）：** 当前使用 pandas 和 numpy，不迁移 Polars；当前慢在按合约、按分钟查询的模式，主要成本在 SQL 查询，不在计算库。按分钟批量查询优化**待实现**，无需为此迁移 Polars；OI 继续使用实时流；盘口默认改为分钟收盘前 REST 采样。合约数量由 OKX 目录动态决定，不写死；289 仅为 2026-11-05 的任务背景快照，不是容量或覆盖保证。
 
 验收目标（**待验收**）：收线后约 7 分钟内定稿，定稿特征行与基础数据核对一致，每分钟每个合约一行。5 秒延迟保留为监控参考，不作验收标准。
 
@@ -166,7 +169,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 分钟 OHLC、主动买卖、日内 CVD、OI、费率、爆仓 | **已实现**；限制见上表 | `backend/features/calculator.py:18-175`、`:182-260` |
 | 初版、定稿、迟到修订 | **已实现** | `backend/features/runtime.py:114-190`；`backend/features/calculator.py:262-278`；`backend/features/invalidation.py` |
 | 前 10 档 OBI | **已实现** | `backend/features/calculator.py:141-157` |
-| 盘口对齐收盘 | **待实现（开发中）**；当前 2 分钟回看 | `backend/features/calculator.py:213-227` |
+| 盘口对齐收盘 | **已实现，待部署验收**；收盘前分阶段观测，新REST行来源不晚于收盘且目标分钟内选取；历史 NULL 行保留旧回看 | `backend/features/calculator.py:213-227` |
 | 5/10/25/50 bps 深度及 `obi_10bps` | **待实现**：10 bps 是其中之一；默认 20 档不足以覆盖所提供 BTC/ETH 样本的 10 bps，需更深盘口并测成本 | `backend/features/models.py:38-41` 仅有前 10 档字段 |
 | `basis_mark_index_bps` | **待实现** | `backend/features/models.py` 无该字段；`backend/collector/completeness.py:39-101` 为基础采样 |
 | 各来源时间字段 | **待实现（特征行）**；基础表已有来源时间，资金费率有 `next_funding_time` | `backend/features/models.py:48-54`；`backend/storage/models.py:74-83` |
@@ -184,7 +187,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 无成交与采集中断区分 | **待实现**：trade_count 为 0 时买卖金额、Delta、CVD、成交次数均为 NULL | `backend/features/calculator.py:90-104` |
 | 无爆仓与采集缺失区分 | **待实现**：liq_count 为 0 时爆仓字段均为 NULL，且丢失覆盖位 | `backend/features/calculator.py:38-40`、`:159-174` |
 | OI 新鲜度与连续有效分钟变化 | **待实现**：5 分钟回看，无 STALE；前值不保证来自连续有效分钟 | `backend/features/calculator.py:213-234` |
-| Funding / 盘口新鲜度与序列状态 | **待实现**：分别回看 9 小时、2 分钟，无 STALE；序列断裂不输出 INVALID | `backend/features/calculator.py:213-227`；`backend/features/models.py` |
+| Funding / 盘口新鲜度与序列状态 | **待实现**：费率回看 9 小时、新 REST 盘口限制目标分钟，历史 NULL 行回看 2 分钟，无逐来源 STALE；旧流序列断裂不输出 INVALID | `backend/features/calculator.py:213-227`；`backend/features/models.py` |
 | oi_direction 解释 | **待实现（冲突待评估）**：已输出 long_build、short_build 等标签，不能直接解释为新增多头/空头 | `backend/features/calculator.py:113-130` |
 | 机会发现质量过滤有效性 | **待实现**：平均 quality 过滤已存在，但分数几乎不变，过滤作用有限 | `backend/opportunities/service.py:22-29` |
 | 基差价格时间差校验 | **待实现**：基础表已有两价格来源时间，尚无分钟基差和配对时差校验 | `backend/storage/models.py:64-71`；`backend/collector/completeness.py:78-103` |

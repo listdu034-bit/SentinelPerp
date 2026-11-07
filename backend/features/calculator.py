@@ -240,7 +240,14 @@ class MarketFeatureCalculator:
                 ]:
                     rows = await db.fetch(
                         f"SELECT * FROM {table} WHERE symbol=$1 AND time >= $2 "
-                        "AND time < $3 ORDER BY time DESC LIMIT 2",
+                        "AND time < $3 "
+                        + (
+                            "AND (time >= $3 - interval '1 minute' "
+                            "OR book_timestamp IS NULL) "
+                            if key == "book"
+                            else ""
+                        )
+                        + "ORDER BY time DESC LIMIT 2",
                         symbol,
                         end - lookback,
                         end,

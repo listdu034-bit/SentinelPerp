@@ -58,6 +58,14 @@ class RestPacer:
             self.waiters.get_nowait()[2].cancel()
 
 
+class OkxError(ValueError):
+    """Keep the exchange code available for bounded operational counters."""
+
+    def __init__(self, code):
+        self.code = str(code)
+        super().__init__(f"OKX error {self.code}")
+
+
 class RestClient:
     """Use Cryptofeed's HTTP client; all callers share the same pacer."""
 
@@ -74,7 +82,7 @@ class RestClient:
             if str(payload.get("code")) == "50011":
                 self.pacer.backoff()
             if str(payload.get("code", "0")) != "0":
-                raise ValueError(f"OKX error {payload.get('code')}")
+                raise OkxError(payload.get("code"))
             return payload["data"]
         except Exception as error:
             self.pacer.counts["failures"] += 1

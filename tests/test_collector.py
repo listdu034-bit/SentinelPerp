@@ -29,6 +29,7 @@ def settings():
     return Settings(
         _env_file=None,
         dedup_mode="memory",
+        orderbook_rest_enabled=False,
         batch_size=3,
         batch_flush_seconds=0.02,
         write_retry_attempts=2,
@@ -258,7 +259,9 @@ async def test_real_book_and_closed_candles(settings):
     await wrapper.close()
     await db.close()
     rows = [r for c in db.insert_batch.call_args_list for r in c.args[0]]
-    assert sum(type(r).__name__ == "OrderBookSnapshot" for r in rows) == 1
+    books = [r for r in rows if type(r).__name__ == "OrderBookSnapshot"]
+    assert len(books) == 1
+    assert books[0].book_timestamp is None
     assert sum(isinstance(r, Candle) for r in rows) == 1
 
 

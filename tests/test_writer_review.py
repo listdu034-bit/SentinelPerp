@@ -130,7 +130,8 @@ def test_live_only_collector_process_keeps_discovery_and_liquidation():
         async def noop(*args, **kwargs): pass
         settings = Settings(_env_file=None, trade_repair_enabled=False,
             candle_repair_enabled=False, candle_backfill_enabled=False,
-            mark_index_enabled=False, dedup_mode="memory")
+            mark_index_enabled=False, dedup_mode="memory",
+            orderbook_rest_enabled=False)
         main.get_settings = lambda: settings
         class Database:
             def __init__(self, settings): self.settings = settings
