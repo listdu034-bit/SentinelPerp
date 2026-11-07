@@ -57,6 +57,12 @@ class MarketFeature1Min(BaseModel):
     oi_time: AwareDatetime | None = None
     funding_time: AwareDatetime | None = None
     book_time: AwareDatetime | None = None
+    account_ls_ratio: float | None = None
+    top_account_ls_ratio: float | None = None
+    account_ls_status: Literal["VALID", "STALE", "MISSING"] | None = None
+    top_account_ls_status: Literal["VALID", "STALE", "MISSING"] | None = None
+    account_ls_time: AwareDatetime | None = None
+    top_account_ls_time: AwareDatetime | None = None
     coverage: Score
     quality: Score
     age_seconds: int = Field(ge=0)

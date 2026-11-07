@@ -2,13 +2,24 @@
 
 from datetime import datetime, timedelta, timezone
 
-from backend.storage.models import EVENT_TABLES, MarketEvent
+from backend.storage.models import EVENT_TABLES, LongShortRatio, MarketEvent
+
+# Calculator finality is close+6m. Invalidate delayed account observations after
+# 5m (one minute earlier), so final rows never rely on a bounded round duration.
+FEATURE_FINAL_DELAY = timedelta(minutes=6)
+LONG_SHORT_LATE_COMMIT_DELAY = FEATURE_FINAL_DELAY - timedelta(minutes=1)
 
 
 def affected_range(event, now):
     """Include rolling lookbacks and the UTC-day CVD dependency."""
-    minute = event.time.replace(second=0, microsecond=0)
     latest = now.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    if isinstance(event, LongShortRatio):
+        if now - event.receipt_timestamp <= LONG_SHORT_LATE_COMMIT_DELAY:
+            return None
+        start = event.receipt_timestamp.replace(second=0, microsecond=0)
+        end = min(event.time + timedelta(minutes=30), latest)
+        return (start, end) if start <= end else None
+    minute = event.time.replace(second=0, microsecond=0)
     if minute > latest - timedelta(minutes=1):
         return None
     table = EVENT_TABLES[type(event)]
@@ -32,9 +43,10 @@ def affected_range(event, now):
 async def invalidate(connection, events):
     """Run in the source insert transaction; merge at most one range per symbol."""
     ranges = {}
+    # Fresh wall time after the source INSERT, not transaction-start now().
     now = datetime.now(timezone.utc)
     for event in events:
-        if not isinstance(event, MarketEvent):
+        if not isinstance(event, (MarketEvent, LongShortRatio)):
             continue
         bounds = affected_range(event, now)
         if bounds:

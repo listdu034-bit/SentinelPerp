@@ -8,6 +8,7 @@ from time import monotonic
 import numpy as np
 import pandas as pd
 
+from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.features.models import MarketFeature1Min
 
 
@@ -21,6 +22,8 @@ def ratio(numerator, denominator):
 OI_MAX_AGE_SECONDS = 60
 FUNDING_MAX_AGE_SECONDS = 120
 BOOK_MAX_AGE_SECONDS = 30  # 24s REST cold lead plus margin; stale books stay visible.
+# Production known-slot ages ~60..485s; 600s leaves publication/round margin.
+ACCOUNT_LS_MAX_AGE_SECONDS = 600
 VOLUME_ABS_TOLERANCE = Decimal("1e-8")
 VOLUME_REL_TOLERANCE = Decimal("1e-9")
 
@@ -209,6 +212,18 @@ def calculate_features(symbol, minute, sources, contract_size):
             liquidation_intensity=ratio(long + short, values.get("volume_usd")),
             liquidation_long_short_ratio=ratio(long, short),
         )
+    # Five-minute sources have separate status; never alter minute-source quality.
+    for metric, prefix in (
+        ("all_accounts", "account_ls"),
+        ("top_accounts", "top_account_ls"),
+    ):
+        observation = sources.get("long_short", {}).get(metric)
+        status, stamp = source_status(observation, end, ACCOUNT_LS_MAX_AGE_SECONDS)
+        values[prefix + "_status"] = status
+        values[prefix + "_time"] = stamp
+        values[prefix + "_ratio"] = (
+            float(observation["ratio"]) if status == "VALID" else None
+        )
     return MarketFeature1Min(**values)
 
 
@@ -277,6 +292,17 @@ class MarketFeatureCalculator:
                 sources = dict(
                     candles=[dict(c) for c in candles], trades=dict(trades), cvd=cvd
                 )
+                observations = await db.fetch(
+                    "SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp "
+                    "FROM long_short_ratios WHERE symbol=$1 AND period='5m' "
+                    "AND metric IN ('all_accounts','top_accounts') "
+                    "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
+                    "ORDER BY metric,time DESC,receipt_timestamp DESC",
+                    symbol,
+                    end,
+                    end - timedelta(minutes=30),
+                )
+                sources["long_short"] = {r["metric"]: dict(r) for r in observations}
                 for key, table, lookback in [
                     ("oi", "open_interest", timedelta(minutes=5)),
                     ("funding", "funding_rates", timedelta(hours=9)),
@@ -333,8 +359,9 @@ class MarketFeatureCalculator:
                 )
                 feature = calculate_features(symbol, minute, sources, contract_size)
                 # Six minutes exceeds the observed 286s P99 plus flush margin.
-                feature.is_final = end <= datetime.now(timezone.utc) - timedelta(
-                    minutes=6
+                # The shared late-insert guard is one minute earlier (invalidation).
+                feature.is_final = (
+                    end <= datetime.now(timezone.utc) - FEATURE_FINAL_DELAY
                 )
                 data = feature.model_dump()
                 columns = list(data)

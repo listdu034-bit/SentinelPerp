@@ -306,3 +306,16 @@ SELECT create_hypertable('long_short_ratios','time', chunk_time_interval => INTE
 CREATE INDEX IF NOT EXISTS idx_long_short_latest ON long_short_ratios(symbol,metric,period,time DESC);
 SELECT add_retention_policy('long_short_ratios',INTERVAL '7 days',if_not_exists => TRUE);
 COMMIT;
+
+-- M2 is created by migrate_m2.sql on fresh installations.
+-- Nullable metadata only; historical NULL statuses mean not evaluated.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE IF EXISTS market_features_1m
+    ADD COLUMN IF NOT EXISTS account_ls_ratio DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS top_account_ls_ratio DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS account_ls_status TEXT,
+    ADD COLUMN IF NOT EXISTS top_account_ls_status TEXT,
+    ADD COLUMN IF NOT EXISTS account_ls_time TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS top_account_ls_time TIMESTAMPTZ;
+COMMIT;

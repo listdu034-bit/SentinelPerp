@@ -1,6 +1,6 @@
 # 多空账户比：采集与原始存储
 
-代码已实现，尚未部署。此次没有feature列或calculator变更，没有修改WS、book或repair的行为。新增owner只在collector生命周期内启动/取消，LONG_SHORT_ENABLED默认true，生产取值由用户决定。
+采集已于main 5512582部署。以下采集与实盘记录保留历史证据；新增分钟特征代码已实现、未部署，见末节。没有修改WS、book或repair的行为。新增owner只在collector生命周期内启动/取消，LONG_SHORT_ENABLED默认true，生产取值由用户决定。
 
 ## 接口与原始值
 
@@ -25,7 +25,7 @@ receipt是网络观测时间，整轮批量提交会更晚；严格数据库可�
 
 long_short_ratios：time TIMESTAMPTZ、symbol TEXT、metric TEXT、period TEXT、ratio NUMERIC、receipt_timestamp TIMESTAMPTZ。PK(time,symbol,metric,period,receipt_timestamp)，metric只允许all_accounts/top_accounts，period当前固定5m，NUMERIC保留响应的十进制值而非float重算。应用与SQL拒绝非有限或不大于0的ratio，不钳值；逐行计ratio/shape/timestamp/future_ts原因，空响应计empty，HTTP/OKX错误保留代码。
 
-Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time DESC)恢复水位索引。一轮结束后，将与近期槽内存缓存末值不同的有效点用UNNEST数组一次INSERT、一个事务写入；全部同值时不发空INSERT。ON CONFLICT DO NOTHING只去重完全相同的五列主键，同槽新receipt下的改值形成新版本。缓存按(time,symbol,metric,period)保存最近取回槽的最后已提交ratio，并在成功提交后才更新，失败不提前抑制重试；无再查询比值。重启缓存为空，以新receipt重复写入同值是无害的新观测，不增加数据库查询。直接通过数据库事务，不经Redis latest、不进live writer队列、不调feature invalidation，也不更新其他来源。
+Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time DESC)恢复水位索引。一轮结束后，将与近期槽内存缓存末值不同的有效点用UNNEST数组一次INSERT、一个事务写入；全部同值时不发空INSERT。ON CONFLICT DO NOTHING只去重完全相同的五列主键，同槽新receipt下的改值形成新版本。缓存按(time,symbol,metric,period)保存最近取回槽的最后已提交ratio，并在成功提交后才更新，失败不提前抑制重试；无再查询比值。重启缓存为空，以新receipt重复写入同值是无害的新观测，不增加数据库查询。直接通过数据库事务，不经Redis latest、不进live writer队列，也不更新其他来源；仅超过5分钟的迟提交走下文既有feature失效路径，正常提交不产生失效。
 
 ## 轮次、限速与恢复
 
@@ -41,7 +41,7 @@ Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time
 
 ## 验证与部署
 
-离线及真实DB测试覆盖两个metric、有限正值、未知形状、时戳边界、共享退避、抓取前及提交前反压、绝对轮次、重启缺口恢复、幂等迁移、变化新增版本、同值抑制、重启重插、receipt as-of及无feature失效。Review1全套结果见末节；此前全套451 passed、零跳过；ruff check与format --check（104个文件）及git diff --check通过。证据在data/long-short/tests/，验收使用DB0.25CPU/512MiB、Redis0.10CPU/128MiB及宿主nice=15，已down -v。
+离线及真实DB测试覆盖两个metric、有限正值、未知形状、时戳边界、共享退避、抓取前及提交前反压、绝对轮次、重启缺口恢复、幂等迁移、变化新增版本、同值抑制、重启重插、receipt as-of及正常提交无feature失效。Review1全套结果见末节；此前全套451 passed、零跳过；ruff check与format --check（104个文件）及git diff --check通过。证据在data/long-short/tests/，验收使用DB0.25CPU/512MiB、Redis0.10CPU/128MiB及宿主nice=15，已down -v。
 
 部署先执行scripts/migrate_long_short.sql（单事务lock_timeout=2s，可重复），确认表、恢复索引和7天retention job存在，再构建/启动新collector并按用户决定设置LONG_SHORT_ENABLED。旧collector/API不读取新表，无需为新增原始表停API。init_db.sql包含相同建表，fresh install原流程不变。关闭flag会停用新owner，其余路径照常运行。未执行生产部署、写入或提交。
 
@@ -104,3 +104,51 @@ LIMIT 1;
 选出的来源槽还须经过下一步确定的陈旧期限。晚收到的历史点、晚收到的修订，不得仅凭旧ts进入更早close；网络已见与整轮已提交仍须区分。
 
 Review1完整pytest：453 passed，零跳过，201.09秒。新增单测覆盖同值跳过、改值/改回各留版本、重启重插、缓存淘汰和提交失败不更新缓存；真实DB测试覆盖同槽多版本、receipt截止边界、重启同值新receipt插入及原功能。ruff check、format --check（104个文件）和git diff --check通过。一次性DB/Redis已down -v，项目ps和卷列表为空。证据在data/long-short/review1/；没有生产操作、实盘或提交。
+
+
+## 分钟特征（feat/long-short-features，代码已实现、未部署）
+
+新增六个nullable列：account_ls_ratio、top_account_ls_ratio（double precision），account_ls_status、top_account_ls_status（VALID/STALE/MISSING文本），account_ls_time、top_account_ls_time（timestamptz，保存来源槽ts）。历史状态NULL表示尚未评估，不是MISSING；此次不做历史回填。共用MarketFeature1Min响应模型，已有feature API自动暴露，旧行缺列或NULL可反序列化。没有前端、basis或mark/index变更。
+
+在原repeatable-read事务内多一条查询，同时处理两metric：
+
+```sql
+SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp
+FROM long_short_ratios
+WHERE symbol=$1 AND period='5m'
+  AND metric IN ('all_accounts','top_accounts')
+  AND time <= $2 AND time > $3 AND receipt_timestamp <= $2
+ORDER BY metric,time DESC,receipt_timestamp DESC;
+-- $2=close C，$3=C-30分钟；先最大来源ts，再最大已知receipt。
+```
+
+新槽即使ts<=C，若首次receipt>C也不能用；旧槽receipt>C的修订同样不影响C。没有候选为MISSING（值/时间NULL）；候选C−ts>600秒为STALE（值NULL、时间保留）；恰好600秒VALID。ACCOUNT_LS_MAX_AGE_SECONDS=600，依据用户提供生产测量：最新已知槽的年龄约60–485秒，另留115秒余量。旧slot超过30分钟不再查询，区分MISSING与STALE有明确边界，不无限前填。
+
+coverage、quality、source_flags、age_seconds及原有全部数值公式保持原样；五分钟账户比不参与五个分钟来源的分母、位或最大年龄。原业务每次10条来源/写入查询变为11条，另有原readiness缓存查询；新增仅一条，两metric共用现有idx_long_short_latest，未加索引或额外查询。
+
+### 定稿与迟提交修订
+
+分钟起点M、收盘C=M+1分钟。正常runtime仍选择M<=floor(now)−7分钟的未final行，calculator仍在C+6分钟后标final。这个6分钟规则与迟提交阈值共享常量：FEATURE_FINAL_DELAY=6分钟，LONG_SHORT_LATE_COMMIT_DELAY=FEATURE_FINAL_DELAY−1分钟=5分钟；不再依赖“整轮约3分钟提交”的实测假设。
+
+原始观测INSERT后、同一事务提交前，以新的当前时间判断实际插入的行；now−receipt>5分钟才走既有invalidate()/affected_range()。每行范围为minute(receipt)到min(ts+30分钟,最新已闭合分钟)，无有效范围则跳过；同symbol多行合并为一个范围，并与已有market_features_1m行相交，整批只发一条集合式失效语句。未插入的冲突/缓存重复不触发失效；正常<=5分钟（含边界）没有失效SQL或额外重算。mark_index_prices仍排除。
+
+失效标记与原始观测原子提交，失败时两者均回滚、比值缓存不提前更新。既有runtime会消费这些持久化失效范围，包含已经final的行，仍按receipt<=C重新计算；收盘后收到的修订不会泄漏到C。迟到提交即使跨过C+6分钟，也会驱动最终行修正，处理完成后与相同已提交观测的新算一致。final不是禁止修订，失效队列未处理前可暂时保留旧值；不再因无期限反压导致永久偏离重算结果。
+
+### 迁移、连续聚合与旧API
+
+scripts/migrate_long_short_features.sql单事务、lock_timeout=2s，仅加六个nullable列，无默认值、无历史更新/验证扫描，重复执行安全；rollback_long_short_features.sql同样幂等删六列，保留原始观测与其他特征。fresh install仍init_db.sql→migrate_m2.sql；前者补现有M2元数据、后者定义完整新表。
+
+一次性库使用5512582实际init_db.sql与migrate_m2.sql建立三个M2连续聚合，验证持续旧列写入、2秒锁超时后重试、迁移/回退各两次、已有聚合仍可查询。生产提供的cagg id16是内部标识；一次性库id由自身分配，验证对应依赖结构，不操作生产。
+
+旧API为74fc47b/image797ef0a878ee：SELECT *加extra=forbid会拒绝新增六列，即使都是NULL。验证会直接用该真实镜像、禁用网络读取一次性SELECT *的JSON，升级后应拒绝、删列后应通过。上线使用短暂停机：构建新API镜像→docker compose stop api（停止其中feature scheduler/drain写入）→执行升级脚本并确认六列→docker compose up -d --no-deps api启动新镜像。collector继续采集，不读新特征列。
+
+回退：先停止API及feature写入→执行rollback_long_short_features.sql→把api镜像设回797ef0a878ee（74fc47b）→docker compose up -d --no-deps api。不能先启动严格旧API再留着新增列，也不能让新calculator在删列后继续写。此次未执行生产迁移、API发布或回退。
+
+验收：459 passed，零跳过，214.17秒；ruff check通过，format --check确认106个文件，git diff --check通过。纯函数逐项比较六个新字段以外的全部字段，覆盖600/601秒及单metric缺失；真实SQL覆盖晚收到的修订、晚首次出现的新槽回退、先ts后receipt排序、30分钟严格边界，以及三个连续聚合下的迁移/回退。真实旧API镜像797ef0a878ee确认为extra=forbid，六列存在时拒绝SELECT *，回退后接受。
+
+首次全套仅旧盘口迁移夹具失败：该夹具从早于多空采集的schema建库，缺少新计算器所依赖的原始long_short_ratios表。已在其计算器验收前应用既有原始表迁移，复验全套通过；没有改盘口行为。证据位于data/long-short-features/（first/保留首轮失败日志，migration-api.json为镜像/聚合证明）。一次性栈与卷已down -v；没有实盘、生产查询、部署或提交。
+
+
+### Review 1 定稿修订验收
+
+仅增加迟提交失效及共享6/5分钟常量，未改查询、指标、阈值、轮次、限速、迁移或前端。单测覆盖6分钟延迟的精确范围、2分钟及恰好5分钟不标记、过期范围为空，以及同symbol合并成一条语句。一次性DB证明：先生成final且MISSING的分钟，随后延迟插入receipt<=close的观测，产生失效范围，真实M2Runtime.feature_tick处理后仍final且与fresh calculate逐字段一致；失效失败会同时回滚原始INSERT。定向验证9项通过，包含真实runtime与事务回滚证明；全套只运行一次，461 passed、1 failed、零跳过，212.21秒。唯一失败是既有恢复测试在收集时记录STAMP、执行时跨5分钟边界导致请求量断言漂移；固定该用例的时钟后，相关两个单测文件40项全部通过。后端行为未因该测试修正而更改，按本次要求没有重复全套。ruff check、format --check和git diff --check通过。证据在data/long-short-features/review1/；一次性栈和卷已down -v，无生产操作、实盘或提交。

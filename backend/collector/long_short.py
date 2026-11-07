@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 import structlog
 from pydantic import ValidationError
 
+from backend.features.invalidation import invalidate
 from backend.storage.models import LongShortRatio, utc_timestamp
 
 log = structlog.get_logger(__name__)
@@ -169,13 +170,33 @@ class LongShortCollector:
                     "(time,symbol,metric,period,ratio,receipt_timestamp) "
                     "SELECT * FROM unnest($1::timestamptz[],$2::text[],$3::text[],"
                     "$4::text[],$5::numeric[],$6::timestamptz[]) "
-                    "ON CONFLICT DO NOTHING RETURNING time,symbol,metric",
+                    "ON CONFLICT DO NOTHING RETURNING time,symbol,metric,period,"
+                    "receipt_timestamp",
                     [e.time for e in changed],
                     [e.symbol for e in changed],
                     [e.metric for e in changed],
                     [e.period for e in changed],
                     [e.ratio for e in changed],
                     [e.receipt_timestamp for e in changed],
+                )
+                accepted = {
+                    (
+                        r["time"],
+                        r["symbol"],
+                        r["metric"],
+                        r["period"],
+                        r["receipt_timestamp"],
+                    )
+                    for r in inserted
+                }
+                await invalidate(
+                    db,
+                    [
+                        e
+                        for e in changed
+                        if (e.time, e.symbol, e.metric, e.period, e.receipt_timestamp)
+                        in accepted
+                    ],
                 )
         self.counts["rows"] += len(inserted)
         self.counts["duplicates"] += len(events) - len(inserted)
@@ -253,7 +274,7 @@ class LongShortCollector:
                 for _ in range(min(CONCURRENCY, work.qsize())):
                     tasks.create_task(worker())
             # One batched INSERT/transaction for the round; never Redis latest,
-            # never the live writer queue or feature invalidation path.
+            # never the live writer queue. Delayed commits share feature invalidations.
             await self.persist(events)
         finally:
             self.counts["last_round_seconds"] = monotonic() - started

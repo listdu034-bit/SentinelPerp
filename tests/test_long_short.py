@@ -82,6 +82,7 @@ def test_bad_rows_do_not_discard_good_rows_and_future_rejected():
 
 class MemoryDB:
     def __init__(self):
+        self.execute = AsyncMock()
         self.rows = {}
         self.gate = asyncio.Event()
         self.gate.set()
@@ -115,7 +116,11 @@ class MemoryDB:
             key = t, s, m, p, receipt
             if key not in self.rows:
                 self.rows[key] = (r, receipt)
-                inserted.append(dict(time=t, symbol=s, metric=m))
+                inserted.append(
+                    dict(
+                        time=t, symbol=s, metric=m, period=p, receipt_timestamp=receipt
+                    )
+                )
         return inserted
 
 
@@ -175,7 +180,19 @@ async def test_failure_no_immediate_retry_and_unknown_shape_owner_survives():
     assert owner.status()["rows"] == 2
 
 
-async def test_restart_recovers_gap_with_persisted_watermark_and_bounded_cost():
+async def test_restart_recovers_gap_with_persisted_watermark_and_bounded_cost(
+    monkeypatch,
+):
+    from backend.features import invalidation
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return STAMP + timedelta(seconds=1)
+
+    # Collection can precede this test by >5m; keep the asserted gap fixed.
+    monkeypatch.setattr(long_short, "datetime", Clock)
+    monkeypatch.setattr(invalidation, "datetime", Clock)
     db = MemoryDB()
     old = STAMP - timedelta(hours=3)
     for metric in ENDPOINTS:
