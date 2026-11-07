@@ -274,3 +274,18 @@ CREATE TABLE IF NOT EXISTS cvd_backfill_progress (
 INSERT INTO cvd_rollup_ready(singleton,ready_from)
 SELECT true,'1970-01-01 00:00:00+00'::timestamptz WHERE NOT EXISTS (SELECT 1 FROM trades LIMIT 1)
 ON CONFLICT DO NOTHING;
+
+-- M2 is created by migrate_m2.sql on fresh installs; upgrade existing M2 metadata.
+-- Nullable additions only: old rows mean not evaluated; no data rewrite/backfill.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE IF EXISTS market_features_1m
+    ADD COLUMN IF NOT EXISTS trade_status TEXT,
+    ADD COLUMN IF NOT EXISTS book_status TEXT,
+    ADD COLUMN IF NOT EXISTS oi_status TEXT,
+    ADD COLUMN IF NOT EXISTS funding_status TEXT,
+    ADD COLUMN IF NOT EXISTS liq_status TEXT,
+    ADD COLUMN IF NOT EXISTS oi_time TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS funding_time TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS book_time TIMESTAMPTZ;
+COMMIT;

@@ -1,6 +1,6 @@
 """L4 minute feature contract. Missing observations remain null."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -46,6 +46,17 @@ class MarketFeature1Min(BaseModel):
     liq_imbalance: Annotated[float | None, Field(ge=-1, le=1)] = None
     liquidation_intensity: float | None = None
     liquidation_long_short_ratio: float | None = None
+    # NULL means this historical row has not been evaluated under these rules.
+    trade_status: (
+        Literal["VALID", "ZERO", "PARTIAL", "MISSING", "INVALID", "UNKNOWN"] | None
+    ) = None
+    book_status: Literal["VALID", "STALE", "MISSING"] | None = None
+    oi_status: Literal["VALID", "STALE", "MISSING"] | None = None
+    funding_status: Literal["VALID", "STALE", "MISSING"] | None = None
+    liq_status: Literal["OBSERVED", "NONE_OBSERVED"] | None = None
+    oi_time: AwareDatetime | None = None
+    funding_time: AwareDatetime | None = None
+    book_time: AwareDatetime | None = None
     coverage: Score
     quality: Score
     age_seconds: int = Field(ge=0)

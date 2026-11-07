@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from time import monotonic
 
 import numpy as np
@@ -15,12 +16,42 @@ def ratio(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
-def calculate_features(symbol, minute, sources, contract_size):
-    """Pure formulas. CVD resets at UTC midnight; volatility is 60m log-return SD.
+# Production 2026-11-07: OI age p99/max 14.35/14.45s, funding 58.26/59.03s
+# (3179 as-of samples). Keep bounded 5m / 9h queries to identify stale candidates.
+OI_MAX_AGE_SECONDS = 60
+FUNDING_MAX_AGE_SECONDS = 120
+BOOK_MAX_AGE_SECONDS = 30  # 24s REST cold lead plus margin; stale books stay visible.
+VOLUME_ABS_TOLERANCE = Decimal("1e-8")
+VOLUME_REL_TOLERANCE = Decimal("1e-9")
 
-    Source bits: candles, trades, OI, funding, book, liquidations, spot (M1 absent).
-    An empty liquidation window cannot prove feed health and gets no coverage bit.
-    """
+
+def trade_source_status(candle, trade):
+    """Compare NUMERIC contract quantities before conversion to float/USD."""
+    if candle is None:
+        return "UNKNOWN"
+    expected = Decimal(str(candle["volume"]))
+    count = (trade or {}).get("trade_count") or 0
+    actual = Decimal(str((trade or {}).get("quantity") or 0))
+    # Exact zero has independent meaning; tolerance must never invent a ZERO.
+    if not count:
+        return "ZERO" if expected == 0 else "MISSING"
+    if expected == 0:
+        return "INVALID"
+    tolerance = max(VOLUME_ABS_TOLERANCE, abs(expected) * VOLUME_REL_TOLERANCE)
+    if abs(actual - expected) <= tolerance:
+        return "VALID"
+    return "PARTIAL" if actual < expected else "INVALID"
+
+
+def source_status(row, end, max_age, time_key="time"):
+    if not row:
+        return "MISSING", None
+    stamp = row.get(time_key) or row["time"]
+    return ("STALE" if (end - stamp).total_seconds() > max_age else "VALID"), stamp
+
+
+def calculate_features(symbol, minute, sources, contract_size):
+    """Pure formulas with explicit reliability; observations are not proof of health."""
     end = minute + timedelta(minutes=1)
     candles = sources["candles"]
     current = [c for c in candles if c["time"] == minute]
@@ -28,42 +59,46 @@ def calculate_features(symbol, minute, sources, contract_size):
     trade, oi, funding, book, liq = (
         sources.get(key) for key in ("trades", "oi", "funding", "book", "liquidations")
     )
-    flags = sum(
-        1 << i
-        for i, valid in enumerate(
-            [
-                candle is not None,
-                bool(trade and trade["trade_count"]),
-                bool(oi),
-                bool(funding),
-                bool(book),
-                bool(liq and liq["liq_count"]),
-            ]
-        )
-        if valid
+    trade_status = trade_source_status(candle, trade)
+    oi_status, oi_time = source_status(oi, end, OI_MAX_AGE_SECONDS)
+    funding_status, funding_time = source_status(funding, end, FUNDING_MAX_AGE_SECONDS)
+    book_status, book_time = source_status(
+        book, end, BOOK_MAX_AGE_SECONDS, "book_timestamp"
     )
-    observed = [trade, oi, funding, book, liq]
-    # Candles are timestamped at open, but describe observations through close.
-    if candle:
-        observed.append(dict(time=candle["time"] + timedelta(minutes=1)))
-    # Funding is sampled rather than traded; its separate bounded lookback is 9h.
-    ages = [
-        max(0, int((end - row["time"]).total_seconds()))
-        for row in observed
-        if row and row.get("time")
+    liq_observed = bool(liq and liq["liq_count"])
+    valid = [
+        candle is not None,
+        trade_status in ("VALID", "ZERO"),
+        oi_status == "VALID",
+        funding_status == "VALID",
+        book_status == "VALID",
     ]
-    age = max(ages, default=600)
-    coverage = flags.bit_count() / 7
-    freshness = 1.0 if age < 60 else 0.8 if age < 300 else 0.5 if age < 600 else 0.2
+    # Preserve bit positions: first five mean reliable; bit 5 means observed liq.
+    flags = sum(1 << i for i, present in enumerate([*valid, liq_observed]) if present)
+    stamps = [oi_time, funding_time, book_time]
+    stamps += [(row or {}).get("time") for row in (trade, liq)]
+    if candle:
+        stamps.append(end)
+    age = max(
+        (max(0, int((end - stamp).total_seconds())) for stamp in stamps if stamp),
+        default=600,
+    )
+    coverage = sum(valid) / 5
     values = dict(
         time=minute,
         symbol=symbol,
         source_flags=flags,
         coverage=coverage,
         age_seconds=age,
-        quality=coverage * 0.5
-        + freshness * 0.3
-        + (0.0 if sources.get("has_anomalies") else 0.2),
+        quality=coverage * (0.8 if sources.get("has_anomalies") else 1.0),
+        trade_status=trade_status,
+        oi_status=oi_status,
+        funding_status=funding_status,
+        book_status=book_status,
+        liq_status="OBSERVED" if liq_observed else "NONE_OBSERVED",
+        oi_time=oi_time,
+        funding_time=funding_time,
+        book_time=book_time,
     )
     size = float(contract_size)
     if size <= 0 or not np.isfinite(size):
@@ -102,7 +137,16 @@ def calculate_features(symbol, minute, sources, contract_size):
             buy_sell_ratio=ratio(buy, sell),
             avg_trade_size_usd=ratio(buy + sell, trade["trade_count"]),
         )
-    if oi:
+    if trade_status == "ZERO":
+        values.update(
+            buy_volume_usd=0,
+            sell_volume_usd=0,
+            delta_usd=0,
+            volume_usd=0,
+            trade_count=0,
+            cvd=float(sources["cvd"]) * size,
+        )
+    if oi_status == "VALID":
         interest = float(oi["open_interest"])
         previous = sources.get("previous_oi")
         delta = interest - float(previous["open_interest"]) if previous else None
@@ -131,7 +175,7 @@ def calculate_features(symbol, minute, sources, contract_size):
             oi_direction=direction,
             oi_volume_ratio=ratio(interest, values.get("volume")),
         )
-    if funding:
+    if funding_status == "VALID":
         rate = float(funding["funding_rate"])
         prior = sources.get("previous_funding")
         values.update(
@@ -205,7 +249,7 @@ class MarketFeatureCalculator:
                 )
                 trades = await db.fetchrow(
                     "SELECT max(time) AS time, coalesce(sum(trade_count),0)::bigint "
-                    "AS trade_count, "
+                    "AS trade_count, coalesce(sum(quantity),0) AS quantity, "
                     "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
                     "buy_notional, "
                     "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "

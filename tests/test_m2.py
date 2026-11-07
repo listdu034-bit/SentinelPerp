@@ -46,6 +46,7 @@ def sources():
         trades=dict(
             time=NOW + timedelta(seconds=59),
             trade_count=5,
+            quantity=20,
             buy_notional=300,
             sell_notional=100,
         ),
@@ -87,7 +88,7 @@ def test_seven_categories_contract_units_and_quality():
     assert result.long_liq_usd == 1 and result.short_liq_usd == 2
     assert result.liquidation_intensity == 0.75
     assert result.liquidation_long_short_ratio == 0.5
-    assert result.source_flags == 63 and result.coverage == pytest.approx(6 / 7)
+    assert result.source_flags == 63 and result.coverage == 1
     assert result.quality > 0.9
     assert not result.is_final
 
@@ -372,7 +373,7 @@ def test_features_api_and_openapi(api):
     client, db, _ = api
     response = client.get(f"/api/features/{SYMBOL}")
     assert response.status_code == 200, response.text
-    assert response.json()[0]["coverage"] == pytest.approx(6 / 7)
+    assert response.json()[0]["coverage"] == 1
     for query in (
         "limit=0",
         "min_quality=2",

@@ -40,10 +40,10 @@ async def test_book_upgrade_old_writer_lock_timeout_and_real_lookbacks():
         connections.append(setup)
         # This is the actual main script, not a hand-written legacy table shape.
         legacy = subprocess.check_output(
-            ["git", "show", "main:scripts/init_db.sql"], cwd=ROOT, text=True
+            ["git", "show", "96d24da^:scripts/init_db.sql"], cwd=ROOT, text=True
         )
         report["main_revision"] = subprocess.check_output(
-            ["git", "rev-parse", "main"], cwd=ROOT, text=True
+            ["git", "rev-parse", "96d24da^"], cwd=ROOT, text=True
         ).strip()
         assert "book_timestamp" not in legacy
         await setup.execute(legacy)
