@@ -270,125 +270,23 @@ class MarketFeatureCalculator:
         if minute.tzinfo is None or minute.second or minute.microsecond:
             raise ValueError("Minute must be aligned and timezone aware")
         minute = minute.astimezone(timezone.utc)
-        end = minute + timedelta(minutes=1)
-        if end > datetime.now(timezone.utc):
+        if minute + timedelta(minutes=1) > datetime.now(timezone.utc):
             raise ValueError("Only closed minutes can be calculated")
         async with self.pool.acquire() as db:
             # Read readiness before the source snapshot, so a published backfill
             # can never be used with a snapshot taken before it committed.
             ready = await self.rollup_ready_from(db)
             async with db.transaction(isolation="repeatable_read"):
-                candles = await db.fetch(
-                    "SELECT * FROM candles WHERE symbol=$1 AND interval='1m' "
-                    "AND time >= $2 AND time < $3 ORDER BY time",
-                    symbol,
-                    minute - timedelta(minutes=59),
-                    end,
-                )
-                trades = await db.fetchrow(
-                    "SELECT max(time) AS time, coalesce(sum(trade_count),0)::bigint "
-                    "AS trade_count, coalesce(sum(quantity),0) AS quantity, "
-                    "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
-                    "buy_notional, "
-                    "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
-                    "sell_notional "
-                    "FROM trades WHERE symbol=$1 AND time >= $2 AND time < $3",
+                feature = await self.read_feature(
+                    db,
                     symbol,
                     minute,
-                    end,
+                    contract_size,
+                    ready,
                 )
-                day = minute.replace(hour=0, minute=0)
-                if ready is not None and day >= ready:
-                    cvd_sql = (
-                        "SELECT coalesce(sum(signed_notional),0) "
-                        "FROM trade_notional_1m "
-                        "WHERE symbol=$1 AND time >= $2 AND time < $3"
-                    )
-                else:
-                    # Keep historical backlog and incomplete deployments exact.
-                    cvd_sql = (
-                        "SELECT coalesce(sum(CASE WHEN side='buy' THEN price*quantity "
-                        "ELSE -price*quantity END),0) FROM trades "
-                        "WHERE symbol=$1 AND time >= $2 AND time < $3"
-                    )
-                cvd = await db.fetchval(cvd_sql, symbol, day, end)
-                sources = dict(
-                    candles=[dict(c) for c in candles], trades=dict(trades), cvd=cvd
-                )
-                observations = await db.fetch(
-                    "SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp "
-                    "FROM long_short_ratios WHERE symbol=$1 AND period='5m' "
-                    "AND metric IN ('all_accounts','top_accounts') "
-                    "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
-                    "ORDER BY metric,time DESC,receipt_timestamp DESC",
-                    symbol,
-                    end,
-                    end - timedelta(minutes=30),
-                )
-                sources["long_short"] = {r["metric"]: dict(r) for r in observations}
-                sources["basis"] = {
-                    r["source"]: dict(r)
-                    for r in await db.fetch(BASIS_QUERY, minute, symbol)
-                }
-                for key, table, lookback in [
-                    ("oi", "open_interest", timedelta(minutes=5)),
-                    ("funding", "funding_rates", timedelta(hours=9)),
-                    ("book", "orderbook_snapshots", timedelta(minutes=2)),
-                ]:
-                    rows = await db.fetch(
-                        f"SELECT * FROM {table} WHERE symbol=$1 AND time >= $2 "
-                        "AND time < $3 "
-                        + (
-                            "AND (time >= $3 - interval '1 minute' "
-                            "OR book_timestamp IS NULL) "
-                            if key == "book"
-                            else ""
-                        )
-                        + "ORDER BY time DESC LIMIT 2",
-                        symbol,
-                        end - lookback,
-                        end,
-                    )
-                    sources[key] = dict(rows[0]) if rows else None
-                    if key == "oi":
-                        sources["previous_oi"] = await db.fetchrow(
-                            "SELECT * FROM open_interest "
-                            "WHERE symbol=$1 AND time >= $2 "
-                            "AND time < $3 ORDER BY time DESC LIMIT 1",
-                            symbol,
-                            minute - timedelta(minutes=5),
-                            minute,
-                        )
-                    elif key == "funding":
-                        sources["previous_funding"] = (
-                            dict(rows[1]) if len(rows) > 1 else None
-                        )
-                sources["liquidations"] = dict(
-                    await db.fetchrow(
-                        "SELECT max(time) AS time, count(*)::int AS liq_count, "
-                        "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
-                        "long_notional, "
-                        "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
-                        "short_notional "
-                        "FROM liquidations WHERE symbol=$1 "
-                        "AND time >= $2 AND time < $3",
-                        symbol,
-                        minute,
-                        end,
-                    )
-                )
-                sources["has_anomalies"] = await db.fetchval(
-                    "SELECT EXISTS(SELECT 1 FROM quality_logs WHERE symbol=$1 "
-                    "AND time >= $2 AND time < $3 AND severity='error')",
-                    symbol,
-                    minute,
-                    end,
-                )
-                feature = calculate_features(symbol, minute, sources, contract_size)
-                # Six minutes exceeds the observed 286s P99 plus flush margin.
-                # The shared late-insert guard is one minute earlier (invalidation).
-                feature.is_final = (
-                    end <= datetime.now(timezone.utc) - FEATURE_FINAL_DELAY
+                # Preserve the original post-read finality clock.
+                feature.is_final = minute + timedelta(minutes=1) <= (
+                    datetime.now(timezone.utc) - FEATURE_FINAL_DELAY
                 )
                 data = feature.model_dump()
                 columns = list(data)
@@ -405,3 +303,112 @@ class MarketFeatureCalculator:
                     *data.values(),
                 )
         return feature
+
+    async def read_feature(self, db, symbol, minute, contract_size, ready):
+        """Read and compute only; caller owns the repeatable-read transaction.
+
+        Explicit readiness avoids cached state or wall-clock reads
+        inside this source snapshot. The audit uses a READ ONLY transaction.
+        """
+        end = minute + timedelta(minutes=1)
+        candles = await db.fetch(
+            "SELECT * FROM candles WHERE symbol=$1 AND interval='1m' "
+            "AND time >= $2 AND time < $3 ORDER BY time",
+            symbol,
+            minute - timedelta(minutes=59),
+            end,
+        )
+        trades = await db.fetchrow(
+            "SELECT max(time) AS time, coalesce(sum(trade_count),0)::bigint "
+            "AS trade_count, coalesce(sum(quantity),0) AS quantity, "
+            "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
+            "buy_notional, "
+            "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
+            "sell_notional "
+            "FROM trades WHERE symbol=$1 AND time >= $2 AND time < $3",
+            symbol,
+            minute,
+            end,
+        )
+        day = minute.replace(hour=0, minute=0)
+        if ready is not None and day >= ready:
+            cvd_sql = (
+                "SELECT coalesce(sum(signed_notional),0) "
+                "FROM trade_notional_1m "
+                "WHERE symbol=$1 AND time >= $2 AND time < $3"
+            )
+        else:
+            # Keep historical backlog and incomplete deployments exact.
+            cvd_sql = (
+                "SELECT coalesce(sum(CASE WHEN side='buy' THEN price*quantity "
+                "ELSE -price*quantity END),0) FROM trades "
+                "WHERE symbol=$1 AND time >= $2 AND time < $3"
+            )
+        cvd = await db.fetchval(cvd_sql, symbol, day, end)
+        sources = dict(candles=[dict(c) for c in candles], trades=dict(trades), cvd=cvd)
+        observations = await db.fetch(
+            "SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp "
+            "FROM long_short_ratios WHERE symbol=$1 AND period='5m' "
+            "AND metric IN ('all_accounts','top_accounts') "
+            "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
+            "ORDER BY metric,time DESC,receipt_timestamp DESC",
+            symbol,
+            end,
+            end - timedelta(minutes=30),
+        )
+        sources["long_short"] = {r["metric"]: dict(r) for r in observations}
+        sources["basis"] = {
+            r["source"]: dict(r) for r in await db.fetch(BASIS_QUERY, minute, symbol)
+        }
+        for key, table, lookback in [
+            ("oi", "open_interest", timedelta(minutes=5)),
+            ("funding", "funding_rates", timedelta(hours=9)),
+            ("book", "orderbook_snapshots", timedelta(minutes=2)),
+        ]:
+            rows = await db.fetch(
+                f"SELECT * FROM {table} WHERE symbol=$1 AND time >= $2 "
+                "AND time < $3 "
+                + (
+                    "AND (time >= $3 - interval '1 minute' OR book_timestamp IS NULL) "
+                    if key == "book"
+                    else ""
+                )
+                + "ORDER BY time DESC LIMIT 2",
+                symbol,
+                end - lookback,
+                end,
+            )
+            sources[key] = dict(rows[0]) if rows else None
+            if key == "oi":
+                sources["previous_oi"] = await db.fetchrow(
+                    "SELECT * FROM open_interest "
+                    "WHERE symbol=$1 AND time >= $2 "
+                    "AND time < $3 ORDER BY time DESC LIMIT 1",
+                    symbol,
+                    minute - timedelta(minutes=5),
+                    minute,
+                )
+            elif key == "funding":
+                sources["previous_funding"] = dict(rows[1]) if len(rows) > 1 else None
+        sources["liquidations"] = dict(
+            await db.fetchrow(
+                "SELECT max(time) AS time, count(*)::int AS liq_count, "
+                "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
+                "long_notional, "
+                "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
+                "short_notional "
+                "FROM liquidations WHERE symbol=$1 "
+                "AND time >= $2 AND time < $3",
+                symbol,
+                minute,
+                end,
+            )
+        )
+        sources["has_anomalies"] = await db.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM quality_logs WHERE symbol=$1 "
+            "AND time >= $2 AND time < $3 AND severity='error')",
+            symbol,
+            minute,
+            end,
+        )
+        return calculate_features(symbol, minute, sources, contract_size)
