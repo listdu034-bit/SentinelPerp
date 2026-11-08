@@ -3,12 +3,13 @@
 import asyncio
 from collections import Counter, deque
 from contextvars import ContextVar
-from math import isfinite
+from math import ceil, isfinite
 from time import time
 from urllib.parse import urlencode
 
 import structlog
 
+from backend.collector.book_depth import band_invalid_reason, book_band_depth
 from backend.storage.models import OrderBookSnapshot, utc_timestamp
 
 log = structlog.get_logger(__name__)
@@ -31,8 +32,8 @@ _PREPAID = ContextVar("book_pacer_prepaid", default=None)
 class BookPacer:
     """Non-bursting endpoint budget; grant inline so delayed tasks cannot bunch."""
 
-    def __init__(self):
-        self.interval = REQUEST_INTERVAL
+    def __init__(self, interval=REQUEST_INTERVAL):
+        self.interval = interval
         self.lock = asyncio.Lock()
         self.next_request = 0.0
         self.next_send = 0.0
@@ -106,9 +107,29 @@ def failure_reason(error):
 class BookRestSampler:
     """One sweep per absolute UTC close, independent of the repair REST budget."""
 
-    def __init__(self, rest, symbols, publish, rank=None):
+    def __init__(
+        self,
+        rest,
+        symbols,
+        publish,
+        rank=None,
+        *,
+        full_rest=None,
+        depth_sz=400,
+        full_enabled=True,
+    ):
         self.rest, self.symbols, self.publish = rest, symbols, publish
         self.rank = rank
+        self.full_rest = full_rest
+        self.depth_sz, self.full_enabled = depth_sz, full_enabled
+        self.full_choices = {}
+        self.last_depth_sources = Counter()
+        self.last_uncovered_10 = []
+        self.last_phase_seconds = {}
+        self.last_endpoint_rate_limits = {}
+        self.band_invalid = Counter()
+        self.endpoint_requests = Counter()
+        self.endpoint_failures = {"books": Counter(), "books-full": Counter()}
         self.priority = {}
         self.counts = Counter(
             sweeps=0,
@@ -122,7 +143,51 @@ class BookRestSampler:
         )
 
     def status(self):
-        return {**self.counts, "rate_limits": self.rest.pacer.counts["rate_limits"]}
+        return {
+            **self.counts,
+            "rate_limits": self.rest.pacer.counts["rate_limits"]
+            + (self.full_rest.pacer.counts["rate_limits"] if self.full_rest else 0),
+            "band_invalid": dict(self.band_invalid),
+            "last_depth_sources": dict(self.last_depth_sources),
+            "not_covered_10bps": list(self.last_uncovered_10),
+            "not_covered_10bps_count": len(self.last_uncovered_10),
+            "phase_seconds": dict(self.last_phase_seconds),
+            "endpoint_requests": dict(self.endpoint_requests),
+            "endpoint_failures": {
+                k: dict(v) for k, v in self.endpoint_failures.items()
+            },
+            "endpoint_rate_limits": dict(self.last_endpoint_rate_limits),
+        }
+
+    def route(self, symbol, close):
+        choice = self.full_choices.get(symbol)
+        if self.full_enabled and self.full_rest and choice:
+            return self.full_rest, "books-full", choice["size"]
+        return self.rest, "books", self.depth_sz
+
+    def observe_depth(self, symbol, endpoint, size, result, close):
+        covered = all(
+            result.values[f"{s}_qty_px_10bps"] is not None for s in ("bid", "ask")
+        )
+        if self.full_enabled and self.full_rest:
+            if endpoint == "books":
+                if covered:
+                    self.full_choices.pop(symbol, None)
+                else:
+                    self.full_choices[symbol] = {
+                        "size": max(
+                            1000, self.full_choices.get(symbol, {}).get("size", 1000)
+                        ),
+                    }
+            else:
+                next_size = max(
+                    1000, ceil((result.required_10 if covered else size) * 1.5)
+                )
+                if covered and result.required_10 * 1.5 <= self.depth_sz:
+                    self.full_choices.pop(symbol, None)
+                else:
+                    self.full_choices[symbol]["size"] = min(5000, next_size)
+        return covered
 
     def ordered_symbols(self):
         return sorted(
@@ -147,6 +212,15 @@ class BookRestSampler:
     async def sweep(self, close):
         """Dispatch cold/hot starts before close; drain only in-flight responses."""
         started = time()
+        self.band_invalid = Counter()
+        self.endpoint_requests = Counter()
+        self.endpoint_failures = {"books": Counter(), "books-full": Counter()}
+        rate_before = {
+            "books": self.rest.pacer.counts["rate_limits"],
+            "books-full": self.full_rest.pacer.counts["rate_limits"]
+            if self.full_rest
+            else 0,
+        }
         self.counts["sweeps"] += 1
         ranked = self.ordered_symbols()
         # Explicitly give BTC/ETH the hot phase's largest slip margin when active.
@@ -154,12 +228,20 @@ class BookRestSampler:
         hot = (majors + [s for s in ranked if s not in majors])[:HOT_COUNT]
         hot_set = set(hot)
         cold = [s for s in reversed(ranked) if s not in hot_set]
+        self.full_choices = {s: v for s, v in self.full_choices.items() if s in ranked}
+        routes = {s: self.route(s, close) for s in ranked}
+        full = [s for s in ranked if routes[s][1] == "books-full"]
+        hot = [s for s in hot if s not in full]
+        cold = [s for s in cold if s not in full]
+        depth_sources = Counter()
+        uncovered = set()
+        phase_first, phase_last = {}, {}
         pending = set(ranked)
         attempts = Counter()
         reasons = Counter()
         queues = {"hot": deque(hot), "cold": deque(cold)}
-        retries = {"hot": deque(), "cold": deque()}
-        inflight = {"hot": set(), "cold": set()}
+        retries = {"hot": deque(), "cold": deque(), "full": deque()}
+        inflight = {"hot": set(), "cold": set(), "full": set()}
         hot_at = close - HOT_LEAD_SECONDS
 
         async def request(symbol):
@@ -168,13 +250,19 @@ class BookRestSampler:
             if time() >= close:
                 return None
             attempts[symbol] += 1
+            client, endpoint, size = routes[symbol]
+            self.endpoint_requests[endpoint] += 1
             try:
-                data = await self.rest.get(
-                    "/api/v5/market/books?" + urlencode({"instId": symbol, "sz": 20})
+                data = await client.get(
+                    "/api/v5/market/"
+                    + endpoint
+                    + "?"
+                    + urlencode({"instId": symbol, "sz": size})
                 )
             except BookResponseError as error:
                 if error.reason == "not_reached":
                     attempts[symbol] -= 1
+                    self.endpoint_requests[endpoint] -= 1
                     if not attempts[symbol]:
                         del attempts[symbol]
                 raise
@@ -185,7 +273,10 @@ class BookRestSampler:
                 raise ValueError("nonfinite book timestamp")
             if source > close:
                 raise BookResponseError("after_close")
-            return OrderBookSnapshot(
+            # Validate the legacy row first: band failures cannot relax the
+            # existing empty/crossed/top20 validation or its retry behavior.
+            event = OrderBookSnapshot(
+                depth_source=f"{endpoint}:{size}",
                 symbol=symbol,
                 time=utc_timestamp(close - 0.000001),
                 receipt_timestamp=utc_timestamp(receipt),
@@ -193,8 +284,15 @@ class BookRestSampler:
                 bids=[(p[0], p[1]) for p in row["bids"][:20]],
                 asks=[(p[0], p[1]) for p in row["asks"][:20]],
             )
+            result = book_band_depth(row, size)
+            if result is None:
+                self.band_invalid[band_invalid_reason(row, size)] += 1
+                return event
+            self.observe_depth(symbol, endpoint, size, result, close)
+            return event.model_copy(update=result.values)
 
         async def attempt(symbol, phase):
+            phase_first.setdefault(phase, time())
             try:
                 event = await request(symbol)
             except Exception as error:
@@ -202,17 +300,24 @@ class BookRestSampler:
                 if reason == "not_reached":
                     return  # Final accounting counts symbols, not expired tickets.
                 reasons[reason] += 1
+                self.endpoint_failures[routes[symbol][1]][reason] += 1
+                phase_last[phase] = time()
                 if reason == "after_close":
                     self.counts["after_close"] += 1
                 if attempts[symbol] == 1:
                     retries[phase].append(symbol)
                 return
+            phase_last[phase] = time()
             if event is None:
                 return
             # Persistence errors still terminate the owner, rather than fill gaps.
             await self.publish(event)
+            phase_last[phase] = time()
             pending.remove(symbol)
             self.counts["rows"] += 1
+            depth_sources[event.depth_source] += 1
+            if any(getattr(event, f"{s}_qty_px_10bps") is None for s in ("bid", "ask")):
+                uncovered.add(symbol)
             if event.book_timestamp.timestamp() < close:
                 self.counts["rows_before_close"] += 1
 
@@ -230,9 +335,41 @@ class BookRestSampler:
                         return phase, queue
             return None
 
+        async def full_phase(group):
+            if not full:
+                return
+            wake = max(close - COLD_LEAD_SECONDS, close - (len(full) * 1.1 + 4))
+            await asyncio.sleep(max(0, wake - time()))
+            work = deque(full)
+            while time() < close:
+                if len(inflight["full"]) >= 2 or not (work or retries["full"]):
+                    if not inflight["full"]:
+                        break
+                    await asyncio.wait(
+                        inflight["full"], return_when=asyncio.FIRST_COMPLETED
+                    )
+                    continue
+                try:
+                    async with asyncio.timeout(max(0, close - time())):
+                        await self.full_rest.pacer.acquire(0)
+                except TimeoutError:
+                    break
+                if time() >= close:
+                    break
+                symbol = (work if work else retries["full"]).popleft()
+                token = _PREPAID.set((self.full_rest.pacer, close))
+                try:
+                    task = group.create_task(attempt(symbol, "full"))
+                finally:
+                    _PREPAID.reset(token)
+                inflight["full"].add(task)
+                task.add_done_callback(inflight["full"].discard)
+                await asyncio.sleep(0)
+
         try:
             async with asyncio.timeout(max(0, close + RESPONSE_GRACE_SECONDS - time())):
                 async with asyncio.TaskGroup() as group:
+                    group.create_task(full_phase(group))
                     while time() < close:
                         choice = choose(time())
                         if choice is None:
@@ -240,7 +377,7 @@ class BookRestSampler:
                             if (
                                 not active
                                 and not any(queues.values())
-                                and not any(retries.values())
+                                and not (retries["hot"] or retries["cold"])
                             ):
                                 break
                             # Wake independently of cold completion at the hot edge.
@@ -282,6 +419,18 @@ class BookRestSampler:
         except TimeoutError:
             reasons["deadline"] += len(pending & set(attempts))
         finally:
+            self.last_endpoint_rate_limits = {
+                "books": self.rest.pacer.counts["rate_limits"] - rate_before["books"],
+                "books-full": (
+                    self.full_rest.pacer.counts["rate_limits"] if self.full_rest else 0
+                )
+                - rate_before["books-full"],
+            }
+            self.last_depth_sources = depth_sources
+            self.last_uncovered_10 = sorted(uncovered | pending)
+            self.last_phase_seconds = {
+                p: max(0, phase_last.get(p, time()) - t) for p, t in phase_first.items()
+            }
             not_reached = pending - set(attempts)
             self.counts["not_reached"] += len(not_reached)
             if ranked and not attempts:

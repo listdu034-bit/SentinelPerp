@@ -177,6 +177,7 @@ async def test_book_upgrade_old_writer_lock_timeout_and_real_lookbacks():
                 asks=[(101, 3)],
             ),
         ]
+        await setup.execute((ROOT / "scripts/migrate_book_band_depth.sql").read_text())
         await database.insert_batch(new_rows)
         assert database.inserted_rows == 2
         for row in new_rows:
@@ -252,3 +253,58 @@ async def test_book_upgrade_old_writer_lock_timeout_and_real_lookbacks():
             await connection.close()
         await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await admin.close()
+
+
+@pytest.mark.parametrize(
+    "bids,asks,reason",
+    [
+        ([[str(99 - i), "1"] for i in range(21)], [["101", "1"]], "level_count"),
+        (
+            [[str(99 - i), "1"] for i in range(20)] + [["NaN", "1"]],
+            [["101", "1"]],
+            "nonfinite",
+        ),
+    ],
+)
+async def test_band_invalid_raw_rows_are_durable(bids, asks, reason):
+    symbol = "BAND" + uuid4().hex.upper() + "-USDT-SWAP"
+    database = TimescaleClient(
+        Settings(
+            _env_file=None, database_url=os.environ["TEST_DATABASE_URL"], db_pool_size=3
+        )
+    )
+    await database.connect()
+    close = datetime.now(timezone.utc).timestamp() + 1
+    rest = SimpleNamespace(
+        get=AsyncMock(
+            return_value=[dict(ts=str(int((close - 1) * 1000)), bids=bids, asks=asks)]
+        ),
+        pacer=BookPacer(),
+    )
+
+    async def publish(event):
+        await database.insert_batch([event])
+
+    sampler = BookRestSampler(
+        rest, lambda: {symbol}, publish, depth_sz=20 if reason == "level_count" else 400
+    )
+    try:
+        with patch("backend.collector.book_rest.time", return_value=close - 0.5):
+            await sampler.sweep(close)
+        row = await database.pool.fetchrow(
+            "SELECT * FROM orderbook_snapshots WHERE symbol=$1", symbol
+        )
+        assert row is not None
+        assert json.loads(row["bids"]) == bids[:20]
+        assert json.loads(row["asks"]) == asks
+        assert row["mid"] is row["bid_qty_px_10bps"] is None
+        assert row["depth_source"] == (
+            "books:20" if reason == "level_count" else "books:400"
+        )
+        assert sampler.status()["band_invalid"] == {reason: 1}
+        assert rest.get.await_count == 1
+    finally:
+        await database.pool.execute(
+            "DELETE FROM orderbook_snapshots WHERE symbol=$1", symbol
+        )
+        await database.close()

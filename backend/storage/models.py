@@ -126,6 +126,19 @@ class OrderBookSnapshot(MarketEvent):
     bids: list[tuple[Positive, Positive]]
     asks: list[tuple[Positive, Positive]]
 
+    mid: NonNegative | None = None
+    bid_qty_px_5bps: NonNegative | None = None
+    bid_qty_px_10bps: NonNegative | None = None
+    bid_qty_px_25bps: NonNegative | None = None
+    ask_qty_px_5bps: NonNegative | None = None
+    ask_qty_px_10bps: NonNegative | None = None
+    ask_qty_px_25bps: NonNegative | None = None
+    bid_covered_bps: NonNegative | None = None
+    ask_covered_bps: NonNegative | None = None
+    bid_exhausted: bool | None = None
+    ask_exhausted: bool | None = None
+    depth_source: str | None = None
+
     @model_validator(mode="after")
     def validate_book(self) -> "OrderBookSnapshot":
         """Reject empty, crossed, unsorted or duplicate price levels."""

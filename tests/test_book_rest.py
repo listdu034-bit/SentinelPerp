@@ -89,6 +89,11 @@ async def test_invalid_books_rejected(bad):
     owner.publish.assert_not_awaited()
     assert owner.rest.get.await_count == 2
     assert owner.counts["failures"] == 1
+    assert owner.status()["band_invalid"] == {}
+    assert owner.status()["endpoint_failures"] == {
+        "books": {"validation": 2},
+        "books-full": {},
+    }
 
 
 async def test_priority_and_twenty_levels():

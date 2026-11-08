@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     mark_index_candles_enabled: bool = True
     long_short_enabled: bool = True
     orderbook_rest_enabled: bool = True
+    book_depth_sz: int = Field(400, ge=1, le=400)
+    book_full_enabled: bool = True
     orderbook_depth: int = Field(20, gt=0)
     orderbook_live_seconds: float = Field(1, gt=0)
     orderbook_snapshot_seconds: float = Field(60, gt=0)

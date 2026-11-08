@@ -48,7 +48,20 @@ CREATE TABLE IF NOT EXISTS orderbook_snapshots (
     symbol TEXT NOT NULL,
     receipt_timestamp TIMESTAMPTZ NOT NULL,
     book_timestamp TIMESTAMPTZ,
-    bids JSONB NOT NULL, asks JSONB NOT NULL, PRIMARY KEY (time, exchange, symbol)
+    bids JSONB NOT NULL, asks JSONB NOT NULL,
+    mid NUMERIC,
+    bid_qty_px_5bps NUMERIC,
+    bid_qty_px_10bps NUMERIC,
+    bid_qty_px_25bps NUMERIC,
+    ask_qty_px_5bps NUMERIC,
+    ask_qty_px_10bps NUMERIC,
+    ask_qty_px_25bps NUMERIC,
+    bid_covered_bps NUMERIC,
+    ask_covered_bps NUMERIC,
+    bid_exhausted BOOLEAN,
+    ask_exhausted BOOLEAN,
+    depth_source TEXT,
+    PRIMARY KEY (time, exchange, symbol)
 );
 
 CREATE TABLE IF NOT EXISTS quality_logs (

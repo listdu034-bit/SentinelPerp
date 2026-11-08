@@ -1,0 +1,16 @@
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE orderbook_snapshots
+    ADD COLUMN IF NOT EXISTS mid NUMERIC,
+    ADD COLUMN IF NOT EXISTS bid_qty_px_5bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS bid_qty_px_10bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS bid_qty_px_25bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS ask_qty_px_5bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS ask_qty_px_10bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS ask_qty_px_25bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS bid_covered_bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS ask_covered_bps NUMERIC,
+    ADD COLUMN IF NOT EXISTS bid_exhausted BOOLEAN,
+    ADD COLUMN IF NOT EXISTS ask_exhausted BOOLEAN,
+    ADD COLUMN IF NOT EXISTS depth_source TEXT;
+COMMIT;

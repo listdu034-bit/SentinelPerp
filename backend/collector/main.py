@@ -78,6 +78,13 @@ async def run() -> None:
                 stack.push_async_callback(book_pacer.close)
                 stack.push_async_callback(book_rest.close)
 
+                full_book_rest = None
+                if settings.book_full_enabled:
+                    full_book_pacer = BookPacer(interval=1.1)
+                    full_book_rest = RestClient(settings.okx_rest_url, full_book_pacer)
+                    stack.push_async_callback(full_book_pacer.close)
+                    stack.push_async_callback(full_book_rest.close)
+
                 async def rank_books():
                     # Existing minute features contain traded USD notional.
                     async with database.transaction() as db:
@@ -95,6 +102,9 @@ async def run() -> None:
                     lambda: wrapper.symbols,
                     wrapper.publish_rest_book,
                     rank_books,
+                    full_rest=full_book_rest,
+                    depth_sz=settings.book_depth_sz,
+                    full_enabled=settings.book_full_enabled,
                 )
                 book_tasks = [
                     asyncio.create_task(wrapper.book_sampler.run(), name="book-rest"),
