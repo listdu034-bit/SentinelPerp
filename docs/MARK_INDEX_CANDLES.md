@@ -19,11 +19,13 @@ An equal re-fetch is a no-op. A different confirmed OHLC never replaces the firs
 stored row. `revisions` counts conflicting observations, while the retained
 `mark_index_candle_revisions` claim emits one `confirmed_revision` quality log per
 key, including after collector restarts. Source insertion and revision claims/logs
-share a transaction. This collection-only step does **not** invalidate features:
-no feature reads these rows yet, and cold-start backfill must not enqueue a
-seven-day feature recomputation. Invalidation belongs to the later basis-feature
-step, which will bound it to minutes after a cold-start cutoff. Historical feature
-rows gain basis values only through a deliberate recompute.
+share a transaction with the basis feature's bounded late-arrival queue. Accepted
+inserts later than C+5 minutes queue exactly M only for an existing feature whose
+basis_status is MISSING. Normal live arrivals, pre-step NULL statuses, VALID or
+INVALID statuses, and absent feature rows do not queue. The separate per-minute
+queue prevents cold backfill from merging NULL historical feature rows into a
+recompute range. See BASIS_FEATURE.md for generation acknowledgement, the
+repeatable-read race test and deployment/rollback order.
 
 ## Scheduling and repair
 
@@ -129,3 +131,6 @@ cold-start estimate are in `data/mark-index-candles-review2/REPORT.md`. A live t
 disable
 ORDERBOOK_REST, LONG_SHORT, TRADE_REPAIR, CANDLE_REPAIR, CANDLE_BACKFILL and MARK_INDEX,
 and do not start WS feeds. No production project or production database is used.
+
+For basis features, a first revision claim also queues an existing VALID minute
+in the source transaction, without a late guard; repeat claims queue nothing.

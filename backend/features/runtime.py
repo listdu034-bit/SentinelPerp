@@ -15,6 +15,7 @@ from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
 
 log = logging.getLogger(__name__)
+BASIS_CLEANUP_BATCH = 100
 
 
 class M2Runtime:
@@ -35,6 +36,8 @@ class M2Runtime:
         self.integrity = IntegrityChecks(pool, settings, self.floors)
         self.startup_cursor = None
         self.startup_end = None
+        self.basis_cleanup_cursor = None
+        self.basis_backlog = {}
 
     async def instruments(self):
         async with self.catalog_lock:
@@ -106,6 +109,66 @@ class M2Runtime:
             [floors[s] for s in symbols],
         )
 
+    async def maintain_basis_queue(self, catalog, limit=BASIS_CLEANUP_BATCH):
+        """Rotate over bounded key batches; retention is actual feature existence.
+
+        Features retain 60 days, not the raw candles' seven. Do not discard an old
+        minute while its feature still exists (including delayed chunk removal).
+        """
+        cursor = getattr(self, "basis_cleanup_cursor", None)
+        args = [*cursor, limit] if cursor else [limit]
+        after = "WHERE (time,symbol)>($1::timestamptz,$2::text) " if cursor else ""
+        limit_arg = len(args)
+        args.append(list(catalog))
+        async with self.pool.acquire() as db:
+            result = await db.fetchrow(
+                "WITH candidates AS MATERIALIZED ("
+                "SELECT time,symbol FROM basis_feature_invalidations "
+                + after
+                + f"ORDER BY time,symbol LIMIT ${limit_arg} FOR UPDATE SKIP LOCKED), "
+                "reasons AS (SELECT c.time,c.symbol,CASE WHEN NOT EXISTS "
+                "(SELECT 1 FROM market_features_1m f "
+                "WHERE f.time=c.time AND f.symbol=c.symbol) THEN 'no_feature' "
+                f"WHEN cardinality(${len(args)}::text[])>0 "
+                f"AND NOT (q.symbol=ANY(${len(args)}::text[])) "
+                "AND q.pending_since < clock_timestamp()-interval '24 hours' "
+                "THEN 'not_in_catalog' END AS reason FROM candidates c "
+                "JOIN basis_feature_invalidations q "
+                "ON q.time=c.time AND q.symbol=c.symbol), "
+                "deleted AS (DELETE FROM basis_feature_invalidations q "
+                "USING reasons r WHERE q.time=r.time AND q.symbol=r.symbol "
+                "AND r.reason IS NOT NULL RETURNING r.reason) "
+                "SELECT (SELECT count(*) FROM candidates) AS scanned,"
+                "(SELECT count(*) FROM deleted) AS deleted,"
+                "(SELECT count(*) FROM deleted WHERE reason='no_feature') "
+                "AS no_feature,"
+                "(SELECT count(*) FROM deleted WHERE reason='not_in_catalog') "
+                "AS not_in_catalog,"
+                "(SELECT time FROM candidates ORDER BY time DESC,symbol DESC "
+                "LIMIT 1) AS cursor_time,"
+                "(SELECT symbol FROM candidates ORDER BY time DESC,symbol DESC "
+                "LIMIT 1) AS cursor_symbol",
+                *args,
+            )
+            self.basis_cleanup_cursor = (
+                (result["cursor_time"], result["cursor_symbol"])
+                if result["scanned"]
+                else None
+            )
+            backlog = await db.fetchrow(
+                "SELECT count(*) AS queue_size,"
+                "min(pending_since) AS oldest_pending_since "
+                "FROM basis_feature_invalidations"
+            )
+        self.basis_backlog = {
+            **dict(backlog),
+            "cleanup_scanned": result["scanned"],
+            "cleanup_deleted": result["deleted"],
+            "no_feature": result["no_feature"],
+            "not_in_catalog": result["not_in_catalog"],
+        }
+        return self.basis_backlog
+
     async def feature_tick(self):
         began = monotonic()
         completed = set()
@@ -123,6 +186,7 @@ class M2Runtime:
                 self.startup_cursor = now - timedelta(hours=24)
                 self.startup_end = end
             catalog = await self.instruments()
+            await self.maintain_basis_queue(catalog)
             if not catalog:
                 return
             cap = self.settings.feature_max_calculations_per_tick
@@ -137,6 +201,7 @@ class M2Runtime:
                         identities.add(key)
 
             chunks = []
+            basis_dirty = []
             startup_window = None
             async with self.pool.acquire() as db:
                 # Recover skipped minutes first, oldest first. A later tick simply
@@ -170,6 +235,15 @@ class M2Runtime:
                             cap - len(work),
                         )
                     )
+                if len(work) < cap:
+                    basis_dirty = await db.fetch(
+                        "SELECT time,symbol,generation "
+                        "FROM basis_feature_invalidations "
+                        "WHERE symbol=ANY($1::text[]) ORDER BY time,symbol LIMIT $2",
+                        list(catalog),
+                        cap - len(work),
+                    )
+                    add(basis_dirty)
                 # Startup history uses small slices and a separate quota. Advance
                 # only after all selected holes commit; an incomplete slice is
                 # queried again next tick rather than skipped.
@@ -252,6 +326,15 @@ class M2Runtime:
                 # Otherwise an expensive dirty chunk could retry its first rows forever.
                 async with asyncio.timeout(3):
                     async with self.pool.acquire() as db:
+                        for row in basis_dirty:
+                            if (row["symbol"], row["time"]) in completed:
+                                await db.execute(
+                                    "DELETE FROM basis_feature_invalidations "
+                                    "WHERE time=$1 AND symbol=$2 AND generation=$3",
+                                    row["time"],
+                                    row["symbol"],
+                                    row["generation"],
+                                )
                         for row, stop, required in chunks:
                             for symbol, minute in sorted(
                                 required, key=lambda item: item[1]
@@ -292,12 +375,20 @@ class M2Runtime:
         finally:
             log.info(
                 "feature_tick_summary duration_seconds=%.3f scheduled=%d "
-                "completed=%d budget_exhausted=%s startup_cursor=%s",
+                "completed=%d budget_exhausted=%s startup_cursor=%s "
+                "basis_queue_size=%s basis_oldest_pending_since=%s "
+                "basis_cleanup_deleted=%s basis_cleanup_no_feature=%s "
+                "basis_cleanup_not_in_catalog=%s",
                 monotonic() - began,
                 scheduled,
                 len(completed),
                 exhausted,
                 self.startup_cursor,
+                getattr(self, "basis_backlog", {}).get("queue_size"),
+                getattr(self, "basis_backlog", {}).get("oldest_pending_since"),
+                getattr(self, "basis_backlog", {}).get("cleanup_deleted"),
+                getattr(self, "basis_backlog", {}).get("no_feature"),
+                getattr(self, "basis_backlog", {}).get("not_in_catalog"),
             )
 
     async def integrity_tick(self):

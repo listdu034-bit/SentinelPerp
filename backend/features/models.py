@@ -63,6 +63,10 @@ class MarketFeature1Min(BaseModel):
     top_account_ls_status: Literal["VALID", "STALE", "MISSING"] | None = None
     account_ls_time: AwareDatetime | None = None
     top_account_ls_time: AwareDatetime | None = None
+    mark_close: float | None = None
+    index_close: float | None = None
+    basis_mark_index_bps: float | None = None
+    basis_status: Literal["VALID", "MISSING", "INVALID"] | None = None
     coverage: Score
     quality: Score
     age_seconds: int = Field(ge=0)

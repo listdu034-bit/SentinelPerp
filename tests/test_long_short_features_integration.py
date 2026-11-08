@@ -123,6 +123,8 @@ async def test_asof_migration_caggs_and_old_api_rollback():
         assert legacy["account_ls_status"] is legacy["top_account_ls_status"] is None
         assert legacy["quality"] == 1
         before_api = old_api(legacy, True)
+        await db.execute((ROOT / "scripts/migrate_mark_index_candles.sql").read_text())
+        await db.execute((ROOT / "scripts/migrate_basis_feature.sql").read_text())
         pool = await asyncpg.create_pool(url, database=name, min_size=1, max_size=3)
         calc = MarketFeatureCalculator(pool)
         symbol = "SQL-USDT-SWAP"
@@ -184,6 +186,7 @@ async def test_asof_migration_caggs_and_old_api_rollback():
         pool = None
         await writer.close()
         conns.remove(writer)
+        await db.execute((ROOT / "scripts/rollback_basis_feature.sql").read_text())
         await db.execute(rollback)
         await db.execute(rollback)
         restored = await db.fetchrow(

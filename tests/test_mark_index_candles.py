@@ -237,6 +237,9 @@ async def test_history_repair_runs_during_live_but_recent_waits(monkeypatch):
         async def transaction(self):
             yield self
 
+        async def execute(self, sql, *args):
+            return None
+
         async def fetch(self, sql, *args):
             if sql.startswith("INSERT"):
                 return [dict(time=t, symbol=s, source=k) for t, s, k in zip(*args[:3])]

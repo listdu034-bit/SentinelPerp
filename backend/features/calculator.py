@@ -11,6 +11,13 @@ import pandas as pd
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.features.models import MarketFeature1Min
 
+BASIS_QUERY = (
+    "SELECT c.source,c.close,EXISTS(SELECT 1 FROM mark_index_candle_revisions r "
+    "WHERE r.time=c.time AND r.symbol=c.symbol AND r.source=c.source) AS revised "
+    "FROM mark_index_candles c WHERE c.time=$1 AND c.symbol=$2 "
+    "AND c.source IN ('mark','index')"
+)
+
 
 def ratio(numerator, denominator):
     """Undefined ratios are null, never infinity or an invented neutral value."""
@@ -224,6 +231,22 @@ def calculate_features(symbol, minute, sources, contract_size):
         values[prefix + "_ratio"] = (
             float(observation["ratio"]) if status == "VALID" else None
         )
+    # Confirmed same-bucket closes follow event time, regardless of receipt latency.
+    basis = sources.get("basis", {})
+    mark, index = basis.get("mark"), basis.get("index")
+    values["mark_close"] = float(mark["close"]) if mark is not None else None
+    values["index_close"] = float(index["close"]) if index is not None else None
+    values["basis_status"] = (
+        "MISSING"
+        if mark is None or index is None
+        else "INVALID"
+        if mark["revised"] or index["revised"]
+        else "VALID"
+    )
+    if values["basis_status"] == "VALID":
+        values["basis_mark_index_bps"] = float(
+            (Decimal(str(mark["close"])) / Decimal(str(index["close"])) - 1) * 10000
+        )
     return MarketFeature1Min(**values)
 
 
@@ -303,6 +326,10 @@ class MarketFeatureCalculator:
                     end - timedelta(minutes=30),
                 )
                 sources["long_short"] = {r["metric"]: dict(r) for r in observations}
+                sources["basis"] = {
+                    r["source"]: dict(r)
+                    for r in await db.fetch(BASIS_QUERY, minute, symbol)
+                }
                 for key, table, lookback in [
                     ("oi", "open_interest", timedelta(minutes=5)),
                     ("funding", "funding_rates", timedelta(hours=9)),

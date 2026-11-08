@@ -212,6 +212,10 @@ async def test_book_upgrade_old_writer_lock_timeout_and_real_lookbacks():
         publish.assert_not_awaited()
         # Current calculator also reads the separately deployed raw ratio table.
         await setup.execute((ROOT / "scripts/migrate_long_short.sql").read_text())
+        await setup.execute(
+            (ROOT / "scripts/migrate_mark_index_candles.sql").read_text()
+        )
+        await setup.execute((ROOT / "scripts/migrate_basis_feature.sql").read_text())
         calculator = MarketFeatureCalculator(pool)
         legacy_feature = await calculator.calculate("BTC-USDT-SWAP", minute, 0.01)
         new_previous = await calculator.calculate("ETH-USDT-SWAP", minute, 0.01)

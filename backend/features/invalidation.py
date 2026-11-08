@@ -2,12 +2,18 @@
 
 from datetime import datetime, timedelta, timezone
 
-from backend.storage.models import EVENT_TABLES, LongShortRatio, MarketEvent
+from backend.storage.models import (
+    EVENT_TABLES,
+    LongShortRatio,
+    MarketEvent,
+    MarkIndexCandle,
+)
 
 # Calculator finality is close+6m. Invalidate delayed account observations after
 # 5m (one minute earlier), so final rows never rely on a bounded round duration.
 FEATURE_FINAL_DELAY = timedelta(minutes=6)
-LONG_SHORT_LATE_COMMIT_DELAY = FEATURE_FINAL_DELAY - timedelta(minutes=1)
+LATE_COMMIT_DELAY = FEATURE_FINAL_DELAY - timedelta(minutes=1)
+LONG_SHORT_LATE_COMMIT_DELAY = LATE_COMMIT_DELAY
 
 
 def affected_range(event, now):
@@ -73,3 +79,52 @@ async def invalidate(connection, events):
             [bounds[0] for bounds in ranges.values()],
             [bounds[1] for bounds in ranges.values()],
         )
+
+
+async def invalidate_basis(connection, events):
+    """Accepted inserts only; exact opted-in MISSING minutes, never merged ranges.
+
+    Use fresh post-INSERT wall time, not receipt time or transaction-start now().
+    The separate minute queue prevents a gap between two eligible minutes from
+    dragging pre-step NULL or already VALID/INVALID features into recomputation.
+    """
+    now = datetime.now(timezone.utc)
+    late = sorted(
+        {
+            (e.time, e.symbol)
+            for e in events
+            if isinstance(e, MarkIndexCandle)
+            and now > e.time + timedelta(minutes=1) + LATE_COMMIT_DELAY
+        }
+    )
+    if not late:
+        return
+    await connection.execute(
+        "INSERT INTO basis_feature_invalidations(time,symbol) "
+        "SELECT f.time,f.symbol FROM "
+        "unnest($1::timestamptz[],$2::text[]) r(time,symbol) "
+        "JOIN market_features_1m f ON f.time=r.time AND f.symbol=r.symbol "
+        "WHERE f.basis_status='MISSING' ORDER BY f.time,f.symbol "
+        "ON CONFLICT(time,symbol) DO UPDATE SET "
+        "generation=basis_feature_invalidations.generation+1",
+        [key[0] for key in late],
+        [key[1] for key in late],
+    )
+
+
+async def invalidate_basis_revisions(connection, keys):
+    """Only first revision claims can dispute a previously VALID minute."""
+    keys = sorted(set(keys))
+    if not keys:
+        return
+    await connection.execute(
+        "INSERT INTO basis_feature_invalidations(time,symbol) "
+        "SELECT f.time,f.symbol FROM "
+        "unnest($1::timestamptz[],$2::text[]) r(time,symbol) "
+        "JOIN market_features_1m f ON f.time=r.time AND f.symbol=r.symbol "
+        "WHERE f.basis_status='VALID' ORDER BY f.time,f.symbol "
+        "ON CONFLICT(time,symbol) DO UPDATE SET "
+        "generation=basis_feature_invalidations.generation+1",
+        [key[0] for key in keys],
+        [key[1] for key in keys],
+    )

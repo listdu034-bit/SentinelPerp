@@ -210,11 +210,25 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
                 [],
                 [],
                 [{"symbol": symbol, "time": now - timedelta(minutes=7)}],
+                [],  # The independent basis-minute queue is empty in this test.
                 [dirty],
                 [{"symbol": symbol, "time": dirty["first_minute"]}],
             ]
         ),
         execute=AsyncMock(),
+        fetchrow=AsyncMock(
+            side_effect=[
+                dict(
+                    scanned=0,
+                    deleted=0,
+                    no_feature=0,
+                    not_in_catalog=0,
+                    cursor_time=None,
+                    cursor_symbol=None,
+                ),
+                dict(queue_size=0, oldest_pending_since=None),
+            ]
+        ),
     )
     context = AsyncMock()
     context.__aenter__.return_value = conn

@@ -12,6 +12,7 @@ import structlog
 from pydantic import ValidationError
 
 from backend.collector.minute_attempts import MinuteAttempts
+from backend.features.invalidation import invalidate_basis, invalidate_basis_revisions
 from backend.storage.models import MarkIndexCandle, utc_timestamp
 
 log = structlog.get_logger(__name__)
@@ -274,6 +275,7 @@ class MarkIndexCandleCollector:
                 [e.low for e in events],
                 [e.close for e in events],
             )
+            first_revisions = []
             for row in revised:
                 key = row["time"], row["symbol"], row["source"]
                 claim = await db.fetchval(
@@ -282,6 +284,7 @@ class MarkIndexCandleCollector:
                     *key,
                 )
                 if claim:
+                    first_revisions.append((row["time"], row["symbol"]))
                     incoming = next(
                         e for e in events if (e.time, e.symbol, e.source) == key
                     )
@@ -310,6 +313,11 @@ class MarkIndexCandleCollector:
                             }
                         ),
                     )
+            await invalidate_basis_revisions(db, first_revisions)
+            accepted = {(r["time"], r["symbol"], r["source"]) for r in inserted}
+            await invalidate_basis(
+                db, [e for e in events if (e.time, e.symbol, e.source) in accepted]
+            )
         self.rows.update(r["source"] for r in inserted)
         self.counts["revisions"] += len(revised)
 
