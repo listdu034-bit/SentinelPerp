@@ -131,7 +131,8 @@ def test_live_only_collector_process_keeps_discovery_and_liquidation():
         settings = Settings(_env_file=None, trade_repair_enabled=False,
             candle_repair_enabled=False, candle_backfill_enabled=False,
             mark_index_enabled=False, dedup_mode="memory",
-            orderbook_rest_enabled=False, long_short_enabled=False)
+            orderbook_rest_enabled=False, long_short_enabled=False,
+            mark_index_candles_enabled=False)
         main.get_settings = lambda: settings
         class Database:
             def __init__(self, settings): self.settings = settings

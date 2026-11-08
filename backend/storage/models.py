@@ -61,6 +61,33 @@ class Candle(MarketEvent):
         return self
 
 
+class MarkIndexCandle(BaseModel):
+    """Confirmed mark/index OHLC for one event-time minute; no volume."""
+
+    model_config = ConfigDict(extra="forbid")
+    time: AwareDatetime
+    symbol: str = Field(pattern=r"^.+-USDT-SWAP$")
+    source: Literal["mark", "index"]
+    open: Positive
+    high: Positive
+    low: Positive
+    close: Positive
+    receipt_timestamp: AwareDatetime
+
+    @model_validator(mode="after")
+    def validate_minute(self) -> "MarkIndexCandle":
+        if (
+            not self.low
+            <= min(self.open, self.close)
+            <= max(self.open, self.close)
+            <= self.high
+        ):
+            raise ValueError("inconsistent OHLC prices")
+        if self.time.second or self.time.microsecond:
+            raise ValueError("time must be minute aligned")
+        return self
+
+
 class MarkIndexPrice(MarketEvent):
     """Minute sample, retaining both exchange observation timestamps."""
 

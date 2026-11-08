@@ -12,6 +12,12 @@ from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
 from backend.collector.instrument_discovery import InstrumentDiscovery
 from backend.collector.long_short import LongShortCollector, LongShortPacer
+from backend.collector.mark_index_candles import (
+    ENDPOINTS,
+    HISTORY,
+    MarkIndexCandleCollector,
+    endpoint_pacer,
+)
 from backend.collector.quality_monitor import QualityMonitor
 from backend.collector.rest import RestClient, RestPacer
 from backend.config.settings import get_settings
@@ -110,7 +116,31 @@ async def run() -> None:
                     asyncio.create_task(wrapper.long_short.run(), name="long-short")
                 ]
 
+            candle_tasks = []
+            if settings.mark_index_candles_enabled:
+                candle_clients = {}
+                for endpoint in [*ENDPOINTS.values(), *HISTORY.values()]:
+                    pacer_for_endpoint = endpoint_pacer(endpoint)
+                    endpoint_rest = RestClient(
+                        settings.okx_rest_url, pacer_for_endpoint
+                    )
+                    stack.push_async_callback(pacer_for_endpoint.close)
+                    stack.push_async_callback(endpoint_rest.close)
+                    candle_clients[endpoint] = endpoint_rest
+                wrapper.mark_index_candles = MarkIndexCandleCollector(
+                    database,
+                    candle_clients,
+                    lambda: wrapper.symbols,
+                    listing_times=lambda: discovery.listing_times,
+                )
+                candle_tasks = [
+                    asyncio.create_task(
+                        wrapper.mark_index_candles.run(), name="mark-index-candles"
+                    )
+                ]
+
             tasks = [
+                *candle_tasks,
                 *long_short_tasks,
                 *book_tasks,
                 asyncio.create_task(discovery.run(), name="discovery"),

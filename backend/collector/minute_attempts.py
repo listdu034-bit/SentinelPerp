@@ -43,3 +43,19 @@ class MinuteAttempts:
             counts = self.symbols[symbol] = bytearray(self.width)
         counts[index] = min(3, counts[index] + 1)
         return counts[index]
+
+    def exhausted(self, symbol, start, end):
+        """Return only exhausted slots, without probing every minute in Python."""
+        self._advance()
+        counts = self.symbols.get(symbol)
+        if counts is None:
+            return []
+        first = max(0, int(start.timestamp() // 60) - self.start)
+        stop = min(self.width, int(end.timestamp() // 60) - self.start)
+        if stop <= first:
+            return []
+        return [
+            datetime.fromtimestamp((self.start + first + i) * 60, timezone.utc)
+            for i, count in enumerate(counts[first:stop])
+            if count >= 3
+        ]
