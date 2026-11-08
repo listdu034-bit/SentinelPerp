@@ -378,3 +378,13 @@ CREATE TABLE IF NOT EXISTS basis_feature_invalidations (
     PRIMARY KEY (time,symbol)
 );
 COMMIT;
+
+-- Stop old API and feature writer before applying the new feature schema.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE IF EXISTS market_features_1m
+    ADD COLUMN IF NOT EXISTS bid_depth_10bps_usd DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS ask_depth_10bps_usd DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS obi_10bps DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS obi_10bps_status TEXT;
+COMMIT;

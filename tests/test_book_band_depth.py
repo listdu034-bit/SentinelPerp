@@ -252,9 +252,18 @@ async def test_invalid_bands_preserve_raw_row_and_existing_features(row, reason)
         asks=[v[:2] for v in row["asks"][:20]],
     )
     sources["book"] = raw
-    before = calculate_features(BTC, minute, sources, 1).model_dump()
+    # This collector regression compares the pre-OBI feature contract. The new
+    # band status intentionally distinguishes an untagged raw fixture (NO_BAND)
+    # from the tagged invalid-band event (INVALID).
+    new_fields = {
+        "bid_depth_10bps_usd",
+        "ask_depth_10bps_usd",
+        "obi_10bps",
+        "obi_10bps_status",
+    }
+    before = calculate_features(BTC, minute, sources, 1).model_dump(exclude=new_fields)
     sources["book"] = event.model_dump()
-    after = calculate_features(BTC, minute, sources, 1).model_dump()
+    after = calculate_features(BTC, minute, sources, 1).model_dump(exclude=new_fields)
     assert before == after
 
 

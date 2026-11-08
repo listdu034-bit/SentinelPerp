@@ -180,6 +180,10 @@ DEPENDENCIES = {
         "liquidation_intensity",
     },
     "book": {
+        "bid_depth_10bps_usd",
+        "ask_depth_10bps_usd",
+        "obi_10bps",
+        "obi_10bps_status",
         "bid_depth_10",
         "ask_depth_10",
         "obi",

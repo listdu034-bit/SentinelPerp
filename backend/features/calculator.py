@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from time import monotonic
 
 import numpy as np
@@ -58,6 +58,45 @@ def source_status(row, end, max_age, time_key="time"):
         return "MISSING", None
     stamp = row.get(time_key) or row["time"]
     return ("STALE" if (end - stamp).total_seconds() > max_age else "VALID"), stamp
+
+
+def book_band_features(book, book_status, contract_size):
+    """Same selected book, independent status; convert Decimal results only at end."""
+    values = dict(bid_depth_10bps_usd=None, ask_depth_10bps_usd=None, obi_10bps=None)
+    if book_status == "MISSING":
+        status = "MISSING"
+    elif book_status == "STALE":
+        status = "STALE"
+    elif book.get("depth_source") is None:
+        status = "NO_BAND"
+    elif book.get("mid") is None:
+        status = "INVALID"
+    elif any(book.get(f"{side}_qty_px_10bps") is None for side in ("bid", "ask")):
+        status = "UNCOVERED"
+    else:
+        bid, ask, size = (
+            Decimal(str(v))
+            for v in (book["bid_qty_px_10bps"], book["ask_qty_px_10bps"], contract_size)
+        )
+        # Exact products and aligned addition/subtraction; guard ratio precision
+        # before converting to the feature model's DOUBLE PRECISION floats.
+        with localcontext() as context:
+            context.prec = max(
+                50,
+                max(bid.adjusted(), ask.adjusted())
+                - min(bid.as_tuple().exponent, ask.as_tuple().exponent)
+                + len(size.as_tuple().digits)
+                + 3,
+            )
+            bid, ask = bid * size, ask * size
+            total = bid + ask
+            status = "ZERO" if total == 0 else "VALID"
+            values.update(
+                bid_depth_10bps_usd=float(bid),
+                ask_depth_10bps_usd=float(ask),
+                obi_10bps=float((bid - ask) / total) if total else None,
+            )
+    return dict(**values, obi_10bps_status=status)
 
 
 def calculate_features(symbol, minute, sources, contract_size):
@@ -206,6 +245,7 @@ def calculate_features(symbol, minute, sources, contract_size):
             obi=ratio(bid - ask, bid + ask),
             spread_bps=(best_ask - best_bid) / ((best_ask + best_bid) / 2) * 10000,
         )
+    values.update(book_band_features(book, book_status, contract_size))
     if liq and liq["liq_count"]:
         long, short = (
             float(liq["long_notional"]) * size,

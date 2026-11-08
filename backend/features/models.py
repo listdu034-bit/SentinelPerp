@@ -40,6 +40,13 @@ class MarketFeature1Min(BaseModel):
     ask_depth_10: float | None = None
     obi: Annotated[float | None, Field(ge=-1, le=1)] = None
     spread_bps: float | None = None
+    bid_depth_10bps_usd: Annotated[float | None, Field(ge=0)] = None
+    ask_depth_10bps_usd: Annotated[float | None, Field(ge=0)] = None
+    obi_10bps: Annotated[float | None, Field(ge=-1, le=1)] = None
+    obi_10bps_status: (
+        Literal["MISSING", "STALE", "NO_BAND", "INVALID", "UNCOVERED", "ZERO", "VALID"]
+        | None
+    ) = None
     long_liq_usd: float | None = None
     short_liq_usd: float | None = None
     liq_count: int | None = None
