@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 from contextlib import suppress
 from itertools import count
+from time import monotonic
 
 from cryptofeed.connection import HTTPAsyncConn
 
@@ -74,8 +75,14 @@ class RestClient:
         self.pacer = pacer
         self.http = HTTPAsyncConn("collection-repair")
 
-    async def get(self, path, priority=2):
-        await self.pacer.acquire(priority)
+    async def get(self, path, priority=2, *, timings=None):
+        started = monotonic()
+        try:
+            await self.pacer.acquire(priority)
+        finally:
+            if timings is not None:
+                timings["pacer_wait"] = monotonic() - started
+        started = monotonic()
         try:
             async with asyncio.timeout(15):
                 payload = json.loads(await self.http.read(self.base_url + path))
@@ -89,6 +96,9 @@ class RestClient:
             if getattr(error, "status", None) == 429:
                 self.pacer.backoff()
             raise
+        finally:
+            if timings is not None:
+                timings["http"] = monotonic() - started
 
     async def close(self):
         await self.http.close()

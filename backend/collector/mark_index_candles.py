@@ -2,21 +2,30 @@
 
 import asyncio
 import json
-from collections import Counter
+from collections import Counter, deque
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from time import monotonic, time
 from urllib.parse import urlencode
 from uuid import uuid4
 
+import asyncpg
 import structlog
 from pydantic import ValidationError
 
 from backend.collector.minute_attempts import MinuteAttempts
+from backend.collector.rest import RestClient
 from backend.features.invalidation import invalidate_basis, invalidate_basis_revisions
 from backend.storage.models import MarkIndexCandle, utc_timestamp
 
 log = structlog.get_logger(__name__)
 MINUTE = timedelta(minutes=1)
+LIVE_QUEUE_LIMIT = 256
+LIVE_FLUSH_SECONDS = 1.0
+TIMING_WINDOW = 300
+LIVE_FLUSH_BACKOFF = (1.0, 2.0)
+WRITER_RESTART_BACKOFF = 1.0
+_NO_EVENT = object()
 LIVE_OFFSET = 5
 LIVE_LIMIT = 3  # Current unconfirmed minute plus the last two closed minutes.
 ENDPOINTS = {
@@ -36,6 +45,58 @@ def endpoint_pacer(endpoint):
 
 def minute_now():
     return datetime.now(timezone.utc).replace(second=0, microsecond=0)
+
+
+def storage_failure_reason(error):
+    if isinstance(error, (TimeoutError, asyncpg.QueryCanceledError)):
+        return "timeout"
+    if isinstance(error, OSError):
+        return "transport"
+    if isinstance(error, (asyncpg.PostgresConnectionError, asyncpg.InterfaceError)):
+        return "connection"
+    if isinstance(error, asyncpg.TransactionRollbackError):
+        return "transaction_rollback"
+    if isinstance(error, asyncpg.InsufficientResourcesError):
+        return "resources"
+    if isinstance(error, asyncpg.OperatorInterventionError):
+        return "operator_intervention"
+    if (getattr(error, "sqlstate", None) or "").startswith("58"):
+        return "postgres_io"
+    return None
+
+
+def timing_summary(samples):
+    values = sorted(samples)
+    if not values:
+        return {"count": 0, "p50": None, "p95": None, "max": None}
+
+    def percentile(p):
+        index = (len(values) - 1) * p
+        low = int(index)
+        return values[low] + (values[min(low + 1, len(values) - 1)] - values[low]) * (
+            index - low
+        )
+
+    return {
+        "count": len(values),
+        "p50": percentile(0.5),
+        "p95": percentile(0.95),
+        "max": values[-1],
+    }
+
+
+async def finish_shielded(task):
+    """Finish accepted work even if shutdown cancellation is repeated."""
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    result = task.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
 
 
 class GapRows(list):
@@ -119,7 +180,17 @@ class MarkIndexCandleCollector:
         self.idle.set()
         self.stopped = False
         self.counts = Counter(
-            requests=0, failures=0, revisions=0, gaps_pending=0, last_pass_seconds=0
+            requests=0,
+            failures=0,
+            revisions=0,
+            gaps_pending=0,
+            last_pass_seconds=0,
+            writer_failures=0,
+            writer_restarts=0,
+            writer_dropped_rows=0,
+            late_passes=0,
+            skipped_slots=0,
+            last_start_delay_seconds=0,
         )
         self.rows = Counter(mark=0, index=0)
         self.reasons = Counter()
@@ -139,9 +210,48 @@ class MarkIndexCandleCollector:
             for endpoint in [*ENDPOINTS.values(), *HISTORY.values()]
         }
 
+        self.timings = {
+            lane: {
+                metric: deque(maxlen=TIMING_WINDOW)
+                for metric in ("http", "pacer_wait", "persist")
+            }
+            for lane in ("live", "recent_repair", "history_repair")
+        }
+        self.live_queue = asyncio.Queue(maxsize=LIVE_QUEUE_LIMIT)
+        self.live_lock = asyncio.Lock()
+        self.live_writer_task = None
+        self.writer_closing = False
+        self.live_batch = []
+        self.live_pending_event = _NO_EVENT
+        self.writer_stop_requested = False
+        self.writer_flush_failures = Counter()
+        self.last_live_slot = None
+        self.writer_lag = deque(maxlen=TIMING_WINDOW)
+        self.writer_stats = Counter(
+            queue_peak=0, inflight=0, batches=0, max_lag=0, fetch_seconds=0
+        )
+
+    @staticmethod
+    def lane(repair=False, history=False):
+        return "history_repair" if history else "recent_repair" if repair else "live"
+
     def status(self):
         return {
             **self.counts,
+            "writer_flush_failures": dict(self.writer_flush_failures),
+            "timings_seconds": {
+                lane: {
+                    metric: timing_summary(samples)
+                    for metric, samples in metrics.items()
+                }
+                for lane, metrics in self.timings.items()
+            },
+            "live_writer": {
+                **self.writer_stats,
+                "queue_depth": self.live_queue.qsize(),
+                "queue_limit": self.live_queue.maxsize,
+                "receipt_to_commit_seconds": timing_summary(self.writer_lag),
+            },
             "repair_pass_state": (
                 "walking"
                 if self.repair_cursor is not None
@@ -200,9 +310,12 @@ class MarkIndexCandleCollector:
             **query,
         )
         self.counts["requests"] += 1
+        measured = {}
+        began = monotonic()
         try:
+            kwargs = {"timings": measured} if isinstance(client, RestClient) else {}
             payload = await client.get(
-                endpoint + "?" + urlencode(params), 3 if repair else 0
+                endpoint + "?" + urlencode(params), 3 if repair else 0, **kwargs
             )
         except Exception as error:
             reason = (
@@ -221,6 +334,13 @@ class MarkIndexCandleCollector:
                 self.stopped = True
                 raise RateLimitStop(reason) from error
             raise
+        finally:
+            lane = self.lane(repair, history)
+            if "http" in measured or not isinstance(client, RestClient):
+                self.timings[lane]["http"].append(
+                    measured.get("http", monotonic() - began)
+                )
+            self.timings[lane]["pacer_wait"].append(measured.get("pacer_wait", 0))
         receipt = datetime.now(timezone.utc)
         events, reasons = parse_rows(payload, symbol, source, receipt)
         self.reasons.update(reasons)
@@ -235,13 +355,24 @@ class MarkIndexCandleCollector:
             self.reasons["storage"] += 1
             raise
 
+    @asynccontextmanager
+    async def timed_transaction(self, repair=False, history=False):
+        started = monotonic()
+        try:
+            async with self.database.transaction() as db:
+                yield db
+        finally:
+            self.timings[self.lane(repair, history)]["persist"].append(
+                monotonic() - started
+            )
+
     async def _persist(self, events, repair=False, history=False):
         # Deduplicate a malformed repeated key before array INSERT.
         events = list({(e.time, e.symbol, e.source): e for e in events}.values())
         if not events:
             return
         await self.wait_for_live(repair, history)
-        async with self.database.transaction() as db:
+        async with self.timed_transaction(repair, history) as db:
             inserted = await db.fetch(
                 "INSERT INTO mark_index_candles"
                 " (time,symbol,source,open,high,low,close,receipt_timestamp) "
@@ -321,43 +452,276 @@ class MarkIndexCandleCollector:
         self.rows.update(r["source"] for r in inserted)
         self.counts["revisions"] += len(revised)
 
-    async def live_pass(self):
-        started = monotonic()
-        self.idle.clear()
-        try:
+    async def enqueue_live(self, events):
+        self.check_live_writer()
+        if self.writer_closing:
+            raise RuntimeError("Live writer is shutting down")
+        # Preserve _persist's per-response malformed duplicate handling.
+        events = list({(e.time, e.symbol, e.source): e for e in events}.values())
 
-            async def source_pass(source):
-                work = asyncio.Queue()
-                for symbol in sorted(self.symbols()):
-                    work.put_nowait(symbol)
+        async def handoff():
+            for event in events:
+                if self.live_writer_task is None:
+                    await self.live_queue.put(event)
+                else:
+                    put = asyncio.create_task(self.live_queue.put(event))
+                    try:
+                        await asyncio.wait(
+                            {put, self.live_writer_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if self.live_writer_task.done():
+                            self.check_live_writer()
+                        await put
+                    finally:
+                        if not put.done():
+                            put.cancel()
+                        await asyncio.gather(put, return_exceptions=True)
+                self.writer_stats["queue_peak"] = max(
+                    self.writer_stats["queue_peak"], self.live_queue.qsize()
+                )
 
-                async def worker():
-                    while not work.empty():
-                        symbol = work.get_nowait()
-                        try:
-                            events, _ = await self.request(
-                                symbol, source, limit=LIVE_LIMIT
-                            )
-                            await self.persist(events)
-                        except RateLimitStop:
-                            raise
-                        except Exception:
-                            log.exception(
-                                "mark_index_candles_live_failed",
-                                symbol=symbol,
-                                source=source,
-                            )
+        await finish_shielded(asyncio.create_task(handoff()))
 
-                async with asyncio.TaskGroup() as tasks:
-                    for _ in range(min(3, work.qsize())):
-                        tasks.create_task(worker())
+    async def live_writer(self):
+        # Retain accepted data when the supervisor restarts after a real bug.
+        batch = self.live_batch
+        keys = {(e.time, e.symbol, e.source) for e in batch}
+        deadline = monotonic() + LIVE_FLUSH_SECONDS
+        stopped = self.writer_stop_requested
+
+        async def flush():
+            nonlocal deadline
+            if not batch:
+                return
+            started = monotonic()
+            self.writer_stats["inflight"] = len(batch)
+            stored = False
+            for attempt in range(len(LIVE_FLUSH_BACKOFF) + 1):
+                try:
+                    await self.persist(batch)
+                    stored = True
+                    break
+                except Exception as error:
+                    reason = storage_failure_reason(error)
+                    if reason is None:
+                        raise
+                    self.writer_flush_failures[reason] += 1
+                    log.warning(
+                        "mark_index_candles_live_flush_failed",
+                        reason=reason,
+                        attempt=attempt + 1,
+                        rows=len(batch),
+                        error=str(error),
+                    )
+                    if attempt < len(LIVE_FLUSH_BACKOFF):
+                        await asyncio.sleep(LIVE_FLUSH_BACKOFF[attempt])
+            if not stored:
+                self.counts["writer_dropped_rows"] += len(batch)
+                log.error("mark_index_candles_live_batch_dropped", rows=len(batch))
+            committed = datetime.now(timezone.utc)
+            for event in batch:
+                if stored:
+                    lag = max(0, (committed - event.receipt_timestamp).total_seconds())
+                    self.writer_lag.append(lag)
+                    self.writer_stats["max_lag"] = max(
+                        self.writer_stats["max_lag"], lag
+                    )
+                self.live_queue.task_done()
+            self.writer_stats["batches"] += int(stored)
+            self.writer_stats["inflight"] = 0
+            batch.clear()
+            keys.clear()
+            deadline = started + LIVE_FLUSH_SECONDS
+
+        if stopped:
+            await flush()
+        while not stopped:
+            if self.live_pending_event is not _NO_EVENT:
+                event = self.live_pending_event
+            elif not batch:
+                event = await self.live_queue.get()
+                deadline = max(deadline, monotonic())
+            else:
+                try:
+                    if not self.live_queue.empty():
+                        event = self.live_queue.get_nowait()
+                    else:
+                        event = await asyncio.wait_for(
+                            self.live_queue.get(), max(0, deadline - monotonic())
+                        )
+                except TimeoutError:
+                    await flush()
+                    continue
+            self.live_pending_event = event
+            if event is None:
+                self.writer_stop_requested = True
+                self.live_queue.task_done()
+                self.live_pending_event = _NO_EVENT
+                stopped = True
+            else:
+                key = event.time, event.symbol, event.source
+                if key in keys:
+                    await flush()
+                batch.append(event)
+                keys.add(key)
+                self.live_pending_event = _NO_EVENT
+            if (
+                stopped
+                or len(batch) >= self.live_queue.maxsize
+                or (monotonic() >= deadline and self.live_queue.empty())
+            ):
+                await flush()
+
+    async def fetch_live(self):
+        async def source_pass(source):
+            work = asyncio.Queue()
+            for symbol in sorted(self.symbols()):
+                work.put_nowait(symbol)
+
+            async def worker():
+                while not work.empty():
+                    symbol = work.get_nowait()
+                    try:
+                        events, _ = await self.request(symbol, source, limit=LIVE_LIMIT)
+                        await self.enqueue_live(events)
+                    except RateLimitStop:
+                        raise
+                    except Exception:
+                        log.exception(
+                            "mark_index_candles_live_failed",
+                            symbol=symbol,
+                            source=source,
+                        )
 
             async with asyncio.TaskGroup() as tasks:
-                for source in ENDPOINTS:
-                    tasks.create_task(source_pass(source))
-        finally:
-            self.idle.set()
-            self.counts["last_pass_seconds"] = monotonic() - started
+                for _ in range(min(3, work.qsize())):
+                    tasks.create_task(worker())
+
+        async with asyncio.TaskGroup() as tasks:
+            for source in ENDPOINTS:
+                tasks.create_task(source_pass(source))
+
+    def check_live_writer(self):
+        if self.live_writer_task is None:
+            raise RuntimeError("Live writer has not been started")
+        if self.live_writer_task.done():
+            if self.writer_closing:
+                self.live_writer_task.result()
+                raise RuntimeError("Live writer has stopped")
+            # Guard the supervisor itself too (e.g. cancellation before entry).
+            try:
+                self.live_writer_task.result()
+            except (Exception, asyncio.CancelledError):
+                log.exception("mark_index_candles_live_writer_task_restarting")
+            else:
+                log.error("mark_index_candles_live_writer_task_exited")
+            self.counts["writer_failures"] += 1
+            self.counts["writer_restarts"] += 1
+            self.reasons["live_writer"] += 1
+            self.live_writer_task = None
+            self.start_live_writer()
+
+    def start_live_writer(self):
+        if self.live_writer_task is not None:
+            self.check_live_writer()
+            return self.live_writer_task
+        self.writer_closing = False
+        self.writer_stop_requested = False
+
+        async def supervise():
+            failures = 0
+            while True:
+                try:
+                    await self.live_writer()
+                    if not self.writer_closing:
+                        raise RuntimeError("Live writer exited unexpectedly")
+                    return
+                except (Exception, asyncio.CancelledError):
+                    self.counts["writer_failures"] += 1
+                    self.counts["writer_restarts"] += 1
+                    self.reasons["live_writer"] += 1
+                    log.exception("mark_index_candles_live_writer_restarting")
+                    failures += 1
+                    await asyncio.sleep(
+                        min(30, WRITER_RESTART_BACKOFF * 2 ** min(failures - 1, 5))
+                    )
+
+        self.live_writer_task = asyncio.create_task(
+            supervise(), name="mark-index-live-writer"
+        )
+        return self.live_writer_task
+
+    async def stop_live_writer(self):
+        """Called after producers stop; shield all accepted rows through commit."""
+        task = self.live_writer_task
+        if task is None:
+            return
+        self.writer_closing = True
+
+        async def drain():
+            if not task.done():
+                put = asyncio.create_task(self.live_queue.put(None))
+                try:
+                    await asyncio.wait({put, task}, return_when=asyncio.FIRST_COMPLETED)
+                    if task.done():
+                        task.result()
+                    await put
+                finally:
+                    if not put.done():
+                        put.cancel()
+                    await asyncio.gather(put, return_exceptions=True)
+            await task
+
+        await finish_shielded(asyncio.create_task(drain()))
+        # Failed tasks remain attached, so a subsequent pass cannot overlook them.
+        self.live_writer_task = None
+
+    def record_live_slot(self, scheduled, actual):
+        scheduled_slot = int((scheduled - LIVE_OFFSET) // 60)
+        actual_slot = max(scheduled_slot, int((actual - LIVE_OFFSET) // 60))
+        previous = self.last_live_slot
+        if previous is None:
+            previous = scheduled_slot - 1
+        self.counts["skipped_slots"] += max(0, actual_slot - previous - 1)
+        self.last_live_slot = actual_slot
+        delay = max(0, actual - scheduled)
+        self.counts["last_start_delay_seconds"] = delay
+        # Ignore ordinary sub-second asyncio wakeup jitter.
+        self.counts["late_passes"] += int(delay >= 1)
+
+    async def live_pass(self, *, scheduled_at=None):
+        async with self.live_lock:
+            self.check_live_writer()
+            if self.writer_closing:
+                raise RuntimeError("Live writer is shutting down")
+            if scheduled_at is not None:
+                self.record_live_slot(scheduled_at, time())
+            started = monotonic()
+            self.idle.clear()
+            fetchers = asyncio.create_task(self.fetch_live())
+            try:
+                done, _ = await asyncio.wait(
+                    {self.live_writer_task, fetchers},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if self.live_writer_task in done:
+                    self.check_live_writer()
+                await fetchers
+                self.check_live_writer()
+            finally:
+
+                async def finish_fetchers():
+                    fetchers.cancel()
+                    await asyncio.gather(fetchers, return_exceptions=True)
+
+                try:
+                    await finish_shielded(asyncio.create_task(finish_fetchers()))
+                finally:
+                    self.idle.set()
+                    elapsed = monotonic() - started
+                    self.writer_stats["fetch_seconds"] = elapsed
+                    self.counts["last_pass_seconds"] = elapsed
 
     async def gaps(self, start, end):
         """One index-only aggregate for complete windows; enumerate short pairs only."""
@@ -605,15 +969,38 @@ class MarkIndexCandleCollector:
             tasks.create_task(lane_loop(False))
             tasks.create_task(lane_loop(True))
 
-    async def run(self):
-        async def live_loop():
-            while True:
-                # Absolute slots; startup joins at the next C+5, no catch-up burst.
-                now = time()
-                wake = (int((now - LIVE_OFFSET) // 60) + 1) * 60 + LIVE_OFFSET
-                await asyncio.sleep(max(0, wake - now))
-                await self.live_pass()
+    async def live_loop(self):
+        while True:
+            # Absolute slots; startup joins at the next C+5, no catch-up burst.
+            now = time()
+            wake = (int((now - LIVE_OFFSET) // 60) + 1) * 60 + LIVE_OFFSET
+            await asyncio.sleep(max(0, wake - now))
+            await self.live_pass(scheduled_at=wake)
 
-        async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(live_loop())
-            tasks.create_task(self.repair_loop())
+    async def run(self):
+        writer = self.start_live_writer()
+
+        async def lanes():
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(self.live_loop())
+                tasks.create_task(self.repair_loop())
+
+        workers = asyncio.create_task(lanes())
+        try:
+            while True:
+                writer = self.live_writer_task
+                done, _ = await asyncio.wait(
+                    {writer, workers}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if workers in done:
+                    await workers
+                    return
+                self.check_live_writer()
+        finally:
+
+            async def shutdown():
+                workers.cancel()
+                await asyncio.gather(workers, return_exceptions=True)
+                await self.stop_live_writer()
+
+            await finish_shielded(asyncio.create_task(shutdown()))

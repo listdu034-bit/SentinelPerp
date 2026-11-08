@@ -247,6 +247,7 @@ async def test_history_repair_runs_during_live_but_recent_waits(monkeypatch):
 
     o = owner(response)
     o.database = DB()
+    o.start_live_writer()
     live = asyncio.create_task(o.live_pass())
     recent = None
     try:
@@ -268,6 +269,7 @@ async def test_history_repair_runs_during_live_but_recent_waits(monkeypatch):
             if task:
                 task.cancel()
         await asyncio.gather(*(t for t in [live, recent] if t), return_exceptions=True)
+        await o.stop_live_writer()
 
 
 async def test_history_still_waits_for_write_pressure():

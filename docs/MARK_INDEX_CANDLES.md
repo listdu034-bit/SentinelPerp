@@ -134,3 +134,89 @@ and do not start WS feeds. No production project or production database is used.
 
 For basis features, a first revision claim also queues an existing VALID minute
 in the source transaction, without a late guard; repeat claims queue nothing.
+
+## Live writer and timing status
+
+`run()` starts one long-lived live writer across both sources and all passes.
+Live HTTP workers enqueue per-response deduplicated events; a pass returns when
+its fetching/handoff finishes, without joining the writer or waiting for commits.
+The recent-repair idle gate opens when fetching ends. The writer's one-second
+monotonic flush schedule handles the tail and continues through the next pass.
+It flushes at capacity and drains queued backlog before an overdue flush. Commits
+longer than the interval necessarily delay its next flush, without adding another
+one-second sleep. Endpoints, pacing, LIVE_OFFSET/LIVE_LIMIT and repair logic stay
+unchanged; repair still performs request then persist in order.
+
+The queue holds at most **256 events**, plus at most 256 in the writer batch.
+Six workers may each hold one parsed response while waiting for queue space
+(normal live response has two confirmed candles, parser hard limit 100 rows).
+At 24 confirmed events/second, queue capacity is about 10.7 seconds of headroom;
+backpressure remains possible during sustained storage stalls. There is no
+window-sized or unbounded event buffer.
+
+Repeated keys across responses/passes force sequential batch boundaries, keeping
+first values and revision claims in order. Per-response malformed duplicates
+retain the existing last-value policy. `_persist` SQL and post-INSERT wall-clock
+basis invalidation checks are unchanged; only one live transaction is in flight.
+
+A recoverable storage flush failure is logged and counted in writer_flush_failures
+by reason: timeout, transport, connection, transaction_rollback, resources,
+operator_intervention or postgres_io. The **same batch** is tried at most three
+times, with 1s and 2s waits before attempts two and three. It remains in the bounded
+inflight buffer during retry; producers still obey queue backpressure. Exhaustion
+drops it from memory, increments writer_dropped_rows, acknowledges queue work and
+continues with the next batch. Confirmed missing keys can be fetched by recent
+repair. Drop counts mean unacknowledged rows abandoned from memory; an ambiguous
+commit acknowledgement may mean some already exist in the database.
+
+Retries use unchanged _persist transactions: ON CONFLICT keeps existing keys,
+revision claims/logs stay once per key, and basis invalidation sees only actual
+inserts/first claims. Both rollback-before-commit and lost-ack-after-commit cases
+are tested. Dropped batches do not contribute successful commit-lag samples.
+
+Unexpected bugs use collector-local writer restart (option a), with writer_failures
+and writer_restarts counters and a live_writer failure reason. Restart backoff
+starts at 1s and doubles up to 30s. Accepted batch data and any dequeued event
+waiting on a duplicate-key boundary survive re-entry. run() also watches the
+supervisor task itself and replaces an unexpectedly terminated task; queue
+admission checks wake/recover rather than hang on a dead task. main.py is unchanged:
+one candle writer bug must not finish run() and cancel unrelated collectors.
+A persistent code bug still needs a code fix; repeated restarts remain visible
+and bounded buffers continue to apply pressure.
+
+Shutdown first stops fetch/repair producers and finishes parsed handoffs, then
+shields queued work through the same finite retry/drop policy, including repeated
+cancellation. Successful batches commit before exit; exhausted storage failures
+are counted rather than falsely reported as committed. The writer is stopped only
+at shutdown, not at pass end. A bug during shutdown re-enters with pending data
+and the stop request retained.
+
+Status timings_seconds keeps live/recent_repair/history_repair lane windows of
+300 samples per metric: count/p50/p95/max seconds for HTTP (body decoding included,
+pacer excluded), pacer_wait, and persist (pool acquisition, SQL and transaction
+exit/commit, background admission excluded). Canceled pacer waits do not become
+HTTP samples. Percentiles are computed only on status reads, with no request logs.
+
+live_writer exposes queue_depth/queue_limit/inflight, lifetime queue_peak/batches,
+fetch_seconds and max_lag (lifetime maximum receipt-to-commit lag), plus the last
+300 committed-event receipt_to_commit_seconds statistics. last_pass_seconds is
+exactly fetch_seconds and includes bounded handoff backpressure, **not** the final
+writer drain. Lag is independent of pass boundaries; older-pass commits can
+finish while the next pass fetches. Shutdown drain time is separate.
+
+late_passes counts starts at least one second after the planned wake (sub-second
+scheduler jitter is ignored); last_start_delay_seconds gives the exact delay.
+skipped_slots counts missing C+5 minute slots between actual pass starts, including
+slots missed by a delayed first wake, but not periods before collector startup.
+A normal next wake is still the next absolute C+5; no catch-up burst is added.
+A severely full queue can still make fetching late; these counters expose that.
+
+Original per-pass-writer measurements in data/candle-live-writer/REPORT.md are
+historical: their full pass included writer drain. The long-lived writer's
+continuous two-slot measurements are in data/candle-live-writer-review1/REPORT.md.
+No OKX request or production operation was used for either change.
+
+Storage-error recovery and retry idempotency verification are recorded in
+`data/candle-live-writer-review2/REPORT.md`. The review-1 healthy-path performance
+measurements remain the accepted baseline; this review did not make OKX requests
+or repeat live-performance trials.
