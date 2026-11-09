@@ -958,13 +958,50 @@ def test_dedup_throughput():
 ### 生产环境部署检查清单
 
 - [ ] 修改 `.env` 中的敏感配置（密码、令牌）
-- [ ] 配置数据持久化卷（避免容器重启丢失数据）
+- [ ] 为 PostgreSQL 和 API 设置配置持久化卷（Redis 缓存除外）
 - [ ] 设置合理的资源限制（CPU、内存）
 - [ ] 配置日志轮转和归档
 - [ ] 启用 HTTPS（使用 Nginx/Caddy 反向代理）
 - [ ] 设置监控告警（Prometheus + Grafana）
 - [ ] 配置数据库备份策略
 - [ ] 验证网络连接（防火墙、OKX API 可达性）
+
+### Redis 无持久化
+
+当前 `docker-compose.yml` 为准：`--save "" --appendonly no`，保留
+`--maxmemory 768mb --maxmemory-policy volatile-ttl`。Redis 数据是可重建缓存，
+关闭自动 RDB/AOF，避免高频去重写入触发每分钟 fork/快照争抢采集 CPU。
+主数据、任务和重算队列保存在 PostgreSQL，API 配置保存在独立文件卷。
+
+代码核查（backend/ 中所有 Redis 写入；TTL 为默认值）：
+
+| 键/通道 | TTL | 所有者与重启后行为 |
+| --- | --- | --- |
+| `dedup:{kind}:{bucket}:{hash}` | 3600s，可配 `DEDUP_TTL_SECONDS` | collector DeduplicationEngine / RedisClient；缓存丢失仍有数据库唯一键兜底 |
+| `latest:{kind}:{symbol}` | 3600s，可配 `REDIS_LATEST_TTL` | collector RedisClient；随新事件重建 |
+| `quality:{symbol}` | 86400s，可配 `REDIS_QUALITY_TTL` | collector QualityMonitor / RedisClient；刷新重建，历史事件仍在 DB |
+| `auth:session:{jti}` | 86400s，可配 `API_JWT_TTL_SECONDS` | API AuthService；全部登录会话失效，用户需重新登录；JWT 本身有效也不能绕过 Redis 会话校验 |
+| `api:instruments` | 300s | API instruments 路由；查询 DB 后重填 |
+| `api:status:v2` | 30s | API status 路由；重新采样 |
+| `api:market:v4` | 30s | API market_snapshot；查询 DB 后重填 |
+| `collector:status` | 120s | collector monitor；默认每 5s 刷新 |
+| `events:{kind}:{symbol}`（含逐笔 trade）、`market:overview` | 无键、无 TTL | collector / API market_publisher 的 Pub/Sub；消息不存储、不重放，订阅者重连 |
+
+SlowAPI 限流使用进程内存，不是 Redis 持久键。未发现需要跨 Redis 重启保留的键。
+Redis 重启丢失上述缓存和会话，不删除 PostgreSQL 历史；不要备份或恢复 Redis。
+
+**首次部署与旧 dump：**Redis 7.4 镜像自带 `VOLUME /data`，即使 Compose
+未声明 Redis volume 也有匿名卷；普通 `up` 重建容器会沿用旧匿名卷，不能靠
+重建自动清除旧 `dump.rdb`。当前配置将 `--dir` 指向 `/run/redis` 的独立 tmpfs，
+每次容器启动为空，RDB/AOF 都不会读取 `/data`，也无需在线删除旧文件。
+
+部署时执行 `docker compose up -d --force-recreate redis` 应用更新后的定义；
+仅 `docker compose restart`
+不会应用新的 command/tmpfs 配置。检查新进程的 `CONFIG GET save` 为空、
+`appendonly` 为 `no`、`dir` 为 `/run/redis`，并确认 tmpfs 挂载。旧 `/data` 卷可先
+保留，但禁止将其文件复制到新工作目录或恢复会话。应用本配置本身即隔离旧 dump，
+不依赖操作员额外清理步骤。tmpfs 还会在重启时清除手动 SAVE 产生的文件；
+日常不要执行 SAVE/BGSAVE 或重新开启持久化。
 
 ### Docker Compose 生产配置
 
@@ -975,9 +1012,9 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --maxmemory 1536mb --maxmemory-policy volatile-ttl
-    volumes:
-      - redis-data:/data
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--dir", "/run/redis", "--maxmemory", "768mb", "--maxmemory-policy", "volatile-ttl"]
+    tmpfs:
+      - /run/redis:rw,noexec,nosuid,size=16m,mode=1777
     deploy:
       resources:
         limits:
@@ -1028,7 +1065,6 @@ services:
           cpus: '0.5'
 
 volumes:
-  redis-data:
   timescale-data:
 ```
 
@@ -1150,9 +1186,7 @@ mkdir -p $BACKUP_DIR
 docker compose exec -T timescaledb pg_dump -U sentinel sentinelperp | \
     gzip > $BACKUP_DIR/db_backup_$DATE.sql.gz
 
-# 备份 Redis
-docker compose exec -T redis redis-cli SAVE
-docker cp sentinelperp-redis-1:/data/dump.rdb $BACKUP_DIR/redis_backup_$DATE.rdb
+# Redis 是无持久化缓存，不执行 SAVE/BGSAVE，不备份或恢复 dump.rdb。
 
 # 保留最近 7 天的备份
 find $BACKUP_DIR -name "*.gz" -mtime +7 -delete

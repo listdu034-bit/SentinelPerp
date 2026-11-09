@@ -32,7 +32,10 @@ services:
     logging: *default-logging
     mem_limit: ${REDIS_MEM_LIMIT:-1g}
     image: redis:7.4-alpine
-    command: ["redis-server", "--maxmemory", "768mb", "--maxmemory-policy", "volatile-ttl"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--dir", "/run/redis", "--maxmemory", "768mb", "--maxmemory-policy", "volatile-ttl"]
+    # Never reload the image's reused /data volume; each start gets an empty dir.
+    tmpfs:
+      - /run/redis:rw,noexec,nosuid,size=16m,mode=1777
     # Redis 仅供 Docker 网络内部访问，不暴露到宿主机
     # ports:
     #   - "127.0.0.1:${REDIS_PORT:-6379}:6379"
