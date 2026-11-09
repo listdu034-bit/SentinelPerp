@@ -93,6 +93,7 @@ class LoopHealth:
 class SweepTimings:
     def __init__(self, close):
         self.close = close
+        self.hedges = {}
         self.loop_lag_max = 0.0
         self.reasons = {name: Counter() for name in ("books", "books-full")}
         self.endpoints = {
@@ -118,6 +119,7 @@ class SweepTimings:
     def status(self):
         return dict(
             close=self.close,
+            hedges={k: dict(v) for k, v in self.hedges.items()},
             pending_writes=self.pending_writes,
             loop_lag_max_seconds=self.loop_lag_max,
             endpoints={
@@ -146,14 +148,19 @@ class RequestTiming:
         self.sweep, self.endpoint, self.chosen = sweep, endpoint, chosen
         self.started = None
         self.body_received = False
+        self.headers_received = False
+        self.on_start = None
 
     def start(self):
         self.started = monotonic()
+        if self.on_start is not None:
+            self.on_start()
         self.sweep.endpoints[self.endpoint]["dispatch_delay"].add(
             self.started - self.chosen
         )
 
     def headers(self):
+        self.headers_received = True
         if self.started is not None:
             self.sweep.endpoints[self.endpoint]["headers"].add(
                 monotonic() - self.started

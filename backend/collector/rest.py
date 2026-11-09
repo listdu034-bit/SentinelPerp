@@ -7,7 +7,7 @@ from contextlib import suppress
 from itertools import count
 from time import monotonic
 
-from aiohttp import TraceConfig
+from aiohttp import ClientSession, TCPConnector, TraceConfig
 from cryptofeed.connection import HTTPAsyncConn
 
 from backend.collector.diagnostics import BOOK_REQUEST
@@ -73,8 +73,21 @@ class OkxError(ValueError):
 class TimedHTTPConn(HTTPAsyncConn):
     """Retain Cryptofeed read/error behavior; observe aiohttp header completion."""
 
+    def __init__(self, conn_id, keepalive_seconds=None):
+        super().__init__(conn_id)
+        self.keepalive_seconds = keepalive_seconds
+
     async def _open(self):
-        await super()._open()
+        if self.keepalive_seconds is None:
+            await super()._open()
+        else:
+            # Hedge-only pool. Preserve Cryptofeed GET lifecycle/counters while
+            # keeping idle sockets across minute boundaries (default pool: 15s).
+            self.conn = ClientSession(
+                connector=TCPConnector(keepalive_timeout=self.keepalive_seconds)
+            )
+            self.sent = self.received = 0
+            self.last_message = None
         trace = TraceConfig()
 
         async def headers(session, context, params):
@@ -90,11 +103,13 @@ class TimedHTTPConn(HTTPAsyncConn):
 class RestClient:
     """Use Cryptofeed's HTTP client; all callers share the same pacer."""
 
-    def __init__(self, base_url, pacer, *, observe_http=False):
+    def __init__(self, base_url, pacer, *, observe_http=False, keepalive_seconds=None):
         self.base_url = base_url.rstrip("/")
         self.pacer = pacer
-        self.http = (TimedHTTPConn if observe_http else HTTPAsyncConn)(
-            "collection-repair"
+        self.http = (
+            TimedHTTPConn("collection-repair", keepalive_seconds)
+            if observe_http
+            else HTTPAsyncConn("collection-repair")
         )
 
     async def get(self, path, priority=2, *, timings=None):

@@ -89,6 +89,24 @@ async def run() -> None:
                     stack.push_async_callback(full_book_pacer.close)
                     stack.push_async_callback(full_book_rest.close)
 
+                hedge_rest = full_hedge_rest = None
+                if settings.book_hedge_enabled:
+                    hedge_rest = RestClient(
+                        settings.okx_rest_url,
+                        book_pacer,
+                        observe_http=True,
+                        keepalive_seconds=180,
+                    )
+                    stack.push_async_callback(hedge_rest.close)
+                    if full_book_rest is not None:
+                        full_hedge_rest = RestClient(
+                            settings.okx_rest_url,
+                            full_book_pacer,
+                            observe_http=True,
+                            keepalive_seconds=180,
+                        )
+                        stack.push_async_callback(full_hedge_rest.close)
+
                 async def rank_books():
                     # Existing minute features contain traded USD notional.
                     async with database.transaction() as db:
@@ -110,6 +128,12 @@ async def run() -> None:
                     depth_sz=settings.book_depth_sz,
                     full_enabled=settings.book_full_enabled,
                     loop_health=wrapper.diagnostics,
+                    hedge_rest=hedge_rest,
+                    full_hedge_rest=full_hedge_rest,
+                    hedge_enabled=settings.book_hedge_enabled,
+                    hedge_after=settings.book_hedge_after_seconds,
+                    hedge_max=settings.book_hedge_max_per_sweep,
+                    full_hedge_after=settings.book_full_hedge_after_seconds,
                 )
                 book_tasks = [
                     asyncio.create_task(wrapper.book_sampler.run(), name="book-rest"),

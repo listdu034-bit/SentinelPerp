@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 import structlog
 
 from backend.collector.book_depth import band_invalid_reason, book_band_depth
+from backend.collector.book_hedge import BookHedges
 from backend.collector.diagnostics import (
     BOOK_REQUEST,
     BOOK_WRITE,
@@ -124,11 +125,29 @@ class BookRestSampler:
         depth_sz=400,
         full_enabled=True,
         loop_health=None,
+        hedge_rest=None,
+        full_hedge_rest=None,
+        hedge_enabled=True,
+        hedge_after=1.0,
+        hedge_max=30,
+        full_hedge_after=2.5,
     ):
         self.rest, self.symbols, self.publish = rest, symbols, publish
         self.rank = rank
         self.full_rest = full_rest
         self.depth_sz, self.full_enabled = depth_sz, full_enabled
+        self.hedge_clients = {"books": hedge_rest, "books-full": full_hedge_rest}
+        for original, hedge in ((rest, hedge_rest), (full_rest, full_hedge_rest)):
+            if hedge is not None and (
+                original is None
+                or hedge is original
+                or hedge.pacer is not original.pacer
+            ):
+                raise ValueError("hedge must share the endpoint pacer")
+        self.hedge_enabled = hedge_enabled
+        self.hedge_after, self.hedge_max = hedge_after, hedge_max
+        self.full_hedge_after = full_hedge_after
+        self.last_hedges = BookHedges()
         self.loop_health = loop_health
         self.last_diagnostics = SweepTimings(None)
         self.full_choices = {}
@@ -156,6 +175,7 @@ class BookRestSampler:
             **self.counts,
             "rate_limits": self.rest.pacer.counts["rate_limits"]
             + (self.full_rest.pacer.counts["rate_limits"] if self.full_rest else 0),
+            "hedges": {k: dict(v) for k, v in self.last_hedges.counts.items()},
             "diagnostics": self.last_diagnostics.status(),
             "band_invalid": dict(self.band_invalid),
             "last_depth_sources": dict(self.last_depth_sources),
@@ -222,7 +242,9 @@ class BookRestSampler:
     async def sweep(self, close):
         """Dispatch cold/hot starts before close; drain only in-flight responses."""
         started = time()
+        hedges = self.last_hedges = BookHedges()
         diagnostics = self.last_diagnostics = SweepTimings(close)
+        diagnostics.hedges = hedges.counts
         if self.loop_health is not None:
             self.loop_health.active_sweep = diagnostics
         self.band_invalid = Counter()
@@ -257,13 +279,15 @@ class BookRestSampler:
         inflight = {"hot": set(), "cold": set(), "full": set()}
         hot_at = close - HOT_LEAD_SECONDS
 
-        async def request(symbol):
+        async def request(symbol, replacement=None):
             # A task may have been runnable before a loop stall. Check at the
             # actual call, not only when the dispatcher reserved its budget.
             if time() >= close:
                 return None
-            attempts[symbol] += 1
+            if replacement is None:
+                attempts[symbol] += 1
             client, endpoint, size = routes[symbol]
+            client = replacement or client
             self.endpoint_requests[endpoint] += 1
             try:
                 data = await client.get(
@@ -274,10 +298,11 @@ class BookRestSampler:
                 )
             except BookResponseError as error:
                 if error.reason == "not_reached":
-                    attempts[symbol] -= 1
                     self.endpoint_requests[endpoint] -= 1
-                    if not attempts[symbol]:
-                        del attempts[symbol]
+                    if replacement is None:
+                        attempts[symbol] -= 1
+                        if not attempts[symbol]:
+                            del attempts[symbol]
                 raise
             receipt = time()
             row = data[0]
@@ -298,38 +323,98 @@ class BookRestSampler:
                 asks=[(p[0], p[1]) for p in row["asks"][:20]],
             )
             result = book_band_depth(row, size)
-            if result is None:
-                self.band_invalid[band_invalid_reason(row, size)] += 1
-                return event
-            self.observe_depth(symbol, endpoint, size, result, close)
-            return event.model_copy(update=result.values)
+            return event, result, row
 
-        async def attempt(symbol, phase, chosen):
+        def record_failure(symbol, error):
+            reason = failure_reason(error)
+            endpoint = routes[symbol][1]
+            diagnostics.reasons[endpoint][reason] += 1
+            if reason != "not_reached":
+                reasons[reason] += 1
+                self.endpoint_failures[endpoint][reason] += 1
+                if reason == "after_close":
+                    self.counts["after_close"] += 1
+
+        async def fetch(symbol, replacement=None):
+            try:
+                return await request(symbol, replacement)
+            except Exception as error:
+                record_failure(symbol, error)
+                raise
+
+        async def attempt(symbol, phase, chosen, handoff=None):
             phase_first.setdefault(phase, time())
-            observation = RequestTiming(diagnostics, routes[symbol][1], chosen)
+            endpoint = routes[symbol][1]
+            observation = RequestTiming(diagnostics, endpoint, chosen)
+            if handoff is not None:
+                observation.on_start = handoff.set
             token = BOOK_REQUEST.set(observation)
             try:
                 try:
-                    event = await request(symbol)
+                    client = (
+                        self.hedge_clients[endpoint] if self.hedge_enabled else None
+                    )
+                    if client is None:
+                        value = await fetch(symbol)
+                    else:
+
+                        async def hedge_fetch(sent, obsolete):
+                            # The child inherited the original's unused prepaid
+                            # context. Reserve a NEW grant, never spend that ticket.
+                            _PREPAID.set(None)
+                            try:
+                                async with asyncio.timeout(max(0, close - time())):
+                                    await client.pacer.acquire(0)
+                            except TimeoutError:
+                                return None
+                            if time() >= close or obsolete():
+                                return None
+                            hedge_observation = RequestTiming(
+                                diagnostics, endpoint, monotonic()
+                            )
+                            hedge_observation.on_start = sent
+                            prepaid = _PREPAID.set((client.pacer, close))
+                            tracing = BOOK_REQUEST.set(hedge_observation)
+                            try:
+                                return await fetch(symbol, client)
+                            finally:
+                                BOOK_REQUEST.reset(tracing)
+                                _PREPAID.reset(prepaid)
+
+                        value = await hedges.race(
+                            symbol=symbol,
+                            endpoint=endpoint,
+                            group=group,
+                            observation=observation,
+                            fetch=lambda: fetch(symbol),
+                            hedge_fetch=hedge_fetch,
+                            threshold=self.hedge_after
+                            if endpoint == "books"
+                            else self.full_hedge_after,
+                            maximum=self.hedge_max if endpoint == "books" else 2,
+                        )
                 finally:
+                    if handoff is not None:
+                        handoff.set()
                     BOOK_REQUEST.reset(token)
             except Exception as error:
                 reason = failure_reason(error)
-                diagnostics.reasons[routes[symbol][1]][reason] += 1
                 if reason == "not_reached":
-                    return  # Final accounting counts symbols, not expired tickets.
-                reasons[reason] += 1
-                self.endpoint_failures[routes[symbol][1]][reason] += 1
+                    return  # Original final accounting remains symbol-based.
                 phase_last[phase] = time()
-                if reason == "after_close":
-                    self.counts["after_close"] += 1
                 if attempts[symbol] == 1:
                     retries[phase].append(symbol)
                 return
             phase_last[phase] = time()
-            if event is None:
+            if value is None:
                 return
-            # Persistence errors still terminate the owner, rather than fill gaps.
+            event, result, row = value
+            if result is None:
+                self.band_invalid[band_invalid_reason(row, routes[symbol][2])] += 1
+            else:
+                self.observe_depth(symbol, endpoint, routes[symbol][2], result, close)
+                event = event.model_copy(update=result.values)
+            # Only the race winner can enter the existing, unchanged writer path.
             token = BOOK_WRITE.set(observation)
             try:
                 await self.publish(event)
@@ -339,7 +424,10 @@ class BookRestSampler:
             pending.remove(symbol)
             self.counts["rows"] += 1
             depth_sources[event.depth_source] += 1
-            if any(getattr(event, f"{s}_qty_px_10bps") is None for s in ("bid", "ask")):
+            if any(
+                getattr(event, f"{side}_qty_px_10bps") is None
+                for side in ("bid", "ask")
+            ):
                 uncovered.add(symbol)
             if event.book_timestamp.timestamp() < close:
                 self.counts["rows_before_close"] += 1
@@ -380,13 +468,22 @@ class BookRestSampler:
                 if time() >= close:
                     break
                 symbol = (work if work else retries["full"]).popleft()
+                handoff = (
+                    asyncio.Event()
+                    if self.hedge_enabled and self.hedge_clients["books-full"]
+                    else None
+                )
                 token = _PREPAID.set((self.full_rest.pacer, close))
                 try:
-                    task = group.create_task(attempt(symbol, "full", monotonic()))
+                    task = group.create_task(
+                        attempt(symbol, "full", monotonic(), handoff)
+                    )
                 finally:
                     _PREPAID.reset(token)
                 inflight["full"].add(task)
                 task.add_done_callback(inflight["full"].discard)
+                if handoff is not None:
+                    await handoff.wait()
                 await asyncio.sleep(0)
 
         try:
@@ -429,15 +526,22 @@ class BookRestSampler:
                             continue
                         phase, queue = choice
                         symbol = queue.popleft()
+                        handoff = (
+                            asyncio.Event()
+                            if self.hedge_enabled and self.hedge_clients["books"]
+                            else None
+                        )
                         token = _PREPAID.set((self.rest.pacer, close))
                         try:
                             task = group.create_task(
-                                attempt(symbol, phase, monotonic())
+                                attempt(symbol, phase, monotonic(), handoff)
                             )
                         finally:
                             _PREPAID.reset(token)
                         inflight[phase].add(task)
                         task.add_done_callback(inflight[phase].discard)
+                        if handoff is not None:
+                            await handoff.wait()
                         await asyncio.sleep(0)
                     # TaskGroup waits only for already-started work, bounded by
                     # close+5s above; no retries/starts are dispatched in the drain.
@@ -446,6 +550,7 @@ class BookRestSampler:
             for symbol in pending & set(attempts):
                 diagnostics.reasons[routes[symbol][1]]["deadline"] += 1
         finally:
+            hedges.finish(pending)
             diagnostics.finished = True
             self.last_endpoint_rate_limits = {
                 "books": self.rest.pacer.counts["rate_limits"] - rate_before["books"],
