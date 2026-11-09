@@ -88,7 +88,7 @@ def dense():
 async def test_adaptive_next_minute_and_return_without_uncovered_probe():
     cheap = SimpleNamespace(get=AsyncMock(return_value=[dense()]), pacer=BookPacer())
     full = SimpleNamespace(get=AsyncMock(return_value=[dense()]), pacer=BookPacer(1.1))
-    full.pacer.acquire = AsyncMock()
+    full.pacer.reserve = AsyncMock()
     o = BookRestSampler(cheap, lambda: {BTC}, AsyncMock(), full_rest=full)
     with patch("backend.collector.book_rest.time", return_value=CLOSE - 1):
         await o.sweep(CLOSE)
@@ -284,7 +284,7 @@ async def test_model_rejection_never_reaches_calculator(row, use_full):
     publish = AsyncMock(side_effect=calculator)
     normal = SimpleNamespace(get=AsyncMock(return_value=[row]), pacer=BookPacer())
     full = SimpleNamespace(get=AsyncMock(return_value=[row]), pacer=BookPacer(1.1))
-    full.pacer.acquire = AsyncMock()
+    full.pacer.reserve = AsyncMock()
     sampler = BookRestSampler(normal, lambda: {BTC}, publish, full_rest=full)
     if use_full:
         sampler.full_choices[BTC] = {"size": 1000}

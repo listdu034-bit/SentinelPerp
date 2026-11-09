@@ -119,6 +119,9 @@ class RestClient:
         finally:
             if timings is not None:
                 timings["pacer_wait"] = monotonic() - started
+        mark_started = getattr(self.pacer, "mark_started", None)
+        if mark_started is not None:
+            mark_started()
         started = monotonic()
         observation = BOOK_REQUEST.get()
         if observation is not None:

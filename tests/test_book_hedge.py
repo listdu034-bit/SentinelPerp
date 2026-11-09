@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from aiohttp import web
-from test_book_rest import BTC, CLOSE, ETH, FakeClock, book
+from test_book_rest import BTC, CLOSE, ETH, FakeClock, book, rolling_max
 
 from backend.collector.book_rest import REQUEST_INTERVAL, BookPacer, BookRestSampler
 from backend.collector.diagnostics import BOOK_REQUEST
@@ -167,10 +167,9 @@ async def test_all_stall_budget_pacing_and_no_postclose_start(full, maximum):
         assert sum(lane == "hedge" for lane, s, t in x.starts) <= maximum
         assert all(t < CLOSE for lane, s, t in x.starts)
         starts = sorted(t for lane, s, t in x.starts)
-        assert all(
-            b - a >= (1.1 if full else REQUEST_INTERVAL) - 0.0002
-            for a, b in zip(starts, starts[1:])
-        )
+        assert rolling_max(starts) <= 32
+        if full:
+            assert all(b - a >= 1.1 - 0.2 - 0.0002 for a, b in zip(starts, starts[1:]))
         assert len({s for lane, s, t in x.starts if lane == "hedge"}) == sum(
             lane == "hedge" for lane, s, t in x.starts
         )
@@ -245,12 +244,17 @@ async def test_disabled_and_no_stalls_match_main_schedule_and_counters():
         assert [v[2] for v in starts] == pytest.approx(
             [v[2] for v in results[0][0]], abs=0.001
         )
-        assert counts == results[0][1]
+        expected = dict(results[0][1])
+        elapsed = counts.pop("last_sweep_seconds")
+        assert elapsed == pytest.approx(
+            expected.pop("last_sweep_seconds"), abs=REQUEST_INTERVAL
+        )
+        assert counts == expected
 
 
 def test_default_settings_and_shared_pacer_guard():
     settings = Settings(_env_file=None)
-    assert settings.book_hedge_enabled and settings.book_hedge_after_seconds == 1
+    assert not settings.book_hedge_enabled and settings.book_hedge_after_seconds == 1
     assert (
         settings.book_hedge_max_per_sweep == 30
         and settings.book_full_hedge_after_seconds == 2.5

@@ -1039,3 +1039,13 @@ async def test_multiple_stale_prepaid_tasks_cannot_bunch_on_resume():
         assert min(b - a for a, b in zip(starts, starts[1:])) >= REQUEST_INTERVAL * 0.8
     finally:
         await client.close()
+
+
+def rolling_max(starts, window=2):
+    ordered = sorted(starts)
+    left = maximum = 0
+    for right, stamp in enumerate(ordered):
+        while stamp - ordered[left] > window:
+            left += 1
+        maximum = max(maximum, right - left + 1)
+    return maximum

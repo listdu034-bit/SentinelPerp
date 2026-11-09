@@ -8,7 +8,7 @@
 
 | 配置 | 默认值 | 含义 |
 | --- | --- | --- |
-| BOOK_HEDGE_ENABLED | true | false 时不创建 hedge session，使用原有直接请求路径 |
+| BOOK_HEDGE_ENABLED | false | false 时不创建 hedge session，使用原有直接请求路径 |
 | BOOK_HEDGE_AFTER_SECONDS | 1.0 | books 无响应头阈值，秒 |
 | BOOK_HEDGE_MAX_PER_SWEEP | 30 | books 每 sweep hedge 上限，0 禁用该端点 replacement |
 | BOOK_FULL_HEDGE_AFTER_SECONDS | 2.5 | books-full 无响应头阈值，秒；固定最多 2 个 hedge/sweep |
@@ -20,8 +20,8 @@
 hedge connector 的 keepalive_timeout=180s，正常 session 仍保留库的原有默认值。
 没有 force_close、没有每次 hedge 创建 session；远端关闭连接仍会导致重连。
 
-hedge 与原请求（含失败重试）共享同一个端点 BookPacer：books 合计最多 15/s，
-full 合计沿用 1.1 秒间隔，低于 1/s。所有发送仍消耗独立 grant 和原 prepaid
+hedge 与原请求（含失败重试）共享同一个端点 BookPacer：books 合计名义 15/s、硬上限32/2s，
+full 使用 1.1 秒名义槽位；pacer允许最多0.2s短追赶并有滚动窗口上限。所有发送仍消耗独立 grant 和原 prepaid
 截止检查；排队时到 C 就放弃，C 后不启动。每 symbol/sweep 最多预留一次 hedge，
 预留数包含等票据者，宁可少发，也不超过 30/2 上限。
 

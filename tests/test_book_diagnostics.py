@@ -222,7 +222,7 @@ async def test_write_observation_waits_behind_slots_and_excludes_redis():
 
 async def test_thousand_sweeps_do_not_accumulate_diagnostic_state():
     owner = sampler((BTC,))
-    owner.rest.pacer.acquire = AsyncMock()
+    owner.rest.pacer.reserve = AsyncMock()
     shape = None
     with patch("backend.collector.book_rest.time", return_value=CLOSE - 1):
         for _ in range(1000):

@@ -56,7 +56,7 @@ def revision_module(revision):
     return module
 
 
-async def busy_sweep(module, enabled):
+async def busy_sweep(module, enabled, *, lead_seconds=40, hot_lead=4):
     symbols = {
         "BTC-USDT-SWAP",
         "ETH-USDT-SWAP",
@@ -94,10 +94,10 @@ async def busy_sweep(module, enabled):
     # A continuously blocking loop slows even the disabled baseline. Use an
     # explicit window where that baseline completes; production constants stay
     # at 24s/2.5s. Both compared paths use exactly the same 40s/4s window.
-    close = time.time() + 40
+    close = time.time() + lead_seconds
     start = time.monotonic()
     try:
-        with patch.object(module, "HOT_LEAD_SECONDS", 4):
+        with patch.object(module, "HOT_LEAD_SECONDS", hot_lead):
             busy.start()
             await owner.sweep(close)
         return dict(

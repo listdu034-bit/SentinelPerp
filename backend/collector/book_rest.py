@@ -21,12 +21,12 @@ from backend.storage.models import OrderBookSnapshot, utc_timestamp
 
 log = structlog.get_logger(__name__)
 
-# OKX Get order book: 40 requests/2s, rule IP (docs checked 2026-11-07).
-# https://www.okx.com/docs-v5/en/ — reserve network/scheduling jitter margin:
-# 15/s is 30/2s (75%), rather than the previous 39/2s near the limit.
-# 269 cold starts take 17.9s at 15/s, 19.6s at the measured low of 13.7/s;
-# a 24s lead leaves 21.5s before hot. Twenty hot starts take about 1.3s,
-# starting 2.5s before close to leave response/slip margin.
+# Books: nominal 15 starts/s on an anchored slot schedule, including hedges.
+# Up to 0.2s (three ordinary slots) of wake lateness may be recovered; older
+# debt is discarded. An actual-send rolling gate caps every 2s at 32 starts,
+# below the OKX 40/2s IP limit. Reservations do not consume that rolling budget.
+# Cooldown resets both schedules to its end; no pre-cooldown debt is repaid.
+# Full uses the same rule at 1.1s/slot. Cold/hot windows remain 24s/2.5s.
 COLD_LEAD_SECONDS = 24
 HOT_LEAD_SECONDS = 2.5
 HOT_COUNT = 20
@@ -37,46 +37,91 @@ _PREPAID = ContextVar("book_pacer_prepaid", default=None)
 
 
 class BookPacer:
-    """Non-bursting endpoint budget; grant inline so delayed tasks cannot bunch."""
+    """Anchored slots with bounded catch-up and a hard actual-send window."""
 
     def __init__(self, interval=REQUEST_INTERVAL):
         self.interval = interval
+        self.catchup_seconds = min(0.2, 3 * interval)
         self.lock = asyncio.Lock()
         self.next_request = 0.0
         self.next_send = 0.0
         self.cooldown_until = 0.0
+        self.cooldown_seen = 0.0
+        self.sent = deque()
+        self.send_close = None
         self.counts = Counter(requests=0, failures=0, rate_limits=0)
 
+    async def reserve(self, priority=0):
+        """Dispatcher/hedge reservation only; actual consumption is acquire()."""
+        await self._grant(sending=False, count=True)
+
     async def acquire(self, priority=0):
-        # The single sweep dispatcher reserves a start before choosing its phase.
-        # Only that request task consumes this ticket; RestClient stays unchanged.
         ticket = _PREPAID.get()
         if ticket is not None and ticket[0] is self:
             _PREPAID.set(None)
             try:
                 async with asyncio.timeout(max(0, ticket[1] - time())):
-                    async with self.lock:
-                        loop = asyncio.get_running_loop()
-                        while max(self.next_send, self.cooldown_until) > loop.time():
-                            await asyncio.sleep(
-                                max(self.next_send, self.cooldown_until) - loop.time()
-                            )
-                        if time() >= ticket[1]:
-                            raise BookResponseError("not_reached")
-                        # Anchor at consumption, not reservation. No await from
-                        # this point to RestClient's HTTP call: delayed tickets
-                        # cannot catch up or bypass a new shared cooldown.
-                        self.next_send = loop.time() + self.interval
-                        self.next_request = max(self.next_request, self.next_send)
+                    await self._grant(sending=True, count=False, close=ticket[1])
             except TimeoutError:
                 raise BookResponseError("not_reached") from None
-            return
+        else:
+            # RestClient without a sampler reservation still uses the send gate.
+            await self._grant(sending=True, count=True)
+
+    async def _grant(self, *, sending, count, close=None):
         async with self.lock:
             loop = asyncio.get_running_loop()
-            while self.next_request > loop.time():
-                await asyncio.sleep(self.next_request - loop.time())
-            self.next_request = loop.time() + self.interval
-            self.counts["requests"] += 1
+            while True:
+                now = loop.time()
+                if self.cooldown_until > self.cooldown_seen:
+                    self.next_request = max(self.next_request, self.cooldown_until)
+                    self.next_send = max(self.next_send, self.cooldown_until)
+                    self.cooldown_seen = self.cooldown_until
+                slot = self.next_send if sending else self.next_request
+                slot = max(slot, self.cooldown_until)
+                if now - slot > self.catchup_seconds:
+                    slot = now  # Forgive old debt; no long-stall repayment burst.
+                wake = slot
+                if sending:
+                    # Inclusive rolling window, with a small boundary guard.
+                    while self.sent and self.sent[0] < now - 2:
+                        self.sent.popleft()
+                    if len(self.sent) >= 32:
+                        wake = max(wake, self.sent[0] + 2.001)
+                if wake > now:
+                    await asyncio.sleep(wake - now)
+                    continue  # Recheck cooldown, lateness, window and close.
+                if close is not None and time() >= close:
+                    raise BookResponseError("not_reached")
+                if sending:
+                    self.sent.append(now)
+                    self.send_close = close
+                    self.next_send = slot + self.interval
+                    self.next_request = max(self.next_request, self.next_send)
+                else:
+                    self.next_request = slot + self.interval
+                if count:
+                    self.counts["requests"] += 1
+                # No await between this gate and RestClient's HTTP call.
+                return
+
+    def mark_started(self):
+        """Confirm the latest send at HTTP entry, with no intervening await.
+
+        A synchronous loop block after acquire must not leave an early timestamp
+        in the rolling window or carry old debt across that block.
+        """
+        if not self.sent:
+            return
+        now = asyncio.get_running_loop().time()
+        if self.send_close is not None and time() >= self.send_close:
+            self.sent.pop()  # Expired before HTTP entry: this was not a start.
+            raise BookResponseError("not_reached")
+        granted = self.sent[-1]
+        self.sent[-1] = now
+        if now - granted > self.catchup_seconds:
+            self.next_send = max(self.next_send, now + self.interval)
+            self.next_request = max(self.next_request, self.next_send)
 
     def backoff(self, seconds=2):
         self.counts["rate_limits"] += 1
@@ -362,7 +407,7 @@ class BookRestSampler:
                             _PREPAID.set(None)
                             try:
                                 async with asyncio.timeout(max(0, close - time())):
-                                    await client.pacer.acquire(0)
+                                    await client.pacer.reserve(0)
                             except TimeoutError:
                                 return None
                             if time() >= close or obsolete():
@@ -458,7 +503,7 @@ class BookRestSampler:
                     continue
                 try:
                     async with asyncio.timeout(max(0, close - time())):
-                        await self.full_rest.pacer.acquire(0)
+                        await self.full_rest.pacer.reserve(0)
                 except TimeoutError:
                     break
                 if time() >= close:
@@ -503,7 +548,7 @@ class BookRestSampler:
                         # again after the grant, since the hot edge may have passed.
                         try:
                             async with asyncio.timeout(max(0, close - time())):
-                                await self.rest.pacer.acquire(0)
+                                await self.rest.pacer.reserve(0)
                         except TimeoutError:
                             break
                         if time() >= close:

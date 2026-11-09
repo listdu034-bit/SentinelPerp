@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     orderbook_rest_enabled: bool = True
     book_depth_sz: int = Field(400, ge=1, le=400)
     book_full_enabled: bool = True
-    book_hedge_enabled: bool = True
+    book_hedge_enabled: bool = False
     book_hedge_after_seconds: float = Field(1.0, gt=0)
     book_hedge_max_per_sweep: int = Field(30, ge=0)
     book_full_hedge_after_seconds: float = Field(2.5, gt=0)
