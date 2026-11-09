@@ -15,6 +15,7 @@ class BookHedges:
     def __init__(self):
         self.reserved = {name: set() for name in ("books", "books-full")}
         self.saved_candidates = {}
+        self.originals = set()
         self.counts = {
             name: dict(
                 started=0,
@@ -41,19 +42,20 @@ class BookHedges:
     ):
         """Return first valid response. Keep losing originals for an honest saved count.
 
-        All children return Outcome, so a failed HTTP child cannot abort the owner
-        TaskGroup before the other response is considered. Cancellation still drains
-        through the existing outer C+5 deadline.
+        Both request tasks return Outcome, so one failure cannot abort the race
+        before the other response is considered. Per-sweep ownership drains all
+        originals through the existing outer C+5 deadline.
         """
         from time import monotonic
 
+        loop = asyncio.get_running_loop()
         started = asyncio.Event()
-        handoff = observation.on_start
+        started_at = None
 
         def on_start():
+            nonlocal started_at
+            started_at = loop.time()
             started.set()
-            if handoff is not None:
-                handoff()
 
         observation.on_start = on_start
         eligible = False
@@ -67,12 +69,20 @@ class BookHedges:
                     self.counts[endpoint]["original_timeouts"] += 1
                 return Outcome(error=error, finished=monotonic())
 
-        original_task = group.create_task(original())
+        # Python 3.12 eager_start runs the fetch inline through its first await:
+        # consume the original prepaid ticket before the dispatcher can reserve
+        # again. No global task factory, extra startup hop or dispatcher wait.
+        original_task = asyncio.Task(original(), loop=loop, eager_start=True)
+        self.originals.add(original_task)
+        original_task.add_done_callback(self.originals.discard)
+
+        # Losing originals are owned by this per-sweep set and the single
+        # outer drain, not by an extra per-request joiner task.
 
         async def hedge():
             nonlocal eligible, hedge_started
             await started.wait()
-            await asyncio.sleep(threshold)
+            await asyncio.sleep(max(0, threshold - (loop.time() - started_at)))
             if observation.headers_received or original_task.done():
                 return Outcome()
             eligible = True
@@ -150,3 +160,15 @@ class BookHedges:
                 or original.result().value is None
             ):
                 self.counts[endpoint]["rows_saved"] += 1
+
+    async def drain(self):
+        remaining = [task for task in self.originals if not task.done()]
+        if remaining:
+            await asyncio.wait(remaining)
+
+    async def close(self):
+        remaining = [task for task in self.originals if not task.done()]
+        for task in remaining:
+            task.cancel()
+        if remaining:
+            await asyncio.gather(*remaining, return_exceptions=True)

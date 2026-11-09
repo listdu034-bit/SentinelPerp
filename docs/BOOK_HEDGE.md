@@ -30,9 +30,21 @@ full 合计沿用 1.1 秒间隔，低于 1/s。所有发送仍消耗独立 grant
 也可能先于后续 hot 票据。理由是补救更早发起的卡顿请求，额外普通预算最多
 30 个（2 秒名义发送预算），而不是将救援请求放在整个冷队列尾部。
 
-enabled 的原请求子 task 在实际消费 prepaid 票据后才把 dispatcher 交接回来，
-避免下一次预约提前拿锁，让原发送平白多等一个间隔。无停顿时没有额外请求；
-模拟时钟已逐一核对 main、disabled、enabled 的派发次序/时刻和旧计数一致。
+dispatcher 不再等待逐请求 handoff，enabled/disabled 每次派发使用相同的
+pacer acquire 和 sleep(0)。原 fetch 通过 Python 3.12 eager_start 在 attempt
+当前迭代内同步执行到第一次 I/O 挂起，先按原规则消费票据，不额外跳一轮事件循环；
+不修改全局 task factory。hedge 仍是独立 task，显式清除继承票据后另取 grant。
+原请求的剩余 I/O 由每 sweep 的集合统一持有、在原 C+5 外层 timeout 下 drain，
+最终取消并 await 剩余任务；不增加逐请求 joiner 或 dispatcher await。
+
+旧 handoff 原意是防止普通 create_task 启动原请求时，让下一次 dispatcher 预约
+抢先占 pacer 锁；但它把 dispatcher 串行化。现在用同步启动段保留票据顺序保证，
+不再让 dispatcher 等孩子。模型、限速、时间戳、失败计数、hedge预算和写入路径不变。
+
+15ms 每轮同步阻塞的真实 busy-loop 回归，289 个 0.2s 响应：测试窗口明确设为
+40s、hot lead 4s，让 disabled 能完成；生产仍用 24s/2.5s，没有扩大窗口。
+96a2fb5 的 disabled=289、enabled=285，测试确实失败；修复版两者=289。
+该测试不声称生产 24s 窗口能承受每一轮持续 15ms 阻塞；录制重放有额外忙循环对照。
 
 ## 失败、重试及 drain
 

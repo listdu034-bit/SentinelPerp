@@ -301,3 +301,47 @@ async def test_hedges_use_a_separate_reusable_tcp_pool():
         await original.close()
         await hedge.close()
         await runner.cleanup()
+
+
+async def test_eager_original_is_drained_after_owner_cancel():
+    from backend.collector.book_hedge import BookHedges
+    from backend.collector.diagnostics import RequestTiming, SweepTimings
+
+    hedges = BookHedges()
+    observation = RequestTiming(SweepTimings(CLOSE), "books", time.monotonic())
+    entered = asyncio.Event()
+    never = asyncio.Event()
+
+    async def fetch():
+        observation.start()
+        entered.set()
+        await never.wait()
+
+    class Group:
+        def __init__(self):
+            self.tasks = []
+
+        def create_task(self, coroutine):
+            task = asyncio.create_task(coroutine)
+            self.tasks.append(task)
+            return task
+
+    group = Group()
+    owner = asyncio.create_task(
+        hedges.race(
+            symbol=BTC,
+            endpoint="books",
+            group=group,
+            observation=observation,
+            fetch=fetch,
+            hedge_fetch=AsyncMock(),
+            threshold=100,
+            maximum=1,
+        )
+    )
+    await entered.wait()
+    owner.cancel()
+    await asyncio.gather(owner, return_exceptions=True)
+    await hedges.close()
+    await asyncio.gather(*group.tasks, return_exceptions=True)
+    assert not any(not task.done() for task in hedges.originals)

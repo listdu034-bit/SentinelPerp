@@ -342,12 +342,10 @@ class BookRestSampler:
                 record_failure(symbol, error)
                 raise
 
-        async def attempt(symbol, phase, chosen, handoff=None):
+        async def attempt(symbol, phase, chosen):
             phase_first.setdefault(phase, time())
             endpoint = routes[symbol][1]
             observation = RequestTiming(diagnostics, endpoint, chosen)
-            if handoff is not None:
-                observation.on_start = handoff.set
             token = BOOK_REQUEST.set(observation)
             try:
                 try:
@@ -394,8 +392,6 @@ class BookRestSampler:
                             maximum=self.hedge_max if endpoint == "books" else 2,
                         )
                 finally:
-                    if handoff is not None:
-                        handoff.set()
                     BOOK_REQUEST.reset(token)
             except Exception as error:
                 reason = failure_reason(error)
@@ -468,22 +464,13 @@ class BookRestSampler:
                 if time() >= close:
                     break
                 symbol = (work if work else retries["full"]).popleft()
-                handoff = (
-                    asyncio.Event()
-                    if self.hedge_enabled and self.hedge_clients["books-full"]
-                    else None
-                )
                 token = _PREPAID.set((self.full_rest.pacer, close))
                 try:
-                    task = group.create_task(
-                        attempt(symbol, "full", monotonic(), handoff)
-                    )
+                    task = group.create_task(attempt(symbol, "full", monotonic()))
                 finally:
                     _PREPAID.reset(token)
                 inflight["full"].add(task)
                 task.add_done_callback(inflight["full"].discard)
-                if handoff is not None:
-                    await handoff.wait()
                 await asyncio.sleep(0)
 
         try:
@@ -526,30 +513,27 @@ class BookRestSampler:
                             continue
                         phase, queue = choice
                         symbol = queue.popleft()
-                        handoff = (
-                            asyncio.Event()
-                            if self.hedge_enabled and self.hedge_clients["books"]
-                            else None
-                        )
                         token = _PREPAID.set((self.rest.pacer, close))
                         try:
                             task = group.create_task(
-                                attempt(symbol, phase, monotonic(), handoff)
+                                attempt(symbol, phase, monotonic())
                             )
                         finally:
                             _PREPAID.reset(token)
                         inflight[phase].add(task)
                         task.add_done_callback(inflight[phase].discard)
-                        if handoff is not None:
-                            await handoff.wait()
                         await asyncio.sleep(0)
                     # TaskGroup waits only for already-started work, bounded by
                     # close+5s above; no retries/starts are dispatched in the drain.
+                # Preserve the same outer C+5 limit for ignored originals, with
+                # one sweep-level wait rather than per-request joiner tasks.
+                await hedges.drain()
         except TimeoutError:
             reasons["deadline"] += len(pending & set(attempts))
             for symbol in pending & set(attempts):
                 diagnostics.reasons[routes[symbol][1]]["deadline"] += 1
         finally:
+            await hedges.close()
             hedges.finish(pending)
             diagnostics.finished = True
             self.last_endpoint_rate_limits = {
