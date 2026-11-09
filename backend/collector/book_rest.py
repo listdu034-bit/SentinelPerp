@@ -4,12 +4,18 @@ import asyncio
 from collections import Counter, deque
 from contextvars import ContextVar
 from math import ceil, isfinite
-from time import time
+from time import monotonic, time
 from urllib.parse import urlencode
 
 import structlog
 
 from backend.collector.book_depth import band_invalid_reason, book_band_depth
+from backend.collector.diagnostics import (
+    BOOK_REQUEST,
+    BOOK_WRITE,
+    RequestTiming,
+    SweepTimings,
+)
 from backend.storage.models import OrderBookSnapshot, utc_timestamp
 
 log = structlog.get_logger(__name__)
@@ -117,11 +123,14 @@ class BookRestSampler:
         full_rest=None,
         depth_sz=400,
         full_enabled=True,
+        loop_health=None,
     ):
         self.rest, self.symbols, self.publish = rest, symbols, publish
         self.rank = rank
         self.full_rest = full_rest
         self.depth_sz, self.full_enabled = depth_sz, full_enabled
+        self.loop_health = loop_health
+        self.last_diagnostics = SweepTimings(None)
         self.full_choices = {}
         self.last_depth_sources = Counter()
         self.last_uncovered_10 = []
@@ -147,6 +156,7 @@ class BookRestSampler:
             **self.counts,
             "rate_limits": self.rest.pacer.counts["rate_limits"]
             + (self.full_rest.pacer.counts["rate_limits"] if self.full_rest else 0),
+            "diagnostics": self.last_diagnostics.status(),
             "band_invalid": dict(self.band_invalid),
             "last_depth_sources": dict(self.last_depth_sources),
             "not_covered_10bps": list(self.last_uncovered_10),
@@ -212,6 +222,9 @@ class BookRestSampler:
     async def sweep(self, close):
         """Dispatch cold/hot starts before close; drain only in-flight responses."""
         started = time()
+        diagnostics = self.last_diagnostics = SweepTimings(close)
+        if self.loop_health is not None:
+            self.loop_health.active_sweep = diagnostics
         self.band_invalid = Counter()
         self.endpoint_requests = Counter()
         self.endpoint_failures = {"books": Counter(), "books-full": Counter()}
@@ -291,12 +304,18 @@ class BookRestSampler:
             self.observe_depth(symbol, endpoint, size, result, close)
             return event.model_copy(update=result.values)
 
-        async def attempt(symbol, phase):
+        async def attempt(symbol, phase, chosen):
             phase_first.setdefault(phase, time())
+            observation = RequestTiming(diagnostics, routes[symbol][1], chosen)
+            token = BOOK_REQUEST.set(observation)
             try:
-                event = await request(symbol)
+                try:
+                    event = await request(symbol)
+                finally:
+                    BOOK_REQUEST.reset(token)
             except Exception as error:
                 reason = failure_reason(error)
+                diagnostics.reasons[routes[symbol][1]][reason] += 1
                 if reason == "not_reached":
                     return  # Final accounting counts symbols, not expired tickets.
                 reasons[reason] += 1
@@ -311,7 +330,11 @@ class BookRestSampler:
             if event is None:
                 return
             # Persistence errors still terminate the owner, rather than fill gaps.
-            await self.publish(event)
+            token = BOOK_WRITE.set(observation)
+            try:
+                await self.publish(event)
+            finally:
+                BOOK_WRITE.reset(token)
             phase_last[phase] = time()
             pending.remove(symbol)
             self.counts["rows"] += 1
@@ -359,7 +382,7 @@ class BookRestSampler:
                 symbol = (work if work else retries["full"]).popleft()
                 token = _PREPAID.set((self.full_rest.pacer, close))
                 try:
-                    task = group.create_task(attempt(symbol, "full"))
+                    task = group.create_task(attempt(symbol, "full", monotonic()))
                 finally:
                     _PREPAID.reset(token)
                 inflight["full"].add(task)
@@ -408,7 +431,9 @@ class BookRestSampler:
                         symbol = queue.popleft()
                         token = _PREPAID.set((self.rest.pacer, close))
                         try:
-                            task = group.create_task(attempt(symbol, phase))
+                            task = group.create_task(
+                                attempt(symbol, phase, monotonic())
+                            )
                         finally:
                             _PREPAID.reset(token)
                         inflight[phase].add(task)
@@ -418,7 +443,10 @@ class BookRestSampler:
                     # close+5s above; no retries/starts are dispatched in the drain.
         except TimeoutError:
             reasons["deadline"] += len(pending & set(attempts))
+            for symbol in pending & set(attempts):
+                diagnostics.reasons[routes[symbol][1]]["deadline"] += 1
         finally:
+            diagnostics.finished = True
             self.last_endpoint_rate_limits = {
                 "books": self.rest.pacer.counts["rate_limits"] - rate_before["books"],
                 "books-full": (
@@ -432,6 +460,18 @@ class BookRestSampler:
                 p: max(0, phase_last.get(p, time()) - t) for p, t in phase_first.items()
             }
             not_reached = pending - set(attempts)
+            # Keep diagnostic not_reached symbol-based, like the original total.
+            for endpoint in diagnostics.reasons:
+                diagnostics.reasons[endpoint].pop("not_reached", None)
+            for symbol in not_reached:
+                diagnostics.reasons[routes[symbol][1]]["not_reached"] += 1
+            if self.loop_health is not None:
+                expected = self.loop_health.expected
+                if expected is not None:
+                    diagnostics.loop_lag_max = max(
+                        diagnostics.loop_lag_max, monotonic() - expected
+                    )
+                self.loop_health.active_sweep = None
             self.counts["not_reached"] += len(not_reached)
             if ranked and not attempts:
                 self.counts["minutes_missed"] += 1
@@ -444,6 +484,7 @@ class BookRestSampler:
                     "book_sweep_incomplete",
                     close=close,
                     missing=len(pending),
+                    loop_lag_max_seconds=diagnostics.loop_lag_max,
                     failure_reasons=dict(reasons),
                     **self.status(),
                 )

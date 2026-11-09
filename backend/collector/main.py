@@ -74,14 +74,18 @@ async def run() -> None:
             book_tasks = []
             if settings.orderbook_rest_enabled:
                 book_pacer = BookPacer()
-                book_rest = RestClient(settings.okx_rest_url, book_pacer)
+                book_rest = RestClient(
+                    settings.okx_rest_url, book_pacer, observe_http=True
+                )
                 stack.push_async_callback(book_pacer.close)
                 stack.push_async_callback(book_rest.close)
 
                 full_book_rest = None
                 if settings.book_full_enabled:
                     full_book_pacer = BookPacer(interval=1.1)
-                    full_book_rest = RestClient(settings.okx_rest_url, full_book_pacer)
+                    full_book_rest = RestClient(
+                        settings.okx_rest_url, full_book_pacer, observe_http=True
+                    )
                     stack.push_async_callback(full_book_pacer.close)
                     stack.push_async_callback(full_book_rest.close)
 
@@ -105,6 +109,7 @@ async def run() -> None:
                     full_rest=full_book_rest,
                     depth_sz=settings.book_depth_sz,
                     full_enabled=settings.book_full_enabled,
+                    loop_health=wrapper.diagnostics,
                 )
                 book_tasks = [
                     asyncio.create_task(wrapper.book_sampler.run(), name="book-rest"),
@@ -156,6 +161,7 @@ async def run() -> None:
                 asyncio.create_task(discovery.run(), name="discovery"),
                 *completeness.start_tasks(),
                 asyncio.create_task(wrapper.monitor(), name="feed-monitor"),
+                asyncio.create_task(wrapper.diagnostics.run(), name="loop-health"),
                 asyncio.create_task(quality_loop(), name="quality"),
                 asyncio.create_task(stop.wait(), name="shutdown-signal"),
             ]

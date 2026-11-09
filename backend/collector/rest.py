@@ -7,7 +7,10 @@ from contextlib import suppress
 from itertools import count
 from time import monotonic
 
+from aiohttp import TraceConfig
 from cryptofeed.connection import HTTPAsyncConn
+
+from backend.collector.diagnostics import BOOK_REQUEST
 
 
 class RestPacer:
@@ -67,13 +70,32 @@ class OkxError(ValueError):
         super().__init__(f"OKX error {self.code}")
 
 
+class TimedHTTPConn(HTTPAsyncConn):
+    """Retain Cryptofeed read/error behavior; observe aiohttp header completion."""
+
+    async def _open(self):
+        await super()._open()
+        trace = TraceConfig()
+
+        async def headers(session, context, params):
+            observation = BOOK_REQUEST.get()
+            if observation is not None:
+                observation.headers()
+
+        trace.on_request_end.append(headers)
+        trace.freeze()
+        self.conn.trace_configs.append(trace)
+
+
 class RestClient:
     """Use Cryptofeed's HTTP client; all callers share the same pacer."""
 
-    def __init__(self, base_url, pacer):
+    def __init__(self, base_url, pacer, *, observe_http=False):
         self.base_url = base_url.rstrip("/")
         self.pacer = pacer
-        self.http = HTTPAsyncConn("collection-repair")
+        self.http = (TimedHTTPConn if observe_http else HTTPAsyncConn)(
+            "collection-repair"
+        )
 
     async def get(self, path, priority=2, *, timings=None):
         started = monotonic()
@@ -83,9 +105,15 @@ class RestClient:
             if timings is not None:
                 timings["pacer_wait"] = monotonic() - started
         started = monotonic()
+        observation = BOOK_REQUEST.get()
+        if observation is not None:
+            observation.start()
         try:
             async with asyncio.timeout(15):
-                payload = json.loads(await self.http.read(self.base_url + path))
+                raw = await self.http.read(self.base_url + path)
+                if observation is not None:
+                    observation.body()
+                payload = json.loads(raw)
             if str(payload.get("code")) == "50011":
                 self.pacer.backoff()
             if str(payload.get("code", "0")) != "0":
@@ -97,6 +125,10 @@ class RestClient:
                 self.pacer.backoff()
             raise
         finally:
+            if observation is not None and not observation.body_received:
+                observation.sweep.endpoints[observation.endpoint][
+                    "http_incomplete"
+                ].add(monotonic() - observation.started)
             if timings is not None:
                 timings["http"] = monotonic() - started
 

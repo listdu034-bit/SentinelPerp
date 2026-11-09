@@ -23,6 +23,7 @@ from cryptofeed.types import Liquidation as FeedLiquidation
 from pydantic import ValidationError
 
 from backend.collector.deduplication import DeduplicationEngine
+from backend.collector.diagnostics import BOOK_WRITE, LoopHealth, WriteTiming
 from backend.collector.quality_monitor import QualityMonitor
 from backend.config.settings import Settings
 from backend.storage.models import (
@@ -270,6 +271,7 @@ class CryptofeedWrapper:
         self.trade_publish_tails = {}
         self.rest = None
         self.completeness = None
+        self.diagnostics = LoopHealth()
         self.book_sampler = None
         self.mark_index_candles = None
         self.long_short = None
@@ -355,6 +357,7 @@ class CryptofeedWrapper:
         """Report actual public connections and last callback times."""
         handlers = self.feed.connection_handlers if self.feed else []
         return {
+            "loop_health": self.diagnostics.status(),
             "instruments": len(self.symbols),
             "open_connections": sum(bool(c.conn.is_open) for c in handlers),
             "connections": len(handlers),
@@ -394,6 +397,7 @@ class CryptofeedWrapper:
                         if error:
                             log.error("feed_task_failed", error=str(error))
                 await self.setup_feeds(self.symbols)
+            self.diagnostics.snapshot_interval()
             try:
                 async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):
                     await self.redis.connection().set(
@@ -634,17 +638,40 @@ class CryptofeedWrapper:
 
     async def publish_rest_book(self, event) -> None:
         """Use the normal writer and publish latest only after durability."""
-        await self.slots.acquire()
+        observation = BOOK_WRITE.get()
+        write = WriteTiming(observation) if observation is not None else None
+        queue = getattr(self.database, "queue", None)
+        waited = self.slots.locked() or (queue is not None and queue.full())
+        if write is not None and waited:
+            write.sweep.write_waiting[write.endpoint] += 1
+        try:
+            await self.slots.acquire()
+        except BaseException:
+            if write is not None:
+                write.finish()
+            raise
         try:
             await self.quality.check("orderbook", event)
+            if write is not None and not waited and queue is not None and queue.full():
+                write.sweep.write_waiting[write.endpoint] += 1
             durability = await self.database.submit(event)
+            if write is not None:
+                write.admitted()
         except BaseException:
+            if write is not None:
+                write.finish()
             self.slots.release()
             raise
 
         async def finish():
             try:
-                await asyncio.shield(durability)
+                try:
+                    await asyncio.shield(durability)
+                    if write is not None:
+                        write.committed()
+                finally:
+                    if write is not None:
+                        write.finish()
                 self.last_message["orderbook"] = event.receipt_timestamp.timestamp()
                 await self.redis.set_latest("orderbook", event)
             except BaseException as error:
