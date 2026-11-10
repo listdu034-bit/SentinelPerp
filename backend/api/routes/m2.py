@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -13,6 +14,15 @@ from backend.analysis.service import decode_task
 from backend.api.dependencies import Symbol, TimeRange, get_db
 from backend.cases.representation import feature_snapshot
 from backend.features.models import MarketFeature1Min
+from backend.features.rolling import (
+    ROLLING_QUERY,
+    RollingFeature,
+    parse_windows,
+    rolling,
+)
+from backend.features.rolling import (
+    bounds as rolling_bounds,
+)
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -99,6 +109,33 @@ async def features(
         limit,
     )
     return [dict(r) for r in rows]
+
+
+@router.get(
+    "/features/{symbol}/rolling",
+    response_model=list[RollingFeature],
+    response_model_exclude_unset=True,
+)
+async def rolling_features(
+    symbol: Symbol,
+    db: DB,
+    start: AwareDatetime,
+    end: AwareDatetime,
+    windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
+):
+    """Inclusive output range, one symbol, at most 24h; no storage or raw reads."""
+    try:
+        start, end = rolling_bounds(start, end)
+        selected = parse_windows(windows)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    rows = await db.fetch(
+        ROLLING_QUERY, symbol, start - timedelta(minutes=max(selected)), end
+    )
+    result = rolling(rows, selected, start, end)
+    for row in result:
+        row.symbol = symbol
+    return result
 
 
 @router.post("/analysis/create", status_code=202, response_model=AnalysisTask)

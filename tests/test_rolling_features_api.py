@@ -1,0 +1,99 @@
+"""Authenticated read-only rolling route and one range query per request."""
+
+from datetime import timedelta
+
+import pytest
+from test_m2 import api as api_fixture
+from test_rolling_features import SYMBOL, T, history
+
+from backend.api.auth import current_user
+
+api = api_fixture
+
+PATH = f"/api/features/{SYMBOL}/rolling"
+PARAMS = {"start": T.isoformat(), "end": T.isoformat()}
+
+
+def test_default_windows_one_query_and_oldest_endpoint(api):
+    client, db, _ = api
+    db.fetch.return_value = history(4320)
+    # The first output needs the row exactly at start-maxW, not just after it.
+    assert db.fetch.return_value[0]["time"] == T - timedelta(minutes=4320)
+    response = client.get(PATH, params=PARAMS)
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    assert len(rows) == 1
+    assert rows[0]["symbol"] == SYMBOL
+    assert rows[0]["is_final"] is True
+    for label in ("15m", "1h", "6h", "24h", "72h"):
+        assert rows[0][f"trade_status_{label}"] == "VALID"
+        assert rows[0][f"price_change_pct_{label}_status"] == "VALID"
+    assert rows[0]["price_change_pct_72h"] == pytest.approx(
+        (100 / (100 - 4320) - 1) * 100
+    )
+    db.fetch.assert_awaited_once()
+    sql, symbol, lower, upper = db.fetch.call_args.args
+    assert symbol == SYMBOL
+    assert lower == T - timedelta(minutes=4320)
+    assert upper == T
+    assert "time >= $2" in sql and "time <= $3" in sql
+    assert sql.count("SELECT") == 1 and "market_features_1m" in sql
+    assert "ORDER BY time" in sql
+
+
+def test_requested_windows_empty_history_and_inclusive_range(api):
+    client, db, _ = api
+    db.fetch.return_value = []
+    response = client.get(
+        PATH,
+        params=PARAMS
+        | {"end": (T + timedelta(minutes=1)).isoformat(), "windows": "1h,15m,1h"},
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    assert len(rows) == 2
+    assert rows[0]["symbol"] == SYMBOL
+    assert rows[0]["trade_status_15m"] == "MISSING"
+    assert rows[0]["delta_usd_15m"] is None
+    assert "delta_usd_72h" not in rows[0]
+    assert rows[0]["price_change_pct_1h_status"] == "ENDPOINT_MISSING"
+    assert not rows[0]["is_final"]
+    db.fetch.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"end": (T + timedelta(days=1, minutes=1)).isoformat()},
+        {"end": (T - timedelta(minutes=1)).isoformat()},
+        {"start": T.replace(tzinfo=None).isoformat()},
+        {"end": (T + timedelta(seconds=1)).isoformat()},
+        {"windows": ""},
+        {"windows": "5m"},
+        {"windows": "15m,"},
+        {"windows": "15"},
+    ],
+)
+def test_bad_range_or_windows_do_not_query(api, changes):
+    client, db, _ = api
+    assert client.get(PATH, params=PARAMS | changes).status_code == 422
+    db.fetch.assert_not_awaited()
+
+
+def test_exact_24h_range_accepted(api):
+    client, db, _ = api
+    db.fetch.return_value = []
+    response = client.get(
+        PATH,
+        params=PARAMS | {"end": (T + timedelta(days=1)).isoformat(), "windows": "15m"},
+    )
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 1441
+    db.fetch.assert_awaited_once()
+
+
+def test_existing_auth_applies(api):
+    client, db, _ = api
+    del client.app.dependency_overrides[current_user]
+    assert client.get(PATH, params=PARAMS).status_code == 401
+    db.fetch.assert_not_awaited()
