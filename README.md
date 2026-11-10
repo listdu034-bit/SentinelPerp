@@ -192,4 +192,4 @@ Claude 支持分析，案例向量和机会扫描需要 OpenAI 协议的 Embeddi
 
 Collector latency, liquidation identity, feature revisions and the required queue migration: [operational notes](docs/COLLECTOR_LATENCY.md).
 
-分钟数据核心层的定义、计算时机、质量限制与设计状态见 [市场特征文档](docs/MARKET_FEATURES.md)。已实现基础分钟特征与迟到修订；收盘盘口对齐、10 bps OBI、标记价/指数价基差和完整分阶段案例待实现。验收目标为收线后约 7 分钟内定稿、与基础数据核对一致、每分钟每个合约一行；5 秒仅作监控参考。当前范围只有 OKX USDT 永续合约，合约数量由 OKX 目录动态决定；现货暂不采集，不设排期，等永续合约数据整理好后再评估。
+分钟数据核心层的定义、计算时机、质量限制与设计状态见 [市场特征文档](docs/MARKET_FEATURES.md)。基础分钟特征与迟到修订已实现；收盘前 REST 盘口、多空账户比、10 bps OBI、同分钟已确认 mark/index K线基差均已实现、已部署（Collector a022fe7，API/Features 7305f9b，生产观测（2026-11-10，架构审查））。±5/25 bps 仅在盘口原始行保存，特征待实现；50 bps 尚未采集，完整分阶段案例待实现；hedge 已在代码中，默认 false、生产关闭。验收目标为收线后约 7 分钟内定稿、与基础数据核对一致、每分钟每个合约一行；5 秒仅作监控参考。当前范围只有 OKX USDT 永续合约，合约数量由 OKX 目录动态决定；现货暂不采集，不设排期，等永续合约数据整理好后再评估。

@@ -1,6 +1,6 @@
 # market_features_1m 核心定义
 
-本文用 **已实现 / 待实现** 标注能力状态：已实现须有代码依据；待实现是确认的设计约束，不能当作上线能力。暂不采集的字段只保留定义，不纳入当前范围。基础功能存在不代表全部清洗原则已满足，具体差距见[状态对照表](#状态对照表)。
+本文用 **已实现 / 已部署 / 待实现** 标注能力状态：已实现 = 在代码中；已部署 = 架构审查核对生产镜像的部署清单；待实现 = 不在代码中，不能当作上线能力。暂不采集的字段只保留定义，不纳入当前范围。基础功能存在不代表全部清洗原则已满足，具体差距见[状态对照表](#状态对照表)。
 
 采集范围、现有表字段缺口和存储策略见 [OKX 采集清单与清洗规范](DATA_ARCHITECTURE.md#okx-采集清单与清洗规范)。
 
@@ -10,7 +10,10 @@
 
 `market_features_1m` 是项目的核心数据层，也是 **1 分钟市场特征数据层**：把 OKX 采集到的 Trade、OI、Funding、L2 OrderBook、Liquidation、K 线等不同频率、不同格式的已保存基础数据，经过清洗、标准化、时间对齐和特征计算，形成**每个永续合约、每分钟一条可用于市场研究的特征记录**。它不只是清洗原始数据，还负责计算市场特征。
 
-**已实现：** 基础分钟计算与按 `(time, symbol)` 保存。它不是交易所直接提供的表，也不只是每分钟最后一个数值。`10:00` 行描述 `[10:00:00, 10:01:00)` 的成交活动，以及按规定时间点对齐的其他市场状态。本任务的逐来源状态与质量区分**已实现（代码待部署）**；收盘前 REST 盘口已于2026-11-07部署（96d24da）；采集起点、K 线缺口与任务预算也会影响覆盖，不能宣称每分钟已经无缺口。
+**已实现：** 基础分钟计算与按 `(time, symbol)` 保存。它不是交易所直接提供的表，也不只是每分钟最后一个数值。`10:00` 行描述 `[10:00:00, 10:01:00)` 的成交活动，以及按规定时间点对齐的其他市场状态。逐来源状态与质量区分**已实现、已部署**；收盘前 REST 盘口已于2026-11-07部署（96d24da）；采集起点、K 线缺口与任务预算也会影响覆盖，不能宣称每分钟已经无缺口。
+
+
+部署基线（2026-11-10，部署状态由架构审查核对生产镜像）：Collector 为 `a022fe7`，API/Features 为 `7305f9b`。收盘前 REST 盘口（96d24da）、多空比采集（5512582）、±5/10/25bps 原始带深度（ef59268）、sweep 诊断（f20f10e）、锚定 pacer（a022fe7）均已部署；多空比特征（d93a8da）、基差（c0b14f3）和 10bps OBI（7305f9b）均已部署。hedge 已实现并随 Collector 镜像部署，但默认 false、生产关闭。生产观测（2026-11-10，架构审查）：部署后 19 小时盘口行丢失率 0.03%；此观测不代表零缺口或最终特征行已完成验收。
 
 ## 七类数据
 
@@ -18,9 +21,9 @@
 |---|---|---|
 | 价格与成交量 | OHLC、Volume、Spot Price、Perp Price | 判断价格变化、成交活跃程度；OHLC 与合约成交量**已实现**，来自 `candles`。Perp Price 对应永续 K 线价格，不另设现有模型字段；Spot Price 定义为对应现货价格，**暂不采集** |
 | Trade / Order Flow | Buy/Sell Notional、Delta、CVD、Trade Count | 判断主动买卖压力；基础计算**已实现**，按独立K线总量判断分钟覆盖**已实现**；CVD跨缺口可靠性仍待实现 |
-| Open Interest / 多空比 | OI、OI USD、OI Delta、OI Change %、全体/大户账户多空比 | 观察未平仓合约规模变化；基础计算**已实现**，STALE 标记**已实现**，连续有效分钟约束**待实现**；多空比为 P0 核心信号，采集/原始存储已部署（5512582）；分钟可用时间as-of及特征字段已实现、未部署 |
-| Funding / Basis | Funding Rate、Basis、Basis bps | 费率观测**已实现**；早期定义用于观察永续与现货偏离，`Basis = 永续价格 - 现货价格`、`Basis bps = Basis / 现货价格 × 10000` **暂不采集**。当前范围改用标记价/指数价 `basis_mark_index_bps`，特征**待实现** |
-| L2 OrderBook | Bid/Ask Depth、OBI、Spread | 衡量盘口流动性和不平衡；前 10 档字段及收盘前 REST 采样**已实现**（2026-11-07已部署，96d24da），`obi_10bps` **待实现** |
+| Open Interest / 多空比 | OI、OI USD、OI Delta、OI Change %、全体/大户账户多空比 | 观察未平仓合约规模变化；基础计算**已实现**，STALE 标记**已实现**，连续有效分钟约束**待实现**；多空比为 P0 核心信号，采集/原始存储已部署（5512582）；分钟可用时间as-of及特征字段**已实现、已部署**（d93a8da） |
+| Funding / Basis | Funding Rate、Basis、Basis bps | 费率观测**已实现**；早期定义用于观察永续与现货偏离，`Basis = 永续价格 - 现货价格`、`Basis bps = Basis / 现货价格 × 10000` **暂不采集**。当前范围改用标记价/指数价 `basis_mark_index_bps`，特征**已实现、已部署**（c0b14f3） |
+| L2 OrderBook | Bid/Ask Depth、OBI、Spread | 衡量盘口流动性和不平衡；前 10 档字段及收盘前 REST 采样**已实现**（2026-11-07已部署，96d24da），`obi_10bps` 及双侧 10bps USD 深度、状态**已实现、已部署**（7305f9b）；±5/25bps 仅存于盘口原始行，特征待实现；50bps 未采集 |
 | Liquidation | Long/Short Liquidation USD、Count、Imbalance | 观察公开可见的强制平仓事件；有观测时的汇总和 OBSERVED/NONE_OBSERVED **已实现**；公共频道无法证明真零或中断 |
 | 数据质量 | Coverage、Quality、Age、Final、Revision | 判断特征是否可信；字段和公式**已实现**，五来源覆盖、质量分及逐来源状态**已实现**；缺心跳和CVD跨缺口状态仍待实现 |
 
@@ -37,7 +40,7 @@ is_final=true | revision_count=1
 
 ## 清洗流程
 
-下图为目标流程；每一步的当前完成情况单独标注，输出中的book/OI/funding来源时间**已实现**，计算版本仍**待实现**。
+下图为目标流程；每一步的当前完成情况单独标注，输出中的book/OI/funding及多空比来源时间**已实现**，计算版本仍**待实现**。
 
 ```text
 OKX 原始数据
@@ -54,7 +57,7 @@ market_features_1m：分钟特征 + 来源时间 + 数据质量 + 版本信息
 ```
 
 - **已实现：** 采集适配与 Schema 校验、事件标识去重、延迟和乱序监控；按事件时间查询分钟成交、as-of 状态查询及基础派生计算。依据：`backend/collector/cryptofeed_wrapper.py`、`backend/collector/quality_monitor.py`、`backend/storage/models.py`、`backend/features/calculator.py`。
-- **待实现：** 连续有效分钟 OI 变化、严格同瞬间收盘盘口（当前为收盘前分阶段采样）、基差特征、其他来源时间及计算版本。现有质量日志与来源位不能替代这些能力。
+- **待实现：** 连续有效分钟 OI 变化、严格同瞬间收盘盘口（当前为收盘前分阶段采样）、其他来源时间及计算版本。现有质量日志与来源位不能替代这些能力。
 
 ## 各类数据的清洗规则
 
@@ -76,7 +79,7 @@ OI 是周期性状态快照，分钟内不能相加。**已实现：** 统一合
 
 **已实现：** OI来源距收盘超过60秒标STALE，当前OI及其派生值为NULL，oi_time保留候选来源时间；5分钟回看不变，无候选为MISSING。**待实现：** 仅用**连续有效分钟**计算 `OI Delta = OI_t - OI_{t-1}`、`OI Change % = (OI_t - OI_{t-1}) / OI_{t-1} × 100%`。前值为上一分钟边界前 5 分钟内最新观测，不保证来自连续有效分钟。
 
-**OI 增加不能直接判定为新增多头，每张未平仓合约同时存在多头和空头。** 当前 `oi_direction` 联合价格变化输出 `long_build`、`short_build` 等标签，这与上述解释原则存在语义冲突，**待实现（冲突待评估）**；本文不自行决定删除、改名或重新解释标签。
+**OI 增加不能直接判定为新增多头，每张未平仓合约同时存在多头和空头。** 当前 `oi_direction` 联合价格变化输出 `long_build`、`short_build` 等标签**已实现**，这与上述解释原则存在语义冲突，冲突处理**待实现（待评估）**；本文不自行决定删除、改名或重新解释标签。
 
 ### 多空账户比
 
@@ -84,7 +87,7 @@ OI 是周期性状态快照，分钟内不能相加。**已实现：** 统一合
 
 2026-11-07已完成20分53秒连续观测：4个新槽的24个品种/metric记录首次出现晚于ts 7.882至39.454秒，同ts累计219次改值。完整证据与全合约实盘数据见[LONG_SHORT.md](LONG_SHORT.md)。连续观测发现ts对应时间槽内反复改值且可能在ts+300秒后修订，因此不能把ts称为“该值已知的时刻”，也不能将首次写入值称为最终5分钟bar。表保留真实ts和实际receipt_timestamp；相对近期槽缓存末值改变时新增版本，同值跳过；重启缓存空时新receipt同值重插无害，不加比值查询。恢复补回的历史值只有补回时才被本系统看到。
 
-**已实现，未部署：** account_ls_ratio/top_account_ls_ratio、account_ls_status/top_account_ls_status、account_ls_time/top_account_ls_time。每metric在同一repeatable-read事务中，取period=5m、ts<=close、ts>close−30分钟、receipt_timestamp<=close的候选，先取最大ts，再取该槽最大receipt；两个metric共一条DISTINCT ON查询。receipt晚于close的首次值或修订一律排除。source time字段保存槽ts，不保存receipt。
+**已实现、已部署（d93a8da）：** account_ls_ratio/top_account_ls_ratio、account_ls_status/top_account_ls_status、account_ls_time/top_account_ls_time。每metric在同一repeatable-read事务中，取period=5m、ts<=close、ts>close−30分钟、receipt_timestamp<=close的候选，先取最大ts，再取该槽最大receipt；两个metric共一条DISTINCT ON查询。receipt晚于close的首次值或修订一律排除。source time字段保存槽ts，不保存receipt。
 
 来源年龄close−ts<=600秒为VALID；>600秒为STALE、值NULL但保留ts；30分钟内没有已知候选为MISSING、值与时间均NULL。600秒来自生产已知槽年龄约60–485秒，留出发布与轮询余量。历史NULL状态为未评估，不做回填；原有coverage/quality/source_flags/age_seconds仍只计五个分钟来源，完全不变。精确定稿界限、迁移/旧API回退及验证见[LONG_SHORT.md](LONG_SHORT.md)。无basis、mark/index或前端变更。
 
@@ -94,15 +97,15 @@ OI 是周期性状态快照，分钟内不能相加。**已实现：** 统一合
 
 资金费率不能相加，也不能按分钟平均后冒充结算费率；当前观测不得直接当作实际结算费率。
 
-**已实现：** 标记价、指数价基础采样及各自来源时间。当前基差定义为 `basis_mark_index_bps = (标记价格 - 指数价格) / 指数价格 × 10000`，特征及两价格时间差检查**待实现**；不能用最新价格对很久以前的价格。Spot Price 和永续减现货基差**暂不采集**，不能与标记价/指数价基差混在同一字段。
+**已实现：** 标记价、指数价基础采样及各自来源时间。当前基差定义为 `basis_mark_index_bps = (标记价格 - 指数价格) / 指数价格 × 10000`，特征**已实现、已部署**（c0b14f3）：使用同 symbol、同分钟已确认 mark/index K 线收盘价，不用旧采样价配对；缺任一源为 MISSING，任一源存在修订标记为 INVALID。旧采样价配对时差阈值不属于当前实现，不能用最新价格对很久以前的价格。Spot Price 和永续减现货基差**暂不采集**，不能与标记价/指数价基差混在同一字段。
 
 ### L2 OrderBook
 
-**已实现（preclose）：** 每个UTC收盘C之前，通过REST请求20档盘口，关闭WS books；C−24秒开始冷阶段，低成交额先采；C−2.5秒固定开始Top20热阶段，BTC/ETH先请求。采用66.7ms（15/s，官方40/2秒IP限额的75%）启动预算、一个会话和原排名来源。book_timestamp>C的响应拒绝；已在途响应可在C+5秒内返回，只要来源ts<=C。每品种每分钟一行，time=C−1微秒，book_timestamp保留真实ts，旧/回退WS行为NULL。**一分钟行只保存不晚于该分钟收盘的状态，禁止look-ahead。** 详见[BOOK_REST_CLOSE.md](BOOK_REST_CLOSE.md)。
+**已实现（preclose）：** 每个UTC收盘C之前，通过REST请求盘口（普通端点默认400档；覆盖不足时使用独立full路由），关闭WS books；C−24秒开始冷阶段，低成交额先采；C−2.5秒固定开始Top20热阶段，BTC/ETH先请求。采用66.7ms（15/s，官方40/2秒IP限额的75%）名义启动预算、独立端点会话和原排名来源。book_timestamp>C的响应拒绝；已在途响应可在C+5秒内返回，只要来源ts<=C。每品种每分钟一行，time=C−1微秒，book_timestamp保留真实ts，旧/回退WS行为NULL。**一分钟行只保存不晚于该分钟收盘的状态，禁止look-ahead。** 详见[BOOK_REST_CLOSE.md](BOOK_REST_CLOSE.md)。
 
 失败最多重试一次且必须在C前发出；截止未到达的品种记not_reached，不写行，不沿用上一轮。计算器中：新REST行仅接受目标分钟，历史NULL行仍保留旧两分钟回看以保持重算兼容。缺失盘口字段为NULL。book_time=coalesce(book_timestamp,time)，距收盘超过30秒标STALE，仍保留盘口值但不计有效覆盖；这是24秒冷阶段提前量加余量。冷/热都是收盘前已知观测，receipt−book_timestamp用于既有质量检查；不是严格同一瞬间的所有品种同步状态。
 
-基础校验保持非空、排序、唯一、非交叉及有限正档位。前10档深度、spread和OBI公式不变，分母为零返回NULL。5/10/25/50bps深度及obi_10bps、盘口序列INVALID和旧WS序列恢复仍待实现；book_status的VALID/STALE/MISSING已实现；默认20档的范围限制不变。
+基础校验保持非空、排序、唯一、非交叉及有限正档位。前10档深度、spread和OBI公式不变，分母为零返回NULL。±5/10/25bps原始带深度**已实现、已部署**（ef59268）；10bps USD深度、obi_10bps及其状态**已实现、已部署**（7305f9b）；±5/25bps特征、50bps采集、盘口序列INVALID和旧WS序列恢复仍待实现；book_status的VALID/STALE/MISSING已实现；普通端点默认400档，旧前20档保存与前10档特征口径不变；带覆盖不足不得视为完整带深度。
 
 
 ### Liquidation
@@ -154,7 +157,7 @@ age_seconds仍取所见来源的最大年龄（整秒、下限0；全缺失默�
 
 **已实现（复用基础 K 线）：** K 线是特征的一部分，不需要另建一套 K 线。
 
-一分钟行记录每分钟的状态与变化；OI、Funding、多空比等信号的变化应跨滚动窗口，并相对各自基准水平（base rate）解读。基础分钟记录已实现，多空比接入及完整跨窗口信号分析待实现。
+一分钟行记录每分钟的状态与变化；OI、Funding、多空比等信号的变化应跨滚动窗口，并相对各自基准水平（base rate）解读。基础分钟记录已实现，多空比接入**已实现、已部署**（d93a8da），完整跨窗口信号分析待实现。
 
 ## 四层职责
 
@@ -176,34 +179,37 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 
 | 设计点 | 状态 | 核对位置（相对仓库根目录） |
 |---|---|---|
-| 分钟 OHLC、主动买卖、日内 CVD、OI、费率、爆仓 | **已实现**；限制见上表 | `backend/features/calculator.py:18-175`、`:182-260` |
-| 初版、定稿、迟到修订 | **已实现** | `backend/features/runtime.py:114-190`；`backend/features/calculator.py:262-278`；`backend/features/invalidation.py` |
-| 前 10 档 OBI | **已实现** | `backend/features/calculator.py:141-157` |
-| 盘口对齐收盘 | **已实现，2026-11-07已部署96d24da**；收盘前分阶段观测，新REST行来源不晚于收盘且目标分钟内选取；历史 NULL 行保留旧回看 | `backend/features/calculator.py:213-227` |
-| 5/10/25/50 bps 深度及 `obi_10bps` | **待实现**：10 bps 是其中之一；默认 20 档不足以覆盖所提供 BTC/ETH 样本的 10 bps，需更深盘口并测成本 | `backend/features/models.py:38-41` 仅有前 10 档字段 |
-| `basis_mark_index_bps` | **待实现** | `backend/features/models.py` 无该字段；`backend/collector/completeness.py:39-101` 为基础采样 |
-| 各来源时间字段 | **已实现**book_time/oi_time/funding_time；其他来源及计算版本未扩展 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| 计算版本 | **待实现（分钟行）**；案例表示版本不能代替计算版本 | `backend/features/models.py`；`backend/cases/representation.py:8` |
-| 质量分有区分度 | **已实现**：五来源可靠覆盖比例，异常日志乘0.8；有界实数样本重算见SOURCE_STATUS.md | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| 按分钟批量计算（一次查询算完同一分钟所有合约） | **待实现**：当前按合约、按分钟查询是主要计算成本；据 2026-11-05 隔离环境重启样本实测，一轮 2550 次计算约执行 25500 条 SQL。应优化查询模式，因此不需要迁移 Polars | `backend/features/runtime.py` 的逐合约调用；`backend/features/calculator.py:182-260` 的来源查询 |
-| CVD 缺失分钟标记 | **待实现** | `backend/features/calculator.py` 累加分钟成交汇总；未覆盖日期回退原始成交 |
-| Squeeze | **待实现** | `backend/features/models.py` 无相关输出字段 |
-| 流动性评分 | **待实现** | `backend/features/models.py` 无 `liquidity_score` |
-| 资金费率分位数 | **待实现** | `backend/features/models.py` 仅费率与趋势 |
-| 滚动特征 | 60 分钟波动率**已实现**；上述多窗口研究指标**待实现** | `backend/features/calculator.py:81-89`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
-| 案例 PRE / TRIGGER / EVENT / POST | **待实现**；当前窗口快照与案例服务**已实现** | `backend/cases/representation.py`、`backend/cases/service.py` |
-| Composite State | **待实现**；已有相似检索不等于复合状态 | `backend/opportunities/service.py`、`backend/features/models.py` |
-| 各来源状态（VALID / MISSING / STALE / INVALID） | **已实现**本任务逐来源状态，历史NULL为未评估；book序列INVALID仍待实现 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| 无成交与采集中断区分 | **已实现**K线核对的ZERO/MISSING/UNKNOWN；不提供中断原因证明 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| 无爆仓与采集缺失区分 | **已实现**OBSERVED/NONE_OBSERVED，不能证明真零或中断，不计覆盖 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| OI 新鲜度与连续有效分钟变化 | **已实现**60秒STALE并置NULL；**待实现**连续有效分钟变化，前值算法不变 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| Funding / 盘口新鲜度与序列状态 | **已实现**funding120秒、book30秒状态；STALE书值保留，funding置NULL；book序列INVALID仍待实现 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| oi_direction 解释 | **待实现（冲突待评估）**：已输出 long_build、short_build 等标签，不能直接解释为新增多头/空头 | `backend/features/calculator.py:113-130` |
-| 机会发现质量过滤有效性 | **已实现**来源变化影响平均quality；历史/新公式混合、案例表示版本与阈值校准需后续评估 | `backend/features/calculator.py`；`docs/SOURCE_STATUS.md` |
-| 基差价格时间差校验 | **待实现**：基础表已有两价格来源时间，尚无分钟基差和配对时差校验 | `backend/storage/models.py:64-71`；`backend/collector/completeness.py:78-103` |
-| 合约规格版本化 | **待实现**：无持久化历史规格；当前 contractSize 用于历史回算，存在单位解释风险 | `backend/features/runtime.py:51` |
-| 多空账户比（全体 / 大户） | 采集已于5512582部署；六个分钟特征字段、receipt as-of及600秒STALE **已实现、未部署**；五来源质量口径不变 | `backend/features/calculator.py`；`scripts/migrate_long_short_features.sql`；`docs/LONG_SHORT.md` |
-| OI 多口径 | **待实现**：基础表仅 open_interest，缺交易所 oiCcy、oiUsd 与原始单位 | `backend/storage/models.py:80-83`；`scripts/init_db.sql:29-35` |
-| Funding 结算字段 | **待实现**：仅 funding_rate、next_funding_time，缺独立结算时间、费率类型、结算状态及公式字段；其他可用字段待核对 | `backend/storage/models.py:73-77`；`backend/collector/cryptofeed_wrapper.py:498-514` |
+| 分钟 OHLC、主动买卖、日内 CVD、OI、费率、爆仓 | **已实现、已部署**；限制见上表 | `backend/features/calculator.py:102`；`backend/features/calculator.py:154`；`backend/features/calculator.py:177`；`backend/features/calculator.py:202`；`backend/features/calculator.py:231`；`backend/features/calculator.py:253` |
+| 初版、定稿、迟到修订 | **已实现、已部署**；final 仍可修订 | `backend/features/runtime.py:172`；`backend/features/calculator.py:309`；`backend/features/invalidation.py:49` |
+| 前 10 档 OBI | **已实现、已部署** | `backend/features/calculator.py:240` |
+| 盘口对齐收盘 | **已实现、已部署**（96d24da）；收盘前分阶段观测，非所有品种同瞬间；历史 NULL 行保留旧回看 | `backend/collector/book_rest.py:287`；`backend/features/calculator.py:403` |
+| 5/10/25/50 bps 深度及 `obi_10bps` | ±5/10/25bps 原始深度**已实现、已部署**（ef59268）；10bps 双侧 USD 深度、OBI、状态**已实现、已部署**（7305f9b）；±5/25bps 特征、50bps 采集**待实现** | `backend/collector/book_depth.py:13`；`backend/storage/models.py:130`；`backend/features/calculator.py:63`；`backend/features/models.py:43` |
+| `basis_mark_index_bps` | **已实现、已部署**（c0b14f3）；同分钟已确认 mark/index 收盘价；部署前历史回填待决策 | `backend/features/calculator.py:14`；`backend/features/calculator.py:275`；`backend/features/calculator.py:400`；`backend/features/models.py:73` |
+| 各来源时间字段 | **已实现**book_time/oi_time/funding_time、account_ls_time/top_account_ls_time；basis按分钟键对齐；其他来源时间及计算版本未扩展 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| 计算版本 | **待实现（分钟行）**；案例表示版本不能代替计算版本 | `backend/features/models.py:10`；`backend/cases/representation.py:8` |
+| 质量分有区分度 | **已实现**：五来源可靠覆盖比例，异常日志乘0.8；有界实数样本重算见SOURCE_STATUS.md | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| 按分钟批量计算（一次查询算完同一分钟所有合约） | **待实现**：当前按合约、按分钟查询是主要计算成本；据 2026-11-05 隔离环境重启样本实测，一轮 2550 次计算约执行 25500 条 SQL。应优化查询模式，因此不需要迁移 Polars | `backend/features/runtime.py:302` 的逐合约调用；`backend/features/calculator.py:347` 的来源查询 |
+| CVD 缺失分钟标记 | **待实现** | `backend/features/calculator.py:102` 累加分钟成交汇总；未覆盖日期回退原始成交 |
+| Squeeze | **待实现** | `backend/features/models.py:10` 无相关输出字段 |
+| 流动性评分 | **待实现** | `backend/features/models.py:10` 无 `liquidity_score` |
+| 资金费率分位数 | **待实现** | `backend/features/models.py:10` 仅费率与趋势 |
+| 滚动特征 | 60 分钟波动率**已实现**；上述多窗口研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
+| 案例 PRE / TRIGGER / EVENT / POST | **待实现**；当前窗口快照与案例服务**已实现** | `backend/cases/representation.py:26`、`backend/cases/service.py:61` |
+| Composite State | **待实现**；已有相似检索不等于复合状态 | `backend/opportunities/service.py:13`、`backend/features/models.py:10` |
+| 各来源状态（VALID / MISSING / STALE / INVALID） | **已实现**逐来源状态，历史NULL为未评估；book序列INVALID仍待实现 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| 无成交与采集中断区分 | **已实现**K线核对的ZERO/MISSING/UNKNOWN；不提供中断原因证明 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| 无爆仓与采集缺失区分 | **已实现**OBSERVED/NONE_OBSERVED，不能证明真零或中断，不计覆盖 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| OI 新鲜度与连续有效分钟变化 | **已实现**60秒STALE并置NULL；**待实现**连续有效分钟变化，前值算法不变 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| Funding / 盘口新鲜度与序列状态 | **已实现**funding120秒、book30秒状态；STALE书值保留，funding置NULL；book序列INVALID仍待实现 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| oi_direction 解释 | 标签输出**已实现、已部署**；语义冲突的处理**待实现（待评估）**，不能直接解释为新增多头/空头 | `backend/features/calculator.py:202` |
+| 机会发现质量过滤有效性 | **已实现**来源变化影响平均quality；历史/新公式混合、案例表示版本与阈值校准需后续评估 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
+| 基差价格时间差校验 | **已实现、已部署**同分钟键约束与修订检查；当前不是旧采样价时差阈值方案 | `backend/features/calculator.py:14`；`backend/features/calculator.py:275`；`backend/features/calculator.py:400` |
+| 合约规格版本化 | **待实现**：无持久化历史规格；当前 contractSize 用于历史回算，存在单位解释风险 | `backend/features/runtime.py:42` |
+| 多空账户比（全体 / 大户） | 采集**已实现、已部署**（5512582）；六个分钟字段、receipt as-of、600秒STALE **已实现、已部署**（d93a8da）；五来源质量口径不变 | `backend/storage/models.py:156`；`backend/features/calculator.py:263`；`backend/features/calculator.py:389`；`backend/features/models.py:67` |
+| OI 多口径 | **待实现**：缺交易所 oiCcy、oiUsd 与原始单位 | `backend/storage/models.py:107` |
+| Funding 结算字段 | **待实现**：仅 funding_rate、next_funding_time，缺独立结算时间、费率类型、结算状态及公式字段 | `backend/storage/models.py:100` |
+| 锚定 pacer 与 sweep 诊断 | **已实现、已部署**（a022fe7 / f20f10e）；最多0.2秒追赶，books滚动2秒最多32次 | `backend/collector/book_rest.py:42`；`backend/collector/book_rest.py:218` |
+| 盘口 hedge | **已实现**（96a2fb5、413e398）；随 Collector 镜像**已部署但生产关闭**，默认false | `backend/collector/book_hedge.py:31`；`backend/config/settings.py:95` |
+| 部署前 basis / obi 历史回填 | 尚未执行，是否回填待决策；不能把旧行NULL当作缺失状态 | `backend/features/models.py:46`；`backend/features/models.py:76` |
 
 旧示例代码、Python 模型、SQL、API、前端组件和分阶段路线图已删除，历史版本保留于 git `cd2843a`。

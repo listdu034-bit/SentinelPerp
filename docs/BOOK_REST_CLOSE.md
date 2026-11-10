@@ -1,8 +1,8 @@
 # 分钟收盘前的 REST 盘口（preclose）
 
-当前实现尚未部署。live2 的收盘后方案曾通过技术验收，但会把收盘后的状态标成前一分钟，
+当前实现已部署：收盘前REST采样96d24da，Collector当前为a022fe7（2026-11-10，架构审查生产观测）。live2 的收盘后方案曾通过技术验收，但会把收盘后的状态标成前一分钟，
 用于预测/回测会产生 look-ahead，现已被本方案取代。本文末尾保留的旧验收仅是历史，
-不代表当前调度规则。生产服务和密钥未修改，代码未提交。
+不代表当前调度规则。生产观测（2026-11-10，架构审查）：a022fe7部署后19小时盘口行丢失率0.03%，不代表零缺口或最终特征验收通过。
 
 ## 时间与接受规则
 
@@ -34,7 +34,7 @@ BookPacer.reserve() 只预约；HTTP调用经 acquire() 消费该task自己的 p
 backoff()及cooldown_until不变。观察到新cooldown后，两个计划均至少从冷却结束
 重新开始，冷却前的欠账不回补；发送窗口历史不清空，即使短冷却也不能绕过32上限。
 books-full 同一个类使用1.1s间隔及同样的0.2s上限；普通books和full分别独立预算。
-BOOK_HEDGE_ENABLED 当前默认false（settings和.env.example），本次上线先只测pacer；
+BOOK_HEDGE_ENABLED 当前默认false（settings和.env.example），生产已部署pacer且hedge关闭；
 开启hedge是后续独立步骤；部署时需确认已有.env未显式覆盖为true。保持24s/2.5s、HOT_COUNT=20、每阶段MAX_IN_FLIGHT=16、
 C+5 drain及15s timeout不变，修复/蜡烛的5/s预算不变。
 
@@ -109,12 +109,12 @@ collector:status缓存TTL120秒，API缓存30秒，状态序列化/Redis异常�
 发布仅替换单collector，不并跑新旧writer；其余repair/backfill独立开关遵守既有文档。
 回退只需ORDERBOOK_REST_ENABLED=false并重启单collector；保留列，不DROP或删旧行。
 
-## 本轮验收
+## 历史验收计划（2026-11-07，结果见下一节）
 
 先在一次性低配额栈运行完整pytest零跳过，再运行ruff check、ruff format --check、
 git diff --check，清理后才允许创建live3栈。live3遵守live2相同配额、30秒生产lag与
 任何限流即停、导出先于分析、分析失败保留数据、30分钟硬上限、最后down -v。
-报告和原始导出置于gitignored data/book-rest-live3/。结果完成后补记，当前不宣称已验证。
+报告和原始导出置于gitignored data/book-rest-live3/。以下结果为当轮历史验证；当前部署状态见本文开头。
 
 ## Preclose本轮结果（2026-11-07）
 

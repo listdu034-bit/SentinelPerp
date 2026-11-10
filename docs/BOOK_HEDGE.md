@@ -1,5 +1,7 @@
 # 盘口请求 hedge
 
+状态：已实现（96a2fb5、413e398），随Collector a022fe7镜像已部署；BOOK_HEDGE_ENABLED默认false，生产关闭（2026-11-10，架构审查生产观测）。
+
 仅在原请求实际进入 HTTP read 后，超过阈值仍未收到响应头，且原请求尚未结束时，
 尝试发一个同 symbol、同端点、同 sz 的 replacement。已收到 headers 但 body 慢
 不触发 hedge。先通过原有模型及 book_timestamp<=C 校验的响应获胜；只获胜者

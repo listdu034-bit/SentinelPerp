@@ -1,6 +1,6 @@
 # 多空账户比：采集与原始存储
 
-采集已于main 5512582部署。以下采集与实盘记录保留历史证据；新增分钟特征代码已实现、未部署，见末节。没有修改WS、book或repair的行为。新增owner只在collector生命周期内启动/取消，LONG_SHORT_ENABLED默认true，生产取值由用户决定。
+采集已于main 5512582部署。以下采集与实盘记录保留历史证据；分钟特征已实现、已部署（d93a8da；API/Features为7305f9b；生产观测（2026-11-10，架构审查）），见末节。没有修改WS、book或repair的行为。新增owner只在collector生命周期内启动/取消，LONG_SHORT_ENABLED默认true，生产取值由用户决定。
 
 ## 接口与原始值
 
@@ -106,7 +106,7 @@ LIMIT 1;
 Review1完整pytest：453 passed，零跳过，201.09秒。新增单测覆盖同值跳过、改值/改回各留版本、重启重插、缓存淘汰和提交失败不更新缓存；真实DB测试覆盖同槽多版本、receipt截止边界、重启同值新receipt插入及原功能。ruff check、format --check（104个文件）和git diff --check通过。一次性DB/Redis已down -v，项目ps和卷列表为空。证据在data/long-short/review1/；没有生产操作、实盘或提交。
 
 
-## 分钟特征（feat/long-short-features，代码已实现、未部署）
+## 分钟特征（已实现、已部署，d93a8da）
 
 新增六个nullable列：account_ls_ratio、top_account_ls_ratio（double precision），account_ls_status、top_account_ls_status（VALID/STALE/MISSING文本），account_ls_time、top_account_ls_time（timestamptz，保存来源槽ts）。历史状态NULL表示尚未评估，不是MISSING；此次不做历史回填。共用MarketFeature1Min响应模型，已有feature API自动暴露，旧行缺列或NULL可反序列化。没有前端、basis或mark/index变更。
 
