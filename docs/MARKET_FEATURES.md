@@ -157,11 +157,11 @@ age_seconds仍取所见来源的最大年龄（整秒、下限0；全缺失默�
 
 **已实现（复用基础 K 线）：** K 线是特征的一部分，不需要另建一套 K 线。
 
-一分钟行记录每分钟的状态与变化；OI、Funding、多空比等信号的变化应跨滚动窗口，并相对各自基准水平（base rate）解读。基础分钟记录已实现，多空比接入**已实现、已部署**（d93a8da），第一步滚动层已实现、未部署；完整跨窗口信号分析待实现。
+一分钟行记录每分钟的状态与变化；OI、Funding、多空比等信号的变化应跨滚动窗口，并相对各自基准水平（base rate）解读。基础分钟记录已实现，多空比接入**已实现、已部署**（d93a8da），第一步滚动层已实现、已部署（2026-11-10，99eee86）；完整跨窗口信号分析待实现。
 
 ## 滚动特征层（第一步，按读计算）
 
-**已实现，未部署：** `GET /api/features/{symbol}/rolling?start=&end=&windows=15m,1h,6h,24h,72h`。
+**已实现、已部署（2026-11-10，99eee86）：** `GET /api/features/{symbol}/rolling?start=&end=&windows=15m,1h,6h,24h,72h`。
 沿用 M2 鉴权，只读 `market_features_1m`；不查询基础表，不存滚动结果、不新增失效或写入。
 start/end 必须是带时区、对齐分钟的时间，输出 `[start,end]` 每分钟一项（含两端），
 `end−start<=24h`，因此最多1441项；默认全部五个窗口，支持选择或去重。
@@ -200,9 +200,17 @@ start/end 必须是带时区、对齐分钟的时间，输出 `[start,end]` 每�
 4. ZERO_BASE：基期端点数值为0，返回NULL，不能产生无穷大。
 5. VALID：条件均满足，返回百分比变化。
 
-滚动行 `is_final` 只有全部所选窗口的分钟集合及两端点都存在且is_final=true才为true；
-provisional输入允许计算，结果is_final=false。即使窗口和齐全，缺少最老端点仍不能final。
-无历史时仍输出请求的每分钟，数值NULL、组状态MISSING、端点ENDPOINT_MISSING、is_final=false。
+滚动行 `is_final` 的本次修正**已实现、未部署**：设maxW为所选最大窗口，
+只有 `[T−maxW,T]` 每个分钟均settled才为true，涵盖全部求和集合和端点。
+已有行仅当自身is_final is True才settled；provisional已有行始终使滚动行is_final=false。
+缺失行m仅当 `m+1分钟 <= now−FEATURE_HOLE_REPAIR_WINDOW` 才settled；
+共享正常补洞窗口为60分钟，等号计settled，较新的缺口仍可能被正常补洞写入。
+now为纯函数显式时区感知参数，路由传入当前UTC时间，不取整；未来缺口不settled。
+缺失行settled不改变任何数值、valid_minutes或状态：仍可为INCOMPLETE、MISSING、
+ENDPOINT_MISSING，数值仍为NULL；不能把缺失视为有效0或provisional。
+无历史时仍输出请求的每分钟，是否final取决于缺口是否已过上述补洞窗口。
+已知例外：重启时24h启动补洞仍可能补写较老缺口；迟到来源也能通过失效重算修订final行。
+因此final滚动值和final分钟行一样可变，并非不可变承诺；本次不修改这些补洞或修订行为。
 响应模型沿用Pydantic `extra="forbid"`；仅输出所选窗口字段。实现是确定性纯函数，
 处理一个品种24h输出时线性建立精确前缀和与端点缓存，再按分钟与窗口取差。
 
@@ -222,7 +230,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 状态与分析层：当前结构与历史哪些情况相似（相似检索已实现，Composite State 待实现）
 ```
 
-**完整滚动与案例分阶段设计（第一步滚动层已实现、未部署，其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
+**完整滚动与案例分阶段设计（第一步滚动层已实现、已部署（2026-11-10，99eee86），其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
 
 **分层原则（基础层已实现，完整案例结构待实现）：`market_features_1m` 负责准确记录每分钟的市场结构；案例层负责把连续的分钟结构转换成可比较的历史案例。** 两层分开，修改案例提取方法或增加分析时，不需要重新定义基础行情数据。
 
@@ -244,7 +252,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | Squeeze | **待实现** | `backend/features/models.py:10` 无相关输出字段 |
 | 流动性评分 | **待实现** | `backend/features/models.py:10` 无 `liquidity_score` |
 | 资金费率分位数 | **待实现** | `backend/features/models.py:10` 仅费率与趋势 |
-| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、未部署**；funding分位、OI加速度等研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
+| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；funding分位、OI加速度等研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
 | 案例 PRE / TRIGGER / EVENT / POST | **待实现**；当前窗口快照与案例服务**已实现** | `backend/cases/representation.py:26`、`backend/cases/service.py:61` |
 | Composite State | **待实现**；已有相似检索不等于复合状态 | `backend/opportunities/service.py:13`、`backend/features/models.py:10` |
 | 各来源状态（VALID / MISSING / STALE / INVALID） | **已实现**逐来源状态，历史NULL为未评估；book序列INVALID仍待实现 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
@@ -261,7 +269,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | Funding 结算字段 | **待实现**：仅 funding_rate、next_funding_time，缺独立结算时间、费率类型、结算状态及公式字段 | `backend/storage/models.py:100` |
 | 锚定 pacer 与 sweep 诊断 | **已实现、已部署**（a022fe7 / f20f10e）；最多0.2秒追赶，books滚动2秒最多32次 | `backend/collector/book_rest.py:42`；`backend/collector/book_rest.py:218` |
 | 盘口 hedge | **已实现**（96a2fb5、413e398）；随 Collector 镜像**已部署但生产关闭**，默认false | `backend/collector/book_hedge.py:31`；`backend/config/settings.py:95` |
-| 第一步滚动特征（按读计算） | **已实现，未部署**；五窗口严格完整和、端点变化、组状态与finality；不存储 | `backend/features/rolling.py:124`；`backend/api/routes/m2.py:119` |
+| 第一步滚动特征（按读计算） | **已实现、已部署（99eee86）**；五窗口严格完整和、端点变化、组状态；本次finality修正**已实现、未部署**；不存储 | `backend/features/rolling.py:126`；`backend/api/routes/m2.py:119` |
 | 部署前 basis / obi 历史回填 | 尚未执行，是否回填待决策；不能把旧行NULL当作缺失状态 | `backend/features/models.py:46`；`backend/features/models.py:76` |
 
 旧示例代码、Python 模型、SQL、API、前端组件和分阶段路线图已删除，历史版本保留于 git `cd2843a`。

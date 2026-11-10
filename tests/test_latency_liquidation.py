@@ -250,6 +250,11 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
     runtime.startup_cursor = now - timedelta(minutes=60)
     runtime.startup_end = runtime.startup_cursor
     await runtime.feature_tick()
+    hole_reads = [c for c in conn.fetch.call_args_list if "FROM candles c" in c.args[0]]
+    assert hole_reads[0].args[1:3] == (
+        now - timedelta(minutes=60),
+        now - timedelta(minutes=1),
+    )
     minutes = {c.args[1] for c in runtime.calculator.calculate.call_args_list}
     assert now - timedelta(minutes=7) in minutes
     assert dirty["first_minute"] in minutes

@@ -12,6 +12,7 @@ from backend.storage.models import (
 # Calculator finality is close+6m. Invalidate delayed account observations after
 # 5m (one minute earlier), so final rows never rely on a bounded round duration.
 FEATURE_FINAL_DELAY = timedelta(minutes=6)
+FEATURE_HOLE_REPAIR_WINDOW = timedelta(minutes=60)
 LATE_COMMIT_DELAY = FEATURE_FINAL_DELAY - timedelta(minutes=1)
 LONG_SHORT_LATE_COMMIT_DELAY = LATE_COMMIT_DELAY
 

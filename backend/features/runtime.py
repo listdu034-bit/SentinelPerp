@@ -11,6 +11,7 @@ from backend.analysis.service import FeatureExtractionService
 from backend.cases.service import CaseService, EmbeddingService
 from backend.features.calculator import MarketFeatureCalculator
 from backend.features.integrity import IntegrityChecks
+from backend.features.invalidation import FEATURE_HOLE_REPAIR_WINDOW
 from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
 
@@ -181,7 +182,7 @@ class M2Runtime:
             end = now - timedelta(
                 minutes=1
             )  # preserve the normal now-2 admission watermark
-            recent_start = now - timedelta(minutes=60)
+            recent_start = now - FEATURE_HOLE_REPAIR_WINDOW
             if self.startup_cursor is None:
                 self.startup_cursor = now - timedelta(hours=24)
                 self.startup_end = end

@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -132,7 +132,7 @@ async def rolling_features(
     rows = await db.fetch(
         ROLLING_QUERY, symbol, start - timedelta(minutes=max(selected)), end
     )
-    result = rolling(rows, selected, start, end)
+    result = rolling(rows, selected, start, end, datetime.now(timezone.utc))
     for row in result:
         row.symbol = symbol
     return result

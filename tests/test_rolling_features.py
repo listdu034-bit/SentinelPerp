@@ -42,8 +42,8 @@ def history(w=15):
     return [minute(i) for i in range(-w, 1)]
 
 
-def compute(rows, windows=(15,)):
-    return rolling(rows, windows, T, T)[0].model_dump(exclude_unset=True)
+def compute(rows, windows=(15,), now=T):
+    return rolling(rows, windows, T, T, now)[0].model_dump(exclude_unset=True)
 
 
 def test_exact_boundary_oldest_endpoint_and_no_lookahead():
@@ -90,9 +90,9 @@ def test_zero_missing_short_history_and_null_values():
     short = compute([minute(0)])
     assert short["trade_valid_minutes_15m"] == 1
     assert short["trade_status_15m"] == "INCOMPLETE"
-    empty = compute([])
+    empty = compute([], now=T + timedelta(hours=2))
     assert empty["trade_status_15m"] == "MISSING"
-    assert not empty["is_final"]
+    assert empty["is_final"]
     broken = history()
     broken[1]["volume_usd"] = None
     assert compute(broken)["trade_valid_minutes_15m"] == 14
@@ -155,8 +155,8 @@ def test_provisional_window_or_endpoint(offset):
     rows = history()
     rows[offset + 15]["is_final"] = False
     assert not compute(rows)["is_final"]
-    # Missing oldest endpoint also prevents finality, even with complete sums.
-    assert not compute(history()[1:])["is_final"]
+    # An old absent endpoint is settled; a present provisional row never is.
+    assert compute(history()[1:], now=T + timedelta(hours=2))["is_final"]
 
 
 def test_precision_order_independence_and_requested_windows():
@@ -184,8 +184,69 @@ def test_input_validation_and_closed_response_contract():
         compute(history() + [minute(-16, symbol="ETH-USDT-SWAP")], (60,))
     for start, end in ((T, T - timedelta(minutes=1)), (T, T + timedelta(days=2))):
         with pytest.raises(ValueError):
-            rolling([], (15,), start, end)
+            rolling([], (15,), start, end, T)
     with pytest.raises(ValueError, match="minute-aligned"):
-        rolling([], (15,), T, T + timedelta(seconds=1))
+        rolling([], (15,), T, T + timedelta(seconds=1), T)
     with pytest.raises(ValueError, match="timezone"):
-        rolling([], (15,), T.replace(tzinfo=None), T)
+        rolling([], (15,), T.replace(tzinfo=None), T, T)
+
+
+def test_old_absent_minute_settles_without_changing_incomplete_values():
+    rows = history(4320)
+    del rows[100]
+    value = compute(rows, (4320,), now=T + timedelta(hours=2))
+    assert value["is_final"]
+    assert value["trade_status_72h"] == "INCOMPLETE"
+    assert value["trade_valid_minutes_72h"] == 4319
+    assert value["delta_usd_72h"] is None
+
+
+@pytest.mark.parametrize("offset,expected", [(-61, True), (-60, False), (-10, False)])
+def test_absent_minute_close_boundary(offset, expected):
+    rows = [r for r in history(4320) if r["time"] != T + offset * timedelta(minutes=1)]
+    value = compute(rows, (4320,), now=T)
+    assert value["is_final"] is expected
+    assert value["trade_valid_minutes_72h"] == 4319
+    assert value["trade_status_72h"] == "INCOMPLETE"
+    later = compute(rows, (4320,), now=T + timedelta(hours=2))
+    assert later["is_final"]
+    assert {k: v for k, v in value.items() if k != "is_final"} == {
+        k: v for k, v in later.items() if k != "is_final"
+    }
+
+
+def test_absent_endpoints_old_and_recent():
+    old = compute(history()[1:], now=T + timedelta(minutes=46))
+    assert old["is_final"]  # (-15)+1 == 46-60
+    assert old["price_change_pct_15m_status"] == "ENDPOINT_MISSING"
+    assert not compute(history()[:-1], now=T)["is_final"]
+
+
+def test_subset_ignores_outside_hole_and_future_range_stays_unsettled():
+    rows = history(60)
+    rows = [r for r in rows if r["time"] != T - timedelta(minutes=20)]
+    assert compute(rows, (15,), now=T)["is_final"]
+    assert not compute(rows, (60,), now=T)["is_final"]
+    rows = [r for r in rows if r["time"] != T - timedelta(minutes=10)]
+    assert not compute(rows, (15,), now=T)["is_final"]
+    future = rolling(history(), (15,), T, T + timedelta(minutes=1), T)
+    assert future[0].is_final and not future[1].is_final
+
+
+def test_now_is_aware_deterministic_and_not_rounded():
+    rows = history()[1:]
+    boundary = T + timedelta(minutes=46)
+    assert compute(rows, now=boundary)["is_final"]
+    assert not compute(rows, now=boundary - timedelta(microseconds=1))["is_final"]
+    assert compute(rows, now=boundary) == compute(
+        rows, now=boundary.astimezone(timezone(timedelta(hours=8)))
+    )
+    with pytest.raises(ValueError, match="now.*timezone"):
+        compute(rows, now=T.replace(tzinfo=None))
+
+
+@pytest.mark.parametrize("offset", [-4320, -4000, 0])
+def test_present_provisional_never_settles_with_age(offset):
+    rows = history(4320)
+    rows[offset + 4320]["is_final"] = False
+    assert not compute(rows, (15, 4320), now=T + timedelta(days=5))["is_final"]

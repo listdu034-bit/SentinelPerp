@@ -1,17 +1,29 @@
 """Authenticated read-only rolling route and one range query per request."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from test_m2 import api as api_fixture
 from test_rolling_features import SYMBOL, T, history
 
 from backend.api.auth import current_user
+from backend.api.routes import m2
 
 api = api_fixture
 
 PATH = f"/api/features/{SYMBOL}/rolling"
 PARAMS = {"start": T.isoformat(), "end": T.isoformat()}
+
+
+@pytest.fixture(autouse=True)
+def route_clock(monkeypatch):
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return T + timedelta(hours=2)
+
+    monkeypatch.setattr(m2, "datetime", FrozenDatetime)
 
 
 def test_default_windows_one_query_and_oldest_endpoint(api):
@@ -57,7 +69,7 @@ def test_requested_windows_empty_history_and_inclusive_range(api):
     assert rows[0]["delta_usd_15m"] is None
     assert "delta_usd_72h" not in rows[0]
     assert rows[0]["price_change_pct_1h_status"] == "ENDPOINT_MISSING"
-    assert not rows[0]["is_final"]
+    assert rows[0]["is_final"]
     db.fetch.assert_awaited_once()
 
 
@@ -97,3 +109,14 @@ def test_existing_auth_applies(api):
     del client.app.dependency_overrides[current_user]
     assert client.get(PATH, params=PARAMS).status_code == 401
     db.fetch.assert_not_awaited()
+
+
+def test_route_passes_explicit_aware_now(api):
+    client, db, _ = api
+    db.fetch.return_value = []
+    with patch.object(m2, "rolling", wraps=m2.rolling) as calculate:
+        response = client.get(PATH, params=PARAMS)
+    assert response.status_code == 200
+    calculate.assert_called_once()
+    assert calculate.call_args.args[4] == T + timedelta(hours=2)
+    assert calculate.call_args.args[4].utcoffset() == timedelta(0)

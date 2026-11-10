@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, create_model
 
+from backend.features.invalidation import FEATURE_HOLE_REPAIR_WINDOW
+
 WINDOWS = {15: "15m", 60: "1h", 360: "6h", 1440: "24h", 4320: "72h"}
 MINUTE = timedelta(minutes=1)
 TRADES = ("delta_usd", "volume_usd", "buy_volume_usd", "sell_volume_usd")
@@ -121,13 +123,18 @@ def endpoint_inputs(grid, field, status_key):
     return values, ranks
 
 
-def rolling(rows, windows, start: datetime, end: datetime) -> list[RollingFeature]:
+def rolling(
+    rows, windows, start: datetime, end: datetime, now: datetime
+) -> list[RollingFeature]:
     """Inclusive output minutes; sums (T-W,T], endpoint pair T and T-W.
 
     Supply [start-max(W),end] to include the first longest-window endpoint.
     Missing minutes remain absent, never synthesized as valid zeroes.
     """
     start, end = bounds(start, end)
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must include a timezone")
+    settled_close = now.astimezone(timezone.utc) - FEATURE_HOLE_REPAIR_WINDOW
     windows = window_minutes(windows)
     first = start - max(windows) * MINUTE
     by_time, symbols = {}, set()
@@ -167,15 +174,20 @@ def rolling(rows, windows, start: datetime, end: datetime) -> list[RollingFeatur
             for metric in ENDPOINTS
         ]
         layouts.append((w, groups, pairs))
-    finals = [0]
+    unsettled = [0]
     counts = {"trade": [0], "liq": [0]}
     totals = {metric: [Decimal(0)] for metric in (*TRADES, *LIQUIDATIONS)}
     # 700 digits cover the full finite DOUBLE exponent range plus 5761 rows;
     # exact decimal prefixes avoid order dependence and cancellation on subtraction.
     with localcontext() as context:
         context.prec = 700
-        for row in grid:
-            finals.append(finals[-1] + bool(row and row.get("is_final") is True))
+        for index, row in enumerate(grid):
+            pending = (
+                row.get("is_final") is not True
+                if row is not None
+                else first + (index + 1) * MINUTE > settled_close
+            )
+            unsettled.append(unsettled[-1] + pending)
             for group, metrics, key, valid, zero in (
                 ("trade", TRADES, "trade_status", "VALID", "ZERO"),
                 ("liq", LIQUIDATIONS, "liq_status", "OBSERVED", "NONE_OBSERVED"),
@@ -186,7 +198,11 @@ def rolling(rows, windows, start: datetime, end: datetime) -> list[RollingFeatur
                     totals[metric].append(totals[metric][-1] + Decimal(str(value)))
         result = []
         for i in range(max(windows), length):
-            output = dict(time=first + i * MINUTE, symbol=symbol, is_final=True)
+            output = dict(
+                time=first + i * MINUTE,
+                symbol=symbol,
+                is_final=unsettled[i + 1] == unsettled[i - max(windows)],
+            )
             for w, groups, pairs in layouts:
                 # Inclusive prefix indices: sums exclude the left endpoint.
                 left, right = i - w + 1, i + 1
@@ -218,6 +234,5 @@ def rolling(rows, windows, start: datetime, end: datetime) -> list[RollingFeatur
                         status = "VALID"
                         value = (float(values[i]) / float(values[i - w]) - 1) * 100
                     output[key], output[state_key] = value, status
-                output["is_final"] &= finals[right] - finals[i - w] == w + 1
             result.append(RollingFeature(**output))
     return result

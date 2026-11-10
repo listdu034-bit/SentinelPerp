@@ -47,7 +47,9 @@ async def test_random_sample_matches_sql_range_and_endpoint_cases():
         )
         actual = {
             row.time: row.model_dump()
-            for row in rolling(rows, WINDOWS, T, T + timedelta(minutes=20))
+            for row in rolling(
+                rows, WINDOWS, T, T + timedelta(minutes=20), T + timedelta(hours=2)
+            )
         }
         # Independent SQL uses RANGE W-1m for the W discrete minute sum,
         # and RANGE Wm (including both ends) for finality.
@@ -71,19 +73,35 @@ async def test_random_sample_matches_sql_range_and_endpoint_cases():
                         f"sum(CASE WHEN {state}='{zero}' THEN 0 "
                         f"WHEN {condition} THEN {m} END) OVER win AS {m}"
                     )
-            parts.append("count(*) FILTER (WHERE is_final) OVER endpoints AS final_n")
+            parts.append(
+                "count(*) FILTER (WHERE CASE WHEN symbol IS NULL "
+                "THEN time+interval '1 minute' > $5::timestamptz-interval '60 minutes' "
+                "ELSE is_final IS DISTINCT FROM true END) OVER endpoints AS pending_n"
+            )
             query = (
-                "SELECT * FROM (SELECT "
+                "WITH source AS (SELECT g.time,f.symbol,f.is_final,f.trade_status,"
+                "f.liq_status,"
+                + ",".join("f." + m for m in (*TRADES, *LIQUIDATIONS))
+                + " FROM generate_series($4::timestamptz,$3::timestamptz,"
+                "interval '1 minute') g(time) LEFT JOIN market_features_1m f "
+                "ON f.time=g.time AND f.symbol=$1) SELECT * FROM (SELECT "
                 + ",".join(parts)
-                + " FROM market_features_1m WHERE symbol=$1 WINDOW win AS "
+                + " FROM source WINDOW win AS "
                 f"(ORDER BY time RANGE BETWEEN INTERVAL '{w - 1} minutes' PRECEDING "
                 "AND CURRENT ROW), endpoints AS "
                 f"(ORDER BY time RANGE BETWEEN INTERVAL '{w} minutes' PRECEDING "
                 "AND CURRENT ROW)) q WHERE time >= $2 AND time <= $3"
             )
-            expected = await db.fetch(query, symbol, T, T + timedelta(minutes=20))
+            expected = await db.fetch(
+                query,
+                symbol,
+                T,
+                T + timedelta(minutes=20),
+                T - timedelta(minutes=4330),
+                T + timedelta(hours=2),
+            )
             for row in expected:
-                final_by_time[row["time"]] &= row["final_n"] == w + 1
+                final_by_time[row["time"]] &= row["pending_n"] == 0
             for row in rng.sample(list(expected), 7):
                 got = actual[row["time"]]
                 for group, metrics in (("trade", TRADES), ("liq", LIQUIDATIONS)):
