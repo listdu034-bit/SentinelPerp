@@ -235,8 +235,8 @@ ENDPOINT_MISSING，数值仍为NULL；不能把缺失视为有效0或provisional
 
 ## 部署前 basis / OBI 补评估
 
-**回填工具已实现（`feat/backfill-basis-obi`）；生产回填待执行。**
-本次basis计划范围为2026-11-05 06:58至2026-11-08 04:45 UTC，读取同分钟已确认
+**已执行（2026-11-11）**；工具随main `f2acb3f`部署。
+本次basis执行范围为2026-11-05 06:58至2026-11-08 04:45 UTC，读取同分钟已确认
 mark/index K线及修订标记，复用live的basis_features，不使用receipt过滤。
 OBI仅在--apply时限于2026-11-08 **12:33–15:15 UTC**；dry run允许start不早于12:33且end不晚于now，用更晚已填充行检查等价。复用计算器同一盘口选择、book_status与
 book_band_features，使用与runtime一致的离线contractSize快照。
@@ -253,7 +253,31 @@ UPDATE仍要求该特征status IS NULL，并发live先完成的行跳过；每�
 不刷新5m/1h/1d连续聚合，它们不含这些列；不调用交易所、不派生20档的带深度。
 
 运行步骤及精确命令见[M2运行说明](M2_API.md#basis--obi-历史补评估)。
-生产执行日期与数量由执行者在运行后记录，本任务没有访问或执行生产。
+
+### 生产执行记录（2026-11-11 UTC）
+
+**已执行（2026-11-11）**。由架构审查人员执行并核对生产；main `f2acb3f` 的API镜像于04:41重建并重启。本次文档任务未访问生产。
+
+写入前dry run：
+
+| 检查 | 范围 `[start,end)`（UTC） | 一致 | 不同 |
+|---|---|---:|---:|
+| basis已填充日 | 2026-11-08 05:00–2026-11-09 05:00 | 416,160（全部比较行） | 0 |
+| basis回填范围内已填充行 | 2026-11-05 06:58–2026-11-08 04:45 | 9,534 | 0 |
+| OBI | 2026-11-08 12:33–2026-11-09 00:33 | 163,073 | 0 |
+
+实际apply：
+
+| 特征 | 范围 `[start,end)`（UTC） | 执行时间（UTC） | 写入行数与状态 | 锁超时 |
+|---|---|---|---|---:|
+| basis | 2026-11-05 06:58–2026-11-08 04:45 | 04:47–05:05，1,091秒 | 1,200,162，全部VALID | 0 |
+| OBI | 2026-11-08 12:33–15:15 | 05:06–05:07 | 45,007：VALID 44,575，ZERO 432（0.96%；live ZERO约1.2%） | 0 |
+
+执行后核对：全表`basis_status`为NULL的行数为0；`obi_10bps_status`为NULL仍有1,344,938行，
+仅分布于2026-11-05 06:58至2026-11-08 12:32。这些行是**未评估**：来源没有±10bps带深度、
+只有20档快照，因此有意保留NULL，不作推导。
+回填行的`revision_count`增加1；识别依据为对应时间范围及该特征status在运行前为NULL。
+合约面值来自一次`dump_contract_sizes`导出，共289个品种，文件保存在仓库外。
 
 ## 四层职责
 
@@ -280,7 +304,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 前 10 档 OBI | **已实现、已部署** | `backend/features/calculator.py:240` |
 | 盘口对齐收盘 | **已实现、已部署**（96d24da）；收盘前分阶段观测，非所有品种同瞬间；历史 NULL 行保留旧回看 | `backend/collector/book_rest.py:287`；`backend/features/calculator.py:403` |
 | 5/10/25/50 bps 深度及 `obi_10bps` | ±5/10/25bps 原始深度**已实现、已部署**（ef59268）；10bps 双侧 USD 深度、OBI、状态**已实现、已部署**（7305f9b）；±5/25bps 特征、50bps 采集**待实现** | `backend/collector/book_depth.py:13`；`backend/storage/models.py:130`；`backend/features/calculator.py:63`；`backend/features/models.py:43` |
-| `basis_mark_index_bps` | **已实现、已部署**（c0b14f3）；同分钟已确认 mark/index 收盘价；历史回填工具已实现，生产待执行 | `backend/features/calculator.py:14`；`backend/features/calculator.py:275`；`backend/features/calculator.py:400`；`backend/features/models.py:73` |
+| `basis_mark_index_bps` | **已实现、已部署**（c0b14f3）；同分钟已确认 mark/index 收盘价；历史回填**已执行（2026-11-11）**，全表basis_status NULL为0 | `backend/features/calculator.py:14`；`backend/features/calculator.py:275`；`backend/features/calculator.py:400`；`backend/features/models.py:73` |
 | 各来源时间字段 | **已实现**book_time/oi_time/funding_time、account_ls_time/top_account_ls_time；basis按分钟键对齐；其他来源时间及计算版本未扩展 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
 | 计算版本 | **待实现（分钟行）**；案例表示版本不能代替计算版本 | `backend/features/models.py:10`；`backend/cases/representation.py:8` |
 | 质量分有区分度 | **已实现**：五来源可靠覆盖比例，异常日志乘0.8；有界实数样本重算见SOURCE_STATUS.md | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
@@ -307,6 +331,6 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 锚定 pacer 与 sweep 诊断 | **已实现、已部署**（a022fe7 / f20f10e）；最多0.2秒追赶，books滚动2秒最多32次 | `backend/collector/book_rest.py:42`；`backend/collector/book_rest.py:218` |
 | 盘口 hedge | **已实现**（96a2fb5、413e398）；随 Collector 镜像**已部署但生产关闭**，默认false | `backend/collector/book_hedge.py:31`；`backend/config/settings.py:95` |
 | 第一步滚动特征（按读计算） | **已实现、已部署（99eee86）**；五窗口严格完整和、端点变化、组状态；本次finality修正**已实现、未部署**；不存储 | `backend/features/rolling.py:126`；`backend/api/routes/m2.py:119` |
-| 部署前 basis / obi 历史回填 | **回填工具已实现（`feat/backfill-basis-obi`），生产回填待执行**；basis按指定历史范围补评估；OBI apply仅2026-11-08 12:33–15:15 UTC，dry run可检查更晚已填充行；更早行保留NULL=未评估 | `scripts/backfill_basis_obi.py`；`backend/features/calculator.py:102` |
+| 部署前 basis / obi 历史回填 | **已执行（2026-11-11）**；basis写入1,200,162行，OBI在2026-11-08 12:33–15:15 UTC写入45,007行；更早OBI保留1,344,938行NULL=未评估，详见执行记录 | `scripts/backfill_basis_obi.py`；`backend/features/calculator.py:102` |
 
 旧示例代码、Python 模型、SQL、API、前端组件和分阶段路线图已删除，历史版本保留于 git `cd2843a`。
