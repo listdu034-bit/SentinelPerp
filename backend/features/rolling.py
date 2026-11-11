@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, localcontext
-from math import isfinite
+from math import isfinite, log
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, create_model
@@ -19,6 +19,8 @@ ENDPOINTS = {
     "bid_depth_10bps_change_pct": ("bid_depth_10bps_usd", "book_status"),
     "ask_depth_10bps_change_pct": ("ask_depth_10bps_usd", "book_status"),
 }
+RANK_STATUSES = ("VALID", "ENDPOINT_INVALID", "ENDPOINT_STALE", "ENDPOINT_MISSING")
+
 GroupStatus = Literal["VALID", "INCOMPLETE", "MISSING"]
 EndpointStatus = Literal[
     "VALID", "ENDPOINT_MISSING", "ENDPOINT_STALE", "ENDPOINT_INVALID", "ZERO_BASE"
@@ -45,6 +47,8 @@ for _minutes, _label in WINDOWS.items():
         _fields[f"{_group}_status_{_label}"] = (GroupStatus | None, None)
     for _metric in ENDPOINTS:
         _fields[f"{_metric}_{_label}_status"] = (EndpointStatus | None, None)
+_fields["oi_acceleration_24h"] = (float | None, None)
+_fields["oi_acceleration_24h_status"] = (EndpointStatus | None, None)
 RollingFeature = create_model("RollingFeature", __base__=RollingRow, **_fields)
 
 # One indexable query, including the oldest endpoint needed by the first output.
@@ -123,6 +127,24 @@ def endpoint_inputs(grid, field, status_key):
     return values, ranks
 
 
+def oi_acceleration(values, ranks, index):
+    """Two 12h log changes in percentage points, reusing all three OI ranks."""
+    rank = max(ranks[index], ranks[index - 720], ranks[index - 1440])
+    if rank:
+        return None, RANK_STATUSES[rank]
+    current, middle, previous = (
+        values[index],
+        values[index - 720],
+        values[index - 1440],
+    )
+    if min(current, middle, previous) <= 0:
+        # ln is undefined for nonpositive numerators as well as denominators.
+        return None, "ZERO_BASE"
+    a, b, c = (log(float(value)) for value in (current, middle, previous))
+    # Log differences are equivalent to log ratios without ratio overflow/underflow.
+    return ((a - b) - (b - c)) * 100, "VALID"
+
+
 def rolling(
     rows, windows, start: datetime, end: datetime, now: datetime
 ) -> list[RollingFeature]:
@@ -156,6 +178,7 @@ def rolling(
         metric: endpoint_inputs(grid, field, state)
         for metric, (field, state) in ENDPOINTS.items()
     }
+    acceleration = endpoint_data["oi_change_pct"] if 1440 in windows else None
     # Build names once per window, rather than per output minute.
     layouts = []
     for w in windows:
@@ -222,17 +245,16 @@ def rolling(
                     rank = max(ranks[i], ranks[i - w])
                     value = None
                     if rank:
-                        status = (
-                            "VALID",
-                            "ENDPOINT_INVALID",
-                            "ENDPOINT_STALE",
-                            "ENDPOINT_MISSING",
-                        )[rank]
+                        status = RANK_STATUSES[rank]
                     elif values[i - w] == 0:
                         status = "ZERO_BASE"
                     else:
                         status = "VALID"
                         value = (float(values[i]) / float(values[i - w]) - 1) * 100
                     output[key], output[state_key] = value, status
+            if acceleration is not None:
+                output["oi_acceleration_24h"], output["oi_acceleration_24h_status"] = (
+                    oi_acceleration(*acceleration, i)
+                )
             result.append(RollingFeature(**output))
     return result

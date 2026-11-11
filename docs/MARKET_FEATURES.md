@@ -229,8 +229,28 @@ ENDPOINT_MISSING，数值仍为NULL；不能把缺失视为有效0或provisional
 响应模型沿用Pydantic `extra="forbid"`；仅输出所选窗口字段。实现是确定性纯函数，
 处理一个品种24h输出时线性建立精确前缀和与端点缓存，再按分钟与窗口取差。
 
-**待实现：** `funding_percentile_7d`、`oi_acceleration_24h`、跨品种截面、滚动结果存储、前端及完整案例分阶段。
-`oi_acceleration_24h` 目前没有已定义公式，属于开放定义，不能自行用二阶差分或其他公式替代。
+**待实现：** `funding_percentile_7d`、跨品种截面、滚动结果存储、前端及完整案例分阶段。
+**`oi_acceleration_24h` 已实现，未部署；定义由用户于2026-11-11批准。**
+使用合约OI（`oi`），端点为T、T−720分钟、T−1440分钟：
+
+```text
+oi_acceleration_24h = (ln(oi_T / oi_{T−12h}) − ln(oi_{T−12h} / oi_{T−24h})) × 100
+```
+
+单位为**对数变化的百分点**。正数表示最近12h的OI增长更快，或下降更慢。
+字段仅在所选windows包含`24h`时出现；默认窗口列表包含24h，其他窗口不附带此字段。
+`oi_acceleration_24h_status`复用EndpointStatus，对三个端点一起按顺序判断：
+任一行缺失为ENDPOINT_MISSING；否则任一oi_status=STALE为ENDPOINT_STALE；
+否则任一oi_status不是VALID（含NULL）或oi非有限/NULL为ENDPOINT_INVALID；
+否则**任一端点oi<=0**为ZERO_BASE，当前OI非正也包括在内，因为对数分子同样无定义；
+最后才为VALID。只有VALID返回数值，其余为NULL，不返回inf或NaN。
+实现复用现有OI端点缓存，使用math.log的差计算两个对数变化，避免中间比值上溢/下溢；
+与存储DOUBLE上的SQL ln比值公式对照，采用绝对误差1e-9、相对容差0。
+现有is_final规则不变：选择24h时`[T−maxW,T]`已包含三个端点。
+
+生产观测：289个品种在2026-11-10 05:00、17:00及11-11 05:00 UTC的|acc|中位数
+2.98–3.46、p90为8.99–10.27；端点平移1–2分钟的变化中位数0.07–0.13、p90为0.44–0.62，
+噪声约为典型值的2–4%，因此采用单分钟端点，不做回归或平滑。
 第一步不完成完整多窗口研究体系；原有5m/1h/1d聚合亦不等同于上述滚动值。
 
 ## 部署前 basis / OBI 补评估
@@ -291,7 +311,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 状态与分析层：当前结构与历史哪些情况相似（相似检索已实现，Composite State 待实现）
 ```
 
-**完整滚动与案例分阶段设计（第一步滚动层已实现、已部署（2026-11-10，99eee86），其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
+**完整滚动与案例分阶段设计（第一步滚动层已实现、已部署（2026-11-10，99eee86），OI加速度已实现、未部署，其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
 
 **分层原则（基础层已实现，完整案例结构待实现）：`market_features_1m` 负责准确记录每分钟的市场结构；案例层负责把连续的分钟结构转换成可比较的历史案例。** 两层分开，修改案例提取方法或增加分析时，不需要重新定义基础行情数据。
 
@@ -313,7 +333,8 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | Squeeze | **待实现** | `backend/features/models.py:10` 无相关输出字段 |
 | 流动性评分 | **待实现** | `backend/features/models.py:10` 无 `liquidity_score` |
 | 资金费率分位数 | **待实现** | `backend/features/models.py:10` 仅费率与趋势 |
-| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；funding分位、OI加速度等研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
+| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；OI加速度`oi_acceleration_24h`**已实现，未部署**；funding分位等研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
+| OI加速度 `oi_acceleration_24h` | **已实现，未部署**；2026-11-11用户批准，三个合约OI端点的12h对数变化差，单位为百分点，仅24h选项输出 | `backend/features/rolling.py:50`；`backend/features/rolling.py:130` |
 | 案例 PRE / TRIGGER / EVENT / POST | **待实现**；当前窗口快照与案例服务**已实现** | `backend/cases/representation.py:26`、`backend/cases/service.py:61` |
 | Composite State | **待实现**；已有相似检索不等于复合状态 | `backend/opportunities/service.py:13`、`backend/features/models.py:10` |
 | 各来源状态（VALID / MISSING / STALE / INVALID） | **已实现**逐来源状态，历史NULL为未评估；book序列INVALID仍待实现 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
