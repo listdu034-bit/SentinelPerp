@@ -20,6 +20,14 @@ liq_status只有OBSERVED/NONE_OBSERVED。未见事件保留所有清算字段NUL
 
 coverage=有效来源数/5，来源为K线、成交、OI、funding、book；成交只认VALID/ZERO，其他状态来源只认VALID（K线为有当前行）。不计spot和清算。quality=coverage×(有error质量日志时0.8，否则1)，直接表达可靠来源比例并对已知错误再折减20%，不把来源正常发布间隔重复惩罚，不解释为预测成功率。source_flags位序保持：0当前K线、1可靠成交、2可靠OI、3可靠funding、4可靠book、5清算观测、6现货永不置位。低五位计数/5对应新coverage，整个flags.bit_count()/7不再成立。
 
+## Funding时间语义（待修正）
+
+raw `funding_rates.next_funding_time`当前优先保存OKX `nextFundingTime`，指即将结算之后
+的下一次结算。生产观测2026-11-11 06:30 UTC，BTC记录16:00，当前费率对应08:00结算；
+collector优先nextFundingTime而非fundingTime，故模型与文档的“下次结算”描述不准确。
+此冲突**待修正**，与每分钟结算间隔字段一起另步处理；本次不修改collector或生产数据。
+7天分位使用VALID分钟观测费率，不把它当已结算费率；周期改变时同品种窗口仍可能混合尺度。
+
 ## 生产只读证据
 
 2026-11-07 06:47 UTC，只有3个SELECT请求，无COPY、写操作、OKX请求。SQL及原始输出在gitignored的data/source-status/。数据查询均以当前时间向前最多2小时为界；形状查询仅查元数据。

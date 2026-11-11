@@ -43,8 +43,8 @@ def test_default_windows_one_query_and_oldest_endpoint(api):
     assert rows[0]["price_change_pct_72h"] == pytest.approx(
         (100 / (100 - 4320) - 1) * 100
     )
-    db.fetch.assert_awaited_once()
-    sql, symbol, lower, upper = db.fetch.call_args.args
+    assert db.fetch.await_count == 2
+    sql, symbol, lower, upper = db.fetch.call_args_list[0].args
     assert symbol == SYMBOL
     assert lower == T - timedelta(minutes=4320)
     assert upper == T
@@ -70,7 +70,7 @@ def test_requested_windows_empty_history_and_inclusive_range(api):
     assert "delta_usd_72h" not in rows[0]
     assert rows[0]["price_change_pct_1h_status"] == "ENDPOINT_MISSING"
     assert rows[0]["is_final"]
-    db.fetch.assert_awaited_once()
+    assert db.fetch.await_count == 2
 
 
 @pytest.mark.parametrize(
@@ -101,7 +101,7 @@ def test_exact_24h_range_accepted(api):
     )
     assert response.status_code == 200, response.text
     assert len(response.json()) == 1441
-    db.fetch.assert_awaited_once()
+    assert db.fetch.await_count == 2
 
 
 def test_existing_auth_applies(api):

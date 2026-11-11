@@ -1,5 +1,6 @@
 """Read-only rolling features derived exclusively from one symbol's minute rows."""
 
+from bisect import bisect_left, bisect_right, insort
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, localcontext
 from math import isfinite, log
@@ -11,6 +12,8 @@ from backend.features.invalidation import FEATURE_HOLE_REPAIR_WINDOW
 
 WINDOWS = {15: "15m", 60: "1h", 360: "6h", 1440: "24h", 4320: "72h"}
 MINUTE = timedelta(minutes=1)
+FUNDING_PERCENTILE_MINUTES = 10080
+FUNDING_PERCENTILE_MIN_SAMPLES = 9072
 TRADES = ("delta_usd", "volume_usd", "buy_volume_usd", "sell_volume_usd")
 LIQUIDATIONS = ("long_liq_usd", "short_liq_usd")
 ENDPOINTS = {
@@ -24,6 +27,14 @@ RANK_STATUSES = ("VALID", "ENDPOINT_INVALID", "ENDPOINT_STALE", "ENDPOINT_MISSIN
 GroupStatus = Literal["VALID", "INCOMPLETE", "MISSING"]
 EndpointStatus = Literal[
     "VALID", "ENDPOINT_MISSING", "ENDPOINT_STALE", "ENDPOINT_INVALID", "ZERO_BASE"
+]
+
+FundingPercentileStatus = Literal[
+    "ENDPOINT_MISSING",
+    "ENDPOINT_STALE",
+    "ENDPOINT_INVALID",
+    "INSUFFICIENT_HISTORY",
+    "VALID",
 ]
 
 
@@ -49,6 +60,8 @@ for _minutes, _label in WINDOWS.items():
         _fields[f"{_metric}_{_label}_status"] = (EndpointStatus | None, None)
 _fields["oi_acceleration_24h"] = (float | None, None)
 _fields["oi_acceleration_24h_status"] = (EndpointStatus | None, None)
+_fields["funding_percentile_7d"] = (float | None, Field(default=None, gt=0, lt=100))
+_fields["funding_percentile_7d_status"] = (FundingPercentileStatus | None, None)
 RollingFeature = create_model("RollingFeature", __base__=RollingRow, **_fields)
 
 # One indexable query, including the oldest endpoint needed by the first output.
@@ -58,6 +71,12 @@ ROLLING_QUERY = (
     "short_liq_usd,price_close,oi,bid_depth_10bps_usd,ask_depth_10bps_usd "
     "FROM market_features_1m WHERE symbol=$1 AND time >= $2 AND time <= $3 "
     "ORDER BY time"
+)
+
+
+FUNDING_QUERY = (
+    "SELECT time,is_final,funding_rate,funding_status FROM market_features_1m "
+    "WHERE symbol=$1 AND time >= $2 AND time <= $3 ORDER BY time"
 )
 
 
@@ -145,8 +164,60 @@ def oi_acceleration(values, ranks, index):
     return ((a - b) - (b - c)) * 100, "VALID"
 
 
+def funding_percentiles(rows, start, end, settled_close, symbol):
+    """Exact DOUBLE mid-ranks with a sliding sorted list and unsettled prefix."""
+    first = start - (FUNDING_PERCENTILE_MINUTES - 1) * MINUTE
+    by_time, symbols = {}, set()
+    for row in rows:
+        stamp = minute_time(row["time"])
+        if not first <= stamp <= end:
+            continue
+        if stamp in by_time:
+            raise ValueError("Duplicate funding minute row")
+        by_time[stamp] = row
+        # FUNDING_QUERY is scoped to one symbol but intentionally omits its column.
+        # Validate explicit symbols supplied by direct callers against the main rows.
+        if row.get("symbol") is not None:
+            symbols.add(row["symbol"])
+    if len(symbols) > 1 or (symbols and symbol and symbols != {symbol}):
+        raise ValueError("Funding rows must belong to the same one symbol")
+    symbol = symbol or next(iter(symbols), "")
+    length = (end - first) // MINUTE + 1
+    grid = [by_time.get(first + i * MINUTE) for i in range(length)]
+    values, ranks = endpoint_inputs(grid, "funding_rate", "funding_status")
+    samples, unsettled, outputs = [], [0], []
+    for i, row in enumerate(grid):
+        pending = (
+            row.get("is_final") is not True
+            if row is not None
+            else first + (i + 1) * MINUTE > settled_close
+        )
+        unsettled.append(unsettled[-1] + pending)
+        if i >= FUNDING_PERCENTILE_MINUTES:
+            expired = i - FUNDING_PERCENTILE_MINUTES
+            if ranks[expired] == 0:
+                samples.pop(bisect_left(samples, values[expired]))
+        if ranks[i] == 0:
+            insort(samples, values[i])
+        if i < FUNDING_PERCENTILE_MINUTES - 1:
+            continue
+        value = None
+        if ranks[i]:
+            status = RANK_STATUSES[ranks[i]]
+        elif len(samples) < FUNDING_PERCENTILE_MIN_SAMPLES:
+            status = "INSUFFICIENT_HISTORY"
+        else:
+            status = "VALID"
+            lower = bisect_left(samples, values[i])
+            equal = bisect_right(samples, values[i]) - lower
+            value = 100 * (lower + 0.5 * equal) / len(samples)
+        left = i - FUNDING_PERCENTILE_MINUTES + 1
+        outputs.append((value, status, unsettled[i + 1] == unsettled[left]))
+    return symbol, outputs
+
+
 def rolling(
-    rows, windows, start: datetime, end: datetime, now: datetime
+    rows, windows, start: datetime, end: datetime, now: datetime, *, funding_rows=None
 ) -> list[RollingFeature]:
     """Inclusive output minutes; sums (T-W,T], endpoint pair T and T-W.
 
@@ -172,6 +243,11 @@ def rolling(
         raise ValueError("Rows must belong to one symbol")
     # The route supplies the requested symbol for an entirely missing history.
     symbol = next(iter(symbols), "")
+    funding = None
+    if funding_rows is not None:
+        symbol, funding = funding_percentiles(
+            funding_rows, start, end, settled_close, symbol
+        )
     length = (end - first) // MINUTE + 1
     grid = [by_time.get(first + i * MINUTE) for i in range(length)]
     endpoint_data = {
@@ -256,5 +332,10 @@ def rolling(
                 output["oi_acceleration_24h"], output["oi_acceleration_24h_status"] = (
                     oi_acceleration(*acceleration, i)
                 )
+            if funding is not None:
+                value, status, final = funding[i - max(windows)]
+                output["funding_percentile_7d"] = value
+                output["funding_percentile_7d_status"] = status
+                output["is_final"] &= final
             result.append(RollingFeature(**output))
     return result

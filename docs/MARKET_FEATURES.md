@@ -229,8 +229,8 @@ ENDPOINT_MISSING，数值仍为NULL；不能把缺失视为有效0或provisional
 响应模型沿用Pydantic `extra="forbid"`；仅输出所选窗口字段。实现是确定性纯函数，
 处理一个品种24h输出时线性建立精确前缀和与端点缓存，再按分钟与窗口取差。
 
-**待实现：** `funding_percentile_7d`、跨品种截面、滚动结果存储、前端及完整案例分阶段。
-**`oi_acceleration_24h` 已实现，未部署；定义由用户于2026-11-11批准。**
+**待实现：** 跨品种截面、滚动结果存储、前端及完整案例分阶段。
+**`oi_acceleration_24h` 已实现、已部署（2026-11-11，adcbc01）；定义由用户于2026-11-11批准。**
 使用合约OI（`oi`），端点为T、T−720分钟、T−1440分钟：
 
 ```text
@@ -252,6 +252,42 @@ oi_acceleration_24h = (ln(oi_T / oi_{T−12h}) − ln(oi_{T−12h} / oi_{T−24h
 2.98–3.46、p90为8.99–10.27；端点平移1–2分钟的变化中位数0.07–0.13、p90为0.44–0.62，
 噪声约为典型值的2–4%，因此采用单分钟端点，不做回归或平滑。
 第一步不完成完整多窗口研究体系；原有5m/1h/1d聚合亦不等同于上述滚动值。
+
+### 7天资金费率分位（按读计算）
+
+**`funding_percentile_7d` 已实现，未部署；定义由用户于2026-11-11批准。**
+同品种样本为分钟行 `(T−10080分钟,T]` 中funding_status=VALID且funding_rate有限的值；
+T包含、左边界不包含，缺失/STALE/NULL状态及非有限值不入样本，有效数为n。
+cur为T行funding_rate，按存储DOUBLE精确比较，不取整、不设比较容差：
+
+```text
+funding_percentile_7d = 100 × (count(v < cur) + 0.5 × count(v == cur)) / n
+```
+
+使用mid-rank处理大量并列：23个采样品种中，最常见基准费率占比最高92%；
+4h合约常见0.005%、8h合约常见0.01%。全样本相同则恰为50；有效值范围严格(0,100)，
+50代表中间水平。取分钟观测而非已结算费率：7天仅21或42个结算点，且当前并未保存结算值。
+
+新Literal `FundingPercentileStatus`独立于EndpointStatus，状态按以下顺序：
+T行缺失为ENDPOINT_MISSING；T行funding_status=STALE为ENDPOINT_STALE；
+其他非VALID状态（含MISSING/NULL）或T费率NULL/非有限为ENDPOINT_INVALID；
+否则n<9072（10080的90%）为INSUFFICIENT_HISTORY；最后才为VALID。
+只有VALID输出数值，其余NULL；费率0是有效样本。生产状态从11-06 02:36开始，
+首个VALID预计约2026-11-12 09:48 UTC出现。
+
+API任何windows选项均返回这两个字段。原ROLLING_QUERY范围不扩大；另一次轻查询
+读取同symbol的`[start−10079分钟,end]`四列time/is_final/funding_rate/funding_status，
+因此每请求恰为两条SQL。计算用滑动有序列表插入、移除过期样本及bisect计秩，
+不为每个输出重扫10080行。纯函数funding_rows=None时不计算、字段unset，行为兼容旧调用。
+
+is_final除原分钟区间规则外，还要求该7天集合的所有已有行均is_final=true，
+即使该行funding状态无效、未入样本也如此；缺失分钟仍按收盘早于或等于now−60分钟
+settled，沿用unsettled前缀和。恰在T−10080的行不属于此集合；不读取未来值。
+不新增schema、持久化、collector或分钟行写入。
+
+已知局限：这是单品种、每结算周期费率的秩，周期变更时窗口会混合不同尺度；
+截至2026-11-11的7天中，AKE、HUMA、INIT（289品种中的3个）发生过周期变化。
+完整修复需在每分钟行保存对应结算间隔，作为独立后续步骤；与下述结算时间语义冲突一并处理。
 
 ## 部署前 basis / OBI 补评估
 
@@ -311,7 +347,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 状态与分析层：当前结构与历史哪些情况相似（相似检索已实现，Composite State 待实现）
 ```
 
-**完整滚动与案例分阶段设计（第一步滚动层已实现、已部署（2026-11-10，99eee86），OI加速度已实现、未部署，其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
+**完整滚动与案例分阶段设计（第一步滚动层已实现、已部署（2026-11-10，99eee86），OI加速度已实现、已部署（2026-11-11，adcbc01），funding分位已实现、未部署，其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
 
 **分层原则（基础层已实现，完整案例结构待实现）：`market_features_1m` 负责准确记录每分钟的市场结构；案例层负责把连续的分钟结构转换成可比较的历史案例。** 两层分开，修改案例提取方法或增加分析时，不需要重新定义基础行情数据。
 
@@ -332,9 +368,9 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | CVD 缺失分钟标记 | **待实现** | `backend/features/calculator.py:102` 累加分钟成交汇总；未覆盖日期回退原始成交 |
 | Squeeze | **待实现** | `backend/features/models.py:10` 无相关输出字段 |
 | 流动性评分 | **待实现** | `backend/features/models.py:10` 无 `liquidity_score` |
-| 资金费率分位数 | **待实现** | `backend/features/models.py:10` 仅费率与趋势 |
-| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；OI加速度`oi_acceleration_24h`**已实现，未部署**；funding分位等研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
-| OI加速度 `oi_acceleration_24h` | **已实现，未部署**；2026-11-11用户批准，三个合约OI端点的12h对数变化差，单位为百分点，仅24h选项输出 | `backend/features/rolling.py:50`；`backend/features/rolling.py:130` |
+| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；OI加速度`oi_acceleration_24h`**已实现、已部署（2026-11-11，adcbc01）**；funding分位**已实现，未部署**，其余研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
+| Funding分位 `funding_percentile_7d` | **已实现，未部署**；2026-11-11用户批准，7天VALID有限分钟费率mid-rank、9072样本门槛，任意windows均输出；周期变更混合尺度的完整修复待实现 | `backend/features/rolling.py`；`backend/api/routes/m2.py` |
+| OI加速度 `oi_acceleration_24h` | **已实现、已部署（2026-11-11，adcbc01）**；2026-11-11用户批准，三个合约OI端点的12h对数变化差，单位为百分点，仅24h选项输出 | `backend/features/rolling.py:50`；`backend/features/rolling.py:130` |
 | 案例 PRE / TRIGGER / EVENT / POST | **待实现**；当前窗口快照与案例服务**已实现** | `backend/cases/representation.py:26`、`backend/cases/service.py:61` |
 | Composite State | **待实现**；已有相似检索不等于复合状态 | `backend/opportunities/service.py:13`、`backend/features/models.py:10` |
 | 各来源状态（VALID / MISSING / STALE / INVALID） | **已实现**逐来源状态，历史NULL为未评估；book序列INVALID仍待实现 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
@@ -348,10 +384,10 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 合约规格版本化 | **待实现**：无持久化历史规格；当前 contractSize 用于历史回算，存在单位解释风险 | `backend/features/runtime.py:42` |
 | 多空账户比（全体 / 大户） | 采集**已实现、已部署**（5512582）；六个分钟字段、receipt as-of、600秒STALE **已实现、已部署**（d93a8da）；五来源质量口径不变 | `backend/storage/models.py:156`；`backend/features/calculator.py:263`；`backend/features/calculator.py:389`；`backend/features/models.py:67` |
 | OI 多口径 | **待实现**：缺交易所 oiCcy、oiUsd 与原始单位 | `backend/storage/models.py:107` |
-| Funding 结算字段 | **待实现**：仅 funding_rate、next_funding_time，缺独立结算时间、费率类型、结算状态及公式字段 | `backend/storage/models.py:100` |
+| Funding 结算字段 | **待修正**：raw funding_rates.next_funding_time实际优先保存OKX nextFundingTime，为即将结算之后的下一次结算；2026-11-11 06:30 BTC记录16:00，当前观测费率实际08:00结算，模型“next settlement”描述冲突，须与分钟结算间隔记录一并修正。独立结算时间、费率类型、状态及公式字段仍待实现 | `backend/storage/models.py:100` |
 | 锚定 pacer 与 sweep 诊断 | **已实现、已部署**（a022fe7 / f20f10e）；最多0.2秒追赶，books滚动2秒最多32次 | `backend/collector/book_rest.py:42`；`backend/collector/book_rest.py:218` |
 | 盘口 hedge | **已实现**（96a2fb5、413e398）；随 Collector 镜像**已部署但生产关闭**，默认false | `backend/collector/book_hedge.py:31`；`backend/config/settings.py:95` |
-| 第一步滚动特征（按读计算） | **已实现、已部署（99eee86）**；五窗口严格完整和、端点变化、组状态；本次finality修正**已实现、未部署**；不存储 | `backend/features/rolling.py:126`；`backend/api/routes/m2.py:119` |
+| 第一步滚动特征（按读计算） | **已实现、已部署（99eee86）**；五窗口严格完整和、端点变化、组状态；finality修正**已实现、已部署（2026-11-10，558b79a）**；不存储 | `backend/features/rolling.py:126`；`backend/api/routes/m2.py:119` |
 | 部署前 basis / obi 历史回填 | **已执行（2026-11-11）**；basis写入1,200,162行，OBI在2026-11-08 12:33–15:15 UTC写入45,007行；更早OBI保留1,344,938行NULL=未评估，详见执行记录 | `scripts/backfill_basis_obi.py`；`backend/features/calculator.py:102` |
 
 旧示例代码、Python 模型、SQL、API、前端组件和分阶段路线图已删除，历史版本保留于 git `cd2843a`。

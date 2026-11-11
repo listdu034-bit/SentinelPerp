@@ -64,7 +64,7 @@ async def test_random_double_oi_matches_sql_ln_with_absolute_1e_9_tolerance():
                 ),
             )
         assert response.status_code == 200, response.text
-        assert len(calls) == 1 and calls[0][0] == ROLLING_QUERY
+        assert len(calls) == 2 and calls[0][0] == ROLLING_QUERY
         assert calls[0][1] == (
             symbol,
             T - timedelta(minutes=1440),

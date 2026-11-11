@@ -151,4 +151,4 @@ def test_api_selection_preserves_one_sql_statement(api, windows, present):
         assert value[FIELDS[1]] == "VALID" and value[FIELDS[0]] == pytest.approx(
             0, abs=1e-9
         )
-    db.fetch.assert_awaited_once()
+    assert db.fetch.await_count == 2

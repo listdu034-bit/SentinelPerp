@@ -15,6 +15,8 @@ from backend.api.dependencies import Symbol, TimeRange, get_db
 from backend.cases.representation import feature_snapshot
 from backend.features.models import MarketFeature1Min
 from backend.features.rolling import (
+    FUNDING_PERCENTILE_MINUTES,
+    FUNDING_QUERY,
     ROLLING_QUERY,
     RollingFeature,
     parse_windows,
@@ -135,7 +137,15 @@ async def rolling_features(
     rows = await db.fetch(
         ROLLING_QUERY, symbol, start - timedelta(minutes=max(selected)), end
     )
-    result = rolling(rows, selected, start, end, datetime.now(timezone.utc))
+    funding = await db.fetch(
+        FUNDING_QUERY,
+        symbol,
+        start - timedelta(minutes=FUNDING_PERCENTILE_MINUTES - 1),
+        end,
+    )
+    result = rolling(
+        rows, selected, start, end, datetime.now(timezone.utc), funding_rows=funding
+    )
     for row in result:
         row.symbol = symbol
     return result
