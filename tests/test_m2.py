@@ -81,7 +81,6 @@ def test_seven_categories_contract_units_and_quality():
     assert result.avg_trade_size_usd == 0.8
     assert result.oi_usd == 52.5 and result.oi_delta == 10
     assert result.oi_change_pct == 25 and result.oi_volume_ratio == 2.5
-    assert result.oi_direction == "long_build"
     assert result.funding_trend == pytest.approx(0.0002)
     assert result.obi == pytest.approx((2.97 - 1.01) / (2.97 + 1.01))
     assert result.spread_bps == 200
@@ -107,23 +106,6 @@ def test_missing_stale_zero_and_candle_gap():
     assert result.liq_count is None and result.cvd is None
     with pytest.raises(ValueError):
         calculate_features(SYMBOL, NOW, sources(), 0)
-
-
-@pytest.mark.parametrize(
-    "change,move,expected",
-    [
-        (10, 5, "long_build"),
-        (10, -5, "short_build"),
-        (-10, 5, "short_unwind"),
-        (-10, -5, "long_unwind"),
-        (0, 5, "neutral"),
-    ],
-)
-def test_oi_directions(change, move, expected):
-    data = sources()
-    data["previous_oi"]["open_interest"] = 50 - change
-    data["candles"][-1]["close"] = 100 + move
-    assert calculate_features(SYMBOL, NOW, data, 1).oi_direction == expected
 
 
 def test_shared_representation_and_vectors():

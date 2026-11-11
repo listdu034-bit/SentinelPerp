@@ -108,7 +108,10 @@ async def features(
         only_final,
         limit,
     )
-    return [dict(r) for r in rows]
+    return [
+        {k: v for k, v in dict(row).items() if k in MarketFeature1Min.model_fields}
+        for row in rows
+    ]
 
 
 @router.get(

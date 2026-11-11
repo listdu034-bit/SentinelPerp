@@ -32,6 +32,41 @@ docker compose up -d api backend
 它们各自从 1m 表计算，刷新范围仅覆盖最近 59 天，避免刷新已删除的原始范围而丢失聚合。
 首次部署后如需已有历史特征聚合，可使用 TimescaleDB 的 `refresh_continuous_aggregate`。
 
+## 撤销 oi_direction：部署与回退
+
+**已撤销（`feat/retire-oi-direction`）。**
+保留OI、OI USD、delta、change_pct、volume_ratio和来源状态，移除解释性多空方向标签。
+完整历史重建公式见[市场特征定义](MARKET_FEATURES.md#open-interest)。
+
+已有数据库的顺序必须为：**停止旧API（同时停止其分钟计算器） → 运行
+`scripts/migrate_retire_oi_direction.sql` → 启动新API**。
+该脚本单事务、lock_timeout=2s、DROP COLUMN IF EXISTS，可重复运行；锁超时则保持API停止，
+事务回滚后重试，不在锁等待时并跑旧writer。旧代码的具名INSERT包含被删除列，
+在新schema上会以UndefinedColumn失败，因此不能先迁移再停旧API。
+新代码具名INSERT在旧schema上可写，新行该列为NULL；不会回填或覆盖旧行已有的标签。
+特征接口和AI样本都按当前分钟模型字段筛选，旧schema上的SELECT *也不会泄漏旧标签。
+AI样本筛选在DROP后对该列不再必要，但保留为模型契约边界，不改变数值或采样数量。
+
+回退：**停止新API → 执行 `scripts/rollback_retire_oi_direction.sql` → 启动旧API**。
+回退仅幂等ADD COLUMN TEXT，旧图像随后可写；不会恢复旧标签值。
+脚本中有注释掉的精确CASE回填示例，必须单独按UTC时间范围分批执行；
+约210万行的UPDATE很重，不属于回退操作，也不自动运行。
+
+新建栈按以下依赖顺序执行SQL（本次不改变部署自动化）：
+
+```text
+init_db.sql → migrate_m2.sql → migrate_mark_index_prices.sql
+→ migrate_trade_repair.sql → migrate_liquidations_unique.sql
+→ migrate_feature_invalidations.sql → migrate_invalidation_pending_since.sql
+→ migrate_book_close.sql → migrate_source_status.sql → migrate_long_short.sql
+→ migrate_long_short_features.sql → migrate_mark_index_candles.sql
+→ migrate_basis_feature.sql → migrate_book_band_depth.sql
+→ migrate_obi_10bps_feature.sql → migrate_cvd_rollup.sql
+→ migrate_retire_oi_direction.sql
+```
+
+新建栈的migrate_m2.sql不再创建该列；追加全部迁移、重复执行撤销迁移后均不应存在该列。
+
 ## 配置与生命周期
 
 参见根目录 `.env.example`。所有接口都要求 JWT Bearer 认证，登录有效期为 24 小时。
@@ -67,7 +102,7 @@ OI 原始单位为合约张数；`oi_usd = oi × contractSize × close`。
 | --- | --- |
 | 价格 | OHLC、volume；price_change_pct = (close/open−1)×100；amplitude_pct = (high−low)/open×100；volatility 为连续最多 60 根收盘价的对数收益率总体标准差×100，至少三个连续观测，否则 null |
 | 资金流 | buy_volume_usd、sell_volume_usd、delta_usd；cvd 为 UTC 当日开始到该分钟结束的有符号美元成交累计；trade_count 使用原始合并成交计数；buy_sell_ratio=buy/sell |
-| OI | 使用分钟结束前最近 5 分钟内观测；oi_delta / oi_change_pct 相对分钟开始之前最近 5 分钟观测；oi_volume_ratio=OI 张数/分钟成交张数；oi_direction 根据价格方向及 OI 增减分类 |
+| OI | 使用分钟结束前最近 5 分钟内观测；oi_delta / oi_change_pct 相对分钟开始之前最近 5 分钟观测；oi_volume_ratio=OI 张数/分钟成交张数 |
 | 资金费率 | 最近 9 小时内最新 funding_rate；funding_trend 为其与窗口内上一条观测的差，单位为费率小数，不是百分比 |
 | 盘口 | 最近 2 分钟内快照；前 10 档美元深度；obi=(bid−ask)/(bid+ask)，范围 [-1,1]；spread_bps=(ask1−bid1)/mid×10000 |
 | 清算 | 执行 sell 对应多头清算，buy 对应空头清算；liq_imbalance=(short−long)/(short+long)；liquidation_intensity=清算金额/成交金额；liquidation_long_short_ratio=long/short |

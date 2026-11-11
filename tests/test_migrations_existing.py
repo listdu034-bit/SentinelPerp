@@ -15,6 +15,7 @@ from backend.collector.completeness import Completeness, Execution
 from backend.config.settings import Settings
 from backend.storage.models import Liquidation
 from backend.storage.timescale_client import TimescaleClient
+from tests.db_cleanup import drop_test_schema
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
@@ -243,7 +244,7 @@ async def test_unique_migration_refuses_existing_duplicates_without_deleting():
     finally:
         await connection.execute("ROLLBACK")
         await connection.execute("SET search_path TO public")
-        await connection.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await drop_test_schema(connection, schema)
         await connection.close()
 
 
@@ -383,7 +384,7 @@ async def test_first_upgrade_from_legacy_schema_with_rows_and_no_new_objects():
     finally:
         if pool:
             await pool.close()
-        await admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await drop_test_schema(admin, schema)
         await admin.close()
 
 
@@ -431,7 +432,7 @@ async def test_pending_since_migration_is_fast_additive_and_old_writes_work():
         )
     finally:
         await connection.execute("SET search_path TO public")
-        await connection.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await drop_test_schema(connection, schema)
         await connection.close()
 
 
@@ -532,5 +533,5 @@ async def test_unique_migration_with_old_writer_running():
         for connection in (writer, migration):
             if connection:
                 await connection.close()
-        await admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await drop_test_schema(admin, schema)
         await admin.close()

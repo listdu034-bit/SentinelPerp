@@ -12,6 +12,7 @@ from langchain_openai import ChatOpenAI
 
 from backend.analysis.models import AnalysisRequest, AnalysisResult
 from backend.cases.representation import feature_snapshot
+from backend.features.models import MarketFeature1Min
 
 log = logging.getLogger(__name__)
 PROMPT = ChatPromptTemplate.from_messages(
@@ -218,7 +219,14 @@ class FeatureExtractionService:
                         if count == 1
                         else [i * (len(rows) - 1) // (count - 1) for i in range(count)]
                     )
-                    samples = [dict(rows[i]) for i in indexes]
+                    samples = [
+                        {
+                            k: v
+                            for k, v in dict(rows[i]).items()
+                            if k in MarketFeature1Min.model_fields
+                        }
+                        for i in indexes
+                    ]
                     chain = self.chain
                     config = self.settings.ai_config() if chain is None else None
                     if chain is None and config is None:

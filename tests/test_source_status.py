@@ -91,7 +91,7 @@ def test_source_age_boundaries(key, threshold, offset, status):
         if key == "book":
             assert r.obi == -0.01 and r.age_seconds == 50
         if key == "oi":
-            assert r.oi is r.oi_delta is r.oi_direction is None
+            assert r.oi is r.oi_delta is r.oi_change_pct is None
         if key == "funding":
             assert r.funding_rate is r.funding_trend is None
 
@@ -106,6 +106,7 @@ def test_legacy_book_uses_time_and_missing_differs_from_stale():
     r = calculate_features("BTC-USDT-SWAP", MINUTE, s, 1)
     assert r.book_status == r.oi_status == r.funding_status == "MISSING"
     assert r.book_time is r.oi_time is r.funding_time is None
+    assert r.oi is r.oi_delta is r.oi_change_pct is None
 
 
 def test_bad_0608_minute_is_not_scored_as_complete_before_trade_repair():

@@ -202,26 +202,11 @@ def calculate_features(symbol, minute, sources, contract_size):
         change = (
             ratio(delta * 100, float(previous["open_interest"])) if previous else None
         )
-        direction = None
-        move = values.get("price_change_pct")
-        if delta is not None and move is not None:
-            direction = (
-                "neutral"
-                if delta == 0 or move == 0
-                else "long_build"
-                if delta > 0 and move > 0
-                else "short_build"
-                if delta > 0
-                else "short_unwind"
-                if move > 0
-                else "long_unwind"
-            )
         values.update(
             oi=interest,
             oi_usd=interest * size * price if price else None,
             oi_delta=delta,
             oi_change_pct=change,
-            oi_direction=direction,
             oi_volume_ratio=ratio(interest, values.get("volume")),
         )
     if funding_status == "VALID":

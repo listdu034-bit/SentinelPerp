@@ -32,15 +32,19 @@ async def test_states_persist_unchanged_legacy_fields_and_audit_evidence():
     exec(
         compile(
             subprocess.check_output(
-                ["git", "show", "ef59268:backend/features/calculator.py"],
+                ["git", "show", "ef59268:backend/features/models.py"],
                 cwd=ROOT,
                 text=True,
             ),
-            "main:calculator.py",
+            "ef59268:models.py",
             "exec",
         ),
         ns,
     )
+    source = subprocess.check_output(
+        ["git", "show", "ef59268:backend/features/calculator.py"], cwd=ROOT, text=True
+    ).replace("from backend.features.models import MarketFeature1Min", "")
+    exec(compile(source, "ef59268:calculator.py", "exec"), ns)
     legacy = ns["MarketFeatureCalculator"](db.pool)
     calc = MarketFeatureCalculator(db.pool)
     states = [
@@ -96,9 +100,11 @@ async def test_states_persist_unchanged_legacy_fields_and_audit_evidence():
                     )
             # Finality is assigned by calculate(), outside pure read_feature().
             expected.is_final = actual.is_final
-            assert actual.model_dump(exclude=FIELDS) == expected.model_dump(
-                exclude=FIELDS
-            )
+            assert actual.model_dump(exclude=FIELDS) == {
+                k: v
+                for k, v in expected.model_dump(exclude=FIELDS).items()
+                if k in type(actual).model_fields
+            }
             want = "VALID" if state in ("BID_ZERO", "ASK_ZERO", "EXHAUSTED") else state
             assert actual.obi_10bps_status == want
             stored = dict(

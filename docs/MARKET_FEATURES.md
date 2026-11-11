@@ -79,7 +79,22 @@ OI 是周期性状态快照，分钟内不能相加。**已实现：** 统一合
 
 **已实现：** OI来源距收盘超过60秒标STALE，当前OI及其派生值为NULL，oi_time保留候选来源时间；5分钟回看不变，无候选为MISSING。**待实现：** 仅用**连续有效分钟**计算 `OI Delta = OI_t - OI_{t-1}`、`OI Change % = (OI_t - OI_{t-1}) / OI_{t-1} × 100%`。前值为上一分钟边界前 5 分钟内最新观测，不保证来自连续有效分钟。
 
-**OI 增加不能直接判定为新增多头，每张未平仓合约同时存在多头和空头。** 当前 `oi_direction` 联合价格变化输出 `long_build`、`short_build` 等标签**已实现**，这与上述解释原则存在语义冲突，冲突处理**待实现（待评估）**；本文不自行决定删除、改名或重新解释标签。
+**已撤销（`feat/retire-oi-direction`）：** `oi_direction`。
+每张未平仓合约同时有多头和空头，价格与OI同向变化不能证明新增多头或空头。
+该解释性标签可由已有数值精确重建，没有额外信息，因此从分钟代码、模型、API和表中移除。
+历史复算公式（仅供审计与可选回填，不再作为分钟字段）：
+
+```text
+NULL         if oi_delta IS NULL or price_change_pct IS NULL
+neutral      if oi_delta = 0 or price_change_pct = 0
+long_build   if oi_delta > 0 and price_change_pct > 0
+short_build  if oi_delta > 0 and price_change_pct < 0
+short_unwind if oi_delta < 0 and price_change_pct > 0
+long_unwind  if oi_delta < 0 and price_change_pct < 0
+```
+
+如需价格/OI共变描述，应在按读滚动层按窗口计算，使用`price_up_oi_up`等中性命名；**待实现**，本次不实现。
+部署与回退顺序见[M2 API迁移说明](M2_API.md#撤销-oi_direction部署与回退)。
 
 ### 多空账户比
 
@@ -260,7 +275,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 无爆仓与采集缺失区分 | **已实现**OBSERVED/NONE_OBSERVED，不能证明真零或中断，不计覆盖 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
 | OI 新鲜度与连续有效分钟变化 | **已实现**60秒STALE并置NULL；**待实现**连续有效分钟变化，前值算法不变 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
 | Funding / 盘口新鲜度与序列状态 | **已实现**funding120秒、book30秒状态；STALE书值保留，funding置NULL；book序列INVALID仍待实现 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
-| oi_direction 解释 | 标签输出**已实现、已部署**；语义冲突的处理**待实现（待评估）**，不能直接解释为新增多头/空头 | `backend/features/calculator.py:202` |
+| oi_direction | **已撤销（`feat/retire-oi-direction`）**；多空标签不能由价格/OI符号证明，且可由保留数值精确重建；历史公式见上文 | `backend/features/calculator.py:202`；`scripts/migrate_retire_oi_direction.sql:5` |
 | 机会发现质量过滤有效性 | **已实现**来源变化影响平均quality；历史/新公式混合、案例表示版本与阈值校准需后续评估 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
 | 基差价格时间差校验 | **已实现、已部署**同分钟键约束与修订检查；当前不是旧采样价时差阈值方案 | `backend/features/calculator.py:14`；`backend/features/calculator.py:275`；`backend/features/calculator.py:400` |
 | 合约规格版本化 | **待实现**：无持久化历史规格；当前 contractSize 用于历史回算，存在单位解释风险 | `backend/features/runtime.py:42` |

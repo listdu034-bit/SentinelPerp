@@ -26,7 +26,6 @@ CREATE TABLE IF NOT EXISTS market_features_1m (
     oi_delta DOUBLE PRECISION,
     oi_change_pct DOUBLE PRECISION,
     oi_volume_ratio DOUBLE PRECISION,
-    oi_direction TEXT,
     funding_rate DOUBLE PRECISION,
     funding_trend DOUBLE PRECISION,
     bid_depth_10 DOUBLE PRECISION,

@@ -306,7 +306,9 @@ async def test_delayed_commit_revises_final_through_runtime_and_is_atomic():
         )
         fresh = await calc.calculate(symbol, minute, 1)
         row.pop("revision_count")
-        assert row == fresh.model_dump(exclude={"revision_count"})
+        assert {k: v for k, v in row.items() if k in type(fresh).model_fields} == (
+            fresh.model_dump(exclude={"revision_count"})
+        )
     finally:
         for table in [
             "long_short_ratios",

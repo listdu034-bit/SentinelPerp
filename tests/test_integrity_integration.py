@@ -13,6 +13,7 @@ import pytest
 from backend.config.settings import Settings
 from backend.features.integrity import CHECKS, SCOPE_TABLES, IntegrityChecks
 from backend.features.runtime import M2Runtime
+from tests.db_cleanup import drop_test_schema
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
@@ -92,7 +93,7 @@ async def integrity_db():
         yield pool, IntegrityChecks(pool, settings), symbol, now, start, settings
     finally:
         await pool.close()
-        await admin.execute(f"DROP SCHEMA {schema} CASCADE")
+        await drop_test_schema(admin, schema)
         await admin.close()
 
 

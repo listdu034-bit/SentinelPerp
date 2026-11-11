@@ -157,7 +157,10 @@ ORDER BY c.oid
         assert len(error.value.errors()) == 4 and all(
             e["type"] == "extra_forbidden" for e in error.value.errors()
         )
-        MarketFeature1Min.model_validate(row)
+        # New API projects its model contract when reading a historical schema.
+        MarketFeature1Min.model_validate(
+            {k: v for k, v in row.items() if k in MarketFeature1Min.model_fields}
+        )
         await db.execute(rollback)
         await db.execute(rollback)
         restored = dict(

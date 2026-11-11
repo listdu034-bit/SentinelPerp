@@ -33,7 +33,6 @@ class MarketFeature1Min(BaseModel):
     oi_delta: float | None = None
     oi_change_pct: float | None = None
     oi_volume_ratio: float | None = None
-    oi_direction: str | None = None
     funding_rate: float | None = None
     funding_trend: float | None = None
     bid_depth_10: float | None = None
