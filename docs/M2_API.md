@@ -67,6 +67,49 @@ init_db.sql → migrate_m2.sql → migrate_mark_index_prices.sql
 
 新建栈的migrate_m2.sql不再创建该列；追加全部迁移、重复执行撤销迁移后均不应存在该列。
 
+## Basis / OBI 历史补评估
+
+工具已实现，生产待执行。仅由操作人员在审查和用户确认后运行；本开发任务不访问生产。
+遵循[CVD一次性工具约定](CVD_ROLLUP.md)：临时`api`容器、`scripts`只读挂载，
+不把脚本复制进镜像，也不必重建正在运行的API容器。**临时容器使用的api镜像必须从
+本分支构建**，因为脚本导入新的basis_features/read_book_source。
+Compose的api服务通过`env_file: .env`及显式`environment.DATABASE_URL`传入数据库连接。
+镜像WORKDIR=/app、USER=sentinel；已检查仓库scripts目录0755、相关脚本0644，
+容器用户可读只读挂载。面值文件导出到临时容器/tmp后经stdout保存到宿主机，chmod0644，
+再单文件只读挂载，避免要求sentinel写入宿主机目录。
+
+面值来自`scripts.dump_contract_sizes.py`的一次公共SWAP instruments请求，与runtime
+使用同一目录过滤和CCXT contractSize。导出步骤由操作人员执行；回填脚本本身只读
+离线JSON，不调用OKX，缺失或非法面值会报错并回滚当前批次。输出不打印连接串或驱动异常详情。
+
+以下命令均为**操作人员命令，本任务未执行**，从仓库根目录依次运行。
+先build，再导出，再dry run；检查差异后才执行最后两条apply命令。
+start包含、end不包含，必须带时区且对齐分钟；默认60分钟一批、批间1秒。
+OBI dry run延长至16:15以包含大量已填充行，检查equivalence；apply仍只处理原窗口。
+
+```bash
+# 1. 只构建新分支API镜像，不启动/替换生产API
+docker compose build api
+# 2. 导出面值（一次公共请求），宿主机JSON须允许容器用户读取
+docker compose run --rm --no-deps -T -v "$PWD/scripts:/app/scripts:ro" api sh -c 'nice -n 15 python -m scripts.dump_contract_sizes --output /tmp/contract-sizes.json && cat /tmp/contract-sizes.json' > "$PWD/contract-sizes.json"
+chmod 0644 "$PWD/contract-sizes.json"
+# 3. basis dry run
+docker compose run --rm --no-deps -T -v "$PWD/scripts:/app/scripts:ro" api nice -n 15 python -m scripts.backfill_basis_obi --feature basis --start 2026-11-05T06:58:00Z --end 2026-11-08T04:45:00Z
+# 4. OBI dry run，包含已填充区间
+docker compose run --rm --no-deps -T -v "$PWD/scripts:/app/scripts:ro" -v "$PWD/contract-sizes.json:/app/contract-sizes.json:ro" api nice -n 15 python -m scripts.backfill_basis_obi --feature obi --start 2026-11-08T12:33:00Z --end 2026-11-08T16:15:00Z --contract-sizes /app/contract-sizes.json
+# 5. 审查dry run结果并确认后，分别apply
+docker compose run --rm --no-deps -T -v "$PWD/scripts:/app/scripts:ro" api nice -n 15 python -m scripts.backfill_basis_obi --feature basis --start 2026-11-05T06:58:00Z --end 2026-11-08T04:45:00Z --apply
+docker compose run --rm --no-deps -T -v "$PWD/scripts:/app/scripts:ro" -v "$PWD/contract-sizes.json:/app/contract-sizes.json:ro" api nice -n 15 python -m scripts.backfill_basis_obi --feature obi --start 2026-11-08T12:33:00Z --end 2026-11-08T15:15:00Z --contract-sizes /app/contract-sizes.json --apply
+```
+
+只对NULL状态行更新这组四列，revision_count恰好+1，is_final及其他列不动；
+已有非NULL状态行即使与重算不同也不改，结果报告供人工审查。重跑同范围更新0行。
+锁超时每批最多3次重试，失败批次事务完整回滚，进程非零退出；可从同范围重跑恢复。
+OBI apply硬性限制为2026-11-08 12:33–15:15 UTC；dry run允许start不早于12:33且end不晚于当前时刻，可检查更晚已填充行。更早20档数据不推导±10bps，保持NULL未评估。
+basis复用已确认同分钟K线及修订规则。连续聚合不含这八列，无需刷新。
+运行日期与最终数量由实际执行者记录；注意原始源数据7天保留，最早范围约于
+2026-11-13 03:00 UTC失效，应按计划在今天13:30 UTC前执行，勿等源数据过期。
+
 ## 配置与生命周期
 
 参见根目录 `.env.example`。所有接口都要求 JWT Bearer 认证，登录有效期为 24 小时。

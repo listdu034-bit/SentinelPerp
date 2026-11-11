@@ -99,6 +99,41 @@ def book_band_features(book, book_status, contract_size):
     return dict(**values, obi_10bps_status=status)
 
 
+def basis_features(basis):
+    """Confirmed same-minute closes; missing/revised sources retain their prices."""
+    values = {"basis_mark_index_bps": None}
+    mark, index = basis.get("mark"), basis.get("index")
+    values["mark_close"] = float(mark["close"]) if mark is not None else None
+    values["index_close"] = float(index["close"]) if index is not None else None
+    values["basis_status"] = (
+        "MISSING"
+        if mark is None or index is None
+        else "INVALID"
+        if mark["revised"] or index["revised"]
+        else "VALID"
+    )
+    if values["basis_status"] == "VALID":
+        values["basis_mark_index_bps"] = float(
+            (Decimal(str(mark["close"])) / Decimal(str(index["close"])) - 1) * 10000
+        )
+    return values
+
+
+async def read_book_source(db, symbol, minute):
+    """Shared live/backfill selection, including the historical NULL timestamp rule."""
+    end = minute + timedelta(minutes=1)
+    rows = await db.fetch(
+        "SELECT * FROM orderbook_snapshots WHERE symbol=$1 AND time >= $2 "
+        "AND time < $3 "
+        "AND (time >= $3 - interval '1 minute' OR book_timestamp IS NULL) "
+        "ORDER BY time DESC LIMIT 2",
+        symbol,
+        end - timedelta(minutes=2),
+        end,
+    )
+    return dict(rows[0]) if rows else None
+
+
 def calculate_features(symbol, minute, sources, contract_size):
     """Pure formulas with explicit reliability; observations are not proof of health."""
     end = minute + timedelta(minutes=1)
@@ -256,22 +291,7 @@ def calculate_features(symbol, minute, sources, contract_size):
         values[prefix + "_ratio"] = (
             float(observation["ratio"]) if status == "VALID" else None
         )
-    # Confirmed same-bucket closes follow event time, regardless of receipt latency.
-    basis = sources.get("basis", {})
-    mark, index = basis.get("mark"), basis.get("index")
-    values["mark_close"] = float(mark["close"]) if mark is not None else None
-    values["index_close"] = float(index["close"]) if index is not None else None
-    values["basis_status"] = (
-        "MISSING"
-        if mark is None or index is None
-        else "INVALID"
-        if mark["revised"] or index["revised"]
-        else "VALID"
-    )
-    if values["basis_status"] == "VALID":
-        values["basis_mark_index_bps"] = float(
-            (Decimal(str(mark["close"])) / Decimal(str(index["close"])) - 1) * 10000
-        )
+    values.update(basis_features(sources.get("basis", {})))
     return MarketFeature1Min(**values)
 
 
@@ -390,15 +410,13 @@ class MarketFeatureCalculator:
             ("funding", "funding_rates", timedelta(hours=9)),
             ("book", "orderbook_snapshots", timedelta(minutes=2)),
         ]:
+            if key == "book":
+                sources[key] = await read_book_source(db, symbol, minute)
+                continue
             rows = await db.fetch(
                 f"SELECT * FROM {table} WHERE symbol=$1 AND time >= $2 "
                 "AND time < $3 "
-                + (
-                    "AND (time >= $3 - interval '1 minute' OR book_timestamp IS NULL) "
-                    if key == "book"
-                    else ""
-                )
-                + "ORDER BY time DESC LIMIT 2",
+                "ORDER BY time DESC LIMIT 2",
                 symbol,
                 end - lookback,
                 end,

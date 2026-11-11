@@ -233,6 +233,28 @@ ENDPOINT_MISSING，数值仍为NULL；不能把缺失视为有效0或provisional
 `oi_acceleration_24h` 目前没有已定义公式，属于开放定义，不能自行用二阶差分或其他公式替代。
 第一步不完成完整多窗口研究体系；原有5m/1h/1d聚合亦不等同于上述滚动值。
 
+## 部署前 basis / OBI 补评估
+
+**回填工具已实现（`feat/backfill-basis-obi`）；生产回填待执行。**
+本次basis计划范围为2026-11-05 06:58至2026-11-08 04:45 UTC，读取同分钟已确认
+mark/index K线及修订标记，复用live的basis_features，不使用receipt过滤。
+OBI仅在--apply时限于2026-11-08 **12:33–15:15 UTC**；dry run允许start不早于12:33且end不晚于now，用更晚已填充行检查等价。复用计算器同一盘口选择、book_status与
+book_band_features，使用与runtime一致的离线contractSize快照。
+更早盘口没有±10bps带深度、仅有20档快照，不能据此推导；这些历史行继续NULL=未评估。
+范围均为[start,end)，不是补写缺失的分钟特征行。
+
+工具默认dry run，打印读取数、NULL状态候选数、候选的预计状态分布；对已有状态的行
+重算并逐列比对，报告一致/不同数量及最多10个不同的(time,symbol)键。
+--apply才写，每批只更新所选特征的四列及revision_count+1；不改is_final或其他字段。
+UPDATE仍要求该特征status IS NULL，并发live先完成的行跳过；每批事务使用READ COMMITTED，
+不把读到的NULL状态当成写许可。成功批次已提交，可恢复重跑，已评估行不会再写。
+默认60分钟一批，批间暂停1秒；lock_timeout=2s，初次失败后最多重试3次（共4次尝试），
+耗尽则报错停止，该失败批次全部回滚，先前成功批次保留。
+不刷新5m/1h/1d连续聚合，它们不含这些列；不调用交易所、不派生20档的带深度。
+
+运行步骤及精确命令见[M2运行说明](M2_API.md#basis--obi-历史补评估)。
+生产执行日期与数量由执行者在运行后记录，本任务没有访问或执行生产。
+
 ## 四层职责
 
 ```text
@@ -258,7 +280,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 前 10 档 OBI | **已实现、已部署** | `backend/features/calculator.py:240` |
 | 盘口对齐收盘 | **已实现、已部署**（96d24da）；收盘前分阶段观测，非所有品种同瞬间；历史 NULL 行保留旧回看 | `backend/collector/book_rest.py:287`；`backend/features/calculator.py:403` |
 | 5/10/25/50 bps 深度及 `obi_10bps` | ±5/10/25bps 原始深度**已实现、已部署**（ef59268）；10bps 双侧 USD 深度、OBI、状态**已实现、已部署**（7305f9b）；±5/25bps 特征、50bps 采集**待实现** | `backend/collector/book_depth.py:13`；`backend/storage/models.py:130`；`backend/features/calculator.py:63`；`backend/features/models.py:43` |
-| `basis_mark_index_bps` | **已实现、已部署**（c0b14f3）；同分钟已确认 mark/index 收盘价；部署前历史回填待决策 | `backend/features/calculator.py:14`；`backend/features/calculator.py:275`；`backend/features/calculator.py:400`；`backend/features/models.py:73` |
+| `basis_mark_index_bps` | **已实现、已部署**（c0b14f3）；同分钟已确认 mark/index 收盘价；历史回填工具已实现，生产待执行 | `backend/features/calculator.py:14`；`backend/features/calculator.py:275`；`backend/features/calculator.py:400`；`backend/features/models.py:73` |
 | 各来源时间字段 | **已实现**book_time/oi_time/funding_time、account_ls_time/top_account_ls_time；basis按分钟键对齐；其他来源时间及计算版本未扩展 | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
 | 计算版本 | **待实现（分钟行）**；案例表示版本不能代替计算版本 | `backend/features/models.py:10`；`backend/cases/representation.py:8` |
 | 质量分有区分度 | **已实现**：五来源可靠覆盖比例，异常日志乘0.8；有界实数样本重算见SOURCE_STATUS.md | `backend/features/calculator.py:102`；`docs/SOURCE_STATUS.md` |
@@ -285,6 +307,6 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 锚定 pacer 与 sweep 诊断 | **已实现、已部署**（a022fe7 / f20f10e）；最多0.2秒追赶，books滚动2秒最多32次 | `backend/collector/book_rest.py:42`；`backend/collector/book_rest.py:218` |
 | 盘口 hedge | **已实现**（96a2fb5、413e398）；随 Collector 镜像**已部署但生产关闭**，默认false | `backend/collector/book_hedge.py:31`；`backend/config/settings.py:95` |
 | 第一步滚动特征（按读计算） | **已实现、已部署（99eee86）**；五窗口严格完整和、端点变化、组状态；本次finality修正**已实现、未部署**；不存储 | `backend/features/rolling.py:126`；`backend/api/routes/m2.py:119` |
-| 部署前 basis / obi 历史回填 | 尚未执行，是否回填待决策；不能把旧行NULL当作缺失状态 | `backend/features/models.py:46`；`backend/features/models.py:76` |
+| 部署前 basis / obi 历史回填 | **回填工具已实现（`feat/backfill-basis-obi`），生产回填待执行**；basis按指定历史范围补评估；OBI apply仅2026-11-08 12:33–15:15 UTC，dry run可检查更晚已填充行；更早行保留NULL=未评估 | `scripts/backfill_basis_obi.py`；`backend/features/calculator.py:102` |
 
 旧示例代码、Python 模型、SQL、API、前端组件和分阶段路线图已删除，历史版本保留于 git `cd2843a`。
