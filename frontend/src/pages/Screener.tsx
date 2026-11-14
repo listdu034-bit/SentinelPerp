@@ -13,12 +13,7 @@ import { SignalTable, type Sort } from '../signal/Table';
 import { Icon, SymbolLink, Value, Unavailable } from '../signal/Value';
 import { localMinute } from '../signal/data';
 import { layoutForWidth, useContainerWidth } from '../signal/layout';
-import '@fontsource/inter/latin-400.css';
-import '@fontsource/inter/latin-500.css';
-import '@fontsource/inter/latin-600.css';
-import '@fontsource/jetbrains-mono/latin-400.css';
-import '@fontsource/jetbrains-mono/latin-500.css';
-import '@fontsource/jetbrains-mono/latin-600.css';
+import '../signal/tokens.css';
 import '../signal/signal.css';
 
 export const unavailableSums = '24h/72h 成交与清算窗口和需第二步小时汇总，暂不提供';

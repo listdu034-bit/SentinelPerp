@@ -11,10 +11,13 @@ it('shows live push age, becomes stale after 60 seconds and labels reconnects', 
   state.lastMarketAt = Date.now();
   const view = render(<ConnectionStatus />);
   expect(screen.getByRole('status').textContent).toBe('实时 · 0 秒前');
+  expect(screen.getByRole('status').classList.contains('live')).toBe(true);
+  expect(screen.getByRole('status').querySelector('i')).toBeTruthy();
   act(() => vi.advanceTimersByTime(60000));
   expect(screen.getByRole('status').textContent).toBe('实时 · 60 秒前');
   act(() => vi.advanceTimersByTime(1000));
   expect(screen.getByRole('status').textContent).toBe('数据滞后 · 61 秒前');
+  expect(screen.getByRole('status').classList.contains('stale')).toBe(true);
   state.reconnecting = true;
   view.rerender(<ConnectionStatus />);
   expect(screen.getByRole('status').textContent).toContain('重连中');
@@ -25,5 +28,13 @@ it('shows live push age, becomes stale after 60 seconds and labels reconnects', 
 });
 it('does not call an HTTP snapshot a fresh market push', () => {
   render(<ConnectionStatus />);
+  expect(screen.getByRole('status').textContent).toBe('数据滞后');
+});
+
+it('shows a local HH:mm:ss clock on desktop and a short label without a clock when compact', () => {
+  const view = render(<ConnectionStatus showClock />);
+  expect(screen.getByLabelText('本地时间').textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+  view.rerender(<ConnectionStatus compact showClock={false} />);
+  expect(screen.queryByLabelText('本地时间')).toBeNull();
   expect(screen.getByRole('status').textContent).toBe('数据滞后');
 });

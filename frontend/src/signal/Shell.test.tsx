@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { readFileSync } from 'node:fs';
+import Shell from './Shell';
+import { layoutForWidth } from './layout';
+vi.mock('../components/ConnectionStatus', () => ({ default: ({showClock}: {showClock:boolean}) => <span>{showClock ? 'clock' : 'short'}</span> }));
+let width = 1440;
+beforeEach(() => {
+  window.matchMedia = vi.fn().mockImplementation(() => ({matches:width >= 900, addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+});
+afterEach(() => { cleanup(); width = 1440; });
+function show(path = '/quality', child = <p>page</p>) {
+  return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
+}
+it('renders six primary entries, system active state, and keyboard navigation for three routes', async () => {
+  show();
+  const nav = screen.getByRole('navigation', {name:'主导航'});
+  expect(within(nav).getAllByRole('link')).toHaveLength(5);
+  const trigger = within(nav).getByRole('button', {name:'系统'});
+  expect(trigger.getAttribute('aria-current')).toBe('page');
+  fireEvent.keyDown(trigger, {key:'ArrowDown'});
+  const menu = await screen.findByRole('menu', {name:'系统导航'});
+  const items = within(menu).getAllByRole('menuitem');
+  expect(items.map(item => item.getAttribute('href'))).toEqual(['/status','/quality','/settings']);
+  await waitFor(() => expect(document.activeElement).toBe(items[0]));
+  fireEvent.keyDown(items[0], {key:'ArrowDown'});
+  expect(document.activeElement).toBe(items[1]);
+  fireEvent.keyDown(items[1], {key:'End'});
+  expect(document.activeElement).toBe(items[2]);
+  fireEvent.keyDown(items[2], {key:'Escape'});
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('数据质量');
+});
+it('activates the contract link for any symbol and leaves only the screener-owned title', () => {
+  const view = show('/markets/ETH-USDT-SWAP');
+  expect(screen.getByRole('link', {name:'合约'}).getAttribute('aria-current')).toBe('page');
+  view.unmount();
+  show('/screener', <h1>市场截面</h1>);
+  expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
+});
+it('uses the narrow sheet below 900 and closes it after navigation', async () => {
+  width = 899;
+  show();
+  expect(screen.queryByRole('navigation', {name:'主导航'})).toBeNull();
+  expect(screen.getByText('short')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name:'打开导航'}));
+  const sheet = await screen.findByRole('dialog');
+  expect(within(sheet).getAllByRole('link')).toHaveLength(9);
+  for (const group of ['市场','分析','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
+  expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole('link', {name:'涨跌幅榜单'}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('涨跌幅榜单');
+});
+it('shows the desktop navigation at exactly 900px and contains no Ant Design shell imports', () => {
+  width = 900;
+  show();
+  expect(screen.getByRole('navigation', {name:'主导航'})).toBeTruthy();
+  for (const file of ['Shell.tsx','../App.tsx']) {
+    expect(readFileSync(new URL(file, import.meta.url), 'utf8')).not.toMatch(/from\s+['"](?:antd|@ant-design)/);
+  }
+});
+
+it.each([[1440,1392,'full'],[1600,1552,'inline'],[1920,1552,'inline']] as const)('uses the expected screener tier at viewport %s', (viewport,content,tier) => {
+  expect(Math.min(viewport,1600)-48).toBe(content);
+  expect(layoutForWidth(content)).toBe(tier);
+});

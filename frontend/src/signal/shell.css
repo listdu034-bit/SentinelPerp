@@ -1,0 +1,31 @@
+.sg-shell,.sg-shell *,.shell-popover,.shell-popover *,.shell-sheet,.shell-sheet * { box-sizing:border-box; }
+.sg-shell { min-height:100vh; min-height:100dvh; background:var(--sg-bg); }
+.sg-shell :is(a,button):focus-visible,.shell-popover :is(a,button):focus-visible,.shell-sheet :is(a,button):focus-visible { outline:2px solid var(--sg-accent); outline-offset:2px; }
+.shell-bar { position:sticky; top:0; z-index:100; height:52px; background:var(--sg-bg); border-bottom:1px solid var(--sg-line); }
+.shell-bar-inner { height:100%; width:100%; display:flex; align-items:center; gap:28px; padding:0 24px; }
+.shell-wordmark { display:inline-flex; align-items:baseline; flex:none; color:var(--sg-text); text-decoration:none; font:600 13px var(--sg-mono); letter-spacing:.08em; white-space:nowrap; }.shell-wordmark span { color:var(--sg-text-3); }.shell-wordmark:hover { color:var(--sg-text); }
+.shell-primary { display:flex; align-self:stretch; align-items:stretch; gap:22px; height:52px; margin-bottom:-1px; }
+.shell-nav-link { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:5px; height:52px; padding:16px 0; border:0; border-bottom:2px solid transparent; background:none; color:var(--sg-text-2); font:400 13px/18px var(--sg-font); white-space:nowrap; text-decoration:none; cursor:pointer; }
+.shell-nav-link:hover { color:var(--sg-text); }.shell-primary>.shell-nav-link[aria-current="page"],.shell-primary .shell-nav-link.is-active { color:var(--sg-text); font-weight:500; border-bottom-color:var(--sg-accent); }
+.shell-right { display:flex; align-items:center; justify-content:flex-end; min-width:0; gap:16px; margin-left:auto; }
+.shell-account-pill { display:flex; align-items:center; flex:none; min-height:30px; max-width:132px; padding:4px 12px; border:1px solid var(--sg-line-2); border-radius:999px; background:none; color:var(--sg-text-2); font:400 12px var(--sg-font); cursor:pointer; }.shell-account-pill span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }.shell-account-pill:hover { background:var(--sg-hover); color:var(--sg-text); }
+.shell-popover { padding:4px; border:1px solid var(--sg-line); border-radius:8px; background:var(--sg-surface); z-index:1400; min-width:144px; }
+.shell-system-menu .shell-nav-link { display:flex; justify-content:flex-start; height:36px; padding:0 12px; border:0; border-radius:4px; }.shell-system-menu .shell-nav-link:hover,.shell-system-menu .shell-nav-link:focus-visible { background:var(--sg-hover); }.shell-system-menu .shell-nav-link[aria-current="page"] { color:var(--sg-text); background:var(--sg-selected); }
+.shell-action { display:block; width:100%; min-height:36px; padding:6px 12px; border:0; border-radius:4px; background:none; color:var(--sg-text); font:400 13px var(--sg-font); text-align:left; cursor:pointer; }.shell-action:hover { background:var(--sg-hover); }.shell-action:disabled { opacity:.6; cursor:wait; }
+.shell-content { width:100%; max-width:1600px; min-height:calc(100dvh - 52px); margin:0 auto; padding:20px 24px 28px; }
+.shell-title-row { margin:0 0 16px; }.shell-title-row h1 { margin:0; color:var(--sg-text); font:600 22px/1.35 var(--sg-font); }
+.shell-logout-error { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; padding:10px 12px; border:1px solid var(--warn); border-radius:6px; background:var(--warn-bg); color:var(--sg-warn); font-size:13px; }
+.shell-menu-button { display:flex; align-items:center; justify-content:center; flex:none; width:44px; height:44px; padding:0; border:0; border-radius:8px; background:none; color:var(--sg-text-2); font:400 24px var(--sg-font); cursor:pointer; }.shell-menu-button:hover { background:var(--sg-hover); }
+.shell-sheet-overlay { position:fixed; inset:0; z-index:1100; background:rgba(10,12,16,.7); }.shell-sheet { position:fixed; inset:0 auto 0 0; z-index:1200; display:flex; flex-direction:column; width:280px; max-width:100vw; border-right:1px solid var(--sg-line); background:var(--sg-surface); }
+.shell-sheet-heading { display:flex; align-items:center; justify-content:space-between; flex:none; height:52px; padding:0 12px 0 16px; border-bottom:1px solid var(--sg-line); }
+.shell-sheet-nav { flex:1; overflow-y:auto; padding:8px 12px; }.shell-sheet-nav section { margin-bottom:14px; }.shell-sheet-nav h2 { margin:12px 8px 6px; color:var(--sg-text-3); font:400 11.5px var(--sg-font); }
+.shell-sheet-link { display:flex; align-items:center; min-height:44px; padding:0 10px; border-radius:6px; color:var(--sg-text-2); text-decoration:none; font-size:13px; }.shell-sheet-link:hover { color:var(--sg-text); background:var(--sg-hover); }.shell-sheet-link[aria-current="page"] { color:var(--sg-text); background:var(--sg-selected); }
+.shell-sheet-account { display:grid; gap:10px; padding:16px; border-top:1px solid var(--sg-line); }.shell-sheet-account>.shell-action { min-height:44px; border:1px solid var(--sg-line-2); text-align:center; }.shell-sheet-account .shell-logout-error { margin:0; }
+.shell-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.shell-loading { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding:20px 24px; }.shell-loading i { display:block; min-height:96px; border-radius:6px; background:var(--sg-raised); }.shell-missing { padding:40px 0; color:var(--sg-text-2); }.shell-missing a { color:var(--sg-accent); }
+@media(max-width:899px) { .shell-bar-inner { gap:12px; padding-inline:16px; }.shell-right { gap:12px; }.shell-bar .connection { font-size:12px; } }
+@media(max-width:699px) { .shell-content { padding:16px 16px 24px; } }
+.shell-heartbeat { display:flex; align-items:center; gap:12px; min-width:0; font:400 12px var(--num); font-variant-numeric:tabular-nums; color:var(--tx-2); }
+.connection { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; font:400 12px var(--num); color:var(--tx-2); }
+.connection i { width:7px; height:7px; flex:none; border-radius:50%; background:var(--warn); }.connection.live i { background:var(--up); box-shadow:0 0 0 3px rgba(69,212,131,.18); }.connection-label { color:var(--warn); }.connection.live .connection-label { color:var(--up); }.connection-age { color:var(--tx-2); }
+.local-clock { color:var(--tx-2); font:400 12px var(--num); font-variant-numeric:tabular-nums; white-space:nowrap; }

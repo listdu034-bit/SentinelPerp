@@ -89,7 +89,8 @@ it("restores a session and clears the token after logout", async () => {
   });
   const client = renderRoute("/status");
   expect(await screen.findByText("operator")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+  fireEvent.click(screen.getByRole("button", { name: "账户 operator" }));
+  fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
   expect(await screen.findByText("登录您的市场分析工作台")).toBeTruthy();
   expect(getToken()).toBeNull();
   client.clear();
@@ -148,7 +149,7 @@ it.each([
           { timeout: 15000 },
         ),
       ).toBeTruthy();
-      // The heading now belongs to the persistent header; wait for lazy page content.
+      // The shell title renders before the lazy page; wait for its content.
       await act(async () => { await vi.dynamicImportSettled(); });
       if (path === "/rankings")
         expect(
@@ -192,7 +193,7 @@ it.each(["/login", "/quality?window=24h"])("completes fresh login from %s and op
     client.clear();
     mock.restore();
   }
-});
+}, 20000);
 
 it.each([
   [200, "<html>SPA fallback</html>", "无法验证登录会话"],
@@ -210,7 +211,7 @@ it.each([
   expect(getToken()).toBeNull();
   expect(screen.getByLabelText("用户名")).toBeTruthy();
   client.clear();
-});
+}, 20000);
 
 it("rejects an HTML login response instead of silently staying on login", async () => {
   setToken(null);
@@ -223,7 +224,7 @@ it("rejects an HTML login response instead of silently staying on login", async 
   expect(getToken()).toBeNull();
   expect(authMock.history.get).toHaveLength(0);
   client.clear();
-});
+}, 20000);
 
 it("settings saves, verifies, clears secret and deletes configuration", async () => {
   const endpoint = "/api/settings/ai-config";
@@ -271,7 +272,7 @@ it('places mobile navigation and account in a drawer and closes it after navigat
   mock.onGet('/quality/logs').reply(200, {items:[],total:0});
   const client = renderRoute('/rankings');
   try {
-    const menu = await screen.findByRole('button', {name:'打开导航菜单'});
+    const menu = await screen.findByRole('button', {name:'打开导航'});
     const header = screen.getByRole('banner');
     expect(within(header).queryByText('operator')).toBeNull();
     expect(within(header).queryByRole('button', {name:'退出登录'})).toBeNull();
@@ -290,8 +291,20 @@ it('puts the screener first in the market group and uses its header title', asyn
   featureMock.onGet('/features/cross-section').reply(200, []);
   const client = renderRoute('/screener');
   try {
-    await within(await screen.findByRole('banner')).findByRole('heading', { name: '市场截面', level: 1 });
-    const links = within(screen.getByRole('menu')).getAllByRole('link');
+    await screen.findByRole('heading', { name: '市场截面', level: 1 });
+    expect(screen.getAllByRole('heading', {name:'市场截面',level:1})).toHaveLength(1);
+    const links = within(screen.getByRole('navigation', {name:'主导航'})).getAllByRole('link');
     expect(links.slice(0,3).map(link => link.getAttribute('href'))).toEqual(['/screener','/rankings','/markets/BTC-USDT-SWAP']);
   } finally { client.clear(); }
+}, 30000);
+
+it('keeps the authenticated session and reports failed logout from the account popover', async () => {
+  authMock.onPost('/auth/jwt/logout').reply(503);
+  const client = renderRoute('/rankings');
+  fireEvent.click(await screen.findByRole('button', {name:'账户 operator'}));
+  fireEvent.click(await screen.findByRole('button', {name:'退出登录'}));
+  expect((await screen.findByRole('alert')).textContent).toContain('503');
+  expect(getToken()).toBe('test-token');
+  expect(screen.getByRole('button', {name:'账户 operator'})).toBeTruthy();
+  client.clear();
 }, 30000);

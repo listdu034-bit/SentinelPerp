@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMarket } from "../market";
 
-export default function ConnectionStatus({ showClock = true }: { showClock?: boolean }) {
+export default function ConnectionStatus({ showClock = true, compact = false }: { showClock?: boolean; compact?: boolean }) {
   const market = useMarket();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -14,13 +14,13 @@ export default function ConnectionStatus({ showClock = true }: { showClock?: boo
   const label = !market.connected || market.reconnecting
     ? "重连中" : live ? "实时" : "数据滞后";
   return (
-    <>
+    <div className="shell-heartbeat">
       <span className={`connection ${live ? "live" : "stale"}`} role="status">
-        <i aria-hidden="true" />{label}{age !== null && ` · ${age} 秒前`}
+        <i aria-hidden="true" /><span className="connection-label">{label}</span>{!compact && age !== null && <span className="connection-age"> · {age} 秒前</span>}
       </span>
-      {showClock && <time className="local-clock">
-        {new Date(now).toLocaleTimeString("zh-CN", { hour12: false })} 本地
+      {showClock && <time className="local-clock" aria-label="本地时间" dateTime={new Date(now).toISOString()}>
+        {new Date(now).toLocaleTimeString("zh-CN", { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" })}
       </time>}
-    </>
+    </div>
   );
 }

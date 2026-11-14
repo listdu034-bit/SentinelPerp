@@ -1,0 +1,9 @@
+/* Shared Signal names alias the root palette used by Ant Design and charts. */
+.sg,.sg-shell,.shell-popover,.shell-sheet,.shell-sheet-overlay,.shell-loading {
+  --sg-bg:var(--ink-0); --sg-surface:var(--ink-1); --sg-raised:var(--ink-2); --sg-hover:var(--hover); --sg-selected:var(--selected);
+  --sg-line:var(--line); --sg-line-2:var(--line-2); --sg-text:var(--tx-1); --sg-text-2:var(--tx-2); --sg-text-3:var(--tx-3);
+  --sg-up:var(--up); --sg-down:var(--down); --sg-warn:var(--warn); --sg-accent:var(--accent); --sg-neutral:var(--neutral); --sg-selection-ring:var(--selection-ring);
+  --sg-font:var(--font); --sg-mono:var(--num);
+  color:var(--sg-text); font:400 13px/1.5 var(--sg-font); color-scheme:dark;
+}
+.sg *, .sg *::before, .sg *::after { box-sizing:border-box; }

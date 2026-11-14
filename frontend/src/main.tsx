@@ -9,6 +9,12 @@ import { queryClient } from "./api";
 import App from "./App";
 import "antd/dist/reset.css";
 import "./style.css";
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-500.css";
+import "@fontsource/inter/latin-600.css";
+import "@fontsource/jetbrains-mono/latin-400.css";
+import "@fontsource/jetbrains-mono/latin-500.css";
+import "@fontsource/jetbrains-mono/latin-600.css";
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ConfigProvider
@@ -17,6 +23,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         algorithm: [theme.darkAlgorithm, theme.compactAlgorithm],
         token: {
           colorPrimary: color('accent'),
+          colorInfo: color('accent'),
           colorBgBase: color('ink-0'),
           colorBgContainer: color('ink-1'),
           colorBgElevated: color('ink-2'),
@@ -28,25 +35,14 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           colorSuccess: color('up'),
           colorWarning: color('warn'),
           colorError: color('warn'),
-          borderRadius: 4,
+          borderRadius: 6,
+          fontFamily: color('font'),
+          fontFamilyCode: color('num'),
+          colorTextLightSolid: color('ink-0'),
           fontSize: 13,
           fontSizeSM: 13,
         },
         components: {
-          Layout: { siderBg: color('ink-1'), bodyBg: color('ink-0'), headerBg: color('ink-1') },
-          Menu: {
-            fontSize: 13,
-            itemHeight: 30,
-            itemMarginBlock: 1,
-            groupTitleFontSize: 11,
-            darkItemBg: color('ink-1'),
-            darkSubMenuItemBg: color('ink-1'),
-            darkItemSelectedBg: color('accent-bg'),
-            darkItemColor: color('tx-2'),
-            darkItemSelectedColor: color('tx-1'),
-            darkGroupTitleColor: color('tx-3'),
-            darkItemHoverBg: color('ink-2'),
-          },
           Table: { fontSize: 13, cellFontSize: 13, cellFontSizeSM: 13, headerSplitColor: 'transparent', bodySortBg:'transparent', headerSortActiveBg:'transparent', cellPaddingBlockSM: 4, rowHoverBg: color('ink-2'), headerBg: color('ink-1') },
           Form: {fontSize:13,labelFontSize:13},
           Input: {fontSize:13,inputFontSize:13,inputFontSizeSM:13,inputFontSizeLG:13},
