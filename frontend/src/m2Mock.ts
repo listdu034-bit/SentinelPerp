@@ -124,6 +124,39 @@ export async function mockRequest(
     return opportunities.find(
       (o) => o.symbol === decodeURIComponent(path.split("/").pop()!),
     );
+  if (path === "/features/cross-section") {
+    const windows = String(input?.windows || '1h,24h').split(',');
+    const endpointStatuses = ['VALID','VALID','VALID','ENDPOINT_MISSING','ENDPOINT_STALE','ENDPOINT_INVALID','ZERO_BASE','VALID','VALID','VALID','VALID','VALID'];
+    return ['BTC','ETH','SOL','DOGE','AVAX','XRP','LINK','SUI','APT','ARB','OP','TON'].map((base, i) => {
+      const row: Record<string, string | number | boolean | null> = {
+        symbol: `${base}-USDT-SWAP`, time: String(input?.time || new Date(Math.floor(Date.now()/60000)*60000).toISOString()), is_final: i !== 2,
+      };
+      for (const w of windows) {
+        const n = ({'15m':15,'1h':60,'6h':360,'24h':1440,'72h':4320} as Record<string,number>)[w];
+        if (!n) continue;
+        for (const [j, field] of ['price_change_pct','oi_change_pct','bid_depth_10bps_change_pct','ask_depth_10bps_change_pct'].entries()) {
+          const status = endpointStatuses[(i+j)%endpointStatuses.length];
+          row[`${field}_${w}_status`] = status;
+          row[`${field}_${w}`] = status === 'VALID' ? i === 0 ? 0 : (i % 3 === 0 ? -1 : 1) * (1.21+i*.37+j*.14) * Math.sqrt(n/60) : null;
+        }
+        if (n<=360) {
+          for (const [group, fields] of [['trade',['volume_usd','delta_usd','buy_volume_usd','sell_volume_usd']],['liq',['long_liq_usd','short_liq_usd']]] as const) {
+            const status = i === 3 ? 'INCOMPLETE' : i === 4 ? 'MISSING' : 'VALID';
+            row[`${group}_status_${w}`] = status;
+            row[`${group}_valid_minutes_${w}`] = status === 'VALID' ? n : status === 'MISSING' ? 0 : Math.floor(n*.78);
+            for (const field of fields) row[`${field}_${w}`] = status !== 'VALID' ? null : i === 0 ? 0 : (field === 'delta_usd' && i%2 ? -1 : 1) * (i+1)*n*(group==='trade'?1931:37);
+          }
+        }
+      }
+      if (windows.includes('24h')) {
+        const status=endpointStatuses[i];
+        row.oi_acceleration_24h_status=status;
+        row.oi_acceleration_24h=status==='VALID' ? i===0?0:(i%2?-1:1)*(1.8+i*.31) : null;
+      }
+      if (i===11) for (const w of windows) { delete row[`ask_depth_10bps_change_pct_${w}`]; delete row[`ask_depth_10bps_change_pct_${w}_status`]; }
+      return row;
+    });
+  }
   if (path.startsWith("/features/"))
     return [
       {

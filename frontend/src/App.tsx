@@ -2,6 +2,7 @@ import { Suspense, lazy, useState } from "react";
 import { Alert, Button, Drawer, Grid, Layout, Menu, Result, Skeleton, Typography } from "antd";
 import {
   SettingOutlined,
+  TableOutlined,
   DashboardOutlined,
   FundOutlined,
   LineChartOutlined,
@@ -16,6 +17,7 @@ import { errorMessage } from "./api";
 import Login from "./pages/Login";
 import ConnectionStatus from "./components/ConnectionStatus";
 import StatusTag from './components/StatusTag';
+const Screener = lazy(() => import("./pages/Screener"));
 const FeatureAnalysis = lazy(() => import("./pages/FeatureAnalysis"));
 const Opportunities = lazy(() => import("./pages/Opportunities"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -24,6 +26,7 @@ const Rankings = lazy(() => import("./pages/Rankings"));
 const Market = lazy(() => import("./pages/Market"));
 const Quality = lazy(() => import("./pages/Quality"));
 const items = [
+  ["/screener", "市场截面", <TableOutlined />],
   ["/rankings", "涨跌幅榜单", <FundOutlined />],
   ["/markets/BTC-USDT-SWAP", "市场详情", <LineChartOutlined />],
   ["/feature-analysis", "特征分析", <ExperimentOutlined />],
@@ -33,9 +36,9 @@ const items = [
   ["/settings", "AI 设置", <SettingOutlined />],
 ] as const;
 const menuItems = [
-  { label: "市场", entries: items.slice(0, 2) },
-  { label: "分析", entries: items.slice(2, 4) },
-  { label: "系统", entries: items.slice(4) },
+  { label: "市场", entries: items.slice(0, 3) },
+  { label: "分析", entries: items.slice(3, 5) },
+  { label: "系统", entries: items.slice(5) },
 ].map(({ label, entries }) => ({
   type: "group" as const,
   label,
@@ -112,6 +115,7 @@ function AuthenticatedApp() {
               <Route path="/" element={<Navigate to="/status" replace />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/status" element={<Status />} />
+              <Route path="/screener" element={<Screener />} />
               <Route path="/rankings" element={<Rankings />} />
               <Route
                 path="/markets"

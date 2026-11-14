@@ -284,3 +284,14 @@ it('places mobile navigation and account in a drawer and closes it after navigat
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   } finally { client.clear(); mock.restore(); }
 }, 30000);
+
+
+it('puts the screener first in the market group and uses its header title', async () => {
+  featureMock.onGet('/features/cross-section').reply(200, []);
+  const client = renderRoute('/screener');
+  try {
+    await screen.findByRole('heading', { name: '市场截面', level: 1 });
+    const links = within(screen.getByRole('menu')).getAllByRole('link');
+    expect(links.slice(0,3).map(link => link.getAttribute('href'))).toEqual(['/screener','/rankings','/markets/BTC-USDT-SWAP']);
+  } finally { client.clear(); }
+}, 30000);
