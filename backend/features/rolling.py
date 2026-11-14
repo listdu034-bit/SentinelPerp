@@ -146,6 +146,16 @@ def endpoint_inputs(grid, field, status_key):
     return values, ranks
 
 
+def endpoint_change(values, ranks, index, previous):
+    """Identical endpoint precedence and DOUBLE arithmetic for both read views."""
+    rank = max(ranks[index], ranks[previous])
+    if rank:
+        return None, RANK_STATUSES[rank]
+    if values[previous] == 0:
+        return None, "ZERO_BASE"
+    return (float(values[index]) / float(values[previous]) - 1) * 100, "VALID"
+
+
 def oi_acceleration(values, ranks, index):
     """Two 12h log changes in percentage points, reusing all three OI ranks."""
     rank = max(ranks[index], ranks[index - 720], ranks[index - 1440])
@@ -318,15 +328,7 @@ def rolling(
                             else None
                         )
                 for key, state_key, values, ranks in pairs:
-                    rank = max(ranks[i], ranks[i - w])
-                    value = None
-                    if rank:
-                        status = RANK_STATUSES[rank]
-                    elif values[i - w] == 0:
-                        status = "ZERO_BASE"
-                    else:
-                        status = "VALID"
-                        value = (float(values[i]) / float(values[i - w]) - 1) * 100
+                    value, status = endpoint_change(values, ranks, i, i - w)
                     output[key], output[state_key] = value, status
             if acceleration is not None:
                 output["oi_acceleration_24h"], output["oi_acceleration_24h_status"] = (

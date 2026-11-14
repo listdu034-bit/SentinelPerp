@@ -13,12 +13,22 @@ from backend.analysis.models import AnalysisRequest, AnalysisTask
 from backend.analysis.service import decode_task
 from backend.api.dependencies import Symbol, TimeRange, get_db
 from backend.cases.representation import feature_snapshot
+from backend.features.cross_section import (
+    LATEST_QUERY,
+    POINT_QUERY,
+    CrossSectionFeature,
+    aggregate_query,
+    cross_section,
+    read_bounds,
+    settle_from,
+)
 from backend.features.models import MarketFeature1Min
 from backend.features.rolling import (
     FUNDING_PERCENTILE_MINUTES,
     FUNDING_QUERY,
     ROLLING_QUERY,
     RollingFeature,
+    minute_time,
     parse_windows,
     rolling,
 )
@@ -86,6 +96,40 @@ class Opportunity(BaseModel):
     historical_success_rate: float | None
     labeled_cases: int
     matches: list[dict]
+
+
+@router.get(
+    "/features/cross-section",
+    response_model=list[CrossSectionFeature],
+    response_model_exclude_unset=True,
+)
+async def cross_section_features(
+    db: DB,
+    time: AwareDatetime | None = None,
+    windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
+):
+    """All-symbol snapshot, short sums and sparse long endpoints; no writes."""
+    now = datetime.now(timezone.utc)
+    try:
+        selected = parse_windows(windows)
+        if time is not None:
+            time = minute_time(time)
+            if time > now:
+                raise ValueError("time must not be in the future")
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if time is None:
+        time = await db.fetchval(LATEST_QUERY, now - timedelta(minutes=30), now)
+        if time is None:
+            raise HTTPException(404, "No final feature minute in the last 30 minutes")
+    lower, points = read_bounds(time, selected)
+    aggregates = (
+        await db.fetch(aggregate_query(selected), time, lower, settle_from(now))
+        if any(w <= 360 for w in selected)
+        else []
+    )
+    rows = await db.fetch(POINT_QUERY, points)
+    return cross_section(aggregates, rows, selected, time, now)
 
 
 @router.get("/features/{symbol}", response_model=list[MarketFeature1Min])

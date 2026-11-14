@@ -325,3 +325,39 @@ TEST_M2_DATABASE_URL=postgresql://... python -m pytest tests/test_m2_integration
 
 所有 symbol 遵循 `^[A-Z0-9]+-USDT-SWAP$`，最多 80 字符。分析、案例、容器请求体
 拒绝额外字段，评分和标签尚不支持。分析创建检查未来结束时间，搜索只验证窗口长度和分钟对齐。
+
+## 跨品种截面（第一步，已实现、未部署）
+
+`GET /api/features/cross-section` 使用现有M2认证（未认证401），返回按symbol排序的数组。
+参数`time`可选：带时区、分钟对齐、不在未来；省略时选择(now−30min,now]内
+至少一行final的最新分钟，较新provisional不参与选择，无候选404。
+`windows`默认`15m,1h,6h,24h,72h`，与rolling共用解析；非法time/windows返回422。
+显式time无任何读取行时返回200及`[]`；T缺行但历史范围有行的品种仍在响应中。
+
+每行总有time/symbol/is_final。所选窗口均有price/oi/bid_depth_10bps/ask_depth_10bps
+变化百分比及_status，规则与rolling相同。只有15m/1h/6h有trade/liq和、有效分钟数和组状态；
+24h另有oi_acceleration_24h及状态。未选字段省略；模型不包含24h/72h组和及funding分位。
+一次最多两条SELECT，默认时间另加一条；无逐品种查询。
+短窗口组和与计数在SQL按symbol汇总，Python只读取汇总行及稀疏端点。
+组和是float8双精度SQL sum，与rolling的精确Decimal和可能有末位差异，
+且不保证跨物理行顺序逐bit稳定；NULL、计数与状态仍一致。
+这样可避免共享2核主机上密集行解码及逐品种Decimal计算长期阻塞API事件循环。
+令S为所选≤6h最大窗口（无则0），is_final检查[T−S,T]及所用长窗口端点，
+而非rolling的整段[T−maxW,T]；缺口沿用60分钟补洞期规则。
+
+```http
+GET /api/features/cross-section?time=2026-11-11T05:00:00Z&windows=24h,72h
+Authorization: Bearer <access_token>
+```
+
+响应行结构示例（以下省略其他端点字段展示）：
+
+```json
+[{
+  "time": "2026-11-11T05:00:00Z", "symbol": "BTC-USDT-SWAP", "is_final": true,
+  "price_change_pct_24h": 1.25, "price_change_pct_24h_status": "VALID",
+  "oi_acceleration_24h": 0.5, "oi_acceleration_24h_status": "VALID"
+}]
+```
+
+完整字段、成本拆分与第二步待实现计划见[市场特征定义](MARKET_FEATURES.md#跨品种截面按读计算第一步)。

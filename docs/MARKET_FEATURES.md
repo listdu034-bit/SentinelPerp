@@ -215,7 +215,7 @@ start/end 必须是带时区、对齐分钟的时间，输出 `[start,end]` 每�
 4. ZERO_BASE：基期端点数值为0，返回NULL，不能产生无穷大。
 5. VALID：条件均满足，返回百分比变化。
 
-滚动行 `is_final` 的本次修正**已实现、未部署**：设maxW为所选最大窗口，
+滚动行 `is_final` 的本次修正**已实现、已部署（2026-11-10，558b79a）**：设maxW为所选最大窗口，
 只有 `[T−maxW,T]` 每个分钟均settled才为true，涵盖全部求和集合和端点。
 已有行仅当自身is_final is True才settled；provisional已有行始终使滚动行is_final=false。
 缺失行m仅当 `m+1分钟 <= now−FEATURE_HOLE_REPAIR_WINDOW` 才settled；
@@ -229,7 +229,61 @@ ENDPOINT_MISSING，数值仍为NULL；不能把缺失视为有效0或provisional
 响应模型沿用Pydantic `extra="forbid"`；仅输出所选窗口字段。实现是确定性纯函数，
 处理一个品种24h输出时线性建立精确前缀和与端点缓存，再按分钟与窗口取差。
 
-**待实现：** 跨品种截面、滚动结果存储、前端及完整案例分阶段。
+**待实现：** 跨品种截面第二步（状态感知小时汇总）、滚动结果存储、前端及完整案例分阶段。
+
+### 跨品种截面（按读计算，第一步）
+
+**已实现，未部署。** `GET /api/features/cross-section?time=&windows=` 在同一输出分钟T，
+为读取范围内出现过的每个品种输出一行，按symbol排序；没有任何行则返回空列表。
+某品种在T缺行仍保留：端点为ENDPOINT_MISSING，若整个短窗口没有有效组分钟则为MISSING；
+部分有效分钟为INCOMPLETE，缺失不会补成有效零。
+
+windows与单品种滚动接口共用解析和默认值15m/1h/6h/24h/72h。
+所有所选窗口均有价格、OI、买卖10bps深度的端点变化及各自状态；只在15m/1h/6h
+输出trade/liq和、valid_minutes与组状态；选24h另有oi_acceleration_24h及其状态。
+字段名称、单位、状态优先级及ZERO/NONE_OBSERVED有效分钟规则与滚动层相同。
+截面组和使用数据库的**双精度float8 SQL sum**，而非滚动接口的精确Decimal前缀和：
+数值最后几位可能不同，且不保证跨物理行顺序逐bit稳定；NULL与有效分钟/状态规则不变。
+原因是共享2核主机上，逐品种Decimal计算及密集行解码会阻塞API事件循环数秒；
+SQL聚合只返回每品种的汇总行，将端点计算和响应组装留在Python。
+未选窗口字段不返回；响应模型关闭额外字段，**不包含24h/72h组和或funding_percentile_7d**。
+
+显式time必须带时区、分钟对齐且不晚于now，否则422。省略时取(now−30min,now]
+内至少有一行is_final=true的最新分钟；较新的provisional行不会占用该时间，没有候选则404。
+这不保证该分钟所有品种均final，具体以每行的is_final为准；认证沿用M2。
+
+读取最多两条SQL，省略time时额外一条有界查找：
+令S为所选≤6h的最大窗口，第一条按symbol聚合，只将各所选短窗口(T−w,T]内
+有效分钟计数与float8组和返回Python。SQL用联合有限性检查排除NULL/NaN/±Infinity，
+ZERO/NONE_OBSERVED只计有效分钟、贡献0。SQL在各所选窗口左界处分组，
+先汇总至每品种至多四个区间，再按相同时间FILTER合并；这是一次查询内的float8计算，
+不创建或存储rollup。为finality，查询仍涵盖[T−S,T]，
+汇总所有存在行的bool_and(is_final IS TRUE)，并计数尚未settled时间段的存在分钟，
+与Python计算的应有分钟数比较来识别近期缺口；T−S行不参加任何组和。
+没有短窗口则跳过此聚合。第二条time=ANY只读T和各所选窗口T−w的端点列及is_final，
+选24h再加T−720；不向Python传输密集行，也不逐品种查询或调用rolling。
+品种集合为两条查询结果的并集。
+每行is_final只覆盖**实际输入[T−S,T]加所用长端点**（无短窗口时S=0）：
+存在行须is_final=true，缺行在minute+1min≤now−60min时settled。
+这比滚动接口的[T−maxW,T]更窄：未读取的长区间中间行不影响截面finality；
+端点数值、计数与状态和滚动层一致，组和允许上述浮点差异；
+is_final可因输入集合不同而不同。
+
+生产观测（2026-11-11，289个品种，单分钟截面；本任务未访问生产）：
+
+| 读取 | 行数 | DB时间 |
+|---|---:|---:|
+| 六个时间戳端点，time=ANY | 1,734 | 3ms |
+| 1h和 | 17,340 | 41ms |
+| 6h和 | 104,040 | 218ms |
+| 24h和 | 约416k | 约0.9s（估计） |
+| 72h和 | 约1.25M | 约2.6s（估计） |
+| funding 7d | 约2.9M | 约6s（估计） |
+
+因此第一步只含便宜端点、OI加速度与≤6h和；**第二步状态感知小时汇总待实现**，
+24h/72h和与funding分位的截面不在本次范围，不能以当前截面模型暗示已支持。
+上表是数据库读取成本，不是包含Python计算和JSON序列化的API延迟承诺。
+
 **`oi_acceleration_24h` 已实现、已部署（2026-11-11，adcbc01）；定义由用户于2026-11-11批准。**
 使用合约OI（`oi`），端点为T、T−720分钟、T−1440分钟：
 
@@ -255,7 +309,7 @@ oi_acceleration_24h = (ln(oi_T / oi_{T−12h}) − ln(oi_{T−12h} / oi_{T−24h
 
 ### 7天资金费率分位（按读计算）
 
-**`funding_percentile_7d` 已实现，未部署；定义由用户于2026-11-11批准。**
+**`funding_percentile_7d` 已实现、已部署（2026-11-11，cab0955）；定义由用户于2026-11-11批准。**
 同品种样本为分钟行 `(T−10080分钟,T]` 中funding_status=VALID且funding_rate有限的值；
 T包含、左边界不包含，缺失/STALE/NULL状态及非有限值不入样本，有效数为n。
 cur为T行funding_rate，按存储DOUBLE精确比较，不取整、不设比较容差：
@@ -347,7 +401,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 状态与分析层：当前结构与历史哪些情况相似（相似检索已实现，Composite State 待实现）
 ```
 
-**完整滚动与案例分阶段设计（第一步滚动层已实现、已部署（2026-11-10，99eee86），OI加速度已实现、已部署（2026-11-11，adcbc01），funding分位已实现、未部署，其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
+**完整滚动与案例分阶段设计（第一步滚动层已实现、已部署（2026-11-10，99eee86），OI加速度已实现、已部署（2026-11-11，adcbc01），funding分位已实现、已部署（2026-11-11，cab0955），截面第一步已实现、未部署，其余待实现）：** `market_features_1m` 不等于案例特征库。`oi_change_6h`、`oi_acceleration_24h`、`ask_depth_change_1h`、`funding_percentile_7d` 应在分钟数据之上做 15m / 1h / 6h / 24h / 72h 跨分钟滚动计算，再进入案例 PRE / TRIGGER / EVENT / POST 结构；现有 5m/1h/1d 聚合和案例窗口均值不等于这些研究特征。
 
 **分层原则（基础层已实现，完整案例结构待实现）：`market_features_1m` 负责准确记录每分钟的市场结构；案例层负责把连续的分钟结构转换成可比较的历史案例。** 两层分开，修改案例提取方法或增加分析时，不需要重新定义基础行情数据。
 
@@ -368,8 +422,9 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | CVD 缺失分钟标记 | **待实现** | `backend/features/calculator.py:102` 累加分钟成交汇总；未覆盖日期回退原始成交 |
 | Squeeze | **待实现** | `backend/features/models.py:10` 无相关输出字段 |
 | 流动性评分 | **待实现** | `backend/features/models.py:10` 无 `liquidity_score` |
-| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；OI加速度`oi_acceleration_24h`**已实现、已部署（2026-11-11，adcbc01）**；funding分位**已实现，未部署**，其余研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
-| Funding分位 `funding_percentile_7d` | **已实现，未部署**；2026-11-11用户批准，7天VALID有限分钟费率mid-rank、9072样本门槛，任意windows均输出；周期变更混合尺度的完整修复待实现 | `backend/features/rolling.py`；`backend/api/routes/m2.py` |
+| 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；OI加速度`oi_acceleration_24h`**已实现、已部署（2026-11-11，adcbc01）**；funding分位**已实现、已部署（2026-11-11，cab0955）**，其余研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
+| 跨品种截面第一步 | **已实现，未部署**；全窗口端点与24h OI加速度，≤6h组和；状态感知小时汇总及长窗口和截面**待实现** | `backend/features/cross_section.py`；`backend/api/routes/m2.py` |
+| Funding分位 `funding_percentile_7d` | **已实现、已部署（2026-11-11，cab0955）**；2026-11-11用户批准，7天VALID有限分钟费率mid-rank、9072样本门槛，任意windows均输出；周期变更混合尺度的完整修复待实现 | `backend/features/rolling.py`；`backend/api/routes/m2.py` |
 | OI加速度 `oi_acceleration_24h` | **已实现、已部署（2026-11-11，adcbc01）**；2026-11-11用户批准，三个合约OI端点的12h对数变化差，单位为百分点，仅24h选项输出 | `backend/features/rolling.py:50`；`backend/features/rolling.py:130` |
 | 案例 PRE / TRIGGER / EVENT / POST | **待实现**；当前窗口快照与案例服务**已实现** | `backend/cases/representation.py:26`、`backend/cases/service.py:61` |
 | Composite State | **待实现**；已有相似检索不等于复合状态 | `backend/opportunities/service.py:13`、`backend/features/models.py:10` |
