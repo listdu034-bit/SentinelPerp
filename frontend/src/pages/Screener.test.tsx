@@ -1,90 +1,220 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import MockAdapter from 'axios-mock-adapter';
 import { AxiosError } from 'axios';
+import { m2Http } from '../m2';
 import { mockRequest } from '../m2Mock';
 import type { CrossSectionRow } from '../screener';
-const state = vi.hoisted(() => ({ width: 1440, data: [] as CrossSectionRow[], pending: false, error: null as unknown, calls: [] as unknown[][] }));
-vi.mock('../screener', async importOriginal => ({ ...await importOriginal<typeof import('../screener')>(), useCrossSection: (...args: unknown[]) => { state.calls.push(args); return { data: state.data, isPending: state.pending, isError: !!state.error, error: state.error, refetch: vi.fn(), dataUpdatedAt: 0, isFetching: false }; } }));
-vi.mock('antd', async importOriginal => { const original = await importOriginal<typeof import('antd')>(); return { ...original, Grid: { ...original.Grid, useBreakpoint: () => ({ md: state.width >= 700, xl: state.width >= 1100 }) } }; });
+const state=vi.hoisted(()=>({data:[] as CrossSectionRow[],pending:false,error:null as unknown,calls:[] as unknown[][]}));
+vi.mock('../screener',async original=>({...await original<typeof import('../screener')>(),useCrossSection:(...args:unknown[])=>{state.calls.push(args);return {data:state.data,isPending:state.pending,isError:!!state.error,error:state.error,refetch:vi.fn()};}}));
 import Screener from './Screener';
-vi.setConfig({ testTimeout: 30000 });
-beforeAll(() => {
-  window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query.includes('min-width') ? state.width >= Number(query.match(/min-width:\s*(\d+)/)?.[1]) : false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }));
-  global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  const original = window.getComputedStyle; window.getComputedStyle = element => original(element);
+vi.setConfig({testTimeout:30000});
+let mock:MockAdapter;
+const clients:QueryClient[]=[];
+let containerWidth=1440;
+const observers=new Map<Element,ResizeObserverCallback>();
+function resizeContainer(width:number){
+  containerWidth=width;
+  for(const [target,callback] of observers) if(target.classList.contains('sg-page')) callback([{target,contentRect:{width}} as ResizeObserverEntry],{} as ResizeObserver);
+}
+beforeAll(()=>{
+  global.ResizeObserver=class {
+    private targets=new Set<Element>();
+    constructor(private callback:ResizeObserverCallback){}
+    observe(target:Element){this.targets.add(target);observers.set(target,this.callback);if(target.classList.contains('sg-page'))this.callback([{target,contentRect:{width:containerWidth}} as ResizeObserverEntry],this as unknown as ResizeObserver);}
+    unobserve(target:Element){this.targets.delete(target);if(observers.get(target)===this.callback)observers.delete(target);}
+    disconnect(){for(const target of this.targets)this.unobserve(target);}
+  };
+  window.PointerEvent=MouseEvent as typeof PointerEvent;
+  HTMLElement.prototype.hasPointerCapture=()=>false;
+  HTMLElement.prototype.setPointerCapture=()=>{};
+  HTMLElement.prototype.releasePointerCapture=()=>{};
+  HTMLElement.prototype.scrollIntoView=()=>{};
+  HTMLElement.prototype.scrollTo=()=>{};
+  Object.defineProperty(HTMLElement.prototype,'clientHeight',{configurable:true,get(){return parseFloat((this as HTMLElement).style.height)||0;}});
+  Object.defineProperty(HTMLElement.prototype,'clientWidth',{configurable:true,get(){return (this as HTMLElement).classList.contains('sg-table-scroll')?1100:0;}});
 });
-afterEach(() => { cleanup(); state.width = 1440; state.data = []; state.pending = false; state.error = null; state.calls = []; });
-async function show(width = 1440) { state.width = width; state.data = await mockRequest('get', '/features/cross-section', { windows: '1h,24h' }) as CrossSectionRow[]; return render(<MemoryRouter><Screener /></MemoryRouter>); }
-it('renders full desktop table, real zero, non-final marker and valid-only summary', async () => {
-  await show();
-  expect(screen.getByText('买深度 10bps')).toBeTruthy();
-  expect(screen.getByRole('columnheader', { name: /多头清算/ })).toBeTruthy();
-  expect(screen.getByRole('img', { name: '该分钟尚未 final，数值可能修订' })).toBeTruthy();
-  expect(screen.getAllByText('+0.00%').length).toBeGreaterThan(0);
-  expect(screen.getByLabelText('截面统计').textContent).toContain('有效 8');
-  expect(screen.getByRole('link', { name: 'BTC-USDT-SWAP' }).getAttribute('href')).toBe('/markets/BTC-USDT-SWAP');
-  expect(screen.getByLabelText('截面窗口')).toBeTruthy();
-  expect(state.calls.at(-1)).toEqual([undefined, '1h']);
+beforeEach(()=>{containerWidth=1440;Object.defineProperty(window,'innerWidth',{configurable:true,value:2000});Object.defineProperty(window,'innerHeight',{configurable:true,value:900});mock=new MockAdapter(m2Http);mock.onGet(/\/features\/[^/]+\/rolling/).reply(async config=>[200,await mockRequest('get',config.url!,config.params)]);});
+afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();state.data=[];state.pending=false;state.error=null;state.calls=[];observers.clear();});
+function Location(){return <output aria-label="location">{useLocation().pathname}</output>;}
+function mount(){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}><MemoryRouter><Screener/><Location/></MemoryRouter></QueryClientProvider>);}
+async function show(width=1440){containerWidth=width;state.data=await mockRequest('get','/features/cross-section',{windows:'1h,24h'}) as CrossSectionRow[];return mount();}
+const symbols=(root:HTMLElement)=>[...root.querySelectorAll('[data-symbol]')].map(element=>element.getAttribute('data-symbol'));
+it('renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse',async()=>{
+  const view=await show();const grid=screen.getByRole('grid');
+  expect(within(grid).getByRole('columnheader',{name:/买深度/})).toBeTruthy();
+  expect(within(grid).getByRole('columnheader',{name:/多头清算/})).toBeTruthy();
+  expect(view.container.querySelector('[data-symbol="SOL-USDT-SWAP"] [aria-label="该分钟尚未 final，数值可能修订"]')).toBeTruthy();
+  expect(screen.getByLabelText('市场脉搏').textContent).toContain('有效 8/12');
+  expect(within(grid).getAllByText('+0.00%')[0].classList.contains('sg-up')).toBe(false);
+  expect(screen.getByRole('radiogroup',{name:'截面窗口'})).toBeTruthy();
+  await waitFor(()=>expect(mock.history.get).toHaveLength(1));
+  expect(mock.history.get[0].url).toBe('/features/BTC-USDT-SWAP/rolling');
+  expect(mock.history.get[0].params).toEqual({start:state.data[0].time,end:state.data[0].time});
+  expect(state.calls.at(-1)).toEqual([undefined,'1h']);
 });
-it('hides tablet low-priority columns but exposes their statuses on expansion', async () => {
-  const view = await show(900);
-  expect(screen.getByText('价格变化')).toBeTruthy();
-  expect(screen.getByRole('columnheader', { name: /成交额/ })).toBeTruthy();
-  expect(screen.queryByText('买深度 10bps')).toBeNull();
-  const expand = view.container.querySelector<HTMLButtonElement>('.ant-table-row-expand-icon')!;
-  fireEvent.click(expand);
-  expect(await screen.findByText('买深度 10bps')).toBeTruthy();
-  expect(screen.getByText('卖深度 10bps')).toBeTruthy();
+it('sorts via headers, keeping invalid rows last in both directions',async()=>{
+  await show();const grid=screen.getByRole('grid');
+  expect(symbols(grid).at(-1)).toBe('XRP-USDT-SWAP');
+  fireEvent.click(within(grid).getByRole('button',{name:/价格变化/}));
+  expect(symbols(grid)[0]).toBe('ARB-USDT-SWAP');
+  expect(symbols(grid).at(-1)).toBe('XRP-USDT-SWAP');
+  fireEvent.click(within(grid).getByRole('button',{name:/价格变化/}));
+  expect(symbols(grid)[0]).toBe('TON-USDT-SWAP');
 });
-it('renders windowed phone cards, reveals hidden fields, and sorts using toolbar controls', async () => {
-  const view = await show(390);
-  expect(view.container.querySelector('table')).toBeNull();
-  const cards = () => [...view.container.querySelectorAll('[data-symbol]')].map(n => n.getAttribute('data-symbol'));
-  expect(cards().at(-1)).toBe('XRP-USDT-SWAP');
+it('moves keyboard selection and Enter opens the selected market',async()=>{
+  state.data=['A-USDT-SWAP','BTC-USDT-SWAP','C-USDT-SWAP'].map((symbol,i)=>({symbol,time:'2026-11-14T05:00:00Z',is_final:true,price_change_pct_1h:3-i,price_change_pct_1h_status:'VALID'}));
+  mount();const grid=screen.getByRole('grid');grid.focus();
+  fireEvent.keyDown(grid,{key:'ArrowDown'});
+  expect(grid.querySelector('[data-symbol="C-USDT-SWAP"]')?.getAttribute('aria-selected')).toBe('true');
+  fireEvent.keyDown(grid,{key:'ArrowUp'});
+  fireEvent.keyDown(grid,{key:'Enter'});
+  expect(screen.getByLabelText('location').textContent).toBe('/markets/BTC-USDT-SWAP');
+});
+it('shows tablet priorities and opens hidden fields in the inspector sheet',async()=>{
+  await show(900);const grid=screen.getByRole('grid');
+  expect(within(grid).queryByRole('columnheader',{name:/买深度/})).toBeNull();
+  expect(within(grid).queryByRole('columnheader',{name:/多头清算/})).toBeNull();
+  expect(within(grid).getByRole('columnheader',{name:/成交额/})).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(grid.querySelector('[data-symbol="ETH-USDT-SWAP"]')!);
+  const dialog=await screen.findByRole('dialog',{name:'合约透视'});
+  expect(await within(dialog).findByText('买深度 %')).toBeTruthy();
+  expect(await within(dialog).findByText('多头清算 · 1h')).toBeTruthy();
+  expect(within(dialog).getByText('空头清算 · 1h')).toBeTruthy();
+  expect(await within(dialog).findByText('历史不足')).toBeTruthy();
+  expect(mock.history.get[0].url).toBe('/features/ETH-USDT-SWAP/rolling');
+  fireEvent.click(within(dialog).getByRole('button',{name:'关闭合约透视'}));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+});
+it('uses phone cards and Radix sort selection, then opens a full-screen inspector on card tap',async()=>{
+  const view=await show(390);expect(screen.queryByRole('grid')).toBeNull();
+  const list=screen.getByLabelText('市场截面列表');
+  expect(symbols(list).at(-1)).toBe('XRP-USDT-SWAP');
   fireEvent.click(screen.getByLabelText('切换为升序'));
-  expect(cards().at(-1)).toBe('XRP-USDT-SWAP');
-  expect(cards()[0]).toBe('ARB-USDT-SWAP');
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: '排序' }));
-  fireEvent.click(await screen.findByText('OI 变化', { selector: '.ant-select-item-option-content' }));
-  expect(cards().at(-1)).toBe('XRP-USDT-SWAP');
-  fireEvent.click(screen.getByLabelText('展开 DOGE-USDT-SWAP 深度与清算'));
-  const details = view.container.querySelector('[data-symbol="DOGE-USDT-SWAP"] .screener-details') as HTMLElement;
-  expect(within(details).getByText('买深度 10bps')).toBeTruthy();
-  expect(within(details).getAllByText('不全 46/60')).toHaveLength(2);
+  expect(symbols(list)[0]).toBe('ARB-USDT-SWAP');
+  fireEvent.click(screen.getByRole('combobox',{name:'排序'}));
+  const option=await screen.findByRole('option',{name:'OI 变化'});
+  fireEvent.click(option);
+  await waitFor(()=>expect(screen.getByRole('combobox',{name:'排序'}).textContent).toContain('OI 变化'));
+  fireEvent.click(screen.getByRole('button',{name:'查看 DOGE-USDT-SWAP 合约透视'}));
+  const dialog=await screen.findByRole('dialog',{name:'合约透视'});
+  expect(dialog.classList.contains('sg-sheet-phone')).toBe(true);
+  expect(await within(dialog).findByText('买深度 %')).toBeTruthy();
 });
-it('limits phone rows to 60 and loads the next batch', async () => {
-  state.width = 390;
-  const source = await mockRequest('get', '/features/cross-section', { windows: '1h,24h' }) as CrossSectionRow[];
-  state.data = Array.from({ length: 130 }, (_, i) => ({ ...source[0], symbol: `TEST${i}-USDT-SWAP` }));
-  const view = render(<MemoryRouter><Screener /></MemoryRouter>);
-  expect(view.container.querySelectorAll('[data-symbol]')).toHaveLength(60);
-  fireEvent.click(screen.getByRole('button', { name: /显示更多/ }));
-  expect(view.container.querySelectorAll('[data-symbol]')).toHaveLength(120);
-}, 30000);
-it.each(['24h', '72h'])('omits sum columns and explains %s limitations', async w => {
-  await show();
-  fireEvent.click(screen.getByText(w, { selector: '.ant-segmented-item-label' }));
-  expect(screen.queryByRole('columnheader', { name: /成交额/ })).toBeNull();
-  expect(screen.getByText('24h/72h 成交与清算窗口和需第二步小时汇总，暂不提供')).toBeTruthy();
-  expect(state.calls.at(-1)).toEqual([undefined, w]);
+it('limits phone rows to 60 and shows more in batches',async()=>{
+  containerWidth=390;
+  const source=await mockRequest('get','/features/cross-section',{windows:'1h,24h'}) as CrossSectionRow[];
+  state.data=Array.from({length:130},(_,i)=>({...source[0],symbol:`TEST${i}-USDT-SWAP`}));mount();
+  const list=screen.getByLabelText('市场截面列表');expect(symbols(list)).toHaveLength(60);
+  fireEvent.click(screen.getByRole('button',{name:/显示更多/}));expect(symbols(list)).toHaveLength(120);
 });
-it('shows loading, empty and 404 with a system-status link', async () => {
-  state.pending = true;
-  const view = render(<MemoryRouter><Screener /></MemoryRouter>);
-  expect(view.container.querySelector('.ant-skeleton')).toBeTruthy();
-  state.pending = false;
-  view.rerender(<MemoryRouter><Screener /></MemoryRouter>);
+it.each(['24h','72h'])('omits table sums for %s and hides long sums even when rolling returns them',async window=>{
+  await show();fireEvent.click(screen.getByRole('radio',{name:window}));
+  const grid=screen.getByRole('grid');expect(within(grid).queryByRole('columnheader',{name:/成交额/})).toBeNull();
+  expect(screen.getAllByText('24h/72h 窗口和需第二步小时汇总').length).toBeGreaterThan(0);
+  const matrix=await screen.findByRole('table');
+  const volume=within(matrix).getByRole('rowheader',{name:'成交额'}).closest('tr')!;
+  expect(volume.children[4].textContent).toBe('—');expect(volume.children[5].textContent).toBe('—');
+  const delta=within(matrix).getByRole('rowheader',{name:'净流入'}).closest('tr')!;
+  expect(delta.children[4].textContent).toBe('—');expect(delta.children[5].textContent).toBe('—');
+});
+it('does not refetch the cached rolling point when only the window changes',async()=>{
+  await show();await screen.findByText('84.6');expect(mock.history.get).toHaveLength(1);
+  fireEvent.click(screen.getByRole('radio',{name:'6h'}));
+  expect(await screen.findByText('84.6')).toBeTruthy();expect(mock.history.get).toHaveLength(1);
+});
+it('pins an aligned historical minute via native input and can return to latest',async()=>{
+  await show();fireEvent.click(screen.getByRole('button',{name:'跟随最新'}));
+  const input=await screen.findByLabelText('历史分钟');expect(input.getAttribute('step')).toBe('60');expect(input.getAttribute('max')).toBeTruthy();
+  fireEvent.change(input,{target:{value:'2000-01-01T12:34'}});
+  expect(state.calls.at(-1)?.[0]).toBe(new Date('2000-01-01T12:34').toISOString());
+  fireEvent.click(screen.getByRole('button',{name:'回到最新'}));expect(state.calls.at(-1)).toEqual([undefined,'1h']);
+});
+it('focuses search on slash, does not steal typing, and filters case-insensitively',async()=>{
+  await show(390);fireEvent.keyDown(document.body,{key:'/'});
+  const input=await screen.findByLabelText('搜索合约');expect(document.activeElement).toBe(input);
+  fireEvent.change(input,{target:{value:'bTc'}});
+  expect(symbols(screen.getByLabelText('市场截面列表'))).toEqual(['BTC-USDT-SWAP']);
+  fireEvent.keyDown(input,{key:'/'});expect(document.activeElement).toBe(input);
+});
+it('shows new loading/empty/404 states with a system-status link',async()=>{
+  state.pending=true;const view=mount();expect(screen.getByRole('status',{name:'加载市场截面'})).toBeTruthy();
+  state.pending=false;view.rerender(<QueryClientProvider client={clients[0]}><MemoryRouter><Screener/><Location/></MemoryRouter></QueryClientProvider>);
   expect(screen.getByText('该分钟没有特征数据')).toBeTruthy();
-  state.error = new AxiosError('404', undefined, undefined, undefined, { status: 404 } as never);
-  view.rerender(<MemoryRouter><Screener /></MemoryRouter>);
-  expect(screen.getByText('最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断')).toBeTruthy();
-  expect(screen.getByRole('link', { name: '系统状态' }).getAttribute('href')).toBe('/status');
+  state.error=new AxiosError('404',undefined,undefined,undefined,{status:404} as never);
+  view.rerender(<QueryClientProvider client={clients[0]}><MemoryRouter><Screener/><Location/></MemoryRouter></QueryClientProvider>);
+  expect(screen.getByRole('alert').textContent).toContain('最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断');
+  expect(screen.getByRole('link',{name:'系统状态'}).getAttribute('href')).toBe('/status');
 });
-it('filters symbols case-insensitively', async () => {
-  const view = await show(390);
-  fireEvent.change(screen.getByLabelText('搜索合约'), { target: { value: 'bTc' } });
-  expect(view.container.querySelectorAll('[data-symbol]')).toHaveLength(1);
-  expect(screen.getByRole('link', { name: 'BTC-USDT-SWAP' })).toBeTruthy();
+
+it('has a single table focus stop and tablet Enter opens its inspector sheet',async()=>{
+  await show(900);const grid=screen.getByRole('grid');
+  expect(grid.tabIndex).toBe(0);
+  expect(grid.querySelectorAll('a:not([tabindex="-1"]),button:not([tabindex="-1"]),[tabindex="0"]')).toHaveLength(0);
+  fireEvent.keyDown(grid,{key:'Enter'});
+  const dialog=await screen.findByRole('dialog',{name:'合约透视'});
+  fireEvent.keyDown(dialog,{key:'Enter'});
+  expect(screen.getByLabelText('location').textContent).toBe('/markets/BTC-USDT-SWAP');
+});
+it('keeps slash search working after a sheet closes on resizing to desktop',async()=>{
+  await show(390);fireEvent.click(screen.getByRole('button',{name:'查看 BTC-USDT-SWAP 合约透视'}));
+  await screen.findByRole('dialog');
+  act(()=>resizeContainer(1440));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.keyDown(window,{key:'/'});
+  expect(document.activeElement).toBe(screen.getByLabelText('搜索合约'));
+});
+it('shows the histogram center bins and median marker with a descriptive accessible summary',async()=>{
+  const view=await show();
+  const histogram=screen.getByRole('img',{name:/个有效价格变化/});
+  expect(histogram.querySelectorAll('.sg-bin-neutral')).toHaveLength(2);
+  expect(histogram.querySelectorAll(':scope > span')).toHaveLength(48);
+  expect(histogram.querySelector('.sg-median-marker')).toBeTruthy();
+  expect(histogram.getAttribute('aria-label')).toContain('≤−6%至≥+6%');
+});
+
+it.each([
+  [1440,'inline',true,true],
+  [1439,'full',true,false],
+  [1360,'full',true,false],
+  [1040,'full',true,false],
+  [1039,'priority',false,false],
+  [700,'priority',false,false],
+  [699,'phone',false,false],
+] as const)('uses measured content width %i for %s layout independently of the viewport',async(width,layout,full,inline)=>{
+  const view=await show(width);
+  expect(window.innerWidth).toBe(2000);
+  expect(view.container.querySelector('.sg-page')?.getAttribute('data-layout')).toBe(layout);
+  expect(!!view.container.querySelector('.sg-inspector-panel')).toBe(inline);
+  if(layout==='phone'){
+    expect(screen.queryByRole('grid')).toBeNull();expect(screen.getByLabelText('市场截面列表')).toBeTruthy();
+  }else{
+    const grid=screen.getByRole('grid');
+    expect(!!within(grid).queryByRole('columnheader',{name:/买深度/})).toBe(full);
+    expect(!!within(grid).queryByRole('columnheader',{name:/多头清算/})).toBe(full);
+    expect(within(grid).getByRole('columnheader',{name:/成交额/})).toBeTruthy();
+    if(!inline){fireEvent.click(grid.querySelector('[data-symbol="BTC-USDT-SWAP"]')!);await screen.findByRole('dialog',{name:'合约透视'});}
+  }
+});
+it.each([[1200,1010],[900,658]] as const)('shares a flexible header/body grid at content width %i with only the real column minimum',async(width,minimum)=>{
+  await show(width);const grid=screen.getByRole('grid');
+  const header=grid.querySelector<HTMLElement>('.sg-table-head [role="row"]')!;
+  const row=grid.querySelector<HTMLElement>('.sg-data-row')!;
+  expect(header.style.gridTemplateColumns).toBe(row.style.gridTemplateColumns);
+  expect(header.style.gridTemplateColumns).toContain('44px minmax(150px,1.3fr)');
+  expect(header.style.gridTemplateColumns).toContain('minmax(112px,1fr)');
+  expect(grid.querySelector<HTMLElement>('.sg-table-head')!.style.minWidth).toBe(`${minimum}px`);
+  expect(grid.querySelector<HTMLElement>('.sg-table-body')!.style.minWidth).toBe(`${minimum}px`);
+  expect(grid.querySelector<HTMLElement>('.sg-table-body')!.style.width).toBe('100%');
+});
+it('responds to container changes through all four layouts without a viewport resize',async()=>{
+  const view=await show(1440);
+  for(const [width,layout] of [[1200,'full'],[900,'priority'],[390,'phone'],[1440,'inline']] as const){
+    act(()=>resizeContainer(width));
+    expect(view.container.querySelector('.sg-page')?.getAttribute('data-layout')).toBe(layout);
+  }
 });

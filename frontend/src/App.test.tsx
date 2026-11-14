@@ -290,7 +290,7 @@ it('puts the screener first in the market group and uses its header title', asyn
   featureMock.onGet('/features/cross-section').reply(200, []);
   const client = renderRoute('/screener');
   try {
-    await screen.findByRole('heading', { name: '市场截面', level: 1 });
+    await within(await screen.findByRole('banner')).findByRole('heading', { name: '市场截面', level: 1 });
     const links = within(screen.getByRole('menu')).getAllByRole('link');
     expect(links.slice(0,3).map(link => link.getAttribute('href'))).toEqual(['/screener','/rankings','/markets/BTC-USDT-SWAP']);
   } finally { client.clear(); }

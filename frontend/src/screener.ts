@@ -45,6 +45,7 @@ export function cellState(row: CrossSectionRow, metric: Metric) {
   const count = row[metric.count ?? ''];
   const validMinutes = typeof count === 'number' ? count : '—';
   switch (row[metric.status]) {
+    case 'INSUFFICIENT_HISTORY': return { text: '历史不足', reason: '7 天有效分钟不足 90%', tone: 'muted' };
     case 'MISSING': return { text: '缺失', reason: '窗口内没有有效分钟，不返回窗口和', tone: 'muted' };
     case 'ENDPOINT_MISSING': return { text: '缺失', reason: `${endpoints}缺失`, tone: 'muted' };
     case 'INCOMPLETE': return { text: `不全 ${validMinutes}/${minutes[metric.window]}`, reason: `窗口内有效分钟 ${validMinutes}/${minutes[metric.window]}，不返回部分和`, tone: 'muted' };

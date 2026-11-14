@@ -41,3 +41,17 @@ it('uses the real top/header offsets, grows and shrinks on resize, and clamps at
   expect(disconnect).toHaveBeenCalledOnce();
   expect(remove).toHaveBeenCalledWith('resize', expect.any(Function));
 });
+
+it('supports Signal header/footer selectors and reserves their measured height', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return { top: 200, height: this.classList.contains('sg-table-head') ? 36 : this.classList.contains('sg-table-footer') ? 64 : 0 } as DOMRect;
+  });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+  function SignalFixture() {
+    const { tableRef, tableHeight } = useTableHeight('.sg-table-head', '.sg-table-footer');
+    return <section ref={tableRef}><div className="sg-table-head" /><output>{tableHeight}</output><div className="sg-table-footer" /></section>;
+  }
+  render(<SignalFixture />);
+  expect(screen.getByRole('status').textContent).toBe('576');
+});

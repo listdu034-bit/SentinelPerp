@@ -124,6 +124,19 @@ export async function mockRequest(
     return opportunities.find(
       (o) => o.symbol === decodeURIComponent(path.split("/").pop()!),
     );
+  if (/^\/features\/[^/]+\/rolling$/.test(path)) {
+    const symbol = decodeURIComponent(path.split('/')[2]);
+    const points = await mockRequest('get', '/features/cross-section', { windows: '15m,1h,6h,24h,72h', time: input?.start }) as Record<string,string|number|boolean|null>[];
+    const row: Record<string,string|number|boolean|null> = { ...(points.find(row => row.symbol === symbol) ?? points[0]), symbol };
+    for (const [w,n] of [['24h',1440],['72h',4320]] as const) {
+      row[`trade_status_${w}`]='VALID'; row[`liq_status_${w}`]='VALID';
+      row[`trade_valid_minutes_${w}`]=n; row[`liq_valid_minutes_${w}`]=n;
+      for (const field of ['volume_usd','delta_usd','buy_volume_usd','sell_volume_usd','long_liq_usd','short_liq_usd']) row[`${field}_${w}`]=n*1931;
+    }
+    row.funding_percentile_7d_status=symbol==='ETH-USDT-SWAP'?'INSUFFICIENT_HISTORY':'VALID';
+    row.funding_percentile_7d=symbol==='ETH-USDT-SWAP'?null:84.6;
+    return [row];
+  }
   if (path === "/features/cross-section") {
     const windows = String(input?.windows || '1h,24h').split(',');
     const endpointStatuses = ['VALID','VALID','VALID','ENDPOINT_MISSING','ENDPOINT_STALE','ENDPOINT_INVALID','ZERO_BASE','VALID','VALID','VALID','VALID','VALID'];

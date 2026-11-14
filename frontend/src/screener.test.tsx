@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+beforeAll(() => { global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }; });
 import MockAdapter from 'axios-mock-adapter';
 import { m2Http } from './m2';
 import { barWidth, cellState, compareRows, crossSectionOptions, metrics, minuteIso, p95, summary, type CrossSectionRow } from './screener';
 import { mockRequest } from './m2Mock';
+import { fundingMetric } from './signal/Inspector';
 const price = metrics('1h')[0];
 const row = (symbol: string, value: number | null, status = 'VALID'): CrossSectionRow => ({ symbol, time: '2026-11-14T05:00:00Z', is_final: true, [price.key]: value, [price.status]: status });
 it('renders real zero distinctly from missing, absent, stale, invalid and zero-base', () => {
@@ -108,16 +110,17 @@ it('keeps the latest successful rows visible while a background refetch is pendi
 });
 
 it.each([
-  ['ENDPOINT_MISSING', '缺失', '端点缺失'], ['ENDPOINT_STALE', '过期', '来源已过期'], ['ENDPOINT_INVALID', '无效', '数值无效'], ['ZERO_BASE', '基期0', '基期端点为0'], ['MISSING', '缺失', '没有有效分钟'], ['INCOMPLETE', '不全 47/60', '不返回部分和'], ['ABSENT', '—', '响应未提供'],
+  ['ENDPOINT_MISSING', '缺失', '端点缺失'], ['ENDPOINT_STALE', '过期', '来源已过期'], ['ENDPOINT_INVALID', '无效', '数值无效'], ['ZERO_BASE', '基期0', '基期端点为0'], ['MISSING', '缺失', '没有有效分钟'], ['INCOMPLETE', '不全 47/60', '不返回部分和'], ['ABSENT', '—', '响应未提供'], ['INSUFFICIENT_HISTORY', '历史不足', '7 天有效分钟不足 90%'],
 ])('exposes a real tooltip for %s', async (status, text, reason) => {
-  const { render, fireEvent, screen, cleanup } = await import('@testing-library/react');
-  const { default: FeatureValue } = await import('./components/FeatureValue');
-  const metric = ['MISSING', 'INCOMPLETE'].includes(status) ? metrics('1h').find(m => m.id === 'volume')! : price;
+  const { act, render, fireEvent, screen, cleanup } = await import('@testing-library/react');
+  const { Value } = await import('./signal/Value');
+  const { Provider } = await import('@radix-ui/react-tooltip');
+  const metric = status === 'INSUFFICIENT_HISTORY' ? fundingMetric : ['MISSING', 'INCOMPLETE'].includes(status) ? metrics('1h').find(m => m.id === 'volume')! : price;
   const data: CrossSectionRow = { symbol: 'A', time: '', is_final: true, [metric.key]: null, [metric.status]: status, [metric.count ?? 'count']: 47 };
   if (status === 'ABSENT') { delete data[metric.key]; delete data[metric.status]; }
-  const view = render(<FeatureValue row={data} metric={metric} />);
+  const view = render(<Provider delayDuration={0}><Value row={data} metric={metric} /></Provider>);
   try {
-    fireEvent.mouseEnter(screen.getByText(text));
+    act(() => screen.getByText(text).focus());
     expect((await screen.findByRole('tooltip')).textContent).toContain(reason);
   } finally { view.unmount(); cleanup(); }
 }, 15000);
