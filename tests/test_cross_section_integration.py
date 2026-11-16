@@ -274,9 +274,9 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
                         shared_buffers = node.get("Shared Hit Blocks", 0) + node.get(
                             "Shared Read Blocks", 0
                         )
-                        assert (
-                            node["Actual Loops"] == 0 and shared_buffers == 0
-                        ), scan_details(node)
+                        assert node["Actual Loops"] == 0 and shared_buffers == 0, (
+                            scan_details(node)
+                        )
 
             report = {
                 "backfill_days": backfill_days,
