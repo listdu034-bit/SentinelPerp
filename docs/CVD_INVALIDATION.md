@@ -111,3 +111,13 @@ CVD与m整行之间新增成交、代际/尾部/重叠/rewind，以及一笔迟�
 只有1次整行计算+1条CVD UPDATE。
 测试中的revision对照为每次真正变化的CVD UPDATE加1、每次真实整行upsert加1；
 如果旧整行范围覆盖同一行，两种写入各自计修订，未变化的CVD重试不计。
+
+## 第一轮 CI 夹具修正
+
+600 个后续分钟用例的直接 SQL 插入未填写 revision_count，而表定义允许 NULL。
+因此无论 CVD 集合更新还是本分钟完整 upsert，NULL+1 都不会得到 1；原断言错误地
+假定直接插入具有正常 feature writer 的 revision_count=0 初值。夹具现显式插入 0，
+继续要求 601 行 CVD/修订/finality 全部正确；失败时报告前 5 行的时间、实际/预期
+CVD 与 revision_count。本次没有修改 CVD 数值顺序、NULL 规则或修订更新逻辑。
+DDL 用例重复使用的日期参数也显式转换为 timestamptz，消除 interval 重载推断歧义。
+以上为源码判断，尚未在本机执行测试；等待下一轮 GitHub CI 验证。

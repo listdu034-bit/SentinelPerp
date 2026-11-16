@@ -262,7 +262,10 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
     assert dirty["last_minute"] not in minutes  # a hole is never synthesized
     conn.execute.assert_awaited_once()
     assert conn.execute.call_args.args[1:] == (
-        symbol, dirty["first_minute"], dirty["first_minute"], 5
+        symbol,
+        dirty["first_minute"],
+        dirty["first_minute"],
+        5,
     )
 
 

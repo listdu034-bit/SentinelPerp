@@ -24,8 +24,11 @@ async def test_full_backfill_without_collection_never_repairs_or_creates_history
 ):
     pool, checks, symbol, now, _, settings = integrity_db
     for table in [
-        "trades", "candles", "market_features_1m",
-        "feature_invalidations", "feature_cvd_invalidations",
+        "trades",
+        "candles",
+        "market_features_1m",
+        "feature_invalidations",
+        "feature_cvd_invalidations",
     ]:
         await pool.execute(f"DELETE FROM {table}")
     database = TimescaleClient(settings)

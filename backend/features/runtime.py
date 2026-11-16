@@ -354,9 +354,8 @@ class M2Runtime:
                             break
                         stop = min(
                             row["last_minute"],
-                            row["first_minute"] + timedelta(
-                                minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1
-                            ),
+                            row["first_minute"]
+                            + timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1),
                         )
                         existing = await db.fetch(
                             "SELECT symbol,time FROM market_features_1m "
