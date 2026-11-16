@@ -183,7 +183,7 @@ class M2Runtime:
         today = datetime.now(timezone.utc).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
-        # No completed snapshot means unknown, including after a budget timeout.
+        # Unknown until the pre-processing queue snapshot completes.
         stats["remaining"] = None
         stats["oldest_day"] = None
         stats["newest_day_remaining"] = None
@@ -201,6 +201,24 @@ class M2Runtime:
                             list(catalog),
                             self.settings.feature_cvd_markers_per_tick,
                         )
+                        if markers and monotonic() < deadline:
+                            # Snapshot before processing, within the same
+                            # deadline as the UPDATE work.
+                            # "Newest day" means today's UTC day, not the newest
+                            # historical day that happens to remain in the queue.
+                            backlog = await db.fetchrow(
+                                "SELECT count(*) AS remaining,min(day) AS oldest_day,"
+                                "count(*) FILTER (WHERE day=$1::timestamptz) "
+                                "AS newest_day_remaining "
+                                "FROM feature_cvd_invalidations",
+                                today,
+                            )
+                            if monotonic() < deadline:
+                                stats["remaining"] = backlog["remaining"]
+                                stats["oldest_day"] = backlog["oldest_day"]
+                                stats["newest_day_remaining"] = backlog[
+                                    "newest_day_remaining"
+                                ]
                         for row in markers:
                             if monotonic() >= deadline:
                                 break
@@ -230,26 +248,10 @@ class M2Runtime:
                                 row["day"],
                                 row["generation"],
                             )
-                        if markers and monotonic() < deadline:
-                            # One queue-wide snapshot, inside the same deadline.
-                            # "Newest day" means today's UTC day, not the newest
-                            # historical day that happens to remain in the queue.
-                            backlog = await db.fetchrow(
-                                "SELECT count(*) AS remaining,min(day) AS oldest_day,"
-                                "count(*) FILTER (WHERE day=$1::timestamptz) "
-                                "AS newest_day_remaining "
-                                "FROM feature_cvd_invalidations",
-                                today,
-                            )
-                            if monotonic() < deadline:
-                                stats["remaining"] = backlog["remaining"]
-                                stats["oldest_day"] = backlog["oldest_day"]
-                                stats["newest_day_remaining"] = backlog[
-                                    "newest_day_remaining"
-                                ]
             except TimeoutError:
-                # Leave in-flight work durable. No extra query after timeout;
-                # completed UPDATE+ack progress still counts, diagnostics don't.
+                # Leave in-flight work durable; never query after timeout.
+                # Keep any completed pre-processing snapshot visible even when
+                # UPDATE processing consumes the rest of the budget.
                 pass
         finally:
             stats["seconds"] += monotonic() - began
