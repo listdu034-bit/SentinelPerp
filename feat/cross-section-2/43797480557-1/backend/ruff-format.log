@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+  --> ci/environment.py:32:55
+   |
+31 |     reads = environment_reads()
+   -     (directory / "environment-reads.json").write_text(json.dumps(reads, indent=2) + "\n")
+32 +     (directory / "environment-reads.json").write_text(
+33 +         json.dumps(reads, indent=2) + "\n"
+34 +     )
+35 |     configured = {"TEST_DATABASE_URL", "TEST_M2_DATABASE_URL", "TEST_REDIS_URL"}
+   |
+
+1 file would be reformatted, 157 files already formatted

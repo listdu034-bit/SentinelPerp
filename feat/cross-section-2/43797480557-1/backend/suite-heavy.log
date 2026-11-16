@@ -1,0 +1,227 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.14.17, anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 3 items
+
+tests/test_cross_section_integration.py F                                [ 33%]
+tests/test_cross_section_status_integration.py ..                        [100%]
+
+=================================== FAILURES ===================================
+_____________ test_289_symbols_72h_plans_latency_and_default_time ______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x70fd574fdd00>
+
+    async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
+        db = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"], command_timeout=900)
+        schema = "cross_section_" + uuid4().hex
+        await db.execute(f'CREATE SCHEMA "{schema}"')
+        try:
+            # Same columns/indexes and default seven-day chunk interval as migrate_m2.
+            # Private schema avoids global endpoint contamination and expensive DELETEs.
+            await db.execute(f'SET search_path TO "{schema}",public')
+            await db.execute(
+                "CREATE TABLE market_features_1m "
+                "(LIKE public.market_features_1m INCLUDING ALL)"
+            )
+            await db.execute("SELECT create_hypertable('market_features_1m','time')")
+            await db.execute(Path("scripts/migrate_feature_status_1h.sql").read_text())
+            await db.execute(
+                "INSERT INTO market_features_1m "
+                "(time,symbol,is_final,trade_status,liq_status,book_status,oi_status,"
+                "price_close,oi,bid_depth_10bps_usd,ask_depth_10bps_usd,delta_usd,"
+                "volume_usd,buy_volume_usd,sell_volume_usd,long_liq_usd,short_liq_usd,"
+                "coverage,quality,age_seconds,source_flags) "
+                "SELECT $1::timestamptz + i*interval '1 minute',"
+                "'CS'||lpad(s::text,3,'0')||'-USDT-SWAP',true,"
+                "'VALID','OBSERVED','VALID','VALID',100+i*.001,200+i*.002,"
+                "300+i*.003,400+i*.004,0.1,0.3,0.2,0.1,0.01,0.02,1,1,0,31 "
+                "FROM generate_series(-4801,0) i CROSS JOIN generate_series(1,289) s",
+                T,
+            )
+            # Older populated chunk is deliberately irrelevant to both bounded reads.
+            await db.execute(
+                "INSERT INTO market_features_1m "
+                "(time,symbol,is_final,coverage,quality,age_seconds,source_flags) "
+                "VALUES ($1,'OLD-USDT-SWAP',false,1,1,0,0)",
+                T - timedelta(days=20),
+            )
+            await db.execute("ANALYZE market_features_1m")
+            backfill_days = []
+            first_raw = await db.fetchval("SELECT min(time) FROM market_features_1m")
+            day = first_raw.replace(hour=0, minute=0)
+            stop = T - timedelta(hours=1)
+            while day < stop:
+                upper = min(day + timedelta(days=1), stop)
+                start = perf_counter()
+                await db.execute(
+                    "CALL refresh_continuous_aggregate("
+                    "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+                    day,
+                    upper,
+                )
+                backfill_days.append(
+                    dict(day=day.isoformat(), ms=(perf_counter() - start) * 1000)
+                )
+                day = upper
+            await db.execute(
+                "UPDATE market_features_1m SET volume_usd=volume_usd WHERE time=$1",
+                T - timedelta(hours=2),
+            )
+            start = perf_counter()
+            await db.execute(
+                "CALL refresh_continuous_aggregate("
+                "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+                T - timedelta(days=4),
+                T - timedelta(hours=1),
+            )
+            policy_refresh_ms = (perf_counter() - start) * 1000
+    
+            calls = []
+            fetch_times = []
+            fetch_ends = []
+            compute_times = []
+            compute_cpu_times = []
+            calculate = m2.cross_section
+    
+            def timed_calculate(*args):
+                start = perf_counter()
+                cpu_start = process_time()
+                result = calculate(*args)
+                compute_times.append((perf_counter() - start) * 1000)
+                compute_cpu_times.append((process_time() - cpu_start) * 1000)
+                return result
+    
+            monkeypatch.setattr(m2, "cross_section", timed_calculate)
+    
+            class CountedDB:
+                async def fetch(self, sql, *args):
+                    calls.append((sql, args))
+                    start = perf_counter()
+                    result = await db.fetch(sql, *args)
+                    finished = perf_counter()
+                    fetch_times.append((finished - start) * 1000)
+                    fetch_ends.append(finished)
+                    return result
+    
+                async def fetchval(self, sql, *args):
+                    calls.append((sql, args))
+                    return await db.fetchval(sql, *args)
+    
+            async def connection():
+                yield CountedDB()
+    
+            app = FastAPI()
+            app.include_router(m2.router, prefix="/api")
+            app.dependency_overrides[get_db] = connection
+            path = "/api/features/cross-section"
+            params = {"time": T.isoformat()}
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app), base_url="http://test"
+            ) as client:
+                response = await client.get(path, params=params)  # warm
+                assert response.status_code == 200, response.text
+                assert len(calls) == 2
+                body = response.json()
+                assert len(body) == 289
+                assert body[0]["symbol"] == "CS001-USDT-SWAP"
+                assert body[-1]["symbol"] == "CS289-USDT-SWAP"
+                assert body[0]["trade_status_6h"] == "VALID"
+                assert body[0]["price_change_pct_72h_status"] == "VALID"
+                assert all(row["is_final"] for row in body)
+                times, python_times, post_fetch_times, db_times = [], [], [], []
+                python_cpu_times = []
+                for _ in range(3):
+                    calls.clear()
+                    fetch_times.clear()
+                    fetch_ends.clear()
+                    compute_times.clear()
+                    compute_cpu_times.clear()
+                    start = perf_counter()
+                    response = await client.get(path, params=params)
+                    completed = perf_counter()
+                    elapsed = (completed - start) * 1000
+                    times.append(elapsed)
+                    db_times.append(sum(fetch_times))
+                    python_times.append(compute_times[0])
+                    python_cpu_times.append(compute_cpu_times[0])
+                    post_fetch_times.append((completed - fetch_ends[-1]) * 1000)
+                    assert len(response.json()) == 289
+                    assert response.status_code == 200 and len(calls) == 2
+                response_bytes = len(response.content)
+                lower, points = read_bounds(T, (15, 60, 360, 1440, 4320))
+                plans = {}
+                scan_rows = {}
+                for name, query, args in (
+                    (
+                        "aggregate",
+                        aggregate_query((15, 60, 360, 1440, 4320)),
+                        (T, lower, settle_from(T + timedelta(hours=2))),
+                    ),
+                    ("points", POINT_QUERY, (points,)),
+                ):
+                    plan = await db.fetchval(
+                        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, *args
+                    )
+                    plans[name] = json.loads(plan)
+                    nodes = []
+    
+                    def walk(node):
+                        nodes.append(node)
+                        for child in node.get("Plans", []):
+                            walk(child)
+    
+                    walk(plans[name][0]["Plan"])
+                    assert any("Index" in node["Node Type"] for node in nodes)
+                    # Tiny hourly chunks may reasonably use a sequential scan.
+                    # Raw edge chunks must still use bounded index access.
+                    raw_chunks = {
+                        r["chunk_name"]
+                        for r in await db.fetch(
+                            "SELECT chunk_name FROM timescaledb_information.chunks "
+                            "WHERE hypertable_schema=$1 "
+                            "AND hypertable_name='market_features_1m'",
+                            schema,
+                        )
+                    }
+                    materialized = await db.fetchrow(
+                        "SELECT materialization_hypertable_schema AS schema,"
+                        "materialization_hypertable_name AS name "
+                        "FROM timescaledb_information.continuous_aggregates "
+                        "WHERE view_schema=$1 AND view_name='market_features_status_1h'",
+                        schema,
+                    )
+                    hourly_chunks = {
+                        r["chunk_name"]
+                        for r in await db.fetch(
+                            "SELECT chunk_name FROM timescaledb_information.chunks "
+                            "WHERE hypertable_schema=$1 AND hypertable_name=$2",
+                            materialized["schema"],
+                            materialized["name"],
+                        )
+                    }
+>                   assert not any(
+                        node["Node Type"] == "Seq Scan"
+                        and node.get("Relation Name") in raw_chunks
+                        for node in nodes
+                    )
+E                   assert not True
+E                    +  where True = any(<generator object test_289_symbols_72h_plans_latency_and_default_time.<locals>.<genexpr> at 0x70fd4e887ae0>)
+
+tests/test_cross_section_integration.py:219: AssertionError
+==================================== PASSES ====================================
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/heavy/junit.xml -
+=========================== short test summary info ============================
+PASSED tests/test_cross_section_status_integration.py::test_unaligned_realtime_materialized_equivalence_and_revision_lag
+PASSED tests/test_cross_section_status_integration.py::test_timescaledb_2172_watermark_contract
+FAILED tests/test_cross_section_integration.py::test_289_symbols_72h_plans_latency_and_default_time - assert not True
+ +  where True = any(<generator object test_289_symbols_72h_plans_latency_and_default_time.<locals>.<genexpr> at 0x70fd4e887ae0>)
+========================= 1 failed, 2 passed in 58.87s =========================
+### heavy test results
+
+| Report | Pass | Fail | Error | Skip |
+|---|---:|---:|---:|---:|
+| /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/heavy/junit.xml | 2 | 1 | 0 | 0 |
+

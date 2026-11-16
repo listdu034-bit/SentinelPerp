@@ -1,0 +1,12 @@
+E501 Line too long (89 > 88)
+  --> ci/environment.py:32:89
+   |
+30 |     directory.mkdir(parents=True, exist_ok=True)
+31 |     reads = environment_reads()
+32 |     (directory / "environment-reads.json").write_text(json.dumps(reads, indent=2) + "\n")
+   |                                                                                         ^
+33 |     configured = {"TEST_DATABASE_URL", "TEST_M2_DATABASE_URL", "TEST_REDIS_URL"}
+34 |     unknown = sorted(
+   |
+
+Found 1 error.
