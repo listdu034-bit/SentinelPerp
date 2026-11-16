@@ -40,10 +40,18 @@ export function validValue(row: CrossSectionRow, metric: Metric): number | undef
   const value = row[metric.key];
   return row[metric.status] === 'VALID' && typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
-export function cellState(row: CrossSectionRow, metric: Metric) {
+export function cellState(row: CrossSectionRow, metric: Metric, options: { compact?: boolean } = {}) {
   if (!(metric.key in row) || row[metric.status] == null) return { text: '—', reason: '响应未提供该字段或状态', tone: 'muted' };
   const value = validValue(row, metric);
   if (value !== undefined) return { value, text: metric.format(value), tone: metric.signed && value !== 0 ? value > 0 ? 'up' : 'down' : '' };
+  if (options.compact && row[metric.status] === 'INCOMPLETE') {
+    const count = row[metric.count ?? ''];
+    const fraction = (typeof count === 'number' ? count : '—') + '/' + minutes[metric.window];
+    const representative = metric.id === 'volume' || metric.id === 'longLiq';
+    return { text: representative ? fraction : '—',
+      reason: '窗口内有效分钟 ' + fraction + '，不返回部分和',
+      tone: representative ? 'warning' : 'muted' };
+  }
   const endpoints = metric.id === 'acceleration' ? 'T、T−12h或T−24h端点' : `T或T−${metric.window}端点`;
   const count = row[metric.count ?? ''];
   const validMinutes = typeof count === 'number' ? count : '—';

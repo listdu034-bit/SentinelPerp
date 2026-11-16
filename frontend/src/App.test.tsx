@@ -112,7 +112,7 @@ it.each([
   ["/rankings", "涨跌幅榜单", "/unused", {}],
   [
     "/markets/BTC-USDT-SWAP",
-    "市场详情",
+    "BTC-USDT-SWAP",
     "/candles/BTC-USDT-SWAP",
     { items: [], total: 0 },
   ],

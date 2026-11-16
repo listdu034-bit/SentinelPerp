@@ -33,8 +33,9 @@ it('renders six primary entries, system active state, and keyboard navigation fo
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('数据质量');
 });
-it('activates the contract link for any symbol and leaves only the screener-owned title', () => {
-  const view = show('/markets/ETH-USDT-SWAP');
+it('activates the contract link and leaves titles owned by the market and screener pages', () => {
+  const view = show('/markets/ETH-USDT-SWAP', <h1>ETH-USDT-SWAP</h1>);
+  expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
   expect(screen.getByRole('link', {name:'合约'}).getAttribute('aria-current')).toBe('page');
   view.unmount();
   show('/screener', <h1>市场截面</h1>);

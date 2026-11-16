@@ -3,21 +3,21 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 const chart = vi.hoisted(() => {
   const scale = { applyOptions: vi.fn(), scrollToRealTime: vi.fn(),fitContent:vi.fn() };
-  return { scale, crosshair: undefined as undefined | ((event: {time?: number}) => void),
-    options: undefined as any, setData: vi.fn(), remove: vi.fn() };
+  return { scale, crosshair: undefined as undefined | ((event: {time?: number;point?:{x:number;y:number}}) => void),
+    options: undefined as any, setData: vi.fn(), histograms:[] as ReturnType<typeof vi.fn>[], markers:vi.fn(), removeSeries:vi.fn(), remove: vi.fn() };
 });
 vi.mock('lightweight-charts', () => ({ ColorType: { Solid: 'solid' }, TickMarkType:{Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4},createChart: (_container: unknown, options: unknown) => {
   chart.options = options;
-  return { addCandlestickSeries: () => ({setData: chart.setData, setMarkers: vi.fn()}),
-    addHistogramSeries: () => ({setData: vi.fn()}), priceScale: () => ({applyOptions: vi.fn()}),
+  return { addCandlestickSeries: () => ({setData: chart.setData, setMarkers: chart.markers}),
+    addHistogramSeries: () => {const setData=vi.fn();chart.histograms.push(setData);return {setData};}, priceScale: () => ({applyOptions: vi.fn()}),
     timeScale: () => chart.scale, subscribeCrosshairMove: (fn: typeof chart.crosshair) => {chart.crosshair = fn;},
-    unsubscribeCrosshairMove: vi.fn(), remove: chart.remove };
+    applyOptions:vi.fn(),removeSeries:chart.removeSeries,unsubscribeCrosshairMove: vi.fn(), remove: chart.remove };
 } }));
 import CandleChart from './CandleChart';
 import {chartTime} from '../format';
 const rows = [2, 1].map(minute => ({symbol:'BTC-USDT-SWAP', exchange:'OKX', interval:'1m',
   time:`2026-11-04T11:0${minute}:00Z`, open:minute, high:minute+1, low:minute-1, close:minute+.5, volume:minute*10}));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks();chart.histograms=[]; });
 it('shows latest OHLCV before hover, selected candle on crosshair, latest on leave', () => {
   const view = render(<CandleChart rows={rows} />);
   expect(screen.getByRole('status').textContent).toContain('开 2.000');
@@ -48,4 +48,32 @@ it('fits sparse history but keeps dense history at readable candle spacing',()=>
   expect(chart.scale.scrollToRealTime).toHaveBeenCalledTimes(1);
   expect(chart.scale.applyOptions).toHaveBeenCalledWith({barSpacing:6,rightOffset:5});
   width.mockRestore();
+});
+
+it('quality is optional: only 1m gets a separate strip, while phases/currentStage still create markers',()=>{
+  const quality=rows.map(row=>({symbol:row.symbol,time:row.time,is_final:true,trade_status:'VALID',book_status:'VALID',oi_status:'VALID',basis_status:'VALID',volume_usd:120}));
+  const view=render(<CandleChart rows={rows} quality={quality} currentStage={{time:rows[0].time,label:'观察'}}/>);
+  expect(chart.histograms).toHaveLength(2);
+  expect(chart.histograms[0].mock.calls.at(-1)?.[0][0].value).toBe(120);
+  expect(chart.histograms[1].mock.calls.at(-1)?.[0].every((bar:{value:number})=>bar.value===1)).toBe(true);
+  expect(chart.markers).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({text:'当前识别：观察'})]));
+  view.rerender(<CandleChart rows={rows.map(row=>({...row,interval:'5m'}))} quality={quality}/>);
+  expect(chart.removeSeries).toHaveBeenCalledTimes(1);
+  expect(chart.histograms).toHaveLength(2);
+  expect(chart.histograms[0].mock.calls.at(-1)?.[0][0].value).toBe(10);
+});
+
+it('legacy phase markers remain available without the quality prop',()=>{
+  render(<CandleChart rows={rows} phases={[{stage:'积累',start_time:rows[1].time,end_time:rows[0].time,description:'阶段'}]}/>);
+  expect(chart.histograms).toHaveLength(1);
+  expect(chart.markers).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({text:'积累'})]));
+  expect(screen.getByRole('status')).toBeTruthy();
+});
+
+it('crosshair quality popover uses source states and unobserved liquidation copy',()=>{
+  const width=vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockReturnValue(600);
+  render(<CandleChart rows={rows} quality={[{symbol:rows[0].symbol,time:rows[0].time,is_final:false,trade_status:'PARTIAL',volume_usd:12,basis_status:'INVALID',liq_status:'NONE_OBSERVED'}]}/>);
+  act(()=>chart.crosshair?.({time:Date.parse(rows[0].time)/1000,point:{x:580,y:100}}));
+  const tip=screen.getByRole('tooltip');expect(tip.textContent).toContain('未 final');expect(tip.textContent).toContain('不全');expect(tip.textContent).toContain('无效');expect(tip.textContent).toContain('未见');expect(tip.style.left).toBe('352px');
+  act(()=>chart.crosshair?.({}));expect(screen.queryByRole('tooltip')).toBeNull();width.mockRestore();
 });

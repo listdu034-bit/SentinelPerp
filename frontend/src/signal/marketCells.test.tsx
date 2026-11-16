@@ -1,0 +1,33 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import * as Tooltip from '@radix-ui/react-tooltip';
+import { afterEach, expect, it } from 'vitest';
+import { MarketCell } from './marketCells';
+import type { MinuteRow } from './marketData';
+const row:MinuteRow={symbol:'BTC-USDT-SWAP',time:'2026-11-14T12:00:00Z',is_final:true,volume_usd:120,delta_usd:-20,trade_status:'VALID',oi_status:'VALID',oi:999,liq_status:'OBSERVED',long_liq_usd:12,short_liq_usd:0};
+const show=(field:string,changes:Partial<MinuteRow>={})=>render(<Tooltip.Provider delayDuration={0}><MarketCell row={{...row,...changes}} field={field}/></Tooltip.Provider>);
+afterEach(cleanup);
+it('renders valid values, colors nonzero delta and keeps confirmed zeros neutral',()=>{
+  let view=show('delta_usd');expect(view.container.querySelector('.sg-down')).not.toBeNull();view.unmount();
+  view=show('delta_usd',{delta_usd:0});expect(view.container.textContent).toBe('$0');expect(view.container.querySelector('.sg-up,.sg-down')).toBeNull();view.unmount();
+  view=show('volume_usd',{trade_status:'ZERO',volume_usd:null});expect(view.container.textContent).toBe('$0');
+});
+it('shows observed partial volume with tag but suppresses partial delta',()=>{
+  const view=show('volume_usd',{trade_status:'PARTIAL'});expect(screen.getByText('不全')).toBeTruthy();expect(view.container.querySelector('.sg-muted')?.textContent).toContain('120');view.unmount();
+  const delta=show('delta_usd',{trade_status:'PARTIAL'});expect(delta.container.textContent).toBe('—');
+});
+it.each([['MISSING','缺失'],['UNKNOWN','未知'],['INVALID','无效']])('never fabricates zero for %s',(state,label)=>{
+  const view=show('volume_usd',{trade_status:state,volume_usd:0});expect(view.container.textContent).toBe(label);
+});
+it('does not turn unobserved liquidations into zero',()=>{
+  const view=show('liquidations',{liq_status:'NONE_OBSERVED'});expect(view.container.textContent).toBe('未见');view.unmount();
+  const observed=show('liquidations');expect(observed.container.textContent).toContain('$0');expect(observed.container.textContent).toContain('12');
+});
+it.each<[string,Partial<MinuteRow>,string]>([['oi',{oi_status:'STALE'},'过期'],['obi_10bps',{book_status:'VALID',obi_10bps_status:'UNCOVERED'},'未覆盖'],['basis_mark_index_bps',{basis_status:'INVALID'},'无效']])('gates %s by source status',(field,changes,label)=>{
+  expect(show(field,changes).container.textContent).toBe(label);
+});
+it('warns on subunit quality and gives tags a reason tooltip',async()=>{
+  const view=show('quality',{quality:.75});expect(view.container.querySelector('.sg-warning')?.textContent).toBe('75%');view.unmount();
+  show('oi',{oi_status:'STALE'});fireEvent.focus(screen.getByText('过期'));
+  expect((await screen.findAllByText('oi来源已过期')).length).toBeGreaterThan(0);
+});

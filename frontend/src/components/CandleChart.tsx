@@ -4,6 +4,10 @@ import { chartColors } from "../colors";
 import { chartTime, compact, price } from "../format";
 import type { Phase } from "../m2";
 import type { CandleResponse } from "../types";
+import * as Tooltip from '@radix-ui/react-tooltip';
+import { MarketCell, StateTag, clockMinute } from '../signal/marketCells';
+import { minuteVolumes, qualityPalette, stripColor, tooltipPosition } from '../signal/marketChart';
+import { sourceState, type MinuteRow } from '../signal/marketData';
 const EMPTY_PHASES: Phase[] = [];
 const timeSeconds = (time:Time) => typeof time === 'number' ? time : Date.parse(typeof time === 'string' ? time : `${time.year}-${String(time.month).padStart(2,'0')}-${String(time.day).padStart(2,'0')}`) / 1000;
 export const candleTime = (time:Time) => chartTime(timeSeconds(time));
@@ -40,13 +44,19 @@ export default function CandleChart({
   rows,
   phases = EMPTY_PHASES,
   currentStage,
+  quality,
+  height = 400,
 }: {
+  quality?: MinuteRow[];
+  height?: number;
   rows: CandleResponse[];
   phases?: Phase[];
   currentStage?: { time: string; label: string };
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<CandleResponse>();
+  const [pointer, setPointer] = useState<{x:number;y:number}>();
+  const strip = useRef<ReturnType<ReturnType<typeof createChart>["addHistogramSeries"]>>();
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const volume = useRef<ReturnType<ReturnType<typeof createChart>["addHistogramSeries"]>>();
@@ -76,7 +86,7 @@ export default function CandleChart({
     const colors = chartColors();
     const chart = createChart(container.current, {
       autoSize: true,
-      height: 400,
+      height,
       layout: { attributionLogo: false, background: { type: ColorType.Solid, color: colors.background }, textColor: colors.text },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
       rightPriceScale: { borderColor: colors.line, scaleMargins: { top: .12, bottom: .25 } },
@@ -96,7 +106,11 @@ export default function CandleChart({
     });
     volume.current = chart.addHistogramSeries({ priceScaleId: 'volume', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
     chart.priceScale('volume').applyOptions({ visible: false, scaleMargins: { top: .84, bottom: 0 } });
-    const crosshair = (event: { time?: unknown }) => setHover(rowsRef.current.find(row => Math.floor(Date.parse(row.time) / 1000) === event.time));
+    const crosshair = (event: { time?: unknown; point?: {x:number;y:number} }) => {
+      const row = rowsRef.current.find(row => Math.floor(Date.parse(row.time) / 1000) === event.time);
+      setHover(row);
+      setPointer(row ? event.point : undefined);
+    };
     chart.subscribeCrosshairMove(crosshair);
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => updateViewport.current());
     observer?.observe(container.current);
@@ -104,6 +118,7 @@ export default function CandleChart({
       observer?.disconnect();
       chart.unsubscribeCrosshairMove(crosshair);
       chart.remove();
+      strip.current = undefined;
       volume.current = undefined;
       series.current = undefined;
       chartRef.current = undefined;
@@ -114,10 +129,25 @@ export default function CandleChart({
     const data = candleSeries(rows);
     series.current?.setData(data);
     const colors = chartColors();
-    volume.current?.setData(data.map(candle => {
-      const row = [...rows].reverse().find(row => Math.floor(Date.parse(row.time) / 1000) === candle.time);
-      return { time: candle.time, value: Number.isFinite(row?.volume) ? row!.volume : 0, color: candle.close >= candle.open ? colors.volumeUp : colors.volumeDown };
-    }));
+    const chart = chartRef.current;
+    const minuteQuality = quality !== undefined && rows[0]?.interval === '1m';
+    if (minuteQuality && chart) {
+      const palette = qualityPalette();
+      const normalized = data.map(candle => [...rows].reverse().find(row => Math.floor(Date.parse(row.time)/1000) === candle.time)!);
+      volume.current?.setData(minuteVolumes(normalized,quality!,palette).map(bar=>({...bar,time:bar.time as UTCTimestamp})));
+      if (!strip.current) strip.current = chart.addHistogramSeries({priceScaleId:'quality',lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:1}})});
+      const indexed = new Map(quality!.map(row=>[Math.floor(Date.parse(row.time)/1000),row]));
+      strip.current.setData(data.map(candle=>({time:candle.time,value:1,color:stripColor(indexed.get(Number(candle.time)),palette)})));
+      chart.priceScale('quality').applyOptions({visible:false,scaleMargins:{top:.95,bottom:.03}});
+      chart.priceScale('volume').applyOptions({visible:false,scaleMargins:{top:.78,bottom:.06}});
+    } else {
+      if (strip.current && chart) {chart.removeSeries(strip.current);strip.current=undefined;}
+      chart?.priceScale('volume').applyOptions({visible:false,scaleMargins:{top:.84,bottom:0}});
+      volume.current?.setData(data.map(candle => {
+        const row = [...rows].reverse().find(row => Math.floor(Date.parse(row.time) / 1000) === candle.time);
+        return {time:candle.time,value:Number.isFinite(row?.volume)?row!.volume:0,color:candle.close>=candle.open?colors.volumeUp:colors.volumeDown};
+      }));
+    }
     const markers = new Map<number, string>();
     for (const phase of phases) {
       const start = Date.parse(phase.start_time) / 1000;
@@ -151,14 +181,25 @@ export default function CandleChart({
         })),
     );
     updateViewport.current();
-  }, [rows, phases, currentStage]);
-  const displayed = hover && rows.includes(hover) ? hover : rows.reduce<CandleResponse | undefined>(
+  }, [rows, phases, currentStage, quality]);
+  useEffect(()=>{chartRef.current?.applyOptions({height});},[height]);
+  const selected = hover && rows.find(row=>row.time===hover.time);
+  const displayed = selected ?? rows.reduce<CandleResponse | undefined>(
     (latest, row) => !latest || Date.parse(row.time) > Date.parse(latest.time) ? row : latest, undefined,
   );
+  const feature = displayed && rows[0]?.interval==='1m' ? quality?.find(row=>Date.parse(row.time)===Date.parse(displayed.time)) : undefined;
+  const popupRow: MinuteRow | undefined = feature ?? (displayed ? {symbol:displayed.symbol,time:displayed.time,is_final:false} : undefined);
+  const position = pointer ? tooltipPosition(pointer.x,pointer.y,container.current?.clientWidth??0,height) : undefined;
   return (
-    <div className="chart-box">
-      <div className="chart-legend" role="status">{displayed ? `开 ${price(displayed.open)} 高 ${price(displayed.high)} 低 ${price(displayed.low)} 收 ${price(displayed.close)} 量 ${compact(displayed.volume)} 张` : '暂无 K 线数据'}</div>
-      <div className="chart-canvas" ref={container} role="img" aria-label="市场 OHLC K 线图" />
+    <div className={'chart-box'+(quality!==undefined?' sg mk-chart':'')}>
+      {quality===undefined && <div className="chart-legend" role="status">{displayed ? `开 ${price(displayed.open)} 高 ${price(displayed.high)} 低 ${price(displayed.low)} 收 ${price(displayed.close)} 量 ${compact(displayed.volume)} 张` : '暂无 K 线数据'}</div>}
+      <div className="chart-canvas" ref={container} style={{height}} role="img" aria-label="市场 OHLC K 线图" />
+      {quality!==undefined && pointer && displayed && <Tooltip.Provider><div className="mk-chart-tip" role="tooltip" style={position}>
+        <header>{clockMinute(displayed.time)} · {feature?feature.is_final?'final':'未 final':rows[0]?.interval==='1m'?'无分钟结果':'分钟状态仅 1m 提供'}</header>
+        <dl>{([['开',displayed.open],['高',displayed.high],['低',displayed.low],['收',displayed.close]] as const).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{price(value)}</dd></div>)}
+          {popupRow && <><div><dt>成交额</dt><dd>{sourceState(popupRow,'trade_status')==='ZERO'&&<StateTag state="ZERO" label="成交"/>}<MarketCell row={popupRow} field="volume_usd"/></dd></div><div><dt>基差 bps</dt><dd><MarketCell row={popupRow} field="basis_mark_index_bps"/></dd></div><div><dt>清算 多/空</dt><dd><MarketCell row={popupRow} field="liquidations"/></dd></div></>}
+        </dl>
+      </div></Tooltip.Provider>}
       <a className="chart-credit" href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
         TradingView Lightweight Charts™ · Copyright (с) 2024 TradingView, Inc.
       </a>

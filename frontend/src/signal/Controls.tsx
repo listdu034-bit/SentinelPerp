@@ -7,8 +7,8 @@ import { Icon } from './Value';
 import { inputMinute, localMinute } from './data';
 import type { Sort } from './Table';
 
-export function Windows({ value, onChange }: { value: FocusWindow; onChange: (value: FocusWindow) => void }) {
-  return <ToggleGroup.Root type="single" className="sg-windows" aria-label="截面窗口" value={value} onValueChange={next => { if (next) onChange(next as FocusWindow); }}>{focusWindows.map(window => <ToggleGroup.Item key={window} value={window}>{window}</ToggleGroup.Item>)}</ToggleGroup.Root>;
+export function Windows({ value, onChange, label = '截面窗口' }: { value: FocusWindow; onChange: (value: FocusWindow) => void; label?: string }) {
+  return <ToggleGroup.Root type="single" className="sg-windows" aria-label={label} value={value} onValueChange={next => { if (next) onChange(next as FocusWindow); }}>{focusWindows.map(window => <ToggleGroup.Item key={window} value={window}>{window}</ToggleGroup.Item>)}</ToggleGroup.Root>;
 }
 export function TimeControl({ time, onChange }: { time?: string; onChange: (value?: string) => void }) {
   const [open, setOpen] = useState(false), [now, setNow] = useState(() => new Date().toISOString());

@@ -8,8 +8,9 @@ import { heatColor } from './data';
 export function Tip({ reason, children }: { reason: string; children: ReactNode }) {
   return <Tooltip.Root><Tooltip.Trigger asChild>{children}</Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="sg sg-tooltip" sideOffset={6}>{reason}<Tooltip.Arrow className="sg-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
-export function Value({ row, metric, scale = 0, heat = false, phone = false, focusable = true }: { row: CrossSectionRow; metric: Metric; scale?: number; heat?: boolean; phone?: boolean; focusable?: boolean }) {
-  const state = cellState(row, metric);
+export function Value({ row, metric, scale = 0, heat = false, phone = false, focusable = true, compact = false }: { row: CrossSectionRow; metric: Metric; scale?: number; heat?: boolean; phone?: boolean; focusable?: boolean; compact?: boolean }) {
+  const state = cellState(row, metric, { compact });
+  if (compact && state.text === '—') return <Tip reason={state.reason!}><span className="sg-muted" tabIndex={focusable ? 0 : -1}>—</span></Tip>;
   return state.value !== undefined ? <span className={`sg-number sg-value ${state.tone ? `sg-${state.tone}` : ''}`} style={heat ? { backgroundColor: heatColor(state.value, scale, phone) } : undefined}>{state.text}</span> : <Tip reason={state.reason!}><span tabIndex={focusable ? 0 : -1} className={`sg-tag ${state.tone === 'warning' ? 'sg-tag-warning' : ''}`}>{state.text}</span></Tip>;
 }
 export function FinalRing({ final }: { final: boolean }) {
