@@ -16,6 +16,7 @@ vi.mock('lightweight-charts', () => ({ ColorType: { Solid: 'solid' }, TickMarkTy
     applyOptions:vi.fn(),removeSeries:chart.removeSeries,unsubscribeCrosshairMove: vi.fn(), remove: chart.remove };
 } }));
 import CandleChart from './CandleChart';
+import marketStyles from '../signal/market.css?raw';
 import {chartTime} from '../format';
 const rows = [2, 1].map(minute => ({symbol:'BTC-USDT-SWAP', exchange:'OKX', interval:'1m',
   time:`2026-11-04T11:0${minute}:00Z`, open:minute, high:minute+1, low:minute-1, close:minute+.5, volume:minute*10}));
@@ -96,4 +97,14 @@ it('USD and quality axis labels track the visible 1m range and disappear at 5m',
   view.rerender(<CandleChart rows={rows.map(row=>({...row,interval:'5m'}))} quality={quality}/>);
   expect(screen.queryByLabelText('可见区域最大成交额')).toBeNull();
   expect(screen.queryByText('分钟质量')).toBeNull();
+});
+
+it('hides the quality axis label in the phone tier so price ticks remain clear',()=>{
+  const quality=rows.map(row=>({symbol:row.symbol,time:row.time,is_final:true,trade_status:'VALID',volume_usd:100}));
+  render(<div className="mk-phone"><CandleChart rows={rows} quality={quality}/></div>);
+  const label=screen.getByText('分钟质量');
+  expect(label.classList.contains('mk-chart-quality-label')).toBe(true);
+  expect(label.closest('.mk-phone')).not.toBeNull();
+  // jsdom does not lay out the chart; assert the phone-tier hiding rule.
+  expect(marketStyles).toMatch(/\.mk-phone\s+\.mk-chart-quality-label\s*\{\s*display:\s*none;?\s*\}/);
 });

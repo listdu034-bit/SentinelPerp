@@ -61,3 +61,6 @@
 .mk-partial-phone .sg-number { flex:0 0 auto; }
 .mk-incomplete-dot { display:inline-block;width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:var(--sg-warn); }
 .mk-chart-axis-label { position:absolute;right:4px;z-index:2;pointer-events:none;background:var(--sg-surface);color:var(--sg-text-3);font:400 10px/12px var(--sg-mono);white-space:nowrap; }
+
+/* Phone charts retain the quality legend without covering price ticks. */
+.mk-phone .mk-chart-quality-label { display:none; }

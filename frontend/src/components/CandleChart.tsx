@@ -213,7 +213,7 @@ export default function CandleChart({
       <div className="chart-canvas" ref={container} style={{height}} role="img" aria-label="市场 OHLC K 线图" />
       {quality!==undefined && rows[0]?.interval==='1m' && <>
         <span className="mk-chart-axis-label" aria-label="可见区域最大成交额" style={{top:axis.paneHeight*.78-5}}>{axis.maximum===undefined?'—':money(axis.maximum)}</span>
-        <span className="mk-chart-axis-label" style={{top:axis.paneHeight*.96-5}}>分钟质量</span>
+        <span className="mk-chart-axis-label mk-chart-quality-label" style={{top:axis.paneHeight*.96-5}}>分钟质量</span>
       </>}
       {quality!==undefined && pointer && displayed && <Tooltip.Provider><div className="mk-chart-tip" role="tooltip" style={position}>
         <header>{clockMinute(displayed.time)} · {feature?feature.is_final?'final':'未 final':rows[0]?.interval==='1m'?'无分钟结果':'分钟状态仅 1m 提供'}</header>
