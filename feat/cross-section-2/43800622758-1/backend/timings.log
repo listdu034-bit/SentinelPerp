@@ -1,0 +1,24 @@
+2026-11-16T03:51:49Z START select
+2026-11-16T03:51:49Z END select exit=0 elapsed_ms=33
+2026-11-16T03:52:30Z START start
+2026-11-16T03:52:59Z END start exit=0 elapsed_ms=29837
+2026-11-16T03:52:59Z START initialize
+2026-11-16T03:53:02Z END initialize exit=0 elapsed_ms=2377
+2026-11-16T03:53:50Z START suite-full
+2026-11-16T03:58:44Z END suite-full exit=0 elapsed_ms=293102
+2026-11-16T03:58:44Z START suite-heavy
+2026-11-16T03:59:26Z END suite-heavy exit=1 elapsed_ms=42487
+2026-11-16T03:59:26Z START roundtrip
+2026-11-16T03:59:27Z START roundtrip-feature_status_1h-migrate
+2026-11-16T03:59:27Z END roundtrip-feature_status_1h-migrate exit=0 elapsed_ms=56
+2026-11-16T03:59:27Z START roundtrip-feature_status_1h-backfill
+2026-11-16T03:59:27Z END roundtrip-feature_status_1h-backfill exit=0 elapsed_ms=48
+2026-11-16T03:59:27Z START roundtrip-feature_status_1h-rollback
+2026-11-16T03:59:27Z END roundtrip-feature_status_1h-rollback exit=0 elapsed_ms=52
+2026-11-16T03:59:27Z START roundtrip-feature_status_1h-remigrate
+2026-11-16T03:59:28Z END roundtrip-feature_status_1h-remigrate exit=0 elapsed_ms=55
+2026-11-16T03:59:28Z END roundtrip exit=0 elapsed_ms=1441
+2026-11-16T03:59:28Z START diff
+2026-11-16T03:59:28Z END diff exit=0 elapsed_ms=6
+2026-11-16T03:59:28Z START cleanup
+2026-11-16T03:59:28Z END cleanup exit=0 elapsed_ms=389

@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="41.531" timestamp="2026-11-16T03:58:44.676069+00:00" hostname="ip-10-0-139-230"><testcase classname="tests.test_cross_section_integration" name="test_289_symbols_72h_plans_latency_and_default_time" time="20.459"><failure message="AssertionError: assert '_hyper_29_16_chunk' not in {None, '_hyper_29_16_chunk', '_hyper_30_17_chunk', '_materialized_hypertable_30', '_hyper_29_15_chunk', 'pg_class', ...}">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f3bb7645640&gt;
+
+    async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
+        db = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"], command_timeout=900)
+        schema = "cross_section_" + uuid4().hex
+        await db.execute(f'CREATE SCHEMA "{schema}"')
+        try:
+            # Same columns/indexes and default seven-day chunk interval as migrate_m2.
+            # Private schema avoids global endpoint contamination and expensive DELETEs.
+            await db.execute(f'SET search_path TO "{schema}",public')
+            await db.execute(
+                "CREATE TABLE market_features_1m "
+                "(LIKE public.market_features_1m INCLUDING ALL)"
+            )
+            await db.execute("SELECT create_hypertable('market_features_1m','time')")
+            await db.execute(Path("scripts/migrate_feature_status_1h.sql").read_text())
+            await db.execute(
+                "INSERT INTO market_features_1m "
+                "(time,symbol,is_final,trade_status,liq_status,book_status,oi_status,"
+                "price_close,oi,bid_depth_10bps_usd,ask_depth_10bps_usd,delta_usd,"
+                "volume_usd,buy_volume_usd,sell_volume_usd,long_liq_usd,short_liq_usd,"
+                "coverage,quality,age_seconds,source_flags) "
+                "SELECT $1::timestamptz + i*interval '1 minute',"
+                "'CS'||lpad(s::text,3,'0')||'-USDT-SWAP',true,"
+                "'VALID','OBSERVED','VALID','VALID',100+i*.001,200+i*.002,"
+                "300+i*.003,400+i*.004,0.1,0.3,0.2,0.1,0.01,0.02,1,1,0,31 "
+                "FROM generate_series(-4801,0) i CROSS JOIN generate_series(1,289) s",
+                T,
+            )
+            # Older populated chunk is deliberately irrelevant to both bounded reads.
+            await db.execute(
+                "INSERT INTO market_features_1m "
+                "(time,symbol,is_final,coverage,quality,age_seconds,source_flags) "
+                "VALUES ($1,'OLD-USDT-SWAP',false,1,1,0,0)",
+                T - timedelta(days=20),
+            )
+            await db.execute("ANALYZE market_features_1m")
+            backfill_days = []
+            first_raw = await db.fetchval("SELECT min(time) FROM market_features_1m")
+            day = first_raw.replace(hour=0, minute=0)
+            stop = T - timedelta(hours=1)
+            while day &lt; stop:
+                upper = min(day + timedelta(days=1), stop)
+                start = perf_counter()
+                await db.execute(
+                    "CALL refresh_continuous_aggregate("
+                    "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+                    day,
+                    upper,
+                )
+                backfill_days.append(
+                    dict(day=day.isoformat(), ms=(perf_counter() - start) * 1000)
+                )
+                day = upper
+            await db.execute(
+                "UPDATE market_features_1m SET volume_usd=volume_usd WHERE time=$1",
+                T - timedelta(hours=2),
+            )
+            start = perf_counter()
+            await db.execute(
+                "CALL refresh_continuous_aggregate("
+                "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+                T - timedelta(days=4),
+                T - timedelta(hours=1),
+            )
+            policy_refresh_ms = (perf_counter() - start) * 1000
+    
+            calls = []
+            fetch_times = []
+            fetch_ends = []
+            compute_times = []
+            compute_cpu_times = []
+            calculate = m2.cross_section
+    
+            def timed_calculate(*args):
+                start = perf_counter()
+                cpu_start = process_time()
+                result = calculate(*args)
+                compute_times.append((perf_counter() - start) * 1000)
+                compute_cpu_times.append((process_time() - cpu_start) * 1000)
+                return result
+    
+            monkeypatch.setattr(m2, "cross_section", timed_calculate)
+    
+            class CountedDB:
+                async def fetch(self, sql, *args):
+                    calls.append((sql, args))
+                    start = perf_counter()
+                    result = await db.fetch(sql, *args)
+                    finished = perf_counter()
+                    fetch_times.append((finished - start) * 1000)
+                    fetch_ends.append(finished)
+                    return result
+    
+                async def fetchval(self, sql, *args):
+                    calls.append((sql, args))
+                    return await db.fetchval(sql, *args)
+    
+            async def connection():
+                yield CountedDB()
+    
+            app = FastAPI()
+            app.include_router(m2.router, prefix="/api")
+            app.dependency_overrides[get_db] = connection
+            path = "/api/features/cross-section"
+            params = {"time": T.isoformat()}
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app), base_url="http://test"
+            ) as client:
+                response = await client.get(path, params=params)  # warm
+                assert response.status_code == 200, response.text
+                assert len(calls) == 2
+                body = response.json()
+                assert len(body) == 289
+                assert body[0]["symbol"] == "CS001-USDT-SWAP"
+                assert body[-1]["symbol"] == "CS289-USDT-SWAP"
+                assert body[0]["trade_status_6h"] == "VALID"
+                assert body[0]["price_change_pct_72h_status"] == "VALID"
+                assert all(row["is_final"] for row in body)
+                times, python_times, post_fetch_times, db_times = [], [], [], []
+                python_cpu_times = []
+                for _ in range(3):
+                    calls.clear()
+                    fetch_times.clear()
+                    fetch_ends.clear()
+                    compute_times.clear()
+                    compute_cpu_times.clear()
+                    start = perf_counter()
+                    response = await client.get(path, params=params)
+                    completed = perf_counter()
+                    elapsed = (completed - start) * 1000
+                    times.append(elapsed)
+                    db_times.append(sum(fetch_times))
+                    python_times.append(compute_times[0])
+                    python_cpu_times.append(compute_cpu_times[0])
+                    post_fetch_times.append((completed - fetch_ends[-1]) * 1000)
+                    assert len(response.json()) == 289
+                    assert response.status_code == 200 and len(calls) == 2
+                response_bytes = len(response.content)
+                lower, points = read_bounds(T, (15, 60, 360, 1440, 4320))
+                plans = {}
+                scan_rows = {}
+                for name, query, args in (
+                    (
+                        "aggregate",
+                        aggregate_query((15, 60, 360, 1440, 4320)),
+                        (T, lower, settle_from(T + timedelta(hours=2))),
+                    ),
+                    ("points", POINT_QUERY, (points,)),
+                ):
+                    plan = await db.fetchval(
+                        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, *args
+                    )
+                    plans[name] = json.loads(plan)
+                    nodes = []
+    
+                    def walk(node):
+                        nodes.append(node)
+                        for child in node.get("Plans", []):
+                            walk(child)
+    
+                    walk(plans[name][0]["Plan"])
+                    assert any("Index" in node["Node Type"] for node in nodes)
+                    # Tiny hourly chunks may reasonably use a sequential scan.
+                    # Raw edge chunks must still use bounded index access.
+                    raw_chunks = {
+                        r["chunk_name"]
+                        for r in await db.fetch(
+                            "SELECT chunk_name FROM timescaledb_information.chunks "
+                            "WHERE hypertable_schema=$1 "
+                            "AND hypertable_name='market_features_1m'",
+                            schema,
+                        )
+                    }
+                    materialized = await db.fetchrow(
+                        "SELECT materialization_hypertable_schema AS schema,"
+                        "materialization_hypertable_name AS name "
+                        "FROM timescaledb_information.continuous_aggregates "
+                        "WHERE view_schema=$1 AND view_name='market_features_status_1h'",
+                        schema,
+                    )
+                    hourly_chunks = {
+                        r["chunk_name"]
+                        for r in await db.fetch(
+                            "SELECT chunk_name FROM timescaledb_information.chunks "
+                            "WHERE hypertable_schema=$1 AND hypertable_name=$2",
+                            materialized["schema"],
+                            materialized["name"],
+                        )
+                    }
+                    # An empty raw chunk may use Seq Scan without reading rows.
+                    # Reject every raw sequential scan that returns or filters data.
+                    for node in nodes:
+                        if (
+                            node["Node Type"] == "Seq Scan"
+                            and node.get("Relation Name") in raw_chunks
+                        ):
+                            actual_rows = node["Actual Rows"]
+                            removed_rows = node.get("Rows Removed by Filter", 0)
+                            assert actual_rows + removed_rows == 0, {
+                                "chunk": node["Relation Name"],
+                                "actual_rows": actual_rows,
+                                "rows_removed_by_filter": removed_rows,
+                            }
+                    scan_rows[name] = {}
+                    for source, names in (("raw", raw_chunks), ("hourly", hourly_chunks)):
+                        scans = [
+                            n
+                            for n in nodes
+                            if n.get("Relation Name") in names and "Scan" in n["Node Type"]
+                        ]
+                        scan_rows[name][source] = dict(
+                            returned=sum(
+                                n["Actual Rows"] * n["Actual Loops"] for n in scans
+                            ),
+                            removed_by_filter=sum(
+                                n.get("Rows Removed by Filter", 0) * n["Actual Loops"]
+                                for n in scans
+                            ),
+                        )
+                    # Verify old chunk has been excluded, not merely read and filtered.
+                    old_chunk = await db.fetchval(
+                        "SELECT chunk_name FROM timescaledb_information.chunks "
+                        "WHERE hypertable_schema=$1 "
+                        "AND hypertable_name='market_features_1m' "
+                        "AND range_start &lt;= $2 AND range_end &gt; $2",
+                        schema,
+                        T - timedelta(days=20),
+                    )
+                    chunks = await db.fetch(
+                        "SELECT show_chunks('market_features_1m')::text AS name"
+                    )
+                    assert old_chunk is not None
+                    assert any(row["name"].endswith(old_chunk) for row in chunks)
+&gt;                   assert old_chunk.split(".")[-1] not in {
+                        node.get("Relation Name") for node in nodes
+                    }
+E                   AssertionError: assert '_hyper_29_16_chunk' not in {None, '_hyper_29_16_chunk', '_hyper_30_17_chunk', '_materialized_hypertable_30', '_hyper_29_15_chunk', 'pg_class', ...}
+
+tests/test_cross_section_integration.py:263: AssertionError</failure></testcase><testcase classname="tests.test_cross_section_status_integration" name="test_unaligned_realtime_materialized_equivalence_and_revision_lag" time="19.937" /><testcase classname="tests.test_cross_section_status_integration" name="test_timescaledb_2172_watermark_contract" time="0.023" /></testsuite></testsuites>
