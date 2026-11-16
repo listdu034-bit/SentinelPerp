@@ -27,7 +27,9 @@ logged() {
 psql_db() {
   local database=$1
   shift
-  docker exec -i "$CI_DB_CONTAINER" psql -X -U ci_test -d "$database" -v ON_ERROR_STOP=1 "$@"
+  # All callers use -c or -f; none supplies SQL through stdin.
+  docker exec -i "$CI_DB_CONTAINER" psql -X -U ci_test -d "$database" \
+    -v ON_ERROR_STOP=1 "$@" </dev/null
 }
 
 merge_base() {
@@ -148,7 +150,7 @@ select_heavy() {
 }
 
 roundtrip() {
-  local base file stem rollback backfill database index=0
+  local base file stem rollback backfill database expected index=0 completed=0
   base=$(merge_base)
   git diff --name-only --diff-filter=A "$base" HEAD -- 'scripts/migrate_*.sql' \
     > "$CI_ARTIFACTS/new-migrations.txt"
@@ -157,7 +159,9 @@ roundtrip() {
     echo '### Migration round trips: not applicable (no added migrations)' | tee -a "$CI_ARTIFACTS/summary.md" >> "$GITHUB_STEP_SUMMARY"
     return 0
   fi
-  while IFS= read -r file; do
+  expected=$(wc -l < "$CI_ARTIFACTS/new-migrations.txt")
+  # Keep the migration list separate from subprocess stdin.
+  while IFS= read -r file <&3; do
     stem=${file##*/}; stem=${stem#migrate_}; stem=${stem%.sql}
     rollback="scripts/rollback_$stem.sql"
     if [[ ! -f $rollback ]]; then
@@ -183,7 +187,13 @@ roundtrip() {
     logged "roundtrip-$stem-rollback" psql_db "$database" -f "/task-scripts/rollback_$stem.sql"
     logged "roundtrip-$stem-remigrate" psql_db "$database" -f "/task-scripts/migrate_$stem.sql"
     psql_db ci_test -c "DROP DATABASE $database WITH (FORCE)"
-  done < "$CI_ARTIFACTS/new-migrations.txt"
+    completed=$((completed+1))
+  done 3< "$CI_ARTIFACTS/new-migrations.txt"
+  echo "Migration round trips completed: $completed / $expected"
+  if (( completed != expected )); then
+    echo "Migration round-trip count mismatch: completed=$completed expected=$expected" >&2
+    return 1
+  fi
 }
 
 cleanup() {
