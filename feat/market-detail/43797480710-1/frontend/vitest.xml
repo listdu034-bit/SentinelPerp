@@ -1,0 +1,1348 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="165" failures="3" errors="0" time="46.954123779">
+    <testsuite name="src/App.test.tsx" timestamp="2026-11-16T03:20:44.132Z" hostname="runnervmccnms" tests="15" failures="0" errors="0" skipped="0" time="24.606427293">
+        <testcase classname="src/App.test.tsx" name="redirects anonymous protected routes to login without requesting session" time="0.23393186">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="restores a session and clears the token after logout" time="0.755639361">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /status with API contract fixtures" time="0.162971386">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /rankings with API contract fixtures" time="1.516555822">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /markets/BTC-USDT-SWAP with API contract fixtures" time="0.754561466">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /quality with API contract fixtures" time="0.334041776">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="completes fresh login from /login and opens a protected page" time="1.113052308">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="completes fresh login from /quality?window=24h and opens a protected page" time="1.512557176">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="shows profile failures after a successful login (200)" time="0.851745364">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="shows profile failures after a successful login (503)" time="0.832896032">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="rejects an HTML login response instead of silently staying on login" time="0.609572063">
+            <system-out>
+[auth] Login started
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="settings saves, verifies, clears secret and deletes configuration" time="8.33851824">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="places mobile navigation and account in a drawer and closes it after navigation" time="3.200985089">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="puts the screener first in the market group and uses its header title" time="0.694253335">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="keeps the authenticated session and reports failed logout from the account popover" time="3.692737896">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/api.test.tsx" timestamp="2026-11-16T03:20:44.136Z" hostname="runnervmccnms" tests="5" failures="0" errors="0" skipped="0" time="0.234047172">
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; shares fresh status across mounts without another request" time="0.064878289">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; polls mounted status at configured interval" time="0.005515969">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; uses backend candle interval and pagination contract" time="0.053065463">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; sends server-side quality pagination and severity filter" time="0.054515618">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; exposes request failures instead of synthesizing data" time="0.054336418">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/errorMessages.test.ts" timestamp="2026-11-16T03:20:44.136Z" hostname="runnervmccnms" tests="2" failures="0" errors="0" skipped="0" time="0.004414392">
+        <testcase classname="src/errorMessages.test.ts" name="translates each known backend response through the shared errorMessage boundary" time="0.002939369">
+        </testcase>
+        <testcase classname="src/errorMessages.test.ts" name="preserves unknown and already translated messages, and safely falls back on malformed responses" time="0.000392411">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/format.test.ts" timestamp="2026-11-16T03:20:44.137Z" hostname="runnervmccnms" tests="4" failures="0" errors="0" skipped="0" time="0.019959826">
+        <testcase classname="src/format.test.ts" name="formats prices with four significant digits without exponents" time="0.013188997">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="formats signed percent and compact contract quantities" time="0.000461375">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="formats ratios, spreads and funding with their own precision" time="0.002971115">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="uses browser local time and handles time zone day and year boundaries" time="0.002027774">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/labels.test.ts" timestamp="2026-11-16T03:20:44.137Z" hostname="runnervmccnms" tests="8" failures="0" errors="0" skipped="0" time="0.006081941">
+        <testcase classname="src/labels.test.ts" name="translates every emitted quality issue and preserves unknown backend values" time="0.002771975">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="formats storage, local compact timestamps and expiry without fabricating missing data" time="0.000842429">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates unavailable status windows and formats zero storage without decimals" time="0.000408405">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind breakout" time="0.000179069">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind reversal" time="0.000104197">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind acceleration" time="0.000061793">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind exhaustion" time="0.000121173">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="preserves unsupported and unknown turning point kinds" time="0.000154042">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/live.integration.test.tsx" timestamp="2026-11-16T03:20:44.138Z" hostname="runnervmccnms" tests="3" failures="0" errors="0" skipped="3" time="0">
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; reads seeded candles, quality charts and server-paginated logs through nginx" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; reuses the real status cache and automatically refreshes it after 30 seconds" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; receives real market snapshots and subsequent pushes through nginx WebSocket upgrade" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/m2.test.tsx" timestamp="2026-11-16T03:20:44.138Z" hostname="runnervmccnms" tests="14" failures="0" errors="0" skipped="0" time="1.815667034">
+        <testcase classname="src/m2.test.tsx" name="submits an analysis with the selected symbol and timeframe" time="0.225186713">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="loads backend stages and saves only supported case fields" time="0.392131284">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="shows save failures and permits retry" time="0.181023587">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="filters opportunities and loads detail and similar cases" time="0.254999344">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="computes the selected candle window and rejects incomplete history" time="0.000405281">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="aligns analysis bounds to minutes and adapts backend stages without fabricated prices" time="0.000633785">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="keeps mobile opportunity key columns visible and exposes secondary fields on expansion" time="0.083734751">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="handles similar-case service status 503 (Embeddings service is not configured) without hiding other data" time="0.131448487">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="handles similar-case service status 503 (Dependency unavailable) without hiding other data" time="0.199459857">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="handles similar-case service status 500 (Embeddings service is not configured) without hiding other data" time="0.17870311">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="translates the unconfigured AI response when submitting a ranking analysis" time="0.058065955">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="renders failed task reason Analysis failed; retry the request through the translation boundary" time="0.031916141">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="renders failed task reason Analysis interrupted by service shutdown through the translation boundary" time="0.027180806">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="renders failed task reason Model provider unavailable (code: overloaded) through the translation boundary" time="0.027523793">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/market.test.tsx" timestamp="2026-11-16T03:20:44.140Z" hostname="runnervmccnms" tests="8" failures="0" errors="0" skipped="0" time="0.092115434">
+        <testcase classname="src/market.test.tsx" name="responds to server heartbeat using the established socket" time="0.016215978">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="shares pushed market and system snapshots through Query cache" time="0.005700832">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="loads rankings over HTTP before the socket sends data" time="0.054631152">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="authenticates immediately on open without putting the token in the URL" time="0.00246839">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="does not connect without a session token" time="0.001431597">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="stops reconnecting after 1008 and resumes after a new login" time="0.001954656">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="reconnects after 1013 without rejecting the current token" time="0.00175202">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="shares one socket and retains market receipt age across heartbeats" time="0.00671511">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/screener.test.tsx" timestamp="2026-11-16T03:20:44.140Z" hostname="runnervmccnms" tests="19" failures="0" errors="0" skipped="0" time="0.388447223">
+        <testcase classname="src/screener.test.tsx" name="renders real zero distinctly from missing, absent, stale, invalid and zero-base" time="0.001804119">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="keeps every signed metric neutral at +0 and -0, while coloring real changes" time="0.007807526">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts invalid last and symbol ties ascending in ascend" time="0.00074369">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts invalid last and symbol ties ascending in descend" time="0.000158089">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="uses nearest-rank p95 so a single outlier cannot flatten the bars" time="0.000259731">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="summarizes VALID finite values only and counts zero as valid" time="0.000730922">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="requests exact latest/historical window parameters and only polls latest" time="0.002604966">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 1h,24h" time="0.000800727">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 24h" time="0.0003712">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 72h,24h" time="0.000208063">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="keeps the latest successful rows visible while a background refetch is pending" time="0.23213472">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_MISSING" time="0.058301203">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_STALE" time="0.01742477">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_INVALID" time="0.013351421">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ZERO_BASE" time="0.010504731">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for MISSING" time="0.012936376">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for INCOMPLETE" time="0.00821468">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ABSENT" time="0.008409374">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for INSUFFICIENT_HISTORY" time="0.00939591">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/theme.test.ts" timestamp="2026-11-16T03:20:44.142Z" hostname="runnervmccnms" tests="1" failures="0" errors="0" skipped="0" time="0.031481">
+        <testcase classname="src/theme.test.ts" name="shares the palette with chart colors and keeps old page text readable on dark surfaces" time="0.03065051">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/useTableHeight.test.tsx" timestamp="2026-11-16T03:20:44.142Z" hostname="runnervmccnms" tests="2" failures="0" errors="0" skipped="0" time="0.053509082">
+        <testcase classname="src/useTableHeight.test.tsx" name="uses the real top/header offsets, grows and shrinks on resize, and clamps at 360" time="0.025192438">
+        </testcase>
+        <testcase classname="src/useTableHeight.test.tsx" name="supports Signal header/footer selectors and reserves their measured height" time="0.027330929">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/AnalysisProgress.test.tsx" timestamp="2026-11-16T03:20:44.143Z" hostname="runnervmccnms" tests="2" failures="0" errors="0" skipped="0" time="0.052079289">
+        <testcase classname="src/components/AnalysisProgress.test.tsx" name="only indicates indeterminate progress for active tasks, never a fake percentage" time="0.049877671">
+        </testcase>
+        <testcase classname="src/components/AnalysisProgress.test.tsx" name="renders phase tags without task clock icons" time="0.001435513">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/CandleChart.interaction.test.tsx" timestamp="2026-11-16T03:20:44.143Z" hostname="runnervmccnms" tests="5" failures="0" errors="0" skipped="0" time="0.10821019">
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="shows latest OHLCV before hover, selected candle on crosshair, latest on leave" time="0.061677391">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="fits sparse history but keeps dense history at readable candle spacing" time="0.020194714">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="quality is optional: only 1m gets a separate strip, while phases/currentStage still create markers" time="0.005756105">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="legacy phase markers remain available without the quality prop" time="0.004982949">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="crosshair quality popover uses source states and unobserved liquidation copy" time="0.014546242">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/CandleChart.test.ts" timestamp="2026-11-16T03:20:44.143Z" hostname="runnervmccnms" tests="2" failures="0" errors="0" skipped="0" time="0.003518502">
+        <testcase classname="src/components/CandleChart.test.ts" name="candlestick API normalization &gt; sorts newest-first API data into chart order and deduplicates timestamps" time="0.001849667">
+        </testcase>
+        <testcase classname="src/components/CandleChart.test.ts" name="candlestick API normalization &gt; rejects invalid dates and non-finite prices" time="0.000526413">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/ConnectionStatus.test.tsx" timestamp="2026-11-16T03:20:44.144Z" hostname="runnervmccnms" tests="3" failures="0" errors="0" skipped="0" time="0.082707664">
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="shows live push age, becomes stale after 60 seconds and labels reconnects" time="0.067961022">
+        </testcase>
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="does not call an HTTP snapshot a fresh market push" time="0.004104853">
+        </testcase>
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="shows a local HH:mm:ss clock on desktop and a short label without a clock when compact" time="0.009390515">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/FeatureGroups.test.tsx" timestamp="2026-11-16T03:20:44.144Z" hostname="runnervmccnms" tests="1" failures="0" errors="0" skipped="0" time="0.062730129">
+        <testcase classname="src/components/FeatureGroups.test.tsx" name="renders curated shared financial groups and compact values without internal or price fields" time="0.06186848">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Market.interaction.test.tsx" timestamp="2026-11-16T03:20:44.144Z" hostname="runnervmccnms" tests="7" failures="0" errors="0" skipped="0" time="0.847355283">
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 1440 for wide layout" time="0.117618919">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 1000 for medium layout" time="0.05040218">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 390 for phone layout" time="0.035960434">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="phone minute sheet opens with every actual field and closes" time="0.080726909">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="slash focuses search, invalid input stays inline, eth navigates uppercase" time="0.091616788">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="queries rolling at newest recent final, then disables rolling for stale finals" time="0.044517484">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="shows 60 newest rows initially and expands in batches" time="0.425395646">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Market.test.ts" timestamp="2026-11-16T03:20:44.145Z" hostname="runnervmccnms" tests="1" failures="0" errors="0" skipped="0" time="0.00244176">
+        <testcase classname="src/pages/Market.test.ts" name="requires a complete consecutive 24 hour window" time="0.001735566">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Presentation.test.tsx" timestamp="2026-11-16T03:20:44.145Z" hostname="runnervmccnms" tests="3" failures="0" errors="0" skipped="0" time="0.660344594">
+        <testcase classname="src/pages/Presentation.test.tsx" name="shows missing score, translated streams and human storage, hides an empty time column" time="0.378303889">
+        </testcase>
+        <testcase classname="src/pages/Presentation.test.tsx" name="translates quality logs, uses amber error tags and sorts issue counts descending" time="0.200920752">
+        </testcase>
+        <testcase classname="src/pages/Presentation.test.tsx" name="keeps all three status columns in the mobile table without a forced scroll width" time="0.078503702">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Rankings.test.ts" timestamp="2026-11-16T03:20:44.146Z" hostname="runnervmccnms" tests="1" failures="0" errors="0" skipped="0" time="0.00219693">
+        <testcase classname="src/pages/Rankings.test.ts" name="separates overlapping snapshot tails by sign, including zero only in gainers" time="0.001419359">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Screener.test.tsx" timestamp="2026-11-16T03:20:44.146Z" hostname="runnervmccnms" tests="25" failures="0" errors="0" skipped="0" time="3.581120814">
+        <testcase classname="src/pages/Screener.test.tsx" name="renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse" time="0.286756741">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="sorts via headers, keeping invalid rows last in both directions" time="0.298686952">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="moves keyboard selection and Enter opens the selected market" time="0.10661083">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows tablet priorities and opens hidden fields in the inspector sheet" time="0.23179147">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses phone cards and Radix sort selection, then opens a full-screen inspector on card tap" time="0.225245173">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="limits phone rows to 60 and shows more in batches" time="0.234396672">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="exposes shared long metric columns for 24h while the old inspector still gates them" time="0.225162178">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="exposes shared long metric columns for 72h while the old inspector still gates them" time="0.231957831">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="does not refetch the cached rolling point when only the window changes" time="0.216264682">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="pins an aligned historical minute via native input and can return to latest" time="0.15099254">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="focuses search on slash, does not steal typing, and filters case-insensitively" time="0.047929258">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows new loading/empty/404 states with a system-status link" time="0.023351175">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="has a single table focus stop and tablet Enter opens its inspector sheet" time="0.10609462">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="keeps slash search working after a sheet closes on resizing to desktop" time="0.16906184">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows the histogram center bins and median marker with a descriptive accessible summary" time="0.069912413">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1440 for inline layout independently of the viewport" time="0.070062168">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1439 for full layout independently of the viewport" time="0.121968709">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1360 for full layout independently of the viewport" time="0.116540471">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1040 for full layout independently of the viewport" time="0.113683265">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1039 for priority layout independently of the viewport" time="0.159019937">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 700 for priority layout independently of the viewport" time="0.082531256">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 699 for phone layout independently of the viewport" time="0.027872318">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shares a flexible header/body grid at content width 1200 with only the real column minimum" time="0.062419792">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shares a flexible header/body grid at content width 900 with only the real column minimum" time="0.042010902">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="responds to container changes through all four layouts without a viewport resize" time="0.157704475">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Settings.test.tsx" timestamp="2026-11-16T03:20:44.148Z" hostname="runnervmccnms" tests="2" failures="0" errors="0" skipped="0" time="12.726199079">
+        <testcase classname="src/pages/Settings.test.tsx" name="switches protocols, restores defaults, saves and tests a custom model" time="9.551679885">
+            <system-err>
+Warning: Warning: There may be circular references
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="shows fallback model warning and keeps manual input available" time="3.172676688">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/MarketCards.test.tsx" timestamp="2026-11-16T03:20:44.148Z" hostname="runnervmccnms" tests="3" failures="1" errors="0" skipped="0" time="0.213019166">
+        <testcase classname="src/signal/MarketCards.test.tsx" name="compact incomplete group has one fraction, its sibling a dash, missing endpoints a tag, valid zero neutral" time="0.129781042">
+        </testcase>
+        <testcase classname="src/signal/MarketCards.test.tsx" name="compact liquidation fractions appear on long only; phone uses eight rows and five window options" time="0.079012708">
+            <failure message="Unable to find an accessible element with the role &quot;group&quot; and name &quot;滚动窗口选择&quot;
+
+Here are the accessible roles:
+
+  region:
+
+  Name &quot;滚动窗口&quot;:
+  [36m&lt;section[39m
+    [33maria-label[39m=[32m&quot;滚动窗口&quot;[39m
+    [33mclass[39m=[32m&quot;sg-panel mk-card mk-rolling&quot;[39m
+  [36m/&gt;[39m
+
+  --------------------------------------------------
+  banner:
+
+  Name &quot;&quot;:
+  [36m&lt;header[39m
+    [33mclass[39m=[32m&quot;mk-card-heading&quot;[39m
+  [36m/&gt;[39m
+
+  --------------------------------------------------
+  heading:
+
+  Name &quot;滚动窗口&quot;:
+  [36m&lt;h2 /&gt;[39m
+
+  --------------------------------------------------
+  radiogroup:
+
+  Name &quot;滚动窗口选择&quot;:
+  [36m&lt;div[39m
+    [33maria-label[39m=[32m&quot;滚动窗口选择&quot;[39m
+    [33mclass[39m=[32m&quot;sg-windows&quot;[39m
+    [33mdir[39m=[32m&quot;ltr&quot;[39m
+    [33mrole[39m=[32m&quot;radiogroup&quot;[39m
+    [33mstyle[39m=[32m&quot;outline: none;&quot;[39m
+    [33mtabindex[39m=[32m&quot;0&quot;[39m
+  [36m/&gt;[39m
+
+  --------------------------------------------------
+  radio:
+
+  Name &quot;15m&quot;:
+  [36m&lt;button[39m
+    [33maria-checked[39m=[32m&quot;false&quot;[39m
+    [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+    [33mdata-state[39m=[32m&quot;off&quot;[39m
+    [33mrole[39m=[32m&quot;radio&quot;[39m
+    [33mtabindex[39m=[32m&quot;-1&quot;[39m
+    [33mtype[39m=[32m&quot;button&quot;[39m
+  [36m/&gt;[39m
+
+  Name &quot;1h&quot;:
+  [36m&lt;button[39m
+    [33maria-checked[39m=[32m&quot;true&quot;[39m
+    [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+    [33mdata-state[39m=[32m&quot;on&quot;[39m
+    [33mrole[39m=[32m&quot;radio&quot;[39m
+    [33mtabindex[39m=[32m&quot;-1&quot;[39m
+    [33mtype[39m=[32m&quot;button&quot;[39m
+  [36m/&gt;[39m
+
+  Name &quot;6h&quot;:
+  [36m&lt;button[39m
+    [33maria-checked[39m=[32m&quot;false&quot;[39m
+    [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+    [33mdata-state[39m=[32m&quot;off&quot;[39m
+    [33mrole[39m=[32m&quot;radio&quot;[39m
+    [33mtabindex[39m=[32m&quot;-1&quot;[39m
+    [33mtype[39m=[32m&quot;button&quot;[39m
+  [36m/&gt;[39m
+
+  Name &quot;24h&quot;:
+  [36m&lt;button[39m
+    [33maria-checked[39m=[32m&quot;false&quot;[39m
+    [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+    [33mdata-state[39m=[32m&quot;off&quot;[39m
+    [33mrole[39m=[32m&quot;radio&quot;[39m
+    [33mtabindex[39m=[32m&quot;-1&quot;[39m
+    [33mtype[39m=[32m&quot;button&quot;[39m
+  [36m/&gt;[39m
+
+  Name &quot;72h&quot;:
+  [36m&lt;button[39m
+    [33maria-checked[39m=[32m&quot;false&quot;[39m
+    [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+    [33mdata-state[39m=[32m&quot;off&quot;[39m
+    [33mrole[39m=[32m&quot;radio&quot;[39m
+    [33mtabindex[39m=[32m&quot;-1&quot;[39m
+    [33mtype[39m=[32m&quot;button&quot;[39m
+  [36m/&gt;[39m
+
+  --------------------------------------------------
+  term:
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dt /&gt;[39m
+
+  --------------------------------------------------
+  definition:
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  Name &quot;&quot;:
+  [36m&lt;dd /&gt;[39m
+
+  --------------------------------------------------
+  paragraph:
+
+  Name &quot;&quot;:
+  [36m&lt;p[39m
+    [33mclass[39m=[32m&quot;mk-footnote&quot;[39m
+  [36m/&gt;[39m
+
+  --------------------------------------------------
+
+Ignored nodes: comments, script, style
+[36m&lt;body&gt;[39m
+  [36m&lt;div&gt;[39m
+    [36m&lt;section[39m
+      [33maria-label[39m=[32m&quot;滚动窗口&quot;[39m
+      [33mclass[39m=[32m&quot;sg-panel mk-card mk-rolling&quot;[39m
+    [36m&gt;[39m
+      [36m&lt;header[39m
+        [33mclass[39m=[32m&quot;mk-card-heading&quot;[39m
+      [36m&gt;[39m
+        [36m&lt;h2&gt;[39m
+          [0m滚动窗口[0m
+        [36m&lt;/h2&gt;[39m
+        [36m&lt;span[39m
+          [33mclass[39m=[32m&quot;sg-number&quot;[39m
+        [36m&gt;[39m
+          [0mT [0m
+          [0m20:00[0m
+        [36m&lt;/span&gt;[39m
+      [36m&lt;/header&gt;[39m
+      [36m&lt;div[39m
+        [33maria-label[39m=[32m&quot;滚动窗口选择&quot;[39m
+        [33mclass[39m=[32m&quot;sg-windows&quot;[39m
+        [33mdir[39m=[32m&quot;ltr&quot;[39m
+        [33mrole[39m=[32m&quot;radiogroup&quot;[39m
+        [33mstyle[39m=[32m&quot;outline: none;&quot;[39m
+        [33mtabindex[39m=[32m&quot;0&quot;[39m
+      [36m&gt;[39m
+        [36m&lt;button[39m
+          [33maria-checked[39m=[32m&quot;false&quot;[39m
+          [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+          [33mdata-state[39m=[32m&quot;off&quot;[39m
+          [33mrole[39m=[32m&quot;radio&quot;[39m
+          [33mtabindex[39m=[32m&quot;-1&quot;[39m
+          [33mtype[39m=[32m&quot;button&quot;[39m
+        [36m&gt;[39m
+          [0m15m[0m
+        [36m&lt;/button&gt;[39m
+        [36m&lt;button[39m
+          [33maria-checked[39m=[32m&quot;true&quot;[39m
+          [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+          [33mdata-state[39m=[32m&quot;on&quot;[39m
+          [33mrole[39m=[32m&quot;radio&quot;[39m
+          [33mtabindex[39m=[32m&quot;-1&quot;[39m
+          [33mtype[39m=[32m&quot;button&quot;[39m
+        [36m&gt;[39m
+          [0m1h[0m
+        [36m&lt;/button&gt;[39m
+        [36m&lt;button[39m
+          [33maria-checked[39m=[32m&quot;false&quot;[39m
+          [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+          [33mdata-state[39m=[32m&quot;off&quot;[39m
+          [33mrole[39m=[32m&quot;radio&quot;[39m
+          [33mtabindex[39m=[32m&quot;-1&quot;[39m
+          [33mtype[39m=[32m&quot;button&quot;[39m
+        [36m&gt;[39m
+          [0m6h[0m
+        [36m&lt;/button&gt;[39m
+        [36m&lt;button[39m
+          [33maria-checked[39m=[32m&quot;false&quot;[39m
+          [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+          [33mdata-state[39m=[32m&quot;off&quot;[39m
+          [33mrole[39m=[32m&quot;radio&quot;[39m
+          [33mtabindex[39m=[32m&quot;-1&quot;[39m
+          [33mtype[39m=[32m&quot;button&quot;[39m
+        [36m&gt;[39m
+          [0m24h[0m
+        [36m&lt;/button&gt;[39m
+        [36m&lt;button[39m
+          [33maria-checked[39m=[32m&quot;false&quot;[39m
+          [33mdata-radix-collection-item[39m=[32m&quot;&quot;[39m
+          [33mdata-state[39m=[32m&quot;off&quot;[39m
+          [33mrole[39m=[32m&quot;radio&quot;[39m
+          [33mtabindex[39m=[32m&quot;-1&quot;[39m
+          [33mtype[39m=[32m&quot;button&quot;[39m
+        [36m&gt;[39m
+          [0m72h[0m
+        [36m&lt;/button&gt;[39m
+      [36m&lt;/div&gt;[39m
+      [36m&lt;dl[39m
+        [33mclass[39m=[32m&quot;mk-window-list&quot;[39m
+      [36m&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m价格[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m持仓[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m买盘深度[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m卖盘深度[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m成交额[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m净流入[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m多头清算[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;dt&gt;[39m
+            [0m空头清算[0m
+          [36m&lt;/dt&gt;[39m
+          [36m&lt;dd&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;sg-muted&quot;[39m
+              [33mdata-state[39m=[32m&quot;closed&quot;[39m
+              [33mtabindex[39m=[32m&quot;0&quot;[39m
+            [36m&gt;[39m
+              [0m—[0m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/dd&gt;[39m
+        [36m&lt;/div&gt;[39m
+      [36m&lt;/dl&gt;[39m
+      [36m&lt;div[39m
+        [33mclass[39m=[32m&quot;mk-tiles&quot;[39m
+      [36m&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;span&gt;[39m
+            [0m持仓加速 · 24h[0m
+          [36m&lt;/span&gt;[39m
+          [36m&lt;span[39m
+            [33mclass[39m=[32m&quot;sg-tag &quot;[39m
+            [33mdata-state[39m=[32m&quot;closed&quot;[39m
+            [33mtabindex[39m=[32m&quot;0&quot;[39m
+          [36m&gt;[39m
+            [0m—[0m
+          [36m&lt;/span&gt;[39m
+        [36m&lt;/div&gt;[39m
+        [36m&lt;div&gt;[39m
+          [36m&lt;span&gt;[39m
+            [0m资金费率 7d 分位[0m
+          [36m&lt;/span&gt;[39m
+          [36m&lt;span[39m
+            [33mclass[39m=[32m&quot;sg-tag &quot;[39m
+            [33mdata-state[39m=[32m&quot;closed&quot;[39m
+            [33mtabindex[39m=[32m&quot;0&quot;[39m
+          [36m&gt;[39m
+            [0m—[0m
+          [36m&lt;/span&gt;[39m
+        [36m&lt;/div&gt;[39m
+      [36m&lt;/div&gt;[39m
+      [36m&lt;p[39m
+        [33mclass[39m=[32m&quot;mk-footnote&quot;[39m
+      [36m&gt;[39m
+        [0mn/W：窗口内有效分钟不足，不给窗口和。缺失：T−W 那一分钟没有行。深度为 ±10bps 价格带。[0m
+      [36m&lt;/p&gt;[39m
+    [36m&lt;/section&gt;[39m
+  [36m&lt;/div&gt;[39m
+[36m&lt;/body&gt;[39m" type="TestingLibraryElementError">
+TestingLibraryElementError: Unable to find an accessible element with the role &quot;group&quot; and name &quot;滚动窗口选择&quot;
+
+Here are the accessible roles:
+
+  region:
+
+  Name &quot;滚动窗口&quot;:
+  &lt;section
+    aria-label=&quot;滚动窗口&quot;
+    class=&quot;sg-panel mk-card mk-rolling&quot;
+  /&gt;
+
+  --------------------------------------------------
+  banner:
+
+  Name &quot;&quot;:
+  &lt;header
+    class=&quot;mk-card-heading&quot;
+  /&gt;
+
+  --------------------------------------------------
+  heading:
+
+  Name &quot;滚动窗口&quot;:
+  &lt;h2 /&gt;
+
+  --------------------------------------------------
+  radiogroup:
+
+  Name &quot;滚动窗口选择&quot;:
+  &lt;div
+    aria-label=&quot;滚动窗口选择&quot;
+    class=&quot;sg-windows&quot;
+    dir=&quot;ltr&quot;
+    role=&quot;radiogroup&quot;
+    style=&quot;outline: none;&quot;
+    tabindex=&quot;0&quot;
+  /&gt;
+
+  --------------------------------------------------
+  radio:
+
+  Name &quot;15m&quot;:
+  &lt;button
+    aria-checked=&quot;false&quot;
+    data-radix-collection-item=&quot;&quot;
+    data-state=&quot;off&quot;
+    role=&quot;radio&quot;
+    tabindex=&quot;-1&quot;
+    type=&quot;button&quot;
+  /&gt;
+
+  Name &quot;1h&quot;:
+  &lt;button
+    aria-checked=&quot;true&quot;
+    data-radix-collection-item=&quot;&quot;
+    data-state=&quot;on&quot;
+    role=&quot;radio&quot;
+    tabindex=&quot;-1&quot;
+    type=&quot;button&quot;
+  /&gt;
+
+  Name &quot;6h&quot;:
+  &lt;button
+    aria-checked=&quot;false&quot;
+    data-radix-collection-item=&quot;&quot;
+    data-state=&quot;off&quot;
+    role=&quot;radio&quot;
+    tabindex=&quot;-1&quot;
+    type=&quot;button&quot;
+  /&gt;
+
+  Name &quot;24h&quot;:
+  &lt;button
+    aria-checked=&quot;false&quot;
+    data-radix-collection-item=&quot;&quot;
+    data-state=&quot;off&quot;
+    role=&quot;radio&quot;
+    tabindex=&quot;-1&quot;
+    type=&quot;button&quot;
+  /&gt;
+
+  Name &quot;72h&quot;:
+  &lt;button
+    aria-checked=&quot;false&quot;
+    data-radix-collection-item=&quot;&quot;
+    data-state=&quot;off&quot;
+    role=&quot;radio&quot;
+    tabindex=&quot;-1&quot;
+    type=&quot;button&quot;
+  /&gt;
+
+  --------------------------------------------------
+  term:
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  Name &quot;&quot;:
+  &lt;dt /&gt;
+
+  --------------------------------------------------
+  definition:
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  Name &quot;&quot;:
+  &lt;dd /&gt;
+
+  --------------------------------------------------
+  paragraph:
+
+  Name &quot;&quot;:
+  &lt;p
+    class=&quot;mk-footnote&quot;
+  /&gt;
+
+  --------------------------------------------------
+
+Ignored nodes: comments, script, style
+&lt;body&gt;
+  &lt;div&gt;
+    &lt;section
+      aria-label=&quot;滚动窗口&quot;
+      class=&quot;sg-panel mk-card mk-rolling&quot;
+    &gt;
+      &lt;header
+        class=&quot;mk-card-heading&quot;
+      &gt;
+        &lt;h2&gt;
+          滚动窗口
+        &lt;/h2&gt;
+        &lt;span
+          class=&quot;sg-number&quot;
+        &gt;
+          T 
+          20:00
+        &lt;/span&gt;
+      &lt;/header&gt;
+      &lt;div
+        aria-label=&quot;滚动窗口选择&quot;
+        class=&quot;sg-windows&quot;
+        dir=&quot;ltr&quot;
+        role=&quot;radiogroup&quot;
+        style=&quot;outline: none;&quot;
+        tabindex=&quot;0&quot;
+      &gt;
+        &lt;button
+          aria-checked=&quot;false&quot;
+          data-radix-collection-item=&quot;&quot;
+          data-state=&quot;off&quot;
+          role=&quot;radio&quot;
+          tabindex=&quot;-1&quot;
+          type=&quot;button&quot;
+        &gt;
+          15m
+        &lt;/button&gt;
+        &lt;button
+          aria-checked=&quot;true&quot;
+          data-radix-collection-item=&quot;&quot;
+          data-state=&quot;on&quot;
+          role=&quot;radio&quot;
+          tabindex=&quot;-1&quot;
+          type=&quot;button&quot;
+        &gt;
+          1h
+        &lt;/button&gt;
+        &lt;button
+          aria-checked=&quot;false&quot;
+          data-radix-collection-item=&quot;&quot;
+          data-state=&quot;off&quot;
+          role=&quot;radio&quot;
+          tabindex=&quot;-1&quot;
+          type=&quot;button&quot;
+        &gt;
+          6h
+        &lt;/button&gt;
+        &lt;button
+          aria-checked=&quot;false&quot;
+          data-radix-collection-item=&quot;&quot;
+          data-state=&quot;off&quot;
+          role=&quot;radio&quot;
+          tabindex=&quot;-1&quot;
+          type=&quot;button&quot;
+        &gt;
+          24h
+        &lt;/button&gt;
+        &lt;button
+          aria-checked=&quot;false&quot;
+          data-radix-collection-item=&quot;&quot;
+          data-state=&quot;off&quot;
+          role=&quot;radio&quot;
+          tabindex=&quot;-1&quot;
+          type=&quot;button&quot;
+        &gt;
+          72h
+        &lt;/button&gt;
+      &lt;/div&gt;
+      &lt;dl
+        class=&quot;mk-window-list&quot;
+      &gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            价格
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            持仓
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            买盘深度
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            卖盘深度
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            成交额
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            净流入
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            多头清算
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;dt&gt;
+            空头清算
+          &lt;/dt&gt;
+          &lt;dd&gt;
+            &lt;span
+              class=&quot;sg-muted&quot;
+              data-state=&quot;closed&quot;
+              tabindex=&quot;0&quot;
+            &gt;
+              —
+            &lt;/span&gt;
+          &lt;/dd&gt;
+        &lt;/div&gt;
+      &lt;/dl&gt;
+      &lt;div
+        class=&quot;mk-tiles&quot;
+      &gt;
+        &lt;div&gt;
+          &lt;span&gt;
+            持仓加速 · 24h
+          &lt;/span&gt;
+          &lt;span
+            class=&quot;sg-tag &quot;
+            data-state=&quot;closed&quot;
+            tabindex=&quot;0&quot;
+          &gt;
+            —
+          &lt;/span&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;span&gt;
+            资金费率 7d 分位
+          &lt;/span&gt;
+          &lt;span
+            class=&quot;sg-tag &quot;
+            data-state=&quot;closed&quot;
+            tabindex=&quot;0&quot;
+          &gt;
+            —
+          &lt;/span&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+      &lt;p
+        class=&quot;mk-footnote&quot;
+      &gt;
+        n/W：窗口内有效分钟不足，不给窗口和。缺失：T−W 那一分钟没有行。深度为 ±10bps 价格带。
+      &lt;/p&gt;
+    &lt;/section&gt;
+  &lt;/div&gt;
+&lt;/body&gt;
+ ❯ Object.getElementError node_modules/@testing-library/dom/dist/config.js:37:19
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:76:38
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:52:17
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:95:19
+ ❯ src/signal/MarketCards.test.tsx:33:25
+            </failure>
+        </testcase>
+        <testcase classname="src/signal/MarketCards.test.tsx" name="explains absence of a recent final instead of rendering a matrix" time="0.002625415">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/Shell.test.tsx" timestamp="2026-11-16T03:20:44.150Z" hostname="runnervmccnms" tests="7" failures="0" errors="0" skipped="0" time="0.184909556">
+        <testcase classname="src/signal/Shell.test.tsx" name="renders six primary entries, system active state, and keyboard navigation for three routes" time="0.11583964">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="activates the contract link and leaves titles owned by the market and screener pages" time="0.015816613">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the narrow sheet below 900 and closes it after navigation" time="0.047282847">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="shows the desktop navigation at exactly 900px and contains no Ant Design shell imports" time="0.004578619">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1440" time="0.000248335">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1600" time="0.000093862">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1920" time="0.000057507">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/data.test.ts" timestamp="2026-11-16T03:20:44.150Z" hostname="runnervmccnms" tests="5" failures="0" errors="0" skipped="0" time="0.004990708">
+        <testcase classname="src/signal/data.test.ts" name="bins finite prices into 48 quarter-percent buckets, clamps extremes, and marks the median" time="0.001767934">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="uses separate table and phone alpha formulas, caps the outlier, and never tints zero" time="0.000281594">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="caches rolling points independently of the selected window without polling" time="0.000435105">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="has no antd/dayjs presentation imports in the signal foundation or screener" time="0.000953797">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="uses the exact flexible column minima and explicit container bands" time="0.000423477">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketCells.test.tsx" timestamp="2026-11-16T03:20:44.151Z" hostname="runnervmccnms" tests="10" failures="1" errors="0" skipped="0" time="0.087730541">
+        <testcase classname="src/signal/marketCells.test.tsx" name="renders valid values, colors nonzero delta and keeps confirmed zeros neutral" time="0.02478168">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="shows observed partial volume with tag but suppresses partial delta" time="0.010868181">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for MISSING" time="0.001764197">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for UNKNOWN" time="0.001944809">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for INVALID" time="0.001640561">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="does not turn unobserved liquidations into zero" time="0.002585354">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates oi by source status" time="0.001226177">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates obi_10bps by source status" time="0.001134509">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates basis_mark_index_bps by source status" time="0.001541622">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="warns on subunit quality and gives tags a reason tooltip" time="0.039200809">
+            <system-err>
+The above error occurred in the &lt;ForwardRef(PopperContent)&gt; component:
+
+    at PopperContent (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-popper/dist/index.mjs:102:7)
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-slot/dist/index.mjs:10:11
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-primitive/dist/index.mjs:32:13
+    at DismissableLayer (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs:31:7)
+    at TooltipContentImpl (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:302:7)
+    at TooltipContentHoverable (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:237:57)
+    at Presence (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-presence/dist/index.mjs:21:11)
+    at TooltipContent (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:230:64)
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-slot/dist/index.mjs:10:11
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-primitive/dist/index.mjs:32:13
+    at Portal (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-portal/dist/index.mjs:13:24)
+    at Presence (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-presence/dist/index.mjs:21:11)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at TooltipPortal (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:223:11)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at Popper (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-popper/dist/index.mjs:40:11)
+    at Tooltip (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:78:5)
+    at Tip (/home/runner/work/SentinelPerp/SentinelPerp/frontend/src/signal/Value.tsx:13:16)
+    at StateTag (/home/runner/work/SentinelPerp/SentinelPerp/frontend/src/signal/marketCells.tsx:12:21)
+    at MarketCell (/home/runner/work/SentinelPerp/SentinelPerp/frontend/src/signal/marketCells.tsx:33:23)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at TooltipProvider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:33:5)
+
+Consider adding an error boundary to your tree to customize error handling behavior.
+Visit https://reactjs.org/link/error-boundaries to learn more about error boundaries.
+
+            </system-err>
+            <failure message="ResizeObserver is not defined" type="ReferenceError">
+ReferenceError: ResizeObserver is not defined
+ ❯ node_modules/@radix-ui/react-use-size/src/use-size.tsx:14:29
+ ❯ commitHookEffectListMount node_modules/react-dom/cjs/react-dom.development.js:23189:26
+ ❯ commitLayoutEffectOnFiber node_modules/react-dom/cjs/react-dom.development.js:23312:15
+ ❯ commitLayoutMountEffects_complete node_modules/react-dom/cjs/react-dom.development.js:24727:9
+ ❯ commitLayoutEffects_begin node_modules/react-dom/cjs/react-dom.development.js:24713:7
+ ❯ commitLayoutEffects node_modules/react-dom/cjs/react-dom.development.js:24651:3
+ ❯ commitRootImpl node_modules/react-dom/cjs/react-dom.development.js:26862:5
+ ❯ commitRoot node_modules/react-dom/cjs/react-dom.development.js:26721:5
+ ❯ performSyncWorkOnRoot node_modules/react-dom/cjs/react-dom.development.js:26156:3
+ ❯ flushSyncCallbacks node_modules/react-dom/cjs/react-dom.development.js:12042:22
+            </failure>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketChart.test.ts" timestamp="2026-11-16T03:20:44.152Z" hostname="runnervmccnms" tests="3" failures="0" errors="0" skipped="0" time="0.004950116">
+        <testcase classname="src/signal/marketChart.test.ts" name="draws constant-height strip colors with finality and missing taking priority" time="0.00226374">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="distinguishes missing volume from confirmed zero and uses minute USD volume" time="0.001485298">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="flips tooltip left near the right edge" time="0.000165469">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketData.test.ts" timestamp="2026-11-16T03:20:44.152Z" hostname="runnervmccnms" tests="3" failures="0" errors="0" skipped="0" time="0.005288299">
+        <testcase classname="src/signal/marketData.test.ts" name="selects newest final strictly inside (now−30m,now], excluding future and provisional rows" time="0.002399265">
+        </testcase>
+        <testcase classname="src/signal/marketData.test.ts" name="uses measured content tiers and normalizes only valid contract searches" time="0.00085638">
+        </testcase>
+        <testcase classname="src/signal/marketData.test.ts" name="polls per symbol without replacing data with another symbol" time="0.000779014">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketQuery.test.tsx" timestamp="2026-11-16T03:20:44.153Z" hostname="runnervmccnms" tests="1" failures="1" errors="0" skipped="0" time="1.072180762">
+        <testcase classname="src/signal/marketQuery.test.tsx" name="requests 500 minute rows and keeps successful same-key data during background refetch" time="1.07136365">
+            <failure message="expected false to be true // Object.is equality
+
+Ignored nodes: comments, script, style
+[36m&lt;html&gt;[39m
+  [36m&lt;head /&gt;[39m
+  [36m&lt;body&gt;[39m
+    [36m&lt;div /&gt;[39m
+  [36m&lt;/body&gt;[39m
+[36m&lt;/html&gt;[39m" type="AssertionError">
+AssertionError: expected false to be true // Object.is equality
+
+Ignored nodes: comments, script, style
+&lt;html&gt;
+  &lt;head /&gt;
+  &lt;body&gt;
+    &lt;div /&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/signal/marketQuery.test.tsx:21:62
+ ❯ runWithExpensiveErrorDiagnosticsDisabled node_modules/@testing-library/dom/dist/config.js:47:12
+ ❯ checkCallback node_modules/@testing-library/dom/dist/wait-for.js:124:77
+ ❯ Timeout.checkRealTimersCallback node_modules/@testing-library/dom/dist/wait-for.js:118:16
+            </failure>
+        </testcase>
+    </testsuite>
+</testsuites>

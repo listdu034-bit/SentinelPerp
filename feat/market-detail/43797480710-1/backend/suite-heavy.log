@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.14.17, anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 1 item
+
+tests/test_cross_section_integration.py .                                [100%]
+
+==================================== PASSES ====================================
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/heavy/junit.xml -
+=========================== short test summary info ============================
+PASSED tests/test_cross_section_integration.py::test_289_symbols_72h_plans_latency_and_default_time
+============================== 1 passed in 25.54s ==============================
+### heavy test results
+
+| Report | Pass | Fail | Error | Skip |
+|---|---:|---:|---:|---:|
+| /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/heavy/junit.xml | 1 | 0 | 0 | 0 |
+

@@ -1,0 +1,666 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Screener.test.tsx[2m > [22m[2mrenders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 3581[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[33m 1816[2mms[22m[39m
+   [33m[2m✓[22m[39m loads backend stages and saves only supported case fields [33m 392[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /status with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /rankings with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /quality with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mputs the screener first in the market group and uses its header title
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+ [32m✓[39m src/App.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 24606[2mms[22m[39m
+   [33m[2m✓[22m[39m restores a session and clears the token after logout [33m 756[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /rankings with API contract fixtures [33m 1517[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /markets/BTC-USDT-SWAP with API contract fixtures [33m 755[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /quality with API contract fixtures [33m 334[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /login and opens a protected page [33m 1113[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /quality?window=24h and opens a protected page [33m 1513[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (200) [33m 852[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (503) [33m 833[2mms[22m[39m
+   [33m[2m✓[22m[39m rejects an HTML login response instead of silently staying on login [33m 610[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 8339[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 3201[2mms[22m[39m
+   [33m[2m✓[22m[39m puts the screener first in the market group and uses its header title [33m 694[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 3693[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 388[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 108[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 92[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 847[2mms[22m[39m
+   [33m[2m✓[22m[39m shows 60 newest rows initially and expands in batches [33m 425[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 12726[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 9552[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 3173[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2mrenders six primary entries, system active state, and keyboard navigation for three routes
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 185[2mms[22m[39m
+ [32m✓[39m src/pages/Presentation.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 660[2mms[22m[39m
+   [33m[2m✓[22m[39m shows missing score, translated streams and human storage, hides an empty time column [33m 378[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 234[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [31m❯[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 213[2mms[22m[39m
+   [32m✓[39m compact incomplete group has one fraction, its sibling a dash, missing endpoints a tag, valid zero neutral[32m 130[2mms[22m[39m
+[31m   [31m×[31m compact liquidation fractions appear on long only; phone uses eight rows and five window options[39m[32m 79[2mms[22m[39m
+   [32m✓[39m explains absence of a recent final instead of rendering a matrix[32m 3[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 54[2mms[22m[39m
+Error: Uncaught [ReferenceError: ResizeObserver is not defined]
+    at reportException (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/helpers/runtime-script-errors.js:66:24)
+    at innerInvokeEventListeners (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:353:9)
+    at invokeEventListeners (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:286:3)
+    at HTMLUnknownElementImpl._dispatch (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:233:9)
+    at HTMLUnknownElementImpl.dispatchEvent (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:104:17)
+    at HTMLUnknownElement.dispatchEvent (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/EventTarget.js:241:34)
+    at Object.invokeGuardedCallbackDev (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:4213:16)
+    at invokeGuardedCallback (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:4277:31)
+    at reportUncaughtErrorInDEV (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:22877:5)
+    at captureCommitPhaseError (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27165:5) ReferenceError: ResizeObserver is not defined
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-use-size/dist/index.mjs:13:30
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitLayoutEffectOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23312:15)
+    at commitLayoutMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24727:9)
+    at commitLayoutEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24713:7)
+    at commitLayoutEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24651:3)
+    at commitRootImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:26862:5)
+    at commitRoot (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:26721:5)
+    at performSyncWorkOnRoot (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:26156:3)
+    at flushSyncCallbacks (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:12042:22)
+[90mstderr[2m | src/signal/marketCells.test.tsx[2m > [22m[2mwarns on subunit quality and gives tags a reason tooltip
+[22m[39mThe above error occurred in the <ForwardRef(PopperContent)> component:
+
+    at PopperContent (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-popper/dist/index.mjs:102:7)
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-slot/dist/index.mjs:10:11
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-primitive/dist/index.mjs:32:13
+    at DismissableLayer (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs:31:7)
+    at TooltipContentImpl (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:302:7)
+    at TooltipContentHoverable (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:237:57)
+    at Presence (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-presence/dist/index.mjs:21:11)
+    at TooltipContent (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:230:64)
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-slot/dist/index.mjs:10:11
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-primitive/dist/index.mjs:32:13
+    at Portal (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-portal/dist/index.mjs:13:24)
+    at Presence (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-presence/dist/index.mjs:21:11)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at TooltipPortal (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:223:11)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at Popper (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-popper/dist/index.mjs:40:11)
+    at Tooltip (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:78:5)
+    at Tip (/home/runner/work/SentinelPerp/SentinelPerp/frontend/src/signal/Value.tsx:13:16)
+    at StateTag (/home/runner/work/SentinelPerp/SentinelPerp/frontend/src/signal/marketCells.tsx:12:21)
+    at MarketCell (/home/runner/work/SentinelPerp/SentinelPerp/frontend/src/signal/marketCells.tsx:33:23)
+    at Provider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-context/dist/index.mjs:38:15)
+    at TooltipProvider (file:///home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/@radix-ui/react-tooltip/dist/index.mjs:33:5)
+
+Consider adding an error boundary to your tree to customize error handling behavior.
+Visit https://reactjs.org/link/error-boundaries to learn more about error boundaries.
+
+ [31m❯[39m src/signal/marketCells.test.tsx [2m([22m[2m10 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 88[2mms[22m[39m
+   [32m✓[39m renders valid values, colors nonzero delta and keeps confirmed zeros neutral[32m 25[2mms[22m[39m
+   [32m✓[39m shows observed partial volume with tag but suppresses partial delta[32m 11[2mms[22m[39m
+   [32m✓[39m never fabricates zero for MISSING[32m 2[2mms[22m[39m
+   [32m✓[39m never fabricates zero for UNKNOWN[32m 2[2mms[22m[39m
+   [32m✓[39m never fabricates zero for INVALID[32m 2[2mms[22m[39m
+   [32m✓[39m does not turn unobserved liquidations into zero[32m 3[2mms[22m[39m
+   [32m✓[39m gates oi by source status[32m 1[2mms[22m[39m
+   [32m✓[39m gates obi_10bps by source status[32m 1[2mms[22m[39m
+   [32m✓[39m gates basis_mark_index_bps by source status[32m 2[2mms[22m[39m
+[31m   [31m×[31m warns on subunit quality and gives tags a reason tooltip[39m[32m 39[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 83[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 31[2mms[22m[39m
+ [31m❯[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 1072[2mms[22m[39m
+[31m   [31m×[31m requests 500 minute rows and keeps successful same-key data during background refetch[39m[33m 1071[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 52[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 63[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/pages/Rankings.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 3 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/signal/MarketCards.test.tsx[2m > [22mcompact liquidation fractions appear on long only; phone uses eight rows and five window options
+[31m[1mTestingLibraryElementError[22m[39m: Unable to find an accessible element with the role "group" and name "滚动窗口选择"
+
+Here are the accessible roles:
+
+  region:
+
+  Name "滚动窗口":
+  [36m<section[39m
+    [33maria-label[39m=[32m"滚动窗口"[39m
+    [33mclass[39m=[32m"sg-panel mk-card mk-rolling"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  banner:
+
+  Name "":
+  [36m<header[39m
+    [33mclass[39m=[32m"mk-card-heading"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  heading:
+
+  Name "滚动窗口":
+  [36m<h2 />[39m
+
+  --------------------------------------------------
+  radiogroup:
+
+  Name "滚动窗口选择":
+  [36m<div[39m
+    [33maria-label[39m=[32m"滚动窗口选择"[39m
+    [33mclass[39m=[32m"sg-windows"[39m
+    [33mdir[39m=[32m"ltr"[39m
+    [33mrole[39m=[32m"radiogroup"[39m
+    [33mstyle[39m=[32m"outline: none;"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  radio:
+
+  Name "15m":
+  [36m<button[39m
+    [33maria-checked[39m=[32m"false"[39m
+    [33mdata-radix-collection-item[39m=[32m""[39m
+    [33mdata-state[39m=[32m"off"[39m
+    [33mrole[39m=[32m"radio"[39m
+    [33mtabindex[39m=[32m"-1"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "1h":
+  [36m<button[39m
+    [33maria-checked[39m=[32m"true"[39m
+    [33mdata-radix-collection-item[39m=[32m""[39m
+    [33mdata-state[39m=[32m"on"[39m
+    [33mrole[39m=[32m"radio"[39m
+    [33mtabindex[39m=[32m"-1"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "6h":
+  [36m<button[39m
+    [33maria-checked[39m=[32m"false"[39m
+    [33mdata-radix-collection-item[39m=[32m""[39m
+    [33mdata-state[39m=[32m"off"[39m
+    [33mrole[39m=[32m"radio"[39m
+    [33mtabindex[39m=[32m"-1"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "24h":
+  [36m<button[39m
+    [33maria-checked[39m=[32m"false"[39m
+    [33mdata-radix-collection-item[39m=[32m""[39m
+    [33mdata-state[39m=[32m"off"[39m
+    [33mrole[39m=[32m"radio"[39m
+    [33mtabindex[39m=[32m"-1"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "72h":
+  [36m<button[39m
+    [33maria-checked[39m=[32m"false"[39m
+    [33mdata-radix-collection-item[39m=[32m""[39m
+    [33mdata-state[39m=[32m"off"[39m
+    [33mrole[39m=[32m"radio"[39m
+    [33mtabindex[39m=[32m"-1"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  term:
+
+  Name "":
+  [36m<dt />[39m
+
+  Name "":
+  [36m<dt />[39m
+
+  Name "":
+  [36m<dt />[39m
+
+  Name "":
+  [36m<dt />[39m
+
+  Name "":
+  [36m<dt />[39m
+
+  Name "":
+  [36m<dt />[39m
+
+  Name "":
+  [36m<dt />[39m
+
+  Name "":
+  [36m<dt />[39m
+
+  --------------------------------------------------
+  definition:
+
+  Name "":
+  [36m<dd />[39m
+
+  Name "":
+  [36m<dd />[39m
+
+  Name "":
+  [36m<dd />[39m
+
+  Name "":
+  [36m<dd />[39m
+
+  Name "":
+  [36m<dd />[39m
+
+  Name "":
+  [36m<dd />[39m
+
+  Name "":
+  [36m<dd />[39m
+
+  Name "":
+  [36m<dd />[39m
+
+  --------------------------------------------------
+  paragraph:
+
+  Name "":
+  [36m<p[39m
+    [33mclass[39m=[32m"mk-footnote"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<section[39m
+      [33maria-label[39m=[32m"滚动窗口"[39m
+      [33mclass[39m=[32m"sg-panel mk-card mk-rolling"[39m
+    [36m>[39m
+      [36m<header[39m
+        [33mclass[39m=[32m"mk-card-heading"[39m
+      [36m>[39m
+        [36m<h2>[39m
+          [0m滚动窗口[0m
+        [36m</h2>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"sg-number"[39m
+        [36m>[39m
+          [0mT [0m
+          [0m20:00[0m
+        [36m</span>[39m
+      [36m</header>[39m
+      [36m<div[39m
+        [33maria-label[39m=[32m"滚动窗口选择"[39m
+        [33mclass[39m=[32m"sg-windows"[39m
+        [33mdir[39m=[32m"ltr"[39m
+        [33mrole[39m=[32m"radiogroup"[39m
+        [33mstyle[39m=[32m"outline: none;"[39m
+        [33mtabindex[39m=[32m"0"[39m
+      [36m>[39m
+        [36m<button[39m
+          [33maria-checked[39m=[32m"false"[39m
+          [33mdata-radix-collection-item[39m=[32m""[39m
+          [33mdata-state[39m=[32m"off"[39m
+          [33mrole[39m=[32m"radio"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [0m15m[0m
+        [36m</button>[39m
+        [36m<button[39m
+          [33maria-checked[39m=[32m"true"[39m
+          [33mdata-radix-collection-item[39m=[32m""[39m
+          [33mdata-state[39m=[32m"on"[39m
+          [33mrole[39m=[32m"radio"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [0m1h[0m
+        [36m</button>[39m
+        [36m<button[39m
+          [33maria-checked[39m=[32m"false"[39m
+          [33mdata-radix-collection-item[39m=[32m""[39m
+          [33mdata-state[39m=[32m"off"[39m
+          [33mrole[39m=[32m"radio"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [0m6h[0m
+        [36m</button>[39m
+        [36m<button[39m
+          [33maria-checked[39m=[32m"false"[39m
+          [33mdata-radix-collection-item[39m=[32m""[39m
+          [33mdata-state[39m=[32m"off"[39m
+          [33mrole[39m=[32m"radio"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [0m24h[0m
+        [36m</button>[39m
+        [36m<button[39m
+          [33maria-checked[39m=[32m"false"[39m
+          [33mdata-radix-collection-item[39m=[32m""[39m
+          [33mdata-state[39m=[32m"off"[39m
+          [33mrole[39m=[32m"radio"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [0m72h[0m
+        [36m</button>[39m
+      [36m</div>[39m
+      [36m<dl[39m
+        [33mclass[39m=[32m"mk-window-list"[39m
+      [36m>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m价格[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m持仓[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m买盘深度[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m卖盘深度[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m成交额[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m净流入[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m多头清算[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<dt>[39m
+            [0m空头清算[0m
+          [36m</dt>[39m
+          [36m<dd>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"sg-muted"[39m
+              [33mdata-state[39m=[32m"closed"[39m
+              [33mtabindex[39m=[32m"0"[39m
+            [36m>[39m
+              [0m—[0m
+            [36m</span>[39m
+          [36m</dd>[39m
+        [36m</div>[39m
+      [36m</dl>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mk-tiles"[39m
+      [36m>[39m
+        [36m<div>[39m
+          [36m<span>[39m
+            [0m持仓加速 · 24h[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"sg-tag "[39m
+            [33mdata-state[39m=[32m"closed"[39m
+            [33mtabindex[39m=[32m"0"[39m
+          [36m>[39m
+            [0m—[0m
+          [36m</span>[39m
+        [36m</div>[39m
+        [36m<div>[39m
+          [36m<span>[39m
+            [0m资金费率 7d 分位[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"sg-tag "[39m
+            [33mdata-state[39m=[32m"closed"[39m
+            [33mtabindex[39m=[32m"0"[39m
+          [36m>[39m
+            [0m—[0m
+          [36m</span>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<p[39m
+        [33mclass[39m=[32m"mk-footnote"[39m
+      [36m>[39m
+        [0mn/W：窗口内有效分钟不足，不给窗口和。缺失：T−W 那一分钟没有行。深度为 ±10bps 价格带。[0m
+      [36m</p>[39m
+    [36m</section>[39m
+  [36m</div>[39m
+[36m</body>[39m
+[90m [2m❯[22m Object.getElementError node_modules/@testing-library/dom/dist/config.js:[2m37:19[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m76:38[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m52:17[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m95:19[22m[39m
+[36m [2m❯[22m src/signal/MarketCards.test.tsx:[2m33:25[22m[39m
+    [90m 31|[39m   const view=render(<Tooltip.Provider><RollingCard symbol={base.symbol…
+    [90m 32|[39m   expect(view.container.querySelectorAll('.mk-window-list>div')).toHav…
+    [90m 33|[39m   [35mconst[39m controls[33m=[39mscreen[33m.[39m[34mgetByRole[39m([32m'group'[39m[33m,[39m{name[33m:[39m[32m'滚动窗口选择'[39m})[33m;[39m
+    [90m   |[39m                         [31m^[39m
+    [90m 34|[39m   for(const w of focusWindows) expect(within(controls).getByText(w)).t…
+    [90m 35|[39m   [34mexpect[39m(screen[33m.[39m[34mqueryByRole[39m([32m'table'[39m))[33m.[39m[34mtoBeNull[39m()[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/signal/marketCells.test.tsx[2m > [22mwarns on subunit quality and gives tags a reason tooltip
+[31m[1mReferenceError[22m: ResizeObserver is not defined[39m
+[90m [2m❯[22m node_modules/@radix-ui/react-use-size/src/use-size.tsx:[2m14:29[22m[39m
+[90m [2m❯[22m commitHookEffectListMount node_modules/react-dom/cjs/react-dom.development.js:[2m23189:26[22m[39m
+[90m [2m❯[22m commitLayoutEffectOnFiber node_modules/react-dom/cjs/react-dom.development.js:[2m23312:15[22m[39m
+[90m [2m❯[22m commitLayoutMountEffects_complete node_modules/react-dom/cjs/react-dom.development.js:[2m24727:9[22m[39m
+[90m [2m❯[22m commitLayoutEffects_begin node_modules/react-dom/cjs/react-dom.development.js:[2m24713:7[22m[39m
+[90m [2m❯[22m commitLayoutEffects node_modules/react-dom/cjs/react-dom.development.js:[2m24651:3[22m[39m
+[90m [2m❯[22m commitRootImpl node_modules/react-dom/cjs/react-dom.development.js:[2m26862:5[22m[39m
+[90m [2m❯[22m commitRoot node_modules/react-dom/cjs/react-dom.development.js:[2m26721:5[22m[39m
+[90m [2m❯[22m performSyncWorkOnRoot node_modules/react-dom/cjs/react-dom.development.js:[2m26156:3[22m[39m
+[90m [2m❯[22m flushSyncCallbacks node_modules/react-dom/cjs/react-dom.development.js:[2m12042:22[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/signal/marketQuery.test.tsx[2m > [22mrequests 500 minute rows and keeps successful same-key data during background refetch
+[31m[1mAssertionError[22m: expected false to be true // Object.is equality
+
+Ignored nodes: comments, script, style
+[36m<html>[31m
+  [36m<head />[31m
+  [36m<body>[31m
+    [36m<div />[31m
+  [36m</body>[31m
+[36m</html>[31m[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+[36m [2m❯[22m src/signal/marketQuery.test.tsx:[2m21:62[22m[39m
+    [90m 19|[39m     [34mexpect[39m(mock[33m.[39mhistory[33m.[39m[35mget[39m[[34m0[39m][33m.[39mparams)[33m.[39m[34mtoEqual[39m({limit[33m:[39m[34m500[39m})[33m;[39m
+    [90m 20|[39m     [34mact[39m(()[33m=>[39m{[35mvoid[39m hook[33m.[39mresult[33m.[39mcurrent[33m.[39m[34mrefetch[39m()[33m;[39m})[33m;[39m
+    [90m 21|[39m     await waitFor(()=>expect(hook.result.current.isFetching).toBe(true…
+    [90m   |[39m                                                              [31m^[39m
+    [90m 22|[39m     expect(hook.result.current.data).toEqual(rows);expect(hook.result.…
+    [90m 23|[39m     [35mawait[39m [34mwaitFor[39m(()[33m=>[39m[34mexpect[39m(finish)[33m.[39m[34mtoBeTypeOf[39m([32m'function'[39m))[33m;[39m
+[90m [2m❯[22m runWithExpensiveErrorDiagnosticsDisabled node_modules/@testing-library/dom/dist/config.js:[2m47:12[22m[39m
+[90m [2m❯[22m checkCallback node_modules/@testing-library/dom/dist/wait-for.js:[2m124:77[22m[39m
+[90m [2m❯[22m Timeout.checkRealTimersCallback node_modules/@testing-library/dom/dist/wait-for.js:[2m118:16[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m3 failed[39m[22m[2m | [22m[1m[32m25 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (29)[39m
+[2m      Tests [22m [1m[31m3 failed[39m[22m[2m | [22m[1m[32m159 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (165)[39m
+[2m   Start at [22m 11:19:36
+[2m   Duration [22m 67.66s[2m (transform 1.37s, setup 0ms, import 13.12s, tests 46.95s, environment 4.90s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
