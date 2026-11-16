@@ -118,7 +118,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: backend-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ci-artifacts/backend/
+          path: |
+            ci-artifacts/backend/
+            !.ci-tmp/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -130,7 +132,7 @@ jobs:
       steps_json: ${{ toJSON(steps) }}
     env:
       CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts/frontend
-      CI_PLAYWRIGHT_DIR: ${{ runner.temp }}/heavy-tests-browser
+      CI_PLAYWRIGHT_DIR: ${{ github.workspace }}/.ci-tmp/heavy-tests-browser
       TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@v4
@@ -195,6 +197,7 @@ jobs:
           path: |
             frontend/dist/
             ci-artifacts/frontend/
+            !.ci-tmp/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -206,8 +209,8 @@ jobs:
     permissions:
       contents: write
     env:
-      CI_RESULTS_INCOMING: ${{ runner.temp }}/ci-incoming
-      CI_RESULTS_PAYLOAD: ${{ runner.temp }}/ci-results-payload
+      CI_RESULTS_INCOMING: ${{ github.workspace }}/.ci-tmp/ci-incoming
+      CI_RESULTS_PAYLOAD: ${{ github.workspace }}/.ci-tmp/ci-results-payload
     steps:
       - uses: actions/checkout@v4
         id: checkout

@@ -7,7 +7,7 @@ from pathlib import Path
 
 LOG_LIMIT = 2 * 1024 * 1024
 ALLOWED = {".md", ".txt", ".xml", ".json", ".jsonl", ".log", ".png"}
-EXCLUDED = {"dist", "node_modules", ".git", "__pycache__"}
+EXCLUDED = {"dist", "node_modules", ".git", ".ci-tmp", "__pycache__"}
 
 
 def artifact_root(incoming, job):

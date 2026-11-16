@@ -139,3 +139,10 @@ heavy 只运行同一清单，不再重复跑；二者分别产出 JUnit，最�
 未在本机模拟 Git 推送、rebase、artifact 下载或执行任何辅助程序；这些仍需 runner
 验证。仓库/组织若禁止 GITHUB_TOKEN 写 contents 或限制 ci-results 分支，结果发布会
 明确失败，不能用本机密钥或额外 API token 绕过。
+
+## 工作流上下文修正
+
+三个 job env 的 runner.temp 改为 github.workspace 下的 .ci-tmp/ 原目录名。
+完整逐表达式核对及隔离说明见 [CONTEXT_AUDIT.md](CONTEXT_AUDIT.md)。
+.gitignore 与 Ruff 显式忽略 .ci-tmp，artifact 上传明确排除，结果收集也禁止该目录。
+Vitest 工作目录仍为 frontend，.ci-tmp 位于它之外，且浏览器安装发生于 vitest 之后。
