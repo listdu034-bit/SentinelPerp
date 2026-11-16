@@ -1,0 +1,248 @@
+name: Heavy tests (hosted runners only)
+
+on:
+  push:
+    branches: ['feat/**', 'fix/**', 'ci/**']
+  workflow_dispatch:
+    inputs:
+      BASE_REF:
+        description: Base commit/ref for diff checks and new migration detection
+        required: false
+        default: e8c36c3
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heavy-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BASE_REF: ${{ inputs.BASE_REF || vars.BASE_REF || 'e8c36c3' }}
+
+jobs:
+  backend:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      steps_json: ${{ toJSON(steps) }}
+    env:
+      CI_DB_CONTAINER: heavy-db-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_REDIS_CONTAINER: heavy-redis-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_DB_IMAGE: heavy-db:${{ github.run_id }}-${{ github.run_attempt }}
+      CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts/backend
+      TEST_DATABASE_URL: postgresql://ci_test:ci_disposable@127.0.0.1:55432/ci_test
+      TEST_M2_DATABASE_URL: postgresql://ci_test:ci_disposable@127.0.0.1:55432/ci_m2
+      TEST_REDIS_URL: redis://127.0.0.1:56379/15
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Prepare artifacts and audit test environment
+        id: prepare
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
+        run: |
+          mkdir -p "$CI_ARTIFACTS"
+          python ci/environment.py
+      - name: Select heavy cases once for both suites
+        id: select
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash ci/backend.sh select
+      - name: Install backend requirements
+        id: dependencies
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          python -m pip install -r requirements-dev.txt 2>&1 | tee "$CI_ARTIFACTS/pip.log"
+      - name: Build and start disposable TimescaleDB and Redis
+        id: start
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash ci/backend.sh start
+      - name: Initialize dedicated test databases
+        id: initialize
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash ci/backend.sh initialize
+      - name: Full backend suite excluding selected heavy cases
+        id: full
+        if: ${{ !cancelled() && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' }}
+        run: bash ci/backend.sh suite full
+      - name: Run selected heavy cases once
+        id: heavy
+        if: ${{ !cancelled() && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' }}
+        run: bash ci/backend.sh suite heavy
+      - name: New migration round trips
+        id: migrations
+        if: ${{ !cancelled() && steps.initialize.outcome == 'success' }}
+        run: bash ci/backend.sh roundtrip
+      - name: Ruff check
+        id: ruff_check
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          ruff check 2>&1 | tee "$CI_ARTIFACTS/ruff-check.log"
+      - name: Ruff format check
+        id: ruff_format
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          ruff format --check 2>&1 | tee "$CI_ARTIFACTS/ruff-format.log"
+      - name: Merge-base diff check
+        id: diff
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: bash ci/backend.sh diff
+      - name: Collect logs and remove disposable services
+        id: cleanup
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: bash ci/backend.sh cleanup
+      - name: Backend counts and every skip reason (both suites)
+        id: summary
+        if: ${{ always() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
+        run: python ci/junit_summary.py --label backend --no-skips 'ci-artifacts/backend/*/junit.xml'
+      - name: Upload backend evidence even on failure
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/backend/
+          if-no-files-found: warn
+          retention-days: 14
+
+  frontend:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      steps_json: ${{ toJSON(steps) }}
+    env:
+      CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts/frontend
+      CI_PLAYWRIGHT_DIR: ${{ runner.temp }}/heavy-tests-browser
+      TZ: Asia/Shanghai
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        id: node
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: '3.12'
+      - name: Install frontend dependencies
+        id: dependencies
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.node.outcome == 'success' }}
+        working-directory: frontend
+        run: |
+          mkdir -p "$CI_ARTIFACTS"
+          set -o pipefail
+          npm ci 2>&1 | tee "$CI_ARTIFACTS/npm-ci.log"
+      - name: Vitest (single worker, junit)
+        id: vitest
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        working-directory: frontend
+        run: |
+          set -o pipefail
+          npm test -- --maxWorkers=1 --reporter=default --reporter=junit --outputFile="$CI_ARTIFACTS/vitest.xml" 2>&1 | tee "$CI_ARTIFACTS/vitest.log"
+      - name: Frontend build
+        id: build
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        working-directory: frontend
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee "$CI_ARTIFACTS/build.log"
+      - name: Install isolated screenshot browser tooling
+        id: browser
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          npm install --prefix "$CI_PLAYWRIGHT_DIR" --no-save --package-lock=false playwright@1.56.1 2>&1 | tee "$CI_ARTIFACTS/browser-install.log"
+          "$CI_PLAYWRIGHT_DIR/node_modules/.bin/playwright" install --with-deps chromium 2>&1 | tee -a "$CI_ARTIFACTS/browser-install.log"
+      - name: Deterministic screenshots via vite preview
+        id: screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          node ci/screenshots.mjs 2>&1 | tee "$CI_ARTIFACTS/screenshots.log"
+      - name: Frontend counts and skip reasons
+        id: summary
+        if: ${{ always() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
+        run: python ci/junit_summary.py --label frontend 'ci-artifacts/frontend/vitest.xml'
+      - name: Upload build, screenshots and vitest junit
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            frontend/dist/
+            ci-artifacts/frontend/
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish-results:
+    needs: [backend, frontend]
+    if: ${{ always() && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      CI_RESULTS_INCOMING: ${{ runner.temp }}/ci-incoming
+      CI_RESULTS_PAYLOAD: ${{ runner.temp }}/ci-results-payload
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        id: python
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        with:
+          python-version: '3.12'
+      - name: Download backend artifact
+        id: backend_artifact
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.CI_RESULTS_INCOMING }}/backend
+      - name: Download frontend artifact
+        id: frontend_artifact
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.CI_RESULTS_INCOMING }}/frontend
+      - name: Assemble compact results and completed step outcomes
+        id: bundle
+        if: ${{ always() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_DOWNLOAD_STEPS_JSON: ${{ toJSON(steps) }}
+        run: python ci/collect_results.py
+      - name: Append results to orphan ci-results branch
+        id: publish
+        if: ${{ always() && steps.bundle.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ci/publish-results.sh

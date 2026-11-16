@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# All execution is restricted to hosted Actions; bash -n is safe on the host.
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true ]] || { echo 'GitHub Actions only' >&2; exit 2; }
+: "${CI_ARTIFACTS:?}" "${CI_DB_CONTAINER:?}" "${CI_REDIS_CONTAINER:?}"
+[[ $CI_DB_CONTAINER == heavy-db-* && $CI_REDIS_CONTAINER == heavy-redis-* ]] || exit 2
+mkdir -p "$CI_ARTIFACTS"
+
+logged() {
+  local label=$1 start end status start_ns end_ns
+  shift
+  start=$(date -u +%FT%TZ)
+  start_ns=$(date +%s%N)
+  echo "$start START $label" | tee -a "$CI_ARTIFACTS/timings.log"
+  # Do not put shell functions in an if condition: that disables errexit
+  # throughout their bodies and could hide a failed migration.
+  set +e
+  ( set -e; "$@" ) > >(tee -a "$CI_ARTIFACTS/$label.log") 2>&1
+  status=$?
+  set -e
+  end=$(date -u +%FT%TZ)
+  end_ns=$(date +%s%N)
+  echo "$end END $label exit=$status elapsed_ms=$(((end_ns-start_ns)/1000000))" | tee -a "$CI_ARTIFACTS/timings.log"
+  return "$status"
+}
+
+psql_db() {
+  local database=$1
+  shift
+  docker exec -i "$CI_DB_CONTAINER" psql -X -U ci_test -d "$database" -v ON_ERROR_STOP=1 "$@"
+}
+
+merge_base() {
+  local base
+  base=$(git rev-parse --verify --end-of-options "${BASE_REF:-e8c36c3}^{commit}")
+  git merge-base HEAD "$base"
+}
+
+bootstrap() {
+  local database=$1 omit=${2:-} script
+  psql_db "$database" -f /task-scripts/init_db.sql
+  # init_db alone intentionally precedes M2 on a fresh installation.
+  # Match the documented dependencies before adding branch-specific migrations.
+  local ordered=(
+    migrate_m2 migrate_mark_index_prices migrate_trade_repair
+    migrate_liquidations_unique migrate_feature_invalidations
+    migrate_invalidation_pending_since migrate_book_close migrate_source_status
+    migrate_long_short migrate_long_short_features migrate_mark_index_candles
+    migrate_basis_feature migrate_book_band_depth migrate_obi_10bps_feature
+    migrate_cvd_rollup migrate_retire_oi_direction
+  )
+  local -A applied=()
+  for script in "${ordered[@]}"; do
+    applied["$script"]=1
+    if [[ -f scripts/$script.sql && $script != "$omit" ]]; then
+      psql_db "$database" -f "/task-scripts/$script.sql"
+    fi
+  done
+  for script in scripts/migrate_*.sql; do
+    script=${script##*/}; script=${script%.sql}
+    if [[ -z ${applied[$script]:-} && $script != "$omit" ]]; then
+      psql_db "$database" -f "/task-scripts/$script.sql"
+    fi
+  done
+}
+
+start_services() {
+  docker build -f docker/timescaledb.Dockerfile -t "$CI_DB_IMAGE" .
+  docker run -d --name "$CI_DB_CONTAINER" --label heavy-tests=true \
+    --memory 3g --cpus 2 -p 127.0.0.1:55432:5432 \
+    -e POSTGRES_USER=ci_test -e POSTGRES_PASSWORD=ci_disposable -e POSTGRES_DB=ci_test \
+    --mount "type=volume,src=$CI_DB_CONTAINER-data,dst=/var/lib/postgresql/data" \
+    --mount "type=bind,src=$PWD/scripts,dst=/task-scripts,readonly" \
+    "$CI_DB_IMAGE" postgres -c shared_buffers=256MB -c work_mem=16MB \
+    -c maintenance_work_mem=128MB -c max_connections=100 \
+    -c track_commit_timestamp=on -c timescaledb.max_background_workers=8 \
+    -c max_worker_processes=16
+  docker run -d --name "$CI_REDIS_CONTAINER" --label heavy-tests=true \
+    --memory 256m --cpus 1 -p 127.0.0.1:56379:6379 --tmpfs /data:rw,size=64m \
+    redis:7.4-alpine redis-server --save '' --appendonly no \
+    --maxmemory 128mb --maxmemory-policy noeviction
+  local ready=false
+  for ((i=0; i<90; i++)); do
+    if docker exec "$CI_DB_CONTAINER" pg_isready -h 127.0.0.1 -U ci_test -d ci_test \
+      && docker exec "$CI_REDIS_CONTAINER" redis-cli ping; then ready=true; break; fi
+    sleep 2
+  done
+  [[ $ready == true ]] || { echo 'Disposable services did not become ready'; return 1; }
+  docker inspect "$CI_DB_CONTAINER" "$CI_REDIS_CONTAINER" \
+    --format '{{.Name}} image={{.Config.Image}} memory={{.HostConfig.Memory}} nano_cpus={{.HostConfig.NanoCpus}}' \
+    > "$CI_ARTIFACTS/resources.txt"
+  psql_db ci_test -c "SELECT extversion FROM pg_extension WHERE extname='timescaledb'"
+}
+
+initialize() {
+  psql_db ci_test -c 'CREATE DATABASE ci_m2'
+  bootstrap ci_test
+  bootstrap ci_m2
+  psql_db ci_m2 -c "SELECT extname,extversion FROM pg_extension WHERE extname IN ('timescaledb','vector')"
+}
+
+suite() {
+  local phase=$1 directory="$CI_ARTIFACTS/$1" status=0
+  mkdir -p "$directory/reports"
+  export CI_PYTEST_ARTIFACTS="$directory/reports"
+  export CROSS_SECTION_REPORT="$directory/reports/cross-section.json"
+  export CROSS_SECTION_STATUS_REPORT="$directory/reports/cross-section-status"
+  export BOOK_DB_REPORT="$directory/reports/book-db.json"
+  export OBI_MIGRATION_REPORT="$directory/reports/obi-migration.json"
+  export BASIS_MIGRATION_REPORT="$directory/reports/basis-migration.json"
+  export LS_FEATURE_REPORT="$directory/reports/long-short-feature.json"
+  export FUNDING_TIMING_REPORT="$directory/reports/funding-timing.json"
+  # Each test supplies its own old/new probe mode and private probe DSN.
+  unset PROBE_MODE PROBE_DSN
+  local selectors=(tests) deselections=() heavy=() item
+  mapfile -t heavy < "$CI_ARTIFACTS/heavy-selectors.txt"
+  if [[ $phase == heavy ]]; then
+    selectors=("${heavy[@]}")
+    if (( ${#selectors[@]} == 0 )); then
+      echo 'No optional heavy tests apply to this checkout.'
+      echo '<testsuites><testsuite name="heavy-not-applicable" tests="0" failures="0" errors="0" skipped="0"/></testsuites>' > "$directory/junit.xml"
+      echo 'Not applicable: no selected cases' > "$directory/not-applicable.txt"
+      return 0
+    fi
+  else
+    for item in "${heavy[@]}"; do deselections+=("--deselect=$item"); done
+  fi
+  if python -m pytest -p ci.pytest_artifacts -rA \
+    --junitxml="$directory/junit.xml" "${deselections[@]}" "${selectors[@]}"; then status=0; else status=$?; fi
+  if [[ -d data ]]; then cp -a data "$directory/legacy-data"; fi
+  # A skip is an error even when pytest itself exits successfully.
+  if python ci/junit_summary.py --label "$phase" --no-skips --check-only "$directory/junit.xml"; then
+    :
+  else
+    status=1
+  fi
+  return "$status"
+}
+
+select_heavy() {
+  python ci/heavy_selection.py "$CI_ARTIFACTS/heavy-selection.json" > "$CI_ARTIFACTS/heavy-selectors.txt"
+  {
+    echo '### Heavy selection (excluded from full, run once in heavy)'
+    echo '```json'
+    cat "$CI_ARTIFACTS/heavy-selection.json"
+    echo '```'
+  } | tee -a "$CI_ARTIFACTS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+}
+
+roundtrip() {
+  local base file stem rollback backfill database index=0
+  base=$(merge_base)
+  git diff --name-only --diff-filter=A "$base" HEAD -- 'scripts/migrate_*.sql' \
+    > "$CI_ARTIFACTS/new-migrations.txt"
+  if [[ ! -s $CI_ARTIFACTS/new-migrations.txt ]]; then
+    echo 'No newly added migration relative to merge-base.'
+    echo '### Migration round trips: not applicable (no added migrations)' | tee -a "$CI_ARTIFACTS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+    return 0
+  fi
+  while IFS= read -r file; do
+    stem=${file##*/}; stem=${stem#migrate_}; stem=${stem%.sql}
+    rollback="scripts/rollback_$stem.sql"
+    if [[ ! -f $rollback ]]; then
+      echo "New migration lacks matching rollback: $file" >&2
+      return 1
+    fi
+    index=$((index+1)); database="ci_roundtrip_$index"
+    psql_db ci_test -c "CREATE DATABASE $database"
+    # Fresh database; init mirrors may already define an object. Initial migrate
+    # still checks idempotence, then rollback + migrate checks actual recreation.
+    bootstrap "$database" "migrate_$stem"
+    logged "roundtrip-$stem-migrate" psql_db "$database" -f "/task-scripts/migrate_$stem.sql"
+    backfill="scripts/backfill_$stem.sql"
+    if [[ -f $backfill ]]; then
+      logged "roundtrip-$stem-backfill" psql_db "$database" -f "/task-scripts/backfill_$stem.sql"
+    elif [[ -f scripts/backfill_$stem.sh || -f scripts/backfill_$stem.py ]]; then
+      # Never invent a backfill CLI or accidentally use its production defaults.
+      echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
+      return 1
+    else
+      echo "No backfill for $stem (not applicable)"
+    fi
+    logged "roundtrip-$stem-rollback" psql_db "$database" -f "/task-scripts/rollback_$stem.sql"
+    logged "roundtrip-$stem-remigrate" psql_db "$database" -f "/task-scripts/migrate_$stem.sql"
+    psql_db ci_test -c "DROP DATABASE $database WITH (FORCE)"
+  done < "$CI_ARTIFACTS/new-migrations.txt"
+}
+
+cleanup() {
+  local name status=0
+  for name in "$CI_DB_CONTAINER" "$CI_REDIS_CONTAINER"; do
+    if docker container inspect "$name" >/dev/null 2>&1; then
+      docker logs "$name" > "$CI_ARTIFACTS/$name.log" 2>&1 || status=1
+      docker rm -fv "$name" || status=1
+    fi
+  done
+  if docker volume inspect "$CI_DB_CONTAINER-data" >/dev/null 2>&1; then
+    docker volume rm "$CI_DB_CONTAINER-data" || status=1
+  fi
+  # Only inspect names created by this job; never prune Docker globally.
+  for name in "$CI_DB_CONTAINER" "$CI_REDIS_CONTAINER"; do
+    if docker container inspect "$name" >/dev/null 2>&1; then
+      echo "Container remains: $name"; status=1
+    fi
+  done
+  if docker volume inspect "$CI_DB_CONTAINER-data" >/dev/null 2>&1; then status=1; fi
+  return "$status"
+}
+
+case ${1:-} in
+  select) logged select select_heavy ;;
+  diff) logged diff git diff --check "$(merge_base)" HEAD ;;
+  start) logged start start_services ;;
+  initialize) logged initialize initialize ;;
+  suite) logged "suite-${2:?full or heavy}" suite "$2" ;;
+  roundtrip) logged roundtrip roundtrip ;;
+  cleanup) logged cleanup cleanup ;;
+  *) echo 'Expected select/diff/start/initialize/suite full|heavy/roundtrip/cleanup' >&2; exit 2 ;;
+esac

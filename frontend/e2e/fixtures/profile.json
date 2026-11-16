@@ -1,0 +1,46 @@
+{
+  "now": "2026-11-09T12:00:00Z",
+  "user": {
+    "username": "ci-fixture",
+    "expires_at": 4102444800
+  },
+  "market": {
+    "type": "market",
+    "time": "2026-11-09T12:00:00Z",
+    "gainers": [
+      {
+        "symbol": "BTC-USDT-SWAP",
+        "last_price": 102600,
+        "volume_24h": 123456,
+        "change_percent": 2.4,
+        "ranking": "gainer"
+      }
+    ],
+    "losers": [],
+    "status": {
+      "time": "2026-11-09T12:00:00Z",
+      "collection": {
+        "candles": {
+          "count": 120,
+          "latest_time": "2026-11-09T12:00:00Z"
+        },
+        "trades": {
+          "count": 12000,
+          "latest_time": "2026-11-09T12:00:00Z"
+        }
+      },
+      "redis": {
+        "keys": 12,
+        "used_memory": 1048576
+      },
+      "database": {
+        "table_bytes": {
+          "candles": 1048576
+        },
+        "connections": 2
+      },
+      "quality_score": 1,
+      "quality_window": "1h"
+    }
+  }
+}
