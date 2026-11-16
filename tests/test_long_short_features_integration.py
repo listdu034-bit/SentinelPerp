@@ -20,6 +20,12 @@ ROOT = Path(__file__).parents[1]
 
 
 def old_api(row, rejects):
+    image = os.getenv("LS_OLD_API_IMAGE")
+    assert image, (
+        "LS_OLD_API_IMAGE is required: build the API image from the parent of "
+        "the commit introducing scripts/migrate_long_short_features.sql "
+        "(CI: bash ci/build-old-api.sh). This compatibility check must not skip."
+    )
     code = """import json,sys
 from pydantic import ValidationError
 from backend.features.models import MarketFeature1Min
@@ -48,7 +54,7 @@ else:
             "256m",
             "--entrypoint",
             "python",
-            "797ef0a878ee",
+            image,
             "-c",
             code,
         ],
@@ -204,7 +210,8 @@ async def test_asof_migration_caggs_and_old_api_rollback():
             Path(report).write_text(
                 json.dumps(
                     dict(
-                        api_image="797ef0a878ee",
+                        api_image=os.environ["LS_OLD_API_IMAGE"],
+                        api_image_source_commit=os.getenv("LS_OLD_API_SOURCE_COMMIT"),
                         before=before_api,
                         after=after_api,
                         aggregates=[dict(a) for a in aggs],

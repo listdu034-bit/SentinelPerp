@@ -94,4 +94,7 @@
 | `jobs.publish-results.steps.publish.if` | step if | `always() && steps.bundle.outcome == 'success'` | steps | always | 通过 |
 | `jobs.publish-results.steps.publish.env.GITHUB_TOKEN` | step env | `github.token` | github | 无 | 通过 |
 
-共核对 57 个表达式，未发现其他越界上下文。YAML 解析通过不等于 GitHub 服务端完整校验通过。
+共核对 58 个表达式，未发现其他越界上下文。YAML 解析通过不等于 GitHub 服务端完整校验通过。
+
+新增 jobs.backend.steps.old_api.if 使用 steps.prepare.outcome 与 cancelled()，
+属于 step if 允许范围；三个 runs-on 均为无表达式的 ubuntu-24.04 字面值。

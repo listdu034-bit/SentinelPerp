@@ -24,7 +24,7 @@ env:
 jobs:
   backend:
     if: github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
       steps_json: ${{ toJSON(steps) }}
@@ -76,6 +76,12 @@ jobs:
         id: initialize
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: bash ci/backend.sh initialize
+      - name: Build API from the commit before long/short feature migration
+        id: old_api
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          bash ci/build-old-api.sh 2>&1 | tee "$CI_ARTIFACTS/old-api-build.log"
       - name: Full backend suite excluding selected heavy cases
         id: full
         if: ${{ !cancelled() && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' }}
@@ -126,7 +132,7 @@ jobs:
 
   frontend:
     if: github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       steps_json: ${{ toJSON(steps) }}
@@ -204,7 +210,7 @@ jobs:
   publish-results:
     needs: [backend, frontend]
     if: ${{ always() && github.ref != 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write

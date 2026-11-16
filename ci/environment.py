@@ -29,7 +29,9 @@ def main():
     directory = Path(os.environ["CI_ARTIFACTS"])
     directory.mkdir(parents=True, exist_ok=True)
     reads = environment_reads()
-    (directory / "environment-reads.json").write_text(json.dumps(reads, indent=2) + "\n")
+    (directory / "environment-reads.json").write_text(
+        json.dumps(reads, indent=2) + "\n"
+    )
     configured = {"TEST_DATABASE_URL", "TEST_M2_DATABASE_URL", "TEST_REDIS_URL"}
     unknown = sorted(
         key for key in reads if key.startswith("TEST_") and key not in configured

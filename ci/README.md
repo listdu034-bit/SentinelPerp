@@ -146,3 +146,19 @@ heavy 只运行同一清单，不再重复跑；二者分别产出 JUnit，最�
 完整逐表达式核对及隔离说明见 [CONTEXT_AUDIT.md](CONTEXT_AUDIT.md)。
 .gitignore 与 Ruff 显式忽略 .ci-tmp，artifact 上传明确排除，结果收集也禁止该目录。
 Vitest 工作目录仍为 frontend，.ci-tmp 位于它之外，且浏览器安装发生于 vitest 之后。
+
+## 第一轮 CI 公共修正
+
+三个 job 固定 ubuntu-24.04，避免 ubuntu-latest 漂移到 Playwright 1.56.1 不支持的
+26.04。environment.py 的输出表达式按 CI 提供的 Ruff 格式差异拆回多行。
+
+新增 ci/build-old-api.sh：在当前分支历史中查找首次加入
+scripts/migrate_long_short_features.sql 的提交，取其第一父提交，git archive 到
+runner 临时目录，再用该提交的 docker/api.Dockerfile 构建兼容验证镜像。
+LS_OLD_API_IMAGE 与 LS_OLD_API_SOURCE_COMMIT 由 GITHUB_ENV 传给后续测试；
+ls-old-api-provenance.json 同时记录镜像、源码提交和迁移引入提交。
+已有历史核对为迁移 d93a8da、其父提交 5512582；脚本按历史查找，不硬编码这些 SHA。
+测试删除主机特有镜像 ID，缺少 LS_OLD_API_IMAGE 时明确失败，不 skip；测量报告中的
+api_image 使用实际镜像名，并记录 api_image_source_commit。镜像构建失败不阻断其余
+可执行测试，相关兼容验证会给出缺少镜像变量的明确失败。
+本机仅写入并提交这些代码，没有构建镜像、运行测试或推送。
