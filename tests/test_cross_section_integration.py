@@ -216,11 +216,20 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
                         materialized["name"],
                     )
                 }
-                assert not any(
-                    node["Node Type"] == "Seq Scan"
-                    and node.get("Relation Name") in raw_chunks
-                    for node in nodes
-                )
+                # An empty raw chunk may use Seq Scan without reading rows.
+                # Reject every raw sequential scan that returns or filters data.
+                for node in nodes:
+                    if (
+                        node["Node Type"] == "Seq Scan"
+                        and node.get("Relation Name") in raw_chunks
+                    ):
+                        actual_rows = node["Actual Rows"]
+                        removed_rows = node.get("Rows Removed by Filter", 0)
+                        assert actual_rows + removed_rows == 0, {
+                            "chunk": node["Relation Name"],
+                            "actual_rows": actual_rows,
+                            "rows_removed_by_filter": removed_rows,
+                        }
                 scan_rows[name] = {}
                 for source, names in (("raw", raw_chunks), ("hourly", hourly_chunks)):
                     scans = [
