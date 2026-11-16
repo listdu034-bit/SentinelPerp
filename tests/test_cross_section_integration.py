@@ -168,6 +168,20 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
             lower, points = read_bounds(T, (15, 60, 360, 1440, 4320))
             plans = {}
             scan_rows = {}
+
+            def scan_details(node):
+                return {
+                    "chunk": node.get("Relation Name"),
+                    "node_type": node["Node Type"],
+                    "loops": node["Actual Loops"],
+                    "rows": node["Actual Rows"],
+                    "rows_removed_by_filter": node.get("Rows Removed by Filter", 0),
+                    "buffers": {
+                        "shared_hit": node.get("Shared Hit Blocks", 0),
+                        "shared_read": node.get("Shared Read Blocks", 0),
+                    },
+                }
+
             for name, query, args in (
                 (
                     "aggregate",
@@ -216,20 +230,14 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
                         materialized["name"],
                     )
                 }
-                # An empty raw chunk may use Seq Scan without reading rows.
-                # Reject every raw sequential scan that returns or filters data.
+                # ChunkAppend may retain runtime-pruned raw scans in the plan.
+                # A raw Seq Scan is allowed only when it was never executed.
                 for node in nodes:
                     if (
                         node["Node Type"] == "Seq Scan"
                         and node.get("Relation Name") in raw_chunks
                     ):
-                        actual_rows = node["Actual Rows"]
-                        removed_rows = node.get("Rows Removed by Filter", 0)
-                        assert actual_rows + removed_rows == 0, {
-                            "chunk": node["Relation Name"],
-                            "actual_rows": actual_rows,
-                            "rows_removed_by_filter": removed_rows,
-                        }
+                        assert node["Actual Loops"] == 0, scan_details(node)
                 scan_rows[name] = {}
                 for source, names in (("raw", raw_chunks), ("hourly", hourly_chunks)):
                     scans = [
@@ -246,7 +254,8 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
                             for n in scans
                         ),
                     )
-                # Verify old chunk has been excluded, not merely read and filtered.
+                # Accept plan entries for the old chunk only if runtime pruning
+                # prevented every execution and every shared-buffer access.
                 old_chunk = await db.fetchval(
                     "SELECT chunk_name FROM timescaledb_information.chunks "
                     "WHERE hypertable_schema=$1 "
@@ -260,9 +269,15 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
                 )
                 assert old_chunk is not None
                 assert any(row["name"].endswith(old_chunk) for row in chunks)
-                assert old_chunk.split(".")[-1] not in {
-                    node.get("Relation Name") for node in nodes
-                }
+                for node in nodes:
+                    if node.get("Relation Name") == old_chunk.split(".")[-1]:
+                        shared_buffers = node.get("Shared Hit Blocks", 0) + node.get(
+                            "Shared Read Blocks", 0
+                        )
+                        assert (
+                            node["Actual Loops"] == 0 and shared_buffers == 0
+                        ), scan_details(node)
+
             report = {
                 "backfill_days": backfill_days,
                 "policy_refresh_ms": policy_refresh_ms,
