@@ -1,0 +1,14 @@
+unformatted: File would be reformatted
+   --> tests/test_cross_section_integration.py:277:32
+    |
+276 |                         )
+    -                         assert (
+    -                             node["Actual Loops"] == 0 and shared_buffers == 0
+    -                         ), scan_details(node)
+277 +                         assert node["Actual Loops"] == 0 and shared_buffers == 0, (
+278 +                             scan_details(node)
+279 +                         )
+280 |
+    |
+
+1 file would be reformatted, 157 files already formatted
