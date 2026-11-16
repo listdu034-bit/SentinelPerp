@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+   --> backend/features/cross_section.py:280:28
+    |
+279 |                 values, ranks = endpoint_inputs(pair, field, state)
+    -                 min_base = (
+    -                     depth_change_min_base_usd if metric in DEPTH_ENDPOINTS else 0
+    -                 )
+280 +                 min_base = depth_change_min_base_usd if metric in DEPTH_ENDPOINTS else 0
+281 |                 value, status = endpoint_change(values, ranks, 1, 0, min_base)
+    |
+
+1 file would be reformatted, 161 files already formatted

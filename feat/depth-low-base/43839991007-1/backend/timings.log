@@ -1,0 +1,30 @@
+2026-11-16T09:28:18Z START select
+2026-11-16T09:28:18Z END select exit=0 elapsed_ms=36
+2026-11-16T09:28:54Z START start
+2026-11-16T09:29:23Z END start exit=0 elapsed_ms=28609
+2026-11-16T09:29:23Z START initialize
+2026-11-16T09:29:25Z END initialize exit=0 elapsed_ms=2651
+2026-11-16T09:30:10Z START suite-full
+2026-11-16T09:35:04Z END suite-full exit=1 elapsed_ms=294048
+2026-11-16T09:35:04Z START suite-heavy
+2026-11-16T09:35:50Z END suite-heavy exit=1 elapsed_ms=45294
+2026-11-16T09:35:50Z START roundtrip
+2026-11-16T09:35:51Z START roundtrip-cvd_invalidation-migrate
+2026-11-16T09:35:51Z END roundtrip-cvd_invalidation-migrate exit=0 elapsed_ms=50
+2026-11-16T09:35:51Z START roundtrip-cvd_invalidation-rollback
+2026-11-16T09:35:51Z END roundtrip-cvd_invalidation-rollback exit=0 elapsed_ms=54
+2026-11-16T09:35:51Z START roundtrip-cvd_invalidation-remigrate
+2026-11-16T09:35:51Z END roundtrip-cvd_invalidation-remigrate exit=0 elapsed_ms=53
+2026-11-16T09:35:53Z START roundtrip-feature_status_1h-migrate
+2026-11-16T09:35:53Z END roundtrip-feature_status_1h-migrate exit=0 elapsed_ms=60
+2026-11-16T09:35:53Z START roundtrip-feature_status_1h-backfill
+2026-11-16T09:35:53Z END roundtrip-feature_status_1h-backfill exit=0 elapsed_ms=56
+2026-11-16T09:35:53Z START roundtrip-feature_status_1h-rollback
+2026-11-16T09:35:53Z END roundtrip-feature_status_1h-rollback exit=0 elapsed_ms=56
+2026-11-16T09:35:53Z START roundtrip-feature_status_1h-remigrate
+2026-11-16T09:35:53Z END roundtrip-feature_status_1h-remigrate exit=0 elapsed_ms=59
+2026-11-16T09:35:53Z END roundtrip exit=0 elapsed_ms=3066
+2026-11-16T09:35:53Z START diff
+2026-11-16T09:35:53Z END diff exit=0 elapsed_ms=10
+2026-11-16T09:35:53Z START cleanup
+2026-11-16T09:35:53Z END cleanup exit=0 elapsed_ms=421

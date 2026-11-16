@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="9" time="44.198" timestamp="2026-11-16T09:35:05.553404+00:00" hostname="ip-10-0-131-67"><testcase classname="tests.test_cross_section_integration" name="test_289_symbols_72h_plans_latency_and_default_time" time="20.455"><failure message="TypeError: test_289_symbols_72h_plans_latency_and_default_time.&lt;locals&gt;.timed_calculate() got an unexpected keyword argument 'depth_change_min_base_usd'">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fd232eb5700&gt;
+
+    async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
+        db = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"], command_timeout=900)
+        schema = "cross_section_" + uuid4().hex
+        await db.execute(f'CREATE SCHEMA "{schema}"')
+        try:
+            # Same columns/indexes and default seven-day chunk interval as migrate_m2.
+            # Private schema avoids global endpoint contamination and expensive DELETEs.
+            await db.execute(f'SET search_path TO "{schema}",public')
+            await db.execute(
+                "CREATE TABLE market_features_1m "
+                "(LIKE public.market_features_1m INCLUDING ALL)"
+            )
+            await db.execute("SELECT create_hypertable('market_features_1m','time')")
+            await db.execute(Path("scripts/migrate_feature_status_1h.sql").read_text())
+            await db.execute(
+                "INSERT INTO market_features_1m "
+                "(time,symbol,is_final,trade_status,liq_status,book_status,oi_status,"
+                "price_close,oi,bid_depth_10bps_usd,ask_depth_10bps_usd,delta_usd,"
+                "volume_usd,buy_volume_usd,sell_volume_usd,long_liq_usd,short_liq_usd,"
+                "coverage,quality,age_seconds,source_flags) "
+                "SELECT $1::timestamptz + i*interval '1 minute',"
+                "'CS'||lpad(s::text,3,'0')||'-USDT-SWAP',true,"
+                "'VALID','OBSERVED','VALID','VALID',100+i*.001,200+i*.002,"
+                "300+i*.003,400+i*.004,0.1,0.3,0.2,0.1,0.01,0.02,1,1,0,31 "
+                "FROM generate_series(-4801,0) i CROSS JOIN generate_series(1,289) s",
+                T,
+            )
+            # Older populated chunk is deliberately irrelevant to both bounded reads.
+            await db.execute(
+                "INSERT INTO market_features_1m "
+                "(time,symbol,is_final,coverage,quality,age_seconds,source_flags) "
+                "VALUES ($1,'OLD-USDT-SWAP',false,1,1,0,0)",
+                T - timedelta(days=20),
+            )
+            await db.execute("ANALYZE market_features_1m")
+            backfill_days = []
+            first_raw = await db.fetchval("SELECT min(time) FROM market_features_1m")
+            day = first_raw.replace(hour=0, minute=0)
+            stop = T - timedelta(hours=1)
+            while day &lt; stop:
+                upper = min(day + timedelta(days=1), stop)
+                start = perf_counter()
+                await db.execute(
+                    "CALL refresh_continuous_aggregate("
+                    "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+                    day,
+                    upper,
+                )
+                backfill_days.append(
+                    dict(day=day.isoformat(), ms=(perf_counter() - start) * 1000)
+                )
+                day = upper
+            await db.execute(
+                "UPDATE market_features_1m SET volume_usd=volume_usd WHERE time=$1",
+                T - timedelta(hours=2),
+            )
+            start = perf_counter()
+            await db.execute(
+                "CALL refresh_continuous_aggregate("
+                "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+                T - timedelta(days=4),
+                T - timedelta(hours=1),
+            )
+            policy_refresh_ms = (perf_counter() - start) * 1000
+    
+            calls = []
+            fetch_times = []
+            fetch_ends = []
+            compute_times = []
+            compute_cpu_times = []
+            calculate = m2.cross_section
+    
+            def timed_calculate(*args):
+                start = perf_counter()
+                cpu_start = process_time()
+                result = calculate(*args)
+                compute_times.append((perf_counter() - start) * 1000)
+                compute_cpu_times.append((process_time() - cpu_start) * 1000)
+                return result
+    
+            monkeypatch.setattr(m2, "cross_section", timed_calculate)
+    
+            class CountedDB:
+                async def fetch(self, sql, *args):
+                    calls.append((sql, args))
+                    start = perf_counter()
+                    result = await db.fetch(sql, *args)
+                    finished = perf_counter()
+                    fetch_times.append((finished - start) * 1000)
+                    fetch_ends.append(finished)
+                    return result
+    
+                async def fetchval(self, sql, *args):
+                    calls.append((sql, args))
+                    return await db.fetchval(sql, *args)
+    
+            async def connection():
+                yield CountedDB()
+    
+            app = FastAPI()
+            app.state.settings = Settings(_env_file=None)
+            app.include_router(m2.router, prefix="/api")
+            app.dependency_overrides[get_db] = connection
+            path = "/api/features/cross-section"
+            params = {"time": T.isoformat()}
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app), base_url="http://test"
+            ) as client:
+&gt;               response = await client.get(path, params=params)  # warm
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cross_section_integration.py:140: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_client.py:1768: in get
+    return await self.request(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_client.py:1540: in request
+    return await self.send(request, auth=auth, follow_redirects=follow_redirects)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_client.py:1629: in send
+    response = await self._send_handling_auth(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_client.py:1657: in _send_handling_auth
+    response = await self._send_handling_redirects(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_client.py:1694: in _send_handling_redirects
+    response = await self._send_single_request(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_client.py:1730: in _send_single_request
+    response = await transport.handle_async_request(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_transports/asgi.py:170: in handle_async_request
+    await self.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/applications.py:1138: in __call__
+    await super().__call__(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/applications.py:107: in __call__
+    await self.middleware_stack(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/middleware/errors.py:186: in __call__
+    raise exc
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/middleware/errors.py:164: in __call__
+    await self.app(scope, receive, _send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/middleware/exceptions.py:63: in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:53: in wrapped_app
+    raise exc
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/middleware/asyncexitstack.py:18: in __call__
+    await self.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/routing.py:716: in __call__
+    await self.middleware_stack(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/routing.py:736: in app
+    await route.handle(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/routing.py:290: in handle
+    await self.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:121: in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:53: in wrapped_app
+    raise exc
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:107: in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:426: in app
+    raw_response = await run_endpoint_function(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:314: in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+db = &lt;test_cross_section_integration.test_289_symbols_72h_plans_latency_and_default_time.&lt;locals&gt;.CountedDB object at 0x7fd229c81a90&gt;
+request = &lt;starlette.requests.Request object at 0x7fd229c812e0&gt;
+time = datetime.datetime(2026, 11, 9, 0, 0, tzinfo=datetime.timezone.utc)
+windows = '15m,1h,6h,24h,72h'
+
+    @router.get(
+        "/features/cross-section",
+        response_model=list[CrossSectionFeature],
+        response_model_exclude_unset=True,
+    )
+    async def cross_section_features(
+        db: DB,
+        request: Request,
+        time: AwareDatetime | None = None,
+        windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
+    ):
+        """All-symbol snapshot with status-aware sums and sparse endpoints; no writes."""
+        now = datetime.now(timezone.utc)
+        try:
+            selected = parse_windows(windows)
+            if time is not None:
+                time = minute_time(time)
+                if time &gt; now:
+                    raise ValueError("time must not be in the future")
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        if time is None:
+            time = await db.fetchval(LATEST_QUERY, now - timedelta(minutes=30), now)
+            if time is None:
+                raise HTTPException(404, "No final feature minute in the last 30 minutes")
+        lower, points = read_bounds(time, selected)
+        aggregates = await db.fetch(
+            aggregate_query(selected), time, lower, settle_from(now)
+        )
+        rows = await db.fetch(POINT_QUERY, points)
+&gt;       return cross_section(
+            aggregates,
+            rows,
+            selected,
+            time,
+            now,
+            depth_change_min_base_usd=request.app.state.settings.depth_change_min_base_usd,
+        )
+E       TypeError: test_289_symbols_72h_plans_latency_and_default_time.&lt;locals&gt;.timed_calculate() got an unexpected keyword argument 'depth_change_min_base_usd'
+
+backend/api/routes/m2.py:131: TypeError</failure></testcase><testcase classname="tests.test_cross_section_status_integration" name="test_unaligned_realtime_materialized_equivalence_and_revision_lag" time="20.284" /><testcase classname="tests.test_cross_section_status_integration" name="test_timescaledb_2172_watermark_contract" time="0.021" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_day_boundary_raw_rollup_equivalence_revisions_and_race[False]" time="0.610" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_day_boundary_raw_rollup_equivalence_revisions_and_race[True]" time="0.629" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_one_late_trade_updates_600_followers_with_one_statement" time="0.466" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_generation_change_mid_update_keeps_marker_and_prefix_cas" time="0.149" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_migration_idempotence_utc_constraint_and_lossless_rollback" time="0.118" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_regenerating_old_day_cannot_starve_new_day" time="0.163" /></testsuite></testsuites>
