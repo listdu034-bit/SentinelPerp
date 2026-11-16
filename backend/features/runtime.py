@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 
@@ -10,8 +11,13 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from backend.analysis.service import FeatureExtractionService
 from backend.cases.service import CaseService, EmbeddingService
 from backend.features.calculator import MarketFeatureCalculator
+from backend.features.cvd import refresh_query as cvd_refresh_query
 from backend.features.integrity import IntegrityChecks
-from backend.features.invalidation import FEATURE_HOLE_REPAIR_WINDOW
+from backend.features.invalidation import (
+    FEATURE_HOLE_REPAIR_WINDOW,
+    FEATURE_INVALIDATION_CHUNK_MINUTES,
+    acknowledge_range,
+)
 from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
 
@@ -170,11 +176,80 @@ class M2Runtime:
         }
         return self.basis_backlog
 
+    async def _refresh_cvd_queue(self, catalog, stats):
+        """Budget the CVD phase inside the existing global feature-job lock."""
+        began = monotonic()
+        deadline = began + self.settings.feature_cvd_tick_budget_seconds
+        markers = []
+        stats["remaining"] = None  # No count query means unknown, not an invented zero.
+        try:
+            try:
+                # Include connection acquisition and selection in the processing
+                # budget. Cancel an overlong UPDATE atomically; never ack it.
+                async with asyncio.timeout(
+                    self.settings.feature_cvd_tick_budget_seconds
+                ):
+                    async with self.pool.acquire() as db:
+                        markers = await db.fetch(
+                            "SELECT symbol,day,from_minute,generation "
+                            "FROM feature_cvd_invalidations "
+                            "WHERE symbol=ANY($1::text[]) "
+                            "ORDER BY day,from_minute,symbol LIMIT $2",
+                            list(catalog),
+                            self.settings.feature_cvd_markers_per_tick,
+                        )
+                        for row in markers:
+                            if monotonic() >= deadline:
+                                break
+                            size = float(catalog[row["symbol"]])
+                            if size <= 0 or not math.isfinite(size):
+                                raise ValueError(
+                                    "A positive linear contract size is required"
+                                )
+                            # Read readiness before the UPDATE snapshot, as in
+                            # calculate(). The source transaction publishes both.
+                            ready = await self.calculator.rollup_ready_from(db)
+                            use_rollup = ready is not None and row["day"] >= ready
+                            changed = await db.fetchval(
+                                cvd_refresh_query(use_rollup),
+                                row["symbol"],
+                                row["day"],
+                                row["from_minute"],
+                                row["day"] + timedelta(days=1),
+                                size,
+                            )
+                            stats["markers"] += 1
+                            stats["rows"] += changed
+                            await db.execute(
+                                "DELETE FROM feature_cvd_invalidations "
+                                "WHERE symbol=$1 AND day=$2 AND generation=$3",
+                                row["symbol"],
+                                row["day"],
+                                row["generation"],
+                            )
+            except TimeoutError:
+                # Remaining markers stay durable. If UPDATE committed just
+                # before timeout but DELETE did not, changed-only retry is safe.
+                pass
+        finally:
+            try:
+                if markers:
+                    # One total-queue count, only for a nonempty selected batch.
+                    # Do it after cancellation cleanup; it is diagnostic
+                    # overhead outside the UPDATE processing budget.
+                    async with self.pool.acquire() as db:
+                        stats["remaining"] = await db.fetchval(
+                            "SELECT count(*) FROM feature_cvd_invalidations"
+                        )
+            finally:
+                stats["seconds"] += monotonic() - began
+
     async def feature_tick(self):
         began = monotonic()
         completed = set()
         scheduled = 0
         exhausted = False
+        cvd_stats = dict(markers=0, rows=0, seconds=0.0, remaining=None)
 
         async def calculate():
             nonlocal scheduled
@@ -190,6 +265,7 @@ class M2Runtime:
             await self.maintain_basis_queue(catalog)
             if not catalog:
                 return
+            await self._refresh_cvd_queue(catalog, cvd_stats)
             cap = self.settings.feature_max_calculations_per_tick
             work = []
             identities = set()
@@ -278,7 +354,9 @@ class M2Runtime:
                             break
                         stop = min(
                             row["last_minute"],
-                            row["first_minute"] + timedelta(minutes=59),
+                            row["first_minute"] + timedelta(
+                                minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1
+                            ),
                         )
                         existing = await db.fetch(
                             "SELECT symbol,time FROM market_features_1m "
@@ -345,22 +423,7 @@ class M2Runtime:
                                     break
                             if stop < row["first_minute"]:
                                 continue
-                            if stop == row["last_minute"]:
-                                await db.execute(
-                                    "DELETE FROM feature_invalidations "
-                                    "WHERE symbol=$1 AND generation=$2",
-                                    row["symbol"],
-                                    row["generation"],
-                                )
-                            else:
-                                await db.execute(
-                                    "UPDATE feature_invalidations "
-                                    "SET first_minute=greatest(first_minute,$3) "
-                                    "WHERE symbol=$1 AND generation=$2",
-                                    row["symbol"],
-                                    row["generation"],
-                                    stop + timedelta(minutes=1),
-                                )
+                            await acknowledge_range(db, row, stop)
                         if startup_window:
                             remaining = await self._feature_holes(
                                 db, catalog, *startup_window, 1
@@ -379,7 +442,8 @@ class M2Runtime:
                 "completed=%d budget_exhausted=%s startup_cursor=%s "
                 "basis_queue_size=%s basis_oldest_pending_since=%s "
                 "basis_cleanup_deleted=%s basis_cleanup_no_feature=%s "
-                "basis_cleanup_not_in_catalog=%s",
+                "basis_cleanup_not_in_catalog=%s cvd_markers=%d cvd_rows=%d "
+                "cvd_duration_seconds=%.3f cvd_remaining=%s",
                 monotonic() - began,
                 scheduled,
                 len(completed),
@@ -390,6 +454,10 @@ class M2Runtime:
                 getattr(self, "basis_backlog", {}).get("cleanup_deleted"),
                 getattr(self, "basis_backlog", {}).get("no_feature"),
                 getattr(self, "basis_backlog", {}).get("not_in_catalog"),
+                cvd_stats["markers"],
+                cvd_stats["rows"],
+                cvd_stats["seconds"],
+                cvd_stats["remaining"],
             )
 
     async def integrity_tick(self):

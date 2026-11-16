@@ -388,3 +388,14 @@ ALTER TABLE IF EXISTS market_features_1m
     ADD COLUMN IF NOT EXISTS obi_10bps DOUBLE PRECISION,
     ADD COLUMN IF NOT EXISTS obi_10bps_status TEXT;
 COMMIT;
+
+-- Mirror migrate_cvd_invalidation.sql; no history migration.
+CREATE TABLE IF NOT EXISTS feature_cvd_invalidations (
+    symbol TEXT NOT NULL,
+    day TIMESTAMPTZ NOT NULL,
+    from_minute TIMESTAMPTZ NOT NULL,
+    generation BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol,day),
+    CHECK (day = date_trunc('day',day AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+    CHECK (from_minute >= day AND from_minute < day + INTERVAL '24 hours')
+);

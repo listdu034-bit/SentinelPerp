@@ -186,12 +186,12 @@ async def test_invalidation_dependency_ranges_and_transaction_merge():
     now = event.time + timedelta(minutes=10)
     first, last = affected_range(event, now)
     assert first == event.time.replace(second=0, microsecond=0)
-    assert last == now.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    assert last == first
     assert affected_range(event, event.time) is None
     conn = SimpleNamespace(execute=AsyncMock())
     await invalidate(conn, [event, event])
-    conn.execute.assert_awaited_once()
-    assert len(conn.execute.call_args.args[1]) == 1
+    assert conn.execute.await_count == 2
+    assert len(conn.execute.call_args_list[0].args[1]) == 1
     assert "generation+1" in conn.execute.call_args.args[0]
 
 
@@ -237,6 +237,7 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
     runtime.pool = SimpleNamespace(acquire=lambda: context)
     runtime.calculator = SimpleNamespace(calculate=AsyncMock())
     runtime.instruments = AsyncMock(return_value={symbol: 1})
+    runtime._refresh_cvd_queue = AsyncMock()
 
     async def job(name, callback):
         await callback()
@@ -260,7 +261,9 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
     assert dirty["first_minute"] in minutes
     assert dirty["last_minute"] not in minutes  # a hole is never synthesized
     conn.execute.assert_awaited_once()
-    assert conn.execute.call_args.args[1:] == (symbol, 5, dirty["last_minute"])
+    assert conn.execute.call_args.args[1:] == (
+        symbol, dirty["first_minute"], dirty["first_minute"], 5
+    )
 
 
 async def test_dual_dedup_not_marked_before_durability_and_rollback_on_failure():

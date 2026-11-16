@@ -29,11 +29,11 @@ def event(i=0):
     )
 
 
-async def test_invalidation_one_statement_many_symbols():
+async def test_invalidation_two_bounded_statements_many_symbols():
     conn = SimpleNamespace(execute=AsyncMock())
     await invalidate(conn, [event(i) for i in range(1000)])
-    conn.execute.assert_awaited_once()
-    sql, symbols, starts, ends = conn.execute.call_args.args
+    assert conn.execute.await_count == 2
+    sql, symbols, starts, ends = conn.execute.call_args_list[0].args
     assert "unnest" in sql and "GROUP BY r.symbol" in sql
     assert len(symbols) == len(starts) == len(ends) == 10
 

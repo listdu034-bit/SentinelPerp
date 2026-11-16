@@ -379,3 +379,13 @@ Implementation files: `backend/storage/timescale_client.py`,
 `reconcile_cvd_rollup.sql`; `scripts/overload/{cvd_bench,cvd_features,replay}.py`
 and its README; `tests/test_cvd_rollup.py`, `tests/test_latency_liquidation.py`;
 this document and `docs/MARKET_FEATURES.md`. No feature formula or field changes.
+
+## Late-trade feature invalidation (code pending validation/deployment)
+
+The new CVD-only queue and bounded SQL refresh do not replace this rollup or
+its transactional maintenance. Late trades invalidate only their own full
+feature minute; later existing rows in the UTC day get only CVD corrections.
+The same raw-versus-rollup readiness gate and float(sum) * float(size) order
+apply. See [CVD_INVALIDATION.md](CVD_INVALIDATION.md) for the dependency audit,
+race proof, progress fencing and the required API-before-collector rollout.
+No production operation or test has been performed for this change.

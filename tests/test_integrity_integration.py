@@ -25,7 +25,12 @@ async def integrity_db():
     schema = "integrity_" + uuid4().hex
     admin = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
     await admin.execute(f"CREATE SCHEMA {schema}")
-    for table in (*SCOPE_TABLES, "quality_logs", "feature_invalidations"):
+    for table in (
+        *SCOPE_TABLES,
+        "quality_logs",
+        "feature_invalidations",
+        "feature_cvd_invalidations",
+    ):
         options = (
             "INCLUDING ALL"
             if table != "liquidations"
