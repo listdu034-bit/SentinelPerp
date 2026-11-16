@@ -277,9 +277,7 @@ def cross_section(
             pair = [by_time.get(stamp - w * MINUTE), by_time.get(stamp)]
             for metric, (field, state) in ENDPOINTS.items():
                 values, ranks = endpoint_inputs(pair, field, state)
-                min_base = (
-                    depth_change_min_base_usd if metric in DEPTH_ENDPOINTS else 0
-                )
+                min_base = depth_change_min_base_usd if metric in DEPTH_ENDPOINTS else 0
                 value, status = endpoint_change(values, ranks, 1, 0, min_base)
                 output[f"{metric}_{WINDOWS[w]}"] = value
                 output[f"{metric}_{WINDOWS[w]}_status"] = status

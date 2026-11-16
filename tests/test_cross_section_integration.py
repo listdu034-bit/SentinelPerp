@@ -16,7 +16,6 @@ from test_rolling_features import T
 
 from backend.api.dependencies import get_db
 from backend.api.routes import m2
-from backend.config.settings import Settings
 from backend.features.cross_section import (
     POINT_QUERY,
     aggregate_query,
@@ -101,10 +100,10 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
         compute_cpu_times = []
         calculate = m2.cross_section
 
-        def timed_calculate(*args):
+        def timed_calculate(*args, **kwargs):
             start = perf_counter()
             cpu_start = process_time()
-            result = calculate(*args)
+            result = calculate(*args, **kwargs)
             compute_times.append((perf_counter() - start) * 1000)
             compute_cpu_times.append((process_time() - cpu_start) * 1000)
             return result
@@ -129,7 +128,6 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
             yield CountedDB()
 
         app = FastAPI()
-        app.state.settings = Settings(_env_file=None)
         app.include_router(m2.router, prefix="/api")
         app.dependency_overrides[get_db] = connection
         path = "/api/features/cross-section"

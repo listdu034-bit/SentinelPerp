@@ -8,6 +8,7 @@ from test_rolling_features import T, minute
 
 from backend.api.auth import current_user
 from backend.api.routes import m2
+from backend.config.settings import Settings, get_settings
 from backend.features.cross_section import (
     LATEST_QUERY,
     POINT_QUERY,
@@ -119,7 +120,9 @@ def test_empty_and_auth_and_openapi(api):
 @pytest.mark.parametrize("threshold,status", [(1000, "VALID"), (1500, "LOW_BASE")])
 def test_route_uses_configured_depth_base(api, threshold, status):
     client, db, _ = api
-    client.app.state.settings.depth_change_min_base_usd = threshold
+    client.app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, depth_change_min_base_usd=threshold
+    )
     db.fetch.side_effect = [
         [],
         [minute(-15, bid_depth_10bps_usd=1200), minute(0)],

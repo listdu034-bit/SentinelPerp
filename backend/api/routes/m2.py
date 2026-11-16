@@ -13,6 +13,7 @@ from backend.analysis.models import AnalysisRequest, AnalysisTask
 from backend.analysis.service import decode_task
 from backend.api.dependencies import Symbol, TimeRange, get_db
 from backend.cases.representation import feature_snapshot
+from backend.config.settings import Settings, get_settings
 from backend.features.cross_section import (
     LATEST_QUERY,
     POINT_QUERY,
@@ -105,9 +106,9 @@ class Opportunity(BaseModel):
 )
 async def cross_section_features(
     db: DB,
-    request: Request,
     time: AwareDatetime | None = None,
     windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
+    settings: Settings = Depends(get_settings),
 ):
     """All-symbol snapshot with status-aware sums and sparse endpoints; no writes."""
     now = datetime.now(timezone.utc)
@@ -134,7 +135,7 @@ async def cross_section_features(
         selected,
         time,
         now,
-        depth_change_min_base_usd=request.app.state.settings.depth_change_min_base_usd,
+        depth_change_min_base_usd=settings.depth_change_min_base_usd,
     )
 
 
@@ -174,10 +175,10 @@ async def features(
 async def rolling_features(
     symbol: Symbol,
     db: DB,
-    request: Request,
     start: AwareDatetime,
     end: AwareDatetime,
     windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
+    settings: Settings = Depends(get_settings),
 ):
     """Inclusive output range, one symbol, at most 24h; no storage or raw reads."""
     try:
@@ -201,7 +202,7 @@ async def rolling_features(
         end,
         datetime.now(timezone.utc),
         funding_rows=funding,
-        depth_change_min_base_usd=request.app.state.settings.depth_change_min_base_usd,
+        depth_change_min_base_usd=settings.depth_change_min_base_usd,
     )
     for row in result:
         row.symbol = symbol
