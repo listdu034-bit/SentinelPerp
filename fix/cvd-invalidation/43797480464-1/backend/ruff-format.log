@@ -1,0 +1,694 @@
+unformatted: File would be reformatted
+   --> backend/features/runtime.py:357:48
+    |
+356 |                             row["last_minute"],
+    -                             row["first_minute"] + timedelta(
+    -                                 minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1
+    -                             ),
+357 +                             row["first_minute"]
+358 +                             + timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1),
+359 |                         )
+    |
+
+unformatted: File would be reformatted
+  --> ci/environment.py:32:55
+   |
+31 |     reads = environment_reads()
+   -     (directory / "environment-reads.json").write_text(json.dumps(reads, indent=2) + "\n")
+32 +     (directory / "environment-reads.json").write_text(
+33 +         json.dumps(reads, indent=2) + "\n"
+34 +     )
+35 |     configured = {"TEST_DATABASE_URL", "TEST_M2_DATABASE_URL", "TEST_REDIS_URL"}
+   |
+
+unformatted: File would be reformatted
+   --> tests/test_cvd_invalidation.py:25:21
+    |
+24  |     return Trade(
+    -         time=minute, receipt_timestamp=minute, symbol=symbol,
+    -         trade_id=str(minute), price="100.125", quantity="0.03", side="buy",
+25  +         time=minute,
+26  +         receipt_timestamp=minute,
+27  +         symbol=symbol,
+28  +         trade_id=str(minute),
+29  +         price="100.125",
+30  +         quantity="0.03",
+31  +         side="buy",
+32  |     )
+--------------------------------------------------------------------------------
+40  |     candle = Candle(
+    -         time=minute,receipt_timestamp=minute,symbol="BTC-USDT-SWAP",
+    -         open=100,high=100,low=100,close=100,volume=1,
+41  +         time=minute,
+42  +         receipt_timestamp=minute,
+43  +         symbol="BTC-USDT-SWAP",
+44  +         open=100,
+45  +         high=100,
+46  +         low=100,
+47  +         close=100,
+48  +         volume=1,
+49  |     )
+--------------------------------------------------------------------------------
+56  |     next_day = DAY + timedelta(days=1)
+    -     markers = trade_cvd_markers([
+    -         trade(first+timedelta(minutes=7)),trade(first),trade(first),
+    -         trade(first,"ETH-USDT-SWAP"),trade(next_day+timedelta(minutes=3)),
+    -         trade(DAY+timedelta(hours=23,minutes=59)),
+    -         trade(first.astimezone(timezone(timedelta(hours=8)))),
+    -     ], now)
+57  +     markers = trade_cvd_markers(
+58  +         [
+59  +             trade(first + timedelta(minutes=7)),
+60  +             trade(first),
+61  +             trade(first),
+62  +             trade(first, "ETH-USDT-SWAP"),
+63  +             trade(next_day + timedelta(minutes=3)),
+64  +             trade(DAY + timedelta(hours=23, minutes=59)),
+65  +             trade(first.astimezone(timezone(timedelta(hours=8)))),
+66  +         ],
+67  +         now,
+68  +     )
+69  |     assert markers == {
+    -         ("BTC-USDT-SWAP",DAY): first+timedelta(minutes=1),
+    -         ("ETH-USDT-SWAP",DAY): first+timedelta(minutes=1),
+    -         ("BTC-USDT-SWAP",next_day): next_day+timedelta(minutes=4),
+70  +         ("BTC-USDT-SWAP", DAY): first + timedelta(minutes=1),
+71  +         ("ETH-USDT-SWAP", DAY): first + timedelta(minutes=1),
+72  +         ("BTC-USDT-SWAP", next_day): next_day + timedelta(minutes=4),
+73  |     }
+--------------------------------------------------------------------------------
+77  |     db = SimpleNamespace(execute=AsyncMock())
+    -     await invalidate(db,[trade(DAY+timedelta(minutes=5))])
+78  +     await invalidate(db, [trade(DAY + timedelta(minutes=5))])
+79  |     assert db.execute.await_count == 2
+--------------------------------------------------------------------------------
+85  |     assert "ELSE feature_invalidations.generation END" in full[0]
+    -     assert cvd[1:] == (["BTC-USDT-SWAP"],[DAY],[DAY+timedelta(minutes=6)])
+86  +     assert cvd[1:] == (["BTC-USDT-SWAP"], [DAY], [DAY + timedelta(minutes=6)])
+87  |     assert "WHERE EXISTS" in cvd[0] and "from_minute=least(" in cvd[0]
+--------------------------------------------------------------------------------
+91  |     db = SimpleNamespace(execute=AsyncMock())
+    -     row = dict(symbol="BTC-USDT-SWAP",first_minute=DAY,
+    -                last_minute=DAY+timedelta(hours=3),generation=8)
+    -     stop = DAY+timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES-1)
+    -     await acknowledge_range(db,row,stop)
+    -     sql,*args = db.execute.call_args.args
+    -     assert args == [row["symbol"],DAY,stop,8]
+92  +     row = dict(
+93  +         symbol="BTC-USDT-SWAP",
+94  +         first_minute=DAY,
+95  +         last_minute=DAY + timedelta(hours=3),
+96  +         generation=8,
+97  +     )
+98  +     stop = DAY + timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1)
+99  +     await acknowledge_range(db, row, stop)
+100 +     sql, *args = db.execute.call_args.args
+101 +     assert args == [row["symbol"], DAY, stop, 8]
+102 |     assert "first_minute=$2" in sql and "last_minute <= $3" in sql
+--------------------------------------------------------------------------------
+107 | async def test_cvd_queue_selects_the_same_source_and_generation_guards_ack(ready):
+    -     row = dict(symbol="BTC-USDT-SWAP",day=DAY,
+    -                from_minute=DAY+timedelta(minutes=6),generation=4)
+108 +     row = dict(
+109 +         symbol="BTC-USDT-SWAP",
+110 +         day=DAY,
+111 +         from_minute=DAY + timedelta(minutes=6),
+112 +         generation=4,
+113 +     )
+114 |     db = SimpleNamespace(
+    -         fetch=AsyncMock(return_value=[row]),fetchval=AsyncMock(side_effect=[600,1]),
+115 +         fetch=AsyncMock(return_value=[row]),
+116 +         fetchval=AsyncMock(side_effect=[600, 1]),
+117 |         execute=AsyncMock(return_value="DELETE 0"),
+--------------------------------------------------------------------------------
+121 |     runtime = object.__new__(M2Runtime)
+    -     runtime.pool = SimpleNamespace(acquire=lambda:context)
+122 +     runtime.pool = SimpleNamespace(acquire=lambda: context)
+123 |     runtime.settings = SimpleNamespace(
+124 |         feature_cvd_markers_per_tick=300, feature_cvd_tick_budget_seconds=5
+125 |     )
+    -     runtime.calculator = SimpleNamespace(rollup_ready_from=AsyncMock(return_value=ready))
+    -     stats = dict(markers=0,rows=0,seconds=0.)
+    -     await runtime._refresh_cvd_queue({row["symbol"]:.01},stats)
+126 +     runtime.calculator = SimpleNamespace(
+127 +         rollup_ready_from=AsyncMock(return_value=ready)
+128 +     )
+129 +     stats = dict(markers=0, rows=0, seconds=0.0)
+130 +     await runtime._refresh_cvd_queue({row["symbol"]: 0.01}, stats)
+131 |     assert db.fetch.call_args.args[2] == 300
+132 |     assert db.fetchval.call_args_list[0].args == (
+    -         refresh_query(ready is not None),row["symbol"],DAY,
+    -         row["from_minute"],DAY+timedelta(days=1),.01,
+133 +         refresh_query(ready is not None),
+134 +         row["symbol"],
+135 +         DAY,
+136 +         row["from_minute"],
+137 +         DAY + timedelta(days=1),
+138 +         0.01,
+139 |     )
+    -     assert db.execute.call_args.args[1:] == (row["symbol"],DAY,4)
+140 +     assert db.execute.call_args.args[1:] == (row["symbol"], DAY, 4)
+141 |     assert stats["markers"] == 1 and stats["rows"] == 600
+--------------------------------------------------------------------------------
+148 | def test_sql_preserves_nulls_float_order_and_changed_only_revisions():
+    -     for rollup in (False,True):
+149 +     for rollup in (False, True):
+150 |         sql = refresh_query(rollup)
+--------------------------------------------------------------------------------
+177 |     runtime = object.__new__(M2Runtime)
+    -     runtime.pool = SimpleNamespace(acquire=lambda:context)
+178 +     runtime.pool = SimpleNamespace(acquire=lambda: context)
+179 |     runtime.settings = SimpleNamespace(
+    -         feature_cvd_markers_per_tick=300,feature_cvd_tick_budget_seconds=5,
+    -     )
+    -     runtime.calculator = SimpleNamespace(
+    -         rollup_ready_from=AsyncMock(return_value=DAY)
+180 +         feature_cvd_markers_per_tick=300,
+181 +         feature_cvd_tick_budget_seconds=5,
+182 |     )
+    -     return runtime,db
+183 +     runtime.calculator = SimpleNamespace(rollup_ready_from=AsyncMock(return_value=DAY))
+184 +     return runtime, db
+185 |
+--------------------------------------------------------------------------------
+189 |
+    -     clock = [0.]
+    -     monkeypatch.setattr(module,"monotonic",lambda:clock[0])
+190 +     clock = [0.0]
+191 +     monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+192 |     rows = [
+    -         dict(symbol="BTC-USDT-SWAP",day=DAY,
+    -              from_minute=DAY+timedelta(minutes=i),generation=i)
+    -         for i in (1,2,3)
+193 +         dict(
+194 +             symbol="BTC-USDT-SWAP",
+195 +             day=DAY,
+196 +             from_minute=DAY + timedelta(minutes=i),
+197 +             generation=i,
+198 +         )
+199 +         for i in (1, 2, 3)
+200 |     ]
+201 |
+    -     async def fetchval(sql,*args):
+202 +     async def fetchval(sql, *args):
+203 |         if sql.startswith("SELECT count(*)"):
+204 |             return 2
+    -         clock[0] = 5.  # First marker consumed the complete processing budget.
+205 +         clock[0] = 5.0  # First marker consumed the complete processing budget.
+206 |         return 600
+207 |
+    -     runtime,db = queue_runtime(rows,fetchval)
+    -     stats = dict(markers=0,rows=0,seconds=0.)
+    -     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP":1},stats)
+    -     assert stats == dict(markers=1,rows=600,seconds=5.,remaining=2)
+208 +     runtime, db = queue_runtime(rows, fetchval)
+209 +     stats = dict(markers=0, rows=0, seconds=0.0)
+210 +     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, stats)
+211 +     assert stats == dict(markers=1, rows=600, seconds=5.0, remaining=2)
+212 |     assert db.execute.await_count == 1
+--------------------------------------------------------------------------------
+219 |
+    -     async def fetchval(sql,*args):
+220 +     async def fetchval(sql, *args):
+221 |         calls.append(sql)
+--------------------------------------------------------------------------------
+225 |
+    -     rows = [dict(symbol="BTC-USDT-SWAP",day=DAY,
+    -                  from_minute=DAY+timedelta(minutes=1),generation=2)]
+    -     runtime,db = queue_runtime(rows,fetchval)
+    -     stats = dict(markers=0,rows=0,seconds=0.)
+    -     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP":1},stats)
+226 +     rows = [
+227 +         dict(
+228 +             symbol="BTC-USDT-SWAP",
+229 +             day=DAY,
+230 +             from_minute=DAY + timedelta(minutes=1),
+231 +             generation=2,
+232 +         )
+233 +     ]
+234 +     runtime, db = queue_runtime(rows, fetchval)
+235 +     stats = dict(markers=0, rows=0, seconds=0.0)
+236 +     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, stats)
+237 |     db.execute.assert_not_awaited()
+--------------------------------------------------------------------------------
+242 | async def test_empty_queue_does_not_count_or_read_sources():
+    -     runtime,db = queue_runtime([],[])
+    -     stats = dict(markers=0,rows=0,seconds=0.)
+    -     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP":1},stats)
+243 +     runtime, db = queue_runtime([], [])
+244 +     stats = dict(markers=0, rows=0, seconds=0.0)
+245 +     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, stats)
+246 |     db.fetchval.assert_not_awaited()
+--------------------------------------------------------------------------------
+253 |
+    -     monkeypatch.setattr(module,"monotonic",lambda:0.)
+254 +     monkeypatch.setattr(module, "monotonic", lambda: 0.0)
+255 |     # SQL supplies at most 300 of a 301-marker queue.
+256 |     rows = [
+    -         dict(symbol=f"CVD{i}-USDT-SWAP",day=DAY,
+    -              from_minute=DAY+timedelta(minutes=i+1),generation=i)
+257 +         dict(
+258 +             symbol=f"CVD{i}-USDT-SWAP",
+259 +             day=DAY,
+260 +             from_minute=DAY + timedelta(minutes=i + 1),
+261 +             generation=i,
+262 +         )
+263 |         for i in range(300)
+264 |     ]
+265 |
+    -     async def fetchval(sql,*args):
+266 +     async def fetchval(sql, *args):
+267 |         return 1 if sql.startswith("SELECT count(*)") else 0
+268 |
+    -     runtime,db = queue_runtime(rows,fetchval)
+    -     stats = dict(markers=0,rows=0,seconds=0.)
+    -     await runtime._refresh_cvd_queue({row["symbol"]:1 for row in rows},stats)
+269 +     runtime, db = queue_runtime(rows, fetchval)
+270 +     stats = dict(markers=0, rows=0, seconds=0.0)
+271 +     await runtime._refresh_cvd_queue({row["symbol"]: 1 for row in rows}, stats)
+272 |     assert db.fetch.call_args.args[2] == 300
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_cvd_invalidation_integration.py:24:40
+    |
+23  | pytestmark = pytest.mark.skipif(
+    -     not os.getenv("TEST_DATABASE_URL"),reason="Scheduled disposable DB required"
+24  +     not os.getenv("TEST_DATABASE_URL"), reason="Scheduled disposable DB required"
+25  | )
+--------------------------------------------------------------------------------
+30  |     url = os.environ["TEST_DATABASE_URL"]
+    -     schema = "cvd_dirty_"+uuid4().hex
+31  +     schema = "cvd_dirty_" + uuid4().hex
+32  |     owner = await asyncpg.connect(url)
+33  |     await owner.execute(f'CREATE SCHEMA "{schema}"')
+34  |     tables = (
+    -         "trades","candles","market_features_1m","trade_notional_1m",
+    -         "trade_repaired_minutes","cvd_rollup_ready","feature_invalidations",
+    -         "basis_feature_invalidations","quality_logs","open_interest","funding_rates",
+    -         "orderbook_snapshots","liquidations","long_short_ratios",
+    -         "mark_index_candles","mark_index_candle_revisions",
+35  +         "trades",
+36  +         "candles",
+37  +         "market_features_1m",
+38  +         "trade_notional_1m",
+39  +         "trade_repaired_minutes",
+40  +         "cvd_rollup_ready",
+41  +         "feature_invalidations",
+42  +         "basis_feature_invalidations",
+43  +         "quality_logs",
+44  +         "open_interest",
+45  +         "funding_rates",
+46  +         "orderbook_snapshots",
+47  +         "liquidations",
+48  +         "long_short_ratios",
+49  +         "mark_index_candles",
+50  +         "mark_index_candle_revisions",
+51  |     )
+--------------------------------------------------------------------------------
+56  |     pool = await asyncpg.create_pool(
+    -         url,min_size=1,max_size=6,server_settings={"search_path":schema+",public"}
+57  +         url, min_size=1, max_size=6, server_settings={"search_path": schema + ",public"}
+58  |     )
+59  |     await pool.execute(Path("scripts/migrate_cvd_invalidation.sql").read_text())
+60  |     settings = Settings(
+    -         _env_file=None,feature_cvd_markers_per_tick=300,
+    -         feature_cvd_tick_budget_seconds=5,feature_concurrency=1,
+61  +         _env_file=None,
+62  +         feature_cvd_markers_per_tick=300,
+63  +         feature_cvd_tick_budget_seconds=5,
+64  +         feature_concurrency=1,
+65  |         feature_max_calculations_per_tick=10000,
+--------------------------------------------------------------------------------
+69  |     day = datetime.now(timezone.utc).replace(
+    -         hour=0,minute=0,second=0,microsecond=0
+70  +         hour=0, minute=0, second=0, microsecond=0
+71  |     ) - timedelta(days=1)
+72  |     try:
+    -         yield pool,writer,settings,day
+73  +         yield pool, writer, settings, day
+74  |     finally:
+--------------------------------------------------------------------------------
+79  |
+    - def event(symbol,minute,identity,side="buy",quantity="0.01"):
+    -     return Trade(time=minute+timedelta(seconds=5),symbol=symbol,trade_id=identity,
+    -                  receipt_timestamp=datetime.now(timezone.utc),price="123.123456789",
+    -                  quantity=quantity,side=side,trade_count=3)
+80  + def event(symbol, minute, identity, side="buy", quantity="0.01"):
+81  +     return Trade(
+82  +         time=minute + timedelta(seconds=5),
+83  +         symbol=symbol,
+84  +         trade_id=identity,
+85  +         receipt_timestamp=datetime.now(timezone.utc),
+86  +         price="123.123456789",
+87  +         quantity=quantity,
+88  +         side=side,
+89  +         trade_count=3,
+90  +     )
+91  |
+92  |
+    - def runtime_for(pool,settings,catalog):
+    -     runtime = M2Runtime(pool,SimpleNamespace(),settings)
+93  + def runtime_for(pool, settings, catalog):
+94  +     runtime = M2Runtime(pool, SimpleNamespace(), settings)
+95  |     runtime.instruments = AsyncMock(return_value=catalog)
+    -     now = datetime.now(timezone.utc).replace(second=0,microsecond=0)
+    -     runtime.startup_cursor = now-timedelta(hours=24)
+96  +     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+97  +     runtime.startup_cursor = now - timedelta(hours=24)
+98  |     runtime.startup_end = runtime.startup_cursor
+99  |     # These fixtures intentionally focus on existing historical rows.
+100 |     runtime._feature_holes = AsyncMock(return_value=[])
+101 |     for symbol in catalog:
+    -         runtime.floors.observe("trades",symbol,now-timedelta(days=5))
+    -         runtime.floors.observe("market_features_1m",symbol,now-timedelta(days=5))
+102 +         runtime.floors.observe("trades", symbol, now - timedelta(days=5))
+103 +         runtime.floors.observe("market_features_1m", symbol, now - timedelta(days=5))
+104 |     return runtime
+--------------------------------------------------------------------------------
+113 |
+    - async def drain(runtime,pool):
+114 + async def drain(runtime, pool):
+115 |     for _ in range(40):
+--------------------------------------------------------------------------------
+121 |
+    - @pytest.mark.parametrize("race", [False,True])
+    - async def test_day_boundary_raw_rollup_equivalence_revisions_and_race(cvd_db,race):
+    -     pool,writer,settings,day = cvd_db
+122 + @pytest.mark.parametrize("race", [False, True])
+123 + async def test_day_boundary_raw_rollup_equivalence_revisions_and_race(cvd_db, race):
+124 +     pool, writer, settings, day = cvd_db
+125 |     rng = random.Random(815)
+    -     symbols = ["CVDA-USDT-SWAP","CVDB-USDT-SWAP","CVDC-USDT-SWAP"]
+    -     catalog = dict(zip(symbols,[.01,1.,.00001]))
+    -     start = day-timedelta(minutes=8)
+    -     times = [start+timedelta(minutes=i) for i in range(17)]
+126 +     symbols = ["CVDA-USDT-SWAP", "CVDB-USDT-SWAP", "CVDC-USDT-SWAP"]
+127 +     catalog = dict(zip(symbols, [0.01, 1.0, 0.00001]))
+128 +     start = day - timedelta(minutes=8)
+129 +     times = [start + timedelta(minutes=i) for i in range(17)]
+130 |     # Yesterday uses raw; today uses the transactionally maintained rollup.
+131 |     await pool.execute(
+    -         "INSERT INTO cvd_rollup_ready(singleton,ready_from) VALUES(true,$1)",day
+132 +         "INSERT INTO cvd_rollup_ready(singleton,ready_from) VALUES(true,$1)", day
+133 |     )
+134 |     events = []
+135 |     for symbol in symbols:
+    -         for i,stamp in enumerate(times):
+    -             volume = 0 if i%4==0 else 1
+    -             if i%5 != 0:
+136 +         for i, stamp in enumerate(times):
+137 +             volume = 0 if i % 4 == 0 else 1
+138 +             if i % 5 != 0:
+139 |                 await pool.execute(
+140 |                     "INSERT INTO candles(time,symbol,receipt_timestamp,interval,"
+141 |                     "open,high,low,close,volume) VALUES($1,$2,$1,'1m',100,100,100,100,$3)",
+    -                     stamp,symbol,volume,
+142 +                     stamp,
+143 +                     symbol,
+144 +                     volume,
+145 |                 )
+    -             if i%4 not in (0,1):
+    -                 events.append(event(symbol,stamp,str(i),rng.choice(["buy","sell"])))
+146 +             if i % 4 not in (0, 1):
+147 +                 events.append(event(symbol, stamp, str(i), rng.choice(["buy", "sell"])))
+148 |     await writer.insert_batch(events)
+149 |     calculator = MarketFeatureCalculator(pool)
+150 |     for symbol in symbols:
+151 |         for stamp in times:
+    -             await calculator.calculate(symbol,stamp,catalog[symbol])
+    -     before = {(r["symbol"],r["time"]):dict(r) for r in await pool.fetch(
+    -         "SELECT * FROM market_features_1m"
+    -     )}
+    -     runtime = runtime_for(pool,settings,catalog)
+152 +             await calculator.calculate(symbol, stamp, catalog[symbol])
+153 +     before = {
+154 +         (r["symbol"], r["time"]): dict(r)
+155 +         for r in await pool.fetch("SELECT * FROM market_features_1m")
+156 +     }
+157 +     runtime = runtime_for(pool, settings, catalog)
+158 |     full_calls = {}
+--------------------------------------------------------------------------------
+162 |
+    -     async def counted_calculate(symbol,stamp,size):
+    -         await original_calculate(symbol,stamp,size)
+    -         key = symbol,stamp
+    -         full_calls[key] = full_calls.get(key,0)+1
+163 +     async def counted_calculate(symbol, stamp, size):
+164 +         await original_calculate(symbol, stamp, size)
+165 +         key = symbol, stamp
+166 +         full_calls[key] = full_calls.get(key, 0) + 1
+167 |
+168 |     injected = False
+    -     async def counted_cvd(catalog,stats):
+169 +
+170 +     async def counted_cvd(catalog, stats):
+171 |         nonlocal injected
+    -         old = {(r["symbol"],r["time"]):r["cvd"] for r in await pool.fetch(
+    -             "SELECT symbol,time,cvd FROM market_features_1m"
+    -         )}
+    -         await original_cvd(catalog,stats)
+172 +         old = {
+173 +             (r["symbol"], r["time"]): r["cvd"]
+174 +             for r in await pool.fetch("SELECT symbol,time,cvd FROM market_features_1m")
+175 +         }
+176 +         await original_cvd(catalog, stats)
+177 |         for r in await pool.fetch("SELECT symbol,time,cvd FROM market_features_1m"):
+    -             key = r["symbol"],r["time"]
+178 +             key = r["symbol"], r["time"]
+179 |             if r["cvd"] != old[key]:
+    -                 cvd_changes[key] = cvd_changes.get(key,0)+1
+180 +                 cvd_changes[key] = cvd_changes.get(key, 0) + 1
+181 |         # Exactly between CVD phase and full recompute of the dirty minute.
+182 |         if race and not injected:
+183 |             injected = True
+    -             await writer.insert_batch([event(symbols[0],times[3],"race")])
+184 +             await writer.insert_batch([event(symbols[0], times[3], "race")])
+185 |             assert await pool.fetchval("SELECT count(*) FROM feature_cvd_invalidations")
+--------------------------------------------------------------------------------
+189 |     late = [
+    -         event(s,times[index],"late-"+str(index),rng.choice(["buy","sell"]))
+    -         for s in symbols for index in (3,11)
+190 +         event(s, times[index], "late-" + str(index), rng.choice(["buy", "sell"]))
+191 +         for s in symbols
+192 +         for index in (3, 11)
+193 |     ]
+194 |     await writer.insert_batch(late)
+    -     await drain(runtime,pool)
+195 +     await drain(runtime, pool)
+196 |     async with pool.acquire() as db:
+197 |         ready = await calculator.rollup_ready_from(db)
+198 |         for actual in await db.fetch("SELECT * FROM market_features_1m"):
+    -             key = actual["symbol"],actual["time"]
+    -             reference = await calculator.read_feature(
+    -                 db,*key,catalog[key[0]],ready
+    -             )
+    -             for field,value in reference.model_dump().items():
+    -                 if field not in ("is_final","revision_count"):
+    -                     assert actual[field] == value,(key,field,actual[field],value)
+199 +             key = actual["symbol"], actual["time"]
+200 +             reference = await calculator.read_feature(db, *key, catalog[key[0]], ready)
+201 +             for field, value in reference.model_dump().items():
+202 +                 if field not in ("is_final", "revision_count"):
+203 +                     assert actual[field] == value, (key, field, actual[field], value)
+204 |             assert actual["is_final"] == before[key]["is_final"]
+205 |             # Changed CVD updates and actual full upserts each contribute one;
+206 |             # retried unchanged CVD statements contribute none.
+207 |             assert actual["revision_count"] == (
+    -                 before[key]["revision_count"]+cvd_changes.get(key,0)+full_calls.get(key,0)
+208 +                 before[key]["revision_count"]
+209 +                 + cvd_changes.get(key, 0)
+210 +                 + full_calls.get(key, 0)
+211 |             )
+212 |     previous = await pool.fetch("SELECT * FROM market_features_1m ORDER BY symbol,time")
+    -     await drain(runtime,pool)
+    -     assert await pool.fetch(
+    -         "SELECT * FROM market_features_1m ORDER BY symbol,time"
+    -     ) == previous
+213 +     await drain(runtime, pool)
+214 +     assert (
+215 +         await pool.fetch("SELECT * FROM market_features_1m ORDER BY symbol,time")
+216 +         == previous
+217 +     )
+218 |
+219 |
+220 | async def test_one_late_trade_updates_600_followers_with_one_statement(cvd_db):
+    -     pool,writer,settings,day = cvd_db
+    -     day = day-timedelta(days=2)
+    -     minute = day+timedelta(minutes=5)
+221 +     pool, writer, settings, day = cvd_db
+222 +     day = day - timedelta(days=2)
+223 +     minute = day + timedelta(minutes=5)
+224 |     symbol = "CVDCOST-USDT-SWAP"
+225 |     await pool.execute(
+    -         "INSERT INTO cvd_rollup_ready(singleton,ready_from) VALUES(true,$1)",day
+226 +         "INSERT INTO cvd_rollup_ready(singleton,ready_from) VALUES(true,$1)", day
+227 |     )
+--------------------------------------------------------------------------------
+231 |         "FROM generate_series($2::timestamptz,$2+interval '600 minutes',"
+    -         "interval '1 minute') m",symbol,minute
+232 +         "interval '1 minute') m",
+233 +         symbol,
+234 +         minute,
+235 |     )
+--------------------------------------------------------------------------------
+241 |     cvd_statements = []
+242 +
+243 |     class Connection:
+    -         def __init__(self,db): self.db = db
+    -         def __getattr__(self,name): return getattr(self.db,name)
+    -         async def fetchval(self,sql,*args):
+244 +         def __init__(self, db):
+245 +             self.db = db
+246 +
+247 +         def __getattr__(self, name):
+248 +             return getattr(self.db, name)
+249 +
+250 +         async def fetchval(self, sql, *args):
+251 |             if "changed AS (UPDATE market_features_1m f" in sql:
+252 |                 cvd_statements.append(sql)
+    -             return await self.db.fetchval(sql,*args)
+253 +             return await self.db.fetchval(sql, *args)
+254 +
+255 |     class Pool:
+--------------------------------------------------------------------------------
+259 |                 yield Connection(db)
+    -     runtime = runtime_for(pool,settings,{symbol:.01})
+260 +
+261 +     runtime = runtime_for(pool, settings, {symbol: 0.01})
+262 |     runtime.pool = Pool()
+263 |     runtime.calculator.calculate = AsyncMock(wraps=runtime.calculator.calculate)
+    -     await writer.insert_batch([event(symbol,minute,"one")])
+264 +     await writer.insert_batch([event(symbol, minute, "one")])
+265 |     await runtime.feature_tick()
+266 |     assert await queues_empty(pool)
+267 |     assert len(cvd_statements) == 1
+268 |     assert runtime.calculator.calculate.await_count == 1
+    -     expected = float(Decimal("123.123456789")*Decimal(".01"))*.01
+    -     rows = await pool.fetch("SELECT cvd,revision_count,is_final FROM market_features_1m")
+269 +     expected = float(Decimal("123.123456789") * Decimal(".01")) * 0.01
+270 +     rows = await pool.fetch(
+271 +         "SELECT cvd,revision_count,is_final FROM market_features_1m"
+272 +     )
+273 |     assert len(rows) == 601
+    -     assert all(r["cvd"] == expected and r["revision_count"] == 1
+    -                and r["is_final"] for r in rows)
+274 +     assert all(
+275 +         r["cvd"] == expected and r["revision_count"] == 1 and r["is_final"]
+276 +         for r in rows
+277 +     )
+278 |
+279 |
+280 | async def test_generation_change_mid_update_keeps_marker_and_prefix_cas(cvd_db):
+    -     pool,writer,settings,day = cvd_db
+    -     first = day-timedelta(days=1)
+281 +     pool, writer, settings, day = cvd_db
+282 +     first = day - timedelta(days=1)
+283 |     symbol = "CVDCAS-USDT-SWAP"
+--------------------------------------------------------------------------------
+287 |         "generate_series($2::timestamptz,$2+interval '3 hours',interval '1 minute') m",
+    -         symbol,first,
+288 +         symbol,
+289 +         first,
+290 |     )
+    -     await writer.insert_batch([event(symbol,first,"head")])
+291 +     await writer.insert_batch([event(symbol, first, "head")])
+292 |     old_marker = await pool.fetchrow("SELECT * FROM feature_cvd_invalidations")
+    -     await writer.insert_batch([event(symbol,first+timedelta(minutes=2),"new")])
+293 +     await writer.insert_batch([event(symbol, first + timedelta(minutes=2), "new")])
+294 |     await pool.execute(
+295 |         "DELETE FROM feature_cvd_invalidations WHERE symbol=$1 AND day=$2 "
+    -         "AND generation=$3",symbol,old_marker["day"],old_marker["generation"],
+296 +         "AND generation=$3",
+297 +         symbol,
+298 +         old_marker["day"],
+299 +         old_marker["generation"],
+300 |     )
+--------------------------------------------------------------------------------
+304 |         "UPDATE feature_invalidations SET last_minute=$2 WHERE symbol=$1",
+    -         symbol,first+timedelta(hours=2),
+305 +         symbol,
+306 +         first + timedelta(hours=2),
+307 |     )
+308 |     row = await pool.fetchrow("SELECT * FROM feature_invalidations")
+    -     await writer.insert_batch([event(symbol,first+timedelta(minutes=150),"tail")])
+    -     stop = first+timedelta(minutes=59)
+309 +     await writer.insert_batch([event(symbol, first + timedelta(minutes=150), "tail")])
+310 +     stop = first + timedelta(minutes=59)
+311 |     async with pool.acquire() as db:
+    -         await acknowledge_range(db,row,stop)
+312 +         await acknowledge_range(db, row, stop)
+313 |     assert await pool.fetchval(
+314 |         "SELECT first_minute FROM feature_invalidations"
+    -     ) == first+timedelta(hours=1)
+315 +     ) == first + timedelta(hours=1)
+316 |     # Arrival in a potentially completed prefix changes its fence, even if the
+317 |     # head value itself stays equal. A head-only CAS would lose this minute.
+318 |     row = await pool.fetchrow("SELECT * FROM feature_invalidations")
+    -     await writer.insert_batch([event(symbol,first+timedelta(minutes=61),"overlap")])
+319 +     await writer.insert_batch([event(symbol, first + timedelta(minutes=61), "overlap")])
+320 |     async with pool.acquire() as db:
+    -         await acknowledge_range(db,row,first+timedelta(minutes=119))
+    -     assert await pool.fetchval(
+    -         "SELECT first_minute FROM feature_invalidations"
+    -     ) == row["first_minute"]
+321 +         await acknowledge_range(db, row, first + timedelta(minutes=119))
+322 +     assert (
+323 +         await pool.fetchval("SELECT first_minute FROM feature_invalidations")
+324 +         == row["first_minute"]
+325 +     )
+326 |     # An actual rewind also wins.
+327 |     row = await pool.fetchrow("SELECT * FROM feature_invalidations")
+    -     await writer.insert_batch([event(symbol,first+timedelta(minutes=3),"rewind")])
+328 +     await writer.insert_batch([event(symbol, first + timedelta(minutes=3), "rewind")])
+329 |     async with pool.acquire() as db:
+    -         await acknowledge_range(db,row,first+timedelta(minutes=119))
+330 +         await acknowledge_range(db, row, first + timedelta(minutes=119))
+331 |     assert await pool.fetchval(
+332 |         "SELECT first_minute FROM feature_invalidations"
+    -     ) == first+timedelta(minutes=3)
+333 +     ) == first + timedelta(minutes=3)
+334 |
+335 |
+336 | async def test_migration_idempotence_utc_constraint_and_lossless_rollback(cvd_db):
+    -     pool,writer,settings,day = cvd_db
+337 +     pool, writer, settings, day = cvd_db
+338 |     migration = Path("scripts/migrate_cvd_invalidation.sql").read_text()
+--------------------------------------------------------------------------------
+342 |         "INSERT INTO feature_cvd_invalidations(symbol,day,from_minute) "
+    -         "VALUES('CVD-DDL-USDT-SWAP',$1,$1+interval '1 minute')",day,
+343 +         "VALUES('CVD-DDL-USDT-SWAP',$1,$1+interval '1 minute')",
+344 +         day,
+345 |     )
+    -     with pytest.raises(asyncpg.RaiseError,match="Drain feature_cvd_invalidations"):
+346 +     with pytest.raises(asyncpg.RaiseError, match="Drain feature_cvd_invalidations"):
+347 |         await pool.execute(rollback)
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_latency_liquidation.py:265:16
+    |
+264 |     assert conn.execute.call_args.args[1:] == (
+    -         symbol, dirty["first_minute"], dirty["first_minute"], 5
+265 +         symbol,
+266 +         dirty["first_minute"],
+267 +         dirty["first_minute"],
+268 +         5,
+269 |     )
+    |
+
+unformatted: File would be reformatted
+  --> tests/test_review1.py:27:18
+   |
+26 |     for table in [
+   -         "trades", "candles", "market_features_1m",
+   -         "feature_invalidations", "feature_cvd_invalidations",
+27 +         "trades",
+28 +         "candles",
+29 +         "market_features_1m",
+30 +         "feature_invalidations",
+31 +         "feature_cvd_invalidations",
+32 |     ]:
+   |
+
+6 files would be reformatted, 153 files already formatted

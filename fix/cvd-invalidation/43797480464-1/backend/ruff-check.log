@@ -1,0 +1,45 @@
+E501 Line too long (89 > 88)
+  --> ci/environment.py:32:89
+   |
+30 |     directory.mkdir(parents=True, exist_ok=True)
+31 |     reads = environment_reads()
+32 |     (directory / "environment-reads.json").write_text(json.dumps(reads, indent=2) + "\n")
+   |                                                                                         ^
+33 |     configured = {"TEST_DATABASE_URL", "TEST_M2_DATABASE_URL", "TEST_REDIS_URL"}
+34 |     unknown = sorted(
+   |
+
+E501 Line too long (89 > 88)
+   --> tests/test_cvd_invalidation.py:100:89
+    |
+ 98 |         feature_cvd_markers_per_tick=300, feature_cvd_tick_budget_seconds=5
+ 99 |     )
+100 |     runtime.calculator = SimpleNamespace(rollup_ready_from=AsyncMock(return_value=ready))
+    |                                                                                         ^
+101 |     stats = dict(markers=0,rows=0,seconds=0.)
+102 |     await runtime._refresh_cvd_queue({row["symbol"]:.01},stats)
+    |
+
+E501 Line too long (91 > 88)
+   --> tests/test_cvd_invalidation_integration.py:121:89
+    |
+119 |                 await pool.execute(
+120 |                     "INSERT INTO candles(time,symbol,receipt_timestamp,interval,"
+121 |                     "open,high,low,close,volume) VALUES($1,$2,$1,'1m',100,100,100,100,$3)",
+    |                                                                                         ^^^
+122 |                     stamp,symbol,volume,
+123 |                 )
+    |
+
+E501 Line too long (89 > 88)
+   --> tests/test_cvd_invalidation_integration.py:234:89
+    |
+232 |     assert runtime.calculator.calculate.await_count == 1
+233 |     expected = float(Decimal("123.123456789")*Decimal(".01"))*.01
+234 |     rows = await pool.fetch("SELECT cvd,revision_count,is_final FROM market_features_1m")
+    |                                                                                         ^
+235 |     assert len(rows) == 601
+236 |     assert all(r["cvd"] == expected and r["revision_count"] == 1
+    |
+
+Found 4 errors.

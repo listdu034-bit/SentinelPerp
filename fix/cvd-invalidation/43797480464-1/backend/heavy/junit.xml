@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="6" time="21.326" timestamp="2026-11-16T03:26:05.598131+00:00" hostname="runnervmccnms"><testcase classname="tests.test_cross_section_integration" name="test_289_symbols_72h_plans_latency_and_default_time" time="15.778" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_day_boundary_raw_rollup_equivalence_revisions_and_race[False]" time="1.187" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_day_boundary_raw_rollup_equivalence_revisions_and_race[True]" time="1.219" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_one_late_trade_updates_600_followers_with_one_statement" time="0.697"><failure message="assert False&#10; +  where False = all(&lt;generator object test_one_late_trade_updates_600_followers_with_one_statement.&lt;locals&gt;.&lt;genexpr&gt; at 0x7adedc22a9b0&gt;)">cvd_db = (&lt;asyncpg.pool.Pool object at 0x7adedc22aa80&gt;, &lt;backend.storage.timescale_client.TimescaleClient object at 0x7adedbfb8...d_timeout_seconds=30, feed_reconnect_seconds=5.0), datetime.datetime(2026, 11, 15, 0, 0, tzinfo=datetime.timezone.utc))
+
+    async def test_one_late_trade_updates_600_followers_with_one_statement(cvd_db):
+        pool,writer,settings,day = cvd_db
+        day = day-timedelta(days=2)
+        minute = day+timedelta(minutes=5)
+        symbol = "CVDCOST-USDT-SWAP"
+        await pool.execute(
+            "INSERT INTO cvd_rollup_ready(singleton,ready_from) VALUES(true,$1)",day
+        )
+        await pool.execute(
+            "INSERT INTO candles(time,symbol,receipt_timestamp,interval,"
+            "open,high,low,close,volume) SELECT m,$1,m,'1m',100,100,100,100,0 "
+            "FROM generate_series($2::timestamptz,$2+interval '600 minutes',"
+            "interval '1 minute') m",symbol,minute
+        )
+        await pool.execute(
+            "INSERT INTO market_features_1m(time,symbol,coverage,quality,age_seconds,"
+            "source_flags,cvd,trade_count,trade_status,is_final) "
+            "SELECT time,symbol,1,1,0,3,0,0,'ZERO',true FROM candles"
+        )
+        cvd_statements = []
+        class Connection:
+            def __init__(self,db): self.db = db
+            def __getattr__(self,name): return getattr(self.db,name)
+            async def fetchval(self,sql,*args):
+                if "changed AS (UPDATE market_features_1m f" in sql:
+                    cvd_statements.append(sql)
+                return await self.db.fetchval(sql,*args)
+        class Pool:
+            @asynccontextmanager
+            async def acquire(self):
+                async with pool.acquire() as db:
+                    yield Connection(db)
+        runtime = runtime_for(pool,settings,{symbol:.01})
+        runtime.pool = Pool()
+        runtime.calculator.calculate = AsyncMock(wraps=runtime.calculator.calculate)
+        await writer.insert_batch([event(symbol,minute,"one")])
+        await runtime.feature_tick()
+        assert await queues_empty(pool)
+        assert len(cvd_statements) == 1
+        assert runtime.calculator.calculate.await_count == 1
+        expected = float(Decimal("123.123456789")*Decimal(".01"))*.01
+        rows = await pool.fetch("SELECT cvd,revision_count,is_final FROM market_features_1m")
+        assert len(rows) == 601
+&gt;       assert all(r["cvd"] == expected and r["revision_count"] == 1
+                   and r["is_final"] for r in rows)
+E       assert False
+E        +  where False = all(&lt;generator object test_one_late_trade_updates_600_followers_with_one_statement.&lt;locals&gt;.&lt;genexpr&gt; at 0x7adedc22a9b0&gt;)
+
+tests/test_cvd_invalidation_integration.py:236: AssertionError</failure></testcase><testcase classname="tests.test_cvd_invalidation_integration" name="test_generation_change_mid_update_keeps_marker_and_prefix_cas" time="0.288" /><testcase classname="tests.test_cvd_invalidation_integration" name="test_migration_idempotence_utc_constraint_and_lossless_rollback" time="0.222"><failure message="asyncpg.exceptions.AmbiguousParameterError: inconsistent types deduced for parameter $1&#10;DETAIL:  interval versus timestamp with time zone">cvd_db = (&lt;asyncpg.pool.Pool object at 0x7adedc0d0d40&gt;, &lt;backend.storage.timescale_client.TimescaleClient object at 0x7adedbe8f...d_timeout_seconds=30, feed_reconnect_seconds=5.0), datetime.datetime(2026, 11, 15, 0, 0, tzinfo=datetime.timezone.utc))
+
+    async def test_migration_idempotence_utc_constraint_and_lossless_rollback(cvd_db):
+        pool,writer,settings,day = cvd_db
+        migration = Path("scripts/migrate_cvd_invalidation.sql").read_text()
+        rollback = Path("scripts/rollback_cvd_invalidation.sql").read_text()
+        await pool.execute(migration)
+&gt;       await pool.execute(
+            "INSERT INTO feature_cvd_invalidations(symbol,day,from_minute) "
+            "VALUES('CVD-DDL-USDT-SWAP',$1,$1+interval '1 minute')",day,
+        )
+
+tests/test_cvd_invalidation_integration.py:295: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:709: in execute
+    return await con.execute(query, *args, timeout=timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ci/pytest_artifacts.py:41: in wrapped
+    return await original(self, query, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:380: in execute
+    _, status, _ = await self._execute(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:1904: in _execute
+    result, _ = await self.__execute(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2003: in __execute
+    result, stmt = await self._do_execute(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2046: in _do_execute
+    stmt = await self._get_statement(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:466: in _get_statement
+    statement = await self._protocol.prepare(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+&gt;   return await waiter
+E   asyncpg.exceptions.AmbiguousParameterError: inconsistent types deduced for parameter $1
+E   DETAIL:  interval versus timestamp with time zone
+
+asyncpg/protocol/protocol.pyx:161: AmbiguousParameterError</failure></testcase></testsuite></testsuites>
