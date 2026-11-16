@@ -47,6 +47,7 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   };
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => viewportWidth });
   const original = window.getComputedStyle;
   // JSDOM has no layout; avoid repeatedly evaluating Ant Design's stylesheet.
   const computedStyle = original(document.body);
@@ -55,7 +56,10 @@ beforeAll(() => {
 const clients: QueryClient[] = [];
 const mock = new MockAdapter(m2Http);
 const candleMock = new MockAdapter(http);
-beforeEach(()=>candleMock.onGet(/\/candles\//).reply(200,{items:[],total:0}));
+beforeEach(()=>{
+ candleMock.onGet(/\/candles\//).reply(200,{items:[],total:0});
+ mock.onGet('/features/cross-section').reply(200,[{symbol:'BTC-USDT-SWAP',time:'2026-01-02T00:00:00Z',is_final:true,price_change_pct_1h:5,price_change_pct_1h_status:'VALID'}]);
+});
 afterEach(() => {
   cleanup();
   clients.forEach((client) => client.clear());
@@ -111,7 +115,7 @@ it("submits an analysis with the selected symbol and timeframe", async () => {
   mock.onGet("/analysis").reply(200, []);
   mock.onPost("/analysis/create").reply(200, task);
   mount(<Rankings />);
-  const row = await screen.findByRole("row", { name: /BTC-USDT-SWAP/ });
+  const row = (await screen.findByRole("region", { name: "涨幅榜" })).querySelector("li")! as HTMLElement;
   fireEvent.click(within(row).getByRole("button", { name: "分析" }));
   await waitFor(() => expect(mock.history.post).toHaveLength(1));
   const body = JSON.parse(mock.history.post[0].data);
@@ -122,8 +126,9 @@ it("submits an analysis with the selected symbol and timeframe", async () => {
     "symbol",
   ]);
   expect(Date.parse(body.end_time) - Date.parse(body.start_time)).toBe(
-    24 * 3600000,
+    3600000,
   );
+  expect(body.end_time).toBe("2026-01-02T00:00:00.000Z");
   expect(Date.parse(body.end_time) % 60000).toBe(0);
 });
 it("loads backend stages and saves only supported case fields", async () => {
@@ -299,7 +304,7 @@ it('translates the unconfigured AI response when submitting a ranking analysis',
  mock.onGet('/analysis').reply(200,[]);
  mock.onPost('/analysis/create').reply(503,{error:{code:503,message:'AI service is not configured'}});
  mount(<Rankings/>);
- const row=await screen.findByRole('row',{name:/BTC-USDT-SWAP/});
+ const row=(await screen.findByRole('region',{name:'涨幅榜'})).querySelector('li')! as HTMLElement;
  fireEvent.click(within(row).getByRole('button',{name:'分析'}));
  expect(await screen.findByText('AI 服务未配置，请先在 AI 设置中配置')).toBeTruthy();
  expect(screen.queryByText('AI service is not configured')).toBeNull();
@@ -320,4 +325,11 @@ it.each([
   expect(screen.getByRole('alert').textContent).not.toContain(source);
   expect(screen.getByRole('alert').textContent).not.toContain('请重试');
  }
+});
+
+
+it.each([['15m',15*60000],['1h',3600000],['4h',4*3600000],['6h',6*3600000],['24h',24*3600000]] as const)('uses the explicit analysis duration for %s',(window,duration)=>{
+ const bounds=analysisWindow('BTC-USDT-SWAP',window,Date.parse('2026-11-16T10:42:59Z'));
+ expect(Date.parse(bounds.end_time)-Date.parse(bounds.start_time)).toBe(duration);
+ expect(bounds.end_time).toBe('2026-11-16T10:42:00.000Z');
 });

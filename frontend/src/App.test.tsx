@@ -49,6 +49,7 @@ beforeEach(() => {
   authMock = new MockAdapter(authHttp);
   featureMock = new MockAdapter(m2Http);
   featureMock.onGet("/analysis").reply(200, []);
+  featureMock.onGet("/features/cross-section").reply(200, [{symbol:"BTC-USDT-SWAP",time:"2026-01-01T00:00:00Z",is_final:true,price_change_pct_1h:5,price_change_pct_1h_status:"VALID"}]);
   featureMock.onGet("/features/BTC-USDT-SWAP").reply(200, []);
   authMock.onGet("/users/me").reply(200, {
     username: "operator",
@@ -109,7 +110,7 @@ it.each([
       quality_score: 100,
     },
   ],
-  ["/rankings", "涨跌幅榜单", "/unused", {}],
+  ["/rankings", "榜单", "/unused", {}],
   [
     "/markets/BTC-USDT-SWAP",
     "BTC-USDT-SWAP",

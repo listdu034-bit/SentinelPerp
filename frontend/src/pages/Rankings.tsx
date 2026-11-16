@@ -1,166 +1,67 @@
-import { useState } from "react";
-import { Button, Segmented, Space, Table, Tooltip, message } from "antd";
-import { Link } from "react-router-dom";
-import { demoMode, useAnalyses, useCreateAnalysis, type Window } from "../m2";
-import { useRankingWindow } from "../rankingWindow";
-import { useMarket } from "../market";
-import { errorMessage } from "../api";
-import { compact, percent, price, timestamp } from "../format";
-import ContractName from "../components/ContractName";
-import M2Notice from "../components/M2Notice";
-import QueryNotice from "../components/QueryNotice";
-import {taskLabel} from '../labels';
-
-type Row = {
-  symbol: string;
-  change_percent: number | null;
-  last_price?: number | null;
-  volume_24h?: number | null;
-};
-export function filterRanking(rows: Row[], key: "gainers" | "losers") {
-  return rows.filter(row => row.change_percent != null && Number.isFinite(row.change_percent) &&
-    (key === "gainers" ? row.change_percent >= 0 : row.change_percent < 0));
-}
+import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import * as Tooltip from '@radix-ui/react-tooltip';
+import { isAxiosError } from 'axios';
+import { activeTask, demoMode, useAnalyses, useCreateAnalysis } from '../m2';
+import { errorMessage } from '../api';
+import { useCrossSection, metrics, type FocusWindow } from '../screener';
+import ContractName from '../components/ContractName';
+import { TimeControl, Windows } from '../signal/Controls';
+import { localMinute } from '../signal/data';
+import { boardLayoutForWidth, useContainerWidth } from '../signal/layout';
+import { boardDefinitions, liquidationBar, rankingBoards, rankingTask, secondaryText, type BoardId, type RankingBoard } from '../signal/rankings';
+import { taskLabel } from '../labels';
+import '../signal/tokens.css';
+import '../signal/signal.css';
+import '../signal/rankings.css';
 
 export default function Rankings() {
-  const query = useMarket();
-  const [timeframe, setTimeframe] = useState<Window>("24h");
-  const tasks = useAnalyses();
-  const create = useCreateAnalysis();
-  const [feedback, context] = message.useMessage();
-  const snapshot = demoMode
-    ? {
-        gainers: [
-          { symbol: "BTC-USDT-SWAP", change_percent: 5.2 },
-          { symbol: "ETH-USDT-SWAP", change_percent: 3.1 },
-        ],
-        losers: [{ symbol: "SOL-USDT-SWAP", change_percent: -2.1 }],
-      }
-    : query.data;
-  const all: Row[] = [...(snapshot?.gainers || []), ...(snapshot?.losers || [])];
-  const windowQuery = useRankingWindow(all, demoMode ? "24h" : timeframe);
-  const data = (key: "gainers" | "losers"): Row[] => {
-    if (demoMode) {
-      return (snapshot?.[key] || []).map(row => ({
-        ...row,
-        change_percent: row.change_percent! *
-          (timeframe === "1h" ? 0.1 : timeframe === "4h" ? 0.4 : 1),
-      }));
-    }
-    if (timeframe === "24h") return snapshot?.[key] || [];
-    return (windowQuery.data || [])
-      .filter(row => row.change_percent != null &&
-        (key === "gainers" ? row.change_percent >= 0 : row.change_percent < 0))
-      .sort((a, b) => key === "gainers"
-        ? b.change_percent! - a.change_percent!
-        : a.change_percent! - b.change_percent!)
-      .map(row => ({ ...all.find(item => item.symbol === row.symbol), ...row }));
+  const {containerRef,width}=useContainerWidth();
+  const layout=width===null?'measuring':boardLayoutForWidth(width),phone=layout==='phone';
+  const [window,setWindow]=useState<FocusWindow>('1h'),[time,setTime]=useState<string>();
+  const [active,setActive]=useState<BoardId>('gain');
+  const [notice,setNotice]=useState<{error:boolean;text:string}>();
+  const tabs=useRef<(HTMLButtonElement|null)[]>([]);
+  const query=useCrossSection(time,window),tasks=useAnalyses(),create=useCreateAnalysis();
+  const boards=rankingBoards(query.data??[],window),stamp=query.data?.[0]?.time;
+  const notFound=query.isError&&isAxiosError(query.error)&&query.error.response?.status===404;
+  const money=metrics(window).find(metric=>metric.id==='volume')!.format;
+  const analysis=(symbol:string)=>{
+    const task=rankingTask(tasks.data??[],symbol,window);
+    const disabled=window==='72h'||!stamp||create.isPending||!!(task&&activeTask(task));
+    return <div className="rk-actions"><span title={window==='72h'?'分析窗口最长 24h':undefined}><button className="rk-analysis" disabled={disabled} title={window==='72h'?'分析窗口最长 24h':undefined}
+      onClick={()=>{if(window==='72h'||!stamp)return;setNotice(undefined);create.mutate({symbol,timeframe:window,endTime:stamp},{onSuccess:()=>setNotice({error:false,text:'已添加分析任务'}),onError:error=>setNotice({error:true,text:errorMessage(error)})});}}>{create.isPending&&create.variables?.symbol===symbol?'提交中…':'分析'}</button></span>
+      {task&&<Link title={taskLabel(task.status)} to={`/feature-analysis?id=${encodeURIComponent(task.id)}`}>查看分析</Link>}
+    </div>;
   };
-  const gainers = filterRanking(data("gainers"), "gainers");
-  const losers = filterRanking(data("losers"), "losers");
-  const maximum = Math.max(1, ...[...gainers, ...losers]
-    .map(row => Math.abs(row.change_percent ?? 0)));
-
-  return (
-    <>
-      {context}
-      <M2Notice />
-      <div className="toolbar">
-        <Segmented
-          aria-label="榜单时间窗口"
-          value={timeframe}
-          options={["1h", "4h", "24h"]}
-          onChange={value => setTimeframe(value as Window)}
-        />
-        <span className="note">
-          OKX USDT 永续 · 快照 {timestamp(query.data?.time)}（本地时间）
-        </span>
-      </div>
-      <QueryNotice query={query} />
-      <QueryNotice query={tasks} />
-      {timeframe !== "24h" && <QueryNotice query={windowQuery} />}
-      <div className="ranking-grid">
-        {(["gainers", "losers"] as const).map(key => (
-          <section className="panel" key={key}>
-            <h2 className="panel-heading">
-              {key === "gainers" ? "涨幅榜" : "跌幅榜"}
-            </h2>
-            <Table<Row>
-              size="small"
-              rowKey="symbol"
-              dataSource={key === "gainers" ? gainers : losers}
-              loading={timeframe !== "24h" && windowQuery.isFetching}
-              pagination={false}
-              locale={{ emptyText: "等待市场快照，或当前没有 K 线数据" }}
-              columns={[
-                {
-                  title: "合约", dataIndex: "symbol",
-                  render: symbol => (
-                    <Link aria-label={symbol} to={`/markets/${encodeURIComponent(symbol)}`}>
-                      <ContractName symbol={symbol} compactOnMobile />
-                    </Link>
-                  ),
-                },
-                {
-                  title: "最新价", dataIndex: "last_price", align: "right",
-                  className: "numeric", render: price,
-                },
-                {
-                  title: `${timeframe} 涨跌幅`, dataIndex: "change_percent",
-                  align: "right", className: "numeric",
-                  sorter: (a, b) => (a.change_percent ?? -Infinity) - (b.change_percent ?? -Infinity),
-                  render: (value: number | null) => (
-                    <span className={value == null ? "" : value >= 0 ? "up" : "down"}>
-                      {value != null && (
-                        <span className="change-bar" aria-hidden="true">
-                          <span style={{ width: `${Math.abs(value) / maximum * 100}%` }} />
-                        </span>
-                      )}
-                      {percent(value)}
-                    </span>
-                  ),
-                },
-                {
-                  title: "24h 成交量（张）", dataIndex: "volume_24h",
-                  responsive: ["md"], align: "right", className: "numeric", render: compact,
-                },
-                {
-                  title: <span className="sr-only">分析</span>,
-                  render: (_, row) => {
-                    const task = tasks.data?.find(task =>
-                      task.symbol === row.symbol && task.timeframe === timeframe);
-                    return (
-                      <Space size={0}>
-                        <Button
-                          type="link"
-                          size="small"
-                          loading={create.isPending && create.variables?.symbol === row.symbol}
-                          disabled={create.isPending || task?.status === "pending" || task?.status === "running"}
-                          onClick={() => create.mutate(
-                            { symbol: row.symbol, timeframe },
-                            {
-                              onSuccess: () => void feedback.success("已添加分析任务"),
-                              onError: error => void feedback.error(errorMessage(error)),
-                            },
-                          )}
-                        >分析</Button>
-                        {task && (
-                          <Tooltip title={taskLabel(task.status)}>
-                            <Link to={`/feature-analysis?id=${encodeURIComponent(task.id)}`}>
-                              查看分析
-                            </Link>
-                          </Tooltip>
-                        )}
-                      </Space>
-                    );
-                  },
-                },
-              ]}
-            />
-          </section>
-        ))}
-      </div>
-      {timeframe !== "24h" && <p className="note">1h/4h 仅对当前快照合约重新计算；最新价与成交量均来自 24h 快照。</p>}
-    </>
-  );
+  const panel=(board:RankingBoard)=><section key={board.id} className="sg-panel rk-board" aria-label={`${board.title}榜`} role={phone?'tabpanel':undefined} id={`rk-panel-${board.id}`} aria-labelledby={phone?`rk-tab-${board.id}`:undefined} tabIndex={phone?0:undefined}>
+    <header><h2>{board.title}<span>{window} · {board.unit}</span></h2><span className={board.excluded?'rk-excluded':''}>{board.excluded?`${board.excluded} 个状态不全未参与`:`参与 ${board.participants}/${board.total}`}</span></header>
+    {board.top.length?<ol>{board.top.map((item,index)=>{
+      const split=liquidationBar(item,board.maximum);
+      return <li key={item.row.symbol} data-symbol={item.row.symbol}>
+        <span className="rk-rank sg-number">{String(index+1).padStart(2,'0')}</span>
+        <div className="rk-contract"><Link aria-label={item.row.symbol} to={`/markets/${encodeURIComponent(item.row.symbol)}`}><ContractName symbol={item.row.symbol}/></Link>
+          <div className={`rk-bar rk-bar-${board.tone||'accent'}`} aria-hidden="true">{board.id==='liq'?<><i className="rk-long" style={{width:`${split.long}%`}}/><i className="rk-short" style={{width:`${split.short}%`}}/></>:<i style={{width:`${board.maximum?Math.abs(item.value)/board.maximum*100:0}%`}}/>}</div>
+        </div>
+        <div className="rk-values sg-number"><strong className={board.tone?`sg-${board.tone}`:''}>{board.id==='liq'?money(item.value):board.primary.format(item.value)}</strong>
+          <small>{board.id==='liq'?<><span className="sg-down">多 {money(item.long!)}</span><span> · </span><span className="sg-up">空 {money(item.short!)}</span></>:<><span>{board.secondary==='volume'?'成交额':'价格'}</span> <span>{secondaryText(item,board.secondaryMetric!)}</span></>}</small>
+        </div>
+        {!phone&&analysis(item.row.symbol)}
+      </li>;
+    })}</ol>:<p className="rk-empty">{board.empty}</p>}
+  </section>;
+  return <Tooltip.Provider delayDuration={180}><div className={`sg rk-page rk-${layout}`} ref={containerRef} data-layout={layout}>
+    {demoMode&&<p className="sg-demo" role="status">演示模式 · 所有数据为模拟结果</p>}
+    <header className="rk-heading"><div><h1>榜单</h1><p>OKX USDT 永续 · 每分钟最终结果 · T <span className="sg-number">{localMinute(stamp??time)}</span>（本地时间）· 各榜前 10</p></div><div className="rk-controls"><Windows label="榜单窗口" value={window} onChange={value=>{setWindow(value);setNotice(undefined);}}/><TimeControl time={time} onChange={setTime}/></div></header>
+    {notice&&<p className={notice.error?'rk-error':'rk-feedback'} role={notice.error?'alert':'status'}>{notice.text}</p>}
+    {tasks.isError&&<div className="sg-inline-error" role="alert"><p>分析任务读取失败：{errorMessage(tasks.error)}</p><button className="sg-button" onClick={()=>void tasks.refetch()}>重试分析任务</button></div>}
+    {query.isPending||width===null?<div className="sg-panel rk-loading" role="status">加载榜单…</div>:query.isError?<div className="sg-inline-error sg-panel" role="alert"><p>{notFound?'最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断':errorMessage(query.error)}</p>{notFound?<Link to="/status">系统状态</Link>:<button className="sg-button" onClick={()=>void query.refetch()}>重试</button>}</div>:<>
+      {phone&&<div className="rk-tabs" role="tablist" aria-label="榜单">{boardDefinitions.map((board,index)=><button key={board.id} ref={node=>{tabs.current[index]=node;}} type="button" role="tab" id={`rk-tab-${board.id}`} aria-controls={`rk-panel-${board.id}`} aria-selected={active===board.id} tabIndex={active===board.id?0:-1} onClick={()=>setActive(board.id)} onKeyDown={event=>{
+        const next=event.key==='Home'?0:event.key==='End'?boards.length-1:event.key==='ArrowRight'?(index+1)%boards.length:event.key==='ArrowLeft'?(index+boards.length-1)%boards.length:undefined;
+        if(next!==undefined){event.preventDefault();setActive(boards[next].id);tabs.current[next]?.focus();tabs.current[next]?.scrollIntoView?.({block:'nearest',inline:'nearest'});}
+      }}>{board.title}</button>)}</div>}
+      <div className="rk-grid">{(phone?boards.filter(board=>board.id===active):boards).map(panel)}</div>
+      <p className="rk-footnote">只有该窗口状态为有效的合约参与排名；不全、过期、缺失等状态不计为 0，按榜单分别计数。清算条：<span className="sg-down">多头</span> / <span className="sg-up">空头</span>。点击合约进入合约详情；“分析”沿用旧榜单的分析任务。</p>
+    </>}
+  </div></Tooltip.Provider>;
 }

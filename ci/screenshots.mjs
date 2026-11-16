@@ -24,6 +24,8 @@ if (!(expiryDelay > 0 && expiryDelay <= 86400000)) {
 const appSource = await readFile('frontend/src/App.tsx', 'utf8');
 const screenerPath = /path\s*=\s*["']\/screener["']/.test(appSource) ? '/screener' : '/';
 const hasMarket = /path\s*=\s*["']\/markets\/:symbol["']/.test(appSource);
+const hasRankings = /path\s*=\s*["']\/rankings["']/.test(appSource);
+const rankingRows = hasRankings ? await load('rankings') : [];
 const screenshotDir = `${output}/screenshots`;
 await mkdir(screenshotDir, { recursive: true });
 const log = createWriteStream(`${output}/preview.log`);
@@ -108,7 +110,11 @@ try {
         }
         if (path === '/auth/jwt/login') return reply({ access_token: token, token_type: 'bearer' });
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
-        if (path === '/api/features/cross-section') return reply(rows);
+        if (path === '/api/features/cross-section') {
+          const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
+          return reply(source);
+        }
+        if (path === '/api/analysis') return reply([]);
         const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
           const row = rows.find(row => row.symbol === rolling[1]);
@@ -165,6 +171,25 @@ try {
         manifest.push({ page: 'market', width, actual: new URL(page.url()).pathname, screenshot });
       } else {
         manifest.push({ page: 'market', width, applicable: false, reason: 'Market route absent from checkout' });
+      }
+      if (hasRankings) {
+        evidence.stage = 'rankings';
+        await page.goto(origin + '/rankings', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '榜单', exact: true }).waitFor();
+        await page.locator('.rk-board [data-symbol]').first().waitFor();
+        await paint(page);
+        const screenshot = `${screenshotDir}/rankings-${width}.png`;
+        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'rankings', width, window: '1h', actual: new URL(page.url()).pathname, screenshot });
+        evidence.stage = 'rankings-72h';
+        await page.getByRole('radio', { name: '72h', exact: true }).click();
+        await page.getByText(`${rankingRows.length} 个合约 72h 状态不全，未参与排名`, { exact: true }).first().waitFor();
+        await paint(page);
+        const emptyScreenshot = `${screenshotDir}/rankings-72h-${width}.png`;
+        await page.screenshot({ path: emptyScreenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'rankings', width, window: '72h', actual: new URL(page.url()).pathname, screenshot: emptyScreenshot });
+      } else {
+        manifest.push({ page: 'rankings', width, applicable: false, reason: 'Rankings route absent from checkout' });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

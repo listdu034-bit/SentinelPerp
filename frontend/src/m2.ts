@@ -5,7 +5,14 @@ import { authenticated } from "./session";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CandleResponse } from "./types";
 import { mockRequest } from "./m2Mock";
-export type Window = "1h" | "4h" | "24h";
+export const analysisDurations = {
+  "15m": 15 * 60000,
+  "1h": 3600000,
+  "4h": 4 * 3600000,
+  "6h": 6 * 3600000,
+  "24h": 24 * 3600000,
+} as const;
+export type Window = keyof typeof analysisDurations;
 export interface Phase {
   stage: string;
   start_time: string;
@@ -141,7 +148,7 @@ export function analysisWindow(
   const end = Math.floor(now / 60000) * 60000;
   return {
     symbol,
-    start_time: new Date(end - parseInt(timeframe) * 3600000).toISOString(),
+    start_time: new Date(end - analysisDurations[timeframe]).toISOString(),
     end_time: new Date(end).toISOString(),
   };
 }
@@ -183,12 +190,12 @@ export function useAnalysis(id?: string) {
 export function useCreateAnalysis() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { symbol: string; timeframe: Window }) =>
+    mutationFn: async (data: { symbol: string; timeframe: Window; endTime?: string }) =>
       analysisView(
         await request<AnalysisTask>(
           "post",
           "/analysis/create",
-          analysisWindow(data.symbol, data.timeframe),
+          analysisWindow(data.symbol, data.timeframe, data.endTime ? Date.parse(data.endTime) : undefined),
         ),
       ),
     onSuccess: (task) => {

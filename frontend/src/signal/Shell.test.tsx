@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import Shell from './Shell';
 import { layoutForWidth } from './layout';
@@ -11,7 +11,8 @@ beforeEach(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({matches:width >= 900, addEventListener:vi.fn(),removeEventListener:vi.fn()}));
 });
 afterEach(() => { cleanup(); width = 1440; });
-function show(path = '/quality', child = <p>page</p>) {
+function RouteContent() { return useLocation().pathname === '/rankings' ? <h1>榜单</h1> : <p>page</p>; }
+function show(path = '/quality', child = <RouteContent />) {
   return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
 }
 it('renders six primary entries, system active state, and keyboard navigation for three routes', async () => {
@@ -51,9 +52,9 @@ it('uses the narrow sheet below 900 and closes it after navigation', async () =>
   expect(within(sheet).getAllByRole('link')).toHaveLength(9);
   for (const group of ['市场','分析','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
-  fireEvent.click(within(sheet).getByRole('link', {name:'涨跌幅榜单'}));
+  fireEvent.click(within(sheet).getByRole('link', {name:'榜单'}));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(screen.getByRole('heading', {level:1}).textContent).toBe('涨跌幅榜单');
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('榜单');
 });
 it('shows the desktop navigation at exactly 900px and contains no Ant Design shell imports', () => {
   width = 900;

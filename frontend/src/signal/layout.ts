@@ -28,3 +28,6 @@ export function useContainerWidth() {
   }, [element]);
   return { containerRef, width };
 }
+
+/** Shared content-width tiers for compact board grids. */
+export const boardLayoutForWidth = (width: number) => width >= 1200 ? 'wide' : width >= 700 ? 'medium' : 'phone';

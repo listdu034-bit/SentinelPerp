@@ -27,3 +27,15 @@ expires_at=4102444800（2100 年）远超固定时钟，会传入超出正常定
 某项证据保存失败不会阻止其他项；错误也写入 captureErrors。成功宽度同样保存诊断。
 三个宽度全部尝试后统一失败，所有证据由原有 always artifact 步骤上传，并由
 ci-results 精简收集器保留 .html/.png/.json。HTML 不会作为产品页面发布。
+
+
+## Signal 榜单截图（代码待 CI 执行）
+
+源码存在 `/rankings` 路由时，三个宽度 1440/1024/390 各增加 1h 正常榜单及
+72h 全部不具备可用状态的截图。`rankings.json` 为固定合成夹具，仅在榜单发起的
+截面请求中使用；保留既有截面/市场详情夹具。包含成交 INCOMPLETE、端点 STALE、
+清算 MISSING；72h 的成交/清算全部 INCOMPLETE，缺少基期端点的价格/OI 为
+ENDPOINT_MISSING，避免伪造端点 schema 不支持的 INCOMPLETE。
+分析列表 mock 为 `GET /api/analysis`。加载状态按榜单自身 h1 和实际行等待，
+72h 按排除原因等待；沿用各宽度失败 PNG/HTML/console/pageerror/URL 取证。
+此任务未在本机运行任何测试、浏览器或构建。

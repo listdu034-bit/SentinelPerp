@@ -1,0 +1,34 @@
+.rk-page { min-width:0;max-width:100%; }
+.rk-heading { display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px; }
+.rk-heading h1 { margin:0;font:600 22px/1.2 var(--sg-font); }
+.rk-heading p { margin:6px 0 0;color:var(--sg-text-3);font:400 11.5px/1.5 var(--sg-mono); }
+.rk-controls { display:flex;align-items:center;flex-wrap:wrap;gap:10px;max-width:100%; }
+.rk-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px; }
+.rk-medium .rk-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.rk-board { min-width:0;padding:14px 16px 6px; }
+.rk-board>header { display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px 10px;margin-bottom:8px; }
+.rk-board h2 { margin:0;font:600 14px/1.2 var(--sg-font); }
+.rk-board h2>span { margin-left:8px;color:var(--sg-text-3);font:400 11px/1.3 var(--sg-mono); }
+.rk-board>header>span { color:var(--sg-text-3);font:400 11px/1.4 var(--sg-mono); }
+.rk-board>header>.rk-excluded { color:var(--sg-warn); }
+.rk-board ol { list-style:none;padding:0;margin:0; }
+.rk-board li { display:grid;grid-template-columns:22px minmax(0,1fr) auto auto;align-items:center;column-gap:10px;padding:8px 0;border-top:1px solid var(--sg-line);min-height:45px; }
+.rk-rank { color:var(--sg-text-3);font-size:11px; }
+.rk-contract { display:flex;flex-direction:column;gap:6px;min-width:0; }
+.rk-contract a { color:var(--sg-text);min-width:0;text-decoration:none; }
+.rk-contract .contract { display:flex;align-items:baseline;flex-wrap:wrap;gap:2px;min-width:0;white-space:normal;font-family:var(--sg-mono);line-height:1.1; }
+.rk-contract .contract b { font-size:13px;font-weight:600;overflow-wrap:anywhere; }
+.rk-contract .contract i { font-size:10.5px;font-style:normal;color:var(--sg-text-3);white-space:nowrap; }
+.rk-bar { display:flex;height:3px;background:var(--sg-line);border-radius:2px;overflow:hidden; }
+.rk-bar i { display:block;height:100%;background:var(--sg-accent); }
+.rk-bar-up i,.rk-bar .rk-short { background:var(--sg-up); }.rk-bar-down i,.rk-bar .rk-long { background:var(--sg-down); }
+.rk-values { display:flex;flex-direction:column;align-items:flex-end;gap:5px;white-space:nowrap; }
+.rk-values strong { font-size:13px;font-weight:600;line-height:1.1; }.rk-values small { color:var(--sg-text-2);font-size:10.5px;line-height:1.2; }.rk-values small>span:first-child { color:var(--sg-text-3); }.rk-values small>span.sg-down { color:var(--sg-down); }
+.rk-actions { display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:11px; }.rk-analysis { border:0;background:none;color:var(--sg-text-3);font:400 11.5px var(--sg-font);padding:2px 0;cursor:pointer; }.rk-board li:hover .rk-analysis { color:var(--sg-accent); }.rk-analysis:disabled { color:var(--sg-text-3);opacity:.5;cursor:not-allowed; }.rk-actions a { color:var(--sg-accent); }
+.rk-empty,.rk-loading { padding:24px 8px;text-align:center;color:var(--sg-text-3); }.rk-empty { margin:0;border-top:1px solid var(--sg-line); }
+.rk-page .rk-footnote { margin:16px 0 0;color:var(--sg-text-3);font-size:11.5px;line-height:1.6; }.rk-error { color:var(--sg-warn); }.rk-feedback { color:var(--sg-text-2); }
+.rk-phone .rk-heading { position:relative;gap:12px; }.rk-phone .rk-heading h1 { font-size:20px; }.rk-phone .rk-controls { width:100%;gap:8px; }.rk-phone .sg-windows { width:100%;justify-content:flex-start;min-width:0; }.rk-phone .sg-windows button { flex:1;padding-inline:8px; }
+.rk-phone .rk-grid { grid-template-columns:minmax(0,1fr); }.rk-phone .rk-board li { grid-template-columns:22px minmax(0,1fr) auto; }
+.rk-tabs { display:flex;gap:8px;max-width:100%;overflow-x:auto;padding:0 0 2px;margin-bottom:14px; }.rk-tabs button { flex:none;border:1px solid var(--sg-line-2);border-radius:999px;padding:6px 12px;background:none;color:var(--sg-text-2);font:400 12.5px var(--sg-font);cursor:pointer; }.rk-tabs [aria-selected="true"] { background:var(--sg-text);color:var(--sg-bg);border-color:var(--sg-text); }
+.rk-phone .rk-controls>.sg-time-control { position:absolute;top:0;right:0;max-width:calc(100% - 52px); }
+.rk-phone .sg-time-control .sg-button { min-height:28px;padding:3px 6px;gap:4px;font-size:11px; }
