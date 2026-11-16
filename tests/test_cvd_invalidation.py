@@ -113,7 +113,10 @@ async def test_cvd_queue_selects_the_same_source_and_generation_guards_ack(ready
     )
     db = SimpleNamespace(
         fetch=AsyncMock(return_value=[row]),
-        fetchval=AsyncMock(side_effect=[600, 1]),
+        fetchval=AsyncMock(return_value=600),
+        fetchrow=AsyncMock(
+            return_value=dict(remaining=1, oldest_day=DAY, newest_day_remaining=0)
+        ),
         execute=AsyncMock(return_value="DELETE 0"),
     )
     context = AsyncMock()
@@ -140,9 +143,11 @@ async def test_cvd_queue_selects_the_same_source_and_generation_guards_ack(ready
     assert db.execute.call_args.args[1:] == (row["symbol"], DAY, 4)
     assert stats["markers"] == 1 and stats["rows"] == 600
     assert stats["remaining"] == 1
-    assert db.fetchval.call_args_list[1].args == (
-        "SELECT count(*) FROM feature_cvd_invalidations",
-    )
+    assert stats["oldest_day"] == DAY
+    assert stats["newest_day_remaining"] == 0
+    db.fetchrow.assert_awaited_once()
+    assert "min(day) AS oldest_day" in db.fetchrow.call_args.args[0]
+    assert "WHERE day=$1::timestamptz" in db.fetchrow.call_args.args[0]
 
 
 def test_sql_preserves_nulls_float_order_and_changed_only_revisions():
@@ -166,10 +171,11 @@ def test_cvd_default_limits_are_time_and_300_markers():
     assert settings.feature_cvd_markers_per_tick == 300
 
 
-def queue_runtime(rows, fetchval):
+def queue_runtime(rows, fetchval, backlog=None):
     db = SimpleNamespace(
         fetch=AsyncMock(return_value=rows),
         fetchval=AsyncMock(side_effect=fetchval),
+        fetchrow=AsyncMock(return_value=backlog),
         execute=AsyncMock(return_value="DELETE 1"),
     )
     context = AsyncMock()
@@ -184,7 +190,7 @@ def queue_runtime(rows, fetchval):
     return runtime, db
 
 
-async def test_budget_stops_before_next_marker_and_counts_remaining_once(monkeypatch):
+async def test_budget_stops_before_next_marker_without_diagnostics(monkeypatch):
     from backend.features import runtime as module
 
     clock = [0.0]
@@ -200,27 +206,29 @@ async def test_budget_stops_before_next_marker_and_counts_remaining_once(monkeyp
     ]
 
     async def fetchval(sql, *args):
-        if sql.startswith("SELECT count(*)"):
-            return 2
-        clock[0] = 5.0  # First marker consumed the complete processing budget.
+        clock[0] = 5.0  # One marker consumed the entire processing budget.
         return 600
 
     runtime, db = queue_runtime(rows, fetchval)
     stats = dict(markers=0, rows=0, seconds=0.0)
     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, stats)
-    assert stats == dict(markers=1, rows=600, seconds=5.0, remaining=2)
+    assert stats == dict(
+        markers=1,
+        rows=600,
+        seconds=5.0,
+        remaining=None,
+        oldest_day=None,
+        newest_day_remaining=None,
+    )
     assert db.execute.await_count == 1
-    assert db.fetchval.await_count == 2  # One UPDATE and one remaining count.
-    assert "ORDER BY day,from_minute,symbol LIMIT $2" in db.fetch.call_args.args[0]
+    assert db.fetchval.await_count == 1
+    db.fetchrow.assert_not_awaited()
+    selection_sql = db.fetch.call_args.args[0]
+    assert "ORDER BY day DESC,from_minute,symbol LIMIT $2" in selection_sql
 
 
-async def test_timeout_does_not_ack_inflight_marker_and_counts_remaining():
-    calls = []
-
+async def test_timeout_does_not_ack_or_query_outside_budget():
     async def fetchval(sql, *args):
-        calls.append(sql)
-        if sql.startswith("SELECT count(*)"):
-            return 3
         raise TimeoutError("CVD statement exceeded its phase budget")
 
     rows = [
@@ -235,8 +243,28 @@ async def test_timeout_does_not_ack_inflight_marker_and_counts_remaining():
     stats = dict(markers=0, rows=0, seconds=0.0)
     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, stats)
     db.execute.assert_not_awaited()
-    assert stats["markers"] == 0 and stats["remaining"] == 3
-    assert len(calls) == 2
+    db.fetchrow.assert_not_awaited()
+    assert db.fetchval.await_count == 1
+    assert stats["markers"] == 0
+    assert stats["remaining"] is None
+    assert stats["oldest_day"] is None
+    assert stats["newest_day_remaining"] is None
+
+
+async def test_count_timeout_leaves_all_diagnostic_fields_unknown():
+    rows = [
+        dict(symbol="BTC-USDT-SWAP", day=DAY, from_minute=DAY, generation=0),
+    ]
+    runtime, db = queue_runtime(rows, [1])
+    db.fetchrow.side_effect = TimeoutError("Count query used remaining budget")
+    stats = dict(markers=0, rows=0, seconds=0.0)
+    await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, stats)
+    assert stats["markers"] == 1 and stats["rows"] == 1
+    db.execute.assert_awaited_once()
+    db.fetchrow.assert_awaited_once()
+    assert stats["remaining"] is None
+    assert stats["oldest_day"] is None
+    assert stats["newest_day_remaining"] is None
 
 
 async def test_empty_queue_does_not_count_or_read_sources():
@@ -244,6 +272,7 @@ async def test_empty_queue_does_not_count_or_read_sources():
     stats = dict(markers=0, rows=0, seconds=0.0)
     await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, stats)
     db.fetchval.assert_not_awaited()
+    db.fetchrow.assert_not_awaited()
     runtime.calculator.rollup_ready_from.assert_not_awaited()
     assert stats["remaining"] is None
 
@@ -264,12 +293,79 @@ async def test_cap_handles_300_candidates_in_one_tick_when_budget_allows(monkeyp
     ]
 
     async def fetchval(sql, *args):
-        return 1 if sql.startswith("SELECT count(*)") else 0
+        return 0
 
-    runtime, db = queue_runtime(rows, fetchval)
+    runtime, db = queue_runtime(
+        rows,
+        fetchval,
+        backlog=dict(remaining=1, oldest_day=DAY, newest_day_remaining=0),
+    )
     stats = dict(markers=0, rows=0, seconds=0.0)
     await runtime._refresh_cvd_queue({row["symbol"]: 1 for row in rows}, stats)
     assert db.fetch.call_args.args[2] == 300
     assert stats["markers"] == 300 and stats["remaining"] == 1
     assert db.execute.await_count == 300
-    assert db.fetchval.await_count == 301
+    assert db.fetchval.await_count == 300
+    db.fetchrow.assert_awaited_once()
+
+
+async def test_newer_day_drains_before_old_day(monkeypatch):
+    from backend.features import runtime as module
+
+    today = DAY + timedelta(days=1)
+    monkeypatch.setattr(module, "monotonic", lambda: 0.0)
+    monkeypatch.setattr(
+        module, "datetime", SimpleNamespace(now=lambda tz: today + timedelta(hours=1))
+    )
+    pending = [
+        dict(symbol="BTC-USDT-SWAP", day=DAY, from_minute=DAY, generation=0),
+        dict(symbol="BTC-USDT-SWAP", day=today, from_minute=today, generation=0),
+    ]
+    processed = []
+
+    async def refresh(sql, symbol, day, *args):
+        processed.append(day)
+        return 1
+
+    runtime, db = queue_runtime([], refresh)
+    runtime.settings.feature_cvd_markers_per_tick = 1
+
+    async def select(sql, catalog, cap):
+        assert "ORDER BY day DESC,from_minute,symbol" in sql
+        return sorted(
+            pending,
+            key=lambda row: (
+                -row["day"].timestamp(),
+                row["from_minute"],
+                row["symbol"],
+            ),
+        )[:cap]
+
+    async def acknowledge(sql, symbol, day, generation):
+        pending[:] = [row for row in pending if row["day"] != day]
+        return "DELETE 1"
+
+    async def backlog(sql, utc_day):
+        assert utc_day == today
+        return dict(
+            remaining=len(pending),
+            oldest_day=min((row["day"] for row in pending), default=None),
+            newest_day_remaining=sum(row["day"] == utc_day for row in pending),
+        )
+
+    db.fetch.side_effect = select
+    db.execute.side_effect = acknowledge
+    db.fetchrow.side_effect = backlog
+    first = dict(markers=0, rows=0, seconds=0.0)
+    await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, first)
+    assert processed == [today]
+    assert [row["day"] for row in pending] == [DAY]
+    assert first["oldest_day"] == DAY
+    assert first["newest_day_remaining"] == 0
+    second = dict(markers=0, rows=0, seconds=0.0)
+    await runtime._refresh_cvd_queue({"BTC-USDT-SWAP": 1}, second)
+    assert processed == [today, DAY]
+    assert not pending
+    assert second["remaining"] == 0
+    assert second["oldest_day"] is None
+    assert db.fetchrow.await_count == 2

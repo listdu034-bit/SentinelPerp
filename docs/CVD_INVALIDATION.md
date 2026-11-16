@@ -1,7 +1,10 @@
-# 迟到成交的CVD列修订（代码阶段，未验证、未部署）
+# 迟到成交的CVD列修订（已部署，2026-11-16）
 
-本轮只写代码与测试代码；未运行任何测试（包括纯单元）、数据库、Docker、
-依赖安装或生产操作。审查与实际验证由用户后续安排。
+部署基线为 main 0592063：API 于 05:27 UTC、collector 于 05:30 UTC 部署。
+既有实现已通过 GitHub CI：全量 0 失败、0 跳过，CVD 重测 6/6 通过。
+部署时间与 CI 结论依据本次任务说明；未在本机访问生产核验。
+本次“当天优先”调度补丁仅写代码和测试代码，尚未部署、未在本机运行任何测试、
+构建或 Docker；新增用例等待下一轮 CI。
 
 ## 第一步：依赖审计
 
@@ -43,9 +46,11 @@ feature_cvd_invalidations主键(symbol,day)，含UTC day、from_minute、generat
 队列与整行失效在来源事务内一起提交。
 
 FEATURE_CVD_TICK_BUDGET_SECONDS默认5秒，FEATURE_CVD_MARKERS_PER_TICK默认300、上限300。
-按day,from_minute,symbol优先最老的；达到任一处理预算即停止，剩余标记下tick继续。
-处理预算含取连接/查候选；超时取消在途SQL，不确认该标记，随后继续整行阶段。
-5秒为处理预算；取消收尾及下述count查询开销另计入实际CVD阶段耗时。
+按 `ORDER BY day DESC, from_minute, symbol` 优先最新 UTC 日；同日从最早分钟开始。
+历史 trade repair 会持续重生旧日标记，原来的日期升序可让当天标记完全饥饿。
+新顺序先消化最新日，再用剩余预算处理旧日；达到任一预算即停止，下 tick 继续。
+5 秒预算包含取连接、查候选、UPDATE/确认以及下述队列计数，计数不在预算外补跑。
+超时取消在途 SQL，不确认该标记，随后继续整行阶段；取消/连接释放收尾仍计入实际耗时。
 处理顺序为CVD阶段，然后现有hole/final/basis/dirty full-row计算。
 每标记一条UPDATE语句：目标行→同源NUMERIC分钟数值→日内前缀→float8转换→乘float大小。
 不累加已舍入USD delta，不在Python逐行计算CVD。
@@ -54,9 +59,13 @@ MISSING/UNKNOWN无成交分钟写成零；ZERO分钟保留当日运行值。
 仅IS DISTINCT FROM的CVD写入，并revision_count+1；is_final及其他列不动。
 读源只到最后一个目标分钟的end，固定UTC 24h边界，不受session DST日长影响。
 
-日志feature_tick_summary追加cvd_markers、cvd_rows、cvd_duration_seconds、cvd_remaining。
-仅当取到非空候选批时，在处理/超时之后额外做一条count查询，记录全队列剩余数；
-空候选不计数、cvd_remaining记None（未测量），不虚报全队列为零。
+日志 feature_tick_summary 包含 cvd_markers、cvd_rows、cvd_duration_seconds、
+cvd_remaining，并新增 cvd_oldest_day、cvd_newest_day_remaining。
+仅当取到非空候选且仍有剩余预算时，用同一条聚合查询读取全队列剩余数、最旧 UTC 日，
+以及当天剩余标记数；“当天”固定为 CVD 阶段开始时的 UTC 日，不是剩余队列的最大日期。
+连接、查询及结果接收都在同一 5 秒 deadline 内；预算耗尽、查询超时或未测量时，
+三个诊断值保持 None，不编造 0。只有计数查询完成才可报告已知的 0；队列排空时
+remaining=0、newest_day_remaining=0、oldest_day=None。空候选仍不额外扫描全队列。
 更新失败或取消不会确认标记；UPDATE成功但DELETE前取消，重试的未变化行不会重复加revision。
 删除严格匹配读取的generation，新的来源提交不能丢失。
 
@@ -89,7 +98,7 @@ min合并仍是旧first=m；裸head CAS会把新失效吞掉。
 尾部仅延长的合并保留进度；重叠到潜在已完成前缀、同head重入或降低head均阻止确认。
 旧feature_invalidations行不迁移、不清空、不改写；新围栏仅用于以后合并。
 
-## 部署与回退（仅说明，未经执行）
+## 部署顺序与回退要求
 
 1. 先运行migrate_cvd_invalidation.sql（init_db已镜像）；不扫描历史或重写积压。
 2. **先替换API，再替换collector。** 所有旧API feature worker须先停止：
@@ -103,9 +112,9 @@ min合并仍是旧first=m；裸head CAS会把新失效吞掉。
    rollback在队列非空时明确拒绝，不静默丢弃待修订CVD。
    不改写既有feature_invalidations。
 
-## 待排期验证
+## 已完成的基线 CI 验证
 
-已写但未运行：单元的分钟范围/UTC合并/SQL与确认契约；
+既有 CI 已覆盖：单元的分钟范围/UTC合并/SQL与确认契约；
 DB的跨日随机raw/rollup等价、NULL/ZERO、逐列对照、修订计数实际写入语义、
 CVD与m整行之间新增成交、代际/尾部/重叠/rewind，以及一笔迟到成交600后继分钟
 只有1次整行计算+1条CVD UPDATE。
@@ -120,4 +129,15 @@ CVD与m整行之间新增成交、代际/尾部/重叠/rewind，以及一笔迟�
 继续要求 601 行 CVD/修订/finality 全部正确；失败时报告前 5 行的时间、实际/预期
 CVD 与 revision_count。本次没有修改 CVD 数值顺序、NULL 规则或修订更新逻辑。
 DDL 用例重复使用的日期参数也显式转换为 timestamptz，消除 interval 重载推断歧义。
-以上为源码判断，尚未在本机执行测试；等待下一轮 GitHub CI 验证。
+上述夹具修正已通过后续 GitHub CI；未在本机执行测试。
+
+
+## 当天优先补丁的新增测试代码（待 CI）
+
+- 单元：两日共存时最新日先处理；限额为 1 时旧日等最新日排空后才处理；同一条
+  诊断快照能区分“旧日仍有积压、当天已知为零”和未测量。
+- 单元：首个 UPDATE 用完预算时不启动 count；在途 UPDATE 超时不确认、不补查；
+  count 超时后三个诊断字段均 None，已有处理进度保留。300 标记上限不变。
+- 集成：两个已结束 UTC 日共存，每 tick 前持续重生旧日标记，限制一 tick 一个标记，
+  使用真实 feature_tick 验证新日两条标记在两 tick 内排空，之后旧日才获处理。
+  用已结束的日避免测试恰在 UTC 午夜运行时引入未来/未闭合分钟。

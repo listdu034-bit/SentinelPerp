@@ -363,3 +363,63 @@ async def test_migration_idempotence_utc_constraint_and_lossless_rollback(cvd_db
     await pool.execute(rollback)
     await pool.execute(migration)
     assert await pool.fetchval("SELECT count(*) FROM feature_cvd_invalidations") == 0
+
+
+async def test_regenerating_old_day_cannot_starve_new_day(cvd_db):
+    pool, writer, settings, new_day = cvd_db
+    # Two closed UTC days avoid depending on the test's wall-clock minute.
+    # Limit to one marker per tick to model a nearly exhausted processing budget.
+    old_day = new_day - timedelta(days=2)
+    settings.feature_cvd_markers_per_tick = 1
+    current_symbols = ["CVDPRIOA-USDT-SWAP", "CVDPRIOB-USDT-SWAP"]
+    old_symbol = "CVDPRIOOLD-USDT-SWAP"
+    catalog = dict.fromkeys([*current_symbols, old_symbol], 1)
+    points = [(symbol, new_day) for symbol in current_symbols]
+    points.append((old_symbol, old_day))
+    for symbol, day in points:
+        stamp = day + timedelta(minutes=5)
+        await pool.execute(
+            "INSERT INTO candles(time,symbol,receipt_timestamp,interval,"
+            "open,high,low,close,volume) VALUES($1,$2,$1,'1m',100,100,100,100,0)",
+            stamp,
+            symbol,
+        )
+        await pool.execute(
+            "INSERT INTO market_features_1m(time,symbol,coverage,quality,"
+            "age_seconds,source_flags,cvd,trade_status,is_final,revision_count) "
+            "VALUES($1,$2,1,1,0,31,0,'ZERO',true,0)",
+            stamp,
+            symbol,
+        )
+    for symbol in current_symbols:
+        await pool.execute(
+            "INSERT INTO feature_cvd_invalidations(symbol,day,from_minute) "
+            "VALUES($1,$2::timestamptz,$2::timestamptz+interval '5 minutes')",
+            symbol,
+            new_day,
+        )
+    runtime = runtime_for(pool, settings, catalog)
+    regenerate = (
+        "INSERT INTO feature_cvd_invalidations(symbol,day,from_minute) "
+        "VALUES($1,$2::timestamptz,$2::timestamptz+interval '5 minutes') "
+        "ON CONFLICT(symbol,day) DO UPDATE SET "
+        "generation=feature_cvd_invalidations.generation+1"
+    )
+    for tick in range(len(current_symbols)):
+        # Historical repair keeps the old work dirty before every tick.
+        await pool.execute(regenerate, old_symbol, old_day)
+        await runtime.feature_tick()
+        pending_new = await pool.fetchval(
+            "SELECT count(*) FROM feature_cvd_invalidations WHERE day=$1",
+            new_day,
+        )
+        pending_old = await pool.fetchval(
+            "SELECT count(*) FROM feature_cvd_invalidations WHERE day=$1",
+            old_day,
+        )
+        assert pending_new == len(current_symbols) - tick - 1
+        assert pending_old == 1
+    # Once newer work is gone, the same consumer spends its next tick on old work.
+    await pool.execute(regenerate, old_symbol, old_day)
+    await runtime.feature_tick()
+    assert await queues_empty(pool)

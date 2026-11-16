@@ -177,24 +177,27 @@ class M2Runtime:
         return self.basis_backlog
 
     async def _refresh_cvd_queue(self, catalog, stats):
-        """Budget the CVD phase inside the existing global feature-job lock."""
+        """Drain newest UTC days first; diagnostics share the processing budget."""
         began = monotonic()
         deadline = began + self.settings.feature_cvd_tick_budget_seconds
-        markers = []
-        stats["remaining"] = None  # No count query means unknown, not an invented zero.
+        today = datetime.now(timezone.utc).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        # No completed snapshot means unknown, including after a budget timeout.
+        stats["remaining"] = None
+        stats["oldest_day"] = None
+        stats["newest_day_remaining"] = None
         try:
             try:
-                # Include connection acquisition and selection in the processing
-                # budget. Cancel an overlong UPDATE atomically; never ack it.
-                async with asyncio.timeout(
-                    self.settings.feature_cvd_tick_budget_seconds
-                ):
+                # Include acquisition, selection, UPDATEs and the count query.
+                # Cancel an overlong UPDATE atomically; never ack it.
+                async with asyncio.timeout(max(0.0, deadline - monotonic())):
                     async with self.pool.acquire() as db:
                         markers = await db.fetch(
                             "SELECT symbol,day,from_minute,generation "
                             "FROM feature_cvd_invalidations "
                             "WHERE symbol=ANY($1::text[]) "
-                            "ORDER BY day,from_minute,symbol LIMIT $2",
+                            "ORDER BY day DESC,from_minute,symbol LIMIT $2",
                             list(catalog),
                             self.settings.feature_cvd_markers_per_tick,
                         )
@@ -207,7 +210,7 @@ class M2Runtime:
                                     "A positive linear contract size is required"
                                 )
                             # Read readiness before the UPDATE snapshot, as in
-                            # calculate(). The source transaction publishes both.
+                            # calculate(). Source ingestion publishes both.
                             ready = await self.calculator.rollup_ready_from(db)
                             use_rollup = ready is not None and row["day"] >= ready
                             changed = await db.fetchval(
@@ -227,29 +230,43 @@ class M2Runtime:
                                 row["day"],
                                 row["generation"],
                             )
+                        if markers and monotonic() < deadline:
+                            # One queue-wide snapshot, inside the same deadline.
+                            # "Newest day" means today's UTC day, not the newest
+                            # historical day that happens to remain in the queue.
+                            backlog = await db.fetchrow(
+                                "SELECT count(*) AS remaining,min(day) AS oldest_day,"
+                                "count(*) FILTER (WHERE day=$1::timestamptz) "
+                                "AS newest_day_remaining "
+                                "FROM feature_cvd_invalidations",
+                                today,
+                            )
+                            if monotonic() < deadline:
+                                stats["remaining"] = backlog["remaining"]
+                                stats["oldest_day"] = backlog["oldest_day"]
+                                stats["newest_day_remaining"] = backlog[
+                                    "newest_day_remaining"
+                                ]
             except TimeoutError:
-                # Remaining markers stay durable. If UPDATE committed just
-                # before timeout but DELETE did not, changed-only retry is safe.
+                # Leave in-flight work durable. No extra query after timeout;
+                # completed UPDATE+ack progress still counts, diagnostics don't.
                 pass
         finally:
-            try:
-                if markers:
-                    # One total-queue count, only for a nonempty selected batch.
-                    # Do it after cancellation cleanup; it is diagnostic
-                    # overhead outside the UPDATE processing budget.
-                    async with self.pool.acquire() as db:
-                        stats["remaining"] = await db.fetchval(
-                            "SELECT count(*) FROM feature_cvd_invalidations"
-                        )
-            finally:
-                stats["seconds"] += monotonic() - began
+            stats["seconds"] += monotonic() - began
 
     async def feature_tick(self):
         began = monotonic()
         completed = set()
         scheduled = 0
         exhausted = False
-        cvd_stats = dict(markers=0, rows=0, seconds=0.0, remaining=None)
+        cvd_stats = dict(
+            markers=0,
+            rows=0,
+            seconds=0.0,
+            remaining=None,
+            oldest_day=None,
+            newest_day_remaining=None,
+        )
 
         async def calculate():
             nonlocal scheduled
@@ -442,7 +459,8 @@ class M2Runtime:
                 "basis_queue_size=%s basis_oldest_pending_since=%s "
                 "basis_cleanup_deleted=%s basis_cleanup_no_feature=%s "
                 "basis_cleanup_not_in_catalog=%s cvd_markers=%d cvd_rows=%d "
-                "cvd_duration_seconds=%.3f cvd_remaining=%s",
+                "cvd_duration_seconds=%.3f cvd_remaining=%s "
+                "cvd_oldest_day=%s cvd_newest_day_remaining=%s",
                 monotonic() - began,
                 scheduled,
                 len(completed),
@@ -457,6 +475,8 @@ class M2Runtime:
                 cvd_stats["rows"],
                 cvd_stats["seconds"],
                 cvd_stats["remaining"],
+                cvd_stats["oldest_day"],
+                cvd_stats["newest_day_remaining"],
             )
 
     async def integrity_tick(self):
