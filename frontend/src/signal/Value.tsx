@@ -12,9 +12,6 @@ export function Value({ row, metric, scale = 0, heat = false, phone = false, foc
   const state = cellState(row, metric);
   return state.value !== undefined ? <span className={`sg-number sg-value ${state.tone ? `sg-${state.tone}` : ''}`} style={heat ? { backgroundColor: heatColor(state.value, scale, phone) } : undefined}>{state.text}</span> : <Tip reason={state.reason!}><span tabIndex={focusable ? 0 : -1} className={`sg-tag ${state.tone === 'warning' ? 'sg-tag-warning' : ''}`}>{state.text}</span></Tip>;
 }
-export function Unavailable({ reason = '24h/72h窗口和需第二步小时汇总，不代表0', focusable = true }: { reason?: string; focusable?: boolean }) {
-  return <Tip reason={reason}><span className="sg-muted" tabIndex={focusable ? 0 : -1}>—</span></Tip>;
-}
 export function FinalRing({ final }: { final: boolean }) {
   return final === false ? <Tip reason="该分钟尚未 final，数值可能修订"><span className="sg-final-ring" role="img" aria-label="该分钟尚未 final，数值可能修订" /></Tip> : null;
 }

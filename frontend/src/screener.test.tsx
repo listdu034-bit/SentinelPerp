@@ -124,3 +124,46 @@ it.each([
     expect((await screen.findByRole('tooltip')).textContent).toContain(reason);
   } finally { view.unmount(); cleanup(); }
 }, 15000);
+
+it.each(['24h', '72h'] as const)('exposes group metric contracts and reliable states for %s', window => {
+  const fields = metrics(window);
+  expect(fields).toHaveLength(9);
+  for (const [id, field, group] of [
+    ['volume', 'volume_usd', 'trade'], ['delta', 'delta_usd', 'trade'],
+    ['longLiq', 'long_liq_usd', 'liq'], ['shortLiq', 'short_liq_usd', 'liq'],
+  ]) {
+    const metric = fields.find(m => m.id === id)!;
+    expect(metric).toMatchObject({key:field+'_'+window, status:group+'_status_'+window, count:group+'_valid_minutes_'+window, window});
+    const data = {...row('A', 0), [metric.key]:null, [metric.status]:'INCOMPLETE', [metric.count!]:696};
+    expect(cellState(data, metric).text).toBe('不全 696/' + (window === '24h' ? 1440 : 4320));
+    expect(cellState({...data, [metric.status]:'MISSING', [metric.count!]:0}, metric).text).toBe('缺失');
+    expect(cellState({...data, [metric.key]:0, [metric.status]:'VALID', [metric.count!]:window==='24h'?1440:4320}, metric)).toMatchObject({text:'$0',tone:''});
+    expect(cellState(row('OLD-API', 0), metric)).toMatchObject({text:'—',reason:'响应未提供该字段或状态'});
+  }
+});
+it.each(['ascend','descend'] as const)('sorts 72h volume with all non-VALID rows last in %s', order => {
+  const metric = metrics('72h').find(m => m.id === 'volume')!;
+  const rows:CrossSectionRow[] = [
+    {...row('ZERO',0),volume_usd_72h:0,trade_status_72h:'VALID'},
+    {...row('FULL',0),volume_usd_72h:125,trade_status_72h:'VALID'},
+    {...row('PARTIAL',0),volume_usd_72h:1e9,trade_status_72h:'INCOMPLETE'},
+    {...row('MISSING',0),volume_usd_72h:null,trade_status_72h:'MISSING'},
+    row('ABSENT',0),
+  ];
+  expect(rows.sort((a,b)=>compareRows(a,b,metric,order)).map(r=>r.symbol)).toEqual(
+    [...(order==='ascend'?['ZERO','FULL']:['FULL','ZERO']),'ABSENT','MISSING','PARTIAL']
+  );
+  expect(summary(rows,'72h').volume).toEqual({count:2,value:125});
+  expect(summary([row('OLD-API',0)],'72h').volume).toEqual({count:0,value:undefined});
+});
+it.each(['24h','72h'] as const)('explains absent long-window fields from the old API for %s', async window => {
+  const {act,render,screen,cleanup} = await import('@testing-library/react');
+  const {Provider} = await import('@radix-ui/react-tooltip');
+  const {Value} = await import('./signal/Value');
+  const metric = metrics(window).find(m=>m.id==='volume')!;
+  const view=render(<Provider delayDuration={0}><Value row={row('OLD-API',0)} metric={metric}/></Provider>);
+  try {
+    act(()=>screen.getByText('—').focus());
+    expect((await screen.findByRole('tooltip')).textContent).toContain('响应未提供该字段或状态');
+  } finally {view.unmount();cleanup();}
+});

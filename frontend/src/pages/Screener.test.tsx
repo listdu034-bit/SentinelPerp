@@ -7,7 +7,7 @@ import MockAdapter from 'axios-mock-adapter';
 import { AxiosError } from 'axios';
 import { m2Http } from '../m2';
 import { mockRequest } from '../m2Mock';
-import type { CrossSectionRow } from '../screener';
+import { metrics, type CrossSectionRow } from '../screener';
 const state=vi.hoisted(()=>({data:[] as CrossSectionRow[],pending:false,error:null as unknown,calls:[] as unknown[][]}));
 vi.mock('../screener',async original=>({...await original<typeof import('../screener')>(),useCrossSection:(...args:unknown[])=>{state.calls.push(args);return {data:state.data,isPending:state.pending,isError:!!state.error,error:state.error,refetch:vi.fn()};}}));
 import Screener from './Screener';
@@ -112,15 +112,30 @@ it('limits phone rows to 60 and shows more in batches',async()=>{
   const list=screen.getByLabelText('市场截面列表');expect(symbols(list)).toHaveLength(60);
   fireEvent.click(screen.getByRole('button',{name:/显示更多/}));expect(symbols(list)).toHaveLength(120);
 });
-it.each(['24h','72h'])('omits table sums for %s and hides long sums even when rolling returns them',async window=>{
+it.each(['24h','72h'] as const)('shows long-window columns, old API missing cells and rolling sums for %s',async window=>{
   await show();fireEvent.click(screen.getByRole('radio',{name:window}));
-  const grid=screen.getByRole('grid');expect(within(grid).queryByRole('columnheader',{name:/成交额/})).toBeNull();
-  expect(screen.getAllByText('24h/72h 窗口和需第二步小时汇总').length).toBeGreaterThan(0);
+  const grid=screen.getByRole('grid');
+  expect(within(grid).getByRole('columnheader',{name:/成交额/})).toBeTruthy();
+  expect(within(grid).getByRole('columnheader',{name:/净流入/})).toBeTruthy();
+  expect(within(grid).getByRole('columnheader',{name:/多头清算/})).toBeTruthy();
+  const columns=within(grid).getAllByRole('columnheader');
+  const volumeIndex=columns.findIndex(column=>column.textContent?.includes('成交额'));
+  const first=grid.querySelector('[data-symbol="BTC-USDT-SWAP"]')! as HTMLElement;
+  expect(within(first).getAllByRole('gridcell')[volumeIndex].textContent).toBe('—');
   const matrix=await screen.findByRole('table');
-  const volume=within(matrix).getByRole('rowheader',{name:'成交额'}).closest('tr')!;
-  expect(volume.children[4].textContent).toBe('—');expect(volume.children[5].textContent).toBe('—');
-  const delta=within(matrix).getByRole('rowheader',{name:'净流入'}).closest('tr')!;
-  expect(delta.children[4].textContent).toBe('—');expect(delta.children[5].textContent).toBe('—');
+  for(const [id,label] of [['volume','成交额'],['delta','净流入']]){
+    const cells=within(matrix).getByRole('rowheader',{name:label}).closest('tr')!.children;
+    for(const [w,index,n] of [['24h',4,1440],['72h',5,4320]] as const){
+      const field=metrics(w).find(metric=>metric.id===id)!;
+      await waitFor(()=>expect(cells[index].textContent).toBe(field.format(n*1931)));
+    }
+  }
+  for(const [id,label] of [['longLiq','多头清算'],['shortLiq','空头清算']]){
+    const field=metrics(window).find(metric=>metric.id===id)!;
+    const line=screen.getByText(label+' · '+window).parentElement!;
+    expect(line.textContent).toContain(field.format((window==='24h'?1440:4320)*1931));
+  }
+  expect(screen.getByLabelText('市场脉搏').textContent).not.toContain('NaN');
 });
 it('does not refetch the cached rolling point when only the window changes',async()=>{
   await show();await screen.findByText('84.6');expect(mock.history.get).toHaveLength(1);

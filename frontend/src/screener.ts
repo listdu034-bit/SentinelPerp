@@ -30,7 +30,10 @@ export function metrics(w: FocusWindow): Metric[] {
     { id: 'acceleration', title: 'OI 加速度 24h', key: 'oi_acceleration_24h', status: 'oi_acceleration_24h_status', format: v => `${v >= 0 ? '+' : ''}${v.toFixed(2)} pp`, signed: true, window: '24h' },
     endpoint('bid', '买深度 10bps', 'bid_depth_10bps_change_pct', false, true),
     endpoint('ask', '卖深度 10bps', 'ask_depth_10bps_change_pct', false, true),
-    ...(minutes[w] <= 360 ? [group('volume', '成交额', 'volume_usd', 'trade'), group('delta', '净流入', 'delta_usd', 'trade', true), group('longLiq', '多头清算', 'long_liq_usd', 'liq', false, true), group('shortLiq', '空头清算', 'short_liq_usd', 'liq', false, true)] : []),
+    group('volume', '成交额', 'volume_usd', 'trade'),
+    group('delta', '净流入', 'delta_usd', 'trade', true),
+    group('longLiq', '多头清算', 'long_liq_usd', 'liq', false, true),
+    group('shortLiq', '空头清算', 'short_liq_usd', 'liq', false, true),
   ];
 }
 export function validValue(row: CrossSectionRow, metric: Metric): number | undefined {

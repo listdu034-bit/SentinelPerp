@@ -10,13 +10,12 @@ import { Inspector } from '../signal/Inspector';
 import { Pulse } from '../signal/Pulse';
 import { TimeControl, Windows, SortControl } from '../signal/Controls';
 import { SignalTable, type Sort } from '../signal/Table';
-import { Icon, SymbolLink, Value, Unavailable } from '../signal/Value';
+import { Icon, SymbolLink, Value } from '../signal/Value';
 import { localMinute } from '../signal/data';
 import { layoutForWidth, useContainerWidth } from '../signal/layout';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 
-export const unavailableSums = '24h/72h 成交与清算窗口和需第二步小时汇总，暂不提供';
 export default function Screener() {
   const { containerRef, width } = useContainerWidth();
   const layout = width === null ? 'measuring' : layoutForWidth(width);
@@ -60,7 +59,7 @@ export default function Screener() {
         <div className="sg-workspace">
           {phone ? <section className="sg-cards" aria-label="市场截面列表">{rows.slice(0, limit).map(row => <article className="sg-card" key={row.symbol} data-symbol={row.symbol} onClick={() => choose(row)}>
             <div className="sg-card-main"><SymbolLink row={row} /><span className="sg-card-price"><Value row={row} metric={fields[0]} heat phone scale={scales.price} /></span></div>
-            <button className="sg-card-grid" aria-label={`查看 ${row.symbol} 合约透视`}>{[['oi', 'OI'], ['acceleration', '加速度'], ['volume', '成交'], ['delta', '净流入']].map(([id, label]) => { const metric = fields.find(metric => metric.id === id); return <span key={id}><small>{label}</small>{metric ? <Value row={row} metric={metric} focusable={false} /> : <Unavailable focusable={false} />}</span>; })}</button>
+            <button className="sg-card-grid" aria-label={`查看 ${row.symbol} 合约透视`}>{[['oi', 'OI'], ['acceleration', '加速度'], ['volume', '成交'], ['delta', '净流入']].map(([id, label]) => { const metric = fields.find(metric => metric.id === id)!; return <span key={id}><small>{label}</small><Value row={row} metric={metric} focusable={false} /></span>; })}</button>
           </article>)}{!rows.length && <div className="sg-panel sg-empty">该分钟没有特征数据</div>}{rows.length > limit && <button className="sg-button sg-more" onClick={() => setLimit(value => value + 60)}>显示更多（剩余 {rows.length - limit}）</button>}<p className="sg-list-note">按{sortMetric.title}{sort.order === 'descend' ? '降' : '升'}序 · {Math.min(limit, rows.length)}/{all.length} · 非有效值始终排在末尾</p></section> : <SignalTable rows={rows} window={focus} priority={layout === 'priority'} selected={selected?.symbol} onSelect={choose} onEnter={row => inline ? openMarket(row) : choose(row)} sort={sort} onSort={setSort} scales={scales} total={all.length} />}
           {inline && selected && pointTime && <aside className="sg-panel sg-inspector-panel"><Inspector selected={selected} time={pointTime} window={focus} /></aside>}
         </div>

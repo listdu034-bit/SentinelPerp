@@ -55,3 +55,12 @@ it('uses the exact flexible column minima and explicit container bands',()=>{
   expect(layoutForWidth(1039.9)).toBe('priority');expect(layoutForWidth(1040)).toBe('full');
   expect(layoutForWidth(699.9)).toBe('phone');expect(layoutForWidth(700)).toBe('priority');
 });
+
+it('keeps every long-window metric in the same flexible column layout',()=>{
+  for(const window of ['24h','72h'] as const){
+    const fields=metrics(window);
+    expect(fields.map(field=>field.id)).toEqual(['price','oi','acceleration','bid','ask','volume','delta','longLiq','shortLiq']);
+    expect(tableGrid(['rank','symbol',...fields.map(field=>field.id)]).minWidth).toBe(1010);
+    expect(tableGrid(['rank','symbol',...fields.filter(field=>!field.hidden).map(field=>field.id)]).minWidth).toBe(658);
+  }
+});

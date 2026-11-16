@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
 import { errorMessage } from '../api';
-import { focusWindows, metrics, minutes, validValue, type CrossSectionRow, type FocusWindow, type Metric } from '../screener';
+import { focusWindows, metrics, validValue, type CrossSectionRow, type FocusWindow, type Metric } from '../screener';
 import { useRollingPoint } from './data';
-import { SymbolLink, Unavailable, Value } from './Value';
+import { SymbolLink, Value } from './Value';
 
 export const fundingMetric: Metric = { id: 'funding', title: '资金费率 7d 分位', key: 'funding_percentile_7d', status: 'funding_percentile_7d_status', window: '24h', format: value => value.toFixed(1) };
 export function Inspector({ selected, time, window }: { selected: CrossSectionRow; time: string; window: FocusWindow }) {
@@ -18,19 +18,18 @@ export function Inspector({ selected, time, window }: { selected: CrossSectionRo
           const values = focusWindows.flatMap(w => { const metric = metrics(w).find(m => m.id === id); const value = metric && validValue(point, metric); return value === undefined ? [] : [Math.abs(value)]; }).sort((a, b) => a - b);
           const scale = values[Math.max(0, Math.ceil(values.length * .95) - 1)] ?? 0;
           return <tr role="row" key={id}><th role="rowheader" scope="row">{label}</th>{focusWindows.map(w => {
-            const metric = metrics(w).find(m => m.id === id);
-            return <td role="cell" key={w}>{!metric || (['volume', 'delta'].includes(id) && minutes[w] > 360) ? <Unavailable /> : <Value row={point} metric={metric} heat={!!metric.signed} scale={scale} />}</td>;
+            const metric = metrics(w).find(m => m.id === id)!;
+            return <td role="cell" key={w}><Value row={point} metric={metric} heat={!!metric.signed} scale={scale} /></td>;
           })}</tr>;
         })}
       </tbody></table></div>
       <div className="sg-inspector-extra">
         {[['longLiq', '多头清算'], ['shortLiq', '空头清算']].map(([id, label]) => {
-          const metric = metrics(window).find(metric => metric.id === id);
-          return <div key={id}><span>{label} · {window}</span>{metric ? <Value row={point} metric={metric} /> : <Unavailable />}</div>;
+          const metric = metrics(window).find(metric => metric.id === id)!;
+          return <div key={id}><span>{label} · {window}</span><Value row={point} metric={metric} /></div>;
         })}
         <div><span>OI 加速度 · 24h</span><Value row={point} metric={metrics('24h').find(m => m.id === 'acceleration')!} /></div><div><span>资金费率 7d 分位</span><Value row={point} metric={fundingMetric} /></div></div>
     </> : <p className="sg-muted">该分钟没有特征数据</p>}
-    <p className="sg-inspector-note">24h / 72h 成交与清算窗口和需第二步小时汇总，以 — 表示，不代表 0。</p>
     <Link className="sg-button sg-open-market" to={`/markets/${encodeURIComponent(selected.symbol)}`}>打开合约详情 →</Link>
   </section>;
 }

@@ -53,6 +53,6 @@ export function SignalTable({ rows, window, priority, selected, onSelect, onEnte
       </div>
       {!rows.length && <div className="sg-empty">该分钟没有特征数据</div>}
     </div>
-    <footer className="sg-table-footer"><div className="sg-legend"><span className="sg-tag">缺失</span><span className="sg-tag">不全 n/W</span><span className="sg-tag sg-tag-warning">过期</span><span className="sg-tag sg-tag-warning">无效</span><span className="sg-tag sg-tag-warning">基期0</span><span>非有效值不参与排序与统计，始终排在末尾</span><span className="sg-ring-legend"><FinalRing final={false} />尚未 final</span></div><div className="sg-table-count">按{metrics(window).find(m => m.id === sort.id)?.title}{sort.order === 'descend' ? '降' : '升'}序 · {rows.length}/{total}</div>{['24h', '72h'].includes(window) && <p>24h/72h 窗口和需第二步小时汇总</p>}</footer>
+    <footer className="sg-table-footer"><div className="sg-legend"><span className="sg-tag">缺失</span><span className="sg-tag">不全 n/W</span><span className="sg-tag sg-tag-warning">过期</span><span className="sg-tag sg-tag-warning">无效</span><span className="sg-tag sg-tag-warning">基期0</span><span>非有效值不参与排序与统计，始终排在末尾</span><span className="sg-ring-legend"><FinalRing final={false} />尚未 final</span></div><div className="sg-table-count">按{metrics(window).find(m => m.id === sort.id)?.title}{sort.order === 'descend' ? '降' : '升'}序 · {rows.length}/{total}</div></footer>
   </section>;
 }
