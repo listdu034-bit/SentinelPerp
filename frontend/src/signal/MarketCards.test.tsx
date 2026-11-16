@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cellState, focusWindows, metrics, type CrossSectionRow } from '../screener';
@@ -30,8 +30,10 @@ it('compact liquidation fractions appear on long only; phone uses eight rows and
   query.point=point;
   const view=render(<Tooltip.Provider><RollingCard symbol={base.symbol} time={base.time} phone/></Tooltip.Provider>);
   expect(view.container.querySelectorAll('.mk-window-list>div')).toHaveLength(8);
-  const controls=screen.getByRole('group',{name:'滚动窗口选择'});
-  for(const w of focusWindows) expect(within(controls).getByText(w)).toBeTruthy();
+  const controls=screen.getByRole('radiogroup',{name:'滚动窗口选择'});
+  for(const w of focusWindows) expect(within(controls).getByRole('radio',{name:w})).toBeTruthy();
+  fireEvent.click(within(controls).getByRole('radio',{name:'72h'}));
+  expect(within(controls).getByRole('radio',{name:'72h'}).getAttribute('aria-checked')).toBe('true');
   expect(screen.queryByRole('table')).toBeNull();
 });
 it('explains absence of a recent final instead of rendering a matrix',()=>{

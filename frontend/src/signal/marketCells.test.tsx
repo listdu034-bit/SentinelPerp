@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { afterEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { MarketCell } from './marketCells';
 import type { MinuteRow } from './marketData';
+// Radix measures tooltip content. jsdom supplies no ResizeObserver.
+beforeAll(()=>{
+  vi.stubGlobal('ResizeObserver',class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+});
+afterAll(()=>vi.unstubAllGlobals());
 const row:MinuteRow={symbol:'BTC-USDT-SWAP',time:'2026-11-14T12:00:00Z',is_final:true,volume_usd:120,delta_usd:-20,trade_status:'VALID',oi_status:'VALID',oi:999,liq_status:'OBSERVED',long_liq_usd:12,short_liq_usd:0};
 const show=(field:string,changes:Partial<MinuteRow>={})=>render(<Tooltip.Provider delayDuration={0}><MarketCell row={{...row,...changes}} field={field}/></Tooltip.Provider>);
 afterEach(cleanup);
