@@ -1,0 +1,147 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Screener.test.tsx[2m > [22m[2mrenders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 4751[2mms[22m[39m
+   [33m[2m✓[22m[39m renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse [33m 419[2mms[22m[39m
+   [33m[2m✓[22m[39m sorts via headers, keeping invalid rows last in both directions [33m 396[2mms[22m[39m
+   [33m[2m✓[22m[39m shows tablet priorities and opens hidden fields in the inspector sheet [33m 315[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[33m 2420[2mms[22m[39m
+   [33m[2m✓[22m[39m submits an analysis with the selected symbol and timeframe [33m 383[2mms[22m[39m
+   [33m[2m✓[22m[39m loads backend stages and saves only supported case fields [33m 471[2mms[22m[39m
+   [33m[2m✓[22m[39m filters opportunities and loads detail and similar cases [33m 313[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /status with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /rankings with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /quality with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mputs the screener first in the market group and uses its header title
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+ [32m✓[39m src/App.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 34037[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects anonymous protected routes to login without requesting session [33m 336[2mms[22m[39m
+   [33m[2m✓[22m[39m restores a session and clears the token after logout [33m 1282[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /status with API contract fixtures [33m 880[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /rankings with API contract fixtures [33m 2108[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /markets/BTC-USDT-SWAP with API contract fixtures [33m 305[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /quality with API contract fixtures [33m 378[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /login and opens a protected page [33m 1357[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /quality?window=24h and opens a protected page [33m 1310[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (200) [33m 1094[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (503) [33m 1140[2mms[22m[39m
+   [33m[2m✓[22m[39m rejects an HTML login response instead of silently staying on login [33m 806[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 11942[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 4633[2mms[22m[39m
+   [33m[2m✓[22m[39m puts the screener first in the market group and uses its header title [33m 1059[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 5406[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 466[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 91[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 16982[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 12832[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 4147[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2mrenders six primary entries, system active state, and keyboard navigation for three routes
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 245[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 115[2mms[22m[39m
+ [32m✓[39m src/pages/Presentation.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 824[2mms[22m[39m
+   [33m[2m✓[22m[39m shows missing score, translated streams and human storage, hides an empty time column [33m 457[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 241[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 69[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 98[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 76[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 87[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/pages/Rankings.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 4[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m22 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (23)[39m
+[2m      Tests [22m [1m[32m132 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (135)[39m
+[2m   Start at [22m 14:38:23
+[2m   Duration [22m 86.82s[2m (transform 1.33s, setup 0ms, import 17.95s, tests 60.60s, environment 5.62s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
