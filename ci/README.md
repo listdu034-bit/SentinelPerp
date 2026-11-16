@@ -162,3 +162,12 @@ ls-old-api-provenance.json 同时记录镜像、源码提交和迁移引入提�
 api_image 使用实际镜像名，并记录 api_image_source_commit。镜像构建失败不阻断其余
 可执行测试，相关兼容验证会给出缺少镜像变量的明确失败。
 本机仅写入并提交这些代码，没有构建镜像、运行测试或推送。
+
+## 第二轮截图修正与证据
+
+源码核对见 [SCREENSHOT_AUDIT.md](SCREENSHOT_AUDIT.md)。各宽度独立 try/finally，
+失败保存 failure-<width>.png / .html / .json（console、pageerror、unexpected、
+请求/响应、最后 URL 和会话是否存在），继续尝试其他宽度后以失败退出。
+collect_results 允许 .html，让仅使用 Git 的用户也能拿到 DOM 证据。
+认证夹具 expiry 改为固定时钟后一小时；直接访问源码中的 /screener，并等待认证响应、
+页面容器和 BTC 行就绪。CI 构建显式固定 V1/M2/WS 基础地址，不修改产品代码。

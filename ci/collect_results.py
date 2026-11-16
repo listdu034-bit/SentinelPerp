@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 LOG_LIMIT = 2 * 1024 * 1024
-ALLOWED = {".md", ".txt", ".xml", ".json", ".jsonl", ".log", ".png"}
+ALLOWED = {".md", ".txt", ".html", ".xml", ".json", ".jsonl", ".log", ".png"}
 EXCLUDED = {"dist", "node_modules", ".git", ".ci-tmp", "__pycache__"}
 
 

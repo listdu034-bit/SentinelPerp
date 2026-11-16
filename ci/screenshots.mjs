@@ -9,13 +9,23 @@ import { setTimeout as delay } from 'node:timers/promises';
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
 const origin = 'http://127.0.0.1:4173';
+const sessionKey = 'sentinelperp.access-token';
+const token = 'ci-fixture-session';
 const require = createRequire(resolve(process.env.CI_PLAYWRIGHT_DIR, 'package.json'));
 const { chromium } = require('playwright');
 const load = async name => JSON.parse(await readFile(`frontend/e2e/fixtures/${name}.json`, 'utf8'));
 const [profile, rows, minutes, candles] = await Promise.all([
   load('profile'), load('rolling'), load('minutes'), load('candles'),
 ]);
-await mkdir(`${output}/screenshots`, { recursive: true });
+const expiryDelay = profile.user.expires_at * 1000 - Date.parse(profile.now);
+if (!(expiryDelay > 0 && expiryDelay <= 86400000)) {
+  throw new Error('Fixture session expiry must be within one day of its fixed clock');
+}
+const appSource = await readFile('frontend/src/App.tsx', 'utf8');
+const screenerPath = /path\s*=\s*["']\/screener["']/.test(appSource) ? '/screener' : '/';
+const hasMarket = /path\s*=\s*["']\/markets\/:symbol["']/.test(appSource);
+const screenshotDir = `${output}/screenshots`;
+await mkdir(screenshotDir, { recursive: true });
 const log = createWriteStream(`${output}/preview.log`);
 const preview = spawn(process.execPath, [
   resolve('frontend/node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1',
@@ -23,13 +33,24 @@ const preview = spawn(process.execPath, [
 ], { cwd: resolve('frontend'), stdio: ['ignore', 'pipe', 'pipe'] });
 preview.stdout.pipe(log);
 preview.stderr.pipe(log);
-let browser;
 const manifest = [];
+const failures = [];
 const unexpected = [];
+let startupError;
+let browser;
+preview.on('error', error => { startupError = error.stack || String(error); });
+const json = (path, value) => writeFile(path, JSON.stringify(value, null, 2) + '\n');
+const paint = async page => {
+  await page.waitForLoadState('networkidle');
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+};
 try {
   let ready = false;
   for (let i = 0; i < 100; i++) {
-    if (preview.exitCode !== null) throw new Error('vite preview exited early');
+    if (startupError || preview.exitCode !== null) throw new Error(startupError || 'vite preview exited early');
     try {
       const result = await fetch(origin);
       if (result.ok) { ready = true; break; }
@@ -38,99 +59,148 @@ try {
   }
   if (!ready) throw new Error('vite preview readiness timeout');
   browser = await chromium.launch({ headless: true });
-  const source = await readFile('frontend/src/App.tsx', 'utf8');
-  const hasMarket = source.includes('/markets/:symbol');
   for (const width of [1440, 1024, 390]) {
-    const context = await browser.newContext({
-      viewport: { width, height: 1000 }, deviceScaleFactor: 1,
-      locale: 'zh-CN', timezoneId: 'Asia/Shanghai', colorScheme: 'dark',
-      reducedMotion: 'reduce', serviceWorkers: 'block',
-    });
-    await context.addInitScript(() => {
-      sessionStorage.setItem('sentinelperp.access-token', 'ci-fixture-session');
-    });
-    await context.routeWebSocket('**/ws/**', socket => {
-      // No connectToServer(): the WebSocket never leaves the fixture router.
-      socket.onMessage(message => {
-        const event = JSON.parse(String(message));
-        if (event.type === 'authenticate') socket.send(JSON.stringify(profile.market));
+    let context;
+    let page;
+    let failed = false;
+    const evidence = {
+      width, stage: 'setup', lastURL: null, error: null,
+      console: [], pageerror: [], unexpected: [], requests: [], responses: [],
+      requestFailures: [], captureErrors: [], fixtureExpiryDelayMs: expiryDelay,
+    };
+    const unexpectedRequest = message => {
+      evidence.unexpected.push(message);
+      unexpected.push({ width, message });
+    };
+    try {
+      context = await browser.newContext({
+        viewport: { width, height: 1000 }, deviceScaleFactor: 1,
+        locale: 'zh-CN', timezoneId: 'Asia/Shanghai', colorScheme: 'dark',
+        reducedMotion: 'reduce', serviceWorkers: 'block',
       });
-    });
-    await context.route('**/*', async route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin) {
-        unexpected.push(`External request blocked: ${url.origin}${url.pathname}`);
-        await route.abort('blockedbyclient'); return;
-      }
-      const path = decodeURIComponent(url.pathname);
-      const reply = body => route.fulfill({ status: 200, json: body });
-      if (path === '/users/me') return reply(profile.user);
-      if (path.startsWith('/auth/')) return reply({ access_token: 'ci-fixture-session', token_type: 'bearer' });
-      if (!path.startsWith('/api/')) return route.continue();
-      if (path === '/api/features/cross-section') return reply(rows);
-      const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
-      if (rolling) {
-        const row = rows.find(row => row.symbol === rolling[1]);
-        return reply(row ? [{ ...row, time: url.searchParams.get('start') || row.time }] : []);
-      }
-      if (/^\/api\/features\/[^/]+$/.test(path)) return reply(minutes);
-      if (path.startsWith('/api/v1/candles/')) {
-        const items = candles[url.searchParams.get('interval') || '1m'];
-        return reply({ items, total: items.length, page: 1, size: 500, pages: 1 });
-      }
-      if (path === '/api/v1/market') return reply(profile.market);
-      if (path === '/api/v1/status') return reply(profile.market.status);
-      if (path === '/api/v1/quality/summary') return reply({ by_symbol: {}, by_issue_type: {} });
-      if (path === '/api/v1/quality/logs') return reply({ items: [], total: 0, page: 1, size: 20, pages: 0 });
-      unexpected.push(`Unmapped API: ${path}`);
-      return route.fulfill({ status: 501, json: { detail: `Unmapped CI fixture: ${path}` } });
-    });
-    const page = await context.newPage();
-    await page.clock.setFixedTime(new Date(profile.now));
-    page.on('pageerror', error => unexpected.push(`Page error: ${error.message}`));
-    await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
-    // e8c36c3 sends / to /status. Preserve app code and record the fallback.
-    await Promise.race([
-      page.waitForURL(url => url.pathname !== '/'),
-      page.getByRole('heading', { name: '市场截面', exact: true }).waitFor(),
-    ]);
-    if (new URL(page.url()).pathname !== '/screener') {
-      const rootIsScreener = await page.locator('.sg-page').count();
-      if (!rootIsScreener) await page.goto(origin + '/screener', { waitUntil: 'domcontentloaded' });
-    }
-    await page.getByRole('heading', { name: '市场截面', exact: true }).waitFor();
-    await page.locator('[data-symbol="BTC-USDT-SWAP"]').first().waitFor();
-    await page.waitForLoadState('networkidle');
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    });
-    const screenshot = `${output}/screenshots/screener-${width}.png`;
-    await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-    manifest.push({ page: 'screener', width, requested: '/', actual: new URL(page.url()).pathname, screenshot });
-    if (hasMarket) {
-      await page.goto(origin + '/markets/BTC-USDT-SWAP', { waitUntil: 'domcontentloaded' });
-      await page.locator('canvas').first().waitFor();
-      await page.getByText('102,600', { exact: false }).first().waitFor();
-      await page.waitForLoadState('networkidle');
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await context.addInitScript(({ origin, sessionKey, token }) => {
+        if (location.origin === origin) sessionStorage.setItem(sessionKey, token);
+      }, { origin, sessionKey, token });
+      await context.routeWebSocket('**/ws/**', socket => {
+        // Never connectToServer(): this WebSocket cannot reach an upstream.
+        socket.onMessage(message => {
+          try {
+            const event = JSON.parse(String(message));
+            if (event.type === 'authenticate') socket.send(JSON.stringify(profile.market));
+          } catch (error) { unexpectedRequest(`WebSocket message: ${error.message}`); }
+        });
       });
-      const screenshot = `${output}/screenshots/market-${width}.png`;
+      await context.route('**/*', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (url.origin !== origin) {
+          unexpectedRequest(`External request blocked: ${url.origin}${url.pathname}`);
+          return route.abort('blockedbyclient');
+        }
+        const path = decodeURIComponent(url.pathname);
+        const reply = body => route.fulfill({ status: 200, json: body });
+        if (path === '/users/me' && request.method() === 'GET') {
+          if (request.headers().authorization !== `Bearer ${token}`) {
+            unexpectedRequest('Fixture /users/me received no expected Bearer session');
+            return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
+          }
+          return reply(profile.user);
+        }
+        if (path === '/auth/jwt/login') return reply({ access_token: token, token_type: 'bearer' });
+        if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
+        if (path === '/api/features/cross-section') return reply(rows);
+        const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
+        if (rolling) {
+          const row = rows.find(row => row.symbol === rolling[1]);
+          return reply(row ? [{ ...row, time: url.searchParams.get('start') || row.time }] : []);
+        }
+        if (/^\/api\/features\/[^/]+$/.test(path)) return reply(minutes);
+        if (path.startsWith('/api/v1/candles/')) {
+          const items = candles[url.searchParams.get('interval') || '1m'];
+          return reply({ items, total: items.length, page: 1, size: 500, pages: 1 });
+        }
+        if (path === '/api/v1/market') return reply(profile.market);
+        if (path === '/api/v1/status') return reply(profile.market.status);
+        if (path === '/api/v1/quality/summary') return reply({ by_symbol: {}, by_issue_type: {} });
+        if (path === '/api/v1/quality/logs') return reply({ items: [], total: 0, page: 1, size: 20, pages: 0 });
+        if (/^\/(api|users|auth)(\/|$)/.test(path)) {
+          unexpectedRequest(`Unmapped API: ${request.method()} ${path}`);
+          return route.fulfill({ status: 501, json: { detail: `Unmapped CI fixture: ${path}` } });
+        }
+        return route.continue();
+      });
+      page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      page.on('console', message => evidence.console.push({ type: message.type(), text: message.text(), location: message.location() }));
+      page.on('pageerror', error => evidence.pageerror.push({ message: error.message, stack: error.stack }));
+      page.on('request', request => evidence.requests.push({ method: request.method(), url: request.url() }));
+      page.on('response', response => evidence.responses.push({ status: response.status(), url: response.url() }));
+      page.on('requestfailed', request => evidence.requestFailures.push({ url: request.url(), error: request.failure()?.errorText }));
+      await page.clock.setFixedTime(new Date(profile.now));
+      evidence.stage = 'authentication';
+      const [authResponse] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === '/users/me'),
+        page.goto(origin + screenerPath, { waitUntil: 'domcontentloaded' }),
+      ]);
+      if (authResponse.status() !== 200) throw new Error(`Fixture authentication returned ${authResponse.status()}`);
+      evidence.stage = 'screener';
+      // All audited branches use /screener; / is a redirect to /status.
+      // Wait for the actual page + fixture row, not a title-only shell marker.
+      await page.waitForFunction(() => document.querySelector('.sg-page') || location.pathname === '/login');
+      if (new URL(page.url()).pathname === '/login') throw new Error('Fixture session was cleared before screener rendering');
+      await page.locator('.sg-page').waitFor();
+      await page.locator('.sg-page [data-symbol="BTC-USDT-SWAP"]').first().waitFor();
+      await paint(page);
+      const screenshot = `${screenshotDir}/screener-${width}.png`;
       await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-      manifest.push({ page: 'market', width, actual: '/markets/BTC-USDT-SWAP', screenshot });
-    } else {
-      manifest.push({ page: 'market', width, applicable: false, reason: 'Market route absent from checkout' });
+      manifest.push({ page: 'screener', width, requested: screenerPath, actual: new URL(page.url()).pathname, screenshot });
+      if (hasMarket) {
+        evidence.stage = 'market';
+        await page.goto(origin + '/markets/BTC-USDT-SWAP', { waitUntil: 'domcontentloaded' });
+        await page.locator('canvas').first().waitFor();
+        await page.getByText('102,600', { exact: false }).first().waitFor();
+        await paint(page);
+        const screenshot = `${screenshotDir}/market-${width}.png`;
+        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'market', width, actual: new URL(page.url()).pathname, screenshot });
+      } else {
+        manifest.push({ page: 'market', width, applicable: false, reason: 'Market route absent from checkout' });
+      }
+      if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
+      evidence.stage = 'complete';
+    } catch (error) {
+      failed = true;
+      evidence.error = error.stack || String(error);
+      failures.push({ width, stage: evidence.stage, error: evidence.error });
+    } finally {
+      evidence.lastURL = page?.url() || null;
+      if (failed && page) {
+        // Independent attempts: a failed PNG must not discard HTML or logs.
+        const captured = await Promise.allSettled([
+          page.screenshot({ path: `${screenshotDir}/failure-${width}.png`, fullPage: true, animations: 'disabled', timeout: 5000 }),
+          page.content().then(html => writeFile(`${screenshotDir}/failure-${width}.html`, html)),
+          page.evaluate(key => ({ tokenPresent: !!sessionStorage.getItem(key), now: Date.now() }), sessionKey).then(value => { evidence.session = value; }),
+        ]);
+        captured.forEach((result, index) => {
+          if (result.status === 'rejected') evidence.captureErrors.push({ target: ['png', 'html', 'session'][index], error: String(result.reason) });
+        });
+      }
+      await json(`${screenshotDir}/${failed ? 'failure' : 'diagnostics'}-${width}.json`, evidence);
+      await context?.close().catch(error => failures.push({ width, stage: 'context-close', error: String(error) }));
+      await json(`${screenshotDir}/manifest.json`, { manifest, failures, unexpected });
     }
-    await context.close();
   }
-  if (unexpected.length) throw new Error(unexpected.join('\n'));
+  if (failures.length) throw new Error(`${failures.length} screenshot width(s) failed; inspect failure-*.png/html/json`);
+} catch (error) {
+  startupError = error.stack || String(error);
+  throw error;
 } finally {
-  await writeFile(`${output}/screenshots/manifest.json`, JSON.stringify({ manifest, unexpected }, null, 2) + '\n');
-  await browser?.close();
+  await json(`${screenshotDir}/manifest.json`, { manifest, failures, unexpected, error: startupError });
+  if (browser) await browser.close().catch(() => {});
   preview.kill('SIGTERM');
   const kill = setTimeout(() => preview.kill('SIGKILL'), 2000);
   kill.unref();
+  preview.stdout.unpipe(log);
+  preview.stderr.unpipe(log);
   log.end();
 }
