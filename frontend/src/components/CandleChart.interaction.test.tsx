@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 const chart = vi.hoisted(() => {
@@ -16,7 +18,6 @@ vi.mock('lightweight-charts', () => ({ ColorType: { Solid: 'solid' }, TickMarkTy
     applyOptions:vi.fn(),removeSeries:chart.removeSeries,unsubscribeCrosshairMove: vi.fn(), remove: chart.remove };
 } }));
 import CandleChart from './CandleChart';
-import marketStyles from '../signal/market.css?raw';
 import {chartTime} from '../format';
 const rows = [2, 1].map(minute => ({symbol:'BTC-USDT-SWAP', exchange:'OKX', interval:'1m',
   time:`2026-11-04T11:0${minute}:00Z`, open:minute, high:minute+1, low:minute-1, close:minute+.5, volume:minute*10}));
@@ -105,6 +106,8 @@ it('hides the quality axis label in the phone tier so price ticks remain clear',
   const label=screen.getByText('分钟质量');
   expect(label.classList.contains('mk-chart-quality-label')).toBe(true);
   expect(label.closest('.mk-phone')).not.toBeNull();
+  // Read from disk to bypass Vitest CSS processing; use Node's URL in jsdom.
+  const marketStyles = readFileSync(new NodeURL('../signal/market.css', import.meta.url), 'utf8');
   // jsdom does not lay out the chart; assert the phone-tier hiding rule.
   expect(marketStyles).toMatch(/\.mk-phone\s+\.mk-chart-quality-label\s*\{\s*display:\s*none;?\s*\}/);
 });
