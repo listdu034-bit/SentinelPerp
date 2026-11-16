@@ -36,7 +36,7 @@ def test_missing_current_symbol_union_and_empty():
                 **{
                     f"{g}_valid_minutes_{w}": 0
                     for g in ("trade", "liq")
-                    for w in ("15m", "1h", "6h")
+                    for w in ("15m", "1h", "6h", "24h", "72h")
                 },
             )
         ],
@@ -80,9 +80,23 @@ def test_aggregate_finality_and_recent_hole_count():
     assert dump([minute(-4320)], (4320,))[0]["is_final"]
 
 
-def test_unused_provisional_is_not_an_input():
+def test_long_middle_provisional_is_now_an_input():
     rows = [minute(-2000, is_final=False), minute(0)]
-    assert dump(rows)[0]["is_final"]
+    assert not dump(
+        rows,
+        aggregates=[
+            dict(
+                symbol=rows[0]["symbol"],
+                all_final=False,
+                unsettled_present=0,
+                **{
+                    f"{g}_valid_minutes_{w}": 0
+                    for g in ("trade", "liq")
+                    for w in ("15m", "1h", "6h", "24h", "72h")
+                },
+            )
+        ],
+    )[0]["is_final"]
     assert not rolling(rows, DEFAULT, T, T, T + timedelta(hours=2))[0].is_final
 
 
@@ -98,11 +112,11 @@ def test_fields_and_closed_schema(windows):
     ):
         for metric in ENDPOINTS:
             assert (f"{metric}_{label}" in row) == (w in windows)
-        assert (f"delta_usd_{label}" in row) == (w in windows and w <= 360)
+        assert (f"delta_usd_{label}" in row) == (w in windows)
     assert ("oi_acceleration_24h" in row) == (1440 in windows)
     fields = CrossSectionFeature.model_json_schema()["properties"]
     assert not any("funding" in key for key in fields)
-    assert not any(
+    assert all(
         f"{metric}_{label}" in fields
         for metric in (*TRADES, *LIQUIDATIONS)
         for label in ("24h", "72h")
@@ -123,12 +137,11 @@ def test_validation_queries_and_no_lookahead():
     ):
         with pytest.raises(ValueError):
             dump(rows)
-    with pytest.raises(ValueError):
-        aggregate_query((1440, 4320))
+    assert "market_features_status_1h" in aggregate_query((1440, 4320))
     with pytest.raises(ValueError):
         aggregate_query((16,))
     lower, points = read_bounds(T, DEFAULT)
-    assert lower == T - timedelta(minutes=360)
+    assert lower == T - timedelta(minutes=4320)
     assert points == [
         T - timedelta(minutes=i) for i in (4320, 1440, 720, 360, 60, 15, 0)
     ]

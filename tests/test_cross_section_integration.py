@@ -41,6 +41,7 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
             "(LIKE public.market_features_1m INCLUDING ALL)"
         )
         await db.execute("SELECT create_hypertable('market_features_1m','time')")
+        await db.execute(Path("scripts/migrate_feature_status_1h.sql").read_text())
         await db.execute(
             "INSERT INTO market_features_1m "
             "(time,symbol,is_final,trade_status,liq_status,book_status,oi_status,"
@@ -51,7 +52,7 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
             "'CS'||lpad(s::text,3,'0')||'-USDT-SWAP',true,"
             "'VALID','OBSERVED','VALID','VALID',100+i*.001,200+i*.002,"
             "300+i*.003,400+i*.004,0.1,0.3,0.2,0.1,0.01,0.02,1,1,0,31 "
-            "FROM generate_series(-4321,0) i CROSS JOIN generate_series(1,289) s",
+            "FROM generate_series(-4801,0) i CROSS JOIN generate_series(1,289) s",
             T,
         )
         # Older populated chunk is deliberately irrelevant to both bounded reads.
@@ -62,6 +63,36 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
             T - timedelta(days=20),
         )
         await db.execute("ANALYZE market_features_1m")
+        backfill_days = []
+        first_raw = await db.fetchval("SELECT min(time) FROM market_features_1m")
+        day = first_raw.replace(hour=0, minute=0)
+        stop = T - timedelta(hours=1)
+        while day < stop:
+            upper = min(day + timedelta(days=1), stop)
+            start = perf_counter()
+            await db.execute(
+                "CALL refresh_continuous_aggregate("
+                "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+                day,
+                upper,
+            )
+            backfill_days.append(
+                dict(day=day.isoformat(), ms=(perf_counter() - start) * 1000)
+            )
+            day = upper
+        await db.execute(
+            "UPDATE market_features_1m SET volume_usd=volume_usd WHERE time=$1",
+            T - timedelta(hours=2),
+        )
+        start = perf_counter()
+        await db.execute(
+            "CALL refresh_continuous_aggregate("
+            "'market_features_status_1h',$1::timestamptz,$2::timestamptz)",
+            T - timedelta(days=4),
+            T - timedelta(hours=1),
+        )
+        policy_refresh_ms = (perf_counter() - start) * 1000
+
         calls = []
         fetch_times = []
         fetch_ends = []
@@ -136,6 +167,7 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
             response_bytes = len(response.content)
             lower, points = read_bounds(T, (15, 60, 360, 1440, 4320))
             plans = {}
+            scan_rows = {}
             for name, query, args in (
                 (
                     "aggregate",
@@ -157,7 +189,54 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
 
                 walk(plans[name][0]["Plan"])
                 assert any("Index" in node["Node Type"] for node in nodes)
-                assert not any(node["Node Type"] == "Seq Scan" for node in nodes)
+                # Tiny hourly chunks may reasonably use a sequential scan.
+                # Raw edge chunks must still use bounded index access.
+                raw_chunks = {
+                    r["chunk_name"]
+                    for r in await db.fetch(
+                        "SELECT chunk_name FROM timescaledb_information.chunks "
+                        "WHERE hypertable_schema=$1 "
+                        "AND hypertable_name='market_features_1m'",
+                        schema,
+                    )
+                }
+                materialized = await db.fetchrow(
+                    "SELECT materialization_hypertable_schema AS schema,"
+                    "materialization_hypertable_name AS name "
+                    "FROM timescaledb_information.continuous_aggregates "
+                    "WHERE view_schema=$1 AND view_name='market_features_status_1h'",
+                    schema,
+                )
+                hourly_chunks = {
+                    r["chunk_name"]
+                    for r in await db.fetch(
+                        "SELECT chunk_name FROM timescaledb_information.chunks "
+                        "WHERE hypertable_schema=$1 AND hypertable_name=$2",
+                        materialized["schema"],
+                        materialized["name"],
+                    )
+                }
+                assert not any(
+                    node["Node Type"] == "Seq Scan"
+                    and node.get("Relation Name") in raw_chunks
+                    for node in nodes
+                )
+                scan_rows[name] = {}
+                for source, names in (("raw", raw_chunks), ("hourly", hourly_chunks)):
+                    scans = [
+                        n
+                        for n in nodes
+                        if n.get("Relation Name") in names and "Scan" in n["Node Type"]
+                    ]
+                    scan_rows[name][source] = dict(
+                        returned=sum(
+                            n["Actual Rows"] * n["Actual Loops"] for n in scans
+                        ),
+                        removed_by_filter=sum(
+                            n.get("Rows Removed by Filter", 0) * n["Actual Loops"]
+                            for n in scans
+                        ),
+                    )
                 # Verify old chunk has been excluded, not merely read and filtered.
                 old_chunk = await db.fetchval(
                     "SELECT chunk_name FROM timescaledb_information.chunks "
@@ -176,9 +255,12 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
                     node.get("Relation Name") for node in nodes
                 }
             report = {
+                "backfill_days": backfill_days,
+                "policy_refresh_ms": policy_refresh_ms,
+                "policy_refresh_work": "one eligible hour invalidated; 4-day range",
                 "symbols": 289,
-                "minutes_per_symbol": 4322,
-                "input_rows": 289 * 4322,
+                "minutes_per_symbol": 4802,
+                "input_rows": 289 * 4802,
                 "warm_ms": times,
                 "warm_median_ms": statistics.median(times),
                 "fetch_decode_ms": db_times,
@@ -191,6 +273,7 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
                 ),
                 "db_cpu": 0.25,
                 "db_memory_mib": 512,
+                "scan_rows": scan_rows,
                 "plans": plans,
             }
             if os.getenv("CROSS_SECTION_REPORT"):
@@ -234,7 +317,7 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
         await db.close()
 
 
-async def test_random_sql_groups_match_rolling_and_narrow_finality():
+async def test_random_sql_groups_match_rolling_and_full_finality():
     """PG float8 sums may round; counts, NULL-ness, endpoints and finality may not."""
     import random
 
@@ -314,6 +397,7 @@ async def test_random_sql_groups_match_rolling_and_narrow_finality():
             "(LIKE public.market_features_1m INCLUDING ALL)"
         )
         await db.execute("SELECT create_hypertable('market_features_1m','time')")
+        await db.execute(Path("scripts/migrate_feature_status_1h.sql").read_text())
         columns = list(rows[0])
         await db.copy_records_to_table(
             "market_features_1m",
@@ -334,7 +418,7 @@ async def test_random_sql_groups_match_rolling_and_narrow_finality():
             ):
                 aggregates = (
                     await db.fetch(aggregate_query(windows), T, lower, settle_from(now))
-                    if min(windows) <= 360
+                    if windows
                     else []
                 )
                 endpoints = await db.fetch(POINT_QUERY, points)
@@ -350,7 +434,7 @@ async def test_random_sql_groups_match_rolling_and_narrow_finality():
                         f"{metric}_{WINDOWS[w]}"
                         for metric in (*TRADES, *LIQUIDATIONS)
                         for w in windows
-                        if w <= 360
+                        if w in windows
                     }
                     for key, value in actual.items():
                         if key == "is_final":

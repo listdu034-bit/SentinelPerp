@@ -399,3 +399,33 @@ CREATE TABLE IF NOT EXISTS feature_cvd_invalidations (
     CHECK (day = date_trunc('day',day AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
     CHECK (from_minute >= day AND from_minute < day + INTERVAL '24 hours')
 );
+-- Mirror migrate_feature_status_1h.sql. As with earlier M2 upgrades, fresh
+-- installations run migrate_m2.sql and then migrate_feature_status_1h.sql.
+-- Skip when M2 is not installed yet.
+DO $status_1h$
+BEGIN
+    IF to_regclass('market_features_1m') IS NOT NULL THEN
+        EXECUTE $ddl$
+CREATE MATERIALIZED VIEW IF NOT EXISTS market_features_status_1h
+WITH (timescaledb.continuous, timescaledb.materialized_only = true) AS
+SELECT time_bucket(INTERVAL '1 hour', time) AS bucket, symbol,
+    count(*) AS present_minutes,
+    bool_and(is_final IS TRUE) AS all_final,
+    count(*) FILTER (WHERE trade_status = 'ZERO' OR (trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)) AS trade_valid_minutes,
+    sum(delta_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS delta_usd,
+    sum(volume_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS volume_usd,
+    sum(buy_volume_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS buy_volume_usd,
+    sum(sell_volume_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS sell_volume_usd,
+    count(*) FILTER (WHERE liq_status = 'NONE_OBSERVED' OR (liq_status = 'OBSERVED' AND abs(long_liq_usd) < 'Infinity'::float8 AND abs(short_liq_usd) < 'Infinity'::float8)) AS liq_valid_minutes,
+    sum(long_liq_usd) FILTER (WHERE liq_status = 'OBSERVED' AND abs(long_liq_usd) < 'Infinity'::float8 AND abs(short_liq_usd) < 'Infinity'::float8)::float8 AS long_liq_usd,
+    sum(short_liq_usd) FILTER (WHERE liq_status = 'OBSERVED' AND abs(long_liq_usd) < 'Infinity'::float8 AND abs(short_liq_usd) < 'Infinity'::float8)::float8 AS short_liq_usd
+FROM market_features_1m
+GROUP BY time_bucket(INTERVAL '1 hour', time), symbol
+WITH NO DATA;
+$ddl$;
+        PERFORM add_continuous_aggregate_policy('market_features_status_1h',
+            start_offset => INTERVAL '4 days', end_offset => INTERVAL '1 hour',
+            schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE);
+    END IF;
+END
+$status_1h$;

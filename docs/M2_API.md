@@ -29,6 +29,7 @@ docker compose up -d api backend
 
 迁移按事务执行，可重复运行；应用不自动迁移。`market_features_1m` 保留 60 天，
 `market_features_5m`、`market_features_1h`、`market_features_1d` 为永久保留的连续聚合。
+这些旧聚合不感知来源状态，不用于滚动/截面特征语义；本次不修改它们。
 它们各自从 1m 表计算，刷新范围仅覆盖最近 59 天，避免刷新已删除的原始范围而丢失聚合。
 首次部署后如需已有历史特征聚合，可使用 TimescaleDB 的 `refresh_continuous_aggregate`。
 
@@ -326,7 +327,7 @@ TEST_M2_DATABASE_URL=postgresql://... python -m pytest tests/test_m2_integration
 所有 symbol 遵循 `^[A-Z0-9]+-USDT-SWAP$`，最多 80 字符。分析、案例、容器请求体
 拒绝额外字段，评分和标签尚不支持。分析创建检查未来结束时间，搜索只验证窗口长度和分钟对齐。
 
-## 跨品种截面（第一步，已实现、未部署）
+## 跨品种截面（第一步已部署；第二步代码已实现、轻量数据库验证通过，性能与全量待验证、未部署）
 
 `GET /api/features/cross-section` 使用现有M2认证（未认证401），返回按symbol排序的数组。
 参数`time`可选：带时区、分钟对齐、不在未来；省略时选择(now−30min,now]内
@@ -335,15 +336,30 @@ TEST_M2_DATABASE_URL=postgresql://... python -m pytest tests/test_m2_integration
 显式time无任何读取行时返回200及`[]`；T缺行但历史范围有行的品种仍在响应中。
 
 每行总有time/symbol/is_final。所选窗口均有price/oi/bid_depth_10bps/ask_depth_10bps
-变化百分比及_status，规则与rolling相同。只有15m/1h/6h有trade/liq和、有效分钟数和组状态；
-24h另有oi_acceleration_24h及状态。未选字段省略；模型不包含24h/72h组和及funding分位。
+变化百分比及_status，规则与rolling相同。15m/1h/6h/24h/72h均有trade/liq和、有效分钟数和组状态；
+24h另有oi_acceleration_24h及状态。未选字段省略；模型仍不包含funding分位。
 一次最多两条SELECT，默认时间另加一条；无逐品种查询。
-短窗口组和与计数在SQL按symbol汇总，Python只读取汇总行及稀疏端点。
+短窗口读原始分钟；长窗口完整且结束≤settle_from(now)所在小时边界的小时读
+还须位于水位线wm之前才读market_features_status_1h，其他区间读原始分钟。同一SQL用UNION ALL合并partial，
+按symbol汇总；Python只读取汇总行及稀疏端点。稳态原始扫描仅含必要分离边缘；未物化时可回退至全窗口。
 组和是float8双精度SQL sum，与rolling的精确Decimal和可能有末位差异，
 且不保证跨物理行顺序逐bit稳定；NULL、计数与状态仍一致。
 这样可避免共享2核主机上密集行解码及逐品种Decimal计算长期阻塞API事件循环。
-令S为所选≤6h最大窗口（无则0），is_final检查[T−S,T]及所用长窗口端点，
-而非rolling的整段[T−maxW,T]；缺口沿用60分钟补洞期规则。
+is_final现在检查完整[T−maxW,T]；小时all_final与原始all_final合并，
+尚未settled的原始存在分钟必须齐全，缺口沿用60分钟补洞期规则。左端点不计入和。
+有效分钟必须恰为W才返回VALID和数值，部分有效为INCOMPLETE，无有效为MISSING，后两者值NULL。
+有效零状态贡献计数且和为0；NULL/NaN/±Infinity以组内联合有限性检查排除。
+
+新连续聚合按bucket/symbol含present_minutes、all_final、trade_valid_minutes、liq_valid_minutes
+及六个float8组和，materialized_only=true。迁移WITH NO DATA，另用按UTC天独立CALL的回填脚本。
+刷新策略4天回看、结束偏移1小时、每5分钟；[H,H+1h)在H+2h可刷新。
+本次实际从小时段读取的、已经物化的约2小时前分钟修订，在下次刷新后反映（正常节奏≤5分钟）；超过4天的历史回填
+需手工刷新对应范围。视图只读物化表；同一聚合SQL中从continuous_agg查
+mat_hypertable_id，以_timescaledb_functions.cagg_watermark(integer)和to_timestamp(bigint)
+取得wm，小时段截断为[first,max(first,min(last,wm)))，其余全部回退raw。
+从未刷新时全部raw；刷新任务停摆时未物化区间仍正确计算但变慢；已物化历史修订仍受刷新滞后影响。目录与函数为固定版本
+TimescaleDB 2.17.2的内部接口，升级必须复核；不匹配时测试/查询明确失败，不静默全读raw。
+rolling不受聚合滞后影响。默认group索引保留，未加保留策略。
 
 ```http
 GET /api/features/cross-section?time=2026-11-11T05:00:00Z&windows=24h,72h
@@ -356,8 +372,11 @@ Authorization: Bearer <access_token>
 [{
   "time": "2026-11-11T05:00:00Z", "symbol": "BTC-USDT-SWAP", "is_final": true,
   "price_change_pct_24h": 1.25, "price_change_pct_24h_status": "VALID",
-  "oi_acceleration_24h": 0.5, "oi_acceleration_24h_status": "VALID"
+  "oi_acceleration_24h": 0.5, "oi_acceleration_24h_status": "VALID",
+  "volume_usd_24h": 1234567.89, "trade_valid_minutes_24h": 1440,
+  "trade_status_24h": "VALID", "long_liq_usd_72h": null,
+  "liq_valid_minutes_72h": 4300, "liq_status_72h": "INCOMPLETE"
 }]
 ```
 
-完整字段、成本拆分与第二步待实现计划见[市场特征定义](MARKET_FEATURES.md#跨品种截面按读计算第一步)。
+完整字段、小时汇总列定义、迁移/回填/回退及成本表（本次实测待21:00 UTC后执行）见[市场特征定义](MARKET_FEATURES.md#跨品种截面按读计算第一步)。

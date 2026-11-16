@@ -1,4 +1,4 @@
-"""SQL short-window aggregates plus sparse Python endpoint calculations."""
+"""Status-aware hourly partials, bounded raw edges and sparse endpoints."""
 
 from datetime import timezone
 
@@ -20,17 +20,14 @@ from backend.features.rolling import (
     window_minutes,
 )
 
-# Explicit allowlist: long sums and funding never enter the response/OpenAPI.
+# Explicit allowlist: funding ranks cannot be reconstructed from hourly partials.
 _names = {"oi_acceleration_24h", "oi_acceleration_24h_status"}
 for _minutes, _label in WINDOWS.items():
     for _metric in ENDPOINTS:
         _names.update((f"{_metric}_{_label}", f"{_metric}_{_label}_status"))
-    if _minutes <= 360:
-        _names.update(f"{metric}_{_label}" for metric in (*TRADES, *LIQUIDATIONS))
-        for _group in ("trade", "liq"):
-            _names.update(
-                (f"{_group}_valid_minutes_{_label}", f"{_group}_status_{_label}")
-            )
+    _names.update(f"{metric}_{_label}" for metric in (*TRADES, *LIQUIDATIONS))
+    for _group in ("trade", "liq"):
+        _names.update((f"{_group}_valid_minutes_{_label}", f"{_group}_status_{_label}"))
 _fields = {
     name: (
         RollingFeature.model_fields[name].annotation,
@@ -56,13 +53,40 @@ LATEST_QUERY = (
 )
 
 
+# Pinned TimescaleDB 2.17.2 internal contract. Resolve the visible view's schema
+# too: private test schemas and public may contain views with the same name.
+# A missing/ambiguous catalog entry fails explicitly instead of becoming a
+# NULL watermark that PostgreSQL LEAST could silently ignore.
+WATERMARK_QUERY = """
+SELECT _timescaledb_functions.to_timestamp(
+    _timescaledb_functions.cagg_watermark(
+        CASE WHEN count(*) = 1 THEN max(mat_hypertable_id)
+        ELSE ('Expected one market_features_status_1h catalog entry; found '
+              || count(*))::integer END
+    )
+) AS wm
+FROM _timescaledb_catalog.continuous_agg
+WHERE user_view_name = 'market_features_status_1h'
+AND user_view_schema = (
+    SELECT n.nspname FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = 'market_features_status_1h'::regclass
+)
+"""
+
+
 def aggregate_query(windows):
-    """Only validated constant window lengths enter SQL; timestamps are bound."""
+    """Disjoint window bands; only validated lengths enter SQL, never timestamps.
+
+    A band is [T-W+1min,T-inner+1min). Its whole hours are [ceil(left),
+    min(floor(right),floor(settle_from),watermark)). Everything else is raw.
+    Partitioning at every selected window boundary makes each partial a member of
+    all larger windows, including unaligned T. The lone T-maxW input is raw and
+    affects finality only.
+    """
     windows = window_minutes(windows)
-    short = [w for w in windows if w <= 360]
-    if not short:
-        raise ValueError("Aggregate query requires a short window")
-    projected = [
+    raw, hourly = [], []
+    columns = [
         "time",
         "symbol",
         "is_final",
@@ -71,19 +95,45 @@ def aggregate_query(windows):
         *TRADES,
         *LIQUIDATIONS,
     ]
-    bucket = (
-        "CASE "
-        + " ".join(
-            f"WHEN time > $1::timestamptz - interval '{w} minutes' THEN {w}"
-            for w in short
+
+    def raw_range(left, right, bucket):
+        raw.append(
+            "SELECT " + ",".join(columns) + f",{bucket} AS bucket "
+            f"FROM market_features_1m WHERE time >= {left} AND time < {right}"
         )
-        + f" ELSE {max(short) + 1} END AS bucket"
+
+    has_long = any(w > 360 for w in windows)
+    inner = 0
+    for w in windows:
+        left = f"($1::timestamptz - interval '{w - 1} minutes')"
+        right = f"($1::timestamptz - interval '{inner - 1} minutes')"
+        if w <= 360:
+            raw_range(left, right, w)
+        else:
+            first = f"time_bucket('1 hour', {left} + interval '59 minutes')"
+            last = (
+                f"GREATEST({first}, LEAST(time_bucket('1 hour', {right}), "
+                "time_bucket('1 hour', $3::timestamptz), (SELECT wm FROM watermark)))"
+            )
+            raw_range(left, f"LEAST({first},{right})", w)
+            raw_range(f"LEAST({last},{right})", right, w)
+            hourly.append(
+                "SELECT symbol," + str(w) + " AS bucket,all_final,"
+                "0::bigint AS unsettled_present,"
+                "trade_valid_minutes AS trade_count,"
+                "liq_valid_minutes AS liq_count,"
+                + ",".join((*TRADES, *LIQUIDATIONS))
+                + " FROM market_features_status_1h "
+                + f"WHERE bucket >= {first} AND bucket < {last}"
+            )
+        inner = w
+    raw_range(
+        "$2::timestamptz", "$2::timestamptz + interval '1 minute'", max(windows) + 1
     )
-    projected.append(bucket)
+    projected = ["*"]
     partials = [
         "symbol",
         "bucket",
-        "max(time) AS time",
         "bool_and(is_final IS TRUE) AS all_final",
         "count(*) FILTER (WHERE time >= $3) AS unsettled_present",
     ]
@@ -96,7 +146,6 @@ def aggregate_query(windows):
         ("trade", TRADES, "VALID", "ZERO"),
         ("liq", LIQUIDATIONS, "OBSERVED", "NONE_OBSERVED"),
     ):
-        # PG orders NaN above +Infinity. NULL yields NULL, rejected by FILTER.
         finite = " AND ".join(
             f"abs({metric}) < 'Infinity'::float8" for metric in metrics
         )
@@ -109,40 +158,57 @@ def aggregate_query(windows):
             f"sum({metric}) FILTER (WHERE {group}_usable) AS {metric}"
             for metric in metrics
         )
-        for w in short:
+        for w in windows:
             label = WINDOWS[w]
-            within = f"time > $1::timestamptz - interval '{w} minutes'"
             fields.append(
-                f"coalesce(sum({group}_count::integer) FILTER (WHERE {within}),0) "
+                f"coalesce(sum({group}_count::integer) FILTER (WHERE bucket <= {w}),0) "
                 f'AS "{group}_valid_minutes_{label}"'
             )
             fields.extend(
-                f'sum({metric}) FILTER (WHERE {within}) AS "{metric}_{label}"'
+                f'sum({metric}) FILTER (WHERE bucket <= {w}) AS "{metric}_{label}"'
                 for metric in metrics
             )
-    # Every bucket lies wholly inside/outside each selected window. Its max(time)
-    # is therefore an exact membership representative, including the lone T-S
-    # bucket, which contributes only finality. First reduce to <=4 rows/symbol;
-    # window FILTERs then operate on those partials, not the dense minute rows.
-    # OFFSET 0 preserves the once-per-row finite predicate projection.
-    return (
+    # Explicit column order makes raw/hourly UNION types and semantics identical.
+    order = [
+        "symbol",
+        "bucket",
+        "all_final",
+        "unsettled_present",
+        "trade_count",
+        "liq_count",
+        *TRADES,
+        *LIQUIDATIONS,
+    ]
+    raw_part = (
         "SELECT "
-        + ",".join(fields)
+        + ",".join(order)
         + " FROM (SELECT "
         + ",".join(partials)
         + " FROM (SELECT "
         + ",".join(projected)
-        + " FROM market_features_1m WHERE time >= $2 AND time <= $1 "
-        "OFFSET 0) AS minutes GROUP BY symbol,bucket) AS buckets GROUP BY symbol"
+        + " FROM ("
+        + " UNION ALL ".join(raw)
+        + ") AS edges OFFSET 0) AS minutes "
+        "GROUP BY symbol,bucket) AS raw_partials"
+    )
+    prefix = (
+        "WITH watermark AS MATERIALIZED (" + WATERMARK_QUERY + ") " if has_long else ""
+    )
+    return (
+        prefix
+        + "SELECT "
+        + ",".join(fields)
+        + " FROM ("
+        + " UNION ALL ".join([raw_part, *hourly])
+        + ") AS partials GROUP BY symbol"
     )
 
 
 def read_bounds(stamp, windows):
-    short = tuple(w for w in windows if w <= 360)
     points = {stamp, *(stamp - w * MINUTE for w in windows)}
     if 1440 in windows:
         points.add(stamp - 720 * MINUTE)
-    return stamp - max(short, default=0) * MINUTE, sorted(points)
+    return stamp - max(windows) * MINUTE, sorted(points)
 
 
 def settle_from(now):
@@ -160,7 +226,6 @@ def cross_section(aggregates, rows, windows, stamp, now):
     windows = window_minutes(windows)
     first_unsettled = settle_from(now)
     lower, points = read_bounds(stamp, windows)
-    short = tuple(w for w in windows if w <= 360)
     expected = max(0, (stamp - max(lower, first_unsettled)) // MINUTE + 1)
     summaries = {}
     for row in aggregates:
@@ -180,13 +245,11 @@ def cross_section(aggregates, rows, windows, stamp, now):
     for symbol in sorted(summaries.keys() | grouped.keys()):
         by_time = grouped.get(symbol, {})
         summary = summaries.get(symbol)
-        final = True
-        if short:
-            final = (
-                summary["all_final"] and summary["unsettled_present"] == expected
-                if summary is not None
-                else expected == 0
-            )
+        final = (
+            summary["all_final"] and summary["unsettled_present"] == expected
+            if summary is not None
+            else expected == 0
+        )
         output = dict(time=stamp, symbol=symbol, is_final=final)
         for time in points:
             row = by_time.get(time)
@@ -195,7 +258,7 @@ def cross_section(aggregates, rows, windows, stamp, now):
                 if row is not None
                 else time < first_unsettled
             )
-        for w in short:
+        for w in windows:
             label = WINDOWS[w]
             for group, metrics in (("trade", TRADES), ("liq", LIQUIDATIONS)):
                 count_key = f"{group}_valid_minutes_{label}"

@@ -108,7 +108,7 @@ async def cross_section_features(
     time: AwareDatetime | None = None,
     windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
 ):
-    """All-symbol snapshot, short sums and sparse long endpoints; no writes."""
+    """All-symbol snapshot with status-aware sums and sparse endpoints; no writes."""
     now = datetime.now(timezone.utc)
     try:
         selected = parse_windows(windows)
@@ -123,10 +123,8 @@ async def cross_section_features(
         if time is None:
             raise HTTPException(404, "No final feature minute in the last 30 minutes")
     lower, points = read_bounds(time, selected)
-    aggregates = (
-        await db.fetch(aggregate_query(selected), time, lower, settle_from(now))
-        if any(w <= 360 for w in selected)
-        else []
+    aggregates = await db.fetch(
+        aggregate_query(selected), time, lower, settle_from(now)
     )
     rows = await db.fetch(POINT_QUERY, points)
     return cross_section(aggregates, rows, selected, time, now)

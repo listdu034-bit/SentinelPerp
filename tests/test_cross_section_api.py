@@ -31,7 +31,7 @@ def clock(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "windows,count", [("15m", 2), ("24h,72h", 1), ("15m,1h,6h,24h,72h", 2)]
+    "windows,count", [("15m", 2), ("24h,72h", 2), ("15m,1h,6h,24h,72h", 2)]
 )
 def test_route_not_shadowed_and_bounded_queries(api, windows, count):
     client, db, _ = api
@@ -57,7 +57,8 @@ def test_route_not_shadowed_and_bounded_queries(api, windows, count):
             settle_from(T + timedelta(minutes=10)),
         )
     assert db.fetch.call_args_list[-1].args == (POINT_QUERY, points)
-    assert "delta_usd_24h" not in row and "funding_percentile_7d" not in row
+    assert ("delta_usd_24h" in row) == (1440 in selected)
+    assert "funding_percentile_7d" not in row
 
 
 def test_default_time_lookup_and_no_recent_final(api):
@@ -106,10 +107,9 @@ def test_empty_and_auth_and_openapi(api):
     ]
     assert "price_change_pct_72h" in fields
     assert "oi_acceleration_24h" in fields
-    assert "trade_status_24h" not in fields
-    assert not any(
-        "funding" in key or key.startswith("delta_usd_24h") for key in fields
-    )
+    assert "trade_status_24h" in fields
+    assert not any("funding" in key for key in fields)
+    assert "delta_usd_72h" in fields
     del client.app.dependency_overrides[current_user]
     db.fetch.reset_mock()
     assert client.get(PATH).status_code == 401
