@@ -35,7 +35,7 @@ export default function Rankings() {
     </div>;
   };
   const panel=(board:RankingBoard)=><section key={board.id} className="sg-panel rk-board" aria-label={`${board.title}榜`} role={phone?'tabpanel':undefined} id={`rk-panel-${board.id}`} aria-labelledby={phone?`rk-tab-${board.id}`:undefined} tabIndex={phone?0:undefined}>
-    <header><h2>{board.title}<span>{window} · {board.unit}</span></h2><span className={board.excluded?'rk-excluded':''}>{board.excluded?`${board.excluded} 个状态不全未参与`:`参与 ${board.participants}/${board.total}`}</span></header>
+    <div className="rk-board-heading"><h2>{board.title}<span>{window} · {board.unit}</span></h2><span className={board.excluded?'rk-excluded':''}>{board.excluded?`${board.excluded} 个状态不全未参与`:`参与 ${board.participants}/${board.total}`}</span></div>
     {board.top.length?<ol>{board.top.map((item,index)=>{
       const split=liquidationBar(item,board.maximum);
       return <li key={item.row.symbol} data-symbol={item.row.symbol}>
@@ -52,7 +52,7 @@ export default function Rankings() {
   </section>;
   return <Tooltip.Provider delayDuration={180}><div className={`sg rk-page rk-${layout}`} ref={containerRef} data-layout={layout}>
     {demoMode&&<p className="sg-demo" role="status">演示模式 · 所有数据为模拟结果</p>}
-    <header className="rk-heading"><div><h1>榜单</h1><p>OKX USDT 永续 · 每分钟最终结果 · T <span className="sg-number">{localMinute(stamp??time)}</span>（本地时间）· 各榜前 10</p></div><div className="rk-controls"><Windows label="榜单窗口" value={window} onChange={value=>{setWindow(value);setNotice(undefined);}}/><TimeControl time={time} onChange={setTime}/></div></header>
+    <div className="rk-heading"><div><h1>榜单</h1><p>OKX USDT 永续 · 每分钟最终结果 · T <span className="sg-number">{localMinute(stamp??time)}</span>（本地时间）· 各榜前 10</p></div><div className="rk-controls"><Windows label="榜单窗口" value={window} onChange={value=>{setWindow(value);setNotice(undefined);}}/><TimeControl time={time} onChange={setTime}/></div></div>
     {notice&&<p className={notice.error?'rk-error':'rk-feedback'} role={notice.error?'alert':'status'}>{notice.text}</p>}
     {tasks.isError&&<div className="sg-inline-error" role="alert"><p>分析任务读取失败：{errorMessage(tasks.error)}</p><button className="sg-button" onClick={()=>void tasks.refetch()}>重试分析任务</button></div>}
     {query.isPending||width===null?<div className="sg-panel rk-loading" role="status">加载榜单…</div>:query.isError?<div className="sg-inline-error sg-panel" role="alert"><p>{notFound?'最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断':errorMessage(query.error)}</p>{notFound?<Link to="/status">系统状态</Link>:<button className="sg-button" onClick={()=>void query.refetch()}>重试</button>}</div>:<>
