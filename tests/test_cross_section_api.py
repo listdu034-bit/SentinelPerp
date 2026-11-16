@@ -114,3 +114,20 @@ def test_empty_and_auth_and_openapi(api):
     db.fetch.reset_mock()
     assert client.get(PATH).status_code == 401
     db.fetch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("threshold,status", [(1000, "VALID"), (1500, "LOW_BASE")])
+def test_route_uses_configured_depth_base(api, threshold, status):
+    client, db, _ = api
+    client.app.state.settings.depth_change_min_base_usd = threshold
+    db.fetch.side_effect = [
+        [],
+        [minute(-15, bid_depth_10bps_usd=1200), minute(0)],
+    ]
+    response = client.get(PATH, params={"time": T.isoformat(), "windows": "15m"})
+    assert response.status_code == 200, response.text
+    result = response.json()[0]
+    assert result["bid_depth_10bps_change_pct_15m_status"] == status
+    assert (result["bid_depth_10bps_change_pct_15m"] is None) == (status == "LOW_BASE")
+    assert result["ask_depth_10bps_change_pct_15m_status"] == "VALID"
+    assert db.fetch.await_count == 2

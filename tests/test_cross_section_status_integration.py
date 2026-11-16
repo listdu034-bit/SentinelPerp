@@ -79,6 +79,13 @@ async def test_unaligned_realtime_materialized_equivalence_and_revision_lag():
                 bid_depth_10bps_usd=300 + rng.random(),
                 ask_depth_10bps_usd=400 + rng.random(),
             )
+            # Cover the threshold in every raw/hourly/watermark state.
+            if symbol == "FULL":
+                row.update(bid_depth_10bps_usd=1000, ask_depth_10bps_usd=50000)
+                if i >= 0:
+                    row["ask_depth_10bps_usd"] = 200
+            elif symbol == "ZERO":
+                row.update(bid_depth_10bps_usd=999.99, ask_depth_10bps_usd=1000)
             for metric in (*TRADES, *LIQUIDATIONS):
                 row[metric] = rng.uniform(-2, 20)
             if symbol == "ZERO":
@@ -281,6 +288,11 @@ async def test_unaligned_realtime_materialized_equivalence_and_revision_lag():
                             expected = references[key]
                             expected = {k: expected[k] for k in actual}
                             equivalent(actual, expected)
+                            if value.symbol == "ZERO":
+                                for w in windows:
+                                    key = f"bid_depth_10bps_change_pct_{WINDOWS[w]}"
+                                    assert actual[key + "_status"] == "LOW_BASE"
+                                    assert actual[key] is None
         # One older materialized minute changes from usable to invalid. Raw
         # fallback does not re-read data below its materialization watermark.
         before = {r.symbol: r for r in await snapshot(db, T, T + timedelta(hours=2))}

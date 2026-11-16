@@ -62,6 +62,7 @@ export function cellState(row: CrossSectionRow, metric: Metric, options: { compa
     case 'INCOMPLETE': return { text: `不全 ${validMinutes}/${minutes[metric.window]}`, reason: `窗口内有效分钟 ${validMinutes}/${minutes[metric.window]}，不返回部分和`, tone: 'muted' };
     case 'ENDPOINT_STALE': return { text: '过期', reason: `${endpoints}来源已过期`, tone: 'warning' };
     case 'ENDPOINT_INVALID': return { text: '无效', reason: `${endpoints}来源状态或数值无效`, tone: 'warning' };
+    case 'LOW_BASE': return { text: '基数小', reason: 'T−W 端点 10bps 深度低于 $1,000，百分比无意义', tone: 'warning' };
     case 'ZERO_BASE': return { text: '基期0', reason: metric.id === 'acceleration' ? 'OI端点非正，无法计算对数变化' : '基期端点为0，无法计算变化率', tone: 'warning' };
     default: return { text: '—', reason: '响应未提供可用的有限数值或已知状态', tone: 'muted' };
   }

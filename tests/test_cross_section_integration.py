@@ -16,6 +16,7 @@ from test_rolling_features import T
 
 from backend.api.dependencies import get_db
 from backend.api.routes import m2
+from backend.config.settings import Settings
 from backend.features.cross_section import (
     POINT_QUERY,
     aggregate_query,
@@ -128,6 +129,7 @@ async def test_289_symbols_72h_plans_latency_and_default_time(monkeypatch):
             yield CountedDB()
 
         app = FastAPI()
+        app.state.settings = Settings(_env_file=None)
         app.include_router(m2.router, prefix="/api")
         app.dependency_overrides[get_db] = connection
         path = "/api/features/cross-section"
@@ -365,6 +367,12 @@ async def test_random_sql_groups_match_rolling_and_full_finality():
                 bid_depth_10bps_usd=300 + rng.random(),
                 ask_depth_10bps_usd=400 + rng.random(),
             )
+            if n == 0:
+                row.update(bid_depth_10bps_usd=1000, ask_depth_10bps_usd=50000)
+                if i == 0:
+                    row["ask_depth_10bps_usd"] = 200
+            elif n == 1:
+                row.update(bid_depth_10bps_usd=999.99, ask_depth_10bps_usd=1000)
             for metric in (*TRADES, *LIQUIDATIONS):
                 row[metric] = rng.uniform(-1, 100)
             if n == 1:
@@ -448,6 +456,18 @@ async def test_random_sql_groups_match_rolling_and_full_finality():
                 endpoints = await db.fetch(POINT_QUERY, points)
                 results = cross_section(aggregates, endpoints, windows, T, now)
                 assert {r.symbol for r in results} == used_symbols
+                thin = next(r for r in results if r.symbol == "EQ01-USDT-SWAP")
+                drain = next(r for r in results if r.symbol == "EQ00-USDT-SWAP")
+                for w in windows:
+                    label = WINDOWS[w]
+                    bid = f"bid_depth_10bps_change_pct_{label}"
+                    ask = f"ask_depth_10bps_change_pct_{label}"
+                    assert getattr(thin, bid + "_status") == "LOW_BASE"
+                    assert getattr(thin, bid) is None
+                    assert getattr(thin, ask + "_status") == "VALID"
+                    assert getattr(drain, bid + "_status") == "VALID"
+                    assert getattr(drain, ask + "_status") == "VALID"
+                    assert getattr(drain, ask) == pytest.approx(-99.6)
                 for result in results:
                     history = [r for r in rows if r["symbol"] == result.symbol]
                     reference = rolling(history, windows, T, T, now)[0].model_dump(

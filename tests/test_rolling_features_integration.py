@@ -125,11 +125,17 @@ async def test_random_sample_matches_sql_range_and_endpoint_cases():
                     if state
                     else ""
                 ) + f"a.{field} IS NULL OR b.{field} IS NULL"
+                low_base = (
+                    f"WHEN b.{field} > 0 AND b.{field} < 1000 THEN 'LOW_BASE' "
+                    if state == "book_status"
+                    else ""
+                )
                 values = await db.fetch(
                     "SELECT a.time,CASE WHEN b.time IS NULL THEN 'ENDPOINT_MISSING' "
                     f"WHEN {stale} THEN 'ENDPOINT_STALE' WHEN {invalid} "
                     f"THEN 'ENDPOINT_INVALID' WHEN b.{field}=0 THEN 'ZERO_BASE' "
-                    "ELSE 'VALID' END AS status, "
+                    + low_base
+                    + "ELSE 'VALID' END AS status, "
                     f"(a.{field}/NULLIF(b.{field},0)-1)*100 AS value "
                     "FROM market_features_1m a LEFT JOIN market_features_1m b "
                     "ON a.symbol=b.symbol AND b.time=a.time-$4::interval "

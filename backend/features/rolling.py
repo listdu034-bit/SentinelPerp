@@ -22,12 +22,14 @@ ENDPOINTS = {
     "bid_depth_10bps_change_pct": ("bid_depth_10bps_usd", "book_status"),
     "ask_depth_10bps_change_pct": ("ask_depth_10bps_usd", "book_status"),
 }
+DEPTH_ENDPOINTS = {"bid_depth_10bps_change_pct", "ask_depth_10bps_change_pct"}
 RANK_STATUSES = ("VALID", "ENDPOINT_INVALID", "ENDPOINT_STALE", "ENDPOINT_MISSING")
 
 GroupStatus = Literal["VALID", "INCOMPLETE", "MISSING"]
 EndpointStatus = Literal[
     "VALID", "ENDPOINT_MISSING", "ENDPOINT_STALE", "ENDPOINT_INVALID", "ZERO_BASE"
 ]
+DepthEndpointStatus = Literal[EndpointStatus, "LOW_BASE"]
 
 FundingPercentileStatus = Literal[
     "ENDPOINT_MISSING",
@@ -57,7 +59,8 @@ for _minutes, _label in WINDOWS.items():
         )
         _fields[f"{_group}_status_{_label}"] = (GroupStatus | None, None)
     for _metric in ENDPOINTS:
-        _fields[f"{_metric}_{_label}_status"] = (EndpointStatus | None, None)
+        _status = DepthEndpointStatus if _metric in DEPTH_ENDPOINTS else EndpointStatus
+        _fields[f"{_metric}_{_label}_status"] = (_status | None, None)
 _fields["oi_acceleration_24h"] = (float | None, None)
 _fields["oi_acceleration_24h_status"] = (EndpointStatus | None, None)
 _fields["funding_percentile_7d"] = (float | None, Field(default=None, gt=0, lt=100))
@@ -146,13 +149,15 @@ def endpoint_inputs(grid, field, status_key):
     return values, ranks
 
 
-def endpoint_change(values, ranks, index, previous):
+def endpoint_change(values, ranks, index, previous, min_base=0):
     """Identical endpoint precedence and DOUBLE arithmetic for both read views."""
     rank = max(ranks[index], ranks[previous])
     if rank:
         return None, RANK_STATUSES[rank]
     if values[previous] == 0:
         return None, "ZERO_BASE"
+    if 0 < values[previous] < min_base:
+        return None, "LOW_BASE"
     return (float(values[index]) / float(values[previous]) - 1) * 100, "VALID"
 
 
@@ -227,7 +232,14 @@ def funding_percentiles(rows, start, end, settled_close, symbol):
 
 
 def rolling(
-    rows, windows, start: datetime, end: datetime, now: datetime, *, funding_rows=None
+    rows,
+    windows,
+    start: datetime,
+    end: datetime,
+    now: datetime,
+    *,
+    funding_rows=None,
+    depth_change_min_base_usd=1000,
 ) -> list[RollingFeature]:
     """Inclusive output minutes; sums (T-W,T], endpoint pair T and T-W.
 
@@ -279,7 +291,12 @@ def rolling(
             for counts_key, metrics in (("trade", TRADES), ("liq", LIQUIDATIONS))
         ]
         pairs = [
-            (f"{metric}_{label}", f"{metric}_{label}_status", *endpoint_data[metric])
+            (
+                f"{metric}_{label}",
+                f"{metric}_{label}_status",
+                *endpoint_data[metric],
+                depth_change_min_base_usd if metric in DEPTH_ENDPOINTS else 0,
+            )
             for metric in ENDPOINTS
         ]
         layouts.append((w, groups, pairs))
@@ -327,8 +344,8 @@ def rolling(
                             if count == w
                             else None
                         )
-                for key, state_key, values, ranks in pairs:
-                    value, status = endpoint_change(values, ranks, i, i - w)
+                for key, state_key, values, ranks, min_base in pairs:
+                    value, status = endpoint_change(values, ranks, i, i - w, min_base)
                     output[key], output[state_key] = value, status
             if acceleration is not None:
                 output["oi_acceleration_24h"], output["oi_acceleration_24h_status"] = (

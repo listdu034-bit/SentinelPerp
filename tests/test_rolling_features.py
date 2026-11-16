@@ -30,8 +30,8 @@ def minute(offset, **changes):
             oi_status="VALID",
             price_close=100 + offset,
             oi=200 + offset,
-            bid_depth_10bps_usd=300 + offset,
-            ask_depth_10bps_usd=400 + offset,
+            bid_depth_10bps_usd=10000 + offset,
+            ask_depth_10bps_usd=20000 + offset,
         )
         | dict.fromkeys((*TRADES, *LIQUIDATIONS), 2.0)
         | changes
@@ -124,8 +124,9 @@ def test_endpoint_status_precedence(metric):
 
 def test_depth_uses_book_status_not_top10_or_band_status():
     rows = history()
+    rows[0]["bid_depth_10bps_usd"] = 2850
     rows[-1].update(
-        bid_depth_10=1e20, obi_10bps_status="UNCOVERED", bid_depth_10bps_usd=570
+        bid_depth_10=1e20, obi_10bps_status="UNCOVERED", bid_depth_10bps_usd=5700
     )
     value = compute(rows)
     assert value["bid_depth_10bps_change_pct_15m"] == 100

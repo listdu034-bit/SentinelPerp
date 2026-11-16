@@ -120,3 +120,18 @@ def test_route_passes_explicit_aware_now(api):
     calculate.assert_called_once()
     assert calculate.call_args.args[4] == T + timedelta(hours=2)
     assert calculate.call_args.args[4].utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize("threshold,status", [(1000, "VALID"), (1500, "LOW_BASE")])
+def test_route_uses_configured_depth_base(api, threshold, status):
+    client, db, _ = api
+    client.app.state.settings.depth_change_min_base_usd = threshold
+    rows = history()
+    rows[0]["bid_depth_10bps_usd"] = 1200
+    db.fetch.side_effect = [rows, []]
+    response = client.get(PATH, params=PARAMS | {"windows": "15m"})
+    assert response.status_code == 200, response.text
+    result = response.json()[0]
+    assert result["bid_depth_10bps_change_pct_15m_status"] == status
+    assert (result["bid_depth_10bps_change_pct_15m"] is None) == (status == "LOW_BASE")
+    assert result["ask_depth_10bps_change_pct_15m_status"] == "VALID"

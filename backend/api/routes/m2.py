@@ -105,6 +105,7 @@ class Opportunity(BaseModel):
 )
 async def cross_section_features(
     db: DB,
+    request: Request,
     time: AwareDatetime | None = None,
     windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
 ):
@@ -127,7 +128,14 @@ async def cross_section_features(
         aggregate_query(selected), time, lower, settle_from(now)
     )
     rows = await db.fetch(POINT_QUERY, points)
-    return cross_section(aggregates, rows, selected, time, now)
+    return cross_section(
+        aggregates,
+        rows,
+        selected,
+        time,
+        now,
+        depth_change_min_base_usd=request.app.state.settings.depth_change_min_base_usd,
+    )
 
 
 @router.get("/features/{symbol}", response_model=list[MarketFeature1Min])
@@ -166,6 +174,7 @@ async def features(
 async def rolling_features(
     symbol: Symbol,
     db: DB,
+    request: Request,
     start: AwareDatetime,
     end: AwareDatetime,
     windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
@@ -186,7 +195,13 @@ async def rolling_features(
         end,
     )
     result = rolling(
-        rows, selected, start, end, datetime.now(timezone.utc), funding_rows=funding
+        rows,
+        selected,
+        start,
+        end,
+        datetime.now(timezone.utc),
+        funding_rows=funding,
+        depth_change_min_base_usd=request.app.state.settings.depth_change_min_base_usd,
     )
     for row in result:
         row.symbol = symbol
