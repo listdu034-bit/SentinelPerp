@@ -1,0 +1,566 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Screener.test.tsx[2m > [22m[2mrenders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 5405[2mms[22m[39m
+   [33m[2m✓[22m[39m renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse [33m 930[2mms[22m[39m
+   [33m[2m✓[22m[39m sorts via headers, keeping invalid rows last in both directions [33m 361[2mms[22m[39m
+   [33m[2m✓[22m[39m shows tablet priorities and opens hidden fields in the inspector sheet [33m 348[2mms[22m[39m
+   [33m[2m✓[22m[39m limits phone rows to 60 and shows more in batches [33m 305[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 24h [33m 372[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 72h [33m 354[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 2131[2mms[22m[39m
+   [33m[2m✓[22m[39m loads backend stages and saves only supported case fields [33m 551[2mms[22m[39m
+   [33m[2m✓[22m[39m filters opportunities and loads detail and similar cases [33m 309[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /status with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /rankings with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /quality with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mputs the screener first in the market group and uses its header title
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+ [31m❯[39m src/App.test.tsx [2m([22m[2m15 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 24535[2mms[22m[39m
+   [32m✓[39m redirects anonymous protected routes to login without requesting session[32m 279[2mms[22m[39m
+   [33m[2m✓[22m[39m restores a session and clears the token after logout [33m 1089[2mms[22m[39m
+   [32m✓[39m renders route /status with API contract fixtures[32m 220[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /rankings with API contract fixtures [33m 893[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /markets/BTC-USDT-SWAP with API contract fixtures [33m 661[2mms[22m[39m
+   [32m✓[39m renders route /quality with API contract fixtures[32m 224[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /login and opens a protected page [33m 1297[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /quality?window=24h and opens a protected page [33m 1909[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (200) [33m 1012[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (503) [33m 998[2mms[22m[39m
+   [33m[2m✓[22m[39m rejects an HTML login response instead of silently staying on login [33m 695[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 10744[2mms[22m[39m
+[31m   [31m×[31m places mobile navigation and account in a drawer and closes it after navigation[39m[33m 805[2mms[22m[39m
+   [33m[2m✓[22m[39m puts the screener first in the market group and uses its header title [33m 960[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 2746[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 505[2mms[22m[39m
+[90mstderr[2m | src/pages/Rankings.interaction.test.tsx[2m > [22m[2mreads only the cross-section and analysis APIs, showing six boards and contract links
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Rankings.interaction.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 913[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 172[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 98[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 1078[2mms[22m[39m
+   [33m[2m✓[22m[39m shows 60 newest rows initially and expands in batches [33m 528[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 16390[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 12394[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 3994[2mms[22m[39m
+ [32m✓[39m src/pages/Rankings.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/signal/marketCells.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[32m 222[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2mrenders six primary entries, system active state, and keyboard navigation for three routes
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 230[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/pages/Presentation.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 784[2mms[22m[39m
+   [33m[2m✓[22m[39m shows missing score, translated streams and human storage, hides an empty time column [33m 429[2mms[22m[39m
+ [32m✓[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 161[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 238[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 68[2mms[22m[39m
+[90mstderr[2m | src/signal/depthLowBase.test.tsx[2m > [22m[2mlabels LOW_BASE and explains it in the cell
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/depthLowBase.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 211[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/signal/Pulse.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 78[2mms[22m[39m
+ [32m✓[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 178[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 92[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 38[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 90[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 76[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/App.test.tsx[2m > [22mplaces mobile navigation and account in a drawer and closes it after navigation
+[31m[1mTestingLibraryElementError[22m[39m: Found multiple elements with the role "banner"
+
+Here are the matching elements:
+
+Ignored nodes: comments, script, style
+[36m<header[39m
+  [33mclass[39m=[32m"shell-bar"[39m
+[36m>[39m
+  [36m<div[39m
+    [33mclass[39m=[32m"shell-bar-inner"[39m
+  [36m>[39m
+    [36m<a[39m
+      [33maria-label[39m=[32m"SENTINEL/PERP"[39m
+      [33mclass[39m=[32m"shell-wordmark"[39m
+      [33mhref[39m=[32m"/screener"[39m
+    [36m>[39m
+      [0mSENTINEL[0m
+      [36m<span>[39m
+        [0m/PERP[0m
+      [36m</span>[39m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"shell-right"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"shell-heartbeat"[39m
+      [36m>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"connection stale"[39m
+          [33mrole[39m=[32m"status"[39m
+        [36m>[39m
+          [36m<i[39m
+            [33maria-hidden[39m=[32m"true"[39m
+          [36m/>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"connection-label"[39m
+          [36m>[39m
+            [0m数据滞后[0m
+          [36m</span>[39m
+        [36m</span>[39m
+      [36m</div>[39m
+      [36m<button[39m
+        [33maria-expanded[39m=[32m"false"[39m
+        [33maria-label[39m=[32m"打开导航"[39m
+        [33mclass[39m=[32m"shell-menu-button"[39m
+      [36m>[39m
+        [36m<svg[39m
+          [33maria-hidden[39m=[32m"true"[39m
+          [33mfill[39m=[32m"none"[39m
+          [33mheight[39m=[32m"20"[39m
+          [33mstroke[39m=[32m"currentColor"[39m
+          [33mstroke-width[39m=[32m"1.5"[39m
+          [33mviewBox[39m=[32m"0 0 24 24"[39m
+          [33mwidth[39m=[32m"20"[39m
+        [36m>[39m
+          [36m<path[39m
+            [33md[39m=[32m"M4 6h16M4 12h16M4 18h16"[39m
+          [36m/>[39m
+        [36m</svg>[39m
+      [36m</button>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</header>[39m
+
+Ignored nodes: comments, script, style
+[36m<header[39m
+  [33mclass[39m=[32m"rk-heading"[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<h1>[39m
+      [0m榜单[0m
+    [36m</h1>[39m
+    [36m<p>[39m
+      [0mOKX USDT 永续 · 每分钟最终结果 · T [0m
+      [36m<span[39m
+        [33mclass[39m=[32m"sg-number"[39m
+      [36m>[39m
+        [0m—[0m
+      [36m</span>[39m
+      [0m（本地时间）· 各榜前 10[0m
+    [36m</p>[39m
+  [36m</div>[39m
+  [36m<div[39m
+    [33mclass[39m=[32m"rk-controls"[39m
+  [36m>[39m
+    [36m<div[39m
+      [33maria-label[39m=[32m"榜单窗口"[39m
+      [33mclass[39m=[32m"sg-windows"[39m
+      [33mdir[39m=[32m"ltr"[39m
+      [33mrole[39m=[32m"radiogroup"[39m
+      [33mstyle[39m=[32m"outline: none;"[39m
+      [33mtabindex[39m=[32m"0"[39m
+    [36m>[39m
+      [36m<button[39m
+        [33maria-checked[39m=[32m"false"[39m
+        [33mdata-radix-collection-item[39m=[32m""[39m
+        [33mdata-state[39m=[32m"off"[39m
+        [33mrole[39m=[32m"radio"[39m
+        [33mtabindex[39m=[32m"-1"[39m
+        [33mtype[39m=[32m"button"[39m
+      [36m>[39m
+        [0m15m[0m
+      [36m</button>[39m
+      [36m<button[39m
+        [33maria-checked[39m=[32m"true"[39m
+        [33mdata-radix-collection-item[39m=[32m""[39m
+        [33mdata-state[39m=[32m"on"[39m
+        [33mrole[39m=[32m"radio"[39m
+        [33mtabindex[39m=[32m"-1"[39m
+        [33mtype[39m=[32m"button"[39m
+      [36m>[39m
+        [0m1h[0m
+      [36m</button>[39m
+      [36m<button[39m
+        [33maria-checked[39m=[32m"false"[39m
+        [33mdata-radix-collection-item[39m=[32m""[39m
+        [33mdata-state[39m=[32m"off"[39m
+        [33mrole[39m=[32m"radio"[39m
+        [33mtabindex[39m=[32m"-1"[39m
+        [33mtype[39m=[32m"button"[39m
+      [36m>[39m
+        [0m6h[0m
+      [36m</button>[39m
+      [36m<button[39m
+        [33maria-checked[39m=[32m"false"[39m
+        [33mdata-radix-collection-item[39m=[32m""[39m
+        [33mdata-state[39m=[32m"off"[39m
+        [33mrole[39m=[32m"radio"[39m
+        [33mtabindex[39m=[32m"-1"[39m
+        [33mtype[39m=[32m"button"[39m
+      [36m>[39m
+        [0m24h[0m
+      [36m</button>[39m
+      [36m<button[39m
+        [33maria-checked[39m=[32m"false"[39m
+        [33mdata-radix-collection-item[39m=[32m""[39m
+        [33mdata-state[39m=[32m"off"[39m
+        [33mrole[39m=[32m"radio"[39m
+        [33mtabindex[39m=[32m"-1"[39m
+        [33mtype[39m=[32m"button"[39m
+      [36m>[39m
+        [0m72h[0m
+      [36m</button>[39m
+    [36m</div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"sg-time-control"[39m
+    [36m>[39m
+      [36m<button[39m
+        [33maria-expanded[39m=[32m"false"[39m
+        [33maria-haspopup[39m=[32m"dialog"[39m
+        [33maria-label[39m=[32m"跟随最新"[39m
+        [33mclass[39m=[32m"sg-button"[39m
+        [33mdata-state[39m=[32m"closed"[39m
+        [33mtype[39m=[32m"button"[39m
+      [36m>[39m
+        [36m<svg[39m
+          [33maria-hidden[39m=[32m"true"[39m
+          [33mfill[39m=[32m"none"[39m
+          [33mheight[39m=[32m"16"[39m
+          [33mstroke[39m=[32m"currentColor"[39m
+          [33mstroke-width[39m=[32m"1.6"[39m
+          [33mviewBox[39m=[32m"0 0 24 24"[39m
+          [33mwidth[39m=[32m"16"[39m
+        [36m>[39m
+          [36m<circle[39m
+            [33mcx[39m=[32m"12"[39m
+            [33mcy[39m=[32m"12"[39m
+            [33mr[39m=[32m"9"[39m
+          [36m/>[39m
+          [36m<path[39m
+            [33md[39m=[32m"M12 6v6l4 2"[39m
+          [36m/>[39m
+        [36m</svg>[39m
+        [0m跟随最新[0m
+      [36m</button>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</header>[39m
+
+(If this is intentional, then use the `*AllBy*` variant of the query (like `queryAllByText`, `getAllByText`, or `findAllByText`)).
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"sg-shell"[39m
+    [36m>[39m
+      [36m<header[39m
+        [33mclass[39m=[32m"shell-bar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"shell-bar-inner"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"SENTINEL/PERP"[39m
+            [33mclass[39m=[32m"shell-wordmark"[39m
+            [33mhref[39m=[32m"/screener"[39m
+          [36m>[39m
+            [0mSENTINEL[0m
+            [36m<span>[39m
+              [0m/PERP[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"shell-right"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"shell-heartbeat"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"connection stale"[39m
+                [33mrole[39m=[32m"status"[39m
+              [36m>[39m
+                [36m<i[39m
+                  [33maria-hidden[39m=[32m"true"[39m
+                [36m/>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"connection-label"[39m
+                [36m>[39m
+                  [0m数据滞后[0m
+                [36m</span>[39m
+              [36m</span>[39m
+            [36m</div>[39m
+            [36m<button[39m
+              [33maria-expanded[39m=[32m"false"[39m
+              [33maria-label[39m=[32m"打开导航"[39m
+              [33mclass[39m=[32m"shell-menu-button"[39m
+            [36m>[39m
+              [36m<svg[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mfill[39m=[32m"none"[39m
+                [33mheight[39m=[32m"20"[39m
+                [33mstroke[39m=[32m"currentColor"[39m
+                [33mstroke-width[39m=[32m"1.5"[39m
+                [33mviewBox[39m=[32m"0 0 24 24"[39m
+                [33mwidth[39m=[32m"20"[39m
+              [36m>[39m
+                [36m<path[39m
+                  [33md[39m=[32m"M4 6h16M4 12h16M4 18h16"[39m
+                [36m/>[39m
+              [36m</svg>[39m
+            [36m</button>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</header>[39m
+      [36m<main[39m
+        [33mclass[39m=[32m"shell-content"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sg rk-page rk-phone"[39m
+          [33mdata-layout[39m=[32m"phone"[39m
+        [36m>[39m
+          [36m<header[39m
+            [33mclass[39m=[32m"rk-heading"[39m
+          [36m>[39m
+            [36m<div>[39m
+              [36m<h1>[39m
+                [0m榜单[0m
+              [36m</h1>[39m
+              [36m<p>[39m
+                [0mOKX USDT 永续 · 每分钟最终结果 · T [0m
+                [36m<span[39m
+                  [33mclass[39m=[32m"sg-number"[39m
+                [36m>[39m
+                  [0m—[0m
+                [36m</span>[39m
+                [0m（本地时间）· 各榜前 10[0m
+              [36m</p>[39m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"rk-controls"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33maria-label[39m=[32m"榜单窗口"[39m
+                [33mclass[39m=[32m"sg-windows"[39m
+                [33mdir[39m=[32m"ltr"[39m
+                [33mrole[39m=[32m"radiogroup"[39m
+                [33mstyle[39m=[32m"outline: none;"[39m
+                [33mtabindex[39m=[32m"0"[39m
+              [36m>[39m
+                [36m<button[39m
+                  [33maria-checked[39m=[32m"false"[39m
+                  [33mdata-radix-collection-item[39m=[32m""[39m
+                  [33mdata-state[39m=[32m"off"[39m
+                  [33mrole[39m=[32m"radio"[39m
+                  [33mtabindex[39m=[32m"-1"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [0m15m[0m
+                [36m</button>[39m
+                [36m<button[39m
+                  [33maria-checked[39m=[32m"true"[39m
+                  [33mdata-radix-collection-item[39m=[32m""[39m
+                  [33mdata-state[39m=[32m"on"[39m
+                  [33mrole[39m=[32m"radio"[39m
+                  [33mtabindex[39m=[32m"-1"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [0m1h[0m
+                [36m</button>[39m
+                [36m<button[39m
+                  [33maria-checked[39m=[32m"false"[39m
+                  [33mdata-radix-collection-item[39m=[32m""[39m
+                  [33mdata-state[39m=[32m"off"[39m
+                  [33mrole[39m=[32m"radio"[39m
+                  [33mtabindex[39m=[32m"-1"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [0m6h[0m
+                [36m</button>[39m
+                [36m<button[39m
+                  [33maria-checked[39m=[32m"false"[39m
+                  [33mdata-radix-collection-item[39m=[32m""[39m
+                  [33mdata-state[39m=[32m"off"[39m
+                  [33mrole[39m=[32m"radio"[39m
+                  [33mtabindex[39m=[32m"-1"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [0m24h[0m
+                [36m</button>[39m
+                [36m<button[39m
+                  [33maria-checked[39m=[32m"false"[39m
+                  [33mdata-radix-collection-item[39m=[32m""[39m
+                  [33mdata-state[39m=[32m"off"[39m
+                  [33mrole[39m=[32m"radio"[39m
+                  [33mtabindex[39m=[32m"-1"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [0m72h[0m
+                [36m</button>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"sg-time-control"[39m
+              [36m>[39m
+                [36m<button[39m
+                  [33maria-expanded[39m=[32m"false"[39m
+                  [33maria-haspopup[39m=[32m"dialog"[39m
+                  [33maria-label[39m=[32m"跟随最新"[39m
+                  [33mclass[39m=[32m"sg-button"[39m
+                  [33mdata-state[39m=[32m"closed"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [36m<svg[39m
+                    [33maria-hidden[39m=[32m"true"[39m
+                    [33mfill[39m=[32m"none"[39m
+                    [33mheight[39m=[32m"16"[39m
+                    [33mstroke[39m=[32m"currentColor"[39m
+                    [33mstroke-width[39m=[32m"1.6"[39m
+                    [33mviewBox[39m=[32m"0 0 24 24"[39m
+                    [33mwidth[39m=[32m"16"[39m
+                  [36m>[39m
+                    [36m<circle[39m
+                      [33mcx[39m=[32m"12"[39m
+                      [33mcy[39m=[32m"12"[39m
+                      [33mr[39m=[32m"9"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M12 6v6l4 2"[39m
+                    [36m/>[39m
+                  [36m</svg>[39m
+                  [0m跟随最新[0m
+                [36m</button>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</header>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"sg-panel rk-loading"[39m
+            [33mrole[39m=[32m"status"[39m
+          [36m>[39m
+            [0m加载榜单…[0m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</main>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+[90m [2m❯[22m Object.getElementError node_modules/@testing-library/dom/dist/config.js:[2m37:19[22m[39m
+[90m [2m❯[22m getElementError node_modules/@testing-library/dom/dist/query-helpers.js:[2m20:35[22m[39m
+[90m [2m❯[22m getMultipleElementsFoundError node_modules/@testing-library/dom/dist/query-helpers.js:[2m23:10[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m55:13[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m95:19[22m[39m
+[36m [2m❯[22m src/App.test.tsx:[2m277:27[22m[39m
+    [90m275|[39m   [35mtry[39m {
+    [90m276|[39m     [35mconst[39m menu [33m=[39m [35mawait[39m screen[33m.[39m[34mfindByRole[39m([32m'button'[39m[33m,[39m {name[33m:[39m[32m'打开导航'[39m})[33m;[39m
+    [90m277|[39m     [35mconst[39m header [33m=[39m screen[33m.[39m[34mgetByRole[39m([32m'banner'[39m)[33m;[39m
+    [90m   |[39m                           [31m^[39m
+    [90m278|[39m     [34mexpect[39m([34mwithin[39m(header)[33m.[39m[34mqueryByText[39m([32m'operator'[39m))[33m.[39m[34mtoBeNull[39m()[33m;[39m
+    [90m279|[39m     expect(within(header).queryByRole('button', {name:'退出登录'})).toBeNu…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m30 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (32)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m205 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (209)[39m
+[2m   Start at [22m 19:14:01
+[2m   Duration [22m 78.37s[2m (transform 1.49s, setup 0ms, import 15.02s, tests 53.77s, environment 6.29s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
