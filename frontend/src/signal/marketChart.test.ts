@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { minuteVolumes, stripColor, tooltipPosition, translucent } from './marketChart';
+import { minuteVolumes, stripColor, tooltipPosition, translucent, visibleVolumeMaximum } from './marketChart';
 import type { MinuteRow } from './marketData';
 const palette={complete:'#112233',warn:'#ff9900',pending:'#667788',upVolume:'#00ff00',downVolume:'#ff0000'};
 const row:MinuteRow={symbol:'BTC-USDT-SWAP',time:'2026-11-14T12:00:00Z',is_final:true,trade_status:'VALID',book_status:'VALID',oi_status:'VALID',basis_status:'VALID',volume_usd:12};
@@ -26,4 +26,13 @@ it('distinguishes missing volume from confirmed zero and uses minute USD volume'
 it('flips tooltip left near the right edge',()=>{
   expect(tooltipPosition(580,100,600,400).left).toBe(352);
   expect(tooltipPosition(20,10,600,400).left).toBe(36);
+});
+
+it('volume axis maximum follows visible bars and distinguishes absent data from zero',()=>{
+  const bars=[{time:1,value:32640000},{time:2,value:100},{time:3},{time:4,value:0}];
+  expect(visibleVolumeMaximum(bars,{from:1,to:4})).toBe(32640000);
+  expect(visibleVolumeMaximum(bars,{from:2,to:3})).toBe(100);
+  expect(visibleVolumeMaximum(bars,{from:3,to:3})).toBeUndefined();
+  expect(visibleVolumeMaximum(bars,{from:4,to:4})).toBe(0);
+  expect(visibleVolumeMaximum(bars,null)).toBeUndefined();
 });

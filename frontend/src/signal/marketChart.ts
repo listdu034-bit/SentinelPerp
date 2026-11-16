@@ -33,3 +33,17 @@ export function tooltipPosition(x:number,y:number,width:number,height:number) {
   const tipWidth=Math.min(212,Math.max(0,width-16));
   return {left:Math.max(8,x+16+tipWidth>width?x-tipWidth-16:x+16),top:Math.max(8,Math.min(y+12,height-226))};
 }
+
+/** Only finite, actually observed USD bars in the visible time range contribute. */
+export function visibleVolumeMaximum(
+  bars: {time:number;value?:number}[],
+  range: {from:number;to:number} | null,
+) {
+  if (!range) return undefined;
+  let maximum: number | undefined;
+  for (const bar of bars) {
+    if (bar.time < range.from || bar.time > range.to || bar.value === undefined || !Number.isFinite(bar.value)) continue;
+    maximum = maximum === undefined ? bar.value : Math.max(maximum,bar.value);
+  }
+  return maximum;
+}

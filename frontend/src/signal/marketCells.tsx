@@ -2,13 +2,14 @@ import { compact, fundingPercent, price, timestamp } from '../format';
 import { FinalRing, Tip } from './Value';
 import { numeric, sourceState, type MinuteRow } from './marketData';
 
-const labels: Record<string,string> = {VALID:'有效',ZERO:'有效',PARTIAL:'不全',MISSING:'缺失',UNKNOWN:'未知',INVALID:'无效',STALE:'过期',UNCOVERED:'未覆盖',NO_BAND:'缺失',NONE_OBSERVED:'未见',OBSERVED:'有效'};
+const labels: Record<string,string> = {VALID:'有效',ZERO:'有效',PARTIAL:'不全',INCOMPLETE:'不全',MISSING:'缺失',UNKNOWN:'未知',INVALID:'无效',STALE:'过期',UNCOVERED:'未覆盖',NO_BAND:'缺失',NONE_OBSERVED:'未见',OBSERVED:'有效'};
 export const money = (value: number, signed = false) => value === 0 ? '$0' : (value < 0 ? '−' : signed ? '+' : '') + '$' + compact(Math.abs(value));
+export const partialTradeReason = '本分钟成交不完整，数值仅为已观测部分，不给净流入';
 export const clockMinute = (time: string) => timestamp(time).slice(11,16);
 export function StateTag({state,label='来源'}:{state: string | null;label?: string}) {
   const text = state ? labels[state] ?? '未知' : '缺失';
   const reason = state === 'NONE_OBSERVED' ? '公开频道未见清算记录，不代表清算金额为零' :
-    state === 'PARTIAL' ? '本分钟成交不完整，数值仅为已观测部分，不给净流入' :
+    state === 'PARTIAL' || state === 'INCOMPLETE' ? partialTradeReason :
     state === 'STALE' ? label+'来源已过期' :
     state === 'UNCOVERED' ? '盘口未覆盖所需价格带' :
     state === 'NO_BAND' ? '该盘口没有价格带深度数据' :
@@ -26,7 +27,7 @@ const bookFields = new Set(['bid_depth_10','ask_depth_10','obi','spread_bps']);
 const bandFields = new Set(['bid_depth_10bps_usd','ask_depth_10bps_usd','obi_10bps']);
 const basisFields = new Set(['mark_close','index_close','basis_mark_index_bps']);
 const signClass = (v: number) => v > 0 ? ' sg-up' : v < 0 ? ' sg-down' : '';
-export function MarketCell({row,field,showStatus=true}:{row: MinuteRow;field:string;showStatus?:boolean}) {
+export function MarketCell({row,field,showStatus=true,phone=false}:{row: MinuteRow;field:string;showStatus?:boolean;phone?:boolean}) {
   const value = numeric(row,field);
   const unavailable = (state: string | null,label=field) => showStatus ?
     <StateTag state={state} label={label}/> : <Tip reason={label+'没有有效值'}><span className="sg-muted">—</span></Tip>;
@@ -41,7 +42,14 @@ export function MarketCell({row,field,showStatus=true}:{row: MinuteRow;field:str
   if (tradeFields.has(field)) {
     const state = sourceState(row,'trade_status');
     if (state === 'ZERO') return <span className="sg-number">{tradeMoney.has(field)?'$0':field==='trade_count'?'0':'—'}</span>;
-    if (state === 'PARTIAL') {
+    if (state === 'PARTIAL' || state === 'INCOMPLETE') {
+      if (phone && (field === 'volume_usd' || field === 'delta_usd')) {
+        const reason = field === 'delta_usd' ? '本分钟成交不全，不给净流入' : partialTradeReason;
+        return <span className="mk-partial mk-partial-phone">
+          {showStatus && <Tip reason={reason}><span className="mk-incomplete-dot" role="img" aria-label={reason} title={reason} tabIndex={0}/></Tip>}
+          <span className="sg-muted sg-number">{field === 'delta_usd' || value === undefined ? '—' : money(value)}</span>
+        </span>;
+      }
       if (field === 'delta_usd') return <Tip reason="本分钟成交不全，不给净流入"><span className="sg-muted">—</span></Tip>;
       return <span className="mk-partial">{showStatus && <StateTag state={state} label="成交"/>}<span className="sg-muted sg-number">{value === undefined?'—':tradeMoney.has(field)?money(value):compact(value)}</span></span>;
     }

@@ -5,8 +5,8 @@ import { chartTime, compact, price } from "../format";
 import type { Phase } from "../m2";
 import type { CandleResponse } from "../types";
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { MarketCell, StateTag, clockMinute } from '../signal/marketCells';
-import { minuteVolumes, qualityPalette, stripColor, tooltipPosition } from '../signal/marketChart';
+import { MarketCell, StateTag, clockMinute, money } from '../signal/marketCells';
+import { minuteVolumes, qualityPalette, stripColor, tooltipPosition, visibleVolumeMaximum } from '../signal/marketChart';
 import { sourceState, type MinuteRow } from '../signal/marketData';
 const EMPTY_PHASES: Phase[] = [];
 const timeSeconds = (time:Time) => typeof time === 'number' ? time : Date.parse(typeof time === 'string' ? time : `${time.year}-${String(time.month).padStart(2,'0')}-${String(time.day).padStart(2,'0')}`) / 1000;
@@ -57,6 +57,18 @@ export default function CandleChart({
   const [hover, setHover] = useState<CandleResponse>();
   const [pointer, setPointer] = useState<{x:number;y:number}>();
   const strip = useRef<ReturnType<ReturnType<typeof createChart>["addHistogramSeries"]>>();
+  const chartRef = useRef<ReturnType<typeof createChart>>();
+  const visibleVolumes = useRef<ReturnType<typeof minuteVolumes>>([]);
+  const [axis,setAxis] = useState<{maximum?:number;paneHeight:number}>({paneHeight:height});
+  const updateAxis = useRef(() => {});
+  updateAxis.current = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const scale = chart.timeScale(),range = scale.getVisibleRange();
+    const maximum = visibleVolumeMaximum(visibleVolumes.current,range ? {from:timeSeconds(range.from),to:timeSeconds(range.to)} : null);
+    const paneHeight = Math.max(0,height-scale.height());
+    setAxis(previous => previous.maximum === maximum && previous.paneHeight === paneHeight ? previous : {maximum,paneHeight});
+  };
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const volume = useRef<ReturnType<ReturnType<typeof createChart>["addHistogramSeries"]>>();
@@ -64,7 +76,6 @@ export default function CandleChart({
     useRef<
       ReturnType<ReturnType<typeof createChart>["addCandlestickSeries"]>
     >();
-  const chartRef = useRef<ReturnType<typeof createChart>>();
   const previousRange = useRef<string>("");
   const updateViewport = useRef(() => {});
   updateViewport.current = () => {
@@ -112,11 +123,14 @@ export default function CandleChart({
       setPointer(row ? event.point : undefined);
     };
     chart.subscribeCrosshairMove(crosshair);
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => updateViewport.current());
+    const visibleRangeChanged = () => updateAxis.current();
+    chart.timeScale().subscribeVisibleTimeRangeChange(visibleRangeChanged);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {updateViewport.current();updateAxis.current();});
     observer?.observe(container.current);
     return () => {
       observer?.disconnect();
       chart.unsubscribeCrosshairMove(crosshair);
+      chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRangeChanged);
       chart.remove();
       strip.current = undefined;
       volume.current = undefined;
@@ -134,13 +148,15 @@ export default function CandleChart({
     if (minuteQuality && chart) {
       const palette = qualityPalette();
       const normalized = data.map(candle => [...rows].reverse().find(row => Math.floor(Date.parse(row.time)/1000) === candle.time)!);
-      volume.current?.setData(minuteVolumes(normalized,quality!,palette).map(bar=>({...bar,time:bar.time as UTCTimestamp})));
+      visibleVolumes.current = minuteVolumes(normalized,quality!,palette);
+      volume.current?.setData(visibleVolumes.current.map(bar=>({...bar,time:bar.time as UTCTimestamp})));
       if (!strip.current) strip.current = chart.addHistogramSeries({priceScaleId:'quality',lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:1}})});
       const indexed = new Map(quality!.map(row=>[Math.floor(Date.parse(row.time)/1000),row]));
       strip.current.setData(data.map(candle=>({time:candle.time,value:1,color:stripColor(indexed.get(Number(candle.time)),palette)})));
       chart.priceScale('quality').applyOptions({visible:false,scaleMargins:{top:.95,bottom:.03}});
       chart.priceScale('volume').applyOptions({visible:false,scaleMargins:{top:.78,bottom:.06}});
     } else {
+      visibleVolumes.current = [];
       if (strip.current && chart) {chart.removeSeries(strip.current);strip.current=undefined;}
       chart?.priceScale('volume').applyOptions({visible:false,scaleMargins:{top:.84,bottom:0}});
       volume.current?.setData(data.map(candle => {
@@ -181,8 +197,9 @@ export default function CandleChart({
         })),
     );
     updateViewport.current();
+    updateAxis.current();
   }, [rows, phases, currentStage, quality]);
-  useEffect(()=>{chartRef.current?.applyOptions({height});},[height]);
+  useEffect(()=>{chartRef.current?.applyOptions({height});updateAxis.current();},[height]);
   const selected = hover && rows.find(row=>row.time===hover.time);
   const displayed = selected ?? rows.reduce<CandleResponse | undefined>(
     (latest, row) => !latest || Date.parse(row.time) > Date.parse(latest.time) ? row : latest, undefined,
@@ -194,6 +211,10 @@ export default function CandleChart({
     <div className={'chart-box'+(quality!==undefined?' sg mk-chart':'')}>
       {quality===undefined && <div className="chart-legend" role="status">{displayed ? `开 ${price(displayed.open)} 高 ${price(displayed.high)} 低 ${price(displayed.low)} 收 ${price(displayed.close)} 量 ${compact(displayed.volume)} 张` : '暂无 K 线数据'}</div>}
       <div className="chart-canvas" ref={container} style={{height}} role="img" aria-label="市场 OHLC K 线图" />
+      {quality!==undefined && rows[0]?.interval==='1m' && <>
+        <span className="mk-chart-axis-label" aria-label="可见区域最大成交额" style={{top:axis.paneHeight*.78-5}}>{axis.maximum===undefined?'—':money(axis.maximum)}</span>
+        <span className="mk-chart-axis-label" style={{top:axis.paneHeight*.96-5}}>分钟质量</span>
+      </>}
       {quality!==undefined && pointer && displayed && <Tooltip.Provider><div className="mk-chart-tip" role="tooltip" style={position}>
         <header>{clockMinute(displayed.time)} · {feature?feature.is_final?'final':'未 final':rows[0]?.interval==='1m'?'无分钟结果':'分钟状态仅 1m 提供'}</header>
         <dl>{([['开',displayed.open],['高',displayed.high],['低',displayed.low],['收',displayed.close]] as const).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{price(value)}</dd></div>)}

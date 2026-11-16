@@ -50,8 +50,14 @@
 .mk-phone .mk-header { display:block; }.mk-phone .mk-identity h1 { font-size:20px; }.mk-phone .mk-last strong { font-size:26px; }.mk-phone .mk-last { gap:10px; }
 .mk-phone .mk-stats { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:20px;gap:16px; }.mk-phone .mk-header-right { display:block;margin-top:20px; }.mk-phone .mk-latest-final { display:block;margin-bottom:10px; }.mk-phone .mk-search-form { width:100%; }
 .mk-phone .mk-grid { grid-template-columns:minmax(0,1fr); }.mk-phone .mk-rail { grid-column:1;grid-row:2; }.mk-phone .mk-table-slot { grid-row:3; }.mk-phone .mk-chart-panel { padding:12px 10px; }.mk-phone .mk-chart-toolbar>span { flex-basis:100%;font-size:11px; }.mk-phone .mk-strip-legend { gap:10px;font-size:11px; }
-.mk-phone .mk-card { padding:14px 12px 10px; }.mk-phone .mk-minutes>.mk-card-heading>span { font-size:11px; }.mk-phone .mk-minute-table { table-layout:fixed;font-size:11px; }.mk-phone .mk-minute-table :is(th,td) { padding-inline:3px;overflow:hidden;text-overflow:ellipsis; }.mk-phone .mk-minute-table th { font-size:10.5px; }.mk-phone .mk-minute-table :is(th,td):first-child { width:22%; }.mk-phone .mk-minute-table :is(th,td):last-child { width:14%; }.mk-phone .mk-minute-time { gap:5px; }.mk-phone .mk-table-scroll { overflow-x:hidden; }.mk-phone .mk-minute-table tbody tr { cursor:pointer; }
+.mk-phone .mk-card { padding:14px 12px 10px; }.mk-phone .mk-minutes>.mk-card-heading>span { font-size:11px; }.mk-phone .mk-minute-table { table-layout:auto;min-width:max-content;font-size:11px; }.mk-phone .mk-minute-table :is(th,td) { padding-inline:3px;overflow:visible;text-overflow:clip; }.mk-phone .mk-minute-table th { font-size:10.5px; }.mk-phone .mk-minute-table :is(th,td):first-child { width:auto; }.mk-phone .mk-minute-table :is(th,td):last-child { width:auto; }.mk-phone .mk-minute-time { gap:5px; }.mk-phone .mk-table-scroll { overflow-x:auto; }.mk-phone .mk-minute-table tbody tr { cursor:pointer; }
 
 /* Keep the measured root stable while matching the phone gutter inside a
    shell that still has desktop padding between 700px and its content tier. */
 @media(min-width:700px) { .mk-phone>.mk-inner { margin-inline:-8px; } }
+
+/* Keep amounts intact; exceptionally narrow containers scroll only this table. */
+.mk-partial-phone { gap:3px;white-space:nowrap; }
+.mk-partial-phone .sg-number { flex:0 0 auto; }
+.mk-incomplete-dot { display:inline-block;width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:var(--sg-warn); }
+.mk-chart-axis-label { position:absolute;right:4px;z-index:2;pointer-events:none;background:var(--sg-surface);color:var(--sg-text-3);font:400 10px/12px var(--sg-mono);white-space:nowrap; }

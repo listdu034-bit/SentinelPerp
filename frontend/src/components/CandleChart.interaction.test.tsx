@@ -2,7 +2,9 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 const chart = vi.hoisted(() => {
-  const scale = { applyOptions: vi.fn(), scrollToRealTime: vi.fn(),fitContent:vi.fn() };
+  const scale = { applyOptions: vi.fn(), scrollToRealTime: vi.fn(),fitContent:vi.fn(),
+    getVisibleRange:vi.fn(()=>null as {from:number;to:number}|null),height:vi.fn(()=>26),
+    subscribeVisibleTimeRangeChange:vi.fn(),unsubscribeVisibleTimeRangeChange:vi.fn() };
   return { scale, crosshair: undefined as undefined | ((event: {time?: number;point?:{x:number;y:number}}) => void),
     options: undefined as any, setData: vi.fn(), histograms:[] as ReturnType<typeof vi.fn>[], markers:vi.fn(), removeSeries:vi.fn(), remove: vi.fn() };
 });
@@ -17,7 +19,7 @@ import CandleChart from './CandleChart';
 import {chartTime} from '../format';
 const rows = [2, 1].map(minute => ({symbol:'BTC-USDT-SWAP', exchange:'OKX', interval:'1m',
   time:`2026-11-04T11:0${minute}:00Z`, open:minute, high:minute+1, low:minute-1, close:minute+.5, volume:minute*10}));
-afterEach(() => { cleanup(); vi.clearAllMocks();chart.histograms=[]; });
+afterEach(() => { cleanup(); vi.clearAllMocks();chart.histograms=[];chart.scale.getVisibleRange.mockReturnValue(null); });
 it('shows latest OHLCV before hover, selected candle on crosshair, latest on leave', () => {
   const view = render(<CandleChart rows={rows} />);
   expect(screen.getByRole('status').textContent).toContain('开 2.000');
@@ -76,4 +78,22 @@ it('crosshair quality popover uses source states and unobserved liquidation copy
   act(()=>chart.crosshair?.({time:Date.parse(rows[0].time)/1000,point:{x:580,y:100}}));
   const tip=screen.getByRole('tooltip');expect(tip.textContent).toContain('未 final');expect(tip.textContent).toContain('不全');expect(tip.textContent).toContain('无效');expect(tip.textContent).toContain('未见');expect(tip.style.left).toBe('352px');
   act(()=>chart.crosshair?.({}));expect(screen.queryByRole('tooltip')).toBeNull();width.mockRestore();
+});
+
+it('USD and quality axis labels track the visible 1m range and disappear at 5m',()=>{
+  const first=Date.parse(rows[1].time)/1000,last=Date.parse(rows[0].time)/1000;
+  chart.scale.getVisibleRange.mockReturnValue({from:first,to:last});
+  const quality=rows.map((row,index)=>({symbol:row.symbol,time:row.time,is_final:true,trade_status:'VALID',volume_usd:index===0?32640000:100}));
+  const view=render(<CandleChart rows={rows} quality={quality}/>);
+  expect(screen.getByLabelText('可见区域最大成交额').textContent).toBe('$32.64M');
+  expect(screen.getByText('分钟质量')).toBeTruthy();
+  expect(screen.getByRole('link').textContent?.trim()).toBe('TradingView Lightweight Charts™ · Copyright (с) 2024 TradingView, Inc.');
+  act(()=>{
+    chart.scale.getVisibleRange.mockReturnValue({from:first,to:first});
+    chart.scale.subscribeVisibleTimeRangeChange.mock.calls.at(-1)?.[0]();
+  });
+  expect(screen.getByLabelText('可见区域最大成交额').textContent).toBe('$100.0');
+  view.rerender(<CandleChart rows={rows.map(row=>({...row,interval:'5m'}))} quality={quality}/>);
+  expect(screen.queryByLabelText('可见区域最大成交额')).toBeNull();
+  expect(screen.queryByText('分钟质量')).toBeNull();
 });

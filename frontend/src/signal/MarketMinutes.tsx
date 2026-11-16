@@ -15,7 +15,7 @@ export function MarketMinutes({rows,phone}:{rows:MinuteRow[];phone:boolean}) {
   useEffect(()=>{setLimit(60);setSelected(undefined);},[rows[0]?.symbol]);
   useEffect(()=>{if(!phone)setSelected(undefined);},[phone]);
   const columns=useMemo<ColumnDef<MinuteRow>[]>(()=>fields.filter(([id])=>!phone||priority.has(id)).map(([id,label])=>({
-    id,header:label,cell:({row})=><MarketCell row={row.original} field={id}/>,
+    id,header:label,cell:({row})=><MarketCell row={row.original} field={id} phone={phone}/>,
   })),[phone]);
   const table=useReactTable({data:rows.slice(0,limit),columns,getCoreRowModel:getCoreRowModel()});
   return <section className="sg-panel mk-minutes" aria-label="分钟结果"><header className="mk-card-heading"><h2>分钟结果</h2><span>market_features_1m · 最新在上 · 只展示 final 与待定行，状态不混为 0</span></header>

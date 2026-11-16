@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { MarketCell } from './marketCells';
+import { MarketCell, partialTradeReason } from './marketCells';
+import { MarketMinutes } from './MarketMinutes';
 import type { MinuteRow } from './marketData';
 // Radix measures tooltip content. jsdom supplies no ResizeObserver.
 beforeAll(()=>{
@@ -39,4 +40,23 @@ it('warns on subunit quality and gives tags a reason tooltip',async()=>{
   const view=show('quality',{quality:.75});expect(view.container.querySelector('.sg-warning')?.textContent).toBe('75%');view.unmount();
   show('oi',{oi_status:'STALE'});fireEvent.focus(screen.getByText('过期'));
   expect((await screen.findAllByText('oi来源已过期')).length).toBeGreaterThan(0);
+});
+
+it.each(['PARTIAL','INCOMPLETE'])('phone %s amount keeps all digits and an accessible amber marker',state=>{
+  const rows=[{...row,trade_status:state,volume_usd:250000}];
+  const view=render(<Tooltip.Provider><div className="sg mk-phone"><MarketMinutes rows={rows} phone/></div></Tooltip.Provider>);
+  const minute=screen.getAllByRole('row')[1];
+  const amount=within(minute).getAllByRole('cell')[2];
+  expect(amount.textContent).toBe('$250.0K');
+  expect(within(amount).queryByText('不全')).toBeNull();
+  const marker=within(amount).getByRole('img',{name:partialTradeReason});
+  expect(marker.getAttribute('title')).toBe(partialTradeReason);
+  expect(marker.classList.contains('mk-incomplete-dot')).toBe(true);
+  const delta=within(minute).getAllByRole('cell')[3];
+  expect(delta.textContent).toBe('—');
+  expect(within(delta).getByRole('img').getAttribute('aria-label')).toContain('不给净流入');
+  view.rerender(<Tooltip.Provider><div className="sg"><MarketMinutes rows={rows} phone={false}/></div></Tooltip.Provider>);
+  const desktopAmount=within(screen.getAllByRole('row')[1]).getAllByRole('cell')[2];
+  expect(within(desktopAmount).getByText('不全')).toBeTruthy();
+  expect(desktopAmount.textContent).toContain('$250.0K');
 });
