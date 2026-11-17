@@ -1,0 +1,26 @@
+unformatted: File would be reformatted
+  --> backend/api/dependencies.py:19:36
+   |
+18 |                 0.25
+   -                 if request.url.path in {
+19 +                 if request.url.path
+20 +                 in {
+21 |                     "/api/v1/status",
+   |
+
+unformatted: File would be reformatted
+  --> backend/features/quality_state.py:11:54
+   |
+10 |     "basis": (
+   -         "SELECT count(*) AS rows,min(time) AS oldest "
+   -         "FROM basis_feature_invalidations"
+11 +         "SELECT count(*) AS rows,min(time) AS oldest FROM basis_feature_invalidations"
+12 |     ),
+13 |     "cvd": (
+   -         "SELECT count(*) AS rows,min(day) AS oldest_day "
+   -         "FROM feature_cvd_invalidations"
+14 +         "SELECT count(*) AS rows,min(day) AS oldest_day FROM feature_cvd_invalidations"
+15 |     ),
+   |
+
+2 files would be reformatted, 165 files already formatted

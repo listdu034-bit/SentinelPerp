@@ -1,0 +1,31 @@
+
+> sentinelperp-console@0.1.0 build
+> tsc -b && vite build
+
+src/pages/Quality.test.tsx(32,19): error TS2352: Conversion of type '{ time: string; integrity: { runs: ({ time: string; finished: string; failures: { missing_candles: { end: string; count: number; start: string; symbols: string[]; }; oldest_invalidation: { end: string; count: number; start: string; symbols: string[]; oldest_pending: string; }; }; errors: { ...; }; durations_ms: { .....' to type 'QualityOverview' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
+  The types of 'integrity.runs' are incompatible between these types.
+    Type '({ time: string; finished: string; failures: { missing_candles: { end: string; count: number; start: string; symbols: string[]; }; oldest_invalidation: { end: string; count: number; start: string; symbols: string[]; oldest_pending: string; }; }; errors: { ...; }; durations_ms: { ...; }; checks: string[]; queue: { .....' is not comparable to type 'IntegrityRun[]'.
+      Type '{ time: string; finished: string; failures: { missing_candles: { end: string; count: number; start: string; symbols: string[]; }; oldest_invalidation: { end: string; count: number; start: string; symbols: string[]; oldest_pending: string; }; }; errors: { ...; }; durations_ms: { ...; }; checks: string[]; queue: { ......' is not comparable to type 'IntegrityRun'.
+        Type '{ time: string; finished: string; failures: { missing_candles?: undefined; oldest_invalidation?: undefined; }; errors: { outside_crypto_scope: string; trade_gap_unrepaired?: undefined; }; durations_ms: { ...; }; checks: string[]; queue: null; }' is not comparable to type 'IntegrityRun'.
+          Types of property 'failures' are incompatible.
+            Type '{ missing_candles?: undefined; oldest_invalidation?: undefined; }' is not comparable to type 'Record<string, { [key: string]: unknown; count: number; symbols: string[]; }>'.
+              Property '"missing_candles"' is incompatible with index signature.
+                Type 'undefined' is not comparable to type '{ [key: string]: unknown; count: number; symbols: string[]; }'.
+src/pages/Quality.test.tsx(81,141): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(role: ByRoleMatcher, options?: ByRoleOptions | undefined, waitForElementOptions?: waitForOptions | undefined): Promise<HTMLElement>', gave the following error.
+    Object literal may only specify known properties, and 'exact' does not exist in type 'ByRoleOptions'.
+  Overload 2 of 2, '(role: ByRoleMatcher, options?: ByRoleOptions | undefined, waitForElementOptions?: waitForOptions | undefined): Promise<HTMLElement>', gave the following error.
+    Object literal may only specify known properties, and 'exact' does not exist in type 'ByRoleOptions'.
+src/signal/QualityPanels.tsx(26,238): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ pass: string; fail: string; timeout: string; 'not-run': string; }'.
+  No index signature with a parameter of type 'string' was found on type '{ pass: string; fail: string; timeout: string; 'not-run': string; }'.
+src/signal/QualityPanels.tsx(26,274): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ pass: string; fail: string; timeout: string; 'not-run': string; }'.
+  No index signature with a parameter of type 'string' was found on type '{ pass: string; fail: string; timeout: string; 'not-run': string; }'.
+src/signal/quality.test.ts(7,17): error TS2352: Conversion of type '{ time: string; integrity: { runs: ({ time: string; finished: string; failures: { missing_candles: { end: string; count: number; start: string; symbols: string[]; }; oldest_invalidation: { end: string; count: number; start: string; symbols: string[]; oldest_pending: string; }; }; errors: { ...; }; durations_ms: { .....' to type 'QualityOverview' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
+  The types of 'integrity.runs' are incompatible between these types.
+    Type '({ time: string; finished: string; failures: { missing_candles: { end: string; count: number; start: string; symbols: string[]; }; oldest_invalidation: { end: string; count: number; start: string; symbols: string[]; oldest_pending: string; }; }; errors: { ...; }; durations_ms: { ...; }; checks: string[]; queue: { .....' is not comparable to type 'IntegrityRun[]'.
+      Type '{ time: string; finished: string; failures: { missing_candles: { end: string; count: number; start: string; symbols: string[]; }; oldest_invalidation: { end: string; count: number; start: string; symbols: string[]; oldest_pending: string; }; }; errors: { ...; }; durations_ms: { ...; }; checks: string[]; queue: { ......' is not comparable to type 'IntegrityRun'.
+        Type '{ time: string; finished: string; failures: { missing_candles?: undefined; oldest_invalidation?: undefined; }; errors: { outside_crypto_scope: string; trade_gap_unrepaired?: undefined; }; durations_ms: { ...; }; checks: string[]; queue: null; }' is not comparable to type 'IntegrityRun'.
+          Types of property 'failures' are incompatible.
+            Type '{ missing_candles?: undefined; oldest_invalidation?: undefined; }' is not comparable to type 'Record<string, { [key: string]: unknown; count: number; symbols: string[]; }>'.
+              Property '"missing_candles"' is incompatible with index signature.
+                Type 'undefined' is not comparable to type '{ [key: string]: unknown; count: number; symbols: string[]; }'.
