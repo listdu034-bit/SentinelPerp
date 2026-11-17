@@ -8,12 +8,10 @@ QUEUE_QUERIES = {
         "min(pending_since) AS oldest_pending_since FROM feature_invalidations"
     ),
     "basis": (
-        "SELECT count(*) AS rows,min(time) AS oldest "
-        "FROM basis_feature_invalidations"
+        "SELECT count(*) AS rows,min(time) AS oldest FROM basis_feature_invalidations"
     ),
     "cvd": (
-        "SELECT count(*) AS rows,min(day) AS oldest_day "
-        "FROM feature_cvd_invalidations"
+        "SELECT count(*) AS rows,min(day) AS oldest_day FROM feature_cvd_invalidations"
     ),
 }
 
