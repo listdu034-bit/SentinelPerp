@@ -187,7 +187,7 @@ async def test_hour_timeout_keeps_finished_cache_and_other_parts():
     assert result.degraded and result.events is None
     assert result.queue is not None and result.integrity.runs == []
     assert "api:quality:hour:" + first.isoformat() in redis.values
-    del redis.values[module.CACHE_KEY]
+    assert module.CACHE_KEY not in redis.values
     db.fetch.reset_mock()
     db.fetch.side_effect = None
     db.fetch.return_value = []
@@ -228,3 +228,28 @@ async def test_overview_reads_recorded_history_newest_first():
     assert result.integrity.latest == result.integrity.runs[0]
     assert result.integrity.runs[1].time == NOW - timedelta(minutes=15)
     assert result.queue.feature.minutes == 0
+
+
+@pytest.mark.parametrize("failed_part", ["history", "queue", "events"])
+async def test_degraded_overview_is_not_cached_and_next_request_recovers(failed_part):
+    db, redis = database(), HistoryRedis()
+    if failed_part == "history":
+        redis.lrange.side_effect = RedisError("unavailable")
+    elif failed_part == "queue":
+        db.fetchrow.side_effect = TimeoutError
+    else:
+        db.fetch.side_effect = TimeoutError
+
+    result = await module.quality_overview(db, redis, NOW)
+    assert result.degraded
+    assert module.CACHE_KEY not in redis.values
+    assert all(call.args[0] != module.CACHE_KEY for call in redis.set.call_args_list)
+
+    redis.lrange.side_effect = None
+    db.fetchrow.side_effect = database().fetchrow.side_effect
+    db.fetch.side_effect = None
+    result = await module.quality_overview(db, redis, NOW)
+    assert not result.degraded
+    assert result.integrity.runs == [] and result.queue is not None
+    assert result.events is not None
+    assert module.CACHE_KEY in redis.values

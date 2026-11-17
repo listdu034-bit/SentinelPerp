@@ -29,7 +29,7 @@ beforeAll(()=>{
 });
 afterAll(()=>vi.unstubAllGlobals());
 beforeEach(()=>{
-  width=1440;data=structuredClone(fixture) as QualityOverview;
+  width=1440;data=structuredClone(fixture) as unknown as QualityOverview;
   vi.spyOn(Date,'now').mockReturnValue(Date.parse(fixture.time));
   vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockImplementation(()=>width);
   mock=new MockAdapter(http);mock.onGet('/quality/overview').reply(()=>[200,data]);mock.onGet('/status/pipeline').reply(200,pipelineFixture);
@@ -61,7 +61,7 @@ it('uses actual scope errors and a muted last silence row with an explanation',a
 });
 it('shows unknown parts as unavailable, without fabricated queue zeros or clean strips',async()=>{
   data.integrity={runs:null,latest:null};data.queue=null;data.events=null;data.degraded=true;
-  const view=await show();expect(screen.getByText('完整性检查记录暂不可用')).toBeTruthy();expect(screen.getByText('重算队列暂不可用')).toBeTruthy();expect(screen.getByText('采集事件统计暂不可用（统计超时）')).toBeTruthy();expect(view.container.querySelectorAll('.q-slot-pass')).toHaveLength(0);expect(view.container.querySelectorAll('.q-kv')).toHaveLength(0);
+  const view=await show();expect(screen.getByText('完整性检查记录暂不可用')).toBeTruthy();expect(screen.getByText('重算队列暂不可用')).toBeTruthy();expect(screen.getByText('采集事件统计暂不可用（统计超时）')).toBeTruthy();expect(view.container.querySelectorAll('.q-run-strip>.q-slot-pass')).toHaveLength(0);expect(view.container.querySelectorAll('.q-run-strip>.q-slot-not-run')).toHaveLength(8*96);expect(view.container.querySelectorAll('.q-legend .q-slot-pass')).toHaveLength(1);expect(view.container.querySelectorAll('.q-kv')).toHaveLength(0);
 });
 it('expands phone checks and events, retaining the silence explanation and all filters',async()=>{
   const view=await show(390);expect(view.container.querySelector('.q-page')!.getAttribute('data-layout')).toBe('phone');
@@ -78,7 +78,7 @@ it('sends bounded filters, translates sources and issues, and expands full detai
   expect(request.params).toMatchObject({hide_trade_silence:true,size:20,page:1,start_time:new Date(Date.parse(fixture.time)-86400000).toISOString()});
   fireEvent.click(screen.getByRole('switch',{name:'隐藏成交静默'}));
   await waitFor(()=>expect(mock.history.get.filter(request=>request.url==='/quality/logs').at(-1)!.params.hide_trade_silence).toBe(false));
-  fireEvent.keyDown(screen.getByRole('combobox',{name:'来源'}),{key:'ArrowDown'});fireEvent.click(await screen.findByRole('option',{name:'成交',exact:true}));
+  fireEvent.keyDown(screen.getByRole('combobox',{name:'来源'}),{key:'ArrowDown'});fireEvent.click(await screen.findByRole('option',{name:'成交'}));
   await waitFor(()=>expect(mock.history.get.filter(request=>request.url==='/quality/logs').at(-1)!.params.data_type).toBe('trade'));
   expect(view.container.querySelector('.q-log-source')!.textContent).toBe('清算');
   expect(view.container.querySelector('.q-log-issue')!.textContent).toBe('延迟');

@@ -122,7 +122,10 @@ async def quality_overview(db, redis, now=None):
                 await collect_events(db, redis, result, now)
             except TimeoutError:
                 result.degraded = True
-            await cache_write(redis, CACHE_KEY, result.model_dump_json(), 30, result)
+            if not result.degraded:
+                await cache_write(
+                    redis, CACHE_KEY, result.model_dump_json(), 30, result
+                )
     except TimeoutError:
         result.degraded = True
     return result

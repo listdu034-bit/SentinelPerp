@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { clockTime, shortTime } from '../format';
 import { pipelineNumber as n, type PipelineStatus } from './pipeline';
-import { checks, checkState, checkSummary, dur, eventKey, eventMeaning, finalImpact, isSilence, queueProgress, runSlots, sortEventGroups, sourceName, type QualityOverview } from './quality';
+import { checks, checkState, checkSummary, dur, eventKey, eventMeaning, finalImpact, isSilence, queueProgress, runSlots, sortEventGroups, sourceName, type CheckState, type QualityOverview } from './quality';
 
 export function QualityPanel({title,meta,children}:{title:string;meta?:ReactNode;children:ReactNode}){
   return <section className="sg-panel q-panel" aria-label={title}><div className="q-panel-heading"><h2>{title}</h2><span>{meta}</span></div>{children}</section>;
 }
-const stateWords={pass:'通过',fail:'发现问题',timeout:'检查超时','not-run':'未运行'};
+const stateWords:Record<CheckState,string>={pass:'通过',fail:'发现问题',timeout:'检查超时','not-run':'未运行'};
+const checkStates:CheckState[]=['pass','fail','timeout','not-run'];
 export function IntegrityPanel({data,phone,now}:{data:QualityOverview;phone:boolean;now:number}){
   const [expanded,setExpanded]=useState(false),runs=data.integrity.runs,latest=data.integrity.latest;
   const first=runs?.length?runs.reduce((a,b)=>Date.parse(a.time)<Date.parse(b.time)?a:b):null;
@@ -27,7 +28,7 @@ export function IntegrityPanel({data,phone,now}:{data:QualityOverview;phone:bool
       </div>;
     })}
     {phone&&<button className="sg-button q-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收起其余检查':'展开其余 4 项检查'}</button>}
-    <div className="q-legend">{Object.entries(stateWords).map(([key,word])=><span key={key}><i className={'q-slot-'+key}/>{word}{key==='timeout'&&!phone?'（20 秒上限，结果未知）':''}</span>)}</div>
+    <div className="q-legend">{checkStates.map(key=><span key={key}><i className={'q-slot-'+key}/>{stateWords[key]}{key==='timeout'&&!phone?'（20 秒上限，结果未知）':''}</span>)}</div>
   </QualityPanel>;
 }
 export function QueuePanel({data,now}:{data:QualityOverview;now:number}){

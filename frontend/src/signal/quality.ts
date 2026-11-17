@@ -61,12 +61,13 @@ export function finalImpact(group:EventGroup,pipeline?:PipelineStatus){
   const counts=pipeline.hours.map(hour=>hour.non_valid[source]);
   return counts.every(finiteNumber)?counts.reduce((sum,count)=>sum+count,0):null;
 }
-export function checkState(run:IntegrityRun|undefined|null,key:string){
+export type CheckState='pass'|'fail'|'timeout'|'not-run';
+export function checkState(run:IntegrityRun|undefined|null,key:string):CheckState{
   if(run?.failures[key])return 'fail';
   if(run?.errors[key])return 'timeout';
   return run?.checks.includes(key)?'pass':'not-run';
 }
-export function runSlots(runs:IntegrityRun[]|null,key:string,now:number){
+export function runSlots(runs:IntegrityRun[]|null,key:string,now:number):{time:number;state:CheckState}[]{
   const end=Math.floor(now/900000)*900000;
   return Array.from({length:96},(_,i)=>{
     const time=end-(95-i)*900000;

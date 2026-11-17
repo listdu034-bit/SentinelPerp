@@ -16,7 +16,8 @@ async def get_db(request: Request):
         async with pool.acquire(
             timeout=(
                 0.25
-                if request.url.path in {
+                if request.url.path
+                in {
                     "/api/v1/status",
                     "/api/v1/status/pipeline",
                     "/api/v1/quality/overview",

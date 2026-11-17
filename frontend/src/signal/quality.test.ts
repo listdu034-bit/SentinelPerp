@@ -4,7 +4,7 @@ import pipelineFixture from '../../e2e/fixtures/quality-pipeline.json';
 import { checks, checkState, checkSummary, detail, dur, eventMeaning, finalImpact, isSilence, logParams, qualityVerdict, queueProgress, runSlots, sortEventGroups, type EventGroup, type QualityOverview } from './quality';
 import type { PipelineStatus } from './pipeline';
 const now=Date.parse(fixture.time);
-const fresh=()=>structuredClone(fixture) as QualityOverview;
+const fresh=()=>structuredClone(fixture) as unknown as QualityOverview;
 function clean(){const data=fresh();data.integrity.latest!.failures={};data.integrity.latest!.errors={};data.integrity.runs=[data.integrity.latest!];return data;}
 describe('quality verdict',()=>{
   it('covers unavailable and empty histories without calling them healthy',()=>{
