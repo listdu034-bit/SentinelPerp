@@ -79,3 +79,10 @@ export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level
   if(data.degraded)warn.push('部分统计超时');
   return {level:bad.length?'bad':warn.length?'warn':'ok',reasons:[...bad,...warn].length?[...bad,...warn]:['最近 60 分钟 9 个来源全部有效 · 行数齐全']};
 }
+
+export function storageRowCount(value:number|null|undefined) {
+  if(!finiteNumber(value))return '—';
+  if(value===0)return '0 行';
+  const unit=([[1e9,'B'],[1e6,'M'],[1e3,'K']] as const).find(([minimum])=>value>=minimum);
+  return unit?`${(value/unit[0]).toFixed(1)}${unit[1]} 行`:`${pipelineNumber(value)} 行`;
+}

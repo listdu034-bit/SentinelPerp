@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import fixture from '../../e2e/fixtures/pipeline.json';
-import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, sourceNonValid, statusPresentation, type PipelineStatus } from './pipeline';
+import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, sourceNonValid, statusPresentation, storageRowCount, type PipelineStatus } from './pipeline';
 const NOW=Date.parse(fixture.time);
 function clean(){
   const data=structuredClone(fixture) as PipelineStatus;
@@ -66,4 +66,13 @@ it('uses 5% strip and 1% heatmap boundaries, without treating null as zero',()=>
   expect(healthCell(null,289)).toBe('unknown');expect(healthCell(1,null)).toBe('unknown');
   expect(pipelineNumber(null)).toBe('—');expect(pipelineNumber(undefined)).toBe('—');expect(pipelineNumber(0)).toBe('0');
   expect(pipelineVerdict(fixture as PipelineStatus,NOW).level).toBe('warn');
+});
+
+it.each([
+  [null,'—'],[undefined,'—'],[0,'0 行'],[12,'12 行'],[999,'999 行'],
+  [1000,'1.0K 行'],[12000,'12.0K 行'],[12345,'12.3K 行'],
+  [999999,'1000.0K 行'],[1000000,'1.0M 行'],[148723488,'148.7M 行'],
+  [999999999,'1000.0M 行'],[1000000000,'1.0B 行'],[1234000000,'1.2B 行'],
+] as const)('formats storage count %s as %s without erasing small nonzero counts',(value,expected)=>{
+  expect(storageRowCount(value)).toBe(expected);
 });

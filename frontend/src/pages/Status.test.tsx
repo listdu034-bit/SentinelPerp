@@ -79,3 +79,23 @@ it('keeps null KPI values and collector counters as dashes',async()=>{
   const view=await show();expect([...view.container.querySelectorAll('.st-kpi>strong')].map(cell=>cell.textContent)).toEqual(['—','—','—','—','—']);
   expect([...view.container.querySelectorAll('.st-collector dd')].some(cell=>cell.textContent==='0')).toBe(false);
 });
+
+it.each([
+  [1440,12000,'12.0K 行'],[390,12000,'12.0K 行'],
+  [1440,12,'12 行'],[390,12,'12 行'],
+] as const)('keeps translated storage names, human bytes and %s/%s row counts',(width,count,formatted)=>{
+  mock.onGet('/status').reply(200,{
+    ...storageFixture,
+    collection:{candles:{count,latest_time:null}},
+    database:{table_bytes:{candles:24576}},
+  });
+  return show(width).then(async view=>{
+    const panel=view.container.querySelector<HTMLElement>('.st-storage')!;
+    if(width<700)fireEvent.click(panel.querySelector('summary')!);
+    const storage=within(panel);
+    expect(await storage.findByText('24.0 KB')).toBeTruthy();
+    expect(storage.getByText('K 线')).toBeTruthy();
+    expect(storage.getByText(formatted)).toBeTruthy();
+    expect(storage.queryByText('0.0M 行')).toBeNull();
+  });
+});

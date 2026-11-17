@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { SystemStatusResponse } from '../types';
 import { bytes, clockTime, shortTime } from '../format';
-import { healthCell, missingRows, pipelineNumber as n, pipelineSources, sourceNonValid, statusPresentation, statusOrder, type PipelineStatus, type SourceKey } from './pipeline';
+import { healthCell, missingRows, pipelineNumber as n, pipelineSources, sourceNonValid, statusPresentation, statusOrder, storageRowCount, type PipelineStatus, type SourceKey } from './pipeline';
 
 export const localClock=(value?:string|null)=>value?shortTime(value).slice(6):'—';
 const utcClock=(value:string)=>new Date(value).toISOString().slice(11,16);
@@ -74,7 +74,7 @@ export function CollectorPanel({data,phone}:{data:PipelineStatus;phone:boolean})
 }
 const storageNames:Record<string,string>={trades:'成交',orderbook_snapshots:'盘口快照',market_features_1m:'分钟特征',open_interest:'持仓',candles:'K 线',mark_index_prices:'标记/指数',funding_rates:'资金费率',quality_logs:'质量日志',liquidations:'清算'};
 export function StoragePanel({data,phone,pending,error,onRetry}:{data?:SystemStatusResponse;phone:boolean;pending:boolean;error?:string;onRetry:()=>void}){
-  const body=pending?<p role="status">加载存储统计…</p>:error?<div role="alert"><p>{error}</p><button className="sg-button" onClick={onRetry}>重试存储</button></div>:<><div className="st-storage-grid">{Object.entries(data?.collection??{}).map(([name,value])=><div className="st-storage-row" key={name}><span>{storageNames[name]??name}{name==='market_features_1m'&&<small>核心</small>}</span><b>{value.count==null?'—':(value.count/1e6).toFixed(1)+'M 行'}</b><span>{bytes(data?.database.table_bytes?.[name])}</span></div>)}<dl>{<><div className="st-kv"><dt>数据库连接</dt><dd>{n(data?.database.connections)}</dd></div><div className="st-kv"><dt>Redis 内存</dt><dd>{bytes(data?.redis.used_memory)}</dd></div><div className="st-kv"><dt>Redis 键</dt><dd>{n(data?.redis.keys)}</dd></div></>}</dl></div><p className="st-note">行数为目录估算，不扫描原始表。</p></>;
+  const body=pending?<p role="status">加载存储统计…</p>:error?<div role="alert"><p>{error}</p><button className="sg-button" onClick={onRetry}>重试存储</button></div>:<><div className="st-storage-grid">{Object.entries(data?.collection??{}).map(([name,value])=><div className="st-storage-row" key={name}><span>{storageNames[name]??name}{name==='market_features_1m'&&<small>核心</small>}</span><b>{storageRowCount(value.count)}</b><span>{bytes(data?.database.table_bytes?.[name])}</span></div>)}<dl>{<><div className="st-kv"><dt>数据库连接</dt><dd>{n(data?.database.connections)}</dd></div><div className="st-kv"><dt>Redis 内存</dt><dd>{bytes(data?.redis.used_memory)}</dd></div><div className="st-kv"><dt>Redis 键</dt><dd>{n(data?.redis.keys)}</dd></div></>}</dl></div><p className="st-note">行数为目录估算，不扫描原始表。</p></>;
   if(phone)return <details className="sg-panel st-panel st-storage"><summary><h2>存储</h2><span className="st-muted">{pending?'加载中':error?'不可用':'估算'} ▾</span></summary>{body}</details>;
   return <StatusPanel title="存储" className="st-storage" meta="估算">{body}</StatusPanel>;
 }
