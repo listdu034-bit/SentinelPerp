@@ -28,6 +28,7 @@ async def test_full_backfill_without_collection_never_repairs_or_creates_history
         "candles",
         "market_features_1m",
         "feature_invalidations",
+        "feature_invalidations_recent",
         "feature_cvd_invalidations",
     ]:
         await pool.execute(f"DELETE FROM {table}")
@@ -116,7 +117,7 @@ async def test_post_floor_trade_gap_repairs_and_recalculates_feature(integrity_d
         await pool.fetchval("SELECT sum(quantity) FROM trades WHERE time=$1", minute)
         == 1
     )
-    assert await pool.fetchval("SELECT count(*) FROM feature_invalidations") == 1
+    assert await pool.fetchval("SELECT count(*) FROM feature_invalidations_recent") == 1
     runtime = M2Runtime(pool, SimpleNamespace(), settings)
     runtime.instruments = AsyncMock(return_value={symbol: 1})
     try:
@@ -125,7 +126,10 @@ async def test_post_floor_trade_gap_repairs_and_recalculates_feature(integrity_d
             "SELECT * FROM market_features_1m WHERE time=$1", minute
         )
         assert row["buy_volume_usd"] == 100 and row["trade_count"] == 1
-        assert await pool.fetchval("SELECT count(*) FROM feature_invalidations") == 0
+        assert (
+            await pool.fetchval("SELECT count(*) FROM feature_invalidations_recent")
+            == 0
+        )
     finally:
         await runtime.close()
 

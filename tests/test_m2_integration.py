@@ -312,7 +312,8 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
         await database.insert_batch([history])
         assert (
             await pool.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1",
+                symbol,
             )
             == 0
         )
@@ -324,7 +325,7 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
         )
         await database.insert_batch([late])
         dirty = await pool.fetchrow(
-            "SELECT * FROM feature_invalidations WHERE symbol=$1", symbol
+            "SELECT * FROM feature_invalidations_recent WHERE symbol=$1", symbol
         )
         assert dirty["first_minute"] == dirty["last_minute"] == minute
         repaired = await calculator.calculate(symbol, minute, 1)
@@ -335,7 +336,9 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
             )
             == 1
         )
-        await pool.execute("DELETE FROM feature_invalidations WHERE symbol=$1", symbol)
+        await pool.execute(
+            "DELETE FROM feature_invalidations_recent WHERE symbol=$1", symbol
+        )
 
         # Recreate the engine after the real Redis marker has expired, so this
         # replay reaches the database rather than being hidden by memory dedup.
@@ -364,7 +367,8 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
         await database.insert_batch([history, late])
         assert (
             await pool.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1",
+                symbol,
             )
             == 0
         )
@@ -385,6 +389,11 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
             if token:
                 await redis.connection().delete(token)
             await redis.close()
-        for table in ("feature_invalidations", "market_features_1m", "liquidations"):
+        for table in (
+            "feature_invalidations",
+            "feature_invalidations_recent",
+            "market_features_1m",
+            "liquidations",
+        ):
             await pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
         await pool.close()

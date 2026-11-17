@@ -63,8 +63,11 @@ CHECKS = {
                 AND f.time >= $1 AND f.time < $2)
     """,
     "oldest_invalidation": """
-        SELECT symbol,pending_since FROM feature_invalidations
-        WHERE pending_since < $6 ORDER BY pending_since LIMIT 1
+        SELECT symbol,pending_since FROM (
+            SELECT symbol,pending_since FROM feature_invalidations
+            UNION ALL
+            SELECT symbol,pending_since FROM feature_invalidations_recent
+        ) queues WHERE pending_since < $6 ORDER BY pending_since LIMIT 1
     """,
 }
 SCOPE_TABLES = (
@@ -181,7 +184,10 @@ class IntegrityChecks:
                             if name == "oldest_invalidation":
                                 oldest = await db.fetchval(
                                     "SELECT min(pending_since) "
-                                    "FROM feature_invalidations"
+                                    "FROM (SELECT pending_since "
+                                    "FROM feature_invalidations UNION ALL "
+                                    "SELECT pending_since "
+                                    "FROM feature_invalidations_recent) queues"
                                 )
                                 details["oldest_pending"] = oldest.isoformat()
                             failures[name] = details

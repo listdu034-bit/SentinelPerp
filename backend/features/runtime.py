@@ -18,6 +18,7 @@ from backend.features.invalidation import (
     FEATURE_HOLE_REPAIR_WINDOW,
     FEATURE_INVALIDATION_CHUNK_MINUTES,
     acknowledge_range,
+    queue_table,
 )
 from backend.features.quality_state import queue_snapshot
 from backend.opportunities.service import OpportunityFinder
@@ -263,6 +264,7 @@ class M2Runtime:
         began = monotonic()
         completed = set()
         scheduled = 0
+        dirty_rows = dict(recent=0, history=0)
         exhausted = False
         cvd_stats = dict(
             markers=0,
@@ -300,6 +302,43 @@ class M2Runtime:
                         identities.add(key)
 
             chunks = []
+
+            async def add_dirty(db, table, lane):
+                table = queue_table(table)
+                if len(work) >= cap:
+                    return
+                dirty = await db.fetch(
+                    f"SELECT * FROM {table} "
+                    "WHERE symbol=ANY($1::text[]) "
+                    "ORDER BY first_minute,symbol LIMIT $2",
+                    list(catalog),
+                    cap - len(work),
+                )
+                for row in dirty:
+                    if len(work) >= cap:
+                        break
+                    stop = min(
+                        row["last_minute"],
+                        row["first_minute"]
+                        + timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1),
+                    )
+                    existing = await db.fetch(
+                        "SELECT symbol,time FROM market_features_1m "
+                        "WHERE symbol=$1 AND time >= $2 AND time <= $3 "
+                        "ORDER BY time LIMIT $4",
+                        row["symbol"],
+                        row["first_minute"],
+                        stop,
+                        cap - len(work),
+                    )
+                    if existing:
+                        stop = min(stop, existing[-1]["time"])
+                    required = {(r["symbol"], r["time"]) for r in existing}
+                    before = len(work)
+                    add(existing)
+                    dirty_rows[lane] += len(work) - before
+                    chunks.append((table, row, stop, required))
+
             basis_dirty = []
             startup_window = None
             async with self.pool.acquire() as db:
@@ -343,6 +382,7 @@ class M2Runtime:
                         cap - len(work),
                     )
                     add(basis_dirty)
+                await add_dirty(db, "feature_invalidations_recent", "recent")
                 # Startup history uses small slices and a separate quota. Advance
                 # only after all selected holes commit; an incomplete slice is
                 # queried again next tick rather than skipped.
@@ -363,37 +403,7 @@ class M2Runtime:
                         startup_window = (self.startup_cursor, stop)
                         break
                     self.startup_cursor = stop
-                if len(work) < cap:
-                    dirty = await db.fetch(
-                        "SELECT * FROM feature_invalidations "
-                        "WHERE symbol=ANY($1::text[]) "
-                        "ORDER BY first_minute,symbol LIMIT $2",
-                        list(catalog),
-                        cap - len(work),
-                    )
-                    for row in dirty:
-                        if len(work) >= cap:
-                            break
-                        stop = min(
-                            row["last_minute"],
-                            row["first_minute"]
-                            + timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1),
-                        )
-                        existing = await db.fetch(
-                            "SELECT symbol,time FROM market_features_1m "
-                            "WHERE symbol=$1 AND time >= $2 AND time <= $3 "
-                            "ORDER BY time LIMIT $4",
-                            row["symbol"],
-                            row["first_minute"],
-                            stop,
-                            cap - len(work),
-                        )
-                        # A truncated chunk can acknowledge only its selected prefix.
-                        if existing:
-                            stop = min(stop, existing[-1]["time"])
-                        required = {(r["symbol"], r["time"]) for r in existing}
-                        add(existing)
-                        chunks.append((row, stop, required))
+                await add_dirty(db, "feature_invalidations", "history")
             scheduled = len(work)
             queue = asyncio.Queue()
             for item in work:
@@ -435,7 +445,7 @@ class M2Runtime:
                                     row["symbol"],
                                     row["generation"],
                                 )
-                        for row, stop, required in chunks:
+                        for table, row, stop, required in chunks:
                             for symbol, minute in sorted(
                                 required, key=lambda item: item[1]
                             ):
@@ -444,7 +454,7 @@ class M2Runtime:
                                     break
                             if stop < row["first_minute"]:
                                 continue
-                            await acknowledge_range(db, row, stop)
+                            await acknowledge_range(db, row, stop, table)
                         if startup_window:
                             remaining = await self._feature_holes(
                                 db, catalog, *startup_window, 1
@@ -461,6 +471,7 @@ class M2Runtime:
             log.info(
                 "feature_tick_summary duration_seconds=%.3f scheduled=%d "
                 "completed=%d budget_exhausted=%s startup_cursor=%s "
+                "dirty_recent_rows=%d dirty_history_rows=%d "
                 "basis_queue_size=%s basis_oldest_pending_since=%s "
                 "basis_cleanup_deleted=%s basis_cleanup_no_feature=%s "
                 "basis_cleanup_not_in_catalog=%s cvd_markers=%d cvd_rows=%d "
@@ -471,6 +482,8 @@ class M2Runtime:
                 len(completed),
                 exhausted,
                 self.startup_cursor,
+                dirty_rows["recent"],
+                dirty_rows["history"],
                 getattr(self, "basis_backlog", {}).get("queue_size"),
                 getattr(self, "basis_backlog", {}).get("oldest_pending_since"),
                 getattr(self, "basis_backlog", {}).get("cleanup_deleted"),

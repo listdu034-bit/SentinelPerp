@@ -106,6 +106,7 @@ async def test_all_migrations_preserve_existing_rows_and_first_replays():
             "trades",
             "market_features_1m",
             "feature_invalidations",
+            "feature_invalidations_recent",
             "mark_index_prices",
             "trade_repaired_minutes",
         ]
@@ -126,6 +127,7 @@ async def test_all_migrations_preserve_existing_rows_and_first_replays():
             "migrate_m2.sql",
             "migrate_feature_invalidations.sql",
             "migrate_invalidation_pending_since.sql",
+            "migrate_feature_invalidation_recent.sql",
             "migrate_mark_index_prices.sql",
             "migrate_trade_repair.sql",
             "migrate_liquidations_unique.sql",
@@ -202,6 +204,7 @@ async def test_all_migrations_preserve_existing_rows_and_first_replays():
             "trades",
             "market_features_1m",
             "feature_invalidations",
+            "feature_invalidations_recent",
             "mark_index_prices",
             "trade_repaired_minutes",
         ]:
@@ -263,6 +266,7 @@ async def test_first_upgrade_from_legacy_schema_with_rows_and_no_new_objects():
             "candles",
             "market_features_1m",
             "feature_invalidations",
+            "feature_invalidations_recent",
         ]:
             await admin.execute(
                 f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)"

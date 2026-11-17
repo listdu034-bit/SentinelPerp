@@ -166,7 +166,7 @@ async def test_late_trade_and_repaired_late_candles_revise_source_status():
     async def dirty():
         assert (
             await db.pool.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1 AND "
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1 AND "
                 "first_minute<=$2 AND last_minute>=$2",
                 symbol,
                 minute,
@@ -179,7 +179,7 @@ async def test_late_trade_and_repaired_late_candles_revise_source_status():
         partial = await calc.calculate(symbol, minute, 1)
         assert partial.trade_status == "PARTIAL" and partial.volume_usd == 600
         await db.pool.execute(
-            "DELETE FROM feature_invalidations WHERE symbol=$1", symbol
+            "DELETE FROM feature_invalidations_recent WHERE symbol=$1", symbol
         )
         await db.insert_batch([trade("late", 4)])
         await dirty()
@@ -197,12 +197,12 @@ async def test_late_trade_and_repaired_late_candles_revise_source_status():
         unknown = await calc.calculate(symbol, later, 1)
         assert unknown.trade_status == "UNKNOWN"
         await db.pool.execute(
-            "DELETE FROM feature_invalidations WHERE symbol=$1", symbol
+            "DELETE FROM feature_invalidations_recent WHERE symbol=$1", symbol
         )
         await db.insert_batch([candle(6).model_copy(update={"time": later})])
         assert (
             await db.pool.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1 AND "
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1 AND "
                 "first_minute<=$2 AND last_minute>=$2",
                 symbol,
                 later,
@@ -236,6 +236,7 @@ async def test_late_trade_and_repaired_late_candles_revise_source_status():
             "market_features_1m",
             "trade_notional_1m",
             "feature_invalidations",
+            "feature_invalidations_recent",
         ]:
             await db.pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
         await db.close()

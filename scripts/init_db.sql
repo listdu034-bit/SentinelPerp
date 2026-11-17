@@ -223,6 +223,10 @@ CREATE TABLE IF NOT EXISTS feature_invalidations (
     pending_since TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Independent recent-priority lane; identical defaults, constraints and indexes.
+CREATE TABLE IF NOT EXISTS feature_invalidations_recent
+    (LIKE feature_invalidations INCLUDING ALL);
+
 -- Safe to apply repeatedly before deploying the collector and API.
 CREATE TABLE IF NOT EXISTS mark_index_prices (
     time TIMESTAMPTZ NOT NULL CHECK (time = date_trunc('minute', time)),

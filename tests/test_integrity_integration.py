@@ -29,6 +29,7 @@ async def integrity_db():
         *SCOPE_TABLES,
         "quality_logs",
         "feature_invalidations",
+        "feature_invalidations_recent",
         "feature_cvd_invalidations",
     ):
         options = (

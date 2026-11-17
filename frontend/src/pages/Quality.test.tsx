@@ -99,3 +99,16 @@ it('shows both speed and ETA as dashes with only one usable queue snapshot',asyn
   const queue=screen.getByRole('region',{name:'重算队列'});
   for(const label of ['排空速度','预计排空'])expect(within(queue).getByText(label).nextElementSibling!.textContent).toBe('—');
 });
+it('shows recent-priority minutes and their oldest minute in the queue panel',async()=>{
+  data.queue!.feature.recent={symbols:2,minutes:123,oldest_minute:'2026-11-17T02:01:00Z'};
+  await show();
+  const label=within(screen.getByRole('region',{name:'重算队列'})).getByText('近 6 小时（优先）');
+  expect(label.nextElementSibling!.textContent).toContain('123 分钟');
+  expect(label.nextElementSibling!.textContent).toContain('最早');
+  expect(label.nextElementSibling!.textContent).not.toContain('—');
+});
+it('keeps the recent lane unknown for an old overview without that optional field',async()=>{
+  await show();
+  const label=within(screen.getByRole('region',{name:'重算队列'})).getByText('近 6 小时（优先）');
+  expect(label.nextElementSibling!.textContent).toBe('—');
+});

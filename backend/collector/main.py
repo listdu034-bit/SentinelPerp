@@ -60,6 +60,7 @@ async def run() -> None:
                 quality,
                 lambda: wrapper.symbols,
                 listing_times=lambda: discovery.listing_times,
+                redis=redis,
             )
             wrapper.completeness = completeness
             discovery = InstrumentDiscovery(settings, wrapper.setup_feeds, pacer)

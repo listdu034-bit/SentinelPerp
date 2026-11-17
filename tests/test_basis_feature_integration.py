@@ -58,6 +58,7 @@ async def clear(db, symbols):
         "mark_index_candles",
         "quality_logs",
         "feature_invalidations",
+        "feature_invalidations_recent",
         "market_features_1m",
     ]:
         await db.pool.execute(

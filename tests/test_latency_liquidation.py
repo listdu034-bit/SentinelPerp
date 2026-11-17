@@ -213,6 +213,7 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
                 [],  # The independent basis-minute queue is empty in this test.
                 [dirty],
                 [{"symbol": symbol, "time": dirty["first_minute"]}],
+                [],  # The history lane is empty after the recent chunk.
             ]
         ),
         execute=AsyncMock(),

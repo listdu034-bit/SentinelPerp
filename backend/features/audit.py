@@ -88,7 +88,10 @@ class Queries:
 PENDING = (
     "CASE WHEN NOT f.is_final THEN 'not_final' "
     "WHEN EXISTS (SELECT 1 FROM feature_invalidations i WHERE i.symbol=f.symbol "
-    "AND f.time BETWEEN i.first_minute AND i.last_minute) THEN 'feature_pending' "
+    "AND f.time BETWEEN i.first_minute AND i.last_minute) "
+    "OR EXISTS (SELECT 1 FROM feature_invalidations_recent i "
+    "WHERE i.symbol=f.symbol AND f.time BETWEEN i.first_minute AND i.last_minute) "
+    "THEN 'feature_pending' "
     "WHEN EXISTS (SELECT 1 FROM basis_feature_invalidations b "
     "WHERE b.symbol=f.symbol AND b.time=f.time) THEN 'basis_pending' END"
 )

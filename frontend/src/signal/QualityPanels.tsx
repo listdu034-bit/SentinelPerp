@@ -46,6 +46,7 @@ export function QueuePanel({data,now}:{data:QualityOverview;now:number}){
       <dl>{kv('最早标记',since?<>{shortTime(since)} 起 <small>已 {n(age,1)} 小时</small></>:'—',age!==null&&age>1?'q-warn':'')}
         {kv('排空速度',progress.speed===null?'—':`≈ ${n(progress.speed,1)} 分钟 / 分钟`)}
         {kv('预计排空',progress.shrinking===null?'—':progress.shrinking?'≈ '+dur(progress.etaSeconds):'未在减少',progress.shrinking===false?'q-warn':'')}
+        {kv('近 6 小时（优先）',queue.feature.recent?<>{n(queue.feature.recent.minutes)} 分钟 · 最早 {queue.feature.recent.oldest_minute?shortTime(queue.feature.recent.oldest_minute):'—'}</>:'—')}
         {kv('基差重算',n(queue.basis.rows))}{kv('CVD 重算',n(queue.cvd.rows))}</dl>
       <p className="q-note">积压分钟仍是旧的最终值，迟到数据尚未反映进去。超过 15 分钟未处理即计入“重算积压”检查。</p>
     </>}

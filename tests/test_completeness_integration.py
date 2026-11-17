@@ -45,6 +45,7 @@ async def fixture():
                 "mark_index_prices",
                 "trade_repaired_minutes",
                 "feature_invalidations",
+                "feature_invalidations_recent",
                 "market_features_1m",
             ]:
                 await conn.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
@@ -79,7 +80,7 @@ async def test_repeat_poll_and_restart_no_refetch(fixture):
         )
         assert (
             await conn.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", s
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1", s
             )
             == 0
         )
@@ -130,7 +131,7 @@ async def test_trade_atomic_exact_idempotent_and_late_ws_guard(fixture):
         assert row["volume"] == 10 and row["n"] == 2
         assert (
             await conn.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", s
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1", s
             )
             == 1
         )
@@ -223,7 +224,8 @@ async def test_source_and_set_invalidation_roll_back_together(fixture, monkeypat
         await original(conn, events)
         assert (
             await conn.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1",
+                symbol,
             )
             == 1
         )
@@ -248,7 +250,8 @@ async def test_source_and_set_invalidation_roll_back_together(fixture, monkeypat
         )
         assert (
             await conn.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1",
+                symbol,
             )
             == 0
         )
@@ -257,7 +260,8 @@ async def test_source_and_set_invalidation_roll_back_together(fixture, monkeypat
     async with db.transaction() as conn:
         assert (
             await conn.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1",
+                symbol,
             )
             == 1
         )

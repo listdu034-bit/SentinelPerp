@@ -56,7 +56,7 @@ async def test_online_migration_revision_and_no_invalidation():
             await owner.persist(parse_rows(payload, symbol, source, now)[0])
         await owner.persist(parse_rows(payload, symbol, "mark", now)[0])
         assert not await db.pool.fetchval(
-            "SELECT 1 FROM feature_invalidations WHERE symbol=$1", symbol
+            "SELECT 1 FROM feature_invalidations_recent WHERE symbol=$1", symbol
         )
         payload[0][4] = "2.5"
         await owner.persist(parse_rows(payload, symbol, "mark", now)[0])
@@ -98,7 +98,7 @@ async def test_online_migration_revision_and_no_invalidation():
         payload[0][0] = str(int(extra.timestamp() * 1000))
         await owner.persist(parse_rows(payload, symbol, "index", now)[0], repair=True)
         assert not await db.pool.fetchval(
-            "SELECT 1 FROM feature_invalidations WHERE symbol=$1", symbol
+            "SELECT 1 FROM feature_invalidations_recent WHERE symbol=$1", symbol
         )
 
     finally:
@@ -107,6 +107,7 @@ async def test_online_migration_revision_and_no_invalidation():
             "mark_index_candle_revisions",
             "quality_logs",
             "feature_invalidations",
+            "feature_invalidations_recent",
             "market_features_1m",
         ]:
             await db.pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)

@@ -159,6 +159,7 @@ async def test_states_persist_unchanged_legacy_fields_and_audit_evidence():
             "orderbook_snapshots",
             "market_features_1m",
             "feature_invalidations",
+            "feature_invalidations_recent",
         ):
             await db.pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
         await db.close()
@@ -197,7 +198,7 @@ async def test_existing_writer_can_commit_book_after_final_and_invalidate():
         )
         assert stored["is_final"] and stored["obi_10bps_status"] == "MISSING"
         dirty = await db.pool.fetchrow(
-            "SELECT * FROM feature_invalidations WHERE symbol=$1", symbol
+            "SELECT * FROM feature_invalidations_recent WHERE symbol=$1", symbol
         )
         assert dirty["first_minute"] <= minute <= dirty["last_minute"]
         second = await calc.calculate(symbol, minute, Decimal(".1"))
@@ -207,6 +208,7 @@ async def test_existing_writer_can_commit_book_after_final_and_invalidate():
             "orderbook_snapshots",
             "market_features_1m",
             "feature_invalidations",
+            "feature_invalidations_recent",
         ):
             await db.pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
         await db.close()

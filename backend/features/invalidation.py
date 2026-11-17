@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
+from backend.config.settings import get_settings
 from backend.storage.models import (
     EVENT_TABLES,
     LongShortRatio,
@@ -61,24 +62,68 @@ def trade_cvd_markers(events, now):
     return markers
 
 
-async def acknowledge_range(connection, row, stop):
-    """CAS the completed prefix; preserve tail extensions and overlapping arrivals.
+INVALIDATION_TABLES = frozenset(
+    {"feature_invalidations", "feature_invalidations_recent"}
+)
 
-    Generation fences *only* arrivals touching the next <=60 minute prefix.
-    Pure tail merges keep generation, so their finished prefix can advance.
-    An overlap/rewind changes generation and must be recalculated.
-    """
+
+def queue_table(table):
+    if table not in INVALIDATION_TABLES:
+        raise ValueError("Unknown feature invalidation table")
+    return table
+
+
+def split_ranges(ranges, boundary):
+    """Inclusive minute ranges: history ends one minute before the boundary."""
+    history, recent = {}, {}
+    for symbol, (first, last) in ranges.items():
+        if first < boundary:
+            history[symbol] = first, min(last, boundary - timedelta(minutes=1))
+        if last >= boundary:
+            recent[symbol] = max(first, boundary), last
+    return history, recent
+
+
+async def acknowledge_range(connection, row, stop, table="feature_invalidations"):
+    """CAS a completed prefix in one whitelisted lane, preserving concurrent work."""
+    table = queue_table(table)
     await connection.execute(
-        "WITH removed AS (DELETE FROM feature_invalidations "
+        f"WITH removed AS (DELETE FROM {table} "
         "WHERE symbol=$1 AND first_minute=$2 AND last_minute <= $3 "
         "AND generation=$4 RETURNING 1) "
-        "UPDATE feature_invalidations SET first_minute=$3::timestamptz "
+        f"UPDATE {table} SET first_minute=$3::timestamptz "
         "+ interval '1 minute' WHERE symbol=$1 AND first_minute=$2 "
         "AND generation=$4 AND NOT EXISTS (SELECT 1 FROM removed)",
         row["symbol"],
         row["first_minute"],
         stop,
         row["generation"],
+    )
+
+
+async def upsert_ranges(connection, table, ranges):
+    table = queue_table(table)
+    if not ranges:
+        return
+    # Keep intersection and the head-generation fence identical in both lanes.
+    await connection.execute(
+        f"INSERT INTO {table} (symbol, first_minute, last_minute) "
+        "SELECT r.symbol, min(f.time), max(f.time) "
+        "FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) "
+        "r(symbol, first_minute, last_minute) "
+        "JOIN market_features_1m f ON f.symbol=r.symbol "
+        "AND f.time >= r.first_minute AND f.time <= r.last_minute "
+        "GROUP BY r.symbol ORDER BY r.symbol "
+        "ON CONFLICT (symbol) DO UPDATE SET "
+        f"first_minute=least({table}.first_minute,EXCLUDED.first_minute), "
+        f"last_minute=greatest({table}.last_minute,EXCLUDED.last_minute), "
+        "generation=CASE WHEN EXCLUDED.first_minute <= least("
+        f"{table}.last_minute,{table}.first_minute "
+        f"+ interval '{FEATURE_INVALIDATION_CHUNK_MINUTES - 1} minutes') "
+        f"THEN {table}.generation+1 ELSE {table}.generation END",
+        list(ranges),
+        [bounds[0] for bounds in ranges.values()],
+        [bounds[1] for bounds in ranges.values()],
     )
 
 
@@ -96,30 +141,13 @@ async def invalidate(connection, events):
             old = ranges.get(event.symbol, bounds)
             ranges[event.symbol] = min(old[0], bounds[0]), max(old[1], bounds[1])
     if ranges:
-        # Intersect with calculated minutes inside the same source transaction.
-        # A pre-collection REST history row must not manufacture feature rows.
-        await connection.execute(
-            "INSERT INTO feature_invalidations (symbol, first_minute, last_minute) "
-            "SELECT r.symbol, min(f.time), max(f.time) "
-            "FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) "
-            "r(symbol, first_minute, last_minute) "
-            "JOIN market_features_1m f ON f.symbol=r.symbol "
-            "AND f.time >= r.first_minute AND f.time <= r.last_minute "
-            "GROUP BY r.symbol ORDER BY r.symbol "
-            "ON CONFLICT (symbol) DO UPDATE SET "
-            "first_minute=least(feature_invalidations.first_minute,"
-            "EXCLUDED.first_minute), "
-            "last_minute=greatest(feature_invalidations.last_minute,"
-            "EXCLUDED.last_minute), "
-            "generation=CASE WHEN EXCLUDED.first_minute <= least("
-            "feature_invalidations.last_minute,feature_invalidations.first_minute "
-            f"+ interval '{FEATURE_INVALIDATION_CHUNK_MINUTES - 1} minutes') "
-            "THEN feature_invalidations.generation+1 "
-            "ELSE feature_invalidations.generation END",
-            list(ranges),
-            [bounds[0] for bounds in ranges.values()],
-            [bounds[1] for bounds in ranges.values()],
+        boundary = now.replace(second=0, microsecond=0) - timedelta(
+            hours=get_settings().feature_invalidation_recent_hours
         )
+        history, recent = split_ranges(ranges, boundary)
+        # Fixed lock order for cross-boundary writers and the manual split.
+        await upsert_ranges(connection, "feature_invalidations", history)
+        await upsert_ranges(connection, "feature_invalidations_recent", recent)
 
     markers = trade_cvd_markers(events, now)
     if markers:

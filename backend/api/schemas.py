@@ -132,11 +132,18 @@ class PipelineStatusResponse(BaseModel):
     degraded: bool = False
 
 
+class RecentFeatureQueue(BaseModel):
+    symbols: int
+    minutes: int
+    oldest_minute: datetime | None
+
+
 class FeatureQueue(BaseModel):
     symbols: int
     minutes: int
     oldest_minute: datetime | None
     oldest_pending_since: datetime | None
+    recent: RecentFeatureQueue | None = None
 
 
 class BasisQueue(BaseModel):

@@ -289,7 +289,7 @@ async def test_delayed_commit_revises_final_through_runtime_and_is_atomic():
         assert not owner.values
         await owner.persist([observation])
         dirty = await db.pool.fetchrow(
-            "SELECT * FROM feature_invalidations WHERE symbol=$1", symbol
+            "SELECT * FROM feature_invalidations_recent WHERE symbol=$1", symbol
         )
         assert dirty["first_minute"] == dirty["last_minute"] == minute
         runtime = M2Runtime(db.pool, None, settings)
@@ -307,7 +307,8 @@ async def test_delayed_commit_revises_final_through_runtime_and_is_atomic():
         assert row["account_ls_status"] == "VALID" and row["revision_count"] == 1
         assert (
             await db.pool.fetchval(
-                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1", symbol
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1",
+                symbol,
             )
             == 0
         )
@@ -321,6 +322,7 @@ async def test_delayed_commit_revises_final_through_runtime_and_is_atomic():
             "long_short_ratios",
             "market_features_1m",
             "feature_invalidations",
+            "feature_invalidations_recent",
         ]:
             await db.pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
         await db.close()

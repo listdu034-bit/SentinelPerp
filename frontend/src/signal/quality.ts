@@ -12,7 +12,7 @@ export const checks = [
   {key:'outside_crypto_scope',title:'范围外合约',meaning:'采集表出现不在加密合约范围内的合约'},
 ] as const;
 export interface RecomputeQueue {
-  feature:{symbols:number;minutes:number;oldest_minute:string|null;oldest_pending_since:string|null};
+  feature:{symbols:number;minutes:number;oldest_minute:string|null;oldest_pending_since:string|null;recent?:{symbols:number;minutes:number;oldest_minute:string|null}|null};
   basis:{rows:number;oldest:string|null};cvd:{rows:number;oldest_day:string|null};
 }
 export interface IntegrityRun {

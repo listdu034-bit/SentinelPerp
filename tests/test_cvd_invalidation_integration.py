@@ -39,6 +39,7 @@ async def cvd_db():
         "trade_repaired_minutes",
         "cvd_rollup_ready",
         "feature_invalidations",
+        "feature_invalidations_recent",
         "basis_feature_invalidations",
         "quality_logs",
         "open_interest",
@@ -107,6 +108,7 @@ def runtime_for(pool, settings, catalog):
 async def queues_empty(pool):
     return await pool.fetchval(
         "SELECT NOT EXISTS(SELECT 1 FROM feature_invalidations) "
+        "AND NOT EXISTS(SELECT 1 FROM feature_invalidations_recent) "
         "AND NOT EXISTS(SELECT 1 FROM feature_cvd_invalidations)"
     )
 

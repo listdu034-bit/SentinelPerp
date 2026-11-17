@@ -26,6 +26,7 @@ from backend.storage.models import (
 log = structlog.get_logger(__name__)
 MINUTE = timedelta(minutes=1)
 POSITIVE = TypeAdapter(Positive)
+TRADE_EXHAUSTED_KEY = "trade_repair:exhausted"
 
 
 def minute_now():
@@ -55,9 +56,12 @@ class Execution(NamedTuple):
 class Completeness:
     """Own one small page per transaction; never put historical work in Redis."""
 
-    def __init__(self, database, rest, quality, symbols, listing_times=None):
+    def __init__(
+        self, database, rest, quality, symbols, listing_times=None, redis=None
+    ):
         self.database, self.rest, self.quality = database, rest, quality
         self.symbols = symbols
+        self.redis = redis
         self.settings = getattr(database, "settings", None) or Settings(_env_file=None)
         self.floors = CollectionFloors(missing_ttl_seconds=3600)
         self.listing_times = listing_times or (lambda: {})
@@ -69,6 +73,7 @@ class Completeness:
                 "short_trade_minutes": 0,
                 "candles_written": 0,
                 "trade_minutes_repaired": 0,
+                "exhausted_minutes": 0,
                 "price_poll_failures": 0,
                 "candle_failures": 0,
                 "trade_repair_failures": 0,
@@ -77,6 +82,7 @@ class Completeness:
         )
         self.listing_floor = {}
         self.attempts = {}
+        self.exhausted_trade_minutes = set()
         self.startup_cursor = None
         self.undrained_since = None
         self.escaped_cursor = None
@@ -431,6 +437,52 @@ class Completeness:
             query.update(type=1, after=cursor)
         raise TradePageLimit(1000)
 
+    def _count_exhausted(self):
+        self.counts["exhausted_minutes"] = len(self.exhausted_trade_minutes)
+
+    async def _persist_exhausted(self, symbol, minute):
+        self.exhausted_trade_minutes.add((symbol, minute))
+        self._count_exhausted()
+        if self.redis is None:
+            return
+        try:
+            async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):
+                await self.redis.connection().zadd(
+                    TRADE_EXHAUSTED_KEY,
+                    {symbol + "|" + minute.isoformat(): minute.timestamp()},
+                )
+        except Exception as error:
+            log.warning("trade_exhausted_write_failed", type=type(error).__name__)
+
+    async def _load_exhausted(self, lookback):
+        if self.redis is not None:
+            try:
+                async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):
+                    connection = self.redis.connection()
+                    await connection.zremrangebyscore(
+                        TRADE_EXHAUSTED_KEY, "-inf", "(" + str(lookback.timestamp())
+                    )
+                    members = await connection.zrangebyscore(
+                        TRADE_EXHAUSTED_KEY, lookback.timestamp(), "+inf"
+                    )
+                active = set(self.symbols())
+                for member in members:
+                    try:
+                        if isinstance(member, bytes):
+                            member = member.decode()
+                        symbol, stamp = member.split("|", 1)
+                        minute = datetime.fromisoformat(stamp)
+                        if minute.tzinfo is None or minute.second or minute.microsecond:
+                            raise ValueError("Unaligned exhausted minute")
+                        if minute >= lookback and symbol in active:
+                            self.attempts[(symbol, minute)] = 3
+                            self.exhausted_trade_minutes.add((symbol, minute))
+                    except (ValueError, UnicodeError):
+                        log.warning("trade_exhausted_invalid_member")
+            except Exception as error:
+                log.warning("trade_exhausted_read_failed", type=type(error).__name__)
+        self._count_exhausted()
+
     async def repair_trade(self, symbol, minute, volume):
         await self.wait_for_live()
         key = symbol, minute
@@ -472,6 +524,8 @@ class Completeness:
             async with self.database.transaction() as conn:
                 floors = await self.floors.load(conn, "trades", {symbol})
             if symbol not in floors or minute < floors[symbol]:
+                if self.attempts[key] >= 3:
+                    await self._persist_exhausted(symbol, minute)
                 return False
             await self.wait_for_live()
             async with self.database.transaction() as conn:
@@ -569,6 +623,7 @@ class Completeness:
                 attempt=self.attempts[key],
             )
             if self.attempts[key] == 3:
+                await self._persist_exhausted(symbol, minute)
                 await self.quality.issue(
                     "trade",
                     symbol,
@@ -589,6 +644,10 @@ class Completeness:
             for k, v in self.attempts.items()
             if k[1] >= lookback and k[0] in self.symbols()
         }
+        self.exhausted_trade_minutes = {
+            key for key in self.exhausted_trade_minutes if key in self.attempts
+        }
+        await self._load_exhausted(lookback)
         async with self.database.transaction() as conn:
             floors = await self.floors.load(conn, "trades", set(self.symbols()))
         if not floors:
