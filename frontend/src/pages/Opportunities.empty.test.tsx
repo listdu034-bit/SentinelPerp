@@ -35,7 +35,14 @@ function mount(){
 function list(view:ReturnType<typeof render>){return within(view.container.querySelector('.opportunity-list')! as HTMLElement);}
 async function select(label:string,option:string){
   fireEvent.mouseDown(screen.getByRole('combobox',{name:label}));
-  fireEvent.click(await screen.findByRole('option',{name:option}));
+  const item=await waitFor(()=>{
+    const dropdowns=document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    const dropdown=dropdowns[dropdowns.length-1];
+    const item=dropdown?.querySelector(`.ant-select-item-option[title="${option}"]`);
+    if(!item)throw new Error(`Unable to find visible select option: ${option}`);
+    return item;
+  });
+  fireEvent.click(item);
 }
 it('says scanning was skipped and links to settings without blaming the filters',async()=>{
   statusMock.onGet('/api/settings/ai-config/status').reply(200,{configured:false});
