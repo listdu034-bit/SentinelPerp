@@ -178,6 +178,10 @@ async def test_book_upgrade_old_writer_lock_timeout_and_real_lookbacks():
             ),
         ]
         await setup.execute((ROOT / "scripts/migrate_book_band_depth.sql").read_text())
+        # Production upgrades the queue schema before deploying the new writer.
+        await setup.execute(
+            (ROOT / "scripts/migrate_feature_invalidation_recent.sql").read_text()
+        )
         await database.insert_batch(new_rows)
         assert database.inserted_rows == 2
         for row in new_rows:
