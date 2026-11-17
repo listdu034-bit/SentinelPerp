@@ -189,6 +189,7 @@ def test_live_only_collector_process_keeps_discovery_and_liquidation():
                 await super().close()
         class Discovery:
             listing_times = {}
+            def status(self, subscribed): return {"subscribed": len(subscribed)}
             def __init__(self, settings, callback, pacer): self.callback=callback
             async def refresh_subscriptions(self):
                 counts["discovery"] += 1

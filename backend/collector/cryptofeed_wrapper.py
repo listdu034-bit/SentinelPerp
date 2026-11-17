@@ -40,6 +40,7 @@ from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
 
 log = structlog.get_logger(__name__)
+SWITCH_WARNING_SECONDS = 30
 
 
 class PublicOKX(OKX):
@@ -275,6 +276,7 @@ class CryptofeedWrapper:
         self.book_sampler = None
         self.mark_index_candles = None
         self.long_short = None
+        self.discovery = None
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
         # Cryptofeed symbol lookup uses synchronous requests; call in a thread.
@@ -305,21 +307,65 @@ class CryptofeedWrapper:
             config={"log": {"disabled": True}},
         )
 
-    async def setup_feeds(self, symbols: set[str]) -> None:
-        """Prepare a replacement before stopping the previous subscription."""
-        async with self.lock:
-            if self.closing:
-                return
-            if self.rest is not None:
-                from cryptofeed.symbols import Symbols
-
-                data = await self.rest.get(
-                    "/api/v5/public/instruments?instType=SWAP", 1
+    async def setup_feeds(self, symbols: set[str] | None) -> None:
+        """Cancel preparation safely; defer cancellation across the feed switch."""
+        acquired = False
+        try:
+            try:
+                async with asyncio.timeout(
+                    self.settings.instrument_refresh_timeout_seconds
+                ):
+                    await self.lock.acquire()
+                    acquired = True
+                    if self.closing:
+                        return
+                    # A monitor rebuild uses the current set after taking the lock.
+                    if symbols is None:
+                        symbols = set(self.symbols)
+                    feed = await self._prepare_feed(symbols)
+            except Exception as error:
+                log.exception(
+                    "instrument_refresh_failed",
+                    stage="prepare",
+                    type=type(error).__name__,
                 )
-                mapping, info = PublicOKX._parse_symbol_data([{"data": data}])
-                Symbols.set(PublicOKX.id, mapping, info)
-            feed = await asyncio.to_thread(self._build_feed, symbols)
-            feed.collection_rest = self.rest
+                raise
+            switch = asyncio.create_task(self._switch_feed(feed, symbols))
+            cancelled = False
+            while True:
+                try:
+                    await asyncio.shield(switch)
+                    break
+                except asyncio.CancelledError:
+                    if switch.cancelled():
+                        raise
+                    cancelled = True
+            if cancelled:
+                raise asyncio.CancelledError
+        finally:
+            if acquired:
+                self.lock.release()
+
+    async def _prepare_feed(self, symbols):
+        if self.rest is not None:
+            from cryptofeed.symbols import Symbols
+
+            data = await self.rest.get("/api/v5/public/instruments?instType=SWAP", 1)
+            mapping, info = PublicOKX._parse_symbol_data([{"data": data}])
+            Symbols.set(PublicOKX.id, mapping, info)
+        feed = await asyncio.to_thread(self._build_feed, symbols)
+        feed.collection_rest = self.rest
+        return feed
+
+    async def _switch_feed(self, feed, symbols):
+        async def warn_if_slow():
+            await asyncio.sleep(SWITCH_WARNING_SECONDS)
+            log.warning(
+                "instrument_switch_slow", stage="switch", seconds=SWITCH_WARNING_SECONDS
+            )
+
+        warning = asyncio.create_task(warn_if_slow())
+        try:
             await self._stop_feed()
             self.feed = feed
             before = asyncio.all_tasks()
@@ -341,6 +387,8 @@ class CryptofeedWrapper:
                 self.quality.watch("trade", symbol)
                 self.quality.watch("orderbook", symbol)
             log.info("subscriptions_started", instruments=len(symbols))
+        finally:
+            warning.cancel()
 
     async def _stop_feed(self) -> None:
         if self.feed is None:
@@ -359,6 +407,7 @@ class CryptofeedWrapper:
         return {
             "loop_health": self.diagnostics.status(),
             "instruments": len(self.symbols),
+            "discovery": self.discovery.status(self.symbols) if self.discovery else {},
             "open_connections": sum(bool(c.conn.is_open) for c in handlers),
             "connections": len(handlers),
             "last_message": dict(self.last_message),
@@ -396,7 +445,10 @@ class CryptofeedWrapper:
                         error = task.exception()
                         if error:
                             log.error("feed_task_failed", error=str(error))
-                await self.setup_feeds(self.symbols)
+                try:
+                    await self.setup_feeds(None)
+                except Exception:
+                    log.exception("feed_rebuild_failed")
             self.diagnostics.snapshot_interval()
             try:
                 async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):

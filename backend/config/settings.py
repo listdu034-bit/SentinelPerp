@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     okx_market_filter: str = "*-USDT-SWAP"
     okx_rest_url: str = "https://www.okx.com"
     instrument_refresh_seconds: float = Field(300, gt=0)
+    instrument_refresh_timeout_seconds: float = Field(60, gt=0)
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
     redis_max_connections: int = Field(50, gt=0)
     redis_publish_timeout_seconds: float = Field(2, gt=0)

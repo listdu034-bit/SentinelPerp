@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
+from time import monotonic
 from typing import Awaitable, Callable
 
 import ccxt.async_support as ccxt
@@ -31,25 +32,74 @@ class InstrumentDiscovery:
         pacer=None,
     ):
         self.settings, self.on_change = settings, on_change
-        self.exchange = ccxt.okx({"enableRateLimit": True})
-        self.exchange.urls["api"]["rest"] = settings.okx_rest_url
-        if pacer is not None:
-            original_fetch = self.exchange.fetch
+        self.pacer = pacer
+        self.exchange = self._create_exchange()
+        self.symbols: set[str] = set()
+        self.catalog: set[str] = set()
+        self.initialized = False
+        self.listing_times = {}
+        self.last_attempt = None
+        self.last_success = None
+        self.last_error = None
+        self.last_change = None
+        self.failures = self.timeouts = 0
+
+    def _create_exchange(self):
+        exchange = ccxt.okx({"enableRateLimit": True})
+        exchange.urls["api"]["rest"] = self.settings.okx_rest_url
+        if self.pacer is not None:
+            original_fetch = exchange.fetch
 
             async def paced_fetch(*args, **kwargs):
-                await pacer.acquire(1)
+                await self.pacer.acquire(1)
                 try:
                     return await original_fetch(*args, **kwargs)
                 except Exception as error:
-                    pacer.counts["failures"] += 1
+                    self.pacer.counts["failures"] += 1
                     if isinstance(error, ccxt.RateLimitExceeded):
-                        pacer.backoff()
+                        self.pacer.backoff()
                     raise
 
-            self.exchange.fetch = paced_fetch
-        self.symbols: set[str] = set()
-        self.initialized = False
-        self.listing_times = {}
+            exchange.fetch = paced_fetch
+        return exchange
+
+    async def _reset_exchange(self):
+        old = self.exchange
+        self.exchange = self._create_exchange()
+        try:
+            async with asyncio.timeout(
+                min(5, self.settings.instrument_refresh_timeout_seconds)
+            ):
+                await old.close()
+        except Exception as error:
+            log.warning("instrument_exchange_close_failed", type=type(error).__name__)
+
+    @staticmethod
+    def _delta(added, removed):
+        return {
+            "added": sorted(added)[:20],
+            "added_count": len(added),
+            "removed": sorted(removed)[:20],
+            "removed_count": len(removed),
+        }
+
+    def status(self, subscribed=None):
+        subscribed = self.symbols if subscribed is None else subscribed
+        pending = self._delta(self.catalog - subscribed, subscribed - self.catalog)
+        return {
+            "last_attempt": self.last_attempt,
+            "last_success": self.last_success,
+            "catalog": len(self.catalog),
+            "subscribed": len(subscribed),
+            "pending_added": pending["added"],
+            "pending_added_count": pending["added_count"],
+            "pending_removed": pending["removed"],
+            "pending_removed_count": pending["removed_count"],
+            "failures": self.failures,
+            "timeouts": self.timeouts,
+            "last_error": self.last_error,
+            "last_change": self.last_change,
+        }
 
     async def discover_instruments(self) -> set[str]:
         """Fetch markets; filter on OKX native IDs, not CCXT symbols."""
@@ -77,25 +127,65 @@ class InstrumentDiscovery:
         }
 
     async def refresh_subscriptions(self) -> None:
-        """Apply additions/removals only after the owner accepts the update."""
-        async for attempt in AsyncRetrying(
-            retry=retry_if_exception_type(ccxt.NetworkError),
-            stop=stop_after_attempt(self.settings.write_retry_attempts),
-            wait=wait_exponential(max=self.settings.retry_max_seconds),
-            reraise=True,
-        ):
-            with attempt:
-                symbols = await self.discover_instruments()
-        if not symbols:
-            raise RuntimeError("OKX returned no eligible active instruments")
-        if not self.initialized or symbols != self.symbols:
-            await self.on_change(symbols)
-            log.info(
-                "instruments_changed",
-                added=sorted(symbols - self.symbols),
-                removed=sorted(self.symbols - symbols),
+        """Bound discovery/retries; acknowledge only a completed feed switch."""
+        began = monotonic()
+        self.last_attempt = datetime.now(timezone.utc).isoformat()
+        stage, outcome = "discover", "failed"
+        added, removed = set(), set()
+        try:
+            async with asyncio.timeout(
+                self.settings.instrument_refresh_timeout_seconds
+            ):
+                async for attempt in AsyncRetrying(
+                    retry=retry_if_exception_type(ccxt.NetworkError),
+                    stop=stop_after_attempt(self.settings.write_retry_attempts),
+                    wait=wait_exponential(max=self.settings.retry_max_seconds),
+                    reraise=True,
+                ):
+                    with attempt:
+                        symbols = await self.discover_instruments()
+                if not symbols:
+                    raise RuntimeError("OKX returned no eligible active instruments")
+            self.catalog = set(symbols)
+            added, removed = symbols - self.symbols, self.symbols - symbols
+            if not self.initialized or symbols != self.symbols:
+                stage = "prepare"
+                await self.on_change(symbols)
+                stamp = datetime.now(timezone.utc).isoformat()
+                self.last_change = {"time": stamp, **self._delta(added, removed)}
+                log.info(
+                    "instruments_changed", added=sorted(added), removed=sorted(removed)
+                )
+                self.symbols, self.initialized = set(symbols), True
+                outcome = "applied"
+            else:
+                outcome = "unchanged"
+            self.last_success = datetime.now(timezone.utc).isoformat()
+            self.last_error = None
+        except Exception as error:
+            self.failures += 1
+            self.timeouts += int(isinstance(error, TimeoutError))
+            self.last_error = {
+                "stage": stage,
+                "type": type(error).__name__,
+                "time": datetime.now(timezone.utc).isoformat(),
+            }
+            log.exception(
+                "instrument_refresh_failed", stage=stage, type=type(error).__name__
             )
-            self.symbols, self.initialized = symbols, True
+            if stage == "discover":
+                await self._reset_exchange()
+            raise
+        finally:
+            log.info(
+                "instrument_refresh",
+                catalog=len(self.catalog),
+                subscribed=len(self.symbols),
+                added=sorted(added),
+                removed=sorted(removed),
+                duration_seconds=monotonic() - began,
+                outcome=outcome,
+            )
 
     async def run(self) -> None:
         """Retry failed refreshes without discarding working subscriptions."""
@@ -103,7 +193,8 @@ class InstrumentDiscovery:
             try:
                 await self.refresh_subscriptions()
             except Exception:
-                log.exception("instrument_refresh_failed")
+                # refresh_subscriptions records the failure and resets discovery.
+                pass
             await asyncio.sleep(self.settings.instrument_refresh_seconds)
 
     async def close(self) -> None:

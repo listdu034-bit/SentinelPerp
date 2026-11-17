@@ -63,6 +63,7 @@ async def run() -> None:
             )
             wrapper.completeness = completeness
             discovery = InstrumentDiscovery(settings, wrapper.setup_feeds, pacer)
+            wrapper.discovery = discovery
             stack.push_async_callback(discovery.close)
             await discovery.refresh_subscriptions()
 
