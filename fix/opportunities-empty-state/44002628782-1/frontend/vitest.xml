@@ -1,0 +1,1240 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="220" failures="1" errors="0" time="74.509178645">
+    <testsuite name="src/App.test.tsx" timestamp="2026-11-17T02:25:55.542Z" hostname="runnervm8axu0" tests="15" failures="0" errors="0" skipped="0" time="33.890363621">
+        <testcase classname="src/App.test.tsx" name="redirects anonymous protected routes to login without requesting session" time="0.392343042">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="restores a session and clears the token after logout" time="1.459166597">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /status with API contract fixtures" time="0.279109532">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /rankings with API contract fixtures" time="1.113777802">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /markets/BTC-USDT-SWAP with API contract fixtures" time="0.841999899">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /quality with API contract fixtures" time="0.320976507">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="completes fresh login from /login and opens a protected page" time="1.836002284">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="completes fresh login from /quality?window=24h and opens a protected page" time="1.576256563">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="shows profile failures after a successful login (200)" time="1.399651652">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="shows profile failures after a successful login (503)" time="1.283274075">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="rejects an HTML login response instead of silently staying on login" time="0.941809904">
+            <system-out>
+[auth] Login started
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="settings saves, verifies, clears secret and deletes configuration" time="14.039621612">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="places mobile navigation and account in a drawer and closes it after navigation" time="3.73108245">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="puts the screener first in the market group and uses its header title" time="1.198182111">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="keeps the authenticated session and reports failed logout from the account popover" time="3.473322259">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/api.test.tsx" timestamp="2026-11-17T02:25:55.549Z" hostname="runnervm8axu0" tests="5" failures="0" errors="0" skipped="0" time="0.252053736">
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; shares fresh status across mounts without another request" time="0.077188782">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; polls mounted status at configured interval" time="0.008264177">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; uses backend candle interval and pagination contract" time="0.054909874">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; sends server-side quality pagination and severity filter" time="0.05518949">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; exposes request failures instead of synthesizing data" time="0.053086202">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/errorMessages.test.ts" timestamp="2026-11-17T02:25:55.551Z" hostname="runnervm8axu0" tests="2" failures="0" errors="0" skipped="0" time="0.008667635">
+        <testcase classname="src/errorMessages.test.ts" name="translates each known backend response through the shared errorMessage boundary" time="0.005923282">
+        </testcase>
+        <testcase classname="src/errorMessages.test.ts" name="preserves unknown and already translated messages, and safely falls back on malformed responses" time="0.000818577">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/format.test.ts" timestamp="2026-11-17T02:25:55.551Z" hostname="runnervm8axu0" tests="4" failures="0" errors="0" skipped="0" time="0.030765244">
+        <testcase classname="src/format.test.ts" name="formats prices with four significant digits without exponents" time="0.019894003">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="formats signed percent and compact contract quantities" time="0.000721014">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="formats ratios, spreads and funding with their own precision" time="0.005031046">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="uses browser local time and handles time zone day and year boundaries" time="0.003218393">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/labels.test.ts" timestamp="2026-11-17T02:25:55.552Z" hostname="runnervm8axu0" tests="8" failures="0" errors="0" skipped="0" time="0.010586367">
+        <testcase classname="src/labels.test.ts" name="translates every emitted quality issue and preserves unknown backend values" time="0.004871838">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="formats storage, local compact timestamps and expiry without fabricating missing data" time="0.001410047">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates unavailable status windows and formats zero storage without decimals" time="0.000689444">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind breakout" time="0.000356429">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind reversal" time="0.000242005">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind acceleration" time="0.000150463">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind exhaustion" time="0.000233258">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="preserves unsupported and unknown turning point kinds" time="0.000353193">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/live.integration.test.tsx" timestamp="2026-11-17T02:25:55.554Z" hostname="runnervm8axu0" tests="3" failures="0" errors="0" skipped="3" time="0">
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; reads seeded candles, quality charts and server-paginated logs through nginx" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; reuses the real status cache and automatically refreshes it after 30 seconds" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; receives real market snapshots and subsequent pushes through nginx WebSocket upgrade" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/m2.test.tsx" timestamp="2026-11-17T02:25:55.555Z" hostname="runnervm8axu0" tests="19" failures="0" errors="0" skipped="0" time="2.719987447">
+        <testcase classname="src/m2.test.tsx" name="submits an analysis with the selected symbol and timeframe" time="0.120259717">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="loads backend stages and saves only supported case fields" time="0.684626007">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="shows save failures and permits retry" time="0.407406313">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="filters opportunities and loads detail and similar cases" time="0.344074084">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="computes the selected candle window and rejects incomplete history" time="0.000585403">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="aligns analysis bounds to minutes and adapts backend stages without fabricated prices" time="0.001080395">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="keeps mobile opportunity key columns visible and exposes secondary fields on expansion" time="0.122147573">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="handles similar-case service status 503 (Embeddings service is not configured) without hiding other data" time="0.267135331">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="handles similar-case service status 503 (Dependency unavailable) without hiding other data" time="0.278577935">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="handles similar-case service status 500 (Embeddings service is not configured) without hiding other data" time="0.276386237">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="translates the unconfigured AI response when submitting a ranking analysis" time="0.035396197">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="renders failed task reason Analysis failed; retry the request through the translation boundary" time="0.048427815">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="renders failed task reason Analysis interrupted by service shutdown through the translation boundary" time="0.046525061">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="renders failed task reason Model provider unavailable (code: overloaded) through the translation boundary" time="0.045343445">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 15m" time="0.000364828">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 1h" time="0.000277363">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 4h" time="0.000201519">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 6h" time="0.000152988">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 24h" time="0.000132349">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/market.test.tsx" timestamp="2026-11-17T02:25:55.558Z" hostname="runnervm8axu0" tests="8" failures="0" errors="0" skipped="0" time="0.106257568">
+        <testcase classname="src/market.test.tsx" name="responds to server heartbeat using the established socket" time="0.021253008">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="shares pushed market and system snapshots through Query cache" time="0.007010066">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="loads rankings over HTTP before the socket sends data" time="0.055454738">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="authenticates immediately on open without putting the token in the URL" time="0.003513338">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="does not connect without a session token" time="0.002283669">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="stops reconnecting after 1008 and resumes after a new login" time="0.002994114">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="reconnects after 1013 without rejecting the current token" time="0.002612921">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="shares one socket and retains market receipt age across heartbeats" time="0.009137631">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/opportunityEmpty.test.ts" timestamp="2026-11-17T02:25:55.560Z" hostname="runnervm8axu0" tests="6" failures="0" errors="0" skipped="0" time="0.00615169">
+        <testcase classname="src/opportunityEmpty.test.ts" name="keeps visible rows and pending status out of the empty state" time="0.001663834">
+        </testcase>
+        <testcase classname="src/opportunityEmpty.test.ts" name="gives status errors precedence without guessing the scanner state" time="0.000654469">
+        </testcase>
+        <testcase classname="src/opportunityEmpty.test.ts" name="explains unconfigured embeddings, including when stale opportunities are filtered out" time="0.000344788">
+        </testcase>
+        <testcase classname="src/opportunityEmpty.test.ts" name="explains the Claude protocol and configured providers without enabled embeddings" time="0.001003524">
+        </testcase>
+        <testcase classname="src/opportunityEmpty.test.ts" name="distinguishes an empty source from rows hidden by filters" time="0.000313419">
+        </testcase>
+        <testcase classname="src/opportunityEmpty.test.ts" name="provides OpenAI embeddings in demo mode" time="0.000567165">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/screener.test.tsx" timestamp="2026-11-17T02:25:55.561Z" hostname="runnervm8axu0" tests="25" failures="0" errors="0" skipped="0" time="0.604976987">
+        <testcase classname="src/screener.test.tsx" name="renders real zero distinctly from missing, absent, stale, invalid and zero-base" time="0.003369416">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="keeps every signed metric neutral at +0 and -0, while coloring real changes" time="0.014289649">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts invalid last and symbol ties ascending in ascend" time="0.001189824">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts invalid last and symbol ties ascending in descend" time="0.000289424">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="uses nearest-rank p95 so a single outlier cannot flatten the bars" time="0.000581832">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="summarizes VALID finite values only and counts zero as valid" time="0.001415708">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="requests exact latest/historical window parameters and only polls latest" time="0.004912092">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 1h,24h" time="0.001381103">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 24h" time="0.000684715">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 72h,24h" time="0.000415701">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="keeps the latest successful rows visible while a background refetch is pending" time="0.281886864">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_MISSING" time="0.102145639">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_STALE" time="0.02885179">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_INVALID" time="0.03136603">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ZERO_BASE" time="0.020196989">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for MISSING" time="0.018683328">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for INCOMPLETE" time="0.015417947">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ABSENT" time="0.015543474">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for INSUFFICIENT_HISTORY" time="0.019818799">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes group metric contracts and reliable states for 24h" time="0.001887424">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes group metric contracts and reliable states for 72h" time="0.001245859">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts 72h volume with all non-VALID rows last in ascend" time="0.000427754">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts 72h volume with all non-VALID rows last in descend" time="0.000213641">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="explains absent long-window fields from the old API for 24h" time="0.016204584">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="explains absent long-window fields from the old API for 72h" time="0.019081395">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/theme.test.ts" timestamp="2026-11-17T02:25:55.566Z" hostname="runnervm8axu0" tests="1" failures="0" errors="0" skipped="0" time="0.057726226">
+        <testcase classname="src/theme.test.ts" name="shares the palette with chart colors and keeps old page text readable on dark surfaces" time="0.056263069">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/useTableHeight.test.tsx" timestamp="2026-11-17T02:25:55.566Z" hostname="runnervm8axu0" tests="2" failures="0" errors="0" skipped="0" time="0.099565325">
+        <testcase classname="src/useTableHeight.test.tsx" name="uses the real top/header offsets, grows and shrinks on resize, and clamps at 360" time="0.044126038">
+        </testcase>
+        <testcase classname="src/useTableHeight.test.tsx" name="supports Signal header/footer selectors and reserves their measured height" time="0.053601848">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/AnalysisProgress.test.tsx" timestamp="2026-11-17T02:25:55.567Z" hostname="runnervm8axu0" tests="2" failures="0" errors="0" skipped="0" time="0.101348934">
+        <testcase classname="src/components/AnalysisProgress.test.tsx" name="only indicates indeterminate progress for active tasks, never a fake percentage" time="0.097032015">
+        </testcase>
+        <testcase classname="src/components/AnalysisProgress.test.tsx" name="renders phase tags without task clock icons" time="0.002831959">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/CandleChart.interaction.test.tsx" timestamp="2026-11-17T02:25:55.568Z" hostname="runnervm8axu0" tests="7" failures="0" errors="0" skipped="0" time="0.240065092">
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="shows latest OHLCV before hover, selected candle on crosshair, latest on leave" time="0.113741938">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="fits sparse history but keeps dense history at readable candle spacing" time="0.038334744">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="quality is optional: only 1m gets a separate strip, while phases/currentStage still create markers" time="0.019714599">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="legacy phase markers remain available without the quality prop" time="0.008707671">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="crosshair quality popover uses source states and unobserved liquidation copy" time="0.033116735">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="USD and quality axis labels track the visible 1m range and disappear at 5m" time="0.011837117">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="hides the quality axis label in the phone tier so price ticks remain clear" time="0.012934157">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/CandleChart.test.ts" timestamp="2026-11-17T02:25:55.569Z" hostname="runnervm8axu0" tests="2" failures="0" errors="0" skipped="0" time="0.006547423">
+        <testcase classname="src/components/CandleChart.test.ts" name="candlestick API normalization &gt; sorts newest-first API data into chart order and deduplicates timestamps" time="0.003539165">
+        </testcase>
+        <testcase classname="src/components/CandleChart.test.ts" name="candlestick API normalization &gt; rejects invalid dates and non-finite prices" time="0.000943651">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/ConnectionStatus.test.tsx" timestamp="2026-11-17T02:25:55.570Z" hostname="runnervm8axu0" tests="3" failures="0" errors="0" skipped="0" time="0.135551047">
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="shows live push age, becomes stale after 60 seconds and labels reconnects" time="0.115784864">
+        </testcase>
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="does not call an HTTP snapshot a fresh market push" time="0.007831524">
+        </testcase>
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="shows a local HH:mm:ss clock on desktop and a short label without a clock when compact" time="0.010043137">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/FeatureGroups.test.tsx" timestamp="2026-11-17T02:25:55.570Z" hostname="runnervm8axu0" tests="1" failures="0" errors="0" skipped="0" time="0.113808583">
+        <testcase classname="src/components/FeatureGroups.test.tsx" name="renders curated shared financial groups and compact values without internal or price fields" time="0.112503553">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Market.interaction.test.tsx" timestamp="2026-11-17T02:25:55.571Z" hostname="runnervm8axu0" tests="7" failures="0" errors="0" skipped="0" time="1.49304144">
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 1440 for wide layout" time="0.226559034">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 1000 for medium layout" time="0.088519764">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 390 for phone layout" time="0.05796389">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="phone minute sheet opens with every actual field and closes" time="0.133670015">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="slash focuses search, invalid input stays inline, eth navigates uppercase" time="0.165779213">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="queries rolling at newest recent final, then disables rolling for stale finals" time="0.093662975">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="shows 60 newest rows initially and expands in batches" time="0.724915939">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Market.test.ts" timestamp="2026-11-17T02:25:55.572Z" hostname="runnervm8axu0" tests="1" failures="0" errors="0" skipped="0" time="0.0043037">
+        <testcase classname="src/pages/Market.test.ts" name="requires a complete consecutive 24 hour window" time="0.002917818">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Opportunities.empty.test.tsx" timestamp="2026-11-17T02:25:55.573Z" hostname="runnervm8axu0" tests="5" failures="1" errors="0" skipped="0" time="4.535293072">
+        <testcase classname="src/pages/Opportunities.empty.test.tsx" name="says scanning was skipped and links to settings without blaming the filters" time="0.803102702">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Opportunities.empty.test.tsx" name="reports hidden rows and resets confidence, success rate and time range together" time="1.557043553">
+            <failure message="Unable to find role=&quot;option&quot; and name &quot;90%&quot;
+
+Ignored nodes: comments, script, style
+[36m&lt;body&gt;[39m
+  [36m&lt;div&gt;[39m
+    [36m&lt;div[39m
+      [33mclass[39m=[32m&quot;toolbar opportunity-filters&quot;[39m
+    [36m&gt;[39m
+      [36m&lt;label&gt;[39m
+        [0m最低置信度[0m
+        [36m&lt;div[39m
+          [33maria-label[39m=[32m&quot;最低置信度&quot;[39m
+          [33mclass[39m=[32m&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow ant-select-open&quot;[39m
+        [36m&gt;[39m
+          [36m&lt;div[39m
+            [33mclass[39m=[32m&quot;ant-select-selector&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;ant-select-selection-wrap&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-search&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;input[39m
+                  [33maria-activedescendant[39m=[32m&quot;rc_select_TEST_OR_SSR_list_0&quot;[39m
+                  [33maria-autocomplete[39m=[32m&quot;list&quot;[39m
+                  [33maria-controls[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33maria-expanded[39m=[32m&quot;true&quot;[39m
+                  [33maria-haspopup[39m=[32m&quot;listbox&quot;[39m
+                  [33maria-label[39m=[32m&quot;最低置信度&quot;[39m
+                  [33maria-owns[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33mautocomplete[39m=[32m&quot;off&quot;[39m
+                  [33mclass[39m=[32m&quot;ant-select-selection-search-input&quot;[39m
+                  [33mid[39m=[32m&quot;rc_select_TEST_OR_SSR&quot;[39m
+                  [33mreadonly[39m=[32m&quot;&quot;[39m
+                  [33mrole[39m=[32m&quot;combobox&quot;[39m
+                  [33mstyle[39m=[32m&quot;opacity: 0;&quot;[39m
+                  [33mtype[39m=[32m&quot;search&quot;[39m
+                  [33munselectable[39m=[32m&quot;on&quot;[39m
+                  [33mvalue[39m=[32m&quot;&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/span&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-item&quot;[39m
+                [33mtitle[39m=[32m&quot;0%&quot;[39m
+              [36m&gt;[39m
+                [0m0%[0m
+              [36m&lt;/span&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/div&gt;[39m
+          [36m&lt;span[39m
+            [33maria-hidden[39m=[32m&quot;true&quot;[39m
+            [33mclass[39m=[32m&quot;ant-select-arrow&quot;[39m
+            [33mstyle[39m=[32m&quot;user-select: none;&quot;[39m
+            [33munselectable[39m=[32m&quot;on&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33maria-label[39m=[32m&quot;down&quot;[39m
+              [33mclass[39m=[32m&quot;anticon anticon-down ant-select-suffix&quot;[39m
+              [33mrole[39m=[32m&quot;img&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;svg[39m
+                [33maria-hidden[39m=[32m&quot;true&quot;[39m
+                [33mdata-icon[39m=[32m&quot;down&quot;[39m
+                [33mfill[39m=[32m&quot;currentColor&quot;[39m
+                [33mfocusable[39m=[32m&quot;false&quot;[39m
+                [33mheight[39m=[32m&quot;1em&quot;[39m
+                [33mviewBox[39m=[32m&quot;64 64 896 896&quot;[39m
+                [33mwidth[39m=[32m&quot;1em&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;path[39m
+                  [33md[39m=[32m&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/svg&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/span&gt;[39m
+        [36m&lt;/div&gt;[39m
+      [36m&lt;/label&gt;[39m
+      [36m&lt;label&gt;[39m
+        [0m最低成功率[0m
+        [36m&lt;div[39m
+          [33maria-label[39m=[32m&quot;最低成功率&quot;[39m
+          [33mclass[39m=[32m&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow&quot;[39m
+        [36m&gt;[39m
+          [36m&lt;div[39m
+            [33mclass[39m=[32m&quot;ant-select-selector&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;ant-select-selection-wrap&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-search&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;input[39m
+                  [33maria-autocomplete[39m=[32m&quot;list&quot;[39m
+                  [33maria-controls[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33maria-expanded[39m=[32m&quot;false&quot;[39m
+                  [33maria-haspopup[39m=[32m&quot;listbox&quot;[39m
+                  [33maria-label[39m=[32m&quot;最低成功率&quot;[39m
+                  [33maria-owns[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33mautocomplete[39m=[32m&quot;off&quot;[39m
+                  [33mclass[39m=[32m&quot;ant-select-selection-search-input&quot;[39m
+                  [33mid[39m=[32m&quot;rc_select_TEST_OR_SSR&quot;[39m
+                  [33mreadonly[39m=[32m&quot;&quot;[39m
+                  [33mrole[39m=[32m&quot;combobox&quot;[39m
+                  [33mstyle[39m=[32m&quot;opacity: 0;&quot;[39m
+                  [33mtype[39m=[32m&quot;search&quot;[39m
+                  [33munselectable[39m=[32m&quot;on&quot;[39m
+                  [33mvalue[39m=[32m&quot;&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/span&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-item&quot;[39m
+                [33mtitle[39m=[32m&quot;0%&quot;[39m
+              [36m&gt;[39m
+                [0m0%[0m
+              [36m&lt;/span&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/div&gt;[39m
+          [36m&lt;span[39m
+            [33maria-hidden[39m=[32m&quot;true&quot;[39m
+            [33mclass[39m=[32m&quot;ant-select-arrow&quot;[39m
+            [33mstyle[39m=[32m&quot;user-select: none;&quot;[39m
+            [33munselectable[39m=[32m&quot;on&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33maria-label[39m=[32m&quot;down&quot;[39m
+              [33mclass[39m=[32m&quot;anticon anticon-down ant-select-suffix&quot;[39m
+              [33mrole[39m=[32m&quot;img&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;svg[39m
+                [33maria-hidden[39m=[32m&quot;true&quot;[39m
+                [33mdata-icon[39m=[32m&quot;down&quot;[39m
+                [33mfill[39m=[32m&quot;currentColor&quot;[39m
+                [33mfocusable[39m=[32m&quot;false&quot;[39m
+                [33mheight[39m=[32m&quot;1em&quot;[39m
+                [33mviewBox[39m=[32m&quot;64 64 896 896&quot;[39m
+                [33mwidth[39m=[32m&quot;1em&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;path[39m
+                  [33md[39m=[32m&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/svg&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/span&gt;[39m
+        [36m&lt;/div&gt;[39m
+      [36m&lt;/label&gt;[39m
+      [36m&lt;label&gt;[39m
+        [0m时间范围[0m
+        [36m&lt;div[39m
+          [33maria-label[39m=[32m&quot;时间范围&quot;[39m
+          [33mclass[39m=[32m&quot;ant-select ant-select-outlin...
+
+Ignored nodes: comments, script, style
+[36m&lt;body&gt;[39m
+  [36m&lt;div&gt;[39m
+    [36m&lt;div[39m
+      [33mclass[39m=[32m&quot;toolbar opportunity-filters&quot;[39m
+    [36m&gt;[39m
+      [36m&lt;label&gt;[39m
+        [0m最低置信度[0m
+        [36m&lt;div[39m
+          [33maria-label[39m=[32m&quot;最低置信度&quot;[39m
+          [33mclass[39m=[32m&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow ant-select-open&quot;[39m
+        [36m&gt;[39m
+          [36m&lt;div[39m
+            [33mclass[39m=[32m&quot;ant-select-selector&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;ant-select-selection-wrap&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-search&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;input[39m
+                  [33maria-activedescendant[39m=[32m&quot;rc_select_TEST_OR_SSR_list_0&quot;[39m
+                  [33maria-autocomplete[39m=[32m&quot;list&quot;[39m
+                  [33maria-controls[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33maria-expanded[39m=[32m&quot;true&quot;[39m
+                  [33maria-haspopup[39m=[32m&quot;listbox&quot;[39m
+                  [33maria-label[39m=[32m&quot;最低置信度&quot;[39m
+                  [33maria-owns[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33mautocomplete[39m=[32m&quot;off&quot;[39m
+                  [33mclass[39m=[32m&quot;ant-select-selection-search-input&quot;[39m
+                  [33mid[39m=[32m&quot;rc_select_TEST_OR_SSR&quot;[39m
+                  [33mreadonly[39m=[32m&quot;&quot;[39m
+                  [33mrole[39m=[32m&quot;combobox&quot;[39m
+                  [33mstyle[39m=[32m&quot;opacity: 0;&quot;[39m
+                  [33mtype[39m=[32m&quot;search&quot;[39m
+                  [33munselectable[39m=[32m&quot;on&quot;[39m
+                  [33mvalue[39m=[32m&quot;&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/span&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-item&quot;[39m
+                [33mtitle[39m=[32m&quot;0%&quot;[39m
+              [36m&gt;[39m
+                [0m0%[0m
+              [36m&lt;/span&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/div&gt;[39m
+          [36m&lt;span[39m
+            [33maria-hidden[39m=[32m&quot;true&quot;[39m
+            [33mclass[39m=[32m&quot;ant-select-arrow&quot;[39m
+            [33mstyle[39m=[32m&quot;user-select: none;&quot;[39m
+            [33munselectable[39m=[32m&quot;on&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33maria-label[39m=[32m&quot;down&quot;[39m
+              [33mclass[39m=[32m&quot;anticon anticon-down ant-select-suffix&quot;[39m
+              [33mrole[39m=[32m&quot;img&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;svg[39m
+                [33maria-hidden[39m=[32m&quot;true&quot;[39m
+                [33mdata-icon[39m=[32m&quot;down&quot;[39m
+                [33mfill[39m=[32m&quot;currentColor&quot;[39m
+                [33mfocusable[39m=[32m&quot;false&quot;[39m
+                [33mheight[39m=[32m&quot;1em&quot;[39m
+                [33mviewBox[39m=[32m&quot;64 64 896 896&quot;[39m
+                [33mwidth[39m=[32m&quot;1em&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;path[39m
+                  [33md[39m=[32m&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/svg&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/span&gt;[39m
+        [36m&lt;/div&gt;[39m
+      [36m&lt;/label&gt;[39m
+      [36m&lt;label&gt;[39m
+        [0m最低成功率[0m
+        [36m&lt;div[39m
+          [33maria-label[39m=[32m&quot;最低成功率&quot;[39m
+          [33mclass[39m=[32m&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow&quot;[39m
+        [36m&gt;[39m
+          [36m&lt;div[39m
+            [33mclass[39m=[32m&quot;ant-select-selector&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33mclass[39m=[32m&quot;ant-select-selection-wrap&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-search&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;input[39m
+                  [33maria-autocomplete[39m=[32m&quot;list&quot;[39m
+                  [33maria-controls[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33maria-expanded[39m=[32m&quot;false&quot;[39m
+                  [33maria-haspopup[39m=[32m&quot;listbox&quot;[39m
+                  [33maria-label[39m=[32m&quot;最低成功率&quot;[39m
+                  [33maria-owns[39m=[32m&quot;rc_select_TEST_OR_SSR_list&quot;[39m
+                  [33mautocomplete[39m=[32m&quot;off&quot;[39m
+                  [33mclass[39m=[32m&quot;ant-select-selection-search-input&quot;[39m
+                  [33mid[39m=[32m&quot;rc_select_TEST_OR_SSR&quot;[39m
+                  [33mreadonly[39m=[32m&quot;&quot;[39m
+                  [33mrole[39m=[32m&quot;combobox&quot;[39m
+                  [33mstyle[39m=[32m&quot;opacity: 0;&quot;[39m
+                  [33mtype[39m=[32m&quot;search&quot;[39m
+                  [33munselectable[39m=[32m&quot;on&quot;[39m
+                  [33mvalue[39m=[32m&quot;&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/span&gt;[39m
+              [36m&lt;span[39m
+                [33mclass[39m=[32m&quot;ant-select-selection-item&quot;[39m
+                [33mtitle[39m=[32m&quot;0%&quot;[39m
+              [36m&gt;[39m
+                [0m0%[0m
+              [36m&lt;/span&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/div&gt;[39m
+          [36m&lt;span[39m
+            [33maria-hidden[39m=[32m&quot;true&quot;[39m
+            [33mclass[39m=[32m&quot;ant-select-arrow&quot;[39m
+            [33mstyle[39m=[32m&quot;user-select: none;&quot;[39m
+            [33munselectable[39m=[32m&quot;on&quot;[39m
+          [36m&gt;[39m
+            [36m&lt;span[39m
+              [33maria-label[39m=[32m&quot;down&quot;[39m
+              [33mclass[39m=[32m&quot;anticon anticon-down ant-select-suffix&quot;[39m
+              [33mrole[39m=[32m&quot;img&quot;[39m
+            [36m&gt;[39m
+              [36m&lt;svg[39m
+                [33maria-hidden[39m=[32m&quot;true&quot;[39m
+                [33mdata-icon[39m=[32m&quot;down&quot;[39m
+                [33mfill[39m=[32m&quot;currentColor&quot;[39m
+                [33mfocusable[39m=[32m&quot;false&quot;[39m
+                [33mheight[39m=[32m&quot;1em&quot;[39m
+                [33mviewBox[39m=[32m&quot;64 64 896 896&quot;[39m
+                [33mwidth[39m=[32m&quot;1em&quot;[39m
+              [36m&gt;[39m
+                [36m&lt;path[39m
+                  [33md[39m=[32m&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;[39m
+                [36m/&gt;[39m
+              [36m&lt;/svg&gt;[39m
+            [36m&lt;/span&gt;[39m
+          [36m&lt;/span&gt;[39m
+        [36m&lt;/div&gt;[39m
+      [36m&lt;/label&gt;[39m
+      [36m&lt;label&gt;[39m
+        [0m时间范围[0m
+        [36m&lt;div[39m
+          [33maria-label[39m=[32m&quot;时间范围&quot;[39m
+          [33mclass[39m=[32m&quot;ant-select ant-select-outlin..." type="TestingLibraryElementError">
+TestingLibraryElementError: Unable to find role=&quot;option&quot; and name &quot;90%&quot;
+
+Ignored nodes: comments, script, style
+&lt;body&gt;
+  &lt;div&gt;
+    &lt;div
+      class=&quot;toolbar opportunity-filters&quot;
+    &gt;
+      &lt;label&gt;
+        最低置信度
+        &lt;div
+          aria-label=&quot;最低置信度&quot;
+          class=&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow ant-select-open&quot;
+        &gt;
+          &lt;div
+            class=&quot;ant-select-selector&quot;
+          &gt;
+            &lt;span
+              class=&quot;ant-select-selection-wrap&quot;
+            &gt;
+              &lt;span
+                class=&quot;ant-select-selection-search&quot;
+              &gt;
+                &lt;input
+                  aria-activedescendant=&quot;rc_select_TEST_OR_SSR_list_0&quot;
+                  aria-autocomplete=&quot;list&quot;
+                  aria-controls=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  aria-expanded=&quot;true&quot;
+                  aria-haspopup=&quot;listbox&quot;
+                  aria-label=&quot;最低置信度&quot;
+                  aria-owns=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  autocomplete=&quot;off&quot;
+                  class=&quot;ant-select-selection-search-input&quot;
+                  id=&quot;rc_select_TEST_OR_SSR&quot;
+                  readonly=&quot;&quot;
+                  role=&quot;combobox&quot;
+                  style=&quot;opacity: 0;&quot;
+                  type=&quot;search&quot;
+                  unselectable=&quot;on&quot;
+                  value=&quot;&quot;
+                /&gt;
+              &lt;/span&gt;
+              &lt;span
+                class=&quot;ant-select-selection-item&quot;
+                title=&quot;0%&quot;
+              &gt;
+                0%
+              &lt;/span&gt;
+            &lt;/span&gt;
+          &lt;/div&gt;
+          &lt;span
+            aria-hidden=&quot;true&quot;
+            class=&quot;ant-select-arrow&quot;
+            style=&quot;user-select: none;&quot;
+            unselectable=&quot;on&quot;
+          &gt;
+            &lt;span
+              aria-label=&quot;down&quot;
+              class=&quot;anticon anticon-down ant-select-suffix&quot;
+              role=&quot;img&quot;
+            &gt;
+              &lt;svg
+                aria-hidden=&quot;true&quot;
+                data-icon=&quot;down&quot;
+                fill=&quot;currentColor&quot;
+                focusable=&quot;false&quot;
+                height=&quot;1em&quot;
+                viewBox=&quot;64 64 896 896&quot;
+                width=&quot;1em&quot;
+              &gt;
+                &lt;path
+                  d=&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;
+                /&gt;
+              &lt;/svg&gt;
+            &lt;/span&gt;
+          &lt;/span&gt;
+        &lt;/div&gt;
+      &lt;/label&gt;
+      &lt;label&gt;
+        最低成功率
+        &lt;div
+          aria-label=&quot;最低成功率&quot;
+          class=&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow&quot;
+        &gt;
+          &lt;div
+            class=&quot;ant-select-selector&quot;
+          &gt;
+            &lt;span
+              class=&quot;ant-select-selection-wrap&quot;
+            &gt;
+              &lt;span
+                class=&quot;ant-select-selection-search&quot;
+              &gt;
+                &lt;input
+                  aria-autocomplete=&quot;list&quot;
+                  aria-controls=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  aria-expanded=&quot;false&quot;
+                  aria-haspopup=&quot;listbox&quot;
+                  aria-label=&quot;最低成功率&quot;
+                  aria-owns=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  autocomplete=&quot;off&quot;
+                  class=&quot;ant-select-selection-search-input&quot;
+                  id=&quot;rc_select_TEST_OR_SSR&quot;
+                  readonly=&quot;&quot;
+                  role=&quot;combobox&quot;
+                  style=&quot;opacity: 0;&quot;
+                  type=&quot;search&quot;
+                  unselectable=&quot;on&quot;
+                  value=&quot;&quot;
+                /&gt;
+              &lt;/span&gt;
+              &lt;span
+                class=&quot;ant-select-selection-item&quot;
+                title=&quot;0%&quot;
+              &gt;
+                0%
+              &lt;/span&gt;
+            &lt;/span&gt;
+          &lt;/div&gt;
+          &lt;span
+            aria-hidden=&quot;true&quot;
+            class=&quot;ant-select-arrow&quot;
+            style=&quot;user-select: none;&quot;
+            unselectable=&quot;on&quot;
+          &gt;
+            &lt;span
+              aria-label=&quot;down&quot;
+              class=&quot;anticon anticon-down ant-select-suffix&quot;
+              role=&quot;img&quot;
+            &gt;
+              &lt;svg
+                aria-hidden=&quot;true&quot;
+                data-icon=&quot;down&quot;
+                fill=&quot;currentColor&quot;
+                focusable=&quot;false&quot;
+                height=&quot;1em&quot;
+                viewBox=&quot;64 64 896 896&quot;
+                width=&quot;1em&quot;
+              &gt;
+                &lt;path
+                  d=&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;
+                /&gt;
+              &lt;/svg&gt;
+            &lt;/span&gt;
+          &lt;/span&gt;
+        &lt;/div&gt;
+      &lt;/label&gt;
+      &lt;label&gt;
+        时间范围
+        &lt;div
+          aria-label=&quot;时间范围&quot;
+          class=&quot;ant-select ant-select-outlin...
+
+Ignored nodes: comments, script, style
+&lt;body&gt;
+  &lt;div&gt;
+    &lt;div
+      class=&quot;toolbar opportunity-filters&quot;
+    &gt;
+      &lt;label&gt;
+        最低置信度
+        &lt;div
+          aria-label=&quot;最低置信度&quot;
+          class=&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow ant-select-open&quot;
+        &gt;
+          &lt;div
+            class=&quot;ant-select-selector&quot;
+          &gt;
+            &lt;span
+              class=&quot;ant-select-selection-wrap&quot;
+            &gt;
+              &lt;span
+                class=&quot;ant-select-selection-search&quot;
+              &gt;
+                &lt;input
+                  aria-activedescendant=&quot;rc_select_TEST_OR_SSR_list_0&quot;
+                  aria-autocomplete=&quot;list&quot;
+                  aria-controls=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  aria-expanded=&quot;true&quot;
+                  aria-haspopup=&quot;listbox&quot;
+                  aria-label=&quot;最低置信度&quot;
+                  aria-owns=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  autocomplete=&quot;off&quot;
+                  class=&quot;ant-select-selection-search-input&quot;
+                  id=&quot;rc_select_TEST_OR_SSR&quot;
+                  readonly=&quot;&quot;
+                  role=&quot;combobox&quot;
+                  style=&quot;opacity: 0;&quot;
+                  type=&quot;search&quot;
+                  unselectable=&quot;on&quot;
+                  value=&quot;&quot;
+                /&gt;
+              &lt;/span&gt;
+              &lt;span
+                class=&quot;ant-select-selection-item&quot;
+                title=&quot;0%&quot;
+              &gt;
+                0%
+              &lt;/span&gt;
+            &lt;/span&gt;
+          &lt;/div&gt;
+          &lt;span
+            aria-hidden=&quot;true&quot;
+            class=&quot;ant-select-arrow&quot;
+            style=&quot;user-select: none;&quot;
+            unselectable=&quot;on&quot;
+          &gt;
+            &lt;span
+              aria-label=&quot;down&quot;
+              class=&quot;anticon anticon-down ant-select-suffix&quot;
+              role=&quot;img&quot;
+            &gt;
+              &lt;svg
+                aria-hidden=&quot;true&quot;
+                data-icon=&quot;down&quot;
+                fill=&quot;currentColor&quot;
+                focusable=&quot;false&quot;
+                height=&quot;1em&quot;
+                viewBox=&quot;64 64 896 896&quot;
+                width=&quot;1em&quot;
+              &gt;
+                &lt;path
+                  d=&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;
+                /&gt;
+              &lt;/svg&gt;
+            &lt;/span&gt;
+          &lt;/span&gt;
+        &lt;/div&gt;
+      &lt;/label&gt;
+      &lt;label&gt;
+        最低成功率
+        &lt;div
+          aria-label=&quot;最低成功率&quot;
+          class=&quot;ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow&quot;
+        &gt;
+          &lt;div
+            class=&quot;ant-select-selector&quot;
+          &gt;
+            &lt;span
+              class=&quot;ant-select-selection-wrap&quot;
+            &gt;
+              &lt;span
+                class=&quot;ant-select-selection-search&quot;
+              &gt;
+                &lt;input
+                  aria-autocomplete=&quot;list&quot;
+                  aria-controls=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  aria-expanded=&quot;false&quot;
+                  aria-haspopup=&quot;listbox&quot;
+                  aria-label=&quot;最低成功率&quot;
+                  aria-owns=&quot;rc_select_TEST_OR_SSR_list&quot;
+                  autocomplete=&quot;off&quot;
+                  class=&quot;ant-select-selection-search-input&quot;
+                  id=&quot;rc_select_TEST_OR_SSR&quot;
+                  readonly=&quot;&quot;
+                  role=&quot;combobox&quot;
+                  style=&quot;opacity: 0;&quot;
+                  type=&quot;search&quot;
+                  unselectable=&quot;on&quot;
+                  value=&quot;&quot;
+                /&gt;
+              &lt;/span&gt;
+              &lt;span
+                class=&quot;ant-select-selection-item&quot;
+                title=&quot;0%&quot;
+              &gt;
+                0%
+              &lt;/span&gt;
+            &lt;/span&gt;
+          &lt;/div&gt;
+          &lt;span
+            aria-hidden=&quot;true&quot;
+            class=&quot;ant-select-arrow&quot;
+            style=&quot;user-select: none;&quot;
+            unselectable=&quot;on&quot;
+          &gt;
+            &lt;span
+              aria-label=&quot;down&quot;
+              class=&quot;anticon anticon-down ant-select-suffix&quot;
+              role=&quot;img&quot;
+            &gt;
+              &lt;svg
+                aria-hidden=&quot;true&quot;
+                data-icon=&quot;down&quot;
+                fill=&quot;currentColor&quot;
+                focusable=&quot;false&quot;
+                height=&quot;1em&quot;
+                viewBox=&quot;64 64 896 896&quot;
+                width=&quot;1em&quot;
+              &gt;
+                &lt;path
+                  d=&quot;M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z&quot;
+                /&gt;
+              &lt;/svg&gt;
+            &lt;/span&gt;
+          &lt;/span&gt;
+        &lt;/div&gt;
+      &lt;/label&gt;
+      &lt;label&gt;
+        时间范围
+        &lt;div
+          aria-label=&quot;时间范围&quot;
+          class=&quot;ant-select ant-select-outlin...
+ ❯ waitForWrapper node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ select src/pages/Opportunities.empty.test.tsx:38:32
+ ❯ src/pages/Opportunities.empty.test.tsx:53:9
+            </failure>
+        </testcase>
+        <testcase classname="src/pages/Opportunities.empty.test.tsx" name="keeps the QueryNotice error and an unknown cause when status lookup fails" time="1.081707295">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.empty.test.tsx" name="waits for the status response before choosing an empty message" time="0.531427481">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.empty.test.tsx" name="also waits for the opportunity list before choosing an empty message" time="0.559034771">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Presentation.test.tsx" timestamp="2026-11-17T02:25:55.575Z" hostname="runnervm8axu0" tests="3" failures="0" errors="0" skipped="0" time="1.050242419">
+        <testcase classname="src/pages/Presentation.test.tsx" name="shows missing score, translated streams and human storage, hides an empty time column" time="0.624775277">
+        </testcase>
+        <testcase classname="src/pages/Presentation.test.tsx" name="translates quality logs, uses amber error tags and sorts issue counts descending" time="0.300707326">
+        </testcase>
+        <testcase classname="src/pages/Presentation.test.tsx" name="keeps all three status columns in the mobile table without a forced scroll width" time="0.120753104">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Rankings.interaction.test.tsx" timestamp="2026-11-17T02:25:55.576Z" hostname="runnervm8axu0" tests="11" failures="0" errors="0" skipped="0" time="1.259758322">
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="reads only the cross-section and analysis APIs, showing six boards and contract links" time="0.240462481">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 1200 for wide layout" time="0.051365527">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 1199 for medium layout" time="0.046624227">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 700 for medium layout" time="0.051792711">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 699 for phone layout" time="0.040785004">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="switches one phone board at a time with tabs and keyboard navigation" time="0.090316712">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="shows the complete 72h exclusion explanation instead of ranked zeros" time="0.089314188">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="disables every 72h analysis with the API limit reason" time="0.162825797">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="submits 15m at the board T and keeps duration-matched analysis links" time="0.15073723">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="keeps history selection and return-to-latest behavior" time="0.230475878">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="reacts to container resize without using the window breakpoint" time="0.099609918">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Rankings.test.ts" timestamp="2026-11-17T02:25:55.579Z" hostname="runnervm8axu0" tests="6" failures="0" errors="0" skipped="0" time="0.016955485">
+        <testcase classname="src/pages/Rankings.test.ts" name="orders and filters all six boards independently, never counting sign exclusions as invalid" time="0.003371119">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="takes ten per board with deterministic symbol tie breaks" time="0.008262162">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="excludes null, absent, non-finite and non-VALID payloads without manufacturing zero" time="0.000637147">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="counts 289 incomplete 72h rows and distinguishes no positive values" time="0.002254453">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="gates secondary values by their own status and scales liquidation segments to the board max" time="0.000501381">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="finds analysis by symbol and actual duration, independent of timeframe label" time="0.000360998">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Screener.test.tsx" timestamp="2026-11-17T02:25:55.580Z" hostname="runnervm8axu0" tests="25" failures="0" errors="0" skipped="0" time="6.208296443">
+        <testcase classname="src/pages/Screener.test.tsx" name="renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse" time="0.515425639">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="sorts via headers, keeping invalid rows last in both directions" time="0.513187">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="moves keyboard selection and Enter opens the selected market" time="0.17880281">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows tablet priorities and opens hidden fields in the inspector sheet" time="0.505178782">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses phone cards and Radix sort selection, then opens a full-screen inspector on card tap" time="0.336678703">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="limits phone rows to 60 and shows more in batches" time="0.359963539">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows long-window columns, old API missing cells and rolling sums for 24h" time="0.406429942">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows long-window columns, old API missing cells and rolling sums for 72h" time="0.471609128">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="does not refetch the cached rolling point when only the window changes" time="0.327709114">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="pins an aligned historical minute via native input and can return to latest" time="0.282487128">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="focuses search on slash, does not steal typing, and filters case-insensitively" time="0.077423994">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows new loading/empty/404 states with a system-status link" time="0.029348452">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="has a single table focus stop and tablet Enter opens its inspector sheet" time="0.2110435">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="keeps slash search working after a sheet closes on resizing to desktop" time="0.293110372">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows the histogram center bins and median marker with a descriptive accessible summary" time="0.123490853">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1440 for inline layout independently of the viewport" time="0.129745457">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1439 for full layout independently of the viewport" time="0.202255954">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1360 for full layout independently of the viewport" time="0.193013403">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1040 for full layout independently of the viewport" time="0.21380355">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1039 for priority layout independently of the viewport" time="0.219841643">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 700 for priority layout independently of the viewport" time="0.128002363">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 699 for phone layout independently of the viewport" time="0.047324238">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shares a flexible header/body grid at content width 1200 with only the real column minimum" time="0.094480339">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shares a flexible header/body grid at content width 900 with only the real column minimum" time="0.077952923">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="responds to container changes through all four layouts without a viewport resize" time="0.266184426">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Settings.test.tsx" timestamp="2026-11-17T02:25:55.585Z" hostname="runnervm8axu0" tests="2" failures="0" errors="0" skipped="0" time="20.04608673">
+        <testcase classname="src/pages/Settings.test.tsx" name="switches protocols, restores defaults, saves and tests a custom model" time="15.218871136">
+            <system-err>
+Warning: Warning: There may be circular references
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="shows fallback model warning and keeps manual input available" time="4.823461937">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/MarketCards.test.tsx" timestamp="2026-11-17T02:25:55.585Z" hostname="runnervm8axu0" tests="3" failures="0" errors="0" skipped="0" time="0.242045044">
+        <testcase classname="src/signal/MarketCards.test.tsx" name="compact incomplete group has one fraction, its sibling a dash, missing endpoints a tag, valid zero neutral" time="0.151632743">
+        </testcase>
+        <testcase classname="src/signal/MarketCards.test.tsx" name="compact liquidation fractions appear on long only; phone uses eight rows and five window options" time="0.086103511">
+        </testcase>
+        <testcase classname="src/signal/MarketCards.test.tsx" name="explains absence of a recent final instead of rendering a matrix" time="0.00283347">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/Pulse.test.tsx" timestamp="2026-11-17T02:25:55.586Z" hostname="runnervm8axu0" tests="6" failures="0" errors="0" skipped="0" time="0.116579816">
+        <testcase classname="src/signal/Pulse.test.tsx" name="totals only VALID long-window values and exposes incomplete counts for 24h" time="0.056536403">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="totals only VALID long-window values and exposes incomplete counts for 72h" time="0.013167092">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="shows long-window phone totals and their coverage note for 24h" time="0.01177056">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="shows long-window phone totals and their coverage note for 72h" time="0.008473469">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="handles old API fields without inventing Pulse totals (phone=false)" time="0.015152149">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="handles old API fields without inventing Pulse totals (phone=true)" time="0.009681987">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/Shell.test.tsx" timestamp="2026-11-17T02:25:55.587Z" hostname="runnervm8axu0" tests="7" failures="0" errors="0" skipped="0" time="0.313486862">
+        <testcase classname="src/signal/Shell.test.tsx" name="renders six primary entries, system active state, and keyboard navigation for three routes" time="0.199738682">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="activates the contract link and leaves titles owned by the market and screener pages" time="0.027099361">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the narrow sheet below 900 and closes it after navigation" time="0.076542994">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="shows the desktop navigation at exactly 900px and contains no Ant Design shell imports" time="0.007738129">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1440" time="0.000402176">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1600" time="0.000200026">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1920" time="0.000158228">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/data.test.ts" timestamp="2026-11-17T02:25:55.589Z" hostname="runnervm8axu0" tests="6" failures="0" errors="0" skipped="0" time="0.011050287">
+        <testcase classname="src/signal/data.test.ts" name="bins finite prices into 48 quarter-percent buckets, clamps extremes, and marks the median" time="0.004365647">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="uses separate table and phone alpha formulas, caps the outlier, and never tints zero" time="0.00079899">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="caches rolling points independently of the selected window without polling" time="0.000932211">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="has no antd/dayjs presentation imports in the signal foundation or screener" time="0.001600034">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="uses the exact flexible column minima and explicit container bands" time="0.000683543">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="keeps every long-window metric in the same flexible column layout" time="0.000668845">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/depthLowBase.test.tsx" timestamp="2026-11-17T02:25:55.590Z" hostname="runnervm8axu0" tests="5" failures="0" errors="0" skipped="0" time="0.303485941">
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="labels LOW_BASE and explains it in the cell" time="0.116925188">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="labels LOW_BASE and explains it in the inspector" time="0.091994903">
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="labels LOW_BASE and explains it in the market" time="0.0885038">
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="excludes LOW_BASE from statistics, heat and ranking in ascend" time="0.00220484">
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="excludes LOW_BASE from statistics, heat and ranking in descend" time="0.000593464">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketCells.test.tsx" timestamp="2026-11-17T02:25:55.592Z" hostname="runnervm8axu0" tests="12" failures="0" errors="0" skipped="0" time="0.32183754">
+        <testcase classname="src/signal/marketCells.test.tsx" name="renders valid values, colors nonzero delta and keeps confirmed zeros neutral" time="0.041195658">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="shows observed partial volume with tag but suppresses partial delta" time="0.018218356">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for MISSING" time="0.002712203">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for UNKNOWN" time="0.002928699">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for INVALID" time="0.002536452">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="does not turn unobserved liquidations into zero" time="0.004028774">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates oi by source status" time="0.001918221">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates obi_10bps by source status" time="0.001800921">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates basis_mark_index_bps by source status" time="0.002339392">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="warns on subunit quality and gives tags a reason tooltip" time="0.08435385">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="phone PARTIAL amount keeps all digits and an accessible amber marker" time="0.096075158">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="phone INCOMPLETE amount keeps all digits and an accessible amber marker" time="0.05998797">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketChart.test.ts" timestamp="2026-11-17T02:25:55.594Z" hostname="runnervm8axu0" tests="4" failures="0" errors="0" skipped="0" time="0.009212136">
+        <testcase classname="src/signal/marketChart.test.ts" name="draws constant-height strip colors with finality and missing taking priority" time="0.00362212">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="distinguishes missing volume from confirmed zero and uses minute USD volume" time="0.002628325">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="flips tooltip left near the right edge" time="0.000275177">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="volume axis maximum follows visible bars and distinguishes absent data from zero" time="0.000557647">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketData.test.ts" timestamp="2026-11-17T02:25:55.595Z" hostname="runnervm8axu0" tests="3" failures="0" errors="0" skipped="0" time="0.009384889">
+        <testcase classname="src/signal/marketData.test.ts" name="selects newest final strictly inside (now−30m,now], excluding future and provisional rows" time="0.00391981">
+        </testcase>
+        <testcase classname="src/signal/marketData.test.ts" name="uses measured content tiers and normalizes only valid contract searches" time="0.001297556">
+        </testcase>
+        <testcase classname="src/signal/marketData.test.ts" name="polls per symbol without replacing data with another symbol" time="0.00153408">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketQuery.test.tsx" timestamp="2026-11-17T02:25:55.596Z" hostname="runnervm8axu0" tests="1" failures="0" errors="0" skipped="0" time="0.183695594">
+        <testcase classname="src/signal/marketQuery.test.tsx" name="requests 500 minute rows and keeps successful same-key data during background refetch" time="0.18197328">
+        </testcase>
+    </testsuite>
+</testsuites>

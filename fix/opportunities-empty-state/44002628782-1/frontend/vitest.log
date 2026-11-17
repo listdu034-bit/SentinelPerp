@@ -1,0 +1,560 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Screener.test.tsx[2m > [22m[2mrenders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 6208[2mms[22m[39m
+   [33m[2m✓[22m[39m renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse [33m 515[2mms[22m[39m
+   [33m[2m✓[22m[39m sorts via headers, keeping invalid rows last in both directions [33m 513[2mms[22m[39m
+   [33m[2m✓[22m[39m shows tablet priorities and opens hidden fields in the inspector sheet [33m 505[2mms[22m[39m
+   [33m[2m✓[22m[39m uses phone cards and Radix sort selection, then opens a full-screen inspector on card tap [33m 337[2mms[22m[39m
+   [33m[2m✓[22m[39m limits phone rows to 60 and shows more in batches [33m 360[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 24h [33m 406[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 72h [33m 472[2mms[22m[39m
+   [33m[2m✓[22m[39m does not refetch the cached rolling point when only the window changes [33m 328[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 2720[2mms[22m[39m
+   [33m[2m✓[22m[39m loads backend stages and saves only supported case fields [33m 685[2mms[22m[39m
+   [33m[2m✓[22m[39m shows save failures and permits retry [33m 407[2mms[22m[39m
+   [33m[2m✓[22m[39m filters opportunities and loads detail and similar cases [33m 344[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /status with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /rankings with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /quality with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mputs the screener first in the market group and uses its header title
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+ [32m✓[39m src/App.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 33890[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects anonymous protected routes to login without requesting session [33m 392[2mms[22m[39m
+   [33m[2m✓[22m[39m restores a session and clears the token after logout [33m 1459[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /rankings with API contract fixtures [33m 1114[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /markets/BTC-USDT-SWAP with API contract fixtures [33m 842[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /quality with API contract fixtures [33m 321[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /login and opens a protected page [33m 1836[2mms[22m[39m
+   [33m[2m✓[22m[39m completes fresh login from /quality?window=24h and opens a protected page [33m 1576[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (200) [33m 1400[2mms[22m[39m
+   [33m[2m✓[22m[39m shows profile failures after a successful login (503) [33m 1283[2mms[22m[39m
+   [33m[2m✓[22m[39m rejects an HTML login response instead of silently staying on login [33m 942[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 14040[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 3731[2mms[22m[39m
+   [33m[2m✓[22m[39m puts the screener first in the market group and uses its header title [33m 1198[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 3473[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 605[2mms[22m[39m
+[90mstderr[2m | src/pages/Rankings.interaction.test.tsx[2m > [22m[2mreads only the cross-section and analysis APIs, showing six boards and contract links
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Rankings.interaction.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 1260[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 240[2mms[22m[39m
+[90mstderr[2m | src/pages/Opportunities.empty.test.tsx[2m > [22m[2msays scanning was skipped and links to settings without blaming the filters
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+ [31m❯[39m src/pages/Opportunities.empty.test.tsx [2m([22m[2m5 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 4535[2mms[22m[39m
+   [33m[2m✓[22m[39m says scanning was skipped and links to settings without blaming the filters [33m 803[2mms[22m[39m
+[31m   [31m×[31m reports hidden rows and resets confidence, success rate and time range together[39m[33m 1557[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the QueryNotice error and an unknown cause when status lookup fails [33m 1082[2mms[22m[39m
+   [33m[2m✓[22m[39m waits for the status response before choosing an empty message [33m 531[2mms[22m[39m
+   [33m[2m✓[22m[39m also waits for the opportunity list before choosing an empty message [33m 559[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 106[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 1493[2mms[22m[39m
+   [33m[2m✓[22m[39m shows 60 newest rows initially and expands in batches [33m 725[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 20046[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 15219[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 4823[2mms[22m[39m
+ [32m✓[39m src/pages/Rankings.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/signal/marketCells.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 322[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2mrenders six primary entries, system active state, and keyboard navigation for three routes
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 313[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/pages/Presentation.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 1050[2mms[22m[39m
+   [33m[2m✓[22m[39m shows missing score, translated streams and human storage, hides an empty time column [33m 625[2mms[22m[39m
+   [33m[2m✓[22m[39m translates quality logs, uses amber error tags and sorts issue counts descending [33m 301[2mms[22m[39m
+ [32m✓[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 242[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 252[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 100[2mms[22m[39m
+[90mstderr[2m | src/signal/depthLowBase.test.tsx[2m > [22m[2mlabels LOW_BASE and explains it in the cell
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/depthLowBase.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 303[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/signal/Pulse.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 117[2mms[22m[39m
+ [32m✓[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 184[2mms[22m[39m
+ [32m✓[39m src/opportunityEmpty.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 136[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 58[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 101[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 114[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 4[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/pages/Opportunities.empty.test.tsx[2m > [22mreports hidden rows and resets confidence, success rate and time range together
+[31m[1mTestingLibraryElementError[22m[39m: Unable to find role="option" and name "90%"
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"toolbar opportunity-filters"[39m
+    [36m>[39m
+      [36m<label>[39m
+        [0m最低置信度[0m
+        [36m<div[39m
+          [33maria-label[39m=[32m"最低置信度"[39m
+          [33mclass[39m=[32m"ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow ant-select-open"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-select-selector"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-select-selection-wrap"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-search"[39m
+              [36m>[39m
+                [36m<input[39m
+                  [33maria-activedescendant[39m=[32m"rc_select_TEST_OR_SSR_list_0"[39m
+                  [33maria-autocomplete[39m=[32m"list"[39m
+                  [33maria-controls[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33maria-expanded[39m=[32m"true"[39m
+                  [33maria-haspopup[39m=[32m"listbox"[39m
+                  [33maria-label[39m=[32m"最低置信度"[39m
+                  [33maria-owns[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33mautocomplete[39m=[32m"off"[39m
+                  [33mclass[39m=[32m"ant-select-selection-search-input"[39m
+                  [33mid[39m=[32m"rc_select_TEST_OR_SSR"[39m
+                  [33mreadonly[39m=[32m""[39m
+                  [33mrole[39m=[32m"combobox"[39m
+                  [33mstyle[39m=[32m"opacity: 0;"[39m
+                  [33mtype[39m=[32m"search"[39m
+                  [33munselectable[39m=[32m"on"[39m
+                  [33mvalue[39m=[32m""[39m
+                [36m/>[39m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-item"[39m
+                [33mtitle[39m=[32m"0%"[39m
+              [36m>[39m
+                [0m0%[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<span[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"ant-select-arrow"[39m
+            [33mstyle[39m=[32m"user-select: none;"[39m
+            [33munselectable[39m=[32m"on"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33maria-label[39m=[32m"down"[39m
+              [33mclass[39m=[32m"anticon anticon-down ant-select-suffix"[39m
+              [33mrole[39m=[32m"img"[39m
+            [36m>[39m
+              [36m<svg[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mdata-icon[39m=[32m"down"[39m
+                [33mfill[39m=[32m"currentColor"[39m
+                [33mfocusable[39m=[32m"false"[39m
+                [33mheight[39m=[32m"1em"[39m
+                [33mviewBox[39m=[32m"64 64 896 896"[39m
+                [33mwidth[39m=[32m"1em"[39m
+              [36m>[39m
+                [36m<path[39m
+                  [33md[39m=[32m"M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z"[39m
+                [36m/>[39m
+              [36m</svg>[39m
+            [36m</span>[39m
+          [36m</span>[39m
+        [36m</div>[39m
+      [36m</label>[39m
+      [36m<label>[39m
+        [0m最低成功率[0m
+        [36m<div[39m
+          [33maria-label[39m=[32m"最低成功率"[39m
+          [33mclass[39m=[32m"ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-select-selector"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-select-selection-wrap"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-search"[39m
+              [36m>[39m
+                [36m<input[39m
+                  [33maria-autocomplete[39m=[32m"list"[39m
+                  [33maria-controls[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33maria-expanded[39m=[32m"false"[39m
+                  [33maria-haspopup[39m=[32m"listbox"[39m
+                  [33maria-label[39m=[32m"最低成功率"[39m
+                  [33maria-owns[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33mautocomplete[39m=[32m"off"[39m
+                  [33mclass[39m=[32m"ant-select-selection-search-input"[39m
+                  [33mid[39m=[32m"rc_select_TEST_OR_SSR"[39m
+                  [33mreadonly[39m=[32m""[39m
+                  [33mrole[39m=[32m"combobox"[39m
+                  [33mstyle[39m=[32m"opacity: 0;"[39m
+                  [33mtype[39m=[32m"search"[39m
+                  [33munselectable[39m=[32m"on"[39m
+                  [33mvalue[39m=[32m""[39m
+                [36m/>[39m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-item"[39m
+                [33mtitle[39m=[32m"0%"[39m
+              [36m>[39m
+                [0m0%[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<span[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"ant-select-arrow"[39m
+            [33mstyle[39m=[32m"user-select: none;"[39m
+            [33munselectable[39m=[32m"on"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33maria-label[39m=[32m"down"[39m
+              [33mclass[39m=[32m"anticon anticon-down ant-select-suffix"[39m
+              [33mrole[39m=[32m"img"[39m
+            [36m>[39m
+              [36m<svg[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mdata-icon[39m=[32m"down"[39m
+                [33mfill[39m=[32m"currentColor"[39m
+                [33mfocusable[39m=[32m"false"[39m
+                [33mheight[39m=[32m"1em"[39m
+                [33mviewBox[39m=[32m"64 64 896 896"[39m
+                [33mwidth[39m=[32m"1em"[39m
+              [36m>[39m
+                [36m<path[39m
+                  [33md[39m=[32m"M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z"[39m
+                [36m/>[39m
+              [36m</svg>[39m
+            [36m</span>[39m
+          [36m</span>[39m
+        [36m</div>[39m
+      [36m</label>[39m
+      [36m<label>[39m
+        [0m时间范围[0m
+        [36m<div[39m
+          [33maria-label[39m=[32m"时间范围"[39m
+          [33mclass[39m=[32m"ant-select ant-select-outlin...
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"toolbar opportunity-filters"[39m
+    [36m>[39m
+      [36m<label>[39m
+        [0m最低置信度[0m
+        [36m<div[39m
+          [33maria-label[39m=[32m"最低置信度"[39m
+          [33mclass[39m=[32m"ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow ant-select-open"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-select-selector"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-select-selection-wrap"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-search"[39m
+              [36m>[39m
+                [36m<input[39m
+                  [33maria-activedescendant[39m=[32m"rc_select_TEST_OR_SSR_list_0"[39m
+                  [33maria-autocomplete[39m=[32m"list"[39m
+                  [33maria-controls[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33maria-expanded[39m=[32m"true"[39m
+                  [33maria-haspopup[39m=[32m"listbox"[39m
+                  [33maria-label[39m=[32m"最低置信度"[39m
+                  [33maria-owns[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33mautocomplete[39m=[32m"off"[39m
+                  [33mclass[39m=[32m"ant-select-selection-search-input"[39m
+                  [33mid[39m=[32m"rc_select_TEST_OR_SSR"[39m
+                  [33mreadonly[39m=[32m""[39m
+                  [33mrole[39m=[32m"combobox"[39m
+                  [33mstyle[39m=[32m"opacity: 0;"[39m
+                  [33mtype[39m=[32m"search"[39m
+                  [33munselectable[39m=[32m"on"[39m
+                  [33mvalue[39m=[32m""[39m
+                [36m/>[39m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-item"[39m
+                [33mtitle[39m=[32m"0%"[39m
+              [36m>[39m
+                [0m0%[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<span[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"ant-select-arrow"[39m
+            [33mstyle[39m=[32m"user-select: none;"[39m
+            [33munselectable[39m=[32m"on"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33maria-label[39m=[32m"down"[39m
+              [33mclass[39m=[32m"anticon anticon-down ant-select-suffix"[39m
+              [33mrole[39m=[32m"img"[39m
+            [36m>[39m
+              [36m<svg[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mdata-icon[39m=[32m"down"[39m
+                [33mfill[39m=[32m"currentColor"[39m
+                [33mfocusable[39m=[32m"false"[39m
+                [33mheight[39m=[32m"1em"[39m
+                [33mviewBox[39m=[32m"64 64 896 896"[39m
+                [33mwidth[39m=[32m"1em"[39m
+              [36m>[39m
+                [36m<path[39m
+                  [33md[39m=[32m"M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z"[39m
+                [36m/>[39m
+              [36m</svg>[39m
+            [36m</span>[39m
+          [36m</span>[39m
+        [36m</div>[39m
+      [36m</label>[39m
+      [36m<label>[39m
+        [0m最低成功率[0m
+        [36m<div[39m
+          [33maria-label[39m=[32m"最低成功率"[39m
+          [33mclass[39m=[32m"ant-select ant-select-outlined css-dev-only-do-not-override-7zmxdp ant-select-single ant-select-show-arrow"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-select-selector"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-select-selection-wrap"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-search"[39m
+              [36m>[39m
+                [36m<input[39m
+                  [33maria-autocomplete[39m=[32m"list"[39m
+                  [33maria-controls[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33maria-expanded[39m=[32m"false"[39m
+                  [33maria-haspopup[39m=[32m"listbox"[39m
+                  [33maria-label[39m=[32m"最低成功率"[39m
+                  [33maria-owns[39m=[32m"rc_select_TEST_OR_SSR_list"[39m
+                  [33mautocomplete[39m=[32m"off"[39m
+                  [33mclass[39m=[32m"ant-select-selection-search-input"[39m
+                  [33mid[39m=[32m"rc_select_TEST_OR_SSR"[39m
+                  [33mreadonly[39m=[32m""[39m
+                  [33mrole[39m=[32m"combobox"[39m
+                  [33mstyle[39m=[32m"opacity: 0;"[39m
+                  [33mtype[39m=[32m"search"[39m
+                  [33munselectable[39m=[32m"on"[39m
+                  [33mvalue[39m=[32m""[39m
+                [36m/>[39m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"ant-select-selection-item"[39m
+                [33mtitle[39m=[32m"0%"[39m
+              [36m>[39m
+                [0m0%[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<span[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"ant-select-arrow"[39m
+            [33mstyle[39m=[32m"user-select: none;"[39m
+            [33munselectable[39m=[32m"on"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33maria-label[39m=[32m"down"[39m
+              [33mclass[39m=[32m"anticon anticon-down ant-select-suffix"[39m
+              [33mrole[39m=[32m"img"[39m
+            [36m>[39m
+              [36m<svg[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mdata-icon[39m=[32m"down"[39m
+                [33mfill[39m=[32m"currentColor"[39m
+                [33mfocusable[39m=[32m"false"[39m
+                [33mheight[39m=[32m"1em"[39m
+                [33mviewBox[39m=[32m"64 64 896 896"[39m
+                [33mwidth[39m=[32m"1em"[39m
+              [36m>[39m
+                [36m<path[39m
+                  [33md[39m=[32m"M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z"[39m
+                [36m/>[39m
+              [36m</svg>[39m
+            [36m</span>[39m
+          [36m</span>[39m
+        [36m</div>[39m
+      [36m</label>[39m
+      [36m<label>[39m
+        [0m时间范围[0m
+        [36m<div[39m
+          [33maria-label[39m=[32m"时间范围"[39m
+          [33mclass[39m=[32m"ant-select ant-select-outlin...
+[90m [2m❯[22m waitForWrapper node_modules/@testing-library/dom/dist/wait-for.js:[2m163:27[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m86:33[22m[39m
+[36m [2m❯[22m select src/pages/Opportunities.empty.test.tsx:[2m38:32[22m[39m
+    [90m 36|[39m [35masync[39m [35mfunction[39m [34mselect[39m(label[33m:[39mstring[33m,[39moption[33m:[39mstring){
+    [90m 37|[39m   fireEvent[33m.[39m[34mmouseDown[39m(screen[33m.[39m[34mgetByRole[39m([32m'combobox'[39m[33m,[39m{name[33m:[39mlabel}))[33m;[39m
+    [90m 38|[39m   fireEvent[33m.[39m[34mclick[39m([35mawait[39m screen[33m.[39m[34mfindByRole[39m([32m'option'[39m[33m,[39m{name[33m:[39moption}))[33m;[39m
+    [90m   |[39m                                [31m^[39m
+    [90m 39|[39m }
+    [90m 40|[39m it('says scanning was skipped and links to settings without blaming th…
+[90m [2m❯[22m src/pages/Opportunities.empty.test.tsx:[2m53:9[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m32 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (34)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m216 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (220)[39m
+[2m   Start at [22m 10:24:01
+[2m   Duration [22m 114.25s[2m (transform 1.74s, setup 0ms, import 24.68s, tests 74.51s, environment 10.25s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
