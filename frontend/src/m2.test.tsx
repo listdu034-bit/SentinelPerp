@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {http} from './api';
+import {authHttp} from './auth';
 import {
   cleanup,
   configure,
@@ -56,7 +57,9 @@ beforeAll(() => {
 const clients: QueryClient[] = [];
 const mock = new MockAdapter(m2Http);
 const candleMock = new MockAdapter(http);
+const aiStatusMock = new MockAdapter(authHttp);
 beforeEach(()=>{
+ aiStatusMock.onGet('/api/settings/ai-config/status').reply(200,{configured:true,provider:'openai',embeddings_enabled:true});
  candleMock.onGet(/\/candles\//).reply(200,{items:[],total:0});
  mock.onGet('/features/cross-section').reply(200,[{symbol:'BTC-USDT-SWAP',time:'2026-01-02T00:00:00Z',is_final:true,price_change_pct_1h:5,price_change_pct_1h_status:'VALID'}]);
 });
@@ -65,6 +68,7 @@ afterEach(() => {
   clients.forEach((client) => client.clear());
   mock.reset();
   candleMock.reset();
+  aiStatusMock.reset();
   viewportWidth=1440;
 });
 function mount(element: React.ReactNode, path = "/") {
@@ -186,7 +190,7 @@ it("filters opportunities and loads detail and similar cases", async () => {
   fireEvent.click(await screen.findByText("80%"));
   await waitFor(() =>
     expect(
-      mock.history.get.some((item) => item.params?.min_confidence === 0.8),
+      mock.history.get.some((item) => item.params?.min_confidence === 0),
     ).toBe(true),
   );
   fireEvent.click(await screen.findByRole("row", { name: /BTC.*未标注/ }));

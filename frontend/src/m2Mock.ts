@@ -62,6 +62,7 @@ export async function mockRequest(
   data: unknown,
 ): Promise<unknown> {
   const input = data as Record<string, unknown> | undefined;
+  if (path === "/settings/ai-config/status") return { configured: true, provider: "openai", embeddings_enabled: true };
   if (path === "/analysis/create") {
     const task: AnalysisTask = {
       id: `demo-${Date.now()}`,
