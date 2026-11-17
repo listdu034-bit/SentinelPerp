@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import MockAdapter from 'axios-mock-adapter';
+import fixture from '../../e2e/fixtures/pipeline.json';
+import storageFixture from '../../e2e/fixtures/status-storage.json';
+import { http } from '../api';
+import type { PipelineStatus } from '../signal/pipeline';
+import Shell from '../signal/Shell';
+import Status from './Status';
+vi.mock('../components/ConnectionStatus',()=>({default:()=> <span>实时</span>}));
+let data:PipelineStatus,width=1440,mock:MockAdapter;
+const clients:QueryClient[]=[];
+beforeAll(()=>{
+  window.matchMedia=vi.fn().mockImplementation(()=>({matches:width>=900,addEventListener(){},removeEventListener(){}}));
+  vi.stubGlobal('ResizeObserver',class {
+    constructor(private callback:ResizeObserverCallback){}
+    observe(target:Element){if(target.classList.contains('st-page'))this.callback([{target,contentRect:{width}} as ResizeObserverEntry],this as unknown as ResizeObserver);}
+    unobserve(){} disconnect(){}
+  });
+});
+afterAll(()=>vi.unstubAllGlobals());
+beforeEach(()=>{
+  width=1440;data=structuredClone(fixture) as PipelineStatus;
+  vi.spyOn(Date,'now').mockReturnValue(Date.parse(fixture.time));
+  vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockImplementation(()=>width);
+  mock=new MockAdapter(http);mock.onGet('/status/pipeline').reply(()=>[200,data]);mock.onGet('/status').reply(200,storageFixture);
+});
+afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();vi.restoreAllMocks();});
+async function show(w=1440,shell=false){
+  width=w;const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+  const page=<Status/>;
+  const view=render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/status']}>{shell?<Shell username="operator" loggingOut={false} logoutError="" onLogout={async()=>{}}>{page}</Shell>:page}</MemoryRouter></QueryClientProvider>);
+  await waitFor(()=>expect(view.container.querySelector('.st-kpi')).not.toBeNull());return view;
+}
+it('renders one page-owned h1 and only the Shell banner, with both 30-second data sources',async()=>{
+  const view=await show(1440,true);
+  expect(screen.getAllByRole('heading',{level:1})).toHaveLength(1);expect(screen.getByRole('heading',{name:'系统状态'})).toBeTruthy();
+  expect(screen.getAllByRole('banner')).toHaveLength(1);
+  expect(view.container.querySelector('.st-verdict')!.textContent).toContain('注意');
+  expect(mock.history.get.map(request=>request.url).sort()).toEqual(['/status','/status/pipeline']);
+  expect(screen.getByText('行数为目录估算，不扫描原始表。')).toBeTruthy();
+});
+it('keeps valid zero tags distinct and draws 60 minute cells with the agreed red 15/289 cell',async()=>{
+  const view=await show();
+  expect(view.container.querySelectorAll('.st-source-row')).toHaveLength(9);
+  const book=view.container.querySelector('[data-source=book]')!;
+  expect(book.querySelectorAll('.st-strip>span')).toHaveLength(60);
+  const bad=book.querySelector('.st-strip>.st-cell-bad')!;
+  expect(bad.getAttribute('title')).toContain('非有效 15');
+  expect(screen.getByText('无成交')).toBeTruthy();expect(screen.getByText('零失衡')).toBeTruthy();expect(screen.getByText('未见清算')).toBeTruthy();
+});
+it('does not draw an all-clean heatmap when hours are unavailable',async()=>{
+  data.hours=null;const view=await show();
+  expect(screen.getByText('24 小时统计暂不可用（统计超时）')).toBeTruthy();expect(view.container.querySelectorAll('.st-heat-cell')).toHaveLength(0);
+});
+it('shows the missing collector warning instead of zero counters',async()=>{
+  data.collector=null;await show();
+  const panel=screen.getByRole('region',{name:'采集器'});
+  expect(within(panel).getByText('采集器无心跳')).toBeTruthy();expect(panel.querySelectorAll('dd')).toHaveLength(0);
+});
+it('expands the remaining five phone sources and uses details for collector and storage',async()=>{
+  const view=await show(390);
+  expect(view.container.querySelectorAll('.st-kpi')).toHaveLength(4);expect(view.container.querySelectorAll('.st-source-row')).toHaveLength(4);
+  fireEvent.click(screen.getByRole('button',{name:'展开其余 5 个来源'}));expect(view.container.querySelectorAll('.st-source-row')).toHaveLength(9);
+  const details=view.container.querySelectorAll('details');expect(details).toHaveLength(2);
+  expect(details[0].querySelector('summary')!.textContent).toContain('采集器');expect(details[1].querySelector('summary')!.textContent).toContain('存储');
+  expect(view.container.querySelector('.st-heat-cell')!.textContent).toBe('');
+});
+it('uses the container tiers for desktop, tablet and phone',async()=>{
+  const view=await show(1024);expect(view.container.querySelector('.st-page')!.getAttribute('data-layout')).toBe('medium');expect(view.container.querySelectorAll('.st-kpi')).toHaveLength(5);
+  expect([...view.container.querySelectorAll('.st-heat-cell')].every(cell=>!cell.textContent)).toBe(true);
+});
+it('keeps null KPI values and collector counters as dashes',async()=>{
+  data.latest_final_minute=null;data.latest_minute=null;data.expected_symbols=null;data.window=null;data.window_rows=null;data.window_final_rows=null;data.quality_avg=null;data.provisional_rows=null;data.sources=null;data.minutes=null;data.hours=null;
+  data.collector={heartbeat_age_seconds:null,instruments:null,streams:null,write:null,loop:null,book_rest:null,mark_index:null,long_short:null,completeness:null};
+  const view=await show();expect([...view.container.querySelectorAll('.st-kpi>strong')].map(cell=>cell.textContent)).toEqual(['—','—','—','—','—']);
+  expect([...view.container.querySelectorAll('.st-collector dd')].some(cell=>cell.textContent==='0')).toBe(false);
+});

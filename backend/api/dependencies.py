@@ -14,7 +14,11 @@ async def get_db(request: Request):
         raise HTTPException(503, "Database unavailable")
     try:
         async with pool.acquire(
-            timeout=0.25 if request.url.path == "/api/v1/status" else None
+            timeout=(
+                0.25
+                if request.url.path in {"/api/v1/status", "/api/v1/status/pipeline"}
+                else None
+            )
         ) as connection:
             yield connection
     except TimeoutError:

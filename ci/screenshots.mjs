@@ -26,6 +26,10 @@ const screenerPath = /path\s*=\s*["']\/screener["']/.test(appSource) ? '/screene
 const hasMarket = /path\s*=\s*["']\/markets\/:symbol["']/.test(appSource);
 const hasRankings = /path\s*=\s*["']\/rankings["']/.test(appSource);
 const rankingRows = hasRankings ? await load('rankings') : [];
+const hasStatus = /path\s*=\s*["']\/status["']/.test(appSource);
+const [pipelineFixture, unavailablePipeline, storageFixture] = hasStatus
+  ? await Promise.all([load('pipeline'), load('pipeline-unavailable'), load('status-storage')])
+  : [null, null, null];
 const screenshotDir = `${output}/screenshots`;
 await mkdir(screenshotDir, { recursive: true });
 const log = createWriteStream(`${output}/preview.log`);
@@ -106,7 +110,9 @@ try {
             unexpectedRequest('Fixture /users/me received no expected Bearer session');
             return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
           }
-          return reply(profile.user);
+          return reply(evidence.stage.startsWith('status')
+            ? { ...profile.user, expires_at: Date.parse(pipelineFixture.time) / 1000 + 3600 }
+            : profile.user);
         }
         if (path === '/auth/jwt/login') return reply({ access_token: token, token_type: 'bearer' });
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
@@ -126,7 +132,14 @@ try {
           return reply({ items, total: items.length, page: 1, size: 500, pages: 1 });
         }
         if (path === '/api/v1/market') return reply(profile.market);
-        if (path === '/api/v1/status') return reply(profile.market.status);
+        if (path === '/api/v1/status/pipeline') {
+          const scenario = new URL(request.headers().referer || origin).searchParams.get('scenario');
+          return reply(scenario === 'unavailable' ? unavailablePipeline : pipelineFixture);
+        }
+        if (path === '/api/v1/status') return reply(
+          new URL(request.headers().referer || origin).pathname === '/status'
+            ? storageFixture : profile.market.status,
+        );
         if (path === '/api/v1/quality/summary') return reply({ by_symbol: {}, by_issue_type: {} });
         if (path === '/api/v1/quality/logs') return reply({ items: [], total: 0, page: 1, size: 20, pages: 0 });
         if (/^\/(api|users|auth)(\/|$)/.test(path)) {
@@ -190,6 +203,31 @@ try {
         manifest.push({ page: 'rankings', width, window: '72h', actual: new URL(page.url()).pathname, screenshot: emptyScreenshot });
       } else {
         manifest.push({ page: 'rankings', width, applicable: false, reason: 'Rankings route absent from checkout' });
+      }
+      if (hasStatus) {
+        evidence.stage = 'status';
+        // Keep the design snapshot clock and auth expiry consistent. The other
+        // pages retain their original November 9 fixture clock.
+        await page.clock.setFixedTime(new Date(pipelineFixture.time));
+        await page.goto(origin + '/status', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '系统状态', exact: true }).waitFor();
+        await page.locator('.st-verdict').getByText('注意', { exact: true }).waitFor();
+        await page.locator('.st-kpi').first().waitFor();
+        await paint(page);
+        const screenshot = `${screenshotDir}/status-${width}.png`;
+        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'status', width, scenario: 'design', actual: new URL(page.url()).pathname, screenshot });
+        evidence.stage = 'status-unavailable';
+        await page.goto(origin + '/status?scenario=unavailable', { waitUntil: 'domcontentloaded' });
+        await page.getByText('24 小时统计暂不可用（统计超时）', { exact: true }).waitFor();
+        if (width < 700) await page.locator('details.st-collector').evaluate(element => { element.open = true; });
+        await page.locator('.st-collector').getByText('采集器无心跳', { exact: true }).waitFor();
+        await paint(page);
+        const unavailableScreenshot = `${screenshotDir}/status-unavailable-${width}.png`;
+        await page.screenshot({ path: unavailableScreenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'status', width, scenario: 'unavailable', actual: new URL(page.url()).pathname, screenshot: unavailableScreenshot });
+      } else {
+        manifest.push({ page: 'status', width, applicable: false, reason: 'Status route absent from checkout' });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

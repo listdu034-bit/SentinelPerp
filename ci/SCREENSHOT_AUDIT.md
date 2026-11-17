@@ -39,3 +39,15 @@ ENDPOINT_MISSING，避免伪造端点 schema 不支持的 INCOMPLETE。
 分析列表 mock 为 `GET /api/analysis`。加载状态按榜单自身 h1 和实际行等待，
 72h 按排除原因等待；沿用各宽度失败 PNG/HTML/console/pageerror/URL 取证。
 此任务未在本机运行任何测试、浏览器或构建。
+
+
+## 系统状态设计快照（本机未执行）
+
+1440/1024/390 各增加正常统计与 collector/hours 为 null 两套截图。
+`pipeline.json`、`status-storage.json` 从提供的 minutes/hours/collector/storage
+静态快照整理；不连接生产。按接口规则补入 latest_minute 所在的部分小时，并去掉
+最早一小时，使热力图仍为 24 列。注入 15 个 book MISSING；用户已确认 15/289≥5%
+的分钟格为 bad，而 15/17340 的窗口占比使整体判定为“注意”。
+状态页单独固定为设计的 2026-11-17 02:03:38 UTC，同时让其 /users/me mock 的
+会话到期时间在该时钟后一小时，避免与原有 11-09 夹具的会话时钟冲突。
+其它页面夹具不变。沿用现有每档失败截图、HTML、console、pageerror 和 URL 取证。

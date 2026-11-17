@@ -1,0 +1,81 @@
+export const pipelineSources = [
+  {key:'trade',name:'成交',column:'trade_status',valid:['VALID','ZERO']},
+  {key:'book',name:'盘口',column:'book_status',valid:['VALID']},
+  {key:'obi',name:'OBI 10bps',column:'obi_10bps_status',valid:['VALID','ZERO']},
+  {key:'oi',name:'持仓',column:'oi_status',valid:['VALID']},
+  {key:'funding',name:'资金费率',column:'funding_status',valid:['VALID']},
+  {key:'basis',name:'基差',column:'basis_status',valid:['VALID']},
+  {key:'liq',name:'清算',column:'liq_status',valid:['OBSERVED','NONE_OBSERVED']},
+  {key:'als',name:'全体多空比',column:'account_ls_status',valid:['VALID']},
+  {key:'tls',name:'大户多空比',column:'top_account_ls_status',valid:['VALID']},
+] as const;
+export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
+export type SourceKey=typeof pipelineSources[number]['key'];
+export interface PipelineMinute {time:string;rows:number;non_valid:Record<SourceKey,number>}
+export interface PipelineHour {hour:string;rows:number;expected_rows:number|null;provisional:number;non_valid:Record<SourceKey,number>}
+export interface PipelineCollector {
+  heartbeat_age_seconds:number|null;instruments:number|null;streams:Record<string,number|null>|null;
+  write:{paused:boolean|null;pause_count:number|null;queue_size:number|null;queue_capacity:number|null;pending_writes:number|null}|null;
+  loop:{process_cpu_percent:number|null;lag_p95_seconds:number|null;lag_max_seconds:number|null}|null;
+  book_rest:{last_sweep_seconds:number|null;minutes_missed:number|null;not_reached:number|null;rate_limits:number|null;failures:number|null}|null;
+  mark_index:{last_pass_seconds:number|null;skipped_slots:number|null;late_passes:number|null;failures:number|null}|null;
+  long_short:{last_round_seconds:number|null;failures:number|null;rate_limits:number|null}|null;
+  completeness:{missing_candle_minutes_recent:number|null;trade_repair_failures:number|null}|null;
+}
+export interface PipelineStatus {
+  time:string;expected_symbols:number|null;latest_minute:string|null;latest_final_minute:string|null;provisional_rows:number|null;
+  window:{start:string;end:string;minutes:number}|null;window_rows:number|null;window_final_rows:number|null;quality_avg:number|null;
+  sources:Record<SourceKey,Record<string,number>>|null;minutes:PipelineMinute[]|null;hours:PipelineHour[]|null;collector:PipelineCollector|null;degraded:boolean;
+}
+export type HealthLevel='ok'|'warn'|'bad';
+export const healthWords={ok:'正常',warn:'注意',bad:'异常'};
+export const finiteNumber=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value);
+export const pipelineNumber=(value:number|null|undefined,digits?:number)=>!finiteNumber(value)?'—':value.toLocaleString('en-US',digits===undefined?{maximumFractionDigits:0}:{minimumFractionDigits:digits,maximumFractionDigits:digits});
+export function sourceNonValid(source:SourceKey,distribution:Record<string,number>|undefined|null) {
+  if(!distribution)return null;
+  const valid:readonly string[]=pipelineSources.find(item=>item.key===source)!.valid;
+  return Object.entries(distribution).reduce((total,[status,count])=>total+(valid.includes(status)?0:count),0);
+}
+export const expectedWindowRows=(data:PipelineStatus)=>data.expected_symbols===null||data.window===null?null:data.expected_symbols*data.window.minutes;
+export const missingRows=(expected:number|null,rows:number|null)=>expected===null||rows===null?null:Math.max(expected-rows,0);
+export function healthCell(count:number|null|undefined,expected:number|null,threshold:number=.05,provisional=false) {
+  if(!finiteNumber(count))return 'unknown';
+  if(count===0)return 'clean';
+  if(provisional)return 'provisional';
+  if(!finiteNumber(expected)||expected<=0)return 'unknown';
+  return count/expected>=threshold?'bad':'warn';
+}
+export function statusPresentation(status:string,source?:SourceKey) {
+  const names:Record<string,string>={VALID:'有效',OBSERVED:'有清算',ZERO:source==='trade'?'无成交':source==='obi'?'零失衡':'零值',NONE_OBSERVED:'未见清算',STALE:'过期',PARTIAL:'不全',MISSING:'缺失',INVALID:'无效',UNKNOWN:'无K线',NULL:'未评估'};
+  const classes:Record<string,string>={VALID:'good',OBSERVED:'good',ZERO:'zero',NONE_OBSERVED:'zero',STALE:'degraded',PARTIAL:'degraded',MISSING:'bad',INVALID:'bad',UNKNOWN:'bad',NULL:'null'};
+  return {label:names[status]??status,className:classes[status]??'bad'};
+}
+export const finalLag=(data:PipelineStatus,now:number)=>data.latest_final_minute===null?null:(now-Date.parse(data.latest_final_minute))/60000;
+export const lagLevel=(lag:number|null):HealthLevel=>lag===null||lag>15?'bad':lag>10?'warn':'ok';
+export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level:HealthLevel;reasons:string[]} {
+  if(!data)return {level:'warn',reasons:['统计暂不可用']};
+  const bad:string[]=[],warn:string[]=[];
+  const collector=data.collector;
+  const heartbeat=collector?.heartbeat_age_seconds;
+  const heartbeatAge=finiteNumber(heartbeat)?heartbeat:null;
+  if(heartbeatAge===null||heartbeatAge>120)bad.push('采集器无心跳');else if(heartbeatAge>30)warn.push('采集器心跳超过 30 秒');
+  const lag=finalLag(data,now);
+  if(lag===null)bad.push('最近 30 分钟没有最终分钟');else if(lag>15)bad.push('最终分钟落后超过 15 分钟');else if(lag>10)warn.push('最终分钟落后超过 10 分钟');
+  if(collector?.write?.paused===true)bad.push('采集写入已暂停');
+  const expected=expectedWindowRows(data),missing=missingRows(expected,data.window_rows);
+  if(missing!==null&&missing>0){if(expected!==null&&expected>0&&missing/expected>=.05)bad.push('最近 60 分钟缺行达到 5%');else warn.push('最近 60 分钟存在缺行');}
+  if(data.sources&&data.window_rows!==null){
+    for(const source of pipelineSources){
+      const distribution=data.sources[source.key];
+      const critical=['MISSING','INVALID','UNKNOWN'].reduce((sum,status)=>sum+(distribution?.[status]??0),0);
+      if(data.window_rows>0&&critical/data.window_rows>=.05)bad.push(`${source.name}缺失/无效/无K线达到 5%`);
+      else if((sourceNonValid(source.key,distribution)??0)>0)warn.push(`${source.name}存在非有效行`);
+    }
+  }else warn.push('60 分钟来源统计暂不可用');
+  if(missing===null)warn.push('应有行数暂不可用');
+  if(collector?.streams)for(const [stream,stamp] of Object.entries(collector.streams)){
+    if(stream!=='liquidation'&&finiteNumber(stamp)&&(Date.parse(data.time)/1000-stamp)>120)warn.push(`${stream} 数据流超过 120 秒未更新`);
+  }
+  if(data.degraded)warn.push('部分统计超时');
+  return {level:bad.length?'bad':warn.length?'warn':'ok',reasons:[...bad,...warn].length?[...bad,...warn]:['最近 60 分钟 9 个来源全部有效 · 行数齐全']};
+}

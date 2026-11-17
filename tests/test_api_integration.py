@@ -198,3 +198,62 @@ def test_api_real_database_and_redis_broadcast():
         if collector is not None:
             REGISTRY.unregister(collector)
         asyncio.run(cleanup())
+
+
+async def test_pipeline_status_sql_round_trip():
+    """Tiny private temp table exercises the actual bounded aggregate SQL."""
+    import asyncpg
+    from test_pipeline_status import Redis
+
+    from backend.api.pipeline import SOURCES, pipeline_status
+    from backend.api.schemas import PipelineStatusResponse
+
+    db = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    final = now - timedelta(minutes=7)
+    try:
+        columns = [column for column, _ in SOURCES.values()]
+        await db.execute(
+            "CREATE TEMP TABLE market_features_1m (time timestamptz,"
+            "symbol text,is_final boolean,quality double precision,"
+            + ",".join(column + " text" for column in columns)
+            + ")"
+        )
+        records = []
+        for symbol in ("VALID", "ZERO"):
+            for i in range(60):
+                states = []
+                for key in SOURCES:
+                    state = "OBSERVED" if key == "liq" else "VALID"
+                    if symbol == "ZERO" and key in {"trade", "obi"}:
+                        state = "ZERO"
+                    elif symbol == "ZERO" and key == "liq":
+                        state = "NONE_OBSERVED"
+                    elif symbol == "VALID" and key == "book" and i == 59:
+                        state = "MISSING"
+                    elif symbol == "VALID" and key == "funding" and i == 58:
+                        state = None
+                    states.append(state)
+                records.append(
+                    (final - timedelta(minutes=59 - i), symbol, True, 1, *states)
+                )
+        await db.executemany(
+            "INSERT INTO market_features_1m VALUES ("
+            + ",".join(f"${i}" for i in range(1, len(columns) + 5))
+            + ")",
+            records,
+        )
+        result = await pipeline_status(db, Redis(), now)
+        assert not result.degraded
+        assert result.expected_symbols == 2
+        assert result.window_rows == result.window_final_rows == 120
+        assert len(result.minutes) == 60 and len(result.hours) == 24
+        assert result.sources["trade"] == {"VALID": 60, "ZERO": 60}
+        assert result.sources["liq"] == {"OBSERVED": 60, "NONE_OBSERVED": 60}
+        assert result.sources["book"]["MISSING"] == 1
+        assert result.minutes[-1].non_valid["book"] == 1
+        decoded = PipelineStatusResponse.model_validate_json(result.model_dump_json())
+        assert decoded == result
+        assert result.sources["funding"]["NULL"] == 1
+    finally:
+        await db.close()  # Drops the private temp table; no shared rows modified.

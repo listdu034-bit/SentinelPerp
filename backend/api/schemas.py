@@ -81,3 +81,52 @@ class MarkIndexPriceResponse(EventResponse):
     mark_timestamp: datetime
     index_timestamp: datetime | None
     receipt_timestamp: datetime
+
+
+class PipelineWindow(BaseModel):
+    start: datetime
+    end: datetime
+    minutes: int = 60
+
+
+class PipelineMinute(BaseModel):
+    time: datetime
+    rows: int
+    non_valid: dict[str, int]
+
+
+class PipelineHour(BaseModel):
+    hour: datetime
+    rows: int
+    expected_rows: int | None
+    provisional: int
+    non_valid: dict[str, int]
+
+
+class PipelineCollector(BaseModel):
+    heartbeat_age_seconds: float | None = None
+    instruments: int | None = None
+    streams: dict[str, float | None] | None = None
+    write: dict[str, int | float | bool | None] | None = None
+    loop: dict[str, float | None] | None = None
+    book_rest: dict[str, int | float | None] | None = None
+    mark_index: dict[str, int | float | None] | None = None
+    long_short: dict[str, int | float | None] | None = None
+    completeness: dict[str, int | float | None] | None = None
+
+
+class PipelineStatusResponse(BaseModel):
+    time: datetime
+    expected_symbols: int | None = None
+    latest_minute: datetime | None = None
+    latest_final_minute: datetime | None = None
+    provisional_rows: int | None = None
+    window: PipelineWindow | None = None
+    window_rows: int | None = None
+    window_final_rows: int | None = None
+    quality_avg: float | None = None
+    sources: dict[str, dict[str, int]] | None = None
+    minutes: list[PipelineMinute] | None = None
+    hours: list[PipelineHour] | None = None
+    collector: PipelineCollector | None = None
+    degraded: bool = False

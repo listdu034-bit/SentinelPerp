@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
 from backend.api.dependencies import get_db, get_redis
-from backend.api.schemas import SystemStatusResponse
+from backend.api.pipeline import pipeline_status
+from backend.api.schemas import PipelineStatusResponse, SystemStatusResponse
 
 router = APIRouter()
 TABLES = (
@@ -19,6 +20,7 @@ TABLES = (
     "liquidations",
     "orderbook_snapshots",
     "quality_logs",
+    "market_features_1m",
 )
 
 
@@ -87,6 +89,12 @@ async def system_status(db, redis):
 async def status(db=Depends(get_db), redis=Depends(get_redis)):
     """Catalog estimates with a 1.5 second statistics budget."""
     return await system_status(db, redis)
+
+
+@router.get("/status/pipeline", response_model=PipelineStatusResponse)
+async def pipeline(db=Depends(get_db), redis=Depends(get_redis)):
+    """Cached final-minute health, four-second build and bounded hourly reads."""
+    return await pipeline_status(db, redis)
 
 
 @router.get("/market/snapshot")

@@ -481,3 +481,22 @@ def test_integrity_incidents_are_separate_from_symbol_quality(api):
     assert result["by_symbol"] == {"BTC-USDT-SWAP": 3}
     assert result["by_issue_type"] == {"gap": 3}
     assert result["integrity"] == {"integrity_missing_features": 2}
+
+
+def test_pipeline_route_and_auth(api):
+    app, db, _ = api
+    db.fetchrow = AsyncMock(
+        return_value={
+            "latest_minute": None,
+            "latest_final_minute": None,
+            "provisional_rows": 0,
+        }
+    )
+    client = TestClient(app)
+    response = client.get("/api/v1/status/pipeline")
+    assert response.status_code == 200, response.text
+    assert response.json()["collector"] is None
+    assert response.json()["window_rows"] is None
+    assert not response.json()["degraded"]
+    del app.dependency_overrides[current_user]
+    assert client.get("/api/v1/status/pipeline").status_code == 401

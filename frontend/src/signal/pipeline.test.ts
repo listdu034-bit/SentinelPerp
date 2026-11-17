@@ -1,0 +1,69 @@
+import { expect, it } from 'vitest';
+import fixture from '../../e2e/fixtures/pipeline.json';
+import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, sourceNonValid, statusPresentation, type PipelineStatus } from './pipeline';
+const NOW=Date.parse(fixture.time);
+function clean(){
+  const data=structuredClone(fixture) as PipelineStatus;
+  data.sources!.book={VALID:17340};for(const minute of data.minutes!)minute.non_valid.book=0;
+  return data;
+}
+it('is ok for the intended seven-minute final lag, valid zeros and unobserved liquidations',()=>{
+  const data=clean();expect(finalLag(data,NOW)).toBeCloseTo(7.6333,3);
+  expect(pipelineVerdict(data,NOW).level).toBe('ok');
+  expect(sourceNonValid('trade',{VALID:1,ZERO:2})).toBe(0);
+  expect(sourceNonValid('obi',{VALID:1,ZERO:2})).toBe(0);
+  expect(sourceNonValid('liq',{OBSERVED:1,NONE_OBSERVED:2})).toBe(0);
+  expect(sourceNonValid('book',{VALID:1,NULL:2})).toBe(2);
+});
+it.each(['collector','heartbeat-missing','heartbeat-old','no-final','late-final','paused','critical-source','missing-rows'])('detects bad trigger %s',trigger=>{
+  const data=clean();
+  if(trigger==='collector')data.collector=null;
+  if(trigger==='heartbeat-missing')data.collector!.heartbeat_age_seconds=null;
+  if(trigger==='heartbeat-old')data.collector!.heartbeat_age_seconds=121;
+  if(trigger==='no-final')data.latest_final_minute=null;
+  if(trigger==='late-final')data.latest_final_minute=new Date(NOW-16*60000).toISOString();
+  if(trigger==='paused')data.collector!.write!.paused=true;
+  if(trigger==='critical-source')data.sources!.book={VALID:16473,MISSING:867};
+  if(trigger==='missing-rows')data.window_rows=16473;
+  expect(pipelineVerdict(data,NOW).level).toBe('bad');
+});
+it.each(['late','non-valid','missing','heartbeat','stream','degraded'])('detects warn trigger %s',trigger=>{
+  const data=clean();
+  if(trigger==='late')data.latest_final_minute=new Date(NOW-11*60000).toISOString();
+  if(trigger==='non-valid')data.sources!.oi={VALID:17339,NULL:1};
+  if(trigger==='missing')data.window_rows=17339;
+  if(trigger==='heartbeat')data.collector!.heartbeat_age_seconds=31;
+  if(trigger==='stream')data.collector!.streams!.trade=NOW/1000-121;
+  if(trigger==='degraded')data.degraded=true;
+  expect(pipelineVerdict(data,NOW).level).toBe('warn');
+});
+it('ignores liquidation silence and keeps all reasons with bad precedence',()=>{
+  const data=clean();data.collector!.streams!.liquidation=NOW/1000-10000;
+  expect(pipelineVerdict(data,NOW).level).toBe('ok');
+  data.collector!.write!.paused=true;data.degraded=true;
+  expect(pipelineVerdict(data,NOW)).toMatchObject({level:'bad'});
+  expect(pipelineVerdict(data,NOW).reasons).toContain('部分统计超时');
+});
+it('uses snapshot heartbeat age and strict lag/heartbeat boundaries',()=>{
+  const data=clean();data.collector!.heartbeat_age_seconds=30;
+  expect(pipelineVerdict(data,NOW).level).toBe('ok');
+  expect(pipelineVerdict(data,NOW+1000).level).toBe('ok');
+  data.collector!.heartbeat_age_seconds=120;expect(pipelineVerdict(data,NOW).level).toBe('warn');
+  data.latest_final_minute=new Date(NOW-15*60000).toISOString();expect(pipelineVerdict(data,NOW).level).toBe('warn');
+  expect(pipelineVerdict(data,NOW+1000).level).toBe('bad');
+});
+it('labels and colours all statuses without merging zero with missing',()=>{
+  for(const [status,label,className] of [
+    ['VALID','有效','good'],['OBSERVED','有清算','good'],['NONE_OBSERVED','未见清算','zero'],['STALE','过期','degraded'],['PARTIAL','不全','degraded'],['MISSING','缺失','bad'],['INVALID','无效','bad'],['UNKNOWN','无K线','bad'],['NULL','未评估','null'],['FUTURE_STATUS','FUTURE_STATUS','bad'],
+  ])expect(statusPresentation(status)).toEqual({label,className});
+  expect(statusPresentation('ZERO','trade').label).toBe('无成交');expect(statusPresentation('ZERO','obi').label).toBe('零失衡');expect(statusPresentation('ZERO','book').label).toBe('零值');
+  expect(pipelineSources).toHaveLength(9);
+});
+it('uses 5% strip and 1% heatmap boundaries, without treating null as zero',()=>{
+  expect(healthCell(0,289)).toBe('clean');expect(healthCell(14,289)).toBe('warn');expect(healthCell(15,289)).toBe('bad');
+  expect(healthCell(173,17340,.01)).toBe('warn');expect(healthCell(174,17340,.01)).toBe('bad');
+  expect(healthCell(1,17340,.01,true)).toBe('provisional');expect(healthCell(0,17340,.01,true)).toBe('clean');
+  expect(healthCell(null,289)).toBe('unknown');expect(healthCell(1,null)).toBe('unknown');
+  expect(pipelineNumber(null)).toBe('—');expect(pipelineNumber(undefined)).toBe('—');expect(pipelineNumber(0)).toBe('0');
+  expect(pipelineVerdict(fixture as PipelineStatus,NOW).level).toBe('warn');
+});
