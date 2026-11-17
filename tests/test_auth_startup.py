@@ -32,7 +32,7 @@ def test_production_startup_initializes_auth_and_login(monkeypatch):
     monkeypatch.setattr(main, "TimescaleClient", lambda _: database)
     monkeypatch.setattr(main, "RedisClient", lambda _: redis_client)
     monkeypatch.setattr(main, "InstrumentDiscovery", lambda *_: discovery)
-    monkeypatch.setattr(main, "M2Runtime", lambda *_: runtime)
+    monkeypatch.setattr(main, "M2Runtime", lambda *_, **kwargs: runtime)
 
     async def publisher(_):
         await asyncio.Event().wait()

@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import MockAdapter from 'axios-mock-adapter';
+import fixture from '../../e2e/fixtures/quality-overview.json';
+import logFixture from '../../e2e/fixtures/quality-logs.json';
+import pipelineFixture from '../../e2e/fixtures/quality-pipeline.json';
+import { http } from '../api';
+import type { QualityOverview } from '../signal/quality';
+import Shell from '../signal/Shell';
+import Quality from './Quality';
+vi.mock('../components/ConnectionStatus',()=>({default:()=> <span>实时</span>}));
+let data:QualityOverview,width=1440,mock:MockAdapter;
+const clients:QueryClient[]=[];
+beforeAll(()=>{
+  window.PointerEvent=MouseEvent as typeof PointerEvent;
+  HTMLElement.prototype.hasPointerCapture=()=>false;
+  HTMLElement.prototype.setPointerCapture=()=>{};
+  HTMLElement.prototype.releasePointerCapture=()=>{};
+  HTMLElement.prototype.scrollIntoView=()=>{};
+  window.matchMedia=vi.fn().mockImplementation(()=>({matches:width>=900,addEventListener(){},removeEventListener(){}}));
+  vi.stubGlobal('ResizeObserver',class {
+    constructor(private callback:ResizeObserverCallback){}
+    observe(target:Element){if(target.classList.contains('q-page'))this.callback([{target,contentRect:{width}} as ResizeObserverEntry],this as unknown as ResizeObserver);}
+    unobserve(){}disconnect(){}
+  });
+});
+afterAll(()=>vi.unstubAllGlobals());
+beforeEach(()=>{
+  width=1440;data=structuredClone(fixture) as QualityOverview;
+  vi.spyOn(Date,'now').mockReturnValue(Date.parse(fixture.time));
+  vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockImplementation(()=>width);
+  mock=new MockAdapter(http);mock.onGet('/quality/overview').reply(()=>[200,data]);mock.onGet('/status/pipeline').reply(200,pipelineFixture);
+  mock.onGet('/quality/logs').reply(200,{items:logFixture,total:logFixture.length,page:1,size:20,pages:1});
+});
+afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();vi.restoreAllMocks();});
+async function show(w=1440,shell=false){
+  width=w;const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+  const page=<Quality/>;
+  const view=render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/quality']}>{shell?<Shell username="operator" loggingOut={false} logoutError="" onLogout={async()=>{}}>{page}</Shell>:page}</MemoryRouter></QueryClientProvider>);
+  await waitFor(()=>expect(view.container.querySelector('.q-check-row')).not.toBeNull());
+  await waitFor(()=>expect(view.container.querySelector('.q-log-row')).not.toBeNull());return view;
+}
+it('owns one h1 with only the Shell banner and renders eight checks with recorded summaries',async()=>{
+  const view=await show(1440,true);
+  expect(screen.getAllByRole('heading',{level:1})).toHaveLength(1);expect(screen.getAllByRole('banner')).toHaveLength(1);
+  expect(screen.getByRole('heading',{name:'数据质量'})).toBeTruthy();expect(view.container.querySelectorAll('.q-check-row')).toHaveLength(8);
+  expect(view.container.querySelectorAll('.q-run-strip>span')).toHaveLength(8*96);
+  expect(view.container.querySelector('[data-check=missing_candles]')!.textContent).toContain('JCT-USDT-SWAP');
+  expect(view.container.querySelector('.q-slot-not-run')).not.toBeNull();
+  expect(screen.getByText(/记录自/)).toBeTruthy();
+});
+it('uses actual scope errors and a muted last silence row with an explanation',async()=>{
+  data.integrity.latest!.errors.outside_crypto_scope='TimeoutError';
+  const view=await show();const scope=view.container.querySelector('[data-check=outside_crypto_scope]')!;
+  expect(within(scope as HTMLElement).getByText('检查超时')).toBeTruthy();
+  const groups=view.container.querySelectorAll('.q-event-row');expect(groups[groups.length-1].classList.contains('q-silence')).toBe(true);
+  expect(groups[groups.length-1].textContent).toContain('冷门合约常态，不是故障');
+});
+it('shows unknown parts as unavailable, without fabricated queue zeros or clean strips',async()=>{
+  data.integrity={runs:null,latest:null};data.queue=null;data.events=null;data.degraded=true;
+  const view=await show();expect(screen.getByText('完整性检查记录暂不可用')).toBeTruthy();expect(screen.getByText('重算队列暂不可用')).toBeTruthy();expect(screen.getByText('采集事件统计暂不可用（统计超时）')).toBeTruthy();expect(view.container.querySelectorAll('.q-slot-pass')).toHaveLength(0);expect(view.container.querySelectorAll('.q-kv')).toHaveLength(0);
+});
+it('expands phone checks and events, retaining the silence explanation and all filters',async()=>{
+  const view=await show(390);expect(view.container.querySelector('.q-page')!.getAttribute('data-layout')).toBe('phone');
+  expect(view.container.querySelectorAll('.q-check-row')).toHaveLength(4);
+  fireEvent.click(screen.getByRole('button',{name:'展开其余 4 项检查'}));expect(view.container.querySelectorAll('.q-check-row')).toHaveLength(8);
+  expect(view.container.querySelectorAll('.q-event-row')).toHaveLength(6);
+  const expand=screen.getByRole('button',{name:/展开其余 \d+ 类/});fireEvent.click(expand);expect(view.container.querySelectorAll('.q-event-row')).toHaveLength(data.events!.groups.length);
+  expect(view.container.querySelector('.q-silence .q-event-meaning')!.textContent).toContain('无成交为有效零');
+  for(const label of ['来源','问题','级别'])expect(screen.getByRole('combobox',{name:label})).toBeTruthy();
+  expect(screen.getByRole('textbox',{name:'合约'})).toBeTruthy();expect(screen.getByRole('switch',{name:'隐藏成交静默'}).getAttribute('aria-checked')).toBe('true');
+});
+it('sends bounded filters, translates sources and issues, and expands full details JSON',async()=>{
+  const view=await show();const request=mock.history.get.find(request=>request.url==='/quality/logs')!;
+  expect(request.params).toMatchObject({hide_trade_silence:true,size:20,page:1,start_time:new Date(Date.parse(fixture.time)-86400000).toISOString()});
+  fireEvent.click(screen.getByRole('switch',{name:'隐藏成交静默'}));
+  await waitFor(()=>expect(mock.history.get.filter(request=>request.url==='/quality/logs').at(-1)!.params.hide_trade_silence).toBe(false));
+  fireEvent.keyDown(screen.getByRole('combobox',{name:'来源'}),{key:'ArrowDown'});fireEvent.click(await screen.findByRole('option',{name:'成交',exact:true}));
+  await waitFor(()=>expect(mock.history.get.filter(request=>request.url==='/quality/logs').at(-1)!.params.data_type).toBe('trade'));
+  expect(view.container.querySelector('.q-log-source')!.textContent).toBe('清算');
+  expect(view.container.querySelector('.q-log-issue')!.textContent).toBe('延迟');
+  expect(screen.getAllByText('系统').length).toBeGreaterThan(0);
+  fireEvent.click(view.container.querySelector('.q-detail')!);expect(view.container.querySelector('.q-json')!.textContent).toContain('latency_ms');
+});
+it('uses the medium tier without hiding the event meaning',async()=>{
+  const view=await show(1024);expect(view.container.querySelector('.q-page')!.getAttribute('data-layout')).toBe('medium');expect(view.container.querySelector('.q-event-meaning')).not.toBeNull();
+});
+it('loads another phone page and clears accumulated rows when a filter changes',async()=>{
+  const firstPage=Array.from({length:20},(_,index)=>({...logFixture[index%logFixture.length],event_id:'first-page-'+index}));
+  mock.onGet('/quality/logs').reply(config=>[200,{items:config.params.page===2?[{...logFixture[0],event_id:'next-page',symbol:'NEXT-USDT-SWAP'}]:firstPage,total:21,page:config.params.page,size:20,pages:2}]);
+  const view=await show(390);fireEvent.click(screen.getByRole('button',{name:'加载更多'}));await waitFor(()=>expect(view.container.querySelectorAll('.q-log-row')).toHaveLength(21));
+  fireEvent.click(screen.getByRole('switch',{name:'隐藏成交静默'}));await waitFor(()=>expect(view.container.querySelectorAll('.q-log-row')).toHaveLength(20));expect(screen.queryByText('NEXT')).toBeNull();
+});
+it('shows both speed and ETA as dashes with only one usable queue snapshot',async()=>{
+  data.integrity.runs=[data.integrity.latest!];await show();
+  const queue=screen.getByRole('region',{name:'重算队列'});
+  for(const label of ['排空速度','预计排空'])expect(within(queue).getByText(label).nextElementSibling!.textContent).toBe('—');
+});

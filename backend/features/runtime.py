@@ -1,6 +1,7 @@
 """APScheduler jobs owned and drained by the API lifespan."""
 
 import asyncio
+import json
 import logging
 import math
 from datetime import datetime, timedelta, timezone
@@ -18,6 +19,7 @@ from backend.features.invalidation import (
     FEATURE_INVALIDATION_CHUNK_MINUTES,
     acknowledge_range,
 )
+from backend.features.quality_state import queue_snapshot
 from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
 
@@ -26,7 +28,8 @@ BASIS_CLEANUP_BATCH = 100
 
 
 class M2Runtime:
-    def __init__(self, pool, discovery, settings):
+    def __init__(self, pool, discovery, settings, redis=None):
+        self.redis = redis
         self.pool, self.discovery, self.settings = pool, discovery, settings
         self.calculator = MarketFeatureCalculator(pool)
         self.analysis = FeatureExtractionService(pool, settings)
@@ -507,11 +510,43 @@ class M2Runtime:
                     listed_at[market["id"]] = (
                         value + timedelta(seconds=59, microseconds=999999)
                     ).replace(second=0, microsecond=0)
-            await self.integrity.run(
+            began = datetime.now(timezone.utc)
+            result = await self.integrity.run(
                 catalog, listed_at, scope_symbols=crypto_scope or set(catalog)
             )
+            finished = datetime.now(timezone.utc)
+            await self._record_integrity_run(began, finished, result)
 
         await self._job("integrity", check)
+
+    async def _record_integrity_run(self, began, finished, result):
+        redis = getattr(self, "redis", None)
+        if redis is None:
+            return
+        queue = None
+        try:
+            async with asyncio.timeout(4):
+                async with self.pool.acquire(timeout=1) as db:
+                    queue = await queue_snapshot(db)
+        except Exception:
+            log.exception("Cannot snapshot integrity recompute queues")
+        record = {
+            "time": began.isoformat(),
+            "finished": finished.isoformat(),
+            **result,
+            "checks": list(result["durations_ms"]),
+            "queue": queue,
+        }
+        try:
+            async with asyncio.timeout(2):
+                await redis.lpush(
+                    "integrity:runs",
+                    json.dumps(record, default=lambda value: value.isoformat()),
+                )
+                await redis.ltrim("integrity:runs", 0, 95)
+        except Exception:
+            # Observation history must never break a completed integrity job.
+            log.exception("Cannot persist integrity run history")
 
     async def opportunity_tick(self):
         async def scan():

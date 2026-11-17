@@ -500,3 +500,54 @@ def test_pipeline_route_and_auth(api):
     assert not response.json()["degraded"]
     del app.dependency_overrides[current_user]
     assert client.get("/api/v1/status/pipeline").status_code == 401
+
+
+@pytest.mark.parametrize("hide", [False, True])
+def test_quality_logs_new_filters_keep_legacy_contract(api, hide):
+    app, db, _ = api
+    db.rows = [
+        dict(
+            time=NOW,
+            symbol="BTC-USDT-SWAP",
+            data_type="trade",
+            event_id="00000000-0000-0000-0000-000000000002",
+            issue_type="staleness",
+            severity="warning",
+            details={},
+        )
+    ]
+    response = TestClient(app).get(
+        "/api/v1/quality/logs",
+        params={
+            "data_type": "trade",
+            "hide_trade_silence": hide,
+            "start_time": "2026-10-31T00:00:00Z",
+            "size": 20,
+        },
+    )
+    assert response.status_code == 200, response.text
+    sql, args = db.calls[-1]
+    assert "data_type = $2" in sql
+    assert args == (datetime(2026, 10, 31, tzinfo=timezone.utc), "trade")
+    assert ("details ? 'silence_seconds'" in sql) == hide
+    db.calls.clear()
+    assert TestClient(app).get("/api/v1/quality/logs").status_code == 200
+    assert "silence_seconds" not in db.calls[-1][0]
+    assert db.calls[-1][1] == ()
+
+
+def test_quality_overview_route_requires_auth_and_uses_v1_contract(api, monkeypatch):
+    from backend.api.routes import quality
+    from backend.api.schemas import QualityOverview
+
+    app, _, _ = api
+    build = AsyncMock(return_value=QualityOverview(time=NOW, degraded=True))
+    monkeypatch.setattr(quality, "quality_overview", build)
+    client = TestClient(app)
+    response = client.get("/api/v1/quality/overview")
+    assert response.status_code == 200, response.text
+    assert response.json()["integrity"] == {"runs": None, "latest": None}
+    assert response.json()["queue"] is None and response.json()["events"] is None
+    build.assert_awaited_once()
+    del app.dependency_overrides[current_user]
+    assert client.get("/api/v1/quality/overview").status_code == 401

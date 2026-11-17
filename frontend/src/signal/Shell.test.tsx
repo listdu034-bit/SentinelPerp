@@ -11,7 +11,7 @@ beforeEach(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({matches:width >= 900, addEventListener:vi.fn(),removeEventListener:vi.fn()}));
 });
 afterEach(() => { cleanup(); width = 1440; });
-function RouteContent() { return useLocation().pathname === '/rankings' ? <h1>榜单</h1> : <p>page</p>; }
+function RouteContent() { const {pathname}=useLocation();return pathname === '/rankings' ? <h1>榜单</h1> : pathname === '/quality' ? <h1>数据质量</h1> : <p>page</p>; }
 function show(path = '/quality', child = <RouteContent />) {
   return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
 }

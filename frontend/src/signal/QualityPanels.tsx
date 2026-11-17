@@ -1,0 +1,75 @@
+import { useState, type ReactNode } from 'react';
+import { clockTime, shortTime } from '../format';
+import { pipelineNumber as n, type PipelineStatus } from './pipeline';
+import { checks, checkState, checkSummary, dur, eventKey, eventMeaning, finalImpact, isSilence, queueProgress, runSlots, sortEventGroups, sourceName, type QualityOverview } from './quality';
+
+export function QualityPanel({title,meta,children}:{title:string;meta?:ReactNode;children:ReactNode}){
+  return <section className="sg-panel q-panel" aria-label={title}><div className="q-panel-heading"><h2>{title}</h2><span>{meta}</span></div>{children}</section>;
+}
+const stateWords={pass:'通过',fail:'发现问题',timeout:'检查超时','not-run':'未运行'};
+export function IntegrityPanel({data,phone,now}:{data:QualityOverview;phone:boolean;now:number}){
+  const [expanded,setExpanded]=useState(false),runs=data.integrity.runs,latest=data.integrity.latest;
+  const first=runs?.length?runs.reduce((a,b)=>Date.parse(a.time)<Date.parse(b.time)?a:b):null;
+  const total=latest&&Object.keys(latest.durations_ms).length?Object.values(latest.durations_ms).reduce((a,b)=>a+b,0)/1000:null;
+  return <QualityPanel title="完整性检查" meta={phone?'24 小时':<>{latest?`${clockTime(latest.time)} · 回看 2 小时 · 耗时 ${n(total,1)}s`:'每 15 分钟一次'}{first&&now-Date.parse(first.time)<86400000?` · 记录自 ${shortTime(first.time)}`:''}</>}>
+    {runs===null?<p className="q-unavailable">完整性检查记录暂不可用</p>:!runs.length?<p className="q-unavailable">部署或 Redis 重启后尚无检查记录，下次检查在 :00/:15/:30/:45</p>:null}
+    <div className="q-check-head"><span>检查</span><span>示例合约</span><span>最近一次</span><span>耗时</span><span>24 小时</span><span>每 15 分钟一次</span></div>
+    {(phone&&!expanded?checks.slice(0,4):checks).map(check=>{
+      const state=checkState(latest,check.key),failure=latest?.failures[check.key],summary=checkSummary(runs,check.key,now),duration=latest?.durations_ms[check.key];
+      return <div className="q-check-row" key={check.key} data-check={check.key}>
+        <div className="q-check-name"><b>{check.title}</b><small>{check.meaning}</small></div>
+        <span className="q-examples" title={failure?.symbols?.join(', ')}>{failure?.symbols?.join(', ')||'—'}</span>
+        <span className={'q-tag q-'+state}>{failure?'发现 '+n(failure.count):stateWords[state]}</span>
+        <span className={'q-duration '+(duration!==undefined&&duration>10000?'q-warn':'')}>{duration===undefined?'—':n(duration/1000,1)+'s'}</span>
+        <span className="q-check-summary">{summary?summary.fail||summary.timeout?<>{summary.fail>0&&<span className="q-bad">{summary.fail} 次发现</span>}{summary.fail>0&&summary.timeout>0?' · ':''}{summary.timeout>0&&<span className="q-warn">{summary.timeout} 次超时</span>}</>:summary.pass?`${summary.pass} 次全部通过`:'未运行':'—'}</span>
+        <div className="q-phone-check-meta">{summary?summary.fail||summary.timeout?<>{summary.fail>0&&<span className="q-bad">{summary.fail} 次发现</span>}{summary.fail>0&&summary.timeout>0?' · ':''}{summary.timeout>0&&<span className="q-warn">{summary.timeout} 次超时</span>}</>:summary.pass?`${summary.pass} 次全部通过`:'未运行':'—'}{failure?.symbols?.length?' · '+failure.symbols.join(', '):''}</div>
+        <div className="q-run-strip" role="img" aria-label={check.title+' 24 小时检查结果'}>{runSlots(runs,check.key,now).map(slot=><span key={slot.time} className={'q-slot-'+slot.state} title={clockTime(new Date(slot.time).toISOString())+' '+stateWords[slot.state]} aria-label={stateWords[slot.state]}/>)}</div>
+      </div>;
+    })}
+    {phone&&<button className="sg-button q-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收起其余检查':'展开其余 4 项检查'}</button>}
+    <div className="q-legend">{Object.entries(stateWords).map(([key,word])=><span key={key}><i className={'q-slot-'+key}/>{word}{key==='timeout'&&!phone?'（20 秒上限，结果未知）':''}</span>)}</div>
+  </QualityPanel>;
+}
+export function QueuePanel({data,now}:{data:QualityOverview;now:number}){
+  const queue=data.queue,progress=queueProgress(data.integrity.runs,queue),values=progress.history.map(run=>run.queue!.feature.minutes);
+  const min=Math.min(...values),max=Math.max(...values),points=values.map((v,i)=>`${values.length>1?i/(values.length-1)*300:150},${36-(v-min)/Math.max(1,max-min)*32}`).join(' ');
+  const since=queue?.feature.oldest_pending_since,age=since?Math.max(0,now-Date.parse(since))/3600000:null;
+  const kv=(label:string,value:ReactNode,tone='')=><div className="q-kv" key={label}><dt>{label}</dt><dd className={tone}>{value}</dd></div>;
+  const empty=queue&&queue.feature.minutes===0&&queue.basis.rows===0&&queue.cvd.rows===0;
+  return <QualityPanel title="重算队列" meta="最终行待重算">
+    {!queue?<p className="q-unavailable">重算队列暂不可用</p>:<>
+      {empty?<strong className="q-queue-number q-ok">无积压</strong>:<div className="q-queue-number">{n(queue.feature.minutes)}<small>分钟待重算</small></div>}
+      <p className="q-queue-meta">{n(queue.feature.symbols)} 个合约 · 最早分钟 {queue.feature.oldest_minute?shortTime(queue.feature.oldest_minute):'—'}</p>
+      {values.length?<svg className="q-spark" viewBox="0 0 300 40" preserveAspectRatio="none" role="img" aria-label="待重算分钟趋势"><polyline points={points} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke"/></svg>:<p className="q-muted">尚无队列趋势记录</p>}
+      <p className="q-spark-meta">最近 {values.length} 次可用检查快照</p>
+      <dl>{kv('最早标记',since?<>{shortTime(since)} 起 <small>已 {n(age,1)} 小时</small></>:'—',age!==null&&age>1?'q-warn':'')}
+        {kv('排空速度',progress.speed===null?'—':`≈ ${n(progress.speed,1)} 分钟 / 分钟`)}
+        {kv('预计排空',progress.shrinking===null?'—':progress.shrinking?'≈ '+dur(progress.etaSeconds):'未在减少',progress.shrinking===false?'q-warn':'')}
+        {kv('基差重算',n(queue.basis.rows))}{kv('CVD 重算',n(queue.cvd.rows))}</dl>
+      <p className="q-note">积压分钟仍是旧的最终值，迟到数据尚未反映进去。超过 15 分钟未处理即计入“重算积压”检查。</p>
+    </>}
+  </QualityPanel>;
+}
+export function EventsPanel({data,pipeline,phone}:{data:QualityOverview;pipeline?:PipelineStatus;phone:boolean}){
+  const [expanded,setExpanded]=useState(false),groups=sortEventGroups(data.events?.groups??[]),others=groups.filter(group=>!isSilence(group)),hidden=Math.max(0,others.length-5);
+  const visible=phone&&!expanded?[...others.slice(0,5),...groups.filter(isSilence)]:groups;
+  return <QualityPanel title={phone?'采集事件':'采集事件 · 24 小时'} meta={phone?'24 小时':data.events?`${shortTime(data.events.start)}–${clockTime(data.events.end)} 本地`:'最近 24 小时'}>
+    {!data.events?<p className="q-unavailable">采集事件统计暂不可用（统计超时）</p>:<>
+      <div className="q-event-head"><span>来源</span><span>问题</span><span>含义</span><span>事件数</span><span>合约数</span><span>最近</span><span>每小时</span><span>最终行非有效</span></div>
+      {visible.map(group=>{
+        const silence=isSilence(group),meaning=eventMeaning(group),impact=finalImpact(group,pipeline),peak=Math.max(1,...group.hours);
+        return <div className={'q-event-row '+(silence?'q-silence':'')} key={eventKey(group)} data-event={eventKey(group)}>
+          <div className="q-event-label"><span className="q-event-source">{sourceName(group.data_type)}</span><span className={'q-tag q-event-issue '+(silence?'q-info':'q-warn')}>{meaning.label}</span></div>
+          {(!phone||silence)&&<span className="q-event-meaning">{meaning.meaning}</span>}
+          <span className="q-event-count">{n(group.count)}{group.suppressed>0&&<small>+{n(group.suppressed)} 限流</small>}</span>
+          <span className="q-event-symbols"><small>合约 </small>{n(group.symbols)}</span><span className="q-event-last"><small>最近 </small>{clockTime(group.last_time).slice(0,5)}</span>
+          <div className="q-hour-bars" role="img" aria-label={sourceName(group.data_type)+' '+meaning.label+' 每小时事件数'}>{group.hours.map((count,index)=><span key={index} title={shortTime(new Date(Date.parse(data.events!.start)+index*3600000).toISOString())+' · '+n(count)} style={{height:Math.max(1,count/peak*22)}}/>)}</div>
+          <span className={'q-impact '+(impact!==null&&impact>0?'q-warn':'')}><small>最终行非有效 </small>{n(impact)}</span>
+        </div>;
+      })}
+      {!groups.length&&<p className="q-muted">最近 24 小时没有采集事件</p>}
+      {phone&&hidden>0&&<button className="sg-button q-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收起其余事件':`展开其余 ${hidden} 类`}</button>}
+    </>}
+    <p className="q-note">事件是采集过程中的提示，不等于坏分钟。“最终行非有效”是同一 24 小时该来源最终分钟行中状态非有效的行数（来自状态页同一统计），用来判断事件是否真的影响了结果。同一合约同类提示 60 秒内只记一条，其余计入“限流”。</p>
+  </QualityPanel>;
+}

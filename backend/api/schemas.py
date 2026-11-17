@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class EventResponse(BaseModel):
@@ -129,4 +129,68 @@ class PipelineStatusResponse(BaseModel):
     minutes: list[PipelineMinute] | None = None
     hours: list[PipelineHour] | None = None
     collector: PipelineCollector | None = None
+    degraded: bool = False
+
+
+class FeatureQueue(BaseModel):
+    symbols: int
+    minutes: int
+    oldest_minute: datetime | None
+    oldest_pending_since: datetime | None
+
+
+class BasisQueue(BaseModel):
+    rows: int
+    oldest: datetime | None
+
+
+class CVDQueue(BaseModel):
+    rows: int
+    oldest_day: datetime | None
+
+
+class RecomputeQueue(BaseModel):
+    feature: FeatureQueue
+    basis: BasisQueue
+    cvd: CVDQueue
+
+
+class IntegrityRun(BaseModel):
+    time: datetime
+    finished: datetime
+    failures: dict[str, dict[str, Any]]
+    errors: dict[str, str]
+    durations_ms: dict[str, float]
+    checks: list[str]
+    queue: RecomputeQueue | None
+
+
+class IntegrityHistory(BaseModel):
+    runs: list[IntegrityRun] | None = None
+    latest: IntegrityRun | None = None
+
+
+class QualityEventGroup(BaseModel):
+    data_type: str
+    issue_type: str
+    kind: Literal["silence", "late"] | None
+    severity: str
+    count: int
+    suppressed: int
+    symbols: int
+    last_time: datetime
+    hours: list[int]
+
+
+class QualityEvents(BaseModel):
+    start: datetime
+    end: datetime
+    groups: list[QualityEventGroup]
+
+
+class QualityOverview(BaseModel):
+    time: datetime
+    integrity: IntegrityHistory = Field(default_factory=IntegrityHistory)
+    queue: RecomputeQueue | None = None
+    events: QualityEvents | None = None
     degraded: bool = False

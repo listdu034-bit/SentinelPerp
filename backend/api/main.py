@@ -63,7 +63,9 @@ async def lifespan(app):
     try:
         await database.connect()
         await redis.connect()
-        runtime = M2Runtime(database.pool, discovery, settings)
+        runtime = M2Runtime(
+            database.pool, discovery, settings, redis=redis.connection()
+        )
         app.state.m2 = runtime
         runtime.start()
         publisher = asyncio.create_task(websocket.market_publisher(app))

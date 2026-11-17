@@ -47,9 +47,9 @@ def test_api_startup_logs_integrity_info_access_and_errors():
         main.TimescaleClient = lambda _: SimpleNamespace(
             pool=pool, connect=AsyncMock(), close=AsyncMock())
         main.RedisClient = lambda _: SimpleNamespace(
-            connect=AsyncMock(), close=AsyncMock())
+            connect=AsyncMock(), close=AsyncMock(), connection=lambda: None)
         main.InstrumentDiscovery = lambda *_: SimpleNamespace(close=AsyncMock())
-        main.M2Runtime = lambda *_: Runtime()
+        main.M2Runtime = lambda *_, **kwargs: Runtime()
         main.warn_encryption_key = lambda _: None
         main.load_openai_key = lambda _: None
 

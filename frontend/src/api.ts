@@ -86,3 +86,9 @@ export const usePipelineStatus = () => useQuery({
   queryFn: ({signal}) => get<import('./signal/pipeline').PipelineStatus>('/status/pipeline',signal),
   refetchInterval: 30000,
 });
+
+export const useQualityOverview = () => useQuery({
+  queryKey: ['quality', 'overview'],
+  queryFn: ({signal}) => get<import('./signal/quality').QualityOverview>('/quality/overview',signal),
+  refetchInterval: 30000,
+});

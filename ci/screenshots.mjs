@@ -30,6 +30,10 @@ const hasStatus = /path\s*=\s*["']\/status["']/.test(appSource);
 const [pipelineFixture, unavailablePipeline, storageFixture] = hasStatus
   ? await Promise.all([load('pipeline'), load('pipeline-unavailable'), load('status-storage')])
   : [null, null, null];
+const hasQuality = /path\s*=\s*["']\/quality["']/.test(appSource);
+const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
+  ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
+  : [null, null, [], null];
 const screenshotDir = `${output}/screenshots`;
 await mkdir(screenshotDir, { recursive: true });
 const log = createWriteStream(`${output}/preview.log`);
@@ -110,6 +114,7 @@ try {
             unexpectedRequest('Fixture /users/me received no expected Bearer session');
             return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
           }
+          if (evidence.stage.startsWith('quality')) return reply({ ...profile.user, expires_at: Date.parse(qualityFixture.time) / 1000 + 3600 });
           return reply(evidence.stage.startsWith('status')
             ? { ...profile.user, expires_at: Date.parse(pipelineFixture.time) / 1000 + 3600 }
             : profile.user);
@@ -133,7 +138,9 @@ try {
         }
         if (path === '/api/v1/market') return reply(profile.market);
         if (path === '/api/v1/status/pipeline') {
-          const scenario = new URL(request.headers().referer || origin).searchParams.get('scenario');
+          const referer = new URL(request.headers().referer || origin);
+          if (referer.pathname === '/quality') return reply(qualityPipeline);
+          const scenario = referer.searchParams.get('scenario');
           return reply(scenario === 'unavailable' ? unavailablePipeline : pipelineFixture);
         }
         if (path === '/api/v1/status') return reply(
@@ -141,7 +148,24 @@ try {
             ? storageFixture : profile.market.status,
         );
         if (path === '/api/v1/quality/summary') return reply({ by_symbol: {}, by_issue_type: {} });
-        if (path === '/api/v1/quality/logs') return reply({ items: [], total: 0, page: 1, size: 20, pages: 0 });
+        if (path === '/api/v1/quality/overview') {
+          const scenario = new URL(request.headers().referer || origin).searchParams.get('scenario');
+          return reply(scenario === 'empty' ? emptyQuality : qualityFixture);
+        }
+        if (path === '/api/v1/quality/logs') {
+          const params = url.searchParams;
+          const filtered = qualityLogs.filter(row =>
+            (!params.get('data_type') || row.data_type === params.get('data_type')) &&
+            (!params.get('issue_type') || row.issue_type === params.get('issue_type')) &&
+            (!params.get('severity') || row.severity === params.get('severity')) &&
+            (!params.get('symbol') || row.symbol === params.get('symbol')) &&
+            (!params.get('start_time') || Date.parse(row.time) >= Date.parse(params.get('start_time'))) &&
+            (!params.get('end_time') || Date.parse(row.time) < Date.parse(params.get('end_time'))) &&
+            !(params.get('hide_trade_silence') === 'true' && row.data_type === 'trade' && row.issue_type === 'staleness' && 'silence_seconds' in row.details),
+          );
+          const page = Number(params.get('page') || 1), size = 20;
+          return reply({ items: filtered.slice((page - 1) * size, page * size), total: filtered.length, page, size, pages: Math.ceil(filtered.length / size) });
+        }
         if (/^\/(api|users|auth)(\/|$)/.test(path)) {
           unexpectedRequest(`Unmapped API: ${request.method()} ${path}`);
           return route.fulfill({ status: 501, json: { detail: `Unmapped CI fixture: ${path}` } });
@@ -228,6 +252,27 @@ try {
         manifest.push({ page: 'status', width, scenario: 'unavailable', actual: new URL(page.url()).pathname, screenshot: unavailableScreenshot });
       } else {
         manifest.push({ page: 'status', width, applicable: false, reason: 'Status route absent from checkout' });
+      }
+      if (hasQuality) {
+        evidence.stage = 'quality';
+        await page.clock.setFixedTime(new Date(qualityFixture.time));
+        await page.goto(origin + '/quality', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '数据质量', exact: true }).waitFor();
+        await page.locator('[data-check="missing_candles"]').getByText('发现 120', { exact: true }).waitFor();
+        await page.locator('.q-silence').waitFor();
+        await page.locator('.q-log-row').first().waitFor();
+        await paint(page);
+        const screenshot = `${screenshotDir}/quality-${width}.png`;
+        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'quality', width, scenario: 'design', screenshot });
+        evidence.stage = 'quality-empty';
+        await page.goto(origin + '/quality?scenario=empty', { waitUntil: 'domcontentloaded' });
+        await page.locator('.q-panel').getByText('部署或 Redis 重启后尚无检查记录，下次检查在 :00/:15/:30/:45', { exact: true }).waitFor();
+        await page.getByText('采集事件统计暂不可用（统计超时）', { exact: true }).waitFor();
+        await paint(page);
+        const emptyScreenshot = `${screenshotDir}/quality-empty-${width}.png`;
+        await page.screenshot({ path: emptyScreenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'quality', width, scenario: 'empty', screenshot: emptyScreenshot });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

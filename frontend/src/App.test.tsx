@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import MockAdapter from "axios-mock-adapter";
 import App from "./App";
+import qualityFixture from "../e2e/fixtures/quality-overview.json";
 import pipelineFixture from "../e2e/fixtures/pipeline.json";
 import { http } from "./api";
 import { authHttp } from "./auth";
@@ -21,7 +22,6 @@ vi.mock("./market", () => ({
     },
   }),
 }));
-vi.mock("@ant-design/charts", () => ({ Bar: () => <div>质量统计图</div> }));
 let viewportWidth = 1440;
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -86,6 +86,7 @@ it("redirects anonymous protected routes to login without requesting session", a
 it("restores a session and clears the token after logout", async () => {
   authMock.onPost("/auth/jwt/logout").reply(204);
   const mock = new MockAdapter(http);
+  mock.onGet("/quality/overview").reply(200, qualityFixture);
   mock.onGet("/status/pipeline").reply(200, pipelineFixture);
   mock.onGet("/status").reply(200, {
     collection: {}, redis: {}, database: {}, quality_score: 100,
@@ -122,14 +123,15 @@ it.each([
   [
     "/quality",
     "数据质量",
-    "/quality/summary",
-    { by_symbol: {}, by_issue_type: {} },
+    "/quality/overview",
+    qualityFixture,
   ],
 ])(
   "renders route %s with API contract fixtures",
   async (path, heading, endpoint, response) => {
     const mock = new MockAdapter(http);
-  mock.onGet("/status/pipeline").reply(200, pipelineFixture);
+    mock.onGet("/quality/overview").reply(200, qualityFixture);
+    mock.onGet("/status/pipeline").reply(200, pipelineFixture);
     mock.onGet(endpoint).reply(200, response);
     mock.onGet("/quality/logs").reply(200, { items: [], total: 0 });
     const client = new QueryClient({
@@ -180,6 +182,7 @@ it.each(["/login", "/quality?window=24h"])("completes fresh login from %s and op
     { username: "admin", expires_at: Math.floor(Date.now() / 1000) + 3600 },
   ]);
   const mock = new MockAdapter(http);
+  mock.onGet("/quality/overview").reply(200, qualityFixture);
   mock.onGet("/status/pipeline").reply(200, pipelineFixture);
   mock.onGet("/status").reply(200, { collection: {}, redis: {}, database: {}, quality_score: 100 });
   mock.onGet("/quality/summary").reply(200, { by_symbol: {}, by_issue_type: {} });
@@ -273,6 +276,7 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
 it('places mobile navigation and account in a drawer and closes it after navigation', async () => {
   viewportWidth = 390;
   const mock = new MockAdapter(http);
+  mock.onGet("/quality/overview").reply(200, qualityFixture);
   mock.onGet("/status/pipeline").reply(200, pipelineFixture);
   mock.onGet('/quality/summary').reply(200, {by_symbol:{},by_issue_type:{}});
   mock.onGet('/quality/logs').reply(200, {items:[],total:0});

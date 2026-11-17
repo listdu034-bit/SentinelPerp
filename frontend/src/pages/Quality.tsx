@@ -1,24 +1,23 @@
-import {useState} from 'react';
-import {Bar} from '@ant-design/charts';
-import {Empty,Grid,Select,Skeleton,Table} from 'antd';
-import ContractName from '../components/ContractName';
-import {useQualityLogs,useQualitySummary} from '../api';
-import QueryNotice from '../components/QueryNotice';
-import StatusTag from '../components/StatusTag';
-import {clockTime,shortTime} from '../format';
-import {dataTypeLabel,issueLabel} from '../labels';
-import {color} from '../colors';
-import type {QualityLogResponse} from '../types';
-export default function Quality() {
-  const mobile=Grid.useBreakpoint().md===false;
-  const [pagination,setPagination]=useState({page:1,size:20});
-  const [severity,setSeverity]=useState<string>();
-  const logs=useQualityLogs(pagination.page,pagination.size,severity), summary=useQualitySummary();
-  return <><QueryNotice query={summary}/><div className="quality-grid">{(['by_symbol','by_issue_type'] as const).map(key=>{
-    const data=Object.entries(summary.data?.[key]||{}).map(([name,count])=>({name:key==='by_issue_type'?issueLabel(name):name,count})).sort((a,b)=>b.count-a.count);
-    return <section className="panel" key={key}><h2 className="panel-heading">{key==='by_symbol'?'按合约统计':'按问题类型统计'} · 全部历史</h2><div className="panel-body">{summary.isPending?<Skeleton active/>:data.length?<Bar theme="dark" data={data} xField="name" yField="count" height={Math.max(180,data.length*24)} style={{fill:color('accent'),maxWidth:10}} axis={{x:{title:false,labelFill:color('tx-2'),labelAutoRotate:false},y:{title:false,labelFill:color('tx-2'),gridStroke:color('line')}}} tooltip={{title:'name',items:[{channel:'y',name:'事件数量'}]}}/>:<Empty description="暂无质量事件，采集后可在此查看统计"/>}</div></section>;
-  })}</div><section className="panel"><div className="panel-toolbar"><h2>质量事件日志</h2><Select className="severity-filter" aria-label="严重程度" value={severity} placeholder="全部级别" allowClear options={[{value:'warning',label:'警告'},{value:'error',label:'错误'}]} onChange={value=>{setSeverity(value);setPagination(p=>({...p,page:1}));}}/></div>
-  <QueryNotice query={logs}/>{logs.isPending?<Skeleton active/>:<Table<QualityLogResponse> className="mobile-key-table" size="small" rowKey="event_id" dataSource={logs.data?.items||[]} scroll={mobile?undefined:{x:680}} tableLayout={mobile?'fixed':'auto'} pagination={{hideOnSinglePage:true,current:pagination.page,pageSize:pagination.size,total:logs.data?.total||0,showSizeChanger:true,onChange:(page,size)=>setPagination({page,size})}} locale={{emptyText:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选下没有质量事件，可调整级别或稍后刷新"/>}} expandable={{columnWidth:mobile?24:undefined,expandedRowRender:record=><><p className="event-details">时间：{shortTime(record.time,true)}（本地） · 合约：{record.symbol} · 数据类型：{dataTypeLabel(record.data_type)}</p><pre className="event-details">{JSON.stringify(record.details,null,2)}</pre></>}} columns={[
-    {title:'时间（本地）',dataIndex:'time',width:mobile?72:undefined,render:value=>mobile?clockTime(value):shortTime(value,true)}, {title:'合约',dataIndex:'symbol',width:mobile?52:undefined,render:symbol=><ContractName symbol={symbol} compactOnMobile/>}, {title:'数据类型',dataIndex:'data_type',responsive:['md'],render:dataTypeLabel}, {title:'问题类型',dataIndex:'issue_type',render:issueLabel}, {title:'级别',dataIndex:'severity',width:mobile?66:undefined,render:value=><StatusTag value={value}/>},
-  ]}/>}</section></>;
+import { useQualityOverview, usePipelineStatus, errorMessage } from '../api';
+import { clockTime } from '../format';
+import { boardLayoutForWidth, useContainerWidth } from '../signal/layout';
+import { healthWords } from '../signal/pipeline';
+import { qualityVerdict } from '../signal/quality';
+import { EventsPanel, IntegrityPanel, QueuePanel } from '../signal/QualityPanels';
+import QualityLogs from '../signal/QualityLogs';
+import '../signal/tokens.css';
+import '../signal/signal.css';
+import '../signal/quality.css';
+
+export default function Quality(){
+  const {containerRef,width}=useContainerWidth(),query=useQualityOverview(),pipeline=usePipelineStatus();
+  const layout=width===null?'measuring':boardLayoutForWidth(width),phone=layout==='phone',data=query.data,now=Date.now();
+  const verdict=qualityVerdict(data,now),failureCount=Object.keys(data?.integrity.latest?.failures??{}).length;
+  return <div className={'sg q-page q-'+layout} data-layout={layout} ref={containerRef}>
+    <div className="q-heading"><div><h1>数据质量</h1><p>{phone?'':'完整性检查与最终分钟结果 · '}最近检查 {data?.integrity.latest?clockTime(data.integrity.latest.time).slice(0,5):'—'} · 快照 {data?clockTime(data.time):'—'}{phone?'':'（本地时间）· 每 30 秒刷新'}</p></div><div className={'q-verdict q-'+verdict.level} role="status" title={verdict.reasons.join(' · ')}><i/><b>{healthWords[verdict.level]}</b><span>{phone&&verdict.level==='bad'&&failureCount>0?`${failureCount} 项检查发现问题`:verdict.reasons.join(' · ')}</span></div></div>
+    {query.isError&&<div className="sg-panel q-error" role="alert"><p>{errorMessage(query.error)}</p><button className="sg-button" onClick={()=>void query.refetch()}>重试质量统计</button></div>}
+    {query.isPending||width===null?<p className="sg-panel q-unavailable" role="status">加载数据质量…</p>:data?<><div className="q-workspace"><IntegrityPanel data={data} phone={phone} now={now}/><QueuePanel data={data} now={now}/></div><EventsPanel data={data} phone={phone} pipeline={pipeline.isError?undefined:pipeline.data}/></>:!query.isError&&<p className="q-unavailable">质量统计暂不可用</p>}
+    {width!==null&&<QualityLogs phone={phone} groups={data?.events?.groups??[]}/>}
+    <p className="q-footnote">完整性检查直接核对原始表与最终分钟行，发现问题即为异常；检查超时表示该检查本轮没有结果，不等于通过。采集事件是过程提示，是否影响结果以“最终行非有效”为准。</p>
+  </div>;
 }
