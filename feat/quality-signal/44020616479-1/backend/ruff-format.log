@@ -1,0 +1,16 @@
+unformatted: File would be reformatted
+  --> backend/features/quality_state.py:11:54
+   |
+10 |     "basis": (
+   -         "SELECT count(*) AS rows,min(time) AS oldest "
+   -         "FROM basis_feature_invalidations"
+11 +         "SELECT count(*) AS rows,min(time) AS oldest FROM basis_feature_invalidations"
+12 |     ),
+13 |     "cvd": (
+   -         "SELECT count(*) AS rows,min(day) AS oldest_day "
+   -         "FROM feature_cvd_invalidations"
+14 +         "SELECT count(*) AS rows,min(day) AS oldest_day FROM feature_cvd_invalidations"
+15 |     ),
+   |
+
+1 file would be reformatted, 166 files already formatted
