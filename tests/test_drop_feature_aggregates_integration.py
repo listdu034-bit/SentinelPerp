@@ -167,17 +167,31 @@ async def test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schem
         assert policies(restored, restored_jobs) == policies(before, before_jobs)
         assert len(restored_jobs) == len(before_jobs)
         assert all(restored_jobs[key] == job for key, job in kept_jobs.items())
-        # Simulate interruption after the policy transaction committed. Views
-        # remain, but retrying the whole migration must tolerate missing policies.
+        # Interrupt after each committed intermediate phase, then rerun fully.
         migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
-        await upgraded.execute(migration.split("COMMIT;", 1)[0] + "COMMIT;")
-        assert set(RETIRED).issubset(await aggregates(upgraded))
-        assert await jobs(upgraded) == kept_jobs
-        # WITH NO DATA: historical refresh is manual, not part of the rollback.
-        await apply(upgraded, "migrate_drop_feature_aggregates.sql")
-        await assert_retired(upgraded, set(restored_jobs) - set(kept_jobs))
-        assert await aggregates(upgraded) == kept_views
-        assert await jobs(upgraded) == kept_jobs
+        phases = migration.split("COMMIT;")[:-1]
+        for completed in (1, 2, 3):
+            await apply(upgraded, "rollback_drop_feature_aggregates.sql")
+            phase_jobs = await jobs(upgraded)
+            retiring_ids = set(phase_jobs) - set(kept_jobs)
+            assert len(retiring_ids) == 3
+            prefix = "COMMIT;".join(phases[:completed]) + "COMMIT;"
+            await upgraded.execute(prefix)
+            assert set(RETIRED).issubset(await aggregates(upgraded))
+            if completed < 3:
+                assert await jobs(upgraded) == phase_jobs
+                paused = await upgraded.fetch(
+                    "SELECT job_id,scheduled FROM timescaledb_information.jobs "
+                    "WHERE job_id=ANY($1::integer[])",
+                    list(retiring_ids),
+                )
+                assert len(paused) == 3 and all(not j["scheduled"] for j in paused)
+            else:
+                assert await jobs(upgraded) == kept_jobs
+            await apply(upgraded, "migrate_drop_feature_aggregates.sql")
+            await assert_retired(upgraded, retiring_ids)
+            assert await aggregates(upgraded) == kept_views
+            assert await jobs(upgraded) == kept_jobs
         raw_after = await upgraded.fetchrow("SELECT * FROM market_features_1m")
         assert raw_after == raw_before
         assert await schema_shape(upgraded) == await schema_shape(fresh)
