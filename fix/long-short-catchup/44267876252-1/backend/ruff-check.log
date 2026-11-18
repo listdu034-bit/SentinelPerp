@@ -1,0 +1,19 @@
+F401 [*] `unittest.mock.AsyncMock` imported but unused
+ --> tests/test_long_short_catchup.py:8:27
+  |
+6 | from datetime import datetime, timedelta, timezone
+7 | from types import SimpleNamespace
+8 | from unittest.mock import AsyncMock, Mock
+  |                           ^^^^^^^^^
+9 | from urllib.parse import parse_qs, urlsplit
+  |
+help: Remove unused import: `unittest.mock.AsyncMock`
+  |
+7 | from types import SimpleNamespace
+  - from unittest.mock import AsyncMock, Mock
+8 + from unittest.mock import Mock
+9 | from urllib.parse import parse_qs, urlsplit
+  |
+
+Found 1 error.
+[*] 1 fixable with `--fix`.
