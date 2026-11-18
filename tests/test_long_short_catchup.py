@@ -1,0 +1,280 @@
+"""Virtual-clock catch-up tests; all HTTP and storage are in-memory fakes."""
+
+import asyncio
+import json
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from test_long_short import BTC, MemoryDB, make_rest
+
+from backend.collector import long_short
+from backend.collector.long_short import ENDPOINTS, LongShortCollector, LongShortPacer
+from backend.collector.rest import OkxError, RestClient
+
+BASE = datetime(2026, 11, 18, 4, 15, tzinfo=timezone.utc)
+
+
+class VirtualClock:
+    def __init__(self, base=BASE, offset=60):
+        self.base, self.offset, self.initial = base, offset, offset
+        self.started = asyncio.get_running_loop().time()
+        self.sleeps = []
+
+    def wall(self):
+        return self.base.timestamp() + self.offset
+
+    def mono(self):
+        return self.started + self.offset - self.initial
+
+    async def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.offset += seconds
+        await asyncio.sleep(0)
+
+
+def install_clock(monkeypatch, clock):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock.wall(), tz)
+
+    monkeypatch.setattr(long_short, "datetime", Clock)
+    monkeypatch.setattr(long_short, "time", clock.wall)
+    monkeypatch.setattr(long_short, "monotonic", clock.mono)
+    # Do not replace asyncio.sleep globally: DB/HTTP clients keep their own clocks.
+    proxy = SimpleNamespace(
+        Lock=asyncio.Lock,
+        Queue=asyncio.Queue,
+        TaskGroup=asyncio.TaskGroup,
+        timeout_at=asyncio.timeout_at,
+        sleep=clock.sleep,
+    )
+    monkeypatch.setattr(long_short, "asyncio", proxy)
+
+
+@pytest.fixture
+async def clock(monkeypatch):
+    value = VirtualClock()
+    install_clock(monkeypatch, value)
+    return value
+
+
+def payload(stamp):
+    return [[str(int(stamp.timestamp() * 1000)), "1.5"]]
+
+
+def pair(path):
+    metric = "top_accounts" if "-top-trader?" in path else "all_accounts"
+    return parse_qs(urlsplit(path).query)["instId"][0], metric
+
+
+class HTTPError(Exception):
+    def __init__(self, status):
+        self.status = status
+
+
+@pytest.mark.parametrize(
+    "offset,minutes", [(0, -5), (59, -5), (60, 0), (299, 0), (360, 5)]
+)
+def test_expected_bucket_follows_the_due_round_slot(offset, minutes):
+    assert long_short.round_slot(BASE.timestamp() + offset) == BASE + timedelta(
+        minutes=minutes
+    )
+
+
+async def test_late_bucket_real_receipt_second_batch_and_log(clock, monkeypatch):
+    db, calls = MemoryDB(), Counter()
+    logger = SimpleNamespace(info=Mock(), warning=Mock())
+    monkeypatch.setattr(long_short, "log", logger)
+
+    def respond(path):
+        key = pair(path)
+        calls[key] += 1
+        late = key[1] == "all_accounts" and calls[key] == 1
+        return payload(BASE - timedelta(minutes=5) if late else BASE)
+
+    owner = LongShortCollector(db, make_rest(respond), lambda: {BTC})
+    await owner.round()
+    assert calls == {(BTC, "all_accounts"): 2, (BTC, "top_accounts"): 1}
+    assert db.insert_calls == 2 and len(db.rows) == 3
+    receipt = next(k[-1] for k in db.rows if k[0] == BASE and k[2] == "all_accounts")
+    assert receipt == BASE + timedelta(seconds=150)
+    status = owner.status()
+    assert status["catchup_requests"] == status["catchup_recovered"] == 1
+    assert status["catchup_still_missing"] == 0
+    assert logger.info.call_args.args == ("long_short_round",)
+    assert logger.info.call_args.kwargs == status
+
+
+async def test_up_to_date_pairs_issue_no_catchup_and_do_not_wait(clock):
+    rest = make_rest(lambda path: payload(BASE))
+    owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
+    await owner.round()
+    assert rest.get.await_count == 2 and clock.sleeps == []
+    assert owner.status()["catchup_requests"] == 0
+    assert owner.status()["catchup_recovered"] == 0
+    assert owner.status()["catchup_still_missing"] == 0
+
+
+@pytest.mark.parametrize("failure", [ConnectionError(), HTTPError(503), []])
+async def test_transport_5xx_and_empty_main_pass_are_retried_once(clock, failure):
+    calls = Counter()
+
+    def respond(path):
+        key = pair(path)
+        calls[key] += 1
+        if key[1] == "all_accounts" and calls[key] == 1:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        return payload(BASE)
+
+    owner = LongShortCollector(MemoryDB(), make_rest(respond), lambda: {BTC})
+    await owner.round()
+    assert calls == {(BTC, "all_accounts"): 2, (BTC, "top_accounts"): 1}
+    assert owner.status()["catchup_recovered"] == 1
+    assert owner.status()["failures"] == 1
+
+
+@pytest.mark.parametrize("failure", [HTTPError(429), OkxError("50011"), HTTPError(400)])
+async def test_rate_limit_and_non_retryable_errors_are_never_refetched(clock, failure):
+    def respond(path):
+        raise failure
+
+    rest = make_rest(respond)
+    owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
+    await owner.round()
+    assert rest.get.await_count == 2
+    assert owner.status()["catchup_requests"] == 0 and clock.sleeps == []
+
+
+async def test_one_attempt_per_missing_pair_and_still_missing_counts(clock):
+    rest = make_rest(lambda path: [])
+    owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
+    await owner.round()
+    assert rest.get.await_count == 4
+    assert Counter(pair(call.args[0]) for call in rest.get.call_args_list) == {
+        (BTC, metric): 2 for metric in ENDPOINTS
+    }
+    assert owner.status()["catchup_requests"] == 2
+    assert owner.status()["catchup_recovered"] == 0
+    assert owner.status()["catchup_still_missing"] == 2
+    await owner.round()
+    assert rest.get.await_count == 8
+    assert owner.status()["catchup_requests"] == 4
+    assert owner.status()["catchup_recovered"] == 0
+    assert owner.status()["catchup_still_missing"] == 4
+
+
+async def test_main_overrun_stops_catchup_without_new_requests(clock):
+    def respond(path):
+        clock.offset = 280
+        return payload(BASE - timedelta(minutes=5))
+
+    rest = make_rest(respond)
+    owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
+    await owner.round()
+    assert rest.get.await_count == 2 and owner.status()["catchup_requests"] == 0
+    assert owner.status()["catchup_still_missing"] == 2
+
+
+async def test_no_sleep_when_main_pass_finishes_after_earliest_start(clock):
+    calls = Counter()
+
+    def respond(path):
+        key = pair(path)
+        calls[key] += 1
+        if key[1] == "top_accounts":
+            clock.offset = 200
+        return payload(BASE - timedelta(minutes=5) if calls[key] == 1 else BASE)
+
+    owner = LongShortCollector(MemoryDB(), make_rest(respond), lambda: {BTC})
+    await owner.round()
+    assert clock.sleeps == [0]
+    assert owner.status()["catchup_requests"] == 2
+
+
+async def test_stops_issuing_requests_at_next_slot_minus_twenty_seconds(clock):
+    starts, calls = [], Counter()
+
+    def respond(path):
+        key = pair(path)
+        calls[key] += 1
+        starts.append(clock.offset)
+        if calls[key] == 2:
+            clock.offset = 280
+            return payload(BASE)
+        return payload(BASE - timedelta(minutes=5))
+
+    owner = LongShortCollector(
+        MemoryDB(), make_rest(respond), lambda: {BTC, "ETH-USDT-SWAP"}
+    )
+    await owner.round()
+    assert len(starts) == 5 and all(start < 280 for start in starts)
+    assert owner.status()["catchup_requests"] == 1
+    assert owner.status()["catchup_still_missing"] == 3
+
+
+async def test_same_pacer_honors_main_pass_429_cooldown_for_other_pairs(clock):
+    pacer = LongShortPacer()
+    client = RestClient("https://invalid.local", pacer)
+    calls, starts = Counter(), []
+
+    async def read(address):
+        key = pair(address)
+        calls[key] += 1
+        if key[1] == "top_accounts":
+            clock.offset = 175
+            starts.append((key, clock.offset))
+            raise HTTPError(429)
+        starts.append((key, clock.offset))
+        stamp = BASE - timedelta(minutes=5) if calls[key] == 1 else BASE
+        return json.dumps({"code": "0", "data": payload(stamp)})
+
+    client.http.read = read
+    owner = LongShortCollector(MemoryDB(), client, lambda: {BTC})
+    try:
+        await owner.round()
+        assert calls[(BTC, "top_accounts")] == 1
+        assert starts[-1][1] >= starts[-2][1] + 2
+        assert owner.status()["rate_limits"] == 1
+        assert owner.status()["catchup_recovered"] == 1
+    finally:
+        await client.close()
+
+
+async def test_deadline_cancels_pacer_wait_before_an_http_send(monkeypatch):
+    value = VirtualClock(offset=279.9)
+    install_clock(monkeypatch, value)
+    attempts = 0
+
+    async def acquire(priority):
+        nonlocal attempts
+        attempts += 1
+        if attempts > 2:
+            await asyncio.Event().wait()
+
+    pacer = SimpleNamespace(acquire=acquire, counts=Counter(), backoff=Mock())
+    client = RestClient("https://invalid.local", pacer)
+    reads = 0
+
+    async def read(address):
+        nonlocal reads
+        reads += 1
+        late = pair(address)[1] == "all_accounts"
+        stamp = BASE - timedelta(minutes=5) if late else BASE
+        return json.dumps({"code": "0", "data": payload(stamp)})
+
+    client.http.read = read
+    owner = LongShortCollector(MemoryDB(), client, lambda: {BTC})
+    try:
+        value.started = asyncio.get_running_loop().time()
+        await owner.round()
+        assert attempts == 3 and reads == 2
+        assert owner.status()["catchup_still_missing"] == 1
+    finally:
+        await client.close()

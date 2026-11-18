@@ -31,6 +31,17 @@ STAMP = datetime.fromtimestamp(
 TS = str(int(STAMP.timestamp() * 1000))
 
 
+@pytest.fixture(autouse=True)
+def fixed_round_slot(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return STAMP + timedelta(seconds=60)
+
+    monkeypatch.setattr(long_short, "datetime", Clock)
+    monkeypatch.setattr(long_short, "time", lambda: STAMP.timestamp() + 60)
+
+
 def test_models_defaults_raw_decimal_and_both_endpoints():
     assert Settings(_env_file=None).long_short_enabled
     assert ENDPOINTS["top_accounts"].endswith("account-ratio-contract-top-trader")

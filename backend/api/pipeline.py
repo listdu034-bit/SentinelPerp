@@ -105,7 +105,16 @@ def collector_snapshot(state, ttl):
             ("last_pass_seconds", "skipped_slots", "late_passes", "failures"),
         ),
         long_short=selected_fields(
-            state, "long_short", ("last_round_seconds", "failures", "rate_limits")
+            state,
+            "long_short",
+            (
+                "last_round_seconds",
+                "failures",
+                "rate_limits",
+                "catchup_requests",
+                "catchup_recovered",
+                "catchup_still_missing",
+            ),
         ),
         completeness=selected_fields(
             state,

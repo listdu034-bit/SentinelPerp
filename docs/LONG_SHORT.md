@@ -25,13 +25,13 @@ receipt是网络观测时间，整轮批量提交会更晚；严格数据库可�
 
 long_short_ratios：time TIMESTAMPTZ、symbol TEXT、metric TEXT、period TEXT、ratio NUMERIC、receipt_timestamp TIMESTAMPTZ。PK(time,symbol,metric,period,receipt_timestamp)，metric只允许all_accounts/top_accounts，period当前固定5m，NUMERIC保留响应的十进制值而非float重算。应用与SQL拒绝非有限或不大于0的ratio，不钳值；逐行计ratio/shape/timestamp/future_ts原因，空响应计empty，HTTP/OKX错误保留代码。
 
-Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time DESC)恢复水位索引。一轮结束后，将与近期槽内存缓存末值不同的有效点用UNNEST数组一次INSERT、一个事务写入；全部同值时不发空INSERT。ON CONFLICT DO NOTHING只去重完全相同的五列主键，同槽新receipt下的改值形成新版本。缓存按(time,symbol,metric,period)保存最近取回槽的最后已提交ratio，并在成功提交后才更新，失败不提前抑制重试；无再查询比值。重启缓存为空，以新receipt重复写入同值是无害的新观测，不增加数据库查询。直接通过数据库事务，不经Redis latest、不进live writer队列，也不更新其他来源；仅超过5分钟的迟提交走下文既有feature失效路径，正常提交不产生失效。
+Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time DESC)恢复水位索引。主采与可选补采各自结束后，将与近期槽内存缓存末值不同的有效点用UNNEST数组一次INSERT、一个事务写入；全部同值时不发空INSERT。ON CONFLICT DO NOTHING只去重完全相同的五列主键，同槽新receipt下的改值形成新版本。缓存按(time,symbol,metric,period)保存最近取回槽的最后已提交ratio，并在成功提交后才更新，失败不提前抑制重试；无再查询比值。重启缓存为空，以新receipt重复写入同值是无害的新观测，不增加数据库查询。直接通过数据库事务，不经Redis latest、不进live writer队列，也不更新其他来源；仅超过5分钟的迟提交走下文既有feature失效路径，正常提交不产生失效。
 
 ## 轮次、限速与恢复
 
 启动先立即恢复一轮，其后对齐每个五分钟UTC边界后60秒。探针四个新槽首次看到为ts+7.882至39.454秒，60秒给额外余量；该时刻并不意味着槽已最终定稿，只是采一个当时可见原值。这是15秒轮询下的上界观测，不是固定发布SLA；仍可能有更慢或缺失。轮次若受反压或请求延迟拖过下个槽，串行等当前轮结束后跳到下个未来槽，不补发突发请求。
 
-独立LongShortPacer约4.76/s全局，4个在途worker；每instrument每轮只有两次调用，两metric合并也远低于官方5请求/2秒/IP+Instrument ID。锁内按实际调用前monotonic重设下一时刻，不发补偿突发；50011/429沿现有RestClient触发本pacer共享2秒退避，失败本轮不重试、下一轮再请求。实盘探针在首个限流/IP信号立即退出，不运行产品退避后的后续请求。
+独立LongShortPacer约4.76/s全局，4个在途worker；每instrument主采两次、候选补采至多两次，合计不超过四次调用，低于官方5请求/2秒/IP+Instrument ID。锁内按实际调用前monotonic重设下一时刻，不发补偿突发；50011/429沿现有RestClient触发本pacer共享2秒退避，这些限流失败本轮不重试；transport/HTTP 5xx/empty和迟发布候选允许下文有界补采一次。实盘探针在首个限流/IP信号立即退出，不运行产品退避后的后续请求。
 
 每轮在请求前与最终INSERT前调用既有database.wait_for_background，实时写入反压时暂停历史工作，不阻塞WS的writer队列。状态通过既有collector:status的long_short块提供：rounds、实际插入版本rows、duplicates（缓存同值跳过及主键重复）、requests、failures、failures_by_reason、last_round_seconds、rate_limits。failures是请求/坏行原因事件的总数，不是唯一symbol数；缺失symbol/metric和原因在实盘报告逐轮列出。
 
@@ -152,3 +152,52 @@ scripts/migrate_long_short_features.sql单事务、lock_timeout=2s，仅加六�
 ### Review 1 定稿修订验收
 
 仅增加迟提交失效及共享6/5分钟常量，未改查询、指标、阈值、轮次、限速、迁移或前端。单测覆盖6分钟延迟的精确范围、2分钟及恰好5分钟不标记、过期范围为空，以及同symbol合并成一条语句。一次性DB证明：先生成final且MISSING的分钟，随后延迟插入receipt<=close的观测，产生失效范围，真实M2Runtime.feature_tick处理后仍final且与fresh calculate逐字段一致；失效失败会同时回滚原始INSERT。定向验证9项通过，包含真实runtime与事务回滚证明；全套只运行一次，461 passed、1 failed、零跳过，212.21秒。唯一失败是既有恢复测试在收集时记录STAMP、执行时跨5分钟边界导致请求量断言漂移；固定该用例的时钟后，相关两个单测文件40项全部通过。后端行为未因该测试修正而更改，按本次要求没有重复全套。ruff check、format --check和git diff --check通过。证据在data/long-short-features/review1/；一次性栈和卷已down -v，无生产操作、实盘或提交。
+
+
+## 迟发布桶补采（2026-11-18，代码待 CI 验证）
+
+任务书生产证据：完整 final 行没有缺行，但账户比/大户账户比的 STALE 行增加。
+AAVE 的 04:15 桶在 04:16:02 尚未发布，到下一轮 04:21:02 才取得，导致
+04:20 分钟收盘时只知道 04:10 桶，年龄 660 秒。该证据由任务书提供，本次没有
+生产查询或 OKX 请求，不把本地编写的测试当作实盘结果。
+
+每轮开始固定预期桶为 floor((round_start_epoch−60)/300)×300，即最近一个已到
++60 秒轮询时点的 UTC 槽。两 metric 共用此时槽规则，不依赖少数合约提前发布
+或多数响应刚好滞后的情况；启动时仍立即恢复，不改变绝对五分钟轮询日程。
+主采顺序、4 并发、动态 limit 与 0.21 秒全局 pacer 均保留。
+
+仅将主采中最新有效桶早于预期槽的 pair，以及 transport、HTTP 5xx、empty
+响应列为候选。HTTP 429、OKX 50011 不补采，其他非重试错误或纯坏形状不新增
+重试。主采先通过既有 persist 原子提交；然后在 slot+60+90 秒之后，且主采
+已经结束时，对候选各尝试一次。已更新 pair 不请求，候选为空不等待。
+
+补采复用同一个 RestClient/LongShortPacer，服从其 429/50011 共享退避。
+两种 metric 每个 instrument 一轮最多四次请求（主采两次、补采两次），即使
+两段相接也低于文档中的每 IP+instrument 5 次/2 秒；没有新增独立限速预算。
+到 next_slot−20 秒停止发起补采，同时取消仍在反压、pacer 或 HTTP 中的补采
+任务，不留排队请求越过截止点。已完成响应再用同一个 persist 批量路径提交，
+最多使用剩余 20 秒；若提交超时，事务回滚并沿既有 storage 失败路径上报。
+主采本身的行为和期限保持原样。
+
+receipt_timestamp 仍为每次实际收到响应的 UTC 时间，主采和补采不共用伪造的
+提前 receipt。persist 的重复抑制、版本水位、提交后缓存更新和原子特征失效
+语义不变。ACCOUNT_LS_MAX_AGE_SECONDS 仍为 600；calculator 的 time<=close
+且 receipt<=close 过滤不变，补采不能修复成在 receipt 之前就已知的新观测。
+
+三个累计计数随 collector:status.long_short 与 long_short_round 日志暴露：
+catchup_requests 为进入 RestClient.get 的补采尝试数（包括截止时仍在等 pacer
+的取消尝试）；catchup_recovered 为补采响应含预期槽或更新槽的 pair 数；
+catchup_still_missing 为每轮候选中最终未取得预期槽的 pair 数，含预算未到达
+的候选。取得响应不等同于提交，落库成功仍看 rows，存储失败沿原路径统计。
+/status/pipeline 的后端字段白名单同步放行这三项；旧 collector 对应字段为
+null，不新增前端显示或修改系统状态判定。
+
+新增测试代码覆盖时槽规则、真实 receipt、已有桶跳过、transport/5xx/empty、
+429/50011、不重复补采、共享 pacer 退避、截止与排队取消、累计计数及日志，
+并用 CI 数据库的真实 as-of 查询验证 receipt 前分钟仍 STALE、之后重算 VALID。
+既有单测固定时钟，避免测试运行时间跨槽后误触补采等待。本机按要求没有运行
+任何测试、构建、npm 或 Docker，没有访问生产或 OKX。
+
+无迁移。collector 发布需用户明确批准，在美盘 13:30–21:00 UTC 以外、约每分
+:08–:10 秒重启；当前未部署。若要通过 /status/pipeline 查看新增字段，API 的
+白名单改动也需随正常发布生效，前端无需改动。

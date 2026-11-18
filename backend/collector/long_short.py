@@ -21,6 +21,8 @@ REQUEST_INTERVAL = 0.21  # ~4.76/s globally; each instrument only has two calls/
 CONCURRENCY = 4
 # Probe first publication at ts+8..40s (2026-11-07); allow extra margin.
 POLL_OFFSET_SECONDS = 60
+CATCHUP_DELAY_SECONDS = 90
+CATCHUP_STOP_MARGIN_SECONDS = 20
 BASE_PATH = "/api/v5/rubik/stat/contracts/long-short-account-ratio-contract"
 ENDPOINTS = {"all_accounts": BASE_PATH, "top_accounts": BASE_PATH + "-top-trader"}
 
@@ -29,7 +31,8 @@ class LongShortPacer:
     """Anchor at the HTTP caller, with no task-hop grants or catch-up credits.
 
     OKX documents 5/2s per IP + Instrument ID. Both metrics share this pacer;
-    two calls per instrument per five-minute round leave substantial margin.
+    at most four calls/instrument/round (two main, two catch-up) stay below
+    five even if the end of the main pass meets the start of catch-up.
     """
 
     def __init__(self):
@@ -91,6 +94,12 @@ def parse_rows(payload, symbol, metric, receipt):
     return rows, reasons
 
 
+def round_slot(now):
+    """Most recent scheduled slot due at +60s, including immediate restart rounds."""
+    seconds = int((now - POLL_OFFSET_SECONDS) // PERIOD_SECONDS) * PERIOD_SECONDS
+    return datetime.fromtimestamp(seconds, timezone.utc)
+
+
 class LongShortCollector:
     def __init__(self, database, rest, symbols):
         self.database, self.rest, self.symbols = database, rest, symbols
@@ -98,7 +107,15 @@ class LongShortCollector:
         self.values = {}  # Last committed ratio per recent slot; empty on restart.
         self.known = set()
         self.counts = Counter(
-            rounds=0, rows=0, duplicates=0, failures=0, requests=0, last_round_seconds=0
+            rounds=0,
+            rows=0,
+            duplicates=0,
+            failures=0,
+            requests=0,
+            last_round_seconds=0,
+            catchup_requests=0,
+            catchup_recovered=0,
+            catchup_still_missing=0,
         )
         self.reasons = Counter()
 
@@ -214,69 +231,120 @@ class LongShortCollector:
             self.latest[key] = max(e.time, self.latest.get(key, e.time))
 
     async def round(self):
-        started = monotonic()
+        started, wall_started = monotonic(), time()
+        expected = round_slot(wall_started)
+        slot = expected.timestamp()
+        catchup_at = started + (
+            slot + POLL_OFFSET_SECONDS + CATCHUP_DELAY_SECONDS - wall_started
+        )
+        stop = started + (
+            slot + PERIOD_SECONDS - CATCHUP_STOP_MARGIN_SECONDS - wall_started
+        )
+        missing, recovered = set(), set()
         self.counts["rounds"] += 1
         symbols = sorted(self.symbols())
         # Drop inactive in-memory identities; reactivation reads durable history.
         self.known.intersection_update(symbols)
         self.latest = {k: v for k, v in self.latest.items() if k[0] in self.known}
         self.values = {k: v for k, v in self.values.items() if k[1] in self.known}
-        events = []
         try:
             await self.wait_for_live()
             await self.load_latest(symbols)
-            work = asyncio.Queue()
-            for symbol in symbols:
-                for metric in ENDPOINTS:
-                    work.put_nowait((symbol, metric))
 
-            async def worker():
-                while not work.empty():
-                    symbol, metric = work.get_nowait()
-                    await self.wait_for_live()
-                    limit = self.request_limit(
-                        symbol, metric, datetime.now(timezone.utc)
+            async def fetch_pair(symbol, metric, events, catchup):
+                await self.wait_for_live()
+                if catchup and monotonic() >= stop:
+                    return
+                limit = self.request_limit(symbol, metric, datetime.now(timezone.utc))
+                self.counts["requests"] += 1
+                if catchup:
+                    self.counts["catchup_requests"] += 1
+                try:
+                    data = await self.rest.get(
+                        ENDPOINTS[metric]
+                        + "?"
+                        + urlencode(dict(instId=symbol, period="5m", limit=limit))
                     )
-                    self.counts["requests"] += 1
-                    try:
-                        data = await self.rest.get(
-                            ENDPOINTS[metric]
-                            + "?"
-                            + urlencode(dict(instId=symbol, period="5m", limit=limit))
-                        )
-                    except Exception as error:
-                        reason = (
-                            "http_" + str(error.status)
-                            if getattr(error, "status", None)
-                            else "okx_" + str(error.code)
-                            if getattr(error, "code", None)
-                            else "transport"
-                        )
-                        self.counts["failures"] += 1
-                        self.reasons[reason] += 1
-                        log.warning(
-                            "long_short_request_failed",
-                            symbol=symbol,
-                            metric=metric,
-                            reason=reason,
-                        )
-                        continue  # At most one attempt for each symbol/metric/round.
-                    rows, reasons = parse_rows(
-                        data, symbol, metric, datetime.now(timezone.utc)
+                except Exception as error:
+                    status = getattr(error, "status", None)
+                    code = getattr(error, "code", None)
+                    reason = (
+                        "http_" + str(status)
+                        if status
+                        else "okx_" + str(code)
+                        if code
+                        else "transport"
                     )
-                    if data == []:
-                        reasons["empty"] += 1
-                    self.reasons.update(reasons)
-                    self.counts["failures"] += sum(reasons.values())
-                    events.extend(rows)
+                    self.counts["failures"] += 1
+                    self.reasons[reason] += 1
+                    log.warning(
+                        "long_short_request_failed",
+                        symbol=symbol,
+                        metric=metric,
+                        reason=reason,
+                    )
+                    if not catchup and (
+                        reason == "transport" or status in range(500, 600)
+                    ):
+                        missing.add((symbol, metric))
+                    return  # Never retry 429/50011, or retry a catch-up attempt.
+                rows, reasons = parse_rows(
+                    data, symbol, metric, datetime.now(timezone.utc)
+                )
+                if data == []:
+                    reasons["empty"] += 1
+                self.reasons.update(reasons)
+                self.counts["failures"] += sum(reasons.values())
+                events.extend(rows)
+                latest = max((row.time for row in rows), default=None)
+                if catchup:
+                    if latest is not None and latest >= expected:
+                        recovered.add((symbol, metric))
+                elif data == [] or (latest is not None and latest < expected):
+                    missing.add((symbol, metric))
 
-            async with asyncio.TaskGroup() as tasks:
-                for _ in range(min(CONCURRENCY, work.qsize())):
-                    tasks.create_task(worker())
-            # One batched INSERT/transaction for the round; never Redis latest,
-            # never the live writer queue. Delayed commits share feature invalidations.
+            async def fetch_pass(pairs, events, catchup=False):
+                work = asyncio.Queue()
+                for pair in pairs:
+                    work.put_nowait(pair)
+
+                async def worker():
+                    while not work.empty():
+                        if catchup and monotonic() >= stop:
+                            return
+                        symbol, metric = work.get_nowait()
+                        await fetch_pair(symbol, metric, events, catchup)
+
+                async with asyncio.TaskGroup() as tasks:
+                    for _ in range(min(CONCURRENCY, work.qsize())):
+                        tasks.create_task(worker())
+
+            pairs = [(symbol, metric) for symbol in symbols for metric in ENDPOINTS]
+            events = []
+            await fetch_pass(pairs, events)
+            # Commit the main pass immediately; catch-up uses the same batched path.
+            # Delayed commits still share feature invalidations and real receipts.
             await self.persist(events)
+            if missing and monotonic() < stop:
+                events = []
+                try:
+                    # Includes live-pressure waits, pacing/backoff and HTTP reads.
+                    # Cancellation prevents a pacer waiter sending after the cutoff.
+                    async with asyncio.timeout_at(stop):
+                        await asyncio.sleep(max(0, catchup_at - monotonic()))
+                        catchup_pairs = list(
+                            dict.fromkeys(pair for pair in pairs if pair in missing)
+                        )
+                        await fetch_pass(catchup_pairs, events, catchup=True)
+                except TimeoutError:
+                    pass  # Remaining pairs carry into catchup_still_missing.
+                # Leave 20s after the request cutoff for the existing atomic batch.
+                # If storage cannot finish by the next slot, propagate its timeout.
+                async with asyncio.timeout_at(stop + CATCHUP_STOP_MARGIN_SECONDS):
+                    await self.persist(events)
         finally:
+            self.counts["catchup_recovered"] += len(recovered)
+            self.counts["catchup_still_missing"] += len(missing - recovered)
             self.counts["last_round_seconds"] = monotonic() - started
             log.info("long_short_round", **self.status())
 

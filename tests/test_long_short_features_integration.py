@@ -326,3 +326,79 @@ async def test_delayed_commit_revises_final_through_runtime_and_is_atomic():
         ]:
             await db.pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
         await db.close()
+
+
+async def test_catchup_receipt_only_repairs_minutes_that_can_know_it(monkeypatch):
+    from test_long_short import make_rest
+    from test_long_short_catchup import VirtualClock, install_clock
+
+    from backend.collector import long_short
+    from backend.collector.long_short import LongShortCollector
+    from backend.config.settings import Settings
+    from backend.storage.timescale_client import TimescaleClient
+
+    now = datetime.now(timezone.utc)
+    slot = datetime.fromtimestamp(
+        int((now - timedelta(minutes=15)).timestamp()) // 300 * 300, timezone.utc
+    )
+    clock = VirtualClock(base=slot)
+    install_clock(monkeypatch, clock)
+    settings = Settings(
+        _env_file=None,
+        database_url=os.environ["TEST_DATABASE_URL"],
+        db_pool_min_size=1,
+        db_pool_size=3,
+    )
+    db = TimescaleClient(settings)
+    await db.connect()
+    symbol = "CATCHUP" + uuid4().hex.upper() + "-USDT-SWAP"
+    calc = MarketFeatureCalculator(db.pool)
+    before_receipt = slot + timedelta(minutes=1)  # Close +120s, before receipt.
+    after_receipt = slot + timedelta(minutes=2)  # Close +180s, after receipt.
+    calls = {}
+
+    def respond(path):
+        metric = "top_accounts" if "-top-trader?" in path else "all_accounts"
+        calls[metric] = calls.get(metric, 0) + 1
+        stamp = slot - timedelta(minutes=10) if calls[metric] == 1 else slot
+        return [[str(int(stamp.timestamp() * 1000)), "2.5"]]
+
+    async def before_catchup(seconds):
+        # The main batch is already committed before the catch-up delay.
+        for minute in (before_receipt, after_receipt):
+            result = await calc.calculate(symbol, minute, 1)
+            assert result.account_ls_status == result.top_account_ls_status == "STALE"
+        await clock.sleep(seconds)
+
+    monkeypatch.setattr(long_short.asyncio, "sleep", before_catchup)
+    owner = LongShortCollector(db, make_rest(respond), lambda: {symbol})
+    try:
+        await owner.round()
+        receipts = await db.pool.fetch(
+            "SELECT receipt_timestamp FROM long_short_ratios "
+            "WHERE symbol=$1 AND time=$2 ORDER BY metric",
+            symbol,
+            slot,
+        )
+        assert len(receipts) == 2
+        assert all(
+            row["receipt_timestamp"] == slot + timedelta(seconds=150)
+            for row in receipts
+        )
+        early = await calc.calculate(symbol, before_receipt, 1)
+        late = await calc.calculate(symbol, after_receipt, 1)
+        assert early.account_ls_status == early.top_account_ls_status == "STALE"
+        assert early.account_ls_time == slot - timedelta(minutes=10)
+        assert late.account_ls_status == late.top_account_ls_status == "VALID"
+        assert late.account_ls_time == late.top_account_ls_time == slot
+        assert late.account_ls_ratio == late.top_account_ls_ratio == 2.5
+        assert owner.status()["catchup_recovered"] == 2
+    finally:
+        for table in (
+            "long_short_ratios",
+            "market_features_1m",
+            "feature_invalidations",
+            "feature_invalidations_recent",
+        ):
+            await db.pool.execute(f"DELETE FROM {table} WHERE symbol=$1", symbol)
+        await db.close()

@@ -374,3 +374,11 @@ async def test_warm_tick_budget_cancels_work_and_reports_once(monkeypatch, caplo
     assert cancelled
     assert sum("pipeline_hours_warm_failed" in r.message for r in caplog.records) == 1
     assert sum("duration_seconds=" in r.message for r in caplog.records) == 1
+
+
+def test_collector_snapshot_exposes_catchup_counts_without_frontend_changes():
+    counts = dict(catchup_requests=7, catchup_recovered=5, catchup_still_missing=2)
+    result = pipeline.collector_snapshot({"long_short": counts}, 120000)
+    assert all(result.long_short[key] == value for key, value in counts.items())
+    legacy = pipeline.collector_snapshot({"long_short": {"failures": 1}}, 120000)
+    assert all(legacy.long_short[key] is None for key in counts)
