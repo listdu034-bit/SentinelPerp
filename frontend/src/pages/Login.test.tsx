@@ -78,7 +78,7 @@ it.each([
   ['/quality?window=24h','/quality?window=24h'],
   ['/markets/BTC-USDT-SWAP#chart','/markets/BTC-USDT-SWAP#chart'],
   ['//evil','/status'],['/login','/status'],['/login?next=/quality','/status'],
-  ['\\','/status'],['/markets\evil','/status'],[undefined,'/status'],
+  ['\\','/status'],['/markets\\evil','/status'],[undefined,'/status'],
   [123,'/status'],[{pathname:'/quality'},'/status'],
 ])('keeps the existing logged-in redirect whitelist for %j',async(from,target)=>{
   auth.user={username:'operator',expires_at:2000000000};show(from);
