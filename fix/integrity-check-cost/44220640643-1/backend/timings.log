@@ -1,0 +1,32 @@
+2026-11-18T02:05:19Z START select
+2026-11-18T02:05:19Z END select exit=0 elapsed_ms=39
+2026-11-18T02:07:11Z START start
+2026-11-18T02:07:50Z END start exit=0 elapsed_ms=38802
+2026-11-18T02:07:50Z START initialize
+2026-11-18T02:07:53Z END initialize exit=0 elapsed_ms=3122
+2026-11-18T02:08:52Z START roundtrip
+2026-11-18T02:08:53Z START roundtrip-cvd_invalidation-migrate
+2026-11-18T02:08:53Z END roundtrip-cvd_invalidation-migrate exit=0 elapsed_ms=54
+2026-11-18T02:08:53Z START roundtrip-cvd_invalidation-rollback
+2026-11-18T02:08:54Z END roundtrip-cvd_invalidation-rollback exit=0 elapsed_ms=60
+2026-11-18T02:08:54Z START roundtrip-cvd_invalidation-remigrate
+2026-11-18T02:08:54Z END roundtrip-cvd_invalidation-remigrate exit=0 elapsed_ms=61
+2026-11-18T02:08:55Z START roundtrip-feature_invalidation_recent-migrate
+2026-11-18T02:08:55Z END roundtrip-feature_invalidation_recent-migrate exit=0 elapsed_ms=64
+2026-11-18T02:08:55Z START roundtrip-feature_invalidation_recent-rollback
+2026-11-18T02:08:55Z END roundtrip-feature_invalidation_recent-rollback exit=0 elapsed_ms=79
+2026-11-18T02:08:55Z START roundtrip-feature_invalidation_recent-remigrate
+2026-11-18T02:08:56Z END roundtrip-feature_invalidation_recent-remigrate exit=0 elapsed_ms=59
+2026-11-18T02:08:57Z START roundtrip-feature_status_1h-migrate
+2026-11-18T02:08:57Z END roundtrip-feature_status_1h-migrate exit=0 elapsed_ms=67
+2026-11-18T02:08:57Z START roundtrip-feature_status_1h-backfill
+2026-11-18T02:08:57Z END roundtrip-feature_status_1h-backfill exit=0 elapsed_ms=58
+2026-11-18T02:08:57Z START roundtrip-feature_status_1h-rollback
+2026-11-18T02:08:57Z END roundtrip-feature_status_1h-rollback exit=0 elapsed_ms=65
+2026-11-18T02:08:57Z START roundtrip-feature_status_1h-remigrate
+2026-11-18T02:08:57Z END roundtrip-feature_status_1h-remigrate exit=0 elapsed_ms=65
+2026-11-18T02:08:57Z END roundtrip exit=0 elapsed_ms=5575
+2026-11-18T02:08:57Z START diff
+2026-11-18T02:08:57Z END diff exit=0 elapsed_ms=17
+2026-11-18T02:08:58Z START cleanup
+2026-11-18T02:08:58Z END cleanup exit=0 elapsed_ms=742

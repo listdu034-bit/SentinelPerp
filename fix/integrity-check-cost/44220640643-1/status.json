@@ -1,0 +1,538 @@
+{
+  "commit_sha": "ca8ee396b6d1237ab4af400da7f0d1c6dacfdfac",
+  "ref": "refs/heads/fix/integrity-check-cost",
+  "branch": "fix/integrity-check-cost",
+  "repository": "listdu034-bit/SentinelPerp",
+  "run_id": "44220640643",
+  "attempt": "1",
+  "run_url": "https://github.com/listdu034-bit/SentinelPerp/actions/runs/44220640643/attempts/1",
+  "collected_utc": "2026-11-18T02:09:18.977434+00:00",
+  "jobs": {
+    "backend": {
+      "result": "failure",
+      "steps": {
+        "checkout": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "python": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "prepare": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "select": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "dependencies": {
+          "outcome": "failure",
+          "conclusion": "failure"
+        },
+        "start": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "initialize": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "old_api": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "full": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "heavy": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "migrations": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "ruff_check": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "ruff_format": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "diff": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "cleanup": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "summary": {
+          "outcome": "failure",
+          "conclusion": "failure"
+        },
+        "upload": {
+          "outcome": "success",
+          "conclusion": "success"
+        }
+      },
+      "step_outputs_available": true,
+      "artifact_present": true,
+      "files": [
+        {
+          "path": "cleanup.log",
+          "source_bytes": 77,
+          "bytes": 77,
+          "tail_only": false
+        },
+        {
+          "path": "diff.log",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        },
+        {
+          "path": "environment-reads.json",
+          "source_bytes": 5400,
+          "bytes": 5400,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-db-44220640643-1.log",
+          "source_bytes": 36320,
+          "bytes": 36320,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-redis-44220640643-1.log",
+          "source_bytes": 932,
+          "bytes": 932,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-selection.json",
+          "source_bytes": 1033,
+          "bytes": 1033,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-selectors.txt",
+          "source_bytes": 811,
+          "bytes": 811,
+          "tail_only": false
+        },
+        {
+          "path": "initialize.log",
+          "source_bytes": 33477,
+          "bytes": 33477,
+          "tail_only": false
+        },
+        {
+          "path": "ls-migration-introduction.txt",
+          "source_bytes": 41,
+          "bytes": 41,
+          "tail_only": false
+        },
+        {
+          "path": "ls-old-api-provenance.json",
+          "source_bytes": 168,
+          "bytes": 168,
+          "tail_only": false
+        },
+        {
+          "path": "new-migrations.txt",
+          "source_bytes": 123,
+          "bytes": 123,
+          "tail_only": false
+        },
+        {
+          "path": "old-api-build.log",
+          "source_bytes": 88211,
+          "bytes": 88211,
+          "tail_only": false
+        },
+        {
+          "path": "pip.log",
+          "source_bytes": 11541,
+          "bytes": 11541,
+          "tail_only": false
+        },
+        {
+          "path": "resources.txt",
+          "source_bytes": 180,
+          "bytes": 180,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-cvd_invalidation-migrate.log",
+          "source_bytes": 136,
+          "bytes": 136,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-cvd_invalidation-remigrate.log",
+          "source_bytes": 13,
+          "bytes": 13,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-cvd_invalidation-rollback.log",
+          "source_bytes": 3,
+          "bytes": 3,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_invalidation_recent-migrate.log",
+          "source_bytes": 149,
+          "bytes": 149,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_invalidation_recent-remigrate.log",
+          "source_bytes": 13,
+          "bytes": 13,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_invalidation_recent-rollback.log",
+          "source_bytes": 46,
+          "bytes": 46,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-backfill.log",
+          "source_bytes": 535,
+          "bytes": 535,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-migrate.log",
+          "source_bytes": 135,
+          "bytes": 135,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-remigrate.log",
+          "source_bytes": 135,
+          "bytes": 135,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-rollback.log",
+          "source_bytes": 26,
+          "bytes": 26,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip.log",
+          "source_bytes": 52566,
+          "bytes": 52566,
+          "tail_only": false
+        },
+        {
+          "path": "select.log",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        },
+        {
+          "path": "start.log",
+          "source_bytes": 37525,
+          "bytes": 37525,
+          "tail_only": false
+        },
+        {
+          "path": "summary.md",
+          "source_bytes": 1263,
+          "bytes": 1263,
+          "tail_only": false
+        },
+        {
+          "path": "timings.log",
+          "source_bytes": 2064,
+          "bytes": 2064,
+          "tail_only": false
+        }
+      ]
+    },
+    "frontend": {
+      "result": "success",
+      "steps": {
+        "checkout": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "node": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "python": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "dependencies": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "vitest": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "build": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "browser": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "screenshots": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "summary": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "upload": {
+          "outcome": "success",
+          "conclusion": "success"
+        }
+      },
+      "step_outputs_available": true,
+      "artifact_present": true,
+      "files": [
+        {
+          "path": "browser-install.log",
+          "source_bytes": 17922,
+          "bytes": 17922,
+          "tail_only": false
+        },
+        {
+          "path": "build.log",
+          "source_bytes": 6189,
+          "bytes": 6189,
+          "tail_only": false
+        },
+        {
+          "path": "npm-ci.log",
+          "source_bytes": 392,
+          "bytes": 392,
+          "tail_only": false
+        },
+        {
+          "path": "preview.log",
+          "source_bytes": 77,
+          "bytes": 77,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/diagnostics-1024.json",
+          "source_bytes": 34268,
+          "bytes": 34268,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/diagnostics-1440.json",
+          "source_bytes": 34268,
+          "bytes": 34268,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/diagnostics-390.json",
+          "source_bytes": 33159,
+          "bytes": 33159,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/manifest.json",
+          "source_bytes": 5463,
+          "bytes": 5463,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-1024.png",
+          "source_bytes": 199475,
+          "bytes": 199475,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-1440.png",
+          "source_bytes": 195664,
+          "bytes": 195664,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-390.png",
+          "source_bytes": 144245,
+          "bytes": 144245,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-1024.png",
+          "source_bytes": 449930,
+          "bytes": 449930,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-1440.png",
+          "source_bytes": 437835,
+          "bytes": 437835,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-390.png",
+          "source_bytes": 269492,
+          "bytes": 269492,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-empty-1024.png",
+          "source_bytes": 305132,
+          "bytes": 305132,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-empty-1440.png",
+          "source_bytes": 313336,
+          "bytes": 313336,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-empty-390.png",
+          "source_bytes": 226845,
+          "bytes": 226845,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-1024.png",
+          "source_bytes": 304912,
+          "bytes": 304912,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-1440.png",
+          "source_bytes": 271525,
+          "bytes": 271525,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-390.png",
+          "source_bytes": 91183,
+          "bytes": 91183,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-72h-1024.png",
+          "source_bytes": 82765,
+          "bytes": 82765,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-72h-1440.png",
+          "source_bytes": 77036,
+          "bytes": 77036,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-72h-390.png",
+          "source_bytes": 51375,
+          "bytes": 51375,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/screener-1024.png",
+          "source_bytes": 128589,
+          "bytes": 128589,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/screener-1440.png",
+          "source_bytes": 147165,
+          "bytes": 147165,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/screener-390.png",
+          "source_bytes": 118028,
+          "bytes": 118028,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-1024.png",
+          "source_bytes": 259332,
+          "bytes": 259332,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-1440.png",
+          "source_bytes": 274849,
+          "bytes": 274849,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-390.png",
+          "source_bytes": 105841,
+          "bytes": 105841,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-unavailable-1024.png",
+          "source_bytes": 189281,
+          "bytes": 189281,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-unavailable-1440.png",
+          "source_bytes": 159401,
+          "bytes": 159401,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-unavailable-390.png",
+          "source_bytes": 97961,
+          "bytes": 97961,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots.log",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        },
+        {
+          "path": "summary.md",
+          "source_bytes": 731,
+          "bytes": 731,
+          "tail_only": false
+        },
+        {
+          "path": "vitest.log",
+          "source_bytes": 24835,
+          "bytes": 24835,
+          "tail_only": false
+        },
+        {
+          "path": "vitest.xml",
+          "source_bytes": 63492,
+          "bytes": 63492,
+          "tail_only": false
+        }
+      ]
+    }
+  },
+  "artifact_downloads": {
+    "backend": {
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    "frontend": {
+      "outcome": "success",
+      "conclusion": "success"
+    }
+  }
+}
