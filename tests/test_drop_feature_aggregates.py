@@ -22,8 +22,7 @@ def test_rollback_contains_the_three_complete_legacy_aggregate_definitions():
         assert f"time_bucket(INTERVAL '{interval}', time) AS time, symbol" in block
         assert "FROM market_features_1m" in block
         assert (
-            f"GROUP BY time_bucket(INTERVAL '{interval}', time), symbol "
-            "WITH NO DATA;"
+            f"GROUP BY time_bucket(INTERVAL '{interval}', time), symbol WITH NO DATA;"
         ) in block
         for expression in (
             "first(price_open,time) AS price_open",
