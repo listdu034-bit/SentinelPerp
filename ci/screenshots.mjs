@@ -14,8 +14,8 @@ const token = 'ci-fixture-session';
 const require = createRequire(resolve(process.env.CI_PLAYWRIGHT_DIR, 'package.json'));
 const { chromium } = require('playwright');
 const load = async name => JSON.parse(await readFile(`frontend/e2e/fixtures/${name}.json`, 'utf8'));
-const [profile, rows, minutes, candles] = await Promise.all([
-  load('profile'), load('rolling'), load('minutes'), load('candles'),
+const [profile, rows, minutes, candles, loginFixture] = await Promise.all([
+  load('profile'), load('rolling'), load('minutes'), load('candles'), load('login'),
 ]);
 const expiryDelay = profile.user.expires_at * 1000 - Date.parse(profile.now);
 if (!(expiryDelay > 0 && expiryDelay <= 86400000)) {
@@ -89,7 +89,7 @@ try {
         reducedMotion: 'reduce', serviceWorkers: 'block',
       });
       await context.addInitScript(({ origin, sessionKey, token }) => {
-        if (location.origin === origin) sessionStorage.setItem(sessionKey, token);
+        if (location.origin === origin && location.pathname !== '/login') sessionStorage.setItem(sessionKey, token);
       }, { origin, sessionKey, token });
       await context.routeWebSocket('**/ws/**', socket => {
         // Never connectToServer(): this WebSocket cannot reach an upstream.
@@ -119,7 +119,10 @@ try {
             ? { ...profile.user, expires_at: Date.parse(pipelineFixture.time) / 1000 + 3600 }
             : profile.user);
         }
-        if (path === '/auth/jwt/login') return reply({ access_token: token, token_type: 'bearer' });
+        if (path === '/auth/jwt/login') {
+          if (evidence.stage === 'login-error') return route.fulfill({ status: 401, json: { detail: loginFixture.error } });
+          return reply({ access_token: token, token_type: 'bearer' });
+        }
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
         if (path === '/api/features/cross-section') {
           const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
@@ -180,12 +183,37 @@ try {
       page.on('response', response => evidence.responses.push({ status: response.status(), url: response.url() }));
       page.on('requestfailed', request => evidence.requestFailures.push({ url: request.url(), error: request.failure()?.errorText }));
       await page.clock.setFixedTime(new Date(profile.now));
+      evidence.stage = 'login-default';
+      await page.goto(origin + '/login', { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: '登录', exact: true }).waitFor();
+      await paint(page);
+      const loginScreenshot = `${screenshotDir}/login-default-${width}.png`;
+      await page.screenshot({ path: loginScreenshot, fullPage: true, animations: 'disabled' });
+      manifest.push({ page: 'login', width, scenario: 'default', screenshot: loginScreenshot });
+      if (await page.locator('[class^="ant-"], [class*=" ant-"]').count()) throw new Error('Ant Design markup remains on login');
+      evidence.stage = 'login-error';
+      await page.getByLabel('用户名', { exact: true }).fill(loginFixture.username);
+      await page.getByLabel('密码', { exact: true }).fill(loginFixture.password);
+      // Native Enter submission must follow the same form path as the button.
+      await page.getByLabel('密码', { exact: true }).press('Enter');
+      await page.getByRole('alert').filter({ hasText: loginFixture.error }).waitFor();
+      // The approved error state has no focused field.
+      await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+      await paint(page);
+      const loginErrorScreenshot = `${screenshotDir}/login-error-${width}.png`;
+      await page.screenshot({ path: loginErrorScreenshot, fullPage: true, animations: 'disabled' });
+      manifest.push({ page: 'login', width, scenario: 'error', screenshot: loginErrorScreenshot });
+      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Login horizontal overflow');
+      const controlHeight = width <= 480 ? 44 : 38;
+      if (await page.locator('.sl-control, .sl-submit').evaluateAll((elements, height) => elements.some(element => element.getBoundingClientRect().height !== height), controlHeight)) throw new Error('Login control height differs from design');
       evidence.stage = 'authentication';
       const [authResponse] = await Promise.all([
         page.waitForResponse(response => new URL(response.url()).pathname === '/users/me'),
-        page.goto(origin + screenerPath, { waitUntil: 'domcontentloaded' }),
+        page.getByRole('button', { name: '登录', exact: true }).click(),
       ]);
       if (authResponse.status() !== 200) throw new Error(`Fixture authentication returned ${authResponse.status()}`);
+      await page.waitForURL(origin + '/status');
+      await page.goto(origin + screenerPath, { waitUntil: 'domcontentloaded' });
       evidence.stage = 'screener';
       // All audited branches use /screener; / is a redirect to /status.
       // Wait for the actual page + fixture row, not a title-only shell marker.

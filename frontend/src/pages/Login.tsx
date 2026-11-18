@@ -1,16 +1,22 @@
-import { useEffect, useState } from "react";
-import { Alert, Button, Card, Form, Input, Typography } from "antd";
-import { LockOutlined, SafetyCertificateOutlined, UserOutlined } from "@ant-design/icons";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
 import { errorMessage } from "../api";
-import StatusTag from '../components/StatusTag';
+import '../signal/tokens.css';
+import '../signal/login.css';
 
 export default function Login() {
   const { user, login } = useAuth();
   const location = useLocation();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [invalid, setInvalid] = useState({ username: false, password: false });
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const pending = useRef(false);
   const from = location.state?.from;
   const target =
     typeof from === "string" && from.startsWith("/") &&
@@ -20,44 +26,55 @@ export default function Login() {
     if (user) console.log("[auth] Redirecting to", target);
   }, [user, target]);
   if (user) return <Navigate to={target} replace />;
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending.current) return;
+    setError("");
+    const errors = { username: username.length === 0, password: password.length === 0 };
+    setInvalid(errors);
+    if (errors.username || errors.password) {
+      (errors.username ? usernameRef : passwordRef).current?.focus();
+      return;
+    }
+    pending.current = true;
+    setSubmitting(true);
+    try {
+      await login(username, password);
+    } catch (cause) {
+      console.log("[auth] Login failed");
+      setError(errorMessage(cause));
+    } finally {
+      pending.current = false;
+      setSubmitting(false);
+    }
+  };
   return (
-    <main className="login-page">
-      <Card className="login-card">
-        <div className="login-heading">
-          <SafetyCertificateOutlined className="login-logo" />
-          <Typography.Title level={2}>SentinelPerp</Typography.Title>
-          <Typography.Paragraph type="secondary">登录您的市场分析工作台</Typography.Paragraph>
-        </div>
-        <Form<{ username: string; password: string }>
-          layout="vertical"
-          size="large"
-          requiredMark={false}
-          onFinish={async ({ username, password }) => {
-            setError("");
-            setSubmitting(true);
-            try {
-              await login(username, password);
-            } catch (cause) {
-              console.log("[auth] Login failed");
-              setError(errorMessage(cause));
-            } finally {
-              setSubmitting(false);
-            }
-          }}
-        >
-          {error && <Alert type="warning" showIcon message={<><StatusTag value="error"/> {error}</>} className="login-error" />}
-          <Form.Item name="username" label="用户名" rules={[{ required: true, message: "请输入用户名" }]}>
-            <Input prefix={<UserOutlined />} autoComplete="username" placeholder="请输入用户名" />
-          </Form.Item>
-          <Form.Item name="password" label="密码" rules={[{ required: true, message: "请输入密码" }]}>
-            <Input.Password prefix={<LockOutlined />} autoComplete="current-password" placeholder="请输入密码" />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" block loading={submitting}>登录工作台</Button>
-        </Form>
-        <Typography.Paragraph type="secondary" className="login-footnote">
-          <LockOutlined /> 仅限授权用户访问
-        </Typography.Paragraph>
-      </Card>
+    <main className="sg sl-page">
+      <section className="sl-panel" aria-labelledby="login-title">
+        <div className="sl-wordmark" aria-label="SENTINEL/PERP">SENTINEL<span>/PERP</span></div>
+        <h1 id="login-title">登录</h1>
+        <p className="sl-subtitle">永续合约市场分析工作台</p>
+        {error && <div className="sl-error" role="alert"><span className="sl-error-marker" aria-hidden="true">!</span><span>{error}</span></div>}
+        <form aria-label="登录表单" onSubmit={submit} noValidate>
+          <div className="sl-field">
+            <label htmlFor="login-username">用户名</label>
+            <div className={'sl-control'+(invalid.username?' sl-invalid':'')}>
+              <input id="login-username" ref={usernameRef} value={username} onChange={event=>{setUsername(event.target.value);setInvalid(current=>({...current,username:false}));}} autoComplete="username" placeholder="请输入用户名" required aria-invalid={invalid.username||undefined} aria-describedby={invalid.username?'login-username-hint':undefined} autoFocus/>
+            </div>
+            {invalid.username && <p className="sl-hint" id="login-username-hint">请输入用户名</p>}
+          </div>
+          <div className="sl-field">
+            <label htmlFor="login-password">密码</label>
+            <div className={'sl-control sl-password'+(invalid.password?' sl-invalid':'')}>
+              <input id="login-password" ref={passwordRef} type={visible?'text':'password'} value={password} onChange={event=>{setPassword(event.target.value);setInvalid(current=>({...current,password:false}));}} autoComplete="current-password" placeholder="请输入密码" required aria-invalid={invalid.password||undefined} aria-describedby={invalid.password?'login-password-hint':undefined}/>
+              <button className="sl-toggle" type="button" aria-pressed={visible} aria-label={visible?'隐藏密码':'显示密码'} onClick={()=>setVisible(current=>!current)}>{visible?'隐藏':'显示'}</button>
+            </div>
+            {invalid.password && <p className="sl-hint" id="login-password-hint">请输入密码</p>}
+          </div>
+          <button className="sl-submit" type="submit" disabled={submitting} aria-busy={submitting}>{submitting&&<span className="sl-spinner" aria-hidden="true"/>}{submitting?'登录中…':'登录'}</button>
+        </form>
+        <div className="sl-footnote">仅限授权用户访问</div>
+      </section>
     </main>
   );
 }

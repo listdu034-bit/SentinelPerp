@@ -79,7 +79,7 @@ function renderRoute(path: string) {
 it("redirects anonymous protected routes to login without requesting session", async () => {
   setToken(null);
   const client = renderRoute("/quality?window=24h");
-  expect(await screen.findByText("登录您的市场分析工作台")).toBeTruthy();
+  expect(await screen.findByText("永续合约市场分析工作台")).toBeTruthy();
   expect(authMock.history.get).toHaveLength(0);
   client.clear();
 });
@@ -95,7 +95,7 @@ it("restores a session and clears the token after logout", async () => {
   expect(await screen.findByText("operator")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "账户 operator" }));
   fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
-  expect(await screen.findByText("登录您的市场分析工作台")).toBeTruthy();
+  expect(await screen.findByText("永续合约市场分析工作台")).toBeTruthy();
   expect(getToken()).toBeNull();
   client.clear();
   mock.restore();
@@ -191,7 +191,7 @@ it.each(["/login", "/quality?window=24h"])("completes fresh login from %s and op
   try {
     fireEvent.change(await screen.findByLabelText("用户名"), { target: { value: "admin" } });
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "test-password" } });
-    fireEvent.click(screen.getByRole("button", { name: "登录工作台" }));
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
     expect(await screen.findByText("admin")).toBeTruthy();
     expect(getToken()).toBe("new-token");
     expect(await screen.findByRole("heading", { name: path === "/login" ? "系统状态" : "数据质量" })).toBeTruthy();
@@ -213,7 +213,7 @@ it.each([
   const client = renderRoute("/login");
   fireEvent.change(await screen.findByLabelText("用户名"), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText("密码"), { target: { value: "test-password" } });
-  fireEvent.click(screen.getByRole("button", { name: "登录工作台" }));
+  fireEvent.click(screen.getByRole("button", { name: "登录" }));
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toContain(message);
   expect(getToken()).toBeNull();
@@ -227,7 +227,7 @@ it("rejects an HTML login response instead of silently staying on login", async 
   const client = renderRoute("/login");
   fireEvent.change(await screen.findByLabelText("用户名"), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText("密码"), { target: { value: "test-password" } });
-  fireEvent.click(screen.getByRole("button", { name: "登录工作台" }));
+  fireEvent.click(screen.getByRole("button", { name: "登录" }));
   expect((await screen.findByRole("alert")).textContent).toContain("登录响应无效");
   expect(getToken()).toBeNull();
   expect(authMock.history.get).toHaveLength(0);
