@@ -5,7 +5,7 @@ import json
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
