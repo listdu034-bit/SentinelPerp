@@ -67,11 +67,25 @@ SELECT view_name FROM timescaledb_information.continuous_aggregates
 WHERE view_schema='public' ORDER BY view_name;
 ```
 
-迁移事务设 lock_timeout=2s，不使用 CASCADE；重复运行安全。若锁超时，先在
-当前会话 ROLLBACK，安排后重试，不延长锁等待。TimescaleDB 的 DROP 会同时
-删除旧物化表及关联刷新策略；CI 集成测试直接检查迁移前记录的任务 ID 消失，
-且其他聚合、其策略和分钟行均不变。新库不创建旧聚合，init_db.sql 原本就没有
-这三者，无需新增 DROP 镜像。新建流程仍为 init_db → migrate_m2 → 后续迁移。
+迁移分为两个独立事务，各设 lock_timeout=2s，不使用 CASCADE，禁止外层
+BEGIN 或 --single-transaction 把它们重新包成一个事务：
+
+1. 第一事务检查 public 下三个连续聚合是否存在，逐一调用
+   remove_continuous_aggregate_policy(..., if_exists => true)，然后 COMMIT。
+   若刷新正在执行，此时等待其作业咨询锁释放，不先持有 DROP 的视图关系锁。
+2. 第一事务提交后，第二事务才 DROP 三个物化视图并 COMMIT，删除旧物化表。
+
+旧实现直接 DROP 会倒置锁顺序：DROP 等作业锁，刷新等 DROP 已持有的关系锁，
+形成死锁。先移除策略并提交可避免该循环。视图或策略已不存在时安全跳过；
+若任何一步失败，先在当前会话 ROLLBACK，再按安排重跑完整脚本，不延长锁
+等待。第一步已提交而第二步失败时，旧视图暂留但停止自动刷新；重跑会跳过
+已移除策略并继续删除。需要撤销时运行回滚脚本恢复策略及缺失视图。
+
+CI 用真实 run_job 在原始表锁后等待，断言迁移等待作业锁时尚未持有 DROP 的
+视图关系锁，随后释放刷新并要求两者成功完成；另覆盖仅第一步提交后的重跑。
+集成测试检查旧任务 ID 消失，其他聚合、其策略和分钟行均不变。新库不创建
+旧聚合，init_db.sql 原本就没有这三者，无需新增 DROP 镜像。新建流程仍为
+init_db → migrate_m2 → 后续迁移。本轮仅写测试代码，没有本机执行结果。
 
 ## 回滚与手动逐日重建
 

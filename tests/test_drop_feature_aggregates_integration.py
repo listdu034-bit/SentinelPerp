@@ -1,5 +1,6 @@
 """CI-only private databases: policy cleanup, rollback and fresh schema parity."""
 
+import asyncio
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -89,6 +90,78 @@ async def assert_retired(db, removed_jobs):
     assert not set(removed_jobs).intersection(await jobs(db))
 
 
+async def migrate_while_refresh_waits(db, job_id):
+    """A real run_job holds its job lock while waiting to read the raw table."""
+    database = await db.fetchval("SELECT current_database()")
+    connections, tasks = [], []
+    try:
+        for _ in range(3):
+            connections.append(await asyncpg.connect(DSN, database=database))
+        blocker, worker, migration = connections
+        await db.execute("SELECT alter_job($1::integer, scheduled => false)", job_id)
+        # Let any immediate first scheduled run finish before running it ourselves.
+        async with asyncio.timeout(10):
+            while await db.fetchval(
+                "SELECT job_status='Running' FROM "
+                "timescaledb_information.job_stats WHERE job_id=$1",
+                job_id,
+            ):
+                await asyncio.sleep(0.01)
+        async with blocker.transaction():
+            await blocker.execute(
+                "LOCK TABLE market_features_1m IN ACCESS EXCLUSIVE MODE"
+            )
+            refresh = asyncio.create_task(
+                worker.execute("CALL run_job($1::integer)", job_id)
+            )
+            tasks.append(refresh)
+            async with asyncio.timeout(10):
+                while not await db.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM pg_locks "
+                    "WHERE pid=$1 AND locktype='relation' AND NOT granted)",
+                    worker.get_server_pid(),
+                ):
+                    if refresh.done():
+                        await refresh
+                        raise AssertionError("Refresh did not wait for the raw table")
+                    await asyncio.sleep(0.01)
+            retiring = asyncio.create_task(
+                apply(migration, "migrate_drop_feature_aggregates.sql")
+            )
+            tasks.append(retiring)
+            # Release the raw lock before the migration's two-second lock timeout.
+            async with asyncio.timeout(1):
+                while not await db.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM pg_locks "
+                    "WHERE pid=$1 AND locktype='advisory' AND NOT granted)",
+                    migration.get_server_pid(),
+                ):
+                    if retiring.done():
+                        await retiring
+                        raise AssertionError(
+                            "Migration did not wait for the running job"
+                        )
+                    await asyncio.sleep(0.01)
+                assert not await db.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM pg_locks l JOIN pg_class c "
+                    "ON c.oid=l.relation WHERE l.pid=$1 AND l.granted "
+                    "AND c.relname=ANY($2::text[]) "
+                    "AND l.mode IN ('ShareLock','AccessExclusiveLock'))",
+                    migration.get_server_pid(),
+                    list(RETIRED),
+                )
+        # The policy drain can now finish; only then can DROP acquire view locks.
+        async with asyncio.timeout(10):
+            await asyncio.gather(refresh, retiring)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for connection in connections:
+            await connection.close()
+
+
 async def test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schema():
     admin = await asyncpg.connect(DSN)
     databases = []
@@ -142,7 +215,17 @@ async def test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schem
             stamp,
         )
         raw_before = await upgraded.fetchrow("SELECT * FROM market_features_1m")
-        await apply(upgraded, "migrate_drop_feature_aggregates.sql")
+        five_minute = before["market_features_5m"]
+        five_minute_table = (
+            five_minute["materialization_hypertable_schema"],
+            five_minute["materialization_hypertable_name"],
+        )
+        five_minute_job = next(
+            key
+            for key, job in removed_jobs.items()
+            if job_table(job) == five_minute_table
+        )
+        await migrate_while_refresh_waits(upgraded, five_minute_job)
         await apply(upgraded, "migrate_drop_feature_aggregates.sql")
         await assert_retired(upgraded, removed_jobs)
         assert await aggregates(upgraded) == kept_views
@@ -167,6 +250,12 @@ async def test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schem
         assert policies(restored, restored_jobs) == policies(before, before_jobs)
         assert len(restored_jobs) == len(before_jobs)
         assert all(restored_jobs[key] == job for key, job in kept_jobs.items())
+        # Simulate interruption after the policy transaction committed. Views
+        # remain, but retrying the whole migration must tolerate missing policies.
+        migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
+        await upgraded.execute(migration.split("COMMIT;", 1)[0] + "COMMIT;")
+        assert set(RETIRED).issubset(await aggregates(upgraded))
+        assert await jobs(upgraded) == kept_jobs
         # WITH NO DATA: historical refresh is manual, not part of the rollback.
         await apply(upgraded, "migrate_drop_feature_aggregates.sql")
         await assert_retired(upgraded, set(restored_jobs) - set(kept_jobs))

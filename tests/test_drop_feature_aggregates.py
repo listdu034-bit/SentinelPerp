@@ -65,3 +65,20 @@ def test_drop_is_narrow_and_ci_discovers_its_matching_rollback():
     ci = (ROOT / "ci/backend.sh").read_text()
     assert "scripts/migrate_*.sql" in ci and "rollback_$stem.sql" in ci
     assert (ROOT / "scripts/rollback_drop_feature_aggregates.sql").is_file()
+
+
+def test_policy_removal_commits_before_drop_and_guards_already_absent_views():
+    migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
+    first, second, tail = migration.split("COMMIT;")
+    assert not tail.strip()
+    assert first.count("BEGIN;") == 1 and second.count("BEGIN;") == 1
+    assert "SET LOCAL lock_timeout = '2s';" in first
+    assert "SET LOCAL lock_timeout = '2s';" in second
+    assert "DROP MATERIALIZED VIEW" not in first
+    assert "remove_continuous_aggregate_policy(" in first
+    assert "if_exists => TRUE" in first
+    assert "timescaledb_information.continuous_aggregates" in first
+    assert "ca.view_schema = 'public' AND ca.view_name = target_view" in first
+    for view in RETIRED:
+        assert "'" + view + "'" in first
+    assert "DROP MATERIALIZED VIEW IF EXISTS" in second
