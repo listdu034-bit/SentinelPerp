@@ -1,0 +1,11 @@
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:27: NOTICE:  materialized view "market_features_5m" does not exist, skipping
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:27: NOTICE:  materialized view "market_features_1h" does not exist, skipping
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:27: NOTICE:  materialized view "market_features_1d" does not exist, skipping
+DROP MATERIALIZED VIEW
+COMMIT
