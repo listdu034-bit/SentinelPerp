@@ -227,25 +227,22 @@ async def test_migration_calculation_analysis_cases_vectors_and_opportunities():
             == 0
         )
         await service.close()
-        # Validate continuous aggregates materialize and preserve LAST(CVD).
+        # Fresh/reapplied M2 must not recreate retired status-blind aggregates.
         async with pool.acquire() as db:
-            for view in [
+            await db.execute(
+                (root / "scripts/migrate_drop_feature_aggregates.sql").read_text()
+            )
+            await db.execute(
+                (root / "scripts/migrate_feature_status_1h.sql").read_text()
+            )
+            for view in (
                 "market_features_5m",
                 "market_features_1h",
                 "market_features_1d",
-            ]:
-                await db.execute(
-                    f"CALL refresh_continuous_aggregate('{view}', "
-                    "$1::timestamptz, $2::timestamptz)",
-                    now - timedelta(days=2),
-                    now + timedelta(days=2),
-                )
-                assert (
-                    await db.fetchval(
-                        f"SELECT count(*) FROM {view} WHERE symbol=$1", symbol
-                    )
-                    > 0
-                )
+            ):
+                assert await db.fetchval("SELECT to_regclass($1)::text", view) is None
+            for view in ("market_features_status_1h", "candles_1h", "trades_hourly"):
+                assert await db.fetchval("SELECT to_regclass($1)::text", view)
     finally:
         await pool.execute("DELETE FROM opportunities WHERE symbol=$1", symbol)
         await pool.execute("DELETE FROM feature_cases WHERE symbol=$1", symbol)

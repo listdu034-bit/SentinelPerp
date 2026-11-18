@@ -75,6 +75,14 @@ use `candles_5m`, `candles_1h`, `candles_1d`. Raw retention is 7 days; aggregate
 retention is 60 days. Continuous aggregates follow the existing refresh policy,
 so the current unfinished or not-yet-refreshed bucket may be absent.
 
+Feature storage is separate: `market_features_1m` retains 60 days. After the
+retirement migration, the only feature aggregate is the status-aware
+`market_features_status_1h` used by cross-section sums, with no retention policy.
+The status-blind `market_features_5m` / `_1h` / `_1d` are retired; no API reads
+them. There is currently no feature archive beyond 60 days. Any future archive
+must include per-source valid-minute counts and aggregate values only from valid
+rows. See [feature aggregate retirement](FEATURE_AGGREGATES.md).
+
 Status is cached for 30 seconds and reports exact retained row counts/latest
 timestamps, Redis keys/memory, hypertable sizes including chunks, DB connection
 count, and a 24h quality score. Score is

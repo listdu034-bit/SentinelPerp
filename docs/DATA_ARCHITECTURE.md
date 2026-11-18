@@ -98,7 +98,7 @@
 
 **先定清单和规范，再定存储时间；当前策略待清单和规范落实后复核。** 新表必须有理由，优先给现有表补字段。Instruments版本持久化仍待实现；多空账户比单表已实现、已部署（5512582），是新增原始表的明确例外。
 
-- **已实现（现状）：** 八张原始表（七张市场表加 quality_logs）保留 7 天、按 1 天分块；P0 汇总独立从明细计算并保留 60 天；market_features_1m 保留 60 天，5m/1h/1d 特征聚合永久保留。这里“聚合永久”仅指特征聚合，不代表所有 K 线或 P0 汇总永久保留（`scripts/init_db.sql`、`scripts/migrate_m2.sql`）。
+- **已实现（现状）：** 八张原始表（七张市场表加 quality_logs）保留 7 天、按 1 天分块；P0 汇总独立从明细计算并保留 60 天；`market_features_1m` 保留 60 天；迁移后唯一特征聚合是截面使用的状态感知 `market_features_status_1h`，无 retention policy。目前没有超过 60 天的特征归档；未来归档必须包含各来源有效分钟计数，且只对有效行计算数值（见 `docs/FEATURE_AGGREGATES.md`）。K 线和 P0 汇总仍保留 60 天（`scripts/init_db.sql`、`scripts/migrate_m2.sql`）。
 - **已实现：** 后台按缺口回填最近 7 天已确认 1m K 线，持续修复 K 线和成交缺口，不是回填 60 天。K 线聚合自动刷新最近 6 天，最早一天回填不保证自动进入聚合。trade_repaired_minutes 为修复元数据，不是市场数据源。
 - **已实现：** Mark/Index 每分钟两次批量 REST（mark-price?instType=SWAP、index-tickers?quoteCcy=USDT），不增加 WS 频道。
 - **已实现（相关运行栈）：** Python 3.12、LangChain 1.x、Ant Design；分析任务 asyncio，定时计算 APScheduler，Claude 协议经 httpx。历史容量、工期与示例不构成当前验收保证，部署入口见 [README](../README.md)。

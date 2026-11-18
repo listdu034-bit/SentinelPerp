@@ -27,11 +27,13 @@ docker compose exec -T timescaledb sh -c \
 docker compose up -d api backend
 ```
 
-迁移按事务执行，可重复运行；应用不自动迁移。`market_features_1m` 保留 60 天，
-`market_features_5m`、`market_features_1h`、`market_features_1d` 为永久保留的连续聚合。
-这些旧聚合不感知来源状态，不用于滚动/截面特征语义；本次不修改它们。
-它们各自从 1m 表计算，刷新范围仅覆盖最近 59 天，避免刷新已删除的原始范围而丢失聚合。
-首次部署后如需已有历史特征聚合，可使用 TimescaleDB 的 `refresh_continuous_aggregate`。
+迁移按事务执行，可重复运行；应用不自动迁移。`market_features_1m` 保留 60 天。
+全新库不再创建旧的 `market_features_5m`、`market_features_1h`、`market_features_1d`；
+已有库需执行 `migrate_drop_feature_aggregates.sql` 才会删除它们和刷新任务。
+唯一特征聚合为截面使用的状态感知 `market_features_status_1h`，无 retention policy；
+它不是完整的长期特征归档，目前没有超过 60 天的特征归档。未来归档必须记录各
+来源的有效分钟计数，且仅对有效行计算数值。部署、验证和手动回滚见
+[特征聚合退役](FEATURE_AGGREGATES.md)。本次仅部署迁移，无代码重启。
 
 ## 撤销 oi_direction：部署与回退
 

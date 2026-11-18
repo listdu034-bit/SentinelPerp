@@ -9,7 +9,7 @@
 ## 与实现的主要差异
 
 当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
-原始八张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天，5m/1h/1d 特征聚合永久保留。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+原始八张 P0 表保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天；迁移后唯一特征聚合是截面使用的状态感知 `market_features_status_1h`，无 retention policy。目前没有超过 60 天的特征归档；未来归档必须包含各来源有效分钟计数，且只对有效行计算数值（见 `docs/FEATURE_AGGREGATES.md`）。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
 
 # SentinelPerp 项目开发大纲
 
@@ -343,7 +343,7 @@ CI/CD:
 │                                                              │
 │  保留策略:                                                    │
 │  - 60 天完整保留                                             │
-│  - 超过 60 天聚合为 5m/1h（永久保留）                        │
+│  - 【已取代的旧方案】超过 60 天聚合为 5m/1h（永久保留）      │
 └─────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────┐
@@ -564,8 +564,12 @@ SELECT add_retention_policy('liquidations_daily', INTERVAL '60 days');
 -- 1 分钟特征保留 60 天
 SELECT add_retention_policy('market_features_1m', INTERVAL '60 days');
 
--- 5 分钟/1 小时特征永久保留（不设置保留策略）
--- market_features_5m, market_features_1h 无保留策略
+-- 【已取代的历史方案】5 分钟/1 小时特征永久保留（不设置保留策略）
+-- 旧方案 market_features_5m, market_features_1h 无保留策略，现已退役。
+-- 当前：market_features_1m 保留 60 天；唯一特征聚合
+-- market_features_status_1h 感知来源状态，无 retention policy，用于截面。
+-- 暂无超过 60 天的特征归档，未来须带有效分钟计数且仅聚合有效行。
+-- 退役与回滚参见 docs/FEATURE_AGGREGATES.md。
 
 -- L5: 特征案例库永久保留（不设置保留策略）
 -- feature_cases 无保留策略

@@ -21,6 +21,14 @@ pytestmark = pytest.mark.skipif(
 ROOT = Path(__file__).parents[1]
 
 
+async def retire_legacy_aggregates(db):
+    # These tests intentionally construct 96d24da to keep historical upgrade and
+    # rollback coverage. Current installations retire those views afterwards.
+    await db.execute((ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text())
+    for view in ("market_features_5m", "market_features_1h", "market_features_1d"):
+        assert await db.fetchval("SELECT to_regclass($1)::text", view) is None
+
+
 async def test_source_status_upgrade_main_shape_with_writes_and_lock_timeout():
     dsn = os.environ["TEST_DATABASE_URL"]
     name = "source_upgrade_" + uuid4().hex
@@ -111,6 +119,7 @@ async def test_source_status_upgrade_main_shape_with_writes_and_lock_timeout():
             )
             == 3
         )
+        await retire_legacy_aggregates(setup)
     finally:
         release.set()
         stop.set()
@@ -339,6 +348,7 @@ async def test_rollback_preserves_aggregates_and_real_legacy_select_star_model()
             )
             == 3
         )
+        await retire_legacy_aggregates(db)
     finally:
         stop.set()
         if task:

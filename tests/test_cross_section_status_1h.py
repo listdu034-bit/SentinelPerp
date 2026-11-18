@@ -57,6 +57,10 @@ def test_migration_has_no_materialization_and_init_mirrors_definition():
         )
     ]
     assert definition.strip() in init
+    # Fresh init + M2 + status migration matches the retired upgrade schema.
+    m2 = Path("scripts/migrate_m2.sql").read_text()
+    for view in ("market_features_5m", "market_features_1h", "market_features_1d"):
+        assert view not in init and view not in m2
     assert "timescaledb.materialized_only = true" in definition
     assert "WITH NO DATA" in definition
     assert "refresh_continuous_aggregate(" not in migration
