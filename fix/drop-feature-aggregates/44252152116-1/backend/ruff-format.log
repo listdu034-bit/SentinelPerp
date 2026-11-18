@@ -1,0 +1,11 @@
+unformatted: File would be reformatted
+  --> tests/test_drop_feature_aggregates.py:25:73
+   |
+24 |         assert (
+   -             f"GROUP BY time_bucket(INTERVAL '{interval}', time), symbol "
+   -             "WITH NO DATA;"
+25 +             f"GROUP BY time_bucket(INTERVAL '{interval}', time), symbol WITH NO DATA;"
+26 |         ) in block
+   |
+
+1 file would be reformatted, 172 files already formatted
