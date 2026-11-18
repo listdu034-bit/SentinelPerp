@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { MemoryRouter } from 'react-router-dom';
 import MockAdapter from 'axios-mock-adapter';
 import fixture from '../../e2e/fixtures/pipeline.json';
@@ -104,7 +105,7 @@ it.each([
 it.each([1440,1024])('keeps source column names unwrapped with full titles at %s',async width=>{
   const view=await show(width);
   for(const label of view.container.querySelectorAll('.st-source-name>small'))expect(label.getAttribute('title')).toBe(label.textContent);
-  const css=readFileSync(new URL('../signal/status.css',import.meta.url),'utf8');
+  const css=readFileSync(resolve(__dirname,'../signal/status.css'),'utf8');
   expect(css).toMatch(/grid-template-columns:148px/);
   expect(css).toMatch(/\.st-source-name>small\s*\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
 });
