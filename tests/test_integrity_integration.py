@@ -287,3 +287,69 @@ async def test_delisted_crypto_is_not_a_scope_violation(integrity_db):
     result = await checks.run({symbol}, now=now, scope_symbols={symbol, old})
     assert not result["failures"] and not result["errors"]
     assert await pool.fetchval("SELECT count(*) FROM quality_logs") == 0
+
+
+async def test_scope_count_is_per_table_symbol_pair_and_scope_symbols_are_exempt(
+    integrity_db,
+):
+    pool, checks, symbol, now, start, _ = integrity_db
+    outside = "AAPL-USDT-SWAP"
+    for offset in range(2):
+        stamp = start + timedelta(minutes=offset)
+        await pool.execute(
+            "INSERT INTO mark_index_prices "
+            "(time,symbol,receipt_timestamp,mark_price,mark_timestamp) "
+            "VALUES($1,$2,$1,100,$1)",
+            stamp,
+            outside,
+        )
+        await pool.execute(
+            "INSERT INTO trades "
+            "(time,symbol,receipt_timestamp,trade_id,price,quantity,side) "
+            "VALUES($1,$2,$1,$3,100,1,'buy')",
+            stamp,
+            outside,
+            "scope-" + str(offset),
+        )
+    result = await checks.run({symbol}, now=now)
+    assert not result["errors"]
+    assert set(result["failures"]) == {"outside_crypto_scope"}
+    failure = result["failures"]["outside_crypto_scope"]
+    assert failure["count"] == 2  # Two tables, despite two rows in each table.
+    assert failure["symbols"] == [outside]
+    allowed = await checks.run({symbol}, now=now, scope_symbols={symbol, outside})
+    assert not allowed["errors"] and not allowed["failures"]
+
+
+@pytest.mark.parametrize("band", [15, 30, 240])
+async def test_trade_gap_uses_only_the_configured_half_open_aged_band(
+    integrity_db,
+    band,
+):
+    pool, checks, symbol, now, _, settings = integrity_db
+    checks.settings = settings.model_copy(
+        update={"integrity_trade_gap_band_minutes": band}
+    )
+    end = now.replace(second=0, microsecond=0) - timedelta(hours=2, minutes=2)
+    start = end - timedelta(minutes=band)
+    included = [start, end - timedelta(minutes=1)]
+    excluded = [start - timedelta(minutes=1), end]
+    for stamp in [*included, *excluded]:
+        await pool.execute(
+            "INSERT INTO candles(time,symbol,receipt_timestamp,interval,"
+            "open,high,low,close,volume) VALUES($1,$2,$3,'1m',100,101,99,100,1)",
+            stamp,
+            symbol,
+            now,
+        )
+    result = await checks.run({symbol}, now=now)
+    assert not result["errors"]
+    assert set(result["failures"]) == {"trade_gap_unrepaired"}
+    failure = result["failures"]["trade_gap_unrepaired"]
+    assert failure["count"] == 2 and failure["symbols"] == [symbol]
+    assert failure["start"] == start.isoformat() and failure["end"] == end.isoformat()
+    await pool.execute(
+        "DELETE FROM candles WHERE time=ANY($1::timestamptz[])", included
+    )
+    remaining = await checks.run({symbol}, now=now)
+    assert not remaining["errors"] and not remaining["failures"]

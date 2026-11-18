@@ -80,9 +80,12 @@ SCOPE_TABLES = (
     "mark_index_prices",
     "market_features_1m",
 )
+# OFFSET 0 fences DISTINCT: otherwise ANY is pushed down to every raw row.
+# Measured on 1.5M trades: plain nesting 14.5s, fenced distinct symbols 33ms.
 CHECKS["outside_crypto_scope"] = " UNION ALL ".join(
-    f"SELECT DISTINCT symbol FROM {table} WHERE time >= $1 AND time < $2 "
-    "AND NOT (symbol=ANY($3::text[]))"
+    "SELECT symbol FROM ("
+    f"SELECT DISTINCT symbol FROM {table} WHERE time >= $1 AND time < $2 OFFSET 0"
+    ") d WHERE NOT (symbol=ANY($3::text[]))"
     for table in SCOPE_TABLES
 )
 
@@ -165,11 +168,11 @@ class IntegrityChecks:
                         if name == "trade_gap_unrepaired":
                             # The aging band must precede the two-hour repair window;
                             # searching only inside that window could never find it.
+                            band = timedelta(
+                                minutes=self.settings.integrity_trade_gap_band_minutes
+                            )
                             bounds = (
-                                repair_start
-                                - timedelta(
-                                    hours=self.settings.integrity_lookback_hours
-                                ),
+                                repair_start - band,
                                 repair_start,
                                 *args[2:],
                             )
