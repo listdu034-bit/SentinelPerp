@@ -55,13 +55,45 @@ it('places silence last, explains it, and keeps unknown groups and unavailable i
 it.each([
   [{latency_ms:11043},'延迟 11.0 秒'],[{age_seconds:180},'迟到 3 分钟'],[{silence_seconds:3600},'静默 1.0 小时'],
   [{mark_price:'101',index_price:'100'},'标记 101 / 指数 100 · 100 bps'],[{previous:300,current:120},'早于上一条 3 分钟'],
-  [{missing:12},'ID 跳 12（非丢失证明）'],[{unknown:true},'{"unknown":true}'],[{latency_ms:null},'延迟 —'],
+  [{missing:12},'ID 跳 12（非丢失证明）'],[{unknown:true},'unknown: true'],[{latency_ms:null},'延迟 —'],
 ])('formats detail %j',(details,expected)=>expect(detail({details})).toBe(expected));
-it('bounds fallback JSON and formats the duration boundaries without null zeros',()=>{
+it('bounds fallback text and formats the duration boundaries without null zeros',()=>{
   expect(Array.from(detail({details:{long:'字'.repeat(100)}}))).toHaveLength(60);
   expect(dur(119)).toBe('119.0 秒');expect(dur(120)).toBe('2 分钟');expect(dur(3600)).toBe('1.0 小时');expect(dur(null)).toBe('—');
 });
 it('bounds logs to 24h and forwards filters, paging and normalized contracts',()=>{
   expect(logParams({hide_trade_silence:true,data_type:'trade',symbol:'btc'},2,now)).toMatchObject({data_type:'trade',hide_trade_silence:true,symbol:'BTC-USDT-SWAP',page:2,size:20,start_time:new Date(now-86400000).toISOString(),end_time:new Date(now).toISOString()});
   expect(logParams({hide_trade_silence:false,symbol:'__system__'},1,now).symbol).toBe('__system__');
+});
+
+const integrity=(key:string,details:Record<string,unknown>)=>({data_type:'integrity',issue_type:'integrity_'+key,time:'2026-11-18T03:00:00Z',details});
+it.each([
+  ['missing_candles','缺 1,234 行 K 线'],['trade_gap_unrepaired','1,234 根 K 线成交不足'],
+  ['missing_features','缺 1,234 行特征'],['trade_volume_over','1,234 根 K 线成交超量'],
+  ['bad_ohlc','1,234 根 K 线异常'],['duplicate_liquidations','1,234 组重复清算'],
+  ['outside_crypto_scope','1,234 处（表 × 合约）'],['future','发现 1,234'],
+])('uses the precise integrity unit for %s',(key,text)=>expect(detail(integrity(key,{count:1234}))).toBe(text));
+it.each([[0,''],[1,' · S0'],[2,' · S0、S1'],[4,' · S0、S1 等 4 个'],[20,' · S0、S1 等 ≥20 个']] as const)('summarizes %s contracts',(size,suffix)=>{
+  const symbols=Array.from({length:size},(_,i)=>`S${i}-USDT-SWAP`);
+  expect(detail(integrity('missing_candles',{count:1,symbols}))).toBe('缺 1 行 K 线'+suffix);
+});
+it('uses the check timestamp for queue wait and distinguishes an error from findings',()=>{
+  expect(detail(integrity('oldest_invalidation',{oldest_pending:'2026-11-18T01:30:00Z'}))).toBe('最早标记已等 1.5 小时');
+  expect(detail(integrity('bad_ohlc',{check_error:'TimeoutError'}))).toBe('检查超时 · 本轮无结论');
+  expect(detail(integrity('bad_ohlc',{check_error:'PostgresError'}))).toBe('检查出错 · PostgresError');
+});
+it('explains collector repair failures with local minute and bounded unknown errors',()=>{
+  const row={data_type:'trade',issue_type:'trade_gap_unrepaired',details:{minute:'2026-11-18T02:00:00Z',error:'trade history page limit exceeded (1000 pages)'}};
+  const date=new Date(row.details.minute),local=`${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')} ${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
+  expect(detail(row)).toBe(local+' 无法补拉 · 超过 1000 页上限');
+  row.details.error='字'.repeat(50);expect(detail(row)).toBe(local+' 无法补拉 · '+'字'.repeat(40));
+});
+it('appends suppressed counts and never wraps fallback objects in JSON braces',()=>{
+  expect(detail({details:{latency_ms:1000,suppressed:1234}})).toBe('延迟 1.0 秒 +1,234 限流');
+  expect(detail({details:{future:{count:2},suppressed:0}})).toBe('future: count: 2');
+});
+it('keeps impact unknown when any hourly count is unavailable',()=>{
+  const pipeline=structuredClone(pipelineFixture) as PipelineStatus;
+  pipeline.hours![0].non_valid=null;
+  expect(finalImpact(fresh().events!.groups[0],pipeline)).toBeNull();
 });

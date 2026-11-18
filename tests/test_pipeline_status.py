@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from backend.api import pipeline
 
@@ -183,10 +184,12 @@ async def test_cold_hours_progress_survives_timeout_and_resumes_from_cache():
 
     db.fetch.side_effect = timeout_second
     result = await pipeline.pipeline_status(db, redis, NOW)
-    assert result.degraded and result.hours is None
+    assert result.degraded and len(result.hours) == 24
+    assert result.hours[0].rows == 60
+    assert all(hour.rows is None for hour in result.hours[1:])
     assert result.window_rows == 1
     assert "api:status:pipeline:hour:" + first.isoformat() in redis.values
-    del redis.values[pipeline.CACHE_KEY]  # Whole-response cache expiry, no DB work.
+    assert pipeline.CACHE_KEY not in redis.values
     db.fetch.reset_mock()
     db.fetch.side_effect = fetch
     result = await pipeline.pipeline_status(db, redis, NOW)
@@ -204,13 +207,15 @@ async def test_whole_budget_preserves_completed_parts(monkeypatch):
     fetch = db.fetch.side_effect
 
     async def wait_for_budget(sql, *args, **kwargs):
-        if sql == pipeline.HOUR_SQL:
+        if sql == pipeline.HOUR_SQL and args[0] == LATEST - 22 * pipeline.HOUR:
             await asyncio.Event().wait()
         return await fetch(sql, *args, **kwargs)
 
     db.fetch.side_effect = wait_for_budget
     result = await pipeline.pipeline_status(db, redis, NOW)
-    assert result.degraded and result.hours is None
+    assert result.degraded and len(result.hours) == 24
+    assert result.hours[0].rows == 60
+    assert all(hour.rows is None for hour in result.hours[1:])
     assert result.window_rows == 1 and result.collector is not None
     assert pipeline.CACHE_KEY not in redis.values
 
@@ -244,3 +249,128 @@ async def test_recent_query_timeout_does_not_invent_zero_counts():
     assert result.provisional_rows is result.window_rows is None
     assert result.minutes is result.hours is None
     db.fetch.assert_not_awaited()
+
+
+def test_old_cached_hour_json_and_unknown_placeholders_validate():
+    old = pipeline.hour_snapshot(records(60), LATEST - pipeline.HOUR, 60)
+    restored = pipeline.PipelineHour.model_validate_json(old.model_dump_json())
+    assert restored.rows == 60 and restored.provisional == 0
+    assert restored.non_valid == dict.fromkeys(pipeline.SOURCES, 0)
+    pending = pipeline.PipelineHour(hour=LATEST, expected_rows=1)
+    assert pending.rows is pending.provisional is pending.non_valid is None
+
+
+async def test_warm_refreshes_missing_near_expiry_skips_fresh_and_survives_error():
+    redis = Redis()
+    result = pipeline.PipelineStatusResponse(
+        time=NOW, latest_minute=LATEST, latest_final_minute=FINAL, expected_symbols=1
+    )
+    spans = pipeline.hour_ranges(result)
+    eligible = [span for span in spans if span.cacheable]
+    # Fresh, just at the threshold, and near expiry; the rest are missing.
+    for span in eligible[:3]:
+        redis.values[span.key] = pipeline.hour_snapshot(
+            records(60), span.hour, 60
+        ).model_dump_json()
+    redis.pttl.side_effect = [900001, 900000, 899999]
+    failed_hour = eligible[3].hour
+    successful = []
+    rolled_back = []
+
+    @asynccontextmanager
+    async def transaction():
+        try:
+            yield
+        except TimeoutError:
+            rolled_back.append(failed_hour)
+            raise
+
+    async def fetch(sql, start, end, *, timeout):
+        assert sql == pipeline.HOUR_SQL and timeout == 2
+        assert end == start + pipeline.HOUR
+        if start == failed_hour:
+            raise TimeoutError
+        successful.append(start)
+        return records(60)
+
+    db = SimpleNamespace(
+        fetch=AsyncMock(side_effect=fetch), transaction=Mock(side_effect=transaction)
+    )
+    stats = dict(refreshed=0, skipped=0, failed=0, error=None)
+    await pipeline.warm_hours(db, redis, result, stats)
+    assert stats == dict(
+        refreshed=len(eligible) - 3, skipped=2, failed=1, error="TimeoutError"
+    )
+    assert eligible[2].hour in successful
+    assert eligible[-1].hour in successful  # Continued after the failed query.
+    assert rolled_back == [failed_hour]
+    assert db.transaction.call_count == len(eligible)
+    assert all(span.hour not in successful for span in spans if not span.cacheable)
+    assert all(call.kwargs == {"ex": 3600} for call in redis.set.call_args_list)
+    # The API reads the same eligible keys, without querying those refreshed.
+    redis.set.reset_mock()
+    db.fetch.reset_mock()
+    db.fetch.side_effect = lambda *args, **kwargs: records(60)
+    await pipeline.fill_hours(db, redis, result)
+    queried = [call.args[1] for call in db.fetch.call_args_list]
+    assert queried == [failed_hour, *[s.hour for s in spans if not s.cacheable]]
+
+
+async def test_warm_tick_has_own_lock_connection_and_one_error_summary(caplog):
+    import logging
+
+    from backend.features.runtime import M2Runtime
+
+    db = database()
+    db.fetchval = AsyncMock(return_value=True)
+    db.fetch.side_effect = TimeoutError
+
+    @asynccontextmanager
+    async def transaction():
+        yield
+
+    @asynccontextmanager
+    async def acquire():
+        yield db
+
+    db.transaction = transaction
+    runtime = M2Runtime.__new__(M2Runtime)
+    runtime.pool = SimpleNamespace(acquire=acquire)
+    runtime.redis = Redis()
+    runtime.running = set()
+    runtime.stopping = False
+    with caplog.at_level(logging.INFO):
+        await runtime.pipeline_hours_tick()
+    assert db.fetchval.call_args.args[1] == 420213
+    assert db.fetchrow.call_args.kwargs == {"timeout": 2}
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    summaries = [r.message for r in caplog.records if "refreshed=" in r.message]
+    assert len(summaries) == 1 and "failed=22" in summaries[0]
+    assert not runtime.running
+
+
+async def test_warm_tick_budget_cancels_work_and_reports_once(monkeypatch, caplog):
+    import logging
+
+    from backend.features import runtime as runtime_module
+
+    runtime = runtime_module.M2Runtime.__new__(runtime_module.M2Runtime)
+    runtime.redis = Redis()
+    cancelled = False
+
+    async def blocked(name, callback, *, with_connection):
+        nonlocal cancelled
+        assert name == "pipeline_hours" and with_connection
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled = True
+
+    runtime._job = blocked
+    monkeypatch.setattr(runtime_module, "PIPELINE_HOURS_BUDGET_SECONDS", 0.01)
+    with caplog.at_level(logging.INFO):
+        await runtime.pipeline_hours_tick()
+    assert cancelled
+    assert sum("pipeline_hours_warm_failed" in r.message for r in caplog.records) == 1
+    assert sum("duration_seconds=" in r.message for r in caplog.records) == 1

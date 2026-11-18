@@ -83,7 +83,9 @@ it('sends bounded filters, translates sources and issues, and expands full detai
   expect(view.container.querySelector('.q-log-source')!.textContent).toBe('清算');
   expect(view.container.querySelector('.q-log-issue')!.textContent).toBe('延迟');
   expect(screen.getAllByText('系统').length).toBeGreaterThan(0);
-  fireEvent.click(view.container.querySelector('.q-detail')!);expect(view.container.querySelector('.q-json')!.textContent).toContain('latency_ms');
+  fireEvent.click(view.container.querySelector('.q-detail')!);expect(view.container.querySelector('.q-json')).toBeNull();
+  expect(within(view.container.querySelector('.q-log-expanded') as HTMLElement).getByText('延迟')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'原始 JSON ▸'}));expect(view.container.querySelector('.q-json')!.textContent).toContain('latency_ms');
 });
 it('uses the medium tier without hiding the event meaning',async()=>{
   const view=await show(1024);expect(view.container.querySelector('.q-page')!.getAttribute('data-layout')).toBe('medium');expect(view.container.querySelector('.q-event-meaning')).not.toBeNull();

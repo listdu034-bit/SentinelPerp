@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from backend.api.schemas import (
@@ -168,10 +169,25 @@ def hour_snapshot(rows, hour, expected):
     )
 
 
-async def fill_hours(db, redis, result):
+@dataclass(frozen=True)
+class HourRange:
+    hour: datetime
+    end: datetime
+    expected: int | None
+    cacheable: bool
+
+    @property
+    def key(self):
+        return "api:status:pipeline:hour:" + self.hour.isoformat()
+
+
+def hour_ranges(result):
+    """Shared window and finality rule; current/provisional hours are never cached."""
     latest = result.latest_minute
+    if latest is None:
+        return []
     current = latest.replace(minute=0, second=0, microsecond=0)
-    hours = []
+    ranges = []
     for i in range(24):
         hour = current - (23 - i) * HOUR
         end = min(hour + HOUR, latest + MINUTE)
@@ -185,18 +201,52 @@ async def fill_hours(db, redis, result):
             and hour + HOUR <= result.latest_final_minute
             and hour != current
         )
-        key = "api:status:pipeline:hour:" + hour.isoformat()
-        cached = await redis.get(key) if cacheable else None
-        item = PipelineHour.model_validate_json(cached) if cached else None
-        if item is None or item.provisional != 0:
-            rows = await db.fetch(HOUR_SQL, hour, end, timeout=1)
-            item = hour_snapshot(rows, hour, expected)
-            if cacheable and item.provisional == 0:
-                await redis.set(key, item.model_dump_json(), ex=3600)
-        # Cached raw counts are independent of today's instrument catalog size.
-        item.expected_rows = expected
-        hours.append(item)
-    result.hours = hours
+        ranges.append(HourRange(hour, end, expected, cacheable))
+    return ranges
+
+
+async def load_hour(db, redis, span, *, timeout=1, warm=False):
+    """One SQL/cache path; warm refreshes missing or <15m TTL final hours only."""
+    cached = await redis.get(span.key) if span.cacheable else None
+    item = PipelineHour.model_validate_json(cached) if cached else None
+    refresh = item is None or item.provisional != 0
+    if warm and not refresh:
+        refresh = await redis.pttl(span.key) < 900000
+    written = False
+    if refresh:
+        rows = await db.fetch(HOUR_SQL, span.hour, span.end, timeout=timeout)
+        item = hour_snapshot(rows, span.hour, span.expected)
+        if span.cacheable and item.provisional == 0:
+            await redis.set(span.key, item.model_dump_json(), ex=3600)
+            written = True
+    # Catalog changes must never change the cached raw counts.
+    item.expected_rows = span.expected
+    return item, written
+
+
+async def fill_hours(db, redis, result):
+    spans = hour_ranges(result)
+    result.hours = [
+        PipelineHour(hour=span.hour, expected_rows=span.expected) for span in spans
+    ]
+    for i, span in enumerate(spans):
+        item, _ = await load_hour(db, redis, span)
+        result.hours[i] = item
+
+
+async def warm_hours(db, redis, result, stats):
+    for span in hour_ranges(result):
+        if not span.cacheable:
+            continue
+        try:
+            # _job holds the advisory lock in an outer transaction. Roll back
+            # a failed statement to this savepoint so later hours can still run.
+            async with db.transaction():
+                _, written = await load_hour(db, redis, span, timeout=2, warm=True)
+            stats["refreshed" if written else "skipped"] += 1
+        except Exception as error:
+            stats["failed"] += 1
+            stats["error"] = stats["error"] or type(error).__name__
 
 
 async def pipeline_status(db, redis, now=None):
@@ -255,7 +305,8 @@ async def pipeline_status(db, redis, now=None):
                     await fill_hours(db, redis, result)
                 except TimeoutError:
                     result.degraded = True
-            await redis.set(CACHE_KEY, result.model_dump_json(), ex=30)
+            if not result.degraded:
+                await redis.set(CACHE_KEY, result.model_dump_json(), ex=30)
     except TimeoutError:
         result.degraded = True
     return result

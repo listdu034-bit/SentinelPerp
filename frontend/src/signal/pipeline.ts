@@ -12,7 +12,7 @@ export const pipelineSources = [
 export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
 export type SourceKey=typeof pipelineSources[number]['key'];
 export interface PipelineMinute {time:string;rows:number;non_valid:Record<SourceKey,number>}
-export interface PipelineHour {hour:string;rows:number;expected_rows:number|null;provisional:number;non_valid:Record<SourceKey,number>}
+export interface PipelineHour {hour:string;rows:number|null;expected_rows:number|null;provisional:number|null;non_valid:Record<SourceKey,number>|null}
 export interface PipelineCollector {
   heartbeat_age_seconds:number|null;instruments:number|null;streams:Record<string,number|null>|null;
   write:{paused:boolean|null;pause_count:number|null;queue_size:number|null;queue_capacity:number|null;pending_writes:number|null}|null;

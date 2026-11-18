@@ -10,6 +10,8 @@ from time import monotonic
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from backend.analysis.service import FeatureExtractionService
+from backend.api.pipeline import RECENT_SQL, warm_hours
+from backend.api.schemas import PipelineStatusResponse
 from backend.cases.service import CaseService, EmbeddingService
 from backend.features.calculator import MarketFeatureCalculator
 from backend.features.cvd import refresh_query as cvd_refresh_query
@@ -26,6 +28,7 @@ from backend.storage.collection_floors import CollectionFloors
 
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
+PIPELINE_HOURS_BUDGET_SECONDS = 30
 
 
 class M2Runtime:
@@ -69,7 +72,7 @@ class M2Runtime:
             self.catalog_at = now
             return self.catalog
 
-    async def _job(self, name, callback):
+    async def _job(self, name, callback, *, with_connection=False):
         if self.stopping:
             return
         task = asyncio.current_task()
@@ -83,12 +86,16 @@ class M2Runtime:
                         "features": 420210,
                         "opportunities": 420211,
                         "integrity": 420212,
+                        "pipeline_hours": 420213,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
                     ):
                         return
-                    await callback()
+                    if with_connection:
+                        await callback(db)
+                    else:
+                        await callback()
         finally:
             self.running.discard(task)
 
@@ -575,6 +582,47 @@ class M2Runtime:
 
         await self._job("opportunities", scan)
 
+    async def pipeline_hours_tick(self):
+        began = monotonic()
+        stats = dict(refreshed=0, skipped=0, failed=0, error=None)
+
+        async def warm(db):
+            now = datetime.now(timezone.utc)
+            recent = await db.fetchrow(
+                RECENT_SQL, now - timedelta(minutes=30), now, timeout=2
+            )
+            result = PipelineStatusResponse(
+                time=now,
+                latest_minute=recent["latest_minute"],
+                latest_final_minute=recent["latest_final_minute"],
+            )
+            await warm_hours(db, self.redis, result, stats)
+
+        try:
+            if self.redis is None:
+                return
+            async with asyncio.timeout(PIPELINE_HOURS_BUDGET_SECONDS):
+                # Reuse the advisory-lock connection, avoiding an extra pool slot.
+                await self._job("pipeline_hours", warm, with_connection=True)
+        except Exception as error:
+            stats["failed"] += 1
+            stats["error"] = stats["error"] or type(error).__name__
+        finally:
+            if stats["failed"]:
+                log.warning(
+                    "pipeline_hours_warm_failed failed=%d error_type=%s",
+                    stats["failed"],
+                    stats["error"],
+                )
+            log.info(
+                "pipeline_hours_warm refreshed=%d skipped=%d failed=%d "
+                "duration_seconds=%.3f",
+                stats["refreshed"],
+                stats["skipped"],
+                stats["failed"],
+                monotonic() - began,
+            )
+
     def start(self):
         self.analysis.start()
         if self.settings.m2_scheduler_enabled:
@@ -593,6 +641,21 @@ class M2Runtime:
                     coalesce=True,
                     misfire_grace_time=30,
                 )
+            now = datetime.now(timezone.utc)
+            first_warm = now.replace(second=40, microsecond=0)
+            if first_warm <= now:
+                first_warm += timedelta(minutes=1)
+            self.scheduler.add_job(
+                self.pipeline_hours_tick,
+                "cron",
+                minute="*/5",
+                second=40,
+                id="pipeline_hours",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+                next_run_time=first_warm,
+            )
             self.scheduler.start()
 
     async def close(self):

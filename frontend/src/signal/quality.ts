@@ -1,4 +1,5 @@
 import type { QualityLogResponse } from '../types';
+import { clockTime, shortTime } from '../format';
 import { finiteNumber, type HealthLevel, type PipelineStatus, type SourceKey } from './pipeline';
 
 export const checks = [
@@ -58,7 +59,7 @@ export const sortEventGroups=(groups:EventGroup[])=>[...groups].sort((a,b)=>Numb
 export function finalImpact(group:EventGroup,pipeline?:PipelineStatus){
   const source=sourceMap[group.data_type]?.pipeline;
   if(!source||!pipeline?.hours?.length)return null;
-  const counts=pipeline.hours.map(hour=>hour.non_valid[source]);
+  const counts=pipeline.hours.map(hour=>hour.non_valid?.[source]);
   return counts.every(finiteNumber)?counts.reduce((sum,count)=>sum+count,0):null;
 }
 export type CheckState='pass'|'fail'|'timeout'|'not-run';
@@ -106,22 +107,75 @@ export function dur(value:unknown){
   if(seconds>=120)return roundEven(seconds/60)+' 分钟';
   return seconds.toFixed(1)+' 秒';
 }
-function general(value:number){
+export function general(value:number){
   if(value===0)return '0';
   const exponent=Math.floor(Math.log10(Math.abs(value)));
   if(exponent>=-4&&exponent<6)return Number(value.toPrecision(6)).toString();
   const [mantissa,exp]=value.toExponential(5).split('e');
   return Number(mantissa)+'e'+(Number(exp)>=0?'+':'-')+Math.abs(Number(exp)).toString().padStart(2,'0');
 }
-export function detail(row:Pick<QualityLogResponse,'details'>){
+export type DetailRow=Pick<QualityLogResponse,'details'>&Partial<Pick<QualityLogResponse,'data_type'|'issue_type'|'time'>>;
+const units:Record<string,string>={missing_candles:'缺 {n} 行 K 线',trade_gap_unrepaired:'{n} 根 K 线成交不足',missing_features:'缺 {n} 行特征',trade_volume_over:'{n} 根 K 线成交超量',bad_ohlc:'{n} 根 K 线异常',duplicate_liquidations:'{n} 组重复清算',outside_crypto_scope:'{n} 处（表 × 合约）'};
+export const integrityKey=(row:DetailRow)=>(row.issue_type??'').replace(/^integrity_/, '');
+export const detailSymbols=(d:Record<string,unknown>)=>Array.isArray(d.symbols)?d.symbols.filter((value):value is string=>typeof value==='string'):[];
+export function symbolSummary(symbols:string[]){
+  const head=symbols.slice(0,2).map(symbol=>symbol.split('-')[0]).join('、');
+  return symbols.length>=20?head+' 等 ≥20 个':symbols.length>2?`${head} 等 ${symbols.length} 个`:head;
+}
+export const pageLimit=(error:unknown)=>typeof error==='string'?error.match(/page limit exceeded \((\d+) pages\)/)?.[1]:undefined;
+export function integrityWait(row:DetailRow){
+  const end=Date.parse(row.time??''),start=Date.parse(String(row.details.oldest_pending??''));
+  return Number.isFinite(end)&&Number.isFinite(start)?Math.max(0,(end-start)/1000):null;
+}
+export function integrityQuantity(row:DetailRow){
+  const key=integrityKey(row);
+  if(key==='oldest_invalidation')return '最早标记已等 '+dur(integrityWait(row));
+  const value=numeric(row.details.count),count=value===null?'—':value.toLocaleString('en-US');
+  return (units[key]??'发现 {n}').replace('{n}',count);
+}
+function rawValue(value:unknown):string{
+  if(value===null||value===undefined)return '—';
+  if(Array.isArray(value))return value.map(rawValue).join('、');
+  return typeof value==='object'?Object.entries(value).map(([key,item])=>key+': '+rawValue(item)).join(' · '):String(value);
+}
+function collapsedDetail(row:DetailRow){
   const d=row.details;
+  if(row.data_type==='integrity'){
+    if('check_error' in d)return d.check_error==='TimeoutError'?'检查超时 · 本轮无结论':'检查出错 · '+rawValue(d.check_error);
+    const symbols=symbolSummary(detailSymbols(d));
+    return integrityQuantity(row)+(symbols?' · '+symbols:'');
+  }
+  if(row.data_type==='trade'&&row.issue_type==='trade_gap_unrepaired'){
+    const limit=pageLimit(d.error),why=limit?`超过 ${limit} 页上限`:Array.from(rawValue(d.error)).slice(0,40).join('');
+    return `${shortTime(typeof d.minute==='string'?d.minute:undefined)} 无法补拉 · ${why}`;
+  }
   if('latency_ms' in d){const value=numeric(d.latency_ms);return '延迟 '+dur(value===null?null:value/1000);}
   if('age_seconds' in d)return '迟到 '+dur(d.age_seconds);
   if('silence_seconds' in d)return '静默 '+dur(d.silence_seconds);
   if('mark_price' in d){const mark=numeric(d.mark_price),index=numeric(d.index_price);return `标记 ${mark===null?'—':general(mark)} / 指数 ${index===null?'—':general(index)} · ${mark===null||index===null||index===0?'—':roundEven(Math.abs(mark-index)/index*1e4)} bps`;}
   if('previous' in d){const previous=numeric(d.previous),current=numeric(d.current);return '早于上一条 '+dur(previous===null||current===null?null:previous-current);}
   if('missing' in d)return `ID 跳 ${d.missing??'—'}（非丢失证明）`;
-  return Array.from(JSON.stringify(d)).slice(0,60).join('');
+  return Array.from(Object.entries(d).filter(([key])=>key!=='suppressed').map(([key,value])=>`${key}: ${rawValue(value)}`).join(' · ')).slice(0,60).join('');
+}
+export function detail(row:DetailRow){
+  const suppressed=numeric(row.details.suppressed);
+  return collapsedDetail(row)+(suppressed!==null&&suppressed>0?' +'+suppressed.toLocaleString('en-US')+' 限流':'');
+}
+export const detailLabels:Record<string,string>={latency_ms:'延迟',age_seconds:'迟到',silence_seconds:'静默',suppressed:'同类限流',mark_price:'标记价',index_price:'指数价',missing:'ID 跳号',last_trade_id:'上一 ID',current_trade_id:'当前 ID',aggregate_count:'聚合条数',previous:'上一条时间',current:'本条时间',note:'说明'};
+export function detailValue(key:string,value:unknown){
+  const number=numeric(value);
+  if(key==='latency_ms')return dur(number===null?null:number/1000);
+  if(key==='age_seconds'||key==='silence_seconds')return dur(number);
+  if(key==='previous'||key==='current'){const date=new Date((number??NaN)*1000);return Number.isFinite(date.getTime())?clockTime(date.toISOString())+' 本地':'—';}
+  if((key==='mark_price'||key==='index_price')&&number!==null)return general(number);
+  if(typeof value==='number')return Number.isFinite(value)?general(value):'—';
+  return rawValue(value);
+}
+export function utcDetailTime(value:unknown,withDate=false){
+  const stamp=Date.parse(typeof value==='string'?value:'');
+  if(!Number.isFinite(stamp))return '—';
+  const iso=new Date(stamp).toISOString();
+  return withDate?iso.slice(5,10)+' '+iso.slice(11,16):iso.slice(11,16);
 }
 export interface LogFilters {data_type?:string;issue_type?:string;severity?:string;symbol?:string;hide_trade_silence:boolean}
 export function logParams(filters:LogFilters,page:number,now:number){

@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import MockAdapter from 'axios-mock-adapter';
 import fixture from '../../e2e/fixtures/pipeline.json';
@@ -98,4 +99,17 @@ it.each([
     expect(storage.getByText(formatted)).toBeTruthy();
     expect(storage.queryByText('0.0M 行')).toBeNull();
   });
+});
+
+it.each([1440,1024])('keeps source column names unwrapped with full titles at %s',async width=>{
+  const view=await show(width);
+  for(const label of view.container.querySelectorAll('.st-source-name>small'))expect(label.getAttribute('title')).toBe(label.textContent);
+  const css=readFileSync(new URL('../signal/status.css',import.meta.url),'utf8');
+  expect(css).toMatch(/grid-template-columns:148px/);
+  expect(css).toMatch(/\.st-source-name>small\s*\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+});
+it.each([1440,1024,390])('renders partially unknown hours as dashes at %s',async width=>{
+  data.hours![0]={...data.hours![0],rows:null,provisional:null,non_valid:null};data.degraded=true;
+  const view=await show(width),unknown=view.container.querySelectorAll('.st-heat-cell.st-cell-unknown');
+  expect(unknown.length).toBeGreaterThan(0);for(const cell of unknown)expect(cell.textContent).toBe('—');
 });

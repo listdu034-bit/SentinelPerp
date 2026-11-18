@@ -27,9 +27,9 @@ const hasMarket = /path\s*=\s*["']\/markets\/:symbol["']/.test(appSource);
 const hasRankings = /path\s*=\s*["']\/rankings["']/.test(appSource);
 const rankingRows = hasRankings ? await load('rankings') : [];
 const hasStatus = /path\s*=\s*["']\/status["']/.test(appSource);
-const [pipelineFixture, unavailablePipeline, storageFixture] = hasStatus
-  ? await Promise.all([load('pipeline'), load('pipeline-unavailable'), load('status-storage')])
-  : [null, null, null];
+const [pipelineFixture, unavailablePipeline, storageFixture, partialPipeline] = hasStatus
+  ? await Promise.all([load('pipeline'), load('pipeline-unavailable'), load('status-storage'), load('pipeline-partial')])
+  : [null, null, null, null];
 const hasQuality = /path\s*=\s*["']\/quality["']/.test(appSource);
 const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
   ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
@@ -141,7 +141,7 @@ try {
           const referer = new URL(request.headers().referer || origin);
           if (referer.pathname === '/quality') return reply(qualityPipeline);
           const scenario = referer.searchParams.get('scenario');
-          return reply(scenario === 'unavailable' ? unavailablePipeline : pipelineFixture);
+          return reply(scenario === 'unavailable' ? unavailablePipeline : scenario === 'partial' ? partialPipeline : pipelineFixture);
         }
         if (path === '/api/v1/status') return reply(
           new URL(request.headers().referer || origin).pathname === '/status'
@@ -241,6 +241,19 @@ try {
         const screenshot = `${screenshotDir}/status-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'status', width, scenario: 'design', actual: new URL(page.url()).pathname, screenshot });
+        // Source names must remain single-line without page overflow at all tiers.
+        const sourceLayout = await page.locator('.st-source-name>small').evaluateAll(labels => labels.every(label => {
+          const style = getComputedStyle(label);
+          return style.display === 'none' || (style.whiteSpace === 'nowrap' && !!label.title);
+        }));
+        if (!sourceLayout || await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Status source layout overflow');
+        evidence.stage = 'status-partial';
+        await page.goto(origin + '/status?scenario=partial', { waitUntil: 'domcontentloaded' });
+        await page.locator('.st-heat-cell.st-cell-unknown').filter({ hasText: '—' }).first().waitFor();
+        await paint(page);
+        const partialScreenshot = `${screenshotDir}/status-partial-${width}.png`;
+        await page.screenshot({ path: partialScreenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'status', width, scenario: 'partial', screenshot: partialScreenshot });
         evidence.stage = 'status-unavailable';
         await page.goto(origin + '/status?scenario=unavailable', { waitUntil: 'domcontentloaded' });
         await page.getByText('24 小时统计暂不可用（统计超时）', { exact: true }).waitFor();
@@ -265,6 +278,14 @@ try {
         const screenshot = `${screenshotDir}/quality-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'quality', width, scenario: 'design', screenshot });
+        evidence.stage = 'quality-expanded';
+        await page.getByRole('button', { name: '展开详情 quality-snapshot-5', exact: true }).click();
+        await page.locator('.q-log-expanded').getByText('数量', { exact: true }).waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Quality expanded detail layout overflow');
+        const expandedScreenshot = `${screenshotDir}/quality-expanded-${width}.png`;
+        await page.screenshot({ path: expandedScreenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'quality', width, scenario: 'expanded', screenshot: expandedScreenshot });
         evidence.stage = 'quality-empty';
         await page.goto(origin + '/quality?scenario=empty', { waitUntil: 'domcontentloaded' });
         await page.locator('.q-panel').getByText('部署或 Redis 重启后尚无检查记录，下次检查在 :00/:15/:30/:45', { exact: true }).waitFor();

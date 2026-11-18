@@ -314,11 +314,17 @@ async def test_scheduler_job_registration_and_shutdown():
     runtime = M2Runtime(Pool(Connection()), None, Settings(_env_file=None))
     runtime.start()
     jobs = {job.id: job for job in runtime.scheduler.get_jobs()}
-    assert set(jobs) == {"features", "opportunities", "integrity"}
+    assert set(jobs) == {"features", "opportunities", "integrity", "pipeline_hours"}
     assert jobs["features"].max_instances == 1
     assert jobs["integrity"].max_instances == 1
     assert "*/15" in str(jobs["integrity"].trigger)
     assert "*/5" in str(jobs["opportunities"].trigger)
+    warm = jobs["pipeline_hours"]
+    assert warm.max_instances == 1 and warm.coalesce
+    assert warm.misfire_grace_time == 30
+    assert "*/5" in str(warm.trigger) and "second='40'" in str(warm.trigger)
+    assert warm.next_run_time.second == 40
+    assert 0 < (warm.next_run_time - datetime.now(timezone.utc)).total_seconds() <= 60
     await runtime.close()
 
 

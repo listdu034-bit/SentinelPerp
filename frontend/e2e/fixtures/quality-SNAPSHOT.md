@@ -23,3 +23,13 @@ quality-overview-empty has runs=[], latest=null, events=null, degraded=true, whi
 retaining the known live queue. quality-pipeline is the design snapshot's pipeline,
 separate from the existing status page fixture. The quality screenshot clock and
 auth expiry use this snapshot's time. Three widths: 1440, 1024, 390.
+
+
+2026-11-18 small fixes: the existing `quality-snapshot-5` missing-candles event
+is also captured expanded, with labelled counts, half-open interval and contract
+links; raw JSON remains closed. The screenshot runner checks for page overflow.
+`pipeline-partial.json` derives from `pipeline.json`, retaining the first ten
+completed hours and replacing the remaining counts with null, simulating a
+bounded cold-hour build. CI captures this scenario at 1440, 1024 and 390, in
+addition to the existing complete and unavailable scenarios. No local browser,
+test or build was run for these fixture/script changes.

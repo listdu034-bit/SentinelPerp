@@ -19,7 +19,7 @@ export function SourcePanel({data,phone}:{data:PipelineStatus;phone:boolean}){
         const distribution=data.sources![source.key],nonValid=sourceNonValid(source.key,distribution);
         const entries=Object.entries(distribution??{}).sort(([a],[b])=>(statusOrder.includes(a)?statusOrder.indexOf(a):99)-(statusOrder.includes(b)?statusOrder.indexOf(b):99)||a.localeCompare(b)),total=entries.reduce((sum,[,count])=>sum+count,0);
         return <div className="st-source-row" key={source.key} data-source={source.key}>
-          <div className="st-source-name"><span>{source.name}</span><small>{source.column}</small></div>
+          <div className="st-source-name"><span>{source.name}</span><small title={source.column}>{source.column}</small></div>
           <div className="st-distribution"><div className="st-stack" aria-hidden="true">{entries.map(([status,count])=>{const presentation=statusPresentation(status,source.key);return <span key={status} className={'st-status-'+presentation.className} style={{width:`${total?count/total*100:0}%`}} title={`${presentation.label} ${n(count)}`}/>;})}</div><div className="st-tags">{entries.length?entries.map(([status,count])=>{const presentation=statusPresentation(status,source.key);return <span key={status} className="st-tag"><i aria-hidden="true" className={'st-status-'+presentation.className}/>{presentation.label}<b>{n(count)}</b></span>;}):<span className="st-muted">{distribution?'暂无行':'—'}</span>}</div></div>
           <div className={'st-source-count '+(nonValid!==null&&nonValid>0?'st-warn':'')}><span>非有效 </span>{n(nonValid)}</div>
           <div className="st-strip" role="img" aria-label={`${source.name} 每分钟非有效行`} title={window?`${localClock(window.start)}–${localClock(window.end)} 本地 · ${utcClock(window.start)}–${utcClock(window.end)} UTC`:undefined}>{data.minutes!.map(minute=>{
@@ -38,10 +38,10 @@ export function HeatmapPanel({data,phone,numbers}:{data:PipelineStatus;phone:boo
   return <StatusPanel title={phone?'24 小时':'24 小时 · 每小时非有效行'} className="st-hours" meta={phone?'每小时非有效行':`每格 = 1 小时 × ${n(data.expected_symbols)} 合约 · 数字为行数`}>
     {data.hours===null?<p className="st-unavailable">24 小时统计暂不可用（统计超时）</p>:<><div className="st-heat-scroll"><div className="st-heat" role="table" aria-label="24 小时每小时非有效行"><div className="st-heat-row st-hour-head" role="row"><span/>{data.hours.map((hour,index)=><span key={hour.hour} title={shortTime(hour.hour)}>{!phone||index%6===0?localClock(hour.hour).slice(0,2):''}</span>)}</div>
       {rows.map(([label,key])=><div className="st-heat-row" role="row" key={key}><span role="rowheader">{label}</span>{data.hours!.map(hour=>{
-        const value=key==='missing'?missingRows(hour.expected_rows,hour.rows):key==='provisional'?hour.provisional:hour.non_valid[key];
+        const value=key==='missing'?missingRows(hour.expected_rows,hour.rows):key==='provisional'?hour.provisional:hour.non_valid?.[key]??null;
         const level=healthCell(value,hour.expected_rows,.01,key==='provisional');
         const title=`${shortTime(hour.hour)} 本地 · ${label} ${n(value)}`;
-        return <span role="cell" key={hour.hour} className={'st-heat-cell st-cell-'+level} title={title} aria-label={title}>{numbers&&value!==null&&value>0?n(value):''}</span>;
+        return <span role="cell" key={hour.hour} className={'st-heat-cell st-cell-'+level} title={title} aria-label={title}>{value===null?'—':numbers&&value>0?n(value):''}</span>;
       })}</div>)}
     </div></div><div className="st-heat-legend"><span><i className="st-cell-clean"/>全部有效</span><span><i className="st-cell-warn"/>非有效 &lt; 1%</span><span><i className="st-cell-bad"/>非有效 ≥ 1%</span><span><i className="st-cell-provisional"/>待定（未定稿）</span></div></>}
   </StatusPanel>;

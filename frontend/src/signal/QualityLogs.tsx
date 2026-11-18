@@ -8,6 +8,7 @@ import ContractName from '../components/ContractName';
 import type { Page, QualityLogResponse } from '../types';
 import { checks, detail, issueWords, logIssueName, logParams, sourceMap, sourceName, type EventGroup, type LogFilters } from './quality';
 import { QualityPanel } from './QualityPanels';
+import QualityLogDetails from './QualityLogDetails';
 
 function FilterSelect({label,value,onChange,options}:{label:string;value?:string;onChange:(value:string|undefined)=>void;options:[string,string][]}){
   return <div className="q-filter-field"><span>{label}</span><Select.Root value={value||'__all__'} onValueChange={value=>onChange(value==='__all__'?undefined:value)}><Select.Trigger className="sg-button q-filter" aria-label={label}><Select.Value/><span aria-hidden="true">▾</span></Select.Trigger><Select.Portal><Select.Content className="sg sg-select" position="popper" sideOffset={6}><Select.Viewport><Select.Item className="sg-select-item" value="__all__"><Select.ItemText>全部{label}</Select.ItemText></Select.Item>{options.map(([value,text])=><Select.Item className="sg-select-item" key={value} value={value}><Select.ItemText>{text}</Select.ItemText></Select.Item>)}</Select.Viewport></Select.Content></Select.Portal></Select.Root></div>;
@@ -45,7 +46,7 @@ export default function QualityLogs({phone,groups}:{phone:boolean;groups:EventGr
           <span className="q-log-source">{sourceName(row.data_type)}</span><span className={'q-tag q-log-issue '+(row.severity==='error'?'q-bad':'q-warn')}>{row.data_type==='trade'&&row.issue_type==='staleness'&&'silence_seconds' in row.details?'静默':logIssueName(row.issue_type)}</span>
           <span className={'q-tag q-phone-log-category '+(row.severity==='error'?'q-bad':'q-warn')}>{sourceName(row.data_type)} · {row.data_type==='trade'&&row.issue_type==='staleness'&&'silence_seconds' in row.details?'静默':logIssueName(row.issue_type)}</span>
           <button className="q-detail" aria-expanded={open} aria-label={'展开详情 '+row.event_id} onClick={event=>{event.stopPropagation();setExpanded(open?null:row.event_id);}}>{detail(row)}</button><span className={'q-log-level '+(row.severity==='error'?'q-bad':'q-warn')}>{row.severity==='error'?'错误':'警告'}</span>
-        </div>{open&&<pre className="q-json">{JSON.stringify(row.details,null,2)}</pre>}
+        </div>{open&&<QualityLogDetails row={row}/>}
       </div>;
     })}
     {!query.isPending&&!query.isError&&rows.length===0&&<p className="q-unavailable">当前筛选下没有质量事件</p>}

@@ -97,10 +97,10 @@ class PipelineMinute(BaseModel):
 
 class PipelineHour(BaseModel):
     hour: datetime
-    rows: int
+    rows: int | None = None
     expected_rows: int | None
-    provisional: int
-    non_valid: dict[str, int]
+    provisional: int | None = None
+    non_valid: dict[str, int] | None = None
 
 
 class PipelineCollector(BaseModel):
