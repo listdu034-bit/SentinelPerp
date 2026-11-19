@@ -134,3 +134,19 @@ AZTEC 夹具使用净主动额 $8,115.243、成交额 $369,110.999，比例 +2.2
 已只读对照 run 44501395153 的 390 截图：quality-expanded 与 analysis 同样
 出现 sticky Shell 页头处于长图中段的现象，未修改共享 Shell。
 本轮仍未运行测试、构建、npm、Docker 或截图。
+
+### DeepSeek JSON mode 修正（提示词 v3）
+
+生产观测：2026-11-19 10:30，BLUR 07:45 v2 输入、deepseek-v4-pro、thinking
+关闭且温度 0 时，function_calling 有时没有工具调用，导致结构化结果为 None。
+DeepSeek 解读改用 json_mode，并追加明确的单 JSON 对象格式说明；模板中的
+字面花括号使用双写转义。旧阶段分析仍为 function_calling，OpenAI/Claude
+解读的原有 prompt 与结构化调用方式不变。PROMPT_VERSION=v3，v2 存档不改写。
+
+None 或 Explanation 验证失败（含结构化解析器报错）时，原输入再调用一次；
+最多两次，仍共享原有总超时预算、semaphore 与 owner/lease 围栏。
+网络/服务错误不增加此层重试。日志仅输出固定文案和尝试次数，不输出解析异常、
+模型正文或密钥；两次失败仍仅存通用错误。
+测试代码覆盖 JSON mode、字面花括号、两种其他提供商路径、旧分析默认方法、
+None/无效字典/验证异常/解析异常的一次重试和两次失败、同输入与脱敏、v2/v3 键隔离。
+本机未运行测试、构建、npm、Docker 或提供商调用；部署仅 API，无迁移。

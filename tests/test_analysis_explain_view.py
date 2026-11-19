@@ -60,7 +60,9 @@ def test_zero_and_none_observed_are_not_gaps():
     assert "简体中文" in prompt
 
 
-async def test_v2_has_a_separate_cache_key_and_stores_and_sends_exact_view(monkeypatch):
+async def test_current_prompt_has_a_separate_cache_key_and_stores_exact_view(
+    monkeypatch,
+):
     raw = blur()
     snapshot = AnalysisSnapshot.model_validate(raw)
     monkeypatch.setattr(explain, "build_snapshot", AsyncMock(return_value=snapshot))
@@ -70,20 +72,20 @@ async def test_v2_has_a_separate_cache_key_and_stores_and_sends_exact_view(monke
         fingerprint=raw["fingerprint"],
         status="completed",
         result=output().model_dump(),
-        prompt_version="v1",
+        prompt_version="v2",
     )
     pool = MemoryPool([old])
     provider = AsyncMock(return_value=output())
     owner = explain.ExplanationService(pool, settings(), asyncio.Semaphore(1), provider)
     result = await owner.request(raw["symbol"], snapshot.time)
     await drain(owner)
-    assert explain.PROMPT_VERSION == "v2" and result.id != old["id"]
+    assert explain.PROMPT_VERSION == "v3" and result.id != old["id"]
     stored = pool.rows[result.id]
     expected = model_view(snapshot.model_dump(mode="json"))
     assert stored["input"] == expected
     assert stored["fingerprint"] == old["fingerprint"]
     provider.assert_awaited_once_with(settings().ai_config(), expected, 10)
-    assert pool.rows[old["id"]]["prompt_version"] == "v1"
+    assert pool.rows[old["id"]]["prompt_version"] == "v2"
     await owner.close()
 
 

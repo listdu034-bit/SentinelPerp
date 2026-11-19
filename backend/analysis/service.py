@@ -47,6 +47,7 @@ async def structured_chat(
     *,
     temperature=None,
     deepseek=False,
+    method=None,
 ):
     options = {}
     if temperature is not None:
@@ -63,8 +64,10 @@ async def structured_chat(
             http_async_client=client,
             **options,
         )
-        method = {"method": "function_calling"} if deepseek else {}
-        chain = prompt | model.with_structured_output(schema, **method)
+        if method is None and deepseek:
+            method = "function_calling"
+        structured_options = {"method": method} if method is not None else {}
+        chain = prompt | model.with_structured_output(schema, **structured_options)
         return await chain.ainvoke(inputs)
 
 

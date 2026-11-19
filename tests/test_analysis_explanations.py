@@ -237,7 +237,7 @@ async def test_unique_key_versions_and_concurrent_insert(snapshot_mock, monkeypa
     snapshot_mock.return_value = snapshot().model_copy(update={"fingerprint": "def"})
     await owner.request(SYMBOL, T)
     await drain(owner)
-    monkeypatch.setattr(explain, "PROMPT_VERSION", "v3")
+    monkeypatch.setattr(explain, "PROMPT_VERSION", "v4")
     await owner.request(SYMBOL, T)
     await drain(owner)
     config.ai_config().model = "another-model"
@@ -297,13 +297,22 @@ async def test_constructed_chat_temperature_and_thinking(monkeypatch, provider):
     if provider == "deepseek":
         assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
         model.with_structured_output.assert_called_once_with(
-            explain.Explanation, method="function_calling"
+            explain.Explanation, method="json_mode"
         )
     else:
         assert "extra_body" not in kwargs
         model.with_structured_output.assert_called_once_with(explain.Explanation)
-    assert "请使用简体中文回答" in seen[0].messages[0].content
-    assert explain.PROMPT_VERSION == "v2"
+    system = seen[0].messages[0].content
+    if provider == "deepseek":
+        assert system == explain.DEEPSEEK_PROMPT.format_messages(snapshot="")[0].content
+        assert '只输出一个 JSON 对象，格式：{"paragraphs": ["段落", ...], ' in system
+        assert '"data_gaps": ["缺口", ...]}。' in system
+        assert "{{" not in system and "}}" not in system
+    else:
+        assert system == explain.PROMPT.format_messages(snapshot="")[0].content
+        assert "只输出一个 JSON 对象" not in system
+    assert "请使用简体中文回答" in system
+    assert explain.PROMPT_VERSION == "v3"
     assert seen[0].messages[1].content == explain.canonical(data)
 
 
@@ -332,6 +341,7 @@ async def test_claude_forced_tool_and_temperature(monkeypatch):
         lambda **kw: original(transport=httpx.MockTransport(respond), **kw),
     )
     assert await explain.generate(settings("claude").ai_config(), {}, 5) == output()
+    assert bodies[0]["system"] == explain.PROMPT.format_messages(snapshot="")[0].content
     assert bodies[0]["temperature"] == 0
     assert bodies[0]["tool_choice"] == {"type": "tool", "name": "explanation"}
 
@@ -414,3 +424,69 @@ async def test_queue_bound_and_unconfigured_are_explicit(snapshot_mock):
     with pytest.raises(RuntimeError, match="AI 服务未配置"):
         await owner.request(SYMBOL, T)
     snapshot_mock.assert_not_awaited()
+
+
+def invalid_provider_output(kind):
+    if kind == "none":
+        return None
+    if kind == "invalid":
+        return {"paragraphs": [], "data_gaps": []}
+    if kind == "parser":
+        return explain.OutputParserException("secret-provider-body")
+    try:
+        explain.Explanation.model_validate({"paragraphs": "secret-provider-body"})
+    except ValidationError as error:
+        return error
+
+
+@pytest.mark.parametrize("kind", ["none", "invalid", "validation", "parser"])
+async def test_invalid_output_then_success_retries_exact_input_once(kind, caplog):
+    row = archived()
+    pool = MemoryPool([row])
+    config = settings()
+    provider = AsyncMock(side_effect=[invalid_provider_output(kind), output()])
+    owner = explain.ExplanationService(pool, config, asyncio.Semaphore(1), provider)
+    await owner._run(row["id"])
+    assert pool.rows[row["id"]]["status"] == "completed"
+    assert pool.rows[row["id"]]["result"] == output().model_dump()
+    assert provider.await_count == 2
+    assert provider.await_args_list[0] == provider.await_args_list[1]
+    assert provider.await_args_list[0].args == (config.ai_config(), row["input"], 10)
+    assert "Explanation validation attempt 1 failed" in caplog.text
+    assert "secret-provider-body" not in caplog.text
+    await owner.close()
+
+
+@pytest.mark.parametrize("kind", ["none", "invalid", "validation", "parser"])
+async def test_two_invalid_outputs_fail_after_exactly_two_calls(kind, caplog):
+    row = archived()
+    pool = MemoryPool([row])
+    provider = AsyncMock(
+        side_effect=[
+            invalid_provider_output(kind),
+            invalid_provider_output(kind),
+        ]
+    )
+    owner = explain.ExplanationService(pool, settings(), asyncio.Semaphore(1), provider)
+    await owner._run(row["id"])
+    stored = pool.rows[row["id"]]
+    assert stored["status"] == "failed" and stored["result"] is None
+    assert stored["error"] == "AI 解读失败，请重试"
+    assert provider.await_count == 2
+    assert provider.await_args_list[0] == provider.await_args_list[1]
+    assert "Explanation validation attempt 2 failed" in caplog.text
+    assert "secret-provider-body" not in caplog.text
+    assert "secret-provider-body" not in stored["error"]
+    await owner.close()
+
+
+async def test_transport_failure_is_not_an_output_validation_retry(caplog):
+    row = archived()
+    pool = MemoryPool([row])
+    provider = AsyncMock(side_effect=RuntimeError("secret-provider-body"))
+    owner = explain.ExplanationService(pool, settings(), asyncio.Semaphore(1), provider)
+    await owner._run(row["id"])
+    provider.assert_awaited_once()
+    assert pool.rows[row["id"]]["status"] == "failed"
+    assert "secret-provider-body" not in caplog.text
+    await owner.close()
