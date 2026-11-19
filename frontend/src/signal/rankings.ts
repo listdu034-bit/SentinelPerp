@@ -1,4 +1,3 @@
-import { analysisDurations, type Analysis } from '../m2';
 import { metrics, validValue, type CrossSectionRow, type FocusWindow, type Metric } from '../screener';
 
 export const boardDefinitions = [
@@ -42,10 +41,6 @@ export function rankingBoards(rows: CrossSectionRow[], window: FocusWindow) {
 }
 export type RankingBoard = ReturnType<typeof rankingBoards>[number];
 export const secondaryText = (item: RankedRow, metric: Metric) => item.secondary === undefined ? '—' : metric.format(item.secondary);
-export function rankingTask(tasks: Analysis[], symbol: string, window: FocusWindow) {
-  if (window === '72h') return undefined;
-  return tasks.find(task => task.symbol === symbol && Date.parse(task.end_time)-Date.parse(task.start_time) === analysisDurations[window]);
-}
 export function liquidationBar(item: RankedRow, maximum: number) {
   return { long: maximum > 0 ? (item.long ?? 0)/maximum*100 : 0, short: maximum > 0 ? (item.short ?? 0)/maximum*100 : 0 };
 }

@@ -1,0 +1,390 @@
+{
+  "symbol": "AZTEC-USDT-SWAP",
+  "time": "2026-11-19T07:45:00Z",
+  "rules_version": "v1",
+  "rules": [
+    {
+      "id": "quadrant",
+      "name": "价格与持仓四象限",
+      "verdict": "NOT_TRIGGERED",
+      "label": "neutral",
+      "summary_inputs": {
+        "price_change_pct_24h": 2.2158,
+        "oi_change_pct_24h": 14.4699
+      },
+      "conditions": [
+        {
+          "key": "price_change_pct_24h",
+          "label": "价格变化",
+          "value": 2.2158,
+          "status": "VALID",
+          "op": "abs>=",
+          "threshold": 3,
+          "ok": false
+        },
+        {
+          "key": "oi_change_pct_24h",
+          "label": "持仓变化",
+          "value": 14.4699,
+          "status": "VALID",
+          "op": "abs>=",
+          "threshold": 3,
+          "ok": true
+        }
+      ],
+      "extra": {
+        "quadrant_1h": {
+          "label": "neutral",
+          "conditions": [
+            {
+              "key": "price_change_pct_1h",
+              "label": "价格变化",
+              "value": -0.6914,
+              "status": "VALID",
+              "op": "abs>=",
+              "threshold": 1,
+              "ok": false
+            },
+            {
+              "key": "oi_change_pct_1h",
+              "label": "持仓变化",
+              "value": 0.1628,
+              "status": "VALID",
+              "op": "abs>=",
+              "threshold": 1,
+              "ok": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "crowded_longs",
+      "name": "多头拥挤",
+      "verdict": "INSUFFICIENT",
+      "label": null,
+      "summary_inputs": {
+        "price_change_pct_24h": 2.2158,
+        "oi_change_pct_24h": 14.4699,
+        "funding_percentile_7d": null
+      },
+      "conditions": [
+        {
+          "key": "oi_change_pct_24h",
+          "label": "持仓变化",
+          "value": 14.4699,
+          "status": "VALID",
+          "op": ">=",
+          "threshold": 12,
+          "ok": true
+        },
+        {
+          "key": "price_change_pct_24h",
+          "label": "价格变化",
+          "value": 2.2158,
+          "status": "VALID",
+          "op": "<",
+          "threshold": 3,
+          "ok": true
+        },
+        {
+          "key": "funding_percentile_7d",
+          "label": "资金费率分位",
+          "value": null,
+          "status": "INSUFFICIENT_HISTORY",
+          "op": ">=",
+          "threshold": 90,
+          "ok": null
+        }
+      ],
+      "extra": null
+    },
+    {
+      "id": "flow_divergence",
+      "name": "价格与主动成交背离",
+      "verdict": "NOT_TRIGGERED",
+      "label": null,
+      "summary_inputs": {
+        "ratio": -0.05432353256816196,
+        "no_flow": false,
+        "delta_usd_24h": -137148.34,
+        "volume_usd_24h": 2524657.98,
+        "trade_status_24h": "VALID"
+      },
+      "conditions": [
+        {
+          "key": "price_change_pct_24h",
+          "label": "价格变化",
+          "value": 2.2158,
+          "status": "VALID",
+          "op": ">=",
+          "threshold": 3,
+          "ok": false
+        },
+        {
+          "key": "flow_ratio_up",
+          "label": "净主动额 / 成交额",
+          "value": -0.05432353256816196,
+          "status": "VALID",
+          "op": "<=",
+          "threshold": -0.05,
+          "ok": true
+        },
+        {
+          "key": "price_change_pct_24h",
+          "label": "价格变化",
+          "value": 2.2158,
+          "status": "VALID",
+          "op": "<=",
+          "threshold": -3,
+          "ok": false
+        },
+        {
+          "key": "flow_ratio_down",
+          "label": "净主动额 / 成交额",
+          "value": -0.05432353256816196,
+          "status": "VALID",
+          "op": ">=",
+          "threshold": 0.05,
+          "ok": false
+        },
+        {
+          "key": "volume_usd_24h",
+          "label": "成交额",
+          "value": 2524657.98,
+          "status": "VALID",
+          "op": "info",
+          "threshold": null,
+          "ok": true
+        }
+      ],
+      "extra": null
+    }
+  ],
+  "series": [
+    {
+      "hour": "2026-11-18T07:00:00Z",
+      "price_close": 0.006186,
+      "oi_usd": 958965,
+      "delta_usd": -2644
+    },
+    {
+      "hour": "2026-11-18T08:00:00Z",
+      "price_close": 0.006181,
+      "oi_usd": 960747,
+      "delta_usd": 27847
+    },
+    {
+      "hour": "2026-11-18T09:00:00Z",
+      "price_close": 0.006191,
+      "oi_usd": 969348,
+      "delta_usd": 6073
+    },
+    {
+      "hour": "2026-11-18T10:00:00Z",
+      "price_close": 0.006191,
+      "oi_usd": 951091,
+      "delta_usd": 907
+    },
+    {
+      "hour": "2026-11-18T11:00:00Z",
+      "price_close": 0.006173,
+      "oi_usd": 955205,
+      "delta_usd": 16792
+    },
+    {
+      "hour": "2026-11-18T12:00:00Z",
+      "price_close": 0.006245,
+      "oi_usd": 986987,
+      "delta_usd": 28022
+    },
+    {
+      "hour": "2026-11-18T13:00:00Z",
+      "price_close": 0.00632,
+      "oi_usd": 985508,
+      "delta_usd": -20
+    },
+    {
+      "hour": "2026-11-18T14:00:00Z",
+      "price_close": 0.006323,
+      "oi_usd": 980949,
+      "delta_usd": 9567
+    },
+    {
+      "hour": "2026-11-18T15:00:00Z",
+      "price_close": 0.006392,
+      "oi_usd": 987196,
+      "delta_usd": -1756
+    },
+    {
+      "hour": "2026-11-18T16:00:00Z",
+      "price_close": 0.00633,
+      "oi_usd": 962259,
+      "delta_usd": -8506
+    },
+    {
+      "hour": "2026-11-18T17:00:00Z",
+      "price_close": 0.006453,
+      "oi_usd": 978847,
+      "delta_usd": 1620
+    },
+    {
+      "hour": "2026-11-18T18:00:00Z",
+      "price_close": 0.006616,
+      "oi_usd": 999568,
+      "delta_usd": -8507
+    },
+    {
+      "hour": "2026-11-18T19:00:00Z",
+      "price_close": 0.006467,
+      "oi_usd": 975205,
+      "delta_usd": -27613
+    },
+    {
+      "hour": "2026-11-18T20:00:00Z",
+      "price_close": 0.006524,
+      "oi_usd": 979143,
+      "delta_usd": -5357
+    },
+    {
+      "hour": "2026-11-18T21:00:00Z",
+      "price_close": 0.006506,
+      "oi_usd": 969513,
+      "delta_usd": -5905
+    },
+    {
+      "hour": "2026-11-18T22:00:00Z",
+      "price_close": 0.006468,
+      "oi_usd": 938436,
+      "delta_usd": -10848
+    },
+    {
+      "hour": "2026-11-18T23:00:00Z",
+      "price_close": 0.006595,
+      "oi_usd": 927773,
+      "delta_usd": -25295
+    },
+    {
+      "hour": "2026-11-19T00:00:00Z",
+      "price_close": 0.006582,
+      "oi_usd": 903617,
+      "delta_usd": -38981
+    },
+    {
+      "hour": "2026-11-19T01:00:00Z",
+      "price_close": 0.006593,
+      "oi_usd": 892414,
+      "delta_usd": -8027
+    },
+    {
+      "hour": "2026-11-19T02:00:00Z",
+      "price_close": 0.006535,
+      "oi_usd": 915488,
+      "delta_usd": -48762
+    },
+    {
+      "hour": "2026-11-19T03:00:00Z",
+      "price_close": 0.006628,
+      "oi_usd": 946325,
+      "delta_usd": -6197
+    },
+    {
+      "hour": "2026-11-19T04:00:00Z",
+      "price_close": 0.006489,
+      "oi_usd": 940466,
+      "delta_usd": -35125
+    },
+    {
+      "hour": "2026-11-19T05:00:00Z",
+      "price_close": 0.006634,
+      "oi_usd": 958519,
+      "delta_usd": 13288
+    },
+    {
+      "hour": "2026-11-19T06:00:00Z",
+      "price_close": 0.006671,
+      "oi_usd": 964536,
+      "delta_usd": -126
+    },
+    {
+      "hour": "2026-11-19T07:00:00Z",
+      "price_close": 0.006607,
+      "oi_usd": 956131,
+      "delta_usd": -7595
+    }
+  ],
+  "quality": {
+    "expected_rows": 1440,
+    "rows": 1440,
+    "final_rows": 1440,
+    "missing_rows": 0,
+    "sources": {
+      "trade": {
+        "valid": 1440,
+        "non_valid": 0,
+        "statuses": {
+          "VALID": 1400,
+          "ZERO": 40
+        }
+      },
+      "book": {
+        "valid": 1440,
+        "non_valid": 0,
+        "statuses": {
+          "VALID": 1440
+        }
+      },
+      "oi": {
+        "valid": 1439,
+        "non_valid": 1,
+        "statuses": {
+          "VALID": 1439,
+          "STALE": 1
+        }
+      },
+      "funding": {
+        "valid": 1440,
+        "non_valid": 0,
+        "statuses": {
+          "VALID": 1440
+        }
+      },
+      "basis": {
+        "valid": 1440,
+        "non_valid": 0,
+        "statuses": {
+          "VALID": 1440
+        }
+      },
+      "account_ls": {
+        "valid": 1440,
+        "non_valid": 0,
+        "statuses": {
+          "VALID": 1440
+        }
+      },
+      "top_account_ls": {
+        "valid": 1440,
+        "non_valid": 0,
+        "statuses": {
+          "VALID": 1440
+        }
+      },
+      "liq": {
+        "valid": 1440,
+        "non_valid": 0,
+        "statuses": {
+          "NONE_OBSERVED": 1440
+        }
+      }
+    },
+    "non_valid_minutes": [
+      {
+        "time": "2026-11-18T07:49:00Z",
+        "source": "oi",
+        "status": "STALE"
+      }
+    ]
+  },
+  "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

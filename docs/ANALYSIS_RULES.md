@@ -1,6 +1,7 @@
 # 规则优先分析 v1（后端）
 
-本步骤只新增后端，未部署。旧 `/api/analysis/create`、案例与机会流程保留。
+第一步后端已部署（main c9a733b）；本分支新增规则页面与提示词 v2，待部署。
+旧 `/api/analysis/create`、案例与机会流程保留。
 规则结论由纯函数生成，AI 只能解释。所有新接口都需要现有认证。
 
 ## 判定和缺失语义
@@ -44,7 +45,7 @@ OBSERVED/NONE_OBSERVED 有效，其他来源仅 VALID 有效。
 SHA-256 输入恰为 rules_version、symbol、time、rules、series、quality，使用
 Pydantic JSON 模式的 UTC 时间，字典键排序、无空白、UTF-8、Python repr 浮点编码，
 禁止 NaN/Infinity。不含读取耗时或生成时间。同一输入重现同一指纹，状态/数值改变
-会改变指纹。完整快照（含 fingerprint）是解释的归档输入与 human prompt。
+会改变指纹。v1 使用完整快照（含 fingerprint）作为归档输入；v2 使用下述格式化模型视图。
 
 ## 解释归档
 
@@ -78,3 +79,41 @@ CI 按新增 migrate/rollback 文件名发现并运行 migrate→rollback→migr
 mock 耗时与查询次数、归档命中/恢复/竞争/版本键/脱敏、三个提供商参数、
 API 认证/409/404/422/429/503/input 披露、迁移与 init 镜像契约。
 耗时测试只记录 mock 值，不冒充真实数据库或提供商性能结论，实际运行由 CI 完成。
+
+## 第二步：规则页与提示词 v2（代码完成，待 CI 验证/部署）
+
+`/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07:45:00Z`
+使用 URL 保存合约与 UTC 分钟；缺省 BTC、最新最终分钟由 API 选择。
+合约输入复用详情页 resolveMarket 的搜索规范，支持 BLUR 或完整合约代码。
+“运行规则”只读快照；榜单的所有窗口（含 72h）链接到同一截面时点，
+不再创建旧阶段分析任务。旧后端端点、案例和机会仍保留。
+
+页面为 Signal Terminal，无 antd、CandleChart、阶段分析或保存案例。
+桌面按设计显示四象限与 1h 对照、背离/拥挤卡、420px 上下文右栏。
+≤768px 单列，顺序为规则→AI→走势，44px 输入/按钮，存档徽标移到标题下。
+NULL 保持 —；ZERO 显示“无成交”，不冒充有效数值；有效数值零不着涨跌色。
+背离卡根据价格符号只展示相关分支；小时 NULL 点截断曲线，不跨缺口连线。
+
+AI 配置状态复用现有状态接口，未配置时保留规则并隐藏最近分析。
+页面打开绝不自动 POST；点击“生成 AI 解读”才提交当前展示的最终分钟。
+3 秒 GET 轮询 pending/running；完成后停轮询。失败可重试，完成后按需读取模型输入。
+规则读取和解读错误分别展示，不互相遮挡；不同 URL 隔离解读状态。
+
+PROMPT_VERSION 现为 v2（上文 v1 为第一步实现记录）。不迁移或改写 v1 存档。
+新请求的唯一键使用 v2，因此相同快照也会生成独立 v2 存档。
+`explain_view.model_view` 将规则百分比/比率格式化为带符号两位小数，
+美元紧凑格式；条件提供 label/value_display/status/op_display/threshold_display/ok，
+附 1h 分类、触发含义、小时序列摘要和仅非有效的质量计数/分钟。
+ZERO、OBSERVED、NONE_OBSERVED 均不列为缺口。
+存档 input 恰为发给模型的该视图（不再是原始快照），fingerprint 仍为原快照指纹。
+所有模型温度 0，简体中文，只使用显示精度，解释触发含义、简述未触发，无交易建议。
+
+测试代码：`test_analysis_explain_view.py` 覆盖 BLUR 精度/含义、有效零与无清算、
+v1/v2 键隔离和实际存档/传给 provider 的输入一致；既有生命周期测试同步版本。
+`FeatureAnalysis.test.tsx` 覆盖规则/象限/缺失、URL、409、AI 配置/轮询/缓存/重试/
+输入展开、走势图缺口与手机 CSS 约束；榜单测试改验 URL 和零旧任务调用。
+CI 截图新增 BLUR completed 与 AZTEC insufficient，分别在 1440/390 截图并检查溢出。
+截图与单测共用 `frontend/e2e/fixtures/analysis-*.json`；走势数组来自设计生成器，
+规则条件来自任务书 BLUR/AZTEC 生产示例，文本为固定测试夹具，不调用真实模型。
+本机未运行测试、构建、npm、Docker、截图、生产查询或任何 AI 调用。
+部署为 API＋frontend；无迁移，不重启 collector。

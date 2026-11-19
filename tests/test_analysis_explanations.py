@@ -37,7 +37,7 @@ def archived(**changes):
             symbol=SYMBOL,
             time=T,
             rules_version="v1",
-            prompt_version="v1",
+            prompt_version=explain.PROMPT_VERSION,
             provider="deepseek",
             model="test-model",
             fingerprint="abc",
@@ -237,7 +237,7 @@ async def test_unique_key_versions_and_concurrent_insert(snapshot_mock, monkeypa
     snapshot_mock.return_value = snapshot().model_copy(update={"fingerprint": "def"})
     await owner.request(SYMBOL, T)
     await drain(owner)
-    monkeypatch.setattr(explain, "PROMPT_VERSION", "v2")
+    monkeypatch.setattr(explain, "PROMPT_VERSION", "v3")
     await owner.request(SYMBOL, T)
     await drain(owner)
     config.ai_config().model = "another-model"
@@ -303,7 +303,7 @@ async def test_constructed_chat_temperature_and_thinking(monkeypatch, provider):
         assert "extra_body" not in kwargs
         model.with_structured_output.assert_called_once_with(explain.Explanation)
     assert "请使用简体中文回答" in seen[0].messages[0].content
-    assert explain.PROMPT_VERSION == "v1"
+    assert explain.PROMPT_VERSION == "v2"
     assert seen[0].messages[1].content == explain.canonical(data)
 
 

@@ -34,6 +34,7 @@ const hasQuality = /path\s*=\s*["']\/quality["']/.test(appSource);
 const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
   ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
   : [null, null, [], null];
+const [analysisBlur, analysisAztec, analysisExplanation] = await Promise.all([load('analysis-blur'), load('analysis-aztec'), load('analysis-explanation')]);
 const screenshotDir = `${output}/screenshots`;
 await mkdir(screenshotDir, { recursive: true });
 const log = createWriteStream(`${output}/preview.log`);
@@ -114,6 +115,7 @@ try {
             unexpectedRequest('Fixture /users/me received no expected Bearer session');
             return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
           }
+          if (evidence.stage.startsWith('analysis')) return reply({ ...profile.user, expires_at: Date.parse(analysisBlur.time) / 1000 + 3600 });
           if (evidence.stage.startsWith('quality')) return reply({ ...profile.user, expires_at: Date.parse(qualityFixture.time) / 1000 + 3600 });
           return reply(evidence.stage.startsWith('status')
             ? { ...profile.user, expires_at: Date.parse(pipelineFixture.time) / 1000 + 3600 }
@@ -129,6 +131,16 @@ try {
           return reply(source);
         }
         if (path === '/api/analysis') return reply([]);
+        if (path === '/api/settings/ai-config/status') return reply({configured:true,provider:'deepseek',embeddings_enabled:false});
+        if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
+        if (path === '/api/analysis/explanations') {
+          const {input: _input, ...row} = analysisExplanation;
+          return reply(request.method() === 'POST' ? row : [row]);
+        }
+        if (path.startsWith('/api/analysis/explanations/')) {
+          const {input: _input, ...row} = analysisExplanation;
+          return reply(url.searchParams.get('include_input') === 'true' ? analysisExplanation : row);
+        }
         const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
           const row = rows.find(row => row.symbol === rolling[1]);
@@ -322,6 +334,29 @@ try {
         const emptyScreenshot = `${screenshotDir}/quality-empty-${width}.png`;
         await page.screenshot({ path: emptyScreenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'quality', width, scenario: 'empty', screenshot: emptyScreenshot });
+      }
+
+      if (width === 1440 || width === 390) {
+        evidence.stage = 'analysis-blur';
+        await page.clock.setFixedTime(new Date('2026-11-19T07:48:00Z'));
+        await page.goto(origin + '/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', {waitUntil:'domcontentloaded'});
+        await page.getByRole('heading',{name:'特征分析',exact:true}).waitFor();
+        await page.locator('.an-rule-flow_divergence .an-hit').waitFor();
+        await page.getByRole('button',{name:'生成 AI 解读',exact:true}).click();
+        await page.locator('.an-cached').waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Analysis horizontal overflow');
+        const screenshot = `${screenshotDir}/analysis-blur-completed-${width}.png`;
+        await page.screenshot({path:screenshot,fullPage:true,animations:'disabled'});
+        manifest.push({page:'analysis',width,scenario:'blur-completed',screenshot});
+        evidence.stage = 'analysis-aztec';
+        await page.goto(origin + '/feature-analysis?symbol=AZTEC-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', {waitUntil:'domcontentloaded'});
+        await page.locator('.an-rule-crowded_longs .an-warn').waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Analysis AZTEC horizontal overflow');
+        const insufficientScreenshot = `${screenshotDir}/analysis-aztec-insufficient-${width}.png`;
+        await page.screenshot({path:insufficientScreenshot,fullPage:true,animations:'disabled'});
+        manifest.push({page:'analysis',width,scenario:'aztec-insufficient',screenshot:insufficientScreenshot});
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

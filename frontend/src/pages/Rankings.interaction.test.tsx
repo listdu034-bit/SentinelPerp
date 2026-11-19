@@ -41,7 +41,7 @@ function mount(){
   return render(<QueryClientProvider client={client}><MemoryRouter><Rankings/></MemoryRouter></QueryClientProvider>);
 }
 async function show(w=1440){width=w;const view=mount();await screen.findByRole('heading',{name:'榜单',level:1});await waitFor(()=>expect(view.container.querySelector('.rk-board')).not.toBeNull());return view;}
-it('reads only the cross-section and analysis APIs, showing six boards and contract links',async()=>{
+it('reads only the cross-section API, showing six boards and contract links',async()=>{
   await show();
   for(const title of ['涨幅','跌幅','成交额','净流入','持仓增幅','清算额'])expect(screen.getByRole('region',{name:title+'榜'})).toBeTruthy();
   const gain=screen.getByRole('region',{name:'涨幅榜'});
@@ -53,7 +53,7 @@ it('reads only the cross-section and analysis APIs, showing six boards and contr
   expect(liq.querySelector<HTMLElement>('.rk-long')!.style.width).toBe('75%');
   expect(liq.querySelector<HTMLElement>('.rk-short')!.style.width).toBe('25%');
   expect(liq.textContent).toContain('多 $30.0');expect(liq.textContent).toContain('空 $10.0');
-  expect(mock.history.get.every(request=>request.url==='/features/cross-section'||request.url==='/analysis')).toBe(true);
+  expect(mock.history.get.every(request=>request.url==='/features/cross-section')).toBe(true);
   expect(mock.history.get.find(request=>request.url==='/features/cross-section')!.params.windows).toBe('1h,24h');
 });
 it.each([[1200,'wide'],[1199,'medium'],[700,'medium'],[699,'phone']] as const)('uses measured container %s for %s layout',async(w,layout)=>{
@@ -82,25 +82,14 @@ it('shows the complete 72h exclusion explanation instead of ranked zeros',async(
   expect(screen.getAllByText('289 个状态不全未参与')).toHaveLength(6);
   expect(view.container.querySelectorAll('.rk-excluded')).toHaveLength(6);
 });
-it('disables every 72h analysis with the API limit reason',async()=>{
-  incomplete=false;await show();fireEvent.click(screen.getByRole('radio',{name:'72h'}));
-  await waitFor(()=>expect(mock.history.get.some(request=>request.params?.windows==='72h,24h')).toBe(true));
-  await waitFor(()=>expect(screen.getAllByRole('button',{name:'分析'}).every(button=>button.hasAttribute('disabled'))).toBe(true));
-  for(const button of screen.getAllByRole('button',{name:'分析'})){expect(button.getAttribute('title')).toBe('分析窗口最长 24h');fireEvent.click(button);}
-  expect(mock.history.post).toHaveLength(0);
-});
-it('submits 15m at the board T and keeps duration-matched analysis links',async()=>{
-  const task={id:'a1',symbol:'BTC-USDT-SWAP',start_time:'2026-11-16T09:42:00Z',end_time:T,status:'completed',result:null,error:null,created_at:T,updated_at:T};
-  mock.onGet('/analysis').reply(200,[task]);mock.onPost('/analysis/create').reply(202,{...task,start_time:'2026-11-16T10:27:00Z',status:'pending'});
-  await show();
+it.each(['15m','72h'])('links %s to rule analysis at the cross-section T without creating tasks',async(window)=>{
+  incomplete=false;await show();fireEvent.click(screen.getByRole('radio',{name:window}));
+  await waitFor(()=>expect(mock.history.get.at(-1)?.params.windows).toBe(`${window},24h`));
   const gain=screen.getByRole('region',{name:'涨幅榜'});
-  expect((await within(gain).findByRole('link',{name:'查看分析'})).getAttribute('href')).toBe('/feature-analysis?id=a1');
-  fireEvent.click(screen.getByRole('radio',{name:'15m'}));
-  await waitFor(()=>expect(within(screen.getByRole('region',{name:'涨幅榜'})).queryByRole('link',{name:'查看分析'})).toBeNull());
-  fireEvent.click(within(screen.getByRole('region',{name:'涨幅榜'})).getByRole('button',{name:'分析'}));
-  await waitFor(()=>expect(mock.history.post).toHaveLength(1));
-  expect(JSON.parse(mock.history.post[0].data)).toEqual({symbol:'BTC-USDT-SWAP',start_time:'2026-11-16T10:27:00.000Z',end_time:'2026-11-16T10:42:00.000Z'});
-  expect(await screen.findByText('已添加分析任务')).toBeTruthy();
+  expect(within(gain).getByRole('link',{name:'分析'}).getAttribute('href')).toBe('/feature-analysis?symbol=BTC-USDT-SWAP&time=2026-11-16T10%3A42%3A00Z');
+  expect(screen.queryByRole('link',{name:'查看分析'})).toBeNull();
+  expect(mock.history.post).toHaveLength(0);
+  expect(mock.history.get.some(request=>request.url==='/analysis')).toBe(false);
 });
 it('keeps history selection and return-to-latest behavior',async()=>{
   await show();fireEvent.click(screen.getByRole('button',{name:'跟随最新'}));

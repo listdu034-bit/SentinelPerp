@@ -1,223 +1,58 @@
-import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import {
-  Alert,
-  Button,
-  Card,
-  Empty,
-  Form,
-  Input,
-  Rate,
-  Select,
-  Space,
-  Table,
-  Timeline,
-  Typography,
-  message,
-  Skeleton,
-} from "antd";
-import { errorMessage, get } from "../api";
-import type {CandleResponse, Page} from '../types';
-import {
-  demoMode,
-  saveCase,
-  useAnalyses,
-  useAnalysis,
-  type Analysis,
-  type SaveCase,
-} from "../m2";
-import { shortTime } from "../format";
-import { phaseLabel, turningLabel } from '../labels';
-import {translateBackendError} from '../errorMessages';
-import CandleChart from '../components/CandleChart';
-import ContractName from '../components/ContractName';
-import StatusTag from '../components/StatusTag';
-import QueryNotice from "../components/QueryNotice";
-import AnalysisProgress from "../components/AnalysisProgress";
-import M2Notice from "../components/M2Notice";
+import { useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useAIConfigStatus } from '../aiConfigStatus';
+import { analysisError, utcInput, utcMinute, useRuleSnapshot, type ExplanationRow } from '../analysis';
+import { demoMode, request } from '../m2';
+import { resolveMarket } from '../signal/marketData';
+import { RuleCard } from '../signal/AnalysisRules';
+import { AnalysisContext, RecentAnalyses } from '../signal/AnalysisContext';
+import { AnalysisExplanation } from '../signal/AnalysisExplanation';
+import '../signal/tokens.css';
+import '../signal/signal.css';
+import '../signal/analysis.css';
+
 export default function FeatureAnalysis() {
   const [params, setParams] = useSearchParams();
-  const id = params.get("id") || undefined;
-  const list = useAnalyses();
-  const detail = useAnalysis(id);
-  const [saved, setSaved] = useState<string[]>([]);
-  const [feedback, context] = message.useMessage();
-  const save = useMutation({
-    mutationFn: (values: SaveCase) => saveCase(values),
-    onSuccess: (_, values) => {
-      setSaved((previous) => [...previous, values.task_id]);
-      void feedback.success("案例已保存到特征库");
-    },
-    onError: (error) => void feedback.error(errorMessage(error)),
+  const symbol = params.get('symbol') || 'BTC-USDT-SWAP', time = params.get('time') || undefined;
+  const [draftSymbol, setDraftSymbol] = useState(symbol), [draftTime, setDraftTime] = useState(utcInput(time)), [formError, setFormError] = useState('');
+  const snapshot = useRuleSnapshot(symbol, time), config = useAIConfigStatus();
+  const recent = useQuery({
+    queryKey: ['analysis-explanations'],
+    queryFn: ({ signal }) => request<ExplanationRow[]>('get', '/analysis/explanations', { limit: 20 }, signal),
+    enabled: config.data?.configured === true, retry: false, refetchInterval: false,
   });
-  const task = detail.data;
-  const candles = useQuery({queryKey:['analysis-candles',id,task?.start_time,task?.end_time],enabled:!!task?.result,
-    queryFn:({signal})=>get<Page<CandleResponse>>(`/candles/${encodeURIComponent(task!.symbol)}`,signal,{interval:'5m',size:500,start_time:task!.start_time,end_time:task!.end_time})});
-  return (
-    <>
-      {context}
-      <M2Notice />
-      <QueryNotice query={list} />
-      <div className="analysis-layout"><section className="panel"><h2 className="panel-heading">分析任务</h2>
-        {list.isPending ? <Skeleton active/> :
-        <Table<Analysis>
-          size="small"
-          rowKey="id"
-          dataSource={list.data || []}
-          scroll={{ x: 410 }}
-          rowClassName={row => row.id === id ? 'selected-row' : ''}
-          onRow={row => ({onClick:()=>setParams(previous=>{const next=new URLSearchParams(previous);next.set('id',row.id);return next;}),tabIndex:0,onKeyDown:event=>{if(event.target===event.currentTarget && (event.key==='Enter'||event.key===' ')){event.preventDefault();setParams(previous=>{const next=new URLSearchParams(previous);next.set('id',row.id);return next;});}}})}
-          locale={{emptyText:'暂无分析任务，请到涨跌幅榜单添加合约分析'}}
-          pagination={{ pageSize: 10, hideOnSinglePage:true }}
-          columns={[
-            { title: "合约", dataIndex: "symbol",render:symbol=><ContractName symbol={symbol} compactOnMobile/> },
-            { title: "窗口", dataIndex: "timeframe" },
-            {
-              title: "状态",
-              render: (_, row) => <AnalysisProgress task={row} />,
-            },
-            { title: "创建时间（本地）", dataIndex: "created_at", render: value=>shortTime(value) },
-          ]}
-        />}
-      </section><section className="analysis-detail">
-      {id ? (
-        <Space direction="vertical" style={{ width: "100%" }}>
-          <QueryNotice query={detail} />
-          <Card
-            title={task ? `${task.symbol} · AI 分析结果` : "AI 分析结果"}
-          >
-            {detail.isPending && <Skeleton active/>}
-            {task && <AnalysisProgress task={task} />}
-            {task?.status === "failed" && (
-              <Alert
-                type="warning"
-                showIcon
-                message={<>{translateBackendError(task.error || "分析失败")}；请到榜单重新提交分析。</>}
-              />
-            )}
-            {task?.result ? (
-              <>
-                <Typography.Paragraph style={{ marginTop: 16 }}>
-                  {task.result.summary}
-                </Typography.Paragraph>
-                <QueryNotice query={candles}/>
-                {candles.isPending ? <Skeleton active/> : candles.data?.items.length ? <CandleChart rows={candles.data.items} phases={task.result.phases}/> : <Empty description="暂无 K 线数据，请稍后刷新；阶段分析仍可查看"/>}
-                <Typography.Title level={4}>市场阶段</Typography.Title>
-                <Timeline
-                  items={task.result.phases.map((phase) => ({
-                    children: (
-                      <div className="phase-entry">
-                        <div className="phase-meta"><StatusTag value={phase.stage} label={phaseLabel(phase.stage)}/><span>{shortTime(phase.start_time)} — {shortTime(phase.end_time)}</span><span>置信度：{phase.confidence == null ? '—' : `${Math.round(phase.confidence*100)}%`}</span></div>
-                        <p>{phase.description}</p>
-                      </div>
-                    ),
-                  }))}
-                />
-                <Typography.Title level={4}>关键转折点</Typography.Title>
-                <Timeline
-                  items={task.result.turning_points.map((point) => ({
-                    children: `${shortTime(point.time)} · ${turningLabel(point.kind)} · ${point.description}`,
-                  }))}
-                />
-                <Form
-                  key={id}
-                  layout="vertical"
-                  initialValues={{
-                    title: `${task.symbol} 特征案例`,
-                    outcome: null,
-                    rating: demoMode ? 3 : undefined,
-                    tags: [],
-                  }}
-                  onFinish={(values) =>
-                    save.mutate({
-                      ...values,
-                      task_id: id,
-                      outcome: values.outcome ?? null,
-                    })
-                  }
-                >
-                  <Form.Item
-                    name="title"
-                    label="案例名称"
-                    rules={[{ required: true, whitespace: true, max: 200 }]}
-                  >
-                    <Input maxLength={200} />
-                  </Form.Item>
-                  <Form.Item name="outcome" label="历史结果标注">
-                    <Select
-                      aria-label="历史结果标注"
-                      options={[
-                        { value: "success", label: "成功" },
-                        { value: "failure", label: "失败" },
-                      ]}
-                      allowClear
-                      placeholder="未标注"
-                    />
-                  </Form.Item>
-                  {!demoMode && (
-                    <Alert
-                      type="info"
-                      showIcon
-                      message="当前 API 支持名称及历史结果；评分和标签待后端支持，暂不可保存。"
-                    />
-                  )}
-                  <Form.Item
-                    name="rating"
-                    label="案例评分"
-                    rules={[
-                      {
-                        required: demoMode,
-                        type: "number",
-                        min: 1,
-                        message: "请至少选择 1 星",
-                      },
-                    ]}
-                  >
-                    <Rate disabled={!demoMode} />
-                  </Form.Item>
-                  <Form.Item
-                    name="tags"
-                    label="标签"
-                    rules={[{ type: "array", max: 10 }]}
-                  >
-                    <Select
-                      disabled={!demoMode}
-                      mode="tags"
-                      aria-label="案例标签"
-                      tokenSeparators={[","]}
-                      options={["突破", "吸筹", "拉升", "派发", "下跌"].map(
-                        (value) => ({ value }),
-                      )}
-                    />
-                  </Form.Item>
-
-                  <Button
-                    type="primary"
-                    htmlType="submit"
-                    loading={save.isPending}
-                    disabled={saved.includes(id)}
-                  >
-                    {" "}
-                    {saved.includes(id) ? "已保存" : "保存到特征库"}
-                  </Button>
-                </Form>
-              </>
-            ) : (
-              task &&
-              task.status !== "failed" && (
-                <Empty description="分析完成后显示阶段与转折点，进度自动更新" />
-              )
-            )}
-          </Card>
-        </Space>
-      ) : (
-        <Empty
-          style={{ marginTop: 24 }}
-          description="选择左侧任务查看分析结果"
-        />
-      )}
-      </section></div>
-    </>
-  );
+  useEffect(() => { setDraftSymbol(symbol); setDraftTime(utcInput(time)); setFormError(''); }, [symbol, time]);
+  function run(event: FormEvent) {
+    event.preventDefault();
+    const next = resolveMarket(draftSymbol);
+    if (!next) { setFormError('请输入有效合约代码，例如 BTC-USDT-SWAP。'); return; }
+    const nextTime = draftTime ? `${draftTime}:00Z` : undefined;
+    if (nextTime && (!Number.isFinite(Date.parse(nextTime)) || Date.parse(nextTime) >= Math.floor(Date.now() / 60000) * 60000)) { setFormError('请选择已过去的 UTC 完整分钟。'); return; }
+    const updated = new URLSearchParams({ symbol: next });
+    if (nextTime) updated.set('time', nextTime);
+    setFormError('');
+    if (next === symbol && nextTime === time) void snapshot.refetch();
+    setParams(updated);
+  }
+  const data = snapshot.data;
+  const ordered = data ? ['quadrant', 'flow_divergence', 'crowded_longs'].flatMap(id => data.rules.filter(r => r.id === id)) : [];
+  return <div className="sg an-page">
+    {demoMode && <p className="sg-demo">演示模式 · 所有数据为模拟结果</p>}
+    <div className="an-heading"><h1>特征分析</h1><span>规则给结论，AI 只做解读</span></div>
+    <form className="an-request" onSubmit={run}>
+      <label>合约<input aria-label="合约" value={draftSymbol} onChange={event => setDraftSymbol(event.target.value.toUpperCase())} placeholder="如 BLUR 或 BLUR-USDT-SWAP"/></label>
+      <label>分析时点（UTC）<input aria-label="分析时点（UTC）" type="datetime-local" step="60" value={draftTime} onChange={event => setDraftTime(event.target.value)}/><small>{time ? '历史最终分钟' : `最新最终分钟${data ? ` · ${utcMinute(data.time)} UTC` : ''}`}</small></label>
+      <button className="sg-button an-primary" type="submit">运行规则</button>
+      {draftTime && <button className="sg-button" type="button" onClick={() => { setDraftTime(''); const next = new URLSearchParams({ symbol }); setParams(next); }}>使用最新最终分钟</button>}
+      <p className="an-request-note">规则 {data?.rules_version ?? 'v1'} · 回看 24h<br/>只使用已最终确定的分钟</p>
+    </form>
+    {formError && <p className="an-error" role="alert">{formError}</p>}
+    <div className="an-layout"><div className="an-main">
+      {snapshot.isPending && <div className="sg-panel an-loading" role="status">读取规则快照…</div>}
+      {snapshot.isError && <div className="sg-panel an-error" role="alert">{analysisError(snapshot.error)} <button className="sg-button" onClick={() => void snapshot.refetch()}>重试规则</button></div>}
+      {data && <><div className="sg-panel an-summary"><b className="sg-number">{data.symbol.replace('-USDT-SWAP', '')}</b><span className="sg-number">{utcMinute(data.time)} UTC</span>{(['TRIGGERED', 'NOT_TRIGGERED', 'INSUFFICIENT'] as const).map((v, i) => <span key={v}>{data.rules.filter(r => r.verdict === v).length} {['触发', '未触发', '数据不足'][i]}</span>)}<small>结果确定：相同数据 + 规则 {data.rules_version} 必然得到相同结论</small></div><div className="an-rules">{ordered.map(rule => <RuleCard key={rule.id} rule={rule}/>)}</div></>}
+      <AnalysisExplanation key={`${symbol}:${time ?? 'latest'}`} snapshot={data}/>
+    </div><aside className="an-rail" aria-label="分析上下文">{data && <AnalysisContext snapshot={data}/>}{config.data?.configured && <>{recent.isError ? <div role="alert" className="sg-panel an-error">最近分析读取失败：{analysisError(recent.error)} <button className="sg-button" onClick={() => void recent.refetch()}>重试最近分析</button></div> : recent.isPending ? <p role="status">读取最近分析…</p> : <RecentAnalyses rows={recent.data ?? []}/>}</>}</aside></div>
+  </div>;
 }

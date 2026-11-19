@@ -15,9 +15,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import MockAdapter from "axios-mock-adapter";
 import { analysisWindow, analysisView, m2Http } from "./m2";
-import FeatureAnalysis from "./pages/FeatureAnalysis";
 import Opportunities from "./pages/Opportunities";
-import Rankings from "./pages/Rankings";
 import { windowChange } from "./rankingWindow";
 vi.mock("./market", () => ({
   useMarket: () => ({
@@ -115,55 +113,6 @@ const task = {
     ],
   },
 };
-it("submits an analysis with the selected symbol and timeframe", async () => {
-  mock.onGet("/analysis").reply(200, []);
-  mock.onPost("/analysis/create").reply(200, task);
-  mount(<Rankings />);
-  const row = (await screen.findByRole("region", { name: "涨幅榜" })).querySelector("li")! as HTMLElement;
-  fireEvent.click(within(row).getByRole("button", { name: "分析" }));
-  await waitFor(() => expect(mock.history.post).toHaveLength(1));
-  const body = JSON.parse(mock.history.post[0].data);
-  expect(body.symbol).toBe("BTC-USDT-SWAP");
-  expect(Object.keys(body).sort()).toEqual([
-    "end_time",
-    "start_time",
-    "symbol",
-  ]);
-  expect(Date.parse(body.end_time) - Date.parse(body.start_time)).toBe(
-    3600000,
-  );
-  expect(body.end_time).toBe("2026-01-02T00:00:00.000Z");
-  expect(Date.parse(body.end_time) % 60000).toBe(0);
-});
-it("loads backend stages and saves only supported case fields", async () => {
-  mock.onGet("/analysis").reply(200, [task]);
-  mock.onGet("/analysis/a1").reply(200, task);
-  mock.onPost("/cases").reply(201, { id: "c1" });
-  mount(<FeatureAnalysis />, "/feature-analysis?id=a1");
-  expect(await screen.findByText("突破形态")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "保存到特征库" }));
-  await screen.findByRole("button", { name: "已保存" });
-  expect(JSON.parse(mock.history.post[0].data)).toEqual({
-    task_id: "a1",
-    title: "BTC-USDT-SWAP 特征案例",
-    outcome: null,
-  });
-  expect(screen.getByText(/评分和标签待后端支持/)).toBeTruthy();
-  expect(candleMock.history.get[0].params).toMatchObject({start_time:task.start_time,end_time:task.end_time,interval:'5m'});
-});
-it("shows save failures and permits retry", async () => {
-  mock.onGet("/analysis").reply(200, [task]);
-  mock.onGet("/analysis/a1").reply(200, task);
-  mock.onPost("/cases").reply(500);
-  mount(<FeatureAnalysis />, "/feature-analysis?id=a1");
-  fireEvent.click(await screen.findByRole("button", { name: "保存到特征库" }));
-  await screen.findByText("Request failed with status code 500");
-  expect(
-    screen
-      .getByRole("button", { name: "保存到特征库" })
-      .hasAttribute("disabled"),
-  ).toBe(false);
-});
 it("filters opportunities and loads detail and similar cases", async () => {
   const opportunity = {
     symbol: "BTC-USDT-SWAP",
@@ -303,34 +252,6 @@ it.each([
  expect(await screen.findByRole('region',{name:'持仓'})).toBeTruthy();
  expect(await screen.findByText('K 线')).toBeTruthy();
 });
-
-it('translates the unconfigured AI response when submitting a ranking analysis',async()=>{
- mock.onGet('/analysis').reply(200,[]);
- mock.onPost('/analysis/create').reply(503,{error:{code:503,message:'AI service is not configured'}});
- mount(<Rankings/>);
- const row=(await screen.findByRole('region',{name:'涨幅榜'})).querySelector('li')! as HTMLElement;
- fireEvent.click(within(row).getByRole('button',{name:'分析'}));
- expect(await screen.findByText('AI 服务未配置，请先在 AI 设置中配置')).toBeTruthy();
- expect(screen.queryByText('AI service is not configured')).toBeNull();
- expect(mock.history.post).toHaveLength(1);
-});
-
-it.each([
- ['Analysis failed; retry the request','分析失败'],
- ['Analysis interrupted by service shutdown','分析因服务关闭而中断'],
- ['Model provider unavailable (code: overloaded)','Model provider unavailable (code: overloaded)'],
-])('renders failed task reason %s through the translation boundary',async(source,expected)=>{
- const failed={...task,status:'failed',result:null,error:source};
- mock.onGet('/analysis').reply(200,[failed]);
- mock.onGet('/analysis/a1').reply(200,failed);
- mount(<FeatureAnalysis/>,'/feature-analysis?id=a1');
- await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain(`${expected}；请到榜单重新提交分析。`));
- if(source!==expected) {
-  expect(screen.getByRole('alert').textContent).not.toContain(source);
-  expect(screen.getByRole('alert').textContent).not.toContain('请重试');
- }
-});
-
 
 it.each([['15m',15*60000],['1h',3600000],['4h',4*3600000],['6h',6*3600000],['24h',24*3600000]] as const)('uses the explicit analysis duration for %s',(window,duration)=>{
  const bounds=analysisWindow('BTC-USDT-SWAP',window,Date.parse('2026-11-16T10:42:59Z'));

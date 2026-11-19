@@ -2,7 +2,7 @@ import { AI_SYNC_TIMEOUT_MS } from "./timeouts";
 import {phaseLabel} from './labels';
 import axios from "axios";
 import { authenticated } from "./session";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { CandleResponse } from "./types";
 import { mockRequest } from "./m2Mock";
 export const analysisDurations = {
@@ -138,8 +138,6 @@ export function analysisView(task: AnalysisTask): Analysis {
       : undefined,
   };
 }
-export const activeTask = (task: Analysis) =>
-  task.status === "pending" || task.status === "running";
 export function analysisWindow(
   symbol: string,
   timeframe: Window,
@@ -159,54 +157,6 @@ export function opportunityWindow(opportunity: Opportunity) {
     start_time: new Date(end - 3600000).toISOString(),
     end_time: new Date(end).toISOString(),
   };
-}
-export function useAnalyses() {
-  return useQuery({
-    queryKey: ["analysis"],
-    queryFn: async ({ signal }) =>
-      (
-        await request<AnalysisTask[]>("get", "/analysis", undefined, signal)
-      ).map(analysisView),
-    refetchInterval: 30000,
-  });
-}
-export function useAnalysis(id?: string) {
-  return useQuery({
-    queryKey: ["analysis", id],
-    queryFn: async ({ signal }) =>
-      analysisView(
-        await request<AnalysisTask>(
-          "get",
-          `/analysis/${encodeURIComponent(id!)}`,
-          undefined,
-          signal,
-        ),
-      ),
-    enabled: !!id,
-    refetchInterval: (query) =>
-      query.state.data && activeTask(query.state.data) ? 3000 : false,
-  });
-}
-export function useCreateAnalysis() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: async (data: { symbol: string; timeframe: Window; endTime?: string }) =>
-      analysisView(
-        await request<AnalysisTask>(
-          "post",
-          "/analysis/create",
-          analysisWindow(data.symbol, data.timeframe, data.endTime ? Date.parse(data.endTime) : undefined),
-        ),
-      ),
-    onSuccess: (task) => {
-      client.setQueryData(["analysis", task.id], task);
-      client.setQueryData<Analysis[]>(["analysis"], (previous) => [
-        task,
-        ...(previous || []).filter((item) => item.id !== task.id),
-      ]);
-      void client.invalidateQueries({ queryKey: ["analysis"] });
-    },
-  });
 }
 export function saveCase(values: SaveCase) {
   // Rating/tags are not accepted by the current backend (extra=forbid).

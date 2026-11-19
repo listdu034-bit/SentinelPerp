@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
-import { rankingBoards, liquidationBar, rankingTask, secondaryText } from '../signal/rankings';
+import { rankingBoards, liquidationBar, secondaryText } from '../signal/rankings';
 import type { CrossSectionRow } from '../screener';
-import { analysisView, type AnalysisTask } from '../m2';
 export function fixture(symbol:string,price=1,volume=100,delta=10,oi=2,long=30,short=10,w='1h'):CrossSectionRow {
   return {symbol,time:'2026-11-16T10:42:00Z',is_final:true,
     [`price_change_pct_${w}`]:price,[`price_change_pct_${w}_status`]:'VALID',
@@ -48,12 +47,4 @@ it('gates secondary values by their own status and scales liquidation segments t
   expect(secondaryText(thin,gain.secondaryMetric!)).toBe('—');
   expect(liquidationBar({row:fixture('A'),value:40,long:30,short:10},80)).toEqual({long:37.5,short:12.5});
   expect(liquidationBar({row:fixture('A'),value:0,long:0,short:0},0)).toEqual({long:0,short:0});
-});
-it('finds analysis by symbol and actual duration, independent of timeframe label',()=>{
-  const task=analysisView({id:'a',symbol:'BTC-USDT-SWAP',start_time:'2026-11-16T09:42:00Z',end_time:'2026-11-16T10:42:00Z',status:'completed',result:null,error:null,created_at:'',updated_at:''} as AnalysisTask);
-  task.timeframe='legacy label';
-  expect(rankingTask([task],'BTC-USDT-SWAP','1h')).toBe(task);
-  expect(rankingTask([task],'BTC-USDT-SWAP','15m')).toBeUndefined();
-  expect(rankingTask([task],'ETH-USDT-SWAP','1h')).toBeUndefined();
-  expect(rankingTask([task],'BTC-USDT-SWAP','72h')).toBeUndefined();
 });

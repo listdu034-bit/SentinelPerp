@@ -1,4 +1,34 @@
 import type { AnalysisResult, AnalysisTask, Opportunity, Case } from "./m2";
+import blurSnapshot from '../e2e/fixtures/analysis-blur.json';
+import aztecSnapshot from '../e2e/fixtures/analysis-aztec.json';
+import explanation from '../e2e/fixtures/analysis-explanation.json';
+const demoExplanations = new Map<string, typeof explanation>([[explanation.id, explanation]]);
+function ruleExplanation(input: Record<string, unknown> | undefined) {
+  const symbol = String(input?.symbol ?? blurSnapshot.symbol), stamp = String(input?.time ?? blurSnapshot.time);
+  const aztec = symbol.startsWith('AZTEC-'), snapshot = aztec ? aztecSnapshot : blurSnapshot;
+  const row = structuredClone(explanation);
+  row.id = `demo-rules-${symbol}-${stamp}`; row.symbol = symbol; row.time = stamp;
+  row.fingerprint = snapshot.fingerprint;
+  row.triggered_count = snapshot.rules.filter(rule => rule.verdict === 'TRIGGERED').length;
+  row.insufficient_count = snapshot.rules.filter(rule => rule.verdict === 'INSUFFICIENT').length;
+  row.input.symbol = symbol; row.input.time = stamp; row.input.fingerprint = snapshot.fingerprint;
+  for (const target of row.input.rules) {
+    const rule = snapshot.rules.find(rule => rule.id === target.id)!;
+    target.verdict = rule.verdict; target.label = rule.label;
+    if (rule.verdict !== 'TRIGGERED') target.meaning = '';
+    target.conditions.forEach((condition, index) => {
+      const source = rule.conditions[index]; condition.ok = source.ok; condition.status = source.status;
+      if (source.key.includes('_pct_') && source.value !== null) condition.value_display = `${source.value >= 0 ? '+' : '−'}${Math.abs(source.value).toFixed(2)}%`;
+    });
+    for (const key of ['price_change_pct_24h', 'oi_change_pct_24h'] as const) {
+      const value = rule.conditions.find(c => c.key === key)?.value;
+      if (value != null && key in target.summary_inputs) Object.assign(target.summary_inputs, {[key]: `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(2)}%`});
+    }
+  }
+  row.result.paragraphs = aztec ? ['价格变化 +2.22%、持仓 +14.47%，24h 四象限为中性。多头拥挤规则的前两个条件成立，但资金费率历史不足，结论为数据不足。', '主动成交背离规则未触发；本解读不改变规则结论。'] : row.result.paragraphs.map(p => p.replaceAll('BLUR', symbol.replace('-USDT-SWAP', '')));
+  demoExplanations.set(row.id, row);
+  return row;
+}
 const now = Math.floor(Date.now() / 60000) * 60000;
 const time = (hours = 0) => new Date(now - hours * 3600000).toISOString();
 const result: AnalysisResult = {
@@ -63,6 +93,19 @@ export async function mockRequest(
 ): Promise<unknown> {
   const input = data as Record<string, unknown> | undefined;
   if (path === "/settings/ai-config/status") return { configured: true, provider: "openai", embeddings_enabled: true };
+  if (path === '/analysis/rules') return { ...(String(input?.symbol).startsWith('AZTEC') ? aztecSnapshot : blurSnapshot), symbol: input?.symbol ?? blurSnapshot.symbol, time: input?.time ?? blurSnapshot.time };
+  if (path === '/analysis/explanations' && method === 'get') return [...demoExplanations.values()].map(({input: _input, ...row}) => row);
+  if (path === '/analysis/explanations' && method === 'post') {
+    const {input: _input, ...row} = ruleExplanation(input);
+    return row;
+  }
+  if (path.startsWith('/analysis/explanations/')) {
+    const archive = demoExplanations.get(decodeURIComponent(path.split('/').pop()!));
+    if (!archive) throw new Error('解读不存在');
+    if (input?.include_input) return archive;
+    const {input: _input, ...row} = archive;
+    return row;
+  }
   if (path === "/analysis/create") {
     const task: AnalysisTask = {
       id: `demo-${Date.now()}`,
