@@ -119,6 +119,7 @@ def test_crowding_kleene(updates, verdict):
         (3, 0, 0, "VALID", "NOT_TRIGGERED", None),
         (3, None, 0, "ZERO", "NOT_TRIGGERED", None),
         (3, None, None, "INCOMPLETE", "INSUFFICIENT", None),
+        (3, None, 0, "MISSING", "INSUFFICIENT", None),
         (0, None, None, "MISSING", "NOT_TRIGGERED", None),
         (3, -10, 100, "STALE", "INSUFFICIENT", None),
     ],
@@ -133,11 +134,16 @@ def test_flow_or_of_ands(price, delta, volume, trade, verdict, label):
         )
     )[2]
     assert (result.verdict, result.label) == (verdict, label)
-    if volume == 0:
+    if volume == 0 and trade in {"VALID", "ZERO"}:
         assert result.summary_inputs["ratio"] is None
         assert result.summary_inputs["no_flow"] is True
         assert result.summary_inputs["volume_usd_24h"] == 0
-        assert result.conditions[1].ok is False
+        for flow in (result.conditions[1], result.conditions[3]):
+            assert flow.status == "ZERO" and flow.value == 0.0
+            assert flow.ok is False
+        assert result.conditions[-1].status == "ZERO"
+        assert result.conditions[-1].value == 0.0
+        assert result.conditions[-1].ok is True
     assert result.conditions[-1].op == "info"
 
 
@@ -166,10 +172,14 @@ def test_one_hour_band_and_unknown_do_not_affect_main_verdict():
 
 
 def test_all_conditions_obey_validity_contract():
-    for row in (feature(), feature(funding_percentile_7d_status=None)):
+    for row in (
+        feature(),
+        feature(funding_percentile_7d_status=None),
+        feature(volume_usd_24h=0, delta_usd_24h=0),
+    ):
         for rule in evaluate(row):
             for c in rule.conditions:
-                assert (c.ok is None) == (c.status != "VALID")
+                assert (c.ok is None) == (c.status not in {"VALID", "ZERO"})
 
 
 @pytest.mark.parametrize(

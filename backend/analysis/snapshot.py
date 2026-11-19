@@ -21,6 +21,7 @@ WHERE symbol=$1 AND time>$2 AND time<=$3 ORDER BY time
 LATEST_QUERY = """
 SELECT max(time) FROM market_features_1m
 WHERE symbol=$1 AND is_final IS TRUE AND time<=$2
+AND time > $2 - interval '3 hours'
 """
 SOURCES = {
     "trade": {"VALID", "ZERO"},

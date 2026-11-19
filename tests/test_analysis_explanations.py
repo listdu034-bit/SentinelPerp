@@ -302,6 +302,8 @@ async def test_constructed_chat_temperature_and_thinking(monkeypatch, provider):
     else:
         assert "extra_body" not in kwargs
         model.with_structured_output.assert_called_once_with(explain.Explanation)
+    assert "请使用简体中文回答" in seen[0].messages[0].content
+    assert explain.PROMPT_VERSION == "v1"
     assert seen[0].messages[1].content == explain.canonical(data)
 
 

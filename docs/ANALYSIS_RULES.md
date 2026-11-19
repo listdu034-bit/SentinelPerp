@@ -13,16 +13,18 @@ AND 使用 Kleene 逻辑：任一有效条件为假就确定未触发；否则�
 四种标签 `P+O+`、`P+O-`、`P-O+`、`P-O-` 分别代表新多入场、空头回补、
 新空入场、多头离场。
 
-`ok=None` 当且仅当条件状态非 VALID；非有效值显示 NULL，状态原因保留。
+`ok=None` 用于非有效输入（VALID/ZERO 以外）；非有效值显示 NULL，状态原因保留。
 原始 NULL 状态标记为 `NULL`，不转成有效零。成交额为零且成交有效或 ZERO 时，
-比率仍是 NULL，但条件是确定的假（VALID、ok=false、no_flow=true）。
+数学比率仍是 NULL；用于展示的流量条件为 ZERO、value=0.0、ok=false，
+no_flow=true；成交额信息条件也是 ZERO（ok=true）。
 成交额信息条件不参与 AND。
 
 ## 快照与指纹
 
 `GET /api/analysis/rules?symbol=...&time=...` 无写入、无 AI。
 显式时间必须是带时区、已过去的完整分钟；无数据 404，非最终行 409，错误输入 422。
-默认时间从最近一条原始最终行向前最多 120 分钟寻找滚动 24h 最终行。
+默认时间只在最新完整分钟之前三小时内查找原始最终行，找不到则返回 404；
+从找到的最近原始最终行向前最多 120 分钟寻找滚动 24h 最终行。
 滚动结果可能为缺失分钟合成行，因此还校验目标原始行存在且最终。
 候选一次批算，绝不逐分钟查询；共享 rolling_read helper 使用原有两条滚动 SQL，
 传入既有深度阈值和相同 now。funding 的七天历史也参与原有最终性判定。
@@ -54,7 +56,8 @@ provider/model。失败行显式重试、过期 running 行自动恢复；输入
 默认和列表响应不含 input 字段，也不披露内部 owner/lease。
 AI 未配置时解释接口返回 503 `AI 服务未配置`，规则接口仍可用。
 
-PROMPT_VERSION=v1；输出有界、禁止额外字段，不允许模型返回新规则结论。
+PROMPT_VERSION=v1；明确要求简体中文回答。输出有界、禁止额外字段，
+不允许模型返回新规则结论。
 所有提供商温度为 0：DeepSeek 关闭 thinking 并用 function_calling；OpenAI
 默认 structured output；Claude 强制 explanation tool。旧分析调用参数保持原样。
 存档不包含 API key/base URL，错误仅存通用短文案，日志不记录异常正文。

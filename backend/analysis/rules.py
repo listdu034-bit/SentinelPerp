@@ -132,7 +132,7 @@ def evaluate(row) -> list[RuleResult]:
     ratio = delta / volume if valid else None
     if ratio is not None and not math.isfinite(ratio):
         valid, ratio = False, None
-    status = "VALID" if valid or no_flow else trade
+    status = "ZERO" if no_flow else "VALID" if valid else trade
     if status in {"VALID", "ZERO"} and not (valid or no_flow):
         status = "INVALID"
     branches = []
@@ -145,7 +145,7 @@ def evaluate(row) -> list[RuleResult]:
         flow = Condition(
             key="flow_ratio_up" if up else "flow_ratio_down",
             label="净主动额 / 成交额",
-            value=ratio,
+            value=0.0 if no_flow else ratio,
             status=status,
             op="<=" if up else ">=",
             threshold=-DIVERGE_RATIO if up else DIVERGE_RATIO,
@@ -168,11 +168,14 @@ def evaluate(row) -> list[RuleResult]:
     )
     volume_valid = trade in {"VALID", "ZERO"} and volume is not None
     volume_valid = volume_valid and math.isfinite(volume) and volume >= 0
+    volume_status = "ZERO" if volume == 0 else "VALID"
+    if not volume_valid:
+        volume_status = trade if trade != "VALID" else "INVALID"
     info = Condition(
         key="volume_usd_24h",
         label="成交额",
         value=volume if volume_valid else None,
-        status="VALID" if volume_valid else trade if trade != "VALID" else "INVALID",
+        status=volume_status,
         op="info",
         threshold=None,
         ok=True if volume_valid else None,

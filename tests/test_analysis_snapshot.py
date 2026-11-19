@@ -113,12 +113,21 @@ async def test_latest_final_search_skips_nonfinal_and_synthetic_rows(read):
     args = read.call_args.args
     assert args[2:5] == (T - timedelta(minutes=120), T, [60, 1440])
     assert db.fetch.await_count == db.fetchval.await_count == 1
+    query, symbol, upper = db.fetchval.call_args.args
+    assert query == snapshot.LATEST_QUERY
+    assert "time > $2 - interval '3 hours'" in query
+    assert "time<=$2" in query
+    assert symbol == SYMBOL and upper == T + timedelta(hours=2, minutes=-1)
     read.return_value = [feature(is_final=False)]
     with pytest.raises(snapshot.NotFinal):
         await snapshot.build_snapshot(db, SYMBOL, None, Settings(_env_file=None))
     db.fetchval.return_value = None
+    read.reset_mock()
+    db.fetch.reset_mock()
     with pytest.raises(snapshot.NoData):
         await snapshot.build_snapshot(db, SYMBOL, None, Settings(_env_file=None))
+    read.assert_not_awaited()
+    db.fetch.assert_not_awaited()
 
 
 def test_quality_valid_zero_none_observed_and_null_hours():
