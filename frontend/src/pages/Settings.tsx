@@ -127,7 +127,7 @@ export default function Settings() {
             { key: "ai", label: "AI 功能状态", children: status?.ai_enabled ? "已配置 · 可发起分析（连接需测试）" : "未启用" },
         ]}/>
         {status?.provider === "claude" && <Alert type="info" showIcon message="Claude 支持特征分析；案例向量检索仍需要 OpenAI 兼容的 Embedding 服务。" style={{ marginBottom: 16 }}/>}
-        {status?.provider === "deepseek" && <Alert type="info" showIcon message="DeepSeek 支持特征分析；它不提供 Embedding，机会扫描和相似案例暂不可用。" style={{ marginBottom: 16 }}/>
+        {status?.provider === "deepseek" && <Alert type="info" showIcon message="DeepSeek 支持特征分析；它不提供 Embedding，机会扫描和相似案例暂不可用。" style={{ marginBottom: 16 }}/>}
         <Popconfirm title="删除已保存的配置？" description="删除后将停用 AI 分析。" okText="确认删除" cancelText="取消" disabled={!status?.configured || !!busy} onConfirm={async () => {
             setBusy("delete");
             try {
