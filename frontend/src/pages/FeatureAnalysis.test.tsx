@@ -10,11 +10,14 @@ import blurFixture from '../../e2e/fixtures/analysis-blur.json';
 import aztecFixture from '../../e2e/fixtures/analysis-aztec.json';
 import explanationFixture from '../../e2e/fixtures/analysis-explanation.json';
 import { m2Http } from '../m2';
+import { mockRequest } from '../m2Mock';
 import { authHttp } from '../auth';
 import type { AnalysisSnapshot, ExplanationRow } from '../analysis';
 import { relevantConditions } from '../analysis';
 import { Line } from '../signal/AnalysisContext';
 import FeatureAnalysis from './FeatureAnalysis';
+import Shell from '../signal/Shell';
+vi.mock('../components/ConnectionStatus',()=>({default:()=> <span>实时</span>}));
 
 let mock: MockAdapter, config: MockAdapter, data: AnalysisSnapshot;
 const clients: QueryClient[] = [];
@@ -31,10 +34,10 @@ beforeEach(() => {
   config.onGet('/api/settings/ai-config/status').reply(200, { configured: true, provider: 'deepseek', embeddings_enabled: false });
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-19T08:00:00Z'));
 });
-afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; mock.restore(); config.restore(); vi.useRealTimers(); vi.restoreAllMocks(); });
-function mount(path = '/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z') {
+afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; mock.restore(); config.restore(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+function mount(path = '/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', shell = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } }); clients.push(client);
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><FeatureAnalysis/><LocationProbe/></MemoryRouter></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><>{shell ? <Shell username="operator" loggingOut={false} logoutError="" onLogout={async()=>{}}><FeatureAnalysis/></Shell> : <FeatureAnalysis/>}<LocationProbe/></></MemoryRouter></QueryClientProvider>);
 }
 async function show(path?: string) { const view = mount(path); await waitFor(() => expect(view.container.querySelectorAll('.an-rule')).toHaveLength(3)); return view; }
 it('renders BLUR verdicts, the active 24h quadrant, neutral 1h, and missing funding without zero', async () => {
@@ -191,4 +194,58 @@ it('handles stale configured status when POST reports unconfigured, hiding recen
   expect(await screen.findByText('未配置 AI')).toBeTruthy();
   expect(screen.queryByRole('region',{name:'最近分析'})).toBeNull();
   expect(view.container.querySelectorAll('.an-rule')).toHaveLength(3);
+});
+
+it('leaves the single page title to Shell and keeps the analysis subtitle',async()=>{
+  vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}));
+  const view=mount(undefined,true);
+  await waitFor(()=>expect(view.container.querySelectorAll('.an-rule')).toHaveLength(3));
+  expect(screen.getAllByRole('heading',{level:1})).toHaveLength(1);
+  expect(screen.getByRole('heading',{level:1}).textContent).toBe('特征分析');
+  expect(view.container.querySelector('.an-page h1')).toBeNull();
+  expect(view.container.querySelector('.an-subtitle')!.textContent).toBe('规则给结论，AI 只做解读');
+});
+it('enables both primary actions and scopes accent styles above shared button rules',async()=>{
+  await show();
+  const generate=await screen.findByRole('button',{name:'生成 AI 解读'});
+  for(const button of [screen.getByRole('button',{name:'运行规则'}),generate]){
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(button.classList.contains('an-primary')).toBe(true);
+  }
+  const css=readFileSync(resolve(process.cwd(),'src/signal/analysis.css'),'utf8');
+  expect(css).toContain('.an-page .sg-button.an-primary { border:0; background:var(--sg-accent); color:var(--sg-bg); font-weight:600; }');
+  expect(css).toContain('.an-page .sg-button.an-primary:hover { background:var(--sg-accent);');
+});
+it('keeps compact threshold expressions together in a 92px column',async()=>{
+  const view=await show();
+  const thresholds=(rule:string)=>[...view.container.querySelectorAll(`.an-rule-${rule} .an-condition>span:nth-child(3)`)].map(c=>c.textContent);
+  expect(thresholds('quadrant')).toEqual(['|Δ| ≥ 3%','|Δ| ≥ 3%','|Δ| ≥ 1%','|Δ| ≥ 1%']);
+  expect(thresholds('crowded_longs')).toEqual(['≥ +12%','< +3%','≥ 90']);
+  expect(thresholds('flow_divergence')).toEqual(['≥ +3%','≤ −5%','—']);
+  const css=readFileSync(resolve(process.cwd(),'src/signal/analysis.css'),'utf8');
+  expect(css).toContain('auto 92px 52px');expect(css).toContain('auto 92px 48px');
+  expect(css).toContain('.an-condition>span:nth-child(3) { white-space:nowrap;');
+});
+it('uses AZTEC flow, one-hour changes and quality without copied BLUR hourly values',async()=>{
+  data=structuredClone(aztecFixture) as unknown as AnalysisSnapshot;
+  const view=await show();
+  const flow=view.container.querySelector('.an-rule-flow_divergence')!;
+  expect(flow.textContent).toContain('+2.20%');expect(flow.textContent).toContain('$369.1K');
+  expect(flow.textContent).not.toContain('−5.43%');expect(flow.textContent).not.toContain('$2.52M');
+  expect(data.rules[2].summary_inputs.delta_usd_24h).toBe(8115.243);
+  expect(data.rules[2].conditions[1].ok).toBe(false);
+  const quad=view.container.querySelector('.an-rule-quadrant')!;
+  expect(quad.textContent).toContain('+0.66%');expect(quad.textContent).toContain('+0.04%');
+  expect(data.quality.sources.top_account_ls).toEqual({valid:1437,non_valid:3,statuses:{VALID:1437,STALE:3}});
+  expect(data.quality.non_valid_minutes).toHaveLength(4);
+  expect(data.series.every(p=>p.price_close===null&&p.oi_usd===null&&p.delta_usd===null)).toBe(true);
+});
+
+it('keeps the AZTEC demo model input consistent with its corrected snapshot',async()=>{
+  const row=await mockRequest('post','/analysis/explanations',{symbol:'AZTEC-USDT-SWAP',time:data.time}) as unknown as ExplanationRow;
+  const archive=await mockRequest('get',`/analysis/explanations/${row.id}`,{include_input:true}) as unknown as ExplanationRow;
+  const input=JSON.stringify(archive.input);
+  expect(input).toContain('+2.20%');expect(input).toContain('$369.1K');
+  expect(input).toContain('+0.66%');expect(input).toContain('+0.04%');
+  expect(input).not.toContain('−5.43%');expect(input).not.toContain('$2.52M');
 });

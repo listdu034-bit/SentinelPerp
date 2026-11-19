@@ -39,7 +39,7 @@
             {
               "key": "price_change_pct_1h",
               "label": "价格变化",
-              "value": -0.6914,
+              "value": 0.6641,
               "status": "VALID",
               "op": "abs>=",
               "threshold": 1,
@@ -48,7 +48,7 @@
             {
               "key": "oi_change_pct_1h",
               "label": "持仓变化",
-              "value": 0.1628,
+              "value": 0.0431,
               "status": "VALID",
               "op": "abs>=",
               "threshold": 1,
@@ -105,10 +105,10 @@
       "verdict": "NOT_TRIGGERED",
       "label": null,
       "summary_inputs": {
-        "ratio": -0.05432353256816196,
+        "ratio": 0.021985914865679742,
         "no_flow": false,
-        "delta_usd_24h": -137148.34,
-        "volume_usd_24h": 2524657.98,
+        "delta_usd_24h": 8115.243,
+        "volume_usd_24h": 369110.999,
         "trade_status_24h": "VALID"
       },
       "conditions": [
@@ -124,11 +124,11 @@
         {
           "key": "flow_ratio_up",
           "label": "净主动额 / 成交额",
-          "value": -0.05432353256816196,
+          "value": 0.021985914865679742,
           "status": "VALID",
           "op": "<=",
           "threshold": -0.05,
-          "ok": true
+          "ok": false
         },
         {
           "key": "price_change_pct_24h",
@@ -142,7 +142,7 @@
         {
           "key": "flow_ratio_down",
           "label": "净主动额 / 成交额",
-          "value": -0.05432353256816196,
+          "value": 0.021985914865679742,
           "status": "VALID",
           "op": ">=",
           "threshold": 0.05,
@@ -151,7 +151,7 @@
         {
           "key": "volume_usd_24h",
           "label": "成交额",
-          "value": 2524657.98,
+          "value": 369110.999,
           "status": "VALID",
           "op": "info",
           "threshold": null,
@@ -164,153 +164,153 @@
   "series": [
     {
       "hour": "2026-11-18T07:00:00Z",
-      "price_close": 0.006186,
-      "oi_usd": 958965,
-      "delta_usd": -2644
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T08:00:00Z",
-      "price_close": 0.006181,
-      "oi_usd": 960747,
-      "delta_usd": 27847
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T09:00:00Z",
-      "price_close": 0.006191,
-      "oi_usd": 969348,
-      "delta_usd": 6073
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T10:00:00Z",
-      "price_close": 0.006191,
-      "oi_usd": 951091,
-      "delta_usd": 907
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T11:00:00Z",
-      "price_close": 0.006173,
-      "oi_usd": 955205,
-      "delta_usd": 16792
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T12:00:00Z",
-      "price_close": 0.006245,
-      "oi_usd": 986987,
-      "delta_usd": 28022
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T13:00:00Z",
-      "price_close": 0.00632,
-      "oi_usd": 985508,
-      "delta_usd": -20
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T14:00:00Z",
-      "price_close": 0.006323,
-      "oi_usd": 980949,
-      "delta_usd": 9567
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T15:00:00Z",
-      "price_close": 0.006392,
-      "oi_usd": 987196,
-      "delta_usd": -1756
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T16:00:00Z",
-      "price_close": 0.00633,
-      "oi_usd": 962259,
-      "delta_usd": -8506
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T17:00:00Z",
-      "price_close": 0.006453,
-      "oi_usd": 978847,
-      "delta_usd": 1620
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T18:00:00Z",
-      "price_close": 0.006616,
-      "oi_usd": 999568,
-      "delta_usd": -8507
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T19:00:00Z",
-      "price_close": 0.006467,
-      "oi_usd": 975205,
-      "delta_usd": -27613
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T20:00:00Z",
-      "price_close": 0.006524,
-      "oi_usd": 979143,
-      "delta_usd": -5357
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T21:00:00Z",
-      "price_close": 0.006506,
-      "oi_usd": 969513,
-      "delta_usd": -5905
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T22:00:00Z",
-      "price_close": 0.006468,
-      "oi_usd": 938436,
-      "delta_usd": -10848
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-18T23:00:00Z",
-      "price_close": 0.006595,
-      "oi_usd": 927773,
-      "delta_usd": -25295
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T00:00:00Z",
-      "price_close": 0.006582,
-      "oi_usd": 903617,
-      "delta_usd": -38981
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T01:00:00Z",
-      "price_close": 0.006593,
-      "oi_usd": 892414,
-      "delta_usd": -8027
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T02:00:00Z",
-      "price_close": 0.006535,
-      "oi_usd": 915488,
-      "delta_usd": -48762
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T03:00:00Z",
-      "price_close": 0.006628,
-      "oi_usd": 946325,
-      "delta_usd": -6197
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T04:00:00Z",
-      "price_close": 0.006489,
-      "oi_usd": 940466,
-      "delta_usd": -35125
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T05:00:00Z",
-      "price_close": 0.006634,
-      "oi_usd": 958519,
-      "delta_usd": 13288
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T06:00:00Z",
-      "price_close": 0.006671,
-      "oi_usd": 964536,
-      "delta_usd": -126
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     },
     {
       "hour": "2026-11-19T07:00:00Z",
-      "price_close": 0.006607,
-      "oi_usd": 956131,
-      "delta_usd": -7595
+      "price_close": null,
+      "oi_usd": null,
+      "delta_usd": null
     }
   ],
   "quality": {
@@ -323,8 +323,7 @@
         "valid": 1440,
         "non_valid": 0,
         "statuses": {
-          "VALID": 1400,
-          "ZERO": 40
+          "VALID": 1440
         }
       },
       "book": {
@@ -364,10 +363,11 @@
         }
       },
       "top_account_ls": {
-        "valid": 1440,
-        "non_valid": 0,
+        "valid": 1437,
+        "non_valid": 3,
         "statuses": {
-          "VALID": 1440
+          "VALID": 1437,
+          "STALE": 3
         }
       },
       "liq": {
@@ -382,6 +382,21 @@
       {
         "time": "2026-11-18T07:49:00Z",
         "source": "oi",
+        "status": "STALE"
+      },
+      {
+        "source": "top_account_ls",
+        "time": "2026-11-18T08:10:00Z",
+        "status": "STALE"
+      },
+      {
+        "source": "top_account_ls",
+        "time": "2026-11-18T08:15:00Z",
+        "status": "STALE"
+      },
+      {
+        "source": "top_account_ls",
+        "time": "2026-11-18T08:20:00Z",
         "status": "STALE"
       }
     ]

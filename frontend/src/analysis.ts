@@ -45,6 +45,13 @@ export function usd(value: number) {
 export function conditionDisplay(c: RuleCondition, threshold = false) {
   const value = threshold ? c.threshold : c.value;
   if (value === null || (!threshold && c.status !== 'VALID')) return '—';
+  if (threshold) {
+    const percentage = c.key.includes('flow_ratio') || c.key.includes('_pct_');
+    const number = c.key.includes('flow_ratio') ? value * 100 : value;
+    const amount = String(Number(Math.abs(number).toFixed(2)));
+    const sign = percentage && c.op !== 'abs>=' ? number < 0 ? '−' : '+' : '';
+    return `${sign}${amount}${percentage ? '%' : ''}`;
+  }
   return c.key.includes('flow_ratio') ? signed(value * 100) : c.key.includes('_pct_') ? signed(value) : c.key.includes('_usd_') ? usd(value) : value.toFixed(0);
 }
 export function conditionLabel(c: RuleCondition) {

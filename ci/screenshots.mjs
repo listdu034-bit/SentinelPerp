@@ -342,6 +342,17 @@ try {
         await page.goto(origin + '/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', {waitUntil:'domcontentloaded'});
         await page.getByRole('heading',{name:'特征分析',exact:true}).waitFor();
         await page.locator('.an-rule-flow_divergence .an-hit').waitFor();
+        for (const name of ['运行规则', '生成 AI 解读']) {
+          const button = page.getByRole('button', {name, exact:true});
+          await button.hover();
+          const primary = await button.evaluate(element => {
+            const style = getComputedStyle(element);
+            return {disabled:element.disabled,background:style.backgroundColor.replace(/\s/g,''),color:style.color.replace(/\s/g,''),weight:style.fontWeight,opacity:style.opacity};
+          });
+          if (primary.disabled || primary.background !== 'rgb(122,162,255)' || primary.color !== 'rgb(10,12,16)' || primary.weight !== '600' || primary.opacity !== '1') throw new Error(`Analysis primary button ${name}: ${JSON.stringify(primary)}`);
+        }
+        if (await page.getByRole('heading',{level:1}).count() !== 1) throw new Error('Duplicate analysis page heading');
+        if (await page.locator('.an-condition>span:nth-child(3)').evaluateAll(elements=>elements.some(element=>getComputedStyle(element).whiteSpace!=='nowrap'))) throw new Error('Analysis thresholds may wrap');
         await page.getByRole('button',{name:'生成 AI 解读',exact:true}).click();
         await page.locator('.an-cached').waitFor();
         await paint(page);

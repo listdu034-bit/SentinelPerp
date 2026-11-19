@@ -39,7 +39,7 @@ export default function FeatureAnalysis() {
   const ordered = data ? ['quadrant', 'flow_divergence', 'crowded_longs'].flatMap(id => data.rules.filter(r => r.id === id)) : [];
   return <div className="sg an-page">
     {demoMode && <p className="sg-demo">演示模式 · 所有数据为模拟结果</p>}
-    <div className="an-heading"><h1>特征分析</h1><span>规则给结论，AI 只做解读</span></div>
+    <p className="an-subtitle">规则给结论，AI 只做解读</p>
     <form className="an-request" onSubmit={run}>
       <label>合约<input aria-label="合约" value={draftSymbol} onChange={event => setDraftSymbol(event.target.value.toUpperCase())} placeholder="如 BLUR 或 BLUR-USDT-SWAP"/></label>
       <label>分析时点（UTC）<input aria-label="分析时点（UTC）" type="datetime-local" step="60" value={draftTime} onChange={event => setDraftTime(event.target.value)}/><small>{time ? '历史最终分钟' : `最新最终分钟${data ? ` · ${utcMinute(data.time)} UTC` : ''}`}</small></label>

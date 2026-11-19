@@ -2,7 +2,17 @@ import type { AnalysisResult, AnalysisTask, Opportunity, Case } from "./m2";
 import blurSnapshot from '../e2e/fixtures/analysis-blur.json';
 import aztecSnapshot from '../e2e/fixtures/analysis-aztec.json';
 import explanation from '../e2e/fixtures/analysis-explanation.json';
+import type { RuleCondition } from './analysis';
 const demoExplanations = new Map<string, typeof explanation>([[explanation.id, explanation]]);
+function demoValue(c: Pick<RuleCondition,'key'|'value'|'status'>) {
+  if(c.value===null||c.status!=='VALID')return '—';
+  if(c.key.includes('_usd_')){
+    const sign=c.value<0?'−':'',v=Math.abs(c.value);
+    return v>=1e6?`${sign}$${(v/1e6).toFixed(2)}M`:v>=1e3?`${sign}$${(v/1e3).toFixed(1)}K`:`${sign}$${v.toFixed(2)}`;
+  }
+  const v=c.key.startsWith('flow_ratio')||c.key==='ratio'?c.value*100:c.value;
+  return `${v>=0?'+':'−'}${Math.abs(v).toFixed(2)}%`;
+}
 function ruleExplanation(input: Record<string, unknown> | undefined) {
   const symbol = String(input?.symbol ?? blurSnapshot.symbol), stamp = String(input?.time ?? blurSnapshot.time);
   const aztec = symbol.startsWith('AZTEC-'), snapshot = aztec ? aztecSnapshot : blurSnapshot;
@@ -18,12 +28,20 @@ function ruleExplanation(input: Record<string, unknown> | undefined) {
     if (rule.verdict !== 'TRIGGERED') target.meaning = '';
     target.conditions.forEach((condition, index) => {
       const source = rule.conditions[index]; condition.ok = source.ok; condition.status = source.status;
-      if (source.key.includes('_pct_') && source.value !== null) condition.value_display = `${source.value >= 0 ? '+' : '−'}${Math.abs(source.value).toFixed(2)}%`;
+      condition.value_display=demoValue(source);
     });
+    if(target.quadrant_1h&&rule.extra?.quadrant_1h)target.quadrant_1h.conditions.forEach((c,i)=>{c.value_display=demoValue(rule.extra!.quadrant_1h.conditions[i]);});
     for (const key of ['price_change_pct_24h', 'oi_change_pct_24h'] as const) {
       const value = rule.conditions.find(c => c.key === key)?.value;
       if (value != null && key in target.summary_inputs) Object.assign(target.summary_inputs, {[key]: `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(2)}%`});
     }
+  }
+  if(aztec){
+    Object.assign(row.input.rules.find(r=>r.id==='flow_divergence')!.summary_inputs,{ratio:demoValue({key:'ratio',value:8115.243/369110.999,status:'VALID'}),delta_usd_24h:'$8.1K',volume_usd_24h:'$369.1K'});
+    Object.assign(row.input.series,{first_price:'—',last_price:'—',oi_change:'—',summed_delta:'—',delta_hours_missing:snapshot.series.length});
+    Object.assign(row.input.quality.sources,{top_account_ls:{non_valid:3,statuses:{STALE:3}}});
+    row.input.quality.non_valid_minutes=snapshot.quality.non_valid_minutes;
+    row.result.data_gaps=['资金费率 7 日百分位历史不足；窗口持仓有 1 分钟 STALE，大户多空比有 3 分钟 STALE。'];
   }
   row.result.paragraphs = aztec ? ['价格变化 +2.22%、持仓 +14.47%，24h 四象限为中性。多头拥挤规则的前两个条件成立，但资金费率历史不足，结论为数据不足。', '主动成交背离规则未触发；本解读不改变规则结论。'] : row.result.paragraphs.map(p => p.replaceAll('BLUR', symbol.replace('-USDT-SWAP', '')));
   demoExplanations.set(row.id, row);

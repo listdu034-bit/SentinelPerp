@@ -117,3 +117,20 @@ CI 截图新增 BLUR completed 与 AZTEC insufficient，分别在 1440/390 截�
 规则条件来自任务书 BLUR/AZTEC 生产示例，文本为固定测试夹具，不调用真实模型。
 本机未运行测试、构建、npm、Docker、截图、生产查询或任何 AI 调用。
 部署为 API＋frontend；无迁移，不重启 collector。
+
+
+### 截图审查修正（部署前）
+
+分析页标题由 Shell 提供，页内只保留副标题。主操作采用
+`.an-page .sg-button.an-primary`，优先级高于通用 `.sg-button` 及其 hover，
+不依赖懒加载 CSS 的先后顺序；已配置且有快照时按钮不禁用。
+阈值列固定 92px、nowrap；绝对带阈值无符号，整值不显示小数。
+CI 截图增加按钮 enabled、背景/文字/字重及单标题断言。
+
+AZTEC 夹具使用净主动额 $8,115.243、成交额 $369,110.999，比例 +2.20%，
+1h 价格 +0.6641%、OI +0.0431%；持仓 1 分钟 STALE，大户多空比 3 分钟 STALE
+（08:10、08:15、08:20 UTC）。未提供真实逐小时序列，小时值使用 NULL，
+不再复用 BLUR 或凭窗口总量编造小时分布；演示解读同步此质量与数据。
+已只读对照 run 44501395153 的 390 截图：quality-expanded 与 analysis 同样
+出现 sticky Shell 页头处于长图中段的现象，未修改共享 Shell。
+本轮仍未运行测试、构建、npm、Docker 或截图。
