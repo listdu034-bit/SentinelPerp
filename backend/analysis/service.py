@@ -52,6 +52,24 @@ async def openai_analysis(config, inputs, timeout):
         return await chain.ainvoke(inputs)
 
 
+async def deepseek_analysis(config, inputs, timeout):
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        model = ChatOpenAI(
+            model=config.model,
+            api_key=config.api_key.get_secret_value(),
+            base_url=config.base_url,
+            timeout=timeout,
+            max_retries=2,
+            temperature=0,
+            extra_body={"thinking": {"type": "disabled"}},
+            http_async_client=client,
+        )
+        chain = PROMPT | model.with_structured_output(
+            AnalysisResult, method="function_calling"
+        )
+        return await chain.ainvoke(inputs)
+
+
 async def claude_analysis(config, inputs, timeout):
     messages = PROMPT.format_messages(**inputs)
     schema = AnalysisResult.model_json_schema()
@@ -243,10 +261,16 @@ class FeatureExtractionService:
                         output = await claude_analysis(
                             config, inputs, self.settings.ai_timeout_seconds
                         )
-                    else:
+                    elif config.provider == "deepseek":
+                        output = await deepseek_analysis(
+                            config, inputs, self.settings.ai_timeout_seconds
+                        )
+                    elif config.provider == "openai":
                         output = await openai_analysis(
                             config, inputs, self.settings.ai_timeout_seconds
                         )
+                    else:
+                        raise ValueError("Unsupported AI provider")
                     result = AnalysisResult.model_validate(output)
                     last_end = request.start_time
                     for stage in result.stages:

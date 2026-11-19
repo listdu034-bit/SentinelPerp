@@ -21,7 +21,9 @@ export function opportunityEmptyReason({ aiStatus, aiError, total, visible }: {
       ? '机会扫描需要支持向量接口的 AI 服务（OpenAI 协议），当前未配置，扫描已跳过。'
       : aiStatus.provider === 'claude'
         ? '当前 AI 服务为 Claude 协议，不提供向量接口，机会扫描已跳过。'
-        : '当前 AI 服务未启用向量接口，机会扫描已跳过。';
+        : aiStatus.provider === 'deepseek'
+          ? '当前 AI 服务为 DeepSeek，不提供向量接口，机会扫描已跳过。'
+          : '当前 AI 服务未启用向量接口，机会扫描已跳过。';
     return { message, explanation: opportunityExplanation, link: { to: '/settings', label: '前往 AI 设置' } };
   }
   if (total === 0) return {

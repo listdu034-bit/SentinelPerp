@@ -4,7 +4,7 @@ import { demoMode, request } from './m2';
 
 export interface AIConfigStatus {
   configured: boolean;
-  provider?: 'openai' | 'claude' | null;
+  provider?: 'openai' | 'claude' | 'deepseek' | null;
   embeddings_enabled?: boolean;
 }
 export function useAIConfigStatus() {

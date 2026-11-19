@@ -25,3 +25,7 @@ it('distinguishes an empty source from rows hidden by filters',()=>{
 it('provides OpenAI embeddings in demo mode',async()=>{
   expect(await mockRequest('get','/settings/ai-config/status',undefined)).toEqual(ready);
 });
+
+it('names DeepSeek explicitly when it has no embedding interface',()=>{
+  expect(opportunityEmptyReason({...input,aiStatus:{configured:true,provider:'deepseek',embeddings_enabled:false}})).toMatchObject({message:'当前 AI 服务为 DeepSeek，不提供向量接口，机会扫描已跳过。',link:{to:'/settings'}});
+});

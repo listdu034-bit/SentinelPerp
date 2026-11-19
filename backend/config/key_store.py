@@ -14,8 +14,10 @@ from pydantic import BaseModel, Field, SecretStr, field_validator, model_validat
 DEFAULT_URLS = {
     "openai": "https://api.openai.com/v1",
     "claude": "https://api.anthropic.com",
+    "deepseek": "https://api.deepseek.com/v1",
 }
 MODELS = {
+    "deepseek": ["deepseek-v4-pro", "deepseek-flash"],
     "openai": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"],
     "claude": [
         "claude-3-5-sonnet-20241022",
@@ -26,7 +28,7 @@ MODELS = {
 
 
 class AIConfig(BaseModel):
-    provider: Literal["openai", "claude"] = "openai"
+    provider: Literal["openai", "claude", "deepseek"] = "openai"
     api_key: SecretStr
     base_url: str = ""
     model: str = Field(min_length=1, max_length=200)

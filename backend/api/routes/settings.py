@@ -53,6 +53,8 @@ async def delete(request: Request):
 async def fetch_models(config, timeout_seconds=60):
     if config.provider == "claude":
         return {"models": MODELS["claude"], "source": "predefined"}
+    if config.provider not in ("openai", "deepseek"):
+        raise ValueError("Unsupported AI provider")
     try:
         async with (
             asyncio.timeout(timeout_seconds),
@@ -79,13 +81,13 @@ async def fetch_models(config, timeout_seconds=60):
             return {"models": models, "source": "api"}
     except TimeoutError:
         return {
-            "models": MODELS["openai"],
+            "models": MODELS[config.provider],
             "source": "fallback",
             "warning": "获取模型列表超时，已显示常用模型；请稍后重试。",
         }
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return {
-            "models": MODELS["openai"],
+            "models": MODELS[config.provider],
             "source": "fallback",
             "warning": "获取模型列表失败，已显示常用模型；请检查地址、Key 和网络。",
         }
@@ -118,19 +120,22 @@ async def test(config: AIConfig, request: Request):
                 follow_redirects=False,
             ) as client,
         ):
-            if config.provider == "openai":
+            if config.provider in ("openai", "deepseek"):
+                body = {
+                    "model": config.model,
+                    "messages": [{"role": "user", "content": "Say OK"}],
+                    "max_tokens": 8,
+                }
+                if config.provider == "deepseek":
+                    body["thinking"] = {"type": "disabled"}
                 response = await client.post(
                     config.base_url + "/chat/completions",
                     headers={
                         "Authorization": "Bearer " + config.api_key.get_secret_value()
                     },
-                    json={
-                        "model": config.model,
-                        "messages": [{"role": "user", "content": "Say OK"}],
-                        "max_tokens": 8,
-                    },
+                    json=body,
                 )
-            else:
+            elif config.provider == "claude":
                 response = await client.post(
                     config.base_url + "/v1/messages",
                     headers={
@@ -143,6 +148,8 @@ async def test(config: AIConfig, request: Request):
                         "messages": [{"role": "user", "content": "Say OK"}],
                     },
                 )
+            else:
+                raise HTTPException(400, "Unsupported AI provider")
             response.raise_for_status()
         return {"success": True, "message": "连接成功，模型可用"}
     except TimeoutError:

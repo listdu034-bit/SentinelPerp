@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from backend.api.auth import current_user
 from backend.api.routes.settings import router
-from backend.config.key_store import DEFAULT_URLS, AIConfig, KeyStore
+from backend.config.key_store import DEFAULT_URLS, MODELS, AIConfig, KeyStore
 from backend.config.settings import Settings
 
 
@@ -36,7 +36,7 @@ async def client(tmp_path):
         yield client
 
 
-@pytest.mark.parametrize("provider", ["openai", "claude"])
+@pytest.mark.parametrize("provider", ["openai", "claude", "deepseek"])
 def test_encrypted_roundtrip(tmp_path, provider):
     store = KeyStore(tmp_path)
     value = config(provider, base_url="https://gateway.example/api/")
@@ -91,7 +91,7 @@ def test_invalid_key(key):
 async def test_save_status_switch_delete(client):
     root = "/api/settings/ai-config"
     assert not (await client.get(root + "/status")).json()["configured"]
-    for provider in ("openai", "claude", "openai"):
+    for provider in ("openai", "claude", "deepseek", "openai"):
         data = {"provider": provider, "api_key": "sk-secret-value", "model": "custom"}
         assert (await client.post(root, json=data)).status_code == 200
         response = await client.get(root + "/status")
@@ -99,6 +99,7 @@ async def test_save_status_switch_delete(client):
         assert status["provider"] == provider
         assert status["base_url"] == DEFAULT_URLS[provider]
         assert status["model"] == "custom"
+        assert status["embeddings_enabled"] == (provider == "openai")
         assert "sk-secret-value" not in response.text
         assert status["masked_api_key"].endswith("alue")
         assert response.headers["cache-control"] == "no-store"
@@ -156,13 +157,19 @@ async def test_models_api_and_fallback(client):
     [
         ("openai", "/v1/chat/completions", "authorization"),
         ("claude", "/v1/messages", "x-api-key"),
+        ("deepseek", "/v1/chat/completions", "authorization"),
     ],
 )
 async def test_connection(client, provider, path, header):
     def handler(request):
         assert request.url.path == path
         assert "sk-test-secret-key" in request.headers[header]
-        assert json.loads(request.content)["model"] == "custom-model"
+        body = json.loads(request.content)
+        assert body["model"] == "custom-model"
+        if provider == "deepseek":
+            assert body["thinking"] == {"type": "disabled"}
+        else:
+            assert "thinking" not in body
         return httpx.Response(200, json={})
 
     value = config(provider)
@@ -322,3 +329,46 @@ def test_legacy_loader_accepts_both_new_protocols(tmp_path):
             provider == "openai"
         )
         assert settings.ai_config().provider == provider
+
+
+async def test_deepseek_models_api_and_provider_specific_fallbacks(client):
+    root = "/api/settings/ai-config"
+    body = {
+        "provider": "deepseek",
+        "api_key": "test-only-not-a-real-key",
+        "model": "deepseek-v4-pro",
+    }
+    assert (await client.post(root, json=body)).status_code == 200
+    status = (await client.get(root + "/status")).json()
+    assert status["provider"] == "deepseek" and not status["embeddings_enabled"]
+
+    def handler(request):
+        assert str(request.url) == "https://api.deepseek.com/v1/models"
+        assert request.headers["authorization"] == "Bearer " + body["api_key"]
+        return httpx.Response(
+            200, json={"data": [{"id": "deepseek-flash"}, {"id": "deepseek-v4-pro"}]}
+        )
+
+    with transport_client(handler):
+        for response in (
+            await client.get(root + "/models"),
+            await client.post(root + "/models", json=body),
+        ):
+            assert response.json() == {
+                "models": ["deepseek-flash", "deepseek-v4-pro"],
+                "source": "api",
+            }
+    with transport_client(lambda request: httpx.Response(503)):
+        fallback = (await client.get(root + "/models")).json()
+        assert fallback["models"] == MODELS["deepseek"]
+        assert fallback["source"] == "fallback"
+        assert "失败" in fallback["warning"]
+
+    def timeout(request):
+        raise TimeoutError("Mock upstream deadline")
+
+    with transport_client(timeout):
+        fallback = (await client.post(root + "/models", json=body)).json()
+        assert fallback["models"] == ["deepseek-v4-pro", "deepseek-flash"]
+        assert fallback["source"] == "fallback"
+        assert "超时" in fallback["warning"]
