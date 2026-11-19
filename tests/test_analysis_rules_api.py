@@ -54,9 +54,10 @@ def test_rules_read_works_without_ai_and_does_not_hit_legacy_uuid_route(endpoint
     assert response.json()["fingerprint"] == "abc"
     build.assert_awaited_once()
     service.request.assert_not_awaited()
-    assert client.post(
-        "/api/analysis/explanations", json={"symbol": SYMBOL}
-    ).json() == {"detail": "AI 服务未配置"}
+    response = client.post("/api/analysis/explanations", json={"symbol": SYMBOL})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == 503
+    assert response.json()["error"]["message"] == "AI 服务未配置"
     assert client.get("/api/analysis/explanations").status_code == 503
 
 
@@ -69,12 +70,15 @@ def test_snapshot_failures_are_http_errors(endpoints, error, code):
     service.request.side_effect = error
     response = client.get("/api/analysis/rules", params={"symbol": SYMBOL})
     assert response.status_code == code
-    assert (
-        client.post("/api/analysis/explanations", json={"symbol": SYMBOL}).status_code
-        == code
+    assert response.json()["error"]["code"] == code
+    explanation_response = client.post(
+        "/api/analysis/explanations", json={"symbol": SYMBOL}
     )
+    assert explanation_response.status_code == code
+    assert explanation_response.json()["error"]["code"] == code
     if code == 409:
-        assert response.json()["detail"] == "该时点尚未最终确定"
+        assert response.json()["error"]["message"] == "该时点尚未最终确定"
+        assert explanation_response.json()["error"]["message"] == "该时点尚未最终确定"
 
 
 def test_include_input_is_opt_in_and_recent_uses_stored_counts(endpoints):
