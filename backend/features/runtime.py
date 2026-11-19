@@ -9,6 +9,7 @@ from time import monotonic
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from backend.analysis.explain import ExplanationService
 from backend.analysis.service import FeatureExtractionService
 from backend.api.pipeline import RECENT_SQL, warm_hours
 from backend.api.schemas import PipelineStatusResponse
@@ -37,6 +38,7 @@ class M2Runtime:
         self.pool, self.discovery, self.settings = pool, discovery, settings
         self.calculator = MarketFeatureCalculator(pool)
         self.analysis = FeatureExtractionService(pool, settings)
+        self.explanations = ExplanationService(pool, settings, self.analysis.semaphore)
         self.embeddings = EmbeddingService(settings)
         self.cases = CaseService(pool, self.embeddings, settings.openai_embedding_model)
         self.opportunities = OpportunityFinder(pool, self.cases, settings)
@@ -625,6 +627,7 @@ class M2Runtime:
 
     def start(self):
         self.analysis.start()
+        self.explanations.start()
         if self.settings.m2_scheduler_enabled:
             for identifier, callback, minutes in [
                 ("features", self.feature_tick, 1),
@@ -667,5 +670,6 @@ class M2Runtime:
         await asyncio.gather(*list(self.running), return_exceptions=True)
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
+        await self.explanations.close()
         await self.analysis.close()
         await self.embeddings.close()

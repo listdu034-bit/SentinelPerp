@@ -38,7 +38,21 @@ PROMPT = ChatPromptTemplate.from_messages(
 )
 
 
-async def openai_analysis(config, inputs, timeout):
+async def structured_chat(
+    config,
+    prompt,
+    inputs,
+    schema,
+    timeout,
+    *,
+    temperature=None,
+    deepseek=False,
+):
+    options = {}
+    if temperature is not None:
+        options["temperature"] = temperature
+    if deepseek:
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
     async with httpx.AsyncClient(timeout=timeout) as client:
         model = ChatOpenAI(
             model=config.model,
@@ -47,32 +61,51 @@ async def openai_analysis(config, inputs, timeout):
             timeout=timeout,
             max_retries=2,
             http_async_client=client,
+            **options,
         )
-        chain = PROMPT | model.with_structured_output(AnalysisResult)
+        method = {"method": "function_calling"} if deepseek else {}
+        chain = prompt | model.with_structured_output(schema, **method)
         return await chain.ainvoke(inputs)
+
+
+async def openai_analysis(config, inputs, timeout):
+    return await structured_chat(config, PROMPT, inputs, AnalysisResult, timeout)
 
 
 async def deepseek_analysis(config, inputs, timeout):
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        model = ChatOpenAI(
-            model=config.model,
-            api_key=config.api_key.get_secret_value(),
-            base_url=config.base_url,
-            timeout=timeout,
-            max_retries=2,
-            temperature=0,
-            extra_body={"thinking": {"type": "disabled"}},
-            http_async_client=client,
-        )
-        chain = PROMPT | model.with_structured_output(
-            AnalysisResult, method="function_calling"
-        )
-        return await chain.ainvoke(inputs)
+    return await structured_chat(
+        config, PROMPT, inputs, AnalysisResult, timeout, temperature=0, deepseek=True
+    )
 
 
-async def claude_analysis(config, inputs, timeout):
-    messages = PROMPT.format_messages(**inputs)
-    schema = AnalysisResult.model_json_schema()
+async def claude_structured(
+    config,
+    prompt,
+    inputs,
+    schema,
+    timeout,
+    *,
+    tool_name="analysis_result",
+    description="Return structured market analysis",
+    temperature=None,
+):
+    messages = prompt.format_messages(**inputs)
+    body = {
+        "model": config.model,
+        "max_tokens": 4096,
+        "system": messages[0].content,
+        "messages": [{"role": "user", "content": messages[1].content}],
+        "tools": [
+            {
+                "name": tool_name,
+                "description": description,
+                "input_schema": schema.model_json_schema(),
+            }
+        ],
+        "tool_choice": {"type": "tool", "name": tool_name},
+    }
+    if temperature is not None:
+        body["temperature"] = temperature
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
             config.base_url + "/v1/messages",
@@ -80,29 +113,17 @@ async def claude_analysis(config, inputs, timeout):
                 "x-api-key": config.api_key.get_secret_value(),
                 "anthropic-version": "2023-06-01",
             },
-            json={
-                "model": config.model,
-                "max_tokens": 4096,
-                "system": messages[0].content,
-                "messages": [{"role": "user", "content": messages[1].content}],
-                "tools": [
-                    {
-                        "name": "analysis_result",
-                        "description": "Return structured market analysis",
-                        "input_schema": schema,
-                    }
-                ],
-                "tool_choice": {"type": "tool", "name": "analysis_result"},
-            },
+            json=body,
         )
         response.raise_for_status()
         for block in response.json()["content"]:
-            if (
-                block.get("type") == "tool_use"
-                and block.get("name") == "analysis_result"
-            ):
-                return AnalysisResult.model_validate(block["input"])
+            if block.get("type") == "tool_use" and block.get("name") == tool_name:
+                return schema.model_validate(block["input"])
         raise ValueError("Claude returned no structured analysis")
+
+
+async def claude_analysis(config, inputs, timeout):
+    return await claude_structured(config, PROMPT, inputs, AnalysisResult, timeout)
 
 
 def decode_task(row):

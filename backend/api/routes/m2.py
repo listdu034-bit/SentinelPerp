@@ -25,17 +25,14 @@ from backend.features.cross_section import (
 )
 from backend.features.models import MarketFeature1Min
 from backend.features.rolling import (
-    FUNDING_PERCENTILE_MINUTES,
-    FUNDING_QUERY,
-    ROLLING_QUERY,
     RollingFeature,
     minute_time,
     parse_windows,
-    rolling,
 )
 from backend.features.rolling import (
     bounds as rolling_bounds,
 )
+from backend.features.rolling_read import read_rolling
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -186,27 +183,9 @@ async def rolling_features(
         selected = parse_windows(windows)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    rows = await db.fetch(
-        ROLLING_QUERY, symbol, start - timedelta(minutes=max(selected)), end
+    return await read_rolling(
+        db, symbol, start, end, selected, datetime.now(timezone.utc), settings
     )
-    funding = await db.fetch(
-        FUNDING_QUERY,
-        symbol,
-        start - timedelta(minutes=FUNDING_PERCENTILE_MINUTES - 1),
-        end,
-    )
-    result = rolling(
-        rows,
-        selected,
-        start,
-        end,
-        datetime.now(timezone.utc),
-        funding_rows=funding,
-        depth_change_min_base_usd=settings.depth_change_min_base_usd,
-    )
-    for row in result:
-        row.symbol = symbol
-    return result
 
 
 @router.post("/analysis/create", status_code=202, response_model=AnalysisTask)

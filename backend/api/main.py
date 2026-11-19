@@ -23,6 +23,7 @@ from backend.api.auth import AuthService, current_user
 from backend.api.auth import router as auth_router
 from backend.api.limiter import limiter
 from backend.api.routes import (
+    analysis_rules,
     candles,
     funding,
     health,
@@ -187,6 +188,12 @@ def create_app(settings=None):
             dependencies=[Depends(current_user)],
         )
     app.include_router(ai_settings.router, prefix="/api", tags=["Settings"])
+    app.include_router(
+        analysis_rules.router,
+        prefix="/api",
+        tags=["Analysis rules"],
+        dependencies=[Depends(current_user)],
+    )
     app.include_router(
         m2.router, prefix="/api", tags=["M2"], dependencies=[Depends(current_user)]
     )

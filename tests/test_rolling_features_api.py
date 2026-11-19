@@ -10,6 +10,7 @@ from test_rolling_features import SYMBOL, T, history
 from backend.api.auth import current_user
 from backend.api.routes import m2
 from backend.config.settings import Settings, get_settings
+from backend.features import rolling_read
 
 api = api_fixture
 
@@ -115,7 +116,7 @@ def test_existing_auth_applies(api):
 def test_route_passes_explicit_aware_now(api):
     client, db, _ = api
     db.fetch.return_value = []
-    with patch.object(m2, "rolling", wraps=m2.rolling) as calculate:
+    with patch.object(rolling_read, "rolling", wraps=rolling_read.rolling) as calculate:
         response = client.get(PATH, params=PARAMS)
     assert response.status_code == 200
     calculate.assert_called_once()
