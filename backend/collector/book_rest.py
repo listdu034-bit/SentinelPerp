@@ -639,7 +639,7 @@ class BookRestSampler:
                 reasons["not_reached"] += len(not_reached)
             self.counts["failures"] += len(pending - writing)
             self.counts["last_sweep_seconds"] = time() - started
-            if pending:
+            if pending - writing:
                 log.warning(
                     "book_sweep_incomplete",
                     close=close,
