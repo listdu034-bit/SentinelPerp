@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Profiler, useState } from 'react';
+import { Profiler, useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MarketMinutes } from './MarketMinutes';
@@ -49,4 +49,25 @@ it.each(['minutes','signal'] as const)('%s settles after new equal-content and e
     const settled=commits;await settle();expect(commits).toBe(settled);
   }
   expect(view.container.textContent).toContain('123');
+});
+
+it.each([false,true])('isolates React 18 passive no-op queue replay (guarded=%s)',async(guarded)=>{
+  let commits=0;
+  function PassiveReset({version}:{version:number}){
+    const [value,setValue]=useState(60);
+    useEffect(()=>{if(!guarded||value!==60)setValue(60);},[]);
+    return <output>{version}:{value}</output>;
+  }
+  function Parent(){
+    const [version,setVersion]=useState(0);
+    return <><button onClick={()=>setVersion(v=>v+1)}>同步父更新</button>
+      <Profiler id="passive-reset" onRender={()=>{commits++;if(commits>6)throw new Error('Passive reset did not settle');}}><PassiveReset version={version}/></Profiler></>;
+  }
+  const settle=()=>act(async()=>{for(let i=0;i<4;i++)await new Promise(resolve=>setTimeout(resolve,0));});
+  render(<Parent/>);await settle();commits=0;
+  fireEvent.click(screen.getByRole('button',{name:'同步父更新'}));await settle();
+  // Eager bailout retains the mount effect's no-op DefaultLane update. The
+  // click renders at SyncLane, skips it and schedules one further commit.
+  expect(commits).toBe(guarded?1:2);
+  const settled=commits;await settle();expect(commits).toBe(settled);
 });

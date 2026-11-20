@@ -12,8 +12,13 @@ const fields = [
 const priority = new Set(['time','price_close','volume_usd','delta_usd','quality']);
 export function MarketMinutes({rows,phone}:{rows:MinuteRow[];phone:boolean}) {
   const [limit,setLimit] = useState(60),[selected,setSelected] = useState<MinuteRow>();
-  useEffect(()=>{setLimit(60);setSelected(undefined);},[rows[0]?.symbol]);
-  useEffect(()=>{if(!phone)setSelected(undefined);},[phone]);
+  // Reset on prop transitions only. Even same-value passive setters enqueue
+  // DefaultLane work in React 18, which a later sync parent render can replay.
+  useEffect(()=>{
+    if(limit!==60)setLimit(60);
+    if(selected!==undefined)setSelected(undefined);
+  },[rows[0]?.symbol]);
+  useEffect(()=>{if(!phone&&selected!==undefined)setSelected(undefined);},[phone]);
   const columns=useMemo<ColumnDef<MinuteRow>[]>(()=>fields.filter(([id])=>!phone||priority.has(id)).map(([id,label])=>({
     id,header:label,cell:({row})=><MarketCell row={row.original} field={id} phone={phone}/>,
   })),[phone]);

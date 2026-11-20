@@ -45,3 +45,24 @@ SignalTable 的分页重置同样无意义；Screener 父级每次渲染都新�
   计数熔断只对本回归用例启用，避免干扰其他既有交互测试。
 
 这些是源码分析和测试断言，不是本机测试结果。禁止在本轮运行测试或构建。
+
+
+## 首次父更新额外提交：passive no-op 队列
+
+审查 run 44722901435 中分钟表出现两次 commit，而 SignalTable 为一次。
+源码排除其他 table-core reset：core row model 只调用已禁用的 _autoResetPageIndex，
+_autoResetExpanded 仅由未启用的 getGroupedRowModel 路径触发，故不盲目加 autoResetAll。
+
+MarketMinutes 的 symbol/phone 两个 effect 在挂载时无条件调用默认值 setter。
+React 18.3.1 的 dispatchSetState 遇到相同值会 eager bailout，但仍经
+`enqueueConcurrentHookUpdateAndEagerlyBailout` 把带原 lane 的更新放入队列。
+flushPassiveEffects 使用 DefaultEventPriority；下一次点击父按钮使用 SyncLane。
+updateReducer 跳过这些 DefaultLane 更新，合并到 currentlyRenderingFiber.lanes 并
+markSkippedUpdateLanes，导致第二次提交用于处理遗留队列。这不是新的无限循环，也
+不是应当允许的 Radix 动画提交。
+
+修复为仅在 limit 不为 60 或 selected 确有值时调用 reset setter，仍只在原 prop
+依赖切换时重置，不改变展开、选中或手机弹层行为。没有改 Radix、没有放宽提交断言。
+两种真实表格的等内容/等长度数据更新都保留 toBe(1) 和 settle 后不增长的检查。
+新增最小 React passive-reset 对照：无 guard 为两次、有 guard 为一次，用于 CI
+独立验证队列来源。以上为源码定位，未在本机运行任何测试或构建。
