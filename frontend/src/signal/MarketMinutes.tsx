@@ -17,7 +17,9 @@ export function MarketMinutes({rows,phone}:{rows:MinuteRow[];phone:boolean}) {
   const columns=useMemo<ColumnDef<MinuteRow>[]>(()=>fields.filter(([id])=>!phone||priority.has(id)).map(([id,label])=>({
     id,header:label,cell:({row})=><MarketCell row={row.original} field={id} phone={phone}/>,
   })),[phone]);
-  const table=useReactTable({data:rows.slice(0,limit),columns,getCoreRowModel:getCoreRowModel()});
+  const data=useMemo(()=>rows.slice(0,limit),[rows,limit]);
+  // This table has no pagination; internal resets must not schedule renders.
+  const table=useReactTable({data,columns,autoResetPageIndex:false,getCoreRowModel:getCoreRowModel()});
   return <section className="sg-panel mk-minutes" aria-label="分钟结果"><header className="mk-card-heading"><h2>分钟结果</h2><span>market_features_1m · 最新在上 · 只展示 final 与待定行，状态不混为 0</span></header>
     <div className="mk-table-scroll"><table className="mk-minute-table"><thead>{table.getHeaderGroups().map(group=><tr key={group.id}>{group.headers.map(header=><th key={header.id} scope="col">{flexRender(header.column.columnDef.header,header.getContext())}</th>)}</tr>)}</thead>
       <tbody>{table.getRowModel().rows.map(row=><tr key={row.original.time} data-minute={row.original.time} tabIndex={phone?0:undefined} onClick={()=>phone&&setSelected(row.original)} onKeyDown={event=>{if(phone&&event.target===event.currentTarget&&(event.key==='Enter'||event.key===' ')){event.preventDefault();setSelected(row.original);}}} aria-label={phone?'查看 '+clockMinute(row.original.time)+' 分钟全部字段':undefined}>{row.getVisibleCells().map(cell=><td key={cell.id}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</td>)}</tr>)}</tbody>

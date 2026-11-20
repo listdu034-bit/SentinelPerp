@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import * as Dialog from '@radix-ui/react-dialog';
 import { isAxiosError } from 'axios';
@@ -16,6 +16,8 @@ import { layoutForWidth, useContainerWidth } from '../signal/layout';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 
+const EMPTY_ROWS: CrossSectionRow[] = [];
+
 export default function Screener() {
   const { containerRef, width } = useContainerWidth();
   const layout = width === null ? 'measuring' : layoutForWidth(width);
@@ -27,13 +29,19 @@ export default function Screener() {
   const [selectedSymbol, setSelectedSymbol] = useState<string>(), [sheetOpen, setSheetOpen] = useState(false), [limit, setLimit] = useState(60);
   const searchRef = useRef<HTMLInputElement>(null);
   const query = useCrossSection(time, focus);
-  const all = query.data ?? [];
-  const fields = metrics(focus), sortMetric = fields.find(metric => metric.id === sort.id) ?? fields[0];
-  const rows = all.filter(row => row.symbol.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => compareRows(a, b, sortMetric, sort.order));
+  const all = query.data ?? EMPTY_ROWS;
+  const fields = useMemo(()=>metrics(focus),[focus]);
+  const sortMetric = fields.find(metric => metric.id === sort.id) ?? fields[0];
+  const rows = useMemo(()=>{
+    const term=search.trim().toLowerCase();
+    return all.filter(row=>row.symbol.toLowerCase().includes(term)).sort((a,b)=>compareRows(a,b,sortMetric,sort.order));
+  },[all,search,sortMetric,sort.order]);
   const selected = rows.find(row => row.symbol === selectedSymbol) ?? rows.find(row => row.symbol === 'BTC-USDT-SWAP') ?? rows[0];
   const pointTime = selected?.time;
   const sheetVisible = width !== null && !inline && sheetOpen && !!selected && !query.isPending && !query.isError;
-  const scales = Object.fromEntries(fields.filter(metric => metric.bar).map(metric => [metric.id, p95(all, metric)]));
+  const scales = useMemo(()=>Object.fromEntries(fields.filter(metric => metric.bar).map(metric => [metric.id, p95(all, metric)])),[all,fields]);
+  const pulse = useMemo(()=><Pulse rows={all} window={focus} phone={phone}/>,[all,focus,phone]);
+  const inspector = useMemo(()=>selected&&pointTime?<Inspector selected={selected} time={pointTime} window={focus}/>:null,[selected,pointTime,focus]);
   useEffect(() => { if (searchOpen) searchRef.current?.focus(); }, [searchOpen]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -54,17 +62,17 @@ export default function Screener() {
     {phone && <Windows value={focus} onChange={value => { setFocus(value); setSort({ id: 'price', order: 'descend' }); setLimit(60); }} />}
     {query.isPending || width === null ? <div className="sg-page-skeleton sg-panel" role="status" aria-label="加载市场截面"><i /><i /><i /></div> : <>
       {query.isError ? <div className="sg-inline-error sg-panel" role="alert"><p>{notFound ? '最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断' : errorMessage(query.error)}</p>{notFound ? <Link to="/status">系统状态</Link> : <button className="sg-button" onClick={() => void query.refetch()}>重试</button>}</div> : <>
-        <Pulse rows={all} window={focus} phone={phone} />
+        {pulse}
         {phone && <><div className="sg-phone-controls"><SortControl sort={sort} onChange={setSort} window={focus} /><button className="sg-button sg-search-toggle" aria-label={searchOpen ? '关闭搜索' : '打开搜索'} aria-expanded={searchOpen} onClick={() => { setSearchOpen(value => !value); if (searchOpen) setSearch(''); }}><Icon kind="search" /></button></div>{searchOpen && searchInput}</>}
         <div className="sg-workspace">
           {phone ? <section className="sg-cards" aria-label="市场截面列表">{rows.slice(0, limit).map(row => <article className="sg-card" key={row.symbol} data-symbol={row.symbol} onClick={() => choose(row)}>
             <div className="sg-card-main"><SymbolLink row={row} /><span className="sg-card-price"><Value row={row} metric={fields[0]} heat phone scale={scales.price} /></span></div>
             <button className="sg-card-grid" aria-label={`查看 ${row.symbol} 合约透视`}>{[['oi', 'OI'], ['acceleration', '加速度'], ['volume', '成交'], ['delta', '净流入']].map(([id, label]) => { const metric = fields.find(metric => metric.id === id)!; return <span key={id}><small>{label}</small><Value row={row} metric={metric} focusable={false} /></span>; })}</button>
           </article>)}{!rows.length && <div className="sg-panel sg-empty">该分钟没有特征数据</div>}{rows.length > limit && <button className="sg-button sg-more" onClick={() => setLimit(value => value + 60)}>显示更多（剩余 {rows.length - limit}）</button>}<p className="sg-list-note">按{sortMetric.title}{sort.order === 'descend' ? '降' : '升'}序 · {Math.min(limit, rows.length)}/{all.length} · 非有效值始终排在末尾</p></section> : <SignalTable rows={rows} window={focus} priority={layout === 'priority'} selected={selected?.symbol} onSelect={choose} onEnter={row => inline ? openMarket(row) : choose(row)} sort={sort} onSort={setSort} scales={scales} total={all.length} />}
-          {inline && selected && pointTime && <aside className="sg-panel sg-inspector-panel"><Inspector selected={selected} time={pointTime} window={focus} /></aside>}
+          {inline && selected && pointTime && <aside className="sg-panel sg-inspector-panel">{inspector}</aside>}
         </div>
       </>}
     </>}
-    <Dialog.Root open={sheetVisible} onOpenChange={setSheetOpen}><Dialog.Portal><Dialog.Overlay className="sg sg-sheet-overlay" /><Dialog.Content className={`sg sg-sheet ${phone ? 'sg-sheet-phone' : ''}`} onKeyDown={event => { if (event.key === 'Enter' && selected && !(event.target as HTMLElement).closest('a,button,input')) { event.preventDefault(); openMarket(selected); } }}><Dialog.Title className="sg-sr-only">合约透视</Dialog.Title><Dialog.Description className="sg-sr-only">查看所有窗口、资金费率分位及隐藏指标</Dialog.Description><Dialog.Close asChild><button className="sg-button sg-sheet-close" aria-label="关闭合约透视"><Icon kind="close" /></button></Dialog.Close>{selected && pointTime && <Inspector selected={selected} time={pointTime} window={focus} />}</Dialog.Content></Dialog.Portal></Dialog.Root>
+    <Dialog.Root open={sheetVisible} onOpenChange={setSheetOpen}><Dialog.Portal><Dialog.Overlay className="sg sg-sheet-overlay" /><Dialog.Content className={`sg sg-sheet ${phone ? 'sg-sheet-phone' : ''}`} onKeyDown={event => { if (event.key === 'Enter' && selected && !(event.target as HTMLElement).closest('a,button,input')) { event.preventDefault(); openMarket(selected); } }}><Dialog.Title className="sg-sr-only">合约透视</Dialog.Title><Dialog.Description className="sg-sr-only">查看所有窗口、资金费率分位及隐藏指标</Dialog.Description><Dialog.Close asChild><button className="sg-button sg-sheet-close" aria-label="关闭合约透视"><Icon kind="close" /></button></Dialog.Close>{inspector}</Dialog.Content></Dialog.Portal></Dialog.Root>
   </div></Tooltip.Provider>;
 }

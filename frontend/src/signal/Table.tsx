@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type SortingState } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { metrics, validValue, type CrossSectionRow, type FocusWindow } from '../screener';
@@ -14,14 +14,16 @@ export function SignalTable({ rows, window, priority, selected, onSelect, onEnte
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { tableRef, tableHeight } = useTableHeight('.sg-table-head', '.sg-table-footer');
-  const fields = metrics(window).filter(metric => !priority || !metric.hidden);
-  const columns: ColumnDef<CrossSectionRow>[] = [
+  const fields = useMemo(()=>metrics(window).filter(metric => !priority || !metric.hidden),[window,priority]);
+  const columns = useMemo<ColumnDef<CrossSectionRow>[]>(()=>[
     { id: 'rank', header: '#', size: 44, minSize: 44, maxSize: 44, enableSorting: false, cell: cell => String(cell.row.index + 1).padStart(3, '0') },
     { id: 'symbol', header: '合约', minSize: 150, enableSorting: false, cell: cell => <SymbolLink row={cell.row.original} tabIndex={-1} /> },
     ...fields.map(metric => ({ id: metric.id, header: metric.title, minSize: metric.id === 'acceleration' ? 112 : 88, accessorFn: (row: CrossSectionRow) => validValue(row, metric), enableSorting: true, cell: (cell: { row: { original: CrossSectionRow } }) => <Value row={cell.row.original} metric={metric} heat={!!metric.bar} scale={scales[metric.id]} focusable={false} /> })),
-  ];
-  const sorting: SortingState = [{ id: sort.id, desc: sort.order === 'descend' }];
-  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true, enableMultiSort: false, state: { sorting }, enableSortingRemoval: false, sortDescFirst: true,
+  ],[fields,scales]);
+  const sorting = useMemo<SortingState>(()=>[{ id: sort.id, desc: sort.order === 'descend' }],[sort.id,sort.order]);
+  const state = useMemo(()=>({sorting}),[sorting]);
+  // Sorting is manual and there is no pagination to reset on data changes.
+  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true, autoResetPageIndex: false, enableMultiSort: false, state, enableSortingRemoval: false, sortDescFirst: true,
     onSortingChange: update => { const next = (typeof update === 'function' ? update(sorting) : update)[0]; onSort({ id: next?.id ?? 'price', order: next?.desc === false ? 'ascend' : 'descend' }); },
   });
   const model = table.getRowModel().rows;

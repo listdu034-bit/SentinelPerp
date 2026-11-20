@@ -8,8 +8,15 @@ import { AxiosError } from 'axios';
 import { m2Http } from '../m2';
 import { mockRequest } from '../m2Mock';
 import { metrics, type CrossSectionRow } from '../screener';
-const state=vi.hoisted(()=>({data:[] as CrossSectionRow[],pending:false,error:null as unknown,calls:[] as unknown[][]}));
-vi.mock('../screener',async original=>({...await original<typeof import('../screener')>(),useCrossSection:(...args:unknown[])=>{state.calls.push(args);return {data:state.data,isPending:state.pending,isError:!!state.error,error:state.error,refetch:vi.fn()};}}));
+const state=vi.hoisted(()=>({data:[] as CrossSectionRow[],pending:false,error:null as unknown,calls:[] as unknown[][],tableCommits:0,scaleCalls:0,guardTable:false}));
+vi.mock('../screener',async original=>{
+  const module=await original<typeof import('../screener')>();
+  return {...module,p95:(...args:Parameters<typeof module.p95>)=>{state.scaleCalls++;return module.p95(...args);},useCrossSection:(...args:unknown[])=>{state.calls.push(args);return {data:state.data,isPending:state.pending,isError:!!state.error,error:state.error,refetch:vi.fn()};}};
+});
+vi.mock('../signal/Table',async original=>{
+  const module=await original<typeof import('../signal/Table')>(),{Profiler}=await import('react');
+  return {...module,SignalTable:(props:Parameters<typeof module.SignalTable>[0])=><Profiler id="screener-table" onRender={()=>{state.tableCommits++;if(state.guardTable&&state.tableCommits>12)throw new Error('SignalTable did not settle');}}><module.SignalTable {...props}/></Profiler>};
+});
 import Screener from './Screener';
 vi.setConfig({testTimeout:30000});
 let mock:MockAdapter;
@@ -37,7 +44,7 @@ beforeAll(()=>{
   Object.defineProperty(HTMLElement.prototype,'clientHeight',{configurable:true,get(){return parseFloat((this as HTMLElement).style.height)||0;}});
   Object.defineProperty(HTMLElement.prototype,'clientWidth',{configurable:true,get(){return (this as HTMLElement).classList.contains('sg-table-scroll')?1100:0;}});
 });
-beforeEach(()=>{containerWidth=1440;Object.defineProperty(window,'innerWidth',{configurable:true,value:2000});Object.defineProperty(window,'innerHeight',{configurable:true,value:900});mock=new MockAdapter(m2Http);mock.onGet(/\/features\/[^/]+\/rolling/).reply(async config=>[200,await mockRequest('get',config.url!,config.params)]);});
+beforeEach(()=>{state.tableCommits=0;state.scaleCalls=0;state.guardTable=false;containerWidth=1440;Object.defineProperty(window,'innerWidth',{configurable:true,value:2000});Object.defineProperty(window,'innerHeight',{configurable:true,value:900});mock=new MockAdapter(m2Http);mock.onGet(/\/features\/[^/]+\/rolling/).reply(async config=>[200,await mockRequest('get',config.url!,config.params)]);});
 afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();state.data=[];state.pending=false;state.error=null;state.calls=[];observers.clear();});
 function Location(){return <output aria-label="location">{useLocation().pathname}</output>;}
 function mount(){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}><MemoryRouter><Screener/><Location/></MemoryRouter></QueryClientProvider>);}
@@ -232,4 +239,24 @@ it('responds to container changes through all four layouts without a viewport re
     act(()=>resizeContainer(width));
     expect(view.container.querySelector('.sg-page')?.getAttribute('data-layout')).toBe(layout);
   }
+});
+
+it('filters three keystrokes with bounded table commits and no heat-scale recomputation',async()=>{
+  containerWidth=1040;state.guardTable=true;
+  state.data=['BTC-USDT-SWAP','ETH-USDT-SWAP','SOL-USDT-SWAP'].map((symbol,i)=>({symbol,time:'2026-11-14T05:00:00Z',is_final:true,price_change_pct_1h:3-i,price_change_pct_1h_status:'VALID'}));
+  mount();
+  const settle=()=>act(async()=>{for(let i=0;i<4;i++)await new Promise(resolve=>setTimeout(resolve,0));});
+  await settle();
+  const scalesBefore=state.scaleCalls;
+  for(const value of ['b','bt','btc']){
+    state.tableCommits=0;
+    fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value}});
+    await settle();
+    expect(symbols(screen.getByRole('grid'))).toEqual(['BTC-USDT-SWAP']);
+    expect(state.tableCommits).toBeGreaterThan(0);expect(state.tableCommits).toBeLessThanOrEqual(3);
+    const settled=state.tableCommits;await settle();expect(state.tableCommits).toBe(settled);
+    expect(state.scaleCalls).toBe(scalesBefore);
+  }
+  fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:''}});await settle();
+  expect(symbols(screen.getByRole('grid'))).toHaveLength(3);
 });
