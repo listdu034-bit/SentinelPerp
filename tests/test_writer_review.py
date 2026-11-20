@@ -135,12 +135,17 @@ def test_live_only_collector_process_keeps_discovery_and_liquidation():
             mark_index_candles_enabled=False)
         main.get_settings = lambda: settings
         class Database:
-            def __init__(self, settings): self.settings = settings
+            def __init__(self, settings):
+                self.settings = settings
+                self.book_queue = asyncio.Queue(578)
             async def connect(self):
                 self.worker = asyncio.create_task(asyncio.Event().wait())
+                self.book_worker = asyncio.create_task(asyncio.Event().wait())
             async def close(self):
                 self.worker.cancel()
-                await asyncio.gather(self.worker, return_exceptions=True)
+                self.book_worker.cancel()
+                await asyncio.gather(
+                    self.worker, self.book_worker, return_exceptions=True)
             def transaction(self):
                 counts["locks"] += 1
                 raise AssertionError("completeness DB access in live-only process")
@@ -149,6 +154,8 @@ def test_live_only_collector_process_keeps_discovery_and_liquidation():
                 result = asyncio.get_running_loop().create_future()
                 result.set_result(None)
                 return result
+            async def submit_book(self, event):
+                raise AssertionError("REST book writes in live-only process")
         class Redis:
             def __init__(self, settings): pass
             connect = close = set_latest = noop

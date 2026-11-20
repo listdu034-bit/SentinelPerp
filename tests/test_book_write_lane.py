@@ -39,8 +39,10 @@ def event():
 
 
 def wrapper(db, *, quality=None, settings=None):
+    if not hasattr(db, "book_queue"):
+        db.book_queue = asyncio.Queue(BOOK_WRITE_CAPACITY)
     return CryptofeedWrapper(
-        settings or Settings(_env_file=None),
+        settings or Settings(_env_file=None, buffer_max_size=32, batch_size=32),
         db,
         SimpleNamespace(set_latest=AsyncMock()),
         SimpleNamespace(),
@@ -87,7 +89,9 @@ async def replay(*, inline=False, busy=False):
         return future
 
     db = SimpleNamespace(submit_book=submit_book, book_queue=asyncio.Queue(578))
-    writer = wrapper(db, settings=Settings(_env_file=None, buffer_max_size=32))
+    writer = wrapper(
+        db, settings=Settings(_env_file=None, buffer_max_size=32, batch_size=32)
+    )
     for _ in range(32):
         await writer.slots.acquire()  # Trades hold the entire shared capacity.
 
@@ -333,7 +337,7 @@ async def test_connect_and_close_own_both_workers_without_database_calls(monkeyp
     monkeypatch.setattr(
         "backend.storage.timescale_client.asyncpg.create_pool", create_pool
     )
-    db = TimescaleClient(Settings(_env_file=None))
+    db = TimescaleClient(Settings(_env_file=None, buffer_max_size=32, batch_size=32))
     await db.connect()
     assert db.worker is not None and db.book_worker is not None
     assert db.worker is not db.book_worker

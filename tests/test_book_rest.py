@@ -230,7 +230,9 @@ async def test_writer_durability_before_latest_and_status():
     event = owner.publish.call_args.args[0]
     durable = asyncio.get_running_loop().create_future()
     redis = SimpleNamespace(set_latest=AsyncMock())
-    db = SimpleNamespace(submit_book=AsyncMock(return_value=durable))
+    db = SimpleNamespace(
+        submit_book=AsyncMock(return_value=durable), book_queue=asyncio.Queue(578)
+    )
     wrapper = CryptofeedWrapper(
         Settings(_env_file=None),
         db,
