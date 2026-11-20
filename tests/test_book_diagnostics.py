@@ -174,9 +174,9 @@ async def test_dispatch_delay_includes_scheduled_task_block():
 
 
 async def test_write_observation_waits_behind_slots_and_excludes_redis():
-    db = SimpleNamespace(submit=AsyncMock(), queue=asyncio.Queue(1))
+    db = SimpleNamespace(submit_book=AsyncMock(), book_queue=asyncio.Queue(1))
     durable = asyncio.get_running_loop().create_future()
-    db.submit.return_value = durable
+    db.submit_book.return_value = durable
     redis_gate = asyncio.Event()
 
     async def redis_write(*args):
@@ -189,7 +189,7 @@ async def test_write_observation_waits_behind_slots_and_excludes_redis():
         SimpleNamespace(),
         SimpleNamespace(check=AsyncMock()),
     )
-    wrapper.slots = asyncio.Semaphore(0)
+    wrapper.book_slots = asyncio.Semaphore(0)
     metrics = SweepTimings(CLOSE)
     token = BOOK_WRITE.set(RequestTiming(metrics, "books", time.monotonic()))
     event = OrderBookSnapshot(
@@ -202,8 +202,8 @@ async def test_write_observation_waits_behind_slots_and_excludes_redis():
     try:
         task = asyncio.create_task(wrapper.publish_rest_book(event))
         await asyncio.sleep(0.02)
-        db.submit.assert_not_awaited()
-        wrapper.slots.release()
+        db.submit_book.assert_not_awaited()
+        wrapper.book_slots.release()
         await task
         await asyncio.sleep(0.02)
         durable.set_result(None)

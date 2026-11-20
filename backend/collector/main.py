@@ -193,7 +193,7 @@ async def run() -> None:
             ]
             try:
                 done, _ = await asyncio.wait(
-                    [*tasks, database.worker],
+                    [*tasks, database.worker, database.book_worker],
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for task in done:

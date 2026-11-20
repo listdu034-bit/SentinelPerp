@@ -15,6 +15,8 @@ from backend.features.invalidation import invalidate
 from backend.storage.models import EVENT_TABLES, MarketEvent, Trade
 from backend.utils.retry import io_retry
 
+BOOK_WRITE_CAPACITY = 2 * 289
+
 
 class TimescaleClient:
     """Flush at the row limit or deadline, retaining failed batches for retry.
@@ -28,6 +30,8 @@ class TimescaleClient:
         self.pool: asyncpg.Pool | None = None
         self.queue: asyncio.Queue = asyncio.Queue(settings.buffer_max_size)
         self.worker: asyncio.Task | None = None
+        self.book_queue: asyncio.Queue = asyncio.Queue(BOOK_WRITE_CAPACITY)
+        self.book_worker: asyncio.Task | None = None
         self.accepting = False
         self.inserted_rows = 0
         self.duplicate_rows = 0
@@ -64,7 +68,7 @@ class TimescaleClient:
             await asyncio.sleep(0.1)
 
     async def connect(self) -> None:
-        """Open the pool and start the single batch writer."""
+        """Open the shared pool and start the shared and REST-book writers."""
         async for attempt in io_retry(self.settings):
             with attempt:
                 self.pool = await asyncpg.create_pool(
@@ -75,6 +79,9 @@ class TimescaleClient:
                 )
         self.accepting = True
         self.worker = asyncio.create_task(self._writer(), name="db-writer")
+        self.book_worker = asyncio.create_task(
+            self._writer(self.book_queue), name="db-book-writer"
+        )
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[asyncpg.Connection]:
@@ -227,27 +234,32 @@ class TimescaleClient:
                 ) - len(inserted)
 
     async def submit(self, event: BaseModel) -> asyncio.Future:
-        """Enqueue an event; return a future completed after commit."""
-        if not self.accepting or self.worker is None:
+        """Shared lane: keep WS/trade admission and backpressure unchanged."""
+        return await self._submit(event, self.queue, self.worker)
+
+    async def submit_book(self, event: BaseModel) -> asyncio.Future:
+        """REST books alone use reserved admission and an independent writer."""
+        return await self._submit(event, self.book_queue, self.book_worker)
+
+    async def _submit(self, event, queue, worker):
+        if not self.accepting or worker is None:
             raise RuntimeError("Database writer is not running")
-        if self.worker.done():
-            await self.worker  # propagate the actual failure
+        if worker.done():
+            await worker  # propagate the actual failure
             raise RuntimeError("Database writer stopped")
         future = asyncio.get_running_loop().create_future()
         # Surface failures even if the submitting callback is cancelled.
         future.add_done_callback(
             lambda done: done.exception() if not done.cancelled() else None
         )
-        enqueue = asyncio.create_task(self.queue.put((event, future)))
+        enqueue = asyncio.create_task(queue.put((event, future)))
         try:
-            await asyncio.wait(
-                [enqueue, self.worker], return_when=asyncio.FIRST_COMPLETED
-            )
-            if self.worker.done():
+            await asyncio.wait([enqueue, worker], return_when=asyncio.FIRST_COMPLETED)
+            if worker.done():
                 if not enqueue.done():
                     enqueue.cancel()
                 await asyncio.gather(enqueue, return_exceptions=True)
-                await self.worker
+                await worker
                 raise RuntimeError("Database writer stopped during admission")
             await enqueue
         except BaseException:
@@ -262,13 +274,14 @@ class TimescaleClient:
         """Wait until an event is durably committed."""
         await asyncio.shield(await self.submit(event))
 
-    async def _writer(self) -> None:
+    async def _writer(self, queue=None) -> None:
+        queue = self.queue if queue is None else queue
         batch = []
         try:
             while True:
-                item = await self.queue.get()
+                item = await queue.get()
                 if item is None:
-                    self.queue.task_done()
+                    queue.task_done()
                     break
                 batch.append(item)
                 deadline = asyncio.get_running_loop().time() + (
@@ -280,11 +293,11 @@ class TimescaleClient:
                     if remaining <= 0:
                         break
                     try:
-                        item = await asyncio.wait_for(self.queue.get(), remaining)
+                        item = await asyncio.wait_for(queue.get(), remaining)
                     except TimeoutError:
                         break
                     if item is None:
-                        self.queue.task_done()
+                        queue.task_done()
                         stopping = True
                         break
                     batch.append(item)
@@ -292,7 +305,7 @@ class TimescaleClient:
                 for _, future in batch:
                     if not future.done():
                         future.set_result(None)
-                    self.queue.task_done()
+                    queue.task_done()
                 batch = []
                 if stopping:
                     break
@@ -300,12 +313,12 @@ class TimescaleClient:
             for _, future in batch:
                 if not future.done():
                     future.set_exception(error)
-                self.queue.task_done()
-            while not self.queue.empty():
-                item = self.queue.get_nowait()
+                queue.task_done()
+            while not queue.empty():
+                item = queue.get_nowait()
                 if item is not None and not item[1].done():
                     item[1].set_exception(error)
-                self.queue.task_done()
+                queue.task_done()
             self.accepting = False
             raise
 
@@ -336,13 +349,24 @@ class TimescaleClient:
         return [dict(row) for row in rows]
 
     async def close(self) -> None:
-        """Stop admission, flush pending rows, then release the pool."""
+        """Drain both isolated lanes, even if one worker has failed."""
         self.accepting = False
+
+        async def drain(queue, worker):
+            if worker is not None:
+                if not worker.done():
+                    await queue.put(None)
+                await worker
+
         try:
-            if self.worker is not None:
-                if not self.worker.done():
-                    await self.queue.put(None)
-                await self.worker
+            results = await asyncio.gather(
+                drain(self.queue, self.worker),
+                drain(self.book_queue, self.book_worker),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
         finally:
             if self.pool is not None:
                 await self.pool.close()

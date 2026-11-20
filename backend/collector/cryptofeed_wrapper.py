@@ -37,7 +37,7 @@ from backend.storage.models import (
     utc_timestamp,
 )
 from backend.storage.redis_client import RedisClient
-from backend.storage.timescale_client import TimescaleClient
+from backend.storage.timescale_client import BOOK_WRITE_CAPACITY, TimescaleClient
 
 log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
@@ -263,6 +263,7 @@ class CryptofeedWrapper:
         self.writes: set[asyncio.Task] = set()
         self.database.pending_writes = lambda: len(self.writes)
         self.slots = asyncio.Semaphore(settings.buffer_max_size)
+        self.book_slots = asyncio.Semaphore(BOOK_WRITE_CAPACITY)
         self.lock = asyncio.Lock()
         self.failure = asyncio.get_running_loop().create_future()
         self.last_message: dict[str, float] = {}
@@ -689,30 +690,33 @@ class CryptofeedWrapper:
         )
 
     async def publish_rest_book(self, event) -> None:
-        """Use the normal writer and publish latest only after durability."""
+        """REST-only reserved lane; latest is still gated on the commit."""
         observation = BOOK_WRITE.get()
         write = WriteTiming(observation) if observation is not None else None
-        queue = getattr(self.database, "queue", None)
-        waited = self.slots.locked() or (queue is not None and queue.full())
+        queue = getattr(self.database, "book_queue", None)
+        waited = self.book_slots.locked() or (queue is not None and queue.full())
         if write is not None and waited:
             write.sweep.write_waiting[write.endpoint] += 1
         try:
-            await self.slots.acquire()
-        except BaseException:
+            await self.book_slots.acquire()
+        except BaseException as error:
             if write is not None:
                 write.finish()
+            if not self.failure.done():
+                self.failure.set_result(error)
             raise
         try:
-            await self.quality.check("orderbook", event)
             if write is not None and not waited and queue is not None and queue.full():
                 write.sweep.write_waiting[write.endpoint] += 1
-            durability = await self.database.submit(event)
+            durability = await self.database.submit_book(event)
             if write is not None:
                 write.admitted()
-        except BaseException:
+        except BaseException as error:
             if write is not None:
                 write.finish()
-            self.slots.release()
+            self.book_slots.release()
+            if not self.failure.done():
+                self.failure.set_result(error)
             raise
 
         async def finish():
@@ -730,7 +734,14 @@ class CryptofeedWrapper:
                 if not self.failure.done():
                     self.failure.set_result(error)
             finally:
-                self.slots.release()
+                self.book_slots.release()
+            # Quality alerts can use the shared queue. They must not hold a
+            # book admission slot or delay book durability/latest publication.
+            try:
+                await self.quality.check("orderbook", event)
+            except BaseException as error:
+                if not self.failure.done():
+                    self.failure.set_result(error)
 
         # The sweep deadline cancels HTTP work, never an admitted writer future.
         task = asyncio.create_task(finish())
@@ -795,6 +806,8 @@ class CryptofeedWrapper:
         async with self.lock:
             self.closing = True
             await self._stop_feed()
+        if self.book_sampler is not None:
+            await self.book_sampler.close()
         await asyncio.gather(*self.writes)
         if self.failure.done():
             raise self.failure.result()

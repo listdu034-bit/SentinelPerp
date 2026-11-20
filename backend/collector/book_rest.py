@@ -195,6 +195,8 @@ class BookRestSampler:
         self.last_hedges = BookHedges()
         self.loop_health = loop_health
         self.last_diagnostics = SweepTimings(None)
+        self.write_tasks = set()
+        self.last_write_pending = set()
         self.full_choices = {}
         self.last_depth_sources = Counter()
         self.last_uncovered_10 = []
@@ -222,6 +224,8 @@ class BookRestSampler:
             + (self.full_rest.pacer.counts["rate_limits"] if self.full_rest else 0),
             "hedges": {k: dict(v) for k, v in self.last_hedges.counts.items()},
             "diagnostics": self.last_diagnostics.status(),
+            "fetched_write_pending": len(self.last_write_pending),
+            "write_admissions_pending": sum(not t.done() for t in self.write_tasks),
             "band_invalid": dict(self.band_invalid),
             "last_depth_sources": dict(self.last_depth_sources),
             "not_covered_10bps": list(self.last_uncovered_10),
@@ -317,6 +321,7 @@ class BookRestSampler:
         uncovered = set()
         phase_first, phase_last = {}, {}
         pending = set(ranked)
+        writing = self.last_write_pending = set()
         attempts = Counter()
         reasons = Counter()
         queues = {"hot": deque(hot), "cold": deque(cold)}
@@ -455,13 +460,29 @@ class BookRestSampler:
             else:
                 self.observe_depth(symbol, endpoint, routes[symbol][2], result, close)
                 event = event.model_copy(update=result.values)
-            # Only the race winner can enter the existing, unchanged writer path.
+            # Free the HTTP slot now. Admission belongs to a separate owner,
+            # never to the dispatcher's TaskGroup or its C+5 cancellation scope.
+            writing.add(symbol)
+            task = asyncio.create_task(deliver(symbol, event, observation))
+            self.write_tasks.add(task)
+            task.add_done_callback(self.write_tasks.discard)
+
+        async def deliver(symbol, event, observation):
             token = BOOK_WRITE.set(observation)
             try:
                 await self.publish(event)
+            except Exception:
+                reasons["write_admission"] += 1
+                diagnostics.reasons[routes[symbol][1]]["write_admission"] += 1
+                if diagnostics.finished:
+                    self.counts["failures"] += 1
+                log.warning("book_write_admission_failed", symbol=symbol, close=close)
+                return
             finally:
                 BOOK_WRITE.reset(token)
-            phase_last[phase] = time()
+                writing.discard(symbol)
+            # Only successful admission is delivery. A late admission updates
+            # the original sweep's counters/coverage, never a newer sweep's.
             pending.remove(symbol)
             self.counts["rows"] += 1
             depth_sources[event.depth_source] += 1
@@ -472,6 +493,11 @@ class BookRestSampler:
                 uncovered.add(symbol)
             if event.book_timestamp.timestamp() < close:
                 self.counts["rows_before_close"] += 1
+
+            if diagnostics.finished:
+                hedges.finish(set(hedges.saved_candidates) - {symbol})
+                if self.last_diagnostics is diagnostics:
+                    self.last_uncovered_10 = sorted(uncovered | pending)
 
         def choose(now):
             phases = ("hot", "cold") if now >= hot_at else ("cold",)
@@ -574,8 +600,8 @@ class BookRestSampler:
                 # one sweep-level wait rather than per-request joiner tasks.
                 await hedges.drain()
         except TimeoutError:
-            reasons["deadline"] += len(pending & set(attempts))
-            for symbol in pending & set(attempts):
+            reasons["deadline"] += len((pending - writing) & set(attempts))
+            for symbol in (pending - writing) & set(attempts):
                 diagnostics.reasons[routes[symbol][1]]["deadline"] += 1
         finally:
             await hedges.close()
@@ -611,17 +637,23 @@ class BookRestSampler:
                 self.counts["minutes_missed"] += 1
             if not_reached:
                 reasons["not_reached"] += len(not_reached)
-            self.counts["failures"] += len(pending)
+            self.counts["failures"] += len(pending - writing)
             self.counts["last_sweep_seconds"] = time() - started
             if pending:
                 log.warning(
                     "book_sweep_incomplete",
                     close=close,
                     missing=len(pending),
+                    write_pending=len(writing),
                     loop_lag_max_seconds=diagnostics.loop_lag_max,
                     failure_reasons=dict(reasons),
                     **self.status(),
                 )
+
+    async def close(self):
+        """Sources stop first; do not discard fetched books during shutdown."""
+        while self.write_tasks:
+            await asyncio.gather(*list(self.write_tasks))
 
     async def run(self):
         # Startup inside the cold window joins the upcoming close immediately.

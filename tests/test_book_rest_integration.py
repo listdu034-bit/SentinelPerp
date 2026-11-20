@@ -295,6 +295,7 @@ async def test_band_invalid_raw_rows_are_durable(bids, asks, reason):
     try:
         with patch("backend.collector.book_rest.time", return_value=close - 0.5):
             await sampler.sweep(close)
+        await sampler.close()  # Admission is owned outside the HTTP sweep.
         row = await database.pool.fetchrow(
             "SELECT * FROM orderbook_snapshots WHERE symbol=$1", symbol
         )
