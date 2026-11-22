@@ -28,6 +28,7 @@ from backend.api.routes import (
     funding,
     health,
     instruments,
+    library,
     liquidations,
     m2,
     mark_index,
@@ -129,7 +130,11 @@ def create_app(settings=None):
             {
                 "error": {
                     "code": 422,
-                    "message": "Invalid request",
+                    "message": (
+                        "案例请求参数无效，请检查时间、标题和标签。"
+                        if request.url.path.startswith("/api/library/")
+                        else "Invalid request"
+                    ),
                     "details": [
                         {"loc": e["loc"], "msg": e["msg"]} for e in exc.errors()
                     ],
@@ -196,6 +201,12 @@ def create_app(settings=None):
     )
     app.include_router(
         m2.router, prefix="/api", tags=["M2"], dependencies=[Depends(current_user)]
+    )
+    app.include_router(
+        library.router,
+        prefix="/api",
+        tags=["Case library"],
+        dependencies=[Depends(current_user)],
     )
     app.include_router(websocket.router)
     add_pagination(app)

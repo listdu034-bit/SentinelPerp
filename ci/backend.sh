@@ -49,7 +49,7 @@ bootstrap() {
     migrate_invalidation_pending_since migrate_book_close migrate_source_status
     migrate_long_short migrate_long_short_features migrate_mark_index_candles
     migrate_basis_feature migrate_book_band_depth migrate_obi_10bps_feature
-    migrate_cvd_rollup migrate_retire_oi_direction
+    migrate_cvd_rollup migrate_retire_oi_direction migrate_case_library
   )
   local -A applied=()
   for script in "${ordered[@]}"; do

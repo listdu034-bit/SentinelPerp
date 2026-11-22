@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAIConfigStatus } from '../aiConfigStatus';
 import { analysisError, utcInput, utcMinute, useRuleSnapshot, type ExplanationRow } from '../analysis';
 import { demoMode, request } from '../m2';
+import { windowLink } from '../signal/library';
 import { resolveMarket } from '../signal/marketData';
 import { RuleCard } from '../signal/AnalysisRules';
 import { AnalysisContext, RecentAnalyses } from '../signal/AnalysisContext';
@@ -40,6 +41,7 @@ export default function FeatureAnalysis() {
   return <div className="sg an-page">
     {demoMode && <p className="sg-demo">演示模式 · 所有数据为模拟结果</p>}
     <p className="an-subtitle">规则给结论，AI 只做解读</p>
+    {(data || time) && <Link className="sg-button" to={windowLink(symbol, time ?? data?.time)}>保存为案例</Link>}
     <form className="an-request" onSubmit={run}>
       <label>合约<input aria-label="合约" value={draftSymbol} onChange={event => setDraftSymbol(event.target.value.toUpperCase())} placeholder="如 BLUR 或 BLUR-USDT-SWAP"/></label>
       <label>分析时点（UTC）<input aria-label="分析时点（UTC）" type="datetime-local" step="60" value={draftTime} onChange={event => setDraftTime(event.target.value)}/><small>{time ? '历史最终分钟' : `最新最终分钟${data ? ` · ${utcMinute(data.time)} UTC` : ''}`}</small></label>

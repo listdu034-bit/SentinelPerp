@@ -14,6 +14,7 @@ const groups = [
   ] },
   { label: '分析', items: [
     { path: '/feature-analysis', label: '特征分析', title: '特征分析' },
+    { path: '/library', label: '特征库', title: '特征库' },
     { path: '/opportunities', label: '机会', title: '机会发现' },
   ] },
   { label: '系统', items: [
@@ -24,7 +25,7 @@ const groups = [
 ];
 const primary = groups.slice(0, 2).flatMap(group => group.items);
 const system = groups[2].items;
-const activePath = (path: string, pathname: string) => path.startsWith('/markets/') ? pathname === '/markets' || pathname.startsWith('/markets/') : path === pathname;
+const activePath = (path: string, pathname: string) => path.startsWith('/markets/') ? pathname === '/markets' || pathname.startsWith('/markets/') : path === pathname || (path === '/library' && pathname.startsWith('/library/'));
 const subscribe = (listener: () => void) => {
   const media = window.matchMedia('(min-width: 900px)');
   media.addEventListener('change', listener);
