@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CaseList, DeleteCase, MarkerEditor } from './Library';
 import LibraryChart from '../signal/LibraryChart';
 import {
-  emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
+  isHealthyStatus, qualityText, emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
   type LibraryCase, type Points, type Preview,
 } from '../signal/library';
 
@@ -194,4 +194,11 @@ it('names the case and requires explicit deletion confirmation', () => {
   fireEvent.click(trigger);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认删除' }));
   expect(remove).toHaveBeenCalledTimes(1);
+});
+
+it.each([null,'INCOMPLETE_DAY','NOT_COLLECTED'])('does not mark CVD %s as a library gap',state=>{
+  expect(isHealthyStatus('cvd_status',state)).toBe(true);
+  expect(isHealthyStatus('book_status',null)).toBe(false);
+  const counts={cvd_status:{[state??'NULL']:1},book_status:{MISSING:1}};
+  expect(qualityText({...report,gap_minutes:1,minutes_expected:1,minutes_present:1,status_counts:counts})).toBe('盘口缺失 1 分钟');
 });

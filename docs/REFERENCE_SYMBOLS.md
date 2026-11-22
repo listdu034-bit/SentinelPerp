@@ -102,7 +102,7 @@ NOT_COLLECTED 目标并保留恢复 full 后 INCOMPLETE_DAY。
 ## 部署、验证、回退（仅说明，未执行）
 
 1. 初装先执行 init_db.sql，再执行 migrate_m2.sql 及既有依赖迁移；
-   migrate_retire_oi_direction.sql 之后执行 scripts/migrate_collection_modes.sql。
+   migrate_retire_oi_direction.sql → migrate_case_library.sql → migrate_collection_modes.sql。
    已部署库升级时，必须先应用该模式迁移，再启动新的 collector/API/计算器。
    collection_modes 与 cvd_status 的唯一 DDL 来源是模式迁移，不放在 init_db.sql：
    market_features_1m 由 migrate_m2 创建，初始化原始表时尚不存在。
@@ -156,7 +156,7 @@ btree_gist（可能被其他表使用），不伪造未采集期间的成交，�
 ## CI 45028484145 修正（仅代码，未本机运行测试）
 
 init_db 只建原始来源，market_features_1m 由 migrate_m2 创建；模式迁移不再镜像到
-init_db。CI bootstrap 将 migrate_collection_modes 固定在 retire_oi_direction 后，
+init_db。CI bootstrap 将 migrate_collection_modes 固定在 retire_oi_direction 和 case_library 后，
 roundtrip 共用该顺序并仍可 omit 当前待测迁移。直接 init+M2 的计算/CVD/聚合、
 OI 往返、已有行迁移及最终行审计夹具显式补齐模式迁移；overload compose 同样
 在 M2 后挂载该迁移。历史 DDL-only 兼容性测试仍保留各自旧基线。
@@ -165,6 +165,20 @@ OI 往返、已有行迁移及最终行审计夹具显式补齐模式迁移；ov
 全局 30 秒轮询：每次挂载读取，PUT 切换后手动刷新，不因窗口聚焦或重连刷新。
 静态契约测试覆盖 DDL 单一来源和迁移顺序；CI 集成用例覆盖缺表必须报错；
 前端测试保留 h1/banner，断言第三来源、两分钟无轮询及切换额外刷新一次。
+
+
+## Rebase main 82b3694：案例库一致性（未运行本地测试）
+
+CI bootstrap 在测试前依次运行 retire_oi_direction、case_library、collection_modes。
+模式迁移给 public.market_features_1m 补 cvd_status，并通过条件 DO 块给已存在的
+public.library_case_minutes 补同名 text 列。test_case_library.py 的私有夹具先 LIKE
+公开特征表，再运行案例库迁移 LIKE 私有特征表，两张私有表因此也都继承该列；
+现有 public/私有 schema-parity 测试和夹具无需修改。
+
+案例库路由和前端健康集合接受 INCOMPLETE_DAY / NOT_COLLECTED，不算数据缺口。
+只有 cvd_status 的 NULL 表示沿用 trade_status，不额外计缺口；其他来源 NULL
+仍计缺口。摘要计数与保存快照保留原始状态，不改写 NULL。图表按列名使用同一
+判定，避免将正常 full 分钟的 CVD NULL 误画为异常。新增测试代码覆盖这些边界。
 
 ## 本次文件清单
 
@@ -175,6 +189,7 @@ OI 往返、已有行迁移及最终行审计夹具显式补齐模式迁移；ov
 - `backend/api/pipeline.py`
 - `backend/api/quality_overview.py`
 - `backend/api/routes/collection.py`
+- `backend/api/routes/library.py`
 - `backend/api/routes/m2.py`
 - `backend/api/schemas.py`
 - `backend/cases/representation.py`
@@ -200,6 +215,7 @@ OI 往返、已有行迁移及最终行审计夹具显式补齐模式迁移；ov
 - `frontend/e2e/fixtures/collection-modes.json`
 - `frontend/src/App.test.tsx`
 - `frontend/src/analysis.ts`
+- `frontend/src/pages/Library.test.tsx`
 - `frontend/src/pages/Market.interaction.test.tsx`
 - `frontend/src/pages/Market.tsx`
 - `frontend/src/pages/Rankings.interaction.test.tsx`
@@ -213,8 +229,10 @@ OI 往返、已有行迁移及最终行审计夹具显式补齐模式迁移；ov
 - `frontend/src/signal/AnalysisRules.tsx`
 - `frontend/src/signal/CollectionModes.test.tsx`
 - `frontend/src/signal/CollectionModes.tsx`
+- `frontend/src/signal/LibraryChart.tsx`
 - `frontend/src/signal/Value.tsx`
 - `frontend/src/signal/collectionModes.css`
+- `frontend/src/signal/library.ts`
 - `frontend/src/signal/marketCells.test.tsx`
 - `frontend/src/signal/marketCells.tsx`
 - `frontend/src/signal/marketChart.test.ts`

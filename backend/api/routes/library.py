@@ -18,7 +18,14 @@ router = APIRouter(prefix="/library")
 DB = Annotated[object, Depends(get_db)]
 MINUTE = timedelta(minutes=1)
 MARKERS = ("bottom_at", "top_at", "end_bottom_at")
-HEALTHY = {"VALID", "ZERO", "OBSERVED", "NONE_OBSERVED", "NOT_COLLECTED"}
+HEALTHY = {
+    "VALID",
+    "ZERO",
+    "OBSERVED",
+    "NONE_OBSERVED",
+    "NOT_COLLECTED",
+    "INCOMPLETE_DAY",
+}
 Title = Annotated[str, Field(min_length=1, max_length=80)]
 Tag = Annotated[str, Field(min_length=1, max_length=20)]
 Tags = Annotated[list[Tag], Field(max_length=10)]
@@ -104,13 +111,19 @@ def series_columns(columns):
     )
 
 
+def healthy_status(column, status):
+    return (column == "cvd_status" and status is None) or status in HEALTHY
+
+
 def quality(rows, expected, statuses):
     counts = {
         key: dict(Counter("NULL" if row[key] is None else row[key] for row in rows))
         for key in statuses
     }
     missing = expected - len(rows)
-    affected = sum(any(row[key] not in HEALTHY for key in statuses) for row in rows)
+    affected = sum(
+        any(not healthy_status(key, row[key]) for key in statuses) for row in rows
+    )
     return {
         "minutes_expected": expected,
         "minutes_present": len(rows),

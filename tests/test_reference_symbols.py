@@ -326,6 +326,29 @@ def test_modes_schema_has_one_source_after_m2_in_bootstrap():
     assert "ADD COLUMN IF NOT EXISTS cvd_status" not in init
     bootstrap = Path("ci/backend.sh").read_text()
     ordered = bootstrap.split("local ordered=(", 1)[1].split(")", 1)[0].split()
-    assert ordered.index("migrate_collection_modes") == (
-        ordered.index("migrate_retire_oi_direction") + 1
-    )
+    start = ordered.index("migrate_retire_oi_direction")
+    assert ordered[start : start + 3] == [
+        "migrate_retire_oi_direction",
+        "migrate_case_library",
+        "migrate_collection_modes",
+    ]
+
+
+@pytest.mark.parametrize("cvd_status", [None, "INCOMPLETE_DAY", "NOT_COLLECTED"])
+def test_library_cvd_design_states_are_not_gaps(cvd_status):
+    from backend.api.routes.library import quality
+
+    rows = [
+        dict(
+            is_final=True,
+            trade_status="VALID",
+            book_status="VALID",
+            cvd_status=cvd_status,
+        )
+    ]
+    columns = ["trade_status", "book_status", "cvd_status"]
+    result = quality(rows, 1, columns)
+    assert result["gap_minutes"] == 0
+    assert result["status_counts"]["cvd_status"] == {cvd_status or "NULL": 1}
+    rows[0]["book_status"] = None
+    assert quality(rows, 1, columns)["gap_minutes"] == 1

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ColorType, createChart, LineStyle, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { chartColors, color } from '../colors';
 import { qualityPalette, translucent } from './marketChart';
-import { healthy, markers, percentSeries, priceAxisFormat, utcText, type Points, type Series } from './library';
+import { isHealthyStatus, markers, percentSeries, priceAxisFormat, utcText, type Points, type Series } from './library';
 
 const seconds = (time: string) => (Date.parse(time) / 1000) as UTCTimestamp;
 const symbolsColor = (index: number) => color(index === 0 ? 'accent' : index % 2 ? 'tx-2' : 'neutral');
@@ -49,8 +49,8 @@ export default function LibraryChart({ series, symbol, points, relative, onMinut
       const strip = chart.addHistogramSeries({ priceScaleId: 'quality', priceLineVisible: false, lastValueVisible: false });
       chart.priceScale('quality').applyOptions({ visible: false, scaleMargins: { top: .97, bottom: 0 } });
       strip.setData(series[symbol].map(point => {
-        const states = Object.values(point.statuses ?? {});
-        const bad = states.filter(state => state === null || !healthy.has(state));
+        const bad = Object.entries(point.statuses ?? {})
+          .filter(([source,state])=>!isHealthyStatus(source,state)).map(([,state])=>state);
         const tint = !point.present || bad.some(state => state !== 'STALE' && state !== 'PARTIAL')
           ? palette.warn : bad.length ? translucent(palette.warn, .45) : palette.complete;
         return { time: seconds(point.time), value: 1, color: tint };
