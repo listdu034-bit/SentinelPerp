@@ -12,6 +12,7 @@ import pytest
 from test_long_short import BTC, MemoryDB, make_rest
 
 from backend.collector import long_short
+from backend.collector.completeness import Completeness
 from backend.collector.long_short import ENDPOINTS, LongShortCollector, LongShortPacer
 from backend.collector.rest import OkxError, RestClient
 
@@ -278,3 +279,175 @@ async def test_deadline_cancels_pacer_wait_before_an_http_send(monkeypatch):
         assert owner.status()["catchup_still_missing"] == 1
     finally:
         await client.close()
+
+
+async def test_paused_background_still_fetches_and_catches_up_all_289_symbols(clock):
+    db, calls = MemoryDB(), Counter()
+    db.gate.clear()
+    db.background_status = {"paused": True}
+
+    def respond(path):
+        key = pair(path)
+        calls[key] += 1
+        stamp = BASE - timedelta(minutes=5) if calls[key] == 1 else BASE
+        return payload(stamp)
+
+    symbols = {f"S{i}-USDT-SWAP" for i in range(289)}
+    owner = LongShortCollector(db, make_rest(respond), lambda: symbols)
+    # Main blocks on the permanently held gate; bound that regression in CI.
+    async with asyncio.timeout(3):
+        await owner.round()
+    assert len(calls) == 578 and set(calls.values()) == {2}
+    assert db.insert_calls == 2 and len(db.rows) == 1156
+    assert not db.gate.is_set() and db.background_status["paused"]
+    assert owner.status()["catchup_requests"] == 578
+    assert owner.status()["catchup_recovered"] == 578
+    assert owner.status()["catchup_still_missing"] == 0
+
+
+async def test_overrun_replays_1335_to_1340_without_skipping(monkeypatch):
+    base = datetime(2026, 11, 21, 13, 35, tzinfo=timezone.utc)
+    clock = VirtualClock(base=base)
+    install_clock(monkeypatch, clock)
+    db, calls, starts, statuses = MemoryDB(), Counter(), [], []
+
+    def respond(path):
+        slot = long_short.round_slot(clock.wall())
+        key = len(starts), pair(path)
+        calls[key] += 1
+        if len(starts) == 1:
+            clock.offset = 370  # 13:41:10: next slot was due at 13:41:00.
+            return payload(base)
+        return payload(slot - timedelta(minutes=5) if calls[key] == 1 else slot)
+
+    owner = LongShortCollector(db, make_rest(respond), lambda: {BTC})
+    real_round = owner.round
+
+    async def record_round():
+        if len(starts) == 2:
+            raise asyncio.CancelledError
+        starts.append((clock.offset, long_short.round_slot(clock.wall())))
+        await real_round()
+        statuses.append(owner.status())
+
+    owner.round = record_round
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(3):
+            await owner.run()
+    assert starts == [(60, base), (370, base + timedelta(minutes=5))]
+    assert clock.sleeps == [80, 210]  # Catch-up 13:42:30, next due 13:46:00.
+    assert statuses[0]["overrun"] is True
+    assert statuses[0]["round_seconds"] == 310
+    assert statuses[0]["start_delay_seconds"] == 0
+    assert statuses[1]["slot"] == (base + timedelta(minutes=5)).isoformat()
+    assert statuses[1]["start_delay_seconds"] == 10
+    assert statuses[1]["round_seconds"] == 80
+    assert statuses[1]["overrun"] is False
+    assert statuses[1]["slots_started_late"] == 1
+    assert statuses[1]["catchup_recovered"] == 2
+    assert any(k[0] == base + timedelta(minutes=5) for k in db.rows)
+
+
+@pytest.mark.parametrize("offset,catchup_calls", [(200, 2), (279, 1), (280, 0)])
+async def test_late_start_keeps_slot_relative_catchup_and_cutoff(
+    monkeypatch, offset, catchup_calls
+):
+    clock = VirtualClock(offset=offset)
+    install_clock(monkeypatch, clock)
+    calls, catchup_starts = Counter(), []
+
+    def respond(path):
+        key = pair(path)
+        calls[key] += 1
+        if calls[key] > 1:
+            catchup_starts.append(clock.offset)
+            if offset == 279:
+                clock.offset = 280  # Stop the next worker at the 04:19:40 cutoff.
+            return payload(BASE)
+        return payload(BASE - timedelta(minutes=5))
+
+    owner = LongShortCollector(MemoryDB(), make_rest(respond), lambda: {BTC})
+    await owner.round()
+    assert len(catchup_starts) == catchup_calls
+    assert all(start < 280 for start in catchup_starts)
+    assert clock.sleeps == ([0] if catchup_calls else [])
+    assert owner.status()["slot"] == BASE.isoformat()
+    assert owner.status()["start_delay_seconds"] == offset - 60
+    assert owner.status()["slots_started_late"] == 1
+    assert owner.status()["catchup_still_missing"] == 2 - catchup_calls
+
+
+async def test_early_wake_rechecks_due_time_without_repeating_slot(monkeypatch):
+    clock = VirtualClock()
+    install_clock(monkeypatch, clock)
+    owner = LongShortCollector(None, None, lambda: set())
+    starts, sleeps = [], []
+
+    async def record_round():
+        starts.append(clock.offset)
+        if len(starts) == 2:
+            raise asyncio.CancelledError
+        clock.offset = 100
+
+    async def early_sleep(seconds):
+        sleeps.append(seconds)
+        clock.offset += seconds - 1 if len(sleeps) == 1 else seconds
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(long_short.asyncio, "sleep", early_sleep)
+    owner.round = record_round
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(1):
+            await owner.run()
+    assert starts == [60, 360] and sleeps == [260, 1]
+
+
+async def test_completeness_background_work_still_waits_on_pressure():
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def gate():
+        entered.set()
+        await release.wait()
+
+    # Only exercise the real gate method, without settings, HTTP or a database.
+    owner = object.__new__(Completeness)
+    owner.database = SimpleNamespace(wait_for_background=gate)
+    task = asyncio.create_task(owner.wait_for_live())
+    try:
+        async with asyncio.timeout(1):
+            await entered.wait()
+            assert not task.done()
+            release.set()
+            await task
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_due_boundary_crossed_at_round_start_does_not_repeat(monkeypatch):
+    clock = VirtualClock()
+    install_clock(monkeypatch, clock)
+    owner = LongShortCollector(
+        MemoryDB(),
+        make_rest(lambda path: payload(BASE + timedelta(minutes=5))),
+        lambda: {BTC},
+    )
+    real_round = owner.round
+    starts, sleeps = [], []
+
+    async def cross_boundary():
+        starts.append(clock.offset)
+        clock.offset = 360
+        await real_round()
+
+    async def stop_at_sleep(seconds):
+        sleeps.append(seconds)
+        raise asyncio.CancelledError
+
+    owner.round = cross_boundary
+    monkeypatch.setattr(long_short.asyncio, "sleep", stop_at_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(1):
+            await owner.run()
+    assert starts == [60] and sleeps == [300]
+    assert owner.status()["slot"] == (BASE + timedelta(minutes=5)).isoformat()

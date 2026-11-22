@@ -161,17 +161,15 @@ async def test_round_both_metrics_one_batch_idempotency_and_status():
     assert status["failures_by_reason"] == {}
 
 
-async def test_pause_before_fetch_and_persist_until_live_drains():
+async def test_live_source_ignores_trade_background_pressure():
     db = MemoryDB()
     db.gate.clear()
     rest = make_rest(lambda path: [[TS, "1"]])
     owner = LongShortCollector(db, rest, lambda: {BTC})
-    task = asyncio.create_task(owner.round())
-    await asyncio.sleep(0.02)
-    assert rest.get.await_count == 0 and db.insert_calls == 0
-    db.gate.set()
-    await task
-    assert len(db.rows) == 2
+    async with asyncio.timeout(1):
+        await owner.round()
+    assert rest.get.await_count == 2 and db.insert_calls == 1
+    assert len(db.rows) == 2 and not db.gate.is_set()
 
 
 async def test_failure_no_immediate_retry_and_unknown_shape_owner_survives():
@@ -258,7 +256,9 @@ async def test_product_rate_limit_backoff_is_shared_and_sends_do_not_bunch(monke
 
 
 @pytest.mark.parametrize("offset,delay", [(0, 60), (59, 1), (61, 299), (695, 265)])
-async def test_absolute_round_timing_skips_expired_slots(monkeypatch, offset, delay):
+async def test_absolute_round_timing_waits_for_next_due_slot(
+    monkeypatch, offset, delay
+):
     owner = LongShortCollector(None, None, lambda: set())
     owner.round = AsyncMock()
     monkeypatch.setattr(long_short, "time", lambda: STAMP.timestamp() + offset)
@@ -270,7 +270,7 @@ async def test_absolute_round_timing_skips_expired_slots(monkeypatch, offset, de
     sleep.assert_awaited_once_with(delay)
 
 
-async def test_live_pressure_can_pause_the_final_batch():
+async def test_live_pressure_cannot_pause_the_final_batch():
     db = MemoryDB()
     calls = []
 
@@ -281,12 +281,10 @@ async def test_live_pressure_can_pause_the_final_batch():
         return [[TS, "1"]]
 
     rest = make_rest(response)
-    task = asyncio.create_task(LongShortCollector(db, rest, lambda: {BTC}).round())
-    await asyncio.sleep(0.02)
-    assert len(calls) == 2 and db.insert_calls == 0 and not task.done()
-    db.gate.set()
-    await task
-    assert len(db.rows) == 2
+    async with asyncio.timeout(1):
+        await LongShortCollector(db, rest, lambda: {BTC}).round()
+    assert len(calls) == 2 and db.insert_calls == 1
+    assert len(db.rows) == 2 and not db.gate.is_set()
 
 
 async def test_changed_unchanged_restart_and_cache_pruning():
