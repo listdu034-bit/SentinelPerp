@@ -39,6 +39,9 @@ async def test_migration_calculation_analysis_cases_vectors_and_opportunities():
             await db.execute((root / "scripts/init_db.sql").read_text())
             await db.execute((root / "scripts/migrate_m2.sql").read_text())
             await db.execute((root / "scripts/migrate_m2.sql").read_text())
+            await db.execute(
+                (root / "scripts/migrate_collection_modes.sql").read_text()
+            )
             assert (
                 await db.fetchval(
                     "SELECT extversion FROM pg_extension WHERE extname='vector'"
@@ -289,6 +292,9 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
         async with pool.acquire() as db:
             await db.execute((root / "scripts/init_db.sql").read_text())
             await db.execute((root / "scripts/migrate_m2.sql").read_text())
+            await db.execute(
+                (root / "scripts/migrate_collection_modes.sql").read_text()
+            )
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         minute = now - timedelta(minutes=10)
         calculator = MarketFeatureCalculator(pool)

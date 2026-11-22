@@ -2,6 +2,7 @@
 
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture
 async def dataset():
     db = await database()
+    await db.pool.execute(Path("scripts/migrate_collection_modes.sql").read_text())
     symbol = "AUDIT" + uuid4().hex.upper() + "-USDT-SWAP"
     minute = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(
         hours=2

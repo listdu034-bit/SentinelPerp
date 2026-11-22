@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { http } from '../api';
 import { CollectionModes, ReferenceNote } from './CollectionModes';
 
 const mocks:MockAdapter[]=[],clients:QueryClient[]=[];
-afterEach(()=>{cleanup();mocks.forEach(m=>m.restore());mocks.length=0;clients.forEach(c=>c.clear());clients.length=0;});
+afterEach(()=>{cleanup();mocks.forEach(m=>m.restore());mocks.length=0;clients.forEach(c=>c.clear());clients.length=0;vi.useRealTimers();});
 const snapshot={time:'2026-11-22T09:00:00Z',reference_symbols:['BTC-USDT-SWAP','ETH-USDT-SWAP'],history:[{symbol:'BTC-USDT-SWAP',mode:'reference',valid_from:'2026-11-01T00:00:00Z',valid_to:null,note:null}]};
-function show(failed=false){const mock=new MockAdapter(http);mocks.push(mock);mock.onGet('/collection/modes').reply(failed?503:200,failed?{}:snapshot);const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return {mock,...render(<QueryClientProvider client={client}><CollectionModes/><ReferenceNote/></QueryClientProvider>)};}
+function show(failed=false){const mock=new MockAdapter(http);mocks.push(mock);mock.onGet('/collection/modes').reply(failed?503:200,failed?{}:snapshot);const client=new QueryClient({defaultOptions:{queries:{retry:false,refetchInterval:30000}}});clients.push(client);return {mock,...render(<QueryClientProvider client={client}><CollectionModes/><ReferenceNote/></QueryClientProvider>)};}
 it('lists reference modes and requires confirmation before resuming trades',async()=>{
   const {mock}=show();mock.onPut('/collection/modes/BTC-USDT-SWAP').reply(200,{effective_minute:'2026-11-22T09:03:00Z'});
   expect(await screen.findByText('BTC、ETH 为参考币，不参与排名')).toBeTruthy();
@@ -20,6 +20,7 @@ it('lists reference modes and requires confirmation before resuming trades',asyn
   await waitFor(()=>expect(mock.history.put).toHaveLength(1));
   expect(JSON.parse(mock.history.put[0].data)).toEqual({mode:'full'});
   expect(await screen.findByText(/将于 09:03 UTC 生效/)).toBeTruthy();
+  await waitFor(()=>expect(mock.history.get).toHaveLength(2));
 });
 it('normalizes an added market and explains irreversible trade omission',async()=>{
   const {mock}=show();await screen.findByRole('button',{name:'恢复 BTC-USDT-SWAP 成交'});
@@ -33,4 +34,13 @@ it('keeps failed mode reads unknown instead of claiming every symbol is full',as
   show(true);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.queryByText('暂无参考币，所有合约为 full')).toBeNull();
+});
+
+it('reads on mount without inheriting the global 30-second poll',async()=>{
+  vi.useFakeTimers();
+  const {mock}=show();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1);});
+  expect(mock.history.get).toHaveLength(1);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(120000);});
+  expect(mock.history.get).toHaveLength(1);
 });

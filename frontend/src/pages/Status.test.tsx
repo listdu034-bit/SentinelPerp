@@ -37,12 +37,13 @@ async function show(w=1440,shell=false){
   const view=render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/status']}>{shell?<Shell username="operator" loggingOut={false} logoutError="" onLogout={async()=>{}}>{page}</Shell>:page}</MemoryRouter></QueryClientProvider>);
   await waitFor(()=>expect(view.container.querySelector('.st-kpi')).not.toBeNull());return view;
 }
-it('renders one page-owned h1 and only the Shell banner, with both 30-second data sources',async()=>{
+it('renders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source',async()=>{
   const view=await show(1440,true);
   expect(screen.getAllByRole('heading',{level:1})).toHaveLength(1);expect(screen.getByRole('heading',{name:'系统状态'})).toBeTruthy();
   expect(screen.getAllByRole('banner')).toHaveLength(1);
   expect(view.container.querySelector('.st-verdict')!.textContent).toContain('注意');
-  expect(mock.history.get.map(request=>request.url).sort()).toEqual(['/status','/status/pipeline']);
+  await waitFor(()=>expect(mock.history.get.map(request=>request.url).sort()).toEqual(['/collection/modes','/status','/status/pipeline']));
+  expect(screen.getByRole('region',{name:'采集范围'})).toBeTruthy();
   expect(screen.getByText('行数为目录估算，不扫描原始表。')).toBeTruthy();
 });
 it('keeps valid zero tags distinct and draws 60 minute cells with the agreed red 15/289 cell',async()=>{

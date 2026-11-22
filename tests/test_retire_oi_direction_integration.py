@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Disposable DB required"
 )
 ROOT = Path(__file__).parents[1]
-# Same dependency order documented in M2_API.md; retirement runs last.
+# M2 dependencies first; collection intent follows OI retirement, as in CI.
 MIGRATIONS = [
     "init_db.sql",
     "migrate_m2.sql",
@@ -34,6 +34,7 @@ MIGRATIONS = [
     "migrate_obi_10bps_feature.sql",
     "migrate_cvd_rollup.sql",
     "migrate_retire_oi_direction.sql",
+    "migrate_collection_modes.sql",
 ]
 
 

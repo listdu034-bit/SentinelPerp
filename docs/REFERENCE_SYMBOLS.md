@@ -101,12 +101,14 @@ NOT_COLLECTED 目标并保留恢复 full 后 INCOMPLETE_DAY。
 
 ## 部署、验证、回退（仅说明，未执行）
 
-1. 先应用 scripts/migrate_collection_modes.sql，确认空表和 cvd_status；init_db 镜像
-   也含基础 DDL。迁移在 library_case_minutes 已存在时，以条件 DO 块同步添加
-   cvd_status text，保持按列名保存案例所需的 schema parity；若案例库后迁移，
-   LIKE market_features_1m 会直接继承该列，两个部署顺序都安全。
-   init_db 现有 Docker/CI 路径只在新库先执行，不在案例库迁移后执行，故无需该补丁。
-   不要先运行新写入路径再补迁移。
+1. 初装先执行 init_db.sql，再执行 migrate_m2.sql 及既有依赖迁移；
+   migrate_retire_oi_direction.sql 之后执行 scripts/migrate_collection_modes.sql。
+   已部署库升级时，必须先应用该模式迁移，再启动新的 collector/API/计算器。
+   collection_modes 与 cvd_status 的唯一 DDL 来源是模式迁移，不放在 init_db.sql：
+   market_features_1m 由 migrate_m2 创建，初始化原始表时尚不存在。
+   模式表是硬前置条件，缺表时不静默退回 full，也不吞掉数据库错误。
+   模式迁移在 library_case_minutes 已存在时以 DO 块同步添加 cvd_status；
+   若案例库后迁移，其 LIKE market_features_1m 会继承该列，保持 schema parity。
 2. 在美盘 13:30–21:00 UTC 之外发布 collector 和 API（包含 feature runtime），再
    发布前端；确认所有进程识别 NOT_COLLECTED 后才切换。
 3. 分别 PUT BTC-USDT-SWAP 和 ETH-USDT-SWAP 到 reference，保存 effective_minute。
@@ -150,6 +152,20 @@ btree_gist（可能被其他表使用），不伪造未采集期间的成交，�
 - ci/screenshots.mjs：保留状态页 1440/390 并等待新面板；新增 market-reference
   两档截图与 overflow 检查，参考 fixture 的分钟/滚动成交字段为空。不连接生产。
 
+
+## CI 45028484145 修正（仅代码，未本机运行测试）
+
+init_db 只建原始来源，market_features_1m 由 migrate_m2 创建；模式迁移不再镜像到
+init_db。CI bootstrap 将 migrate_collection_modes 固定在 retire_oi_direction 后，
+roundtrip 共用该顺序并仍可 omit 当前待测迁移。直接 init+M2 的计算/CVD/聚合、
+OI 往返、已有行迁移及最终行审计夹具显式补齐模式迁移；overload compose 同样
+在 M2 后挂载该迁移。历史 DDL-only 兼容性测试仍保留各自旧基线。
+
+状态页是三个数据源：/status、/status/pipeline、/collection/modes。采集范围不继承
+全局 30 秒轮询：每次挂载读取，PUT 切换后手动刷新，不因窗口聚焦或重连刷新。
+静态契约测试覆盖 DDL 单一来源和迁移顺序；CI 集成用例覆盖缺表必须报错；
+前端测试保留 h1/banner，断言第三来源、两分钟无轮询及切换额外刷新一次。
+
 ## 本次文件清单
 
 - `backend/analysis/explain_view.py`
@@ -176,6 +192,7 @@ btree_gist（可能被其他表使用），不伪造未采集期间的成交，�
 - `backend/features/runtime.py`
 - `backend/storage/collection_modes.py`
 - `backend/storage/timescale_client.py`
+- `ci/backend.sh`
 - `ci/screenshots.mjs`
 - `docs/MARKET_FEATURES.md`
 - `docs/REFERENCE_SYMBOLS.md`
@@ -209,14 +226,20 @@ btree_gist（可能被其他表使用），不伪造未采集期间的成交，�
 - `scripts/backfill_cvd_rollup.py`
 - `scripts/init_db.sql`
 - `scripts/migrate_collection_modes.sql`
+- `scripts/overload/compose.yml`
 - `scripts/reconcile_cvd_rollup.sql`
 - `scripts/rollback_collection_modes.sql`
 - `tests/test_book_rest_integration.py`
 - `tests/test_collector.py`
+- `tests/test_cvd_rollup.py`
 - `tests/test_discovery_watchdog.py`
+- `tests/test_drop_feature_aggregates_integration.py`
 - `tests/test_final_row_audit_integration.py`
 - `tests/test_long_short_features_integration.py`
+- `tests/test_m2_integration.py`
+- `tests/test_migrations_existing.py`
 - `tests/test_quality_overview.py`
 - `tests/test_reference_symbols.py`
 - `tests/test_reference_symbols_api.py`
 - `tests/test_reference_symbols_integration.py`
+- `tests/test_retire_oi_direction_integration.py`

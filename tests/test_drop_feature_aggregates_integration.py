@@ -102,6 +102,7 @@ async def test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schem
             connections.append(db)
             await apply(db, "init_db.sql")
             await apply(db, "migrate_m2.sql")
+            await apply(db, "migrate_collection_modes.sql")
             await apply(db, "migrate_feature_status_1h.sql")
             if suffix == "upgraded":
                 # Construct the legacy views without relying on shallow Git history.

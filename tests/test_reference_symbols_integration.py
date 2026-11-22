@@ -160,3 +160,13 @@ async def test_set_based_cvd_does_not_restart_a_partial_daily_total(modes_db):
     assert rows[1]["cvd"] is None and rows[1]["cvd_status"] == "NOT_COLLECTED"
     assert rows[1]["revision_count"] == 0
     assert rows[2]["cvd"] is None and rows[2]["cvd_status"] == "INCOMPLETE_DAY"
+
+
+async def test_missing_modes_table_is_a_hard_calculator_prerequisite(modes_db):
+    db = modes_db
+    await db.execute("DROP TABLE collection_modes")
+    # Hide public's separately bootstrapped table, retaining only this test schema.
+    await db.execute("SELECT set_config('search_path',current_schema(),false)")
+    calculator = MarketFeatureCalculator(None)
+    with pytest.raises(asyncpg.UndefinedTableError):
+        await calculator.read_feature(db, SYMBOL, NOW, 1, None)

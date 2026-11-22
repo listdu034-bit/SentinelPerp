@@ -141,6 +141,7 @@ async def isolated_database():
     async with pool.acquire() as conn:
         await conn.execute(Path("scripts/init_db.sql").read_text())
         await conn.execute(Path("scripts/migrate_m2.sql").read_text())
+        await conn.execute(Path("scripts/migrate_collection_modes.sql").read_text())
     db = TimescaleClient(Settings(_env_file=None))
     db.pool = pool
     try:

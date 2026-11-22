@@ -7,7 +7,7 @@ import './collectionModes.css';
 
 export interface ModeInterval {symbol:string;mode:'reference';valid_from:string;valid_to:string|null;note:string|null}
 export interface ModeSnapshot {time:string;reference_symbols:string[];current?:ModeInterval[];history:ModeInterval[]}
-export const useCollectionModes=()=>useQuery({queryKey:['collection-modes'],queryFn:async({signal})=>(await http.get<ModeSnapshot>('/collection/modes',{signal})).data,refetchInterval:30000,retry:false});
+export const useCollectionModes=()=>useQuery({queryKey:['collection-modes'],queryFn:async({signal})=>(await http.get<ModeSnapshot>('/collection/modes',{signal})).data,refetchInterval:false,refetchOnMount:'always',refetchOnWindowFocus:false,refetchOnReconnect:false,retry:false});
 export function ReferenceNote(){
   const {data}=useCollectionModes();
   return data?.reference_symbols.length?<p className="sg-muted cm-note">{data.reference_symbols.map(s=>s.replace('-USDT-SWAP','')).join('、')} 为参考币，不参与排名</p>:null;

@@ -125,6 +125,7 @@ async def test_all_migrations_preserve_existing_rows_and_first_replays():
         for migration in [
             "init_db.sql",
             "migrate_m2.sql",
+            "migrate_collection_modes.sql",
             "migrate_feature_invalidations.sql",
             "migrate_invalidation_pending_since.sql",
             "migrate_feature_invalidation_recent.sql",

@@ -318,3 +318,14 @@ def test_legacy_analysis_and_case_windows_do_not_average_partial_trade_inputs():
     assert result["metrics"]["liquidation_intensity"] is None
     assert result["metrics"]["price_change_pct"] == 2
     assert "trade_status" not in feature_snapshot(rows[:1])
+
+
+def test_modes_schema_has_one_source_after_m2_in_bootstrap():
+    init = Path("scripts/init_db.sql").read_text()
+    assert "CREATE TABLE IF NOT EXISTS collection_modes" not in init
+    assert "ADD COLUMN IF NOT EXISTS cvd_status" not in init
+    bootstrap = Path("ci/backend.sh").read_text()
+    ordered = bootstrap.split("local ordered=(", 1)[1].split(")", 1)[0].split()
+    assert ordered.index("migrate_collection_modes") == (
+        ordered.index("migrate_retire_oi_direction") + 1
+    )
