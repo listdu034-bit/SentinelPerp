@@ -141,8 +141,8 @@ async def test_set_based_cvd_does_not_restart_a_partial_daily_total(modes_db):
         await db.execute(
             "INSERT INTO market_features_1m(time,symbol,trade_status,cvd,"
             "coverage,quality,"
-            "age_seconds,source_flags,is_final,cvd_status) "
-            "VALUES($1,$2,$3,$4,1,1,0,0,true,$5)",
+            "age_seconds,source_flags,is_final,cvd_status,revision_count) "
+            "VALUES($1,$2,$3,$4,1,1,0,0,true,$5,0)",
             minute,
             SYMBOL,
             status,
@@ -163,6 +163,8 @@ async def test_set_based_cvd_does_not_restart_a_partial_daily_total(modes_db):
     )
     assert rows[0]["cvd"] == 0 and rows[0]["cvd_status"] is None
     assert rows[1]["cvd"] is None and rows[1]["cvd_status"] == "NOT_COLLECTED"
+    # Match calculator inserts: model default 0, not the nullable SQL default.
+    assert [row["revision_count"] for row in rows] == [1, 0, 1]
     assert rows[1]["revision_count"] == 0
     assert rows[2]["cvd"] is None and rows[2]["cvd_status"] == "INCOMPLETE_DAY"
 
