@@ -1,0 +1,158 @@
+{
+  "manifest": [
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1440.png"
+    },
+    {
+      "page": "screener",
+      "width": 1440,
+      "requested": "/screener",
+      "actual": "/screener",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/screener-1440.png"
+    },
+    {
+      "page": "market",
+      "width": 1440,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-1440.png"
+    },
+    {
+      "page": "market",
+      "width": 1440,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-1440.png"
+    },
+    {
+      "page": "rankings",
+      "width": 1440,
+      "window": "1h",
+      "actual": "/rankings",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/rankings-1440.png"
+    },
+    {
+      "page": "rankings",
+      "width": 1440,
+      "window": "72h",
+      "actual": "/rankings",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/rankings-72h-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1024.png"
+    },
+    {
+      "page": "screener",
+      "width": 1024,
+      "requested": "/screener",
+      "actual": "/screener",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/screener-1024.png"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-1024.png"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-1024.png"
+    },
+    {
+      "page": "rankings",
+      "width": 1024,
+      "window": "1h",
+      "actual": "/rankings",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/rankings-1024.png"
+    },
+    {
+      "page": "rankings",
+      "width": 1024,
+      "window": "72h",
+      "actual": "/rankings",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/rankings-72h-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-390.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-390.png"
+    },
+    {
+      "page": "screener",
+      "width": 390,
+      "requested": "/screener",
+      "actual": "/screener",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/screener-390.png"
+    },
+    {
+      "page": "market",
+      "width": 390,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-390.png"
+    },
+    {
+      "page": "market",
+      "width": 390,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-390.png"
+    },
+    {
+      "page": "rankings",
+      "width": 390,
+      "window": "1h",
+      "actual": "/rankings",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/rankings-390.png"
+    },
+    {
+      "page": "rankings",
+      "width": 390,
+      "window": "72h",
+      "actual": "/rankings",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/rankings-72h-390.png"
+    }
+  ],
+  "failures": [
+    {
+      "width": 1440,
+      "stage": "status",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for getByRole('region', { name: '采集范围' }).getByText('BTC-USDT-SWAP · reference') to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:399:107"
+    },
+    {
+      "width": 1024,
+      "stage": "status",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for getByRole('region', { name: '采集范围' }).getByText('BTC-USDT-SWAP · reference') to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:399:107"
+    },
+    {
+      "width": 390,
+      "stage": "status",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for getByRole('region', { name: '采集范围' }).getByText('BTC-USDT-SWAP · reference') to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:399:107"
+    }
+  ],
+  "unexpected": [],
+  "error": "Error: 3 screenshot width(s) failed; inspect failure-*.png/html/json\n    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:536:30"
+}
