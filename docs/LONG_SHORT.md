@@ -225,7 +225,8 @@ round 仍从启动墙钟派生 expected=13:40、catchup_at=13:42:30、stop=13:44
 long_short_round 日志与 collector:status.long_short 保留原字段，并增加：
 slot（UTC ISO）、start_delay_seconds（实际启动减槽 +60 秒）、round_seconds
 （monotonic 耗时）、overrun（结束墙钟严格晚于下一槽 +60 秒），以及累计
-slots_started_late（启动延迟严格大于 0 的轮次数，包括轻微调度延迟）。
+slots_started_late（启动延迟严格大于 LATE_START_TOLERANCE_SECONDS=5 秒的轮次数，
+忽略正常唤醒抖动；start_delay_seconds 仍保留未经容差处理的原始延迟）。
 last_round_seconds 仍保留。未扩展 API 白名单或修改前端。
 
 测试代码覆盖：永久 paused 的数据库下 289×2 pair 主采及一次补采、两批提交，
@@ -240,3 +241,8 @@ mark/index 历史仍等待写压力。
 测试、构建、npm/npx、pytest 或 Docker。CI 需运行 test_long_short*.py 及
 相关后台闸门测试。无迁移；collector 部署需用户批准，计划在下一次重启
 （11-23 周一 21:00 UTC 后），本次不执行部署或推送。
+
+
+审查修正：迟启动累计计数加入命名的 5 秒容差。新增参数化测试覆盖 0.05 秒
+抖动不计数、恰好 5 秒不计数、10 秒计数，并断言原始延迟始终保留。
+测试代码已编写，本机未运行测试或构建。

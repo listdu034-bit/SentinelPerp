@@ -451,3 +451,19 @@ async def test_due_boundary_crossed_at_round_start_does_not_repeat(monkeypatch):
             await owner.run()
     assert starts == [60] and sleeps == [300]
     assert owner.status()["slot"] == (BASE + timedelta(minutes=5)).isoformat()
+
+
+@pytest.mark.parametrize("delay,count", [(0.05, 0), (5, 0), (10, 1)])
+async def test_late_start_counter_tolerates_jitter_but_keeps_raw_delay(
+    monkeypatch, delay, count
+):
+    clock = VirtualClock(offset=60 + delay)
+    install_clock(monkeypatch, clock)
+    owner = LongShortCollector(
+        MemoryDB(), make_rest(lambda path: payload(BASE)), lambda: {BTC}
+    )
+    await owner.round()
+    status = owner.status()
+    assert long_short.LATE_START_TOLERANCE_SECONDS == 5
+    assert status["start_delay_seconds"] == pytest.approx(delay)
+    assert status["slots_started_late"] == count

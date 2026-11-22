@@ -21,6 +21,7 @@ REQUEST_INTERVAL = 0.21  # ~4.76/s globally; each instrument only has two calls/
 CONCURRENCY = 4
 # Probe first publication at ts+8..40s (2026-11-07); allow extra margin.
 POLL_OFFSET_SECONDS = 60
+LATE_START_TOLERANCE_SECONDS = 5  # Ignore normal wake-up jitter.
 CATCHUP_DELAY_SECONDS = 90
 CATCHUP_STOP_MARGIN_SECONDS = 20
 BASE_PATH = "/api/v5/rubik/stat/contracts/long-short-account-ratio-contract"
@@ -249,7 +250,7 @@ class LongShortCollector:
             round_seconds=0,
             overrun=False,
         )
-        self.counts["slots_started_late"] += int(delay > 0)
+        self.counts["slots_started_late"] += int(delay > LATE_START_TOLERANCE_SECONDS)
         catchup_at = started + (
             slot + POLL_OFFSET_SECONDS + CATCHUP_DELAY_SECONDS - wall_started
         )
