@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CaseList, DeleteCase, MarkerEditor } from './Library';
+import LibraryChart from '../signal/LibraryChart';
 import {
   emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
   type LibraryCase, type Points, type Preview,
@@ -13,6 +14,9 @@ const fixture = vi.hoisted(() => ({
   width: 1440,
   click: undefined as ((event: { time?: number }) => void) | undefined,
   setMarkers: vi.fn(),
+  chartOptions: vi.fn(),
+  resize: vi.fn(),
+  fitContent: vi.fn(),
 }));
 vi.mock('../signal/layout', () => ({
   useContainerWidth: () => ({ width: fixture.width, containerRef: () => {} }),
@@ -20,12 +24,16 @@ vi.mock('../signal/layout', () => ({
 vi.mock('lightweight-charts', () => ({
   ColorType: { Solid: 'solid' },
   LineStyle: { Solid: 0, Dotted: 1, Dashed: 2 },
-  createChart: () => ({
-    addLineSeries: () => ({ setData: vi.fn(), setMarkers: fixture.setMarkers }),
-    subscribeClick: (callback: typeof fixture.click) => { fixture.click = callback; },
-    timeScale: () => ({ fitContent: vi.fn() }),
-    remove: vi.fn(),
-  }),
+  createChart: (host: HTMLElement, options: unknown) => {
+    fixture.chartOptions(host, options);
+    return {
+      addLineSeries: () => ({ setData: vi.fn(), setMarkers: fixture.setMarkers }),
+      subscribeClick: (callback: typeof fixture.click) => { fixture.click = callback; },
+      timeScale: () => ({ fitContent: fixture.fitContent }),
+      resize: fixture.resize,
+      remove: vi.fn(),
+    };
+  },
 }));
 
 const start = '2026-11-19T08:00:00Z';
@@ -47,6 +55,42 @@ afterEach(() => {
   cleanup();
   fixture.width = 1440;
   fixture.setMarkers.mockClear();
+  fixture.chartOptions.mockClear();
+  fixture.resize.mockClear();
+  fixture.fitContent.mockClear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it.each([0, 1280])('sizes the chart at mount width %i and follows its host on resize', initialWidth => {
+  let width = initialWidth;
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  let notifyResize: (() => void) | undefined;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe = observe;
+    disconnect = disconnect;
+  });
+
+  const view = render(<LibraryChart series={{ [symbol]: series }} symbol={symbol} points={points}/>);
+  const host = screen.getByLabelText('窗口收盘价');
+  expect(fixture.chartOptions).toHaveBeenCalledWith(host, expect.objectContaining({
+    autoSize: false, width: initialWidth, height: 310,
+  }));
+  expect(observe).toHaveBeenCalledWith(host);
+  expect(fixture.fitContent).toHaveBeenCalledTimes(initialWidth ? 1 : 0);
+  width = 920;
+  notifyResize?.();
+  expect(fixture.resize).toHaveBeenCalledWith(920, 310, true);
+  expect(fixture.fitContent).toHaveBeenCalledTimes(1);
+  width = 340;
+  notifyResize?.();
+  notifyResize?.();
+  expect(fixture.resize.mock.calls).toEqual([[920, 310, true], [340, 310, true]]);
+  view.unmount();
+  expect(disconnect).toHaveBeenCalledTimes(1);
 });
 
 it.each([

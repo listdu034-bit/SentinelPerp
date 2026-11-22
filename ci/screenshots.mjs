@@ -102,6 +102,56 @@ const paint = async page => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
 };
+const waitForLibraryChart = async (page, scenario, width) => {
+  const timeout = 10000;
+  try {
+    await page.waitForFunction(() => {
+      const host = document.querySelector('.lib-chart');
+      if (!host?.clientWidth) return false;
+
+      // Lightweight Charts tiles the plot and price scale across separate canvases.
+      // The scale takes slightly more than 20% of the width on the 390px detail fixture.
+      const panes = [...host.querySelectorAll('canvas')]
+        .map(canvas => ({ canvas, bounds: canvas.getBoundingClientRect() }))
+        .filter(({ bounds }) => bounds.width > 0 && bounds.height >= host.clientHeight * .5);
+      if (!panes.length) return false;
+      const left = Math.min(...panes.map(({ bounds }) => bounds.left));
+      const right = Math.max(...panes.map(({ bounds }) => bounds.right));
+      if (right - left < host.clientWidth * .8) return false;
+
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      if (!accent) return false;
+      const swatch = document.createElement('canvas').getContext('2d');
+      if (!swatch) return false;
+      swatch.fillStyle = accent;
+      swatch.fillRect(0, 0, 1, 1);
+      const [red, green, blue] = swatch.getImageData(0, 0, 1, 1).data;
+
+      return panes.some(({ canvas }) => {
+        const { width: columns, height: rows } = canvas;
+        if (!columns || !rows) return false;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+        const pixels = ctx.getImageData(0, 0, columns, rows).data;
+        const occupied = [0, 0, 0, 0, 0];
+        // A line spans multiple regions. Isolated markers, axes and the quality strip cannot satisfy this.
+        for (let x = 0; x < columns; x++) {
+          for (let y = 0; y < rows; y++) {
+            const i = (y * columns + x) * 4;
+            if (pixels[i + 3] > 200 && Math.abs(pixels[i] - red) <= 24
+              && Math.abs(pixels[i + 1] - green) <= 24 && Math.abs(pixels[i + 2] - blue) <= 24) {
+              occupied[Math.floor(x * occupied.length / columns)]++;
+              break;
+            }
+          }
+        }
+        return occupied.filter(count => count >= Math.max(12, Math.floor(columns * .025))).length >= 3;
+      });
+    }, undefined, { polling: 100, timeout });
+  } catch (cause) {
+    throw new Error(`Library ${scenario} chart at ${width}px did not render within ${timeout}ms. Expected chart canvases spanning at least 80% of the container width with a visible price series.`, { cause });
+  }
+};
 try {
   let ready = false;
   for (let i = 0; i < 100; i++) {
@@ -423,14 +473,15 @@ try {
         const scenarios = [
           ['empty', '/library', '.lib-empty'],
           ['list', '/library', width === 390 ? '.lib-card' : '.lib-table tbody tr'],
-          ['new', `/library/new?symbol=${librarySymbol}&end=${encodeURIComponent(libraryEnd)}`, '.lib-chart canvas'],
-          ['detail', `/library/${libraryCases[0].id}`, '.lib-chart canvas'],
+          ['new', `/library/new?symbol=${librarySymbol}&end=${encodeURIComponent(libraryEnd)}`],
+          ['detail', `/library/${libraryCases[0].id}`],
         ];
         for (const [scenario, path, ready] of scenarios) {
           evidence.stage = `library-${scenario}`;
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
-          await page.locator(ready).first().waitFor();
+          if (ready) await page.locator(ready).first().waitFor();
           await paint(page);
+          if (!ready) await waitForLibraryChart(page, scenario, width);
           if (scenario === 'list' && await page.locator(ready).count() !== 3) throw new Error('Expected three library cases');
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Library horizontal overflow');
           const screenshot = `${screenshotDir}/library-${scenario}-${width}.png`;

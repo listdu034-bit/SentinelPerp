@@ -6,6 +6,7 @@ import { healthy, markers, percentSeries, priceAxisFormat, utcText, type Points,
 
 const seconds = (time: string) => (Date.parse(time) / 1000) as UTCTimestamp;
 const symbolsColor = (index: number) => color(index === 0 ? 'accent' : index % 2 ? 'tx-2' : 'neutral');
+const height = 310;
 
 export default function LibraryChart({ series, symbol, points, relative, onMinute }: {
   series: Series; symbol: string; points: Points; relative?: boolean; onMinute?: (time: string) => void;
@@ -17,13 +18,15 @@ export default function LibraryChart({ series, symbol, points, relative, onMinut
   const symbols = Object.keys(series);
 
   useEffect(() => {
-    if (!host.current) return;
+    const container = host.current;
+    if (!container) return;
     const colors = chartColors();
-    const chart = createChart(host.current, {
-      autoSize: true, height: 310,
+    let width = container.clientWidth;
+    const chart = createChart(container, {
+      autoSize: false, width, height,
       layout: { attributionLogo: false, background: { type: ColorType.Solid, color: colors.background }, textColor: colors.text },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
-      timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: .01 },
+      timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: .01, lockVisibleTimeRangeOnResize: true },
       localization: { timeFormatter: (time: Time) => typeof time === 'number' ? utcText(new Date(time * 1000).toISOString()) + ' UTC' : String(time) },
       rightPriceScale: { scaleMargins: { top: .12, bottom: relative ? .14 : .08 } },
     });
@@ -56,8 +59,24 @@ export default function LibraryChart({ series, symbol, points, relative, onMinut
     chart.subscribeClick(event => {
       if (typeof event.time === 'number') click.current?.(new Date(event.time * 1000).toISOString());
     });
-    chart.timeScale().fitContent();
-    return () => { line.current = undefined; chart.remove(); };
+    if (width > 0) chart.timeScale().fitContent();
+    const resize = () => {
+      const nextWidth = container.clientWidth;
+      if (nextWidth <= 0 || nextWidth === width) return;
+      const needsInitialFit = width === 0;
+      width = nextWidth;
+      chart.resize(width, height, true);
+      if (needsInitialFit) chart.timeScale().fitContent();
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resize);
+    if (observer) observer.observe(container);
+    else window.addEventListener('resize', resize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
+      line.current = undefined;
+      chart.remove();
+    };
   }, [series, symbol, relative]);
 
   useEffect(() => {
