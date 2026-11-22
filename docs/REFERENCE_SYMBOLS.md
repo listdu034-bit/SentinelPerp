@@ -58,7 +58,9 @@ K 线有效时保留 bit 0。任务书把成交写成 bit 0，与已部署代码
 CVD 每 UTC 日重置：参考分钟 cvd=NULL、cvd_status=NOT_COLLECTED；该日恢复 full
 之后 cvd 仍为 NULL、cvd_status=INCOMPLETE_DAY。参考开始之前的 full 分钟不变，
 次日从零重新开始。绝不把恢复后的部分累计当作完整日 CVD。正常 full 分钟的
-cvd_status 为 NULL，保留原计算。新的 nullable cvd_status 在迁移中新增。
+cvd_status 为 NULL 表示“CVD 沿用 trade_status 的语义”，不额外宣称有效；保留原计算。
+历史行也保持 NULL，不回填新状态，确保 final-row audit 精确复现。
+新的 nullable cvd_status 在迁移中新增。
 
 没有历史成交的参考合约也以已生效的参考区间建立特征调度基线，不会因缺少 trade floor 而永远不生成特征。
 计算器每 tick 加载一次历史快照，所有 symbol 共用；审计在自己的只读 MVCC
@@ -100,7 +102,11 @@ NOT_COLLECTED 目标并保留恢复 full 后 INCOMPLETE_DAY。
 ## 部署、验证、回退（仅说明，未执行）
 
 1. 先应用 scripts/migrate_collection_modes.sql，确认空表和 cvd_status；init_db 镜像
-   也含相同 DDL。不要先运行新写入路径再补迁移。
+   也含基础 DDL。迁移在 library_case_minutes 已存在时，以条件 DO 块同步添加
+   cvd_status text，保持按列名保存案例所需的 schema parity；若案例库后迁移，
+   LIKE market_features_1m 会直接继承该列，两个部署顺序都安全。
+   init_db 现有 Docker/CI 路径只在新库先执行，不在案例库迁移后执行，故无需该补丁。
+   不要先运行新写入路径再补迁移。
 2. 在美盘 13:30–21:00 UTC 之外发布 collector 和 API（包含 feature runtime），再
    发布前端；确认所有进程识别 NOT_COLLECTED 后才切换。
 3. 分别 PUT BTC-USDT-SWAP 和 ETH-USDT-SWAP 到 reference，保存 effective_minute。
