@@ -15,10 +15,13 @@ function RouteContent() { const {pathname}=useLocation();return pathname === '/r
 function show(path = '/quality', child = <RouteContent />) {
   return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
 }
-it('renders six primary entries, system active state, and keyboard navigation for three routes', async () => {
+it('orders the primary links and supports keyboard navigation in the system menu', async () => {
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
-  expect(within(nav).getAllByRole('link')).toHaveLength(5);
+  expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
+    '/screener', '/rankings', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities',
+  ]);
+  expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   const trigger = within(nav).getByRole('button', {name:'系统'});
   expect(trigger.getAttribute('aria-current')).toBe('page');
   fireEvent.keyDown(trigger, {key:'ArrowDown'});
@@ -42,19 +45,28 @@ it('activates the contract link and leaves titles owned by the market and screen
   show('/screener', <h1>市场截面</h1>);
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
 });
-it('uses the narrow sheet below 900 and closes it after navigation', async () => {
+it('uses the narrow sheet below 900 and closes it after Escape or library navigation', async () => {
   width = 899;
   show();
   expect(screen.queryByRole('navigation', {name:'主导航'})).toBeNull();
   expect(screen.getByText('short')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', {name:'打开导航'}));
+  const trigger = screen.getByRole('button', {name:'打开导航'});
+  fireEvent.click(trigger);
   const sheet = await screen.findByRole('dialog');
-  expect(within(sheet).getAllByRole('link')).toHaveLength(9);
+  const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
+  expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
+    '/screener', '/rankings', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library',
+    '/opportunities', '/status', '/quality', '/settings',
+  ]);
   for (const group of ['市场','分析','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
-  fireEvent.click(within(sheet).getByRole('link', {name:'榜单'}));
+  fireEvent.keyDown(sheet, {key:'Escape'});
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(screen.getByRole('heading', {level:1}).textContent).toBe('榜单');
+  fireEvent.click(trigger);
+  const reopened = await screen.findByRole('dialog');
+  fireEvent.click(within(reopened).getByRole('link', {name:'特征库'}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('特征库');
 });
 it('shows the desktop navigation at exactly 900px and contains no Ant Design shell imports', () => {
   width = 900;

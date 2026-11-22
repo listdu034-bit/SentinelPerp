@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { ColorType, createChart, LineStyle, type UTCTimestamp } from 'lightweight-charts';
+import { ColorType, createChart, LineStyle, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { chartColors, color } from '../colors';
 import { qualityPalette, translucent } from './marketChart';
 import { healthy, markers, percentSeries, utcText, type Points, type Series } from './library';
@@ -24,7 +24,7 @@ export default function LibraryChart({ series, symbol, points, relative, onMinut
       layout: { attributionLogo: false, background: { type: ColorType.Solid, color: colors.background }, textColor: colors.text },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
       timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: .01 },
-      localization: { timeFormatter: time => typeof time === 'number' ? utcText(new Date(time * 1000).toISOString()) + ' UTC' : String(time) },
+      localization: { timeFormatter: (time: Time) => typeof time === 'number' ? utcText(new Date(time * 1000).toISOString()) + ' UTC' : String(time) },
       rightPriceScale: { scaleMargins: { top: .12, bottom: relative ? .14 : .08 } },
     });
     Object.entries(series).forEach(([key, rows], index) => {
@@ -34,7 +34,7 @@ export default function LibraryChart({ series, symbol, points, relative, onMinut
         lineStyle: main ? LineStyle.Solid : index % 2 ? LineStyle.Dashed : LineStyle.Dotted,
         priceLineVisible: false, lastValueVisible: false, priceScaleId: 'right',
         priceFormat: relative
-          ? { type: 'custom', formatter: value => value.toFixed(2) + '%' }
+          ? { type: 'custom', formatter: (value: number) => value.toFixed(2) + '%' }
           : { type: 'price', precision: 8, minMove: 1e-8 },
       });
       if (main) line.current = track;
