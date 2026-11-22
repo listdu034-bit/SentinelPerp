@@ -1,0 +1,310 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Screener.test.tsx[2m > [22m[2mrenders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Screener.test.tsx [2m([22m[2m27 tests[22m[2m)[22m[33m 5980[2mms[22m[39m
+   [33m[2m✓[22m[39m renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse [33m 510[2mms[22m[39m
+   [33m[2m✓[22m[39m sorts via headers, keeping invalid rows last in both directions [33m 444[2mms[22m[39m
+   [33m[2m✓[22m[39m uses phone cards and Radix sort selection, then opens a full-screen inspector on card tap [33m 428[2mms[22m[39m
+   [33m[2m✓[22m[39m limits phone rows to 60 and shows more in batches [33m 411[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 24h [33m 374[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 72h [33m 485[2mms[22m[39m
+   [33m[2m✓[22m[39m does not refetch the cached rolling point when only the window changes [33m 332[2mms[22m[39m
+[90mstderr[2m | src/pages/FeatureAnalysis.test.tsx[2m > [22m[2mrenders BLUR verdicts, the active 24h quadrant, neutral 1h, and missing funding without zero
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/FeatureAnalysis.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 1635[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /status with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /rankings with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /quality with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mputs the screener first in the market group and uses its header title
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+ [32m✓[39m src/App.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 24574[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /quality with API contract fixtures [33m 403[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 15564[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 3084[2mms[22m[39m
+   [33m[2m✓[22m[39m puts the screener first in the market group and uses its header title [33m 1033[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 2937[2mms[22m[39m
+[90mstderr[2m | src/pages/Quality.test.tsx[2m > [22m[2mowns one h1 with only the Shell banner and renders eight checks with recorded summaries
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Quality.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 4794[2mms[22m[39m
+   [33m[2m✓[22m[39m owns one h1 with only the Shell banner and renders eight checks with recorded summaries [33m 730[2mms[22m[39m
+   [33m[2m✓[22m[39m uses actual scope errors and a muted last silence row with an explanation [33m 395[2mms[22m[39m
+   [33m[2m✓[22m[39m expands phone checks and events, retaining the silence explanation and all filters [33m 431[2mms[22m[39m
+   [33m[2m✓[22m[39m sends bounded filters, translates sources and issues, and expands full details JSON [33m 547[2mms[22m[39m
+   [33m[2m✓[22m[39m loads another phone page and clears accumulated rows when a filter changes [33m 317[2mms[22m[39m
+   [33m[2m✓[22m[39m shows no backlog only when all three queues are empty [33m 317[2mms[22m[39m
+   [33m[2m✓[22m[39m retains a pending headline when only the basis queue has work [33m 312[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 763[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the latest successful rows visible while a background refetch is pending [33m 307[2mms[22m[39m
+ [32m✓[39m src/signal/quality.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 2285[2mms[22m[39m
+   [33m[2m✓[22m[39m filters opportunities and loads detail and similar cases [33m 949[2mms[22m[39m
+   [33m[2m✓[22m[39m handles similar-case service status 503 (Embeddings service is not configured) without hiding other data [33m 344[2mms[22m[39m
+   [33m[2m✓[22m[39m handles similar-case service status 503 (Dependency unavailable) without hiding other data [33m 395[2mms[22m[39m
+   [33m[2m✓[22m[39m handles similar-case service status 500 (Embeddings service is not configured) without hiding other data [33m 347[2mms[22m[39m
+[90mstderr[2m | src/pages/Library.test.tsx[2m > [22m[2mshows the empty-state explanation and creation link
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Library.test.tsx [2m([22m[2m24 tests[22m[2m)[22m[32m 291[2mms[22m[39m
+[90mstderr[2m | src/pages/Rankings.interaction.test.tsx[2m > [22m[2mreads only the cross-section API, showing six boards and contract links
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Rankings.interaction.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 1404[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 263[2mms[22m[39m
+[90mstderr[2m | src/pages/Status.test.tsx[2m > [22m[2mrenders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Status.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[33m 2899[2mms[22m[39m
+   [33m[2m✓[22m[39m renders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source [33m 484[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps valid zero tags distinct and draws 60 minute cells with the agreed red 15/289 cell [33m 335[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 37133[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 16600[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 5506[2mms[22m[39m
+   [33m[2m✓[22m[39m offers DeepSeek defaults and models, saves its provider and explains embedding limits [33m 9021[2mms[22m[39m
+   [33m[2m✓[22m[39m restores saved DeepSeek settings with its common models and status label [33m 6000[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 1753[2mms[22m[39m
+   [33m[2m✓[22m[39m shows 60 newest rows initially and expands in batches [33m 702[2mms[22m[39m
+[90mstderr[2m | src/pages/Login.test.tsx[2m > [22m[2muses a plain Signal form, wordmark, h1, labels and autocomplete without antd
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mshows the errorMessage result in an alert and clears it on the next submit
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/quality?window=24h"
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets/BTC-USDT-SWAP#chart"
+[22m[39m[auth] Redirecting to /markets/BTC-USDT-SWAP#chart
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "//evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login?next=/quality"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "\\"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets\\evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for undefined
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for 123
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for {"pathname":"/quality"}
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mhonors the safe destination after login through the form submit path
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+ [32m✓[39m src/pages/Login.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[33m 376[2mms[22m[39m
+[90mstderr[2m | src/pages/Opportunities.empty.test.tsx[2m > [22m[2msays scanning was skipped and links to settings without blaming the filters
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+ [32m✓[39m src/pages/Opportunities.empty.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 12629[2mms[22m[39m
+   [33m[2m✓[22m[39m says scanning was skipped and links to settings without blaming the filters [33m 912[2mms[22m[39m
+   [33m[2m✓[22m[39m reports hidden rows and resets confidence, success rate and time range together [33m 9310[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the QueryNotice error and an unknown cause when status lookup fails [33m 1017[2mms[22m[39m
+   [33m[2m✓[22m[39m waits for the status response before choosing an empty message [33m 689[2mms[22m[39m
+   [33m[2m✓[22m[39m also waits for the opportunity list before choosing an empty message [33m 698[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/signal/pipeline.test.ts [2m([22m[2m34 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 113[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2morders the primary links and supports keyboard navigation in the system menu
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 418[2mms[22m[39m
+ [32m✓[39m src/signal/marketCells.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 375[2mms[22m[39m
+ [32m✓[39m src/signal/CollectionModes.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 375[2mms[22m[39m
+ [32m✓[39m src/signal/Table.reset.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 317[2mms[22m[39m
+ [32m✓[39m src/pages/Rankings.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+[90mstderr[2m | src/signal/QualityLogDetails.test.tsx[2m > [22m[2mlabels findings and links every contract, keeping raw JSON collapsed until toggled
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/QualityLogDetails.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 255[2mms[22m[39m
+ [32m✓[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 272[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 268[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 109[2mms[22m[39m
+[90mstderr[2m | src/signal/depthLowBase.test.tsx[2m > [22m[2mlabels LOW_BASE and explains it in the cell
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/depthLowBase.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 340[2mms[22m[39m
+ [32m✓[39m src/signal/Pulse.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 131[2mms[22m[39m
+ [32m✓[39m src/opportunityEmpty.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 190[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 167[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 63[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 133[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 118[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 4[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m42 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (43)[39m
+[2m      Tests [22m [1m[32m395 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (398)[39m
+[2m   Start at [22m 23:57:20
+[2m   Duration [22m 147.84s[2m (transform 3.00s, setup 0ms, import 26.71s, tests 100.63s, environment 13.90s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
