@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { clockTime, shortTime } from '../format';
 import { pipelineNumber as n, type PipelineStatus } from './pipeline';
-import { checks, checkState, checkSummary, dur, eventKey, eventMeaning, finalImpact, isSilence, queueProgress, runSlots, sortEventGroups, sourceName, type CheckState, type QualityOverview } from './quality';
+import { checks, checkState, checkSummary, dur, eventKey, eventMeaning, finalImpact, isSilence, queueHistory, queueWait, queueWaitText, runSlots, sortEventGroups, sourceName, type CheckState, type QualityOverview } from './quality';
 
 export function QualityPanel({title,meta,children}:{title:string;meta?:ReactNode;children:ReactNode}){
   return <section className="sg-panel q-panel" aria-label={title}><div className="q-panel-heading"><h2>{title}</h2><span>{meta}</span></div>{children}</section>;
@@ -32,23 +32,28 @@ export function IntegrityPanel({data,phone,now}:{data:QualityOverview;phone:bool
   </QualityPanel>;
 }
 export function QueuePanel({data,now}:{data:QualityOverview;now:number}){
-  const queue=data.queue,progress=queueProgress(data.integrity.runs,queue),values=progress.history.map(run=>run.queue!.feature.minutes);
-  const min=Math.min(...values),max=Math.max(...values),points=values.map((v,i)=>`${values.length>1?i/(values.length-1)*300:150},${36-(v-min)/Math.max(1,max-min)*32}`).join(' ');
-  const since=queue?.feature.oldest_pending_since,age=since?Math.max(0,now-Date.parse(since))/3600000:null;
+  const queue=data.queue,history=queueHistory(data.integrity.runs,now),wait=queueWait(queue,now);
+  const time=(value:string)=>clockTime(value).slice(0,5);
   const kv=(label:string,value:ReactNode,tone='')=><div className="q-kv" key={label}><dt>{label}</dt><dd className={tone}>{value}</dd></div>;
   const empty=queue&&queue.feature.minutes===0&&queue.basis.rows===0&&queue.cvd.rows===0;
-  return <QualityPanel title="重算队列" meta="最终行待重算">
+  return <QualityPanel title="重算队列" meta="迟到数据触发的最终行重算">
     {!queue?<p className="q-unavailable">重算队列暂不可用</p>:<>
-      {empty?<strong className="q-queue-number q-ok">无积压</strong>:<div className="q-queue-number">{n(queue.feature.minutes)}<small>分钟待重算</small></div>}
-      <p className="q-queue-meta">{n(queue.feature.symbols)} 个合约 · 最早分钟 {queue.feature.oldest_minute?shortTime(queue.feature.oldest_minute):'—'}</p>
-      {values.length?<svg className="q-spark" viewBox="0 0 300 40" preserveAspectRatio="none" role="img" aria-label="待重算分钟趋势"><polyline points={points} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke"/></svg>:<p className="q-muted">尚无队列趋势记录</p>}
-      <p className="q-spark-meta">最近 {values.length} 次可用检查快照</p>
-      <dl>{kv('最早标记',since?<>{shortTime(since)} 起 <small>已 {n(age,1)} 小时</small></>:'—',age!==null&&age>1?'q-warn':'')}
-        {kv('排空速度',progress.speed===null?'—':`≈ ${n(progress.speed,1)} 分钟 / 分钟`)}
-        {kv('预计排空',progress.shrinking===null?'—':progress.shrinking?'≈ '+dur(progress.etaSeconds):'未在减少',progress.shrinking===false?'q-warn':'')}
+      {empty?<strong className="q-queue-number q-ok">无积压</strong>:<>
+        <div className="q-queue-number">{n(queue.feature.minutes)}<small>分钟待重算</small></div>
+        <p className="q-queue-meta">{n(queue.feature.symbols)} 个合约 · 最早分钟 {queue.feature.oldest_minute?time(queue.feature.oldest_minute):'—'} · <span className={wait!==null&&wait>15?'q-warn':''}>已等待 {queueWaitText(wait)}</span></p>
+      </>}
+      <div className="q-queue-strip" role="img" aria-label={'24 小时待重算分钟，峰值 '+(history.peak??'—')}>
+        {history.slots.map(slot=><span key={slot.time} title={time(new Date(slot.time).toISOString())+(slot.minutes===null?' · 队列快照不可用':slot.minutes===0?' · 无积压':` · 待重算 ${slot.minutes} 分钟 · 等待 ${queueWaitText(slot.wait)}`)}>
+          {slot.minutes!==null&&<i className={slot.warn?'q-queue-bar q-warn':slot.minutes===0?'q-queue-bar q-queue-zero':'q-queue-bar'} style={{height:slot.minutes===0?1:Math.max(1,Math.sqrt(slot.minutes/Math.max(1,history.peak??0))*40)}}/>}
+        </span>)}
+      </div>
+      <div className="q-queue-caption"><span>24 小时前</span><span>现在</span></div>
+      <p className="q-queue-sampling">每 15 分钟检查一次的快照</p>
+      <dl>{kv('最长等待 · 24 小时',history.maxWait?<>{queueWaitText(history.maxWait.wait)}<small>{time(history.maxWait.time)}</small></>:'—',history.maxWait&&history.maxWait.wait>15?'q-warn':'')}
+        {kv('超过 15 分钟未处理',history.overCount===null?'—':`${history.overCount} 次 / ${history.checkCount} 次检查`,history.overCount!==null&&history.overCount>0?'q-warn':'')}
         {kv('近 6 小时（优先）',queue.feature.recent?<>{n(queue.feature.recent.minutes)} 分钟 · 最早 {queue.feature.recent.oldest_minute?shortTime(queue.feature.recent.oldest_minute):'—'}</>:'—')}
         {kv('基差重算',n(queue.basis.rows))}{kv('CVD 重算',n(queue.cvd.rows))}</dl>
-      <p className="q-note">积压分钟仍是旧的最终值，迟到数据尚未反映进去。超过 15 分钟未处理即计入“重算积压”检查。</p>
+      <p className="q-note">迟到的数据（如重启后补回的成交、迟到盘口）会让已定稿的分钟重新计算；重算完成前显示的仍是旧的最终值。队列通常几分钟内清空，等待超过 15 分钟才算积压。“最长等待”取自每 15 分钟一次的检查快照，实际峰值可能略高。</p>
     </>}
   </QualityPanel>;
 }

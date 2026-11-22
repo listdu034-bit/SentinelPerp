@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import MockAdapter from 'axios-mock-adapter';
 import fixture from '../../e2e/fixtures/quality-overview.json';
+import burstFixture from '../../e2e/fixtures/quality-queue-bursts.json';
 import logFixture from '../../e2e/fixtures/quality-logs.json';
 import pipelineFixture from '../../e2e/fixtures/quality-pipeline.json';
 import { http } from '../api';
@@ -96,10 +97,46 @@ it('loads another phone page and clears accumulated rows when a filter changes',
   const view=await show(390);fireEvent.click(screen.getByRole('button',{name:'加载更多'}));await waitFor(()=>expect(view.container.querySelectorAll('.q-log-row')).toHaveLength(21));
   fireEvent.click(screen.getByRole('switch',{name:'隐藏成交静默'}));await waitFor(()=>expect(view.container.querySelectorAll('.q-log-row')).toHaveLength(20));expect(screen.queryByText('NEXT')).toBeNull();
 });
-it('shows both speed and ETA as dashes with only one usable queue snapshot',async()=>{
-  data.integrity.runs=[data.integrity.latest!];await show();
+it('shows unknown historical waits and checks as dashes without snapshots',async()=>{
+  data.integrity.runs=[];await show();
   const queue=screen.getByRole('region',{name:'重算队列'});
-  for(const label of ['排空速度','预计排空'])expect(within(queue).getByText(label).nextElementSibling!.textContent).toBe('—');
+  for(const label of ['最长等待 · 24 小时','超过 15 分钟未处理'])expect(within(queue).getByText(label).nextElementSibling!.textContent).toBe('—');
+});
+it.each([1440,390])('renders burst snapshots without false amber backlog at width %s',async(width)=>{
+  data=structuredClone(burstFixture) as unknown as QualityOverview;
+  vi.mocked(Date.now).mockReturnValue(Date.parse(data.time));
+  await show(width);const queue=screen.getByRole('region',{name:'重算队列'});
+  expect(queue.textContent).toContain('已等待 9 分');
+  expect(within(queue).getByText('最长等待 · 24 小时').nextElementSibling!.textContent).toContain('9 分');
+  expect(within(queue).getByText('超过 15 分钟未处理').nextElementSibling!.textContent).toBe('0 次 / 6 次检查');
+  expect(queue.querySelectorAll('.q-warn')).toHaveLength(0);
+  for(const text of ['未在减少','排空速度','预计排空'])expect(screen.queryByText(text)).toBeNull();
+  const strip=within(queue).getByRole('img',{name:'24 小时待重算分钟，峰值 229'});
+  expect(strip.children).toHaveLength(96);expect(strip.querySelectorAll('i')).toHaveLength(6);
+  expect(strip.querySelectorAll('.q-queue-zero')).toHaveLength(2);
+  const bars=strip.querySelectorAll<HTMLElement>('i');expect(parseFloat(bars[0].style.height)).toBeCloseTo(Math.sqrt(141/229)*40);
+  expect(strip.lastElementChild!.getAttribute('title')).toContain('待重算 229 分钟 · 等待 9 分');
+});
+it('warns only for waits over 15 minutes and shows the maximum snapshot time',async()=>{
+  data=structuredClone(burstFixture) as unknown as QualityOverview;
+  data.queue!.feature.oldest_pending_since='2026-11-22T08:59:00Z';
+  data.integrity.runs!.at(-1)!.queue!.feature.oldest_pending_since='2026-11-22T08:59:00Z';
+  data.integrity.runs!.at(-1)!.failures.oldest_invalidation={count:1,symbols:[]};
+  vi.mocked(Date.now).mockReturnValue(Date.parse(data.time));await show();
+  const queue=screen.getByRole('region',{name:'重算队列'});
+  expect(within(queue).getByText('已等待 16 分').classList.contains('q-warn')).toBe(true);
+  const longest=within(queue).getByText('最长等待 · 24 小时').nextElementSibling!;
+  expect(longest.textContent).toContain('16 分');expect(longest.querySelector('small')!.textContent).toBe(new Date(data.integrity.runs!.at(-1)!.time).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}));expect(longest.classList.contains('q-warn')).toBe(true);
+  expect(within(queue).getByText('1 次 / 6 次检查').classList.contains('q-warn')).toBe(true);
+  expect(queue.querySelectorAll('.q-queue-bar.q-warn')).toHaveLength(1);
+});
+it('shows no backlog only when all three queues are empty',async()=>{
+  data.queue!.feature.minutes=0;data.queue!.basis.rows=0;data.queue!.cvd.rows=0;
+  await show();expect(screen.getByText('无积压').classList.contains('q-ok')).toBe(true);
+});
+it('retains a pending headline when only the basis queue has work',async()=>{
+  data.queue!.feature.minutes=0;data.queue!.basis.rows=1;data.queue!.cvd.rows=0;
+  await show();expect(screen.queryByText('无积压')).toBeNull();expect(screen.getByText('分钟待重算')).toBeTruthy();
 });
 it('shows recent-priority minutes and their oldest minute in the queue panel',async()=>{
   data.queue!.feature.recent={symbols:2,minutes:123,oldest_minute:'2026-11-17T02:01:00Z'};

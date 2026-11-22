@@ -91,13 +91,33 @@ export function qualityVerdict(data:QualityOverview|undefined,now:number):{level
   if(data.degraded)warn.push('部分统计超时');
   return {level:bad.length?'bad':warn.length?'warn':'ok',reasons:[...bad,...warn].length?[...bad,...warn]:['最近一次完整性检查全部通过']};
 }
-export function queueProgress(runs:IntegrityRun[]|null,queue:RecomputeQueue|null){
-  const history=(runs??[]).filter(run=>finiteNumber(run.queue?.feature.minutes)).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
-  if(history.length<2||queue===null)return {speed:null,etaSeconds:null,shrinking:null,history};
-  const previous=history.at(-2)!,latest=history.at(-1)!,elapsed=(Date.parse(latest.time)-Date.parse(previous.time))/60000;
-  if(elapsed<=0)return {speed:null,etaSeconds:null,shrinking:null,history};
-  const speed=(previous.queue!.feature.minutes-latest.queue!.feature.minutes)/elapsed;
-  return {speed,etaSeconds:speed>0?queue.feature.minutes/speed*60:null,shrinking:speed>0,history};
+// A missing timestamp is unknown, except an explicitly empty feature queue.
+export function queueWait(queue:RecomputeQueue|null|undefined,now:number):number|null{
+  if(!queue)return null;
+  if(queue.feature.minutes===0)return 0;
+  const since=Date.parse(queue.feature.oldest_pending_since??'');
+  return Number.isFinite(since)?Math.max(0,(now-since)/60000):null;
+}
+export function queueWaitText(minutes:number|null){
+  return minutes===null?'—':minutes>=60?dur(minutes*60):Math.round(minutes)+' 分';
+}
+export function queueHistory(runs:IntegrityRun[]|null,now:number){
+  const end=Math.floor(now/900000)*900000,start=end-95*900000;
+  const history=(runs??[]).filter(run=>Date.parse(run.time)>=start&&Date.parse(run.time)<=now);
+  const snapshots=history.filter(run=>finiteNumber(run.queue?.feature.minutes));
+  const waits=snapshots.map(run=>({time:run.time,wait:queueWait(run.queue,Date.parse(run.time))}));
+  const maxWait=waits.reduce<{time:string;wait:number}|null>((max,item)=>item.wait!==null&&(!max||item.wait>max.wait)?{time:item.time,wait:item.wait}:max,null);
+  const slots=Array.from({length:96},(_,i)=>{
+    const time=start+i*900000;
+    const run=history.filter(run=>Math.floor(Date.parse(run.time)/900000)*900000===time).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))[0];
+    const minutes=finiteNumber(run?.queue?.feature.minutes)?run.queue!.feature.minutes:null;
+    const wait=queueWait(run?.queue,Date.parse(run?.time??''));
+    return {time,minutes,wait,warn:!!run?.failures.oldest_invalidation||(wait!==null&&wait>15)};
+  });
+  const attempted=history.filter(run=>checkState(run,'oldest_invalidation')!=='not-run');
+  return {slots,maxWait,peak:snapshots.length?Math.max(...snapshots.map(run=>run.queue!.feature.minutes)):null,
+    overCount:history.length?history.filter(run=>!!run.failures.oldest_invalidation).length:null,
+    checkCount:history.length?attempted.length:null};
 }
 function numeric(value:unknown){return value===null||value===undefined||value===''?null:Number.isFinite(Number(value))?Number(value):null;}
 function roundEven(value:number){const floor=Math.floor(value);return value-floor===.5?(floor%2===0?floor:floor+1):Math.round(value);}

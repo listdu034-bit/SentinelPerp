@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fixture from '../../e2e/fixtures/quality-overview.json';
+import burstFixture from '../../e2e/fixtures/quality-queue-bursts.json';
 import pipelineFixture from '../../e2e/fixtures/quality-pipeline.json';
-import { checks, checkState, checkSummary, detail, dur, eventMeaning, finalImpact, isSilence, logParams, qualityVerdict, queueProgress, runSlots, sortEventGroups, type EventGroup, type QualityOverview } from './quality';
+import { checks, checkState, checkSummary, detail, dur, eventMeaning, finalImpact, isSilence, logParams, qualityVerdict, queueHistory, queueWait, queueWaitText, runSlots, sortEventGroups, type EventGroup, type QualityOverview } from './quality';
 import type { PipelineStatus } from './pipeline';
 const now=Date.parse(fixture.time);
 const fresh=()=>structuredClone(fixture) as unknown as QualityOverview;
@@ -32,15 +33,51 @@ it('draws recorded fail, timeout and pass slots, leaving missing slots unrun',()
   expect(checkSummary([run],'bad_ohlc',now)?.pass).toBe(1);expect(checkSummary(null,'bad_ohlc',now)).toBeNull();
   expect(checkState(run,'unknown')).toBe('not-run');expect(checks).toHaveLength(8);
 });
-it('computes queue velocity from real elapsed time, with unknown and not shrinking cases',()=>{
-  const data=fresh(),result=queueProgress(data.integrity.runs,data.queue);
-  expect(result.speed).toBeCloseTo(33.6);expect(result.etaSeconds).toBeCloseTo(287926/33.6*60);expect(result.shrinking).toBe(true);
-  const latest=data.integrity.latest!;
-  expect(queueProgress([latest],data.queue)).toMatchObject({speed:null,etaSeconds:null,shrinking:null});
-  expect(queueProgress(null,data.queue).speed).toBeNull();expect(queueProgress(data.integrity.runs,null).etaSeconds).toBeNull();
-  const previous=structuredClone(latest);previous.time=new Date(Date.parse(latest.time)-10*60000).toISOString();previous.queue!.feature.minutes=latest.queue!.feature.minutes;
-  expect(queueProgress([latest,previous],data.queue)).toMatchObject({speed:0,etaSeconds:null,shrinking:false});
-  previous.queue!.feature.minutes-=10;expect(queueProgress([latest,previous],data.queue).speed).toBe(-1);
+describe('queue snapshot history',()=>{
+  const burst=()=>structuredClone(burstFixture) as unknown as QualityOverview;
+  const clock=Date.parse(burstFixture.time);
+  it('keeps the real burst shape neutral, with 96 slots and missing slots distinct from zero',()=>{
+    const result=queueHistory(burst().integrity.runs,clock);
+    expect(result.slots).toHaveLength(96);expect(result.peak).toBe(229);
+    expect(result.slots.filter(slot=>slot.minutes!==null).map(slot=>slot.minutes)).toEqual([141,1,0,12,0,229]);
+    expect(result.slots.every(slot=>!slot.warn)).toBe(true);
+    expect(result.maxWait).toEqual({wait:9,time:'2026-11-22T09:15:00+00:00'});
+    expect(result).toMatchObject({overCount:0,checkCount:6});
+    const data=burst();data.integrity.runs![5].queue=null;
+    expect(queueHistory(data.integrity.runs,clock).slots.at(-1)!.minutes).toBeNull();
+  });
+  it('uses snapshot time, the strict 15 minute boundary, and actual check attempts',()=>{
+    const data=burst(),runs=data.integrity.runs!;
+    runs[0].queue!.feature.oldest_pending_since='2026-11-22T07:15:00Z';
+    runs[1].queue!.feature.oldest_pending_since='2026-11-22T07:45:00Z';
+    runs[0].failures.oldest_invalidation={count:1,symbols:[]};
+    runs[2].checks=[];runs[3].errors.oldest_invalidation='TimeoutError';
+    const result=queueHistory(runs,clock),recorded=result.slots.filter(slot=>slot.minutes!==null);
+    expect(result.maxWait).toEqual({wait:30,time:runs[0].time});
+    expect(result).toMatchObject({overCount:1,checkCount:5});
+    expect(recorded[0].warn).toBe(true);expect(recorded[1].warn).toBe(false);
+    // A recorded failure is authoritative even without a known wait.
+    runs[1].queue!.feature.oldest_pending_since=null;runs[1].failures.oldest_invalidation={count:1,symbols:[]};
+    expect(queueHistory(runs,clock).slots.filter(slot=>slot.minutes!==null)[1].warn).toBe(true);
+  });
+  it('preserves unknown histories and null queues, and reports known empty snapshots as zero',()=>{
+    for(const runs of [null,[]])expect(queueHistory(runs,clock)).toMatchObject({maxWait:null,peak:null,overCount:null,checkCount:null});
+    const data=burst(),run=data.integrity.runs![0];run.queue=null;
+    expect(queueHistory([run],clock).maxWait).toBeNull();expect(queueWait(null,clock)).toBeNull();
+    run.queue=structuredClone(data.queue);run.queue!.feature.oldest_pending_since='not-a-time';
+    expect(queueWait(run.queue,clock)).toBeNull();expect(queueWaitText(null)).toBe('—');expect(queueWaitText(0)).toBe('0 分');expect(queueWaitText(90)).toBe('1.5 小时');
+    run.queue=structuredClone(data.integrity.runs![2].queue);
+    expect(queueHistory([run],clock).maxWait).toEqual({time:run.time,wait:0});
+  });
+  it('bounds records to the 96 slots, excludes future records and selects the latest per slot',()=>{
+    const data=burst(),run=data.integrity.runs!.at(-1)!;
+    const future={...run,time:new Date(clock+30000).toISOString()};
+    const old={...run,time:new Date(Math.floor(clock/900000)*900000-96*900000).toISOString()};
+    const earlier={...run,queue:null},later={...run,time:new Date(clock+10000).toISOString()};
+    const result=queueHistory([future,old,earlier,later],clock+20000);
+    expect(result.slots.at(-1)!.minutes).toBe(229);expect(result.checkCount).toBe(2);
+    expect(result.slots.filter(slot=>slot.minutes!==null)).toHaveLength(1);
+  });
 });
 it('places silence last, explains it, and keeps unknown groups and unavailable impact explicit',()=>{
   const data=fresh(),groups=sortEventGroups(data.events!.groups);expect(isSilence(groups.at(-1)!)).toBe(true);expect(eventMeaning(groups.at(-1)!).meaning).toContain('无成交为有效零');

@@ -13,14 +13,12 @@ are unknown (empty dictionaries); only the latest durations and four queue minut
 measurements are supplied by gen.py. Run timestamps are aligned to the scheduler's
 quarter-hour +10 seconds, and finished timestamps are illustrative (+36 seconds).
 Scope timeouts stay at the incident's own slot; the renderer never overrides an
-error to pass. Live queue fields match gen.py. Last two queue snapshots give
-504 / 15 = 33.6 minutes/minute, not the generator's illustrative 350; ETA is computed.
+error to pass. Live queue fields match gen.py. Queue speed and ETA have been removed; the
+queue panel now shows live wait and historical snapshot waits instead.
 
 User-confirmed deviations from the drawing: actual recorded run counts rather
-than 96 assumed passes; real elapsed-time speed/ETA; no speed or ETA with fewer
-than two snapshots; phone retains filters and the trade-silence explanation.
-quality-overview-empty has runs=[], latest=null, events=null, degraded=true, while
-retaining the known live queue. quality-pipeline is the design snapshot's pipeline,
+than 96 assumed passes; snapshot-based queue wait rather than speed/ETA; phone retains filters and the trade-silence explanation.
+quality-overview-empty has runs=[], latest=null, events=null, degraded=true, and an explicitly empty live queue (feature, basis and CVD all zero). quality-pipeline is the design snapshot's pipeline,
 separate from the existing status page fixture. The quality screenshot clock and
 auth expiry use this snapshot's time. Three widths: 1440, 1024, 390.
 
@@ -33,3 +31,25 @@ completed hours and replacing the remaining counts with null, simulating a
 bounded cold-hour build. CI captures this scenario at 1440, 1024 and 390, in
 addition to the existing complete and unavailable scenarios. No local browser,
 test or build was run for these fixture/script changes.
+
+2026-11-22 queue-panel redesign: `quality-queue-bursts.json` preserves the supplied
+11-22 minute-count shape (141 / 1 / 0 / 12 / 0 / 229); waits of 1, 0 and 9 minutes
+are illustrative, not additional production observations. This shared unit/page
+fixture verifies that bursts alone never produce an amber warning. In the design
+screenshot fixture the 03:30 snapshot is deliberately changed to a one-minute
+wait with no oldest_invalidation failure, so the strip contains a neutral bar
+beside the other warning bars; this is a UI scenario, not an amended incident
+record. The live headline and latest failure retain the original warning state.
+The empty screenshot fixture now uses a known empty live queue and no historical
+runs, showing 无积压 and unknown historical statistics. Existing screenshot paths
+in ci/screenshots.mjs still cover quality and quality-empty at 1440 and 390 (also
+1024), with the existing expanded-page overflow check. No screenshot script or
+backend/API changes were needed. Bars use 96 shrinking grid tracks with 1px gaps,
+full-height tooltip targets, square-root heights, and Signal colour tokens.
+
+Tests (written only, not run locally): quality.test.ts covers missing/null queue
+slots, known zeros, maximum wait/time, attempted/failing checks, strict >15 minute
+warnings, unknown timestamps, the 96-slot window and latest snapshot selection.
+Quality.test.tsx covers live/historical wait and warn classes, neutral bursts at
+1440/390, square-root heights, empty/unavailable queues, and preserves recent-lane
+and basis/CVD display coverage. CI must run these tests and screenshot checks.
