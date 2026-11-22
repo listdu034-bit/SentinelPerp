@@ -172,6 +172,7 @@ DEPENDENCIES = {
         "sell_volume_usd",
         "delta_usd",
         "cvd",
+        "cvd_status",
         "trade_count",
         "buy_sell_ratio",
         "avg_trade_size_usd",

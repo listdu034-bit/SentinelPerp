@@ -372,6 +372,7 @@ async def test_feed_replacement_and_liquidation_shutdown(settings):
     wrapper.last_book_processed = {"BTC-USDT-SWAP": 1, "REMOVED": 1}
     wrapper.feed = old
     wrapper._build_feed = MagicMock(return_value=new)
+    wrapper.refresh_collection_modes = AsyncMock(return_value=False)
     await wrapper.setup_feeds({"BTC-USDT-SWAP"})
     assert wrapper.last_snapshot == {"BTC-USDT-SWAP": 1}
     assert wrapper.last_book_processed == {"BTC-USDT-SWAP": 1}

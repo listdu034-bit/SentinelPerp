@@ -66,3 +66,12 @@ it('keeps three search keystrokes local without rendering minutes or candles',as
   expect(screen.getByLabelText('当前路径').textContent).toBe('/markets/ETH-USDT-SWAP');
   expect((screen.getByRole('textbox',{name:'切换合约'}) as HTMLInputElement).value).toBe('');
 });
+
+it.each([1440,390])('explains reference collection under the market header at %s',width=>{
+  fixture.width=width;
+  fixture.rows=fixture.rows.map(row=>({...row,trade_status:'NOT_COLLECTED',volume_usd:null,delta_usd:null,cvd:null,cvd_status:'NOT_COLLECTED'}));
+  const view=page();
+  const note=screen.getByText('参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）');
+  expect(note.classList.contains('sg-muted')).toBe(true);
+  expect(view.container.querySelector('.mk-header')!.nextElementSibling).toBe(note);
+});

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { request } from '../m2';
 import type { CrossSectionRow } from '../screener';
 
+export type TradeStatus = 'VALID'|'ZERO'|'PARTIAL'|'MISSING'|'INVALID'|'UNKNOWN'|'NOT_COLLECTED';
 export type MinuteRow = CrossSectionRow;
 export const marketTier = (width: number) => width >= 1200 ? 'wide' : width >= 700 ? 'medium' : 'phone';
 export const numeric = (row: MinuteRow | undefined, key: string): number | undefined => {

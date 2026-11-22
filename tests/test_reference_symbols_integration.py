@@ -1,0 +1,162 @@
+"""Disposable CI database only: interval constraints and historical recomputation."""
+
+import os
+from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import asyncpg
+import pytest
+from test_m2 import NOW, SYMBOL
+
+from backend.features.audit import differences
+from backend.features.calculator import MarketFeatureCalculator
+from backend.storage.collection_modes import switch
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Disposable CI database required"
+)
+
+
+@pytest.fixture
+async def modes_db():
+    db = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+    schema = "reference_" + uuid4().hex
+    await db.execute(f'CREATE SCHEMA "{schema}"')
+    await db.execute(f'SET search_path TO "{schema}",public')
+    tables = [
+        "market_features_1m",
+        "candles",
+        "trades",
+        "trade_notional_1m",
+        "long_short_ratios",
+        "mark_index_candles",
+        "mark_index_candle_revisions",
+        "open_interest",
+        "funding_rates",
+        "orderbook_snapshots",
+        "liquidations",
+        "quality_logs",
+        "cvd_rollup_ready",
+    ]
+    for table in tables:
+        await db.execute(f"CREATE TABLE {table} (LIKE public.{table} INCLUDING ALL)")
+    script = Path("scripts/migrate_collection_modes.sql").read_text()
+    await db.execute(script)
+    await db.execute(script)
+    try:
+        yield db
+    finally:
+        await db.execute("SET search_path TO public")
+        await db.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        await db.close()
+
+
+async def test_constraints_and_idempotent_switch_roundtrip(modes_db):
+    db = modes_db
+    result = await switch(db, SYMBOL, "reference", "CI only", NOW)
+    again = await switch(db, SYMBOL, "reference", None, NOW)
+    assert (
+        not again["changed"] and again["effective_minute"] == result["effective_minute"]
+    )
+    with pytest.raises(asyncpg.ExclusionViolationError):
+        await db.execute(
+            "INSERT INTO collection_modes(symbol,mode,valid_from) "
+            "VALUES($1,'reference',$2)",
+            SYMBOL,
+            result["effective_minute"] + timedelta(minutes=1),
+        )
+    with pytest.raises(asyncpg.CheckViolationError):
+        await db.execute(
+            "INSERT INTO collection_modes(symbol,mode,valid_from) "
+            "VALUES('BAD-USDT-SWAP','reference',$1)",
+            NOW + timedelta(seconds=1),
+        )
+    resumed = await switch(db, SYMBOL, "full", None, NOW + timedelta(minutes=5))
+    rows = await db.fetch("SELECT * FROM collection_modes")
+    assert len(rows) == 1 and rows[0]["valid_to"] == resumed["effective_minute"]
+    # Historical deployment intent survives rollback and a subsequent migration.
+    await db.execute(Path("scripts/rollback_collection_modes.sql").read_text())
+    await db.execute(Path("scripts/migrate_collection_modes.sql").read_text())
+    assert await db.fetchval("SELECT count(*) FROM collection_modes") == 1
+
+
+async def test_recompute_after_full_restoration_and_audit_are_historical(modes_db):
+    db = modes_db
+    await db.execute(
+        "INSERT INTO collection_modes(symbol,mode,valid_from,valid_to) "
+        "VALUES($1,'reference',$2,$3)",
+        SYMBOL,
+        NOW,
+        NOW + timedelta(minutes=2),
+    )
+    calculator = MarketFeatureCalculator(None)
+    async with db.transaction(isolation="repeatable_read", readonly=True):
+        before = await calculator.read_feature(
+            db, SYMBOL, NOW - timedelta(minutes=1), 1, None
+        )
+        inside = await calculator.read_feature(db, SYMBOL, NOW, 1, None)
+        after = await calculator.read_feature(
+            db, SYMBOL, NOW + timedelta(minutes=2), 1, None
+        )
+        tomorrow = await calculator.read_feature(
+            db, SYMBOL, NOW.replace(hour=0, minute=0) + timedelta(days=1), 1, None
+        )
+        fresh = await calculator.read_feature(db, SYMBOL, NOW, 1, None)
+    assert before.trade_status == tomorrow.trade_status == "UNKNOWN"
+    assert inside.trade_status == "NOT_COLLECTED" and inside.cvd is None
+    assert after.cvd is None and after.cvd_status == "INCOMPLETE_DAY"
+    assert tomorrow.cvd_status is None
+    assert differences(inside.model_dump(), fresh.model_dump()) == {}
+
+
+async def test_set_based_cvd_does_not_restart_a_partial_daily_total(modes_db):
+    from backend.features.cvd import refresh_query
+
+    db = modes_db
+    await db.execute(
+        "INSERT INTO collection_modes(symbol,mode,valid_from,valid_to) "
+        "VALUES($1,'reference',$2,$3)",
+        SYMBOL,
+        NOW,
+        NOW + timedelta(minutes=2),
+    )
+    for minute, status in [
+        (NOW - timedelta(minutes=1), "ZERO"),
+        (NOW, "NOT_COLLECTED"),
+        (NOW + timedelta(minutes=2), "ZERO"),
+    ]:
+        await db.execute(
+            "INSERT INTO candles(time,exchange,symbol,interval,open,high,low,"
+            "close,volume) "
+            "VALUES($1,'OKX',$2,'1m',1,1,1,1,0)",
+            minute,
+            SYMBOL,
+        )
+        await db.execute(
+            "INSERT INTO market_features_1m(time,symbol,trade_status,cvd,"
+            "coverage,quality,"
+            "age_seconds,source_flags,is_final,cvd_status) "
+            "VALUES($1,$2,$3,$4,1,1,0,0,true,$5)",
+            minute,
+            SYMBOL,
+            status,
+            None if status == "NOT_COLLECTED" else 100,
+            "NOT_COLLECTED" if status == "NOT_COLLECTED" else None,
+        )
+    await db.fetchval(
+        refresh_query(False),
+        SYMBOL,
+        NOW.replace(hour=0, minute=0),
+        NOW - timedelta(minutes=1),
+        NOW + timedelta(minutes=3),
+        1,
+    )
+    rows = await db.fetch(
+        "SELECT time,cvd,cvd_status,revision_count "
+        "FROM market_features_1m ORDER BY time"
+    )
+    assert rows[0]["cvd"] == 0 and rows[0]["cvd_status"] is None
+    assert rows[1]["cvd"] is None and rows[1]["cvd_status"] == "NOT_COLLECTED"
+    assert rows[1]["revision_count"] == 0
+    assert rows[2]["cvd"] is None and rows[2]["cvd_status"] == "INCOMPLETE_DAY"

@@ -88,7 +88,9 @@ def model_view(snapshot):
     sources = {}
     for source, counts in quality["sources"].items():
         statuses = {
-            s: n for s, n in counts["statuses"].items() if s not in VALID_OUTCOMES and n
+            s: n
+            for s, n in counts["statuses"].items()
+            if s not in VALID_OUTCOMES and s != "NOT_COLLECTED" and n
         }
         non_valid = sum(statuses.values())
         if non_valid:
@@ -115,7 +117,7 @@ def model_view(snapshot):
             "non_valid_minutes": [
                 m
                 for m in quality["non_valid_minutes"]
-                if m["status"] not in VALID_OUTCOMES
+                if m["status"] not in VALID_OUTCOMES and m["status"] != "NOT_COLLECTED"
             ],
         },
     }

@@ -75,6 +75,7 @@ def collector_snapshot(state, ttl):
     loop = state.get("loop_health") or {}
     lag = loop.get("loop_lag") or {}
     return PipelineCollector(
+        collection_modes=state.get("collection_modes"),
         heartbeat_age_seconds=max(0, 120 - ttl / 1000) if ttl >= 0 else None,
         instruments=state.get("instruments"),
         streams=state.get("last_message"),
@@ -138,7 +139,7 @@ def window_snapshot(rows, start):
         source, status, size = row["source"], row["status"], row["count"]
         sources[source][status] = sources[source].get(status, 0) + size
         minute = minutes[row["time"]]
-        if status not in SOURCES[source][1]:
+        if status not in SOURCES[source][1] and status != "NOT_COLLECTED":
             minute.non_valid[source] += size
         if source == "trade":
             minute.rows += size
@@ -167,7 +168,7 @@ def hour_snapshot(rows, hour, expected):
         if source == "trade":
             size += row["count"]
             provisional += row["count"] - row["final_count"]
-        if row["status"] not in SOURCES[source][1]:
+        if row["status"] not in SOURCES[source][1] and row["status"] != "NOT_COLLECTED":
             non_valid[source] += row["count"]
     return PipelineHour(
         hour=hour,

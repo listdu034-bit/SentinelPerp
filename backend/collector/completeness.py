@@ -15,6 +15,7 @@ from backend.collector.minute_attempts import MinuteAttempts
 from backend.config.settings import Settings
 from backend.features.invalidation import invalidate
 from backend.storage.collection_floors import CollectionFloors
+from backend.storage.collection_modes import reference
 from backend.storage.models import (
     Candle,
     MarkIndexPrice,
@@ -62,6 +63,7 @@ class Completeness:
         self.database, self.rest, self.quality = database, rest, quality
         self.symbols = symbols
         self.redis = redis
+        self.collection_modes = []
         self.settings = getattr(database, "settings", None) or Settings(_env_file=None)
         self.floors = CollectionFloors(missing_ttl_seconds=3600)
         self.listing_times = listing_times or (lambda: {})
@@ -397,6 +399,9 @@ class Completeness:
                 "ON t.symbol=c.symbol AND t.minute=c.time "
                 "WHERE c.exchange='OKX' AND c.interval='1m' AND c.time >= $1 "
                 "AND c.time < $2 AND coalesce(t.volume,0)<c.volume "
+                "AND NOT EXISTS (SELECT 1 FROM collection_modes cm "
+                "WHERE cm.symbol=c.symbol AND cm.valid_from<=c.time "
+                "AND (cm.valid_to IS NULL OR c.time<cm.valid_to)) "
                 "AND NOT EXISTS (SELECT 1 FROM unnest($5::text[],$6::timestamptz[]) "
                 "e(symbol,minute) WHERE e.symbol=c.symbol AND e.minute=c.time) "
                 "ORDER BY c.time DESC,c.symbol LIMIT $7",
@@ -484,6 +489,8 @@ class Completeness:
         self._count_exhausted()
 
     async def repair_trade(self, symbol, minute, volume):
+        if reference(self.collection_modes, symbol, minute):
+            return
         await self.wait_for_live()
         key = symbol, minute
         if self.attempts.get(key, 0) >= 3:
@@ -596,7 +603,10 @@ class Completeness:
                     "SELECT time_bucket('1 minute',time),symbol,"
                     "sum(CASE WHEN side='buy' THEN price*quantity "
                     "ELSE -price*quantity END),sum(trade_count) FROM trades "
-                    "WHERE symbol=$1 AND time >= $2 AND time < $3 GROUP BY 1,2",
+                    "WHERE symbol=$1 AND time >= $2 AND time < $3 "
+                    "AND NOT EXISTS(SELECT 1 FROM collection_modes cm "
+                    "WHERE cm.symbol=$1 AND cm.valid_from<=$2 "
+                    "AND (cm.valid_to IS NULL OR $2<cm.valid_to)) GROUP BY 1,2",
                     symbol,
                     minute,
                     minute + MINUTE,

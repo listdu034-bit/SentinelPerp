@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from backend.analysis.models import AnalysisRequest, AnalysisTask
@@ -103,6 +103,7 @@ class Opportunity(BaseModel):
 )
 async def cross_section_features(
     db: DB,
+    response: Response,
     time: AwareDatetime | None = None,
     windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
     settings: Settings = Depends(get_settings),
@@ -124,6 +125,9 @@ async def cross_section_features(
     lower, points = read_bounds(time, selected)
     aggregates = await db.fetch(
         aggregate_query(selected), time, lower, settle_from(now)
+    )
+    response.headers["X-Reference-Symbols"] = ",".join(
+        sorted(r["symbol"] for r in aggregates if r.get("reference_symbol"))
     )
     rows = await db.fetch(POINT_QUERY, points)
     return cross_section(

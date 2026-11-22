@@ -123,6 +123,7 @@ def evaluate(row) -> list[RuleResult]:
         conditions=crowd,
     )
     trade = getattr(row, "trade_status_24h", "MISSING") or "NULL"
+    reference_trade = trade == "NOT_COLLECTED"
     volume = getattr(row, "volume_usd_24h", None)
     delta = getattr(row, "delta_usd_24h", None)
     no_flow = trade in {"VALID", "ZERO"} and volume == 0
@@ -173,7 +174,7 @@ def evaluate(row) -> list[RuleResult]:
         volume_status = trade if trade != "VALID" else "INVALID"
     info = Condition(
         key="volume_usd_24h",
-        label="成交额",
+        label="参考币不采集成交" if reference_trade else "成交额",
         value=volume if volume_valid else None,
         status=volume_status,
         op="info",
@@ -183,7 +184,7 @@ def evaluate(row) -> list[RuleResult]:
     third = RuleResult(
         id="flow_divergence",
         name="价格与主动成交背离",
-        verdict=verdict,
+        verdict="INSUFFICIENT" if reference_trade else verdict,
         label=(
             "上涨但卖方主导"
             if verdicts[0] == "TRIGGERED"
@@ -200,4 +201,6 @@ def evaluate(row) -> list[RuleResult]:
         },
         conditions=[*branches[0], *branches[1], info],
     )
+    if reference_trade:
+        third.summary_inputs["reason"] = "参考币不采集成交"
     return [first, second, third]

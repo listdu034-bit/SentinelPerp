@@ -159,6 +159,11 @@ async def invalidate(connection, events):
             "r(symbol,day,from_minute) WHERE EXISTS ("
             "SELECT 1 FROM market_features_1m f WHERE f.symbol=r.symbol "
             "AND f.time >= r.from_minute AND f.time < r.day+interval '24 hours') "
+            "AND NOT EXISTS (SELECT 1 FROM collection_modes cm "
+            "WHERE cm.symbol=r.symbol "
+            "AND cm.valid_from<=r.from_minute-interval '1 minute' "
+            "AND (cm.valid_to IS NULL OR "
+            "r.from_minute-interval '1 minute'<cm.valid_to)) "
             "ORDER BY r.symbol,r.day ON CONFLICT(symbol,day) DO UPDATE SET "
             "from_minute=least(feature_cvd_invalidations.from_minute,"
             "EXCLUDED.from_minute),generation=feature_cvd_invalidations.generation+1",

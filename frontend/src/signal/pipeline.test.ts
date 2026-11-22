@@ -76,3 +76,8 @@ it.each([
 ] as const)('formats storage count %s as %s without erasing small nonzero counts',(value,expected)=>{
   expect(storageRowCount(value)).toBe(expected);
 });
+
+it('keeps deliberately uncollected trades outside the failure count',()=>{
+  expect(sourceNonValid('trade',{VALID:2,NOT_COLLECTED:3})).toBe(0);
+  expect(statusPresentation('NOT_COLLECTED','trade')).toEqual({label:'未采集',className:'null'});
+});

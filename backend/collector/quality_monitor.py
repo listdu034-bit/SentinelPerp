@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import structlog
 
 from backend.config.settings import Settings
+from backend.storage.collection_modes import reference
 from backend.storage.models import MarketEvent, QualityLog, Trade
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
@@ -24,12 +25,26 @@ class QualityMonitor:
         redis: RedisClient,
     ):
         self.settings, self.database, self.redis = settings, database, redis
+        self.collection_modes = []
+        self.reference_now = set()
         self.last_event: dict[tuple[str, str], float] = {}
         self.last_received: dict[tuple[str, str], float] = {}
         self.trade_ids: dict[str, int] = {}
         self.issue_limits: dict[tuple[str, str, str], tuple[float, int]] = {}
         self.stale_reported: set[tuple[str, str]] = set()
         self.metrics: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+
+    def set_collection_modes(self, rows, now):
+        self.collection_modes = rows
+        active = {r["symbol"] for r in rows if reference(rows, r["symbol"], now)}
+        for symbol in self.reference_now ^ active:
+            key = "trade", symbol
+            self.trade_ids.pop(symbol, None)
+            self.last_event.pop(key, None)
+            self.stale_reported.discard(key)
+            if symbol not in active:
+                self.last_received[key] = now.timestamp()
+        self.reference_now = active
 
     def watch(self, kind: str, symbol: str) -> None:
         """Monitor a source even before its first event."""
@@ -94,6 +109,8 @@ class QualityMonitor:
     async def check(self, kind: str, event: MarketEvent) -> None:
         """Check latency, ordering, staleness and numeric trade-ID gaps."""
         symbol = event.symbol
+        if kind == "trade" and reference(self.collection_modes, symbol, event.time):
+            return
         key = kind, symbol
         source = getattr(event, "book_timestamp", None)
         ts = (source or event.time).timestamp()
@@ -158,6 +175,10 @@ class QualityMonitor:
         now = time.time() if now is None else now
         for (kind, symbol), last in list(self.last_received.items()):
             key = kind, symbol
+            if kind == "trade" and reference(
+                self.collection_modes, symbol, datetime.fromtimestamp(now, timezone.utc)
+            ):
+                continue
             if kind not in ("trade", "orderbook"):
                 continue
             if (

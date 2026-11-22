@@ -10,6 +10,8 @@ import pandas as pd
 
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.features.models import MarketFeature1Min
+from backend.storage.collection_modes import QUERY as MODES_QUERY
+from backend.storage.collection_modes import incomplete_day, reference
 
 BASIS_QUERY = (
     "SELECT c.source,c.close,EXISTS(SELECT 1 FROM mark_index_candle_revisions r "
@@ -143,7 +145,12 @@ def calculate_features(symbol, minute, sources, contract_size):
     trade, oi, funding, book, liq = (
         sources.get(key) for key in ("trades", "oi", "funding", "book", "liquidations")
     )
-    trade_status = trade_source_status(candle, trade)
+    reference_minute = sources.get("reference", False)
+    if reference_minute:
+        trade = None
+    trade_status = (
+        "NOT_COLLECTED" if reference_minute else trade_source_status(candle, trade)
+    )
     oi_status, oi_time = source_status(oi, end, OI_MAX_AGE_SECONDS)
     funding_status, funding_time = source_status(funding, end, FUNDING_MAX_AGE_SECONDS)
     book_status, book_time = source_status(
@@ -167,7 +174,7 @@ def calculate_features(symbol, minute, sources, contract_size):
         (max(0, int((end - stamp).total_seconds())) for stamp in stamps if stamp),
         default=600,
     )
-    coverage = sum(valid) / 5
+    coverage = sum(valid) / (4 if reference_minute else 5)
     values = dict(
         time=minute,
         symbol=symbol,
@@ -291,6 +298,9 @@ def calculate_features(symbol, minute, sources, contract_size):
         values[prefix + "_ratio"] = (
             float(observation["ratio"]) if status == "VALID" else None
         )
+    if reference_minute or sources.get("incomplete_cvd_day"):
+        values["cvd"] = None
+        values["cvd_status"] = "NOT_COLLECTED" if reference_minute else "INCOMPLETE_DAY"
     values.update(basis_features(sources.get("basis", {})))
     return MarketFeature1Min(**values)
 
@@ -298,6 +308,7 @@ def calculate_features(symbol, minute, sources, contract_size):
 class MarketFeatureCalculator:
     def __init__(self, pool):
         self.pool = pool
+        self.collection_modes = None
         self.ready_from = None
         self.ready_checked_at = float("-inf")
         self.ready_ttl_seconds = 2.0
@@ -356,6 +367,11 @@ class MarketFeatureCalculator:
         inside this source snapshot. The audit uses a READ ONLY transaction.
         """
         end = minute + timedelta(minutes=1)
+        modes = self.collection_modes
+        if modes is None:
+            modes = await db.fetch(MODES_QUERY)
+        is_reference = reference(modes, symbol, minute)
+        poisoned = incomplete_day(modes, symbol, minute)
         candles = await db.fetch(
             "SELECT * FROM candles WHERE symbol=$1 AND interval='1m' "
             "AND time >= $2 AND time < $3 ORDER BY time",
@@ -363,18 +379,27 @@ class MarketFeatureCalculator:
             minute - timedelta(minutes=59),
             end,
         )
-        trades = await db.fetchrow(
-            "SELECT max(time) AS time, coalesce(sum(trade_count),0)::bigint "
-            "AS trade_count, coalesce(sum(quantity),0) AS quantity, "
-            "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
-            "buy_notional, "
-            "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
-            "sell_notional "
-            "FROM trades WHERE symbol=$1 AND time >= $2 AND time < $3",
-            symbol,
-            minute,
-            end,
-        )
+        if is_reference:
+            trades = {
+                "time": None,
+                "trade_count": 0,
+                "quantity": 0,
+                "buy_notional": 0,
+                "sell_notional": 0,
+            }
+        else:
+            trades = await db.fetchrow(
+                "SELECT max(time) AS time, coalesce(sum(trade_count),0)::bigint "
+                "AS trade_count, coalesce(sum(quantity),0) AS quantity, "
+                "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
+                "buy_notional, "
+                "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
+                "sell_notional "
+                "FROM trades WHERE symbol=$1 AND time >= $2 AND time < $3",
+                symbol,
+                minute,
+                end,
+            )
         day = minute.replace(hour=0, minute=0)
         if ready is not None and day >= ready:
             cvd_sql = (
@@ -389,8 +414,14 @@ class MarketFeatureCalculator:
                 "ELSE -price*quantity END),0) FROM trades "
                 "WHERE symbol=$1 AND time >= $2 AND time < $3"
             )
-        cvd = await db.fetchval(cvd_sql, symbol, day, end)
-        sources = dict(candles=[dict(c) for c in candles], trades=dict(trades), cvd=cvd)
+        cvd = 0 if poisoned else await db.fetchval(cvd_sql, symbol, day, end)
+        sources = dict(
+            candles=[dict(c) for c in candles],
+            trades=dict(trades),
+            cvd=cvd,
+            reference=is_reference,
+            incomplete_cvd_day=poisoned,
+        )
         observations = await db.fetch(
             "SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp "
             "FROM long_short_ratios WHERE symbol=$1 AND period='5m' "

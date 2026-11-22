@@ -121,3 +121,12 @@ API与calculator共用一个容器，使用短暂停机，不做两阶段发布�
 当前代码的特征保留约定：market_features_1m 保留 60 天；退役迁移后唯一的特征
 聚合是截面使用的 market_features_status_1h，无 retention policy。目前没有超过
 60 天的特征归档；未来归档必须记录各来源有效分钟计数，且仅对有效行计算数值。
+
+## NOT_COLLECTED（参考币，2026-11-22，待 CI / 未部署）
+
+只适用于成交：按 collection_modes 的分钟历史判定，显示中性“未采集”，不进入
+非有效/故障/数据缺口计数。所有逐笔成交派生值为 NULL，不能作为有效零。
+coverage 仅对其余四个适用源评分；原 bit 0=K 线、bit 1=成交不重排。
+CVD 在参考分钟为 NULL/NOT_COLLECTED，恢复 full 后当日为 NULL/INCOMPLETE_DAY，
+次日正常重置。滚动窗口出现参考分钟即为 NOT_COLLECTED，排名排除参考币。
+完整规则和部署顺序见 [REFERENCE_SYMBOLS.md](REFERENCE_SYMBOLS.md)。

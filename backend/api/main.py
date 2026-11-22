@@ -25,6 +25,7 @@ from backend.api.limiter import limiter
 from backend.api.routes import (
     analysis_rules,
     candles,
+    collection,
     funding,
     health,
     instruments,
@@ -176,6 +177,7 @@ def create_app(settings=None):
 
     app.include_router(health.router, tags=["Health"])
     for module in (
+        collection,
         instruments,
         trades,
         candles,

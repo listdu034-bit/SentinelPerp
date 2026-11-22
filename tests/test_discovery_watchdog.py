@@ -70,6 +70,7 @@ def wrapper(settings):
         MagicMock(),
     )
     owner.symbols = {BTC}
+    owner.refresh_collection_modes = AsyncMock(return_value=False)
     owner.feed = SimpleNamespace(
         stop=MagicMock(), shutdown=AsyncMock(), connection_handlers=[]
     )

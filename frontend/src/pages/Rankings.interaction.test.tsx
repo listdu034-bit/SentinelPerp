@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { http } from '../api';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -28,14 +29,15 @@ beforeAll(()=>{
   });
 });
 afterAll(()=>vi.unstubAllGlobals());
-beforeEach(()=>{
+let modesMock:MockAdapter;
+beforeEach(()=>{modesMock=new MockAdapter(http);modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   width=1440;incomplete=true;
   vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockImplementation(()=>width);
   mock=new MockAdapter(m2Http);
   mock.onGet('/features/cross-section').reply(config=>[200,data(config.params.windows.split(',')[0])]);
   mock.onGet('/analysis').reply(200,[]);
 });
-afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();observers.clear();vi.restoreAllMocks();});
+afterEach(()=>{cleanup();modesMock.restore();for(const client of clients)client.clear();clients.length=0;mock.restore();observers.clear();vi.restoreAllMocks();});
 function mount(){
   const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});clients.push(client);
   return render(<QueryClientProvider client={client}><MemoryRouter><Rankings/></MemoryRouter></QueryClientProvider>);

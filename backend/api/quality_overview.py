@@ -14,7 +14,7 @@ from backend.api.schemas import (
 )
 from backend.features.quality_state import queue_snapshot
 
-CACHE_KEY = "api:quality:overview:v1"
+CACHE_KEY = "api:quality:overview:v2"
 BUILD_SECONDS = 4
 GROUP_FIELDS = ("data_type", "issue_type", "kind", "severity")
 HOUR = timedelta(hours=1)
@@ -119,6 +119,13 @@ async def quality_overview(db, redis, now=None):
             except TimeoutError:
                 result.degraded = True
             try:
+                result.trade_not_collected = await db.fetchval(
+                    "SELECT count(*) FROM market_features_1m WHERE time >= $1 "
+                    "AND time < $2 AND trade_status='NOT_COLLECTED'",
+                    now - timedelta(hours=1),
+                    now,
+                    timeout=1,
+                )
                 await collect_events(db, redis, result, now)
             except TimeoutError:
                 result.degraded = True

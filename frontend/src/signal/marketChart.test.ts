@@ -36,3 +36,10 @@ it('volume axis maximum follows visible bars and distinguishes absent data from 
   expect(visibleVolumeMaximum(bars,{from:4,to:4})).toBe(0);
   expect(visibleVolumeMaximum(bars,null)).toBeUndefined();
 });
+
+it('reference minutes have a neutral quality strip and no volume bar',()=>{
+  const reference={...row,trade_status:'NOT_COLLECTED',volume_usd:null};
+  expect(stripColor(reference,palette)).toBe(palette.pending);
+  const candle={symbol:row.symbol,exchange:'OKX',interval:'1m',time:row.time,open:1,high:3,low:1,close:2,volume:999};
+  expect(minuteVolumes([candle],[reference],palette)[0]).not.toHaveProperty('value');
+});

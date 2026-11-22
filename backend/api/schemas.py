@@ -104,6 +104,7 @@ class PipelineHour(BaseModel):
 
 
 class PipelineCollector(BaseModel):
+    collection_modes: dict | None = None
     heartbeat_age_seconds: float | None = None
     instruments: int | None = None
     streams: dict[str, float | None] | None = None
@@ -196,6 +197,7 @@ class QualityEvents(BaseModel):
 
 
 class QualityOverview(BaseModel):
+    trade_not_collected: int | None = None
     time: datetime
     integrity: IntegrityHistory = Field(default_factory=IntegrityHistory)
     queue: RecomputeQueue | None = None

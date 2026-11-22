@@ -60,3 +60,11 @@ it.each(['PARTIAL','INCOMPLETE'])('phone %s amount keeps all digits and an acces
   expect(within(desktopAmount).getByText('不全')).toBeTruthy();
   expect(desktopAmount.textContent).toContain('$250.0K');
 });
+
+it('shows reference trade status as muted, never a warning or an invented zero',()=>{
+  const view=show('volume_usd',{trade_status:'NOT_COLLECTED',volume_usd:null});
+  const tag=screen.getByText('未采集');
+  expect(tag.classList.contains('sg-muted')).toBe(true);
+  expect(tag.classList.contains('sg-tag-warning')).toBe(false);
+  expect(view.container.textContent).not.toContain('$0');
+});

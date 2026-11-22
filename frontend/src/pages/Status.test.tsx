@@ -28,7 +28,7 @@ beforeEach(()=>{
   width=1440;data=structuredClone(fixture) as PipelineStatus;
   vi.spyOn(Date,'now').mockReturnValue(Date.parse(fixture.time));
   vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockImplementation(()=>width);
-  mock=new MockAdapter(http);mock.onGet('/status/pipeline').reply(()=>[200,data]);mock.onGet('/status').reply(200,storageFixture);
+  mock=new MockAdapter(http);mock.onGet('/collection/modes').reply(200,{time:fixture.time,reference_symbols:[],history:[]});mock.onGet('/status/pipeline').reply(()=>[200,data]);mock.onGet('/status').reply(200,storageFixture);
 });
 afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();vi.restoreAllMocks();});
 async function show(w=1440,shell=false){

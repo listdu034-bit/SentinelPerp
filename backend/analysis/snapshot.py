@@ -12,10 +12,13 @@ from backend.features.rolling import minute_time
 from backend.features.rolling_read import read_rolling
 
 SOURCE_QUERY = """
-SELECT time,is_final,price_close,oi_usd,delta_usd,trade_status,liq_status,
+SELECT time,is_final,price_close,oi_usd,delta_usd,
+CASE WHEN EXISTS(SELECT 1 FROM collection_modes cm WHERE cm.symbol=f.symbol
+ AND cm.valid_from<=f.time AND (cm.valid_to IS NULL OR f.time<cm.valid_to))
+ THEN 'NOT_COLLECTED' ELSE trade_status END AS trade_status,liq_status,
        book_status,oi_status,funding_status,basis_status,
        account_ls_status,top_account_ls_status
-FROM market_features_1m
+FROM market_features_1m f
 WHERE symbol=$1 AND time>$2 AND time<=$3 ORDER BY time
 """
 LATEST_QUERY = """
@@ -57,6 +60,7 @@ class InvalidMinute(StrictModel):
 class SourceQuality(StrictModel):
     valid: int
     non_valid: int
+    not_collected: int = 0
     statuses: dict[str, int]
 
 
@@ -112,6 +116,7 @@ def chart_quality(rows, time):
     counts = {s: SourceQuality(valid=0, non_valid=0, statuses={}) for s in SOURCES}
     invalid = []
     final = 0
+    reference_hours = set()
     for offset in range(1, 1441):
         minute = start + timedelta(minutes=offset)
         row = indexed.get(minute, {})
@@ -123,6 +128,8 @@ def chart_quality(rows, time):
             q.statuses[key] = q.statuses.get(key, 0) + 1
             if status in valid:
                 q.valid += 1
+            elif status == "NOT_COLLECTED":
+                q.not_collected += 1
             else:
                 q.non_valid += 1
                 if len(invalid) < 10:
@@ -136,7 +143,13 @@ def chart_quality(rows, time):
         if row.get("oi_status") == "VALID" and finite(row.get("oi_usd")):
             point.oi_usd = row["oi_usd"]
         trade = row.get("trade_status")
-        if trade == "ZERO":
+        hour = minute.replace(minute=0)
+        if trade == "NOT_COLLECTED":
+            reference_hours.add(hour)
+            point.delta_usd = None
+        elif hour in reference_hours:
+            pass
+        elif trade == "ZERO":
             point.delta_usd = (point.delta_usd or 0) + 0
         elif trade == "VALID" and finite(row.get("delta_usd")):
             point.delta_usd = (point.delta_usd or 0) + row["delta_usd"]

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { http } from '../api';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -44,8 +45,9 @@ beforeAll(()=>{
   Object.defineProperty(HTMLElement.prototype,'clientHeight',{configurable:true,get(){return parseFloat((this as HTMLElement).style.height)||0;}});
   Object.defineProperty(HTMLElement.prototype,'clientWidth',{configurable:true,get(){return (this as HTMLElement).classList.contains('sg-table-scroll')?1100:0;}});
 });
-beforeEach(()=>{state.tableCommits=0;state.scaleCalls=0;state.guardTable=false;containerWidth=1440;Object.defineProperty(window,'innerWidth',{configurable:true,value:2000});Object.defineProperty(window,'innerHeight',{configurable:true,value:900});mock=new MockAdapter(m2Http);mock.onGet(/\/features\/[^/]+\/rolling/).reply(async config=>[200,await mockRequest('get',config.url!,config.params)]);});
-afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();state.data=[];state.pending=false;state.error=null;state.calls=[];observers.clear();});
+let modesMock:MockAdapter;
+beforeEach(()=>{modesMock=new MockAdapter(http);modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});state.tableCommits=0;state.scaleCalls=0;state.guardTable=false;containerWidth=1440;Object.defineProperty(window,'innerWidth',{configurable:true,value:2000});Object.defineProperty(window,'innerHeight',{configurable:true,value:900});mock=new MockAdapter(m2Http);mock.onGet(/\/features\/[^/]+\/rolling/).reply(async config=>[200,await mockRequest('get',config.url!,config.params)]);});
+afterEach(()=>{cleanup();modesMock.restore();for(const client of clients)client.clear();clients.length=0;mock.restore();state.data=[];state.pending=false;state.error=null;state.calls=[];observers.clear();});
 function Location(){return <output aria-label="location">{useLocation().pathname}</output>;}
 function mount(){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}><MemoryRouter><Screener/><Location/></MemoryRouter></QueryClientProvider>);}
 async function show(width=1440){containerWidth=width;state.data=await mockRequest('get','/features/cross-section',{windows:'1h,24h'}) as CrossSectionRow[];return mount();}

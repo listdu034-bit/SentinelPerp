@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from time import monotonic, time
 from urllib.parse import urlsplit
@@ -26,6 +27,7 @@ from backend.collector.deduplication import DeduplicationEngine
 from backend.collector.diagnostics import BOOK_WRITE, LoopHealth, WriteTiming
 from backend.collector.quality_monitor import QualityMonitor
 from backend.config.settings import Settings
+from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.models import (
     Candle,
     FundingRate,
@@ -278,16 +280,28 @@ class CryptofeedWrapper:
         self.mark_index_candles = None
         self.long_short = None
         self.discovery = None
+        self.collection_modes = []
+        self.modes_checked_at = float("-inf")
+        self.reference_symbols = set()
+        self.subscribed_reference_symbols = set()
+        self.mode_switched_at = None
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
+        reference_symbols = set(self.reference_symbols)
         # Cryptofeed symbol lookup uses synchronous requests; call in a thread.
         mapping = PublicOKX.symbol_mapping(refresh=self.rest is None)
         inverse = {native: normalized for normalized, native in mapping.items()}
         normalized = [inverse[s] for s in sorted(symbols)]
-        return PublicOKX(
-            symbols=normalized,
-            channels=[TRADES, FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES]
-            + ([] if self.settings.orderbook_rest_enabled else [L2_BOOK]),
+        feed = PublicOKX(
+            subscription={
+                channel: [
+                    s
+                    for s in normalized
+                    if channel != TRADES or mapping[s] not in reference_symbols
+                ]
+                for channel in [TRADES, FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES]
+                + ([] if self.settings.orderbook_rest_enabled else [L2_BOOK])
+            },
             callbacks={
                 TRADES: self.on_trade,
                 **(
@@ -307,6 +321,8 @@ class CryptofeedWrapper:
             retries=-1,
             config={"log": {"disabled": True}},
         )
+        feed.collection_reference_symbols = reference_symbols
+        return feed
 
     async def setup_feeds(self, symbols: set[str] | None) -> None:
         """Cancel preparation safely; defer cancellation across the feed switch."""
@@ -347,7 +363,36 @@ class CryptofeedWrapper:
             if acquired:
                 self.lock.release()
 
+    async def refresh_collection_modes(self):
+        async with self.database.transaction() as db:
+            self.collection_modes = await db.fetch(MODES_QUERY)
+        now = datetime.now(timezone.utc)
+        if hasattr(self.quality, "set_collection_modes"):
+            self.quality.set_collection_modes(self.collection_modes, now)
+        else:
+            self.quality.collection_modes = self.collection_modes
+        if self.completeness is not None:
+            self.completeness.collection_modes = self.collection_modes
+        self.modes_checked_at = monotonic()
+        now = datetime.now(timezone.utc)
+        # Stop early enough to unsubscribe before the first reference minute.
+        # Resume full at its actual boundary, not 60 seconds early.
+        next_reference = {
+            r["symbol"]
+            for r in self.collection_modes
+            if r["valid_from"] <= now + timedelta(seconds=60)
+            and (r["valid_to"] is None or now < r["valid_to"])
+        }
+        self.reference_symbols = next_reference
+        return next_reference != self.subscribed_reference_symbols
+
+    async def poll_collection_modes(self):
+        if await self.refresh_collection_modes():
+            await self.setup_feeds(None)
+
     async def _prepare_feed(self, symbols):
+        if monotonic() - self.modes_checked_at >= 30:
+            await self.refresh_collection_modes()
         if self.rest is not None:
             from cryptofeed.symbols import Symbols
 
@@ -373,6 +418,12 @@ class CryptofeedWrapper:
             feed.start(asyncio.get_running_loop())
             self.feed_tasks = asyncio.all_tasks() - before
             self.symbols = set(symbols)
+            applied = set(
+                getattr(feed, "collection_reference_symbols", self.reference_symbols)
+            )
+            if self.subscribed_reference_symbols != applied:
+                self.mode_switched_at = datetime.now(timezone.utc).isoformat()
+                self.subscribed_reference_symbols = applied
             self.last_snapshot = {
                 key: value
                 for key, value in self.last_snapshot.items()
@@ -427,6 +478,10 @@ class CryptofeedWrapper:
             else "websocket",
             "book_rest": self.book_sampler.status() if self.book_sampler else {},
             "long_short": self.long_short.status() if self.long_short else {},
+            "collection_modes": {
+                "reference_symbols": sorted(self.subscribed_reference_symbols),
+                "last_switch_time": self.mode_switched_at,
+            },
             "mark_index_candles": self.mark_index_candles.status()
             if self.mark_index_candles
             else {},
@@ -438,6 +493,11 @@ class CryptofeedWrapper:
     async def monitor(self) -> None:
         """Surface persistence failures and rebuild unexpectedly stopped feeds."""
         while True:
+            if monotonic() - self.modes_checked_at >= 30:
+                try:
+                    await self.poll_collection_modes()
+                except Exception:
+                    log.exception("collection_modes_refresh_failed")
             if self.failure.done():
                 raise self.failure.result()
             if self.feed_tasks and any(t.done() for t in self.feed_tasks):

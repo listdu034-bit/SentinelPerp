@@ -139,6 +139,9 @@ def aggregate_query(windows):
         "count(*) FILTER (WHERE time >= $3) AS unsettled_present",
     ]
     fields = [
+        "EXISTS(SELECT 1 FROM collection_modes cm WHERE cm.symbol=partials.symbol "
+        "AND cm.valid_from<=$1 AND (cm.valid_to IS NULL OR $1<cm.valid_to)) "
+        "AS reference_symbol",
         "symbol",
         "bool_and(all_final) AS all_final",
         "sum(unsettled_present::integer) AS unsettled_present",
@@ -169,6 +172,13 @@ def aggregate_query(windows):
                 f'sum({metric}) FILTER (WHERE bucket <= {w}) AS "{metric}_{label}"'
                 for metric in metrics
             )
+    for w in windows:
+        fields.append(
+            "EXISTS(SELECT 1 FROM collection_modes cm WHERE cm.symbol=partials.symbol "
+            f"AND cm.valid_from<=$1 AND (cm.valid_to IS NULL OR "
+            f"cm.valid_to>$1::timestamptz-interval '{w - 1} minutes')) "
+            f'AS "trade_not_collected_{WINDOWS[w]}"'
+        )
     # Explicit column order makes raw/hourly UNION types and semantics identical.
     order = [
         "symbol",
@@ -248,6 +258,8 @@ def cross_section(
     for symbol in sorted(summaries.keys() | grouped.keys()):
         by_time = grouped.get(symbol, {})
         summary = summaries.get(symbol)
+        if summary and summary.get("reference_symbol"):
+            continue
         final = (
             summary["all_final"] and summary["unsettled_present"] == expected
             if summary is not None
@@ -266,13 +278,26 @@ def cross_section(
             for group, metrics in (("trade", TRADES), ("liq", LIQUIDATIONS)):
                 count_key = f"{group}_valid_minutes_{label}"
                 count = summary[count_key] if summary is not None else 0
+                not_collected = group == "trade" and bool(
+                    summary and summary.get(f"trade_not_collected_{label}")
+                )
                 output[count_key] = count
                 output[f"{group}_status_{label}"] = (
-                    "VALID" if count == w else "INCOMPLETE" if count else "MISSING"
+                    "NOT_COLLECTED"
+                    if not_collected
+                    else "VALID"
+                    if count == w
+                    else "INCOMPLETE"
+                    if count
+                    else "MISSING"
                 )
                 for metric in metrics:
                     key = f"{metric}_{label}"
-                    output[key] = float(summary[key] or 0) if count == w else None
+                    output[key] = (
+                        float(summary[key] or 0)
+                        if count == w and not not_collected
+                        else None
+                    )
         for w in windows:
             pair = [by_time.get(stamp - w * MINUTE), by_time.get(stamp)]
             for metric, (field, state) in ENDPOINTS.items():

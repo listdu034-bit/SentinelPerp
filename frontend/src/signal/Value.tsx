@@ -11,7 +11,7 @@ export function Tip({ reason, children }: { reason: string; children: ReactNode 
 export function Value({ row, metric, scale = 0, heat = false, phone = false, focusable = true, compact = false }: { row: CrossSectionRow; metric: Metric; scale?: number; heat?: boolean; phone?: boolean; focusable?: boolean; compact?: boolean }) {
   const state = cellState(row, metric, { compact });
   if (compact && state.text === '—') return <Tip reason={state.reason!}><span className="sg-muted" tabIndex={focusable ? 0 : -1}>—</span></Tip>;
-  return state.value !== undefined ? <span className={`sg-number sg-value ${state.tone ? `sg-${state.tone}` : ''}`} style={heat ? { backgroundColor: heatColor(state.value, scale, phone) } : undefined}>{state.text}</span> : <Tip reason={state.reason!}><span tabIndex={focusable ? 0 : -1} className={`sg-tag ${state.tone === 'warning' ? 'sg-tag-warning' : ''}`}>{state.text}</span></Tip>;
+  return state.value !== undefined ? <span className={`sg-number sg-value ${state.tone ? `sg-${state.tone}` : ''}`} style={heat ? { backgroundColor: heatColor(state.value, scale, phone) } : undefined}>{state.text}</span> : <Tip reason={state.reason!}><span tabIndex={focusable ? 0 : -1} className={`sg-tag ${state.tone === 'warning' ? 'sg-tag-warning' : state.tone === 'muted' ? 'sg-muted' : ''}`}>{state.text}</span></Tip>;
 }
 export function FinalRing({ final }: { final: boolean }) {
   return final === false ? <Tip reason="该分钟尚未 final，数值可能修订"><span className="sg-final-ring" role="img" aria-label="该分钟尚未 final，数值可能修订" /></Tip> : null;

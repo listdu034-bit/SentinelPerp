@@ -39,6 +39,10 @@ CHECKS = {
             FROM trades WHERE time >= $1 AND time < $2 GROUP BY 1,2,3
         ) t ON t.minute=c.time AND t.symbol=c.symbol AND t.exchange=c.exchange
         WHERE c.time >= $1 AND c.time < $2 AND c.interval='1m' AND t.volume>c.volume
+
+            AND NOT EXISTS (SELECT 1 FROM collection_modes cm
+                WHERE cm.symbol=c.symbol AND cm.valid_from<=c.time
+                AND (cm.valid_to IS NULL OR c.time<cm.valid_to))
     """,
     "trade_gap_unrepaired": """
         SELECT c.symbol FROM candles c
@@ -50,12 +54,18 @@ CHECKS = {
         ) t ON t.minute=c.time AND t.symbol=c.symbol AND t.exchange=c.exchange
         WHERE c.time >= $1 AND c.time < $2 AND c.interval='1m'
             AND c.time < $5 AND coalesce(t.volume,0)<c.volume
+
+            AND NOT EXISTS (SELECT 1 FROM collection_modes cm
+                WHERE cm.symbol=c.symbol AND cm.valid_from<=c.time
+                AND (cm.valid_to IS NULL OR c.time<cm.valid_to))
     """,
     "missing_features": """
         SELECT c.symbol FROM candles c
         JOIN unnest($3::text[],$8::timestamptz[],$7::timestamptz[])
             b(symbol,first_feature,first_trade)
-            ON b.symbol=c.symbol AND c.time>=b.first_feature AND c.time>=b.first_trade
+            ON b.symbol=c.symbol AND c.time>=b.first_feature
+            AND c.time>=coalesce(b.first_trade,(SELECT min(cm.valid_from)
+                FROM collection_modes cm WHERE cm.symbol=c.symbol))
         WHERE c.time >= $1 AND c.time < $2
             AND c.exchange='OKX' AND c.interval='1m' 
             AND NOT EXISTS (SELECT 1 FROM market_features_1m f

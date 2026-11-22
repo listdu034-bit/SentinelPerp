@@ -43,6 +43,7 @@ def database():
         return EMPTY_QUEUE[key]
 
     return SimpleNamespace(
+        fetchval=AsyncMock(return_value=0),
         fetchrow=AsyncMock(side_effect=fetchrow),
         fetch=AsyncMock(return_value=[]),
     )

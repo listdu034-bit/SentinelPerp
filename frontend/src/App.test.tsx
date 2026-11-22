@@ -44,7 +44,10 @@ beforeAll(() => {
 });
 let authMock: MockAdapter;
 let featureMock: MockAdapter;
+let modesMock:MockAdapter;
 beforeEach(() => {
+  modesMock=new MockAdapter(http);
+  modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   viewportWidth = 1440;
   setToken("test-token");
   authMock = new MockAdapter(authHttp);
@@ -61,6 +64,7 @@ afterEach(() => {
   cleanup();
   authMock.restore();
   featureMock.restore();
+  modesMock.restore();
   setToken(null);
 });
 function renderRoute(path: string) {
@@ -86,6 +90,7 @@ it("redirects anonymous protected routes to login without requesting session", a
 it("restores a session and clears the token after logout", async () => {
   authMock.onPost("/auth/jwt/logout").reply(204);
   const mock = new MockAdapter(http);
+  mock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   mock.onGet("/quality/overview").reply(200, qualityFixture);
   mock.onGet("/status/pipeline").reply(200, pipelineFixture);
   mock.onGet("/status").reply(200, {
@@ -130,6 +135,7 @@ it.each([
   "renders route %s with API contract fixtures",
   async (path, heading, endpoint, response) => {
     const mock = new MockAdapter(http);
+  mock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
     mock.onGet("/quality/overview").reply(200, qualityFixture);
     mock.onGet("/status/pipeline").reply(200, pipelineFixture);
     mock.onGet(endpoint).reply(200, response);
@@ -182,6 +188,7 @@ it.each(["/login", "/quality?window=24h"])("completes fresh login from %s and op
     { username: "admin", expires_at: Math.floor(Date.now() / 1000) + 3600 },
   ]);
   const mock = new MockAdapter(http);
+  mock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   mock.onGet("/quality/overview").reply(200, qualityFixture);
   mock.onGet("/status/pipeline").reply(200, pipelineFixture);
   mock.onGet("/status").reply(200, { collection: {}, redis: {}, database: {}, quality_score: 100 });
@@ -276,6 +283,7 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
 it('places mobile navigation and account in a drawer and closes it after navigation', async () => {
   viewportWidth = 390;
   const mock = new MockAdapter(http);
+  mock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   mock.onGet("/quality/overview").reply(200, qualityFixture);
   mock.onGet("/status/pipeline").reply(200, pipelineFixture);
   mock.onGet('/quality/summary').reply(200, {by_symbol:{},by_issue_type:{}});

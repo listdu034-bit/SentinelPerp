@@ -536,3 +536,12 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | 部署前 basis / obi 历史回填 | **已执行（2026-11-11）**；basis写入1,200,162行，OBI在2026-11-08 12:33–15:15 UTC写入45,007行；更早OBI保留1,344,938行NULL=未评估，详见执行记录 | `scripts/backfill_basis_obi.py`；`backend/features/calculator.py:102` |
 
 旧示例代码、Python 模型、SQL、API、前端组件和分阶段路线图已删除，历史版本保留于 git `cd2843a`。
+
+### 参考币成交语义（2026-11-22，已实现、未部署，待 CI）
+
+`NOT_COLLECTED` 表示历史参考区间内按设计不采集成交，不等于 MISSING/ZERO。
+成交相关字段为空，coverage 分母从 5 降为 4；参考分钟以及当日恢复 full 后的
+CVD 为空，后者 `cvd_status=INCOMPLETE_DAY`。原有 source_flags bit 0 是 K 线、
+bit 1 是成交，保留该定义。窗口含未采集分钟不返回部分成交和，参考币不参与
+截面/榜单。小时 cagg 不改定义，读者用历史区间交叠判定未采集。
+部署、历史模式 API、读者清单及测试见 [REFERENCE_SYMBOLS.md](REFERENCE_SYMBOLS.md)。

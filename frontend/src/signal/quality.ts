@@ -25,6 +25,7 @@ export interface EventGroup {
   count:number;suppressed:number;symbols:number;last_time:string;hours:number[];
 }
 export interface QualityOverview {
+  trade_not_collected?:number|null;
   time:string;integrity:{runs:IntegrityRun[]|null;latest:IntegrityRun|null};queue:RecomputeQueue|null;
   events:{start:string;end:string;groups:EventGroup[]}|null;degraded:boolean;
 }

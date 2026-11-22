@@ -71,7 +71,8 @@ async def test_deterministic_read_split_and_no_writes(dataset):
     report = await audit(dataset)
     assert report["checked"] == report["identical"] == 4
     assert report["different"] == 0
-    assert report["queries_per_row"] == [14] * 4
+    # Each audit row owns its MVCC snapshot, including collection intent.
+    assert report["queries_per_row"] == [15] * 4
     again = await audit(dataset)
     assert again["checked"] == 4 and again["different"] == 0
     assert again["sample_keys"] == report["sample_keys"]

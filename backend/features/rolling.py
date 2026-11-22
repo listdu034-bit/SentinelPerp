@@ -25,7 +25,7 @@ ENDPOINTS = {
 DEPTH_ENDPOINTS = {"bid_depth_10bps_change_pct", "ask_depth_10bps_change_pct"}
 RANK_STATUSES = ("VALID", "ENDPOINT_INVALID", "ENDPOINT_STALE", "ENDPOINT_MISSING")
 
-GroupStatus = Literal["VALID", "INCOMPLETE", "MISSING"]
+GroupStatus = Literal["VALID", "INCOMPLETE", "MISSING", "NOT_COLLECTED"]
 EndpointStatus = Literal[
     "VALID", "ENDPOINT_MISSING", "ENDPOINT_STALE", "ENDPOINT_INVALID", "ZERO_BASE"
 ]
@@ -69,10 +69,14 @@ RollingFeature = create_model("RollingFeature", __base__=RollingRow, **_fields)
 
 # One indexable query, including the oldest endpoint needed by the first output.
 ROLLING_QUERY = (
-    "SELECT time,symbol,is_final,trade_status,liq_status,book_status,oi_status,"
+    "SELECT time,symbol,is_final,CASE WHEN EXISTS (SELECT 1 FROM collection_modes cm "
+    "WHERE cm.symbol=f.symbol AND cm.valid_from<=f.time "
+    "AND (cm.valid_to IS NULL OR f.time<cm.valid_to)) "
+    "THEN 'NOT_COLLECTED' ELSE trade_status END AS trade_status,"
+    "liq_status,book_status,oi_status,"
     "delta_usd,volume_usd,buy_volume_usd,sell_volume_usd,long_liq_usd,"
     "short_liq_usd,price_close,oi,bid_depth_10bps_usd,ask_depth_10bps_usd "
-    "FROM market_features_1m WHERE symbol=$1 AND time >= $2 AND time <= $3 "
+    "FROM market_features_1m f WHERE symbol=$1 AND time >= $2 AND time <= $3 "
     "ORDER BY time"
 )
 
@@ -300,6 +304,7 @@ def rolling(
             for metric in ENDPOINTS
         ]
         layouts.append((w, groups, pairs))
+    not_collected = [0]
     unsettled = [0]
     counts = {"trade": [0], "liq": [0]}
     totals = {metric: [Decimal(0)] for metric in (*TRADES, *LIQUIDATIONS)}
@@ -308,6 +313,10 @@ def rolling(
     with localcontext() as context:
         context.prec = 700
         for index, row in enumerate(grid):
+            not_collected.append(
+                not_collected[-1]
+                + (row is not None and row.get("trade_status") == "NOT_COLLECTED")
+            )
             pending = (
                 row.get("is_final") is not True
                 if row is not None
@@ -334,14 +343,23 @@ def rolling(
                 left, right = i - w + 1, i + 1
                 for group, count_key, state_key, metrics in groups:
                     count = counts[group][right] - counts[group][left]
+                    absent_by_design = (
+                        group == "trade" and not_collected[right] > not_collected[left]
+                    )
                     output[count_key] = count
                     output[state_key] = (
-                        "VALID" if count == w else "INCOMPLETE" if count else "MISSING"
+                        "NOT_COLLECTED"
+                        if absent_by_design
+                        else "VALID"
+                        if count == w
+                        else "INCOMPLETE"
+                        if count
+                        else "MISSING"
                     )
                     for metric, key in metrics:
                         output[key] = (
                             float(totals[metric][right] - totals[metric][left])
-                            if count == w
+                            if count == w and not absent_by_design
                             else None
                         )
                 for key, state_key, values, ranks, min_base in pairs:

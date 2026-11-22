@@ -2,13 +2,13 @@ import { compact, fundingPercent, price, timestamp } from '../format';
 import { FinalRing, Tip } from './Value';
 import { numeric, sourceState, type MinuteRow } from './marketData';
 
-const labels: Record<string,string> = {VALID:'有效',ZERO:'有效',PARTIAL:'不全',INCOMPLETE:'不全',MISSING:'缺失',UNKNOWN:'未知',INVALID:'无效',STALE:'过期',UNCOVERED:'未覆盖',NO_BAND:'缺失',NONE_OBSERVED:'未见',OBSERVED:'有效'};
+const labels: Record<string,string> = {NOT_COLLECTED:'未采集',INCOMPLETE_DAY:'日累计不完整',VALID:'有效',ZERO:'有效',PARTIAL:'不全',INCOMPLETE:'不全',MISSING:'缺失',UNKNOWN:'未知',INVALID:'无效',STALE:'过期',UNCOVERED:'未覆盖',NO_BAND:'缺失',NONE_OBSERVED:'未见',OBSERVED:'有效'};
 export const money = (value: number, signed = false) => value === 0 ? '$0' : (value < 0 ? '−' : signed ? '+' : '') + '$' + compact(Math.abs(value));
 export const partialTradeReason = '本分钟成交不完整，数值仅为已观测部分，不给净流入';
 export const clockMinute = (time: string) => timestamp(time).slice(11,16);
 export function StateTag({state,label='来源'}:{state: string | null;label?: string}) {
   const text = state ? labels[state] ?? '未知' : '缺失';
-  const reason = state === 'NONE_OBSERVED' ? '公开频道未见清算记录，不代表清算金额为零' :
+  const reason = state === 'NOT_COLLECTED' ? '参考币不采集成交' : state === 'INCOMPLETE_DAY' ? '当日含未采集分钟，不能显示完整日 CVD' : state === 'NONE_OBSERVED' ? '公开频道未见清算记录，不代表清算金额为零' :
     state === 'PARTIAL' || state === 'INCOMPLETE' ? partialTradeReason :
     state === 'STALE' ? label+'来源已过期' :
     state === 'UNCOVERED' ? '盘口未覆盖所需价格带' :
@@ -17,8 +17,8 @@ export function StateTag({state,label='来源'}:{state: string | null;label?: st
     state === 'VALID' || state === 'OBSERVED' ? label+'来源有效' :
     state === 'INVALID' ? label+'来源状态或数值无效' :
     state === 'UNKNOWN' ? label+'来源未知' : label+'缺失或尚未评估';
-  const warning = !['VALID','ZERO','OBSERVED','NONE_OBSERVED'].includes(state ?? '');
-  return <Tip reason={reason}><span tabIndex={0} className={'sg-tag'+(warning?' sg-tag-warning':'')}>{text}</span></Tip>;
+  const warning = !['VALID','ZERO','OBSERVED','NONE_OBSERVED','NOT_COLLECTED','INCOMPLETE_DAY'].includes(state ?? '');
+  return <Tip reason={reason}><span tabIndex={0} className={'sg-tag'+(warning?' sg-tag-warning':state==='NOT_COLLECTED'||state==='INCOMPLETE_DAY'?' sg-muted':'')}>{text}</span></Tip>;
 }
 const tradeMoney = new Set(['volume_usd','buy_volume_usd','sell_volume_usd','delta_usd']);
 const tradeFields = new Set([...tradeMoney,'trade_count','buy_sell_ratio','avg_trade_size_usd']);
@@ -31,6 +31,7 @@ export function MarketCell({row,field,showStatus=true,phone=false}:{row: MinuteR
   const value = numeric(row,field);
   const unavailable = (state: string | null,label=field) => showStatus ?
     <StateTag state={state} label={label}/> : <Tip reason={label+'没有有效值'}><span className="sg-muted">—</span></Tip>;
+  if (field === 'cvd' && row.cvd_status) return unavailable(sourceState(row,'cvd_status'),'CVD');
   if (field === 'time') return <span className="mk-minute-time"><FinalRing final={row.is_final}/>{row.is_final && <i className="mk-final-dot" aria-label="final"/>}<time dateTime={row.time} title={timestamp(row.time)}>{clockMinute(row.time)}</time></span>;
   if (field === 'liquidations') {
     const state = sourceState(row,'liq_status');

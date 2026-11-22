@@ -9,7 +9,7 @@ export const pipelineSources = [
   {key:'als',name:'全体多空比',column:'account_ls_status',valid:['VALID']},
   {key:'tls',name:'大户多空比',column:'top_account_ls_status',valid:['VALID']},
 ] as const;
-export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
+export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','NOT_COLLECTED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
 export type SourceKey=typeof pipelineSources[number]['key'];
 export interface PipelineMinute {time:string;rows:number;non_valid:Record<SourceKey,number>}
 export interface PipelineHour {hour:string;rows:number|null;expected_rows:number|null;provisional:number|null;non_valid:Record<SourceKey,number>|null}
@@ -34,7 +34,7 @@ export const pipelineNumber=(value:number|null|undefined,digits?:number)=>!finit
 export function sourceNonValid(source:SourceKey,distribution:Record<string,number>|undefined|null) {
   if(!distribution)return null;
   const valid:readonly string[]=pipelineSources.find(item=>item.key===source)!.valid;
-  return Object.entries(distribution).reduce((total,[status,count])=>total+(valid.includes(status)?0:count),0);
+  return Object.entries(distribution).reduce((total,[status,count])=>total+(valid.includes(status)||status==='NOT_COLLECTED'?0:count),0);
 }
 export const expectedWindowRows=(data:PipelineStatus)=>data.expected_symbols===null||data.window===null?null:data.expected_symbols*data.window.minutes;
 export const missingRows=(expected:number|null,rows:number|null)=>expected===null||rows===null?null:Math.max(expected-rows,0);
@@ -46,8 +46,8 @@ export function healthCell(count:number|null|undefined,expected:number|null,thre
   return count/expected>=threshold?'bad':'warn';
 }
 export function statusPresentation(status:string,source?:SourceKey) {
-  const names:Record<string,string>={VALID:'有效',OBSERVED:'有清算',ZERO:source==='trade'?'无成交':source==='obi'?'零失衡':'零值',NONE_OBSERVED:'未见清算',STALE:'过期',PARTIAL:'不全',MISSING:'缺失',INVALID:'无效',UNKNOWN:'无K线',NULL:'未评估'};
-  const classes:Record<string,string>={VALID:'good',OBSERVED:'good',ZERO:'zero',NONE_OBSERVED:'zero',STALE:'degraded',PARTIAL:'degraded',MISSING:'bad',INVALID:'bad',UNKNOWN:'bad',NULL:'null'};
+  const names:Record<string,string>={NOT_COLLECTED:'未采集',VALID:'有效',OBSERVED:'有清算',ZERO:source==='trade'?'无成交':source==='obi'?'零失衡':'零值',NONE_OBSERVED:'未见清算',STALE:'过期',PARTIAL:'不全',MISSING:'缺失',INVALID:'无效',UNKNOWN:'无K线',NULL:'未评估'};
+  const classes:Record<string,string>={NOT_COLLECTED:'null',VALID:'good',OBSERVED:'good',ZERO:'zero',NONE_OBSERVED:'zero',STALE:'degraded',PARTIAL:'degraded',MISSING:'bad',INVALID:'bad',UNKNOWN:'bad',NULL:'null'};
   return {label:names[status]??status,className:classes[status]??'bad'};
 }
 export const finalLag=(data:PipelineStatus,now:number)=>data.latest_final_minute===null?null:(now-Date.parse(data.latest_final_minute))/60000;

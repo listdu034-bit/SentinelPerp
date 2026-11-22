@@ -14,6 +14,7 @@ import { marketTier, newestFinal, newestFirst, useMinuteRows } from '../signal/m
 import { windowLink } from '../signal/library';
 import { MarketSearch } from '../signal/MarketSearch';
 import type { CandleResponse, Interval } from '../types';
+import '../signal/collectionModes.css';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 import '../signal/market.css';
@@ -60,6 +61,8 @@ export default function Market() {
       <dl className="mk-stats"><div><dt>24h 高</dt><dd>{price(daily?.high)}</dd></div><div><dt>24h 低</dt><dd>{price(daily?.low)}</dd></div><div><dt>24h 成交量（张）</dt><dd>{compact(daily?.volume)}</dd></div><div><dt>资金费率</dt><dd>{current?<MarketCell row={current} field="funding_rate"/>:'—'}</dd></div><div><dt>持仓（张）</dt><dd>{current?<MarketCell row={current} field="oi"/>:'—'}</dd></div></dl>
       <div className="mk-header-right"><span className="mk-latest-final">最新 final <b>{final?clockMinute(final.time):'—'}</b></span><MarketSearch symbol={symbol}/><Link className="sg-button" to={windowLink(symbol)}>保存为案例</Link></div>
     </header>
+    {current?.trade_status==='NOT_COLLECTED'&&<p className="sg-muted cm-note">参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）</p>}
+
     {!/^[A-Z0-9]+-USDT-SWAP$/.test(symbol)&&<p className="mk-error" role="alert">请输入有效合约代码，例如 BTC-USDT-SWAP。</p>}
     <Notice query={candles}/><Notice query={hourly}/><Notice query={features}/>
     {tier==='measuring'?<p role="status">加载合约布局…</p>:<div className="mk-grid">

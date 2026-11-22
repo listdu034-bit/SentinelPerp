@@ -79,6 +79,7 @@ const libraryDetailSeries = {
   'BTC-USDT-SWAP': librarySeries.map(({ time }, index) => ({ time, close: 90500 + 1800 * Math.sin(index / 650) })),
   'ETH-USDT-SWAP': librarySeries.map(({ time }, index) => ({ time, close: 3020 + 125 * Math.sin(index / 470) })),
 };
+const collectionModes = await load('collection-modes');
 const screenshotDir = `${output}/screenshots`;
 await mkdir(screenshotDir, { recursive: true });
 const log = createWriteStream(`${output}/preview.log`);
@@ -220,9 +221,10 @@ try {
           return reply({ access_token: token, token_type: 'bearer' });
         }
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
+        if (path === '/api/v1/collection/modes') return reply(collectionModes);
         if (path === '/api/features/cross-section') {
           const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
-          return reply(source);
+          return reply(source.filter(row => !collectionModes.reference_symbols.includes(row.symbol)));
         }
         if (path === '/api/library/bounds') return reply(libraryBounds);
         if (path === '/api/library/preview') return reply(libraryPreview);
@@ -243,9 +245,19 @@ try {
         const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
           const row = rows.find(row => row.symbol === rolling[1]);
-          return reply(row ? [{ ...row, time: url.searchParams.get('start') || row.time }] : []);
+          const result = row ? {...row,time:url.searchParams.get('start')||row.time} : null;
+          if(result && new URL(request.headers().referer||origin).searchParams.get('scenario')==='reference') {
+            for(const window of ['15m','1h','6h','24h','72h']) {
+              result['trade_status_'+window]='NOT_COLLECTED';
+              for(const field of ['volume_usd','delta_usd','buy_volume_usd','sell_volume_usd'])result[field+'_'+window]=null;
+            }
+          }
+          return reply(result?[result]:[]);
         }
-        if (/^\/api\/features\/[^/]+$/.test(path)) return reply(minutes);
+        if (/^\/api\/features\/[^/]+$/.test(path)) {
+          const referenceScenario = new URL(request.headers().referer || origin).searchParams.get('scenario') === 'reference';
+          return reply(referenceScenario ? minutes.map(row => ({...row,trade_status:'NOT_COLLECTED',cvd_status:'NOT_COLLECTED',volume_usd:null,delta_usd:null,buy_volume_usd:null,sell_volume_usd:null,cvd:null,trade_count:null,buy_sell_ratio:null,avg_trade_size_usd:null})) : minutes);
+        }
         if (path.startsWith('/api/v1/candles/')) {
           const items = candles[url.searchParams.get('interval') || '1m'];
           return reply({ items, total: items.length, page: 1, size: 500, pages: 1 });
@@ -331,7 +343,7 @@ try {
       await page.waitForFunction(() => document.querySelector('.sg-page') || location.pathname === '/login');
       if (new URL(page.url()).pathname === '/login') throw new Error('Fixture session was cleared before screener rendering');
       await page.locator('.sg-page').waitFor();
-      await page.locator('.sg-page [data-symbol="BTC-USDT-SWAP"]').first().waitFor();
+      await page.locator('.sg-page [data-symbol]').first().waitFor();
       await paint(page);
       const screenshot = `${screenshotDir}/screener-${width}.png`;
       await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
@@ -345,6 +357,13 @@ try {
         const screenshot = `${screenshotDir}/market-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'market', width, actual: new URL(page.url()).pathname, screenshot });
+        await page.goto(origin + '/markets/BTC-USDT-SWAP?scenario=reference', {waitUntil:'domcontentloaded'});
+        await page.getByText('参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）',{exact:true}).waitFor();
+        await paint(page);
+        if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw new Error('Reference market overflow');
+        const referenceScreenshot=`${screenshotDir}/market-reference-${width}.png`;
+        await page.screenshot({path:referenceScreenshot,fullPage:true,animations:'disabled'});
+        manifest.push({page:'market',width,scenario:'reference',screenshot:referenceScreenshot});
       } else {
         manifest.push({ page: 'market', width, applicable: false, reason: 'Market route absent from checkout' });
       }
@@ -359,7 +378,7 @@ try {
         manifest.push({ page: 'rankings', width, window: '1h', actual: new URL(page.url()).pathname, screenshot });
         evidence.stage = 'rankings-72h';
         await page.getByRole('radio', { name: '72h', exact: true }).click();
-        await page.getByText(`${rankingRows.length} 个合约 72h 状态不全，未参与排名`, { exact: true }).first().waitFor();
+        await page.getByText(`${rankingRows.filter(row => !collectionModes.reference_symbols.includes(row.symbol)).length} 个合约 72h 状态不全，未参与排名`, { exact: true }).first().waitFor();
         await paint(page);
         const emptyScreenshot = `${screenshotDir}/rankings-72h-${width}.png`;
         await page.screenshot({ path: emptyScreenshot, fullPage: true, animations: 'disabled' });
@@ -377,6 +396,7 @@ try {
         await page.locator('.st-verdict').getByText('注意', { exact: true }).waitFor();
         await page.locator('.st-kpi').first().waitFor();
         await paint(page);
+        await page.getByRole('region',{name:'采集范围'}).getByText('BTC-USDT-SWAP · reference',{exact:false}).waitFor();
         const screenshot = `${screenshotDir}/status-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'status', width, scenario: 'design', actual: new URL(page.url()).pathname, screenshot });

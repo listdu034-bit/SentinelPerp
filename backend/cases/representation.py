@@ -28,11 +28,24 @@ def feature_snapshot(rows):
         raise ValueError("No market features in window")
     frame = pd.DataFrame([dict(row) for row in rows])
     metrics = {}
+    not_collected = any(
+        dict(row).get("trade_status") == "NOT_COLLECTED" for row in rows
+    )
     for key in METRICS:
+        if not_collected and key in {"buy_sell_ratio", "liquidation_intensity"}:
+            metrics[key] = None
+            continue
         series = pd.to_numeric(frame.get(key, pd.Series(dtype=float)), errors="coerce")
         finite = series[np.isfinite(series)]
         metrics[key] = round(float(finite.mean()), 8) if len(finite) else None
-    return {"representation": REPRESENTATION, "minutes": len(rows), "metrics": metrics}
+    result = {
+        "representation": REPRESENTATION,
+        "minutes": len(rows),
+        "metrics": metrics,
+    }
+    if not_collected:
+        result["trade_status"] = "NOT_COLLECTED"
+    return result
 
 
 def embedding_text(snapshot):

@@ -25,6 +25,7 @@ class MarketFeature1Min(BaseModel):
     sell_volume_usd: float | None = None
     delta_usd: float | None = None
     cvd: float | None = None
+    cvd_status: Literal["NOT_COLLECTED", "INCOMPLETE_DAY"] | None = None
     trade_count: int | None = None
     buy_sell_ratio: float | None = None
     avg_trade_size_usd: float | None = None
@@ -54,7 +55,10 @@ class MarketFeature1Min(BaseModel):
     liquidation_long_short_ratio: float | None = None
     # NULL means this historical row has not been evaluated under these rules.
     trade_status: (
-        Literal["VALID", "ZERO", "PARTIAL", "MISSING", "INVALID", "UNKNOWN"] | None
+        Literal[
+            "VALID", "ZERO", "PARTIAL", "MISSING", "INVALID", "UNKNOWN", "NOT_COLLECTED"
+        ]
+        | None
     ) = None
     book_status: Literal["VALID", "STALE", "MISSING"] | None = None
     oi_status: Literal["VALID", "STALE", "MISSING"] | None = None

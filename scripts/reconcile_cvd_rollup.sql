@@ -4,7 +4,11 @@ WITH raw AS (
  SELECT time_bucket('1 minute',time) AS time,symbol,
  sum(CASE WHEN side='buy' THEN price*quantity ELSE -price*quantity END) AS signed_notional,
  sum(trade_count) AS trade_count FROM trades
- WHERE time >= :'start'::timestamptz AND time < :'end'::timestamptz GROUP BY 1,2
+ WHERE time >= :'start'::timestamptz AND time < :'end'::timestamptz
+ AND NOT EXISTS(SELECT 1 FROM collection_modes cm WHERE cm.symbol=trades.symbol
+     AND cm.valid_from<=date_trunc('minute',trades.time)
+     AND (cm.valid_to IS NULL OR date_trunc('minute',trades.time)<cm.valid_to))
+ GROUP BY 1,2
 ), rolled AS (
  SELECT * FROM trade_notional_1m
  WHERE time >= :'start'::timestamptz AND time < :'end'::timestamptz

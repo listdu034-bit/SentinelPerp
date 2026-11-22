@@ -1,3 +1,4 @@
+import { ReferenceNote } from '../signal/CollectionModes';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -43,6 +44,7 @@ export default function Rankings() {
     })}</ol>:<p className="rk-empty">{board.empty}</p>}
   </section>;
   return <Tooltip.Provider delayDuration={180}><div className={`sg rk-page rk-${layout}`} ref={containerRef} data-layout={layout}>
+    <ReferenceNote/>
     {demoMode&&<p className="sg-demo" role="status">演示模式 · 所有数据为模拟结果</p>}
     <div className="rk-heading"><div><h1>榜单</h1><p>OKX USDT 永续 · 每分钟最终结果 · T <span className="sg-number">{localMinute(stamp??time)}</span>（本地时间）· 各榜前 10</p></div><div className="rk-controls"><Windows label="榜单窗口" value={window} onChange={value=>{setWindow(value);}}/><TimeControl time={time} onChange={setTime}/></div></div>
     {query.isPending||width===null?<div className="sg-panel rk-loading" role="status">加载榜单…</div>:query.isError?<div className="sg-inline-error sg-panel" role="alert"><p>{notFound?'最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断':errorMessage(query.error)}</p>{notFound?<Link to="/status">系统状态</Link>:<button className="sg-button" onClick={()=>void query.refetch()}>重试</button>}</div>:<>

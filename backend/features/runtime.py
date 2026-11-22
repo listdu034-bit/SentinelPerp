@@ -26,6 +26,8 @@ from backend.features.invalidation import (
 from backend.features.quality_state import queue_snapshot
 from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
+from backend.storage.collection_modes import QUERY as MODES_QUERY
+from backend.storage.collection_modes import reference_floors
 
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
@@ -105,6 +107,14 @@ class M2Runtime:
         """Only candle-backed, closed minutes may create a historical feature."""
         floors = await self.floors.load(db, "market_features_1m", set(catalog))
         trades = await self.floors.load(db, "trades", set(catalog))
+        intent = reference_floors(
+            getattr(getattr(self, "calculator", None), "collection_modes", None) or [],
+            set(catalog),
+            end,
+        )
+        for symbol, first in intent.items():
+            trades.setdefault(symbol, first)
+            floors.setdefault(symbol, first)
         floors = {
             s: max(t, trades[s])
             for s, t in floors.items()
@@ -295,6 +305,8 @@ class M2Runtime:
                 self.startup_cursor = now - timedelta(hours=24)
                 self.startup_end = end
             catalog = await self.instruments()
+            async with self.pool.acquire() as modes_db:
+                self.calculator.collection_modes = await modes_db.fetch(MODES_QUERY)
             await self.maintain_basis_queue(catalog)
             if not catalog:
                 return
@@ -355,8 +367,12 @@ class M2Runtime:
                 # re-queries durable holes, so a timeout/restart cannot forget them.
                 add(await self._feature_holes(db, catalog, recent_start, end, cap))
                 # Only the normal now-2 tick may establish a feature baseline.
-                # No stored trade means collection has not demonstrably started.
+                # Stored trades or explicit reference intent establish the baseline.
                 trade_floors = await self.floors.load(db, "trades", set(catalog))
+                for symbol, first in reference_floors(
+                    self.calculator.collection_modes, set(catalog), end
+                ).items():
+                    trade_floors.setdefault(symbol, first)
                 if trade_floors and len(work) < cap:
                     names = sorted(trade_floors)
                     add(

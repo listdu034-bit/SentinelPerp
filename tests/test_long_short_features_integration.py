@@ -129,6 +129,7 @@ async def test_asof_migration_caggs_and_old_api_rollback():
         assert legacy["account_ls_status"] is legacy["top_account_ls_status"] is None
         assert legacy["quality"] == 1
         before_api = old_api(legacy, True)
+        await db.execute((ROOT / "scripts/migrate_collection_modes.sql").read_text())
         await db.execute((ROOT / "scripts/migrate_mark_index_candles.sql").read_text())
         await db.execute((ROOT / "scripts/migrate_basis_feature.sql").read_text())
         await db.execute((ROOT / "scripts/migrate_obi_10bps_feature.sql").read_text())
@@ -195,6 +196,11 @@ async def test_asof_migration_caggs_and_old_api_rollback():
         conns.remove(writer)
         await db.execute((ROOT / "scripts/rollback_obi_10bps_feature.sql").read_text())
         await db.execute((ROOT / "scripts/rollback_basis_feature.sql").read_text())
+        # Restore this test's pre-long/short schema, not a reference-mode rollback.
+        # No modes were enabled; the unrelated nullable CVD status was introduced
+        # only to run today's calculator inside this compatibility fixture.
+        assert await db.fetchval("SELECT count(*) FROM collection_modes") == 0
+        await db.execute("ALTER TABLE market_features_1m DROP COLUMN cvd_status")
         await db.execute(rollback)
         await db.execute(rollback)
         restored = await db.fetchrow(

@@ -10,7 +10,7 @@ function Conditions({ rows }: { rows: RuleCondition[] }) {
     return <div className="an-condition" key={`${c.key}-${index}`} data-condition={c.key}>
       <span>{conditionLabel(c)}</span><span className={`sg-number ${tone}`}>{conditionDisplay(c)}</span>
       <span className="sg-number">{operator(c.op)}{c.threshold !== null && ` ${conditionDisplay(c, true)}`}</span>
-      <span title={c.status} className={valid ? c.ok ? 'sg-up' : 'sg-muted' : 'an-reason'}>{valid ? c.ok ? '✓' : '✕' : reason(c.status)}</span>
+      <span title={c.status} className={c.status==='NOT_COLLECTED'?'sg-muted':valid ? c.ok ? 'sg-up' : 'sg-muted' : 'an-reason'}>{valid ? c.ok ? '✓' : '✕' : reason(c.status)}</span>
     </div>;
   })}</div>;
 }

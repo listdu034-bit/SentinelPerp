@@ -1,3 +1,4 @@
+import { CollectionModes } from '../signal/CollectionModes';
 import { useContainerWidth, boardLayoutForWidth } from '../signal/layout';
 import { usePipelineStatus, useStatus, errorMessage } from '../api';
 import { clockTime } from '../format';
@@ -27,6 +28,7 @@ export default function Status(){
         {!phone&&tile('采集写入',data.collector?.write?.paused==null?'—':data.collector.write.paused?'已暂停':'未暂停',`队列 ${n(data.collector?.write?.queue_size)}/${n(data.collector?.write?.queue_capacity)} · 累计暂停 ${n(data.collector?.write?.pause_count)} 次`,data.collector?.write?.paused==null?'warn':data.collector.write.paused?'bad':'ok',data.collector?.write?.paused==null?'未评估':data.collector.write.paused?'异常':'正常')}
       </div>
       <div className="st-workspace"><SourcePanel data={data} phone={phone}/><HeatmapPanel data={data} phone={phone} numbers={layout==='wide'}/><CollectorPanel data={data} phone={phone}/><StoragePanel data={storage.data} phone={phone} pending={storage.isPending} error={storage.isError?errorMessage(storage.error):undefined} onRetry={()=>void storage.refetch()}/></div>
+      <CollectionModes/>
       <p className="st-footnote">有效：成交 VALID/ZERO、OBI VALID/ZERO、清算 OBSERVED/NONE_OBSERVED，其余来源 VALID。零值与“未见清算”是有效状态，单独着色，不与缺失混在一起；公开频道未见清算不证明真实为零。过期/不全为降级，缺失/无效/无K线为异常，未评估（NULL）为历史行。</p>
     </>:!query.isError&&<p className="st-unavailable">系统状态暂不可用</p>}
   </div>;

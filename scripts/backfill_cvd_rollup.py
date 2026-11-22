@@ -14,12 +14,16 @@ REBUILD = """
 WITH deleted AS (
  DELETE FROM trade_notional_1m WHERE symbol=$1 AND time >= $2 AND time < $3
  RETURNING 1
+), minutes AS (
+ SELECT time_bucket('1 minute',time) AS time,symbol,
+ sum(CASE WHEN side='buy' THEN price*quantity ELSE -price*quantity END) AS notional,
+ sum(trade_count) AS n FROM trades
+ CROSS JOIN (SELECT count(*) FROM deleted) barrier
+ WHERE symbol=$1 AND time >= $2 AND time < $3 GROUP BY 1,2
 )
-INSERT INTO trade_notional_1m
-SELECT time_bucket('1 minute',time),symbol,
- sum(CASE WHEN side='buy' THEN price*quantity ELSE -price*quantity END),sum(trade_count)
-FROM trades CROSS JOIN (SELECT count(*) FROM deleted) barrier
-WHERE symbol=$1 AND time >= $2 AND time < $3 GROUP BY 1,2
+INSERT INTO trade_notional_1m SELECT * FROM minutes m
+WHERE NOT EXISTS (SELECT 1 FROM collection_modes cm WHERE cm.symbol=m.symbol
+    AND cm.valid_from<=m.time AND (cm.valid_to IS NULL OR m.time<cm.valid_to))
 """
 
 
