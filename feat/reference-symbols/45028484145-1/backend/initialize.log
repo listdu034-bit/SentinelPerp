@@ -1,0 +1,295 @@
+CREATE DATABASE
+psql:/task-scripts/init_db.sql:3: NOTICE:  extension "timescaledb" already exists, skipping
+CREATE EXTENSION
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+  create_hypertable  
+---------------------
+ (1,public,trades,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1000
+(1 row)
+
+  create_hypertable   
+----------------------
+ (2,public,candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1001
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (3,public,funding_rates,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1002
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (4,public,open_interest,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1003
+(1 row)
+
+CREATE INDEX
+     create_hypertable     
+---------------------------
+ (5,public,liquidations,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1004
+(1 row)
+
+        create_hypertable         
+----------------------------------
+ (6,public,orderbook_snapshots,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1005
+(1 row)
+
+     create_hypertable     
+---------------------------
+ (7,public,quality_logs,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1006
+(1 row)
+
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1007
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1008
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1009
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1010
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1011
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1012
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1013
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1014
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1015
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1016
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1017
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1018
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1019
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1020
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1021
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1022
+(1 row)
+
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (16,public,mark_index_prices,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1023
+(1 row)
+
+CREATE TABLE
+          create_hypertable           
+--------------------------------------
+ (17,public,trade_repaired_minutes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1024
+(1 row)
+
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (18,public,trade_notional_1m,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1025
+(1 row)
+
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 0 1
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:307: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (19,public,long_short_ratios,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1026
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:337: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (20,public,mark_index_candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1027
+(1 row)
+
+CREATE TABLE
+             create_hypertable             
+-------------------------------------------
+ (21,public,mark_index_candle_revisions,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1028
+(1 row)
+
+psql:/task-scripts/init_db.sql:375: NOTICE:  relation "market_features_1m" does not exist, skipping
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:393: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+CREATE TABLE
+DO
+CREATE TABLE
+CREATE INDEX
+BEGIN
+SET
+CREATE EXTENSION
+CREATE TABLE
+psql:/task-scripts/init_db.sql:477: ERROR:  relation "market_features_1m" does not exist
