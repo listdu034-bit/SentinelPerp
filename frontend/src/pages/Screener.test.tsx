@@ -262,3 +262,13 @@ it('filters three keystrokes with bounded table commits and no heat-scale recomp
   fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:''}});await settle();
   expect(symbols(screen.getByRole('grid'))).toHaveLength(3);
 });
+
+it('places the muted reference note beneath the subtitle',async()=>{
+  modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:['BTC-USDT-SWAP'],history:[]});
+  await show();
+  const note=await screen.findByText('BTC 为参考币，不参与排名');
+  expect(note.classList.contains('sg-muted')).toBe(true);
+  expect(note.closest('.sg-title')?.contains(screen.getByRole('heading',{name:'市场截面',level:1}))).toBe(true);
+  expect(note.previousElementSibling?.tagName).toBe('P');
+  expect(note.previousElementSibling?.textContent).toContain('每分钟最终结果');
+});

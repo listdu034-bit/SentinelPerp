@@ -17,7 +17,7 @@ export function stripColor(row: MinuteRow | undefined,palette:QualityPalette) {
   if (states.some(state=>state==null || ['MISSING','INVALID','UNKNOWN'].includes(state))) return palette.warn;
   if (states.some(state=>state==='PARTIAL' || state==='STALE')) return translucent(palette.warn,.45);
   if (['VALID','ZERO'].includes(states[0] ?? '') && states.slice(1).every(state=>state==='VALID')) return palette.complete;
-  if (states[0]==='NOT_COLLECTED' && states.slice(1).every(state=>state==='VALID')) return palette.pending;
+  if (states[0]==='NOT_COLLECTED' && states.slice(1).every(state=>state==='VALID')) return palette.complete;
   return palette.warn;
 }
 export function minuteVolumes(rows:CandleResponse[],quality:MinuteRow[],palette:QualityPalette) {

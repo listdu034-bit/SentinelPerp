@@ -58,9 +58,8 @@ export default function Screener() {
   const notFound = query.isError && isAxiosError(query.error) && query.error.response?.status === 404;
   const searchInput = <label className="sg-search"><Icon kind="search" /><input ref={searchRef} aria-label="搜索合约" placeholder="搜索合约 /" value={search} onChange={event => { setSearch(event.target.value); setLimit(60); }} /></label>;
   return <Tooltip.Provider delayDuration={180}><div className={`sg sg-page sg-layout-${layout}`} ref={containerRef} data-layout={layout}>
-    <ReferenceNote/>
     {demoMode && <p className="sg-demo" role="status">演示模式 · 所有数据为模拟结果</p>}
-    <header className="sg-title-row"><div className="sg-title"><h1>市场截面</h1><p>OKX USDT 永续 · 每分钟最终结果 · <span className="sg-number">{localMinute(all[0]?.time ?? time)}</span>（本地时间）</p></div><div className="sg-title-controls">{!phone && <Windows value={focus} onChange={value => { setFocus(value); setSort({ id: 'price', order: 'descend' }); setLimit(60); }} />}<TimeControl time={time} onChange={pinnedTime} />{!phone && searchInput}</div></header>
+    <header className="sg-title-row"><div className="sg-title"><h1>市场截面</h1><p>OKX USDT 永续 · 每分钟最终结果 · <span className="sg-number">{localMinute(all[0]?.time ?? time)}</span>（本地时间）</p><ReferenceNote/></div><div className="sg-title-controls">{!phone && <Windows value={focus} onChange={value => { setFocus(value); setSort({ id: 'price', order: 'descend' }); setLimit(60); }} />}<TimeControl time={time} onChange={pinnedTime} />{!phone && searchInput}</div></header>
     {phone && <Windows value={focus} onChange={value => { setFocus(value); setSort({ id: 'price', order: 'descend' }); setLimit(60); }} />}
     {query.isPending || width === null ? <div className="sg-page-skeleton sg-panel" role="status" aria-label="加载市场截面"><i /><i /><i /></div> : <>
       {query.isError ? <div className="sg-inline-error sg-panel" role="alert"><p>{notFound ? '最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断' : errorMessage(query.error)}</p>{notFound ? <Link to="/status">系统状态</Link> : <button className="sg-button" onClick={() => void query.refetch()}>重试</button>}</div> : <>

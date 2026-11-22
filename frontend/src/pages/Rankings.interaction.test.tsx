@@ -113,3 +113,13 @@ it('reacts to container resize without using the window breakpoint',async()=>{
   resize(700);expect(view.container.querySelector('.rk-page')!.getAttribute('data-layout')).toBe('medium');
   expect(view.container.querySelectorAll('.rk-board')).toHaveLength(6);
 });
+
+it('places the muted reference note beneath the subtitle',async()=>{
+  modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:['BTC-USDT-SWAP'],history:[]});
+  await show();
+  const note=await screen.findByText('BTC 为参考币，不参与排名');
+  expect(note.classList.contains('sg-muted')).toBe(true);
+  expect(note.closest('.rk-heading')?.contains(screen.getByRole('heading',{name:'榜单',level:1}))).toBe(true);
+  expect(note.previousElementSibling?.tagName).toBe('P');
+  expect(note.previousElementSibling?.textContent).toContain('每分钟最终结果');
+});

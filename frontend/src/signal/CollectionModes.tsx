@@ -13,6 +13,7 @@ export function ReferenceNote(){
   return data?.reference_symbols.length?<p className="sg-muted cm-note">{data.reference_symbols.map(s=>s.replace('-USDT-SWAP','')).join('、')} 为参考币，不参与排名</p>:null;
 }
 const utc=(time:string)=>new Date(time).toISOString().slice(11,16);
+const since=(time:string)=>new Date(time).toISOString().slice(5,16).replace('T',' ')+' UTC 起';
 export function CollectionModes(){
   const query=useCollectionModes(),[symbol,setSymbol]=useState(''),[pending,setPending]=useState<{symbol:string;mode:'full'|'reference'}>(),[saving,setSaving]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
   const choose=(value:string,mode:'full'|'reference')=>{const resolved=resolveMarket(value);if(!resolved){setError('请输入有效的 USDT 永续合约');return;}setError('');setPending({symbol:resolved,mode});};
@@ -28,9 +29,9 @@ export function CollectionModes(){
   const pendingRows=(query.data?.history??[]).filter(row=>Date.parse(row.valid_from)>Date.now()||(row.valid_to&&Date.parse(row.valid_to)>Date.now()));
   return <section className="sg-panel cm-panel" aria-label="采集范围"><h2>采集范围</h2><p className="sg-muted">参考币保留 K 线、持仓、资金费率、清算、基差、多空比和盘口；只停止逐笔成交。</p>
     {query.isPending?<p role="status">加载采集范围…</p>:query.isError?<p role="alert">采集范围暂不可用 <button className="sg-button" onClick={()=>void query.refetch()}>重试</button></p>:<>
-      {!query.data?.reference_symbols.length&&<p className="sg-muted">暂无参考币，所有合约为 full</p>}
-      <ul>{query.data?.reference_symbols.map(name=>{const interval=(query.data.current??query.data.history).find(r=>r.symbol===name&&Date.parse(r.valid_from)<=Date.now()&&(!r.valid_to||Date.parse(r.valid_to)>Date.now()));return <li key={name}><span>{name} · reference<small>{interval?'自 '+interval.valid_from+' 起':'历史见接口'}</small></span><div className="cm-mode-buttons" role="group" aria-label={name+' 采集模式'}><button className="sg-button" aria-pressed="true" disabled>参考</button><button className="sg-button" aria-pressed="false" onClick={()=>choose(name,'full')}>恢复 {name} 成交</button></div></li>;})}</ul>
-      {pendingRows.map(row=><p className="sg-muted" key={row.symbol+row.valid_from}>{row.symbol} · {row.valid_to?'恢复 full：'+row.valid_to:'切换 reference：'+row.valid_from}</p>)}
+      {!query.data?.reference_symbols.length&&<p className="sg-muted">暂无参考币，所有合约均采集成交</p>}
+      <ul>{query.data?.reference_symbols.map(name=>{const interval=(query.data.current??query.data.history).find(r=>r.symbol===name&&Date.parse(r.valid_from)<=Date.now()&&(!r.valid_to||Date.parse(r.valid_to)>Date.now()));return <li key={name}><span className="cm-symbol">{name}<small>{interval?since(interval.valid_from):'历史见接口'}</small></span><div className="cm-mode-actions"><span className="cm-mode-tag">参考模式</span><button className="sg-button" aria-label={'恢复采集成交 '+name} onClick={()=>choose(name,'full')}>恢复采集成交</button></div></li>;})}</ul>
+      {pendingRows.map(row=><p className="sg-muted" key={row.symbol+row.valid_from}>{row.symbol} · {row.valid_to?'恢复采集成交':'切换参考模式'} · 将于 {utc(row.valid_to??row.valid_from)} UTC 生效</p>)}
       <form className="cm-add" onSubmit={e=>{e.preventDefault();choose(symbol,'reference');}}><label>新增参考币<input aria-label="新增参考币" placeholder="BTC 或 BTC-USDT-SWAP" value={symbol} onChange={e=>setSymbol(e.target.value)}/></label><button className="sg-button" type="submit">设为参考币</button></form>
     </>}
     {message&&<p role="status">{message}</p>}{error&&!pending&&<p role="alert">{error}</p>}
