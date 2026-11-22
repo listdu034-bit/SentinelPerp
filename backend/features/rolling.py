@@ -68,16 +68,20 @@ _fields["funding_percentile_7d_status"] = (FundingPercentileStatus | None, None)
 RollingFeature = create_model("RollingFeature", __base__=RollingRow, **_fields)
 
 # One indexable query, including the oldest endpoint needed by the first output.
+# Materialize overlapping intent once. Non-overlap makes the join unique per
+# minute while preserving one bounded scan of market_features_1m.
 ROLLING_QUERY = (
-    "SELECT time,symbol,is_final,CASE WHEN EXISTS (SELECT 1 FROM collection_modes cm "
-    "WHERE cm.symbol=f.symbol AND cm.valid_from<=f.time "
-    "AND (cm.valid_to IS NULL OR f.time<cm.valid_to)) "
-    "THEN 'NOT_COLLECTED' ELSE trade_status END AS trade_status,"
+    "WITH modes AS MATERIALIZED (SELECT valid_from,valid_to FROM collection_modes "
+    "WHERE symbol=$1 AND valid_from <= $3 "
+    "AND (valid_to IS NULL OR valid_to > $2)) "
+    "SELECT f.time,f.symbol,f.is_final,CASE WHEN m.valid_from IS NOT NULL "
+    "THEN 'NOT_COLLECTED' ELSE f.trade_status END AS trade_status,"
     "liq_status,book_status,oi_status,"
     "delta_usd,volume_usd,buy_volume_usd,sell_volume_usd,long_liq_usd,"
     "short_liq_usd,price_close,oi,bid_depth_10bps_usd,ask_depth_10bps_usd "
-    "FROM market_features_1m f WHERE symbol=$1 AND time >= $2 AND time <= $3 "
-    "ORDER BY time"
+    "FROM market_features_1m f LEFT JOIN modes m ON m.valid_from<=f.time "
+    "AND (m.valid_to IS NULL OR f.time<m.valid_to) "
+    "WHERE f.symbol=$1 AND f.time >= $2 AND f.time <= $3 ORDER BY time"
 )
 
 

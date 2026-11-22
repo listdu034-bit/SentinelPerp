@@ -180,6 +180,20 @@ public.library_case_minutes 补同名 text 列。test_case_library.py 的私有�
 仍计缺口。摘要计数与保存快照保留原始状态，不改写 NULL。图表按列名使用同一
 判定，避免将正常 full 分钟的 CVD NULL 误画为异常。新增测试代码覆盖这些边界。
 
+
+## CI 45034218064 修正（未运行本地测试）
+
+runtime.add()/basis_dirty 与 main 一致：前者只接收 symbol/time，区间脏队列先查询
+实际存在的分钟再入队。新增模式读取消费了旧测试位置型 fetch.side_effect 的首项，
+导致其余返回值错位、把区间行交给基差分钟查询。现按 SQL 分发测试返回值，并保留
+分钟存在性、generation 确认断言及一次模式读取断言；不改变生产调度行类型契约。
+
+正常 full 行完整字典期望显式增加 cvd_status=None；CVD 测试 K 线补上收盘时刻的
+receipt_timestamp。rolling 使用按 symbol/范围预筛的 MATERIALIZED 模式 CTE，再
+LEFT JOIN 分钟：不使用逐行相关 EXISTS，不增加往返，仍只扫描一次分钟表；原资金
+费率查询保持不变。新增 API 与真实 SQL 测试代码覆盖未采集状态、相邻半开区间、
+左端点、NULL 成交窗口和其他指标不变。已知聚合删除的调度死锁用例按要求未改。
+
 ## 本次文件清单
 
 - `backend/analysis/explain_view.py`
@@ -253,11 +267,14 @@ public.library_case_minutes 补同名 text 列。test_case_library.py 的私有�
 - `tests/test_discovery_watchdog.py`
 - `tests/test_drop_feature_aggregates_integration.py`
 - `tests/test_final_row_audit_integration.py`
+- `tests/test_latency_liquidation.py`
 - `tests/test_long_short_features_integration.py`
 - `tests/test_m2_integration.py`
 - `tests/test_migrations_existing.py`
+- `tests/test_obi_10bps_integration.py`
 - `tests/test_quality_overview.py`
 - `tests/test_reference_symbols.py`
 - `tests/test_reference_symbols_api.py`
 - `tests/test_reference_symbols_integration.py`
 - `tests/test_retire_oi_direction_integration.py`
+- `tests/test_rolling_features_api.py`

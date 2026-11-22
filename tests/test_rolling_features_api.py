@@ -51,7 +51,10 @@ def test_default_windows_one_query_and_oldest_endpoint(api):
     assert lower == T - timedelta(minutes=4320)
     assert upper == T
     assert "time >= $2" in sql and "time <= $3" in sql
-    assert sql.count("SELECT") == 1 and "market_features_1m" in sql
+    assert sql.count("FROM market_features_1m") == 1
+    assert sql.count("FROM collection_modes") == 1
+    assert "WITH modes AS MATERIALIZED" in sql and "LEFT JOIN modes" in sql
+    assert "EXISTS" not in sql
     assert "ORDER BY time" in sql
 
 
@@ -139,3 +142,20 @@ def test_route_uses_configured_depth_base(api, threshold, status):
     assert result["bid_depth_10bps_change_pct_15m_status"] == status
     assert (result["bid_depth_10bps_change_pct_15m"] is None) == (status == "LOW_BASE")
     assert result["ask_depth_10bps_change_pct_15m_status"] == "VALID"
+
+
+def test_reference_minute_suppresses_trade_window_but_keeps_other_groups(api):
+    client, db, _ = api
+    rows = history(15)
+    rows[-2]["trade_status"] = "NOT_COLLECTED"
+    db.fetch.side_effect = [rows, []]
+    response = client.get(PATH, params=PARAMS | {"windows": "15m"})
+    assert response.status_code == 200, response.text
+    result = response.json()[0]
+    assert result["trade_status_15m"] == "NOT_COLLECTED"
+    assert result["trade_valid_minutes_15m"] == 14
+    for field in ["delta_usd", "volume_usd", "buy_volume_usd", "sell_volume_usd"]:
+        assert result[field + "_15m"] is None
+    assert result["liq_status_15m"] == "VALID"
+    assert result["price_change_pct_15m_status"] == "VALID"
+    assert db.fetch.await_count == 2

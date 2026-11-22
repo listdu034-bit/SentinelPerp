@@ -3,6 +3,7 @@
 import os
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import asyncpg
@@ -11,6 +12,8 @@ from test_m2 import NOW, SYMBOL
 
 from backend.features.audit import differences
 from backend.features.calculator import MarketFeatureCalculator
+from backend.features.rolling import ROLLING_QUERY
+from backend.features.rolling_read import read_rolling
 from backend.storage.collection_modes import switch
 
 pytestmark = pytest.mark.skipif(
@@ -127,9 +130,11 @@ async def test_set_based_cvd_does_not_restart_a_partial_daily_total(modes_db):
         (NOW + timedelta(minutes=2), "ZERO"),
     ]:
         await db.execute(
-            "INSERT INTO candles(time,exchange,symbol,interval,open,high,low,"
+            "INSERT INTO candles(time,exchange,symbol,receipt_timestamp,"
+            "interval,open,high,low,"
             "close,volume) "
-            "VALUES($1,'OKX',$2,'1m',1,1,1,1,0)",
+            "VALUES($1,'OKX',$2,"
+            "$1::timestamptz+interval '1 minute','1m',1,1,1,1,0)",
             minute,
             SYMBOL,
         )
@@ -170,3 +175,45 @@ async def test_missing_modes_table_is_a_hard_calculator_prerequisite(modes_db):
     calculator = MarketFeatureCalculator(None)
     with pytest.raises(asyncpg.UndefinedTableError):
         await calculator.read_feature(db, SYMBOL, NOW, 1, None)
+
+
+async def test_rolling_joins_materialized_history_once_with_half_open_bounds(modes_db):
+    db = modes_db
+    await db.execute(
+        "INSERT INTO market_features_1m(time,symbol,is_final,coverage,quality,"
+        "age_seconds,source_flags,trade_status,liq_status,volume_usd,delta_usd,"
+        "buy_volume_usd,sell_volume_usd,price_close) "
+        "SELECT $1::timestamptz+i*interval '1 minute',$2,true,1,1,0,31,"
+        "'VALID','NONE_OBSERVED',10,2,6,4,100 FROM generate_series(-15,0) g(i)",
+        NOW,
+        SYMBOL,
+    )
+    await db.executemany(
+        "INSERT INTO collection_modes(symbol,mode,valid_from,valid_to) "
+        "VALUES($1,'reference',$2,$3)",
+        [
+            (SYMBOL, NOW + timedelta(minutes=a), NOW + timedelta(minutes=b))
+            for a, b in [(-20, -15), (-5, -2), (-2, -1)]
+        ],
+    )
+    queries = []
+
+    async def fetch(sql, *args):
+        queries.append(sql)
+        return await db.fetch(sql, *args)
+
+    reader = SimpleNamespace(fetch=fetch)
+    settings = SimpleNamespace(depth_change_min_base_usd=1000)
+    result = await read_rolling(
+        reader, SYMBOL, NOW, NOW, (15,), NOW + timedelta(days=1), settings
+    )
+    assert len(queries) == 2  # One minute-range read plus the existing funding read.
+    assert queries[0] == ROLLING_QUERY
+    assert queries[0].count("FROM market_features_1m") == 1
+    assert "WITH modes AS MATERIALIZED" in queries[0]
+    row = result[0]
+    assert row.trade_status_15m == "NOT_COLLECTED"
+    assert row.trade_valid_minutes_15m == 11  # Four reference minutes, no duplicates.
+    assert row.volume_usd_15m is row.delta_usd_15m is None
+    assert row.liq_status_15m == "VALID"
+    assert row.price_change_pct_15m_status == "VALID"

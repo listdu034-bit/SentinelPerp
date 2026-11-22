@@ -100,11 +100,14 @@ async def test_states_persist_unchanged_legacy_fields_and_audit_evidence():
                     )
             # Finality is assigned by calculate(), outside pure read_feature().
             expected.is_final = actual.is_final
-            assert actual.model_dump(exclude=FIELDS) == {
+            expected_values = {
                 k: v
                 for k, v in expected.model_dump(exclude=FIELDS).items()
                 if k in type(actual).model_fields
             }
+            # Normal full minutes retain the legacy CVD meaning with no override.
+            expected_values["cvd_status"] = None
+            assert actual.model_dump(exclude=FIELDS) == expected_values
             want = "VALID" if state in ("BID_ZERO", "ASK_ZERO", "EXHAUSTED") else state
             assert actual.obi_10bps_status == want
             stored = dict(

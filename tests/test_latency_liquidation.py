@@ -204,18 +204,24 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
         "last_minute": now - timedelta(minutes=19),
         "generation": 5,
     }
+
+    async def fetch(sql, *args):
+        if "FROM collection_modes" in sql or "FROM candles c" in sql:
+            return []
+        if "AND NOT is_final" in sql:
+            return [{"symbol": symbol, "time": now - timedelta(minutes=7)}]
+        if "FROM basis_feature_invalidations" in sql:
+            return []
+        if "FROM feature_invalidations_recent " in sql:
+            return [dirty]
+        if "FROM feature_invalidations " in sql:
+            return []
+        if "FROM market_features_1m WHERE symbol=$1" in sql:
+            return [{"symbol": symbol, "time": dirty["first_minute"]}]
+        raise AssertionError(f"Unexpected feature-tick query: {sql}")
+
     conn = SimpleNamespace(
-        fetch=AsyncMock(
-            side_effect=[
-                [],
-                [],
-                [{"symbol": symbol, "time": now - timedelta(minutes=7)}],
-                [],  # The independent basis-minute queue is empty in this test.
-                [dirty],
-                [{"symbol": symbol, "time": dirty["first_minute"]}],
-                [],  # The history lane is empty after the recent chunk.
-            ]
-        ),
+        fetch=AsyncMock(side_effect=fetch),
         execute=AsyncMock(),
         fetchrow=AsyncMock(
             side_effect=[
@@ -252,6 +258,11 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
     runtime.startup_cursor = now - timedelta(minutes=60)
     runtime.startup_end = runtime.startup_cursor
     await runtime.feature_tick()
+    assert runtime.calculator.collection_modes == []
+    mode_reads = [
+        c for c in conn.fetch.call_args_list if "FROM collection_modes" in c.args[0]
+    ]
+    assert len(mode_reads) == 1
     hole_reads = [c for c in conn.fetch.call_args_list if "FROM candles c" in c.args[0]]
     assert hole_reads[0].args[1:3] == (
         now - timedelta(minutes=60),
