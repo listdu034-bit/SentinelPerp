@@ -396,7 +396,12 @@ try {
         await page.locator('.st-verdict').getByText('注意', { exact: true }).waitFor();
         await page.locator('.st-kpi').first().waitFor();
         await paint(page);
-        await page.getByRole('region',{name:'采集范围'}).getByText('BTC-USDT-SWAP · reference',{exact:false}).waitFor();
+        const collectionPanel = page.getByRole('region', { name: '采集范围' });
+        const btcMode = collectionPanel.getByRole('listitem').filter({
+          has: page.locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }),
+        });
+        await btcMode.getByText('参考模式', { exact: true }).waitFor();
+        await btcMode.getByRole('button', { name: '恢复采集成交 BTC-USDT-SWAP', exact: true }).waitFor();
         const screenshot = `${screenshotDir}/status-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'status', width, scenario: 'design', actual: new URL(page.url()).pathname, screenshot });
