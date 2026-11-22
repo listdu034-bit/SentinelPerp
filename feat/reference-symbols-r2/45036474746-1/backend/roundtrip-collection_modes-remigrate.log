@@ -1,0 +1,11 @@
+BEGIN
+psql:/task-scripts/migrate_collection_modes.sql:3: NOTICE:  extension "btree_gist" already exists, skipping
+SET
+CREATE EXTENSION
+CREATE TABLE
+psql:/task-scripts/migrate_collection_modes.sql:16: NOTICE:  relation "collection_modes" already exists, skipping
+psql:/task-scripts/migrate_collection_modes.sql:17: NOTICE:  column "cvd_status" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_collection_modes.sql:22: NOTICE:  column "cvd_status" of relation "library_case_minutes" already exists, skipping
+DO
+COMMIT
