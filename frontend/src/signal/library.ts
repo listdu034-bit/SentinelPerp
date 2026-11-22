@@ -69,6 +69,21 @@ export const utcValue = (input: string) => input ? input + ':00Z' : '';
 export const percent = (ratio: number | null) =>
   ratio === null ? '—' : `${ratio > 0 ? '+' : ''}${(ratio * 100).toFixed(2)}%`;
 export const hours = (minutes: number) => `${(minutes / 60).toFixed(1)} 小时`;
+export function periodDuration(minutes: number) {
+  const isSubDay = minutes < 1440;
+  const quantity = minutes / (isSubDay ? 60 : 1440);
+  return `${Number.isInteger(quantity) ? quantity : quantity.toFixed(1)} ${isSubDay ? '小时' : '天'}`;
+}
+
+export function priceAxisFormat(points: ClosePoint[]) {
+  let magnitude = 0;
+  for (const { close } of points) {
+    if (close !== null && Number.isFinite(close)) magnitude = Math.max(magnitude, Math.abs(close));
+  }
+  const precision = magnitude >= 1000 ? 2 : magnitude >= 1 || magnitude === 0
+    ? 4 : Math.min(8, 3 - Math.floor(Math.log10(magnitude)));
+  return { type: 'price' as const, precision, minMove: Number(`1e-${precision}`) };
+}
 export const windowLink = (symbol: string, end?: string) =>
   '/library/new?' + new URLSearchParams(end ? { symbol, end } : { symbol });
 

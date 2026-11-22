@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ColorType, createChart, LineStyle, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { chartColors, color } from '../colors';
 import { qualityPalette, translucent } from './marketChart';
-import { healthy, markers, percentSeries, utcText, type Points, type Series } from './library';
+import { healthy, markers, percentSeries, priceAxisFormat, utcText, type Points, type Series } from './library';
 
 const seconds = (time: string) => (Date.parse(time) / 1000) as UTCTimestamp;
 const symbolsColor = (index: number) => color(index === 0 ? 'accent' : index % 2 ? 'tx-2' : 'neutral');
@@ -35,7 +35,7 @@ export default function LibraryChart({ series, symbol, points, relative, onMinut
         priceLineVisible: false, lastValueVisible: false, priceScaleId: 'right',
         priceFormat: relative
           ? { type: 'custom', formatter: (value: number) => value.toFixed(2) + '%' }
-          : { type: 'price', precision: 8, minMove: 1e-8 },
+          : priceAxisFormat(rows),
       });
       if (main) line.current = track;
       track.setData((relative ? percentSeries(rows) : rows).map(({ time, close }) =>

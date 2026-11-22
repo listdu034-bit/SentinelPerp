@@ -7,7 +7,7 @@ import { m2Http } from '../m2';
 import LibraryChart from '../signal/LibraryChart';
 import {
   emptyPoints, formError, hours, libraryGet, markerNames, markers, minute, percent,
-  phaseSummary, qualityText, suggestedPoints, utcField, utcText, utcValue, windowError,
+  periodDuration, phaseSummary, qualityText, suggestedPoints, utcField, utcText, utcValue, windowError,
   type Bounds, type CaseFields, type LibraryCase, type Marker, type Points, type Preview, type Series,
 } from '../signal/library';
 import { useContainerWidth } from '../signal/layout';
@@ -26,7 +26,8 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
     const summary = item.summary;
     return {
       id: item.id, symbol: item.symbol, title: item.title,
-      window: `${utcText(item.window_start)} → ${utcText(item.window_end)} · ${(summary.minutes_expected / 1440).toFixed(2)} 天`,
+      window: `${utcText(item.window_start).slice(5)} → ${utcText(item.window_end).slice(5)}`,
+      duration: periodDuration(summary.minutes_expected),
       rise: `${percent(summary.rise_pct)} · ${hours(summary.rise_minutes)}`,
       fall: `${percent(summary.fall_pct)} · ${hours(summary.fall_minutes)}`,
       tags: item.tags, gaps: summary.gap_minutes ? `${summary.gap_minutes} 分钟` : '完整',
@@ -41,13 +42,15 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
     {!phone ? <div className="lib-table sg-panel"><table aria-label="案例">
       <thead><tr>{['合约', '标题', '周期（UTC）', '底→顶', '顶→底', '标签', '数据缺口', '保存时间（UTC）'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}>
-        <td>{row.symbol}</td><td><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></td><td>{row.window}</td>
+        <td><span title={row.symbol}>{row.symbol.replace(/-USDT-SWAP$/, '')}</span></td>
+        <td><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></td>
+        <td><span className="lib-period-range">{row.window}</span><span className="lib-muted">{row.duration}</span></td>
         <td>{row.rise}</td><td>{row.fall}</td><td><Tags tags={row.tags}/></td><td>{row.gaps}</td><td>{row.saved}</td>
       </tr>)}</tbody>
     </table></div> : <div className="lib-cards">{rows.map(row => <article className="sg-panel lib-card lib-case-card" key={row.id}>
       <h2><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></h2>
       <p>{row.symbol}</p><Tags tags={row.tags}/>
-      <dl><dt>周期（UTC）</dt><dd>{row.window}</dd><dt>底→顶</dt><dd>{row.rise}</dd>
+      <dl><dt>周期（UTC）</dt><dd>{row.window} · {row.duration}</dd><dt>底→顶</dt><dd>{row.rise}</dd>
         <dt>顶→底</dt><dd>{row.fall}</dd><dt>数据缺口</dt><dd>{row.gaps}</dd>
         <dt>保存时间（UTC）</dt><dd>{row.saved}</dd></dl>
     </article>)}</div>}
@@ -211,7 +214,7 @@ export function LibraryNew() {
 
 export function DeleteCase({ title, remove, busy, error }: { title: string; remove: () => void; busy: boolean; error?: string }) {
   return <Dialog.Root>
-    <Dialog.Trigger asChild><button className="sg-button" type="button">删除</button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button className="sg-button lib-delete-trigger" type="button">删除</button></Dialog.Trigger>
     <Dialog.Portal><Dialog.Overlay className="sg sg-sheet-overlay"/><Dialog.Content className="sg sg-panel lib-dialog">
       <Dialog.Title>删除案例</Dialog.Title>
       <Dialog.Description>确定删除「{title}」及保存的分钟数据？</Dialog.Description>
@@ -253,15 +256,20 @@ function Detail({ item, series }: { item: LibraryCase; series: Series }) {
   const summary = item.summary;
   return <>
     <header className="sg-panel lib-card">
-      <div className="lib-actions"><Link to="/library">返回特征库</Link>
-        <button className="sg-button" type="button" disabled={!!fields} onClick={() => {
-          patch.reset();
-          setFields({ title: item.title, tags: item.tags, notes: item.notes });
-          setPoints({ bottom_at: item.bottom_at, top_at: item.top_at, end_bottom_at: item.end_bottom_at });
-        }}>编辑</button>
-        <DeleteCase title={item.title} busy={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined} remove={() => remove.mutate()}/>
+      <Link className="lib-back" to="/library">返回特征库</Link>
+      <div className="lib-detail-title">
+        <h2>{item.title}</h2>
+        <div className="lib-actions lib-detail-actions">
+          <button className="sg-button" type="button" disabled={!!fields} onClick={() => {
+            patch.reset();
+            setFields({ title: item.title, tags: item.tags, notes: item.notes });
+            setPoints({ bottom_at: item.bottom_at, top_at: item.top_at, end_bottom_at: item.end_bottom_at });
+          }}>编辑</button>
+          <DeleteCase title={item.title} busy={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined} remove={() => remove.mutate()}/>
+        </div>
       </div>
-      <h2>{item.title}</h2><p>{item.symbol} · {utcText(item.window_start)} → {utcText(item.window_end)} UTC</p><Tags tags={item.tags}/>
+      <p>{item.symbol} · {utcText(item.window_start)} → {utcText(item.window_end)} UTC · {periodDuration(summary.minutes_expected)}</p>
+      <Tags tags={item.tags}/>
     </header>
     {fields ? <form onSubmit={save}><fieldset className="lib-grid" disabled={patch.isPending}>
       <section className="sg-panel lib-fields" aria-label="编辑案例">

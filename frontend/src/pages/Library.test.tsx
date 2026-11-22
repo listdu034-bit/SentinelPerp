@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CaseList, DeleteCase, MarkerEditor } from './Library';
 import {
-  emptyPoints, formError, percentSeries, suggestedPoints, utcValue, windowError,
+  emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
   type LibraryCase, type Points, type Preview,
 } from '../signal/library';
 
@@ -47,6 +47,29 @@ afterEach(() => {
   cleanup();
   fixture.width = 1440;
   fixture.setMarkers.mockClear();
+});
+
+it.each([
+  [4320, '3 天'],
+  [3600, '2.5 天'],
+  [3660, '2.5 天'],
+  [1450, '1.0 天'],
+  [1080, '18 小时'],
+  [90, '1.5 小时'],
+] as const)('formats a %i-minute period as %s', (minutes, label) => {
+  expect(periodDuration(minutes)).toBe(label);
+});
+
+it.each([
+  [1000, 2, .01],
+  [1, 4, .0001],
+  [.25, 4, .0001],
+  [.025, 5, .00001],
+  [.0000025, 8, 1e-8],
+  [0, 4, .0001],
+] as const)('uses matching precision and minMove for a window with magnitude %s', (close, precision, minMove) => {
+  const rows = [{ time: start, close: null }, { time: end, close }, { time: end, close: close / 10 }];
+  expect(priceAxisFormat(rows)).toEqual({ type: 'price', precision, minMove });
 });
 
 it('copies suggestions for edits and normalizes close changes while retaining whitespace', () => {
