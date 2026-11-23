@@ -195,7 +195,7 @@ async def test_no_sleep_when_main_pass_finishes_after_earliest_start(clock):
 
     owner = LongShortCollector(MemoryDB(), make_rest(respond), lambda: {BTC})
     await owner.round()
-    assert clock.sleeps == [0]
+    assert clock.sleeps == pytest.approx([0], abs=1e-6, rel=0)
     assert owner.status()["catchup_requests"] == 2
 
 
@@ -335,13 +335,15 @@ async def test_overrun_replays_1335_to_1340_without_skipping(monkeypatch):
         async with asyncio.timeout(3):
             await owner.run()
     assert starts == [(60, base), (370, base + timedelta(minutes=5))]
-    assert clock.sleeps == [80, 210]  # Catch-up 13:42:30, next due 13:46:00.
+    assert clock.sleeps == pytest.approx([80, 210], abs=1e-6, rel=0)
     assert statuses[0]["overrun"] is True
-    assert statuses[0]["round_seconds"] == 310
+    # Deadlines use real asyncio.timeout_at; keep the loop clock epoch and
+    # tolerate subtraction rounding that depends on the host monotonic uptime.
+    assert statuses[0]["round_seconds"] == pytest.approx(310, abs=1e-6, rel=0)
     assert statuses[0]["start_delay_seconds"] == 0
     assert statuses[1]["slot"] == (base + timedelta(minutes=5)).isoformat()
     assert statuses[1]["start_delay_seconds"] == 10
-    assert statuses[1]["round_seconds"] == 80
+    assert statuses[1]["round_seconds"] == pytest.approx(80, abs=1e-6, rel=0)
     assert statuses[1]["overrun"] is False
     assert statuses[1]["slots_started_late"] == 1
     assert statuses[1]["catchup_recovered"] == 2
@@ -370,7 +372,7 @@ async def test_late_start_keeps_slot_relative_catchup_and_cutoff(
     await owner.round()
     assert len(catchup_starts) == catchup_calls
     assert all(start < 280 for start in catchup_starts)
-    assert clock.sleeps == ([0] if catchup_calls else [])
+    assert clock.sleeps == pytest.approx([0] if catchup_calls else [], abs=1e-6, rel=0)
     assert owner.status()["slot"] == BASE.isoformat()
     assert owner.status()["start_delay_seconds"] == offset - 60
     assert owner.status()["slots_started_late"] == 1
