@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import * as ToggleGroup from '@radix-ui/react-toggle-group';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useCandles, errorMessage } from '../api';
 import { compact, percent, price } from '../format';
 import { windowChange } from '../rankingWindow';
@@ -11,6 +11,7 @@ import { CurrentMinute, RollingCard } from '../signal/MarketCards';
 import { MarketMinutes } from '../signal/MarketMinutes';
 import { clockMinute, MarketCell } from '../signal/marketCells';
 import { marketTier, newestFinal, newestFirst, useMinuteRows } from '../signal/marketData';
+import { windowLink } from '../signal/library';
 import { MarketSearch } from '../signal/MarketSearch';
 import type { CandleResponse, Interval } from '../types';
 import '../signal/tokens.css';
@@ -57,7 +58,7 @@ export default function Market() {
     <header className="mk-header" aria-label="合约行情">
       <div className="mk-quote"><div className="mk-identity"><h1>{symbol}</h1><span className="sg-tag">USDT 永续</span></div><div className={'mk-last '+tone}><strong>{price(latest?.close)}</strong><span>{change==null?'—':(change>0?'▲ ':change<0?'▼ ':'· ')+percent(change)} <small>24h</small></span></div></div>
       <dl className="mk-stats"><div><dt>24h 高</dt><dd>{price(daily?.high)}</dd></div><div><dt>24h 低</dt><dd>{price(daily?.low)}</dd></div><div><dt>24h 成交量（张）</dt><dd>{compact(daily?.volume)}</dd></div><div><dt>资金费率</dt><dd>{current?<MarketCell row={current} field="funding_rate"/>:'—'}</dd></div><div><dt>持仓（张）</dt><dd>{current?<MarketCell row={current} field="oi"/>:'—'}</dd></div></dl>
-      <div className="mk-header-right"><span className="mk-latest-final">最新 final <b>{final?clockMinute(final.time):'—'}</b></span><MarketSearch symbol={symbol}/></div>
+      <div className="mk-header-right"><span className="mk-latest-final">最新 final <b>{final?clockMinute(final.time):'—'}</b></span><MarketSearch symbol={symbol}/><Link className="sg-button" to={windowLink(symbol)}>保存为案例</Link></div>
     </header>
     {!/^[A-Z0-9]+-USDT-SWAP$/.test(symbol)&&<p className="mk-error" role="alert">请输入有效合约代码，例如 BTC-USDT-SWAP。</p>}
     <Notice query={candles}/><Notice query={hourly}/><Notice query={features}/>

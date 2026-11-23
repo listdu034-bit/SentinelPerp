@@ -11,6 +11,9 @@ const Settings = lazy(() => import("./pages/Settings"));
 const Status = lazy(() => import("./pages/Status"));
 const Rankings = lazy(() => import("./pages/Rankings"));
 const Market = lazy(() => import("./pages/Market"));
+const LibraryList = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryList })));
+const LibraryNew = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryNew })));
+const LibraryDetail = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryDetail })));
 const Quality = lazy(() => import("./pages/Quality"));
 
 export default function App() {
@@ -44,6 +47,9 @@ function AuthenticatedApp() {
               />
               <Route path="/markets/:symbol" element={<Market />} />
               <Route path="/feature-analysis" element={<FeatureAnalysis />} />
+              <Route path="/library" element={<LibraryList />} />
+              <Route path="/library/new" element={<LibraryNew />} />
+              <Route path="/library/:id" element={<LibraryDetail />} />
               <Route path="/opportunities" element={<Opportunities />} />
               <Route path="/quality" element={<Quality />} />
               <Route

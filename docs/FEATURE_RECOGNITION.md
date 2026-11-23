@@ -1,3 +1,5 @@
+> 当前特征库的完整周期案例及保存流程见 [CASE_LIBRARY.md](CASE_LIBRARY.md)。
+
 > 特征识别所用数据口径见 [MARKET_FEATURES](MARKET_FEATURES.md)：UTC 日内 CVD 与前 10 档 OBI 已实现；跨日须累加 delta_usd，缺口标记、收盘盘口对齐与 Composite State 待实现。
 
 > 状态说明：这是设计或规划阶段的文档（发布记录按历史材料保留），部分内容可能与当前实现不同。接口和部署以 [README](../README.md)、[API](API.md)、[M2 API](M2_API.md)、[认证](authentication.md)、[安全配置](SECURITY_CONFIG.md) 和代码为准。下文代码示例为历史设计，不能直接作为当前迁移或部署脚本执行。

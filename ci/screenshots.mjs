@@ -35,6 +35,50 @@ const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
   ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
   : [null, null, [], null];
 const [analysisBlur, analysisAztec, analysisExplanation] = await Promise.all([load('analysis-blur'), load('analysis-aztec'), load('analysis-explanation')]);
+const librarySymbol = 'BLUR-USDT-SWAP';
+const libraryEnd = '2026-11-19T07:45:00Z';
+const librarySize = 3 * 1440;
+const libraryTime = index => new Date(Date.parse(libraryEnd) + (index - librarySize) * 60000).toISOString();
+const libraryPoints = { bottom_at: libraryTime(170), top_at: libraryTime(2200), end_bottom_at: libraryTime(3950) };
+const librarySeries = Array.from({ length: librarySize }, (_, index) => {
+  const close = index <= 170 ? 0.13 - index * .0001 : index <= 2200
+    ? .113 + (index - 170) * .000065 : index <= 3950
+      ? .24495 - (index - 2200) * .000058 : .14345 + (index - 3950) * .00004;
+  const missing = index >= 740 && index < 756;
+  const stale = index >= 3090 && index < 3240;
+  return {
+    time: libraryTime(index), close: missing ? null : close, present: !missing,
+    statuses: { trade_status: missing ? null : 'VALID', book_status: missing ? null : stale ? 'STALE' : 'VALID' },
+  };
+});
+const libraryBounds = { oldest_start: libraryTime(-1440), latest_final: libraryEnd };
+const libraryReport = {
+  minutes_expected: librarySize, minutes_present: librarySize - 16, gap_minutes: 166, non_final: 0,
+  status_counts: { trade_status: { VALID: librarySize - 16 }, book_status: { VALID: librarySize - 166, STALE: 150 } },
+};
+const libraryPreview = {
+  ...libraryBounds, ...libraryReport, suggested_markers: libraryPoints, missing_markers: [],
+  series: librarySeries.map(({ time, close }) => ({ time, close })),
+};
+const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
+  ...libraryPoints,
+  id: `bb000000-0000-4000-8000-00000000000${index + 1}`, symbol: `${name}-USDT-SWAP`,
+  title: `${name} 11-16 周期`, tags: index ? ['观察'] : ['现货放量', '回落'],
+  notes: index ? null : '顶部之后出现持续回落。观察回落底部前后盘口质量。',
+  window_start: libraryTime(0), window_end: libraryEnd,
+  context_symbols: ['BTC-USDT-SWAP', 'ETH-USDT-SWAP'],
+  created_at: libraryTime(librarySize + 3 - index), updated_at: libraryTime(librarySize + 3 - index),
+  summary: {
+    ...libraryReport, bottom_close: .113, top_close: .24495, end_bottom_close: .14345,
+    rise_pct: .24495 / .113 - 1, fall_pct: .14345 / .24495 - 1,
+    rise_minutes: 2030, fall_minutes: 1750,
+  },
+}));
+const libraryDetailSeries = {
+  [librarySymbol]: librarySeries,
+  'BTC-USDT-SWAP': librarySeries.map(({ time }, index) => ({ time, close: 90500 + 1800 * Math.sin(index / 650) })),
+  'ETH-USDT-SWAP': librarySeries.map(({ time }, index) => ({ time, close: 3020 + 125 * Math.sin(index / 470) })),
+};
 const screenshotDir = `${output}/screenshots`;
 await mkdir(screenshotDir, { recursive: true });
 const log = createWriteStream(`${output}/preview.log`);
@@ -57,6 +101,56 @@ const paint = async page => {
     await document.fonts.ready;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
+};
+const waitForLibraryChart = async (page, scenario, width) => {
+  const timeout = 10000;
+  try {
+    await page.waitForFunction(() => {
+      const host = document.querySelector('.lib-chart');
+      if (!host?.clientWidth) return false;
+
+      // Lightweight Charts tiles the plot and price scale across separate canvases.
+      // The scale takes slightly more than 20% of the width on the 390px detail fixture.
+      const panes = [...host.querySelectorAll('canvas')]
+        .map(canvas => ({ canvas, bounds: canvas.getBoundingClientRect() }))
+        .filter(({ bounds }) => bounds.width > 0 && bounds.height >= host.clientHeight * .5);
+      if (!panes.length) return false;
+      const left = Math.min(...panes.map(({ bounds }) => bounds.left));
+      const right = Math.max(...panes.map(({ bounds }) => bounds.right));
+      if (right - left < host.clientWidth * .8) return false;
+
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      if (!accent) return false;
+      const swatch = document.createElement('canvas').getContext('2d');
+      if (!swatch) return false;
+      swatch.fillStyle = accent;
+      swatch.fillRect(0, 0, 1, 1);
+      const [red, green, blue] = swatch.getImageData(0, 0, 1, 1).data;
+
+      return panes.some(({ canvas }) => {
+        const { width: columns, height: rows } = canvas;
+        if (!columns || !rows) return false;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+        const pixels = ctx.getImageData(0, 0, columns, rows).data;
+        const occupied = [0, 0, 0, 0, 0];
+        // A line spans multiple regions. Isolated markers, axes and the quality strip cannot satisfy this.
+        for (let x = 0; x < columns; x++) {
+          for (let y = 0; y < rows; y++) {
+            const i = (y * columns + x) * 4;
+            if (pixels[i + 3] > 200 && Math.abs(pixels[i] - red) <= 24
+              && Math.abs(pixels[i + 1] - green) <= 24 && Math.abs(pixels[i + 2] - blue) <= 24) {
+              occupied[Math.floor(x * occupied.length / columns)]++;
+              break;
+            }
+          }
+        }
+        return occupied.filter(count => count >= Math.max(12, Math.floor(columns * .025))).length >= 3;
+      });
+    }, undefined, { polling: 100, timeout });
+  } catch (cause) {
+    throw new Error(`Library ${scenario} chart at ${width}px did not render within ${timeout}ms. Expected chart canvases spanning at least 80% of the container width with a visible price series.`, { cause });
+  }
 };
 try {
   let ready = false;
@@ -130,6 +224,11 @@ try {
           const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
           return reply(source);
         }
+        if (path === '/api/library/bounds') return reply(libraryBounds);
+        if (path === '/api/library/preview') return reply(libraryPreview);
+        if (path === '/api/library/cases') return reply(evidence.stage === 'library-empty' ? [] : libraryCases);
+        if (path === `/api/library/cases/${libraryCases[0].id}`) return reply(libraryCases[0]);
+        if (path === `/api/library/cases/${libraryCases[0].id}/series`) return reply(libraryDetailSeries);
         if (path === '/api/analysis') return reply([]);
         if (path === '/api/settings/ai-config/status') return reply({configured:true,provider:'deepseek',embeddings_enabled:false});
         if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
@@ -368,6 +467,27 @@ try {
         const insufficientScreenshot = `${screenshotDir}/analysis-aztec-insufficient-${width}.png`;
         await page.screenshot({path:insufficientScreenshot,fullPage:true,animations:'disabled'});
         manifest.push({page:'analysis',width,scenario:'aztec-insufficient',screenshot:insufficientScreenshot});
+      }
+      if (width === 1440 || width === 390) {
+        await page.clock.setFixedTime(new Date(profile.now));
+        const scenarios = [
+          ['empty', '/library', '.lib-empty'],
+          ['list', '/library', width === 390 ? '.lib-card' : '.lib-table tbody tr'],
+          ['new', `/library/new?symbol=${librarySymbol}&end=${encodeURIComponent(libraryEnd)}`],
+          ['detail', `/library/${libraryCases[0].id}`],
+        ];
+        for (const [scenario, path, ready] of scenarios) {
+          evidence.stage = `library-${scenario}`;
+          await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+          if (ready) await page.locator(ready).first().waitFor();
+          await paint(page);
+          if (!ready) await waitForLibraryChart(page, scenario, width);
+          if (scenario === 'list' && await page.locator(ready).count() !== 3) throw new Error('Expected three library cases');
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Library horizontal overflow');
+          const screenshot = `${screenshotDir}/library-${scenario}-${width}.png`;
+          await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'library', width, scenario, screenshot });
+        }
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';
