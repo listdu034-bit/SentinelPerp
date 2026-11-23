@@ -55,9 +55,7 @@ def test_rollback_contains_the_three_complete_legacy_aggregate_definitions():
 
 def test_drop_is_narrow_and_ci_discovers_its_matching_rollback():
     migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
-    statements = [
-        line for line in migration.splitlines() if line.startswith("DROP ")
-    ]
+    statements = [line for line in migration.splitlines() if line.startswith("DROP ")]
     assert statements == [
         "DROP FUNCTION pg_temp.retire_feature_refresh_policy(TEXT);",
         "DROP MATERIALIZED VIEW IF EXISTS " + ", ".join(RETIRED) + ";",
@@ -72,7 +70,9 @@ def test_drop_is_narrow_and_ci_discovers_its_matching_rollback():
 
 def test_pause_wait_remove_and_drop_are_six_ordered_independent_transactions():
     migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
-    pause, wait, remove_5m, remove_1h, remove_1d, drop, tail = migration.split("COMMIT;")
+    pause, wait, remove_5m, remove_1h, remove_1d, drop, tail = migration.split(
+        "COMMIT;"
+    )
     removals = (remove_5m, remove_1h, remove_1d)
     assert not tail.strip()
     for phase in (pause, wait, *removals, drop):
