@@ -1,0 +1,12 @@
+E501 Line too long (89 > 88)
+  --> tests/test_drop_feature_aggregates.py:75:89
+   |
+73 | def test_pause_wait_remove_and_drop_are_six_ordered_independent_transactions():
+74 |     migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
+75 |     pause, wait, remove_5m, remove_1h, remove_1d, drop, tail = migration.split("COMMIT;")
+   |                                                                                         ^
+76 |     removals = (remove_5m, remove_1h, remove_1d)
+77 |     assert not tail.strip()
+   |
+
+Found 1 error.
