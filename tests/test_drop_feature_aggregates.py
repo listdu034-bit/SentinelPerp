@@ -55,11 +55,14 @@ def test_rollback_contains_the_three_complete_legacy_aggregate_definitions():
 
 def test_drop_is_narrow_and_ci_discovers_its_matching_rollback():
     migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
-    statements = [line for line in migration.splitlines() if line.startswith("DROP ")]
-    assert statements == [
-        "DROP MATERIALIZED VIEW IF EXISTS " + ", ".join(RETIRED) + ";"
+    statements = [
+        line for line in migration.splitlines() if line.startswith("DROP ")
     ]
-    assert " CASCADE" not in statements[0]
+    assert statements == [
+        "DROP FUNCTION pg_temp.retire_feature_refresh_policy(TEXT);",
+        "DROP MATERIALIZED VIEW IF EXISTS " + ", ".join(RETIRED) + ";",
+    ]
+    assert all(" CASCADE" not in statement for statement in statements)
     assert "market_features_status_1h" not in migration
     assert "candles_" not in migration and "_daily" not in migration
     ci = (ROOT / "ci/backend.sh").read_text()
@@ -67,13 +70,14 @@ def test_drop_is_narrow_and_ci_discovers_its_matching_rollback():
     assert (ROOT / "scripts/rollback_drop_feature_aggregates.sql").is_file()
 
 
-def test_pause_wait_remove_and_drop_are_four_ordered_independent_transactions():
+def test_pause_wait_remove_and_drop_are_six_ordered_independent_transactions():
     migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
-    pause, wait, remove, drop, tail = migration.split("COMMIT;")
+    pause, wait, remove_5m, remove_1h, remove_1d, drop, tail = migration.split("COMMIT;")
+    removals = (remove_5m, remove_1h, remove_1d)
     assert not tail.strip()
-    for phase in (pause, wait, remove, drop):
+    for phase in (pause, wait, *removals, drop):
         assert phase.count("BEGIN;") == 1
-    for phase in (pause, remove, drop):
+    for phase in (pause, *removals, drop):
         assert "SET LOCAL lock_timeout = '2s';" in phase
     for phase in (pause, wait):
         assert "timescaledb_information.continuous_aggregates" in phase
@@ -90,14 +94,24 @@ def test_pause_wait_remove_and_drop_are_four_ordered_independent_transactions():
     ) in pause
     assert "timescaledb_information.job_stats" in wait
     assert "job_id = ANY(refresh_jobs) AND job_status = 'Running'" in wait
+    assert "FROM pg_locks" in wait
+    assert "locktype = 'advisory' AND granted" in wait
+    assert "database = database_oid" in wait
+    assert "classid = ANY(refresh_jobs::oid[])" in wait
+    assert "objid = 0 AND objsubid = 29749" in wait
     assert "pg_stat_clear_snapshot()" in wait
     assert "INTERVAL '60 seconds'" in wait and "clock_timestamp() >= deadline" in wait
     assert "pg_sleep(least(0.2" in wait and "RAISE EXCEPTION" in wait
     assert "Jobs remain paused. ROLLBACK, then rerun" in wait
     assert "LOCK TABLE" not in wait and "FOR UPDATE" not in wait
     assert "alter_job(" not in wait
-    assert "remove_continuous_aggregate_policy(" in remove
-    assert "if_exists => TRUE" in remove
-    assert "ca.view_schema = 'public' AND ca.view_name = target_view" in remove
-    assert "DROP MATERIALIZED VIEW" not in remove
+    assert "remove_continuous_aggregate_policy(" in remove_5m
+    assert "if_exists => TRUE" in remove_5m
+    assert "ca.view_schema = 'public' AND ca.view_name = target_view" in remove_5m
+    assert "EXCEPTION WHEN deadlock_detected OR lock_not_available" in remove_5m
+    for view, phase in zip(RETIRED, removals):
+        assert "SET LOCAL statement_timeout = '10s';" in phase
+        assert phase.count("SELECT pg_temp.retire_feature_refresh_policy(") == 1
+        assert f"SELECT pg_temp.retire_feature_refresh_policy('{view}');" in phase
+        assert "DROP MATERIALIZED VIEW" not in phase
     assert "DROP MATERIALIZED VIEW IF EXISTS" in drop

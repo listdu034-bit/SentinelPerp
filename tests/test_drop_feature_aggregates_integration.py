@@ -170,24 +170,38 @@ async def test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schem
         # Interrupt after each committed intermediate phase, then rerun fully.
         migration = (ROOT / "scripts/migrate_drop_feature_aggregates.sql").read_text()
         phases = migration.split("COMMIT;")[:-1]
-        for completed in (1, 2, 3):
+        assert len(phases) == 6
+        for completed in range(1, len(phases)):
             await apply(upgraded, "rollback_drop_feature_aggregates.sql")
+            phase_views = await aggregates(upgraded)
             phase_jobs = await jobs(upgraded)
             retiring_ids = set(phase_jobs) - set(kept_jobs)
             assert len(retiring_ids) == 3
+            removed_tables = {
+                (
+                    phase_views[name]["materialization_hypertable_schema"],
+                    phase_views[name]["materialization_hypertable_name"],
+                )
+                for name in RETIRED[: max(0, completed - 2)]
+            }
+            expected_jobs = {
+                job_id: job
+                for job_id, job in phase_jobs.items()
+                if job_table(job) not in removed_tables
+            }
             prefix = "COMMIT;".join(phases[:completed]) + "COMMIT;"
             await upgraded.execute(prefix)
-            assert set(RETIRED).issubset(await aggregates(upgraded))
-            if completed < 3:
-                assert await jobs(upgraded) == phase_jobs
-                paused = await upgraded.fetch(
-                    "SELECT job_id,scheduled FROM timescaledb_information.jobs "
-                    "WHERE job_id=ANY($1::integer[])",
-                    list(retiring_ids),
-                )
-                assert len(paused) == 3 and all(not j["scheduled"] for j in paused)
-            else:
-                assert await jobs(upgraded) == kept_jobs
+            assert await aggregates(upgraded) == phase_views
+            assert await jobs(upgraded) == expected_jobs
+            paused = await upgraded.fetch(
+                "SELECT job_id,scheduled FROM timescaledb_information.jobs "
+                "WHERE job_id=ANY($1::integer[])",
+                list(retiring_ids),
+            )
+            assert {j["job_id"] for j in paused} == retiring_ids.intersection(
+                expected_jobs
+            )
+            assert all(not j["scheduled"] for j in paused)
             await apply(upgraded, "migrate_drop_feature_aggregates.sql")
             await assert_retired(upgraded, retiring_ids)
             assert await aggregates(upgraded) == kept_views
@@ -196,9 +210,9 @@ async def test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schem
         assert raw_after == raw_before
         assert await schema_shape(upgraded) == await schema_shape(fresh)
 
-        # Reproduce the scheduler's immediate first-run window five times.
+        # Reproduce the scheduler's immediate first-run window twenty times.
         # No manual run_job, advisory-lock assumptions or artificial waits.
-        for cycle in range(5):
+        for cycle in range(20):
             await apply(upgraded, "rollback_drop_feature_aggregates.sql")
             await apply(upgraded, "migrate_drop_feature_aggregates.sql")
             await assert_retired(upgraded, ())

@@ -67,29 +67,47 @@ SELECT view_name FROM timescaledb_information.continuous_aggregates
 WHERE view_schema='public' ORDER BY view_name;
 ```
 
-迁移分为四个独立、幂等事务，不使用 CASCADE。禁止外层 BEGIN 或
+迁移分为六个独立、可重跑的事务，不使用 CASCADE。禁止外层 BEGIN 或
 --single-transaction 把它们重新包成一个事务：
 
 1. T1（lock_timeout=2s）：通过 continuous_aggregates 的物化表 schema/name
    对应 jobs，仅选三个旧视图的 policy_refresh_continuous_aggregate 作业，
    alter_job(job_id, scheduled => false, if_exists => true)，然后 COMMIT。
    视图或作业不存在则跳过。这里只暂停后续调度，不取消正在执行的刷新。
-2. T2：通过 job_stats 轮询这些作业不再是 Running；每次最多等待 0.2 秒，
-   用 clock_timestamp 限制总等待 60 秒，并清除统计快照以观察实际变化。
-   只读元数据，不锁视图或物化表，不移除策略。超时明确报错，列出未退出
-   的作业 ID 并提示作业已暂停、ROLLBACK 后重跑脚本；成功则 COMMIT。
-3. T3（lock_timeout=2s）：确认视图仍存在后，调用
-   remove_continuous_aggregate_policy(..., if_exists => true)，然后 COMMIT。
-4. T4（lock_timeout=2s）：DROP 三个物化视图并 COMMIT，删除旧物化表。
+2. T2 只读元数据，轮询这三个作业是否为 Running，或是否仍有会话持有当前库
+   的对应 advisory lock。每次清除统计快照，轮询间隔最多 0.2 秒，等待预算
+   60 秒。超时列出作业 ID，提示 ROLLBACK 后重跑整个脚本。排空后提交。
+3. T3 依次处理 5m、1h、1d，每个视图单独提交。会话临时函数封装
+   remove_continuous_aggregate_policy(..., if_exists => true)，最后一个
+   策略事务删除该函数。每次删除在子事务内执行，遇到 deadlock_detected 或
+   lock_not_available 时回滚该次尝试并短暂等待。每个视图最多尝试 5 次，
+   8 秒截止后不再发起重试，间隔最多 0.2 秒，单次锁等待仍受 2 秒限制。
+   每个策略删除调用另有 10 秒 statement_timeout，覆盖仍在运行的最后一次
+   尝试。耗尽预算或取消时报告视图和原始错误，提示 ROLLBACK 后重跑整个脚本。
+4. T4（lock_timeout=2s）删除三个物化视图后提交。
 
-直接 DROP 与此前两事务方案都存在锁反序：remove policy 也会先锁物化表，
-再等待作业锁，而刷新可能持有作业锁、等待该表。仅把 remove 和 DROP 拆开
-不足以避免；必须先暂停调度并等正在运行的刷新退出，再移除策略和视图。
+TimescaleDB 2.17.2 删除单个策略时先取得该作业的 exclusive advisory lock，
+随后在删除统计行时取得共享目录 bgw_job_stat 的 ShareRowExclusiveLock，
+并持有到事务结束。刷新 worker 持有作业 advisory lock，同时需要这个目录锁
+记录作业结束。若 T3 在同一事务中删除多个策略，前一个策略留下的目录锁
+会阻塞后一个 worker，而 T3 正在等后一个 worker 的作业锁。逐视图提交释放
+这个目录锁，失败时回滚子事务也会释放当次删除已取得的锁。
+
+2.17.2 的作业锁键是 (数据库 OID, 作业 ID, 0, 29749)，在 pg_locks 中
+分别对应 database、classid、objid、objsubid。worker 先取得会话作业锁，
+再报告 application_name，因而 T2 可在 job_stats 显示 Running 之前观察到
+锁，并持续观察到 worker 释放它。调度器在实际启动 worker 前已释放自己的
+事务作业锁，因此 T2 仍可能错过尚未拿锁的 worker。T3 若先取得作业锁，
+迟到的 worker 随后会发现作业已删除。若 worker 先拿锁，单视图事务会在
+取得统计目录写锁之前等待作业锁，遇到暂时性锁错误则回滚重试。
+
+- 锁键与 worker 启动顺序见 [job.c:515–521](https://github.com/timescale/timescaledb/blob/2.17.2/src/bgw/job.c#L515-L521)、[utils.h:103–104](https://github.com/timescale/timescaledb/blob/2.17.2/src/utils.h#L103-L104)、[job.c:1149–1186](https://github.com/timescale/timescaledb/blob/2.17.2/src/bgw/job.c#L1149-L1186) 和 [scheduler.c:305–357](https://github.com/timescale/timescaledb/blob/2.17.2/src/bgw/scheduler.c#L305-L357)。
+- 删除与结束写入的取锁顺序见 [job.c:686–731](https://github.com/timescale/timescaledb/blob/2.17.2/src/bgw/job.c#L686-L731)、[job_stat.c:45–66](https://github.com/timescale/timescaledb/blob/2.17.2/src/bgw/job_stat.c#L45-L66)、[job_stat.c:111–119](https://github.com/timescale/timescaledb/blob/2.17.2/src/bgw/job_stat.c#L111-L119) 和 [job_stat.c:658–679](https://github.com/timescale/timescaledb/blob/2.17.2/src/bgw/job_stat.c#L658-L679)。
 
 任一步失败，当前会话先 ROLLBACK，按安排重跑整个脚本，不延长锁等待。
-T1 已提交后作业保持暂停，T2/T3 失败不会自动恢复刷新；T3 已提交则视图
-仍在但策略已移除。重跑会跳过已完成部分并继续。撤销时运行回滚脚本，
-若 T1 已提交而 T3 尚未完成，已有策略仍暂停，须按先前记录的作业 ID
+T1 已提交后作业保持暂停。T3 部分提交时，三个视图仍在，已提交的策略删除
+会保留，剩余策略保持暂停。重跑会跳过已删除的策略并继续。撤销时运行回滚
+脚本，仍存在的暂停策略须按先前记录的作业 ID
 显式 alter_job(job_id, scheduled => true) 恢复调度；仅重复 add policy 不会
 替已有暂停策略重新启用。排空至删除期间不要并行恢复调度或手动 run_job。
 
@@ -112,9 +130,9 @@ T1 已提交后作业保持暂停，T2/T3 失败不会自动恢复刷新；T3 �
   以 pg_stat_activity 判断 Running，且该判断优先于 scheduled=false 的 Paused。
   因此 T2 每次调用 pg_stat_clear_snapshot，不能把暂停等同于已经退出。
 
-CI 连续 5 次重建三视图及刷新策略后立即执行迁移，不停用后台调度器，覆盖
+CI 连续 20 次重建三视图及刷新策略后立即执行迁移，保留后台调度器，覆盖
 策略首次运行与迁移竞争的实际窗口；逐轮断言三视图及三作业消失、其他聚合
-与作业不变。不使用手动 run_job 的咨询锁时序假设；另覆盖 T1、T2、T3 各自提交后中断重跑。
+与作业不变。另覆盖暂停、排空和三个逐视图策略删除事务分别提交后中断重跑。
 集成测试检查旧任务 ID 消失，其他聚合、其策略和分钟行均不变。新库不创建
 旧聚合，init_db.sql 原本就没有这三者，无需新增 DROP 镜像。新建流程仍为
 init_db → migrate_m2 → 后续迁移。本轮仅写测试代码，没有本机执行结果。
