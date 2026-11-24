@@ -29,11 +29,11 @@ Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time
 
 ## 轮次、限速与恢复
 
-启动先立即恢复一轮，其后对齐每个五分钟UTC边界后60秒。探针四个新槽首次看到为ts+7.882至39.454秒，60秒给额外余量；该时刻并不意味着槽已最终定稿，只是采一个当时可见原值。这是15秒轮询下的上界观测，不是固定发布SLA；仍可能有更慢或缺失。轮次若受反压或请求延迟拖过下个槽，串行等当前轮结束后跳到下个未来槽，不补发突发请求。
+启动先立即恢复一轮，其后对齐每个五分钟UTC边界后60秒。探针四个新槽首次看到为ts+7.882至39.454秒，60秒给额外余量；该时刻并不意味着槽已最终定稿，只是采一个当时可见原值。这是15秒轮询下的上界观测，不是固定发布SLA；仍可能有更慢或缺失。轮次若因请求或存储延迟拖过下个到期点，结束后立即启动最新已到期槽；不会先睡到未来槽，也不逐槽补跑过期轮次。HTTP 仍经原 pacer，不补发限速积分。
 
 独立LongShortPacer约4.76/s全局，4个在途worker；每instrument主采两次、候选补采至多两次，合计不超过四次调用，低于官方5请求/2秒/IP+Instrument ID。锁内按实际调用前monotonic重设下一时刻，不发补偿突发；50011/429沿现有RestClient触发本pacer共享2秒退避，这些限流失败本轮不重试；transport/HTTP 5xx/empty和迟发布候选允许下文有界补采一次。实盘探针在首个限流/IP信号立即退出，不运行产品退避后的后续请求。
 
-每轮在请求前与最终INSERT前调用既有database.wait_for_background，实时写入反压时暂停历史工作，不阻塞WS的writer队列。状态通过既有collector:status的long_short块提供：rounds、实际插入版本rows、duplicates（缓存同值跳过及主键重复）、requests、failures、failures_by_reason、last_round_seconds、rate_limits。failures是请求/坏行原因事件的总数，不是唯一symbol数；缺失symbol/metric和原因在实盘报告逐轮列出。
+多空比是实时来源，读取水位、请求和最终 INSERT 均不调用 database.wait_for_background；小批量写入使用独立 pool 事务。真正的 completeness 修复和 mark/index 历史任务仍保留既有后台闸门。状态通过既有collector:status的long_short块提供：rounds、实际插入版本rows、duplicates（缓存同值跳过及主键重复）、requests、failures、failures_by_reason、last_round_seconds、rate_limits。failures是请求/坏行原因事件的总数，不是唯一symbol数；缺失symbol/metric和原因在实盘报告逐轮列出。
 
 空库首次取12个点，标签跨度55分钟（约一小时），289合约两metric最多6936行。重启按索引读已落库水位，正常轮次用内存水位：limit=min(100,max(2,ceil((now-last)/300)+2))，通常3至4个点重叠去重，约1734至2312个接收行；每轮至少有新槽的578个点，旧槽改值还会新增版本；基于已有实盘响应的量估算见下文。新/重新活跃的symbol单独读取水位，停用的symbol清理内存状态。
 
@@ -174,7 +174,7 @@ AAVE 的 04:15 桶在 04:16:02 尚未发布，到下一轮 04:21:02 才取得，
 补采复用同一个 RestClient/LongShortPacer，服从其 429/50011 共享退避。
 两种 metric 每个 instrument 一轮最多四次请求（主采两次、补采两次），即使
 两段相接也低于文档中的每 IP+instrument 5 次/2 秒；没有新增独立限速预算。
-到 next_slot−20 秒停止发起补采，同时取消仍在反压、pacer 或 HTTP 中的补采
+到 next_slot−20 秒停止发起补采，同时取消仍在 pacer 或 HTTP 中的补采
 任务，不留排队请求越过截止点。已完成响应再用同一个 persist 批量路径提交，
 最多使用剩余 20 秒；若提交超时，事务回滚并沿既有 storage 失败路径上报。
 主采本身的行为和期限保持原样。
@@ -201,3 +201,48 @@ null，不新增前端显示或修改系统状态判定。
 无迁移。collector 发布需用户明确批准，在美盘 13:30–21:00 UTC 以外、约每分
 :08–:10 秒重启；当前未部署。若要通过 /status/pipeline 查看新增字段，API 的
 白名单改动也需随正常发布生效，前端无需改动。
+
+
+## 实时通道与超时轮次调度（2026-11-22，代码待 CI 验证，未部署）
+
+本节对应 task-long-short-live.md 提供的 11-21 事故证据；本次没有查询生产
+或 OKX。旧后台闸门在交易写入压力下冻结多空比整轮，而旧 run 在超时后直接
+睡到未来到期点，跳过已到期轮次。现删除本 collector 的所有后台闸门等待，
+不修改共享闸门阈值、交易反压、completeness 或 mark/index 修复代码。
+
+run 记住已启动的槽，只在更新槽已经到期时立即启动；否则等到上次槽 +360 秒，
+醒来再次检查墙钟，避免提前醒来或时钟回拨时重复启动。round 记录实际启动槽，
+用于兜住调度检查和 round 取时之间恰好跨过到期边界的情况。多槽超时只加入
+最新已到期槽，不逐槽补发；既有全局 0.21 秒 pacer、4 并发及每 instrument
+每轮最多四次调用保持不变。
+
+13:35 轮次于 13:41:10 结束时，13:40 槽已于 13:41:00 到期，立即启动。
+round 仍从启动墙钟派生 expected=13:40、catchup_at=13:42:30、stop=13:44:40；
+补采时间已过时 sleep(0)，截止已过则不补采；截止中的 pacer/HTTP 仍会取消，
+已收到的数据仍通过原子批量路径提交。计算器、600 秒期限、receipt<=end
+无前视规则以及 invalidate 均未修改。
+
+long_short_round 日志与 collector:status.long_short 保留原字段，并增加：
+slot（UTC ISO）、start_delay_seconds（实际启动减槽 +60 秒）、round_seconds
+（monotonic 耗时）、overrun（结束墙钟严格晚于下一槽 +60 秒），以及累计
+slots_started_late（启动延迟严格大于 LATE_START_TOLERANCE_SECONDS=5 秒的轮次数，
+忽略正常唤醒抖动；start_delay_seconds 仍保留未经容差处理的原始延迟）。
+last_round_seconds 仍保留。未扩展 API 白名单或修改前端。
+
+测试代码覆盖：永久 paused 的数据库下 289×2 pair 主采及一次补采、两批提交，
+使用 3 秒 timeout（旧代码会在闸门处挂起并超时失败）；11-21 的 13:35→13:40
+虚拟时钟重放；无提前启动、提前醒来及启动时跨边界不重复；迟启动时补采立即
+到期/接近截止/已到截止；诊断值与原日志一致。旧的两项“应暂停多空比”断言
+已改为“不得暂停”。新增 Completeness 真 gate 方法等待测试；保留既有
+test_mark_index_candles.py::test_history_still_waits_for_write_pressure 覆盖
+mark/index 历史仍等待写压力。
+
+本机仅源码阅读、Python AST 语法解析、行长检查和 git diff --check；未运行
+测试、构建、npm/npx、pytest 或 Docker。CI 需运行 test_long_short*.py 及
+相关后台闸门测试。无迁移；collector 部署需用户批准，计划在下一次重启
+（11-23 周一 21:00 UTC 后），本次不执行部署或推送。
+
+
+审查修正：迟启动累计计数加入命名的 5 秒容差。新增参数化测试覆盖 0.05 秒
+抖动不计数、恰好 5 秒不计数、10 秒计数，并断言原始延迟始终保留。
+测试代码已编写，本机未运行测试或构建。

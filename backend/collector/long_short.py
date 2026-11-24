@@ -21,6 +21,7 @@ REQUEST_INTERVAL = 0.21  # ~4.76/s globally; each instrument only has two calls/
 CONCURRENCY = 4
 # Probe first publication at ts+8..40s (2026-11-07); allow extra margin.
 POLL_OFFSET_SECONDS = 60
+LATE_START_TOLERANCE_SECONDS = 5  # Ignore normal wake-up jitter.
 CATCHUP_DELAY_SECONDS = 90
 CATCHUP_STOP_MARGIN_SECONDS = 20
 BASE_PATH = "/api/v5/rubik/stat/contracts/long-short-account-ratio-contract"
@@ -106,8 +107,10 @@ class LongShortCollector:
         self.latest = {}
         self.values = {}  # Last committed ratio per recent slot; empty on restart.
         self.known = set()
+        self.started_slot = None
         self.counts = Counter(
             rounds=0,
+            slots_started_late=0,
             rows=0,
             duplicates=0,
             failures=0,
@@ -118,17 +121,23 @@ class LongShortCollector:
             catchup_still_missing=0,
         )
         self.reasons = Counter()
+        self.last_round = {
+            "slot": None,
+            "start_delay_seconds": None,
+            "round_seconds": 0,
+            "overrun": False,
+        }
 
     def status(self):
         return {
             **self.counts,
+            **self.last_round,
             "failures_by_reason": dict(self.reasons),
             "rate_limits": self.rest.pacer.counts["rate_limits"],
         }
 
-    async def wait_for_live(self):
-        await self.database.wait_for_background()
-
+    # This is a live source: its small pool transactions must not wait on the
+    # trade writer's background latch. Repairs/history retain that latch.
     async def load_latest(self, symbols):
         # Index probes, not a seven-day aggregate scan. Restart recovery needs
         # only persisted source watermarks; normal rounds reuse these in memory.
@@ -180,7 +189,6 @@ class LongShortCollector:
                 values[key] = e.ratio
         inserted = []
         if changed:
-            await self.wait_for_live()
             async with self.database.transaction() as db:
                 inserted = await db.fetch(
                     "INSERT INTO long_short_ratios "
@@ -233,7 +241,16 @@ class LongShortCollector:
     async def round(self):
         started, wall_started = monotonic(), time()
         expected = round_slot(wall_started)
+        self.started_slot = expected
         slot = expected.timestamp()
+        delay = wall_started - (slot + POLL_OFFSET_SECONDS)
+        self.last_round.update(
+            slot=expected.isoformat(),
+            start_delay_seconds=delay,
+            round_seconds=0,
+            overrun=False,
+        )
+        self.counts["slots_started_late"] += int(delay > LATE_START_TOLERANCE_SECONDS)
         catchup_at = started + (
             slot + POLL_OFFSET_SECONDS + CATCHUP_DELAY_SECONDS - wall_started
         )
@@ -248,11 +265,9 @@ class LongShortCollector:
         self.latest = {k: v for k, v in self.latest.items() if k[0] in self.known}
         self.values = {k: v for k, v in self.values.items() if k[1] in self.known}
         try:
-            await self.wait_for_live()
             await self.load_latest(symbols)
 
             async def fetch_pair(symbol, metric, events, catchup):
-                await self.wait_for_live()
                 if catchup and monotonic() >= stop:
                     return
                 limit = self.request_limit(symbol, metric, datetime.now(timezone.utc))
@@ -328,7 +343,7 @@ class LongShortCollector:
             if missing and monotonic() < stop:
                 events = []
                 try:
-                    # Includes live-pressure waits, pacing/backoff and HTTP reads.
+                    # Includes pacing/backoff and HTTP reads.
                     # Cancellation prevents a pacer waiter sending after the cutoff.
                     async with asyncio.timeout_at(stop):
                         await asyncio.sleep(max(0, catchup_at - monotonic()))
@@ -346,19 +361,32 @@ class LongShortCollector:
             self.counts["catchup_recovered"] += len(recovered)
             self.counts["catchup_still_missing"] += len(missing - recovered)
             self.counts["last_round_seconds"] = monotonic() - started
+            self.last_round.update(
+                round_seconds=self.counts["last_round_seconds"],
+                overrun=time() > slot + PERIOD_SECONDS + POLL_OFFSET_SECONDS,
+            )
             log.info("long_short_round", **self.status())
 
     async def run(self):
-        # Join immediately for recovery, then use absolute five-minute slots.
+        # Join the latest due slot on restart. An overrun joins the newer due
+        # slot immediately; sleeping first would skip its live observations.
+        last_slot = None
         while True:
+            now = time()
+            slot = round_slot(now)
+            if last_slot is not None and slot <= last_slot:
+                wake = last_slot.timestamp() + PERIOD_SECONDS + POLL_OFFSET_SECONDS
+                await asyncio.sleep(max(0, wake - now))
+                continue  # Recheck the wall clock; never repeat a started slot.
+            last_slot = slot
             try:
                 await self.round()
             except Exception:
                 self.counts["failures"] += 1
                 self.reasons["storage"] += 1
                 log.exception("long_short_round_failed")
-            now = time()
-            wake = (
-                int((now - POLL_OFFSET_SECONDS) // PERIOD_SECONDS) + 1
-            ) * PERIOD_SECONDS + POLL_OFFSET_SECONDS
-            await asyncio.sleep(max(0, wake - now))
+            finally:
+                # round() samples its own start; the due boundary may have
+                # crossed since the scheduling check immediately above.
+                if self.started_slot is not None:
+                    last_slot = max(last_slot, self.started_slot)
