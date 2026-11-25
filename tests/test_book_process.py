@@ -45,6 +45,9 @@ class FakeRedis:
         self.writes.append(key)
         return True
 
+    async def set_quality(self, symbol, metrics, *, key_prefix="quality:"):
+        await self.set(key_prefix + symbol, json.dumps(metrics), ex=86400)
+
     async def eval(self, script, keys, key, *args):
         if keys == 2:
             claim, value, ttl = args
@@ -392,10 +395,12 @@ async def test_main_runtime_mode_and_symbol_heartbeat(monkeypatch, mode):
     assert (("orderbook", BTC) in quality.last_received) == (mode == "inline")
     if mode == "separate":
         await quality.check_silence(quality.last_received["trade", BTC] + 121)
-        assert all(
-            call.args[0].data_type != "orderbook"
-            for call in database.submit.await_args_list
-        )
+        quality_keys = [key for key in redis.writes if key.startswith("quality:")]
+        assert quality_keys == [f"quality:{BTC}"]
+        issues = [call.args[0] for call in database.submit.await_args_list]
+        assert [(issue.data_type, issue.issue_type) for issue in issues] == [
+            ("trade", "staleness")
+        ]
     assert redis.writes.count(SYMBOLS_KEY) == 2
     assert json.loads(await redis.get(SYMBOLS_KEY))["symbols"] == [BTC]
     status = json.loads(await redis.get("collector:status"))
