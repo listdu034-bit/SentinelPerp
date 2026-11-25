@@ -293,6 +293,33 @@ async def test_cold_loop_stall_forgives_one_slot_debt():
         )
 
 
+async def test_retry_after_full_queue_empties_forgives_no_debt():
+    clock = FakeClock(CLOSE - 24)
+    async with setup(clock, lambda *args: 0.01, full=True, hedge_enabled=False) as (
+        owner,
+        _,
+    ):
+        read = owner.full_rest.http.read
+        starts = []
+
+        async def fail_once(address):
+            starts.append(clock.now)
+            if len(starts) == 1:
+                # The only symbol has left the queue. Let its old slot expire
+                # before the response failure makes the retry ready.
+                await clock.sleep(1.5)
+                raise TimeoutError
+            return await read(address)
+
+        owner.full_rest.http.read = fail_once
+        await clock.run(owner.sweep(CLOSE))
+        await owner.close()
+        assert len(starts) == 2
+        assert owner.counts["rows"] == 1
+        assert owner.counts["forgiven_count"] == 0
+        assert owner.counts["forgiven_seconds"] == 0.0
+
+
 def test_default_settings_and_shared_pacer_guard():
     settings = Settings(_env_file=None)
     assert not settings.book_hedge_enabled and settings.book_hedge_after_seconds == 1

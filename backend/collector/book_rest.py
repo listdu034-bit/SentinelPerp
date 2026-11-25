@@ -571,7 +571,9 @@ class BookRestSampler:
                     )
                     continue
                 try:
-                    await reserve(self.full_rest.pacer, demand_since["full"])
+                    await reserve(
+                        self.full_rest.pacer, demand_since.get("full", loop.time())
+                    )
                 except TimeoutError:
                     break
                 if time() >= close:
@@ -581,7 +583,7 @@ class BookRestSampler:
                 if work or retries["full"]:
                     demand_since["full"] = granted
                 else:
-                    demand_since.pop("full")
+                    demand_since.pop("full", None)
                 token = _PREPAID.set((self.full_rest.pacer, close))
                 try:
                     task = group.create_task(
@@ -625,7 +627,10 @@ class BookRestSampler:
                         # Do not enqueue cold starts behind the limiter. Choose
                         # again after the grant, since the hot edge may have passed.
                         try:
-                            await reserve(self.rest.pacer, demand_since[choice[0]])
+                            await reserve(
+                                self.rest.pacer,
+                                demand_since.get(choice[0], loop.time()),
+                            )
                         except TimeoutError:
                             break
                         if time() >= close:
@@ -639,7 +644,7 @@ class BookRestSampler:
                         if queues[phase] or retries[phase]:
                             demand_since[phase] = granted
                         else:
-                            demand_since.pop(phase)
+                            demand_since.pop(phase, None)
                         token = _PREPAID.set((self.rest.pacer, close))
                         try:
                             task = group.create_task(
