@@ -36,6 +36,7 @@ class BookSymbols:
         self.state = "waiting_symbols"
 
     async def refresh(self):
+        stale = True
         try:
             async with asyncio.timeout(2):
                 raw = await self.redis.connection().get(SYMBOLS_KEY)
@@ -43,22 +44,20 @@ class BookSymbols:
                 payload = json.loads(raw)
                 symbols = set(payload["symbols"])
                 updated_at = float(payload["updated_at"])
-                if symbols != self.symbols:
-                    self.quality.retain_symbols(symbols)
-                    for symbol in symbols:
-                        self.quality.watch("orderbook", symbol)
-                    self.symbols = symbols
-                self.updated_at = updated_at
+                stale = time() - updated_at > SYMBOLS_TTL
+                if not stale or self.updated_at is None:
+                    if symbols != self.symbols:
+                        self.quality.retain_symbols(symbols)
+                        for symbol in symbols:
+                            self.quality.watch("orderbook", symbol)
+                        self.symbols = symbols
+                    self.updated_at = updated_at
         except Exception:
             log.warning("books_symbols_read_failed", exc_info=True)
-            raw = None
+            stale = True
         if self.updated_at is None:
             return
-        state = (
-            "symbols_stale"
-            if not raw or time() - self.updated_at > SYMBOLS_TTL
-            else "ok"
-        )
+        state = "symbols_stale" if stale else "ok"
         if state == "symbols_stale" and self.state != state:
             log.warning("books_symbols_stale", symbols_updated_at=self.updated_at)
         self.state = state
@@ -103,10 +102,8 @@ async def run():
     ):
         log.error(
             "books_start_refused",
-            reason=(
-                "Requires BOOK_SAMPLER_PROCESS=separate "
-                "and ORDERBOOK_REST_ENABLED=true"
-            ),
+            required_mode="BOOK_SAMPLER_PROCESS=separate",
+            required_source="ORDERBOOK_REST_ENABLED=true",
         )
         raise SystemExit(1)
 
