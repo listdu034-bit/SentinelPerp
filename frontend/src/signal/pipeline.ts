@@ -65,13 +65,10 @@ export function statusPresentation(status:string,source?:SourceKey) {
 }
 export const finalLag=(data:PipelineStatus,now:number)=>data.latest_final_minute===null?null:(now-Date.parse(data.latest_final_minute))/60000;
 export const lagLevel=(lag:number|null):HealthLevel=>lag===null||lag>15?'bad':lag>10?'warn':'ok';
-export const booksHeartbeatAge=(data:PipelineStatus,now:number)=>{
-  const age=data.collector?.book_process?.heartbeat_age_seconds;
-  return finiteNumber(age)?age+Math.max(0,(now-Date.parse(data.time))/1000):null;
-};
-export const booksHeartbeatMissing=(data:PipelineStatus,now:number)=>{
-  const age=booksHeartbeatAge(data,now);
-  return data.collector?.book_process?.mode==='separate'&&(age===null||age>30);
+export const booksHeartbeatLevel=(process?:BookProcess|null):HealthLevel=>{
+  if(process?.mode!=='separate')return 'ok';
+  const age=process.heartbeat_age_seconds;
+  return !finiteNumber(age)||age>120?'bad':age>30?'warn':'ok';
 };
 export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level:HealthLevel;reasons:string[]} {
   if(!data)return {level:'warn',reasons:['统计暂不可用']};
@@ -80,7 +77,8 @@ export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level
   const heartbeat=collector?.heartbeat_age_seconds;
   const heartbeatAge=finiteNumber(heartbeat)?heartbeat:null;
   if(heartbeatAge===null||heartbeatAge>120)bad.push('采集器无心跳');else if(heartbeatAge>30)warn.push('采集器心跳超过 30 秒');
-  if(booksHeartbeatMissing(data,now))bad.push('盘口进程无心跳');
+  const booksHeartbeat=booksHeartbeatLevel(collector?.book_process);
+  if(booksHeartbeat==='bad')bad.push('盘口进程无心跳');else if(booksHeartbeat==='warn')warn.push('盘口进程心跳超过 30 秒');
   const lag=finalLag(data,now);
   if(lag===null)bad.push('最近 30 分钟没有最终分钟');else if(lag>15)bad.push('最终分钟落后超过 15 分钟');else if(lag>10)warn.push('最终分钟落后超过 10 分钟');
   if(collector?.write?.paused===true)bad.push('采集写入已暂停');

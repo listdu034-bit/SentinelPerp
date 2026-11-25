@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { SystemStatusResponse } from '../types';
 import { bytes, clockTime, shortTime } from '../format';
-import { booksHeartbeatAge, booksHeartbeatMissing, healthCell, missingRows, pipelineNumber as n, pipelineSources, sourceNonValid, statusPresentation, statusOrder, storageRowCount, type CollectorLoop, type PipelineStatus, type SourceKey } from './pipeline';
+import { booksHeartbeatLevel, healthCell, missingRows, pipelineNumber as n, pipelineSources, sourceNonValid, statusPresentation, statusOrder, storageRowCount, type CollectorLoop, type PipelineStatus, type SourceKey } from './pipeline';
 
 export const localClock=(value?:string|null)=>value?shortTime(value).slice(6):'—';
 const utcClock=(value:string)=>new Date(value).toISOString().slice(11,16);
@@ -50,8 +50,9 @@ export function CollectorPanel({data,phone}:{data:PipelineStatus;phone:boolean})
   const c=data.collector;
   const books=c?.book_process;
   const separate=books?.mode==='separate';
-  const now=Date.now();
-  const booksDown=booksHeartbeatMissing(data,now);
+  const booksHeartbeat=booksHeartbeatLevel(books);
+  const booksDown=booksHeartbeat==='bad';
+  const booksLate=booksHeartbeat==='warn';
   const streamNames=[['成交','trade'],['盘口','orderbook'],['持仓','open_interest'],['清算','liquidation'],['资金费率','funding'],['K 线','candle']];
   const duration=(value:number|null|undefined,digits=1)=>value==null?'—':n(value,digits)+'s';
   const kv=(label:string,value:ReactNode,note='',className='')=><div className="st-kv" key={label}><dt>{label}</dt><dd className={className}>{value}{note&&<small>{note}</small>}</dd></div>;
@@ -73,7 +74,7 @@ export function CollectorPanel({data,phone}:{data:PipelineStatus;phone:boolean})
         {kv('漏分钟',n(c.book_rest?.minutes_missed),'累计')}
         {kv('截止未到达',n(c.book_rest?.not_reached),'累计')}
         {kv('限频',n(c.book_rest?.rate_limits),'累计')}
-        {kv('进程',booksDown?'盘口进程无心跳':separate?`独立进程 · 心跳 ${duration(booksHeartbeatAge(data,now),0)}`:'采集器内','',booksDown?'st-bad':'')}
+        {kv('进程',booksDown?'盘口进程无心跳':separate?`独立进程 · 心跳 ${duration(books?.heartbeat_age_seconds,0)}`:'采集器内','',booksDown?'st-bad':booksLate?'st-warn':'')}
         {separate&&loopRows(books?.loop)}
         {kv('免除欠账',`${n(c.book_rest?.forgiven_count)} 次 / ${n(c.book_rest?.forgiven_seconds,2)} s`,'累计')}
         {books?.symbols_state==='waiting_symbols'&&kv('合约列表','等待合约列表','','st-warn')}
@@ -87,8 +88,9 @@ export function CollectorPanel({data,phone}:{data:PipelineStatus;phone:boolean})
   </>;
   const healthy=c!==null&&c.heartbeat_age_seconds!==null&&c.heartbeat_age_seconds<=120;
   const paused=c?.write?.paused;
-  const word=!healthy?'无心跳':booksDown?'盘口进程无心跳':paused==null?'未评估':paused?'异常':c!.heartbeat_age_seconds!>30?'注意':'正常';
-  if(phone)return <details className="sg-panel st-panel st-collector"><summary><h2>采集器</h2><span className={!healthy||booksDown||paused===true?'st-bad':paused==null||c!.heartbeat_age_seconds!>30?'st-warn':'st-ok'} title={c?`采集写入 ${c.write?.paused==null?'—':c.write.paused?'已暂停':'未暂停'} · 队列 ${n(c.write?.queue_size)}/${n(c.write?.queue_capacity)}`:undefined}><small className="st-summary-write">{paused==null?'—':paused?'已暂停':'未暂停'} · </small>● {word} ▾</span></summary>{body}</details>;
+  const late=booksLate||(c?.heartbeat_age_seconds??0)>30;
+  const word=!healthy?'无心跳':booksDown?'盘口进程无心跳':paused?'异常':booksLate?'注意':paused==null?'未评估':late?'注意':'正常';
+  if(phone)return <details className="sg-panel st-panel st-collector"><summary><h2>采集器</h2><span className={!healthy||booksDown||paused===true?'st-bad':paused==null||late?'st-warn':'st-ok'} title={c?`采集写入 ${c.write?.paused==null?'—':c.write.paused?'已暂停':'未暂停'} · 队列 ${n(c.write?.queue_size)}/${n(c.write?.queue_capacity)}`:undefined}><small className="st-summary-write">{paused==null?'—':paused?'已暂停':'未暂停'} · </small>● {word} ▾</span></summary>{body}</details>;
   return <StatusPanel title="采集器" className="st-collector" meta={c?.heartbeat_age_seconds==null?'心跳 —':`心跳 ${clockTime(new Date(Date.parse(data.time)-c.heartbeat_age_seconds*1000).toISOString())}`}>{body}</StatusPanel>;
 }
 const storageNames:Record<string,string>={trades:'成交',orderbook_snapshots:'盘口快照',market_features_1m:'分钟特征',open_interest:'持仓',candles:'K 线',mark_index_prices:'标记/指数',funding_rates:'资金费率',quality_logs:'质量日志',liquidations:'清算'};

@@ -99,9 +99,11 @@ it('shows inline book sampling with the original collector loop label',async()=>
 it('shows the separate books process heartbeat, loop and cumulative forgiven debt',async()=>{
   data.collector!.book_process=separateBooks;
   Object.assign(data.collector!.book_rest!,{forgiven_count:2,forgiven_seconds:.53});
-  await show();
+  vi.mocked(Date.now).mockReturnValue(Date.parse(fixture.time)+35000);
+  const view=await show();
   const group=screen.getByRole('heading',{name:'盘口 REST（独立进程）'}).parentElement!;
   expect(within(group).getByText('独立进程 · 心跳 3s')).toBeTruthy();
+  expect(view.container.querySelector('.st-verdict')!.getAttribute('title')).not.toContain('盘口进程');
   expect(within(group).getByText('14%')).toBeTruthy();
   expect(within(group).getByText('18 / 47 ms')).toBeTruthy();
   expect(within(group).getByText('2 次 / 0.53 s')).toBeTruthy();
@@ -109,14 +111,31 @@ it('shows the separate books process heartbeat, loop and cumulative forgiven deb
   expect(screen.getByText(/盘口独立进程的累计值从该进程启动起算。/)).toBeTruthy();
 });
 
-it.each([null,31])('flags a separate books heartbeat age of %s in the phone summary',async(age)=>{
+it.each([null,121])('flags a separate books heartbeat age of %s in the phone summary',async(age)=>{
   data.collector!.book_process={...separateBooks,heartbeat_age_seconds:age};
   const view=await show(390);
   const panel=view.container.querySelector<HTMLElement>('.st-collector')!;
   const summary=panel.querySelector('summary')!;
   expect(within(summary).getByText(/盘口进程无心跳/).classList.contains('st-bad')).toBe(true);
+  const verdict=view.container.querySelector('.st-verdict')!;
+  expect(verdict.classList.contains('st-bad')).toBe(true);
+  expect(verdict.getAttribute('title')).toContain('盘口进程无心跳');
   fireEvent.click(summary);
   expect(within(panel).getByText('盘口进程无心跳',{exact:true}).classList.contains('st-bad')).toBe(true);
+});
+
+it('warns at 35 seconds in the books row, phone summary and verdict',async()=>{
+  data.collector!.book_process={...separateBooks,heartbeat_age_seconds:35};
+  const view=await show(390);
+  const panel=view.container.querySelector<HTMLElement>('.st-collector')!;
+  const summary=panel.querySelector('summary')!;
+  expect(within(summary).getByText(/注意/).classList.contains('st-warn')).toBe(true);
+  fireEvent.click(summary);
+  expect(within(panel).getByText('独立进程 · 心跳 35s').classList.contains('st-warn')).toBe(true);
+  const verdict=view.container.querySelector('.st-verdict')!;
+  expect(verdict.classList.contains('st-warn')).toBe(true);
+  expect(verdict.getAttribute('title')).toContain('盘口进程心跳超过 30 秒');
+  expect(verdict.getAttribute('title')).not.toContain('盘口进程无心跳');
 });
 
 it('warns when the separate process is waiting for symbols and ownership',async()=>{
