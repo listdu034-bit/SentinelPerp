@@ -93,7 +93,7 @@ it('shows inline book sampling with the original collector loop label',async()=>
   await show();
   expect(screen.getByRole('heading',{name:'盘口 REST（收盘前快照）'})).toBeTruthy();
   expect(screen.getByText('采集器内')).toBeTruthy();
-  expect(screen.getByRole('heading',{name:'事件循环',exact:true})).toBeTruthy();
+  expect(screen.getByRole('heading',{name:/^事件循环$/})).toBeTruthy();
 });
 
 it('shows the separate books process heartbeat, loop and cumulative forgiven debt',async()=>{
