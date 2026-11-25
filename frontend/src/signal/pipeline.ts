@@ -13,11 +13,24 @@ export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','NOT_COLLECT
 export type SourceKey=typeof pipelineSources[number]['key'];
 export interface PipelineMinute {time:string;rows:number;non_valid:Record<SourceKey,number>}
 export interface PipelineHour {hour:string;rows:number|null;expected_rows:number|null;provisional:number|null;non_valid:Record<SourceKey,number>|null}
+export interface CollectorLoop {
+  process_cpu_percent:number|null;
+  lag_p95_seconds:number|null;
+  lag_max_seconds:number|null;
+}
+export interface BookProcess {
+  mode:'inline'|'separate';
+  heartbeat_age_seconds:number|null;
+  owner:boolean|null;
+  symbols_state:'ok'|'waiting_symbols'|'symbols_stale'|null;
+  loop:CollectorLoop|null;
+}
 export interface PipelineCollector {
   heartbeat_age_seconds:number|null;instruments:number|null;streams:Record<string,number|null>|null;
   write:{paused:boolean|null;pause_count:number|null;queue_size:number|null;queue_capacity:number|null;pending_writes:number|null}|null;
-  loop:{process_cpu_percent:number|null;lag_p95_seconds:number|null;lag_max_seconds:number|null}|null;
-  book_rest:{last_sweep_seconds:number|null;minutes_missed:number|null;not_reached:number|null;rate_limits:number|null;failures:number|null}|null;
+  loop:CollectorLoop|null;
+  book_process?:BookProcess|null;
+  book_rest:{last_sweep_seconds:number|null;minutes_missed:number|null;not_reached:number|null;rate_limits:number|null;failures:number|null;forgiven_count?:number|null;forgiven_seconds?:number|null}|null;
   mark_index:{last_pass_seconds:number|null;skipped_slots:number|null;late_passes:number|null;failures:number|null}|null;
   long_short:{last_round_seconds:number|null;failures:number|null;rate_limits:number|null}|null;
   completeness:{missing_candle_minutes_recent:number|null;trade_repair_failures:number|null}|null;
@@ -52,6 +65,14 @@ export function statusPresentation(status:string,source?:SourceKey) {
 }
 export const finalLag=(data:PipelineStatus,now:number)=>data.latest_final_minute===null?null:(now-Date.parse(data.latest_final_minute))/60000;
 export const lagLevel=(lag:number|null):HealthLevel=>lag===null||lag>15?'bad':lag>10?'warn':'ok';
+export const booksHeartbeatAge=(data:PipelineStatus,now:number)=>{
+  const age=data.collector?.book_process?.heartbeat_age_seconds;
+  return finiteNumber(age)?age+Math.max(0,(now-Date.parse(data.time))/1000):null;
+};
+export const booksHeartbeatMissing=(data:PipelineStatus,now:number)=>{
+  const age=booksHeartbeatAge(data,now);
+  return data.collector?.book_process?.mode==='separate'&&(age===null||age>30);
+};
 export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level:HealthLevel;reasons:string[]} {
   if(!data)return {level:'warn',reasons:['统计暂不可用']};
   const bad:string[]=[],warn:string[]=[];
@@ -59,6 +80,7 @@ export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level
   const heartbeat=collector?.heartbeat_age_seconds;
   const heartbeatAge=finiteNumber(heartbeat)?heartbeat:null;
   if(heartbeatAge===null||heartbeatAge>120)bad.push('采集器无心跳');else if(heartbeatAge>30)warn.push('采集器心跳超过 30 秒');
+  if(booksHeartbeatMissing(data,now))bad.push('盘口进程无心跳');
   const lag=finalLag(data,now);
   if(lag===null)bad.push('最近 30 分钟没有最终分钟');else if(lag>15)bad.push('最终分钟落后超过 15 分钟');else if(lag>10)warn.push('最终分钟落后超过 10 分钟');
   if(collector?.write?.paused===true)bad.push('采集写入已暂停');

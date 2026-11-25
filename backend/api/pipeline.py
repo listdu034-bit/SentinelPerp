@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from backend.api.schemas import (
+    BookProcess,
     PipelineCollector,
     PipelineHour,
     PipelineMinute,
@@ -15,7 +16,7 @@ from backend.api.schemas import (
 
 MINUTE = timedelta(minutes=1)
 HOUR = timedelta(hours=1)
-CACHE_KEY = "api:status:pipeline:v1"
+CACHE_KEY = "api:status:pipeline:v2"
 BUILD_SECONDS = 4
 SOURCES = {
     "trade": ("trade_status", {"VALID", "ZERO"}),
@@ -70,27 +71,74 @@ def selected_fields(state, key, fields):
     return {field: value.get(field) for field in fields}
 
 
-def collector_snapshot(state, ttl):
-    """Missing groups/fields stay unknown, including legacy collector payloads."""
+def heartbeat_age(ttl):
+    return max(0, 120 - ttl / 1000) if ttl >= 0 else None
+
+
+def loop_snapshot(state):
     loop = state.get("loop_health") or {}
     lag = loop.get("loop_lag") or {}
+    return {
+        "process_cpu_percent": loop.get("process_cpu_percent"),
+        "lag_p95_seconds": lag.get("p95_seconds"),
+        "lag_max_seconds": lag.get("max_seconds"),
+    }
+
+
+async def read_book_status(redis, state):
+    # An explicit inline heartbeat wins during rollback and while books waits
+    # for the inline collector to release ownership.
+    if state.get("book_sampler_process") != "inline":
+        key = "collector:books:status"
+        value = await redis.get(key)
+        if value:
+            ttl = await redis.pttl(key)
+            if ttl != -2:
+                return json.loads(value), ttl
+    return None, -2
+
+
+def book_status_source(state, books, ttl, collector_ttl=-2):
+    mode = state.get("book_sampler_process")
+    if mode == "separate" or (mode is None and books is not None):
+        return books or {}, BookProcess(
+            mode="separate",
+            heartbeat_age_seconds=heartbeat_age(ttl),
+            owner=books.get("owner") if books is not None else None,
+            symbols_state=books.get("symbols_state") if books is not None else None,
+            loop=loop_snapshot(books) if books is not None else None,
+        )
+    return state, BookProcess(
+        mode="inline",
+        heartbeat_age_seconds=heartbeat_age(collector_ttl),
+        owner=state.get("owner"),
+        loop=loop_snapshot(state) if state.get("loop_health") else None,
+    )
+
+
+def collector_snapshot(state, ttl, books=None, books_ttl=-2):
+    """Missing groups/fields stay unknown, including legacy collector payloads."""
+    book_state, book_process = book_status_source(state, books, books_ttl, ttl)
+    streams = state.get("last_message")
+    if book_process.mode == "separate":
+        streams = {
+            **(streams or {}),
+            "orderbook": (book_state.get("last_message") or {}).get("orderbook"),
+        }
     return PipelineCollector(
         collection_modes=state.get("collection_modes"),
-        heartbeat_age_seconds=max(0, 120 - ttl / 1000) if ttl >= 0 else None,
+        heartbeat_age_seconds=heartbeat_age(ttl),
         instruments=state.get("instruments"),
-        streams=state.get("last_message"),
+        streams=streams,
         write=selected_fields(
             state,
             "write_backpressure",
             ("paused", "pause_count", "queue_size", "queue_capacity", "pending_writes"),
         ),
-        loop={
-            "process_cpu_percent": loop.get("process_cpu_percent"),
-            "lag_p95_seconds": lag.get("p95_seconds"),
-            "lag_max_seconds": lag.get("max_seconds"),
-        },
+        loop=loop_snapshot(state),
+        book_process=book_process,
         book_rest=selected_fields(
-            state,
+            book_state,
             "book_rest",
             (
                 "last_sweep_seconds",
@@ -98,6 +146,8 @@ def collector_snapshot(state, ttl):
                 "not_reached",
                 "rate_limits",
                 "failures",
+                "forgiven_count",
+                "forgiven_seconds",
             ),
         ),
         mark_index=selected_fields(
@@ -268,14 +318,15 @@ async def pipeline_status(db, redis, now=None):
             if cached:
                 return PipelineStatusResponse.model_validate_json(cached)
             try:
-                state = await redis.get("collector:status")
-                if state:
-                    ttl = await redis.pttl("collector:status")
-                    if ttl != -2:
-                        result.collector = collector_snapshot(json.loads(state), ttl)
-                        instruments = result.collector.instruments
-                        if instruments is not None and instruments > 0:
-                            result.expected_symbols = instruments
+                raw = await redis.get("collector:status")
+                ttl = await redis.pttl("collector:status") if raw else -2
+                state = json.loads(raw) if ttl != -2 else {}
+                books, books_ttl = await read_book_status(redis, state)
+                if ttl != -2 or books is not None:
+                    result.collector = collector_snapshot(state, ttl, books, books_ttl)
+                    instruments = result.collector.instruments
+                    if instruments is not None and instruments > 0:
+                        result.expected_symbols = instruments
             except TimeoutError:
                 result.degraded = True
             try:

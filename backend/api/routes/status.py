@@ -7,10 +7,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
 from backend.api.dependencies import get_db, get_redis
-from backend.api.pipeline import pipeline_status
+from backend.api.pipeline import book_status_source, pipeline_status, read_book_status
 from backend.api.schemas import PipelineStatusResponse, SystemStatusResponse
 
 router = APIRouter()
+STATUS_CACHE_KEY = "api:status:v3"
 TABLES = (
     "trades",
     "candles",
@@ -36,17 +37,23 @@ async def system_status(db, redis):
     )
     try:
         async with asyncio.timeout(1.5):
-            cached = await redis.get("api:status:v2")
+            cached = await redis.get(STATUS_CACHE_KEY)
             if cached:
                 return SystemStatusResponse.model_validate_json(cached)
             collector = await redis.get("collector:status")
-            if collector:
-                state = json.loads(collector)
+            state = json.loads(collector) if collector else {}
+            books, books_ttl = await read_book_status(redis, state)
+            if collector or books is not None:
+                source, process = book_status_source(state, books, books_ttl)
                 result.collector = {
-                    "source": state.get("orderbook_source"),
-                    "last_message": state.get("last_message", {}).get("orderbook"),
-                    **state.get("book_rest", {}),
+                    "source": "rest-separate"
+                    if process.mode == "separate"
+                    else state.get("orderbook_source"),
+                    "last_message": (source.get("last_message") or {}).get("orderbook"),
+                    **(source.get("book_rest") or {}),
                 }
+                if books is not None or "book_sampler_process" in state:
+                    result.collector["book_process"] = process.model_dump()
             rows = await db.fetch(
                 "WITH relations AS ("
                 "SELECT hypertable_name AS name, "
@@ -79,7 +86,7 @@ async def system_status(db, redis):
                 "keys": await redis.dbsize(),
                 "used_memory": memory["used_memory"],
             }
-            await redis.set("api:status:v2", result.model_dump_json(), ex=30)
+            await redis.set(STATUS_CACHE_KEY, result.model_dump_json(), ex=30)
     except TimeoutError:
         result.database["degraded"] = True
     return result

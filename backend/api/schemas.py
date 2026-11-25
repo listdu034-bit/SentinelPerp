@@ -103,6 +103,20 @@ class PipelineHour(BaseModel):
     non_valid: dict[str, int] | None = None
 
 
+class BookProcessLoop(BaseModel):
+    process_cpu_percent: float | None = None
+    lag_p95_seconds: float | None = None
+    lag_max_seconds: float | None = None
+
+
+class BookProcess(BaseModel):
+    mode: Literal["inline", "separate"]
+    heartbeat_age_seconds: float | None = None
+    owner: bool | None = None
+    symbols_state: Literal["ok", "waiting_symbols", "symbols_stale"] | None = None
+    loop: BookProcessLoop | None = None
+
+
 class PipelineCollector(BaseModel):
     collection_modes: dict | None = None
     heartbeat_age_seconds: float | None = None
@@ -111,6 +125,7 @@ class PipelineCollector(BaseModel):
     write: dict[str, int | float | bool | None] | None = None
     loop: dict[str, float | None] | None = None
     book_rest: dict[str, int | float | None] | None = None
+    book_process: BookProcess | None = None
     mark_index: dict[str, int | float | None] | None = None
     long_short: dict[str, int | float | None] | None = None
     completeness: dict[str, int | float | None] | None = None
