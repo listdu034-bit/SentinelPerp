@@ -7,9 +7,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from cryptofeed.defines import L2_BOOK
+from pydantic import ValidationError
 from test_book_rest import BTC, CLOSE, FakeClock, book, sampler
 
 from backend.collector import books, main
+from backend.collector.book_rest import CLAIM_LEAD_SECONDS, COLD_LEAD_SECONDS, HOT_COUNT
 from backend.collector.book_runtime import (
     OWNER_KEY,
     SYMBOLS_KEY,
@@ -173,20 +175,14 @@ async def test_quality_cache_prefix(mode, rest_enabled, prefix):
     assert json.loads(await redis.client.get(prefix + BTC)) == {"received": 1}
 
 
-@pytest.mark.parametrize(
-    ("mode", "rest_enabled"), [("inline", True), ("separate", False)]
-)
-async def test_books_refuses_invalid_mode_before_connecting(
-    monkeypatch, mode, rest_enabled
-):
+async def test_books_refuses_inline_mode_before_connecting(monkeypatch):
     monkeypatch.setattr(books, "configure_logging", Mock())
     monkeypatch.setattr(
         books,
         "get_settings",
         lambda: Settings(
             _env_file=None,
-            book_sampler_process=mode,
-            orderbook_rest_enabled=rest_enabled,
+            book_sampler_process="inline",
         ),
     )
     redis = Mock()
@@ -195,6 +191,61 @@ async def test_books_refuses_invalid_mode_before_connecting(
         await books.run()
     assert exit_info.value.code == 1
     redis.assert_not_called()
+
+
+@pytest.mark.parametrize("entry_point", [main, books])
+async def test_separate_requires_rest_books_before_connecting(monkeypatch, entry_point):
+    monkeypatch.setenv("BOOK_SAMPLER_PROCESS", "separate")
+    monkeypatch.setenv("ORDERBOOK_REST_ENABLED", "false")
+    monkeypatch.setattr(entry_point, "get_settings", lambda: Settings(_env_file=None))
+    redis = Mock()
+    monkeypatch.setattr(entry_point, "RedisClient", redis)
+    with pytest.raises(
+        ValidationError,
+        match="BOOK_SAMPLER_PROCESS=separate requires ORDERBOOK_REST_ENABLED=true",
+    ):
+        await entry_point.run()
+    redis.assert_not_called()
+
+
+@pytest.mark.parametrize("claim_seconds", [0.5, CLAIM_LEAD_SECONDS + 0.5])
+async def test_claim_latency_preserves_cold_schedule_or_starts_immediately(
+    claim_seconds,
+):
+    cold_at = CLOSE - COLD_LEAD_SECONDS
+    claim_at = cold_at - CLAIM_LEAD_SECONDS
+    clock = FakeClock(claim_at - 1)
+    first_request = asyncio.Event()
+    starts = []
+
+    async def get(path):
+        starts.append(clock.now)
+        first_request.set()
+        return [book()]
+
+    async def claim(close):
+        assert close == CLOSE
+        assert clock.now == pytest.approx(claim_at, abs=0.001, rel=0)
+        await clock.sleep(claim_seconds)
+        return True
+
+    owner = sampler([f"TEST{i}-USDT-SWAP" for i in range(HOT_COUNT + 1)], get)
+
+    async def scenario():
+        task = asyncio.create_task(owner.run(before_sweep=claim))
+        try:
+            async with asyncio.timeout(5):
+                await first_request.wait()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await owner.close()
+
+    await clock.run(scenario())
+    assert starts[0] == pytest.approx(
+        max(cold_at, claim_at + claim_seconds), abs=0.001, rel=0
+    )
+    assert owner.counts["minutes_missed"] == 0
 
 
 async def test_publisher_failure_future_preserves_commit_gate_and_releases_slot():
@@ -290,15 +341,12 @@ def mock_okx_ws(monkeypatch, symbols):
     return feed_factory
 
 
-@pytest.mark.parametrize(
-    ("mode", "rest_enabled"),
-    [("inline", True), ("separate", True), ("separate", False)],
-)
-async def test_main_runtime_mode_and_symbol_heartbeat(monkeypatch, mode, rest_enabled):
+@pytest.mark.parametrize("mode", ["inline", "separate"])
+async def test_main_runtime_mode_and_symbol_heartbeat(monkeypatch, mode):
     settings = Settings(
         _env_file=None,
         book_sampler_process=mode,
-        orderbook_rest_enabled=rest_enabled,
+        orderbook_rest_enabled=True,
         long_short_enabled=False,
         mark_index_candles_enabled=False,
     )

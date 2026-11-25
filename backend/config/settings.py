@@ -155,6 +155,14 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def validate_book_sampler_process(self) -> "Settings":
+        if self.book_sampler_process == "separate" and not self.orderbook_rest_enabled:
+            raise ValueError(
+                "BOOK_SAMPLER_PROCESS=separate requires ORDERBOOK_REST_ENABLED=true"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_limits(self) -> "Settings":
         """Reject contradictory pool and buffer limits at startup."""
         if self.m2_scheduler_enabled and self.db_pool_size < 3:

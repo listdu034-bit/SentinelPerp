@@ -28,6 +28,7 @@ log = structlog.get_logger(__name__)
 # Cooldown resets both schedules to its end; no pre-cooldown debt is repaid.
 # Full uses the same rule at 1.1s/slot. Cold/hot windows remain 24s/2.5s.
 COLD_LEAD_SECONDS = 24
+CLAIM_LEAD_SECONDS = 2
 HOT_LEAD_SECONDS = 2.5
 HOT_COUNT = 20
 RESPONSE_GRACE_SECONDS = 5
@@ -689,13 +690,20 @@ class BookRestSampler:
         # Startup inside the cold window joins the upcoming close immediately.
         close = (int(time()) // 60 + 1) * 60
         while True:
-            await asyncio.sleep(max(0, close - COLD_LEAD_SECONDS - time()))
+            cold_at = close - COLD_LEAD_SECONDS
+            claimed = True
+            if before_sweep is not None:
+                await asyncio.sleep(max(0, cold_at - CLAIM_LEAD_SECONDS - time()))
+                claimed = time() < close and await before_sweep(close)
+            delay = cold_at - time()
+            if before_sweep is None or delay > 0:
+                await asyncio.sleep(max(0, delay))
             now = time()
             if now >= close:
                 missed = int((now - close) // 60) + 1
                 self.counts["minutes_missed"] += missed
                 close += missed * 60
                 continue
-            if before_sweep is None or (await before_sweep(close) and time() < close):
+            if claimed:
                 await self.sweep(close)
             close += 60

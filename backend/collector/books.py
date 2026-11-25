@@ -96,14 +96,10 @@ async def heartbeat(redis, sampler, publisher, diagnostics, owner, symbols):
 async def run():
     settings = get_settings()
     configure_logging(settings.log_level)
-    if (
-        settings.book_sampler_process != "separate"
-        or not settings.orderbook_rest_enabled
-    ):
+    if settings.book_sampler_process != "separate":
         log.error(
             "books_start_refused",
             required_mode="BOOK_SAMPLER_PROCESS=separate",
-            required_source="ORDERBOOK_REST_ENABLED=true",
         )
         raise SystemExit(1)
 
