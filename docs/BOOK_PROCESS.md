@@ -11,13 +11,21 @@
 | `collector:status` | Main collector heartbeat with the configured mode and main event-loop measurements. An explicit inline heartbeat takes precedence over a leftover books heartbeat. |
 | `quality:orderbook:{symbol}` | Separate orderbook quality counters. The existing `quality:{symbol}` counters remain on the main collector. |
 
-## Deploy after the US close
+## First deploy from the pre-lease image
 
-1. Build and deploy the updated main collector first with `BOOK_SAMPLER_PROCESS=inline`. Confirm its heartbeat reports ownership before staging the books service. The pre-change image cannot participate in the lease.
-2. Set `BOOK_SAMPLER_PROCESS=separate` in the deployment's `.env`, then start only the new service with `docker compose --profile books up -d books`. The profile leaves it out of a plain `docker compose up -d`. While the upgraded inline collector owns the lease, books reports the holder and waits.
-3. Recreate the main collector with `docker compose up -d backend`. It releases ownership on shutdown. Books takes over on its next five-second check, or after the 30-second lease expires following an unclean stop. A handoff can skip one sweep.
-4. Deploy the updated API and frontend. Check that the books heartbeat reports ownership and a fresh symbol list, and that sweep coverage and deadline misses match expectations.
+After the US close, with the new images ready and a rollback tag for the current image (`043baaa`):
+
+1. Set `BOOK_SAMPLER_PROCESS=separate` in the deployment's `.env`.
+2. Recreate the main collector once with the new image using `docker compose up -d backend`. Compose stops the old inline collector first. The upgraded collector in separate mode leaves sampling to the books service.
+3. Immediately run `docker compose --profile books up -d books`. The profile keeps books out of a plain `docker compose up -d`.
+
+The old process has stopped before books starts, so there is no overlap. Any missed sweeps are limited to the restart and startup window. Deploy the updated API and frontend, then confirm books reports ownership and fresh symbols and check sweep coverage and deadline misses.
+
+## Switch between upgraded images
+
+To move from upgraded inline to separate, set `BOOK_SAMPLER_PROCESS=separate` and start `docker compose --profile books up -d books` while the upgraded inline collector still holds the lease. Recreate the main collector with `docker compose up -d backend`. Books takes over on its next five-second check after release or after the 30-second lease expires following an unclean stop. The per-close claim prevents a repeat sweep during the handoff.
 
 ## Roll back
 
-Set `BOOK_SAMPLER_PROCESS=inline` and stop the separate service with `docker compose --profile books stop books`. Recreate the main collector with `docker compose up -d backend`. It resumes once it owns the lease. The updated API reads the inline heartbeat immediately after it is published and the 30-second response cache refreshes. Keep the upgraded inline image through the handoff before any image rollback.
+- **Upgraded inline image.** Set `BOOK_SAMPLER_PROCESS=inline`, stop books with `docker compose --profile books stop books`, then recreate the main collector with `docker compose up -d backend`. Inline sampling resumes once the collector acquires the lease.
+- **Pre-change rollback tag.** Stop books first with `docker compose --profile books stop books` because the old image ignores the lease. Then recreate `backend` from the rollback tag with `BOOK_SAMPLER_PROCESS` unset or set to `inline`.
