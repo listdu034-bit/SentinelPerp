@@ -30,6 +30,17 @@ const hasStatus = /path\s*=\s*["']\/status["']/.test(appSource);
 const [pipelineFixture, unavailablePipeline, storageFixture, partialPipeline] = hasStatus
   ? await Promise.all([load('pipeline'), load('pipeline-unavailable'), load('status-storage'), load('pipeline-partial')])
   : [null, null, null, null];
+const separateBooksPipeline = pipelineFixture && {
+  ...pipelineFixture,
+  collector: {
+    ...pipelineFixture.collector,
+    book_rest: { ...pipelineFixture.collector.book_rest, forgiven_count: 2, forgiven_seconds: 0.53 },
+    book_process: {
+      mode: 'separate', heartbeat_age_seconds: 3, owner: true, symbols_state: 'ok',
+      loop: { process_cpu_percent: 14, lag_p95_seconds: 0.018, lag_max_seconds: 0.047 },
+    },
+  },
+};
 const hasQuality = /path\s*=\s*["']\/quality["']/.test(appSource);
 const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
   ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
@@ -267,6 +278,7 @@ try {
           const referer = new URL(request.headers().referer || origin);
           if (referer.pathname === '/quality') return reply(qualityPipeline);
           const scenario = referer.searchParams.get('scenario');
+          if (scenario === 'separate-books') return reply(separateBooksPipeline);
           return reply(scenario === 'unavailable' ? unavailablePipeline : scenario === 'partial' ? partialPipeline : pipelineFixture);
         }
         if (path === '/api/v1/status') return reply(
@@ -411,6 +423,14 @@ try {
           return style.display === 'none' || (style.whiteSpace === 'nowrap' && !!label.title);
         }));
         if (!sourceLayout || await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Status source layout overflow');
+        evidence.stage = 'status-separate-books';
+        await page.goto(origin + '/status?scenario=separate-books', { waitUntil: 'domcontentloaded' });
+        if (width < 700) await page.locator('details.st-collector').evaluate(element => { element.open = true; });
+        await page.locator('.st-collector').getByRole('heading', { name: '盘口 REST（独立进程）' }).waitFor();
+        await paint(page);
+        const booksScreenshot = `${screenshotDir}/status-separate-books-${width}.png`;
+        await page.screenshot({ path: booksScreenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'status', width, scenario: 'separate-books', screenshot: booksScreenshot });
         evidence.stage = 'status-partial';
         await page.goto(origin + '/status?scenario=partial', { waitUntil: 'domcontentloaded' });
         await page.locator('.st-heat-cell.st-cell-unknown').filter({ hasText: '—' }).first().waitFor();

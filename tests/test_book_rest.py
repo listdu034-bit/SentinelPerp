@@ -224,6 +224,8 @@ async def test_quality_uses_exchange_time_and_minute_silence_threshold():
 
 
 async def test_writer_durability_before_latest_and_status():
+    from backend.collector.book_runtime import BookPublisher
+
     owner = sampler((BTC,))
     with patch("backend.collector.book_rest.time", return_value=CLOSE - 1):
         await owner.sweep(CLOSE)
@@ -233,21 +235,21 @@ async def test_writer_durability_before_latest_and_status():
     db = SimpleNamespace(
         submit_book=AsyncMock(return_value=durable), book_queue=asyncio.Queue(578)
     )
-    wrapper = CryptofeedWrapper(
-        Settings(_env_file=None),
+    publisher = BookPublisher(
         db,
         redis,
-        SimpleNamespace(),
         SimpleNamespace(check=AsyncMock()),
+        {},
+        asyncio.get_running_loop().create_future(),
     )
-    task = asyncio.create_task(wrapper.publish_rest_book(event))
+    task = asyncio.create_task(publisher.publish_rest_book(event))
     await asyncio.sleep(0)
     redis.set_latest.assert_not_awaited()
     durable.set_result(None)
     await task
-    await asyncio.gather(*wrapper.writes)
+    await publisher.close()
     redis.set_latest.assert_awaited_once_with("orderbook", event)
-    assert wrapper.last_message["orderbook"] == CLOSE - 1
+    assert publisher.last_message["orderbook"] == CLOSE - 1
 
 
 async def test_priority_refresh_is_hourly_and_retains_on_failure():
@@ -341,6 +343,7 @@ async def test_status_exposes_sampler_state_without_table_scan():
                         "last_message": {"orderbook": CLOSE + 1},
                     }
                 ),
+                None,
             ]
         ),
         set=AsyncMock(),

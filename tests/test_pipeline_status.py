@@ -132,6 +132,105 @@ async def test_collector_missing_falls_back_to_distinct_window_symbols():
     assert result.collector is None and result.expected_symbols == 1
 
 
+async def test_books_heartbeat_wins_and_keeps_the_main_collector_loop():
+    redis = Redis(
+        {
+            "book_sampler_process": "separate",
+            "book_rest": {"rate_limits": 99},
+            "last_message": {"trade": 6, "orderbook": 7},
+            "loop_health": {"process_cpu_percent": 93},
+        }
+    )
+    redis.values["collector:books:status"] = json.dumps(
+        {
+            "book_rest": {
+                "rate_limits": 0,
+                "forgiven_count": 2,
+                "forgiven_seconds": 0.53,
+            },
+            "last_message": {"orderbook": 8},
+            "loop_health": {
+                "process_cpu_percent": 14,
+                "loop_lag": {"p95_seconds": 0.018},
+            },
+            "owner": True,
+            "symbols_state": "ok",
+        }
+    )
+    redis.pttl.side_effect = lambda key: (
+        117000 if key == "collector:books:status" else 116000
+    )
+    result = await pipeline.pipeline_status(database(), redis, NOW)
+    collector = result.collector
+    assert collector.streams == {"trade": 6, "orderbook": 8}
+    assert collector.book_rest["rate_limits"] == 0
+    assert collector.book_rest["forgiven_count"] == 2
+    assert collector.book_rest["forgiven_seconds"] == 0.53
+    assert collector.loop["process_cpu_percent"] == 93
+    assert collector.book_process.mode == "separate"
+    assert collector.book_process.heartbeat_age_seconds == 3
+    assert collector.book_process.owner
+    assert collector.book_process.symbols_state == "ok"
+    assert collector.book_process.loop.process_cpu_percent == 14
+    assert collector.book_process.loop.lag_p95_seconds == 0.018
+    assert redis.set.call_args.args[0] == "api:status:pipeline:v2"
+
+
+async def test_no_books_heartbeat_only_falls_back_for_inline_and_legacy():
+    state = {
+        "book_rest": {"rate_limits": 12},
+        "last_message": {"orderbook": 7},
+    }
+    for mode in (None, "inline", "separate"):
+        redis = Redis(
+            state if mode is None else {**state, "book_sampler_process": mode}
+        )
+        if mode == "inline":
+            # A departing (or staged) books service can still have a heartbeat.
+            redis.values["collector:books:status"] = json.dumps(
+                {
+                    "book_rest": {"rate_limits": 30},
+                    "last_message": {"orderbook": 9},
+                }
+            )
+        collector = (await pipeline.pipeline_status(database(), redis, NOW)).collector
+        if mode == "separate":
+            assert collector.book_process.mode == "separate"
+            assert collector.book_process.heartbeat_age_seconds is None
+            assert collector.book_rest is collector.streams["orderbook"] is None
+        else:
+            assert collector.book_process.mode == "inline"
+            assert collector.book_rest["rate_limits"] == 12
+            assert collector.streams["orderbook"] == 7
+
+
+async def test_system_status_uses_books_and_versioned_cache():
+    from backend.api.routes.status import system_status
+
+    redis = Redis({"book_sampler_process": "separate"})
+    redis.values["api:status:v2"] = "old shape"
+    redis.values["collector:books:status"] = json.dumps(
+        {
+            "book_rest": {"sweeps": 4},
+            "last_message": {"orderbook": 8},
+            "loop_health": {"process_cpu_percent": 14},
+            "owner": True,
+        }
+    )
+    redis.info = AsyncMock(return_value={"used_memory": 1})
+    redis.dbsize = AsyncMock(return_value=1)
+    db = SimpleNamespace(
+        fetch=AsyncMock(return_value=[]), fetchval=AsyncMock(return_value=2)
+    )
+    result = await system_status(db, redis)
+    assert result.collector["source"] == "rest-separate"
+    assert result.collector["last_message"] == 8
+    assert result.collector["sweeps"] == 4
+    assert result.collector["book_process"]["loop"]["process_cpu_percent"] == 14
+    assert redis.set.call_args.args[0] == "api:status:v3"
+    assert redis.set.call_args.kwargs["ex"] == 30
+
+
 async def test_only_finished_final_hours_are_cached():
     db, redis = database(), Redis({"instruments": 1})
     fetch = db.fetch.side_effect

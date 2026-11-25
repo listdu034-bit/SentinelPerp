@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 candidates = {
+    "tests/test_book_process_integration.py": "test_289_symbols",
     "tests/test_cross_section_integration.py": "test_289_symbols",
     "tests/test_cross_section_status_integration.py": None,
     "tests/test_cvd_invalidation_integration.py": None,

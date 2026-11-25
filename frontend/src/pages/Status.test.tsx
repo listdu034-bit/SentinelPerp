@@ -9,7 +9,7 @@ import MockAdapter from 'axios-mock-adapter';
 import fixture from '../../e2e/fixtures/pipeline.json';
 import storageFixture from '../../e2e/fixtures/status-storage.json';
 import { http } from '../api';
-import type { PipelineStatus } from '../signal/pipeline';
+import type { BookProcess, PipelineStatus } from '../signal/pipeline';
 import Shell from '../signal/Shell';
 import Status from './Status';
 vi.mock('../components/ConnectionStatus',()=>({default:()=> <span>实时</span>}));
@@ -81,6 +81,50 @@ it('keeps null KPI values and collector counters as dashes',async()=>{
   data.collector={heartbeat_age_seconds:null,instruments:null,streams:null,write:null,loop:null,book_rest:null,mark_index:null,long_short:null,completeness:null};
   const view=await show();expect([...view.container.querySelectorAll('.st-kpi>strong')].map(cell=>cell.textContent)).toEqual(['—','—','—','—','—']);
   expect([...view.container.querySelectorAll('.st-collector dd')].some(cell=>cell.textContent==='0')).toBe(false);
+});
+
+const separateBooks:BookProcess={
+  mode:'separate',heartbeat_age_seconds:3,owner:true,symbols_state:'ok',
+  loop:{process_cpu_percent:14,lag_p95_seconds:.018,lag_max_seconds:.047},
+};
+
+it('shows inline book sampling with the original collector loop label',async()=>{
+  data.collector!.book_process={mode:'inline',heartbeat_age_seconds:null,owner:true,symbols_state:null,loop:null};
+  await show();
+  expect(screen.getByRole('heading',{name:'盘口 REST（收盘前快照）'})).toBeTruthy();
+  expect(screen.getByText('采集器内')).toBeTruthy();
+  expect(screen.getByRole('heading',{name:'事件循环',exact:true})).toBeTruthy();
+});
+
+it('shows the separate books process heartbeat, loop and cumulative forgiven debt',async()=>{
+  data.collector!.book_process=separateBooks;
+  Object.assign(data.collector!.book_rest!,{forgiven_count:2,forgiven_seconds:.53});
+  await show();
+  const group=screen.getByRole('heading',{name:'盘口 REST（独立进程）'}).parentElement!;
+  expect(within(group).getByText('独立进程 · 心跳 3s')).toBeTruthy();
+  expect(within(group).getByText('14%')).toBeTruthy();
+  expect(within(group).getByText('18 / 47 ms')).toBeTruthy();
+  expect(within(group).getByText('2 次 / 0.53 s')).toBeTruthy();
+  expect(screen.getByRole('heading',{name:'事件循环（采集器）'})).toBeTruthy();
+  expect(screen.getByText(/盘口独立进程的累计值从该进程启动起算。/)).toBeTruthy();
+});
+
+it.each([null,31])('flags a separate books heartbeat age of %s in the phone summary',async(age)=>{
+  data.collector!.book_process={...separateBooks,heartbeat_age_seconds:age};
+  const view=await show(390);
+  const panel=view.container.querySelector<HTMLElement>('.st-collector')!;
+  const summary=panel.querySelector('summary')!;
+  expect(within(summary).getByText(/盘口进程无心跳/).classList.contains('st-bad')).toBe(true);
+  fireEvent.click(summary);
+  expect(within(panel).getByText('盘口进程无心跳',{exact:true}).classList.contains('st-bad')).toBe(true);
+});
+
+it('warns when the separate process is waiting for symbols and ownership',async()=>{
+  data.collector!.book_process={...separateBooks,symbols_state:'waiting_symbols',owner:false};
+  await show();
+  for(const label of ['等待合约列表','未持有采集锁']){
+    expect(screen.getByText(label).classList.contains('st-warn')).toBe(true);
+  }
 });
 
 it.each([
