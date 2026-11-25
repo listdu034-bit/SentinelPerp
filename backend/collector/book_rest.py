@@ -35,7 +35,7 @@ RESPONSE_GRACE_SECONDS = 5
 MAX_IN_FLIGHT = 16  # Per phase: slow cold responses cannot occupy hot slots.
 REQUEST_INTERVAL = 1 / 15
 _PREPAID = ContextVar("book_pacer_prepaid", default=None)
-_PACING_SWEEP = ContextVar("book_pacing_sweep", default=None)
+_PACING_DEMAND = ContextVar("book_pacing_demand", default=None)
 
 
 class BookPacer:
@@ -81,8 +81,8 @@ class BookPacer:
                     self.cooldown_seen = self.cooldown_until
                 slot = self.next_send if sending else self.next_request
                 slot = max(slot, self.cooldown_until)
-                if now - slot > self.catchup_seconds:
-                    self.record_forgiveness(now, slot)
+                forgiven_slot = slot if now - slot > self.catchup_seconds else None
+                if forgiven_slot is not None:
                     slot = now  # Forgive old debt; no long-stall repayment burst.
                 wake = slot
                 if sending:
@@ -96,6 +96,8 @@ class BookPacer:
                     continue  # Recheck cooldown, lateness, window and close.
                 if close is not None and time() >= close:
                     raise BookResponseError("not_reached")
+                if forgiven_slot is not None:
+                    self.record_forgiveness(now, forgiven_slot)
                 if sending:
                     self.sent.append(now)
                     self.send_close = close
@@ -128,12 +130,12 @@ class BookPacer:
             self.next_request = max(self.next_request, self.next_send)
 
     def record_forgiveness(self, now, slot):
-        active = _PACING_SWEEP.get()
+        active = _PACING_DEMAND.get()
         if active is not None:
-            diagnostics, started = active
-            # Idle time before a sweep, including uninitialized slots, is
-            # outside its scheduling budget.
-            debt = now - max(slot, started)
+            diagnostics, ready = active
+            # Only charge lateness while a phase has work waiting for a slot.
+            # Backpressure at MAX_IN_FLIGHT can count; see the phase peak.
+            debt = now - max(slot, ready)
             if debt > self.catchup_seconds:
                 diagnostics.forgiven_count += 1
                 diagnostics.forgiven_seconds += debt
@@ -347,6 +349,20 @@ class BookRestSampler:
         retries = {"hot": deque(), "cold": deque(), "full": deque()}
         inflight = {"hot": set(), "cold": set(), "full": set()}
         hot_at = close - HOT_LEAD_SECONDS
+        loop = asyncio.get_running_loop()
+        demand_since = {
+            phase: loop.time() + max(0, edge - time())
+            for phase, edge in (("cold", started), ("hot", hot_at))
+            if queues[phase]
+        }
+
+        async def reserve(pacer, ready):
+            token = _PACING_DEMAND.set((diagnostics, ready))
+            try:
+                async with asyncio.timeout(max(0, close - time())):
+                    await pacer.reserve(0)
+            finally:
+                _PACING_DEMAND.reset(token)
 
         async def request(symbol, replacement=None):
             # A task may have been runnable before a loop stall. Check at the
@@ -411,11 +427,12 @@ class BookRestSampler:
                 record_failure(symbol, error)
                 raise
 
-        async def attempt(symbol, phase, chosen):
+        async def attempt(symbol, phase, chosen, granted):
             phase_first.setdefault(phase, time())
             endpoint = routes[symbol][1]
             observation = RequestTiming(diagnostics, endpoint, chosen)
             token = BOOK_REQUEST.set(observation)
+            demand = _PACING_DEMAND.set((diagnostics, granted))
             try:
                 try:
                     client = (
@@ -430,8 +447,7 @@ class BookRestSampler:
                             # context. Reserve a NEW grant, never spend that ticket.
                             _PREPAID.set(None)
                             try:
-                                async with asyncio.timeout(max(0, close - time())):
-                                    await client.pacer.reserve(0)
+                                await reserve(client.pacer, loop.time())
                             except TimeoutError:
                                 return None
                             if time() >= close or obsolete():
@@ -442,9 +458,13 @@ class BookRestSampler:
                             hedge_observation.on_start = sent
                             prepaid = _PREPAID.set((client.pacer, close))
                             tracing = BOOK_REQUEST.set(hedge_observation)
+                            hedge_demand = _PACING_DEMAND.set(
+                                (diagnostics, loop.time())
+                            )
                             try:
                                 return await fetch(symbol, client)
                             finally:
+                                _PACING_DEMAND.reset(hedge_demand)
                                 BOOK_REQUEST.reset(tracing)
                                 _PREPAID.reset(prepaid)
 
@@ -461,6 +481,7 @@ class BookRestSampler:
                             maximum=self.hedge_max if endpoint == "books" else 2,
                         )
                 finally:
+                    _PACING_DEMAND.reset(demand)
                     BOOK_REQUEST.reset(token)
             except Exception as error:
                 reason = failure_reason(error)
@@ -469,6 +490,7 @@ class BookRestSampler:
                 phase_last[phase] = time()
                 if attempts[symbol] == 1:
                     retries[phase].append(symbol)
+                    demand_since.setdefault(phase, loop.time())
                 return
             phase_last[phase] = time()
             if value is None:
@@ -536,7 +558,9 @@ class BookRestSampler:
             if not full:
                 return
             wake = max(close - COLD_LEAD_SECONDS, close - (len(full) * 1.1 + 4))
-            await asyncio.sleep(max(0, wake - time()))
+            delay = max(0, wake - time())
+            demand_since["full"] = loop.time() + delay
+            await asyncio.sleep(delay)
             work = deque(full)
             while time() < close:
                 if len(inflight["full"]) >= 2 or not (work or retries["full"]):
@@ -547,16 +571,22 @@ class BookRestSampler:
                     )
                     continue
                 try:
-                    async with asyncio.timeout(max(0, close - time())):
-                        await self.full_rest.pacer.reserve(0)
+                    await reserve(self.full_rest.pacer, demand_since["full"])
                 except TimeoutError:
                     break
                 if time() >= close:
                     break
                 symbol = (work if work else retries["full"]).popleft()
+                granted = loop.time()
+                if work or retries["full"]:
+                    demand_since["full"] = granted
+                else:
+                    demand_since.pop("full")
                 token = _PREPAID.set((self.full_rest.pacer, close))
                 try:
-                    task = group.create_task(attempt(symbol, "full", monotonic()))
+                    task = group.create_task(
+                        attempt(symbol, "full", monotonic(), granted)
+                    )
                 finally:
                     _PREPAID.reset(token)
                 inflight["full"].add(task)
@@ -566,7 +596,6 @@ class BookRestSampler:
                 task.add_done_callback(inflight["full"].discard)
                 await asyncio.sleep(0)
 
-        pacing = _PACING_SWEEP.set((diagnostics, asyncio.get_running_loop().time()))
         try:
             async with asyncio.timeout(max(0, close + RESPONSE_GRACE_SECONDS - time())):
                 async with asyncio.TaskGroup() as group:
@@ -596,8 +625,7 @@ class BookRestSampler:
                         # Do not enqueue cold starts behind the limiter. Choose
                         # again after the grant, since the hot edge may have passed.
                         try:
-                            async with asyncio.timeout(max(0, close - time())):
-                                await self.rest.pacer.reserve(0)
+                            await reserve(self.rest.pacer, demand_since[choice[0]])
                         except TimeoutError:
                             break
                         if time() >= close:
@@ -607,10 +635,15 @@ class BookRestSampler:
                             continue
                         phase, queue = choice
                         symbol = queue.popleft()
+                        granted = loop.time()
+                        if queues[phase] or retries[phase]:
+                            demand_since[phase] = granted
+                        else:
+                            demand_since.pop(phase)
                         token = _PREPAID.set((self.rest.pacer, close))
                         try:
                             task = group.create_task(
-                                attempt(symbol, phase, monotonic())
+                                attempt(symbol, phase, monotonic(), granted)
                             )
                         finally:
                             _PREPAID.reset(token)
@@ -630,7 +663,6 @@ class BookRestSampler:
             for symbol in (pending - writing) & set(attempts):
                 diagnostics.reasons[routes[symbol][1]]["deadline"] += 1
         finally:
-            _PACING_SWEEP.reset(pacing)
             await hedges.close()
             hedges.finish(pending)
             diagnostics.finished = True

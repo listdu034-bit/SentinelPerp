@@ -245,11 +245,52 @@ async def test_disabled_and_no_stalls_match_main_schedule_and_counters():
             [v[2] for v in results[0][0]], abs=0.001
         )
         expected = dict(results[0][1])
+        expected.update(forgiven_count=0, forgiven_seconds=0.0)
         elapsed = counts.pop("last_sweep_seconds")
         assert elapsed == pytest.approx(
             expected.pop("last_sweep_seconds"), abs=REQUEST_INTERVAL
         )
         assert counts == expected
+
+
+async def test_idle_gaps_between_cold_full_and_hot_forgive_no_debt():
+    clock = FakeClock(CLOSE - 24)
+    full_symbol = "FULL-USDT-SWAP"
+    symbols = [BTC, ETH, full_symbol, *[f"S{i:02}-USDT-SWAP" for i in range(25)]]
+    async with setup(clock, lambda *args: 0.01, symbols=symbols) as (owner, exchange):
+        owner.full_choices[full_symbol] = {"size": 1000}
+        await clock.run(owner.sweep(CLOSE))
+        status = owner.status()["diagnostics"]
+        assert all(
+            status["max_in_flight"][phase] > 0 for phase in ("cold", "full", "hot")
+        )
+        starts = [started for _, _, started in exchange.starts]
+        assert sum(b - a > 1 for a, b in zip(starts, starts[1:])) >= 2
+        assert status["forgiven_count"] == 0
+        assert status["forgiven_seconds"] == 0.0
+
+
+async def test_cold_loop_stall_forgives_one_slot_debt():
+    clock = FakeClock(CLOSE - 24)
+    symbols = [BTC, ETH, *[f"S{i:02}-USDT-SWAP" for i in range(25)]]
+    starts = 0
+
+    def delay(*args):
+        nonlocal starts
+        starts += 1
+        if starts == 3:
+            # Block the loop partway through cold dispatch, before
+            # dispatch can request the next slot.
+            clock.now += 0.5
+        return 0.01
+
+    async with setup(clock, delay, symbols=symbols) as (owner, _):
+        await clock.run(owner.sweep(CLOSE))
+        status = owner.status()["diagnostics"]
+        assert status["forgiven_count"] == 1
+        assert status["forgiven_seconds"] == pytest.approx(
+            0.5 - REQUEST_INTERVAL, abs=0.001
+        )
 
 
 def test_default_settings_and_shared_pacer_guard():
