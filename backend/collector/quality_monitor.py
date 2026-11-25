@@ -3,6 +3,7 @@
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
+from functools import partial
 
 import structlog
 
@@ -23,8 +24,13 @@ class QualityMonitor:
         settings: Settings,
         database: TimescaleClient,
         redis: RedisClient,
+        *,
+        key_prefix: str = "quality:",
+        process: str | None = None,
     ):
         self.settings, self.database, self.redis = settings, database, redis
+        self.key_prefix = key_prefix
+        self.log = log.bind(process=process) if process else log
         self.collection_modes = []
         self.reference_now = set()
         self.last_event: dict[tuple[str, str], float] = {}
@@ -89,7 +95,7 @@ class QualityMonitor:
             if previous is not None and previous[1]:
                 details = {**details, "suppressed": previous[1]}
             self.issue_limits[key] = now, 0
-        log.warning(
+        self.log.warning(
             "data_quality",
             data_type=kind,
             symbol=symbol,
@@ -199,5 +205,9 @@ class QualityMonitor:
                     },
                 )
                 self.stale_reported.add(key)
-        for symbol, metrics in list(self.metrics.items()):
-            await self.redis.set_quality(symbol, dict(metrics))
+        if self.metrics:
+            cache = self.redis.set_quality
+            if self.key_prefix != "quality:":
+                cache = partial(cache, key_prefix=self.key_prefix)
+            for symbol, metrics in list(self.metrics.items()):
+                await cache(symbol, dict(metrics))

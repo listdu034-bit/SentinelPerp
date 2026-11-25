@@ -213,12 +213,14 @@ class RedisClient:
         """Pipeline durable markers with other completed database writes."""
         await self._batched("set", key, ttl)
 
-    async def set_quality(self, symbol: str, metrics: dict[str, Any]) -> None:
+    async def set_quality(
+        self, symbol: str, metrics: dict[str, Any], *, key_prefix: str = "quality:"
+    ) -> None:
         """Cache current quality counters with a bounded lifetime."""
         async for attempt in io_retry(self.settings):
             with attempt:
                 await self.connection().set(
-                    f"quality:{symbol}",
+                    f"{key_prefix}{symbol}",
                     json.dumps(metrics),
                     ex=self.settings.redis_quality_ttl,
                 )

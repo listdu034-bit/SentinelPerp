@@ -55,6 +55,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: redis://redis:6379/0
+      BOOK_SAMPLER_PROCESS: ${BOOK_SAMPLER_PROCESS:-inline}
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -62,6 +63,28 @@ services:
         condition: service_healthy
     volumes:
       - api-settings:/app/settings
+    stop_grace_period: 60s
+    restart: unless-stopped
+  books:
+    profiles: ["books"]
+    logging: *default-logging
+    mem_limit: ${BOOKS_MEM_LIMIT:-400m}
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    command: ["python", "-m", "backend.collector.books"]
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      REDIS_URL: redis://redis:6379/0
+      BOOK_SAMPLER_PROCESS: ${BOOK_SAMPLER_PROCESS:-inline}
+      DB_POOL_SIZE: "4"
+      DB_POOL_MIN_SIZE: "1"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     stop_grace_period: 60s
     restart: unless-stopped
   api:

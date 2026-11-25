@@ -23,8 +23,9 @@ from cryptofeed.exchanges import OKX
 from cryptofeed.types import Liquidation as FeedLiquidation
 from pydantic import ValidationError
 
+from backend.collector.book_runtime import BookPublisher, publish_symbols
 from backend.collector.deduplication import DeduplicationEngine
-from backend.collector.diagnostics import BOOK_WRITE, LoopHealth, WriteTiming
+from backend.collector.diagnostics import LoopHealth
 from backend.collector.quality_monitor import QualityMonitor
 from backend.config.settings import Settings
 from backend.storage.collection_modes import QUERY as MODES_QUERY
@@ -39,7 +40,7 @@ from backend.storage.models import (
     utc_timestamp,
 )
 from backend.storage.redis_client import RedisClient
-from backend.storage.timescale_client import BOOK_WRITE_CAPACITY, TimescaleClient
+from backend.storage.timescale_client import TimescaleClient
 
 log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
@@ -265,10 +266,14 @@ class CryptofeedWrapper:
         self.writes: set[asyncio.Task] = set()
         self.database.pending_writes = lambda: len(self.writes)
         self.slots = asyncio.Semaphore(settings.buffer_max_size)
-        self.book_slots = asyncio.Semaphore(BOOK_WRITE_CAPACITY)
         self.lock = asyncio.Lock()
         self.failure = asyncio.get_running_loop().create_future()
         self.last_message: dict[str, float] = {}
+        self.book_publisher = BookPublisher(
+            database, redis, quality, self.last_message, self.failure, self.writes
+        )
+        self.book_owner = None
+        self.symbol_cache_lock = asyncio.Lock()
         self.last_snapshot: dict[str, float] = {}
         self.last_book_processed: dict[str, float] = {}
         self.closing = False
@@ -300,15 +305,11 @@ class CryptofeedWrapper:
                     if channel != TRADES or mapping[s] not in reference_symbols
                 ]
                 for channel in [TRADES, FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES]
-                + ([] if self.settings.orderbook_rest_enabled else [L2_BOOK])
+                + ([] if self.uses_rest_books else [L2_BOOK])
             },
             callbacks={
                 TRADES: self.on_trade,
-                **(
-                    {}
-                    if self.settings.orderbook_rest_enabled
-                    else {L2_BOOK: self.on_book}
-                ),
+                **({} if self.uses_rest_books else {L2_BOOK: self.on_book}),
                 FUNDING: self.on_funding,
                 OPEN_INTEREST: self.on_open_interest,
                 LIQUIDATIONS: self.on_liquidation,
@@ -437,7 +438,9 @@ class CryptofeedWrapper:
             self.quality.retain_symbols(symbols)
             for symbol in symbols:
                 self.quality.watch("trade", symbol)
-                self.quality.watch("orderbook", symbol)
+                if self.settings.book_sampler_process == "inline":
+                    self.quality.watch("orderbook", symbol)
+            await self.publish_symbols()
             log.info("subscriptions_started", instruments=len(symbols))
         finally:
             warning.cancel()
@@ -453,10 +456,23 @@ class CryptofeedWrapper:
         self.feed_tasks.clear()
         self.feed = None
 
+    @property
+    def uses_rest_books(self):
+        return (
+            self.settings.orderbook_rest_enabled
+            or self.settings.book_sampler_process == "separate"
+        )
+
+    async def publish_symbols(self):
+        async with self.symbol_cache_lock:
+            await publish_symbols(
+                self.redis, self.symbols, self.settings.redis_publish_timeout_seconds
+            )
+
     def connection_status(self) -> dict:
         """Report actual public connections and last callback times."""
         handlers = self.feed.connection_handlers if self.feed else []
-        return {
+        status = {
             "loop_health": self.diagnostics.status(),
             "instruments": len(self.symbols),
             "discovery": self.discovery.status(self.symbols) if self.discovery else {},
@@ -473,9 +489,14 @@ class CryptofeedWrapper:
             "completeness_enabled": self.completeness.enabled_status()
             if self.completeness
             else {},
-            "orderbook_source": "rest"
-            if self.settings.orderbook_rest_enabled
-            else "websocket",
+            "book_sampler_process": self.settings.book_sampler_process,
+            "orderbook_source": (
+                "rest-separate"
+                if self.settings.book_sampler_process == "separate"
+                else "rest"
+                if self.uses_rest_books
+                else "websocket"
+            ),
             "book_rest": self.book_sampler.status() if self.book_sampler else {},
             "long_short": self.long_short.status() if self.long_short else {},
             "collection_modes": {
@@ -489,6 +510,11 @@ class CryptofeedWrapper:
             "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
             "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),
         }
+        if self.book_owner is not None:
+            status.update(
+                owner=self.book_owner.owner, owner_holder=self.book_owner.holder
+            )
+        return status
 
     async def monitor(self) -> None:
         """Surface persistence failures and rebuild unexpectedly stopped feeds."""
@@ -511,6 +537,7 @@ class CryptofeedWrapper:
                 except Exception:
                     log.exception("feed_rebuild_failed")
             self.diagnostics.snapshot_interval()
+            await self.publish_symbols()
             try:
                 async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):
                     await self.redis.connection().set(
@@ -749,64 +776,16 @@ class CryptofeedWrapper:
             ),
         )
 
+    @property
+    def book_slots(self):
+        return self.book_publisher.book_slots
+
+    @book_slots.setter
+    def book_slots(self, slots):
+        self.book_publisher.book_slots = slots
+
     async def publish_rest_book(self, event) -> None:
-        """REST-only reserved lane; latest is still gated on the commit."""
-        observation = BOOK_WRITE.get()
-        write = WriteTiming(observation) if observation is not None else None
-        queue = getattr(self.database, "book_queue", None)
-        waited = self.book_slots.locked() or (queue is not None and queue.full())
-        if write is not None and waited:
-            write.sweep.write_waiting[write.endpoint] += 1
-        try:
-            await self.book_slots.acquire()
-        except BaseException as error:
-            if write is not None:
-                write.finish()
-            if not self.failure.done():
-                self.failure.set_result(error)
-            raise
-        try:
-            if write is not None and not waited and queue is not None and queue.full():
-                write.sweep.write_waiting[write.endpoint] += 1
-            durability = await self.database.submit_book(event)
-            if write is not None:
-                write.admitted()
-        except BaseException as error:
-            if write is not None:
-                write.finish()
-            self.book_slots.release()
-            if not self.failure.done():
-                self.failure.set_result(error)
-            raise
-
-        async def finish():
-            try:
-                try:
-                    await asyncio.shield(durability)
-                    if write is not None:
-                        write.committed()
-                finally:
-                    if write is not None:
-                        write.finish()
-                self.last_message["orderbook"] = event.receipt_timestamp.timestamp()
-                await self.redis.set_latest("orderbook", event)
-            except BaseException as error:
-                if not self.failure.done():
-                    self.failure.set_result(error)
-            finally:
-                self.book_slots.release()
-            # Quality alerts can use the shared queue. They must not hold a
-            # book admission slot or delay book durability/latest publication.
-            try:
-                await self.quality.check("orderbook", event)
-            except BaseException as error:
-                if not self.failure.done():
-                    self.failure.set_result(error)
-
-        # The sweep deadline cancels HTTP work, never an admitted writer future.
-        task = asyncio.create_task(finish())
-        self.writes.add(task)
-        task.add_done_callback(self.writes.discard)
+        await self.book_publisher.publish_rest_book(event)
 
     async def on_book(self, obj, receipt: float) -> None:
         """Monitor books at orderbook_live_seconds; persist historical snapshots."""

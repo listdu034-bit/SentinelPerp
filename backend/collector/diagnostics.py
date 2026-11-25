@@ -95,6 +95,9 @@ class SweepTimings:
         self.close = close
         self.hedges = {}
         self.loop_lag_max = 0.0
+        self.forgiven_count = 0
+        self.forgiven_seconds = 0.0
+        self.max_in_flight = dict.fromkeys(("cold", "hot", "full"), 0)
         self.reasons = {name: Counter() for name in ("books", "books-full")}
         self.endpoints = {
             name: {
@@ -122,6 +125,9 @@ class SweepTimings:
             hedges={k: dict(v) for k, v in self.hedges.items()},
             pending_writes=self.pending_writes,
             loop_lag_max_seconds=self.loop_lag_max,
+            forgiven_count=self.forgiven_count,
+            forgiven_seconds=self.forgiven_seconds,
+            max_in_flight=dict(self.max_in_flight),
             endpoints={
                 name: dict(
                     timings={k: v.status() for k, v in metrics.items()},

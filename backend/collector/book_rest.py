@@ -34,6 +34,7 @@ RESPONSE_GRACE_SECONDS = 5
 MAX_IN_FLIGHT = 16  # Per phase: slow cold responses cannot occupy hot slots.
 REQUEST_INTERVAL = 1 / 15
 _PREPAID = ContextVar("book_pacer_prepaid", default=None)
+_PACING_SWEEP = ContextVar("book_pacing_sweep", default=None)
 
 
 class BookPacer:
@@ -80,6 +81,7 @@ class BookPacer:
                 slot = self.next_send if sending else self.next_request
                 slot = max(slot, self.cooldown_until)
                 if now - slot > self.catchup_seconds:
+                    self.record_forgiveness(now, slot)
                     slot = now  # Forgive old debt; no long-stall repayment burst.
                 wake = slot
                 if sending:
@@ -120,8 +122,20 @@ class BookPacer:
         granted = self.sent[-1]
         self.sent[-1] = now
         if now - granted > self.catchup_seconds:
+            self.record_forgiveness(now, granted)
             self.next_send = max(self.next_send, now + self.interval)
             self.next_request = max(self.next_request, self.next_send)
+
+    def record_forgiveness(self, now, slot):
+        active = _PACING_SWEEP.get()
+        if active is not None:
+            diagnostics, started = active
+            # Idle time before a sweep, including uninitialized slots, is
+            # outside its scheduling budget.
+            debt = now - max(slot, started)
+            if debt > self.catchup_seconds:
+                diagnostics.forgiven_count += 1
+                diagnostics.forgiven_seconds += debt
 
     def backoff(self, seconds=2):
         self.counts["rate_limits"] += 1
@@ -205,6 +219,7 @@ class BookRestSampler:
         self.band_invalid = Counter()
         self.endpoint_requests = Counter()
         self.endpoint_failures = {"books": Counter(), "books-full": Counter()}
+        self.max_in_flight = dict.fromkeys(("cold", "hot", "full"), 0)
         self.priority = {}
         self.counts = Counter(
             sweeps=0,
@@ -215,11 +230,14 @@ class BookRestSampler:
             not_reached=0,
             minutes_missed=0,
             last_sweep_seconds=0,
+            forgiven_count=0,
+            forgiven_seconds=0.0,
         )
 
     def status(self):
         return {
             **self.counts,
+            "max_in_flight": dict(self.max_in_flight),
             "rate_limits": self.rest.pacer.counts["rate_limits"]
             + (self.full_rest.pacer.counts["rate_limits"] if self.full_rest else 0),
             "hedges": {k: dict(v) for k, v in self.last_hedges.counts.items()},
@@ -541,9 +559,13 @@ class BookRestSampler:
                 finally:
                     _PREPAID.reset(token)
                 inflight["full"].add(task)
+                diagnostics.max_in_flight["full"] = max(
+                    diagnostics.max_in_flight["full"], len(inflight["full"])
+                )
                 task.add_done_callback(inflight["full"].discard)
                 await asyncio.sleep(0)
 
+        pacing = _PACING_SWEEP.set((diagnostics, asyncio.get_running_loop().time()))
         try:
             async with asyncio.timeout(max(0, close + RESPONSE_GRACE_SECONDS - time())):
                 async with asyncio.TaskGroup() as group:
@@ -592,6 +614,9 @@ class BookRestSampler:
                         finally:
                             _PREPAID.reset(token)
                         inflight[phase].add(task)
+                        diagnostics.max_in_flight[phase] = max(
+                            diagnostics.max_in_flight[phase], len(inflight[phase])
+                        )
                         task.add_done_callback(inflight[phase].discard)
                         await asyncio.sleep(0)
                     # TaskGroup waits only for already-started work, bounded by
@@ -604,6 +629,7 @@ class BookRestSampler:
             for symbol in (pending - writing) & set(attempts):
                 diagnostics.reasons[routes[symbol][1]]["deadline"] += 1
         finally:
+            _PACING_SWEEP.reset(pacing)
             await hedges.close()
             hedges.finish(pending)
             diagnostics.finished = True
@@ -639,6 +665,10 @@ class BookRestSampler:
                 reasons["not_reached"] += len(not_reached)
             self.counts["failures"] += len(pending - writing)
             self.counts["last_sweep_seconds"] = time() - started
+            self.counts["forgiven_count"] += diagnostics.forgiven_count
+            self.counts["forgiven_seconds"] += diagnostics.forgiven_seconds
+            for phase, peak in diagnostics.max_in_flight.items():
+                self.max_in_flight[phase] = max(self.max_in_flight[phase], peak)
             if pending - writing:
                 log.warning(
                     "book_sweep_incomplete",
@@ -655,7 +685,7 @@ class BookRestSampler:
         while self.write_tasks:
             await asyncio.gather(*list(self.write_tasks))
 
-    async def run(self):
+    async def run(self, *, before_sweep=None):
         # Startup inside the cold window joins the upcoming close immediately.
         close = (int(time()) // 60 + 1) * 60
         while True:
@@ -666,5 +696,6 @@ class BookRestSampler:
                 self.counts["minutes_missed"] += missed
                 close += missed * 60
                 continue
-            await self.sweep(close)
+            if before_sweep is None or (await before_sweep(close) and time() < close):
+                await self.sweep(close)
             close += 60

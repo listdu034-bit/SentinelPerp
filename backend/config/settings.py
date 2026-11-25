@@ -97,6 +97,7 @@ class Settings(BaseSettings):
     mark_index_candles_enabled: bool = True
     long_short_enabled: bool = True
     orderbook_rest_enabled: bool = True
+    book_sampler_process: Literal["inline", "separate"] = "inline"
     book_depth_sz: int = Field(400, ge=1, le=400)
     book_full_enabled: bool = True
     book_hedge_enabled: bool = False

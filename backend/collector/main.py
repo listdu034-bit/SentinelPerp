@@ -6,7 +6,7 @@ from contextlib import AsyncExitStack
 
 import structlog
 
-from backend.collector.book_rest import BookPacer, BookRestSampler
+from backend.collector.book_runtime import BookOwner, start_book_runtime
 from backend.collector.completeness import Completeness
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
@@ -74,75 +74,27 @@ async def run() -> None:
                     await asyncio.sleep(settings.quality_check_seconds)
 
             book_tasks = []
-            if settings.orderbook_rest_enabled:
-                book_pacer = BookPacer()
-                book_rest = RestClient(
-                    settings.okx_rest_url, book_pacer, observe_http=True
-                )
-                stack.push_async_callback(book_pacer.close)
-                stack.push_async_callback(book_rest.close)
-
-                full_book_rest = None
-                if settings.book_full_enabled:
-                    full_book_pacer = BookPacer(interval=1.1)
-                    full_book_rest = RestClient(
-                        settings.okx_rest_url, full_book_pacer, observe_http=True
-                    )
-                    stack.push_async_callback(full_book_pacer.close)
-                    stack.push_async_callback(full_book_rest.close)
-
-                hedge_rest = full_hedge_rest = None
-                if settings.book_hedge_enabled:
-                    hedge_rest = RestClient(
-                        settings.okx_rest_url,
-                        book_pacer,
-                        observe_http=True,
-                        keepalive_seconds=180,
-                    )
-                    stack.push_async_callback(hedge_rest.close)
-                    if full_book_rest is not None:
-                        full_hedge_rest = RestClient(
-                            settings.okx_rest_url,
-                            full_book_pacer,
-                            observe_http=True,
-                            keepalive_seconds=180,
-                        )
-                        stack.push_async_callback(full_hedge_rest.close)
-
-                async def rank_books():
-                    # Existing minute features contain traded USD notional.
-                    async with database.transaction() as db:
-                        rows = await db.fetch(
-                            "SELECT symbol,sum(volume_usd) AS notional "
-                            "FROM market_features_1m "
-                            "WHERE time >= now()-interval '1 hour' "
-                            "GROUP BY symbol",
-                            timeout=3,
-                        )
-                    return {r["symbol"]: float(r["notional"] or 0) for r in rows}
-
-                wrapper.book_sampler = BookRestSampler(
-                    book_rest,
+            if (
+                settings.orderbook_rest_enabled
+                and settings.book_sampler_process == "inline"
+            ):
+                owner = BookOwner(redis, "inline")
+                wrapper.book_owner = owner
+                wrapper.book_sampler, book_tasks = start_book_runtime(
+                    stack,
+                    settings,
+                    database,
                     lambda: wrapper.symbols,
                     wrapper.publish_rest_book,
-                    rank_books,
-                    full_rest=full_book_rest,
-                    depth_sz=settings.book_depth_sz,
-                    full_enabled=settings.book_full_enabled,
-                    loop_health=wrapper.diagnostics,
-                    hedge_rest=hedge_rest,
-                    full_hedge_rest=full_hedge_rest,
-                    hedge_enabled=settings.book_hedge_enabled,
-                    hedge_after=settings.book_hedge_after_seconds,
-                    hedge_max=settings.book_hedge_max_per_sweep,
-                    full_hedge_after=settings.book_full_hedge_after_seconds,
+                    wrapper.diagnostics,
+                    owner.claim_sweep,
                 )
-                book_tasks = [
-                    asyncio.create_task(wrapper.book_sampler.run(), name="book-rest"),
-                    asyncio.create_task(
-                        wrapper.book_sampler.refresh_priority(), name="book-rank"
-                    ),
-                ]
+                book_tasks.append(asyncio.create_task(owner.run(), name="book-owner"))
+                stack.push_async_callback(
+                    owner.close_after_writes,
+                    wrapper.book_sampler,
+                    wrapper.book_publisher,
+                )
 
             long_short_tasks = []
             if settings.long_short_enabled:
