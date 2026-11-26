@@ -694,15 +694,7 @@ class CryptofeedWrapper:
             if not self.trade_dedup.admit(symbol, event.trade_id):
                 self.dedup.counts["memory_hits"] += 1
                 return
-            try:
-                await self.database.enqueue_trade(event)
-            except asyncio.CancelledError:
-                # A feed switch cancels callbacks waiting on a full queue.
-                # Finish admitting this row before the old feed can exit.
-                if self.database.worker.cancelled():
-                    raise
-                await self.database.enqueue_trade(event)
-                raise
+            await self.database.enqueue_trade(event)
             return
         if isinstance(event, Trade):
             identity = f"{symbol}:{event.trade_id}"

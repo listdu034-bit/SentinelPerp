@@ -26,6 +26,7 @@ class RecentTrades:
     def __init__(self, capacity):
         self.order = deque(maxlen=capacity)
         self.ids = set()
+        self.in_flight = set()
         self.admitted_max = None
         self.durable_max = None
 
@@ -41,8 +42,10 @@ class RecentTrades:
 
 
 def numeric(trade_id):
-    # Decimal handles Unicode decimal digits and IDs beyond int's string limit.
-    return Decimal(trade_id) if trade_id.isdecimal() else None
+    if not trade_id.isdecimal():
+        return None
+    # Decimal also handles IDs beyond int's string conversion limit.
+    return int(trade_id) if len(trade_id) < 640 else Decimal(trade_id)
 
 
 class TradeDedup:
@@ -50,7 +53,6 @@ class TradeDedup:
         self.capacity = capacity
         self.symbols = {}
         self.pending = {}
-        self.received = self.committed = 0
         self.recent_hits = self.non_numeric = 0
         self.below_max_to_pk = self.below_max_inserted = self.below_max_conflict = 0
         self.seed_rows = 0
@@ -59,11 +61,10 @@ class TradeDedup:
         self.seed_task = None
 
     def admit(self, symbol, trade_id):
-        self.received += 1
         state = self.symbols.get(symbol)
         if state is None:
             state = self.symbols[symbol] = RecentTrades(self.capacity)
-        if trade_id in state.ids:
+        if trade_id in state.ids or trade_id in state.in_flight:
             self.recent_hits += 1
             return False
         number = numeric(trade_id)
@@ -73,37 +74,42 @@ class TradeDedup:
         elif state.admitted_max is not None and number <= state.admitted_max:
             self.below_max_to_pk += 1
             below = True
-        key = symbol, trade_id
         # Retain admission-time attribution across eviction, pruning and commit.
-        self.pending.setdefault(key, deque()).append((state, number, below))
+        admissions = self.pending.get(symbol)
+        if admissions is None:
+            admissions = self.pending[symbol] = deque()
+        admissions.append((state, number, below))
+        state.in_flight.add(trade_id)
         state.remember(trade_id, number)
         return True
 
     def commit_batch(self, rows, accepted):
         remaining = set(accepted)
         for row in rows:
-            key = row.symbol, row.trade_id
-            admissions = self.pending[key]
+            admissions = self.pending[row.symbol]
             state, number, below = admissions.popleft()
             if not admissions:
-                del self.pending[key]
-            inserted_key = row.time, *key
+                del self.pending[row.symbol]
+            state.in_flight.remove(row.trade_id)
+            if number is not None and (
+                state.durable_max is None or number > state.durable_max
+            ):
+                state.durable_max = number
+            inserted_key = row.time, row.symbol, row.trade_id
             inserted = inserted_key in remaining
             if inserted:
                 remaining.remove(inserted_key)
-                if number is not None and (
-                    state.durable_max is None or number > state.durable_max
-                ):
-                    state.durable_max = number
             if below:
                 if inserted:
                     self.below_max_inserted += 1
                 else:
                     self.below_max_conflict += 1
-        self.committed += len(rows)
 
     def forget(self, symbol):
-        self.symbols.pop(symbol, None)
+        state = self.symbols.pop(symbol, None)
+        if state is not None:
+            state.order.clear()
+            state.ids.clear()
 
     def retain_symbols(self, symbols):
         for symbol in self.symbols.keys() - symbols:
@@ -116,9 +122,20 @@ class TradeDedup:
                 await connection.execute(
                     f"SET LOCAL statement_timeout = {max(1, int(timeout * 1000))}"
                 )
-                return await connection.fetch(
+                rows = await connection.fetch(
                     SEED_QUERY, sorted(symbols), cutoff, self.capacity
                 )
+            seeded = {}
+            for index, row in enumerate(rows):
+                if index and index % 1024 == 0:
+                    await asyncio.sleep(0)
+                symbol, trade_id = row["symbol"], row["trade_id"]
+                if symbol not in seeded:
+                    seeded[symbol] = RecentTrades(self.capacity)
+                state = seeded[symbol]
+                if trade_id not in state.ids:
+                    state.remember(trade_id, numeric(trade_id))
+            return seeded, len(rows)
 
         start = monotonic()
         self.seed_task = asyncio.create_task(fetch(), name="trade-dedup-seed")
@@ -128,17 +145,7 @@ class TradeDedup:
         )
         try:
             async with asyncio.timeout(timeout):
-                rows = await asyncio.shield(self.seed_task)
-            seeded = {}
-            for row in rows:
-                symbol, trade_id = row["symbol"], row["trade_id"]
-                if symbol not in seeded:
-                    seeded[symbol] = RecentTrades(self.capacity)
-                state = seeded[symbol]
-                if trade_id not in state.ids:
-                    state.remember(trade_id, numeric(trade_id))
-            self.symbols = seeded
-            self.seed_rows = len(rows)
+                self.symbols, self.seed_rows = await asyncio.shield(self.seed_task)
         except Exception as error:
             self.seed_failed = True
             log.warning("trade_dedup_seed_failed", error_type=type(error).__name__)

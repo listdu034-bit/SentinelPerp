@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections import defaultdict
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import AsyncIterator
@@ -43,6 +43,7 @@ class TimescaleClient:
             self.uncommitted_trade_rows = 0
             self.post_commit_queue_rows = 0
             self.trade_queue_space = asyncio.Event()
+            self.trade_queue_waiters = deque()
 
     def background_status(self) -> dict:
         """Latch historical work off until the live queue drains below low water."""
@@ -256,28 +257,41 @@ class TimescaleClient:
                 ) - len(inserted)
                 return accepted_trades
 
-    async def _put_live(self, item, worker):
-        try:
+    async def _put_live(self, item, worker) -> bool:
+        waiters = self.trade_queue_waiters
+        if not waiters and not self.queue.full():
             self.queue.put_nowait(item)
-        except asyncio.QueueFull:
-            # Wait on shared capacity, including a wakeup if the writer exits.
-            # Only the slow path registers a callback. No enqueue task is needed.
-            wake = self.trade_queue_space
+            return False
 
-            def writer_stopped(_):
-                wake.set()
+        # Preserve admission order among blocked callbacks and wake on writer exit.
+        wake = self.trade_queue_space
+        ticket = object()
+        waiters.append(ticket)
 
-            worker.add_done_callback(writer_stopped)
-            try:
-                while self.queue.full() and not worker.done():
-                    wake.clear()
+        def writer_stopped(_):
+            wake.set()
+
+        worker.add_done_callback(writer_stopped)
+        cancelled = False
+        try:
+            while (waiters[0] is not ticket or self.queue.full()) and not worker.done():
+                wake.clear()
+                try:
                     await wake.wait()
-                if worker.done():
-                    await worker
-                    raise RuntimeError("Database writer stopped during admission")
-                await self.queue.put(item)
-            finally:
-                worker.remove_done_callback(writer_stopped)
+                except asyncio.CancelledError:
+                    if item is None:
+                        raise
+                    # The retiring feed still owns this admitted trade.
+                    cancelled = True
+            if worker.done():
+                await worker
+                raise RuntimeError("Database writer stopped during admission")
+            await self.queue.put(item)
+            return cancelled
+        finally:
+            waiters.remove(ticket)
+            wake.set()
+            worker.remove_done_callback(writer_stopped)
 
     async def enqueue_trade(self, event: Trade) -> None:
         worker = self.worker
@@ -286,9 +300,11 @@ class TimescaleClient:
         if worker.done():
             await worker
             raise RuntimeError("Database writer stopped")
-        await self._put_live((event, None), worker)
+        cancelled = await self._put_live((event, None), worker)
         self.uncommitted_trade_rows += 1
         self.background_status()
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def drain_trade_writer(self) -> None:
         """Flush the shared lane after the wrapper stops its producers."""
@@ -341,7 +357,9 @@ class TimescaleClient:
 
     async def _writer(self, queue=None) -> None:
         queue = self.queue if queue is None else queue
-        batch_trades = queue is self.queue and self.settings.trade_ingest_mode == "batch"
+        batch_trades = (
+            queue is self.queue and self.settings.trade_ingest_mode == "batch"
+        )
         space = self.trade_queue_space if batch_trades else None
         batch = []
         try:
@@ -442,6 +460,9 @@ class TimescaleClient:
         self.accepting = False
 
         async def drain(queue, worker):
+            if queue is self.queue and self.settings.trade_ingest_mode == "batch":
+                await self.drain_trade_writer()
+                return
             if worker is not None:
                 if not worker.done():
                     await queue.put(None)
