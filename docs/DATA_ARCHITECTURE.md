@@ -368,19 +368,7 @@ def validate_trade(trade: dict, symbol: str) -> bool:
         return False
 ```
 
-**去重策略**：
-```python
-# 使用 (symbol, tradeId) 作为唯一键
-unique_key = f"{symbol}:{trade_id}"
-
-# 两级去重
-# 1. 内存哈希表（最近 1 小时）
-# 2. Redis key（1 小时 TTL；数据库主键兜底）
-
-# PostgreSQL 唯一约束
-CREATE UNIQUE INDEX idx_trades_unique 
-ON trades (symbol, trade_id);
-```
+**去重策略**：默认的 legacy 模式按事件时间分桶，以 `symbol:trade_id` 作为缓存标识。已提交的内存去重缓存最多保留 `buffer_max_size` 条，Redis 去重键的 TTL 为 1 小时。batch 模式在内存中按合约保留最近接收的成交 ID。数据库最终按主键 `(time, exchange, symbol, trade_id)` 去重，表上没有 `(symbol, trade_id)` 唯一索引。
 
 **CVD 计算（已实现口径；下方为历史示意）**：USD CVD 按 UTC 自然日累计 `价格 × 合约数量 × 合约面值` 的买卖差额，每日 0 点重置；缺口标记待实现，跨日窗口应累加 `delta_usd`。
 ```python
@@ -1125,12 +1113,11 @@ CREATE TABLE trades (
     quality_flags INTEGER DEFAULT 0,
     latency_ms INTEGER,
     
-    PRIMARY KEY (time, symbol, trade_id)
+    PRIMARY KEY (time, exchange, symbol, trade_id)
 );
 
 SELECT create_hypertable('trades', 'time');
 CREATE INDEX idx_trades_symbol_time ON trades (symbol, time DESC);
-CREATE UNIQUE INDEX idx_trades_dedup ON trades (symbol, trade_id);
 ```
 
 ---

@@ -1,0 +1,85 @@
+# Batch trade ingestion
+
+`TRADE_INGEST_MODE=legacy` is the default. The collector uses the existing
+per-event admission tasks, memory and Redis dedup, and durability futures.
+`TRADE_INGEST_MODE=batch` uses an in-memory recent-ID cache for live trades.
+Funding, open interest, liquidations, candles and books keep their existing
+paths. Both modes use the same database flush limits and per-symbol index for
+collection-mode checks.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `TRADE_INGEST_MODE` | `legacy` | Live trade ingest path |
+| `TRADE_RECENT_IDS_PER_SYMBOL` | 1000 | Recent admitted IDs held per symbol |
+| `TRADE_DEDUP_SEED_MINUTES` | 15 | Startup lookback |
+| `TRADE_DEDUP_SEED_TIMEOUT_SECONDS` | 5 | Startup seed budget in seconds |
+
+## Admission and seed
+
+The callback builds and checks the same trade model before dedup. OKX sends one
+trade per WebSocket message, so the writer batches across messages. It drains
+available work, then waits for additional rows until `BATCH_SIZE` or the
+`BATCH_FLUSH_SECONDS` deadline is reached. A full live queue blocks the
+callback and applies TCP backpressure.
+
+| Trade ID | Admission | Counter |
+| --- | --- | --- |
+| Seen in the recent window or still in flight | Drop | `recent_hits` |
+| New numeric ID above the admitted maximum, or the first numeric ID | Admit | |
+| Numeric ID at or below the admitted maximum and absent from the cache | Admit and leave the decision to PostgreSQL | `below_max_to_pk` |
+| New non-numeric ID | Admit and leave the decision to PostgreSQL | `non_numeric` |
+
+The bounded window records IDs at admission. PostgreSQL deduplicates by
+`(time, exchange, symbol, trade_id)`, and receipt time does not change that
+key. The committed maximum is diagnostic. Discovery and collection-mode
+changes clear trade state for dropped symbols.
+
+Before the first WebSocket feed starts, the collector selects up to the
+configured number of recent trade IDs per subscribed trade symbol using
+`idx_trades_symbol_time`. It loads those IDs oldest first. The database query
+has a transaction-local statement timeout, and the overall startup budget
+also covers pool acquisition. A failed or timed-out seed logs a warning and
+starts with an empty cache. PostgreSQL continues to guard replays.
+
+## Commit, publication and shutdown
+
+One writer hands successfully committed batches to one consumer in queue
+order. The consumer calls completeness, invokes the existing Redis latest and
+ordered trade-stream path, then updates dedup outcomes. Repaired minutes stay
+filtered from the raw trade insert, and the minute notional rollup only sees
+rows PostgreSQL inserts. Completeness and publication follow the successful
+writer batch, including rows PostgreSQL filters or rejects as duplicates, as
+in legacy mode.
+
+A writer error fails the collector, wakes callbacks blocked on a full queue,
+and prevents publication from the failed batch or queued writes. A consumer
+error also fails the collector. On clean shutdown the collector stops the
+feeds, drains the writer and consumer, and then closes Redis. Compose allows
+60 seconds for shutdown.
+
+## Status and CI
+
+| Field | Meaning |
+| --- | --- |
+| `pending_writes` | Legacy persistence tasks plus batch trade rows waiting for commit or post-commit processing. Historical work still pauses at 50% and resumes at 20% using the larger of pending writes and live queue depth. |
+| `dedup` | Batch trades contribute to received, memory hits, duplicates and accepted totals. Trade accepted counts successfully processed committed rows, and batch trades make no Redis dedup calls. |
+| `trade_dedup.mode` | `batch` when the batch status object is present |
+| `recent_hits`, `below_max_to_pk`, `non_numeric` | Admission outcomes described above |
+| `below_max_inserted`, `below_max_conflict` | Below-maximum admissions split by whether the row was inserted. Filtered repaired minutes contribute to the latter. |
+| `symbols`, `ids_held` | Symbols with recent state and total IDs held in their recent windows |
+| `seed_rows`, `seed_seconds`, `seed_failed` | Startup query row count, elapsed time and failure flag |
+| `post_commit_queue_rows` | Rows handed off by the writer that the consumer has yet to finish |
+
+Heavy CI records CPU-seconds per 1,000 trades for each mode in
+`trade-ingest-benchmark.json`. It sends 50,000 synthetic callbacks per mode
+through the wrapper with in-process storage and Redis fakes. The benchmark
+requires a saving of at least 15%.
+
+## Roll out and roll back
+
+1. Deploy the image with `TRADE_INGEST_MODE` unset to use legacy admission.
+2. Outside US market hours, set `TRADE_INGEST_MODE=batch` in the deployment
+   environment and recreate `backend`.
+3. To roll back, set `TRADE_INGEST_MODE=legacy` or unset it, then recreate
+   `backend`. Legacy Redis dedup keys last at most one hour. PostgreSQL absorbs
+   replays after a mode switch.

@@ -2,7 +2,7 @@
 
 # Collector latency and late feature repair
 
-The 289-contract profile identified per-event Redis requests as 34% of collector main-thread work. Event admission now uses bounded tasks (`buffer_max_size`) so dedup checks from a connection can share a pipeline. Memory is checked/reserved first, without holding a lock across network I/O. Redis checks and durable markers batch over 5ms, with a configurable 2s total budget; cache failure falls back to database primary keys and increments `redis_failures`. Database failures release reservations and fail the collector. Only durable writes publish seen markers. Memory markers and pending writes are bounded; marker eviction can cause another lookup or primary-key conflict, never loss of source rows. Redis dedup TTL is **one hour**, not 24 hours.
+The 289-contract profile identified per-event Redis requests as 34% of collector main-thread work. The following trade admission and dedup behavior applies to legacy mode. Bounded tasks (`buffer_max_size`) let dedup checks from a connection share a pipeline. Memory is checked and reserved first, without holding a lock across network I/O. Redis checks and durable markers batch over 5ms, with a configurable 2s total budget. Cache failure falls back to database primary keys and increments `redis_failures`. Database failures release reservations and fail the collector. Only durable writes publish seen markers. Memory markers and pending writes are bounded. Marker eviction can cause another lookup or primary-key conflict. Redis dedup TTL is **one hour**. [Batch trade ingestion](TRADE_BATCH_INGEST.md)
 
 Latest cache values coalesce by `(kind, symbol)` and SET in one pipeline at most once a second during normal operation. Non-trade kinds also publish that coalesced value. **Trades publish separately and individually**, in source admission order per symbol, after database durability. A bounded queue flushes every 100ms in one pipeline with a configurable 2s background timeout (`redis_publish_timeout_seconds`). Dedup uses its own configurable 2s budget (`redis_dedup_timeout_seconds`). A 75ms deadline was below observed event-loop scheduling delays and cancelled healthy commands. This is not a guaranteed 250ms publication budget. The trade latest-value Lua call never publishes a second copy. The queue holds at most `buffer_max_size` pending events plus one in-flight batch of that size. Overflow, failed/ambiguous batches and shutdown cancellation increment `trade_publish_dropped`; failed batches also increment `trade_publish_failures`, exposed in collector status logs. Failed pub/sub batches are not retried to avoid duplication or reordering. Durable historical trades remain in PostgreSQL regardless of live-stream drops. Shutdown drains pending publications. Only the newest event per key survives latest-cache coalescing; historical events still all go to PostgreSQL. Failed flushes retain values, newer values arriving during a flush remain pending, and Redis shutdown flushes the remainder. New cache keys apply backpressure at the configured buffer bound. Order book depth remains 20 and historical sampling remains 60s; further upstream book optimization needs a new profile after removing Redis round trips.
 
@@ -160,8 +160,9 @@ apply environment changes.
 `candle_backfill`, and `mark_index`, including when all are false.
 `write_backpressure` reports `queue_size`, `pending_writes`, `pressure`, `paused`,
 `pause_count` and `queue_capacity`. Pressure is the **maximum** of queue depth and
-pending persistence tasks, not their sum: queued writes are already represented
-in those tasks. This also covers time spent in dedup admission and after commit.
+pending persistence work. In legacy mode this counts persistence tasks,
+including time spent in dedup admission and after commit. Batch mode also
+counts trade rows awaiting writer commit or post-commit processing.
 Pause at 50% of capacity, resume at 20%; both values must fall to the low water
 mark. Mark/index never waits on the historical-work gate.
 

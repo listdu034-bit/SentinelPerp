@@ -68,6 +68,12 @@ jobs:
         run: |
           set -o pipefail
           python -m pip install -r requirements-dev.txt 2>&1 | tee "$CI_ARTIFACTS/pip.log"
+      - name: Benchmark legacy and batch trade ingest
+        id: trade_ingest_benchmark
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          python -m ci.benchmark_trade_ingest \
+            --output "$CI_ARTIFACTS/trade-ingest-benchmark.json"
       - name: Build and start disposable TimescaleDB and Redis
         id: start
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
