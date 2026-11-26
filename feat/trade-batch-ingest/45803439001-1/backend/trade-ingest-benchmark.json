@@ -1,0 +1,10 @@
+{
+  "scope": "Trade callback normalization, quality checks, admission, writer scheduling and post-commit handoff with in-process fakes. Excludes Redis batching and pipeline, SQL, WebSocket, TLS and cryptofeed parsing.",
+  "trades_per_mode": 50000,
+  "cpu_seconds_per_1000_trades": {
+    "legacy": 0.1371899288,
+    "batch": 0.017378393679999996
+  },
+  "batch_saving_fraction": 0.8733260244975067,
+  "minimum_saving_fraction": 0.15
+}
