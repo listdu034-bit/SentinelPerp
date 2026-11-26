@@ -27,6 +27,7 @@ from backend.collector.book_runtime import BookPublisher, publish_symbols
 from backend.collector.deduplication import DeduplicationEngine
 from backend.collector.diagnostics import LoopHealth
 from backend.collector.quality_monitor import QualityMonitor
+from backend.collector.trade_dedup import TradeDedup
 from backend.config.settings import Settings
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.models import (
@@ -290,6 +291,59 @@ class CryptofeedWrapper:
         self.reference_symbols = set()
         self.subscribed_reference_symbols = set()
         self.mode_switched_at = None
+        self.trade_dedup = None
+        self.trade_consumer = None
+        if settings.trade_ingest_mode == "batch":
+            self.trade_dedup = TradeDedup(settings.trade_recent_ids_per_symbol)
+            self.database.pending_writes = self._pending_writes
+
+    def _pending_writes(self):
+        return (
+            len(self.writes)
+            + self.database.uncommitted_trade_rows
+            + self.database.post_commit_queue_rows
+        )
+
+    async def _start_trade_batch(self, symbols):
+        await self.trade_dedup.seed(
+            self.database,
+            symbols,
+            self.settings.trade_dedup_seed_minutes,
+            self.settings.trade_dedup_seed_timeout_seconds,
+        )
+        self.database.worker.add_done_callback(self._trade_writer_done)
+        self.trade_consumer = asyncio.create_task(
+            self._consume_committed_trades(), name="trade-post-commit"
+        )
+
+    def _trade_writer_done(self, worker):
+        if worker.cancelled():
+            error = RuntimeError("Database writer cancelled")
+        else:
+            error = worker.exception()
+        if not self.failure.done() and (error is not None or not self.closing):
+            self.failure.set_result(error or RuntimeError("Database writer stopped"))
+
+    async def _consume_committed_trades(self):
+        try:
+            while True:
+                batch = await self.database.committed_trades.get()
+                if batch is None:
+                    return
+                rows, accepted = batch
+                if self.completeness is not None:
+                    for event in rows:
+                        self.completeness.observe_trade(event)
+                for event in rows:
+                    await self.redis.set_latest("trade", event)
+                self.trade_dedup.commit_batch(rows, accepted)
+                self.dedup.counts["accepted"] += len(rows)
+                self.database.post_commit_queue_rows -= len(rows)
+        except BaseException as error:
+            if not self.failure.done():
+                self.failure.set_result(error)
+            if isinstance(error, asyncio.CancelledError):
+                raise
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
         reference_symbols = set(self.reference_symbols)
@@ -369,7 +423,13 @@ class CryptofeedWrapper:
             self.collection_modes = await db.fetch(MODES_QUERY)
         now = datetime.now(timezone.utc)
         if hasattr(self.quality, "set_collection_modes"):
+            previous = (
+                self.quality.reference_now if self.trade_dedup is not None else None
+            )
             self.quality.set_collection_modes(self.collection_modes, now)
+            if previous is not None:
+                for symbol in previous ^ self.quality.reference_now:
+                    self.trade_dedup.forget(symbol)
         else:
             self.quality.collection_modes = self.collection_modes
         if self.completeness is not None:
@@ -414,6 +474,8 @@ class CryptofeedWrapper:
         warning = asyncio.create_task(warn_if_slow())
         try:
             await self._stop_feed()
+            if self.trade_dedup is not None and self.trade_consumer is None:
+                await self._start_trade_batch(symbols - self.reference_symbols)
             self.feed = feed
             before = asyncio.all_tasks()
             feed.start(asyncio.get_running_loop())
@@ -436,6 +498,8 @@ class CryptofeedWrapper:
                 if key in symbols
             }
             self.quality.retain_symbols(symbols)
+            if self.trade_dedup is not None:
+                self.trade_dedup.retain_symbols(symbols - applied)
             for symbol in symbols:
                 self.quality.watch("trade", symbol)
                 if self.settings.book_sampler_process == "inline":
@@ -514,6 +578,12 @@ class CryptofeedWrapper:
             status.update(
                 owner=self.book_owner.owner, owner_holder=self.book_owner.holder
             )
+        if self.trade_dedup is not None:
+            status["pending_writes"] = self._pending_writes()
+            status["dedup"] = self.dedup.statistics()
+            status["trade_dedup"] = self.trade_dedup.status(
+                self.database.post_commit_queue_rows
+            )
         return status
 
     async def monitor(self) -> None:
@@ -547,11 +617,10 @@ class CryptofeedWrapper:
                 log.warning(
                     "collector_status_cache_failed", error_type=type(error).__name__
                 )
-            log.info(
-                "collector_status",
-                **self.connection_status(),
-                dedup=self.dedup.statistics(),
-            )
+            status = self.connection_status()
+            if self.trade_dedup is None:
+                status["dedup"] = self.dedup.statistics()
+            log.info("collector_status", **status)
             await asyncio.sleep(self.settings.feed_reconnect_seconds)
 
     @staticmethod
@@ -620,6 +689,21 @@ class CryptofeedWrapper:
             isinstance(event, Liquidation) and (obj.raw or {}).get("backfill")
         ):
             await self.quality.check(kind, checked)
+        if kind == "trade" and self.trade_dedup is not None:
+            self.dedup.counts["received"] += 1
+            if not self.trade_dedup.admit(symbol, event.trade_id):
+                self.dedup.counts["memory_hits"] += 1
+                return
+            try:
+                await self.database.enqueue_trade(event)
+            except asyncio.CancelledError:
+                # A feed switch cancels callbacks waiting on a full queue.
+                # Finish admitting this row before the old feed can exit.
+                if self.database.worker.cancelled():
+                    raise
+                await self.database.enqueue_trade(event)
+                raise
+            return
         if isinstance(event, Trade):
             identity = f"{symbol}:{event.trade_id}"
         elif isinstance(event, Candle):
@@ -848,5 +932,12 @@ class CryptofeedWrapper:
         if self.book_sampler is not None:
             await self.book_sampler.close()
         await asyncio.gather(*self.writes)
+        if self.trade_consumer is not None:
+            try:
+                await self.database.drain_trade_writer()
+            finally:
+                if not self.trade_consumer.done():
+                    self.database.committed_trades.put_nowait(None)
+                await self.trade_consumer
         if self.failure.done():
             raise self.failure.result()

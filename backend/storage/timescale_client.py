@@ -38,6 +38,11 @@ class TimescaleClient:
         self.pending_writes = lambda: 0
         self.background_paused = False
         self.background_pause_count = 0
+        if settings.trade_ingest_mode == "batch":
+            self.committed_trades = asyncio.Queue()
+            self.uncommitted_trade_rows = 0
+            self.post_commit_queue_rows = 0
+            self.trade_queue_space = asyncio.Event()
 
     def background_status(self) -> dict:
         """Latch historical work off until the live queue drains below low water."""
@@ -92,7 +97,9 @@ class TimescaleClient:
             async with connection.transaction():
                 yield connection
 
-    async def insert_batch(self, events: list[BaseModel]) -> None:
+    async def insert_batch(
+        self, events: list[BaseModel]
+    ) -> set[tuple[datetime, str, str]]:
         """Insert a heterogeneous batch atomically and idempotently."""
         groups: dict[type, list] = defaultdict(list)
         for event in events:
@@ -103,6 +110,7 @@ class TimescaleClient:
             with attempt:
                 async with self.transaction() as connection:
                     inserted = []
+                    accepted_trades = set()
                     # Shared symbol locks exclude CVD backfill; minute locks exclude
                     # replacement without blocking current-minute live traffic.
                     trade_symbols = sorted(
@@ -203,7 +211,7 @@ class TimescaleClient:
                                         + returning.replace(
                                             "RETURNING time, symbol",
                                             "RETURNING time,symbol,price,quantity,"
-                                            "side,trade_count",
+                                            "side,trade_count,trade_id",
                                         )
                                         + "), minute_groups AS (SELECT "
                                         "time_bucket('1 minute',time) AS time,symbol,"
@@ -224,11 +232,16 @@ class TimescaleClient:
                                         "+excluded.signed_notional,"
                                         "trade_count=trade_notional_1m.trade_count"
                                         "+excluded.trade_count RETURNING 1) "
-                                        "SELECT time,symbol FROM accepted"
+                                        "SELECT time,symbol,trade_id FROM accepted"
                                     )
                                 accepted = await connection.fetch(
                                     returning, *(v for row in chunk for v in row)
                                 )
+                                if model is Trade:
+                                    accepted_trades.update(
+                                        (r["time"], r["symbol"], r["trade_id"])
+                                        for r in accepted
+                                    )
                                 inserted.extend(
                                     representatives[(r["time"], r["symbol"])]
                                     for r in accepted
@@ -241,6 +254,49 @@ class TimescaleClient:
                 self.duplicate_rows += sum(
                     isinstance(e, MarketEvent) for e in events
                 ) - len(inserted)
+                return accepted_trades
+
+    async def _put_live(self, item, worker):
+        try:
+            self.queue.put_nowait(item)
+        except asyncio.QueueFull:
+            # Wait on shared capacity, including a wakeup if the writer exits.
+            # Only the slow path registers a callback. No enqueue task is needed.
+            wake = self.trade_queue_space
+
+            def writer_stopped(_):
+                wake.set()
+
+            worker.add_done_callback(writer_stopped)
+            try:
+                while self.queue.full() and not worker.done():
+                    wake.clear()
+                    await wake.wait()
+                if worker.done():
+                    await worker
+                    raise RuntimeError("Database writer stopped during admission")
+                await self.queue.put(item)
+            finally:
+                worker.remove_done_callback(writer_stopped)
+
+    async def enqueue_trade(self, event: Trade) -> None:
+        worker = self.worker
+        if not self.accepting or worker is None:
+            raise RuntimeError("Database writer is not running")
+        if worker.done():
+            await worker
+            raise RuntimeError("Database writer stopped")
+        await self._put_live((event, None), worker)
+        self.uncommitted_trade_rows += 1
+        self.background_status()
+
+    async def drain_trade_writer(self) -> None:
+        """Flush the shared lane after the wrapper stops its producers."""
+        worker = self.worker
+        if worker is not None:
+            if not worker.done():
+                await self._put_live(None, worker)
+            await worker
 
     async def submit(self, event: BaseModel) -> asyncio.Future:
         """Shared lane: keep WS/trade admission and backpressure unchanged."""
@@ -285,10 +341,14 @@ class TimescaleClient:
 
     async def _writer(self, queue=None) -> None:
         queue = self.queue if queue is None else queue
+        batch_trades = queue is self.queue and self.settings.trade_ingest_mode == "batch"
+        space = self.trade_queue_space if batch_trades else None
         batch = []
         try:
             while True:
                 item = await queue.get()
+                if space is not None:
+                    space.set()
                 if item is None:
                     queue.task_done()
                     break
@@ -302,31 +362,51 @@ class TimescaleClient:
                     if remaining <= 0:
                         break
                     try:
-                        item = await asyncio.wait_for(queue.get(), remaining)
-                    except TimeoutError:
-                        break
+                        item = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        if space is not None:
+                            space.set()
+                        try:
+                            item = await asyncio.wait_for(queue.get(), remaining)
+                        except TimeoutError:
+                            break
                     if item is None:
                         queue.task_done()
                         stopping = True
                         break
                     batch.append(item)
-                await self.insert_batch([row for row, _ in batch])
-                for _, future in batch:
-                    if not future.done():
+                if space is not None:
+                    space.set()
+                accepted = await self.insert_batch([row for row, _ in batch])
+                trades = []
+                for row, future in batch:
+                    if future is None:
+                        trades.append(row)
+                    elif not future.done():
                         future.set_result(None)
                     queue.task_done()
+                if trades:
+                    self.uncommitted_trade_rows -= len(trades)
+                    self.post_commit_queue_rows += len(trades)
+                    self.committed_trades.put_nowait((trades, accepted))
                 batch = []
                 if stopping:
                     break
         except BaseException as error:
             for _, future in batch:
-                if not future.done():
+                if future is None:
+                    self.uncommitted_trade_rows -= 1
+                elif not future.done():
                     future.set_exception(error)
                 queue.task_done()
             while not queue.empty():
                 item = queue.get_nowait()
-                if item is not None and not item[1].done():
-                    item[1].set_exception(error)
+                if item is not None:
+                    _, future = item
+                    if future is None:
+                        self.uncommitted_trade_rows -= 1
+                    elif not future.done():
+                        future.set_exception(error)
                 queue.task_done()
             self.accepting = False
             raise

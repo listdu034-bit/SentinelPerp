@@ -143,12 +143,19 @@ async def run() -> None:
                 asyncio.create_task(quality_loop(), name="quality"),
                 asyncio.create_task(stop.wait(), name="shutdown-signal"),
             ]
+            watched = [*tasks, database.worker, database.book_worker]
+            failure = None
+            if settings.trade_ingest_mode == "batch":
+                failure = wrapper.failure
+                watched.append(failure)
             try:
                 done, _ = await asyncio.wait(
-                    [*tasks, database.worker, database.book_worker],
+                    watched,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for task in done:
+                    if task is failure:
+                        raise task.result()
                     await task
             finally:
                 for task in tasks:

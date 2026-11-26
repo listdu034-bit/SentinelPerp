@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     db_command_timeout: float = Field(30, gt=0)
     batch_size: int = Field(1000, gt=0, le=10000)
     batch_flush_seconds: float = Field(1, gt=0)
+    trade_ingest_mode: Literal["legacy", "batch"] = "legacy"
+    trade_recent_ids_per_symbol: int = Field(1000, gt=0, le=100000)
+    trade_dedup_seed_minutes: int = Field(15, gt=0, le=120)
+    trade_dedup_seed_timeout_seconds: float = Field(5, gt=0)
     background_pause_ratio: float = Field(0.5, gt=0, le=1)
     background_resume_ratio: float = Field(0.2, ge=0, lt=1)
     buffer_max_size: int = Field(10000, gt=0)

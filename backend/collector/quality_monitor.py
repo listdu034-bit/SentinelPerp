@@ -8,7 +8,7 @@ from functools import partial
 import structlog
 
 from backend.config.settings import Settings
-from backend.storage.collection_modes import reference
+from backend.storage.collection_modes import index_by_symbol, reference
 from backend.storage.models import MarketEvent, QualityLog, Trade
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
@@ -40,9 +40,22 @@ class QualityMonitor:
         self.stale_reported: set[tuple[str, str]] = set()
         self.metrics: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
+    @property
+    def collection_modes(self):
+        return self._collection_modes
+
+    @collection_modes.setter
+    def collection_modes(self, rows):
+        self._collection_modes = rows
+        self._reference_intervals = index_by_symbol(rows)
+
     def set_collection_modes(self, rows, now):
         self.collection_modes = rows
-        active = {r["symbol"] for r in rows if reference(rows, r["symbol"], now)}
+        active = {
+            symbol
+            for symbol in self._reference_intervals
+            if reference(self._reference_intervals, symbol, now)
+        }
         for symbol in self.reference_now ^ active:
             key = "trade", symbol
             self.trade_ids.pop(symbol, None)
@@ -115,7 +128,7 @@ class QualityMonitor:
     async def check(self, kind: str, event: MarketEvent) -> None:
         """Check latency, ordering, staleness and numeric trade-ID gaps."""
         symbol = event.symbol
-        if kind == "trade" and reference(self.collection_modes, symbol, event.time):
+        if kind == "trade" and reference(self._reference_intervals, symbol, event.time):
             return
         key = kind, symbol
         source = getattr(event, "book_timestamp", None)
@@ -182,7 +195,9 @@ class QualityMonitor:
         for (kind, symbol), last in list(self.last_received.items()):
             key = kind, symbol
             if kind == "trade" and reference(
-                self.collection_modes, symbol, datetime.fromtimestamp(now, timezone.utc)
+                self._reference_intervals,
+                symbol,
+                datetime.fromtimestamp(now, timezone.utc),
             ):
                 continue
             if kind not in ("trade", "orderbook"):

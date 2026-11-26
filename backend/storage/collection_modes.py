@@ -1,11 +1,21 @@
 """Historical, minute-aligned collection intent, independent of source presence."""
 
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 QUERY = "SELECT symbol,mode,valid_from,valid_to,created_at,note FROM collection_modes"
 
 
+def index_by_symbol(intervals):
+    indexed = defaultdict(list)
+    for row in intervals:
+        indexed[row["symbol"]].append(row)
+    return dict(indexed)
+
+
 def reference(intervals, symbol, minute):
+    if isinstance(intervals, dict):
+        intervals = intervals.get(symbol, ())
     return any(
         row["symbol"] == symbol
         and row["valid_from"] <= minute
