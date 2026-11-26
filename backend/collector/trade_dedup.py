@@ -78,7 +78,7 @@ class TradeDedup:
         admissions = self.pending.get(symbol)
         if admissions is None:
             admissions = self.pending[symbol] = deque()
-        admissions.append((state, number, below))
+        admissions.append((trade_id, state, number, below))
         state.in_flight.add(trade_id)
         state.remember(trade_id, number)
         return True
@@ -87,7 +87,12 @@ class TradeDedup:
         remaining = set(accepted)
         for row in rows:
             admissions = self.pending[row.symbol]
-            state, number, below = admissions.popleft()
+            trade_id, state, number, below = admissions.popleft()
+            if trade_id != row.trade_id:
+                raise RuntimeError(
+                    f"Trade commit order mismatch for {row.symbol}: "
+                    f"expected trade ID {trade_id!r}, got {row.trade_id!r}"
+                )
             if not admissions:
                 del self.pending[row.symbol]
             state.in_flight.remove(row.trade_id)

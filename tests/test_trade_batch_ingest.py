@@ -84,6 +84,17 @@ def test_dedup_classification_eviction_and_commit_attribution():
     )
 
 
+def test_commit_rejects_out_of_order_admissions():
+    dedup = TradeDedup(2)
+    assert dedup.admit(SYMBOL, "12")
+    assert dedup.admit(SYMBOL, "11")
+    event = row("11")
+    with pytest.raises(
+        RuntimeError, match=rf"{SYMBOL}: expected trade ID '12', got '11'"
+    ):
+        dedup.commit_batch([event], {key(event)})
+
+
 def test_forget_does_not_restore_pruned_state_on_commit():
     dedup = TradeDedup(3)
     event = row("99")
