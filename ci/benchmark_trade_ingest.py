@@ -107,6 +107,11 @@ def main():
     batch = asyncio.run(measure("batch", callbacks))
     saving = 1 - batch / legacy
     result = {
+        "scope": (
+            "Trade callback normalization, quality checks, admission, writer "
+            "scheduling and post-commit handoff with in-process fakes. Excludes "
+            "Redis batching and pipeline, SQL, WebSocket, TLS and cryptofeed parsing."
+        ),
         "trades_per_mode": TRADE_COUNT,
         "cpu_seconds_per_1000_trades": {"legacy": legacy, "batch": batch},
         "batch_saving_fraction": saving,

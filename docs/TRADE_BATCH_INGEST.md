@@ -54,8 +54,11 @@ in legacy mode.
 A writer error fails the collector, wakes callbacks blocked on a full queue,
 and prevents publication from the failed batch or queued writes. A consumer
 error also fails the collector. On clean shutdown the collector stops the
-feeds, drains the writer and consumer, and then closes Redis. Compose allows
-60 seconds for shutdown.
+feeds, drains the writer and consumer, and then closes Redis. A callback
+cancelled while blocked on a full queue waits for space and enqueues its trade
+before cancellation propagates because the ID is already in the recent window,
+so shutdown drains admitted rows just as legacy does with `gather(self.writes)`.
+Compose allows 60 seconds for shutdown.
 
 ## Status and CI
 
@@ -72,8 +75,12 @@ feeds, drains the writer and consumer, and then closes Redis. Compose allows
 
 Heavy CI records CPU-seconds per 1,000 trades for each mode in
 `trade-ingest-benchmark.json`. It sends 50,000 synthetic callbacks per mode
-through the wrapper with in-process storage and Redis fakes. The benchmark
-requires a saving of at least 15%.
+through normalization, quality checks, admission, writer scheduling and
+post-commit handoff using in-process fakes. Fake Redis calls return immediately
+and exclude its batching futures and pipeline. The fake database excludes SQL.
+The benchmark also excludes WebSocket, TLS and cryptofeed parsing. The 15%
+savings gate guards against regressions in the admission path. Measure
+collector-wide CPU savings in production with `py-spy`.
 
 ## Roll out and roll back
 
