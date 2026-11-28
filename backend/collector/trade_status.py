@@ -9,6 +9,7 @@ import structlog
 
 TRADE_STATUS_TTL = 120
 TRADE_HEARTBEAT_STALE_SECONDS = 120
+TRADE_PRESSURE_STALE_SECONDS = 15
 log = structlog.get_logger(__name__)
 
 
@@ -64,9 +65,12 @@ class TradeShardPressure:
         return result
 
     def pressures(self):
-        for shard in self.summary():
-            write = shard["write_backpressure"]
-            if shard["stale"] or not isinstance(write, dict):
+        for status in self.statuses:
+            age = trade_heartbeat_age(status)
+            write = status.get("write_backpressure")
+            if age is None or age > TRADE_PRESSURE_STALE_SECONDS:
+                continue
+            if not isinstance(write, dict):
                 continue
             pressure, capacity = write.get("pressure"), write.get("queue_capacity")
             if type(pressure) is int and type(capacity) is int and capacity > 0:

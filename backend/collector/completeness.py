@@ -76,7 +76,6 @@ class Completeness:
         # In separate mode the post-commit consumer cannot invalidate this cache.
         self.floors = CollectionFloors(
             missing_ttl_seconds=3600 if live_trades_local else 0,
-            found_ttl_seconds=None if live_trades_local else 30,
         )
         self.listing_times = listing_times or (lambda: {})
         self.candle_attempts = MinuteAttempts()

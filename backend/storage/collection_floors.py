@@ -5,11 +5,10 @@ from time import monotonic
 
 
 class CollectionFloors:
-    def __init__(self, missing_ttl_seconds=300, found_ttl_seconds=None):
+    def __init__(self, missing_ttl_seconds=300):
         self.values = {"trades": {}, "market_features_1m": {}}
         self.retry_at = {}
         self.missing_ttl_seconds = missing_ttl_seconds
-        self.found_ttl_seconds = found_ttl_seconds
         self.lock = asyncio.Lock()
 
     def observe(self, table, symbol, timestamp):
@@ -26,10 +25,7 @@ class CollectionFloors:
                 s
                 for s in sorted(symbols)
                 if s not in values
-                or (
-                    (values[s] is None or self.found_ttl_seconds is not None)
-                    and now >= self.retry_at.get((table, s), 0)
-                )
+                or (values[s] is None and now >= self.retry_at.get((table, s), 0))
             ]
             if needed:
                 exchange = "AND exchange='OKX' " if table == "trades" else ""
@@ -46,13 +42,7 @@ class CollectionFloors:
                     symbol = row["symbol"]
                     if row["time"] is not None:
                         self.observe(table, symbol, row["time"])
-                    else:
-                        values.setdefault(symbol, None)
-                    ttl = (
-                        self.missing_ttl_seconds
-                        if values[symbol] is None
-                        else self.found_ttl_seconds
-                    )
-                    if ttl is not None:
-                        self.retry_at[(table, symbol)] = now + ttl
+                    elif values.get(symbol) is None:
+                        values[symbol] = None
+                        self.retry_at[(table, symbol)] = now + self.missing_ttl_seconds
             return {s: values[s] for s in symbols if values.get(s) is not None}

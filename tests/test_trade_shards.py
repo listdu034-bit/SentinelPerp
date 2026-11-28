@@ -197,6 +197,63 @@ async def test_same_index_waits_to_subscribe(monkeypatch, mock_feed, handoff):
     await waiter.close()
 
 
+@pytest.mark.parametrize("failures", [1, 2])
+async def test_owner_survives_transient_renewal_failures(monkeypatch, failures):
+    redis = FakeRedis()
+    owner = trades.TradeOwner(redis, 0)
+    monkeypatch.setattr(trades, "monotonic", lambda: redis.now)
+    await poll_once(monkeypatch, owner.run())
+    deadline = owner.valid_until
+    renew = redis.eval
+
+    for _ in range(failures):
+        redis.now += trades.POLL_SECONDS
+        monkeypatch.setattr(redis, "eval", AsyncMock(side_effect=TimeoutError))
+        await poll_once(monkeypatch, owner.run())
+        assert owner.holds_lease()
+        assert owner.valid_until == deadline
+
+    redis.now += trades.POLL_SECONDS
+    monkeypatch.setattr(redis, "eval", renew)
+    await poll_once(monkeypatch, owner.run())
+    assert owner.valid_until == redis.now + OWNER_TTL
+
+
+async def test_owner_stops_when_renewal_failures_outlast_lease(monkeypatch):
+    redis = FakeRedis()
+    owner = trades.TradeOwner(redis, 0)
+    monkeypatch.setattr(trades, "monotonic", lambda: redis.now)
+    await poll_once(monkeypatch, owner.run())
+    redis.now = 1
+    renew = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(redis, "eval", renew)
+
+    async def advance(delay):
+        assert owner.holds_lease()
+        redis.now += delay
+
+    monkeypatch.setattr(trades, "asyncio", SimpleNamespace(sleep=advance))
+    with pytest.raises(RuntimeError, match="lease expired"):
+        await owner.run()
+    assert redis.now == OWNER_TTL
+    assert not owner.holds_lease()
+    assert renew.await_count > 1
+
+
+async def test_owner_stops_on_rejected_renewal_before_local_deadline(monkeypatch):
+    redis = FakeRedis()
+    owner = trades.TradeOwner(redis, 0)
+    monkeypatch.setattr(trades, "monotonic", lambda: redis.now)
+    await poll_once(monkeypatch, owner.run())
+    await redis.set(owner.key, "another-holder", ex=OWNER_TTL)
+
+    with pytest.raises(RuntimeError, match="lease lost"):
+        await owner.run()
+    assert redis.now < owner.valid_until
+    assert not owner.holds_lease()
+    assert await redis.get(owner.key) == "another-holder"
+
+
 async def test_symbol_and_reference_mode_switches(monkeypatch, mock_feed):
     redis = FakeRedis()
     owner = SimpleNamespace(holds_lease=lambda: True)
@@ -271,8 +328,16 @@ async def test_shard_pressure_hysteresis_and_api_status(monkeypatch):
     assert (await publish(3000, 0))["paused"]
     assert not (await publish(2000, 0))["paused"]
     assert (await publish(5000, 0))["pause_count"] == 2
-    assert not (await publish(5000, 121))["paused"]
+    reads = redis.mget.await_count
+    now += 15
+    assert db.background_status()["paused"]
+    now += 1
+    assert not db.background_status()["paused"]
+    assert redis.mget.await_count == reads
     state = {"trade_process": "separate", "trade_shards": 2}
+    shards = await read_trade_status(redis, state)
+    assert [shard.stale for shard in shards] == [False, True]
+    now += 105
     shards = await read_trade_status(redis, state)
     assert [shard.stale for shard in shards] == [True, True]
     await publish(100, 2)
@@ -284,7 +349,9 @@ async def test_shard_pressure_hysteresis_and_api_status(monkeypatch):
     assert await read_trade_status(redis, {"trade_process": "inline"}) is None
 
 
-async def test_missing_floor_is_read_again_after_shard_commit():
+async def test_missing_floor_is_retried_and_found_floor_stays_cached(monkeypatch):
+    clock = 0
+    monkeypatch.setattr("backend.storage.collection_floors.monotonic", lambda: clock)
     stamp = datetime.now(timezone.utc)
     conn = SimpleNamespace(
         fetch=AsyncMock(
@@ -294,6 +361,9 @@ async def test_missing_floor_is_read_again_after_shard_commit():
             ]
         )
     )
-    floors = CollectionFloors(missing_ttl_seconds=0, found_ttl_seconds=30)
+    floors = CollectionFloors(missing_ttl_seconds=0)
     assert await floors.load(conn, "trades", {BTC}) == {}
     assert await floors.load(conn, "trades", {BTC}) == {BTC: stamp}
+    clock += 3600
+    assert await floors.load(conn, "trades", {BTC}) == {BTC: stamp}
+    assert conn.fetch.await_count == 2

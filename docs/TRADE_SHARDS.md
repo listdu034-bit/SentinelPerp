@@ -22,8 +22,9 @@ the shares were 39%, 43% and 49%. A volume-balanced static assignment
 gave median shares of 54% and 44% and would require coordination.
 
 A Redis lease at `collector:trades:owner:{index}` gates subscription.
-Standbys wait for release or expiry. A shard stops its feed after losing
-the lease. If duplicate trades arrive during a handoff, the trade primary
+Standbys wait for release or expiry. A Redis timeout leaves the shard
+running through its last confirmed lease deadline. The shard stops when
+that deadline passes or Redis rejects renewal. If duplicate trades arrive during a handoff, the trade primary
 key and rollup based on inserted rows returned by PostgreSQL protect
 durable data. Double ingest still wastes CPU.
 
@@ -33,15 +34,32 @@ Trade repair still runs from the database and REST in main. Live inserts
 and repair serialize on the same PostgreSQL transaction-scoped
 symbol/minute lock. Live inserts check the repair marker under that lock.
 Main reads trade collection floors from the database and retries missing
-floors on the next repair check. Known floors are refreshed periodically
-to account for a delayed older insert.
+floors on the next repair check. Main caches found floors for the life of
+the process.
 
 Main caches shard pressure in one Redis read at most once per second.
-A shard heartbeat older than 120 seconds is ignored. Background work
+A shard heartbeat older than 15 seconds is ignored for pressure. The
+status page still marks the heartbeat stale after 120 seconds. Background work
 pauses when local pressure or any fresh shard pressure reaches the pause
 threshold, and resumes when every contributing queue reaches its resume
 threshold. Thresholds use each queue's own capacity. The pause count
 increments once per transition into pause.
+
+Each trade shard has a database pool configured with `DB_POOL_SIZE=4`
+and `DB_POOL_MIN_SIZE=1`. With separate books and two trade shards, the
+default pool budget is 52 connections, including seven opened at startup.
+
+| Service | Minimum | Maximum |
+| --- | ---: | ---: |
+| backend | 2 | 20 |
+| api | 2 | 20 |
+| books | 1 | 4 |
+| trades-0 | 1 | 4 |
+| trades-1 | 1 | 4 |
+| **Total** | **7** | **52** |
+
+Backend and API pool sizes come from `.env`. Adjust the total if those
+settings differ from the defaults.
 
 ## Rollout
 
