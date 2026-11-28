@@ -118,6 +118,8 @@ class BookProcess(BaseModel):
 
 
 class PipelineCollector(BaseModel):
+    trade_ingest_mode: Literal["legacy", "batch"] | None = None
+    trade_fast_path: bool | None = None
     collection_modes: dict | None = None
     event_loop: Literal["asyncio", "uvloop"] | None = None
     heartbeat_age_seconds: float | None = None
