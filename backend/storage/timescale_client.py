@@ -5,6 +5,7 @@ import json
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime
+from operator import attrgetter
 from typing import AsyncIterator
 
 import asyncpg
@@ -175,20 +176,8 @@ class TimescaleClient:
                             f"VALUES ({placeholders}) ON CONFLICT DO NOTHING"
                         )
                         if model is Trade:
-                            values = [
-                                (
-                                    row.time,
-                                    row.exchange,
-                                    row.symbol,
-                                    row.receipt_timestamp,
-                                    row.trade_id,
-                                    row.trade_count,
-                                    row.price,
-                                    row.quantity,
-                                    row.side,
-                                )
-                                for row in rows
-                            ]
+                            trade_values = attrgetter(*columns)
+                            values = [trade_values(row) for row in rows]
                         else:
                             values = []
                             for row in rows:

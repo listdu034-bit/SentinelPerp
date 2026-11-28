@@ -4,6 +4,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
+from operator import attrgetter
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -265,6 +266,8 @@ async def test_trade_insert_parameters_match_generic_serialization(monkeypatch):
         )
         for i, (symbol, side) in enumerate(zip(SWAPS[:2], ("buy", "sell"), strict=True))
     ]
+    trade_values = attrgetter(*Trade.model_fields)
+    assert trade_values(rows[0]) == tuple(rows[0].model_dump().values())
     expected = [value for row in rows for value in tuple(row.model_dump().values())]
     await client.insert_batch(rows)
     _, *actual = connection.fetch.await_args_list[1].args
