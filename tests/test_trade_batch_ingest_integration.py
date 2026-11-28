@@ -82,7 +82,7 @@ def test_recorded_callbacks_have_equivalent_durable_and_published_results(
             collector_event_loop="asyncio",
             trade_ingest_mode=mode,
             dedup_mode="dual",
-            batch_size=16,
+            batch_size=8 if mode == "batch" else 16,
             batch_flush_seconds=0.01,
             buffer_max_size=8 if mode == "batch" else 10_000,
             db_pool_min_size=1,
