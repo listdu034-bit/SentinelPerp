@@ -28,7 +28,6 @@ export interface BookProcess {
 export interface PipelineCollector {
   event_loop?:'asyncio'|'uvloop'|null;
   trade_ingest_mode?:'legacy'|'batch'|null;
-  trade_fast_path?:boolean|null;
   heartbeat_age_seconds:number|null;instruments:number|null;streams:Record<string,number|null>|null;
   write:{paused:boolean|null;pause_count:number|null;queue_size:number|null;queue_capacity:number|null;pending_writes:number|null}|null;
   loop:CollectorLoop|null;

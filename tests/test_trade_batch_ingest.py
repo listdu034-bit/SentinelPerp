@@ -3,6 +3,8 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from operator import attrgetter
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,7 +15,7 @@ from backend.collector.deduplication import DeduplicationEngine
 from backend.collector.trade_dedup import TradeDedup
 from backend.config.settings import Settings
 from backend.storage.collection_modes import index_by_symbol, reference
-from backend.storage.models import OpenInterest
+from backend.storage.models import OpenInterest, Trade
 from backend.storage.timescale_client import TimescaleClient
 
 SYMBOL = "TRADE-TEST-USDT-SWAP"
@@ -403,3 +405,36 @@ def test_reference_index_matches_historical_scan():
             for delta in (-1, 0, 1):
                 when = minute(boundary) + timedelta(microseconds=delta)
                 assert reference(indexed, symbol, when) == reference(rows, symbol, when)
+
+
+async def test_trade_insert_parameters_match_generic_serialization(monkeypatch):
+    client = TimescaleClient(Settings(_env_file=None))
+    connection = SimpleNamespace(execute=AsyncMock(), fetch=AsyncMock(return_value=[]))
+
+    @asynccontextmanager
+    async def transaction():
+        yield connection
+
+    monkeypatch.setattr(client, "transaction", transaction)
+    rows = [
+        Trade(
+            time=NOW,
+            receipt_timestamp=NOW + timedelta(milliseconds=125),
+            symbol=symbol,
+            trade_id=str(i + 1),
+            trade_count=i + 1,
+            price=Decimal("12345678901234567890.123456789"),
+            quantity=Decimal("0.000000000123456789"),
+            side=side,
+        )
+        for i, (symbol, side) in enumerate(
+            zip(("BTC-USDT-SWAP", "ETH-USDT-SWAP"), ("buy", "sell"), strict=True)
+        )
+    ]
+    trade_values = attrgetter(*Trade.model_fields)
+    assert trade_values(rows[0]) == tuple(rows[0].model_dump().values())
+    expected = [value for row in rows for value in tuple(row.model_dump().values())]
+    await client.insert_batch(rows)
+    _, *actual = connection.fetch.await_args_list[1].args
+    assert actual == expected
+    assert list(map(type, actual)) == list(map(type, expected))

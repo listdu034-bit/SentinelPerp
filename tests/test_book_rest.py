@@ -214,7 +214,7 @@ async def test_quality_uses_exchange_time_and_minute_silence_threshold():
     event = owner.publish.call_args.args[0]
     db = SimpleNamespace(submit=AsyncMock())
     quality = QualityMonitor(
-        Settings(_env_file=None), db, SimpleNamespace(set_quality=AsyncMock())
+        Settings(_env_file=None), db, SimpleNamespace(set_quality_many=AsyncMock())
     )
     await quality.check("orderbook", event)
     await quality.check_silence(CLOSE + 75)

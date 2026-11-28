@@ -3,7 +3,7 @@
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
-from functools import partial
+from time import monotonic
 
 import structlog
 
@@ -39,6 +39,7 @@ class QualityMonitor:
         self.issue_limits: dict[tuple[str, str, str], tuple[float, int]] = {}
         self.stale_reported: set[tuple[str, str]] = set()
         self.metrics: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        self.next_cache_write = 0.0
 
     @property
     def collection_modes(self):
@@ -220,9 +221,15 @@ class QualityMonitor:
                     },
                 )
                 self.stale_reported.add(key)
-        if self.metrics:
-            cache = self.redis.set_quality
-            if self.key_prefix != "quality:":
-                cache = partial(cache, key_prefix=self.key_prefix)
-            for symbol, metrics in list(self.metrics.items()):
-                await cache(symbol, dict(metrics))
+        if not self.metrics:
+            return
+        tick = monotonic()
+        if tick < self.next_cache_write:
+            return
+        self.next_cache_write = tick + self.settings.quality_cache_seconds
+        try:
+            await self.redis.set_quality_many(self.metrics.items(), self.key_prefix)
+        except Exception as error:
+            self.log.warning(
+                "quality_cache_write_failed", error_type=type(error).__name__
+            )

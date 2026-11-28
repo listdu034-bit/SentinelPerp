@@ -153,7 +153,7 @@ async def test_quality_all_issues_and_nonregressing_watermarks(settings):
     settings.quality_issue_min_interval_seconds = 0
     db, redis = (
         SimpleNamespace(submit=AsyncMock()),
-        SimpleNamespace(set_quality=AsyncMock()),
+        SimpleNamespace(set_quality_many=AsyncMock()),
     )
     monitor = QualityMonitor(settings, db, redis)
     first = trade(trade_id="10")
@@ -179,7 +179,7 @@ async def test_quality_all_issues_and_nonregressing_watermarks(settings):
 async def make_wrapper(settings):
     db = await start_writer(settings)
     db.insert_batch = AsyncMock()
-    redis = SimpleNamespace(set_latest=AsyncMock(), set_quality=AsyncMock())
+    redis = SimpleNamespace(set_latest=AsyncMock(), set_quality_many=AsyncMock())
     dedup = DeduplicationEngine(settings)
     quality = QualityMonitor(settings, db, redis)
     wrapper = CryptofeedWrapper(settings, db, redis, dedup, quality)

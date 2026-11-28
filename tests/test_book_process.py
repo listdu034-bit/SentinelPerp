@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -45,8 +46,22 @@ class FakeRedis:
         self.writes.append(key)
         return True
 
-    async def set_quality(self, symbol, metrics, *, key_prefix="quality:"):
-        await self.set(key_prefix + symbol, json.dumps(metrics), ex=86400)
+    async def set_quality_many(self, items, key_prefix):
+        for symbol, metrics in items:
+            await self.set(key_prefix + symbol, json.dumps(metrics), ex=86400)
+
+    @asynccontextmanager
+    async def pipeline(self, *, transaction):
+        commands = []
+
+        def queue_set(key, value, *, ex):
+            commands.append((key, value, ex))
+
+        async def execute():
+            for key, value, ex in commands:
+                await self.set(key, value, ex=ex)
+
+        yield SimpleNamespace(set=queue_set, execute=execute)
 
     async def eval(self, script, keys, key, *args):
         if keys == 2:

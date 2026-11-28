@@ -82,7 +82,6 @@ class Settings(BaseSettings):
     batch_flush_seconds: float = Field(1, gt=0)
     collector_event_loop: Literal["asyncio", "uvloop"] = "asyncio"
     trade_ingest_mode: Literal["legacy", "batch"] = "legacy"
-    trade_fast_path: bool = False
     trade_recent_ids_per_symbol: int = Field(1000, gt=0, le=100000)
     trade_dedup_seed_minutes: int = Field(15, gt=0, le=120)
     trade_dedup_seed_timeout_seconds: float = Field(5, gt=0)
@@ -99,6 +98,7 @@ class Settings(BaseSettings):
     trade_stale_seconds: float = Field(15, gt=0)
     quality_issue_min_interval_seconds: float = Field(60, ge=0)
     quality_check_seconds: float = Field(5, gt=0)
+    quality_cache_seconds: float = Field(30, gt=0)
     trade_id_gap_detection: bool = True
     mark_index_candles_enabled: bool = True
     long_short_enabled: bool = True
@@ -171,8 +171,6 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_limits(self) -> "Settings":
         """Reject contradictory pool and buffer limits at startup."""
-        if self.trade_fast_path and self.trade_ingest_mode != "batch":
-            raise ValueError("TRADE_FAST_PATH=true requires TRADE_INGEST_MODE=batch")
         if self.m2_scheduler_enabled and self.db_pool_size < 3:
             raise ValueError("M2 scheduler requires db_pool_size >= 3")
         if self.db_pool_min_size > self.db_pool_size:

@@ -6,6 +6,23 @@ The 289-contract profile identified per-event Redis requests as 34% of collector
 
 Latest cache values coalesce by `(kind, symbol)` and SET in one pipeline at most once a second during normal operation. Non-trade kinds also publish that coalesced value. **Trades publish separately and individually**, in source admission order per symbol, after database durability. A bounded queue flushes every 100ms in one pipeline with a configurable 2s background timeout (`redis_publish_timeout_seconds`). Dedup uses its own configurable 2s budget (`redis_dedup_timeout_seconds`). A 75ms deadline was below observed event-loop scheduling delays and cancelled healthy commands. This is not a guaranteed 250ms publication budget. The trade latest-value Lua call never publishes a second copy. The queue holds at most `buffer_max_size` pending events plus one in-flight batch of that size. Overflow, failed/ambiguous batches and shutdown cancellation increment `trade_publish_dropped`; failed batches also increment `trade_publish_failures`, exposed in collector status logs. Failed pub/sub batches are not retried to avoid duplication or reordering. Durable historical trades remain in PostgreSQL regardless of live-stream drops. Shutdown drains pending publications. Only the newest event per key survives latest-cache coalescing; historical events still all go to PostgreSQL. Failed flushes retain values, newer values arriving during a flush remain pending, and Redis shutdown flushes the remainder. New cache keys apply backpressure at the configured buffer bound. Order book depth remains 20 and historical sampling remains 60s; further upstream book optimization needs a new profile after removing Redis round trips.
 
+## Quality cache
+
+The collector and separate books process check for staleness on every
+`QUALITY_CHECK_SECONDS` tick (default 5 seconds). Each process refreshes its
+per-symbol counters at most once every `QUALITY_CACHE_SECONDS` (default 30
+seconds) in a single non-transactional Redis pipeline. The JSON payloads and
+`REDIS_QUALITY_TTL` (default 86400 seconds) stay the same for
+`quality:{symbol}` and `quality:orderbook:{symbol}`. There are no in-repo
+readers of either collector cache prefix. The API quality views use durable
+`quality_logs` and their own `api:quality:*` cache keys.
+
+The whole pipeline is bounded by `REDIS_PUBLISH_TIMEOUT_SECONDS` (default
+2 seconds). A failed refresh logs a warning and the next attempt waits for
+the normal cache interval. The CI benchmark counts round trips over a
+simulated minute with 289 symbols. At default settings the old loop
+made 3,468 per-key requests and the new loop is gated at two pipelines.
+
 ## Liquidations and funding
 
 [OKX public liquidation channel documentation](https://www.okx.com/docs-v5/en/#public-data-websocket-liquidation-orders-channel) specifies `/ws/v5/public`, `channel=liquidation-orders`, `instType=SWAP`. `instFamily` is returned in data, not a documented subscription selector. One public connection subscribes across SWAP; the adapter filters exact instrument IDs against the discovery subscription (crypto category 1 only). Each `details` entry maps `side` to order side (`sell` closes longs), `sz` to contracts, `bkPx` to bankruptcy/system liquidation price, and `ts` to exchange milliseconds.

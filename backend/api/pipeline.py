@@ -130,7 +130,6 @@ def collector_snapshot(state, ttl, books=None, books_ttl=-2):
         event_loop=state.get("event_loop"),
         trade_ingest_mode=state.get("trade_ingest_mode")
         or (state.get("trade_dedup") or {}).get("mode"),
-        trade_fast_path=state.get("trade_fast_path"),
         heartbeat_age_seconds=heartbeat_age(ttl),
         instruments=state.get("instruments"),
         streams=streams,

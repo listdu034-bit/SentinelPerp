@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections import deque
+from collections.abc import Iterable
 from datetime import timezone
 from typing import Any
 
@@ -224,3 +225,17 @@ class RedisClient:
                     json.dumps(metrics),
                     ex=self.settings.redis_quality_ttl,
                 )
+
+    async def set_quality_many(
+        self, items: Iterable[tuple[str, dict[str, Any]]], key_prefix: str = "quality:"
+    ) -> None:
+        """Cache one snapshot with a single bounded, non-transactional pipeline."""
+        async with asyncio.timeout(self.settings.redis_publish_timeout_seconds):
+            async with self.connection().pipeline(transaction=False) as pipe:
+                for symbol, metrics in items:
+                    pipe.set(
+                        f"{key_prefix}{symbol}",
+                        json.dumps(metrics),
+                        ex=self.settings.redis_quality_ttl,
+                    )
+                await pipe.execute()

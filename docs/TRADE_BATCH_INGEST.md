@@ -100,37 +100,14 @@ collector status page or the `collector_status` log for the active loop.
 To roll back, unset the variable and recreate only `backend`. The separate
 books process continues to use asyncio.
 
-## OKX trade fast path
+## OKX frame fast-path evaluation
 
-`TRADE_FAST_PATH` defaults to `false` and requires `TRADE_INGEST_MODE=batch`.
-The fast path recognizes compact OKX `trades` data frames and parses them
-with orjson. It skips Cryptofeed's JSON parser, Trade object and callback
-chain, and constructs the storage Trade after explicit field validation.
-Control messages, other channels and malformed envelopes still go through
-Cryptofeed. Both trade paths use the same quality checks (including reference
-intervals), dedup and batch admission. The writer passes trade attributes
-directly to PostgreSQL in model column order in both ingest modes.
-
-For valid OKX rows, the instrument mapping, decimal values and UTC timestamps
-match the callback path. Both paths report wrapper validation failures with
-the `trade` / `validation` issue, though error text can differ. The fast path
-rejects unknown sides, which Cryptofeed otherwise coerces to sell. Missing
-required fields such as `tradeId` or `ts`, unknown instruments, and conversion
-errors that would escape before the legacy wrapper callback can produce a
-validation issue in the fast path. Its trade receipt heartbeat advances for
-these rejected rows. Invalid symbols use the wire instrument ID in the issue
-when available. The fast path also rejects mappings that fail to round-trip
-and floating-point JSON tokens for price, size, count or timestamp to avoid
-using rounded numbers. OKX supplies those values as strings or exact integers.
-
-Heavy CI also reports CPU milliseconds per trade from raw OKX frames for
-batch mode with the flag off and on. This measures JSON parsing, feed and
-wrapper normalization, and batch dedup with quality and enqueue stubs. It
-includes Cryptofeed Trade creation with the flag off and excludes WebSocket,
-TLS, SQL and Redis. The raw-frame comparison requires at least 20% savings.
-The separate legacy/batch callback benchmark retains its 15% gate.
-
-To roll out, keep `TRADE_INGEST_MODE=batch`, set `TRADE_FAST_PATH=true` in
-`.env`, and recreate only `backend`. To roll back the fast path, unset
-`TRADE_FAST_PATH` and recreate only `backend`. The status page shows the
-ingest mode and whether the fast path is enabled.
+The raw-frame benchmark measured 0.01208 ms per trade with the fast path and
+0.01270 ms without it, a 4.8% saving against the 20% gate in CI run 46100298289.
+A 90-second collector profile on 2026-11-28 at 03:08 UTC used 21% of one core.
+The JSON parsing, Cryptofeed Trade creation and callback dispatch, and Pydantic
+construction that the fast path targeted accounted for about 4% of collector
+CPU. Quality counter writes accounted for about 11%, plus about 5% in socket
+writes attributed to `RedisClient.set_quality`. The frame fast path was shelved.
+The writer still derives trade tuples directly from the insert column order in
+both modes. [Quality cache batching](COLLECTOR_LATENCY.md#quality-cache)
