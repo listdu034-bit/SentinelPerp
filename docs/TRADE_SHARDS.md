@@ -45,18 +45,30 @@ threshold, and resumes when every contributing queue reaches its resume
 threshold. Thresholds use each queue's own capacity. The pause count
 increments once per transition into pause.
 
-Each trade shard has a database pool configured with `DB_POOL_SIZE=4`
-and `DB_POOL_MIN_SIZE=1`. With separate books and two trade shards, the
-default pool budget is 52 connections, including seven opened at startup.
+Each trade shard starts with one database connection and defaults to a
+pool cap of three. Set `TRADE_SHARD_DB_POOL_SIZE` to override that cap.
+The shard does not run the feature scheduler, so Compose disables it
+and allows pool caps as low as one.
+
+A shard can use one connection for its live writer, one for the startup
+dedup seed, and one for a collection-mode read. The seed and mode read
+normally run in sequence, but cleanup of a timed-out seed can overlap
+later work. Quality logs use the same live writer. The book writer waits on
+an empty queue in a trade-only shard.
+
+Production PostgreSQL sets `max_connections=50`. With separate books and
+two trade shards, the configured pool caps add up to 50, including seven
+connections opened at startup. The caps leave no headroom if every pool
+reaches its maximum.
 
 | Service | Minimum | Maximum |
 | --- | ---: | ---: |
 | backend | 2 | 20 |
 | api | 2 | 20 |
 | books | 1 | 4 |
-| trades-0 | 1 | 4 |
-| trades-1 | 1 | 4 |
-| **Total** | **7** | **52** |
+| trades-0 | 1 | 3 |
+| trades-1 | 1 | 3 |
+| **Total** | **7** | **50** |
 
 Backend and API pool sizes come from `.env`. Adjust the total if those
 settings differ from the defaults.

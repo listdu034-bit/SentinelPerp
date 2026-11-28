@@ -100,8 +100,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: redis://redis:6379/0
       TRADE_SHARD_INDEX: "0"
-      DB_POOL_SIZE: "4"
+      DB_POOL_SIZE: ${TRADE_SHARD_DB_POOL_SIZE:-3}
       DB_POOL_MIN_SIZE: "1"
+      M2_SCHEDULER_ENABLED: "false"
     depends_on:
       timescaledb:
         condition: service_healthy
