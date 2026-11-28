@@ -174,17 +174,33 @@ class TimescaleClient:
                             f"({', '.join(chr(34) + c + chr(34) for c in columns)}) "
                             f"VALUES ({placeholders}) ON CONFLICT DO NOTHING"
                         )
-                        values = []
-                        for row in rows:
-                            data = row.model_dump()
-                            values.append(
-                                tuple(
-                                    json.dumps(row.model_dump(mode="json")[c])
-                                    if isinstance(data[c], (dict, list))
-                                    else data[c]
-                                    for c in columns
+                        if model is Trade:
+                            values = [
+                                (
+                                    row.time,
+                                    row.exchange,
+                                    row.symbol,
+                                    row.receipt_timestamp,
+                                    row.trade_id,
+                                    row.trade_count,
+                                    row.price,
+                                    row.quantity,
+                                    row.side,
                                 )
-                            )
+                                for row in rows
+                            ]
+                        else:
+                            values = []
+                            for row in rows:
+                                data = row.model_dump()
+                                values.append(
+                                    tuple(
+                                        json.dumps(row.model_dump(mode="json")[c])
+                                        if isinstance(data[c], (dict, list))
+                                        else data[c]
+                                        for c in columns
+                                    )
+                                )
                         if issubclass(model, MarketEvent):
                             # One INSERT per chunk, with RETURNING: rejected PK
                             # duplicates must never schedule feature repair.

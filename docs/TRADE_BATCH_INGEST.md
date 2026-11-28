@@ -90,3 +90,38 @@ collector-wide CPU savings in production with `py-spy`.
 3. To roll back, set `TRADE_INGEST_MODE=legacy` or unset it, then recreate
    `backend`. Legacy Redis dedup keys last at most one hour. PostgreSQL absorbs
    replays after a mode switch.
+
+## OKX trade fast path
+
+`TRADE_FAST_PATH` defaults to `false` and requires `TRADE_INGEST_MODE=batch`.
+The fast path recognizes compact OKX `trades` data frames and parses them
+with orjson. It skips Cryptofeed's JSON parser, Trade object and callback
+chain, and constructs the storage Trade after explicit field validation.
+Control messages, other channels and malformed envelopes still go through
+Cryptofeed. Both trade paths use the same quality checks (including reference
+intervals), dedup and batch admission. The writer passes trade attributes
+directly to PostgreSQL in model column order in both ingest modes.
+
+For valid OKX rows, the instrument mapping, decimal values and UTC timestamps
+match the callback path. Both paths report wrapper validation failures with
+the `trade` / `validation` issue, though error text can differ. The fast path
+rejects unknown sides, which Cryptofeed otherwise coerces to sell. Missing
+required fields such as `tradeId` or `ts`, unknown instruments, and conversion
+errors that would escape before the legacy wrapper callback can produce a
+validation issue in the fast path. Its trade receipt heartbeat advances for
+these rejected rows. Invalid symbols use the wire instrument ID in the issue
+when available. The fast path also rejects mappings that fail to round-trip
+and floating-point JSON tokens for price, size, count or timestamp to avoid
+using rounded numbers. OKX supplies those values as strings or exact integers.
+
+Heavy CI also reports CPU milliseconds per trade from raw OKX frames for
+batch mode with the flag off and on. This measures JSON parsing, feed and
+wrapper normalization, and batch dedup with quality and enqueue stubs. It
+includes Cryptofeed Trade creation with the flag off and excludes WebSocket,
+TLS, SQL and Redis. The raw-frame comparison requires at least 20% savings.
+The separate legacy/batch callback benchmark retains its 15% gate.
+
+To roll out, keep `TRADE_INGEST_MODE=batch`, set `TRADE_FAST_PATH=true` in
+`.env`, and recreate only `backend`. To roll back the fast path, unset
+`TRADE_FAST_PATH` and recreate only `backend`. The status page shows the
+ingest mode and whether the fast path is enabled.
