@@ -537,6 +537,9 @@ class CryptofeedWrapper:
         """Report actual public connections and last callback times."""
         handlers = self.feed.connection_handlers if self.feed else []
         status = {
+            "event_loop": "uvloop"
+            if type(asyncio.get_running_loop()).__module__ == "uvloop"
+            else "asyncio",
             "loop_health": self.diagnostics.status(),
             "instruments": len(self.symbols),
             "discovery": self.discovery.status(self.symbols) if self.discovery else {},

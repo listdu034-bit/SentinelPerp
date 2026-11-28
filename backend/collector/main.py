@@ -168,8 +168,13 @@ async def run() -> None:
 
 
 def main() -> None:
-    """Run the collector in an owned asyncio loop."""
-    asyncio.run(run())
+    """Run the collector in its configured event loop."""
+    if get_settings().collector_event_loop == "uvloop":
+        import uvloop
+
+        asyncio.run(run(), loop_factory=uvloop.new_event_loop)
+    else:
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

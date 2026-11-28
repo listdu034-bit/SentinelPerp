@@ -119,6 +119,7 @@ class BookProcess(BaseModel):
 
 class PipelineCollector(BaseModel):
     collection_modes: dict | None = None
+    event_loop: Literal["asyncio", "uvloop"] | None = None
     heartbeat_age_seconds: float | None = None
     instruments: int | None = None
     streams: dict[str, float | None] | None = None

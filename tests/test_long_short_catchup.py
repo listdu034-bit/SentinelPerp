@@ -51,7 +51,7 @@ def install_clock(monkeypatch, clock):
         Lock=asyncio.Lock,
         Queue=asyncio.Queue,
         TaskGroup=asyncio.TaskGroup,
-        timeout_at=asyncio.timeout_at,
+        timeout=asyncio.timeout,
         sleep=clock.sleep,
     )
     monkeypatch.setattr(long_short, "asyncio", proxy)
@@ -337,8 +337,7 @@ async def test_overrun_replays_1335_to_1340_without_skipping(monkeypatch):
     assert starts == [(60, base), (370, base + timedelta(minutes=5))]
     assert clock.sleeps == pytest.approx([80, 210], abs=1e-6, rel=0)
     assert statuses[0]["overrun"] is True
-    # Deadlines use real asyncio.timeout_at; keep the loop clock epoch and
-    # tolerate subtraction rounding that depends on the host monotonic uptime.
+    # Tolerate subtraction rounding that depends on the host monotonic uptime.
     assert statuses[0]["round_seconds"] == pytest.approx(310, abs=1e-6, rel=0)
     assert statuses[0]["start_delay_seconds"] == 0
     assert statuses[1]["slot"] == (base + timedelta(minutes=5)).isoformat()

@@ -127,6 +127,7 @@ def collector_snapshot(state, ttl, books=None, books_ttl=-2):
         }
     return PipelineCollector(
         collection_modes=state.get("collection_modes"),
+        event_loop=state.get("event_loop"),
         heartbeat_age_seconds=heartbeat_age(ttl),
         instruments=state.get("instruments"),
         streams=streams,

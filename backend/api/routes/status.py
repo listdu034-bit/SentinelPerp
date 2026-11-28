@@ -54,6 +54,8 @@ async def system_status(db, redis):
                 }
                 if books is not None or "book_sampler_process" in state:
                     result.collector["book_process"] = process.model_dump()
+                if "event_loop" in state:
+                    result.collector["event_loop"] = state["event_loop"]
             rows = await db.fetch(
                 "WITH relations AS ("
                 "SELECT hypertable_name AS name, "

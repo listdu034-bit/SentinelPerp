@@ -79,7 +79,8 @@ through normalization, quality checks, admission, writer scheduling and
 post-commit handoff using in-process fakes. Fake Redis calls return immediately
 and exclude its batching futures and pipeline. The fake database excludes SQL.
 The benchmark also excludes WebSocket, TLS and cryptofeed parsing. The 15%
-savings gate guards against regressions in the admission path. Measure
+savings gate compares legacy and batch on asyncio. The report also includes
+`batch_uvloop_ms_per_trade`, the batch CPU cost on uvloop, without a gate. Measure
 collector-wide CPU savings in production with `py-spy`.
 
 ## Roll out and roll back
@@ -90,3 +91,11 @@ collector-wide CPU savings in production with `py-spy`.
 3. To roll back, set `TRADE_INGEST_MODE=legacy` or unset it, then recreate
    `backend`. Legacy Redis dedup keys last at most one hour. PostgreSQL absorbs
    replays after a mode switch.
+
+## Collector event loop
+
+`COLLECTOR_EVENT_LOOP` defaults to `asyncio`. To opt in, set
+`COLLECTOR_EVENT_LOOP=uvloop` in `.env` and recreate only `backend`. Check the
+collector status page or the `collector_status` log for the active loop.
+To roll back, unset the variable and recreate only `backend`. The separate
+books process continues to use asyncio.

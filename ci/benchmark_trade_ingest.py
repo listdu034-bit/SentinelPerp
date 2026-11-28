@@ -8,6 +8,8 @@ from pathlib import Path
 from time import process_time, time
 from types import SimpleNamespace
 
+import uvloop
+
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
 from backend.collector.quality_monitor import QualityMonitor
@@ -105,15 +107,20 @@ def main():
 
     legacy = asyncio.run(measure("legacy", callbacks))
     batch = asyncio.run(measure("batch", callbacks))
+    batch_uvloop = asyncio.run(
+        measure("batch", callbacks), loop_factory=uvloop.new_event_loop
+    )
     saving = 1 - batch / legacy
     result = {
         "scope": (
+            "Legacy and batch on asyncio, plus batch on uvloop. "
             "Trade callback normalization, quality checks, admission, writer "
             "scheduling and post-commit handoff with in-process fakes. Excludes "
             "Redis batching and pipeline, SQL, WebSocket, TLS and cryptofeed parsing."
         ),
         "trades_per_mode": TRADE_COUNT,
         "cpu_seconds_per_1000_trades": {"legacy": legacy, "batch": batch},
+        "batch_uvloop_ms_per_trade": batch_uvloop,
         "batch_saving_fraction": saving,
         "minimum_saving_fraction": MINIMUM_SAVING,
     }

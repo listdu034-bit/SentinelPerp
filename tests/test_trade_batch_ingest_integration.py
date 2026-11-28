@@ -1,5 +1,6 @@
 """Replay identical OKX callbacks through both collectors and the real SQL writer."""
 
+import asyncio
 import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import uvloop
 
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
@@ -44,7 +46,13 @@ class RecordedRedis:
             self.latest[event.symbol] = event
 
 
-async def test_recorded_callbacks_have_equivalent_durable_and_published_results():
+@pytest.mark.parametrize(
+    ("loop_factory", "event_loop"),
+    [(asyncio.new_event_loop, "asyncio"), (uvloop.new_event_loop, "uvloop")],
+)
+def test_recorded_callbacks_have_equivalent_durable_and_published_results(
+    loop_factory, event_loop
+):
     minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     repaired = minute - timedelta(minutes=1)
     preexisting = minute - timedelta(minutes=16)
@@ -71,10 +79,12 @@ async def test_recorded_callbacks_have_equivalent_durable_and_published_results(
         settings = Settings(
             _env_file=None,
             database_url=os.environ["TEST_DATABASE_URL"],
+            collector_event_loop="asyncio",
             trade_ingest_mode=mode,
             dedup_mode="dual",
             batch_size=16,
             batch_flush_seconds=0.01,
+            buffer_max_size=8 if mode == "batch" else 10_000,
             db_pool_min_size=1,
             db_pool_size=3,
         )
@@ -185,10 +195,13 @@ async def test_recorded_callbacks_have_equivalent_durable_and_published_results(
             assert not any(record["symbol"] == symbols[3] for record in rolled)
             assert redis.dedup_calls > 0 if mode == "legacy" else redis.dedup_calls == 0
             status = owner.connection_status()
+            assert status["event_loop"] == event_loop
             assert status["source_rows_inserted"] == 78
             assert status["source_rows_duplicate"] == 2
             assert owner.dedup.statistics()["duplicates"] == 51
             if mode == "batch":
+                assert status["write_backpressure"]["pause_count"] > 0
+                assert not status["write_backpressure"]["paused"]
                 assert status["trade_dedup"]["below_max_to_pk"] == 2
                 assert status["trade_dedup"]["below_max_inserted"] == 1
                 assert status["trade_dedup"]["below_max_conflict"] == 1
@@ -219,4 +232,7 @@ async def test_recorded_callbacks_have_equivalent_durable_and_published_results(
             finally:
                 await db.close()
 
-    assert await replay("legacy") == await replay("batch")
+    async def compare():
+        assert await replay("legacy") == await replay("batch")
+
+    asyncio.run(compare(), loop_factory=loop_factory)

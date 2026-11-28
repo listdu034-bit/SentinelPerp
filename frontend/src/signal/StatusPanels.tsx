@@ -68,7 +68,10 @@ export function CollectorPanel({data,phone}:{data:PipelineStatus;phone:boolean})
         return kv(name,age===null?'—':duration(age)+' 前','',key==='liquidation'?'':age!==null&&age>300?'st-bad':age!==null&&age>120?'st-warn':'');
       }))}
       {group('写入',<>{kv('背压',c.write?.paused==null?'—':c.write.paused?'已暂停':'未暂停','',c.write?.paused?'st-bad':c.write?.paused===false?'st-ok':'')}{kv('队列',`${n(c.write?.queue_size)} / ${n(c.write?.queue_capacity)}`)}{kv('待写',n(c.write?.pending_writes))}{kv('累计暂停',c.write?.pause_count==null?'—':n(c.write.pause_count)+' 次','',c.write?.pause_count?'st-warn':'')}</>)}
-      {group(separate?'事件循环（采集器）':'事件循环',loopRows(c.loop))}
+      {group(separate?'事件循环（采集器）':'事件循环',<>
+        {kv('事件循环类型',c.event_loop??'—')}
+        {loopRows(c.loop)}
+      </>)}
       {group(separate?'盘口 REST（独立进程）':'盘口 REST（收盘前快照）',<>
         {kv('上次 sweep',duration(c.book_rest?.last_sweep_seconds))}
         {kv('漏分钟',n(c.book_rest?.minutes_missed),'累计')}

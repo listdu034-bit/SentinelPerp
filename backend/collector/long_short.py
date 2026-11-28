@@ -345,7 +345,7 @@ class LongShortCollector:
                 try:
                     # Includes pacing/backoff and HTTP reads.
                     # Cancellation prevents a pacer waiter sending after the cutoff.
-                    async with asyncio.timeout_at(stop):
+                    async with asyncio.timeout(stop - monotonic()):
                         await asyncio.sleep(max(0, catchup_at - monotonic()))
                         catchup_pairs = list(
                             dict.fromkeys(pair for pair in pairs if pair in missing)
@@ -355,7 +355,9 @@ class LongShortCollector:
                     pass  # Remaining pairs carry into catchup_still_missing.
                 # Leave 20s after the request cutoff for the existing atomic batch.
                 # If storage cannot finish by the next slot, propagate its timeout.
-                async with asyncio.timeout_at(stop + CATCHUP_STOP_MARGIN_SECONDS):
+                async with asyncio.timeout(
+                    stop + CATCHUP_STOP_MARGIN_SECONDS - monotonic()
+                ):
                     await self.persist(events)
         finally:
             self.counts["catchup_recovered"] += len(recovered)
