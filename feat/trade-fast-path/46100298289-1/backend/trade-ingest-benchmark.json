@@ -1,0 +1,16 @@
+{
+  "scope": "Trade callback normalization, quality checks, admission, writer scheduling and post-commit handoff with in-process fakes. Excludes SQL, WebSocket, TLS and Redis I/O. The callback scenario starts after cryptofeed parsing. The raw OKX frame scenario includes JSON parsing and cryptofeed Trade creation when the fast path is off, through batch dedup with in-process quality and enqueue stubs.",
+  "trades_per_mode": 50000,
+  "cpu_seconds_per_1000_trades": {
+    "legacy": 0.1709900351,
+    "batch": 0.019096923439999997
+  },
+  "batch_saving_fraction": 0.8883155768180786,
+  "minimum_saving_fraction": 0.15,
+  "raw_okx_cpu_ms_per_trade": {
+    "batch": 0.012697579299999973,
+    "batch_fast_path": 0.012083632500000014
+  },
+  "fast_path_saving_fraction": 0.04835148381392351,
+  "minimum_fast_path_saving_fraction": 0.2
+}
