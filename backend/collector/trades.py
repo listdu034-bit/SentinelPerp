@@ -46,16 +46,19 @@ class TradeOwner(CollectorLease):
             try:
                 await self.refresh(reacquire=False)
             except Exception:
-                self.owner = False
-                self.holder = None
-                if owned:
-                    raise
                 log.warning("trade_shard_owner_refresh_failed", exc_info=True)
-            if owned and not self.owner:
-                raise RuntimeError("Trade shard lease lost")
+            else:
+                if owned and not self.owner:
+                    raise RuntimeError("Trade shard lease lost")
+                if self.owner:
+                    self.valid_until = started + OWNER_TTL
+            delay = POLL_SECONDS
             if self.owner:
-                self.valid_until = started + OWNER_TTL
-            await asyncio.sleep(POLL_SECONDS)
+                remaining = self.valid_until - monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("Trade shard lease expired")
+                delay = min(delay, remaining)
+            await asyncio.sleep(delay)
 
 
 async def follow_symbols(wrapper, owner, symbols, index, count):

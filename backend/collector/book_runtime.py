@@ -56,8 +56,9 @@ class CollectorLease:
         redis = self.redis.connection()
         async with asyncio.timeout(2):
             owned = self.owner
+            owner = False
             if owned or await redis.get(self.key) == self.value:
-                self.owner = bool(
+                owner = bool(
                     await redis.eval(
                         "if redis.call('GET', KEYS[1]) == ARGV[1] then "
                         "return redis.call('EXPIRE', KEYS[1], ARGV[2]) end return 0",
@@ -67,12 +68,19 @@ class CollectorLease:
                         OWNER_TTL,
                     )
                 )
-            if not self.owner and (reacquire or not owned):
-                self.owner = bool(
+            if not owner and (reacquire or not owned):
+                owner = bool(
                     await redis.set(self.key, self.value, nx=True, ex=OWNER_TTL)
                 )
-            value = self.value if self.owner else await redis.get(self.key)
-            self.holder = json.loads(value) if value else None
+            if owner:
+                holder = self.identity
+            elif owned and not reacquire:
+                # A rejected renewal is definitive even if Redis fails again.
+                holder = None
+            else:
+                value = await redis.get(self.key)
+                holder = json.loads(value) if value else None
+            self.owner, self.holder = owner, holder
         self.ready.set()
 
     async def close(self):
