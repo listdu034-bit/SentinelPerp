@@ -13,6 +13,7 @@ from backend.collector.book_runtime import OWNER_TTL, CollectorLease
 from backend.collector.books import PublishedSymbols
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
+from backend.collector.main import run_in_event_loop
 from backend.collector.quality_monitor import QualityMonitor
 from backend.collector.rest import RestClient, RestPacer
 from backend.collector.trade_status import TRADE_STATUS_TTL, trade_status_key
@@ -83,7 +84,9 @@ async def heartbeat(redis, wrapper, owner, symbols, index, count):
         status = {
             field: state[field]
             for field in (
+                "event_loop",
                 "loop_health",
+                "trade_ingest_mode",
                 "pending_writes",
                 "write_backpressure",
                 "trade_dedup",
@@ -213,9 +216,9 @@ async def run():
             loop.remove_signal_handler(sig)
 
 
-def main():
-    # Event-loop selection hook: use the main collector runner when available.
-    asyncio.run(run())
+def main() -> None:
+    """Run the trade shard in the configured collector event loop."""
+    run_in_event_loop(run, get_settings().collector_event_loop)
 
 
 if __name__ == "__main__":

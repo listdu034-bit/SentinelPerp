@@ -27,6 +27,7 @@ export interface BookProcess {
 }
 export interface TradeShardStatus {
   shard_index:number;
+  event_loop?:'asyncio'|'uvloop'|null;
   heartbeat_age_seconds:number|null;
   stale:boolean;
   symbols_count:number|null;

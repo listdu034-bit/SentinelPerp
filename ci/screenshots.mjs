@@ -48,13 +48,13 @@ const separateTradesPipeline = pipelineFixture && {
     trade_process: 'separate',
     trade_shards: [
       {
-        shard_index: 0, heartbeat_age_seconds: 3, stale: false, symbols_count: 143,
+        shard_index: 0, event_loop: 'uvloop', heartbeat_age_seconds: 3, stale: false, symbols_count: 143,
         loop: { process_cpu_percent: 42, lag_p95_seconds: 0.012, lag_max_seconds: 0.028 },
         write: { pending_writes: 200, queue_size: 140, queue_capacity: 10000, pause_count: 0 },
         below_max_inserted: 0, last_trade: Date.parse(pipelineFixture.time) / 1000 - 4,
       },
       {
-        shard_index: 1, heartbeat_age_seconds: 121, stale: true, symbols_count: 146,
+        shard_index: 1, event_loop: 'uvloop', heartbeat_age_seconds: 121, stale: true, symbols_count: 146,
         loop: { process_cpu_percent: 51, lag_p95_seconds: 0.041, lag_max_seconds: 0.097 },
         write: { pending_writes: 8000, queue_size: 7800, queue_capacity: 10000, pause_count: 3 },
         below_max_inserted: 2, last_trade: Date.parse(pipelineFixture.time) / 1000 - 130,

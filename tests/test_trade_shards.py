@@ -311,6 +311,7 @@ async def test_shard_pressure_hysteresis_and_api_status(monkeypatch):
             json.dumps(
                 {
                     "shard_index": index,
+                    "event_loop": "uvloop",
                     "shard_count": 2,
                     "heartbeat_at": now - age,
                     "write_backpressure": {"pressure": rows, "queue_capacity": 10000},
@@ -345,6 +346,7 @@ async def test_shard_pressure_hysteresis_and_api_status(monkeypatch):
     snapshot = collector_snapshot(state, 120000, trades=shards)
     assert snapshot.streams["trade"] == now - 10
     assert snapshot.trade_shards[0].below_max_inserted == 2
+    assert snapshot.trade_shards[0].event_loop == "uvloop"
     assert snapshot.trade_shards[1].stale
     assert await read_trade_status(redis, {"trade_process": "inline"}) is None
 

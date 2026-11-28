@@ -58,7 +58,7 @@ def cache(monkeypatch):
     return settings, redis, tick
 
 
-@pytest.mark.parametrize("prefix", ["quality:", "quality:orderbook:"])
+@pytest.mark.parametrize("prefix", ["quality:", "quality:orderbook:", "quality:trade:"])
 async def test_quality_cache_writes_one_pipeline_per_interval_with_same_values(
     cache, prefix
 ):

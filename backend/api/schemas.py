@@ -119,6 +119,7 @@ class BookProcess(BaseModel):
 
 class TradeShardStatus(BaseModel):
     shard_index: int
+    event_loop: Literal["asyncio", "uvloop"] | None = None
     heartbeat_age_seconds: float | None = None
     stale: bool
     owner: bool | None = None

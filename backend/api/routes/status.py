@@ -59,10 +59,9 @@ async def system_status(db, redis):
                 }
                 if books is not None or "book_sampler_process" in state:
                     result.collector["book_process"] = process.model_dump()
-                if "event_loop" in state:
-                    result.collector["event_loop"] = state["event_loop"]
-                if "trade_process" in state:
-                    result.collector["trade_process"] = state["trade_process"]
+                for field in ("event_loop", "trade_ingest_mode", "trade_process"):
+                    if field in state:
+                        result.collector[field] = state[field]
                 trades = await read_trade_status(redis, state)
                 if trades is not None:
                     result.collector["trade_shards"] = [s.model_dump() for s in trades]

@@ -93,6 +93,7 @@ export function CollectorPanel({data,phone}:{data:PipelineStatus;phone:boolean})
       <div className="st-collector-groups">
         {c.trade_shards?.map(shard=>group(`分片 ${shard.shard_index}`,<>
           {kv('心跳',duration(shard.heartbeat_age_seconds,0),'',shard.stale?'st-bad':'')}
+          {kv('事件循环类型',shard.event_loop??'—')}
           {loopRows(shard.loop)}
           {kv('合约数',n(shard.symbols_count))}
           {kv('待写 / 队列',`${n(shard.write?.pending_writes)} / ${n(shard.write?.queue_size)} / ${n(shard.write?.queue_capacity)}`)}

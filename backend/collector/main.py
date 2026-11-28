@@ -179,14 +179,19 @@ async def run() -> None:
             loop.remove_signal_handler(sig)
 
 
-def main() -> None:
-    """Run the collector in its configured event loop."""
-    if get_settings().collector_event_loop == "uvloop":
+def run_in_event_loop(run, event_loop) -> None:
+    """Run a collector coroutine in the selected event loop."""
+    if event_loop == "uvloop":
         import uvloop
 
         asyncio.run(run(), loop_factory=uvloop.new_event_loop)
     else:
         asyncio.run(run())
+
+
+def main() -> None:
+    """Run the collector in its configured event loop."""
+    run_in_event_loop(run, get_settings().collector_event_loop)
 
 
 if __name__ == "__main__":

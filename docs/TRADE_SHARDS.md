@@ -61,6 +61,11 @@ default pool budget is 52 connections, including seven opened at startup.
 Backend and API pool sizes come from `.env`. Adjust the total if those
 settings differ from the defaults.
 
+Main and trade shards use `COLLECTOR_EVENT_LOOP`. It defaults to
+`asyncio` and accepts `uvloop`. The separate books process uses asyncio.
+Both trade shards and books batch their Redis quality-cache writes at the
+`QUALITY_CACHE_SECONDS` cadence.
+
 ## Rollout
 
 Use one restart window with the new images available.
@@ -82,8 +87,9 @@ Use one restart window with the new images available.
 
 Each owner publishes `collector:trades:{index}:status` every five seconds
 with a 120-second TTL and logs `trade_shard_status`. The status page shows
-heartbeat, CPU and loop delay, symbol count, queue and pending writes,
-pause count, below-maximum IDs that were inserted, and latest trade age.
+heartbeat, event-loop type, CPU and loop delay, symbol count, queue
+and pending writes, pause count, below-maximum IDs that were inserted, and
+latest trade age.
 Check lease ownership and symbol-list freshness if a shard is quiet.
 Compare per-shard queue pressure and loop lag during bursts and check
 main's pause and repair counters. Inspect trade quality metrics under

@@ -132,6 +132,7 @@ async def read_trade_status(redis, state):
         shards.append(
             TradeShardStatus(
                 shard_index=index,
+                event_loop=status.get("event_loop"),
                 heartbeat_age_seconds=age,
                 stale=age is None or age > TRADE_HEARTBEAT_STALE_SECONDS,
                 owner=status.get("owner"),
