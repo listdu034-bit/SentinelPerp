@@ -178,3 +178,26 @@ it.each([1440,1024,390])('renders partially unknown hours as dashes at %s',async
   const view=await show(width),unknown=view.container.querySelectorAll('.st-heat-cell.st-cell-unknown');
   expect(unknown.length).toBeGreaterThan(0);for(const cell of unknown)expect(cell.textContent).toBe('—');
 });
+
+it('shows shard metrics and marks stale heartbeats and below-max inserts',async()=>{
+  data.collector!.trade_process='separate';
+  data.collector!.trade_shards=[{
+    shard_index:0,heartbeat_age_seconds:121,stale:true,symbols_count:143,
+    loop:{process_cpu_percent:51,lag_p95_seconds:.041,lag_max_seconds:.097},
+    write:{pending_writes:8000,queue_size:7800,queue_capacity:10000,pause_count:3},
+    below_max_inserted:2,last_trade:Date.parse(data.time)/1000-130,
+  }];
+  await show();
+  const group=within(screen.getByRole('region',{name:'成交分片（独立进程）'}));
+  expect(group.getByText('121s').classList.contains('st-bad')).toBe(true);
+  expect(group.getByText('2').classList.contains('st-bad')).toBe(true);
+  expect(group.getByText('51%')).toBeTruthy();
+  expect(group.getByText('130.0s 前')).toBeTruthy();
+});
+
+it('hides the trade shard group in inline mode',async()=>{
+  data.collector!.trade_process='inline';
+  data.collector!.trade_shards=[];
+  await show();
+  expect(screen.queryByRole('region',{name:'成交分片（独立进程）'})).toBeNull();
+});

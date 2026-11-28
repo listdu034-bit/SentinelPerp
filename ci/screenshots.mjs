@@ -41,6 +41,27 @@ const separateBooksPipeline = pipelineFixture && {
     },
   },
 };
+const separateTradesPipeline = pipelineFixture && {
+  ...pipelineFixture,
+  collector: {
+    ...pipelineFixture.collector,
+    trade_process: 'separate',
+    trade_shards: [
+      {
+        shard_index: 0, heartbeat_age_seconds: 3, stale: false, symbols_count: 143,
+        loop: { process_cpu_percent: 42, lag_p95_seconds: 0.012, lag_max_seconds: 0.028 },
+        write: { pending_writes: 200, queue_size: 140, queue_capacity: 10000, pause_count: 0 },
+        below_max_inserted: 0, last_trade: Date.parse(pipelineFixture.time) / 1000 - 4,
+      },
+      {
+        shard_index: 1, heartbeat_age_seconds: 121, stale: true, symbols_count: 146,
+        loop: { process_cpu_percent: 51, lag_p95_seconds: 0.041, lag_max_seconds: 0.097 },
+        write: { pending_writes: 8000, queue_size: 7800, queue_capacity: 10000, pause_count: 3 },
+        below_max_inserted: 2, last_trade: Date.parse(pipelineFixture.time) / 1000 - 130,
+      },
+    ],
+  },
+};
 const hasQuality = /path\s*=\s*["']\/quality["']/.test(appSource);
 const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
   ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
@@ -279,6 +300,7 @@ try {
           if (referer.pathname === '/quality') return reply(qualityPipeline);
           const scenario = referer.searchParams.get('scenario');
           if (scenario === 'separate-books') return reply(separateBooksPipeline);
+          if (scenario === 'separate-trades') return reply(separateTradesPipeline);
           return reply(scenario === 'unavailable' ? unavailablePipeline : scenario === 'partial' ? partialPipeline : pipelineFixture);
         }
         if (path === '/api/v1/status') return reply(
@@ -431,6 +453,16 @@ try {
         const booksScreenshot = `${screenshotDir}/status-separate-books-${width}.png`;
         await page.screenshot({ path: booksScreenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'status', width, scenario: 'separate-books', screenshot: booksScreenshot });
+        evidence.stage = 'status-separate-trades';
+        await page.goto(origin + '/status?scenario=separate-trades', { waitUntil: 'domcontentloaded' });
+        if (width < 700) await page.locator('details.st-collector').evaluate(element => { element.open = true; });
+        const tradeShards = page.getByRole('region', { name: '成交分片（独立进程）' });
+        await tradeShards.locator('.st-bad').filter({ hasText: '121s' }).waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Trade shard layout overflow');
+        const tradesScreenshot = `${screenshotDir}/status-separate-trades-${width}.png`;
+        await page.screenshot({ path: tradesScreenshot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'status', width, scenario: 'separate-trades', screenshot: tradesScreenshot });
         evidence.stage = 'status-partial';
         await page.goto(origin + '/status?scenario=partial', { waitUntil: 'domcontentloaded' });
         await page.locator('.st-heat-cell.st-cell-unknown').filter({ hasText: '—' }).first().waitFor();

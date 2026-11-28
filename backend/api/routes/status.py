@@ -7,7 +7,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
 from backend.api.dependencies import get_db, get_redis
-from backend.api.pipeline import book_status_source, pipeline_status, read_book_status
+from backend.api.pipeline import (
+    book_status_source,
+    pipeline_status,
+    read_book_status,
+    read_trade_status,
+)
 from backend.api.schemas import PipelineStatusResponse, SystemStatusResponse
 
 router = APIRouter()
@@ -56,6 +61,11 @@ async def system_status(db, redis):
                     result.collector["book_process"] = process.model_dump()
                 if "event_loop" in state:
                     result.collector["event_loop"] = state["event_loop"]
+                if "trade_process" in state:
+                    result.collector["trade_process"] = state["trade_process"]
+                trades = await read_trade_status(redis, state)
+                if trades is not None:
+                    result.collector["trade_shards"] = [s.model_dump() for s in trades]
             rows = await db.fetch(
                 "WITH relations AS ("
                 "SELECT hypertable_name AS name, "

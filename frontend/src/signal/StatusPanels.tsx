@@ -87,7 +87,22 @@ export function CollectorPanel({data,phone}:{data:PipelineStatus;phone:boolean})
       {group('标记价 / 指数 K 线',<>{kv('上次 pass',`${duration(c.mark_index?.last_pass_seconds)} / 60s 槽`)}{kv('跳过的槽',n(c.mark_index?.skipped_slots),'累计')}{kv('失败',n(c.mark_index?.failures),'累计')}</>)}
       {group('多空比',<>{kv('上次轮询',duration(c.long_short?.last_round_seconds,0))}{kv('失败',n(c.long_short?.failures),'累计')}</>)}
       {group('补全',<>{kv('缺 K 线分钟（近期）',n(c.completeness?.missing_candle_minutes_recent))}{kv('成交修复失败',n(c.completeness?.trade_repair_failures),'累计')}</>)}
-    </div><p className="st-note">累计值从采集器进程启动起算。心跳缺失超过 2 分钟时整块显示为“采集器无心跳”。{separate&&'盘口独立进程的累计值从该进程启动起算。'}</p>
+    </div>
+    {c.trade_process==='separate'&&<section className="st-trade-shards" aria-label="成交分片（独立进程）">
+      <h3>成交分片（独立进程）</h3>
+      <div className="st-collector-groups">
+        {c.trade_shards?.map(shard=>group(`分片 ${shard.shard_index}`,<>
+          {kv('心跳',duration(shard.heartbeat_age_seconds,0),'',shard.stale?'st-bad':'')}
+          {loopRows(shard.loop)}
+          {kv('合约数',n(shard.symbols_count))}
+          {kv('待写 / 队列',`${n(shard.write?.pending_writes)} / ${n(shard.write?.queue_size)} / ${n(shard.write?.queue_capacity)}`)}
+          {kv('累计暂停',n(shard.write?.pause_count))}
+          {kv('去重 below_max_inserted',n(shard.below_max_inserted),'',(shard.below_max_inserted??0)>0?'st-bad':'')}
+          {kv('最近成交',shard.last_trade==null?'—':duration(Math.max(0,Date.parse(data.time)/1000-shard.last_trade))+' 前')}
+        </>))}
+      </div>
+    </section>}
+    <p className="st-note">累计值从采集器进程启动起算。心跳缺失超过 2 分钟时整块显示为“采集器无心跳”。{separate&&'盘口独立进程的累计值从该进程启动起算。'}</p>
   </>;
   const healthy=c!==null&&c.heartbeat_age_seconds!==null&&c.heartbeat_age_seconds<=120;
   const paused=c?.write?.paused;

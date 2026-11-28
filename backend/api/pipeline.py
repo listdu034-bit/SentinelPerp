@@ -12,6 +12,12 @@ from backend.api.schemas import (
     PipelineMinute,
     PipelineStatusResponse,
     PipelineWindow,
+    TradeShardStatus,
+)
+from backend.collector.trade_status import (
+    TRADE_HEARTBEAT_STALE_SECONDS,
+    read_trade_shards,
+    trade_heartbeat_age,
 )
 
 MINUTE = timedelta(minutes=1)
@@ -116,7 +122,37 @@ def book_status_source(state, books, ttl, collector_ttl=-2):
     )
 
 
-def collector_snapshot(state, ttl, books=None, books_ttl=-2):
+async def read_trade_status(redis, state):
+    if state.get("trade_process") != "separate":
+        return None
+    statuses = await read_trade_shards(redis, state.get("trade_shards"))
+    shards = []
+    for index, status in enumerate(statuses):
+        age = trade_heartbeat_age(status)
+        shards.append(
+            TradeShardStatus(
+                shard_index=index,
+                heartbeat_age_seconds=age,
+                stale=age is None or age > TRADE_HEARTBEAT_STALE_SECONDS,
+                owner=status.get("owner"),
+                symbols_state=status.get("symbols_state"),
+                symbols_count=status.get("symbols_count"),
+                loop=loop_snapshot(status) if status else None,
+                write=selected_fields(
+                    status,
+                    "write_backpressure",
+                    ("pause_count", "queue_size", "queue_capacity", "pending_writes"),
+                ),
+                below_max_inserted=(status.get("trade_dedup") or {}).get(
+                    "below_max_inserted"
+                ),
+                last_trade=(status.get("last_message") or {}).get("trade"),
+            )
+        )
+    return shards
+
+
+def collector_snapshot(state, ttl, books=None, books_ttl=-2, trades=None):
     """Missing groups/fields stay unknown, including legacy collector payloads."""
     book_state, book_process = book_status_source(state, books, books_ttl, ttl)
     streams = state.get("last_message")
@@ -125,7 +161,21 @@ def collector_snapshot(state, ttl, books=None, books_ttl=-2):
             **(streams or {}),
             "orderbook": (book_state.get("last_message") or {}).get("orderbook"),
         }
+    if trades is not None:
+        streams = {
+            **(streams or {}),
+            "trade": max(
+                (
+                    s.last_trade
+                    for s in trades
+                    if not s.stale and s.last_trade is not None
+                ),
+                default=None,
+            ),
+        }
     return PipelineCollector(
+        trade_process=state.get("trade_process"),
+        trade_shards=trades,
         collection_modes=state.get("collection_modes"),
         event_loop=state.get("event_loop"),
         trade_ingest_mode=state.get("trade_ingest_mode")
@@ -326,7 +376,10 @@ async def pipeline_status(db, redis, now=None):
                 state = json.loads(raw) if ttl != -2 else {}
                 books, books_ttl = await read_book_status(redis, state)
                 if ttl != -2 or books is not None:
-                    result.collector = collector_snapshot(state, ttl, books, books_ttl)
+                    trades = await read_trade_status(redis, state)
+                    result.collector = collector_snapshot(
+                        state, ttl, books, books_ttl, trades
+                    )
                     instruments = result.collector.instruments
                     if instruments is not None and instruments > 0:
                         result.expected_symbols = instruments

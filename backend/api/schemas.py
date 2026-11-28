@@ -117,8 +117,23 @@ class BookProcess(BaseModel):
     loop: BookProcessLoop | None = None
 
 
+class TradeShardStatus(BaseModel):
+    shard_index: int
+    heartbeat_age_seconds: float | None = None
+    stale: bool
+    owner: bool | None = None
+    symbols_state: str | None = None
+    symbols_count: int | None = None
+    loop: BookProcessLoop | None = None
+    write: dict[str, int | bool | None] | None = None
+    below_max_inserted: int | None = None
+    last_trade: float | None = None
+
+
 class PipelineCollector(BaseModel):
     trade_ingest_mode: Literal["legacy", "batch"] | None = None
+    trade_process: Literal["inline", "separate"] | None = None
+    trade_shards: list[TradeShardStatus] | None = None
     collection_modes: dict | None = None
     event_loop: Literal["asyncio", "uvloop"] | None = None
     heartbeat_age_seconds: float | None = None

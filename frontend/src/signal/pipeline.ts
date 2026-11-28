@@ -25,9 +25,21 @@ export interface BookProcess {
   symbols_state:'ok'|'waiting_symbols'|'symbols_stale'|null;
   loop:CollectorLoop|null;
 }
+export interface TradeShardStatus {
+  shard_index:number;
+  heartbeat_age_seconds:number|null;
+  stale:boolean;
+  symbols_count:number|null;
+  loop:CollectorLoop|null;
+  write:{pending_writes:number|null;queue_size:number|null;queue_capacity:number|null;pause_count:number|null}|null;
+  below_max_inserted:number|null;
+  last_trade:number|null;
+}
 export interface PipelineCollector {
   event_loop?:'asyncio'|'uvloop'|null;
   trade_ingest_mode?:'legacy'|'batch'|null;
+  trade_process?:'inline'|'separate'|null;
+  trade_shards?:TradeShardStatus[]|null;
   heartbeat_age_seconds:number|null;instruments:number|null;streams:Record<string,number|null>|null;
   write:{paused:boolean|null;pause_count:number|null;queue_size:number|null;queue_capacity:number|null;pending_writes:number|null}|null;
   loop:CollectorLoop|null;
