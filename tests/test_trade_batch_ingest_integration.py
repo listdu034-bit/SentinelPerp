@@ -1,6 +1,7 @@
-"""Replay identical OKX callbacks through both collectors and the real SQL writer."""
+"""Replay identical OKX trades through both collectors and the real SQL writer."""
 
 import asyncio
+import json
 import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 import uvloop
+from cryptofeed.symbols import Symbols
 
 from backend.collector.cryptofeed_wrapper import CryptofeedWrapper
 from backend.collector.deduplication import DeduplicationEngine
@@ -50,8 +52,9 @@ class RecordedRedis:
     ("loop_factory", "event_loop"),
     [(asyncio.new_event_loop, "asyncio"), (uvloop.new_event_loop, "uvloop")],
 )
+@pytest.mark.parametrize("fast_path", [False, True])
 def test_recorded_callbacks_have_equivalent_durable_and_published_results(
-    loop_factory, event_loop
+    loop_factory, event_loop, fast_path, monkeypatch
 ):
     minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     repaired = minute - timedelta(minutes=1)
@@ -81,6 +84,7 @@ def test_recorded_callbacks_have_equivalent_durable_and_published_results(
             database_url=os.environ["TEST_DATABASE_URL"],
             collector_event_loop="asyncio",
             trade_ingest_mode=mode,
+            trade_fast_path=mode == "batch" and fast_path,
             dedup_mode="dual",
             batch_size=8 if mode == "batch" else 16,
             batch_flush_seconds=0.01,
@@ -149,6 +153,14 @@ def test_recorded_callbacks_have_equivalent_durable_and_published_results(
                 assert not owner.trade_dedup.seed_failed
                 assert owner.trade_dedup.seed_rows == 1
                 assert list(owner.trade_dedup.symbols[symbols[2]].order) == ["0"]
+            if settings.trade_fast_path:
+                monkeypatch.setattr(Symbols, "data", {})
+                Symbols.set(
+                    "OKX", {s.replace("-SWAP", "-PERP"): s for s in symbols}, {}
+                )
+                owner.rest = object()
+                feed = owner._build_feed(set(symbols))
+                owner.rest = None
             try:
                 for index, identity, timestamp in callbacks:
                     source = SimpleNamespace(
@@ -160,7 +172,27 @@ def test_recorded_callbacks_have_equivalent_durable_and_published_results(
                         side="buy" if index % 2 == 0 else "sell",
                         raw={"count": 1},
                     )
-                    await owner.on_trade(source, timestamp.timestamp() + 0.25)
+                    receipt = timestamp.timestamp() + 0.25
+                    if settings.trade_fast_path:
+                        frame = {
+                            "arg": {"channel": "trades", "instId": source.symbol},
+                            "data": [
+                                {
+                                    "instId": source.symbol,
+                                    "tradeId": identity,
+                                    "px": str(source.price),
+                                    "sz": str(source.amount),
+                                    "side": source.side,
+                                    "count": "1",
+                                    "ts": str(round(timestamp.timestamp() * 1000)),
+                                }
+                            ],
+                        }
+                        await feed.message_handler(
+                            json.dumps(frame, separators=(",", ":")), None, receipt
+                        )
+                    else:
+                        await owner.on_trade(source, receipt)
             finally:
                 await owner.close()
 
@@ -213,7 +245,7 @@ def test_recorded_callbacks_have_equivalent_durable_and_published_results(
                     {symbol: [redis.latest[symbol]] for symbol in symbols}
                 ),
                 normalize_events(observed),
-                issues,
+                [item[:3] for item in issues] if fast_path else issues,
                 status["source_rows_inserted"],
                 status["source_rows_duplicate"],
             )

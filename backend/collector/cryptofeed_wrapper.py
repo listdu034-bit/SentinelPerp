@@ -3,12 +3,15 @@
 import asyncio
 import hashlib
 import json
+import re
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from functools import partial
 from time import monotonic, time
 from urllib.parse import urlsplit
 
+import orjson
 import structlog
 from cryptofeed.connection import WebsocketEndpoint
 from cryptofeed.defines import (
@@ -19,6 +22,7 @@ from cryptofeed.defines import (
     OPEN_INTEREST,
     TRADES,
 )
+from cryptofeed.exceptions import UnsupportedSymbol
 from cryptofeed.exchanges import OKX
 from cryptofeed.types import Liquidation as FeedLiquidation
 from pydantic import ValidationError
@@ -45,6 +49,7 @@ from backend.storage.timescale_client import TimescaleClient
 
 log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
+TRADE_SYMBOL = re.compile(r"^.+-USDT-SWAP$")
 
 
 class PublicOKX(OKX):
@@ -79,6 +84,8 @@ class PublicOKX(OKX):
             options={"compression": None, "max_queue": 4, "max_size": 2**20},
         ),
     ]
+
+    fast_trade_callback = None
 
     async def subscribe(self, connection) -> None:
         """Send only this connection's channels to its assigned endpoint."""
@@ -209,6 +216,23 @@ class PublicOKX(OKX):
                     seen.add(symbol)
                 await self._funding(payload, timestamp)
                 return
+        if self.fast_trade_callback is not None and '"channel":"trades"' in msg:
+            try:
+                payload = orjson.loads(msg)
+            except orjson.JSONDecodeError:
+                pass
+            else:
+                if (
+                    isinstance(payload, dict)
+                    and "event" not in payload
+                    and isinstance(arg := payload.get("arg"), dict)
+                    and arg.get("channel") == "trades"
+                    and isinstance(rows := payload.get("data"), list)
+                    and all(isinstance(row, dict) for row in rows)
+                ):
+                    for row in rows:
+                        await self.fast_trade_callback(row, timestamp)
+                    return
         await super().message_handler(msg, conn, timestamp)
 
     async def _liquidations(self, pairs: list) -> None:
@@ -376,6 +400,8 @@ class CryptofeedWrapper:
             retries=-1,
             config={"log": {"disabled": True}},
         )
+        if self.settings.trade_fast_path:
+            feed.fast_trade_callback = partial(self.on_fast_trade, feed)
         feed.collection_reference_symbols = reference_symbols
         return feed
 
@@ -574,6 +600,8 @@ class CryptofeedWrapper:
             if self.mark_index_candles
             else {},
             "rest": dict(self.rest.pacer.counts) if self.rest else {},
+            "trade_ingest_mode": self.settings.trade_ingest_mode,
+            "trade_fast_path": self.settings.trade_fast_path,
             "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
             "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),
         }
@@ -680,6 +708,9 @@ class CryptofeedWrapper:
                 },
             )
             return
+        if kind == "trade" and self.trade_dedup is not None:
+            await self._admit_batch_trade(event)
+            return
         # Candle event time is its start, not its transmission time.
         checked = event
         if isinstance(event, Candle):
@@ -692,13 +723,6 @@ class CryptofeedWrapper:
             isinstance(event, Liquidation) and (obj.raw or {}).get("backfill")
         ):
             await self.quality.check(kind, checked)
-        if kind == "trade" and self.trade_dedup is not None:
-            self.dedup.counts["received"] += 1
-            if not self.trade_dedup.admit(symbol, event.trade_id):
-                self.dedup.counts["memory_hits"] += 1
-                return
-            await self.database.enqueue_trade(event)
-            return
         if isinstance(event, Trade):
             identity = f"{symbol}:{event.trade_id}"
         elif isinstance(event, Candle):
@@ -759,6 +783,77 @@ class CryptofeedWrapper:
                 if self.trade_publish_tails.get(event.symbol) is published:
                     del self.trade_publish_tails[event.symbol]
             self.slots.release()
+
+    async def _admit_batch_trade(self, event: Trade) -> None:
+        await self.quality.check("trade", event)
+        self.dedup.counts["received"] += 1
+        if not self.trade_dedup.admit(event.symbol, event.trade_id):
+            self.dedup.counts["memory_hits"] += 1
+            return
+        await self.database.enqueue_trade(event)
+
+    def _normalize_fast_trade(
+        self, feed: PublicOKX, row: dict, receipt: float
+    ) -> Trade:
+        inst_id = row["instId"]
+        if not isinstance(inst_id, str) or not TRADE_SYMBOL.fullmatch(inst_id):
+            raise ValueError("invalid USDT swap instrument")
+        symbol = self.native_symbol(feed.exchange_symbol_to_std_symbol(inst_id))
+        if symbol != inst_id:
+            raise ValueError("USDT swap instrument did not round-trip")
+        trade_id = row["tradeId"]
+        if not isinstance(trade_id, str) or not trade_id:
+            raise ValueError("tradeId must be a non-empty string")
+        side = row["side"]
+        if side not in ("buy", "sell"):
+            raise ValueError("side must be buy or sell")
+        count, ts = row.get("count", 1), row["ts"]
+        px, sz = row["px"], row["sz"]
+        # orjson rounds JSON floats. OKX sends exact strings or integers.
+        if float in (type(count), type(ts), type(px), type(sz)):
+            raise ValueError("trade numbers must use exact strings or integers")
+        trade_count = int(count)
+        if trade_count <= 0:
+            raise ValueError("count must be positive")
+        price, quantity = Decimal(px), Decimal(sz)
+        if not (
+            price.is_finite() and quantity.is_finite() and price > 0 and quantity > 0
+        ):
+            raise ValueError("price and size must be finite and positive")
+        return Trade.model_construct(
+            time=utc_timestamp(feed.timestamp_normalize(int(ts))),
+            receipt_timestamp=utc_timestamp(receipt),
+            exchange="OKX",
+            symbol=symbol,
+            trade_id=trade_id,
+            trade_count=trade_count,
+            price=price,
+            quantity=quantity,
+            side=side,
+        )
+
+    async def on_fast_trade(self, feed: PublicOKX, row: dict, receipt: float) -> None:
+        self.last_message["trade"] = receipt
+        try:
+            event = self._normalize_fast_trade(feed, row, receipt)
+        except (
+            KeyError,
+            ValueError,
+            TypeError,
+            OverflowError,
+            OSError,
+            InvalidOperation,
+            UnsupportedSymbol,
+        ) as error:
+            symbol = row.get("instId")
+            await self.quality.issue(
+                "trade",
+                symbol if isinstance(symbol, str) else "",
+                "validation",
+                {"error": str(error)},
+            )
+            return
+        await self._admit_batch_trade(event)
 
     async def on_trade(self, obj, receipt: float) -> None:
         """Normalize one executed trade."""
