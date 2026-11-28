@@ -254,6 +254,11 @@ class PublicOKX(OKX):
 class CryptofeedWrapper:
     """Own feed lifecycle without taking over the application's event loop."""
 
+    trade_only = False
+    collects_trades = True
+    can_start_feed = None
+    trade_shard_pressure = None
+
     def __init__(
         self,
         settings: Settings,
