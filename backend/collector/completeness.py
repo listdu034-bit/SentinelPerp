@@ -58,14 +58,26 @@ class Completeness:
     """Own one small page per transaction; never put historical work in Redis."""
 
     def __init__(
-        self, database, rest, quality, symbols, listing_times=None, redis=None
+        self,
+        database,
+        rest,
+        quality,
+        symbols,
+        listing_times=None,
+        redis=None,
+        *,
+        live_trades_local=True,
     ):
         self.database, self.rest, self.quality = database, rest, quality
         self.symbols = symbols
         self.redis = redis
         self.collection_modes = []
         self.settings = getattr(database, "settings", None) or Settings(_env_file=None)
-        self.floors = CollectionFloors(missing_ttl_seconds=3600)
+        # In separate mode the post-commit consumer cannot invalidate this cache.
+        self.floors = CollectionFloors(
+            missing_ttl_seconds=3600 if live_trades_local else 0,
+            found_ttl_seconds=None if live_trades_local else 30,
+        )
         self.listing_times = listing_times or (lambda: {})
         self.candle_attempts = MinuteAttempts()
         self.counts = Counter(

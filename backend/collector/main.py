@@ -20,6 +20,7 @@ from backend.collector.mark_index_candles import (
 )
 from backend.collector.quality_monitor import QualityMonitor
 from backend.collector.rest import RestClient, RestPacer
+from backend.collector.trade_status import TradeShardPressure
 from backend.config.settings import get_settings
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
@@ -48,6 +49,12 @@ async def run() -> None:
             quality = QualityMonitor(settings, database, redis)
             dedup = DeduplicationEngine(settings, redis)
             wrapper = CryptofeedWrapper(settings, database, redis, dedup, quality)
+            pressure = None
+            if settings.trade_process == "separate":
+                pressure = TradeShardPressure(redis, settings.trade_shards)
+                await pressure.refresh()
+                database.remote_write_pressures = pressure.pressures
+                wrapper.trade_shard_pressure = pressure
             pacer = RestPacer()
             rest = RestClient(settings.okx_rest_url, pacer)
             stack.push_async_callback(pacer.close)
@@ -61,6 +68,7 @@ async def run() -> None:
                 lambda: wrapper.symbols,
                 listing_times=lambda: discovery.listing_times,
                 redis=redis,
+                live_trades_local=settings.trade_process == "inline",
             )
             wrapper.completeness = completeness
             discovery = InstrumentDiscovery(settings, wrapper.setup_feeds, pacer)
@@ -143,6 +151,10 @@ async def run() -> None:
                 asyncio.create_task(quality_loop(), name="quality"),
                 asyncio.create_task(stop.wait(), name="shutdown-signal"),
             ]
+            if pressure is not None:
+                tasks.append(
+                    asyncio.create_task(pressure.run(), name="trade-shard-pressure")
+                )
             watched = [*tasks, database.worker, database.book_worker]
             failure = None
             if settings.trade_ingest_mode == "batch":

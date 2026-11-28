@@ -35,11 +35,12 @@ async def publish_symbols(redis, symbols, timeout):
         log.warning("collector_symbols_cache_failed", error_type=type(error).__name__)
 
 
-class BookOwner:
-    """Own a renewable lease and claim each close at most once across handoffs."""
+class CollectorLease:
+    """Renew and release a Redis lease only while its value matches."""
 
-    def __init__(self, redis, process):
+    def __init__(self, redis, process, key=OWNER_KEY):
         self.redis = redis
+        self.key = key
         self.holder = None
         self.owner = False
         self.ready = asyncio.Event()
@@ -51,27 +52,45 @@ class BookOwner:
         }
         self.value = json.dumps(self.identity)
 
-    async def refresh(self):
+    async def refresh(self, *, reacquire=True):
         redis = self.redis.connection()
         async with asyncio.timeout(2):
-            if self.owner or await redis.get(OWNER_KEY) == self.value:
+            owned = self.owner
+            if owned or await redis.get(self.key) == self.value:
                 self.owner = bool(
                     await redis.eval(
                         "if redis.call('GET', KEYS[1]) == ARGV[1] then "
                         "return redis.call('EXPIRE', KEYS[1], ARGV[2]) end return 0",
                         1,
-                        OWNER_KEY,
+                        self.key,
                         self.value,
                         OWNER_TTL,
                     )
                 )
-            if not self.owner:
+            if not self.owner and (reacquire or not owned):
                 self.owner = bool(
-                    await redis.set(OWNER_KEY, self.value, nx=True, ex=OWNER_TTL)
+                    await redis.set(self.key, self.value, nx=True, ex=OWNER_TTL)
                 )
-            value = self.value if self.owner else await redis.get(OWNER_KEY)
+            value = self.value if self.owner else await redis.get(self.key)
             self.holder = json.loads(value) if value else None
         self.ready.set()
+
+    async def close(self):
+        try:
+            async with asyncio.timeout(2):
+                await self.redis.connection().eval(
+                    "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+                    "return redis.call('DEL', KEYS[1]) end return 0",
+                    1,
+                    self.key,
+                    self.value,
+                )
+        except Exception:
+            log.warning("collector_lease_release_failed", key=self.key, exc_info=True)
+
+
+class BookOwner(CollectorLease):
+    """Own a renewable lease and claim each close at most once across handoffs."""
 
     async def run(self):
         while True:
@@ -95,7 +114,7 @@ class BookOwner:
                     "if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'EX', ARGV[2]) "
                     "then return 1 end return 0",
                     2,
-                    OWNER_KEY,
+                    self.key,
                     f"collector:books:close:{int(close)}",
                     self.value,
                     STATUS_TTL,
@@ -109,19 +128,6 @@ class BookOwner:
             self.owner = False
             self.holder = None
         return result == 1
-
-    async def close(self):
-        try:
-            async with asyncio.timeout(2):
-                await self.redis.connection().eval(
-                    "if redis.call('GET', KEYS[1]) == ARGV[1] then "
-                    "return redis.call('DEL', KEYS[1]) end return 0",
-                    1,
-                    OWNER_KEY,
-                    self.value,
-                )
-        except Exception:
-            log.warning("books_owner_release_failed", exc_info=True)
 
     async def close_after_writes(self, sampler, publisher):
         try:

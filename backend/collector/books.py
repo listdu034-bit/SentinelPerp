@@ -28,9 +28,10 @@ log = structlog.get_logger(__name__)
 POLL_SECONDS = 5
 
 
-class BookSymbols:
-    def __init__(self, redis, quality):
+class PublishedSymbols:
+    def __init__(self, redis, quality=None, process="books"):
         self.redis, self.quality = redis, quality
+        self.process = process
         self.symbols = set()
         self.updated_at = None
         self.state = "waiting_symbols"
@@ -47,25 +48,31 @@ class BookSymbols:
                 stale = time() - updated_at > SYMBOLS_TTL
                 if not stale or self.updated_at is None:
                     if symbols != self.symbols:
-                        self.quality.retain_symbols(symbols)
-                        for symbol in symbols:
-                            self.quality.watch("orderbook", symbol)
+                        if self.quality is not None:
+                            self.quality.retain_symbols(symbols)
+                            for symbol in symbols:
+                                self.quality.watch("orderbook", symbol)
                         self.symbols = symbols
                     self.updated_at = updated_at
         except Exception:
-            log.warning("books_symbols_read_failed", exc_info=True)
+            log.warning(f"{self.process}_symbols_read_failed", exc_info=True)
             stale = True
         if self.updated_at is None:
             return
         state = "symbols_stale" if stale else "ok"
         if state == "symbols_stale" and self.state != state:
-            log.warning("books_symbols_stale", symbols_updated_at=self.updated_at)
+            log.warning(
+                f"{self.process}_symbols_stale", symbols_updated_at=self.updated_at
+            )
         self.state = state
 
     async def run(self):
         while True:
             await self.refresh()
             await asyncio.sleep(POLL_SECONDS)
+
+
+BookSymbols = PublishedSymbols
 
 
 async def heartbeat(redis, sampler, publisher, diagnostics, owner, symbols):

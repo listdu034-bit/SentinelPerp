@@ -37,6 +37,7 @@ class TimescaleClient:
         self.inserted_rows = 0
         self.duplicate_rows = 0
         self.pending_writes = lambda: 0
+        self.remote_write_pressures = tuple
         self.background_paused = False
         self.background_pause_count = 0
         if settings.trade_ingest_mode == "batch":
@@ -51,14 +52,20 @@ class TimescaleClient:
         depth = self.queue.qsize()
         pending = self.pending_writes()
         pressure = max(depth, pending)  # The queue is a subset, not extra work.
-        if pressure >= max(
-            1, int(self.settings.buffer_max_size * self.settings.background_pause_ratio)
+        pressures = [
+            (pressure, self.settings.buffer_max_size),
+            *self.remote_write_pressures(),
+        ]
+        if any(
+            rows >= max(1, int(capacity * self.settings.background_pause_ratio))
+            for rows, capacity in pressures
         ):
             if not self.background_paused:
                 self.background_pause_count += 1
             self.background_paused = True
-        elif pressure <= int(
-            self.settings.buffer_max_size * self.settings.background_resume_ratio
+        elif all(
+            rows <= int(capacity * self.settings.background_resume_ratio)
+            for rows, capacity in pressures
         ):
             self.background_paused = False
         return {

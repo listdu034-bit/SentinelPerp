@@ -82,6 +82,9 @@ class PublicOKX(OKX):
 
     async def subscribe(self, connection) -> None:
         """Send only this connection's channels to its assigned endpoint."""
+        can_start_feed = getattr(self, "can_start_feed", None)
+        if can_start_feed is not None and not can_start_feed():
+            raise RuntimeError("Trade shard lost its lease before subscribing")
         connection._funding_seen = set()
         if LIQUIDATIONS in self.subscription:
             owner = getattr(self, "_liquidation_task", None)
@@ -258,9 +261,15 @@ class CryptofeedWrapper:
         redis: RedisClient,
         dedup: DeduplicationEngine,
         quality: QualityMonitor,
+        *,
+        trade_only: bool = False,
+        can_start_feed=None,
     ):
         self.settings, self.database, self.redis = settings, database, redis
         self.dedup, self.quality = dedup, quality
+        self.trade_only = trade_only
+        self.collects_trades = trade_only or settings.trade_process == "inline"
+        self.can_start_feed = can_start_feed
         self.feed: PublicOKX | None = None
         self.symbols: set[str] = set()
         self.feed_tasks: set[asyncio.Task] = set()
@@ -293,7 +302,8 @@ class CryptofeedWrapper:
         self.mode_switched_at = None
         self.trade_dedup = None
         self.trade_consumer = None
-        if settings.trade_ingest_mode == "batch":
+        self.trade_shard_pressure = None
+        if self.collects_trades and settings.trade_ingest_mode == "batch":
             self.trade_dedup = TradeDedup(settings.trade_recent_ids_per_symbol)
             self.database.pending_writes = self._pending_writes
 
@@ -351,6 +361,19 @@ class CryptofeedWrapper:
         mapping = PublicOKX.symbol_mapping(refresh=self.rest is None)
         inverse = {native: normalized for normalized, native in mapping.items()}
         normalized = [inverse[s] for s in sorted(symbols)]
+        channels = [TRADES] if self.collects_trades else []
+        if not self.trade_only:
+            channels += [FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES]
+            if not self.uses_rest_books:
+                channels.append(L2_BOOK)
+        callbacks = {
+            TRADES: self.on_trade,
+            L2_BOOK: self.on_book,
+            FUNDING: self.on_funding,
+            OPEN_INTEREST: self.on_open_interest,
+            LIQUIDATIONS: self.on_liquidation,
+            CANDLES: self.on_candle,
+        }
         feed = PublicOKX(
             subscription={
                 channel: [
@@ -358,17 +381,9 @@ class CryptofeedWrapper:
                     for s in normalized
                     if channel != TRADES or mapping[s] not in reference_symbols
                 ]
-                for channel in [TRADES, FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES]
-                + ([] if self.uses_rest_books else [L2_BOOK])
+                for channel in channels
             },
-            callbacks={
-                TRADES: self.on_trade,
-                **({} if self.uses_rest_books else {L2_BOOK: self.on_book}),
-                FUNDING: self.on_funding,
-                OPEN_INTEREST: self.on_open_interest,
-                LIQUIDATIONS: self.on_liquidation,
-                CANDLES: self.on_candle,
-            },
+            callbacks={channel: callbacks[channel] for channel in channels},
             candle_interval="1m",
             candle_closed_only=True,
             max_depth=self.settings.orderbook_depth,
@@ -426,7 +441,12 @@ class CryptofeedWrapper:
             previous = (
                 self.quality.reference_now if self.trade_dedup is not None else None
             )
-            self.quality.set_collection_modes(self.collection_modes, now)
+            if self.collects_trades and not self.trade_only:
+                self.quality.set_collection_modes(self.collection_modes, now)
+            else:
+                self.quality.set_collection_modes(
+                    self.collection_modes, now, watch_trades=False
+                )
             if previous is not None:
                 for symbol in previous ^ self.quality.reference_now:
                     self.trade_dedup.forget(symbol)
@@ -445,6 +465,11 @@ class CryptofeedWrapper:
             and (r["valid_to"] is None or now < r["valid_to"])
         }
         self.reference_symbols = next_reference
+        if not self.collects_trades:
+            if next_reference != self.subscribed_reference_symbols:
+                self.mode_switched_at = now.isoformat()
+                self.subscribed_reference_symbols = next_reference
+            return False
         return next_reference != self.subscribed_reference_symbols
 
     async def poll_collection_modes(self):
@@ -454,6 +479,8 @@ class CryptofeedWrapper:
     async def _prepare_feed(self, symbols):
         if monotonic() - self.modes_checked_at >= 30:
             await self.refresh_collection_modes()
+        if self.trade_only and not (symbols - self.reference_symbols):
+            return None
         if self.rest is not None:
             from cryptofeed.symbols import Symbols
 
@@ -462,6 +489,7 @@ class CryptofeedWrapper:
             Symbols.set(PublicOKX.id, mapping, info)
         feed = await asyncio.to_thread(self._build_feed, symbols)
         feed.collection_rest = self.rest
+        feed.can_start_feed = self.can_start_feed
         return feed
 
     async def _switch_feed(self, feed, symbols):
@@ -474,12 +502,15 @@ class CryptofeedWrapper:
         warning = asyncio.create_task(warn_if_slow())
         try:
             await self._stop_feed()
-            if self.trade_dedup is not None and self.trade_consumer is None:
-                await self._start_trade_batch(symbols - self.reference_symbols)
-            self.feed = feed
-            before = asyncio.all_tasks()
-            feed.start(asyncio.get_running_loop())
-            self.feed_tasks = asyncio.all_tasks() - before
+            if feed is not None:
+                if self.trade_dedup is not None and self.trade_consumer is None:
+                    await self._start_trade_batch(symbols - self.reference_symbols)
+                if self.can_start_feed is not None and not self.can_start_feed():
+                    raise RuntimeError("Trade shard lost its lease before feed start")
+                self.feed = feed
+                before = asyncio.all_tasks()
+                feed.start(asyncio.get_running_loop())
+                self.feed_tasks = asyncio.all_tasks() - before
             self.symbols = set(symbols)
             applied = set(
                 getattr(feed, "collection_reference_symbols", self.reference_symbols)
@@ -497,12 +528,17 @@ class CryptofeedWrapper:
                 for key, value in self.last_book_processed.items()
                 if key in symbols
             }
-            self.quality.retain_symbols(symbols)
+            watched = symbols - applied if self.trade_only else symbols
+            self.quality.retain_symbols(watched)
             if self.trade_dedup is not None:
                 self.trade_dedup.retain_symbols(symbols - applied)
-            for symbol in symbols:
-                self.quality.watch("trade", symbol)
-                if self.settings.book_sampler_process == "inline":
+            for symbol in watched:
+                if self.collects_trades:
+                    self.quality.watch("trade", symbol)
+                if (
+                    not self.trade_only
+                    and self.settings.book_sampler_process == "inline"
+                ):
                     self.quality.watch("orderbook", symbol)
             await self.publish_symbols()
             log.info("subscriptions_started", instruments=len(symbols))
@@ -528,6 +564,8 @@ class CryptofeedWrapper:
         )
 
     async def publish_symbols(self):
+        if self.trade_only:
+            return
         async with self.symbol_cache_lock:
             await publish_symbols(
                 self.redis, self.symbols, self.settings.redis_publish_timeout_seconds
@@ -542,6 +580,7 @@ class CryptofeedWrapper:
             else "asyncio",
             "loop_health": self.diagnostics.status(),
             "instruments": len(self.symbols),
+            "trade_process": self.settings.trade_process,
             "discovery": self.discovery.status(self.symbols) if self.discovery else {},
             "open_connections": sum(bool(c.conn.is_open) for c in handlers),
             "connections": len(handlers),
@@ -578,6 +617,11 @@ class CryptofeedWrapper:
             "trade_publish_dropped": getattr(self.redis, "trade_publish_dropped", 0),
             "trade_publish_failures": getattr(self.redis, "trade_publish_failures", 0),
         }
+        if self.settings.trade_process == "separate" and not self.trade_only:
+            status["trade_shards"] = self.settings.trade_shards
+            status["trade_shard_summary"] = (
+                self.trade_shard_pressure.summary() if self.trade_shard_pressure else []
+            )
         if self.book_owner is not None:
             status.update(
                 owner=self.book_owner.owner, owner_holder=self.book_owner.holder
@@ -590,26 +634,29 @@ class CryptofeedWrapper:
             )
         return status
 
+    async def maintain_feed(self) -> None:
+        """Refresh collection modes and rebuild unexpectedly stopped feeds."""
+        if monotonic() - self.modes_checked_at >= 30:
+            try:
+                await self.poll_collection_modes()
+            except Exception:
+                log.exception("collection_modes_refresh_failed")
+        if self.failure.done():
+            raise self.failure.result()
+        if self.feed_tasks and any(t.done() for t in self.feed_tasks):
+            for task in self.feed_tasks:
+                if task.done() and not task.cancelled():
+                    error = task.exception()
+                    if error:
+                        log.error("feed_task_failed", error=str(error))
+            try:
+                await self.setup_feeds(None)
+            except Exception:
+                log.exception("feed_rebuild_failed")
+
     async def monitor(self) -> None:
-        """Surface persistence failures and rebuild unexpectedly stopped feeds."""
         while True:
-            if monotonic() - self.modes_checked_at >= 30:
-                try:
-                    await self.poll_collection_modes()
-                except Exception:
-                    log.exception("collection_modes_refresh_failed")
-            if self.failure.done():
-                raise self.failure.result()
-            if self.feed_tasks and any(t.done() for t in self.feed_tasks):
-                for task in self.feed_tasks:
-                    if task.done() and not task.cancelled():
-                        error = task.exception()
-                        if error:
-                            log.error("feed_task_failed", error=str(error))
-                try:
-                    await self.setup_feeds(None)
-                except Exception:
-                    log.exception("feed_rebuild_failed")
+            await self.maintain_feed()
             self.diagnostics.snapshot_interval()
             await self.publish_symbols()
             try:
@@ -763,6 +810,8 @@ class CryptofeedWrapper:
 
     async def on_trade(self, obj, receipt: float) -> None:
         """Normalize one executed trade."""
+        if self.can_start_feed is not None and not self.can_start_feed():
+            raise RuntimeError("Trade shard lost its lease before trade admission")
         await self._handle(
             "trade",
             obj,

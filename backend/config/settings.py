@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     batch_size: int = Field(1000, gt=0, le=10000)
     batch_flush_seconds: float = Field(1, gt=0)
     collector_event_loop: Literal["asyncio", "uvloop"] = "asyncio"
+    trade_process: Literal["inline", "separate"] = "inline"
+    trade_shards: int = Field(default=2, ge=1, le=8)
+    trade_shard_index: int | None = None
     trade_ingest_mode: Literal["legacy", "batch"] = "legacy"
     trade_recent_ids_per_symbol: int = Field(1000, gt=0, le=100000)
     trade_dedup_seed_minutes: int = Field(15, gt=0, le=120)
@@ -158,6 +161,12 @@ class Settings(BaseSettings):
             raise ValueError("API_JWT_SECRET must not be a placeholder")
         if self.api_auth_username and password and len(secret) < 32:
             raise ValueError("API_JWT_SECRET must contain at least 32 characters")
+        return self
+
+    @model_validator(mode="after")
+    def validate_trade_process(self) -> "Settings":
+        if self.trade_process == "separate" and self.trade_ingest_mode != "batch":
+            raise ValueError("TRADE_PROCESS=separate requires TRADE_INGEST_MODE=batch")
         return self
 
     @model_validator(mode="after")

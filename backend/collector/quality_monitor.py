@@ -50,7 +50,7 @@ class QualityMonitor:
         self._collection_modes = rows
         self._reference_intervals = index_by_symbol(rows)
 
-    def set_collection_modes(self, rows, now):
+    def set_collection_modes(self, rows, now, *, watch_trades=True):
         self.collection_modes = rows
         active = {
             symbol
@@ -62,7 +62,7 @@ class QualityMonitor:
             self.trade_ids.pop(symbol, None)
             self.last_event.pop(key, None)
             self.stale_reported.discard(key)
-            if symbol not in active:
+            if watch_trades and symbol not in active:
                 self.last_received[key] = now.timestamp()
         self.reference_now = active
 
