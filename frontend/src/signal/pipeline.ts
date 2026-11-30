@@ -74,9 +74,14 @@ export function healthCell(count:number|null|undefined,expected:number|null,thre
   return count/expected>=threshold?'bad':'warn';
 }
 export function statusPresentation(status:string,source?:SourceKey) {
-  const names:Record<string,string>={NOT_COLLECTED:'未采集',VALID:'有效',OBSERVED:'有清算',ZERO:source==='trade'?'无成交':source==='obi'?'零失衡':'零值',NONE_OBSERVED:'未见清算',STALE:'过期',PARTIAL:'不全',MISSING:'缺失',INVALID:'无效',UNKNOWN:'无K线',NULL:'未评估'};
+  const names:Record<string,string>={NOT_COLLECTED:'未采集（参考币，按设计）',VALID:'有效',OBSERVED:'有清算',ZERO:source==='trade'?'无成交':source==='obi'?'零失衡':'零值',NONE_OBSERVED:'未见清算',STALE:'过期',PARTIAL:'不全',MISSING:'缺失',INVALID:'无效',UNKNOWN:'无K线',NULL:'未评估'};
   const classes:Record<string,string>={NOT_COLLECTED:'null',VALID:'good',OBSERVED:'good',ZERO:'zero',NONE_OBSERVED:'zero',STALE:'degraded',PARTIAL:'degraded',MISSING:'bad',INVALID:'bad',UNKNOWN:'bad',NULL:'null'};
-  return {label:names[status]??status,className:classes[status]??'bad'};
+  const label=names[status]??status,className=classes[status]??'bad';
+  return status==='NOT_COLLECTED'?{label,className,unit:'合约分钟'}:{label,className};
+}
+export function referenceBaseNames(symbols:readonly string[]|undefined|null){
+  if(!symbols?.length)return '';
+  return symbols.map(symbol=>symbol.replace(/-USDT-SWAP$/i,'')).filter(Boolean).join('、');
 }
 export const finalLag=(data:PipelineStatus,now:number)=>data.latest_final_minute===null?null:(now-Date.parse(data.latest_final_minute))/60000;
 export const lagLevel=(lag:number|null):HealthLevel=>lag===null||lag>15?'bad':lag>10?'warn':'ok';

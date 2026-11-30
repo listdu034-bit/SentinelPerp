@@ -46,6 +46,20 @@ it('renders one page-owned h1 and only the Shell banner, with two status sources
   expect(screen.getByRole('region',{name:'采集范围'})).toBeTruthy();
   expect(screen.getByText('行数为目录估算，不扫描原始表。')).toBeTruthy();
 });
+it('labels uncollected reference symbol-minutes instead of failed trades',async()=>{
+  data.sources!.trade={VALID:16167,ZERO:1173,NOT_COLLECTED:120};
+  mock.onGet('/collection/modes').reply(200,{time:fixture.time,reference_symbols:['BTC-USDT-SWAP','ETH-USDT-SWAP'],history:[]});
+  const view=await show();
+  const trade=view.container.querySelector('[data-source=trade]')!;
+  const tag=()=>[...trade.querySelectorAll('.st-tag')].find(element=>element.textContent?.includes('未采集（参考币，按设计）'))!;
+  expect(tag().textContent).toContain('120');
+  expect(tag().textContent).toContain('合约分钟');
+  expect(tag().querySelector('i')!.className).toBe('st-status-null');
+  expect(tag().className).not.toContain('st-bad');
+  expect(trade.querySelector('.st-source-count')!.className).not.toContain('st-warn');
+  await waitFor(()=>expect(tag().getAttribute('title')).toBe('未采集（参考币，按设计） 120 合约分钟 · BTC、ETH'));
+  expect(tag().textContent).toContain('BTC、ETH');
+});
 it('keeps valid zero tags distinct and draws 60 minute cells with the agreed red 15/289 cell',async()=>{
   const view=await show();
   expect(view.container.querySelectorAll('.st-source-row')).toHaveLength(9);

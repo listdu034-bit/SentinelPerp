@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import fixture from '../../e2e/fixtures/pipeline.json';
-import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, sourceNonValid, statusPresentation, storageRowCount, type PipelineStatus } from './pipeline';
+import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, referenceBaseNames, sourceNonValid, statusPresentation, storageRowCount, type PipelineStatus } from './pipeline';
 const NOW=Date.parse(fixture.time);
 function clean(){
   const data=structuredClone(fixture) as PipelineStatus;
@@ -79,5 +79,7 @@ it.each([
 
 it('keeps deliberately uncollected trades outside the failure count',()=>{
   expect(sourceNonValid('trade',{VALID:2,NOT_COLLECTED:3})).toBe(0);
-  expect(statusPresentation('NOT_COLLECTED','trade')).toEqual({label:'未采集',className:'null'});
+  expect(statusPresentation('NOT_COLLECTED','trade')).toEqual({label:'未采集（参考币，按设计）',className:'null',unit:'合约分钟'});
+  expect(referenceBaseNames(['BTC-USDT-SWAP','ETH-USDT-SWAP'])).toBe('BTC、ETH');
+  expect(referenceBaseNames([])).toBe('');
 });

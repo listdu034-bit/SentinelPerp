@@ -1,15 +1,25 @@
 import { useState, type ReactNode } from 'react';
 import type { SystemStatusResponse } from '../types';
 import { bytes, clockTime, shortTime } from '../format';
-import { booksHeartbeatLevel, healthCell, missingRows, pipelineNumber as n, pipelineSources, sourceNonValid, statusPresentation, statusOrder, storageRowCount, type CollectorLoop, type PipelineStatus, type SourceKey } from './pipeline';
+import { useCollectionModes } from './CollectionModes';
+import { booksHeartbeatLevel, healthCell, missingRows, pipelineNumber as n, pipelineSources, referenceBaseNames, sourceNonValid, statusPresentation, statusOrder, storageRowCount, type CollectorLoop, type PipelineStatus, type SourceKey } from './pipeline';
 
 export const localClock=(value?:string|null)=>value?shortTime(value).slice(6):'—';
 const utcClock=(value:string)=>new Date(value).toISOString().slice(11,16);
 export function StatusPanel({title,meta,children,className=''}:{title:string;meta?:ReactNode;children:ReactNode;className?:string}){
   return <section className={'sg-panel st-panel '+className} aria-label={title}><div className="st-panel-heading"><h2>{title}</h2><span>{meta}</span></div>{children}</section>;
 }
+function distributionMark(status:string,source:SourceKey,count:number,bases:string){
+  const presentation=statusPresentation(status,source);
+  const reference=status==='NOT_COLLECTED';
+  const unit='unit' in presentation?presentation.unit:'';
+  const suffix=[unit,reference?bases:''].filter(Boolean).join(' · ');
+  const title=`${presentation.label} ${n(count)}${suffix?` ${suffix}`:''}`;
+  return {status,presentation,title,suffix,reference};
+}
 export function SourcePanel({data,phone}:{data:PipelineStatus;phone:boolean}){
   const [expanded,setExpanded]=useState(false);
+  const bases=referenceBaseNames(useCollectionModes().data?.reference_symbols);
   const sources=phone&&!expanded?pipelineSources.slice(0,4):pipelineSources;
   const window=data.window;
   return <StatusPanel title="来源状态" className="st-sources" meta={phone?'最近 60 分钟':`最近 60 个最终分钟 · ${localClock(window?.start)}–${localClock(window?.end)} 本地`}>
@@ -20,7 +30,7 @@ export function SourcePanel({data,phone}:{data:PipelineStatus;phone:boolean}){
         const entries=Object.entries(distribution??{}).sort(([a],[b])=>(statusOrder.includes(a)?statusOrder.indexOf(a):99)-(statusOrder.includes(b)?statusOrder.indexOf(b):99)||a.localeCompare(b)),total=entries.reduce((sum,[,count])=>sum+count,0);
         return <div className="st-source-row" key={source.key} data-source={source.key}>
           <div className="st-source-name"><span>{source.name}</span><small title={source.column}>{source.column}</small></div>
-          <div className="st-distribution"><div className="st-stack" aria-hidden="true">{entries.map(([status,count])=>{const presentation=statusPresentation(status,source.key);return <span key={status} className={'st-status-'+presentation.className} style={{width:`${total?count/total*100:0}%`}} title={`${presentation.label} ${n(count)}`}/>;})}</div><div className="st-tags">{entries.length?entries.map(([status,count])=>{const presentation=statusPresentation(status,source.key);return <span key={status} className="st-tag"><i aria-hidden="true" className={'st-status-'+presentation.className}/>{presentation.label}<b>{n(count)}</b></span>;}):<span className="st-muted">{distribution?'暂无行':'—'}</span>}</div></div>
+          <div className="st-distribution"><div className="st-stack" aria-hidden="true">{entries.map(([status,count])=>{const mark=distributionMark(status,source.key,count,bases);return <span key={status} className={'st-status-'+mark.presentation.className} style={{width:`${total?count/total*100:0}%`}} title={mark.title}/>;})}</div><div className="st-tags">{entries.length?entries.map(([status,count])=>{const mark=distributionMark(status,source.key,count,bases);return <span key={status} className={'st-tag'+(mark.reference?' st-tag-reference':'')} title={mark.title}><i aria-hidden="true" className={'st-status-'+mark.presentation.className}/>{mark.presentation.label}<b>{n(count)}</b>{mark.suffix&&<small className="st-muted">{mark.suffix}</small>}</span>;}):<span className="st-muted">{distribution?'暂无行':'—'}</span>}</div></div>
           <div className={'st-source-count '+(nonValid!==null&&nonValid>0?'st-warn':'')}><span>非有效 </span>{n(nonValid)}</div>
           <div className="st-strip" role="img" aria-label={`${source.name} 每分钟非有效行`} title={window?`${localClock(window.start)}–${localClock(window.end)} 本地 · ${utcClock(window.start)}–${utcClock(window.end)} UTC`:undefined}>{data.minutes!.map(minute=>{
             const value=minute.non_valid[source.key],level=healthCell(value,data.expected_symbols);
