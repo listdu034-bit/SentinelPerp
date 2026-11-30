@@ -27,6 +27,7 @@ def replay_settings():
         dedup_mode="memory",
         orderbook_rest_enabled=False,
         batch_flush_seconds=0.01,
+        out_of_order_tolerance_ms=2000,
     )
 
 
@@ -118,16 +119,17 @@ async def test_old_ws_liquidation_is_stored_and_not_quality_checked():
     assert status == {"total": 2, "last_minute": 0}
 
 
-async def test_high_water_and_fresh_liquidation():
+async def test_high_water_allows_same_timestamp_and_flags_beyond_tolerance():
     wrapper, db, feed = await opened()
     first = detail(RECEIPT, "100")
     same_time = detail(RECEIPT, "101")
     newer = detail(RECEIPT + 1, "102")
-    between = detail(RECEIPT + 0.5, "103")
+    # High water is RECEIPT+1; this print is 3s older, past the 2s tolerance.
+    late = detail(RECEIPT - 2, "103")
     await feed._emit_liquidations([first], RECEIPT + 0.2)
     await feed._emit_liquidations([same_time], RECEIPT + 0.3)
     await feed._emit_liquidations([newer], RECEIPT + 1.2)
-    await feed._emit_liquidations([between], RECEIPT + 1.4)
+    await feed._emit_liquidations([late], RECEIPT + 1.4)
     await finish(wrapper, db)
     stored = liquidations(db)
     assert [row.price for row in stored] == [
@@ -136,9 +138,9 @@ async def test_high_water_and_fresh_liquidation():
         Decimal("102"),
         Decimal("103"),
     ]
-    assert wrapper.quality.check.await_count == 2
+    assert wrapper.quality.check.await_count == 3
     assert wrapper.liquidation_replays.high_water[BTC] == RECEIPT + 1
-    assert wrapper.liquidation_replays.total == 2
+    assert wrapper.liquidation_replays.total == 1
 
 
 async def test_rest_backfill_does_not_move_the_ws_high_water():

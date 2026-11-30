@@ -51,19 +51,22 @@ SWITCH_WARNING_SECONDS = 30
 class LiquidationReplays:
     """In-memory WS liquidation filter. REST backfill does not call it."""
 
-    def __init__(self, seconds):
+    def __init__(self, seconds, tolerance_seconds):
         self.seconds = seconds
+        self.tolerance_seconds = tolerance_seconds
         self.high_water: dict[str, float] = {}
         self.total = 0
         self.recent: deque[float] = deque()
 
     def observe(self, symbol, event_time, receipt):
         previous = self.high_water.get(symbol)
+        # Same timestamp, and reorder within the tolerance, are genuine prints.
         replay = event_time < receipt - self.seconds or (
-            previous is not None and event_time <= previous
+            previous is not None and event_time < previous - self.tolerance_seconds
         )
         if not replay:
-            self.high_water[symbol] = event_time
+            if previous is None or event_time > previous:
+                self.high_water[symbol] = event_time
             return False
         self.total += 1
         self.recent.append(receipt)
@@ -322,7 +325,8 @@ class CryptofeedWrapper:
         self.failure = asyncio.get_running_loop().create_future()
         self.last_message: dict[str, float] = {}
         self.liquidation_replays = LiquidationReplays(
-            settings.liquidation_replay_seconds
+            settings.liquidation_replay_seconds,
+            settings.out_of_order_tolerance_ms / 1000,
         )
         self.book_publisher = BookPublisher(
             database, redis, quality, self.last_message, self.failure, self.writes

@@ -133,11 +133,17 @@ def _task_error(task):
 
 
 def close_reason(auth, heart, recv, prod, done):
-    """Pick the session-ending task. Auth expiry wins over the disconnect it causes."""
+    """Pick the session-ending task. Auth closure wins over the disconnect it causes."""
     if auth in done:
         error = _task_error(auth)
         if error is None:
-            return "auth_expired", None, None
+            # A cancelled auth task has no result. A normal return names the reason.
+            reason = "auth_expired"
+            if not auth.cancelled():
+                returned = auth.result()
+                if returned == "auth_unavailable":
+                    reason = returned
+            return reason, None, None
         if isinstance(error, WebSocketDisconnect):
             return "client_disconnect", None, error.code
     if heart in done:

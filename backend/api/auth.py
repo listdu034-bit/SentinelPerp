@@ -6,6 +6,7 @@ import time
 from hmac import compare_digest
 from uuid import uuid4
 
+import structlog
 from fastapi import (
     APIRouter,
     Depends,
@@ -25,6 +26,7 @@ from backend.api.dependencies import get_redis
 from backend.api.limiter import limiter
 
 router = APIRouter()
+log = structlog.get_logger(__name__)
 bearer = OAuth2PasswordBearer(tokenUrl="/auth/jwt/login")
 passwords = CryptContext(
     schemes=["pbkdf2_sha256"], pbkdf2_sha256__rounds=600_000, deprecated="auto"
@@ -168,7 +170,11 @@ async def socket_user(ws: WebSocket):
 
 
 async def watch_socket_auth(ws):
-    """Close live sessions promptly after expiry or revocation."""
+    """Close live sessions after expiry, revocation, or an auth-store failure.
+
+    Returns the close reason. A 401 is expiry or revocation. Any other
+    HTTPException, and any RedisError, means the auth check itself failed.
+    """
     while True:
         await asyncio.sleep(2)
         try:
@@ -176,8 +182,13 @@ async def watch_socket_auth(ws):
                 ws.state.auth_token, ws.app.state.redis.connection()
             )
         except HTTPException as exc:
-            await ws.close(code=1008 if exc.status_code == 401 else 1013)
-            return
-        except RedisError:
+            if exc.status_code == 401:
+                await ws.close(code=1008)
+                return "auth_expired"
             await ws.close(code=1013)
-            return
+            log.info("ws_auth_unavailable", error_type=type(exc).__name__)
+            return "auth_unavailable"
+        except RedisError as exc:
+            await ws.close(code=1013)
+            log.info("ws_auth_unavailable", error_type=type(exc).__name__)
+            return "auth_unavailable"

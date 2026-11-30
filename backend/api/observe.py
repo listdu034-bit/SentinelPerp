@@ -15,6 +15,7 @@ WS_REASONS = (
     "pong_timeout",
     "client_disconnect",
     "auth_expired",
+    "auth_unavailable",
     "producer_error",
     "server_shutdown",
 )

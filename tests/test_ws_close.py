@@ -5,9 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 from redis.exceptions import RedisError
 from starlette.websockets import WebSocketDisconnect
 
+from backend.api.auth import watch_socket_auth
 from backend.api.observe import METRICS, WS_REASONS
 from backend.api.pipeline import pipeline_status
 from backend.api.websocket import broadcast, market, serve
@@ -132,6 +134,49 @@ async def test_auth_expiry_wins_over_the_disconnect_it_causes(monkeypatch):
     assert event["endpoint"] == "market"
     assert "code" not in event
     assert_no_secrets(seen)
+
+
+@pytest.mark.parametrize(
+    ("error", "reason", "code", "error_type"),
+    [
+        (HTTPException(status_code=401), "auth_expired", 1008, None),
+        (HTTPException(status_code=503), "auth_unavailable", 1013, "HTTPException"),
+        (RedisError("redis://secret"), "auth_unavailable", 1013, "RedisError"),
+    ],
+)
+async def test_watch_socket_auth_reports_why_it_closed(
+    monkeypatch, error, reason, code, error_type
+):
+    seen = capture(monkeypatch)
+    auth_logs = []
+
+    def info(event, **fields):
+        auth_logs.append({"event": event, **fields})
+
+    async def sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("backend.api.auth.log.info", info)
+    monkeypatch.setattr("backend.api.auth.asyncio.sleep", sleep)
+    patch_session(monkeypatch, auth=watch_socket_auth)
+    ws = socket()
+    ws.app.state.auth = SimpleNamespace(validate=AsyncMock(side_effect=error))
+    ws.app.state.redis = SimpleNamespace(connection=lambda: object())
+    await finish(serve(ws, hang, endpoint="market"))
+    event = closed(seen)[0]
+    assert len(closed(seen)) == 1
+    assert event["reason"] == reason
+    assert event["endpoint"] == "market"
+    assert "code" not in event
+    assert ws.close.await_args_list[0].kwargs["code"] == code
+    assert ws.close.await_args_list[-1].kwargs["code"] == 1001
+    if error_type is None:
+        assert auth_logs == []
+    else:
+        assert auth_logs == [{"event": "ws_auth_unavailable", "error_type": error_type}]
+    assert_no_secrets(seen)
+    assert "redis://" not in str(auth_logs)
+    assert METRICS.ws_closed[reason] == 1
 
 
 async def test_producer_error_logs_exception_type_only(monkeypatch):

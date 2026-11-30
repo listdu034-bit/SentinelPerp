@@ -699,7 +699,7 @@ def calculate_obi(orderbook: dict, contract_size: float, depth: int = 10) -> flo
 **数据来源**：
 - Public WebSocket: `liquidation-orders` (`instType=SWAP`)，仅保留订阅的加密合约。
 - REST: 启动回补及每轮结束后 300 秒追补（每请求间隔 0.5 秒）。
-- OKX WebSocket 会在数小时后重推已成交的清算。事件时间早于收到时间减去 `liquidation_replay_seconds`（默认 600 秒），或不超过该合约在 WS 上已见过的最高事件时间，视为回放：仍按原主键写入，但跳过 `quality.check`。高水位只留在进程内存里，合约退出订阅时删除，重启后为空。采集状态 `liquidation_ws_replays` 给出累计 `total` 和最近 60 秒的 `last_minute`。REST 回补不参与这条规则，也不推动 WS 高水位。
+- OKX WebSocket 会在数小时后重推已成交的清算。事件时间早于收到时间减去 `liquidation_replay_seconds`（默认 600 秒），或早于该合约 WS 高水位超过 `out_of_order_tolerance_ms`（默认 2000 毫秒），视为回放：仍按原主键写入，但跳过 `quality.check`。同一毫秒的第二笔不是回放。只有更新的事件时间才推进高水位。高水位只留在进程内存里，合约退出订阅时删除，重启后为空。采集状态 `liquidation_ws_replays` 给出累计 `total` 和最近 60 秒的 `last_minute`。REST 回补不参与这条规则，也不推动 WS 高水位。
 - [实现、去重与特征修订说明](COLLECTOR_LATENCY.md)
 
 **采集范围**：
