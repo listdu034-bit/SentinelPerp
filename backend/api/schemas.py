@@ -165,6 +165,8 @@ class ApiStatus(BaseModel):
     requests_total: int = 0
     slow_total: int = 0
     slow_requests: list[ApiSlowRequest] = Field(default_factory=list)
+    ws_closed: dict[str, int] = Field(default_factory=dict)
+    ws_reconnecting_sent: int = 0
 
 
 class PipelineStatusResponse(BaseModel):

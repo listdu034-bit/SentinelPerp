@@ -4,17 +4,21 @@ import asyncio
 import json
 import re
 from contextlib import suppress
+from time import monotonic
 
+import structlog
 from anyio import CancelScope
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from redis.exceptions import RedisError
 
 from backend.api.auth import socket_user, watch_socket_auth
+from backend.api.observe import METRICS
 from backend.api.routes.status import market_snapshot
 from backend.api.schemas import TradeResponse
 
 router = APIRouter()
+log = structlog.get_logger(__name__)
 
 
 async def send(ws, payload):
@@ -70,9 +74,20 @@ async def broadcast(ws, channels):
                                 ).model_dump(mode="json"),
                             },
                         )
-        except RedisError:
+        except RedisError as error:
             await send(ws, {"type": "reconnecting"})
+            note_producer_redis_error(error)
             await asyncio.sleep(1)
+
+
+def note_producer_redis_error(error):
+    """Count every reconnecting frame; log the type at most once per 10 seconds."""
+    METRICS.ws_reconnecting_sent += 1
+    now = monotonic()
+    if now - METRICS.redis_error_logged_at < 10:
+        return
+    METRICS.redis_error_logged_at = now
+    log.info("ws_producer_redis_error", error_type=type(error).__name__)
 
 
 async def market(ws):
@@ -90,8 +105,9 @@ async def market(ws):
                     )
                     if message and message["type"] == "message":
                         await send(ws, json.loads(message["data"]))
-        except RedisError:
+        except RedisError as error:
             await send(ws, {"type": "reconnecting"})
+            note_producer_redis_error(error)
             await asyncio.sleep(1)
 
 
@@ -110,7 +126,57 @@ async def market_publisher(app):
         await asyncio.sleep(30)
 
 
-async def serve(ws, producer, symbols=None):
+def _task_error(task):
+    if task.cancelled():
+        return None
+    return task.exception()
+
+
+def close_reason(auth, heart, recv, prod, done):
+    """Pick the session-ending task. Auth expiry wins over the disconnect it causes."""
+    if auth in done:
+        error = _task_error(auth)
+        if error is None:
+            return "auth_expired", None, None
+        if isinstance(error, WebSocketDisconnect):
+            return "client_disconnect", None, error.code
+    if heart in done:
+        error = _task_error(heart)
+        if isinstance(error, TimeoutError):
+            return "pong_timeout", None, None
+        if isinstance(error, WebSocketDisconnect):
+            return "client_disconnect", None, error.code
+    if recv in done:
+        error = _task_error(recv)
+        if isinstance(error, WebSocketDisconnect):
+            return "client_disconnect", None, error.code
+        if error is not None:
+            return "client_disconnect", None, None
+    if prod in done:
+        error = _task_error(prod)
+        if isinstance(error, WebSocketDisconnect):
+            return "client_disconnect", None, error.code
+        return "producer_error", type(error).__name__ if error else None, None
+    return "client_disconnect", None, None
+
+
+def log_ws_closed(endpoint, started, reason, error_type, code):
+    METRICS.record_ws_closed(reason)
+    fields = {
+        "endpoint": endpoint,
+        "reason": reason,
+        "duration_seconds": monotonic() - started,
+    }
+    if code is not None:
+        fields["code"] = code
+    if error_type:
+        fields["error_type"] = error_type
+    log.info("ws_closed", **fields)
+
+
+async def serve(ws, producer, symbols=None, endpoint=None):
+    if endpoint is None:
+        endpoint = "trades" if symbols is not None else "market"
     if not await socket_user(ws):
         return
     if symbols is not None and (
@@ -120,25 +186,30 @@ async def serve(ws, producer, symbols=None):
         await ws.close(code=1008)
         return
     pong = asyncio.Event()
-    tasks = [
-        asyncio.create_task(watch_socket_auth(ws)),
-        asyncio.create_task(heartbeat(ws, pong)),
-        asyncio.create_task(receive(ws, pong)),
-        asyncio.create_task(producer(ws)),
-    ]
+    started = monotonic()
+    auth = asyncio.create_task(watch_socket_auth(ws))
+    heart = asyncio.create_task(heartbeat(ws, pong))
+    recv = asyncio.create_task(receive(ws, pong))
+    prod = asyncio.create_task(producer(ws))
+    tasks = [auth, heart, recv, prod]
+    outcome = None
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        outcome = close_reason(auth, heart, recv, prod, done)
         for task in done:
             task.result()
-    except (
-        asyncio.CancelledError,
-        WebSocketDisconnect,
-        TimeoutError,
-        RuntimeError,
-        ValueError,
-    ):
-        pass
+    except asyncio.CancelledError:
+        if outcome is None:
+            outcome = ("server_shutdown", None, None)
+    except WebSocketDisconnect as exc:
+        outcome = outcome or ("client_disconnect", None, exc.code)
+    except TimeoutError:
+        outcome = outcome or ("pong_timeout", None, None)
+    except (RuntimeError, ValueError) as exc:
+        outcome = outcome or ("producer_error", type(exc).__name__, None)
     finally:
+        reason, error_type, code = outcome or ("client_disconnect", None, None)
+        log_ws_closed(endpoint, started, reason, error_type, code)
         with CancelScope(shield=True):
             for task in tasks:
                 task.cancel()
@@ -154,9 +225,10 @@ async def trades(ws: WebSocket, symbol: str):
         ws,
         lambda socket: broadcast(socket, [f"events:trade:{s}" for s in symbols]),
         symbols,
+        endpoint="trades",
     )
 
 
 @router.websocket("/ws/market")
 async def overview(ws: WebSocket):
-    await serve(ws, market)
+    await serve(ws, market, endpoint="market")

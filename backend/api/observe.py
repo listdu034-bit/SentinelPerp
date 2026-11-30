@@ -11,6 +11,13 @@ import structlog
 
 log = structlog.get_logger(__name__)
 SLOW_HISTORY = 20
+WS_REASONS = (
+    "pong_timeout",
+    "client_disconnect",
+    "auth_expired",
+    "producer_error",
+    "server_shutdown",
+)
 
 
 class ApiMetrics:
@@ -20,6 +27,9 @@ class ApiMetrics:
         self.requests_total = 0
         self.slow_total = 0
         self.slow_requests = deque(maxlen=SLOW_HISTORY)
+        self.ws_closed = dict.fromkeys(WS_REASONS, 0)
+        self.ws_reconnecting_sent = 0
+        self.redis_error_logged_at = float("-inf")
 
     def record_request(self, entry, slow):
         self.requests_total += 1
@@ -27,11 +37,16 @@ class ApiMetrics:
             self.slow_total += 1
             self.slow_requests.append(entry)
 
+    def record_ws_closed(self, reason):
+        self.ws_closed[reason] = self.ws_closed.get(reason, 0) + 1
+
     def snapshot(self):
         return {
             "requests_total": self.requests_total,
             "slow_total": self.slow_total,
             "slow_requests": list(self.slow_requests),
+            "ws_closed": dict(self.ws_closed),
+            "ws_reconnecting_sent": self.ws_reconnecting_sent,
         }
 
     def reset(self):
