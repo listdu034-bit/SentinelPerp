@@ -1,9 +1,9 @@
 import { Link } from 'react-router-dom';
-import type { ScreenerEmpty } from './screenerEmpty';
+import type { ScreenerEmpty } from '../screenerEmpty';
 
-export function ScreenerEmptyState({ state, onClear }: { state: ScreenerEmpty; onClear: () => void }) {
+export function ScreenerEmptyState({ state, onClear, inset = false }: { state: ScreenerEmpty; onClear: () => void; inset?: boolean }) {
   const several = state.groups.length > 1;
-  return <div className="sg-panel sg-empty">
+  return <div className={inset ? 'sg-empty' : 'sg-panel sg-empty'}>
     <p className="sg-empty-title">{state.title}</p>
     {state.detail && <p className="sg-muted">{state.detail}</p>}
     {(state.groups.length > 0 || state.clear) && <div className="sg-empty-actions">

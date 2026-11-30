@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -163,6 +165,7 @@ it('sets the armed marker on chart click, then resets to suggestions', () => {
 it('shows the empty-state explanation and creation link', () => {
   render(<MemoryRouter><CaseList cases={[]}/></MemoryRouter>);
   expect(screen.getByRole('heading', { level: 2, name: '还没有保存的案例' })).toBeTruthy();
+  expect(readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8')).toMatch(/\.lib-empty h2 \{ margin:0; font:600 14px\/1\.2 var\(--sg-font\); color:var\(--sg-text\); \}/);
   expect(screen.getByText(/不受 60 天数据保留影响/)).toBeTruthy();
   expect(screen.getByRole('link', { name: '新建案例' }).getAttribute('href')).toBe('/library/new');
 });

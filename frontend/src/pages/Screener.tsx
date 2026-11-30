@@ -1,4 +1,4 @@
-import { ScreenerEmptyState } from '../ScreenerEmpty';
+import { ScreenerEmptyState } from '../signal/ScreenerEmptyState';
 import { screenerEmpty } from '../screenerEmpty';
 import { ReferenceNote, useCollectionModes } from '../signal/CollectionModes';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -43,7 +43,7 @@ export default function Screener() {
   const selected = rows.find(row => row.symbol === selectedSymbol) ?? rows[0];
   const emptyState = screenerEmpty(all, rows, search, modes.data?.reference_symbols ?? []);
   const clearSearch = () => { setSearch(''); setLimit(60); };
-  const empty = emptyState ? <ScreenerEmptyState state={emptyState} onClear={clearSearch} /> : null;
+  const empty = emptyState ? <ScreenerEmptyState state={emptyState} onClear={clearSearch} inset={!phone} /> : null;
   const pointTime = selected?.time;
   const sheetVisible = width !== null && !inline && sheetOpen && !!selected && !query.isPending && !query.isError;
   const scales = useMemo(()=>Object.fromEntries(fields.filter(metric => metric.bar).map(metric => [metric.id, p95(all, metric)])),[all,fields]);

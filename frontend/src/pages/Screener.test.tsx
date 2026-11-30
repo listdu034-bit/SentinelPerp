@@ -274,7 +274,7 @@ it('explains a reference search, a missed search, and restores the first page on
   fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:'btc'}});
   const title=await screen.findByText('BTC 是参考币，不参与截面排名');
   expect(title.classList.contains('sg-empty-title')).toBe(true);
-  expect(title.closest('.sg-empty')?.classList.contains('sg-panel')).toBe(true);
+  expect(title.closest('.sg-empty')?.classList.contains('sg-panel')).toBe(false);
   expect(screen.getByRole('link',{name:'查看行情'}).getAttribute('href')).toBe('/markets/BTC-USDT-SWAP');
   expect(screen.getByRole('link',{name:'特征分析'}).getAttribute('href')).toBe('/feature-analysis?symbol=BTC-USDT-SWAP');
   fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:'zzz'}});
@@ -293,7 +293,8 @@ it('resets the phone page size when a missed search is cleared',async()=>{
   expect(symbols(screen.getByLabelText('市场截面列表'))).toHaveLength(120);
   fireEvent.click(screen.getByRole('button',{name:'打开搜索'}));
   fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:'zzzz'}});
-  expect(screen.getByText('没有匹配「zzzz」的合约')).toBeTruthy();
+  const missed=screen.getByText('没有匹配「zzzz」的合约');
+  expect(missed.closest('.sg-empty')?.classList.contains('sg-panel')).toBe(true);
   fireEvent.click(screen.getByRole('button',{name:'清除搜索'}));
   expect(symbols(screen.getByLabelText('市场截面列表'))).toHaveLength(60);
 });
