@@ -5,6 +5,16 @@ import { get } from "./api";
 import { getToken, subscribeSession } from "./session";
 import type { MarketSnapshot } from "./types";
 const authenticatedOpens = new WeakSet<Event>();
+export function socketMessage(data: unknown): Record<string, unknown> | null {
+  if (typeof data !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
 export function marketSocketUrl() {
   if (import.meta.env.VITE_WS_BASE_URL)
     return `${import.meta.env.VITE_WS_BASE_URL.replace(/\/$/, "")}/ws/market`;
@@ -29,10 +39,20 @@ export function useMarket() {
   >(token && token !== rejectedToken ? marketSocketUrl() : null, {
     share: true,
     onOpen: (event) => {
-      if (event && authenticatedOpens.has(event)) return;
-      if (event) authenticatedOpens.add(event);
-      const current = getToken();
-      if (current) sendJsonMessage({ type: "authenticate", token: current });
+      const duplicate = Boolean(event && authenticatedOpens.has(event));
+      if (event && !duplicate) authenticatedOpens.add(event);
+      if (!duplicate) {
+        const current = getToken();
+        if (current) sendJsonMessage({ type: "authenticate", token: current });
+      }
+      setReconnecting(false);
+    },
+    onMessage: (event) => {
+      const message = socketMessage(event?.data);
+      const type = message?.type;
+      if (type === "ping") sendJsonMessage({ type: "pong" });
+      else if (type === "market") setReconnecting(false);
+      else if (type === "reconnecting") setReconnecting(true);
     },
     onClose: (event) => {
       setReconnecting(true);
@@ -49,7 +69,6 @@ export function useMarket() {
     refetchInterval: 30000,
   });
   useEffect(() => {
-    if (lastJsonMessage?.type === "ping") sendJsonMessage({ type: "pong" });
     if (lastJsonMessage?.type === "market") {
       setLastMarketAt(Date.now());
       setReconnecting(false);
@@ -58,7 +77,7 @@ export function useMarket() {
       client.setQueryData(["status"], snapshot.status);
     }
     if (lastJsonMessage?.type === "reconnecting") setReconnecting(true);
-  }, [lastJsonMessage, client, sendJsonMessage]);
+  }, [lastJsonMessage, client]);
   return {
     ...query,
     connected: readyState === ReadyState.OPEN,

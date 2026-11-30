@@ -20,11 +20,33 @@ it('shows live push age, becomes stale after 60 seconds and labels reconnects', 
   expect(screen.getByRole('status').classList.contains('stale')).toBe(true);
   state.reconnecting = true;
   view.rerender(<ConnectionStatus />);
+  expect(screen.getByRole('status').textContent).toContain('数据滞后');
+  expect(screen.getByRole('status').textContent).not.toContain('重连中');
+  act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByRole('status').textContent).not.toContain('重连中');
+  act(() => vi.advanceTimersByTime(1));
   expect(screen.getByRole('status').textContent).toContain('重连中');
   state.reconnecting = false;
   state.connected = false;
   view.rerender(<ConnectionStatus />);
   expect(screen.getByRole('status').textContent).toContain('重连中');
+});
+it('keeps the previous label through a reconnect blip shorter than 3 seconds', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+  state.connected = true;
+  state.lastMarketAt = Date.now();
+  const view = render(<ConnectionStatus />);
+  expect(screen.getByRole('status').textContent).toContain('实时');
+  state.connected = false;
+  view.rerender(<ConnectionStatus />);
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByRole('status').textContent).toContain('实时');
+  expect(screen.getByRole('status').textContent).not.toContain('重连中');
+  expect(screen.getByRole('status').classList.contains('live')).toBe(true);
+  state.connected = true;
+  view.rerender(<ConnectionStatus />);
+  expect(screen.getByRole('status').textContent).toContain('实时');
 });
 it('does not call an HTTP snapshot a fresh market push', () => {
   render(<ConnectionStatus />);

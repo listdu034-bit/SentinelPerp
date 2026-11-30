@@ -37,11 +37,34 @@ function setup() {
     ),
   };
 }
-it("responds to server heartbeat using the established socket", () => {
+it("responds to server heartbeat inside onMessage, not from the rendered message", () => {
   socket.message = { type: "ping" };
   const { client, wrapper } = setup();
   renderHook(() => useMarket(), { wrapper });
+  expect(socket.send).not.toHaveBeenCalledWith({ type: "pong" });
+  const options = socket.connect.mock.lastCall![1];
+  act(() => options.onMessage({ data: JSON.stringify({ type: "ping" }) }));
   expect(socket.send).toHaveBeenCalledWith({ type: "pong" });
+  client.clear();
+});
+it("sends one pong when a ping is followed immediately by a market message", () => {
+  const { client, wrapper } = setup();
+  const hook = renderHook(() => useMarket(), { wrapper });
+  const options = socket.connect.mock.lastCall![1];
+  expect(options.share).toBe(true);
+  act(() => options.onClose({ code: 1006 }));
+  expect(hook.result.current.reconnecting).toBe(true);
+  const market = { type: "market", time: "2026-01-01T00:00:00Z", gainers: [], losers: [], status: {} };
+  act(() => {
+    options.onMessage({ data: JSON.stringify({ type: "ping" }) });
+    options.onMessage({ data: JSON.stringify(market) });
+    options.onMessage({ data: "{" });
+    options.onMessage({ data: JSON.stringify(null) });
+    options.onMessage({ data: JSON.stringify(["ping"]) });
+    options.onMessage({ data: 1 });
+  });
+  expect(socket.send.mock.calls.filter(([payload]) => payload?.type === "pong")).toHaveLength(1);
+  expect(hook.result.current.reconnecting).toBe(false);
   client.clear();
 });
 it("shares pushed market and system snapshots through Query cache", async () => {
@@ -106,15 +129,17 @@ it("stops reconnecting after 1008 and resumes after a new login", () => {
 
 it("reconnects after 1013 without rejecting the current token", () => {
   const { client, wrapper } = setup();
-  renderHook(() => useMarket(), { wrapper });
+  const hook = renderHook(() => useMarket(), { wrapper });
   const [url, options] = socket.connect.mock.lastCall!;
   expect(options.shouldReconnect({ code: 1013 })).toBe(true);
   act(() => options.onClose({ code: 1013 }));
+  expect(hook.result.current.reconnecting).toBe(true);
   expect(socket.connect.mock.lastCall![0]).toBe(url);
-  socket.connect.mock.lastCall![1].onOpen();
+  act(() => socket.connect.mock.lastCall![1].onOpen());
   expect(socket.send).toHaveBeenCalledWith({
     type: "authenticate", token: "market-test-token",
   });
+  expect(hook.result.current.reconnecting).toBe(false);
   client.clear();
 });
 

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMarket } from "../market";
+import { useSustainedFlag } from "./useSustainedFlag";
 
 export default function ConnectionStatus({ showClock = true, compact = false }: { showClock?: boolean; compact?: boolean }) {
   const market = useMarket();
@@ -10,12 +11,17 @@ export default function ConnectionStatus({ showClock = true, compact = false }: 
   }, []);
   const age = market.lastMarketAt
     ? Math.max(0, Math.floor((now - market.lastMarketAt) / 1000)) : null;
-  const live = market.connected && !market.reconnecting && age !== null && age <= 60;
-  const label = !market.connected || market.reconnecting
-    ? "重连中" : live ? "实时" : "数据滞后";
+  const disrupted = !market.connected || market.reconnecting;
+  const sustained = useSustainedFlag(disrupted);
+  const live = !disrupted && age !== null && age <= 60;
+  const resting = live ? "实时" : "数据滞后";
+  const previous = useRef(resting);
+  if (!disrupted) previous.current = resting;
+  const label = sustained ? "重连中" : previous.current;
+  const shownLive = label === "实时";
   return (
     <div className="shell-heartbeat">
-      <span className={`connection ${live ? "live" : "stale"}`} role="status">
+      <span className={`connection ${shownLive ? "live" : "stale"}`} role="status">
         <i aria-hidden="true" /><span className="connection-label">{label}</span>{!compact && age !== null && <span className="connection-age"> · {age} 秒前</span>}
       </span>
       {showClock && <time className="local-clock" aria-label="本地时间" dateTime={new Date(now).toISOString()}>
