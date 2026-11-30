@@ -5,7 +5,9 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from backend.api.observe import METRICS
 from backend.api.schemas import (
+    ApiStatus,
     BookProcess,
     PipelineCollector,
     PipelineHour,
@@ -363,6 +365,12 @@ async def warm_hours(db, redis, result, stats):
             stats["error"] = stats["error"] or type(error).__name__
 
 
+def with_api_status(result):
+    """Attach live process counters after the Redis snapshot is read or stored."""
+    result.api = ApiStatus.model_validate(METRICS.snapshot())
+    return result
+
+
 async def pipeline_status(db, redis, now=None):
     now = now or datetime.now(timezone.utc)
     result = PipelineStatusResponse(time=now)
@@ -370,7 +378,8 @@ async def pipeline_status(db, redis, now=None):
         async with asyncio.timeout(BUILD_SECONDS):
             cached = await redis.get(CACHE_KEY)
             if cached:
-                return PipelineStatusResponse.model_validate_json(cached)
+                cached_status = PipelineStatusResponse.model_validate_json(cached)
+                return with_api_status(cached_status)
             try:
                 raw = await redis.get("collector:status")
                 ttl = await redis.pttl("collector:status") if raw else -2
@@ -427,4 +436,4 @@ async def pipeline_status(db, redis, now=None):
                 await redis.set(CACHE_KEY, result.model_dump_json(), ex=30)
     except TimeoutError:
         result.degraded = True
-    return result
+    return with_api_status(result)

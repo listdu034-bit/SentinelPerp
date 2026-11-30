@@ -22,6 +22,7 @@ from backend.api import websocket
 from backend.api.auth import AuthService, current_user
 from backend.api.auth import router as auth_router
 from backend.api.limiter import limiter
+from backend.api.observe import SlowRequestMiddleware
 from backend.api.routes import (
     analysis_rules,
     candles,
@@ -116,6 +117,8 @@ def create_app(settings=None):
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
     )
+    # Outermost user middleware so the timer covers routing and the handler.
+    app.add_middleware(SlowRequestMiddleware)
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):

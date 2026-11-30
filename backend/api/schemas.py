@@ -149,6 +149,24 @@ class PipelineCollector(BaseModel):
     completeness: dict[str, int | float | None] | None = None
 
 
+class ApiSlowRequest(BaseModel):
+    method: str
+    path: str
+    status: int
+    duration_seconds: float
+    query: str = ""
+    pool_size: int | None = None
+    pool_idle: int | None = None
+
+
+class ApiStatus(BaseModel):
+    """In-process API counters. Not cached; filled on each status read."""
+
+    requests_total: int = 0
+    slow_total: int = 0
+    slow_requests: list[ApiSlowRequest] = Field(default_factory=list)
+
+
 class PipelineStatusResponse(BaseModel):
     time: datetime
     expected_symbols: int | None = None
@@ -163,6 +181,7 @@ class PipelineStatusResponse(BaseModel):
     minutes: list[PipelineMinute] | None = None
     hours: list[PipelineHour] | None = None
     collector: PipelineCollector | None = None
+    api: ApiStatus = Field(default_factory=ApiStatus)
     degraded: bool = False
 
 
