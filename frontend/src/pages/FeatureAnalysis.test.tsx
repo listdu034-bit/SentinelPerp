@@ -92,6 +92,35 @@ it('defaults to BTC and lets the API choose and display the latest final time', 
   expect(call.params).toEqual({symbol:'BTC-USDT-SWAP',time:undefined});
   expect(screen.getByText(/最新最终分钟 · 11-19 07:45 UTC/)).toBeTruthy();
 });
+it('shows the latest minute and pins time only after the input is edited', async () => {
+  await show('/feature-analysis');
+  const input = screen.getByLabelText('分析时点（UTC）') as HTMLInputElement;
+  expect(input.value).toBe('2026-11-19T07:45');
+  expect(screen.getByText(/最新最终分钟/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '使用最新最终分钟' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '运行规则' }));
+  await waitFor(() => expect(screen.getByTestId('url').textContent).toContain('symbol=BTC-USDT-SWAP'));
+  expect(screen.getByTestId('url').textContent).not.toContain('time=');
+  let typed = '';
+  for (const char of '2026-11-19T07:30') {
+    typed += char;
+    fireEvent.change(input, { target: { value: typed } });
+  }
+  expect(screen.getByRole('button', { name: '使用最新最终分钟' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '运行规则' }));
+  await waitFor(() => expect(decodeURIComponent(screen.getByTestId('url').textContent || '')).toContain('time=2026-11-19T07:30:00Z'));
+});
+it('returns a pinned minute to latest without keeping the historical param', async () => {
+  await show();
+  expect(screen.getByRole('button', { name: '使用最新最终分钟' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '使用最新最终分钟' }));
+  await waitFor(() => expect(screen.getByTestId('url').textContent).not.toContain('time='));
+  await waitFor(() => expect((screen.getByLabelText('分析时点（UTC）') as HTMLInputElement).value).toBe('2026-11-19T07:45'));
+  expect(screen.getByText(/最新最终分钟/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '使用最新最终分钟' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '运行规则' }));
+  expect(screen.getByTestId('url').textContent).not.toContain('time=');
+});
 it('shows 409 guidance while leaving the independent AI panel available', async () => {
   mock.onGet('/analysis/rules').reply(409,{error:{code:409,message:'该时点尚未最终确定'}});
   mount();

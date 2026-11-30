@@ -16,19 +16,21 @@ import '../signal/analysis.css';
 export default function FeatureAnalysis() {
   const [params, setParams] = useSearchParams();
   const symbol = params.get('symbol') || 'BTC-USDT-SWAP', time = params.get('time') || undefined;
-  const [draftSymbol, setDraftSymbol] = useState(symbol), [draftTime, setDraftTime] = useState(utcInput(time)), [formError, setFormError] = useState('');
+  const [draftSymbol, setDraftSymbol] = useState(symbol), [draftTime, setDraftTime] = useState(utcInput(time)), [timeTouched, setTimeTouched] = useState(false), [formError, setFormError] = useState('');
   const snapshot = useRuleSnapshot(symbol, time), config = useAIConfigStatus();
   const recent = useQuery({
     queryKey: ['analysis-explanations'],
     queryFn: ({ signal }) => request<ExplanationRow[]>('get', '/analysis/explanations', { limit: 20 }, signal),
-    enabled: config.data?.configured === true, retry: false, refetchInterval: false,
+    enabled: config.data?.configured === true, retry: 1, refetchInterval: false,
   });
-  useEffect(() => { setDraftSymbol(symbol); setDraftTime(utcInput(time)); setFormError(''); }, [symbol, time]);
+  useEffect(() => { setDraftSymbol(symbol); setDraftTime(utcInput(time)); setTimeTouched(false); setFormError(''); }, [symbol, time]);
+  // A prefilled latest minute is not a user edit. Only `timeTouched` pins `time`.
+  const shownTime = time || timeTouched ? draftTime : utcInput(snapshot.data?.time);
   function run(event: FormEvent) {
     event.preventDefault();
     const next = resolveMarket(draftSymbol);
     if (!next) { setFormError('请输入有效合约代码，例如 BTC-USDT-SWAP。'); return; }
-    const nextTime = draftTime ? `${draftTime}:00Z` : undefined;
+    const nextTime = timeTouched ? (draftTime ? `${draftTime}:00Z` : undefined) : time;
     if (nextTime && (!Number.isFinite(Date.parse(nextTime)) || Date.parse(nextTime) >= Math.floor(Date.now() / 60000) * 60000)) { setFormError('请选择已过去的 UTC 完整分钟。'); return; }
     const updated = new URLSearchParams({ symbol: next });
     if (nextTime) updated.set('time', nextTime);
@@ -44,9 +46,9 @@ export default function FeatureAnalysis() {
     {(data || time) && <Link className="sg-button" to={windowLink(symbol, time ?? data?.time)}>保存为案例</Link>}
     <form className="an-request" onSubmit={run}>
       <label>合约<input aria-label="合约" value={draftSymbol} onChange={event => setDraftSymbol(event.target.value.toUpperCase())} placeholder="如 BLUR 或 BLUR-USDT-SWAP"/></label>
-      <label>分析时点（UTC）<input aria-label="分析时点（UTC）" type="datetime-local" step="60" value={draftTime} onChange={event => setDraftTime(event.target.value)}/><small>{time ? '历史最终分钟' : `最新最终分钟${data ? ` · ${utcMinute(data.time)} UTC` : ''}`}</small></label>
+      <label>分析时点（UTC）<input aria-label="分析时点（UTC）" type="datetime-local" step="60" value={shownTime} onChange={event => { setTimeTouched(true); setDraftTime(event.target.value); }}/><small>{time ? '历史最终分钟' : `最新最终分钟${data ? ` · ${utcMinute(data.time)} UTC` : ''}`}</small></label>
       <button className="sg-button an-primary" type="submit">运行规则</button>
-      {draftTime && <button className="sg-button" type="button" onClick={() => { setDraftTime(''); const next = new URLSearchParams({ symbol }); setParams(next); }}>使用最新最终分钟</button>}
+      {(time || timeTouched) && <button className="sg-button" type="button" onClick={() => { setTimeTouched(false); setDraftTime(''); setFormError(''); setParams(new URLSearchParams({ symbol })); }}>使用最新最终分钟</button>}
       <p className="an-request-note">规则 {data?.rules_version ?? 'v1'} · 回看 24h<br/>只使用已最终确定的分钟</p>
     </form>
     {formError && <p className="an-error" role="alert">{formError}</p>}
