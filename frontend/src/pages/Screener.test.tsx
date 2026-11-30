@@ -153,6 +153,18 @@ it('does not refetch the cached rolling point when only the window changes',asyn
   fireEvent.click(screen.getByRole('radio',{name:'6h'}));
   expect(await screen.findByText('84.6')).toBeTruthy();expect(mock.history.get).toHaveLength(1);
 });
+it('keeps the default symbol when the window and sort change',async()=>{
+  await show();
+  const grid=screen.getByRole('grid');
+  const pinned='TON-USDT-SWAP';
+  expect(grid.querySelector(`[data-symbol="${pinned}"]`)?.getAttribute('aria-selected')).toBe('true');
+  await waitFor(()=>expect(mock.history.get.map(request=>request.url)).toEqual(['/features/TON-USDT-SWAP/rolling']));
+  fireEvent.click(within(grid).getByRole('button',{name:/价格变化/}));
+  fireEvent.click(screen.getByRole('radio',{name:'6h'}));
+  expect(symbols(grid)[0]).not.toBe(pinned);
+  expect(grid.querySelector(`[data-symbol="${pinned}"]`)?.getAttribute('aria-selected')).toBe('true');
+  expect(mock.history.get.map(request=>request.url)).toEqual(['/features/TON-USDT-SWAP/rolling']);
+});
 it('pins an aligned historical minute via native input and can return to latest',async()=>{
   await show();fireEvent.click(screen.getByRole('button',{name:'跟随最新'}));
   const input=await screen.findByLabelText('历史分钟');expect(input.getAttribute('step')).toBe('60');expect(input.getAttribute('max')).toBeTruthy();

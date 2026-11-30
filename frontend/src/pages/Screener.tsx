@@ -40,6 +40,9 @@ export default function Screener() {
     const term=search.trim().toLowerCase();
     return all.filter(row=>row.symbol.toLowerCase().includes(term)).sort((a,b)=>compareRows(a,b,sortMetric,sort.order));
   },[all,search,sortMetric,sort.order]);
+  useEffect(() => {
+    if (selectedSymbol === undefined && rows[0]) setSelectedSymbol(rows[0].symbol);
+  }, [rows, selectedSymbol]);
   const selected = rows.find(row => row.symbol === selectedSymbol) ?? rows[0];
   const emptyState = screenerEmpty(all, rows, search, modes.data?.reference_symbols ?? []);
   const clearSearch = () => { setSearch(''); setLimit(60); };
