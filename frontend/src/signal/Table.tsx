@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, type ReactNode } from 'react';
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type SortingState } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { metrics, validValue, type CrossSectionRow, type FocusWindow } from '../screener';
@@ -7,10 +7,10 @@ import { FinalRing, SymbolLink, Value } from './Value';
 import { tableGrid } from './layout';
 
 export interface Sort { id: string; order: 'ascend' | 'descend' }
-export function SignalTable({ rows, window, priority, selected, onSelect, onEnter, sort, onSort, scales, total }: {
+export function SignalTable({ rows, window, priority, selected, onSelect, onEnter, sort, onSort, scales, total, empty }: {
   rows: CrossSectionRow[]; window: FocusWindow; priority: boolean; selected?: string;
   onSelect: (row: CrossSectionRow, open?: boolean) => void; onEnter: (row: CrossSectionRow) => void;
-  sort: Sort; onSort: (sort: Sort) => void; scales: Record<string, number>; total: number;
+  sort: Sort; onSort: (sort: Sort) => void; scales: Record<string, number>; total: number; empty?: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { tableRef, tableHeight } = useTableHeight('.sg-table-head', '.sg-table-footer');
@@ -53,7 +53,7 @@ export function SignalTable({ rows, window, priority, selected, onSelect, onEnte
           {row.getVisibleCells().map(cell => <div role="gridcell" key={cell.id} className={`sg-table-cell ${cell.column.id === 'rank' || cell.column.id === 'symbol' ? `sg-sticky sg-col-${cell.column.id}` : 'sg-numeric-cell'}`}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</div>)}
         </div>; })}
       </div>
-      {!rows.length && <div className="sg-empty">该分钟没有特征数据</div>}
+      {!rows.length && empty}
     </div>
     <footer className="sg-table-footer"><div className="sg-legend"><span className="sg-tag">缺失</span><span className="sg-tag">不全 n/W</span><span className="sg-tag sg-tag-warning">过期</span><span className="sg-tag sg-tag-warning">无效</span><span className="sg-tag sg-tag-warning">基期0</span><span>非有效值不参与排序与统计，始终排在末尾</span><span className="sg-ring-legend"><FinalRing final={false} />尚未 final</span></div><div className="sg-table-count">按{metrics(window).find(m => m.id === sort.id)?.title}{sort.order === 'descend' ? '降' : '升'}序 · {rows.length}/{total}</div></footer>
   </section>;

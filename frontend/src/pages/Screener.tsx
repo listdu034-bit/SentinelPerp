@@ -1,4 +1,6 @@
-import { ReferenceNote } from '../signal/CollectionModes';
+import { ScreenerEmptyState } from '../ScreenerEmpty';
+import { screenerEmpty } from '../screenerEmpty';
+import { ReferenceNote, useCollectionModes } from '../signal/CollectionModes';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -30,6 +32,7 @@ export default function Screener() {
   const [selectedSymbol, setSelectedSymbol] = useState<string>(), [sheetOpen, setSheetOpen] = useState(false), [limit, setLimit] = useState(60);
   const searchRef = useRef<HTMLInputElement>(null);
   const query = useCrossSection(time, focus);
+  const modes = useCollectionModes();
   const all = query.data ?? EMPTY_ROWS;
   const fields = useMemo(()=>metrics(focus),[focus]);
   const sortMetric = fields.find(metric => metric.id === sort.id) ?? fields[0];
@@ -37,7 +40,10 @@ export default function Screener() {
     const term=search.trim().toLowerCase();
     return all.filter(row=>row.symbol.toLowerCase().includes(term)).sort((a,b)=>compareRows(a,b,sortMetric,sort.order));
   },[all,search,sortMetric,sort.order]);
-  const selected = rows.find(row => row.symbol === selectedSymbol) ?? rows.find(row => row.symbol === 'BTC-USDT-SWAP') ?? rows[0];
+  const selected = rows.find(row => row.symbol === selectedSymbol) ?? rows[0];
+  const emptyState = screenerEmpty(all, rows, search, modes.data?.reference_symbols ?? []);
+  const clearSearch = () => { setSearch(''); setLimit(60); };
+  const empty = emptyState ? <ScreenerEmptyState state={emptyState} onClear={clearSearch} /> : null;
   const pointTime = selected?.time;
   const sheetVisible = width !== null && !inline && sheetOpen && !!selected && !query.isPending && !query.isError;
   const scales = useMemo(()=>Object.fromEntries(fields.filter(metric => metric.bar).map(metric => [metric.id, p95(all, metric)])),[all,fields]);
@@ -69,7 +75,7 @@ export default function Screener() {
           {phone ? <section className="sg-cards" aria-label="市场截面列表">{rows.slice(0, limit).map(row => <article className="sg-card" key={row.symbol} data-symbol={row.symbol} onClick={() => choose(row)}>
             <div className="sg-card-main"><SymbolLink row={row} /><span className="sg-card-price"><Value row={row} metric={fields[0]} heat phone scale={scales.price} /></span></div>
             <button className="sg-card-grid" aria-label={`查看 ${row.symbol} 合约透视`}>{[['oi', 'OI'], ['acceleration', '加速度'], ['volume', '成交'], ['delta', '净流入']].map(([id, label]) => { const metric = fields.find(metric => metric.id === id)!; return <span key={id}><small>{label}</small><Value row={row} metric={metric} focusable={false} /></span>; })}</button>
-          </article>)}{!rows.length && <div className="sg-panel sg-empty">该分钟没有特征数据</div>}{rows.length > limit && <button className="sg-button sg-more" onClick={() => setLimit(value => value + 60)}>显示更多（剩余 {rows.length - limit}）</button>}<p className="sg-list-note">按{sortMetric.title}{sort.order === 'descend' ? '降' : '升'}序 · {Math.min(limit, rows.length)}/{all.length} · 非有效值始终排在末尾</p></section> : <SignalTable rows={rows} window={focus} priority={layout === 'priority'} selected={selected?.symbol} onSelect={choose} onEnter={row => inline ? openMarket(row) : choose(row)} sort={sort} onSort={setSort} scales={scales} total={all.length} />}
+          </article>)}{!rows.length && empty}{rows.length > limit && <button className="sg-button sg-more" onClick={() => setLimit(value => value + 60)}>显示更多（剩余 {rows.length - limit}）</button>}<p className="sg-list-note">按{sortMetric.title}{sort.order === 'descend' ? '降' : '升'}序 · {Math.min(limit, rows.length)}/{all.length} · 非有效值始终排在末尾</p></section> : <SignalTable rows={rows} window={focus} priority={layout === 'priority'} selected={selected?.symbol} onSelect={choose} onEnter={row => inline ? openMarket(row) : choose(row)} sort={sort} onSort={setSort} scales={scales} total={all.length} empty={empty} />}
           {inline && selected && pointTime && <aside className="sg-panel sg-inspector-panel">{inspector}</aside>}
         </div>
       </>}

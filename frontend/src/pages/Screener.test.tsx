@@ -61,7 +61,7 @@ it('renders the desktop headless grid, neutral valid zero, non-final ring and va
   expect(within(grid).getAllByText('+0.00%')[0].classList.contains('sg-up')).toBe(false);
   expect(screen.getByRole('radiogroup',{name:'截面窗口'})).toBeTruthy();
   await waitFor(()=>expect(mock.history.get).toHaveLength(1));
-  expect(mock.history.get[0].url).toBe('/features/BTC-USDT-SWAP/rolling');
+  expect(mock.history.get[0].url).toBe('/features/TON-USDT-SWAP/rolling');
   expect(mock.history.get[0].params).toEqual({start:state.data[0].time,end:state.data[0].time});
   expect(state.calls.at(-1)).toEqual([undefined,'1h']);
 });
@@ -77,6 +77,8 @@ it('sorts via headers, keeping invalid rows last in both directions',async()=>{
 it('moves keyboard selection and Enter opens the selected market',async()=>{
   state.data=['A-USDT-SWAP','BTC-USDT-SWAP','C-USDT-SWAP'].map((symbol,i)=>({symbol,time:'2026-11-14T05:00:00Z',is_final:true,price_change_pct_1h:3-i,price_change_pct_1h_status:'VALID'}));
   mount();const grid=screen.getByRole('grid');grid.focus();
+  fireEvent.keyDown(grid,{key:'ArrowDown'});
+  expect(grid.querySelector('[data-symbol="BTC-USDT-SWAP"]')?.getAttribute('aria-selected')).toBe('true');
   fireEvent.keyDown(grid,{key:'ArrowDown'});
   expect(grid.querySelector('[data-symbol="C-USDT-SWAP"]')?.getAttribute('aria-selected')).toBe('true');
   fireEvent.keyDown(grid,{key:'ArrowUp'});
@@ -169,6 +171,8 @@ it('shows new loading/empty/404 states with a system-status link',async()=>{
   state.pending=true;const view=mount();expect(screen.getByRole('status',{name:'加载市场截面'})).toBeTruthy();
   state.pending=false;view.rerender(<QueryClientProvider client={clients[0]}><MemoryRouter><Screener/><Location/></MemoryRouter></QueryClientProvider>);
   expect(screen.getByText('该分钟没有特征数据')).toBeTruthy();
+  expect(screen.getByText('最终分钟可能尚未计算完成').classList.contains('sg-muted')).toBe(true);
+  expect(screen.getByRole('link',{name:'系统状态'}).getAttribute('href')).toBe('/status');
   state.error=new AxiosError('404',undefined,undefined,undefined,{status:404} as never);
   view.rerender(<QueryClientProvider client={clients[0]}><MemoryRouter><Screener/><Location/></MemoryRouter></QueryClientProvider>);
   expect(screen.getByRole('alert').textContent).toContain('最近 30 分钟没有已 final 的特征分钟，采集或计算可能中断');
@@ -182,7 +186,7 @@ it('has a single table focus stop and tablet Enter opens its inspector sheet',as
   fireEvent.keyDown(grid,{key:'Enter'});
   const dialog=await screen.findByRole('dialog',{name:'合约透视'});
   fireEvent.keyDown(dialog,{key:'Enter'});
-  expect(screen.getByLabelText('location').textContent).toBe('/markets/BTC-USDT-SWAP');
+  expect(screen.getByLabelText('location').textContent).toBe('/markets/TON-USDT-SWAP');
 });
 it('keeps slash search working after a sheet closes on resizing to desktop',async()=>{
   await show(390);fireEvent.click(screen.getByRole('button',{name:'查看 BTC-USDT-SWAP 合约透视'}));
@@ -261,6 +265,37 @@ it('filters three keystrokes with bounded table commits and no heat-scale recomp
   }
   fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:''}});await settle();
   expect(symbols(screen.getByRole('grid'))).toHaveLength(3);
+});
+
+it('explains a reference search, a missed search, and restores the first page on clear',async()=>{
+  modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:['BTC-USDT-SWAP','ETH-USDT-SWAP'],history:[]});
+  state.data=[{symbol:'SOL-USDT-SWAP',time:'2026-11-14T05:00:00Z',is_final:true,price_change_pct_1h:1,price_change_pct_1h_status:'VALID'}];
+  mount();
+  fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:'btc'}});
+  const title=await screen.findByText('BTC 是参考币，不参与截面排名');
+  expect(title.classList.contains('sg-empty-title')).toBe(true);
+  expect(title.closest('.sg-empty')?.classList.contains('sg-panel')).toBe(true);
+  expect(screen.getByRole('link',{name:'查看行情'}).getAttribute('href')).toBe('/markets/BTC-USDT-SWAP');
+  expect(screen.getByRole('link',{name:'特征分析'}).getAttribute('href')).toBe('/feature-analysis?symbol=BTC-USDT-SWAP');
+  fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:'zzz'}});
+  expect(screen.getByText('没有匹配「zzz」的合约')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'清除搜索'}));
+  expect(symbols(screen.getByRole('grid'))).toEqual(['SOL-USDT-SWAP']);
+  expect((screen.getByLabelText('搜索合约') as HTMLInputElement).value).toBe('');
+});
+
+it('resets the phone page size when a missed search is cleared',async()=>{
+  containerWidth=390;
+  const source=await mockRequest('get','/features/cross-section',{windows:'1h,24h'}) as CrossSectionRow[];
+  state.data=Array.from({length:130},(_,i)=>({...source[0],symbol:`TEST${i}-USDT-SWAP`}));
+  mount();
+  fireEvent.click(screen.getByRole('button',{name:/显示更多/}));
+  expect(symbols(screen.getByLabelText('市场截面列表'))).toHaveLength(120);
+  fireEvent.click(screen.getByRole('button',{name:'打开搜索'}));
+  fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:'zzzz'}});
+  expect(screen.getByText('没有匹配「zzzz」的合约')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'清除搜索'}));
+  expect(symbols(screen.getByLabelText('市场截面列表'))).toHaveLength(60);
 });
 
 it('places the muted reference note beneath the subtitle',async()=>{
