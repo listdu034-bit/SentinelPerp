@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from collections import deque
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -45,6 +46,42 @@ from backend.storage.timescale_client import TimescaleClient
 
 log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
+
+
+class LiquidationReplays:
+    """In-memory WS liquidation filter. REST backfill does not call it."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.high_water: dict[str, float] = {}
+        self.total = 0
+        self.recent: deque[float] = deque()
+
+    def observe(self, symbol, event_time, receipt):
+        previous = self.high_water.get(symbol)
+        replay = event_time < receipt - self.seconds or (
+            previous is not None and event_time <= previous
+        )
+        if not replay:
+            self.high_water[symbol] = event_time
+            return False
+        self.total += 1
+        self.recent.append(receipt)
+        return True
+
+    def prune(self, symbols):
+        self.high_water = {
+            symbol: event_time
+            for symbol, event_time in self.high_water.items()
+            if symbol in symbols
+        }
+
+    def status(self, now=None):
+        now = time() if now is None else now
+        cutoff = now - 60
+        while self.recent and self.recent[0] < cutoff:
+            self.recent.popleft()
+        return {"total": self.total, "last_minute": len(self.recent)}
 
 
 class PublicOKX(OKX):
@@ -284,6 +321,9 @@ class CryptofeedWrapper:
         self.lock = asyncio.Lock()
         self.failure = asyncio.get_running_loop().create_future()
         self.last_message: dict[str, float] = {}
+        self.liquidation_replays = LiquidationReplays(
+            settings.liquidation_replay_seconds
+        )
         self.book_publisher = BookPublisher(
             database, redis, quality, self.last_message, self.failure, self.writes
         )
@@ -517,6 +557,7 @@ class CryptofeedWrapper:
                 feed.start(asyncio.get_running_loop())
                 self.feed_tasks = asyncio.all_tasks() - before
             self.symbols = set(symbols)
+            self.liquidation_replays.prune(symbols)
             applied = set(
                 getattr(feed, "collection_reference_symbols", self.reference_symbols)
             )
@@ -590,6 +631,7 @@ class CryptofeedWrapper:
             "open_connections": sum(bool(c.conn.is_open) for c in handlers),
             "connections": len(handlers),
             "last_message": dict(self.last_message),
+            "liquidation_ws_replays": self.liquidation_replays.status(),
             "pending_writes": len(self.writes),
             "write_backpressure": self.database.background_status()
             if hasattr(self.database, "background_status")
@@ -741,9 +783,11 @@ class CryptofeedWrapper:
                     "time": utc_timestamp(obj.timestamp or receipt),
                 }
             )
-        if kind != "funding" and not (
-            isinstance(event, Liquidation) and (obj.raw or {}).get("backfill")
-        ):
+        raw = obj.raw or {}
+        skip_quality = isinstance(event, Liquidation) and (
+            raw.get("backfill") or raw.get("replay")
+        )
+        if kind != "funding" and not skip_quality:
             await self.quality.check(kind, checked)
         if kind == "trade" and self.trade_dedup is not None:
             self.dedup.counts["received"] += 1
@@ -861,10 +905,21 @@ class CryptofeedWrapper:
             ),
         )
 
+    def _flag_liquidation_replay(self, obj, receipt: float) -> None:
+        """Copy raw before marking a WS re-push. Backfill keeps its own path."""
+        raw = dict(obj.raw or {})
+        if raw.get("backfill"):
+            return
+        symbol = self.native_symbol(obj.symbol)
+        if self.liquidation_replays.observe(symbol, float(obj.timestamp), receipt):
+            raw["replay"] = True
+            obj.raw = raw
+
     async def on_liquidation(self, obj, receipt: float) -> None:
         """Use an exchange ID or a stable hash when OKX supplies none."""
         if self.symbols and self.native_symbol(obj.symbol) not in self.symbols:
             return
+        self._flag_liquidation_replay(obj, receipt)
         identity = (
             str(obj.id)
             if obj.id is not None

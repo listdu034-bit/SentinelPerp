@@ -101,6 +101,7 @@ class Settings(BaseSettings):
     out_of_order_tolerance_ms: float = Field(2000, ge=0)
     trade_stale_seconds: float = Field(15, gt=0)
     quality_issue_min_interval_seconds: float = Field(60, ge=0)
+    liquidation_replay_seconds: float = Field(600, gt=0)
     quality_check_seconds: float = Field(5, gt=0)
     quality_cache_seconds: float = Field(30, gt=0)
     trade_id_gap_detection: bool = True
