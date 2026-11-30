@@ -35,6 +35,7 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
     };
   }), [cases]);
   if (!rows.length) return <section className="sg-panel lib-empty">
+    <h2>还没有保存的案例</h2>
     <p>一个山寨币从底部到顶部再回落到底部的完整周期，保存后永久保留，不受 60 天数据保留影响。</p>
     <Link className="sg-button lib-primary" to="/library/new">新建案例</Link>
   </section>;
