@@ -764,7 +764,9 @@ class CryptofeedWrapper:
                 self.failure.set_result(error)
             log.exception("event_persistence_failed", kind=kind, symbol=event.symbol)
 
-    async def _handle(self, kind: str, obj, receipt: float, make_event) -> None:
+    async def _handle(
+        self, kind: str, obj, receipt: float, make_event, *, skip_quality: bool = False
+    ) -> None:
         symbol = self.native_symbol(obj.symbol)
         self.last_message[kind] = receipt
         try:
@@ -787,11 +789,13 @@ class CryptofeedWrapper:
                     "time": utc_timestamp(obj.timestamp or receipt),
                 }
             )
-        raw = obj.raw or {}
-        skip_quality = isinstance(event, Liquidation) and (
-            raw.get("backfill") or raw.get("replay")
-        )
-        if kind != "funding" and not skip_quality:
+        if kind != "funding" and not (
+            skip_quality
+            or (
+                isinstance(event, Liquidation)
+                and (getattr(obj, "raw", None) or {}).get("backfill")
+            )
+        ):
             await self.quality.check(kind, checked)
         if kind == "trade" and self.trade_dedup is not None:
             self.dedup.counts["received"] += 1
@@ -909,21 +913,20 @@ class CryptofeedWrapper:
             ),
         )
 
-    def _flag_liquidation_replay(self, obj, receipt: float) -> None:
-        """Copy raw before marking a WS re-push. Backfill keeps its own path."""
-        raw = dict(obj.raw or {})
+    def _ws_liquidation_replay(self, obj, receipt: float) -> bool:
+        """Age and high-water decision for a socket print. Never mutates obj."""
+        raw = getattr(obj, "raw", None) or {}
         if raw.get("backfill"):
-            return
-        symbol = self.native_symbol(obj.symbol)
-        if self.liquidation_replays.observe(symbol, float(obj.timestamp), receipt):
-            raw["replay"] = True
-            obj.raw = raw
+            return False
+        return self.liquidation_replays.observe(
+            self.native_symbol(obj.symbol), float(obj.timestamp), receipt
+        )
 
     async def on_liquidation(self, obj, receipt: float) -> None:
         """Use an exchange ID or a stable hash when OKX supplies none."""
         if self.symbols and self.native_symbol(obj.symbol) not in self.symbols:
             return
-        self._flag_liquidation_replay(obj, receipt)
+        replay = self._ws_liquidation_replay(obj, receipt)
         identity = (
             str(obj.id)
             if obj.id is not None
@@ -944,6 +947,7 @@ class CryptofeedWrapper:
                 quantity=obj.quantity,
                 price=obj.price,
             ),
+            skip_quality=replay,
         )
 
     async def on_candle(self, obj, receipt: float) -> None:

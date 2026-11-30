@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 from pydantic import ValidationError
 
 from backend.api.auth import current_user
@@ -25,6 +26,15 @@ FIELDS = {
     "pool_size",
     "pool_idle",
 }
+
+
+@pytest.fixture(autouse=True)
+def clean_inprogress_metric():
+    """Instrumentator uses a process-global in-progress Gauge."""
+    yield
+    collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+    if collector is not None:
+        REGISTRY.unregister(collector)
 
 
 def _events(monkeypatch):

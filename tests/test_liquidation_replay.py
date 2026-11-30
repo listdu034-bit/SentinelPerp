@@ -113,7 +113,7 @@ async def test_old_ws_liquidation_is_stored_and_not_quality_checked():
     assert checked[0] == "liquidation"
     assert checked[1].price == Decimal("101")
     assert original == {"transport": "ws"}
-    assert copied.raw["replay"] is True
+    assert "replay" not in (copied.raw or {})
     assert "replay" not in (boundary.raw or {})
     assert wrapper.liquidation_replays.high_water == {BTC: RECEIPT - 600}
     assert status == {"total": 2, "last_minute": 0}
