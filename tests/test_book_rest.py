@@ -464,12 +464,15 @@ async def test_text_pongs_keep_quiet_connection_beyond_watchdog_timeout():
     from cryptofeed.connection_handler import ConnectionHandler
 
     feed = quiet_feed()
-    import time
-
-    clock = [time.time()]
+    clock = [1_000_000.0]
     started = clock[0]
     connection = SimpleNamespace(
-        is_open=True, last_message=clock[0], uuid="quiet", close=AsyncMock()
+        is_open=True,
+        last_message=clock[0],
+        address="wss://ws.okx.com/ws/v5/public",
+        subscription={"trades": ["BTC-USDT-SWAP"]},
+        uuid="quiet",
+        close=AsyncMock(),
     )
     watcher = ConnectionHandler(connection, None, None, None, -1, timeout=30)
 
@@ -489,9 +492,9 @@ async def test_text_pongs_keep_quiet_connection_beyond_watchdog_timeout():
     connection.write = AsyncMock(side_effect=write)
 
     async def tick(seconds):
-        assert seconds == 10
+        assert seconds == feed._stall_tick
         clock[0] += seconds
-        if clock[0] > started + 80:
+        if clock[0] > started + 40:
             raise asyncio.CancelledError
 
     try:
@@ -507,9 +510,14 @@ async def test_text_pongs_keep_quiet_connection_beyond_watchdog_timeout():
                 "cryptofeed.connection_handler.time.time", side_effect=lambda: clock[0]
             ),
         ):
+            feed._arm_stall(connection)
             with pytest.raises(asyncio.CancelledError):
-                await feed._keepalive(connection)
+                await feed._probe(connection)
+        # A pong every probe (5s) keeps last_message inside the 30s watcher.
         assert connection.write.await_count == 8
+        assert connection.last_message == started + 40
+        assert connection._feed_stall.pong_timeouts == 0
+        assert not connection._feed_stall.stalled
         connection.close.assert_not_awaited()
     finally:
         await feed.shutdown()
@@ -551,42 +559,55 @@ async def test_keepalive_reconnect_replaces_owner_and_shutdown_cancels_it():
     async def blocked(conn):
         await asyncio.Event().wait()
 
-    feed._keepalive = AsyncMock(side_effect=blocked)
+    feed._probe = AsyncMock(side_effect=blocked)
     try:
         await feed.subscribe(connection)
-        first = feed._keepalive_tasks[id(connection)]
+        first = feed._probe_tasks[id(connection)]
         await asyncio.sleep(0)
         await feed.subscribe(connection)
-        second = feed._keepalive_tasks[id(connection)]
+        second = feed._probe_tasks[id(connection)]
         await asyncio.sleep(0)
         assert first.cancelled()
         assert second is not first
-        assert len(feed._keepalive_tasks) == 1
+        assert len(feed._probe_tasks) == 1
     finally:
         await feed.shutdown()
     assert second.cancelled()
-    assert not feed._keepalive_tasks
+    assert not feed._probe_tasks
 
 
 async def test_keepalive_send_failure_closes_socket_for_reconnect():
     feed = quiet_feed()
+    clock = [1_000.0]
     connection = SimpleNamespace(
         is_open=True,
         last_message=None,
+        address="wss://ws.okx.com/ws/v5/public",
+        subscription={"trades": ["BTC-USDT-SWAP"]},
         write=AsyncMock(side_effect=ConnectionError),
         close=AsyncMock(),
     )
+
+    async def tick(seconds):
+        assert seconds == feed._stall_tick
+        clock[0] += seconds
+
     try:
         with (
             patch(
-                "backend.collector.cryptofeed_wrapper.asyncio.sleep",
-                new_callable=AsyncMock,
+                "backend.collector.cryptofeed_wrapper.time",
+                side_effect=lambda: clock[0],
+            ),
+            patch(
+                "backend.collector.cryptofeed_wrapper.asyncio.sleep", side_effect=tick
             ),
             patch("backend.collector.cryptofeed_wrapper.log.warning") as warning,
         ):
-            await feed._keepalive(connection)
+            feed._arm_stall(connection)
+            await feed._probe(connection)
         connection.close.assert_awaited_once()
         warning.assert_called_once()
+        assert warning.call_args.args == ("feed_keepalive_failed",)
     finally:
         await feed.shutdown()
 

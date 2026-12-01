@@ -120,6 +120,11 @@ class Settings(BaseSettings):
     orderbook_snapshot_seconds: float = Field(60, gt=0)
     feed_timeout_seconds: int = Field(30, gt=0)
     feed_reconnect_seconds: float = Field(5, gt=0)
+    feed_stall_tick_seconds: float = Field(1.0, gt=0)
+    feed_stall_probe_seconds: float = Field(5.0, gt=0)
+    feed_stall_pong_seconds: float = Field(5.0, gt=0)
+    feed_stall_action: Literal["log", "reconnect"] = "log"
+    feed_handler_slow_seconds: float = Field(1.0, gt=0)
 
     def ai_store(self):
         from backend.config.key_store import KeyStore
@@ -190,6 +195,17 @@ class Settings(BaseSettings):
             raise ValueError("background_resume_ratio must be < background_pause_ratio")
         if self.buffer_max_size < self.batch_size:
             raise ValueError("buffer_max_size must be >= batch_size")
+        return self
+
+    @model_validator(mode="after")
+    def validate_feed_stall(self) -> "Settings":
+        """Detect a stall before the library watcher can reconnect."""
+        window = self.feed_stall_probe_seconds + self.feed_stall_pong_seconds
+        if window >= self.feed_timeout_seconds:
+            raise ValueError(
+                "feed_stall_probe_seconds + feed_stall_pong_seconds must be "
+                "< feed_timeout_seconds"
+            )
         return self
 
 

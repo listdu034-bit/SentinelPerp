@@ -511,3 +511,229 @@ async def test_quality_zero_interval_disables_throttle(settings, issue):
 def test_collector_sampling_setting_bounds(field, value):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **{field: value})
+
+
+class Clock:
+    def __init__(self, now=1_000_000.0):
+        self.now = now
+
+
+def stall_feed():
+    Symbols.set("OKX", {"BTC-USDT-PERP": "BTC-USDT-SWAP"}, {})
+    return PublicOKX(symbols=["BTC-USDT-PERP"], channels=[CANDLES], timeout=30)
+
+
+def stall_connection(clock):
+    return SimpleNamespace(
+        is_open=True,
+        last_message=clock.now,
+        address="wss://ws.okx.com/ws/v5/public?token=secret",
+        subscription={"trades": ["ETH-USDT-SWAP", "BTC-USDT-SWAP"]},
+        write=AsyncMock(),
+        close=AsyncMock(),
+    )
+
+
+def logged(mock, event):
+    return [call for call in mock.call_args_list if call.args[0] == event]
+
+
+def clock_patches(clock, feed, stop):
+    async def sleep(seconds):
+        assert seconds == feed._stall_tick
+        clock.now += seconds
+        if stop is not None and clock.now >= stop:
+            raise asyncio.CancelledError
+
+    return (
+        patch(
+            "backend.collector.cryptofeed_wrapper.time",
+            side_effect=lambda: clock.now,
+        ),
+        patch("backend.collector.cryptofeed_wrapper.asyncio.sleep", side_effect=sleep),
+    )
+
+
+async def test_quiet_pong_is_one_probe_and_not_a_stall():
+    feed = stall_feed()
+    clock = Clock()
+    connection = stall_connection(clock)
+    feed._stall_process = "trades-0"
+    feed.connection_handlers = [
+        SimpleNamespace(conn=SimpleNamespace(address=connection.address)),
+        SimpleNamespace(conn=connection),
+    ]
+
+    async def write(message):
+        assert message == "ping"
+        connection.last_message = clock.now
+        await feed.message_handler("pong", connection, clock.now)
+
+    connection.write = AsyncMock(side_effect=write)
+    try:
+        time_patch, sleep_patch = clock_patches(clock, feed, 1_000_009)
+        with time_patch, sleep_patch:
+            feed._arm_stall(connection)
+            with pytest.raises(asyncio.CancelledError):
+                await feed._probe(connection)
+        state = connection._feed_stall
+        assert state.probes_sent == 1
+        assert state.pong_timeouts == 0
+        assert not state.stalled
+        assert state.label == ("wss://ws.okx.com/ws/v5/public#1 BTC-USDT-SWAP/2")
+        assert "secret" not in state.label
+        connection.close.assert_not_awaited()
+        connection.write.assert_awaited_once()
+    finally:
+        await feed.shutdown()
+
+
+async def test_silent_connection_logs_one_stall_without_closing():
+    feed = stall_feed()
+    clock = Clock()
+    connection = stall_connection(clock)
+    feed._stall_process = "trades-0"
+    try:
+        time_patch, sleep_patch = clock_patches(clock, feed, 1_000_016)
+        with (
+            time_patch,
+            sleep_patch,
+            patch("backend.collector.cryptofeed_wrapper.log.warning") as warning,
+        ):
+            feed._arm_stall(connection)
+            with pytest.raises(asyncio.CancelledError):
+                await feed._probe(connection)
+        stalls = logged(warning, "feed_connection_stalled")
+        assert len(stalls) == 1
+        assert stalls[0].kwargs["process"] == "trades-0"
+        assert stalls[0].kwargs["silence_seconds"] == 10
+        assert stalls[0].kwargs["probe_age_seconds"] == 5
+        assert stalls[0].kwargs["channels"] == ["trades"]
+        assert "secret" not in stalls[0].kwargs["label"]
+        state = connection._feed_stall
+        assert state.stalled
+        assert state.stalls_total == 1
+        assert state.pong_timeouts == 1
+        assert state.probes_sent == 1
+        assert state.stall_reconnects == 0
+        # The 10s idle ping still goes out after the probe, and does not reconnect.
+        assert connection.write.await_count == 2
+        connection.close.assert_not_awaited()
+        assert logged(warning, "feed_connection_stall_reconnect") == []
+    finally:
+        await feed.shutdown()
+
+
+async def test_reconnect_action_closes_a_stalled_connection_once():
+    feed = stall_feed()
+    clock = Clock()
+    connection = stall_connection(clock)
+    feed._stall_action = "reconnect"
+    feed._stall_process = "collector"
+    try:
+        time_patch, sleep_patch = clock_patches(clock, feed, 1_000_040)
+        with (
+            time_patch,
+            sleep_patch,
+            patch("backend.collector.cryptofeed_wrapper.log.warning") as warning,
+        ):
+            feed._arm_stall(connection)
+            await feed._probe(connection)
+        assert len(logged(warning, "feed_connection_stalled")) == 1
+        assert len(logged(warning, "feed_connection_stall_reconnect")) == 1
+        connection.close.assert_awaited_once()
+        assert connection._feed_stall.stall_reconnects == 1
+        assert connection.write.await_count == 1
+    finally:
+        await feed.shutdown()
+
+
+async def test_stall_end_reports_duration_and_two_second_burst():
+    feed = stall_feed()
+    clock = Clock()
+    connection = stall_connection(clock)
+    try:
+        with (
+            patch(
+                "backend.collector.cryptofeed_wrapper.time",
+                side_effect=lambda: clock.now,
+            ),
+            patch("backend.collector.cryptofeed_wrapper.log.warning") as warning,
+            patch("backend.collector.cryptofeed_wrapper.log.info") as info,
+        ):
+            feed._arm_stall(connection)
+            for _ in range(10):
+                clock.now += 1
+                await feed._probe_tick(connection, connection._feed_stall)
+            assert len(logged(warning, "feed_connection_stalled")) == 1
+            clock.now = 1_000_012
+            connection.last_message = clock.now
+            await feed.message_handler("pong", connection, clock.now)
+            for stamp in (1_000_013, 1_000_014):
+                clock.now = stamp
+                connection.last_message = stamp
+                await feed.message_handler("pong", connection, stamp)
+            assert logged(info, "feed_connection_stall_ended") == []
+            clock.now = 1_000_014.1
+            connection.last_message = clock.now
+            await feed.message_handler("pong", connection, clock.now)
+        ended = logged(info, "feed_connection_stall_ended")
+        assert len(ended) == 1
+        assert ended[0].kwargs["stall_seconds"] == 12
+        assert ended[0].kwargs["burst_messages"] == 3
+        state = connection._feed_stall
+        assert not state.stalled
+        assert state.stalls_total == 1
+        assert state.max_stall_seconds == 12
+        assert state.last_stall_seconds == 12
+        connection.close.assert_not_awaited()
+    finally:
+        await feed.shutdown()
+
+
+async def test_resubscribe_keeps_one_probe_task():
+    feed = stall_feed()
+    connection = SimpleNamespace(
+        is_open=True,
+        subscription={"trades": ["BTC-USDT-SWAP"]},
+        write=AsyncMock(),
+    )
+    try:
+        await feed.subscribe(connection)
+        first = feed._probe_tasks[id(connection)]
+        await asyncio.sleep(0)
+        await feed.subscribe(connection)
+        second = feed._probe_tasks[id(connection)]
+        await asyncio.sleep(0)
+        assert first.cancelled()
+        assert second is not first
+        assert len(feed._probe_tasks) == 1
+    finally:
+        await feed.shutdown()
+    assert second.cancelled()
+    assert not feed._probe_tasks
+
+
+def test_feed_stall_settings_reject_a_window_the_watcher_would_hide():
+    settings = Settings(_env_file=None)
+    assert settings.feed_stall_tick_seconds == 1
+    assert settings.feed_stall_probe_seconds == 5
+    assert settings.feed_stall_pong_seconds == 5
+    assert settings.feed_stall_action == "log"
+    assert settings.feed_handler_slow_seconds == 1
+    Settings(
+        _env_file=None,
+        feed_stall_probe_seconds=20,
+        feed_stall_pong_seconds=10,
+        feed_timeout_seconds=31,
+    )
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            feed_stall_probe_seconds=20,
+            feed_stall_pong_seconds=10,
+        )
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, feed_stall_tick_seconds=0)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, feed_stall_action="close")

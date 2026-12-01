@@ -46,6 +46,8 @@ from backend.storage.timescale_client import TimescaleClient
 
 log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
+STALL_KEEPALIVE_SECONDS = 10.0
+STALL_BURST_SECONDS = 2.0
 
 
 class LiquidationReplays:
@@ -87,12 +89,73 @@ class LiquidationReplays:
         return {"total": self.total, "last_minute": len(self.recent)}
 
 
+class _FeedStall:
+    """Per-connection probe counters. One object, updated in place."""
+
+    __slots__ = (
+        "subscribed_at",
+        "probe_sent_at",
+        "silence_origin",
+        "last_ping_at",
+        "stalled",
+        "stall_started",
+        "stalls_total",
+        "max_stall_seconds",
+        "last_stall_seconds",
+        "last_stall_at",
+        "probes_sent",
+        "pong_timeouts",
+        "stall_reconnects",
+        "handler_slow_total",
+        "handler_max_seconds",
+        "next_slow_log_at",
+        "burst_open",
+        "burst_until",
+        "burst_count",
+        "burst_stall_seconds",
+        "label",
+        "channels",
+    )
+
+    def __init__(self):
+        self.subscribed_at = 0.0
+        self.probe_sent_at = 0.0
+        self.silence_origin = 0.0
+        self.last_ping_at = 0.0
+        self.stalled = False
+        self.stall_started = 0.0
+        self.stalls_total = 0
+        self.max_stall_seconds = 0.0
+        self.last_stall_seconds = None
+        self.last_stall_at = None
+        self.probes_sent = 0
+        self.pong_timeouts = 0
+        self.stall_reconnects = 0
+        self.handler_slow_total = 0
+        self.handler_max_seconds = 0.0
+        self.next_slow_log_at = 0.0
+        self.burst_open = False
+        self.burst_until = 0.0
+        self.burst_count = 0
+        self.burst_stall_seconds = 0.0
+        self.label = ""
+        self.channels = ()
+
+
 class PublicOKX(OKX):
     """Route candles to OKX business WS; bound subscriptions per connection.
 
     Cryptofeed 2.5.0 still routes candles to public. Liquidations use public
     WebSocket with a single low-rate REST catch-up owner.
     """
+
+    # Defaults match Settings. configure_stall_detection overrides them.
+    _stall_tick = 1.0
+    _stall_probe = 5.0
+    _stall_pong = 5.0
+    _stall_action = "log"
+    _handler_slow_limit = 1.0
+    _stall_process = "collector"
 
     # Cryptofeed otherwise leaves raw frame/message buffers unlimited, outside
     # the application admission semaphore. Apply TCP backpressure here too.
@@ -146,34 +209,239 @@ class PublicOKX(OKX):
             channels.append({"channel": "liquidation-orders", "instType": "SWAP"})
         if channels:
             await connection.write(json.dumps({"op": "subscribe", "args": channels}))
-        owners = getattr(self, "_keepalive_tasks", None)
+        owners = getattr(self, "_probe_tasks", None)
         if owners is None:
-            owners = self._keepalive_tasks = {}
+            owners = self._probe_tasks = {}
         previous = owners.pop(id(connection), None)
         if previous is not None:
             previous.cancel()
             await asyncio.gather(previous, return_exceptions=True)
-        owners[id(connection)] = asyncio.create_task(self._keepalive(connection))
+        self._arm_stall(connection)
+        owners[id(connection)] = asyncio.create_task(self._probe(connection))
 
-    async def _keepalive(self, connection):
-        """Text pong is a received message; protocol pong bypasses the watcher."""
-        started = time()
+    def configure_stall_detection(self, settings, process):
+        self._stall_tick = settings.feed_stall_tick_seconds
+        self._stall_probe = settings.feed_stall_probe_seconds
+        self._stall_pong = settings.feed_stall_pong_seconds
+        self._stall_action = settings.feed_stall_action
+        self._handler_slow_limit = settings.feed_handler_slow_seconds
+        self._stall_process = process
+
+    def _connection_label(self, connection):
+        """Endpoint, index, first trade symbol and count. No query or secrets."""
+        address = getattr(connection, "address", None) or ""
+        cut = address.find("?")
+        if cut >= 0:
+            address = address[:cut]
+        index = seen = 0
+        matched = False
+        for handler in getattr(self, "connection_handlers", ()):
+            other = getattr(handler, "conn", None)
+            if other is None:
+                continue
+            other_address = getattr(other, "address", None) or ""
+            other_cut = other_address.find("?")
+            if other_cut >= 0:
+                other_address = other_address[:other_cut]
+            if other_address != address:
+                continue
+            if other is connection:
+                index = seen
+                matched = True
+                break
+            seen += 1
+        if not matched:
+            index = seen
+        subscription = getattr(connection, "subscription", None) or {}
+        symbols = sorted(subscription.get(TRADES) or ())
+        first = symbols[0] if symbols else "-"
+        channels = tuple(sorted(subscription))
+        return f"{address}#{index} {first}/{len(symbols)}", channels
+
+    def _arm_stall(self, connection):
+        state = getattr(connection, "_feed_stall", None)
+        if state is None:
+            state = connection._feed_stall = _FeedStall()
+        elif state.burst_open:
+            self._finish_burst(connection, state)
+        now = time()
+        state.subscribed_at = now
+        state.probe_sent_at = 0.0
+        state.silence_origin = now
+        state.last_ping_at = 0.0
+        state.stalled = False
+        state.label, state.channels = self._connection_label(connection)
+        connection._feed_watch = 0
+        return state
+
+    def _set_watch(self, connection, state):
+        connection._feed_watch = int(
+            state.probe_sent_at != 0.0 or state.stalled or state.burst_open
+        )
+
+    async def _probe(self, connection):
+        """One task per connection. Text ping, then require any frame back."""
         try:
-            while connection.is_open:
-                await asyncio.sleep(10)
-                if not connection.is_open:
+            state = connection._feed_stall
+            while getattr(connection, "is_open", True):
+                await asyncio.sleep(self._stall_tick)
+                if not getattr(connection, "is_open", True):
                     return
-                last = connection.last_message
-                if last is None and time() - started > self.timeout > 0:
-                    await connection.close()
+                if await self._probe_tick(connection, state):
                     return
-                if last is None or time() - last >= 10:
-                    async with asyncio.timeout(5):
-                        await connection.write("ping")
+        except asyncio.CancelledError:
+            raise
         except Exception as error:
             log.warning("feed_keepalive_failed", error_type=type(error).__name__)
             with suppress(Exception):
                 await connection.close()
+
+    async def _probe_tick(self, connection, state):
+        now = time()
+        if state.burst_open and now >= state.burst_until:
+            self._finish_burst(connection, state)
+        probe_at = state.probe_sent_at
+        if probe_at != 0.0:
+            last = connection.last_message
+            if (
+                last is not None
+                and last >= probe_at
+                and last - probe_at <= self._stall_pong
+            ):
+                state.probe_sent_at = 0.0
+                self._set_watch(connection, state)
+            elif now - probe_at >= self._stall_pong:
+                self._declare_stall(connection, state, now, probe_at)
+                # read() may already have stored a late frame. End here so the
+                # flag cannot stick after message_handler has returned.
+                if last is not None and last >= probe_at:
+                    self._end_stall(connection, state, last)
+                elif self._stall_action == "reconnect":
+                    return await self._reconnect_stall(connection, state)
+        if not getattr(connection, "is_open", True):
+            return True
+        last = connection.last_message
+        origin = state.subscribed_at if last is None else last
+        silence = now - origin
+        if (
+            not state.stalled
+            and state.probe_sent_at == 0.0
+            and silence >= self._stall_probe
+        ):
+            await self._send_ping(connection, state, now, probe=True)
+        elif silence >= STALL_KEEPALIVE_SECONDS and (
+            state.last_ping_at == 0.0
+            or now - state.last_ping_at >= STALL_KEEPALIVE_SECONDS
+        ):
+            await self._send_ping(connection, state, now, probe=False)
+        # The library watcher ignores a connection that has never read a frame.
+        if (
+            connection.last_message is None
+            and self.timeout > 0
+            and now - state.subscribed_at > self.timeout
+        ):
+            await connection.close()
+            return True
+        return False
+
+    async def _send_ping(self, connection, state, now, *, probe):
+        if probe:
+            # Snapshot the pre-probe frame. The next read() overwrites
+            # last_message before message_handler can see the old value.
+            state.silence_origin = (
+                connection.last_message
+                if connection.last_message is not None
+                else state.subscribed_at
+            )
+            state.probe_sent_at = now
+            state.probes_sent += 1
+            connection._feed_watch = 1
+        async with asyncio.timeout(5):
+            await connection.write("ping")
+        state.last_ping_at = time()
+
+    def _declare_stall(self, connection, state, now, probe_at):
+        if state.stalled:
+            return
+        state.stall_started = state.silence_origin
+        state.stalled = True
+        state.stalls_total += 1
+        state.pong_timeouts += 1
+        state.last_stall_at = now
+        state.probe_sent_at = 0.0
+        connection._feed_watch = 1
+        log.warning(
+            "feed_connection_stalled",
+            process=self._stall_process,
+            label=state.label,
+            silence_seconds=now - state.stall_started,
+            probe_age_seconds=now - probe_at,
+            channels=list(state.channels),
+        )
+
+    async def _reconnect_stall(self, connection, state):
+        state.stall_reconnects += 1
+        log.warning(
+            "feed_connection_stall_reconnect",
+            process=self._stall_process,
+            label=state.label,
+        )
+        try:
+            await connection.close()
+        except Exception as error:
+            log.warning("feed_keepalive_failed", error_type=type(error).__name__)
+        return True
+
+    def _end_stall(self, connection, state, read_at):
+        if not state.stalled:
+            return
+        seconds = read_at - state.stall_started
+        state.stalled = False
+        state.probe_sent_at = 0.0
+        if seconds > state.max_stall_seconds:
+            state.max_stall_seconds = seconds
+        state.last_stall_seconds = seconds
+        state.burst_open = True
+        state.burst_until = read_at + STALL_BURST_SECONDS
+        state.burst_count = 1
+        state.burst_stall_seconds = seconds
+        connection._feed_watch = 1
+
+    def _finish_burst(self, connection, state):
+        if not state.burst_open:
+            return
+        log.info(
+            "feed_connection_stall_ended",
+            process=self._stall_process,
+            label=state.label,
+            stall_seconds=state.burst_stall_seconds,
+            burst_messages=state.burst_count,
+        )
+        state.burst_open = False
+        self._set_watch(connection, state)
+
+    def _on_feed_frame(self, connection, read_at):
+        """Constant-cost probe clear, stall end and burst count."""
+        if read_at is None:
+            return
+        state = connection._feed_stall
+        if state.burst_open and read_at > state.burst_until:
+            self._finish_burst(connection, state)
+        if state.stalled:
+            self._end_stall(connection, state, read_at)
+            return
+        if state.burst_open and read_at <= state.burst_until:
+            state.burst_count += 1
+        probe_at = state.probe_sent_at
+        if probe_at == 0.0:
+            return
+        if read_at - probe_at <= self._stall_pong:
+            state.probe_sent_at = 0.0
+            self._set_watch(connection, state)
+            return
+        # The frame is the first proof the probe missed its deadline.
+        self._declare_stall(connection, state, read_at, probe_at)
+        self._end_stall(connection, state, read_at)
 
     async def _emit_liquidations(self, data, receipt, backfill=False):
         allowed = set(self.subscription.get(LIQUIDATIONS, []))
@@ -217,6 +485,8 @@ class PublicOKX(OKX):
                 self._rest_liquidation_watermarks[symbol] = newest, boundary
 
     async def message_handler(self, msg, conn, timestamp):
+        if getattr(conn, "_feed_watch", 0):
+            self._on_feed_frame(conn, timestamp)
         if msg == "pong":
             return  # WSAsyncConn.read already advanced last_message.
         # A socket may already hold thousands of book frames. Awaiting its read
@@ -279,11 +549,11 @@ class PublicOKX(OKX):
             await asyncio.sleep(300)
 
     async def shutdown(self) -> None:
-        keepalives = getattr(self, "_keepalive_tasks", {})
-        for task in keepalives.values():
+        probes = getattr(self, "_probe_tasks", {})
+        for task in probes.values():
             task.cancel()
-        await asyncio.gather(*keepalives.values(), return_exceptions=True)
-        keepalives.clear()
+        await asyncio.gather(*probes.values(), return_exceptions=True)
+        probes.clear()
         owner = getattr(self, "_liquidation_task", None)
         if owner is not None:
             owner.cancel()
@@ -539,7 +809,14 @@ class CryptofeedWrapper:
         feed = await asyncio.to_thread(self._build_feed, symbols)
         feed.collection_rest = self.rest
         feed.can_start_feed = self.can_start_feed
+        feed.configure_stall_detection(self.settings, self._stall_process_name())
         return feed
+
+    def _stall_process_name(self):
+        if self.trade_only:
+            index = self.settings.trade_shard_index
+            return "trades" if index is None else f"trades-{index}"
+        return "collector"
 
     async def _switch_feed(self, feed, symbols):
         async def warn_if_slow():

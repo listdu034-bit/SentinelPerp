@@ -351,6 +351,36 @@ async def test_shard_pressure_hysteresis_and_api_status(monkeypatch):
     assert await read_trade_status(redis, {"trade_process": "inline"}) is None
 
 
+async def test_shard_without_lease_refuses_to_subscribe():
+    from cryptofeed.symbols import Symbols
+
+    from backend.collector.cryptofeed_wrapper import PublicOKX
+
+    Symbols.set("OKX", {"BTC-USDT-PERP": BTC}, {})
+    feed = PublicOKX(symbols=["BTC-USDT-PERP"], channels=[TRADES], timeout=30)
+    feed.can_start_feed = lambda: False
+    connection = SimpleNamespace(subscription={TRADES: [BTC]}, write=AsyncMock())
+    try:
+        with pytest.raises(RuntimeError, match="lease"):
+            await feed.subscribe(connection)
+        assert getattr(feed, "_probe_tasks", {}) == {}
+        connection.write.assert_not_awaited()
+    finally:
+        await feed.shutdown()
+
+
+async def test_stall_process_name_is_the_shard_or_the_collector():
+    redis = FakeRedis()
+    shard = wrapper_for(
+        settings(trade_process="separate", trade_shard_index=1),
+        redis,
+        trade_only=True,
+    )
+    assert shard._stall_process_name() == "trades-1"
+    collector = wrapper_for(settings(), redis)
+    assert collector._stall_process_name() == "collector"
+
+
 async def test_missing_floor_is_retried_and_found_floor_stays_cached(monkeypatch):
     clock = 0
     monkeypatch.setattr("backend.storage.collection_floors.monotonic", lambda: clock)
