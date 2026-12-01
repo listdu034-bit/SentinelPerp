@@ -560,7 +560,9 @@ async def test_quiet_pong_is_one_probe_and_not_a_stall():
     connection = stall_connection(clock)
     feed._stall_process = "trades-0"
     feed.connection_handlers = [
-        SimpleNamespace(conn=SimpleNamespace(address=connection.address)),
+        SimpleNamespace(
+            conn=SimpleNamespace(address=connection.address, close=AsyncMock())
+        ),
         SimpleNamespace(conn=connection),
     ]
 
@@ -728,7 +730,12 @@ async def test_feed_connections_appear_in_collector_status(settings):
     first = stall_connection(clock)
     second = stall_connection(clock)
     second.subscription = {"trades": ["ETH-USDT-SWAP"]}
-    bare = SimpleNamespace(is_open=True, address="wss://other.example", subscription={})
+    bare = SimpleNamespace(
+        is_open=True,
+        address="wss://other.example",
+        subscription={},
+        close=AsyncMock(),
+    )
     feed.connection_handlers = [
         SimpleNamespace(conn=first),
         SimpleNamespace(conn=second),

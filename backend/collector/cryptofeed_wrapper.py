@@ -894,7 +894,9 @@ class CryptofeedWrapper:
         feed = await asyncio.to_thread(self._build_feed, symbols)
         feed.collection_rest = self.rest
         feed.can_start_feed = self.can_start_feed
-        feed.configure_stall_detection(self.settings, self._stall_process_name())
+        configure = getattr(feed, "configure_stall_detection", None)
+        if configure is not None:
+            configure(self.settings, self._stall_process_name())
         return feed
 
     def _stall_process_name(self):
