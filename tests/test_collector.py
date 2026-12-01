@@ -714,6 +714,51 @@ async def test_resubscribe_keeps_one_probe_task():
     assert not feed._probe_tasks
 
 
+async def test_slow_handler_is_logged_once_per_ten_seconds_and_counted():
+    feed = stall_feed()
+    connection = stall_connection(Clock())
+    feed.connection_handlers = [SimpleNamespace(conn=connection)]
+    clock = Clock(0.0)
+    message = '{"arg":{"channel":"trades","instId":"BTC-USDT-SWAP"},"data":[]}'
+    advance = 0.2
+
+    async def parent(self, msg, conn, timestamp):
+        clock.now += advance
+
+    try:
+        feed._arm_stall(connection)
+        with (
+            patch(
+                "backend.collector.cryptofeed_wrapper.monotonic",
+                side_effect=lambda: clock.now,
+            ),
+            patch.object(PublicOKX.__bases__[0], "message_handler", parent),
+            patch("backend.collector.cryptofeed_wrapper.log.warning") as warning,
+        ):
+            await feed.message_handler(message, connection, 0)
+            assert connection._feed_stall.handler_slow_total == 0
+            assert logged(warning, "feed_handler_slow") == []
+            advance = 1.2
+            await feed.message_handler(message, connection, 0)
+            await feed.message_handler(message, connection, 0)
+            assert len(logged(warning, "feed_handler_slow")) == 1
+            clock.now = connection._feed_stall.next_slow_log_at
+            await feed.message_handler(message, connection, 0)
+        slow = logged(warning, "feed_handler_slow")
+        assert len(slow) == 2
+        assert slow[0].kwargs["process"] == "collector"
+        assert slow[0].kwargs["label"] == connection._feed_stall.label
+        assert slow[0].kwargs["seconds"] == pytest.approx(1.2)
+        assert slow[0].kwargs["channel"] == "trades"
+        assert slow[1].kwargs["channel"] == "trades"
+        state = connection._feed_stall
+        assert state.handler_slow_total == 3
+        assert state.handler_max_seconds == pytest.approx(1.2)
+        assert "secret" not in state.label
+    finally:
+        await feed.shutdown()
+
+
 def test_feed_stall_settings_reject_a_window_the_watcher_would_hide():
     settings = Settings(_env_file=None)
     assert settings.feed_stall_tick_seconds == 1

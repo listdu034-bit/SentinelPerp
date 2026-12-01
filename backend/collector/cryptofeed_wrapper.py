@@ -48,6 +48,24 @@ log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
 STALL_KEEPALIVE_SECONDS = 10.0
 STALL_BURST_SECONDS = 2.0
+HANDLER_SLOW_LOG_SECONDS = 10.0
+
+
+def _frame_channel(msg):
+    """Channel name from a compact OKX frame. Only called after a slow handler."""
+    if msg == "pong":
+        return "pong"
+    if not isinstance(msg, str):
+        return None
+    token = '"channel":"'
+    start = msg.find(token)
+    if start < 0:
+        return None
+    start += len(token)
+    end = msg.find('"', start)
+    if end <= start:
+        return None
+    return msg[start:end]
 
 
 class LiquidationReplays:
@@ -443,6 +461,26 @@ class PublicOKX(OKX):
         self._declare_stall(connection, state, read_at, probe_at)
         self._end_stall(connection, state, read_at)
 
+    def _record_handler_slow(self, connection, elapsed, msg):
+        state = getattr(connection, "_feed_stall", None)
+        if state is None:
+            state = connection._feed_stall = _FeedStall()
+            state.label, state.channels = self._connection_label(connection)
+        state.handler_slow_total += 1
+        if elapsed > state.handler_max_seconds:
+            state.handler_max_seconds = elapsed
+        now = monotonic()
+        if now < state.next_slow_log_at:
+            return
+        state.next_slow_log_at = now + HANDLER_SLOW_LOG_SECONDS
+        log.warning(
+            "feed_handler_slow",
+            process=self._stall_process,
+            label=state.label,
+            seconds=elapsed,
+            channel=_frame_channel(msg),
+        )
+
     async def _emit_liquidations(self, data, receipt, backfill=False):
         allowed = set(self.subscription.get(LIQUIDATIONS, []))
         if not hasattr(self, "_rest_liquidation_watermarks"):
@@ -485,44 +523,50 @@ class PublicOKX(OKX):
                 self._rest_liquidation_watermarks[symbol] = newest, boundary
 
     async def message_handler(self, msg, conn, timestamp):
-        if getattr(conn, "_feed_watch", 0):
-            self._on_feed_frame(conn, timestamp)
-        if msg == "pong":
-            return  # WSAsyncConn.read already advanced last_message.
-        # A socket may already hold thousands of book frames. Awaiting its read
-        # then completes synchronously: explicitly let Redis/timers run between
-        # small CPU slices, without changing any book updates or subscriptions.
-        now = monotonic()
-        if now - getattr(self, "_last_cooperative_yield", 0) >= 0.005:
-            self._last_cooperative_yield = now
-            await asyncio.sleep(0)
-        # Avoid decoding every hot-path trade/book message twice.
-        if '"liquidation-orders"' in msg:
-            payload = json.loads(msg)
-            if (
-                payload.get("arg", {}).get("channel") == "liquidation-orders"
-                and "data" in payload
-            ):
-                await self._emit_liquidations(payload["data"], timestamp)
-                return
-        if '"funding-rate"' in msg:
-            payload = json.loads(msg)
-            if (
-                payload.get("arg", {}).get("channel") == "funding-rate"
-                and "data" in payload
-            ):
-                # Initial subscriptions legitimately replay the latest observation.
-                # Track this on the connection so reconnects reset the boundary.
-                seen = getattr(conn, "_funding_seen", None)
-                if seen is None:
-                    seen = conn._funding_seen = set()
-                for row in payload.get("data", []):
-                    symbol = row["instId"]
-                    row["_subscription_snapshot"] = symbol not in seen
-                    seen.add(symbol)
-                await self._funding(payload, timestamp)
-                return
-        await super().message_handler(msg, conn, timestamp)
+        started = monotonic()
+        try:
+            if getattr(conn, "_feed_watch", 0):
+                self._on_feed_frame(conn, timestamp)
+            if msg == "pong":
+                return  # WSAsyncConn.read already advanced last_message.
+            # A socket may already hold thousands of book frames. Awaiting its read
+            # then completes synchronously: explicitly let Redis/timers run between
+            # small CPU slices, without changing any book updates or subscriptions.
+            now = monotonic()
+            if now - getattr(self, "_last_cooperative_yield", 0) >= 0.005:
+                self._last_cooperative_yield = now
+                await asyncio.sleep(0)
+            # Avoid decoding every hot-path trade/book message twice.
+            if '"liquidation-orders"' in msg:
+                payload = json.loads(msg)
+                if (
+                    payload.get("arg", {}).get("channel") == "liquidation-orders"
+                    and "data" in payload
+                ):
+                    await self._emit_liquidations(payload["data"], timestamp)
+                    return
+            if '"funding-rate"' in msg:
+                payload = json.loads(msg)
+                if (
+                    payload.get("arg", {}).get("channel") == "funding-rate"
+                    and "data" in payload
+                ):
+                    # Initial subscriptions legitimately replay the latest observation.
+                    # Track this on the connection so reconnects reset the boundary.
+                    seen = getattr(conn, "_funding_seen", None)
+                    if seen is None:
+                        seen = conn._funding_seen = set()
+                    for row in payload.get("data", []):
+                        symbol = row["instId"]
+                        row["_subscription_snapshot"] = symbol not in seen
+                        seen.add(symbol)
+                    await self._funding(payload, timestamp)
+                    return
+            await super().message_handler(msg, conn, timestamp)
+        finally:
+            elapsed = monotonic() - started
+            if elapsed >= self._handler_slow_limit:
+                self._record_handler_slow(conn, elapsed, msg)
 
     async def _liquidations(self, pairs: list) -> None:
         # Startup backfill, then catch-up. Only filled liquidations are executions.
