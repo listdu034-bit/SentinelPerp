@@ -714,6 +714,81 @@ async def test_resubscribe_keeps_one_probe_task():
     assert not feed._probe_tasks
 
 
+async def test_feed_connections_appear_in_collector_status(settings):
+    wrapper = CryptofeedWrapper(
+        settings,
+        SimpleNamespace(),
+        SimpleNamespace(),
+        MagicMock(),
+        MagicMock(),
+    )
+    assert wrapper.connection_status()["feed_connections"] == []
+    feed = stall_feed()
+    clock = Clock()
+    first = stall_connection(clock)
+    second = stall_connection(clock)
+    second.subscription = {"trades": ["ETH-USDT-SWAP"]}
+    bare = SimpleNamespace(is_open=True, address="wss://other.example", subscription={})
+    feed.connection_handlers = [
+        SimpleNamespace(conn=first),
+        SimpleNamespace(conn=second),
+        SimpleNamespace(conn=bare),
+    ]
+    try:
+        with patch(
+            "backend.collector.cryptofeed_wrapper.time",
+            side_effect=lambda: clock.now,
+        ):
+            feed._arm_stall(first)
+            feed._arm_stall(second)
+            first._feed_stall.probes_sent = 2
+            first._feed_stall.handler_slow_total = 4
+            first._feed_stall.handler_max_seconds = 1.5
+            first.last_message = clock.now - 3
+            second._feed_stall.stalled = True
+            second._feed_stall.stall_started = clock.now - 4
+            second._feed_stall.stalls_total = 1
+            second._feed_stall.max_stall_seconds = 1
+            second._feed_stall.last_stall_seconds = 1
+            second._feed_stall.last_stall_at = clock.now - 4
+            rows = feed.feed_connection_status()
+            wrapper.feed = feed
+            assert wrapper.connection_status()["feed_connections"] == rows
+        assert len(rows) == 2
+        assert rows[0]["label"] == "wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/2"
+        assert "secret" not in rows[0]["label"]
+        assert rows[0]["last_message_age_seconds"] == 3
+        assert rows[0]["stalled"] is False
+        assert rows[0]["last_stall_seconds"] is None
+        assert rows[0]["probes_sent"] == 2
+        assert rows[0]["handler_slow_total"] == 4
+        assert rows[0]["handler_max_seconds"] == 1.5
+        assert rows[1]["label"] == "wss://ws.okx.com/ws/v5/public#1 ETH-USDT-SWAP/1"
+        assert rows[1]["stalled"] is True
+        assert rows[1]["stalls_total"] == 1
+        assert rows[1]["last_stall_seconds"] == 4
+        assert rows[1]["max_stall_seconds"] == 4
+        assert second._feed_stall.max_stall_seconds == 1
+        assert set(rows[0]) == {
+            "label",
+            "last_message_age_seconds",
+            "stalled",
+            "stalls_total",
+            "max_stall_seconds",
+            "last_stall_seconds",
+            "last_stall_at",
+            "probes_sent",
+            "pong_timeouts",
+            "stall_reconnects",
+            "handler_slow_total",
+            "handler_max_seconds",
+        }
+        wrapper.feed = SimpleNamespace(connection_handlers=[])
+        assert wrapper.connection_status()["feed_connections"] == []
+    finally:
+        await feed.shutdown()
+
+
 async def test_slow_handler_is_logged_once_per_ten_seconds_and_counted():
     feed = stall_feed()
     connection = stall_connection(Clock())

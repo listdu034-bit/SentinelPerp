@@ -148,6 +148,7 @@ class PipelineCollector(BaseModel):
     long_short: dict[str, int | float | None] | None = None
     completeness: dict[str, int | float | None] | None = None
     liquidation_ws_replays: dict[str, int] | None = None
+    feed_connections: list[dict] | None = None
 
 
 class ApiSlowRequest(BaseModel):

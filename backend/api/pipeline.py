@@ -229,6 +229,7 @@ def collector_snapshot(state, ttl, books=None, books_ttl=-2, trades=None):
             ("missing_candle_minutes_recent", "trade_repair_failures"),
         ),
         liquidation_ws_replays=state.get("liquidation_ws_replays"),
+        feed_connections=state.get("feed_connections"),
     )
 
 

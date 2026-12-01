@@ -1,5 +1,6 @@
 """Trade shard partition, lifecycle, pressure and status contracts."""
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -379,6 +380,60 @@ async def test_stall_process_name_is_the_shard_or_the_collector():
     assert shard._stall_process_name() == "trades-1"
     collector = wrapper_for(settings(), redis)
     assert collector._stall_process_name() == "collector"
+
+
+async def test_shard_status_publishes_feed_connections(monkeypatch):
+    rows = [
+        {
+            "label": "wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/2",
+            "stalled": False,
+            "stalls_total": 0,
+        }
+    ]
+    wrapper = SimpleNamespace(
+        diagnostics=SimpleNamespace(snapshot_interval=lambda: None),
+        connection_status=lambda: {
+            "event_loop": "asyncio",
+            "loop_health": {},
+            "trade_ingest_mode": "batch",
+            "pending_writes": 0,
+            "write_backpressure": {},
+            "trade_dedup": {},
+            "source_rows_inserted": 1,
+            "source_rows_duplicate": 0,
+            "feed_connections": rows,
+        },
+        symbols=set(),
+        subscribed_reference_symbols=set(),
+        last_message={},
+    )
+    owner = SimpleNamespace(
+        holds_lease=lambda: True,
+        key="collector:trades:owner:0",
+        value="holder",
+        holder="holder",
+        identity={"started_at": 1.0},
+    )
+    symbols = SimpleNamespace(state="fresh", updated_at=1.0)
+    captured = {}
+
+    async def eval_script(script, nkeys, *args):
+        captured["payload"] = json.loads(args[3])
+        return 1
+
+    redis = SimpleNamespace(connection=lambda: SimpleNamespace(eval=eval_script))
+    recorded = []
+
+    def info(event, **kwargs):
+        recorded.append((event, kwargs))
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(trades.log, "info", info)
+    with pytest.raises(asyncio.CancelledError):
+        await trades.heartbeat(redis, wrapper, owner, symbols, 0, 2)
+    assert recorded[0][0] == "trade_shard_status"
+    assert recorded[0][1]["feed_connections"] == rows
+    assert captured["payload"]["feed_connections"] == rows
 
 
 async def test_missing_floor_is_retried_and_found_floor_stays_cached(monkeypatch):

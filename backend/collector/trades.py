@@ -92,6 +92,7 @@ async def heartbeat(redis, wrapper, owner, symbols, index, count):
                 "trade_dedup",
                 "source_rows_inserted",
                 "source_rows_duplicate",
+                "feed_connections",
             )
         }
         status.update(

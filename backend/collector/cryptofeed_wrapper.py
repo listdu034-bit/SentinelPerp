@@ -481,6 +481,47 @@ class PublicOKX(OKX):
             channel=_frame_channel(msg),
         )
 
+    def feed_connection_status(self):
+        """One compact dict per armed connection. No history."""
+        now = time()
+        rows = []
+        for handler in getattr(self, "connection_handlers", ()):
+            connection = getattr(handler, "conn", None)
+            state = (
+                getattr(connection, "_feed_stall", None)
+                if connection is not None
+                else None
+            )
+            if state is None:
+                continue
+            last = getattr(connection, "last_message", None)
+            origin = state.subscribed_at if last is None else last
+            last_stall = state.last_stall_seconds
+            max_stall = state.max_stall_seconds
+            if state.stalled:
+                running = now - state.stall_started
+                if last_stall is None or running > last_stall:
+                    last_stall = running
+                if running > max_stall:
+                    max_stall = running
+            rows.append(
+                {
+                    "label": state.label,
+                    "last_message_age_seconds": now - origin,
+                    "stalled": state.stalled,
+                    "stalls_total": state.stalls_total,
+                    "max_stall_seconds": max_stall,
+                    "last_stall_seconds": last_stall,
+                    "last_stall_at": state.last_stall_at,
+                    "probes_sent": state.probes_sent,
+                    "pong_timeouts": state.pong_timeouts,
+                    "stall_reconnects": state.stall_reconnects,
+                    "handler_slow_total": state.handler_slow_total,
+                    "handler_max_seconds": state.handler_max_seconds,
+                }
+            )
+        return rows
+
     async def _emit_liquidations(self, data, receipt, backfill=False):
         allowed = set(self.subscription.get(LIQUIDATIONS, []))
         if not hasattr(self, "_rest_liquidation_watermarks"):
@@ -957,6 +998,12 @@ class CryptofeedWrapper:
             "connections": len(handlers),
             "last_message": dict(self.last_message),
             "liquidation_ws_replays": self.liquidation_replays.status(),
+            "feed_connections": (
+                self.feed.feed_connection_status()
+                if self.feed is not None
+                and hasattr(self.feed, "feed_connection_status")
+                else []
+            ),
             "pending_writes": len(self.writes),
             "write_backpressure": self.database.background_status()
             if hasattr(self.database, "background_status")

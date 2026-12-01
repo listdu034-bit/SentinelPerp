@@ -178,6 +178,18 @@ async def test_replay_counter_rolls_last_minute_into_pipeline_status():
     assert collector_snapshot({}, -2).liquidation_ws_replays is None
 
 
+def test_feed_connections_pass_through_pipeline_status():
+    rows = [
+        {
+            "label": "wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/1",
+            "stalled": False,
+        }
+    ]
+    snapshot = collector_snapshot({"feed_connections": rows}, -2)
+    assert snapshot.feed_connections == rows
+    assert collector_snapshot({}, -2).feed_connections is None
+
+
 async def test_high_water_is_pruned_when_a_symbol_leaves():
     wrapper, db, _ = await opened()
     wrapper.liquidation_replays.high_water = {BTC: 10.0, "ETH-USDT-SWAP": 11.0}
