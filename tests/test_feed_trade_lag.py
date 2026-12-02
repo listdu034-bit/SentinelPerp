@@ -55,9 +55,7 @@ def trade_frame(inst_id, receipt, lag, extra=()):
         % (symbol, index, ms)
         for index, (symbol, ms) in enumerate(rows, start=1)
     )
-    return (
-        '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
-    )
+    return '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
 
 
 def logged(mock, event):
@@ -254,9 +252,7 @@ async def test_non_trade_connections_ignore_frames_that_contain_ts():
 
 async def test_book_frames_on_a_mixed_connection_are_not_trade_lag():
     feed = lag_feed()
-    connection = lag_connection(
-        {TRADES: ["BTC-USDT-SWAP"], L2_BOOK: ["BTC-USDT-SWAP"]}
-    )
+    connection = lag_connection({TRADES: ["BTC-USDT-SWAP"], L2_BOOK: ["BTC-USDT-SWAP"]})
     book = (
         '{"arg":{"channel":"books","instId":"BTC-USDT-SWAP"},"action":"update",'
         '"data":[{"asks":[],"bids":[],"ts":"1699990000000","checksum":1}]}'
@@ -280,11 +276,13 @@ async def test_book_frames_on_a_mixed_connection_are_not_trade_lag():
 async def test_a_frame_uses_the_last_trade_ts():
     feed = lag_feed()
     connection = lag_connection()
+    # Read one second later, so the millisecond strings use that same receipt.
+    read_at = RECEIPT + 1
     fresh_then_old = trade_frame(
         "BTC-USDT-SWAP",
-        RECEIPT,
+        read_at,
         1,
-        extra=(("BTC-USDT-SWAP", trade_ms(RECEIPT, 20)),),
+        extra=(("BTC-USDT-SWAP", trade_ms(read_at, 20)),),
     )
     old_then_fresh = trade_frame(
         "BTC-USDT-SWAP",
@@ -301,7 +299,7 @@ async def test_a_frame_uses_the_last_trade_ts():
             await feed.message_handler(old_then_fresh, connection, RECEIPT)
             assert connection._feed_stall.trade_lag_seconds == pytest.approx(1)
             assert connection._feed_stall.lag_active is False
-            await feed.message_handler(fresh_then_old, connection, RECEIPT + 1)
+            await feed.message_handler(fresh_then_old, connection, read_at)
         assert connection._feed_stall.trade_lag_seconds == pytest.approx(20)
         assert connection._feed_stall.lag_active is True
         assert len(logged(warning, "feed_connection_lagging")) == 1

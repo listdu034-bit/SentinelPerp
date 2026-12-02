@@ -87,11 +87,8 @@ def _trade_lag_flags(connection):
 def _frame_is_trades(msg):
     if not isinstance(msg, str):
         return False
-    index = msg.find(_TRADES_CHANNEL)
-    if index < 0:
-        return False
-    end = index + len(_TRADES_CHANNEL)
-    return end < len(msg) and msg[end] == '"'
+    # The token already includes the closing quote, so trades-all does not match.
+    return msg.find(_TRADES_CHANNEL) >= 0
 
 
 def _trade_frame_lag(msg, received):
