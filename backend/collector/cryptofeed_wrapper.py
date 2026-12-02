@@ -48,7 +48,15 @@ log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
 STALL_KEEPALIVE_SECONDS = 10.0
 STALL_BURST_SECONDS = 2.0
+LAG_CATCHUP_SECONDS = 2.0
 HANDLER_SLOW_LOG_SECONDS = 10.0
+# Compact OKX JSON. A space after the colon is not the wire form.
+_TS_TOKEN = '"ts":"'
+_TS_DIGITS = 13
+_TRADES_CHANNEL = '"channel":"trades"'
+_INST_TOKEN = '"instId":"'
+# These share the public socket and also carry "ts", with a different meaning.
+_LAG_OTHER_CHANNELS = (L2_BOOK, FUNDING, OPEN_INTEREST, LIQUIDATIONS, CANDLES)
 
 
 def _frame_channel(msg):
@@ -62,6 +70,53 @@ def _frame_channel(msg):
     if start < 0:
         return None
     start += len(token)
+    end = msg.find('"', start)
+    if end <= start:
+        return None
+    return msg[start:end]
+
+
+def _trade_lag_flags(connection):
+    """Precompute once per subscribe. The frame path only reads the flags."""
+    subscription = getattr(connection, "subscription", None) or {}
+    tracks = TRADES in subscription
+    mixed = tracks and any(channel in subscription for channel in _LAG_OTHER_CHANNELS)
+    return tracks, mixed
+
+
+def _frame_is_trades(msg):
+    if not isinstance(msg, str):
+        return False
+    index = msg.find(_TRADES_CHANNEL)
+    if index < 0:
+        return False
+    end = index + len(_TRADES_CHANNEL)
+    return end < len(msg) and msg[end] == '"'
+
+
+def _trade_frame_lag(msg, received):
+    """Last `"ts":"<ms>"` against the read time. None if the frame has no trade ts."""
+    if received is None or not isinstance(msg, str):
+        return None
+    try:
+        index = msg.rfind(_TS_TOKEN)
+        if index < 0:
+            return None
+        start = index + len(_TS_TOKEN)
+        end = start + _TS_DIGITS
+        if end >= len(msg) or msg[end] != '"':
+            return None
+        # Last trade in the frame. A scan for the smallest ts would be the max lag.
+        return received - int(msg[start:end]) / 1000
+    except (TypeError, ValueError):
+        return None
+
+
+def _frame_inst_id(msg):
+    index = msg.find(_INST_TOKEN)
+    if index < 0:
+        return None
+    start = index + len(_INST_TOKEN)
     end = msg.find('"', start)
     if end <= start:
         return None
@@ -108,7 +163,7 @@ class LiquidationReplays:
 
 
 class _FeedStall:
-    """Per-connection probe counters. One object, updated in place."""
+    """Per-connection probe and trade-lag counters. One object, updated in place."""
 
     __slots__ = (
         "subscribed_at",
@@ -133,6 +188,23 @@ class _FeedStall:
         "burst_stall_seconds",
         "label",
         "channels",
+        "tracks_trades",
+        "trade_channel_check",
+        "trade_lag_seconds",
+        "trade_lag_max_seconds",
+        "lag_episodes_total",
+        "lag_active",
+        "lag_started",
+        "lag_max",
+        "lag_frames",
+        "lag_symbols",
+        "lag_duration",
+        "max_lag_episode_seconds",
+        "last_lag_episode_at",
+        "last_lag_episode_max_seconds",
+        "lag_catchup",
+        "lag_catchup_until",
+        "lag_catchup_count",
     )
 
     def __init__(self):
@@ -158,6 +230,23 @@ class _FeedStall:
         self.burst_stall_seconds = 0.0
         self.label = ""
         self.channels = ()
+        self.tracks_trades = False
+        self.trade_channel_check = False
+        self.trade_lag_seconds = None
+        self.trade_lag_max_seconds = None
+        self.lag_episodes_total = 0
+        self.lag_active = False
+        self.lag_started = 0.0
+        self.lag_max = 0.0
+        self.lag_frames = 0
+        self.lag_symbols = None
+        self.lag_duration = 0.0
+        self.max_lag_episode_seconds = None
+        self.last_lag_episode_at = None
+        self.last_lag_episode_max_seconds = None
+        self.lag_catchup = False
+        self.lag_catchup_until = 0.0
+        self.lag_catchup_count = 0
 
 
 class PublicOKX(OKX):
@@ -173,6 +262,8 @@ class PublicOKX(OKX):
     _stall_pong = 5.0
     _stall_action = "log"
     _handler_slow_limit = 1.0
+    _lag_threshold = 5.0
+    _lag_clear = 1.0
     _stall_process = "collector"
 
     # Cryptofeed otherwise leaves raw frame/message buffers unlimited, outside
@@ -243,6 +334,8 @@ class PublicOKX(OKX):
         self._stall_pong = settings.feed_stall_pong_seconds
         self._stall_action = settings.feed_stall_action
         self._handler_slow_limit = settings.feed_handler_slow_seconds
+        self._lag_threshold = settings.feed_lag_threshold_seconds
+        self._lag_clear = settings.feed_lag_clear_seconds
         self._stall_process = process
 
     def _connection_label(self, connection):
@@ -280,8 +373,11 @@ class PublicOKX(OKX):
         state = getattr(connection, "_feed_stall", None)
         if state is None:
             state = connection._feed_stall = _FeedStall()
-        elif state.burst_open:
-            self._finish_burst(connection, state)
+        else:
+            if state.burst_open:
+                self._finish_burst(connection, state)
+            # A new subscribe must not keep the previous episode open.
+            self._abandon_lag(state)
         now = time()
         state.subscribed_at = now
         state.probe_sent_at = 0.0
@@ -289,6 +385,7 @@ class PublicOKX(OKX):
         state.last_ping_at = 0.0
         state.stalled = False
         state.label, state.channels = self._connection_label(connection)
+        state.tracks_trades, state.trade_channel_check = _trade_lag_flags(connection)
         connection._feed_watch = 0
         return state
 
@@ -318,6 +415,8 @@ class PublicOKX(OKX):
         now = time()
         if state.burst_open and now >= state.burst_until:
             self._finish_burst(connection, state)
+        if state.lag_catchup and now >= state.lag_catchup_until:
+            self._finish_lag_catchup(state)
         probe_at = state.probe_sent_at
         if probe_at != 0.0:
             last = connection.last_message
@@ -461,6 +560,120 @@ class PublicOKX(OKX):
         self._declare_stall(connection, state, read_at, probe_at)
         self._end_stall(connection, state, read_at)
 
+    def _on_trade_lag(self, connection, msg, timestamp):
+        """Trade-frame lag. Steady path is one rfind, a slice and a compare."""
+        state = getattr(connection, "_feed_stall", None)
+        if state is None or not state.tracks_trades:
+            return
+        if state.trade_channel_check and not _frame_is_trades(msg):
+            return
+        lag = _trade_frame_lag(msg, timestamp)
+        if lag is None:
+            return
+        state.trade_lag_seconds = lag
+        seen = state.trade_lag_max_seconds
+        if seen is None or lag > seen:
+            state.trade_lag_max_seconds = lag
+        if state.lag_catchup:
+            if timestamp > state.lag_catchup_until:
+                self._finish_lag_catchup(state)
+            else:
+                state.lag_catchup_count += 1
+                if lag >= self._lag_threshold:
+                    self._finish_lag_catchup(state)
+        if state.lag_active:
+            if lag < self._lag_clear:
+                self._begin_lag_catchup(state, timestamp)
+            else:
+                self._note_lag_frame(state, lag, msg)
+            return
+        if lag >= self._lag_threshold:
+            self._open_lag_episode(state, timestamp, lag, msg)
+
+    def _open_lag_episode(self, state, read_at, lag, msg):
+        symbol = _frame_inst_id(msg)
+        state.lag_active = True
+        state.lag_started = read_at
+        state.lag_max = lag
+        state.lag_frames = 1
+        state.lag_symbols = [symbol] if symbol else []
+        state.lag_episodes_total += 1
+        state.last_lag_episode_at = read_at
+        log.warning(
+            "feed_connection_lagging",
+            process=self._stall_process,
+            label=state.label,
+            lag_seconds=lag,
+            symbol=symbol,
+        )
+
+    def _note_lag_frame(self, state, lag, msg):
+        state.lag_frames += 1
+        if lag > state.lag_max:
+            state.lag_max = lag
+        symbols = state.lag_symbols
+        if symbols is None or len(symbols) >= 5:
+            return
+        symbol = _frame_inst_id(msg)
+        if symbol and symbol not in symbols:
+            symbols.append(symbol)
+
+    def _remember_lag_episode(self, state, duration):
+        if (
+            state.max_lag_episode_seconds is None
+            or duration > state.max_lag_episode_seconds
+        ):
+            state.max_lag_episode_seconds = duration
+        state.last_lag_episode_max_seconds = state.lag_max
+
+    def _begin_lag_catchup(self, state, read_at):
+        state.lag_duration = read_at - state.lag_started
+        self._remember_lag_episode(state, state.lag_duration)
+        state.lag_active = False
+        state.lag_catchup = True
+        state.lag_catchup_until = read_at + LAG_CATCHUP_SECONDS
+        state.lag_catchup_count = 0
+
+    def _finish_lag_catchup(self, state):
+        if not state.lag_catchup:
+            return
+        state.lag_catchup = False
+        symbols = state.lag_symbols
+        state.lag_symbols = None
+        log.info(
+            "feed_connection_lag_ended",
+            process=self._stall_process,
+            label=state.label,
+            duration_seconds=state.lag_duration,
+            max_lag_seconds=state.lag_max,
+            frames=state.lag_frames,
+            symbols_sample=list(symbols or ()),
+            catchup_frames=state.lag_catchup_count,
+        )
+
+    def _abandon_lag(self, state):
+        """Close an open episode on resubscribe. Do not keep its samples."""
+        if state.lag_catchup:
+            self._finish_lag_catchup(state)
+        if not state.lag_active:
+            return
+        duration = time() - state.lag_started
+        self._remember_lag_episode(state, duration)
+        symbols = state.lag_symbols
+        state.lag_active = False
+        state.lag_symbols = None
+        log.info(
+            "feed_connection_lag_ended",
+            process=self._stall_process,
+            label=state.label,
+            duration_seconds=duration,
+            max_lag_seconds=state.lag_max,
+            frames=state.lag_frames,
+            symbols_sample=list(symbols or ()),
+            catchup_frames=0,
+            reason="reconnect",
+        )
+
     def _record_handler_slow(self, connection, elapsed, msg):
         state = getattr(connection, "_feed_stall", None)
         if state is None:
@@ -568,6 +781,7 @@ class PublicOKX(OKX):
         try:
             if getattr(conn, "_feed_watch", 0):
                 self._on_feed_frame(conn, timestamp)
+            self._on_trade_lag(conn, msg, timestamp)
             if msg == "pong":
                 return  # WSAsyncConn.read already advanced last_message.
             # A socket may already hold thousands of book frames. Awaiting its read

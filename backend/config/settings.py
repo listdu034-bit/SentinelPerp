@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     feed_stall_pong_seconds: float = Field(5.0, gt=0)
     feed_stall_action: Literal["log", "reconnect"] = "log"
     feed_handler_slow_seconds: float = Field(1.0, gt=0)
+    feed_lag_threshold_seconds: float = Field(5.0, gt=0)
+    feed_lag_clear_seconds: float = Field(1.0, gt=0)
 
     def ai_store(self):
         from backend.config.key_store import KeyStore
@@ -205,6 +207,15 @@ class Settings(BaseSettings):
             raise ValueError(
                 "feed_stall_probe_seconds + feed_stall_pong_seconds must be "
                 "< feed_timeout_seconds"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_feed_lag(self) -> "Settings":
+        """The clear level has to sit below the level that opens an episode."""
+        if self.feed_lag_clear_seconds >= self.feed_lag_threshold_seconds:
+            raise ValueError(
+                "feed_lag_clear_seconds must be < feed_lag_threshold_seconds"
             )
         return self
 
