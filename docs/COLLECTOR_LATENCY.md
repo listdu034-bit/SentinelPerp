@@ -33,6 +33,40 @@ While a stall is open, the reported `last_stall_seconds` and `max_stall_seconds`
 
 Settings, also environment variables of the same name in upper case: `feed_stall_tick_seconds` (1), `feed_stall_probe_seconds` (5), `feed_stall_pong_seconds` (5), `feed_stall_action` (`log`), `feed_handler_slow_seconds` (1).
 
+## Trade data lag
+
+On 2026-12-01, during the US session, with a68a8f8 in log mode, trade receipt lag (`receipt_timestamp - time`, per-minute p99) exceeded 5 seconds five times: 15:12 (38s, 135 symbols on both shards), 16:22 (22s, 97 symbols on shard 0), 18:00–18:03 (196s, 99 symbols on shard 1 connection #0, `1INCH-USDT-SWAP/100`), 18:08 (10s, 80 symbols on shard 1), and 18:43 (28s, 36 symbols on shard 1). The stall probe logged nothing: 0 stalls and 0 pong timeouts. The connection never went silent. Late trades kept arriving, the lag grew about one second per second, and then a catch-up burst arrived. At 16:22 the lag went from 6s to 22s between 16:22:50 and 16:23:18, and about 1,200 rows arrived in 16:23:19–20. During that trickle, shard CPU was 2–3%, loop lag stayed under 0.03s, `handler_slow` was 0, and the sibling connection in the same process was normal. The delay is upstream of this process.
+
+The silence probe cannot see a trickle. It measures time since the last frame, and these sockets kept delivering frames the whole time. What we need is the lag of the exchange trade time against the read time, per connection, so we can see how often this happens, whether it sticks to one connection, endpoint or time of day, and how long it lasts.
+
+`PublicOKX` measures it only on a connection whose subscription includes `TRADES`. `_arm_stall` stores that flag. Book, open-interest, funding, liquidation and candle frames are not read for this: their `ts` means something else, and a candle `ts` is the candle start. A connection that also carries one of those channels checks for the compact `"channel":"trades"` before it looks at a timestamp. A trades-only connection, which is what a trade shard runs, skips that check.
+
+On each trade frame, next to the existing stall hook in `message_handler`, the exchange time comes from the raw string. There is no `json.loads`. The handler finds the last `"ts":"`, reads the following 13-digit millisecond value, and sets `lag = timestamp - ts/1000`. `timestamp` is cryptofeed's wall-clock read time, the same clock as the stored `receipt_timestamp`. Cryptofeed 2.5.0's OKX `_trade` uses that field: each object in `data` carries `"ts"` as a millisecond string, and the parser divides by 1000. OKX sends compact JSON, with no space after the colon. A frame with no `"ts":"` (a subscribe ack, an error, `pong`) is ignored. A value that is not 13 digits inside quotes is ignored, and a parse failure does not raise.
+
+On a trades-only connection the steady path, while no episode is open and the lag is under the threshold, is one `rfind`, one 13-character slice and `int`, one subtraction and a compare, then two float stores. It does not build a sample list, write a log line, or start a task.
+
+An OKX `trades` push is a `data` array. The channel aggregates matches that share a taker order, price and source into one object, and `count` is how many matches that object represents. The documented example has one object. The field is still an array, and cryptofeed 2.5.0 loops over every object, so one frame can hold several trades with different `ts` values. This signal uses the last `"ts":"`, because that is one `rfind`. The lag on a stored row is that row's own `ts`. The largest lag in the frame is the smallest `ts`. If a push mixes an older trade with a newer one and the array is oldest-first, the last `ts` under-states the lag the rows will show. Scanning every `ts` would close that gap and is a later change, not this one.
+
+`feed_lag_threshold_seconds` defaults to 5 and `feed_lag_clear_seconds` defaults to 1. Both must be greater than 0, and the clear level must be strictly below the threshold. The names are also environment variables in upper case.
+
+An episode starts on the first trade frame with `lag >= threshold` while none is open. It logs `feed_connection_lagging` once, with `process`, `label`, `lag_seconds` and `symbol` (the frame's `instId`). More lagging frames do not log again. While it is open the connection tracks the max lag, the number of trade frames, and up to 5 distinct `instId` values. That list is allocated only while an episode is open. A frame with `clear <= lag < threshold` keeps the episode open.
+
+The episode ends on the first trade frame with `lag < clear`. `feed_connection_lag_ended` is written when the next 2 seconds have closed, on a later trade frame, on the existing probe tick, or when the connection is resubscribed, so `catchup_frames` is complete. There is no extra task. The same 2 second window the stall burst uses is the idea; the lag window is its own constant. The log has `process`, `label`, `duration_seconds` (read time of the clearing frame minus the opening frame), `max_lag_seconds`, `frames` (trade frames while the episode was open, not the clearing frame), `symbols_sample`, and `catchup_frames` (trade frames read after the clearing frame, at or before that frame's read time plus 2 seconds).
+
+A resubscribe closes an episode that is still open and logs `feed_connection_lag_ended` with `reason="reconnect"`. The open episode's samples are dropped. If the episode had already cleared and was only waiting out the catch-up window, that end is logged without `reason`, with the count so far. Lifetime counters stay on the connection object, the same way stall totals do. A new connection object starts them at zero.
+
+The same `feed_connections` rows gain:
+
+- `trade_lag_seconds`, the last trade-frame lag, null until the first parsed trade
+- `trade_lag_max_seconds`, the largest single lag on this connection object, null until that first trade
+- `lag_episodes_total`
+- `lag_episode_active`, and `lag_episode_seconds` (how long the active episode has run; 0 when none is active)
+- `max_lag_episode_seconds`, `last_lag_episode_at` (read time of the frame that opened the latest episode), `last_lag_episode_max_seconds` (max lag of the latest episode that has ended)
+
+While an episode is open, the reported `max_lag_episode_seconds` includes the running duration. The stored maximum is updated when the episode ends. A connection with no trades subscription reports null or 0 for every one of these, including `lag_episode_active` null. `feed_connections` is still one dict per armed connection and is passed through whole: the shard `trade_shard_status` log and `collector:trades:{index}:status` key, the main `collector_status` log and `collector:status` key, and the pipeline snapshot's `collector.feed_connections`. The API types that field as a list of dicts, so these keys are not a new schema field.
+
+This is observe-only. It does not close the socket, change a subscription, or add an action. `feed_stall_action` still applies only to silence. Whether a lag-triggered reconnect is worth doing is a later, separate decision.
+
 ## Quality cache
 
 The collector and separate books process check for staleness on every
