@@ -1,15 +1,18 @@
 """Per-connection trade lag. Observe only; no reconnect and no new task."""
 
 import asyncio
+import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from cryptofeed.defines import CANDLES, L2_BOOK, OPEN_INTEREST, TRADES
 from cryptofeed.symbols import Symbols
 from pydantic import ValidationError
 
-from backend.collector.cryptofeed_wrapper import PublicOKX
+from backend.api.pipeline import collector_snapshot
+from backend.collector import trades
+from backend.collector.cryptofeed_wrapper import CryptofeedWrapper, PublicOKX
 from backend.config.settings import Settings
 
 RECEIPT = 1_700_000_000.0
@@ -507,6 +510,117 @@ async def test_configured_threshold_is_what_starts_an_episode():
         assert len(logged(warning, "feed_connection_lagging")) == 1
         assert feed._stall_process == "trades-1"
         assert connection._feed_stall.lag_active is True
+    finally:
+        await feed.shutdown()
+
+
+async def test_lag_fields_flow_through_collector_shard_and_pipeline(monkeypatch):
+    feed = lag_feed()
+    clock = Clock()
+    trade = lag_connection()
+    other = lag_connection({OPEN_INTEREST: ["BTC-USDT-SWAP"]})
+    other.address = "wss://ws.okx.com/ws/v5/business"
+    feed.connection_handlers = [
+        SimpleNamespace(conn=trade),
+        SimpleNamespace(conn=other),
+    ]
+    wrapper = CryptofeedWrapper(
+        Settings(_env_file=None),
+        SimpleNamespace(),
+        SimpleNamespace(),
+        MagicMock(),
+        MagicMock(),
+    )
+    try:
+        with (
+            patch(
+                "backend.collector.cryptofeed_wrapper.time",
+                side_effect=lambda: clock.now,
+            ),
+            quiet_parent(),
+        ):
+            feed._arm_stall(trade)
+            feed._arm_stall(other)
+            await feed.message_handler(
+                trade_frame("BTC-USDT-SWAP", RECEIPT, 6), trade, RECEIPT
+            )
+            framed = (
+                '{"arg":{"channel":"open-interest","instId":"BTC-USDT-SWAP"},'
+                '"data":[{"ts":"1699990000000"}]}'
+            )
+            await feed.message_handler(framed, other, RECEIPT)
+            clock.now = RECEIPT + 4
+            rows = feed.feed_connection_status()
+            wrapper.feed = feed
+            assert wrapper.connection_status()["feed_connections"] == rows
+        assert rows[0]["trade_lag_seconds"] == pytest.approx(6)
+        assert rows[0]["trade_lag_max_seconds"] == pytest.approx(6)
+        assert rows[0]["lag_episodes_total"] == 1
+        assert rows[0]["lag_episode_active"] is True
+        assert rows[0]["lag_episode_seconds"] == pytest.approx(4)
+        assert rows[0]["max_lag_episode_seconds"] == pytest.approx(4)
+        assert trade._feed_stall.max_lag_episode_seconds is None
+        assert rows[0]["last_lag_episode_at"] == RECEIPT
+        assert rows[0]["last_lag_episode_max_seconds"] is None
+        assert rows[1]["trade_lag_seconds"] is None
+        assert rows[1]["trade_lag_max_seconds"] is None
+        assert rows[1]["lag_episodes_total"] == 0
+        assert rows[1]["lag_episode_active"] is None
+        assert rows[1]["lag_episode_seconds"] is None
+        assert rows[1]["max_lag_episode_seconds"] is None
+        assert rows[1]["last_lag_episode_at"] is None
+        assert rows[1]["last_lag_episode_max_seconds"] is None
+        snapshot = collector_snapshot({"feed_connections": rows}, -2)
+        assert snapshot.feed_connections == rows
+        assert snapshot.feed_connections[0]["lag_episodes_total"] == 1
+
+        captured = {}
+
+        async def eval_script(script, nkeys, *args):
+            captured["payload"] = json.loads(args[3])
+            return 1
+
+        shard = SimpleNamespace(
+            diagnostics=SimpleNamespace(snapshot_interval=lambda: None),
+            connection_status=lambda: {
+                "event_loop": "asyncio",
+                "loop_health": {},
+                "trade_ingest_mode": "batch",
+                "pending_writes": 0,
+                "write_backpressure": {},
+                "trade_dedup": {},
+                "source_rows_inserted": 0,
+                "source_rows_duplicate": 0,
+                "feed_connections": rows,
+            },
+            symbols=set(),
+            subscribed_reference_symbols=set(),
+            last_message={},
+        )
+        owner = SimpleNamespace(
+            holds_lease=lambda: True,
+            key="collector:trades:owner:0",
+            value="holder",
+            holder="holder",
+            identity={"started_at": 1.0},
+        )
+        symbols = SimpleNamespace(state="fresh", updated_at=1.0)
+        redis = SimpleNamespace(connection=lambda: SimpleNamespace(eval=eval_script))
+        recorded = []
+
+        def info(event, **kwargs):
+            recorded.append((event, kwargs))
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(trades.log, "info", info)
+        with pytest.raises(asyncio.CancelledError):
+            await trades.heartbeat(redis, shard, owner, symbols, 0, 2)
+        assert recorded[0][0] == "trade_shard_status"
+        assert recorded[0][1]["feed_connections"] == rows
+        assert captured["payload"]["feed_connections"][0]["trade_lag_seconds"] == (
+            pytest.approx(6)
+        )
+        assert captured["payload"]["feed_connections"][1]["lag_episode_active"] is None
     finally:
         await feed.shutdown()
 

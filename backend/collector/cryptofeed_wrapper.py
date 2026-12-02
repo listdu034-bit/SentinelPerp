@@ -717,23 +717,51 @@ class PublicOKX(OKX):
                     last_stall = running
                 if running > max_stall:
                     max_stall = running
-            rows.append(
-                {
-                    "label": state.label,
-                    "last_message_age_seconds": now - origin,
-                    "stalled": state.stalled,
-                    "stalls_total": state.stalls_total,
-                    "max_stall_seconds": max_stall,
-                    "last_stall_seconds": last_stall,
-                    "last_stall_at": state.last_stall_at,
-                    "probes_sent": state.probes_sent,
-                    "pong_timeouts": state.pong_timeouts,
-                    "stall_reconnects": state.stall_reconnects,
-                    "handler_slow_total": state.handler_slow_total,
-                    "handler_max_seconds": state.handler_max_seconds,
-                }
-            )
+            row = {
+                "label": state.label,
+                "last_message_age_seconds": now - origin,
+                "stalled": state.stalled,
+                "stalls_total": state.stalls_total,
+                "max_stall_seconds": max_stall,
+                "last_stall_seconds": last_stall,
+                "last_stall_at": state.last_stall_at,
+                "probes_sent": state.probes_sent,
+                "pong_timeouts": state.pong_timeouts,
+                "stall_reconnects": state.stall_reconnects,
+                "handler_slow_total": state.handler_slow_total,
+                "handler_max_seconds": state.handler_max_seconds,
+            }
+            row.update(self._lag_status(state, now))
+            rows.append(row)
         return rows
+
+    def _lag_status(self, state, now):
+        """Trade-lag fields. Connections without trades report None or 0."""
+        if not state.tracks_trades:
+            return {
+                "trade_lag_seconds": None,
+                "trade_lag_max_seconds": None,
+                "lag_episodes_total": 0,
+                "lag_episode_active": None,
+                "lag_episode_seconds": None,
+                "max_lag_episode_seconds": None,
+                "last_lag_episode_at": None,
+                "last_lag_episode_max_seconds": None,
+            }
+        running = now - state.lag_started if state.lag_active else 0.0
+        longest = state.max_lag_episode_seconds
+        if state.lag_active and (longest is None or running > longest):
+            longest = running
+        return {
+            "trade_lag_seconds": state.trade_lag_seconds,
+            "trade_lag_max_seconds": state.trade_lag_max_seconds,
+            "lag_episodes_total": state.lag_episodes_total,
+            "lag_episode_active": state.lag_active,
+            "lag_episode_seconds": running,
+            "max_lag_episode_seconds": longest,
+            "last_lag_episode_at": state.last_lag_episode_at,
+            "last_lag_episode_max_seconds": state.last_lag_episode_max_seconds,
+        }
 
     async def _emit_liquidations(self, data, receipt, backfill=False):
         allowed = set(self.subscription.get(LIQUIDATIONS, []))

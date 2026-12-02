@@ -789,6 +789,14 @@ async def test_feed_connections_appear_in_collector_status(settings):
             "stall_reconnects",
             "handler_slow_total",
             "handler_max_seconds",
+            "trade_lag_seconds",
+            "trade_lag_max_seconds",
+            "lag_episodes_total",
+            "lag_episode_active",
+            "lag_episode_seconds",
+            "max_lag_episode_seconds",
+            "last_lag_episode_at",
+            "last_lag_episode_max_seconds",
         }
         wrapper.feed = SimpleNamespace(connection_handlers=[])
         assert wrapper.connection_status()["feed_connections"] == []
