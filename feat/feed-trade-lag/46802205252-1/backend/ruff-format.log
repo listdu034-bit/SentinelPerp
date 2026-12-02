@@ -1,0 +1,19 @@
+unformatted: File would be reformatted
+   --> tests/test_feed_trade_lag.py:58:12
+    |
+57  |     )
+    -     return (
+    -         '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
+    -     )
+58  +     return '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
+59  |
+--------------------------------------------------------------------------------
+254 |     feed = lag_feed()
+    -     connection = lag_connection(
+    -         {TRADES: ["BTC-USDT-SWAP"], L2_BOOK: ["BTC-USDT-SWAP"]}
+    -     )
+255 +     connection = lag_connection({TRADES: ["BTC-USDT-SWAP"], L2_BOOK: ["BTC-USDT-SWAP"]})
+256 |     book = (
+    |
+
+1 file would be reformatted, 213 files already formatted
