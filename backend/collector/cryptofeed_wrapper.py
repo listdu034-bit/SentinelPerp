@@ -49,6 +49,9 @@ SWITCH_WARNING_SECONDS = 30
 STALL_KEEPALIVE_SECONDS = 10.0
 STALL_BURST_SECONDS = 2.0
 LAG_CATCHUP_SECONDS = 2.0
+FEED_EPISODE_IN_FLIGHT = 50
+FEED_EPISODE_WRITE_TIMEOUT = 5
+FEED_EPISODE_SHUTDOWN_TIMEOUT = 2
 HANDLER_SLOW_LOG_SECONDS = 10.0
 # Compact OKX JSON. A space after the colon is not the wire form.
 _TS_TOKEN = '"ts":"'
@@ -107,6 +110,11 @@ def _trade_frame_lag(msg, received):
         return received - int(msg[start:end]) / 1000
     except (TypeError, ValueError):
         return None
+
+
+def _as_utc(seconds):
+    """Episode clocks are Unix seconds. The table stores timestamptz."""
+    return datetime.fromtimestamp(seconds, timezone.utc)
 
 
 def _frame_inst_id(msg):
@@ -195,6 +203,7 @@ class _FeedStall:
         "lag_max",
         "lag_frames",
         "lag_symbols",
+        "lag_first_symbol",
         "lag_duration",
         "max_lag_episode_seconds",
         "last_lag_episode_at",
@@ -237,6 +246,7 @@ class _FeedStall:
         self.lag_max = 0.0
         self.lag_frames = 0
         self.lag_symbols = None
+        self.lag_first_symbol = None
         self.lag_duration = 0.0
         self.max_lag_episode_seconds = None
         self.last_lag_episode_at = None
@@ -262,6 +272,7 @@ class PublicOKX(OKX):
     _lag_threshold = 5.0
     _lag_clear = 1.0
     _stall_process = "collector"
+    _episode_sink = None
 
     # Cryptofeed otherwise leaves raw frame/message buffers unlimited, outside
     # the application admission semaphore. Apply TCP backpressure here too.
@@ -325,7 +336,7 @@ class PublicOKX(OKX):
         self._arm_stall(connection)
         owners[id(connection)] = asyncio.create_task(self._probe(connection))
 
-    def configure_stall_detection(self, settings, process):
+    def configure_stall_detection(self, settings, process, episode_sink=None):
         self._stall_tick = settings.feed_stall_tick_seconds
         self._stall_probe = settings.feed_stall_probe_seconds
         self._stall_pong = settings.feed_stall_pong_seconds
@@ -334,6 +345,7 @@ class PublicOKX(OKX):
         self._lag_threshold = settings.feed_lag_threshold_seconds
         self._lag_clear = settings.feed_lag_clear_seconds
         self._stall_process = process
+        self._episode_sink = episode_sink
 
     def _connection_label(self, connection):
         """Endpoint, index, first trade symbol and count. No query or secrets."""
@@ -373,6 +385,10 @@ class PublicOKX(OKX):
         else:
             if state.burst_open:
                 self._finish_burst(connection, state)
+            # A declared stall with no frame never opens a burst, so the
+            # resubscribe used to clear it without an end log.
+            if state.stalled:
+                self._close_stall_on_resubscribe(state)
             # A new subscribe must not keep the previous episode open.
             self._abandon_lag(state)
         now = time()
@@ -524,15 +540,35 @@ class PublicOKX(OKX):
     def _finish_burst(self, connection, state):
         if not state.burst_open:
             return
+        seconds = state.burst_stall_seconds
+        burst = state.burst_count
+        started = state.stall_started
         log.info(
             "feed_connection_stall_ended",
             process=self._stall_process,
             label=state.label,
-            stall_seconds=state.burst_stall_seconds,
-            burst_messages=state.burst_count,
+            stall_seconds=seconds,
+            burst_messages=burst,
         )
         state.burst_open = False
         self._set_watch(connection, state)
+        self._emit_stall(state, started, started + seconds, seconds, burst, None)
+
+    def _close_stall_on_resubscribe(self, state):
+        """Record a stall that resubscribe would otherwise drop."""
+        ended_at = time()
+        seconds = ended_at - state.stall_started
+        log.info(
+            "feed_connection_stall_ended",
+            process=self._stall_process,
+            label=state.label,
+            stall_seconds=seconds,
+            burst_messages=None,
+            reason="reconnect",
+        )
+        self._emit_stall(
+            state, state.stall_started, ended_at, seconds, None, "reconnect"
+        )
 
     def _on_feed_frame(self, connection, read_at):
         """Constant-cost probe clear, stall end and burst count."""
@@ -594,6 +630,7 @@ class PublicOKX(OKX):
         state.lag_max = lag
         state.lag_frames = 1
         state.lag_symbols = [symbol] if symbol else []
+        state.lag_first_symbol = symbol
         state.lag_episodes_total += 1
         state.last_lag_episode_at = read_at
         log.warning(
@@ -637,15 +674,24 @@ class PublicOKX(OKX):
         state.lag_catchup = False
         symbols = state.lag_symbols
         state.lag_symbols = None
+        duration = state.lag_duration
         log.info(
             "feed_connection_lag_ended",
             process=self._stall_process,
             label=state.label,
-            duration_seconds=state.lag_duration,
+            duration_seconds=duration,
             max_lag_seconds=state.lag_max,
             frames=state.lag_frames,
             symbols_sample=list(symbols or ()),
             catchup_frames=state.lag_catchup_count,
+        )
+        self._emit_lag(
+            state,
+            state.lag_started + duration,
+            duration,
+            state.lag_catchup_count,
+            None,
+            symbols,
         )
 
     def _abandon_lag(self, state):
@@ -654,7 +700,8 @@ class PublicOKX(OKX):
             self._finish_lag_catchup(state)
         if not state.lag_active:
             return
-        duration = time() - state.lag_started
+        ended_at = time()
+        duration = ended_at - state.lag_started
         self._remember_lag_episode(state, duration)
         symbols = state.lag_symbols
         state.lag_active = False
@@ -669,6 +716,51 @@ class PublicOKX(OKX):
             symbols_sample=list(symbols or ()),
             catchup_frames=0,
             reason="reconnect",
+        )
+        self._emit_lag(state, ended_at, duration, 0, "reconnect", symbols)
+
+    def _emit_lag(self, state, ended_at, duration, catchup, reason, symbols):
+        sink = self._episode_sink
+        if sink is None:
+            return
+        sink(
+            {
+                "started_at": _as_utc(state.lag_started),
+                "ended_at": _as_utc(ended_at),
+                "kind": "lag",
+                "process": self._stall_process,
+                "label": state.label,
+                "channels": list(state.channels),
+                "duration_seconds": duration,
+                "max_lag_seconds": state.lag_max,
+                "frames": state.lag_frames,
+                "catchup_frames": catchup,
+                "symbols_sample": list(symbols or ()),
+                "first_symbol": state.lag_first_symbol,
+                "reason": reason,
+            }
+        )
+
+    def _emit_stall(self, state, started, ended_at, duration, catchup, reason):
+        sink = self._episode_sink
+        if sink is None:
+            return
+        sink(
+            {
+                "started_at": _as_utc(started),
+                "ended_at": _as_utc(ended_at),
+                "kind": "stall",
+                "process": self._stall_process,
+                "label": state.label,
+                "channels": list(state.channels),
+                "duration_seconds": duration,
+                "max_lag_seconds": None,
+                "frames": None,
+                "catchup_frames": catchup,
+                "symbols_sample": None,
+                "first_symbol": None,
+                "reason": reason,
+            }
         )
 
     def _record_handler_slow(self, connection, elapsed, msg):
@@ -913,6 +1005,10 @@ class CryptofeedWrapper:
         self.symbols: set[str] = set()
         self.feed_tasks: set[asyncio.Task] = set()
         self.writes: set[asyncio.Task] = set()
+        self._episode_writes: set[asyncio.Task] = set()
+        self.feed_episodes_written = 0
+        self.feed_episode_write_failures = 0
+        self.feed_episodes_dropped = 0
         self.database.pending_writes = lambda: len(self.writes)
         self.slots = asyncio.Semaphore(settings.buffer_max_size)
         self.lock = asyncio.Lock()
@@ -1135,7 +1231,11 @@ class CryptofeedWrapper:
         feed.can_start_feed = self.can_start_feed
         configure = getattr(feed, "configure_stall_detection", None)
         if configure is not None:
-            configure(self.settings, self._stall_process_name())
+            configure(
+                self.settings,
+                self._stall_process_name(),
+                episode_sink=self.submit_feed_episode,
+            )
         return feed
 
     def _stall_process_name(self):
@@ -1251,6 +1351,9 @@ class CryptofeedWrapper:
             else {},
             "source_rows_inserted": getattr(self.database, "inserted_rows", 0),
             "source_rows_duplicate": getattr(self.database, "duplicate_rows", 0),
+            "feed_episodes_written": self.feed_episodes_written,
+            "feed_episode_write_failures": self.feed_episode_write_failures,
+            "feed_episodes_dropped": self.feed_episodes_dropped,
             "completeness": dict(self.completeness.counts) if self.completeness else {},
             "completeness_enabled": self.completeness.enabled_status()
             if self.completeness
@@ -1661,5 +1764,53 @@ class CryptofeedWrapper:
                 if not self.trade_consumer.done():
                     self.database.committed_trades.put_nowait(None)
                 await self.trade_consumer
+        await self._drain_episode_writes()
         if self.failure.done():
             raise self.failure.result()
+
+    def submit_feed_episode(self, row):
+        """Schedule one insert. Never block or raise into the feed."""
+        try:
+            if len(self._episode_writes) >= FEED_EPISODE_IN_FLIGHT:
+                self.feed_episodes_dropped += 1
+                return
+            task = asyncio.create_task(self._write_feed_episode(row))
+            self._episode_writes.add(task)
+            task.add_done_callback(self._episode_writes.discard)
+        except Exception as error:
+            self._count_episode_failure(row, error)
+
+    async def _write_feed_episode(self, row):
+        try:
+            async with asyncio.timeout(FEED_EPISODE_WRITE_TIMEOUT):
+                await self.database.insert_feed_episode(row)
+        except Exception as error:
+            self._count_episode_failure(row, error)
+            return
+        self.feed_episodes_written += 1
+
+    def _count_episode_failure(self, row, error):
+        self.feed_episode_write_failures += 1
+        kind = label = None
+        if isinstance(row, dict):
+            kind = row.get("kind")
+            label = row.get("label")
+        log.warning(
+            "feed_episode_write_failed",
+            kind=kind,
+            label=label,
+            error_type=type(error).__name__,
+        )
+
+    async def _drain_episode_writes(self):
+        """Give in-flight inserts a short chance to finish. Do not wait longer."""
+        pending = tuple(task for task in self._episode_writes if not task.done())
+        if not pending:
+            return
+        _done, leftover = await asyncio.wait(
+            pending, timeout=FEED_EPISODE_SHUTDOWN_TIMEOUT
+        )
+        for task in leftover:
+            task.cancel()
+        if leftover:
+            await asyncio.gather(*leftover, return_exceptions=True)

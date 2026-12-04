@@ -93,6 +93,9 @@ async def heartbeat(redis, wrapper, owner, symbols, index, count):
                 "source_rows_inserted",
                 "source_rows_duplicate",
                 "feed_connections",
+                "feed_episodes_written",
+                "feed_episode_write_failures",
+                "feed_episodes_dropped",
             )
         }
         status.update(

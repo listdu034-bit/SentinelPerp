@@ -467,6 +467,32 @@ class TimescaleClient:
             )
         return [dict(row) for row in rows]
 
+    async def insert_feed_episode(self, row: dict) -> None:
+        """Insert one finished episode. A duplicate primary key is a no-op."""
+        if self.pool is None:
+            raise RuntimeError("Database is not connected")
+        await self.pool.execute(
+            "INSERT INTO feed_episodes ("
+            "started_at, ended_at, kind, process, label, channels, "
+            "duration_seconds, max_lag_seconds, frames, catchup_frames, "
+            "symbols_sample, first_symbol, reason) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) "
+            "ON CONFLICT DO NOTHING",
+            row["started_at"],
+            row["ended_at"],
+            row["kind"],
+            row["process"],
+            row["label"],
+            row["channels"],
+            row["duration_seconds"],
+            row.get("max_lag_seconds"),
+            row.get("frames"),
+            row.get("catchup_frames"),
+            row.get("symbols_sample"),
+            row.get("first_symbol"),
+            row.get("reason"),
+        )
+
     async def close(self) -> None:
         """Drain both isolated lanes, even if one worker has failed."""
         self.accepting = False
