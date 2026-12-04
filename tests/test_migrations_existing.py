@@ -132,6 +132,7 @@ async def test_all_migrations_preserve_existing_rows_and_first_replays():
             "migrate_mark_index_prices.sql",
             "migrate_trade_repair.sql",
             "migrate_liquidations_unique.sql",
+            "migrate_feed_episodes.sql",
         ]:
             for _ in range(2):
                 await pool.execute((ROOT / "scripts" / migration).read_text())
