@@ -110,22 +110,16 @@ async def test_insert_feed_episode_round_trips_and_repeats_are_noops():
             )
             == 1
         )
-        assert (
-            await db.pool.fetchval(
-                "SELECT time_interval FROM timescaledb_information.dimensions "
-                "WHERE hypertable_name='feed_episodes'"
-            )
-            == timedelta(days=30)
-        )
-        assert (
-            await db.pool.fetchval(
-                "SELECT (config->>'drop_after')::interval "
-                "FROM timescaledb_information.jobs "
-                "WHERE hypertable_name='feed_episodes' "
-                "AND proc_name='policy_retention'"
-            )
-            == timedelta(days=180)
-        )
+        assert await db.pool.fetchval(
+            "SELECT time_interval FROM timescaledb_information.dimensions "
+            "WHERE hypertable_name='feed_episodes'"
+        ) == timedelta(days=30)
+        assert await db.pool.fetchval(
+            "SELECT (config->>'drop_after')::interval "
+            "FROM timescaledb_information.jobs "
+            "WHERE hypertable_name='feed_episodes' "
+            "AND proc_name='policy_retention'"
+        ) == timedelta(days=180)
         assert (
             await db.pool.fetchval(
                 "SELECT count(*) FROM timescaledb_information.jobs "

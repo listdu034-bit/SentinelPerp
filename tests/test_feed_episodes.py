@@ -54,13 +54,11 @@ def lag_connection(subscription=None):
 
 def trade_frame(inst_id, receipt, lag):
     ms = int(receipt * 1000 - lag * 1000)
-    body = (
-        '{"instId":"%s","tradeId":"1","px":"1","sz":"1","side":"buy","ts":"%s"}'
-        % (inst_id, ms)
+    body = '{"instId":"%s","tradeId":"1","px":"1","sz":"1","side":"buy","ts":"%s"}' % (
+        inst_id,
+        ms,
     )
-    return (
-        '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
-    )
+    return '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
 
 
 def logged(mock, event):
