@@ -67,6 +67,40 @@ While an episode is open, the reported `max_lag_episode_seconds` includes the ru
 
 This is observe-only. It does not close the socket, change a subscription, or add an action. `feed_stall_action` still applies only to silence. Whether a lag-triggered reconnect is worth doing is a later, separate decision.
 
+Docker json logs (50m × 3) keep about 31 hours for the trade shards and the books process. On the 2026-12-02/03 close check, every `feed_connection_lag_ended` and `feed_connection_stall_ended` from before 2026-12-02 18:30 was already gone, so those episodes could only be inferred from the status counters. The busiest day so far, 2026-12-03, was 79 lag episodes and a handful of stalls. `feed_episodes` keeps that history for 180 days so days, connections, and the coming 4C/16G host can be compared.
+
+The table is not `quality_logs`. Feature calculation treats `quality_logs` rows with `severity='error'` as anomalies, and that table retains 7 days. A feed episode must not change a feature row.
+
+One finished episode is one row. A lag row starts at the first lagging frame's read time and ends at the frame that fell below the clear level, or at the resubscribe time when the episode was still open. A stall row starts at the silence origin and ends at the first frame after the silence, or at the resubscribe time when a declared stall never opened a burst. `duration_seconds` is the lag log's `duration_seconds`, or the stall's `stall_seconds`. `catchup_frames` is the lag catch-up count, or the stall's `burst_messages`. A stall closed by resubscribe before any burst stores `catchup_frames` NULL. `reason` is NULL for a normal end and `'reconnect'` when a resubscribe closed the episode. The primary key is `(started_at, process, label, kind)`. A repeat insert does nothing. The hypertable chunks `started_at` by 30 days and drops chunks older than 180 days.
+
+The collector writes the row only where it already logs the episode end. The per-frame path does not build the row or touch the database. `PublicOKX` calls an optional sink and does not know about the database. `CryptofeedWrapper` schedules the insert, keeps at most 50 inserts in flight, and times each one out at 5 seconds. On shutdown it waits at most 2 seconds for those inserts. A missing table, a timeout, or any other write error logs `feed_episode_write_failed` and increments `feed_episode_write_failures`. Past 50 in flight the row is counted in `feed_episodes_dropped` and is not inserted. `feed_episodes_written`, `feed_episode_write_failures`, and `feed_episodes_dropped` are on the main `collector_status` log and the `collector:status` key, and on each shard's `trade_shard_status` log and `collector:trades:{index}:status` key. The pipeline snapshot does not define these counters. Extra keys on the status payload are ignored.
+
+Episodes per day by process and label:
+
+```sql
+SELECT date_trunc('day', started_at) AS day,
+       process, label, kind, count(*) AS episodes
+FROM feed_episodes
+WHERE started_at >= '2026-12-01 00:00:00+00'
+  AND started_at <  '2026-12-04 00:00:00+00'
+GROUP BY 1, 2, 3, 4
+ORDER BY 1, 2, 3, 4;
+```
+
+The longest episodes in a window:
+
+```sql
+SELECT started_at, ended_at, process, label, kind,
+       duration_seconds, max_lag_seconds, catchup_frames, reason
+FROM feed_episodes
+WHERE started_at >= '2026-12-03 00:00:00+00'
+  AND started_at <  '2026-12-04 00:00:00+00'
+ORDER BY duration_seconds DESC
+LIMIT 20;
+```
+
+Deploy order: apply `scripts/migrate_feed_episodes.sql` first. Old code ignores the table. Then restart trades-0, trades-1, and the backend. Fresh databases already include the table in `scripts/init_db.sql`. Rollback: restore the old images, then run `scripts/rollback_feed_episodes.sql` if the table should go too. The rollback drops only `feed_episodes`.
+
 ## Quality cache
 
 The collector and separate books process check for staleness on every
