@@ -1,0 +1,52 @@
+unformatted: File would be reformatted
+  --> tests/test_feed_episodes.py:57:12
+   |
+56 |     ms = int(receipt * 1000 - lag * 1000)
+   -     body = (
+   -         '{"instId":"%s","tradeId":"1","px":"1","sz":"1","side":"buy","ts":"%s"}'
+   -         % (inst_id, ms)
+57 +     body = '{"instId":"%s","tradeId":"1","px":"1","sz":"1","side":"buy","ts":"%s"}' % (
+58 +         inst_id,
+59 +         ms,
+60 |     )
+   -     return (
+   -         '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
+   -     )
+61 +     return '{"arg":{"channel":"trades","instId":"%s"},"data":[%s]}' % (inst_id, body)
+62 |
+   |
+
+unformatted: File would be reformatted
+   --> tests/test_feed_episodes_integration.py:113:16
+    |
+112 |         )
+    -         assert (
+    -             await db.pool.fetchval(
+    -                 "SELECT time_interval FROM timescaledb_information.dimensions "
+    -                 "WHERE hypertable_name='feed_episodes'"
+    -             )
+    -             == timedelta(days=30)
+    -         )
+    -         assert (
+    -             await db.pool.fetchval(
+    -                 "SELECT (config->>'drop_after')::interval "
+    -                 "FROM timescaledb_information.jobs "
+    -                 "WHERE hypertable_name='feed_episodes' "
+    -                 "AND proc_name='policy_retention'"
+    -             )
+    -             == timedelta(days=180)
+    -         )
+113 +         assert await db.pool.fetchval(
+114 +             "SELECT time_interval FROM timescaledb_information.dimensions "
+115 +             "WHERE hypertable_name='feed_episodes'"
+116 +         ) == timedelta(days=30)
+117 +         assert await db.pool.fetchval(
+118 +             "SELECT (config->>'drop_after')::interval "
+119 +             "FROM timescaledb_information.jobs "
+120 +             "WHERE hypertable_name='feed_episodes' "
+121 +             "AND proc_name='policy_retention'"
+122 +         ) == timedelta(days=180)
+123 |         assert (
+    |
+
+2 files would be reformatted, 214 files already formatted
