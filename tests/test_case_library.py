@@ -217,18 +217,34 @@ async def test_stored_schema_parity_and_migration_roundtrip(db):
         assert {name: stored.get(name) for name in source} == source
         assert stored["case_id"] == "uuid"
 
-    rollback = (SCRIPTS / "rollback_case_library.sql").read_text()
-    await db.execute(rollback)
-    await db.execute(rollback)
-    assert (
-        await db.fetchval("SELECT to_regclass(current_schema() || '.library_cases')")
-        is None
+    # Digests and analyses reference library_cases. Drop those first.
+    analysis_rollback = (SCRIPTS / "rollback_case_analysis.sql").read_text()
+    library_rollback = (SCRIPTS / "rollback_case_library.sql").read_text()
+    for _ in range(2):
+        await db.execute(analysis_rollback)
+        await db.execute(library_rollback)
+    dropped = (
+        "library_case_analyses",
+        "library_case_digests",
+        "library_cases",
+        "library_case_minutes",
     )
-    assert (
-        await db.fetchval(
-            "SELECT to_regclass(current_schema() || '.library_case_minutes')"
+    for name in dropped:
+        assert (
+            await db.fetchval(
+                "SELECT to_regclass(current_schema() || '.' || $1::text)",
+                name,
+            )
+            is None
         )
-        is None
-    )
     await db.execute((SCRIPTS / "migrate_case_library.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_case_analysis.sql").read_text())
     assert (await shape("library_case_minutes"))["case_id"] == "uuid"
+    for name in dropped:
+        assert (
+            await db.fetchval(
+                "SELECT to_regclass(current_schema() || '.' || $1::text)",
+                name,
+            )
+            is not None
+        )
