@@ -9,15 +9,27 @@
 .lib-page .sg-button[aria-pressed="true"] { border-color:var(--sg-accent); color:var(--sg-accent); }
 .lib-actions,.lib-tags,.lib-legend { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
 .lib-legend span { display:inline-flex; align-items:center; gap:5px; }
-.lib-legend i { width:15px; border-width:0 0 2px; }
+.lib-legend i { display:inline-block; width:15px; height:0; border-width:0 0 2px; }
 .lib-tags .sg-tag { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .lib-grid { display:grid; grid-template-columns:minmax(235px,1fr) minmax(0,2.5fr); gap:14px; align-items:start; min-inline-size:0; margin:0; padding:0; border:0; }
 .lib-fields,.lib-card,.lib-empty,.lib-dialog { min-width:0; padding:14px; display:grid; gap:12px; overflow-wrap:anywhere; }
 .lib-fields label { display:grid; gap:4px; min-width:0; }
 .lib-fields input,.lib-fields textarea { width:100%; min-width:0; max-width:100%; padding:7px 8px; border:1px solid var(--sg-line-2); border-radius:4px; background:var(--sg-bg); color:var(--sg-text); font:inherit; }
 .lib-fields textarea { resize:vertical; }
-.lib-chart { width:100%; min-width:0; height:310px; overflow:hidden; contain:inline-size; }
-.lib-chart.strips { height:480px; }
+.lib-stack { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.lib-pane { position:relative; min-width:0; }
+.lib-bands { position:absolute; z-index:0; top:0; right:0; left:0; bottom:0; overflow:hidden; pointer-events:none; }
+.lib-pane-time .lib-bands { bottom:28px; }
+.lib-band { position:absolute; top:0; bottom:0; display:none; }
+.lib-band-pre { background:color-mix(in srgb,var(--sg-text-3) 8%,transparent); }
+.lib-band-rise { background:color-mix(in srgb,var(--sg-up) 8%,transparent); }
+.lib-band-fall { background:color-mix(in srgb,var(--sg-down) 8%,transparent); }
+.lib-divider { position:absolute; top:0; bottom:0; width:0; border-left:1px dashed var(--sg-line-2); display:none; }
+.lib-pane-label { position:absolute; z-index:2; top:4px; left:8px; color:var(--sg-text-2); font:500 11px/1.3 var(--sg-font); pointer-events:none; }
+.lib-chart { position:relative; z-index:1; width:100%; min-width:0; height:310px; overflow:hidden; contain:inline-size; }
+.lib-chart.strips { height:236px; }
+.lib-chart.lib-strip { height:74px; }
+.lib-chart.lib-strip-time { height:100px; }
 .lib-chart-credit { justify-self:end; font-size:11px; }
 .lib-markers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
 .lib-markers > div { display:grid; align-content:start; justify-items:start; gap:6px; min-width:0; }

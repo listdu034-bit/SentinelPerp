@@ -357,17 +357,42 @@ it('draws phase shading and the three strips only when hourly rows are passed', 
   }}/>);
   const host = screen.getByLabelText('窗口收盘价变化与阶段指标');
   expect(host.className).toContain('strips');
-  expect(fixture.chartOptions).toHaveBeenCalledWith(host, expect.objectContaining({ height: 480 }));
+  expect(fixture.chartOptions).toHaveBeenCalledTimes(4);
+  expect(fixture.chartOptions).toHaveBeenCalledWith(host, expect.objectContaining({
+    height: 236,
+    layout: expect.objectContaining({ background: expect.objectContaining({ color: 'transparent' }) }),
+  }));
+  const panes = fixture.chartOptions.mock.calls.map(call => call[1] as { height: number; timeScale?: { visible?: boolean } });
+  expect(panes.map(pane => pane.height)).toEqual([236, 74, 74, 100]);
+  expect(panes.map(pane => pane.timeScale?.visible)).toEqual([false, false, false, true]);
   expect(fixture.lineSeries).toHaveLength(4);
-  expect(fixture.histograms).toHaveLength(2);
-  expect(screen.getByText('累计主动买卖差')).toBeTruthy();
-  const shaded = fixture.histograms[0].setData.mock.calls[0][0] as { time: number; value?: number }[];
-  const at = (time: string) => shaded.find(point => point.time === Date.parse(time) / 1000);
-  expect(at(series[0].time)?.value).toBe(1);
-  expect(at(series[1].time)?.value).toBe(1);
-  expect(at(series[3].time)?.value).toBeUndefined();
-  const delta = fixture.lineSeries[3].setData.mock.calls[0][0] as { value?: number }[];
-  expect(delta.map(point => point.value ?? null)).toEqual([5, 5, 3]);
+  expect(fixture.histograms).toHaveLength(1);
+  const legend = screen.getByLabelText('合约图例');
+  expect(legend.textContent).toContain(symbol);
+  expect(legend.textContent).not.toContain('持仓量');
+  expect(legend.textContent).not.toContain('资金费');
+  expect(legend.textContent).not.toContain('累计主动买卖差');
+  expect(screen.getByText('持仓量 (USD)').className).toContain('lib-pane-label');
+  expect(screen.getByText('资金费').className).toContain('lib-pane-label');
+  expect(screen.getByText('累计主动买卖差').className).toContain('lib-pane-label');
+  const pane = host.parentElement;
+  expect(pane?.querySelector('[data-phase="pre"]')?.getAttribute('data-start')).toBe(series[0].time);
+  expect(pane?.querySelector('[data-phase="pre"]')?.getAttribute('data-end')).toBe(series[1].time);
+  expect(pane?.querySelector('[data-phase="rise"]')?.getAttribute('data-end')).toBe(series[2].time);
+  expect(pane?.querySelector('[data-phase="fall"]')?.getAttribute('data-end')).toBe(series[3].time);
+  expect([...pane!.querySelectorAll('[data-phase]')].some(node => node.getAttribute('data-start') === series[3].time)).toBe(false);
+  expect(pane?.querySelectorAll('[data-divider]')).toHaveLength(3);
+  expect(document.querySelectorAll('[data-phase="rise"]')).toHaveLength(4);
+  const css = readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8');
+  expect(css).toMatch(/\.lib-band-pre\s*\{[^}]*var\(--sg-text-3\) 8%/);
+  expect(css).toMatch(/\.lib-band-rise\s*\{[^}]*var\(--sg-up\) 8%/);
+  expect(css).toMatch(/\.lib-band-fall\s*\{[^}]*var\(--sg-down\) 8%/);
+  expect(css).toMatch(/\.lib-divider\s*\{[^}]*dashed var\(--sg-line-2\)/);
+  const delta = fixture.lineSeries[3].setData.mock.calls[0][0] as { time: number; value?: number }[];
+  const valueAt = (time: string) => delta.find(point => point.time === Date.parse(time) / 1000)?.value;
+  expect(delta).toHaveLength(series.length);
+  expect([series[0].time, series[1].time, series[2].time].map(valueAt)).toEqual([5, 5, 3]);
+  expect(valueAt(series[3].time)).toBeUndefined();
 });
 
 it('shows phase metrics, the BTC line and the rule that fired', () => {
