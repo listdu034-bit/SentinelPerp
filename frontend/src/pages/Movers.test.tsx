@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -118,7 +119,9 @@ it('uses cards on a phone width and does not mount the scrolling table', async (
   expect(view.container.querySelector('.mv-scroll')).toBeNull();
   expect(view.container.querySelector('table')).toBeNull();
   expect(view.container.querySelector('.mv-cards')?.textContent).toContain('O');
-  const css = readFileSync(new URL('../signal/movers.css', import.meta.url), 'utf8');
+  // Vite rewrites the global URL against import.meta.url in the jsdom client
+  // environment. Node's URL keeps the file path, as the chart test does.
+  const css = readFileSync(new NodeURL('../signal/movers.css', import.meta.url), 'utf8');
   expect(css).toMatch(/\.mv-page\s*\{[^}]*overflow-x:\s*clip/);
   expect(css).toMatch(/\.mv-scroll\s*\{[^}]*overflow-x:\s*auto/);
 });
