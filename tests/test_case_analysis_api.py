@@ -242,6 +242,37 @@ def test_analysis_read_reports_none_stale_and_current(api):
     service.request.assert_not_awaited()
 
 
+def test_failed_row_returns_its_error_and_post_reenqueues(api):
+    client, db, service = api
+    path = f"/api/library/cases/{CASE_ID}/analysis"
+    fingerprint = client.get(path).json()["fingerprint"]
+    reason = "AI 账户余额不足，请充值后重试。"
+    db.analyses = [
+        analysis_row(
+            fingerprint,
+            status="failed",
+            result=None,
+            error=reason,
+            error_kind="provider_error",
+            prompt_version="case-v1",
+        )
+    ]
+    body = client.get(path).json()
+    assert body["analysis"]["status"] == "failed"
+    assert body["analysis"]["error"] == reason
+    assert body["analysis"]["error_kind"] == "provider_error"
+    assert body["analysis"]["prompt_version"] == "case-v1"
+    service.request.return_value = {
+        "status": "pending",
+        "cached": False,
+        "driver": None,
+    }
+    posted = client.post(path)
+    assert posted.status_code == 202
+    assert posted.json()["status"] == "pending"
+    assert service.request.await_args.kwargs["force"] is False
+
+
 def test_post_parses_force_and_maps_queue_and_config_errors(api):
     client, db, service = api
     path = f"/api/library/cases/{CASE_ID}/analysis"

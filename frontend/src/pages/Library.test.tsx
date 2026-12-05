@@ -505,6 +505,8 @@ it('renders the narrative, a failure, a stale result and an unconfigured AI', ()
   expect(screen.getByRole('alert').textContent).toBe('模型返回的结构不符合要求。');
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   expect(retry).toHaveBeenCalledTimes(1);
+  rerender(<NarrativeCard view={completedView({ status: 'failed', result: null, driver: null, error: 'AI 账户余额不足，请充值后重试。', error_kind: 'provider_error' })} {...props}/>);
+  expect(screen.getByRole('alert').textContent).toBe('AI 账户余额不足，请充值后重试。');
   rerender(<NarrativeCard view={completedView({ stale: true })} {...props}/>);
   expect(screen.getByRole('status').textContent).toContain('已过期');
   expect(screen.getByText(narrative.summary)).toBeTruthy();
@@ -547,6 +549,24 @@ it('shows the judgement on a phone card', () => {
   expect(within(card).getByText('生成中…').className).not.toContain('lib-chip');
   expect(within(card).getByText('回落放量').className).toContain('lib-chip');
   expect(within(card).getByText('观察').className).toContain('sg-tag');
+});
+
+it('shows a failed analysis reason and retries without force', async () => {
+  const reason = 'AI 账户余额不足，请充值后重试。';
+  const { mock, client } = renderCase(completedView({
+    status: 'failed', result: null, driver: null, error: reason, error_kind: 'provider_error',
+  }));
+  try {
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(screen.getByText(/提示词 case-v1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(mock.history.post).toHaveLength(1));
+    expect(mock.history.post[0].url).toContain('/analysis');
+    expect(mock.history.post[0].params?.force).toBeUndefined();
+  } finally {
+    client.clear();
+    mock.restore();
+  }
 });
 
 it('loads the phase table and asks to regenerate the narrative', async () => {
