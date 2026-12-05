@@ -48,7 +48,7 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
         <td><span title={row.symbol}>{row.symbol.replace(/-USDT-SWAP$/, '')}</span></td>
         <td><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></td>
         <td><span className="lib-period-range">{row.window}</span><span className="lib-muted">{row.duration}</span></td>
-        <td>{row.rise}</td><td>{row.fall}</td><td><Tags tags={row.tags}/></td>
+        <td className="lib-num">{row.rise}</td><td className="lib-num">{row.fall}</td><td><Tags tags={row.tags}/></td>
         <td><Judgement item={row.source}/></td><td><span className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></span></td>
         <td>{row.gaps}</td><td>{row.saved}</td>
       </tr>)}</tbody>

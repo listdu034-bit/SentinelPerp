@@ -681,6 +681,12 @@ try {
           await paint(page);
           if (!ready) await waitForLibraryChart(page, scenario, width);
           if (scenario === 'list' && await page.locator(ready).count() !== 3) throw new Error('Expected three library cases');
+          if (scenario === 'list') {
+            const crowded = await page.evaluate(() => [...document.querySelectorAll('.lib-table th, .lib-table td')]
+              .filter(cell => cell.scrollWidth > cell.clientWidth + 1)
+              .map(cell => (cell.textContent || '').replace(/\s+/g, ' ').trim()));
+            if (crowded.length) throw new Error(`Library list cell overflow: ${crowded.join(' | ')}`);
+          }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Library horizontal overflow');
           const screenshot = `${screenshotDir}/library-${scenario}-${width}.png`;
           await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });

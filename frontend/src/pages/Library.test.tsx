@@ -529,6 +529,14 @@ it('adds the judgement and rule tags without dropping user tags', () => {
   expect(within(table).getByText('观察').className).toContain('sg-tag');
   expect(within(table).getByText('观察').className).not.toContain('lib-chip');
   expect(table.textContent).not.toContain('回落放量');
+  const row = within(table).getAllByRole('row')[1];
+  const cells = within(row).getAllByRole('cell');
+  expect(cells[2].querySelector('.lib-period-range')?.className).toContain('lib-period-range');
+  expect(cells[3].className).toContain('lib-num');
+  expect(cells[4].className).toContain('lib-num');
+  const css = readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8');
+  expect(css).toMatch(/\.lib-period-range\s*\{[^}]*white-space:normal/);
+  expect(css).toMatch(/\.lib-num\s*\{[^}]*white-space:nowrap/);
 });
 
 it('shows the judgement on a phone card', () => {
