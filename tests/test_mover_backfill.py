@@ -12,6 +12,7 @@ from scripts.backfill_mover_events import (
     SET_WATERMARK_SQL,
     backfill,
     in_us_hours,
+    replay,
     validate,
 )
 
@@ -294,6 +295,47 @@ class MemoryDB:
             if self.watermark is None or self.watermark < new:
                 self.watermark = new
         return "OK"
+
+
+def _cycle(state):
+    return [
+        (
+            event.symbol,
+            event.opened_at,
+            event.low_at,
+            event.low_price,
+            event.peak_at,
+            event.peak_price,
+            event.last_at,
+            event.last_price,
+            event.status,
+            event.ended_at,
+            tuple(tuple(point) for point in event.spark),
+        )
+        for event in state.events
+    ]
+
+
+async def test_chunked_replay_carry_matches_one_fold():
+    start = datetime(2026, 6, 2, tzinfo=UTC)
+    end = start + timedelta(hours=12)
+    trigger = start + timedelta(hours=6, minutes=1)
+    rows = [
+        feature(trigger - timedelta(hours=24), 100, low=90),
+        feature(trigger - timedelta(hours=1), 95, low=40, high=96),
+        feature(trigger, 120, low=80, high=130),
+    ]
+    db = FakeDB(rows)
+    state = await replay(
+        db, start, end, chunk=timedelta(hours=6), timeout_seconds=30
+    )
+    direct = fold(_engine_bars(rows), [], process_from=start, process_until=end)
+    assert state.events[0].low_price == 40
+    assert _cycle(state) == _cycle(direct)
+    assert state.processed_through == direct.processed_through
+    assert db.reads[0] == (start - LOOKBACK, start + timedelta(hours=6))
+    assert db.reads[1][0] == start + timedelta(hours=6)
+    assert len(db.reads) == 2
 
 
 async def test_end_defaults_to_and_cannot_pass_the_latest_settled_minute():

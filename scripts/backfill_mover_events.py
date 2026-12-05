@@ -106,25 +106,36 @@ def _day_counts(events, start, end):
 
 
 async def replay(db, start, end, *, chunk, timeout_seconds):
-    """6h chunks plus the engine lookback. Same fold() the live tick steps."""
+    """6h chunks. The first read includes the lookback; later reads do not.
+
+    The trailing 36h of bars stays in memory. fold() then sees the same
+    window a fresh read of [cursor - LOOKBACK, stop) would have returned.
+    The lower bound is inclusive, matching READ_SQL.
+    """
     modes = await db.fetch(MODES_QUERY)
     seed = await db.fetch(SEED_SQL, start)
     state = State([_event(row) for row in seed])
     timeout = f"SET LOCAL statement_timeout = '{int(timeout_seconds)}s'"
     cursor = start
+    carried = []
+    first = True
     while cursor < end:
         stop = min(end, cursor + chunk)
+        read_from = cursor - LOOKBACK if first else cursor
         async with db.transaction(readonly=True):
             await db.execute(timeout)
-            rows = await db.fetch(READ_SQL, cursor - LOOKBACK, stop)
+            rows = await db.fetch(READ_SQL, read_from, stop)
+        first = False
+        window = carried + _bars(rows)
         state = fold(
-            _bars(rows),
+            window,
             modes,
             state=state,
             process_from=cursor,
             process_until=stop,
         )
         cursor = stop
+        carried = [bar for bar in window if bar.time >= cursor - LOOKBACK]
     return state
 
 
