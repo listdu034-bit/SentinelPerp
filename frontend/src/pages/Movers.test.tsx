@@ -60,7 +60,7 @@ const lastParams = (url: string) => mock.history.get.filter(request => request.u
 
 it('renders the desktop list, tiles, expiry, and the library link', async () => {
   const view = mount();
-  const row = await screen.findByRole('row', { name: /O-USDT-SWAP/ });
+  const row = await screen.findByRole('row', { name: /^O\s*-USDT-SWAP/ });
   expect(within(row).getByText('回落中')).toBeTruthy();
   expect(view.container.querySelector('.mv-scroll')).toBeTruthy();
   expect(screen.getByRole('table')).toBeTruthy();
@@ -79,12 +79,12 @@ it('renders the desktop list, tiles, expiry, and the library link', async () => 
   expect(href.searchParams.get('start')).toBe(windowStart);
   expect(href.searchParams.get('end')).toBe(windowEnd);
   expect(href.searchParams.get('mover')).toBe('1');
-  const savedRow = screen.getByRole('row', { name: /MEME-USDT-SWAP/ });
+  const savedRow = screen.getByRole('row', { name: /^MEME\s*-USDT-SWAP/ });
   expect(within(savedRow).getByText('已入库')).toBeTruthy();
   expect(within(savedRow).queryByRole('link', { name: '加入特征库' })).toBeNull();
   const days = Math.ceil((Date.parse(soon) - Date.now()) / day);
   expect(within(savedRow).getByText(`${days} 天`).className).toContain('is-warn');
-  const old = screen.getByRole('row', { name: /H-USDT-SWAP/ });
+  const old = screen.getByRole('row', { name: /^H\s*-USDT-SWAP/ });
   expect((within(old).getByRole('button', { name: '数据已过期' }) as HTMLButtonElement).disabled).toBe(true);
   const detail = screen.getByRole('region', { name: '异动详情' });
   expect(within(detail).getByRole('link', { name: '在特征分析里打开' }).getAttribute('href')).toBe(analysisURL('O-USDT-SWAP', last));
@@ -95,7 +95,7 @@ it('renders the desktop list, tiles, expiry, and the library link', async () => 
 
 it('changes the list query from the status, day, and uncased filters', async () => {
   mount();
-  await screen.findByRole('row', { name: /O-USDT-SWAP/ });
+  await screen.findByRole('row', { name: /^O\s*-USDT-SWAP/ });
   expect(lastParams('/movers')).toEqual({ status: 'all', days: 30, uncased: false, limit: 100 });
   expect(lastParams('/movers/summary')).toEqual({ days: 30 });
   fireEvent.click(screen.getByRole('radio', { name: '上涨中' }));
