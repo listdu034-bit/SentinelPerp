@@ -484,6 +484,23 @@ class CaseAnalysisService:
                 log.warning("case_analysis_recovery_unavailable")
             await asyncio.sleep(30)
 
+    async def drain(self, timeout):
+        """Await current jobs. Cancel them only after ``timeout`` seconds."""
+        deadline = monotonic() + timeout
+        while True:
+            jobs = [job for job in list(self.jobs) if not job.done()]
+            if not jobs:
+                return
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            await asyncio.wait(jobs, timeout=remaining)
+        jobs = [job for job in list(self.jobs) if not job.done()]
+        for job in jobs:
+            job.cancel()
+        if jobs:
+            await asyncio.gather(*jobs, return_exceptions=True)
+
     async def close(self):
         self.accepting = False
         if self.recovery:
