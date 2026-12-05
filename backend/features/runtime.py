@@ -24,6 +24,7 @@ from backend.features.invalidation import (
     queue_table,
 )
 from backend.features.quality_state import queue_snapshot
+from backend.movers.live import run_tick
 from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
@@ -56,6 +57,7 @@ class M2Runtime:
         self.startup_end = None
         self.basis_cleanup_cursor = None
         self.basis_backlog = {}
+        self.mover_failures = 0
 
     async def instruments(self):
         async with self.catalog_lock:
@@ -91,6 +93,7 @@ class M2Runtime:
                         "opportunities": 420211,
                         "integrity": 420212,
                         "pipeline_hours": 420213,
+                        "movers": 420214,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
@@ -600,6 +603,17 @@ class M2Runtime:
 
         await self._job("opportunities", scan)
 
+    async def _mover_tick(self, db):
+        await db.execute("SET LOCAL statement_timeout = '4s'")
+        await run_tick(db, datetime.now(timezone.utc))
+
+    async def mover_tick(self):
+        try:
+            await self._job("movers", self._mover_tick, with_connection=True)
+        except Exception:
+            self.mover_failures += 1
+            log.exception("mover_tick failed")
+
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -647,6 +661,7 @@ class M2Runtime:
         if self.settings.m2_scheduler_enabled:
             for identifier, callback, minutes in [
                 ("features", self.feature_tick, 1),
+                ("movers", self.mover_tick, 1),
                 ("opportunities", self.opportunity_tick, 5),
                 ("integrity", self.integrity_tick, 15),
             ]:
