@@ -14,6 +14,11 @@ from pydantic import Field, StringConstraints, ValidationError
 from backend.analysis.explain import CLAIM as EXPLANATION_CLAIM
 from backend.analysis.explain import RECOVER as EXPLANATION_RECOVER
 from backend.analysis.explain import decoded, lease_seconds, statement_for
+from backend.analysis.provider_errors import (
+    GENERIC_TEXT,
+    TIMEOUT_TEXT,
+    classify_provider,
+)
 from backend.analysis.rules import StrictModel
 from backend.analysis.service import claude_tool_input, json_mode_text
 from backend.analysis.snapshot import canonical
@@ -33,8 +38,8 @@ Text160 = Annotated[str, StringConstraints(min_length=1, max_length=160)]
 Text400 = Annotated[str, StringConstraints(min_length=1, max_length=400)]
 Gap = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 ERROR_TEXT = {
-    "timeout": "分析超时，请重试。",
-    "provider_error": "模型服务没有返回结果，请重试。",
+    "timeout": TIMEOUT_TEXT,
+    "provider_error": GENERIC_TEXT,
     "invalid_json": "模型返回的不是有效 JSON。",
     "schema": "模型返回的结构不符合要求。",
     "invalid_evidence": "模型引用了不存在或没有数值的指标。",
@@ -532,7 +537,15 @@ class CaseAnalysisService:
                 await self._fail(task_id, exc.kind, _elapsed(started), exc.text)
         except Exception as exc:
             if claimed:
-                kind = _kind(exc)
+                failure = classify_provider(exc)
+                if failure is None:
+                    kind = _kind(exc)
+                    text = status = provider_code = None
+                else:
+                    kind = failure.kind
+                    text = failure.text
+                    status = failure.status
+                    provider_code = failure.provider_code
                 self._log(
                     provider,
                     model,
@@ -540,8 +553,10 @@ class CaseAnalysisService:
                     kind,
                     case_id,
                     exc_type=type(exc).__name__,
+                    status=status,
+                    provider_code=provider_code,
                 )
-                await self._fail(task_id, kind, _elapsed(started))
+                await self._fail(task_id, kind, _elapsed(started), text)
 
     async def _generate(self, row, provider, model):
         config = self.settings.ai_config()

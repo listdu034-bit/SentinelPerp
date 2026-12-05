@@ -11,10 +11,12 @@ import httpx
 import pytest
 from langchain_core.exceptions import OutputParserException
 from langchain_core.runnables import RunnableLambda
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import SecretStr, ValidationError
 
 from backend.analysis import explain
 from backend.analysis import service as ai_service
+from backend.analysis.provider_errors import classify_provider
 from backend.library import analysis
 
 START = datetime(2026, 11, 28, 14, tzinfo=timezone.utc)
@@ -727,6 +729,204 @@ async def test_long_summary_retries_with_the_limit_then_succeeds(caplog):
     assert "case_analysis_failed" in caplog.text
     assert "fields=summary" in caplog.text
     await owner.close()
+
+
+def _request():
+    return httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+
+
+def openai_status(status, body):
+    response = httpx.Response(
+        status,
+        json=body,
+        request=_request(),
+        headers={
+            "x-api-key": "sk-test-secret",
+            "Authorization": "Bearer sk-test-secret",
+        },
+    )
+    return APIStatusError(
+        f"Error code: {status} {SECRET} sk-test-secret",
+        response=response,
+        body=body,
+    )
+
+
+def claude_status(status, body):
+    request = httpx.Request("POST", "https://example.invalid/v1/messages")
+    response = httpx.Response(
+        status,
+        json=body,
+        request=request,
+        headers={"x-api-key": "sk-test-secret"},
+    )
+    return httpx.HTTPStatusError(
+        f"{status} {SECRET} sk-test-secret", request=request, response=response
+    )
+
+
+def _no_secret(caplog, error):
+    for secret in (SECRET, "sk-test-secret", "fake-key", "Bearer"):
+        assert secret not in error
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("exc", "text", "status", "code"),
+    [
+        (
+            openai_status(
+                402,
+                {
+                    "error": {
+                        "message": f"Insufficient Balance {SECRET}",
+                        "type": "insufficient_balance_error",
+                        "code": "insufficient_balance_error",
+                    }
+                },
+            ),
+            "AI 账户余额不足，请充值后重试。",
+            402,
+            "insufficient_balance_error",
+        ),
+        (
+            openai_status(
+                401,
+                {
+                    "error": {
+                        "message": SECRET,
+                        "type": "authentication_error",
+                        "code": "invalid_api_key",
+                    }
+                },
+            ),
+            "AI 密钥无效或无权限，请在设置页检查。",
+            401,
+            "invalid_api_key",
+        ),
+        (
+            openai_status(
+                429,
+                {
+                    "error": {
+                        "message": SECRET,
+                        "type": "rate_limit_error",
+                        "code": "rate_limit_exceeded",
+                    }
+                },
+            ),
+            "AI 服务请求过于频繁或额度已用完，请稍后重试。",
+            429,
+            "rate_limit_exceeded",
+        ),
+        (
+            openai_status(
+                500,
+                {"error": {"message": SECRET, "type": "server_error"}},
+            ),
+            "AI 服务暂时不可用，请稍后重试。",
+            500,
+            "server_error",
+        ),
+        (
+            APIConnectionError(message=f"{SECRET} sk-test-secret", request=_request()),
+            "AI 服务暂时不可用，请稍后重试。",
+            None,
+            None,
+        ),
+        (
+            claude_status(
+                402,
+                {
+                    "type": "error",
+                    "error": {"type": "insufficient_balance", "message": SECRET},
+                },
+            ),
+            "AI 账户余额不足，请充值后重试。",
+            402,
+            "insufficient_balance",
+        ),
+        (
+            claude_status(
+                429,
+                {
+                    "type": "error",
+                    "error": {"type": "rate_limit_error", "message": SECRET},
+                },
+            ),
+            "AI 服务请求过于频繁或额度已用完，请稍后重试。",
+            429,
+            "rate_limit_error",
+        ),
+        (
+            claude_status(
+                529,
+                {
+                    "type": "error",
+                    "error": {"type": "overloaded_error", "message": SECRET},
+                },
+            ),
+            "AI 服务暂时不可用，请稍后重试。",
+            529,
+            "overloaded_error",
+        ),
+    ],
+    ids=[
+        "openai-402",
+        "openai-401",
+        "openai-429",
+        "openai-500",
+        "openai-connection",
+        "claude-402",
+        "claude-429",
+        "claude-529",
+    ],
+)
+async def test_provider_failures_store_a_reason_without_secrets(
+    exc, text, status, code, caplog
+):
+    pool = MemoryPool()
+    gen = AsyncMock(side_effect=exc)
+    owner = service(pool, gen)
+    await owner.request(CASE_ID)
+    await drain(owner)
+    failed = only_row(pool)
+    assert gen.await_count == 1
+    assert failed["status"] == "failed"
+    assert failed["error_kind"] == "provider_error"
+    assert failed["error"] == text
+    _no_secret(caplog, failed["error"])
+    assert f"exc_type={type(exc).__name__}" in caplog.text
+    assert f"status={'-' if status is None else status}" in caplog.text
+    assert f"provider_code={code or '-'}" in caplog.text
+    assert "case_analysis_failed" in caplog.text
+    await owner.close()
+
+
+def test_classify_provider_covers_forbidden_and_timeouts():
+    forbidden = openai_status(
+        403,
+        {"error": {"message": SECRET, "type": "permission_error"}},
+    )
+    failure = classify_provider(forbidden)
+    assert failure.kind == "provider_error"
+    assert failure.status == 403
+    assert failure.provider_code == "permission_error"
+    assert failure.text == "AI 密钥无效或无权限，请在设置页检查。"
+    timed = classify_provider(APITimeoutError(_request()))
+    assert timed.kind == "timeout"
+    assert timed.text == analysis.ERROR_TEXT["timeout"]
+    read = httpx.ReadTimeout(SECRET, request=_request())
+    assert classify_provider(read).text == analysis.ERROR_TEXT["timeout"]
+    balance = classify_provider(
+        openai_status(
+            400,
+            {"error": {"message": SECRET, "type": "insufficient_balance_error"}},
+        )
+    )
+    assert balance.text == "AI 账户余额不足，请充值后重试。"
+    assert balance.provider_code == "insufficient_balance_error"
+    assert classify_provider(RuntimeError(SECRET)) is None
 
 
 async def test_timeout_and_provider_errors_are_not_retried(caplog):
