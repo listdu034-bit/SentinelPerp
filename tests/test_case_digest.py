@@ -95,9 +95,20 @@ def test_rise_price_uses_the_half_open_window():
         row(299, price_close=15),
         row(300, price_close=9),
     ]
-    digest = build_digest(rows, **{k: case()[k] for k in (
-        "symbol", "window_start", "window_end", "bottom_at", "top_at", "end_bottom_at"
-    )})
+    digest = build_digest(
+        rows,
+        **{
+            k: case()[k]
+            for k in (
+                "symbol",
+                "window_start",
+                "window_end",
+                "bottom_at",
+                "top_at",
+                "end_bottom_at",
+            )
+        },
+    )
     assert metric(digest, "rise.price")["value"] == 0.2
     assert metric(digest, "rise.price")["display"] == "+20.00%"
     assert metric(digest, "fall.price")["value"] == -0.5
@@ -406,9 +417,7 @@ def test_prompt_view_keeps_displays_and_drops_the_after_phase():
     assert view["hourly"]
     assert all(point["hour"] < after for point in view["hourly"])
     price = next(
-        item
-        for item in view["phases"]["rise"]["metrics"]
-        if item["id"] == "rise.price"
+        item for item in view["phases"]["rise"]["metrics"] if item["id"] == "rise.price"
     )
     assert price["display"] == "+20.00%"
     assert "value" not in price

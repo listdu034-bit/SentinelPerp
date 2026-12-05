@@ -295,9 +295,7 @@ def test_schema_rejects_unknown_driver_length_and_extra_fields():
     with pytest.raises(ValidationError):
         analysis.CaseNarrative.model_validate(narrative(extra=True))
     with pytest.raises(ValidationError):
-        analysis.CaseNarrative.model_validate(
-            narrative(driver_evidence=["x" * 81])
-        )
+        analysis.CaseNarrative.model_validate(narrative(driver_evidence=["x" * 81]))
     with pytest.raises(ValidationError):
         analysis.CaseNarrative.model_validate(narrative(driver_evidence=[]))
     with pytest.raises(ValidationError):
@@ -394,9 +392,7 @@ async def test_generate_routes_each_provider(monkeypatch, provider, method):
     assert "事后回看" in analysis.SYSTEM
     assert "不提供交易建议" in analysis.SYSTEM
     with pytest.raises(ValueError):
-        await analysis.generate(
-            SimpleNamespace(provider="local", model="x"), {}, 10
-        )
+        await analysis.generate(SimpleNamespace(provider="local", model="x"), {}, 10)
 
 
 async def test_marker_save_computes_once_off_the_loop(monkeypatch):

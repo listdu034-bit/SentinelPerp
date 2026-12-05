@@ -86,7 +86,12 @@ def test_each_rule_at_above_and_below_its_threshold():
             [],
         ),
         ("funding fall at zero", {"fall.funding_avg": 0}, None, []),
-        ("funding fall negative", {"fall.funding_avg": -0.0000001}, None, ["回落期资金费转负"]),
+        (
+            "funding fall negative",
+            {"fall.funding_avg": -0.0000001},
+            None,
+            ["回落期资金费转负"],
+        ),
         (
             "delta buy at",
             {"rise.delta": DELTA_OF_VOLUME * 1000},
@@ -109,7 +114,12 @@ def test_each_rule_at_above_and_below_its_threshold():
         ("delta missing volume", {"rise.delta": 10}, None, []),
         ("rise volume at", {"rise.vol_ratio": VOL_RATIO_MIN}, None, ["上涨放量"]),
         ("rise volume below", {"rise.vol_ratio": VOL_RATIO_MIN - 0.01}, None, []),
-        ("fall volume above", {"fall.vol_ratio": VOL_RATIO_MIN + 1}, None, ["回落放量"]),
+        (
+            "fall volume above",
+            {"fall.vol_ratio": VOL_RATIO_MIN + 1},
+            None,
+            ["回落放量"],
+        ),
         ("basis at", {"pre.basis_avg": BASIS_PRE_MAX}, None, ["起涨前贴水"]),
         ("basis above", {"pre.basis_avg": BASIS_PRE_MAX + 0.01}, None, []),
         (

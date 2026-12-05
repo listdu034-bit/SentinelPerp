@@ -299,9 +299,7 @@ def _with_judgement(case, digest_row, analysis_row):
     data["analysis_fingerprint"] = (
         None if analysis_row is None else analysis_row["fingerprint"]
     )
-    data["analysis_result"] = (
-        None if analysis_row is None else analysis_row["result"]
-    )
+    data["analysis_result"] = None if analysis_row is None else analysis_row["result"]
     return data
 
 

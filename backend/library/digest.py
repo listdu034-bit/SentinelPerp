@@ -32,9 +32,7 @@ def canonical(value):
 
 def finite(value):
     return (
-        value is not None
-        and isinstance(value, (int, float))
-        and math.isfinite(value)
+        value is not None and isinstance(value, (int, float)) and math.isfinite(value)
     )
 
 
@@ -65,9 +63,7 @@ VALID_STATUS = {
     "trade": {"VALID", "ZERO"},
     "liq": {"OBSERVED", "NONE_OBSERVED"},
     **{
-        source: {"VALID"}
-        for source in SOURCE_COLUMNS
-        if source not in {"trade", "liq"}
+        source: {"VALID"} for source in SOURCE_COLUMNS if source not in {"trade", "liq"}
     },
 }
 LABELS = {
@@ -555,9 +551,7 @@ def build_digest(
     ``after`` is returned as bounds only. Context symbols contribute price and
     open interest. A requested symbol with no rows is still listed, with nulls.
     """
-    bounds = phase_bounds(
-        window_start, window_end, bottom_at, top_at, end_bottom_at
-    )
+    bounds = phase_bounds(window_start, window_end, bottom_at, top_at, end_bottom_at)
     indexed = _indexed(rows)
     case_rows = indexed.get(symbol)
     pre_rows = _between(case_rows, *bounds["pre"])
@@ -588,9 +582,7 @@ def build_digest(
         context[key] = {
             "symbol": ctx_symbol,
             "phases": {
-                name: _context_phase(
-                    key, name, _between(ctx_rows, *bounds[name])
-                )
+                name: _context_phase(key, name, _between(ctx_rows, *bounds[name]))
                 for name in METRIC_PHASES
             },
         }
@@ -653,9 +645,7 @@ def _prompt_hour(point):
         "volume_usd": cash(point["volume_usd"]),
         "liq_long": cash(point["liq_long"]),
         "liq_short": cash(point["liq_short"]),
-        "context": {
-            key: price(value) for key, value in point["context"].items()
-        },
+        "context": {key: price(value) for key, value in point["context"].items()},
     }
 
 
@@ -676,11 +666,7 @@ def prompt_view(digest):
         context[key] = {
             "symbol": ctx["symbol"],
             "phases": {
-                name: {
-                    "metrics": [
-                        _prompt_metric(item) for item in phase["metrics"]
-                    ]
-                }
+                name: {"metrics": [_prompt_metric(item) for item in phase["metrics"]]}
                 for name, phase in ctx["phases"].items()
             },
         }
@@ -691,9 +677,7 @@ def prompt_view(digest):
         "phases": phases,
         "context": context,
         "hourly": [
-            _prompt_hour(point)
-            for point in digest["hourly"]
-            if point["hour"] < after
+            _prompt_hour(point) for point in digest["hourly"] if point["hour"] < after
         ],
     }
 

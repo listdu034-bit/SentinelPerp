@@ -11,13 +11,9 @@ from langchain_core.exceptions import OutputParserException
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import Field, StringConstraints, ValidationError
 
-from backend.analysis.explain import (
-    CLAIM as EXPLANATION_CLAIM,
-    RECOVER as EXPLANATION_RECOVER,
-    decoded,
-    lease_seconds,
-    statement_for,
-)
+from backend.analysis.explain import CLAIM as EXPLANATION_CLAIM
+from backend.analysis.explain import RECOVER as EXPLANATION_RECOVER
+from backend.analysis.explain import decoded, lease_seconds, statement_for
 from backend.analysis.rules import StrictModel
 from backend.analysis.service import claude_structured, structured_chat
 from backend.analysis.snapshot import canonical
@@ -55,9 +51,7 @@ SYSTEM = (
     "phases 分别写起涨前、上涨、回落。signals 写起涨前与启动时还能看到的迹象。"
     "数据缺口只写输入里确实缺失的部分。请使用简体中文。"
 )
-PROMPT = ChatPromptTemplate.from_messages(
-    [("system", SYSTEM), ("human", "{digest}")]
-)
+PROMPT = ChatPromptTemplate.from_messages([("system", SYSTEM), ("human", "{digest}")])
 DEEPSEEK_PROMPT = ChatPromptTemplate.from_messages(
     [
         (
@@ -335,9 +329,7 @@ class CaseAnalysisService:
         )
         row = await self.pool.fetchrow(LOOKUP, *key)
         if row is None:
-            row = await self.pool.fetchrow(
-                INSERT, uuid4(), *key, canonical(payload)
-            )
+            row = await self.pool.fetchrow(INSERT, uuid4(), *key, canonical(payload))
             if row is None:
                 row = await self.pool.fetchrow(LOOKUP, *key)
         if row["status"] == "completed" and not force:
@@ -412,9 +404,7 @@ class CaseAnalysisService:
             raise ValueError("Archived provider configuration changed")
         usable = set(row["input"].get("usable_ids") or ())
         payload = {
-            key: value
-            for key, value in row["input"].items()
-            if key != "usable_ids"
+            key: value for key, value in row["input"].items() if key != "usable_ids"
         }
         retry_error = None
         async with asyncio.timeout(self.settings.ai_timeout_seconds):
