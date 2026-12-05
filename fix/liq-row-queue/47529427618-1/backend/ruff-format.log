@@ -1,0 +1,49 @@
+unformatted: File would be reformatted
+   --> backend/features/runtime.py:380:85
+    |
+379 |                         + timedelta(
+    -                             minutes=self.settings.feature_invalidation_chunk_minutes
+    -                             - 1
+380 +                             minutes=self.settings.feature_invalidation_chunk_minutes - 1
+381 |                         ),
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_integrity_integration.py:200:72
+    |
+199 |     await pool.execute(
+    -         "UPDATE liquidation_feature_invalidations SET pending_since=$1 "
+    -         "WHERE symbol=$2",
+200 +         "UPDATE liquidation_feature_invalidations SET pending_since=$1 WHERE symbol=$2",
+201 |         stale_since,
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_liquidation_row_queue.py:41:12
+    |
+40  |     ordered = ci.split("local ordered=(", 1)[1].split(")", 1)[0].split()
+    -     assert ordered.index("migrate_liquidation_row_queue") == ordered.index(
+    -         "migrate_case_analysis"
+    -     ) + 1
+41  +     assert (
+42  +         ordered.index("migrate_liquidation_row_queue")
+43  +         == ordered.index("migrate_case_analysis") + 1
+44  +     )
+45  |     assert ordered[ordered.index("migrate_retire_oi_direction") :][:3] == [
+--------------------------------------------------------------------------------
+402 |     db = SimpleNamespace(execute=AsyncMock())
+    -     monkeypatch.setattr(
+    -         invalidation, "get_settings", lambda: Settings(_env_file=None)
+    -     )
+403 +     monkeypatch.setattr(invalidation, "get_settings", lambda: Settings(_env_file=None))
+404 |     await invalidate(db, [candle(minute, BTC)])
+--------------------------------------------------------------------------------
+428 |         return next(
+    -             args[2]
+    -             for sql, args in queries
+    -             if "time >= $2 AND time <= $3" in sql
+429 +             args[2] for sql, args in queries if "time >= $2 AND time <= $3" in sql
+430 |         )
+    |
+
+3 files would be reformatted, 237 files already formatted
