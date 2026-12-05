@@ -134,9 +134,12 @@ class MemoryPool:
         self.rows = {row["id"]: row.copy() for row in rows}
         self.calls = []
         self.digests = {}
+        self.by_key = {}
 
     async def fetchrow(self, query, *args):
         self.calls.append((query, args))
+        if query == analysis.LOOKUP_DIGEST:
+            return self.by_key.get((args[0], args[1]))
         if query == analysis.LOOKUP:
             names = (
                 "case_id",
@@ -226,7 +229,9 @@ class MemoryPool:
     async def execute(self, query, *args):
         self.calls.append((query, args))
         if query == analysis.UPSERT_DIGEST:
-            self.digests[(args[0], args[1])] = json.loads(args[3])
+            digest = json.loads(args[3])
+            self.digests[(args[0], args[1])] = digest
+            self.by_key[(args[0], args[4])] = {"digest": digest}
             return
         row = self.rows.get(args[0])
         if row is None:
@@ -383,6 +388,27 @@ async def test_generate_routes_each_provider(monkeypatch, provider, method):
         await analysis.generate(
             SimpleNamespace(provider="local", model="x"), {}, 10
         )
+
+
+async def test_marker_save_computes_once_off_the_loop(monkeypatch):
+    calls = []
+
+    async def to_thread(fn, /, *args, **kwargs):
+        calls.append((fn, args[1]))
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(analysis.asyncio, "to_thread", to_thread)
+    pool = MemoryPool()
+    owner = service(pool)
+    digest = await owner.persist(CASE_ID)
+    assert [fn for fn, _rows in calls] == [analysis.compute_case_digest]
+    assert isinstance(calls[0][1][0], dict)
+    await owner.request(CASE_ID, digest=digest)
+    assert len(calls) == 1
+    again = await owner.persist(CASE_ID)
+    assert again["fingerprint"] == digest["fingerprint"]
+    assert len(calls) == 1
+    await owner.close()
 
 
 async def test_completed_enqueue_is_idempotent_until_forced():

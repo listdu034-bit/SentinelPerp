@@ -10,6 +10,7 @@ Phase bounds are half-open and UTC. The minute at ``top_at`` belongs to
 summary stored on the case.
 """
 
+import bisect
 import hashlib
 import json
 import math
@@ -40,6 +41,15 @@ def finite(value):
 BTC = "BTC-USDT-SWAP"
 ETH = "ETH-USDT-SWAP"
 METRIC_PHASES = ("pre", "rise", "fall", "launch")
+# Bump when metric code changes. Stored rows are then a lookup miss.
+DIGEST_VERSION = "digest-v1"
+MARKER_KEYS = (
+    "window_start",
+    "window_end",
+    "bottom_at",
+    "top_at",
+    "end_bottom_at",
+)
 HOUR_CAP = 336
 SOURCE_COLUMNS = {
     "trade": "trade_status",
@@ -161,20 +171,25 @@ def _mean(values):
 
 
 def _indexed(rows):
+    """Per symbol, last duplicate minute wins, sorted by UTC time once."""
     by_symbol = {}
     for row in rows:
         stamp = utc(row["time"])
-        symbol = row["symbol"]
-        bucket = by_symbol.setdefault(symbol, {})
-        bucket[stamp] = row
-    return {
-        symbol: [rows_at[stamp] for stamp in sorted(rows_at)]
-        for symbol, rows_at in by_symbol.items()
-    }
+        by_symbol.setdefault(row["symbol"], {})[stamp] = row
+    indexed = {}
+    for symbol, rows_at in by_symbol.items():
+        stamps = sorted(rows_at)
+        indexed[symbol] = (stamps, [rows_at[stamp] for stamp in stamps])
+    return indexed
 
 
-def _between(rows, start, end):
-    return [row for row in rows if start <= utc(row["time"]) < end]
+def _between(series, start, end):
+    if not series:
+        return []
+    times, rows = series
+    left = bisect.bisect_left(times, start)
+    right = bisect.bisect_left(times, end)
+    return rows[left:right]
 
 
 def _status(row, source):
@@ -497,7 +512,8 @@ def _last_close(rows):
 
 def _hourly(indexed, window_start, window_end, symbol, context):
     points = []
-    case_rows = indexed.get(symbol, [])
+    window_start, window_end = utc(window_start), utc(window_end)
+    case_rows = indexed.get(symbol)
     for hour in _hour_starts(window_start, window_end):
         rows = _hour_rows(case_rows, hour, window_start, window_end)
         funding = _funding_values(rows)
@@ -516,7 +532,7 @@ def _hourly(indexed, window_start, window_end, symbol, context):
         }
         for key, ctx_symbol in context:
             ctx_rows = _hour_rows(
-                indexed.get(ctx_symbol, []), hour, window_start, window_end
+                indexed.get(ctx_symbol), hour, window_start, window_end
             )
             point["context"][key] = _last_close(ctx_rows)
         points.append(point)
@@ -543,7 +559,7 @@ def build_digest(
         window_start, window_end, bottom_at, top_at, end_bottom_at
     )
     indexed = _indexed(rows)
-    case_rows = indexed.get(symbol, [])
+    case_rows = indexed.get(symbol)
     pre_rows = _between(case_rows, *bounds["pre"])
     pre_volume = _trade_numbers(pre_rows, "volume_usd")
     pre_hours = _hours(*bounds["pre"])
@@ -568,7 +584,7 @@ def build_digest(
         if ctx_symbol == symbol:
             continue
         key = _context_key(ctx_symbol, used)
-        ctx_rows = indexed.get(ctx_symbol, [])
+        ctx_rows = indexed.get(ctx_symbol)
         context[key] = {
             "symbol": ctx_symbol,
             "phases": {
@@ -688,6 +704,23 @@ def usable_metric_ids(digest):
         for identifier, item in metric_index(digest).items()
         if item["value"] is not None
     }
+
+
+def digest_key(case):
+    """Key for a stored digest. It does not hash minute values.
+
+    The content fingerprint includes those values, so it cannot be known
+    until the digest has been computed. Minutes for a case do not change,
+    and the markers, tag version and digest version select the row.
+    """
+    from backend.library.tags import TAGS_VERSION
+
+    payload = {
+        "digest_version": DIGEST_VERSION,
+        "markers": {key: iso(case[key]) for key in MARKER_KEYS},
+        "tags_version": TAGS_VERSION,
+    }
+    return hashlib.sha256(canonical(payload).encode()).hexdigest()
 
 
 def compute_case_digest(case, rows):

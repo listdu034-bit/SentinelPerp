@@ -12,16 +12,9 @@ from asyncpg import QueryCanceledError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from backend.analysis.snapshot import canonical
 from backend.api.dependencies import get_db
 from backend.config.settings import Settings, get_settings
-from backend.library.analysis import (
-    MINUTE_SQL,
-    UPSERT_DIGEST,
-    select_analysis,
-    tags_match,
-)
-from backend.library.digest import compute_case_digest
+from backend.library.analysis import ensure_digest, select_analysis, tags_match
 
 log = logging.getLogger(__name__)
 
@@ -321,14 +314,14 @@ def case_analyses(request):
 
 
 async def remember_case(request, case_id, *, enqueue):
-    """Store the digest after a committed save. The model is never awaited."""
+    """Store one digest after a marker save. Notes do not recompute it."""
     service = case_analyses(request)
-    if service is None:
+    if service is None or not enqueue:
         return
     try:
-        await service.persist(case_id)
-        if enqueue and service.configured():
-            await service.request(case_id)
+        digest = await service.persist(case_id)
+        if service.configured():
+            await service.request(case_id, digest=digest)
     except Exception as exc:
         log.warning(
             "case_analysis_save_hook_failed case_id=%s error_type=%s",
@@ -342,15 +335,7 @@ async def load_digest(db, case_id):
         async with db.transaction(isolation="repeatable_read"):
             await db.execute("SET LOCAL statement_timeout = '8s'")
             case = await read_case(db, case_id)
-            rows = await db.fetch(MINUTE_SQL, case_id)
-            digest = compute_case_digest(case, rows)
-            await db.execute(
-                UPSERT_DIGEST,
-                case["id"],
-                digest["fingerprint"],
-                digest["tags_version"],
-                canonical(digest),
-            )
+            digest = await ensure_digest(db, case)
     except QueryCanceledError:
         raise HTTPException(503, "读取案例摘要超时，请重试。") from None
     return case, digest
@@ -361,16 +346,8 @@ async def load_analysis(db, case_id):
         async with db.transaction(isolation="repeatable_read"):
             await db.execute("SET LOCAL statement_timeout = '8s'")
             case = await read_case(db, case_id)
-            rows = await db.fetch(MINUTE_SQL, case_id)
+            digest = await ensure_digest(db, case)
             analyses = await db.fetch(ANALYSIS_SQL, case_id)
-            digest = compute_case_digest(case, rows)
-            await db.execute(
-                UPSERT_DIGEST,
-                case["id"],
-                digest["fingerprint"],
-                digest["tags_version"],
-                canonical(digest),
-            )
     except QueryCanceledError:
         raise HTTPException(503, "读取案例摘要超时，请重试。") from None
     return case, digest, analyses

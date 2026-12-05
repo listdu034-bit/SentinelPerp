@@ -348,6 +348,18 @@ def test_hourly_series_is_capped_and_keeps_the_latest_hours():
     assert digest["hourly"][0]["hour"] != "2026-11-28T14:00:00Z"
 
 
+def test_digest_key_tracks_markers_and_not_minute_values():
+    from backend.library.digest import DIGEST_VERSION, digest_key
+
+    assert DIGEST_VERSION == "digest-v1"
+    first = digest_key(case())
+    assert first == digest_key(case())
+    assert len(first) == 64
+    assert digest_key(case(top_at=at(200))) != first
+    assert digest_key(case(symbol="BTC-USDT-SWAP")) == first
+    assert digest_key(case(context_symbols=["ETH-USDT-SWAP"])) == first
+
+
 def test_fingerprint_tracks_markers_and_values():
     rows = [
         row(60, price_close=10),

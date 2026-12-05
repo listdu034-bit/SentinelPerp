@@ -1,5 +1,6 @@
 """HTTP contracts for the case digest and analysis routes."""
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -15,6 +16,8 @@ from backend.api.dependencies import get_db
 from backend.api.main import create_app
 from backend.api.routes import library
 from backend.config.settings import Settings
+from backend.library.analysis import LOOKUP_DIGEST, UPSERT_DIGEST
+from backend.library.digest import compute_case_digest
 
 START = datetime(2026, 11, 28, 14, tzinfo=timezone.utc)
 CASE_ID = "11111111-1111-4111-8111-111111111111"
@@ -45,6 +48,7 @@ class DB:
         self.minutes = []
         self.analyses = []
         self.listed = []
+        self.stored = None
         self.calls = []
 
     @asynccontextmanager
@@ -58,6 +62,8 @@ class DB:
 
     async def fetchrow(self, query, *args):
         self.calls.append((query, args))
+        if query == LOOKUP_DIGEST:
+            return self.stored
         if "library_cases" in query:
             return self.case
         return None
@@ -142,8 +148,15 @@ def test_new_routes_require_auth_and_a_uuid(api):
     assert "案例请求参数无效" in bad.json()["error"]["message"]
 
 
-def test_digest_is_computed_and_stored_without_calling_the_model(api):
+def test_digest_is_computed_and_stored_without_calling_the_model(api, monkeypatch):
     client, db, service = api
+    seen = []
+
+    async def to_thread(fn, /, *args, **kwargs):
+        seen.append((fn, args[1] if len(args) > 1 else None))
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", to_thread)
     response = client.get(f"/api/library/cases/{CASE_ID}/digest")
     assert response.status_code == 200, response.text
     body = response.json()
@@ -153,9 +166,43 @@ def test_digest_is_computed_and_stored_without_calling_the_model(api):
     assert body["tags_version"] == "case-tags-v1"
     assert isinstance(body["hourly"], list) and body["hourly"]
     assert len(body["fingerprint"]) == 64
-    assert any(query == library.UPSERT_DIGEST for query, _args in db.calls)
+    assert any(query == UPSERT_DIGEST for query, _args in db.calls)
+    assert [fn for fn, _rows in seen] == [compute_case_digest]
+    assert seen[0][1] == []
     service.request.assert_not_awaited()
     service.persist.assert_not_awaited()
+
+
+def test_stored_digest_skips_compute_on_read(api, monkeypatch):
+    client, db, service = api
+    digest = {
+        "fingerprint": "ab" * 32,
+        "tags_version": "case-tags-v1",
+        "tags": ["持仓随涨大增"],
+        "symbol": "ALLO-USDT-SWAP",
+        "phases": {},
+        "hourly": [],
+        "markers": {},
+    }
+    db.stored = {"digest": digest}
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("compute should not run")
+
+    monkeypatch.setattr(asyncio, "to_thread", fail)
+    response = client.get(f"/api/library/cases/{CASE_ID}/digest")
+    assert response.status_code == 200, response.text
+    assert response.json()["fingerprint"] == digest["fingerprint"]
+    assert response.json()["tags"] == ["持仓随涨大增"]
+    assert not any("library_case_minutes" in query for query, _args in db.calls)
+    assert not any(query == UPSERT_DIGEST for query, _args in db.calls)
+    db.calls.clear()
+    db.analyses = [analysis_row(digest["fingerprint"])]
+    current = client.get(f"/api/library/cases/{CASE_ID}/analysis").json()
+    assert current["analysis"]["stale"] is False
+    assert current["fingerprint"] == digest["fingerprint"]
+    assert not any("library_case_minutes" in query for query, _args in db.calls)
+    service.request.assert_not_awaited()
 
 
 def test_analysis_read_reports_none_stale_and_current(api):
@@ -283,6 +330,7 @@ async def test_save_hook_persists_without_waiting_for_the_model(caplog):
     await library.remember_case(_request(service), CASE_ID, enqueue=True)
     service.persist.assert_awaited_once()
     service.request.assert_awaited_once()
+    assert service.request.await_args.kwargs["digest"] is service.persist.return_value
     assert "secret-queue" not in caplog.text
     assert "OverflowError" in caplog.text
     service.configured = lambda: False
@@ -290,6 +338,9 @@ async def test_save_hook_persists_without_waiting_for_the_model(caplog):
     await library.remember_case(_request(service), CASE_ID, enqueue=True)
     service.request.assert_not_awaited()
     service.configured = lambda: True
+    service.persist.reset_mock()
+    service.request.reset_mock()
     await library.remember_case(_request(service), CASE_ID, enqueue=False)
+    service.persist.assert_not_awaited()
     service.request.assert_not_awaited()
     await library.remember_case(None, CASE_ID, enqueue=True)

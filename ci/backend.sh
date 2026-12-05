@@ -55,7 +55,7 @@ bootstrap() {
     migrate_basis_feature migrate_book_band_depth migrate_obi_10bps_feature
     migrate_cvd_rollup migrate_retire_oi_direction migrate_case_library
     migrate_collection_modes migrate_mover_events migrate_feed_episodes
-    migrate_case_analysis
+    migrate_case_analysis migrate_case_digest_key
   )
   local -A applied=()
   for script in "${ordered[@]}"; do

@@ -1,6 +1,7 @@
 """Leased case narratives. The digest owns every number; the model writes text."""
 
 import asyncio
+import json
 import logging
 from time import monotonic
 from typing import Annotated, Literal
@@ -22,6 +23,7 @@ from backend.analysis.service import claude_structured, structured_chat
 from backend.analysis.snapshot import canonical
 from backend.library.digest import (
     compute_case_digest,
+    digest_key,
     prompt_view,
     usable_metric_ids,
 )
@@ -77,9 +79,16 @@ FROM library_case_minutes WHERE case_id=$1 ORDER BY symbol,time
 """
 CASE_SQL = "SELECT * FROM library_cases WHERE id=$1"
 UPSERT_DIGEST = """
-INSERT INTO library_case_digests (case_id,fingerprint,tags_version,digest)
-VALUES ($1,$2,$3,$4::jsonb)
+INSERT INTO library_case_digests
+(case_id,fingerprint,tags_version,digest,digest_key)
+VALUES ($1,$2,$3,$4::jsonb,$5)
 ON CONFLICT (case_id,fingerprint) DO NOTHING
+"""
+LOOKUP_DIGEST = """
+SELECT digest FROM library_case_digests
+WHERE case_id=$1 AND digest_key=$2
+ORDER BY created_at DESC
+LIMIT 1
 """
 LOOKUP = """
 SELECT *,coalesce(lease_expires_at>now(),false) AS live_lease
@@ -197,6 +206,35 @@ def tags_match(version):
     return version == TAGS_VERSION
 
 
+def stored_digest(row):
+    payload = row["digest"]
+    if isinstance(payload, str):
+        return json.loads(payload)
+    return payload
+
+
+async def ensure_digest(pool, case, rows=None):
+    """Return the stored digest for these markers, computing only on a miss."""
+    key = digest_key(case)
+    case_id = case["id"]
+    found = await pool.fetchrow(LOOKUP_DIGEST, case_id, key)
+    if found is not None:
+        return stored_digest(found)
+    if rows is None:
+        rows = await pool.fetch(MINUTE_SQL, case_id)
+    plain = [dict(row) for row in rows]
+    digest = await asyncio.to_thread(compute_case_digest, dict(case), plain)
+    await pool.execute(
+        UPSERT_DIGEST,
+        case_id,
+        digest["fingerprint"],
+        digest["tags_version"],
+        canonical(digest),
+        key,
+    )
+    return digest
+
+
 async def load_case(pool, case_id):
     case = await pool.fetchrow(CASE_SQL, case_id)
     if case is None:
@@ -250,15 +288,15 @@ class CaseAnalysisService:
         loaded = await self.loader(self.pool, case_id)
         if loaded is None:
             return None
-        return await self._store(*loaded)
+        return await ensure_digest(self.pool, *loaded)
 
-    async def request(self, case_id, *, force=False):
+    async def request(self, case_id, *, force=False, digest=None):
         if not self.configured():
             raise RuntimeError("AI 服务未配置")
         if not self.accepting or len(self.jobs) >= self.settings.analysis_queue_size:
             raise OverflowError("分析队列已满或正在关闭")
         config = self.settings.ai_config()
-        job = asyncio.create_task(self._admit(case_id, config, force))
+        job = asyncio.create_task(self._admit(case_id, config, force, digest))
         self.jobs.add(job)
         self.admissions.add(job)
         job.add_done_callback(self.jobs.discard)
@@ -271,27 +309,18 @@ class CaseAnalysisService:
         if not job.cancelled():
             job.exception()
 
-    async def _store(self, case, rows):
-        digest = compute_case_digest(case, rows)
-        await self.pool.execute(
-            UPSERT_DIGEST,
-            case["id"],
-            digest["fingerprint"],
-            digest["tags_version"],
-            canonical(digest),
-        )
-        return digest
-
-    async def _admit(self, case_id, config, force):
-        loaded = await self.loader(self.pool, case_id)
-        if loaded is None:
-            return None
-        case, rows = loaded
-        digest = await self._store(case, rows)
+    async def _admit(self, case_id, config, force, digest=None):
+        if digest is None:
+            loaded = await self.loader(self.pool, case_id)
+            if loaded is None:
+                return None
+            case, rows = loaded
+            digest = await ensure_digest(self.pool, case, rows)
+            case_id = case["id"]
         payload = prompt_view(digest)
         payload["usable_ids"] = sorted(usable_metric_ids(digest))
         key = (
-            case["id"],
+            case_id,
             digest["fingerprint"],
             PROMPT_VERSION,
             config.provider,
