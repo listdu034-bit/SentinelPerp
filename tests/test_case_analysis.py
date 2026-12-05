@@ -284,6 +284,35 @@ def only_row(pool):
     return next(iter(pool.rows.values()))
 
 
+def test_prompts_state_length_limits_and_the_exact_symbol():
+    for prompt in (analysis.PROMPT, analysis.DEEPSEEK_PROMPT):
+        text = prompt.format_messages(digest="ALLO-USDT-SWAP")[0].content
+        assert "summary 不超过 160 字，尽量不超过 120 字。" in text
+        assert "各不超过 400 字，尽量不超过 250 字。" in text
+        assert "text 不超过 160 字，signals 不超过 5 条。" in text
+        assert "data_gaps 不超过 6 条。" in text
+        assert "driver_evidence 写 1 到 4 个指标 id，只能来自输入。" in text
+        assert "合约符号必须与输入中的写法完全一致，不得改写。" in text
+    assert "JSON" in analysis.DEEPSEEK_PROMPT.format_messages(digest="x")[0].content
+
+
+def test_case_v1_row_stays_readable():
+    row = pending(
+        prompt_version="case-v1",
+        status="completed",
+        result=narrative(),
+        error=None,
+    )
+    view = analysis.public_view(row)
+    assert view["prompt_version"] == "case-v1"
+    assert view["status"] == "completed"
+    assert view["result"]["summary"] == narrative()["summary"]
+    assert view["driver"] == "leverage"
+    selected = analysis.select_analysis(row["fingerprint"], [row])
+    assert selected["prompt_version"] == "case-v1"
+    assert selected["stale"] is False
+
+
 def test_schema_rejects_unknown_driver_length_and_extra_fields():
     analysis.CaseNarrative.model_validate(narrative())
     with pytest.raises(ValidationError):
@@ -355,7 +384,7 @@ def test_lease_statements_reuse_the_explanation_text():
     with pytest.raises(ValueError):
         explain.statement_for(explain.CLAIM, "other")
     assert explain.lease_seconds(120) == 150
-    assert analysis.PROMPT_VERSION == "case-v1"
+    assert analysis.PROMPT_VERSION == "case-v2"
 
 
 @pytest.mark.parametrize(
@@ -426,6 +455,7 @@ async def test_completed_enqueue_is_idempotent_until_forced():
     await drain(owner)
     stored = only_row(pool)
     assert stored["status"] == "completed"
+    assert stored["prompt_version"] == "case-v2"
     assert stored["error"] is None and stored["error_kind"] is None
     assert stored["duration_ms"] >= 0
     assert stored["result"]["driver"] == "leverage"
