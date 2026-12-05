@@ -312,7 +312,7 @@ it('puts the screener first in the market group and uses its header title', asyn
     await screen.findByRole('heading', { name: '市场截面', level: 1 });
     expect(screen.getAllByRole('heading', {name:'市场截面',level:1})).toHaveLength(1);
     const links = within(screen.getByRole('navigation', {name:'主导航'})).getAllByRole('link');
-    expect(links.slice(0,3).map(link => link.getAttribute('href'))).toEqual(['/screener','/rankings','/markets/BTC-USDT-SWAP']);
+    expect(links.slice(0,4).map(link => link.getAttribute('href'))).toEqual(['/screener','/rankings','/movers','/markets/BTC-USDT-SWAP']);
   } finally { client.clear(); }
 }, 30000);
 

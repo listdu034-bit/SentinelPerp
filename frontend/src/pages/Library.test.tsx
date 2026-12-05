@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CaseList, DeleteCase, MarkerEditor } from './Library';
+import MockAdapter from 'axios-mock-adapter';
+import { m2Http } from '../m2';
+import { CaseList, DeleteCase, LibraryNew, MarkerEditor } from './Library';
 import LibraryChart from '../signal/LibraryChart';
 import {
   isHealthyStatus, qualityText, emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
@@ -205,4 +208,38 @@ it.each([null,'INCOMPLETE_DAY','NOT_COLLECTED'])('does not mark CVD %s as a libr
   expect(isHealthyStatus('book_status',null)).toBe(false);
   const counts={cvd_status:{[state??'NULL']:1},book_status:{MISSING:1}};
   expect(qualityText({...report,gap_minutes:1,minutes_expected:1,minutes_present:1,status_counts:counts})).toBe('盘口缺失 1 分钟');
+});
+
+it('reads start from the query and sends mover_event_id when the case is saved', async () => {
+  const mock = new MockAdapter(m2Http);
+  const start = '2026-11-21T00:00:00Z';
+  const end = '2026-11-21T01:00:00Z';
+  const symbol = 'SOL-USDT-SWAP';
+  const series = [0, 1, 2].map(i => ({ time: new Date(Date.parse(start) + i * 60_000).toISOString(), close: 10 + i }));
+  const points = { bottom_at: series[0].time, top_at: series[1].time, end_bottom_at: series[2].time };
+  const report = { minutes_expected: 60, minutes_present: 3, gap_minutes: 57, non_final: 0, status_counts: {} };
+  mock.onGet('/library/preview').reply(200, {
+    ...report, series, oldest_start: start, latest_final: series[2].time, suggested_markers: points, missing_markers: [],
+  });
+  mock.onPost('/library/cases').reply(200, {
+    id: 'case-9', symbol, title: 'SOL 周期', tags: [], notes: null, ...points,
+    window_start: start, window_end: end, context_symbols: [], created_at: end, updated_at: end,
+    summary: { ...report, bottom_close: 10, top_close: 11, end_bottom_close: 12, rise_pct: 0.1, fall_pct: -0.1, rise_minutes: 1, fall_minutes: 1 },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/library/new?symbol=${symbol}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&mover=7`]}><LibraryNew /></MemoryRouter></QueryClientProvider>);
+    expect((screen.getByLabelText('开始（UTC）') as HTMLInputElement).value).toBe('2026-11-21T00:00');
+    await waitFor(() => expect((screen.getByRole('button', { name: '保存到特征库' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: '保存到特征库' }));
+    await waitFor(() => expect(mock.history.post.length).toBe(1));
+    const raw = mock.history.post[0].data;
+    const body = typeof raw === 'string' ? JSON.parse(raw) as { mover_event_id: number; window_start: string; window_end: string } : raw;
+    expect(body.mover_event_id).toBe(7);
+    expect(body.window_start).toBe(start);
+    expect(body.window_end).toBe(end);
+  } finally {
+    client.clear();
+    mock.restore();
+  }
 });

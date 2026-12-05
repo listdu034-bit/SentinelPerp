@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import MockAdapter from 'axios-mock-adapter';
+import { analysisURL } from '../analysis';
+import { m2Http } from '../m2';
+import { percent } from '../signal/library';
+import Movers from './Movers';
+
+const fixture = vi.hoisted(() => ({ width: 1440 }));
+vi.mock('../signal/layout', () => ({
+  useContainerWidth: () => ({ width: fixture.width, containerRef: () => {} }),
+}));
+
+const day = 86_400_000;
+const lowAt = '2026-12-03T15:00:00Z';
+const opened = '2026-12-03T23:00:00Z';
+const peak = '2026-12-04T10:00:00Z';
+const last = '2026-12-04T18:00:00Z';
+const windowStart = '2026-12-03T03:00:00Z';
+const windowEnd = '2026-12-05T06:00:00Z';
+const spark: [string, number][] = [[windowStart, 1], [peak, 1.38], [last, 1.28]];
+const soon = new Date(Date.now() + 5.5 * day).toISOString();
+const fresh = {
+  id: 1, symbol: 'O-USDT-SWAP', status: 'falling' as const, opened_at: opened, low_at: lowAt, low_price: 1,
+  peak_at: peak, rise: 0.38, hours_to_peak: 19, drawdown_now: 0.07, giveback: 0.35, back_at: null,
+  last_at: last, case_id: null, spark, window_start: windowStart, window_end: windowEnd,
+  data_expires_at: new Date(Date.now() + 59 * day).toISOString(), saveable: true,
+};
+const saved = {
+  ...fresh, id: 2, symbol: 'MEME-USDT-SWAP', status: 'rising' as const, case_id: 'case-1',
+  data_expires_at: soon, saveable: true,
+};
+const expired = {
+  ...fresh, id: 3, symbol: 'H-USDT-SWAP', status: 'ended' as const, case_id: null,
+  data_expires_at: new Date(Date.now() - day).toISOString(), saveable: false,
+};
+const summary = {
+  days: 30, count: 110, per_day_mean: 4, per_day_median: 4, per_day_max: 9,
+  median_rise: 0.45, median_hours_to_peak: 26.5, peak_within_60h: 82,
+  ended: 74, giveback_half: 67, ended_back: 37,
+};
+
+let mock: MockAdapter;
+afterEach(() => { cleanup(); fixture.width = 1440; mock?.restore(); });
+
+function mount() {
+  mock = new MockAdapter(m2Http);
+  mock.onGet('/movers/summary').reply(config => [200, { ...summary, days: Number(config.params?.days) }]);
+  mock.onGet('/movers').reply(200, [fresh, saved, expired]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><MemoryRouter><Movers /></MemoryRouter></QueryClientProvider>);
+  return view;
+}
+const lastParams = (url: string) => mock.history.get.filter(request => request.url === url).at(-1)?.params;
+
+it('renders the desktop list, tiles, expiry, and the library link', async () => {
+  const view = mount();
+  const row = await screen.findByRole('row', { name: /O-USDT-SWAP/ });
+  expect(within(row).getByText('回落中')).toBeTruthy();
+  expect(view.container.querySelector('.mv-scroll')).toBeTruthy();
+  expect(screen.getByRole('table')).toBeTruthy();
+  expect(screen.getByText('30 天异动')).toBeTruthy();
+  expect(screen.getByText('110')).toBeTruthy();
+  expect(screen.getByText('日均 4.0 · 中位 4 · 最多 9')).toBeTruthy();
+  expect(screen.getByText(percent(0.45))).toBeTruthy();
+  expect(screen.getByText('26.5 时')).toBeTruthy();
+  expect(screen.getByText('75% 在 60 时内到顶')).toBeTruthy();
+  expect(screen.getByText('67/74')).toBeTruthy();
+  expect(screen.getByText('已结束事件 · 37 个回到起点')).toBeTruthy();
+  const link = within(row).getByRole('link', { name: '加入特征库' });
+  const href = new URL(link.getAttribute('href')!, 'http://local');
+  expect(href.pathname).toBe('/library/new');
+  expect(href.searchParams.get('symbol')).toBe('O-USDT-SWAP');
+  expect(href.searchParams.get('start')).toBe(windowStart);
+  expect(href.searchParams.get('end')).toBe(windowEnd);
+  expect(href.searchParams.get('mover')).toBe('1');
+  const savedRow = screen.getByRole('row', { name: /MEME-USDT-SWAP/ });
+  expect(within(savedRow).getByText('已入库')).toBeTruthy();
+  expect(within(savedRow).queryByRole('link', { name: '加入特征库' })).toBeNull();
+  const days = Math.ceil((Date.parse(soon) - Date.now()) / day);
+  expect(within(savedRow).getByText(`${days} 天`).className).toContain('is-warn');
+  const old = screen.getByRole('row', { name: /H-USDT-SWAP/ });
+  expect((within(old).getByRole('button', { name: '数据已过期' }) as HTMLButtonElement).disabled).toBe(true);
+  const detail = screen.getByRole('region', { name: '异动详情' });
+  expect(within(detail).getByRole('link', { name: '在特征分析里打开' }).getAttribute('href')).toBe(analysisURL('O-USDT-SWAP', last));
+  fireEvent.click(savedRow);
+  expect(within(screen.getByRole('region', { name: '异动详情' })).getByText('已入库')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '异动详情' })).queryByRole('link', { name: '加入特征库' })).toBeNull();
+});
+
+it('changes the list query from the status, day, and uncased filters', async () => {
+  mount();
+  await screen.findByRole('row', { name: /O-USDT-SWAP/ });
+  expect(lastParams('/movers')).toEqual({ status: 'all', days: 30, uncased: false, limit: 100 });
+  expect(lastParams('/movers/summary')).toEqual({ days: 30 });
+  fireEvent.click(screen.getByRole('radio', { name: '上涨中' }));
+  await waitFor(() => expect(lastParams('/movers')).toEqual({ status: 'rising', days: 30, uncased: false, limit: 100 }));
+  expect(lastParams('/movers/summary')).toEqual({ days: 30 });
+  fireEvent.click(screen.getByRole('button', { name: '7 天' }));
+  await waitFor(() => {
+    expect(lastParams('/movers/summary')).toEqual({ days: 7 });
+    expect(lastParams('/movers')).toEqual({ status: 'rising', days: 7, uncased: false, limit: 100 });
+  });
+  fireEvent.click(screen.getByRole('checkbox', { name: '只看未入库' }));
+  await waitFor(() => expect(lastParams('/movers')).toEqual({ status: 'rising', days: 7, uncased: true, limit: 100 }));
+  expect(lastParams('/movers/summary')).toEqual({ days: 7 });
+  await waitFor(() => expect(screen.getByText('7 天异动')).toBeTruthy());
+});
+
+it('uses cards on a phone width and does not mount the scrolling table', async () => {
+  fixture.width = 390;
+  const view = mount();
+  await waitFor(() => expect(view.container.querySelector('.mv-cards')).toBeTruthy());
+  expect(view.container.querySelector('.mv-scroll')).toBeNull();
+  expect(view.container.querySelector('table')).toBeNull();
+  expect(view.container.querySelector('.mv-cards')?.textContent).toContain('O');
+  const css = readFileSync(new URL('../signal/movers.css', import.meta.url), 'utf8');
+  expect(css).toMatch(/\.mv-page\s*\{[^}]*overflow-x:\s*clip/);
+  expect(css).toMatch(/\.mv-scroll\s*\{[^}]*overflow-x:\s*auto/);
+});

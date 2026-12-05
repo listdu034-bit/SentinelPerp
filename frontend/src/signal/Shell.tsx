@@ -10,6 +10,7 @@ const groups = [
   { label: '市场', items: [
     { path: '/screener', label: '截面', title: '市场截面' },
     { path: '/rankings', label: '榜单', title: '榜单' },
+    { path: '/movers', label: '异动', title: '异动记录' },
     { path: '/markets/BTC-USDT-SWAP', label: '合约', title: '市场详情' },
   ] },
   { label: '分析', items: [
@@ -72,7 +73,7 @@ export default function Shell({ username, loggingOut, logoutError, onLogout, chi
       </div>
     </div></header>
     <main className="shell-content">
-      {current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/status' && current?.path !== '/quality' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
+      {current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
       {!menuOpen && error}
       {children}
     </main>

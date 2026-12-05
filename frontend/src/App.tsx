@@ -10,6 +10,7 @@ const Opportunities = lazy(() => import("./pages/Opportunities"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Status = lazy(() => import("./pages/Status"));
 const Rankings = lazy(() => import("./pages/Rankings"));
+const Movers = lazy(() => import("./pages/Movers"));
 const Market = lazy(() => import("./pages/Market"));
 const LibraryList = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryList })));
 const LibraryNew = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryNew })));
@@ -41,6 +42,7 @@ function AuthenticatedApp() {
               <Route path="/status" element={<Status />} />
               <Route path="/screener" element={<Screener />} />
               <Route path="/rankings" element={<Rankings />} />
+              <Route path="/movers" element={<Movers />} />
               <Route
                 path="/markets"
                 element={<Navigate to="/markets/BTC-USDT-SWAP" replace />}

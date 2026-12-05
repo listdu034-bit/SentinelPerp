@@ -160,7 +160,9 @@ export function LibraryNew() {
   const client = useQueryClient();
   const [draftSymbol, setSymbol] = useState(params.get('symbol') ?? '');
   const [endInput, setEnd] = useState<string | null>(() => params.has('end') ? utcField(params.get('end')) : null);
-  const [startInput, setStart] = useState<string | null>(null);
+  const [startInput, setStart] = useState<string | null>(() => params.has('start') ? utcField(params.get('start')) : null);
+  const mover = params.get('mover');
+  const moverEventId = mover && /^\d+$/.test(mover) ? Number(mover) : null;
   const [days, setDays] = useState(3);
   const [metadata, setMetadata] = useState<Omit<CaseFields, 'title'> & { title: string | null }>({ ...initialFields, title: null });
   const symbol = resolveMarket(draftSymbol);
@@ -180,6 +182,7 @@ export function LibraryNew() {
   const save = useMutation({
     mutationFn: async (points: Points) => (await m2Http.post<LibraryCase>('/library/cases', {
       symbol, window_start: start, window_end: end, ...fields, ...points,
+      ...(moverEventId === null ? {} : { mover_event_id: moverEventId }),
     })).data,
     onSuccess: item => {
       void client.invalidateQueries({ queryKey: ['library', 'cases'] });
