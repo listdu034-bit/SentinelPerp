@@ -1,0 +1,36 @@
+unformatted: File would be reformatted
+   --> tests/test_mover_backfill.py:358:26
+    |
+357 |     db = FakeDB(rows)
+    -     state = await replay(
+    -         db, start, end, chunk=timedelta(hours=6), timeout_seconds=30
+    -     )
+358 +     state = await replay(db, start, end, chunk=timedelta(hours=6), timeout_seconds=30)
+359 |     direct = fold(_engine_bars(rows), [], process_from=start, process_until=end)
+--------------------------------------------------------------------------------
+417 |     db = MemoryDB(rows)
+    -     saved = await backfill(
+    -         db, start, end, apply=True, now=now, emit=lambda _line: None
+    -     )
+418 +     saved = await backfill(db, start, end, apply=True, now=now, emit=lambda _line: None)
+419 |     assert saved["through"] == start
+--------------------------------------------------------------------------------
+569 |     assert busy.reads == []
+    -
+    |
+
+unformatted: File would be reformatted
+  --> tests/test_mover_migration.py:34:12
+   |
+33 |     assert "to_regclass('library_cases') IS NULL" in init
+   -     assert "CREATE TABLE IF NOT EXISTS mover_events" not in init.split(
+   -         "to_regclass('library_cases')"
+   -     )[0]
+34 +     assert (
+35 +         "CREATE TABLE IF NOT EXISTS mover_events"
+36 +         not in init.split("to_regclass('library_cases')")[0]
+37 +     )
+38 |     assert rollback.count("DROP TABLE IF EXISTS") == 2
+   |
+
+2 files would be reformatted, 225 files already formatted

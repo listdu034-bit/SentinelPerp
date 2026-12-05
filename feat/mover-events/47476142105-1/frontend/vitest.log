@@ -1,0 +1,1224 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Screener.test.tsx[2m > [22m[2mrenders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Screener.test.tsx [2m([22m[2m30 tests[22m[2m)[22m[33m 6043[2mms[22m[39m
+   [33m[2m✓[22m[39m renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse [33m 492[2mms[22m[39m
+   [33m[2m✓[22m[39m sorts via headers, keeping invalid rows last in both directions [33m 341[2mms[22m[39m
+   [33m[2m✓[22m[39m uses phone cards and Radix sort selection, then opens a full-screen inspector on card tap [33m 354[2mms[22m[39m
+   [33m[2m✓[22m[39m limits phone rows to 60 and shows more in batches [33m 373[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 24h [33m 321[2mms[22m[39m
+   [33m[2m✓[22m[39m shows long-window columns, old API missing cells and rolling sums for 72h [33m 361[2mms[22m[39m
+   [33m[2m✓[22m[39m resets the phone page size when a missed search is cleared [33m 661[2mms[22m[39m
+[90mstderr[2m | src/pages/FeatureAnalysis.test.tsx[2m > [22m[2mrenders BLUR verdicts, the active 24h quadrant, neutral 1h, and missing funding without zero
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/FeatureAnalysis.test.tsx [2m([22m[2m24 tests[22m[2m)[22m[33m 1331[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /status with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /rankings with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /quality with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mputs the screener first in the market group and uses its header title
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+ [32m✓[39m src/App.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 21132[2mms[22m[39m
+   [33m[2m✓[22m[39m renders route /quality with API contract fixtures [33m 323[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 13082[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 2682[2mms[22m[39m
+   [33m[2m✓[22m[39m puts the screener first in the market group and uses its header title [33m 937[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 2774[2mms[22m[39m
+[90mstderr[2m | src/pages/Status.test.tsx[2m > [22m[2mrenders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Status.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 4060[2mms[22m[39m
+   [33m[2m✓[22m[39m renders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source [33m 574[2mms[22m[39m
+   [33m[2m✓[22m[39m labels uncollected reference symbol-minutes instead of failed trades [33m 320[2mms[22m[39m
+[90mstderr[2m | src/pages/Quality.test.tsx[2m > [22m[2mowns one h1 with only the Shell banner and renders eight checks with recorded summaries
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Quality.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 3870[2mms[22m[39m
+   [33m[2m✓[22m[39m owns one h1 with only the Shell banner and renders eight checks with recorded summaries [33m 606[2mms[22m[39m
+   [33m[2m✓[22m[39m uses actual scope errors and a muted last silence row with an explanation [33m 325[2mms[22m[39m
+   [33m[2m✓[22m[39m expands phone checks and events, retaining the silence explanation and all filters [33m 421[2mms[22m[39m
+   [33m[2m✓[22m[39m sends bounded filters, translates sources and issues, and expands full details JSON [33m 446[2mms[22m[39m
+[90mstderr[2m | src/pages/Library.test.tsx[2m > [22m[2mshows the empty-state explanation and creation link
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Library.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 329[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 599[2mms[22m[39m
+ [32m✓[39m src/signal/quality.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 36[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 1765[2mms[22m[39m
+   [33m[2m✓[22m[39m filters opportunities and loads detail and similar cases [33m 752[2mms[22m[39m
+[90mstderr[2m | src/pages/Rankings.interaction.test.tsx[2m > [22m[2mreads only the cross-section API, showing six boards and contract links
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Rankings.interaction.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 1130[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 227[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 31651[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 14485[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 4589[2mms[22m[39m
+   [33m[2m✓[22m[39m offers DeepSeek defaults and models, saves its provider and explains embedding limits [33m 7963[2mms[22m[39m
+   [33m[2m✓[22m[39m restores saved DeepSeek settings with its common models and status label [33m 4609[2mms[22m[39m
+[90mstderr[2m | src/pages/Movers.test.tsx[2m > [22m[2mrenders the desktop list, tiles, expiry, and the library link
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [31m❯[39m src/pages/Movers.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[31m3 failed[39m[2m)[22m[33m 2106[2mms[22m[39m
+[31m   [31m×[31m renders the desktop list, tiles, expiry, and the library link[39m[33m 1057[2mms[22m[39m
+[31m   [31m×[31m changes the list query from the status, day, and uncased filters[39m[33m 1018[2mms[22m[39m
+[31m   [31m×[31m uses cards on a phone width and does not mount the scrolling table[39m[32m 30[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 1487[2mms[22m[39m
+   [33m[2m✓[22m[39m shows 60 newest rows initially and expands in batches [33m 634[2mms[22m[39m
+[90mstderr[2m | src/pages/Login.test.tsx[2m > [22m[2muses a plain Signal form, wordmark, h1, labels and autocomplete without antd
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mshows the errorMessage result in an alert and clears it on the next submit
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/quality?window=24h"
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets/BTC-USDT-SWAP#chart"
+[22m[39m[auth] Redirecting to /markets/BTC-USDT-SWAP#chart
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "//evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login?next=/quality"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "\\"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets\\evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for undefined
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for 123
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for {"pathname":"/quality"}
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mhonors the safe destination after login through the form submit path
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+ [32m✓[39m src/pages/Login.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[33m 303[2mms[22m[39m
+[90mstderr[2m | src/pages/Opportunities.empty.test.tsx[2m > [22m[2msays scanning was skipped and links to settings without blaming the filters
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+Error: Not implemented: window.getComputedStyle(elt, pseudoElt)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at window.getComputedStyle (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/Window.js:895:7)
+    at measureScrollbarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:35:32)
+    at getTargetScrollBarSize (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/getScrollBarSize.js:83:10)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-table/lib/Table.js:427:71
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/rc-util/lib/hooks/useLayoutEffect.js:18:12
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7) undefined
+ [32m✓[39m src/pages/Opportunities.empty.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 10149[2mms[22m[39m
+   [33m[2m✓[22m[39m says scanning was skipped and links to settings without blaming the filters [33m 752[2mms[22m[39m
+   [33m[2m✓[22m[39m reports hidden rows and resets confidence, success rate and time range together [33m 7482[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the QueryNotice error and an unknown cause when status lookup fails [33m 797[2mms[22m[39m
+   [33m[2m✓[22m[39m waits for the status response before choosing an empty message [33m 557[2mms[22m[39m
+   [33m[2m✓[22m[39m also waits for the opportunity list before choosing an empty message [33m 558[2mms[22m[39m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 105[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/signal/pipeline.test.ts [2m([22m[2m34 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2morders the primary links and supports keyboard navigation in the system menu
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 341[2mms[22m[39m
+ [32m✓[39m src/signal/marketCells.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 317[2mms[22m[39m
+ [32m✓[39m src/signal/CollectionModes.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 292[2mms[22m[39m
+ [32m✓[39m src/signal/Table.reset.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 259[2mms[22m[39m
+ [32m✓[39m src/pages/Rankings.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+[90mstderr[2m | src/signal/QualityLogDetails.test.tsx[2m > [22m[2mlabels findings and links every contract, keeping raw JSON collapsed until toggled
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/QualityLogDetails.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 208[2mms[22m[39m
+ [32m✓[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 239[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 244[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 151[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 106[2mms[22m[39m
+[90mstderr[2m | src/signal/depthLowBase.test.tsx[2m > [22m[2mlabels LOW_BASE and explains it in the cell
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/depthLowBase.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 292[2mms[22m[39m
+ [32m✓[39m src/signal/Pulse.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 115[2mms[22m[39m
+ [32m✓[39m src/opportunityEmpty.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 180[2mms[22m[39m
+ [32m✓[39m src/screenerEmpty.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 64[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/components/useSustainedFlag.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 97[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 116[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 4[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 3 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/pages/Movers.test.tsx[2m > [22mrenders the desktop list, tiles, expiry, and the library link
+[31m[1mTestingLibraryElementError[22m[39m: Unable to find role="row" and name `/O-USDT-SWAP/`
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"sg mv-page"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-heading"[39m
+      [36m>[39m
+        [36m<div>[39m
+          [36m<h1>[39m
+            [0m异动记录[0m
+          [36m</h1>[39m
+          [36m<p>[39m
+            [0m24h 涨幅 ≥ 20% 自动记录 · 72h 内再次触发合并为一次 · 跟踪到最后一次触发后 7 天 · 参考合约不触发[0m
+          [36m</p>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-filters"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"状态"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"radiogroup"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"true"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m全部[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m上涨中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m回落中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已回到起点[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已结束[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"天数"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"group"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m7[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"true"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m30[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m60[0m
+              [0m 天[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<label[39m
+            [33mclass[39m=[32m"mv-check"[39m
+          [36m>[39m
+            [36m<input[39m
+              [33mtype[39m=[32m"checkbox"[39m
+            [36m/>[39m
+            [0m只看未入库[0m
+          [36m</label>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-tiles"[39m
+      [36m>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m30[0m
+            [0m 天异动[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m110[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m日均 [0m
+            [0m4.0[0m
+            [0m · 中位 [0m
+            [0m4[0m
+            [0m · 最多 [0m
+            [0m9[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位最大涨幅[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m+45.00%[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m起涨低点 → 顶部[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位到顶用时[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m26.5 时[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m75% 在 60 时内到顶[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m回吐过半[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m67[0m
+            [0m/[0m
+            [0m74[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m已结束事件 · [0m
+            [0m37[0m
+            [0m 个回到起点[0m
+          [36m</small>[39m
+        [36m</article>[39m
+      [36m</div>[39m
+      [36m<section[39m
+        [33maria-label[39m=[32m"异动列表"[39m
+        [33mclass[39m=[32m"sg-panel"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-scroll"[39m
+        [36m>[39m
+          [36m<table[39m
+            [33mclass[39m=[32m"mv-table"[39m
+          [36m>[39m
+            [36m<thead>[39m
+              [36m<tr>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m合约[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m状态[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m起涨（本地）[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m最大涨幅[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m到顶用时[0m
+                [36m</th>[39m
+                [36m<th[39m
+      ...
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"sg mv-page"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-heading"[39m
+      [36m>[39m
+        [36m<div>[39m
+          [36m<h1>[39m
+            [0m异动记录[0m
+          [36m</h1>[39m
+          [36m<p>[39m
+            [0m24h 涨幅 ≥ 20% 自动记录 · 72h 内再次触发合并为一次 · 跟踪到最后一次触发后 7 天 · 参考合约不触发[0m
+          [36m</p>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-filters"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"状态"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"radiogroup"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"true"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m全部[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m上涨中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m回落中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已回到起点[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已结束[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"天数"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"group"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m7[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"true"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m30[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m60[0m
+              [0m 天[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<label[39m
+            [33mclass[39m=[32m"mv-check"[39m
+          [36m>[39m
+            [36m<input[39m
+              [33mtype[39m=[32m"checkbox"[39m
+            [36m/>[39m
+            [0m只看未入库[0m
+          [36m</label>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-tiles"[39m
+      [36m>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m30[0m
+            [0m 天异动[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m110[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m日均 [0m
+            [0m4.0[0m
+            [0m · 中位 [0m
+            [0m4[0m
+            [0m · 最多 [0m
+            [0m9[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位最大涨幅[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m+45.00%[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m起涨低点 → 顶部[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位到顶用时[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m26.5 时[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m75% 在 60 时内到顶[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m回吐过半[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m67[0m
+            [0m/[0m
+            [0m74[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m已结束事件 · [0m
+            [0m37[0m
+            [0m 个回到起点[0m
+          [36m</small>[39m
+        [36m</article>[39m
+      [36m</div>[39m
+      [36m<section[39m
+        [33maria-label[39m=[32m"异动列表"[39m
+        [33mclass[39m=[32m"sg-panel"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-scroll"[39m
+        [36m>[39m
+          [36m<table[39m
+            [33mclass[39m=[32m"mv-table"[39m
+          [36m>[39m
+            [36m<thead>[39m
+              [36m<tr>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m合约[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m状态[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m起涨（本地）[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m最大涨幅[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m到顶用时[0m
+                [36m</th>[39m
+                [36m<th[39m
+      ...
+[90m [2m❯[22m waitForWrapper node_modules/@testing-library/dom/dist/wait-for.js:[2m163:27[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m86:33[22m[39m
+[36m [2m❯[22m src/pages/Movers.test.tsx:[2m62:28[22m[39m
+    [90m 60|[39m it('renders the desktop list, tiles, expiry, and the library link', as…
+    [90m 61|[39m   [35mconst[39m view [33m=[39m [34mmount[39m()[33m;[39m
+    [90m 62|[39m   [35mconst[39m row [33m=[39m [35mawait[39m screen[33m.[39m[34mfindByRole[39m([32m'row'[39m[33m,[39m { name[33m:[39m [36m/O-USDT-SWAP/[39m })[33m;[39m
+    [90m   |[39m                            [31m^[39m
+    [90m 63|[39m   [34mexpect[39m([34mwithin[39m(row)[33m.[39m[34mgetByText[39m([32m'回落中'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+    [90m 64|[39m   [34mexpect[39m(view[33m.[39mcontainer[33m.[39m[34mquerySelector[39m([32m'.mv-scroll'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/pages/Movers.test.tsx[2m > [22mchanges the list query from the status, day, and uncased filters
+[31m[1mTestingLibraryElementError[22m[39m: Unable to find role="row" and name `/O-USDT-SWAP/`
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"sg mv-page"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-heading"[39m
+      [36m>[39m
+        [36m<div>[39m
+          [36m<h1>[39m
+            [0m异动记录[0m
+          [36m</h1>[39m
+          [36m<p>[39m
+            [0m24h 涨幅 ≥ 20% 自动记录 · 72h 内再次触发合并为一次 · 跟踪到最后一次触发后 7 天 · 参考合约不触发[0m
+          [36m</p>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-filters"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"状态"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"radiogroup"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"true"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m全部[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m上涨中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m回落中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已回到起点[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已结束[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"天数"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"group"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m7[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"true"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m30[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m60[0m
+              [0m 天[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<label[39m
+            [33mclass[39m=[32m"mv-check"[39m
+          [36m>[39m
+            [36m<input[39m
+              [33mtype[39m=[32m"checkbox"[39m
+            [36m/>[39m
+            [0m只看未入库[0m
+          [36m</label>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-tiles"[39m
+      [36m>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m30[0m
+            [0m 天异动[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m110[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m日均 [0m
+            [0m4.0[0m
+            [0m · 中位 [0m
+            [0m4[0m
+            [0m · 最多 [0m
+            [0m9[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位最大涨幅[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m+45.00%[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m起涨低点 → 顶部[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位到顶用时[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m26.5 时[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m75% 在 60 时内到顶[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m回吐过半[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m67[0m
+            [0m/[0m
+            [0m74[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m已结束事件 · [0m
+            [0m37[0m
+            [0m 个回到起点[0m
+          [36m</small>[39m
+        [36m</article>[39m
+      [36m</div>[39m
+      [36m<section[39m
+        [33maria-label[39m=[32m"异动列表"[39m
+        [33mclass[39m=[32m"sg-panel"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-scroll"[39m
+        [36m>[39m
+          [36m<table[39m
+            [33mclass[39m=[32m"mv-table"[39m
+          [36m>[39m
+            [36m<thead>[39m
+              [36m<tr>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m合约[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m状态[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m起涨（本地）[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m最大涨幅[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m到顶用时[0m
+                [36m</th>[39m
+                [36m<th[39m
+      ...
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"sg mv-page"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-heading"[39m
+      [36m>[39m
+        [36m<div>[39m
+          [36m<h1>[39m
+            [0m异动记录[0m
+          [36m</h1>[39m
+          [36m<p>[39m
+            [0m24h 涨幅 ≥ 20% 自动记录 · 72h 内再次触发合并为一次 · 跟踪到最后一次触发后 7 天 · 参考合约不触发[0m
+          [36m</p>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-filters"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"状态"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"radiogroup"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"true"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m全部[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m上涨中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m回落中[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已回到起点[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-checked[39m=[32m"false"[39m
+              [33mrole[39m=[32m"radio"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m已结束[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33maria-label[39m=[32m"天数"[39m
+            [33mclass[39m=[32m"mv-segment"[39m
+            [33mrole[39m=[32m"group"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m7[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"true"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m30[0m
+              [0m 天[0m
+            [36m</button>[39m
+            [36m<button[39m
+              [33maria-pressed[39m=[32m"false"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [0m60[0m
+              [0m 天[0m
+            [36m</button>[39m
+          [36m</div>[39m
+          [36m<label[39m
+            [33mclass[39m=[32m"mv-check"[39m
+          [36m>[39m
+            [36m<input[39m
+              [33mtype[39m=[32m"checkbox"[39m
+            [36m/>[39m
+            [0m只看未入库[0m
+          [36m</label>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"mv-tiles"[39m
+      [36m>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m30[0m
+            [0m 天异动[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m110[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m日均 [0m
+            [0m4.0[0m
+            [0m · 中位 [0m
+            [0m4[0m
+            [0m · 最多 [0m
+            [0m9[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位最大涨幅[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m+45.00%[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m起涨低点 → 顶部[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m中位到顶用时[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m26.5 时[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m75% 在 60 时内到顶[0m
+          [36m</small>[39m
+        [36m</article>[39m
+        [36m<article[39m
+          [33mclass[39m=[32m"sg-panel mv-tile"[39m
+        [36m>[39m
+          [36m<span>[39m
+            [0m回吐过半[0m
+          [36m</span>[39m
+          [36m<strong[39m
+            [33mclass[39m=[32m"sg-number"[39m
+          [36m>[39m
+            [0m67[0m
+            [0m/[0m
+            [0m74[0m
+          [36m</strong>[39m
+          [36m<small>[39m
+            [0m已结束事件 · [0m
+            [0m37[0m
+            [0m 个回到起点[0m
+          [36m</small>[39m
+        [36m</article>[39m
+      [36m</div>[39m
+      [36m<section[39m
+        [33maria-label[39m=[32m"异动列表"[39m
+        [33mclass[39m=[32m"sg-panel"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"mv-scroll"[39m
+        [36m>[39m
+          [36m<table[39m
+            [33mclass[39m=[32m"mv-table"[39m
+          [36m>[39m
+            [36m<thead>[39m
+              [36m<tr>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m合约[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m状态[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m""[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m起涨（本地）[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m最大涨幅[0m
+                [36m</th>[39m
+                [36m<th[39m
+                  [33mclass[39m=[32m"mv-num"[39m
+                  [33mscope[39m=[32m"col"[39m
+                [36m>[39m
+                  [0m到顶用时[0m
+                [36m</th>[39m
+                [36m<th[39m
+      ...
+[90m [2m❯[22m waitForWrapper node_modules/@testing-library/dom/dist/wait-for.js:[2m163:27[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m86:33[22m[39m
+[36m [2m❯[22m src/pages/Movers.test.tsx:[2m97:16[22m[39m
+    [90m 95|[39m it('changes the list query from the status, day, and uncased filters',…
+    [90m 96|[39m   [34mmount[39m()[33m;[39m
+    [90m 97|[39m   [35mawait[39m screen[33m.[39m[34mfindByRole[39m([32m'row'[39m[33m,[39m { name[33m:[39m [36m/O-USDT-SWAP/[39m })[33m;[39m
+    [90m   |[39m                [31m^[39m
+    [90m 98|[39m   expect(lastParams('/movers')).toEqual({ status: 'all', days: 30, unc…
+    [90m 99|[39m   [34mexpect[39m([34mlastParams[39m([32m'/movers/summary'[39m))[33m.[39m[34mtoEqual[39m({ days[33m:[39m [34m30[39m })[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/pages/Movers.test.tsx[2m > [22muses cards on a phone width and does not mount the scrolling table
+[31m[1mTypeError[22m: The URL must be of scheme file[39m
+[36m [2m❯[22m src/pages/Movers.test.tsx:[2m121:15[22m[39m
+    [90m119|[39m   [34mexpect[39m(view[33m.[39mcontainer[33m.[39m[34mquerySelector[39m([32m'table'[39m))[33m.[39m[34mtoBeNull[39m()[33m;[39m
+    [90m120|[39m   expect(view.container.querySelector('.mv-cards')?.textContent).toCon…
+    [90m121|[39m   const css = readFileSync(new URL('../signal/movers.css', import.meta…
+    [90m   |[39m               [31m^[39m
+    [90m122|[39m   [34mexpect[39m(css)[33m.[39m[34mtoMatch[39m([36m/\.mv-page\s*\{[^}]*overflow-x:\s*clip/[39m)[33m;[39m
+    [90m123|[39m   [34mexpect[39m(css)[33m.[39m[34mtoMatch[39m([36m/\.mv-scroll\s*\{[^}]*overflow-x:\s*auto/[39m)[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m44 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (46)[39m
+[2m      Tests [22m [1m[31m3 failed[39m[22m[2m | [22m[1m[32m418 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (424)[39m
+[2m   Start at [22m 11:59:18
+[2m   Duration [22m 134.01s[2m (transform 2.55s, setup 0ms, import 24.62s, tests 89.54s, environment 13.73s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
