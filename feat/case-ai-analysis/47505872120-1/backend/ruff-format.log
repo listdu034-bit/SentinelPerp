@@ -1,0 +1,166 @@
+unformatted: File would be reformatted
+   --> backend/api/routes/library.py:302:31
+    |
+301 |     )
+    -     data["analysis_result"] = (
+    -         None if analysis_row is None else analysis_row["result"]
+    -     )
+302 +     data["analysis_result"] = None if analysis_row is None else analysis_row["result"]
+303 |     return data
+    |
+
+unformatted: File would be reformatted
+   --> backend/library/analysis.py:58:43
+    |
+57  | )
+    - PROMPT = ChatPromptTemplate.from_messages(
+    -     [("system", SYSTEM), ("human", "{digest}")]
+    - )
+58  + PROMPT = ChatPromptTemplate.from_messages([("system", SYSTEM), ("human", "{digest}")])
+59  | DEEPSEEK_PROMPT = ChatPromptTemplate.from_messages(
+--------------------------------------------------------------------------------
+335 |         if row is None:
+    -             row = await self.pool.fetchrow(
+    -                 INSERT, uuid4(), *key, canonical(payload)
+    -             )
+336 +             row = await self.pool.fetchrow(INSERT, uuid4(), *key, canonical(payload))
+337 |             if row is None:
+--------------------------------------------------------------------------------
+410 |         payload = {
+    -             key: value
+    -             for key, value in row["input"].items()
+    -             if key != "usable_ids"
+411 +             key: value for key, value in row["input"].items() if key != "usable_ids"
+412 |         }
+    |
+
+unformatted: File would be reformatted
+   --> backend/library/digest.py:35:26
+    |
+34  |     return (
+    -         value is not None
+    -         and isinstance(value, (int, float))
+    -         and math.isfinite(value)
+35  +         value is not None and isinstance(value, (int, float)) and math.isfinite(value)
+36  |     )
+--------------------------------------------------------------------------------
+65  |     **{
+    -         source: {"VALID"}
+    -         for source in SOURCE_COLUMNS
+    -         if source not in {"trade", "liq"}
+66  +         source: {"VALID"} for source in SOURCE_COLUMNS if source not in {"trade", "liq"}
+67  |     },
+--------------------------------------------------------------------------------
+553 |     """
+    -     bounds = phase_bounds(
+    -         window_start, window_end, bottom_at, top_at, end_bottom_at
+    -     )
+554 +     bounds = phase_bounds(window_start, window_end, bottom_at, top_at, end_bottom_at)
+555 |     indexed = _indexed(rows)
+--------------------------------------------------------------------------------
+584 |             "phases": {
+    -                 name: _context_phase(
+    -                     key, name, _between(ctx_rows, *bounds[name])
+    -                 )
+585 +                 name: _context_phase(key, name, _between(ctx_rows, *bounds[name]))
+586 |                 for name in METRIC_PHASES
+--------------------------------------------------------------------------------
+647 |         "liq_short": cash(point["liq_short"]),
+    -         "context": {
+    -             key: price(value) for key, value in point["context"].items()
+    -         },
+648 +         "context": {key: price(value) for key, value in point["context"].items()},
+649 |     }
+--------------------------------------------------------------------------------
+668 |             "phases": {
+    -                 name: {
+    -                     "metrics": [
+    -                         _prompt_metric(item) for item in phase["metrics"]
+    -                     ]
+    -                 }
+669 +                 name: {"metrics": [_prompt_metric(item) for item in phase["metrics"]]}
+670 |                 for name, phase in ctx["phases"].items()
+--------------------------------------------------------------------------------
+679 |         "hourly": [
+    -             _prompt_hour(point)
+    -             for point in digest["hourly"]
+    -             if point["hour"] < after
+680 +             _prompt_hour(point) for point in digest["hourly"] if point["hour"] < after
+681 |         ],
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_case_analysis.py:298:47
+    |
+297 |     with pytest.raises(ValidationError):
+    -         analysis.CaseNarrative.model_validate(
+    -             narrative(driver_evidence=["x" * 81])
+    -         )
+298 +         analysis.CaseNarrative.model_validate(narrative(driver_evidence=["x" * 81]))
+299 |     with pytest.raises(ValidationError):
+--------------------------------------------------------------------------------
+394 |     with pytest.raises(ValueError):
+    -         await analysis.generate(
+    -             SimpleNamespace(provider="local", model="x"), {}, 10
+    -         )
+395 +         await analysis.generate(SimpleNamespace(provider="local", model="x"), {}, 10)
+396 |
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_case_digest.py:98:27
+    |
+97  |     ]
+    -     digest = build_digest(rows, **{k: case()[k] for k in (
+    -         "symbol", "window_start", "window_end", "bottom_at", "top_at", "end_bottom_at"
+    -     )})
+98  +     digest = build_digest(
+99  +         rows,
+100 +         **{
+101 +             k: case()[k]
+102 +             for k in (
+103 +                 "symbol",
+104 +                 "window_start",
+105 +                 "window_end",
+106 +                 "bottom_at",
+107 +                 "top_at",
+108 +                 "end_bottom_at",
+109 +             )
+110 +         },
+111 +     )
+112 |     assert metric(digest, "rise.price")["value"] == 0.2
+--------------------------------------------------------------------------------
+419 |     price = next(
+    -         item
+    -         for item in view["phases"]["rise"]["metrics"]
+    -         if item["id"] == "rise.price"
+420 +         item for item in view["phases"]["rise"]["metrics"] if item["id"] == "rise.price"
+421 |     )
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_case_tags.py:89:10
+    |
+88  |         ("funding fall at zero", {"fall.funding_avg": 0}, None, []),
+    -         ("funding fall negative", {"fall.funding_avg": -0.0000001}, None, ["回落期资金费转负"]),
+89  |         (
+90  +             "funding fall negative",
+91  +             {"fall.funding_avg": -0.0000001},
+92  +             None,
+93  +             ["回落期资金费转负"],
+94  +         ),
+95  +         (
+96  |             "delta buy at",
+--------------------------------------------------------------------------------
+116 |         ("rise volume below", {"rise.vol_ratio": VOL_RATIO_MIN - 0.01}, None, []),
+    -         ("fall volume above", {"fall.vol_ratio": VOL_RATIO_MIN + 1}, None, ["回落放量"]),
+117 +         (
+118 +             "fall volume above",
+119 +             {"fall.vol_ratio": VOL_RATIO_MIN + 1},
+120 +             None,
+121 +             ["回落放量"],
+122 +         ),
+123 |         ("basis at", {"pre.basis_avg": BASIS_PRE_MAX}, None, ["起涨前贴水"]),
+    |
+
+6 files would be reformatted, 231 files already formatted
