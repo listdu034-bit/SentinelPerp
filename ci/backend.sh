@@ -180,8 +180,14 @@ roundtrip() {
       logged "roundtrip-$stem-backfill" psql_db "$database" -f "/task-scripts/backfill_$stem.sql"
     elif [[ -f scripts/backfill_$stem.sh || -f scripts/backfill_$stem.py ]]; then
       # Never invent a backfill CLI or accidentally use its production defaults.
-      echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
-      return 1
+      if [[ $stem == mover_events ]]; then
+        # Operational replay of market_features_1m. Not a schema backfill:
+        # do not execute it inside the migration round trip.
+        echo "mover_events python replay is operational, not a schema backfill"
+      else
+        echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
+        return 1
+      fi
     else
       echo "No backfill for $stem (not applicable)"
     fi
