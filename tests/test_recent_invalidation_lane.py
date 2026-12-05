@@ -15,7 +15,7 @@ from backend.features.calculator import (
     MarketFeatureCalculator,
     read_book_source,
 )
-from backend.features.integrity import CHECKS
+from backend.features.integrity import CHECKS, INVALIDATION_QUEUES
 from backend.features.invalidation import acknowledge_range, invalidate, split_ranges
 from backend.features.quality_state import QUEUE_QUERIES, queue_snapshot
 from backend.features.runtime import M2Runtime
@@ -175,7 +175,10 @@ async def test_both_lanes_ack_their_own_tables_and_failed_work_is_not_acked():
 
 async def test_queue_readers_include_both_lanes_and_decode_recent_json():
     assert "feature_invalidations_recent" in CHECKS["oldest_invalidation"]
+    assert "liquidation_feature_invalidations" in CHECKS["oldest_invalidation"]
+    assert INVALIDATION_QUEUES in CHECKS["oldest_invalidation"]
     assert "feature_invalidations_recent" in PENDING
+    assert "liquidation_pending" in PENDING
     assert "feature_invalidations UNION ALL" in QUEUE_QUERIES["feature"]
     assert "count(DISTINCT symbol)" in QUEUE_QUERIES["feature"]
     responses = iter(
@@ -189,6 +192,7 @@ async def test_queue_readers_include_both_lanes_and_decode_recent_json():
             ),
             dict(rows=0, oldest=None),
             dict(rows=0, oldest_day=None),
+            dict(rows=0, oldest_pending_since=None),
         ]
     )
     db = SimpleNamespace(
@@ -200,7 +204,8 @@ async def test_queue_readers_include_both_lanes_and_decode_recent_json():
         "minutes": 3,
         "oldest_minute": None,
     }
-    assert db.fetchrow.await_count == 3
+    assert db.fetchrow.await_count == 4
+    assert result["liquidation"] == {"rows": 0, "oldest_pending_since": None}
 
 
 def test_old_integrity_run_without_recent_queue_still_validates():
@@ -227,6 +232,8 @@ def test_old_integrity_run_without_recent_queue_still_validates():
         )
     )
     assert run.queue.feature.recent is None
+    assert run.queue.liquidation.rows == 0
+    assert run.queue.liquidation.oldest_pending_since is None
 
 
 def test_minute_read_feature_has_no_other_feature_row_dependency():

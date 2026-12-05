@@ -11,6 +11,14 @@ from backend.storage.collection_floors import CollectionFloors
 
 log = logging.getLogger(__name__)
 
+# One fragment for the stale-row check and its oldest-pending detail.
+INVALIDATION_QUEUES = (
+    "SELECT symbol,pending_since FROM feature_invalidations "
+    "UNION ALL SELECT symbol,pending_since FROM feature_invalidations_recent "
+    "UNION ALL SELECT symbol,pending_since "
+    "FROM liquidation_feature_invalidations"
+)
+
 # Bound every source scan explicitly for Timescale chunk pruning. The scalar
 # count and at most twenty example symbols keep incident rows bounded.
 CHECKS = {
@@ -72,13 +80,11 @@ CHECKS = {
                 WHERE f.symbol=c.symbol AND f.time=c.time
                 AND f.time >= $1 AND f.time < $2)
     """,
-    "oldest_invalidation": """
-        SELECT symbol,pending_since FROM (
-            SELECT symbol,pending_since FROM feature_invalidations
-            UNION ALL
-            SELECT symbol,pending_since FROM feature_invalidations_recent
-        ) queues WHERE pending_since < $6 ORDER BY pending_since LIMIT 1
-    """,
+    "oldest_invalidation": (
+        "SELECT symbol,pending_since FROM ("
+        + INVALIDATION_QUEUES
+        + ") queues WHERE pending_since < $6 ORDER BY pending_since LIMIT 1"
+    ),
 }
 SCOPE_TABLES = (
     "trades",
@@ -196,11 +202,9 @@ class IntegrityChecks:
                             )
                             if name == "oldest_invalidation":
                                 oldest = await db.fetchval(
-                                    "SELECT min(pending_since) "
-                                    "FROM (SELECT pending_since "
-                                    "FROM feature_invalidations UNION ALL "
-                                    "SELECT pending_since "
-                                    "FROM feature_invalidations_recent) queues"
+                                    "SELECT min(pending_since) FROM ("
+                                    + INVALIDATION_QUEUES
+                                    + ") queues"
                                 )
                                 details["oldest_pending"] = oldest.isoformat()
                             failures[name] = details

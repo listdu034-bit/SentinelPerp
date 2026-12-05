@@ -25,6 +25,7 @@ EMPTY_QUEUE = {
     ),
     "basis": dict(rows=0, oldest=None),
     "cvd": dict(rows=0, oldest_day=None),
+    "liquidation": dict(rows=0, oldest_pending_since=None),
 }
 
 
@@ -97,7 +98,7 @@ async def test_integrity_tick_records_every_run_and_trims_to_96(state):
     assert record["queue"] == EMPTY_QUEUE
     began = datetime.fromisoformat(record["time"])
     assert datetime.fromisoformat(record["finished"]) >= began
-    assert db.fetchrow.await_count == 3
+    assert db.fetchrow.await_count == 4
 
 
 @pytest.mark.parametrize("operation", ["lpush", "ltrim"])

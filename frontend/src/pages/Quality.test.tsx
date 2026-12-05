@@ -130,9 +130,21 @@ it('warns only for waits over 15 minutes and shows the maximum snapshot time',as
   expect(within(queue).getByText('1 次 / 6 次检查').classList.contains('q-warn')).toBe(true);
   expect(queue.querySelectorAll('.q-queue-bar.q-warn')).toHaveLength(1);
 });
-it('shows no backlog only when all three queues are empty',async()=>{
+it('shows no backlog only when every recompute queue is empty',async()=>{
   data.queue!.feature.minutes=0;data.queue!.basis.rows=0;data.queue!.cvd.rows=0;
-  await show();expect(screen.getByText('无积压').classList.contains('q-ok')).toBe(true);
+  data.queue!.liquidation={rows:0,oldest_pending_since:null};
+  await show();
+  const queue=screen.getByRole('region',{name:'重算队列'});
+  expect(within(queue).getByText('无积压').classList.contains('q-ok')).toBe(true);
+  expect(within(queue).getByText('爆仓补算').nextElementSibling!.textContent).toBe('0');
+});
+it('retains a pending headline when only the liquidation queue has work',async()=>{
+  data.queue!.feature.minutes=0;data.queue!.basis.rows=0;data.queue!.cvd.rows=0;
+  data.queue!.liquidation={rows:4,oldest_pending_since:null};
+  await show();
+  const queue=screen.getByRole('region',{name:'重算队列'});
+  expect(screen.queryByText('无积压')).toBeNull();
+  expect(within(queue).getByText('爆仓补算').nextElementSibling!.textContent).toBe('4');
 });
 it('retains a pending headline when only the basis queue has work',async()=>{
   data.queue!.feature.minutes=0;data.queue!.basis.rows=1;data.queue!.cvd.rows=0;

@@ -35,7 +35,8 @@ export function QueuePanel({data,now}:{data:QualityOverview;now:number}){
   const queue=data.queue,history=queueHistory(data.integrity.runs,now),wait=queueWait(queue,now);
   const time=(value:string)=>clockTime(value).slice(0,5);
   const kv=(label:string,value:ReactNode,tone='')=><div className="q-kv" key={label}><dt>{label}</dt><dd className={tone}>{value}</dd></div>;
-  const empty=queue&&queue.feature.minutes===0&&queue.basis.rows===0&&queue.cvd.rows===0;
+  const liquidationRows=queue?.liquidation?.rows??0;
+  const empty=queue&&queue.feature.minutes===0&&queue.basis.rows===0&&queue.cvd.rows===0&&liquidationRows===0;
   return <QualityPanel title="重算队列" meta="迟到数据触发的最终行重算">
     {!queue?<p className="q-unavailable">重算队列暂不可用</p>:<>
       {empty?<strong className="q-queue-number q-ok">无积压</strong>:<>
@@ -52,7 +53,7 @@ export function QueuePanel({data,now}:{data:QualityOverview;now:number}){
       <dl>{kv('最长等待 · 24 小时',history.maxWait?<>{queueWaitText(history.maxWait.wait)}<small>{time(history.maxWait.time)}</small></>:'—',history.maxWait&&history.maxWait.wait>15?'q-warn':'')}
         {kv('超过 15 分钟未处理',history.overCount===null?'—':`${history.overCount} 次 / ${history.checkCount} 次检查`,history.overCount!==null&&history.overCount>0?'q-warn':'')}
         {kv('近 6 小时（优先）',queue.feature.recent?<>{n(queue.feature.recent.minutes)} 分钟 · 最早 {queue.feature.recent.oldest_minute?shortTime(queue.feature.recent.oldest_minute):'—'}</>:'—')}
-        {kv('基差重算',n(queue.basis.rows))}{kv('CVD 重算',n(queue.cvd.rows))}</dl>
+        {kv('基差重算',n(queue.basis.rows))}{kv('CVD 重算',n(queue.cvd.rows))}{kv('爆仓补算',n(liquidationRows))}</dl>
       <p className="q-note">迟到的数据（如重启后补回的成交、迟到盘口）会让已定稿的分钟重新计算；重算完成前显示的仍是旧的最终值。队列通常几分钟内清空，等待超过 15 分钟才算积压。“最长等待”取自每 15 分钟一次的检查快照，实际峰值可能略高。</p>
     </>}
   </QualityPanel>;

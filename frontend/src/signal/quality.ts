@@ -15,6 +15,7 @@ export const checks = [
 export interface RecomputeQueue {
   feature:{symbols:number;minutes:number;oldest_minute:string|null;oldest_pending_since:string|null;recent?:{symbols:number;minutes:number;oldest_minute:string|null}|null};
   basis:{rows:number;oldest:string|null};cvd:{rows:number;oldest_day:string|null};
+  liquidation?:{rows:number;oldest_pending_since:string|null};
 }
 export interface IntegrityRun {
   time:string;finished:string;failures:Record<string,{count:number;symbols:string[];[key:string]:unknown}>;

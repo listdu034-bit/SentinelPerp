@@ -213,10 +213,18 @@ class CVDQueue(BaseModel):
     oldest_day: datetime | None
 
 
+class LiquidationQueue(BaseModel):
+    rows: int
+    oldest_pending_since: datetime | None
+
+
 class RecomputeQueue(BaseModel):
     feature: FeatureQueue
     basis: BasisQueue
     cvd: CVDQueue
+    liquidation: LiquidationQueue = Field(
+        default_factory=lambda: LiquidationQueue(rows=0, oldest_pending_since=None)
+    )
 
 
 class IntegrityRun(BaseModel):

@@ -21,6 +21,10 @@ QUEUE_QUERIES = {
     "cvd": (
         "SELECT count(*) AS rows,min(day) AS oldest_day FROM feature_cvd_invalidations"
     ),
+    "liquidation": (
+        "SELECT count(*) AS rows, min(pending_since) AS oldest_pending_since "
+        "FROM liquidation_feature_invalidations"
+    ),
 }
 
 

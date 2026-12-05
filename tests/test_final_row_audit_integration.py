@@ -189,6 +189,11 @@ async def test_skips_pending_nonfinal_and_retention(dataset):
         minute + timedelta(minutes=2),
         symbol,
     )
+    await db.pool.execute(
+        "INSERT INTO liquidation_feature_invalidations(time,symbol) VALUES($1,$2)",
+        minute + timedelta(minutes=3),
+        symbol,
+    )
     old = minute - timedelta(days=8)
     await db.pool.execute(
         "INSERT INTO market_features_1m(time,symbol,coverage,quality,age_seconds,"
@@ -197,8 +202,13 @@ async def test_skips_pending_nonfinal_and_retention(dataset):
         symbol,
     )
     report = await audit(dataset)
-    assert report["checked"] == report["identical"] == 1
-    assert report["skips"] == {"not_final": 1, "feature_pending": 1, "basis_pending": 1}
+    assert report["checked"] == report["identical"] == 0
+    assert report["skips"] == {
+        "not_final": 1,
+        "feature_pending": 1,
+        "basis_pending": 1,
+        "liquidation_pending": 1,
+    }
     async with db.pool.acquire() as conn:
         report = await run_audit(
             conn,

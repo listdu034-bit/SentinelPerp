@@ -93,7 +93,9 @@ PENDING = (
     "WHERE i.symbol=f.symbol AND f.time BETWEEN i.first_minute AND i.last_minute) "
     "THEN 'feature_pending' "
     "WHEN EXISTS (SELECT 1 FROM basis_feature_invalidations b "
-    "WHERE b.symbol=f.symbol AND b.time=f.time) THEN 'basis_pending' END"
+    "WHERE b.symbol=f.symbol AND b.time=f.time) THEN 'basis_pending' "
+    "WHEN EXISTS (SELECT 1 FROM liquidation_feature_invalidations l "
+    "WHERE l.symbol=f.symbol AND l.time=f.time) THEN 'liquidation_pending' END"
 )
 
 KEY_QUERY = (

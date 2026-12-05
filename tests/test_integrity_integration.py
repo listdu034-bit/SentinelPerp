@@ -181,6 +181,35 @@ async def test_each_integrity_check_good_and_bad(integrity_db, check):
     assert json.loads(row["details"])["count"] >= 1
 
 
+async def test_stale_liquidation_minute_is_an_old_invalidation(integrity_db):
+    pool, checks, symbol, now, _start, _settings = integrity_db
+    minute = now - timedelta(minutes=30)
+    fresh_since = now - timedelta(minutes=5)
+    stale_since = now - timedelta(minutes=20)
+    await pool.execute(
+        "INSERT INTO liquidation_feature_invalidations"
+        "(time,symbol,pending_since) VALUES($1,$2,$3)",
+        minute,
+        symbol,
+        fresh_since,
+    )
+    fresh = await checks.run({symbol}, now=now)
+    assert fresh["errors"] == {}
+    assert "oldest_invalidation" not in fresh["failures"]
+    await pool.execute(
+        "UPDATE liquidation_feature_invalidations SET pending_since=$1 "
+        "WHERE symbol=$2",
+        stale_since,
+        symbol,
+    )
+    stale = await checks.run({symbol}, now=now)
+    assert stale["errors"] == {}
+    assert set(stale["failures"]) == {"oldest_invalidation"}
+    details = stale["failures"]["oldest_invalidation"]
+    assert details["symbols"] == [symbol]
+    assert datetime.fromisoformat(details["oldest_pending"]) == stale_since
+
+
 async def test_skipped_feature_ticks_are_healed_oldest_first(integrity_db):
     pool, _, symbol, now, start, settings = integrity_db
     await pool.execute("DELETE FROM market_features_1m WHERE time >= $1", start)

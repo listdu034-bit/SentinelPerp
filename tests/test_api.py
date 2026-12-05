@@ -551,3 +551,37 @@ def test_quality_overview_route_requires_auth_and_uses_v1_contract(api, monkeypa
     build.assert_awaited_once()
     del app.dependency_overrides[current_user]
     assert client.get("/api/v1/quality/overview").status_code == 401
+
+
+def test_quality_overview_route_returns_the_liquidation_queue(api, monkeypatch):
+    from backend.api.routes import quality
+    from backend.api.schemas import (
+        BasisQueue,
+        CVDQueue,
+        FeatureQueue,
+        LiquidationQueue,
+        QualityOverview,
+        RecomputeQueue,
+    )
+
+    app, _, _ = api
+    overview = QualityOverview(
+        time=NOW,
+        queue=RecomputeQueue(
+            feature=FeatureQueue(
+                symbols=1,
+                minutes=2,
+                oldest_minute=NOW,
+                oldest_pending_since=NOW,
+            ),
+            basis=BasisQueue(rows=0, oldest=None),
+            cvd=CVDQueue(rows=0, oldest_day=None),
+            liquidation=LiquidationQueue(rows=4, oldest_pending_since=NOW),
+        ),
+    )
+    monkeypatch.setattr(quality, "quality_overview", AsyncMock(return_value=overview))
+    response = TestClient(app).get("/api/v1/quality/overview")
+    assert response.status_code == 200, response.text
+    body = response.json()["queue"]["liquidation"]
+    assert body["rows"] == 4
+    assert body["oldest_pending_since"] == "2026-11-01T00:00:00Z"
