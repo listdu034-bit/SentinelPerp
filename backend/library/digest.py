@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 from datetime import timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 from backend.analysis.explain_view import money, percent
 
@@ -35,6 +35,7 @@ def finite(value):
         and isinstance(value, (int, float))
         and math.isfinite(value)
     )
+
 
 BTC = "BTC-USDT-SWAP"
 ETH = "ETH-USDT-SWAP"
@@ -607,6 +608,78 @@ def metric_index(digest):
             for item in phase["metrics"]:
                 found[item["id"]] = item
     return found
+
+
+def _prompt_metric(item):
+    view = {"id": item["id"], "label": item["label"], "display": item["display"]}
+    if item["value"] is None:
+        view["reason"] = item.get("reason")
+    elif item["id"].endswith(".quality"):
+        view["quality"] = item["value"]
+    return view
+
+
+def _prompt_hour(point):
+    def price(value):
+        return None if value is None else f"{value:.6g}"
+
+    def cash(value):
+        return None if value is None else money(value)
+
+    return {
+        "hour": point["hour"],
+        "close": price(point["close"]),
+        "oi_usd": cash(point["oi_usd"]),
+        "funding_avg": (
+            None if point["funding_avg"] is None else _funding(point["funding_avg"])
+        ),
+        "delta_usd": cash(point["delta_usd"]),
+        "volume_usd": cash(point["volume_usd"]),
+        "liq_long": cash(point["liq_long"]),
+        "liq_short": cash(point["liq_short"]),
+        "context": {
+            key: price(value) for key, value in point["context"].items()
+        },
+    }
+
+
+def prompt_view(digest):
+    """Display payload for the model. ``after`` and raw metric values stay out."""
+    after = digest["phases"]["after"]["start"]
+    phases = {}
+    for name in METRIC_PHASES:
+        phase = digest["phases"][name]
+        phases[name] = {
+            "start": phase["start"],
+            "end": phase["end"],
+            "hours": phase["hours"],
+            "metrics": [_prompt_metric(item) for item in phase["metrics"]],
+        }
+    context = {}
+    for key, ctx in digest["context"].items():
+        context[key] = {
+            "symbol": ctx["symbol"],
+            "phases": {
+                name: {
+                    "metrics": [
+                        _prompt_metric(item) for item in phase["metrics"]
+                    ]
+                }
+                for name, phase in ctx["phases"].items()
+            },
+        }
+    return {
+        "symbol": digest["symbol"],
+        "tags_version": digest.get("tags_version"),
+        "tags": digest.get("tags", []),
+        "phases": phases,
+        "context": context,
+        "hourly": [
+            _prompt_hour(point)
+            for point in digest["hourly"]
+            if point["hour"] < after
+        ],
+    }
 
 
 def usable_metric_ids(digest):

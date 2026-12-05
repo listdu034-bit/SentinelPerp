@@ -24,6 +24,7 @@ from backend.features.invalidation import (
     queue_table,
 )
 from backend.features.quality_state import queue_snapshot
+from backend.library.analysis import CaseAnalysisService
 from backend.movers.live import run_tick
 from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
@@ -42,6 +43,9 @@ class M2Runtime:
         self.calculator = MarketFeatureCalculator(pool)
         self.analysis = FeatureExtractionService(pool, settings)
         self.explanations = ExplanationService(pool, settings, self.analysis.semaphore)
+        self.case_analyses = CaseAnalysisService(
+            pool, settings, self.analysis.semaphore
+        )
         self.embeddings = EmbeddingService(settings)
         self.cases = CaseService(pool, self.embeddings, settings.openai_embedding_model)
         self.opportunities = OpportunityFinder(pool, self.cases, settings)
@@ -658,6 +662,7 @@ class M2Runtime:
     def start(self):
         self.analysis.start()
         self.explanations.start()
+        self.case_analyses.start()
         if self.settings.m2_scheduler_enabled:
             # Movers runs at second 40, after the feature tick at second 10
             # has rewritten finality. The other jobs stay at second 10.
@@ -703,6 +708,7 @@ class M2Runtime:
         await asyncio.gather(*list(self.running), return_exceptions=True)
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
+        await self.case_analyses.close()
         await self.explanations.close()
         await self.analysis.close()
         await self.embeddings.close()

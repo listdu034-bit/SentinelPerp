@@ -8,6 +8,7 @@ from backend.library.digest import (
     build_digest,
     compute_case_digest,
     phase_bounds,
+    prompt_view,
     usable_metric_ids,
 )
 
@@ -364,3 +365,54 @@ def test_fingerprint_tracks_markers_and_values():
     changed = compute_case_digest(case(), [*rows, row(100, price_close=20)])
     assert changed["fingerprint"] != first["fingerprint"]
     assert "rise.price" in usable_metric_ids(first)
+
+
+def test_prompt_view_keeps_displays_and_drops_the_after_phase():
+    rows = [
+        row(
+            60,
+            price_close=10,
+            oi_usd=100,
+            oi_status="VALID",
+            funding_rate=0.000011,
+            funding_status="VALID",
+            delta_usd=-250,
+            volume_usd=1000,
+            trade_status="VALID",
+        ),
+        row(179, price_close=12),
+        row(180, price_close=11),
+        row(299, price_close=9),
+        row(400, price_close=8),
+    ]
+    digest = compute_case_digest(case(), rows)
+    view = prompt_view(digest)
+    after = digest["phases"]["after"]["start"]
+    assert "after" not in view["phases"]
+    assert "launch" in view["phases"]
+    assert any(point["hour"] >= after for point in digest["hourly"])
+    assert view["hourly"]
+    assert all(point["hour"] < after for point in view["hourly"])
+    price = next(
+        item
+        for item in view["phases"]["rise"]["metrics"]
+        if item["id"] == "rise.price"
+    )
+    assert price["display"] == "+20.00%"
+    assert "value" not in price
+    quality = next(
+        item
+        for item in view["phases"]["rise"]["metrics"]
+        if item["id"] == "rise.quality"
+    )
+    assert "value" not in quality
+    assert quality["quality"]["minutes_present"] >= 1
+    missing = next(
+        item for item in view["phases"]["fall"]["metrics"] if item["id"] == "fall.oi"
+    )
+    assert missing["display"] is None
+    assert missing["reason"] == "没有有效的正持仓"
+    hour = next(point for point in view["hourly"] if point["close"] == "10")
+    assert hour["funding_avg"] == "0.0011%"
+    assert hour["delta_usd"] == "−$250.00"
+    assert "value" not in hour

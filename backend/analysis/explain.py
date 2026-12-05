@@ -105,6 +105,19 @@ AND coalesce(lease_expires_at<=now(),true) ORDER BY created_at LIMIT $1
 """
 
 
+def statement_for(sql, table):
+    """Reuse a lease statement on a table with the same status and lease columns."""
+    if table == "analysis_explanations":
+        return sql
+    if table != "library_case_analyses":
+        raise ValueError(table)
+    return sql.replace("analysis_explanations", table)
+
+
+def lease_seconds(timeout_seconds):
+    return timeout_seconds + 30
+
+
 def decoded(row):
     data = dict(row)
     for key in ("input", "result"):
@@ -247,7 +260,7 @@ class ExplanationService:
                     CLAIM,
                     task_id,
                     self.owner_id,
-                    self.settings.ai_timeout_seconds + 30,
+                    lease_seconds(self.settings.ai_timeout_seconds),
                 )
                 if row is None:
                     return
