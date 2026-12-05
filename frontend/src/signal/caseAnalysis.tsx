@@ -116,9 +116,14 @@ export function NarrativeCard({ view, digest, phone, busy, fault, regenerate, re
     {failed && <p role="alert">{row?.error ?? 'AI 解读失败，请重试。'}</p>}
     {!row && <p className="lib-muted">还没有周期解读。</p>}
     {showResult && result && <>
-      <p>{result.summary}</p>
+      <p className="lib-lead">{result.summary}</p>
       <p>AI 判断 <RuleChip warn>{driverLabels[result.driver] ?? result.driver}</RuleChip></p>
-      {phaseKeys.map(phase => <div className="lib-copy" key={phase}><h4>{phaseLabels[phase]}</h4><p>{result.phases[phase]}</p></div>)}
+      <div className={phone ? 'lib-story lib-story-stack' : 'lib-story'}>
+        {phaseKeys.map(phase => <div className="lib-story-card" key={phase}>
+          <h4 className={`lib-story-${phase}`}>{phaseLabels[phase]}</h4>
+          <p>{result.phases[phase]}</p>
+        </div>)}
+      </div>
       <div className="lib-copy">
         <h4>起涨前与启动时的迹象</h4>
         {result.signals.length ? result.signals.map((signal, index) => <div key={index}>

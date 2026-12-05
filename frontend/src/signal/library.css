@@ -61,6 +61,15 @@
 .lib-phase-cards dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin:0; }
 .lib-phase-cards dt { color:var(--sg-text-2); }
 .lib-phase-cards dd { margin:0; overflow-wrap:anywhere; }
+.lib-lead { max-width:1080px; color:var(--sg-text); font:500 15px/1.65 var(--sg-font); }
+.lib-story { display:flex; gap:12px; min-width:0; }
+.lib-story-stack { flex-direction:column; }
+.lib-story-card { flex:1; min-width:0; display:grid; gap:8px; padding:14px 16px; border:1px solid var(--sg-line); border-radius:10px; background:var(--sg-raised); }
+.lib-story-card h4 { margin:0; font:600 12px/1.3 var(--sg-font); }
+.lib-story-card p { margin:0; font:400 13px/1.65 var(--sg-font); }
+.lib-story-pre { color:var(--sg-text-2); }
+.lib-story-rise { color:var(--sg-up); }
+.lib-story-fall { color:var(--sg-down); }
 .lib-copy { display:grid; gap:4px; min-width:0; }
 .lib-copy ul { margin:0; padding-left:18px; }
 .lib-up { color:var(--sg-up); }
