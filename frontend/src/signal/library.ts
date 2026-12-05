@@ -56,6 +56,78 @@ export interface LibraryCase extends CaseFields, Points {
   summary: Summary;
   created_at: string;
   updated_at: string;
+  analysis_status?: 'none' | 'pending' | 'running' | 'completed' | 'failed' | 'stale' | null;
+  driver?: string | null;
+  rule_tags?: string[];
+}
+export interface CaseMetric {
+  id: string;
+  label: string;
+  value: number | Record<string, unknown> | null;
+  display: string | null;
+  reason?: string;
+}
+export interface CasePhase {
+  start: string;
+  end: string;
+  hours?: number;
+  metrics?: CaseMetric[];
+}
+export interface CaseHour {
+  hour: string;
+  close: number | null;
+  oi_usd: number | null;
+  funding_avg: number | null;
+  delta_usd: number | null;
+  volume_usd: number | null;
+  liq_long: number | null;
+  liq_short: number | null;
+  context: Record<string, number | null>;
+}
+export interface CaseTag {
+  tag: string;
+  rule: string;
+  metrics: string[];
+}
+export interface CaseDigest {
+  symbol: string;
+  fingerprint: string;
+  tags_version: string;
+  tags: CaseTag[];
+  phases: Record<string, CasePhase>;
+  context: Record<string, { symbol: string; phases: Record<string, { metrics?: CaseMetric[] }> }>;
+  hourly: CaseHour[];
+}
+export interface PhaseWindow {
+  pre: { start: string; end: string };
+  rise: { start: string; end: string };
+  fall: { start: string; end: string };
+}
+export interface CaseNarrative {
+  summary: string;
+  driver: string;
+  driver_evidence: string[];
+  phases: { pre: string; rise: string; fall: string };
+  signals: { text: string; evidence: string[] }[];
+  data_gaps: string[];
+}
+export interface CaseAnalysis {
+  id: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  error_kind: string | null;
+  error: string | null;
+  model: string;
+  prompt_version: string;
+  created_at: string;
+  duration_ms: number | null;
+  driver: string | null;
+  result: CaseNarrative | null;
+  stale: boolean;
+}
+export interface CaseAnalysisView {
+  fingerprint: string;
+  configured: boolean;
+  analysis: CaseAnalysis | null;
 }
 
 export async function libraryGet<T>(path: string, signal?: AbortSignal, params?: object) {
@@ -139,4 +211,86 @@ export function qualityText(quality: Quality) {
     }));
   }
   return parts.join(' · ');
+}
+
+export const driverLabels: Record<string, string> = {
+  leverage: '杠杆推动',
+  short_squeeze: '空头挤压',
+  taker_buying: '主动买盘推动',
+  market_beta: '跟随大盘',
+  unclear: '无法判断',
+};
+const phaseNames: Record<string, string> = { pre: '起涨前', rise: '上涨', fall: '回落', launch: '启动' };
+const shortLabels: Record<string, string> = {
+  price: '价格', oi: '持仓量', funding_avg: '资金费', funding_max: '资金费最高', funding_min: '资金费最低',
+  delta: '主动买卖差', vol_per_hour: '每小时成交额', vol_ratio: '相对起涨前成交', basis_avg: '基差', basis_min: '基差最低',
+  obi_avg: '盘口失衡', liq_long: '爆仓多', liq_short: '爆仓空', ls_end: '散户多空比', top_ls_end: '大户多空比',
+  excess_vs_btc: '相对 BTC', quality: '数据质量',
+};
+
+export function findMetric(digest: CaseDigest | undefined, id: string) {
+  if (!digest) return undefined;
+  for (const phase of Object.values(digest.phases)) {
+    const hit = phase.metrics?.find(item => item.id === id);
+    if (hit) return hit;
+  }
+  for (const ctx of Object.values(digest.context ?? {})) {
+    for (const phase of Object.values(ctx.phases)) {
+      const hit = phase.metrics?.find(item => item.id === id);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+export function metricCaption(digest: CaseDigest | undefined, id: string) {
+  const suffix = id.split('.').pop() ?? id;
+  return `${shortLabels[suffix] ?? suffix} ${findMetric(digest, id)?.display ?? '—'}`;
+}
+
+export function evidenceText(digest: CaseDigest | undefined, id: string) {
+  const parts = id.split('.');
+  const phaseKey = parts.length >= 3 ? parts[1] : parts[0];
+  const phase = phaseNames[phaseKey] ?? phaseKey;
+  if (parts.length >= 3 && parts[2] === 'price') return `${phase} · ${parts[0].toUpperCase()} ${findMetric(digest, id)?.display ?? '—'}`;
+  return `${phase} · ${metricCaption(digest, id)}`;
+}
+
+export function tagTitle(digest: CaseDigest, tag: CaseTag) {
+  const used = tag.metrics.map(id => metricCaption(digest, id)).join('，');
+  return used ? `${tag.rule}（${used}）` : tag.rule;
+}
+
+export function cumulativeDelta(values: (number | null)[]) {
+  let sum: number | null = null;
+  return values.map(value => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return sum;
+    sum = (sum ?? 0) + value;
+    return sum;
+  });
+}
+
+export function judgementText(item: { analysis_status?: string | null; driver?: string | null }) {
+  const status = item.analysis_status;
+  if (status === 'stale') return '已过期';
+  if (status === 'pending' || status === 'running') return '生成中…';
+  if (status === 'failed') return '失败';
+  if (status === 'completed') return driverLabels[item.driver ?? ''] ?? '—';
+  return '—';
+}
+
+export function analysisMeta(row: { model: string; prompt_version: string; created_at: string; duration_ms?: number | null }, phone = false) {
+  const when = utcText(row.created_at).slice(5);
+  if (phone) return `${row.model} · ${row.prompt_version} · ${when}`;
+  const spent = typeof row.duration_ms === 'number' && Number.isFinite(row.duration_ms)
+    ? ` · 用时 ${Math.max(0, Math.round(row.duration_ms / 1000))} 秒` : '';
+  return `${row.model} · 提示词 ${row.prompt_version} · 生成于 ${when}${spent}`;
+}
+
+export function phaseWindow(digest: CaseDigest): PhaseWindow {
+  return {
+    pre: { start: digest.phases.pre.start, end: digest.phases.pre.end },
+    rise: { start: digest.phases.rise.start, end: digest.phases.rise.end },
+    fall: { start: digest.phases.fall.start, end: digest.phases.fall.end },
+  };
 }

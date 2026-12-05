@@ -4,15 +4,16 @@ import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import MockAdapter from 'axios-mock-adapter';
 import { m2Http } from '../m2';
-import { CaseList, DeleteCase, LibraryNew, MarkerEditor } from './Library';
+import { CaseList, DeleteCase, LibraryDetail, LibraryNew, MarkerEditor } from './Library';
+import { NarrativeCard, PhaseCompare } from '../signal/caseAnalysis';
 import LibraryChart from '../signal/LibraryChart';
 import {
-  isHealthyStatus, qualityText, emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
-  type LibraryCase, type Points, type Preview,
+  analysisMeta, cumulativeDelta, evidenceText, isHealthyStatus, judgementText, qualityText, emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
+  type CaseAnalysis, type CaseAnalysisView, type CaseDigest, type CaseMetric, type CasePhase, type LibraryCase, type Points, type Preview,
 } from '../signal/library';
 
 const fixture = vi.hoisted(() => ({
@@ -22,6 +23,8 @@ const fixture = vi.hoisted(() => ({
   chartOptions: vi.fn(),
   resize: vi.fn(),
   fitContent: vi.fn(),
+  lineSeries: [] as { setData: ReturnType<typeof vi.fn> }[],
+  histograms: [] as { setData: ReturnType<typeof vi.fn> }[],
 }));
 vi.mock('../signal/layout', () => ({
   useContainerWidth: () => ({ width: fixture.width, containerRef: () => {} }),
@@ -32,7 +35,17 @@ vi.mock('lightweight-charts', () => ({
   createChart: (host: HTMLElement, options: unknown) => {
     fixture.chartOptions(host, options);
     return {
-      addLineSeries: () => ({ setData: vi.fn(), setMarkers: fixture.setMarkers }),
+      addLineSeries: () => {
+        const series = { setData: vi.fn(), setMarkers: fixture.setMarkers };
+        fixture.lineSeries.push(series);
+        return series;
+      },
+      addHistogramSeries: () => {
+        const series = { setData: vi.fn() };
+        fixture.histograms.push(series);
+        return series;
+      },
+      priceScale: () => ({ applyOptions: vi.fn() }),
       subscribeClick: (callback: typeof fixture.click) => { fixture.click = callback; },
       timeScale: () => ({ fitContent: fixture.fitContent }),
       resize: fixture.resize,
@@ -63,6 +76,8 @@ afterEach(() => {
   fixture.chartOptions.mockClear();
   fixture.resize.mockClear();
   fixture.fitContent.mockClear();
+  fixture.lineSeries.length = 0;
+  fixture.histograms.length = 0;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -94,6 +109,8 @@ it.each([0, 1280])('sizes the chart at mount width %i and follows its host on re
   notifyResize?.();
   notifyResize?.();
   expect(fixture.resize.mock.calls).toEqual([[920, 310, true], [340, 310, true]]);
+  expect(fixture.histograms).toHaveLength(0);
+  expect(fixture.lineSeries).toHaveLength(1);
   view.unmount();
   expect(disconnect).toHaveBeenCalledTimes(1);
 });
@@ -238,6 +255,226 @@ it('reads start from the query and sends mover_event_id when the case is saved',
     expect(body.mover_event_id).toBe(7);
     expect(body.window_start).toBe(start);
     expect(body.window_end).toBe(end);
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+function metric(id: string, label: string, display: string | null): CaseMetric {
+  return { id, label, value: display === null ? null : 1, display, ...(display === null ? { reason: '没有可用数据' } : {}) };
+}
+function phase(name: string, price: string, oi: string): CasePhase {
+  return {
+    start: '2026-11-28T14:00:00Z', end: '2026-11-29T14:00:00Z', hours: 24,
+    metrics: [
+      metric(`${name}.price`, '价格', price),
+      metric(`${name}.oi`, '持仓量 (USD)', oi),
+      metric(`${name}.funding_avg`, '资金费均值', '0.0011%'),
+      metric(`${name}.funding_max`, '资金费最高', '0.0050%'),
+      metric(`${name}.delta`, '主动买卖差合计', '-$0.01M'),
+      metric(`${name}.vol_per_hour`, '每小时成交额', '$0.08M'),
+      metric(`${name}.vol_ratio`, '相对起涨前成交', name === 'pre' ? null : '×1.8'),
+      metric(`${name}.basis_avg`, '基差均值', '-5.80 bps'),
+      metric(`${name}.obi_avg`, '盘口失衡 10bps', '+0.010'),
+      metric(`${name}.liq_long`, '爆仓多', '$4.0K'),
+      metric(`${name}.liq_short`, '爆仓空', '$0.00'),
+      metric(`${name}.ls_end`, '散户多空比期末', '1.21'),
+      metric(`${name}.top_ls_end`, '大户多空比期末', '1.40'),
+    ],
+  };
+}
+const sampleDigest: CaseDigest = {
+  symbol, fingerprint: 'a'.repeat(64), tags_version: 'case-tags-v1',
+  tags: [{ tag: '持仓随涨大增', rule: '上涨期持仓量增加至少 30%', metrics: ['rise.oi'] }],
+  phases: { pre: phase('pre', '-5.60%', '-5.80%'), rise: phase('rise', '+28.80%', '+78.50%'), fall: phase('fall', '-28.80%', '-37.10%') },
+  context: { btc: { symbol: 'BTC-USDT-SWAP', phases: {
+    pre: { metrics: [metric('btc.pre.price', '价格', '-1.40%'), metric('btc.pre.oi', '持仓量 (USD)', '+0.90%')] },
+    rise: { metrics: [metric('btc.rise.price', '价格', '-6.10%'), metric('btc.rise.oi', '持仓量 (USD)', '+8.70%')] },
+    fall: { metrics: [metric('btc.fall.price', '价格', '-22.20%'), metric('btc.fall.oi', '持仓量 (USD)', '-29.10%')] },
+  } } },
+  hourly: [{ hour: '2026-11-28T14:00:00Z', close: 1, oi_usd: 2, funding_avg: 0.0001, delta_usd: 3, volume_usd: 4, liq_long: 0, liq_short: 0, context: { btc: 1 } }],
+};
+const narrative = {
+  summary: 'BTC 同期下跌，ALLO 独立上涨。', driver: 'leverage', driver_evidence: ['rise.oi'],
+  phases: { pre: '起涨前没有提前建仓。', rise: '新开仓是主要动力。', fall: '多头集中离场。' },
+  signals: [{ text: '上涨启动后持仓量才增加。', evidence: ['pre.oi', 'rise.oi', 'btc.rise.price'] }],
+  data_gaps: ['持仓量过期 3 分钟'],
+};
+function completedView(overrides: Partial<CaseAnalysis> = {}): CaseAnalysisView {
+  return {
+    fingerprint: sampleDigest.fingerprint, configured: true,
+    analysis: {
+      id: 'row-1', status: 'completed', error_kind: null, error: null, model: 'deepseek-v4-pro', prompt_version: 'case-v1',
+      created_at: '2026-12-05T15:12:00Z', duration_ms: 9000, driver: 'leverage', result: narrative, stale: false, ...overrides,
+    },
+  };
+}
+function renderCase(view: CaseAnalysisView = completedView()) {
+  const mock = new MockAdapter(m2Http);
+  mock.onGet(/library\/cases\/case-1/).reply(config => {
+    const url = config.url ?? '';
+    if (url.endsWith('/digest')) return [200, sampleDigest];
+    if (url.endsWith('/series')) return [200, { [symbol]: series }];
+    if (url.endsWith('/analysis')) return [200, view];
+    return [200, item];
+  });
+  mock.onPost('/library/cases/case-1/analysis').reply(202, { status: 'pending' });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const rendered = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/case-1']}><Routes><Route path="/library/:id" element={<LibraryDetail/>}/></Routes></MemoryRouter></QueryClientProvider>);
+  return { mock, client, ...rendered };
+}
+
+it('keeps a running delta through gaps and names each judgement', () => {
+  expect(cumulativeDelta([1, null, -0.5, null])).toEqual([1, 1, 0.5, 0.5]);
+  expect(cumulativeDelta([null, null])).toEqual([null, null]);
+  expect(judgementText({})).toBe('—');
+  expect(judgementText({ analysis_status: 'pending' })).toBe('生成中…');
+  expect(judgementText({ analysis_status: 'running' })).toBe('生成中…');
+  expect(judgementText({ analysis_status: 'failed' })).toBe('失败');
+  expect(judgementText({ analysis_status: 'stale', driver: 'leverage' })).toBe('已过期');
+  expect(judgementText({ analysis_status: 'completed', driver: 'short_squeeze' })).toBe('空头挤压');
+  expect(judgementText({ analysis_status: 'completed', driver: 'taker_buying' })).toBe('主动买盘推动');
+  expect(judgementText({ analysis_status: 'completed', driver: 'market_beta' })).toBe('跟随大盘');
+  expect(judgementText({ analysis_status: 'completed', driver: 'unclear' })).toBe('无法判断');
+  expect(judgementText({ analysis_status: 'none' })).toBe('—');
+  expect(analysisMeta({ model: 'deepseek-v4-pro', prompt_version: 'case-v1', created_at: '2026-12-05T15:12:00Z', duration_ms: 9000 })).toBe('deepseek-v4-pro · 提示词 case-v1 · 生成于 12-05 15:12 · 用时 9 秒');
+  expect(analysisMeta({ model: 'deepseek-v4-pro', prompt_version: 'case-v1', created_at: '2026-12-05T15:12:00Z', duration_ms: 9000 }, true)).toBe('deepseek-v4-pro · case-v1 · 12-05 15:12');
+  expect(evidenceText(sampleDigest, 'btc.rise.price')).toBe('上涨 · BTC -6.10%');
+  expect(evidenceText(sampleDigest, 'rise.oi')).toBe('上涨 · 持仓量 +78.50%');
+});
+
+it('draws phase shading and the three strips only when hourly rows are passed', () => {
+  const hourly = [
+    { hour: series[0].time, close: 10, oi_usd: 100, funding_avg: 0.0001, delta_usd: 5, volume_usd: 10, liq_long: 0, liq_short: 0, context: {} },
+    { hour: series[1].time, close: 11, oi_usd: null, funding_avg: null, delta_usd: null, volume_usd: null, liq_long: null, liq_short: null, context: {} },
+    { hour: series[2].time, close: 12, oi_usd: 80, funding_avg: null, delta_usd: -2, volume_usd: 4, liq_long: null, liq_short: null, context: {} },
+  ];
+  render(<LibraryChart series={{ [symbol]: series }} symbol={symbol} points={points} relative hourly={hourly} phases={{
+    pre: { start: series[0].time, end: series[1].time },
+    rise: { start: series[1].time, end: series[2].time },
+    fall: { start: series[2].time, end: series[3].time },
+  }}/>);
+  const host = screen.getByLabelText('窗口收盘价变化与阶段指标');
+  expect(host.className).toContain('strips');
+  expect(fixture.chartOptions).toHaveBeenCalledWith(host, expect.objectContaining({ height: 480 }));
+  expect(fixture.lineSeries).toHaveLength(4);
+  expect(fixture.histograms).toHaveLength(2);
+  expect(screen.getByText('累计主动买卖差')).toBeTruthy();
+  const shaded = fixture.histograms[0].setData.mock.calls[0][0] as { time: number; value?: number }[];
+  const at = (time: string) => shaded.find(point => point.time === Date.parse(time) / 1000);
+  expect(at(series[0].time)?.value).toBe(1);
+  expect(at(series[1].time)?.value).toBe(1);
+  expect(at(series[3].time)?.value).toBeUndefined();
+  const delta = fixture.lineSeries[3].setData.mock.calls[0][0] as { value?: number }[];
+  expect(delta.map(point => point.value ?? null)).toEqual([5, 5, 3]);
+});
+
+it('shows phase metrics, the BTC line and the rule that fired', () => {
+  render(<PhaseCompare digest={sampleDigest} phone={false}/>);
+  const table = screen.getByRole('table', { name: '阶段对比' });
+  expect(within(table).getByRole('rowheader', { name: '大户多空比 期末' })).toBeTruthy();
+  expect(table.textContent).toContain('+28.80%');
+  expect(table.textContent).toContain('BTC -6.10%');
+  const volume = within(table).getByRole('row', { name: /每小时成交额/ });
+  expect(within(volume).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['$0.08M', '$0.08M · ×1.8', '$0.08M · ×1.8']);
+  const tag = screen.getByText('持仓随涨大增');
+  expect(tag.getAttribute('title')).toContain('上涨期持仓量增加至少 30%');
+  expect(tag.getAttribute('title')).toContain('持仓量 +78.50%');
+});
+
+it('turns the phase table into five-row cards on a phone', () => {
+  render(<PhaseCompare digest={sampleDigest} phone/>);
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByText('基差 均值')).toBeNull();
+  expect(screen.queryByText('大户多空比 期末')).toBeNull();
+  const rise = screen.getByRole('article', { name: '上涨' });
+  expect(rise.textContent).toContain('+28.80%');
+  expect(rise.textContent).toContain('BTC -6.10%');
+  expect(rise.textContent).toContain('爆仓 多 / 空');
+  expect(rise.textContent).not.toContain('每小时成交额');
+  expect(screen.getAllByRole('article')).toHaveLength(3);
+});
+
+it('renders the narrative, a failure, a stale result and an unconfigured AI', () => {
+  const regenerate = vi.fn();
+  const retry = vi.fn();
+  const props = { digest: sampleDigest, phone: false, busy: false, regenerate, retry };
+  const { rerender } = render(<NarrativeCard view={completedView()} {...props}/>);
+  expect(screen.getByText('deepseek-v4-pro · 提示词 case-v1 · 生成于 12-05 15:12 · 用时 9 秒')).toBeTruthy();
+  expect(screen.getByText('杠杆推动')).toBeTruthy();
+  expect(screen.getByText('上涨 · BTC -6.10%')).toBeTruthy();
+  expect(screen.getByText('事后回看：这里只说明这一次发生了什么，单个案例不代表规律。')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+  rerender(<NarrativeCard view={completedView()} {...props} phone/>);
+  expect(screen.getByText('事后回看：单个案例不代表规律。')).toBeTruthy();
+  rerender(<NarrativeCard view={completedView({ status: 'running', result: null, driver: null })} {...props}/>);
+  expect(screen.getByRole('status').textContent).toContain('阶段对比和规则标签不用等 AI');
+  expect(screen.queryByRole('button')).toBeNull();
+  rerender(<NarrativeCard view={completedView({ status: 'failed', result: null, driver: null, error: '模型返回的结构不符合要求。', error_kind: 'schema' })} {...props}/>);
+  expect(screen.getByRole('alert').textContent).toBe('模型返回的结构不符合要求。');
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+  rerender(<NarrativeCard view={completedView({ stale: true })} {...props}/>);
+  expect(screen.getByRole('status').textContent).toContain('已过期');
+  expect(screen.getByText(narrative.summary)).toBeTruthy();
+  rerender(<NarrativeCard view={{ fingerprint: sampleDigest.fingerprint, configured: false, analysis: null }} {...props}/>);
+  expect(screen.getByText('没有配置 AI 时只显示阶段对比和规则标签，不影响保存案例。')).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+  rerender(<NarrativeCard view={{ fingerprint: sampleDigest.fingerprint, configured: true, analysis: null }} {...props}/>);
+  expect(screen.getByText('还没有周期解读。')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+  expect(regenerate).toHaveBeenCalledTimes(2);
+});
+
+it('adds the judgement and rule tags without dropping user tags', () => {
+  render(<MemoryRouter><CaseList cases={[{ ...item, analysis_status: 'completed', driver: 'leverage', rule_tags: ['持仓随涨大增', '独立于大盘', '回落放量'] }]}/></MemoryRouter>);
+  const table = screen.getByRole('table', { name: '案例' });
+  expect(within(table).getByRole('columnheader', { name: '标签' })).toBeTruthy();
+  expect(within(table).getByRole('columnheader', { name: 'AI 判断' })).toBeTruthy();
+  expect(within(table).getByRole('columnheader', { name: '规则标签' })).toBeTruthy();
+  expect(table.textContent).toContain('杠杆推动');
+  expect(table.textContent).toContain('持仓随涨大增');
+  expect(within(table).getByText('+1')).toBeTruthy();
+  expect(table.textContent).toContain('观察');
+  expect(table.textContent).not.toContain('回落放量');
+});
+
+it('shows the judgement on a phone card', () => {
+  fixture.width = 390;
+  render(<MemoryRouter><CaseList cases={[{ ...item, analysis_status: 'running', rule_tags: ['回落放量'] }]}/></MemoryRouter>);
+  const card = screen.getByRole('article');
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(card.textContent).toContain('生成中…');
+  expect(card.textContent).toContain('回落放量');
+  expect(card.textContent).toContain('观察');
+});
+
+it('loads the phase table and asks to regenerate the narrative', async () => {
+  const { mock, client } = renderCase();
+  try {
+    await waitFor(() => expect(screen.getByRole('table', { name: '阶段对比' })).toBeTruthy());
+    expect(screen.getByRole('table', { name: '阶段对比' }).textContent).toContain('+28.80%');
+    expect(screen.getByLabelText('窗口收盘价变化与阶段指标').className).toContain('strips');
+    expect(screen.getByText('逐小时 · UTC · 阶段由三个标记划分')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+    await waitFor(() => expect(mock.history.post.length).toBe(1));
+    expect(mock.history.post[0].url).toContain('/analysis');
+    expect(mock.history.post[0].params).toEqual({ force: true });
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it('stacks phase cards on a narrow case page', async () => {
+  fixture.width = 390;
+  const { mock, client } = renderCase();
+  try {
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+    expect(screen.queryByRole('table', { name: '阶段对比' })).toBeNull();
+    expect(screen.getByRole('article', { name: '上涨' }).textContent).not.toContain('基差');
+    expect(screen.getByText('事后回看：单个案例不代表规律。')).toBeTruthy();
   } finally {
     client.clear();
     mock.restore();

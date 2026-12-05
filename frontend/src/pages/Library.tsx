@@ -4,11 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { m2Http } from '../m2';
+import { NarrativeCard, PhaseCompare, RuleTagSummary } from '../signal/caseAnalysis';
 import LibraryChart from '../signal/LibraryChart';
 import {
-  emptyPoints, formError, hours, libraryGet, markerNames, markers, minute, percent,
-  periodDuration, phaseSummary, qualityText, suggestedPoints, utcField, utcText, utcValue, windowError,
-  type Bounds, type CaseFields, type LibraryCase, type Marker, type Points, type Preview, type Series,
+  emptyPoints, formError, hours, judgementText, libraryGet, markerNames, markers, minute, percent,
+  periodDuration, phaseSummary, phaseWindow, qualityText, suggestedPoints, utcField, utcText, utcValue, windowError,
+  type Bounds, type CaseAnalysisView, type CaseDigest, type CaseFields, type LibraryCase, type Marker, type Points, type Preview, type Series,
 } from '../signal/library';
 import { useContainerWidth } from '../signal/layout';
 import { resolveMarket } from '../signal/marketData';
@@ -30,7 +31,8 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
       duration: periodDuration(summary.minutes_expected),
       rise: `${percent(summary.rise_pct)} · ${hours(summary.rise_minutes)}`,
       fall: `${percent(summary.fall_pct)} · ${hours(summary.fall_minutes)}`,
-      tags: item.tags, gaps: summary.gap_minutes ? `${summary.gap_minutes} 分钟` : '完整',
+      tags: item.tags, judgement: judgementText(item), ruleTags: item.rule_tags,
+      gaps: summary.gap_minutes ? `${summary.gap_minutes} 分钟` : '完整',
       saved: utcText(item.created_at),
     };
   }), [cases]);
@@ -41,18 +43,22 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
   </section>;
   return <div ref={containerRef}>
     {!phone ? <div className="lib-table sg-panel"><table aria-label="案例">
-      <thead><tr>{['合约', '标题', '周期（UTC）', '底→顶', '顶→底', '标签', '数据缺口', '保存时间（UTC）'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <thead><tr>{['合约', '标题', '周期（UTC）', '底→顶', '顶→底', '标签', 'AI 判断', '规则标签', '数据缺口', '保存时间（UTC）'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}>
         <td><span title={row.symbol}>{row.symbol.replace(/-USDT-SWAP$/, '')}</span></td>
         <td><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></td>
         <td><span className="lib-period-range">{row.window}</span><span className="lib-muted">{row.duration}</span></td>
-        <td>{row.rise}</td><td>{row.fall}</td><td><Tags tags={row.tags}/></td><td>{row.gaps}</td><td>{row.saved}</td>
+        <td>{row.rise}</td><td>{row.fall}</td><td><Tags tags={row.tags}/></td>
+        <td>{row.judgement}</td><td><span className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></span></td>
+        <td>{row.gaps}</td><td>{row.saved}</td>
       </tr>)}</tbody>
     </table></div> : <div className="lib-cards">{rows.map(row => <article className="sg-panel lib-card lib-case-card" key={row.id}>
       <h2><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></h2>
       <p>{row.symbol}</p><Tags tags={row.tags}/>
       <dl><dt>周期（UTC）</dt><dd>{row.window} · {row.duration}</dd><dt>底→顶</dt><dd>{row.rise}</dd>
-        <dt>顶→底</dt><dd>{row.fall}</dd><dt>数据缺口</dt><dd>{row.gaps}</dd>
+        <dt>顶→底</dt><dd>{row.fall}</dd><dt>AI 判断</dt><dd>{row.judgement}</dd>
+        <dt>规则标签</dt><dd className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></dd>
+        <dt>数据缺口</dt><dd>{row.gaps}</dd>
         <dt>保存时间（UTC）</dt><dd>{row.saved}</dd></dl>
     </article>)}</div>}
   </div>;
@@ -231,17 +237,41 @@ export function DeleteCase({ title, remove, busy, error }: { title: string; remo
   </Dialog.Root>;
 }
 
-function Detail({ item, series }: { item: LibraryCase; series: Series }) {
+function Detail({ item, series, phone }: { item: LibraryCase; series: Series; phone: boolean }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const path = `/cases/${item.id}`;
   const [fields, setFields] = useState<CaseFields | null>(null);
   const [points, setPoints] = useState<Points>(item);
+  const digestQuery = useQuery({
+    queryKey: ['library', 'digest', item.id],
+    queryFn: ({ signal }) => libraryGet<CaseDigest>(`${path}/digest`, signal),
+    refetchInterval: false, refetchOnWindowFocus: false,
+  });
+  const analysisQuery = useQuery({
+    queryKey: ['library', 'analysis', item.id],
+    queryFn: ({ signal }) => libraryGet<CaseAnalysisView>(`${path}/analysis`, signal),
+    refetchInterval: query => {
+      const status = query.state.data?.analysis?.status;
+      return status === 'pending' || status === 'running' ? 3000 : false;
+    },
+    refetchOnWindowFocus: false,
+  });
+  const generate = useMutation({
+    mutationFn: (force: boolean) => m2Http.post('/library' + path + '/analysis', null, force ? { params: { force: true } } : undefined),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['library', 'analysis', item.id] });
+      void client.invalidateQueries({ queryKey: ['library', 'cases'] });
+    },
+  });
+  const phases = useMemo(() => digestQuery.data ? phaseWindow(digestQuery.data) : undefined, [digestQuery.data]);
   const patch = useMutation({
     mutationFn: async (body: CaseFields & Points) => (await m2Http.patch<LibraryCase>('/library' + path, body)).data,
     onSuccess: next => {
       client.setQueryData(['library', 'case', item.id], next);
       void client.invalidateQueries({ queryKey: ['library', 'cases'] });
+      void client.invalidateQueries({ queryKey: ['library', 'digest', item.id] });
+      void client.invalidateQueries({ queryKey: ['library', 'analysis', item.id] });
       setFields(null);
     },
   });
@@ -285,8 +315,25 @@ function Detail({ item, series }: { item: LibraryCase; series: Series }) {
       </section>
       <section className="sg-panel lib-fields"><MarkerEditor points={points} change={setPoints} series={series} symbol={item.symbol} relative/></section>
     </fieldset></form> : <section className="sg-panel lib-card">
-      <LibraryChart series={series} symbol={item.symbol} points={item} relative/>
+      <h3>走势与关键指标</h3>
+      <p className="lib-muted">逐小时 · UTC · 阶段由三个标记划分</p>
+      <LibraryChart series={series} symbol={item.symbol} points={item} relative hourly={digestQuery.data?.hourly} phases={phases}/>
     </section>}
+    <section className="sg-panel lib-card">
+      <h3>阶段对比</h3>
+      <p className="lib-muted">程序计算 · 来自案例保存的分钟快照 · 不经过 AI</p>
+      {digestQuery.isPending ? <p role="status">读取阶段对比…</p>
+        : digestQuery.isError ? <p role="alert">{errorMessage(digestQuery.error)}</p>
+        : digestQuery.data && <PhaseCompare digest={digestQuery.data} phone={phone}/>}
+    </section>
+    <section className="sg-panel lib-card">
+      {analysisQuery.isPending ? <><h3>AI 周期解读</h3><p role="status">读取解读…</p></>
+        : analysisQuery.isError ? <><h3>AI 周期解读</h3><p role="alert">{errorMessage(analysisQuery.error)}</p></>
+        : analysisQuery.data && <NarrativeCard
+          view={analysisQuery.data} digest={digestQuery.data} phone={phone} busy={generate.isPending}
+          fault={generate.isError ? errorMessage(generate.error) : undefined}
+          regenerate={() => generate.mutate(true)} retry={() => generate.mutate(false)}/>}
+    </section>
     <section className="sg-panel lib-card">
       <h3>周期摘要</h3>
       <dl><dt>底→顶</dt><dd>{percent(summary.rise_pct)} · {hours(summary.rise_minutes)}</dd>
@@ -300,12 +347,14 @@ function Detail({ item, series }: { item: LibraryCase; series: Series }) {
 
 export function LibraryDetail() {
   const { id } = useParams();
+  const { containerRef, width } = useContainerWidth();
+  const phone = width !== null && width < 700;
   const path = `/cases/${id}`;
   const item = useQuery({ queryKey: ['library', 'case', id], queryFn: ({ signal }) => libraryGet<LibraryCase>(path, signal), refetchInterval: false });
   const series = useQuery({ queryKey: ['library', 'series', id], queryFn: ({ signal }) => libraryGet<Series>(path + '/series', signal), refetchInterval: false });
-  return <div className="sg lib-page">
+  return <div className="sg lib-page" ref={containerRef}>
     {item.isError || series.isError ? <p role="alert">{errorMessage(item.error ?? series.error)}</p>
-      : item.data && series.data ? <Detail key={id} item={item.data} series={series.data}/>
+      : item.data && series.data ? <Detail key={id} item={item.data} series={series.data} phone={phone}/>
         : <p role="status">读取案例…</p>}
   </div>;
 }
