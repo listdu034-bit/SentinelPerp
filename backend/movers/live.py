@@ -22,6 +22,8 @@ from backend.storage.collection_modes import QUERY as MODES_QUERY
 log = logging.getLogger(__name__)
 
 BATCH = 30
+# One line an hour per process. A restart may log again immediately.
+_last_wait_log = None
 # A non-final row younger than this still belongs to the feature tick.
 # Older than this, the minute is processed anyway so one stuck symbol
 # cannot hold the watermark forever. step() then treats that row as it
@@ -30,6 +32,10 @@ SETTLE_AFTER = timedelta(minutes=30)
 UNSETTLED_SQL = (
     "SELECT DISTINCT time FROM market_features_1m "
     "WHERE time = ANY($1::timestamptz[]) AND is_final IS NOT TRUE"
+)
+UNSETTLED_RANGE_SQL = (
+    "SELECT DISTINCT time FROM market_features_1m "
+    "WHERE time > $1 AND time <= $2 AND is_final IS NOT TRUE"
 )
 STATE_SQL = "SELECT processed_through FROM mover_engine_state WHERE id"
 OPEN_SQL = (
@@ -154,6 +160,33 @@ def _young(minute, now):
     return now.astimezone(timezone.utc) - minute <= SETTLE_AFTER
 
 
+def _log_waiting(now):
+    global _last_wait_log
+    now = now.astimezone(timezone.utc)
+    if _last_wait_log is not None and now - _last_wait_log < timedelta(hours=1):
+        return
+    _last_wait_log = now
+    log.info("mover watermark is empty; waiting for backfill")
+
+
+async def latest_settled_end(db, now):
+    """Exclusive end the live tick could reach: latest settled minute + 1.
+
+    Only the last 30 minutes can still be unsettled. The end is the oldest
+    of those non-final minutes, or one minute past the 6-minute ceiling when
+    nothing in that window blocks.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must include a timezone")
+    now = now.astimezone(timezone.utc)
+    ceiling = latest_closed_minute(now)
+    rows = await db.fetch(UNSETTLED_RANGE_SQL, now - SETTLE_AFTER, ceiling)
+    blocking = sorted(row["time"] for row in rows if _young(row["time"], now))
+    if not blocking:
+        return ceiling + MINUTE
+    return blocking[0]
+
+
 async def _blocking_minutes(db, minutes, now):
     """Young minutes that still have a non-final row. Older ones do not block."""
     if not minutes:
@@ -187,11 +220,14 @@ async def run_tick(db, now, *, batch=BATCH):
         log.error("mover_engine_state has no row")
         raise RuntimeError("mover_engine_state has no row")
     processed = row["processed_through"]
+    if processed is None:
+        # Backfill owns history. Starting here would open events the replay
+        # also opens, or leave a hole the live tick never revisits.
+        _log_waiting(now)
+        return {"processed": 0, "jumped": False, "through": None}
     start, jumped = catch_up_start(processed, now)
     if start is None:
         return {"processed": 0, "jumped": False, "through": processed}
-    if processed is None:
-        log.info("mover watermark is empty; starting at %s", start.isoformat())
     if jumped:
         resume = minute_time(processed) + MINUTE
         log.warning(
@@ -211,7 +247,7 @@ async def run_tick(db, now, *, batch=BATCH):
         log.info(
             "mover minute %s is not settled; watermark stays at %s",
             minutes[0].isoformat(),
-            "null" if processed is None else processed.isoformat(),
+            processed.isoformat(),
         )
         return {"processed": 0, "jumped": jumped, "through": processed}
     modes = await db.fetch(MODES_QUERY)

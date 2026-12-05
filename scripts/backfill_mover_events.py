@@ -2,6 +2,8 @@
 
 Operational replay, not a schema backfill. The migration round trip must not
 execute this script. It refuses 13:30–21:00 UTC unless --allow-us-hours is set.
+--end defaults to the latest settled minute + 1 and cannot pass it. Apply
+takes the movers advisory lock and sets the watermark to the minute it reached.
 """
 
 import argparse
@@ -15,7 +17,7 @@ import asyncpg
 
 from backend.features.rolling import minute_time
 from backend.movers.engine import LOOKBACK, Bar, State, fold
-from backend.movers.live import OPEN_SQL, WATERMARK_SQL, _event, _write
+from backend.movers.live import OPEN_SQL, _event, _write, latest_settled_end
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 
 US_START = 13 * 60 + 30
@@ -32,6 +34,12 @@ DELETE_SQL = (
     "SELECT * FROM unnest($1::text[], $2::timestamptz[]))"
 )
 SEED_SQL = OPEN_SQL + " AND opened_at < $1"
+# Same key as the live movers job. Held for the write, so a tick cannot
+# insert between the delete and the watermark update.
+LOCK_SQL = "SELECT pg_advisory_xact_lock(420214)"
+# Apply owns the watermark. Advance-only would leave a live tick that
+# started from NULL ahead of this replay.
+SET_WATERMARK_SQL = "UPDATE mover_engine_state SET processed_through=$1 WHERE id"
 
 
 def in_us_hours(now):
@@ -49,9 +57,11 @@ def validate(
     chunk_hours=6,
     timeout_seconds=120,
 ):
-    start, end = minute_time(start), minute_time(end)
-    if start >= end:
-        raise ValueError("start must precede end")
+    start = minute_time(start)
+    if end is not None:
+        end = minute_time(end)
+        if start >= end:
+            raise ValueError("start must precede end")
     if chunk_hours <= 0 or timeout_seconds < 1:
         raise ValueError("chunk hours and statement timeout must be positive")
     now = now or datetime.now(timezone.utc)
@@ -128,6 +138,19 @@ def _dropped(existing, produced, start, end):
     ]
 
 
+async def _bounded_end(db, end, now):
+    cap = await latest_settled_end(db, now)
+    if end is None:
+        return cap
+    end = minute_time(end)
+    if end > cap:
+        raise ValueError(
+            f"end {end.isoformat()} is after the latest settled minute + 1 "
+            f"({cap.isoformat()})"
+        )
+    return end
+
+
 async def backfill(
     db,
     start,
@@ -140,6 +163,7 @@ async def backfill(
     timeout_seconds=120,
     emit=print,
 ):
+    now = now or datetime.now(timezone.utc)
     start, end = validate(
         start,
         end,
@@ -148,6 +172,9 @@ async def backfill(
         chunk_hours=chunk_hours,
         timeout_seconds=timeout_seconds,
     )
+    end = await _bounded_end(db, end, now)
+    if start >= end:
+        raise ValueError("start must precede end")
     state = await replay(
         db,
         start,
@@ -171,6 +198,7 @@ async def backfill(
         async with db.transaction():
             await db.execute(timeout)
             await db.execute("SET LOCAL lock_timeout = '5s'")
+            await db.execute(LOCK_SQL)
             if dropped:
                 await db.execute(
                     DELETE_SQL,
@@ -182,7 +210,7 @@ async def backfill(
             for event in state.events:
                 event.persisted = (event.symbol, event.opened_at) in known
             await _write(db, state)
-            await db.execute(WATERMARK_SQL, state.processed_through)
+            await db.execute(SET_WATERMARK_SQL, state.processed_through)
     return {
         "days": dict(days),
         "events": sum(count for _, count in days),
@@ -200,7 +228,12 @@ async def backfill(
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start", type=datetime.fromisoformat, required=True)
-    parser.add_argument("--end", type=datetime.fromisoformat, required=True)
+    parser.add_argument(
+        "--end",
+        type=datetime.fromisoformat,
+        help="Exclusive end. Defaults to the latest settled minute + 1, "
+        "and cannot pass it.",
+    )
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--allow-us-hours", action="store_true")
     parser.add_argument("--chunk-hours", type=float, default=6)

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.features.rolling import MINUTE
+from backend.movers import live as mover_live
 from backend.movers.engine import (
     THRESHOLD,
     TRACK,
@@ -466,7 +467,7 @@ def test_runtime_registers_its_own_mover_job():
     assert "processed_through < $1" in WATERMARK_SQL
 
 
-async def test_tick_opens_once_then_noops_at_the_watermark(caplog):
+async def test_tick_opens_once_then_noops_at_the_watermark():
     now = datetime(2026, 12, 5, 15, 7, 3, tzinfo=UTC)
     latest = datetime(2026, 12, 5, 15, 1, tzinfo=UTC)
     rows = [
@@ -475,12 +476,10 @@ async def test_tick_opens_once_then_noops_at_the_watermark(caplog):
         feature(latest, 120, high=130, low=100),
         feature(latest, 120, symbol=DOGE, high=120, low=110),
     ]
-    db = FakeDB(rows, None)
-    with caplog.at_level("INFO"):
-        result = await run_tick(db, now)
+    db = FakeDB(rows, latest - MINUTE)
+    result = await run_tick(db, now)
     assert result == {"processed": 1, "jumped": False, "through": latest}
     assert db.watermark == latest
-    assert "watermark is empty" in caplog.text
     inserts = [item for item in db.writes if item[0] == INSERT_SQL]
     assert len(inserts) == 1
     assert inserts[0][1][0] == SOL
@@ -490,7 +489,6 @@ async def test_tick_opens_once_then_noops_at_the_watermark(caplog):
     assert history[0][1][0] == [SOL]
     pair = next(item for item in db.queries if item[0] == PAIR_SQL)
     assert pair[1][0] == [latest, latest - 1440 * MINUTE]
-    caplog.clear()
     second = await run_tick(db, now)
     assert second["processed"] == 0
     assert [item for item in db.writes if item[0] == INSERT_SQL] == inserts
@@ -569,6 +567,27 @@ async def test_write_lands_superseded_rows_before_inserts():
     assert recorder.writes[1][0] == INSERT_SQL
     assert new.persisted is True
     assert old.persisted is True
+
+
+async def test_null_watermark_waits_for_backfill(caplog):
+    mover_live._last_wait_log = None
+    now = datetime(2026, 12, 5, 15, 7, 3, tzinfo=UTC)
+    latest = datetime(2026, 12, 5, 15, 1, tzinfo=UTC)
+    db = FakeDB([feature(latest, 120, high=130, low=80)], None)
+    with caplog.at_level("INFO"):
+        first = await run_tick(db, now)
+        assert first == {"processed": 0, "jumped": False, "through": None}
+        assert db.watermark is None
+        assert db.writes == []
+        assert not any("market_features_1m" in item[0] for item in db.queries)
+        assert caplog.text.count("waiting for backfill") == 1
+        caplog.clear()
+        second = await run_tick(db, now + timedelta(minutes=30))
+        assert second["processed"] == 0
+        assert "waiting for backfill" not in caplog.text
+        await run_tick(db, now + timedelta(hours=1))
+        assert caplog.text.count("waiting for backfill") == 1
+    mover_live._last_wait_log = None
 
 
 async def test_unsettled_minute_waits_then_triggers_once_it_is_final():

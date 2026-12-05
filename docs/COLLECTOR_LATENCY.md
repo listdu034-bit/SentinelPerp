@@ -101,6 +101,8 @@ LIMIT 20;
 
 Deploy order: apply `scripts/migrate_feed_episodes.sql` first. Old code ignores the table. Then restart trades-0, trades-1, and the backend. Fresh databases already include the table in `scripts/init_db.sql`. Rollback: restore the old images, then run `scripts/rollback_feed_episodes.sql` if the table should go too. The rollback drops only `feed_episodes`.
 
+Deploy order for mover events: apply `scripts/migrate_mover_events.sql` after `migrate_case_library.sql` (the foreign key needs `library_cases`). Deploy the backend next. While `processed_through` is NULL the live movers job waits and logs at most once an hour. Dry-run `scripts/backfill_mover_events.py`, then run it again with `--apply`. Apply takes the movers advisory lock and sets the watermark to the last minute it replayed. The live tick then continues from that watermark. `--end` defaults to the latest settled minute plus one minute and cannot go past it.
+
 ## Quality cache
 
 The collector and separate books process check for staleness on every

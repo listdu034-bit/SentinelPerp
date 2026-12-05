@@ -151,9 +151,9 @@ def latest_closed_minute(now):
 def catch_up_start(processed_through, now):
     """Minute to resume from, and whether a gap longer than 72h was skipped.
 
-    No watermark means the backfill owns history: start at the latest minute
-    that the 6-minute final delay allows. A stored watermark older than 72h
-    jumps forward instead of replaying the hole.
+    An empty watermark reports the latest closed minute. The live tick does
+    not use that result: it waits until backfill sets the watermark. A stored
+    watermark older than 72h jumps forward instead of replaying the hole.
     """
     latest = latest_closed_minute(now)
     if processed_through is None:
