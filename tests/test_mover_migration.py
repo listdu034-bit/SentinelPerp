@@ -31,9 +31,10 @@ def test_mover_sql_matches_init_guard_and_ci_order():
         assert statement in init
     assert "lock_timeout = '2s'" in migration
     assert "to_regclass('library_cases') IS NULL" in init
-    assert "CREATE TABLE IF NOT EXISTS mover_events" not in init.split(
-        "to_regclass('library_cases')"
-    )[0]
+    assert (
+        "CREATE TABLE IF NOT EXISTS mover_events"
+        not in init.split("to_regclass('library_cases')")[0]
+    )
     assert rollback.count("DROP TABLE IF EXISTS") == 2
     assert "DROP TABLE IF EXISTS mover_events" in rollback
     assert "DROP TABLE IF EXISTS mover_engine_state" in rollback

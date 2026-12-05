@@ -355,9 +355,7 @@ async def test_chunked_replay_carry_matches_one_fold():
         feature(trigger + timedelta(minutes=10), 115, low=55, high=125),
     ]
     db = FakeDB(rows)
-    state = await replay(
-        db, start, end, chunk=timedelta(hours=6), timeout_seconds=30
-    )
+    state = await replay(db, start, end, chunk=timedelta(hours=6), timeout_seconds=30)
     direct = fold(_engine_bars(rows), [], process_from=start, process_until=end)
     assert state.events[0].low_price == 40
     assert state.events[0].trough_price == 55
@@ -417,9 +415,7 @@ async def test_apply_then_live_tick_tracks_an_event_open_at_end():
         feature(follow, 110, low=100, high=125),
     ]
     db = MemoryDB(rows)
-    saved = await backfill(
-        db, start, end, apply=True, now=now, emit=lambda _line: None
-    )
+    saved = await backfill(db, start, end, apply=True, now=now, emit=lambda _line: None)
     assert saved["through"] == start
     assert db.watermark == start
     assert len(db.events) == 1
@@ -571,4 +567,3 @@ async def test_apply_reports_a_lock_timeout():
     assert any(item[0] == RESET_LOCK_TIMEOUT_SQL for item in busy.writes)
     assert not any(item[0] == UNLOCK_SQL for item in busy.writes)
     assert busy.reads == []
-
