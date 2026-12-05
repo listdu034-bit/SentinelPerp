@@ -5,18 +5,27 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import get_args
 
+import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
+from backend.api.auth import current_user
+from backend.api.dependencies import get_db
+from backend.api.limiter import limiter
+from backend.api.main import create_app
 from backend.api.routes import library
 from backend.api.routes.movers import (
     DETAIL_SQL,
     LIST_SQL,
+    MOVER_DAYS,
     SUMMARY_SQL,
     get_mover,
     list_movers,
     mover_summary,
     router,
 )
+from backend.config.settings import Settings
 from backend.movers.present import giveback, present, suggested_window, summarize
 
 UTC = timezone.utc
@@ -160,7 +169,9 @@ def test_routes_filter_in_sql_and_summary_ignores_status():
     assert "latest.latest_final" in LIST_SQL
     paths = [route.path for route in router.routes]
     assert paths.index("/movers/summary") < paths.index("/movers/{event_id}")
-    assert get_args(list_movers.__annotations__["days"]) == (7, 30, 60)
+    assert list_movers.__annotations__["days"] is int
+    assert mover_summary.__annotations__["days"] is int
+    assert MOVER_DAYS == (7, 30, 60)
     assert get_args(list_movers.__annotations__["status"]) == (
         "all",
         "rising",
@@ -292,3 +303,67 @@ async def test_case_save_links_the_mover_or_rolls_back():
         raise AssertionError("expected 422")
     assert not any("library_case_minutes" in sql for sql, _ in missing.log)
     assert case_body().mover_event_id is None
+
+
+def _clear_inprogress():
+    collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+    if collector is not None:
+        REGISTRY.unregister(collector)
+
+
+@pytest.fixture
+def mover_client():
+    _clear_inprogress()
+    limiter.reset()
+    app = create_app(
+        Settings(_env_file=None, m2_scheduler_enabled=False, api_docs_enabled=True)
+    )
+    app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
+    opened = datetime.now(UTC) - timedelta(days=1)
+    db = FakeDB([row(opened_at=opened, low_at=opened, peak_at=opened)])
+
+    async def database():
+        yield db
+
+    app.dependency_overrides[get_db] = database
+    try:
+        yield TestClient(app), db
+    finally:
+        limiter.reset()
+        _clear_inprogress()
+
+
+def test_mover_day_query_is_an_int(mover_client):
+    """The prod page sends days as the string "30". Literal[int] rejected it."""
+    client, db = mover_client
+    listed = client.get("/api/movers?status=all&days=30&uncased=false&limit=100")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["symbol"] == SOL
+    listed_sql = next(item for item in db.log if "ORDER BY" in item[0])
+    cutoff, status, uncased, limit = listed_sql[1]
+    assert (status, uncased, limit) == ("all", False, 100)
+    age = datetime.now(UTC) - cutoff
+    assert timedelta(days=30) <= age < timedelta(days=30, seconds=5)
+
+    for days in (30, 7, 60):
+        summary = client.get(f"/api/movers/summary?days={days}")
+        assert summary.status_code == 200, summary.text
+        body = summary.json()
+        assert body["days"] == days
+        assert body["count"] == 1
+
+    detail = client.get("/api/movers/1")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["id"] == 1
+    db.rows = []
+    missing = client.get("/api/movers/9")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["message"] == "异动记录不存在。"
+
+    for path in ("/api/movers?days=5", "/api/movers/summary?days=5"):
+        rejected = client.get(path)
+        assert rejected.status_code == 422, rejected.text
+        assert rejected.json()["error"]["message"] == "天数只接受 7、30 或 60。"
+    bogus = client.get("/api/movers?status=bogus")
+    assert bogus.status_code == 422, bogus.text
+    assert bogus.json()["error"]["message"] == "Invalid request"

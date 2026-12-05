@@ -37,6 +37,15 @@ LIST_SQL = (
 SUMMARY_SQL = f"SELECT {COLUMNS} {JOINS}WHERE e.opened_at >= $1"
 DETAIL_SQL = f"SELECT {COLUMNS} {JOINS}WHERE e.id=$1"
 
+MOVER_DAYS = (7, 30, 60)
+
+
+def _window_days(days: int) -> int:
+    # Literal[int] does not coerce a query string, so "30" was a 422.
+    if days not in MOVER_DAYS:
+        raise HTTPException(422, "天数只接受 7、30 或 60。")
+    return days
+
 
 async def _rows(db, sql, *args):
     async with db.transaction(isolation="repeatable_read", readonly=True):
@@ -48,17 +57,19 @@ async def _rows(db, sql, *args):
 async def list_movers(
     db: DB,
     status: Literal["all", "rising", "falling", "back", "ended"] = "all",
-    days: Literal[7, 30, 60] = 30,
+    days: int = 30,
     uncased: bool = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ):
+    days = _window_days(days)
     now = datetime.now(timezone.utc)
     rows = await _rows(db, LIST_SQL, now - timedelta(days=days), status, uncased, limit)
     return [present(row, now) for row in rows]
 
 
 @router.get("/summary")
-async def mover_summary(db: DB, days: Literal[7, 30, 60] = 30):
+async def mover_summary(db: DB, days: int = 30):
+    days = _window_days(days)
     now = datetime.now(timezone.utc)
     rows = await _rows(db, SUMMARY_SQL, now - timedelta(days=days))
     return summarize([present(row, now) for row in rows], days, now)
