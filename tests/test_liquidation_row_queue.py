@@ -38,9 +38,10 @@ def test_liquidation_queue_sql_matches_init_and_follows_ci_order():
     assert rollback.count("DROP TABLE IF EXISTS") == 1
     assert "DROP TABLE IF EXISTS liquidation_feature_invalidations;" in rollback
     ordered = ci.split("local ordered=(", 1)[1].split(")", 1)[0].split()
-    assert ordered.index("migrate_liquidation_row_queue") == ordered.index(
-        "migrate_case_analysis"
-    ) + 1
+    assert (
+        ordered.index("migrate_liquidation_row_queue")
+        == ordered.index("migrate_case_analysis") + 1
+    )
     assert ordered[ordered.index("migrate_retire_oi_direction") :][:3] == [
         "migrate_retire_oi_direction",
         "migrate_case_library",
@@ -399,9 +400,7 @@ async def test_generation_fence_uses_the_chunk_setting(monkeypatch):
     monkeypatch.setattr(invalidation, "datetime", SimpleNamespace(now=lambda tz: NOW))
     minute = NOW - timedelta(hours=8)
     db = SimpleNamespace(execute=AsyncMock())
-    monkeypatch.setattr(
-        invalidation, "get_settings", lambda: Settings(_env_file=None)
-    )
+    monkeypatch.setattr(invalidation, "get_settings", lambda: Settings(_env_file=None))
     await invalidate(db, [candle(minute, BTC)])
     assert "interval '59 minutes'" in db.execute.call_args.args[0]
     db.execute.reset_mock()
@@ -427,9 +426,7 @@ async def test_add_dirty_stops_a_wide_range_at_the_configured_chunk():
 
     def stop_for(queries):
         return next(
-            args[2]
-            for sql, args in queries
-            if "time >= $2 AND time <= $3" in sql
+            args[2] for sql, args in queries if "time >= $2 AND time <= $3" in sql
         )
 
     _, _, narrow = await run_lane(5, [], ranges={"history": [wide]}, chunk=15)

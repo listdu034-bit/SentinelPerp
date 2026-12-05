@@ -197,8 +197,7 @@ async def test_stale_liquidation_minute_is_an_old_invalidation(integrity_db):
     assert fresh["errors"] == {}
     assert "oldest_invalidation" not in fresh["failures"]
     await pool.execute(
-        "UPDATE liquidation_feature_invalidations SET pending_since=$1 "
-        "WHERE symbol=$2",
+        "UPDATE liquidation_feature_invalidations SET pending_since=$1 WHERE symbol=$2",
         stale_since,
         symbol,
     )

@@ -377,8 +377,7 @@ class M2Runtime:
                         row["last_minute"],
                         row["first_minute"]
                         + timedelta(
-                            minutes=self.settings.feature_invalidation_chunk_minutes
-                            - 1
+                            minutes=self.settings.feature_invalidation_chunk_minutes - 1
                         ),
                     )
                     existing = await db.fetch(
