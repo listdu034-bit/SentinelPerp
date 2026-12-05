@@ -82,13 +82,18 @@ UPSERT_DIGEST = """
 INSERT INTO library_case_digests
 (case_id,fingerprint,tags_version,digest,digest_key)
 VALUES ($1,$2,$3,$4::jsonb,$5)
-ON CONFLICT (case_id,fingerprint) DO NOTHING
+ON CONFLICT (case_id,fingerprint) DO UPDATE
+SET created_at=now(),digest_key=EXCLUDED.digest_key
 """
 LOOKUP_DIGEST = """
 SELECT digest FROM library_case_digests
 WHERE case_id=$1 AND digest_key=$2
 ORDER BY created_at DESC
 LIMIT 1
+"""
+TOUCH_DIGEST = """
+UPDATE library_case_digests SET created_at=now()
+WHERE case_id=$1 AND digest_key=$2
 """
 LOOKUP = """
 SELECT *,coalesce(lease_expires_at>now(),false) AS live_lease
@@ -213,12 +218,14 @@ def stored_digest(row):
     return payload
 
 
-async def ensure_digest(pool, case, rows=None):
+async def ensure_digest(pool, case, rows=None, *, refresh=False):
     """Return the stored digest for these markers, computing only on a miss."""
     key = digest_key(case)
     case_id = case["id"]
     found = await pool.fetchrow(LOOKUP_DIGEST, case_id, key)
     if found is not None:
+        if refresh:
+            await pool.execute(TOUCH_DIGEST, case_id, key)
         return stored_digest(found)
     if rows is None:
         rows = await pool.fetch(MINUTE_SQL, case_id)
@@ -288,7 +295,7 @@ class CaseAnalysisService:
         loaded = await self.loader(self.pool, case_id)
         if loaded is None:
             return None
-        return await ensure_digest(self.pool, *loaded)
+        return await ensure_digest(self.pool, *loaded, refresh=True)
 
     async def request(self, case_id, *, force=False, digest=None):
         if not self.configured():
@@ -315,7 +322,7 @@ class CaseAnalysisService:
             if loaded is None:
                 return None
             case, rows = loaded
-            digest = await ensure_digest(self.pool, case, rows)
+            digest = await ensure_digest(self.pool, case, rows, refresh=True)
             case_id = case["id"]
         payload = prompt_view(digest)
         payload["usable_ids"] = sorted(usable_metric_ids(digest))

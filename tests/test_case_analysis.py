@@ -233,6 +233,8 @@ class MemoryPool:
             self.digests[(args[0], args[1])] = digest
             self.by_key[(args[0], args[4])] = {"digest": digest}
             return
+        if query == analysis.TOUCH_DIGEST:
+            return
         row = self.rows.get(args[0])
         if row is None:
             return
@@ -331,6 +333,13 @@ def test_select_analysis_prefers_the_current_fingerprint():
     assert analysis.tags_match("case-tags-v0") is False
 
 
+def test_digest_upsert_refreshes_the_saved_fingerprint():
+    text = analysis.UPSERT_DIGEST
+    assert "ON CONFLICT (case_id,fingerprint) DO UPDATE" in text
+    assert "created_at=now()" in text
+    assert "digest_key=EXCLUDED.digest_key" in text
+
+
 def test_lease_statements_reuse_the_explanation_text():
     assert (
         explain.statement_for(explain.CLAIM, "analysis_explanations") is explain.CLAIM
@@ -408,6 +417,7 @@ async def test_marker_save_computes_once_off_the_loop(monkeypatch):
     again = await owner.persist(CASE_ID)
     assert again["fingerprint"] == digest["fingerprint"]
     assert len(calls) == 1
+    assert any(query == analysis.TOUCH_DIGEST for query, _args in pool.calls)
     await owner.close()
 
 

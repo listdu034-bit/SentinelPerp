@@ -16,8 +16,8 @@ from backend.api.dependencies import get_db
 from backend.api.main import create_app
 from backend.api.routes import library
 from backend.config.settings import Settings
-from backend.library.analysis import LOOKUP_DIGEST, UPSERT_DIGEST
-from backend.library.digest import compute_case_digest
+from backend.library.analysis import LOOKUP_DIGEST, TOUCH_DIGEST, UPSERT_DIGEST
+from backend.library.digest import compute_case_digest, digest_key
 
 START = datetime(2026, 11, 28, 14, tzinfo=timezone.utc)
 CASE_ID = "11111111-1111-4111-8111-111111111111"
@@ -47,7 +47,8 @@ class DB:
         self.case = case_row()
         self.minutes = []
         self.analyses = []
-        self.listed = []
+        self.cases = []
+        self.digest_rows = []
         self.stored = None
         self.calls = []
 
@@ -75,7 +76,9 @@ class DB:
         if "library_case_analyses" in query and "LATERAL" not in query:
             return self.analyses
         if "library_case_digests" in query:
-            return self.listed
+            return self.digest_rows
+        if "FROM library_cases" in query:
+            return self.cases
         return []
 
 
@@ -196,12 +199,14 @@ def test_stored_digest_skips_compute_on_read(api, monkeypatch):
     assert response.json()["tags"] == ["持仓随涨大增"]
     assert not any("library_case_minutes" in query for query, _args in db.calls)
     assert not any(query == UPSERT_DIGEST for query, _args in db.calls)
+    assert not any(query == TOUCH_DIGEST for query, _args in db.calls)
     db.calls.clear()
     db.analyses = [analysis_row(digest["fingerprint"])]
     current = client.get(f"/api/library/cases/{CASE_ID}/analysis").json()
     assert current["analysis"]["stale"] is False
     assert current["fingerprint"] == digest["fingerprint"]
     assert not any("library_case_minutes" in query for query, _args in db.calls)
+    assert not any(query == TOUCH_DIGEST for query, _args in db.calls)
     service.request.assert_not_awaited()
 
 
@@ -266,19 +271,26 @@ def test_post_parses_force_and_maps_queue_and_config_errors(api):
 
 def test_case_list_adds_judgement_and_keeps_user_tags(api):
     client, db, _service = api
-    db.listed = [
+    row = case_row()
+    db.cases = [row]
+    db.digest_rows = [
         {
-            "id": CASE_ID,
-            "summary": "{}",
-            "tags": ["用户"],
-            "digest_json": json.dumps(
-                {"tags": [{"tag": "持仓随涨大增"}, {"tag": "上涨放量"}]}
-            ),
-            "digest_fingerprint": "fp",
-            "digest_tags_version": "case-tags-v1",
-            "analysis_row_status": "running",
-            "analysis_fingerprint": "fp",
-            "analysis_result": None,
+            "case_id": CASE_ID,
+            "digest_key": digest_key(row),
+            "fingerprint": "fp",
+            "tags_version": "case-tags-v1",
+            "digest": {"tags": [{"tag": "持仓随涨大增"}, {"tag": "上涨放量"}]},
+            "created_at": START,
+        }
+    ]
+    db.analyses = [
+        {
+            "case_id": CASE_ID,
+            "id": "22222222-2222-4222-8222-222222222222",
+            "status": "running",
+            "fingerprint": "fp",
+            "result": None,
+            "created_at": START,
         }
     ]
     response = client.get("/api/library/cases")
@@ -289,6 +301,63 @@ def test_case_list_adds_judgement_and_keeps_user_tags(api):
     assert item["analysis_status"] == "running"
     assert item["driver"] is None
     assert "digest_json" not in item
+
+
+def test_list_keeps_the_digest_when_markers_return_to_an_earlier_value(api):
+    client, db, _service = api
+    current = case_row()
+    earlier = {**current, "top_at": current["top_at"] - timedelta(minutes=30)}
+    key_a = digest_key(current)
+    key_b = digest_key(earlier)
+    assert key_a != key_b
+    db.cases = [current]
+    db.digest_rows = [
+        {
+            "case_id": CASE_ID,
+            "digest_key": key_b,
+            "fingerprint": "b" * 64,
+            "tags_version": "case-tags-v1",
+            "digest": {"tags": ["标记B"]},
+            "created_at": START + timedelta(hours=2),
+        },
+        {
+            "case_id": CASE_ID,
+            "digest_key": key_a,
+            "fingerprint": "a" * 64,
+            "tags_version": "case-tags-v1",
+            "digest": {"tags": ["标记A"]},
+            "created_at": START,
+        },
+    ]
+    db.analyses = [
+        {
+            "case_id": CASE_ID,
+            "id": "22222222-2222-4222-8222-222222222222",
+            "status": "completed",
+            "fingerprint": "a" * 64,
+            "result": {"driver": "leverage"},
+            "created_at": START,
+        }
+    ]
+    item = client.get("/api/library/cases").json()[0]
+    assert item["rule_tags"] == ["标记A"]
+    assert item["analysis_status"] == "completed"
+    assert item["driver"] == "leverage"
+    assert item["tags"] == ["用户"]
+    db.digest_rows = [
+        {
+            "case_id": CASE_ID,
+            "digest_key": None,
+            "fingerprint": "c" * 64,
+            "tags_version": "case-tags-v1",
+            "digest": {"tags": ["旧摘要"]},
+            "created_at": START,
+        }
+    ]
+    db.analyses = []
+    legacy = client.get("/api/library/cases").json()[0]
+    assert legacy["rule_tags"] == ["旧摘要"]
+    assert legacy["analysis_status"] == "none"
 
 
 def test_list_item_marks_a_different_fingerprint_or_tag_version_stale():

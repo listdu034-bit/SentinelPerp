@@ -15,6 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from backend.api.dependencies import get_db
 from backend.config.settings import Settings, get_settings
 from backend.library.analysis import ensure_digest, select_analysis, tags_match
+from backend.library.digest import digest_key
 
 log = logging.getLogger(__name__)
 
@@ -226,30 +227,20 @@ def output(row):
     return result
 
 
-LIST_SQL = """
-SELECT c.*,
-       d.fingerprint AS digest_fingerprint,
-       d.tags_version AS digest_tags_version,
-       d.digest AS digest_json,
-       a.status AS analysis_row_status,
-       a.fingerprint AS analysis_fingerprint,
-       a.result AS analysis_result
-FROM library_cases c
-LEFT JOIN LATERAL (
-    SELECT fingerprint, tags_version, digest
-    FROM library_case_digests
-    WHERE case_id = c.id
-    ORDER BY created_at DESC
-    LIMIT 1
-) d ON TRUE
-LEFT JOIN LATERAL (
-    SELECT status, fingerprint, result
-    FROM library_case_analyses
-    WHERE case_id = c.id
-    ORDER BY created_at DESC, id DESC
-    LIMIT 1
-) a ON TRUE
-ORDER BY c.created_at DESC, c.id DESC
+CASES_SQL = """
+SELECT * FROM library_cases
+ORDER BY created_at DESC, id DESC
+"""
+DIGESTS_SQL = """
+SELECT case_id,digest_key,fingerprint,tags_version,digest,created_at
+FROM library_case_digests
+ORDER BY created_at DESC
+"""
+LIST_ANALYSES_SQL = """
+SELECT DISTINCT ON (case_id)
+    case_id,status,fingerprint,result,created_at,id
+FROM library_case_analyses
+ORDER BY case_id,created_at DESC,id DESC
 """
 ANALYSIS_SQL = """
 SELECT * FROM library_case_analyses
@@ -273,6 +264,52 @@ def rule_labels(digest):
         elif isinstance(tag, dict) and tag.get("tag"):
             labels.append(tag["tag"])
     return labels
+
+
+def choose_digest(case, rows):
+    """Digest for the current markers, not whichever row was written last."""
+    key = digest_key(case)
+    ordered = sorted(rows, key=lambda row: row["created_at"], reverse=True)
+    for row in ordered:
+        if row.get("digest_key") == key:
+            return row
+    if any(row.get("digest_key") for row in ordered):
+        return None
+    return ordered[0] if ordered else None
+
+
+def choose_analysis(rows):
+    if not rows:
+        return None
+    return max(rows, key=lambda row: (row["created_at"], str(row["id"])))
+
+
+def _by_case(rows):
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["case_id"], []).append(row)
+    return grouped
+
+
+def _with_judgement(case, digest_row, analysis_row):
+    data = dict(case)
+    data["digest_fingerprint"] = (
+        None if digest_row is None else digest_row["fingerprint"]
+    )
+    data["digest_tags_version"] = (
+        None if digest_row is None else digest_row["tags_version"]
+    )
+    data["digest_json"] = None if digest_row is None else digest_row["digest"]
+    data["analysis_row_status"] = (
+        None if analysis_row is None else analysis_row["status"]
+    )
+    data["analysis_fingerprint"] = (
+        None if analysis_row is None else analysis_row["fingerprint"]
+    )
+    data["analysis_result"] = (
+        None if analysis_row is None else analysis_row["result"]
+    )
+    return data
 
 
 def list_item(row):
@@ -496,7 +533,19 @@ async def stored_rows(db, case_id, symbol, columns):
 
 @router.get("/cases")
 async def list_cases(db: DB):
-    return [list_item(row) for row in await db.fetch(LIST_SQL)]
+    cases = await db.fetch(CASES_SQL)
+    digests = _by_case(await db.fetch(DIGESTS_SQL))
+    analyses = _by_case(await db.fetch(LIST_ANALYSES_SQL))
+    return [
+        list_item(
+            _with_judgement(
+                case,
+                choose_digest(case, digests.get(case["id"], ())),
+                choose_analysis(analyses.get(case["id"], ())),
+            )
+        )
+        for case in cases
+    ]
 
 
 @router.get("/cases/{case_id}")
