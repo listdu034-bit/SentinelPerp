@@ -41,6 +41,7 @@ async def cvd_db():
         "feature_invalidations",
         "feature_invalidations_recent",
         "basis_feature_invalidations",
+        "liquidation_feature_invalidations",
         "quality_logs",
         "open_interest",
         "funding_rates",

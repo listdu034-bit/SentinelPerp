@@ -210,6 +210,8 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
             return []
         if "AND NOT is_final" in sql:
             return [{"symbol": symbol, "time": now - timedelta(minutes=7)}]
+        if "FROM liquidation_feature_invalidations" in sql:
+            return []
         if "FROM basis_feature_invalidations" in sql:
             return []
         if "FROM feature_invalidations_recent " in sql:
@@ -225,6 +227,15 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
         execute=AsyncMock(),
         fetchrow=AsyncMock(
             side_effect=[
+                dict(
+                    scanned=0,
+                    deleted=0,
+                    no_feature=0,
+                    not_in_catalog=0,
+                    cursor_time=None,
+                    cursor_symbol=None,
+                ),
+                dict(queue_size=0, oldest_pending_since=None),
                 dict(
                     scanned=0,
                     deleted=0,

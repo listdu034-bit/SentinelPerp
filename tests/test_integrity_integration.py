@@ -31,6 +31,7 @@ async def integrity_db():
         "feature_invalidations",
         "feature_invalidations_recent",
         "feature_cvd_invalidations",
+        "liquidation_feature_invalidations",
     ):
         options = (
             "INCLUDING ALL"

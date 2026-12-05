@@ -34,6 +34,14 @@ from backend.storage.collection_modes import reference_floors
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
 PIPELINE_HOURS_BUDGET_SECONDS = 30
+# Whitelisted exact-minute queues. Each keeps its own cleanup cursor and backlog.
+EXACT_QUEUE_STATE = {
+    "basis_feature_invalidations": ("basis_cleanup_cursor", "basis_backlog"),
+    "liquidation_feature_invalidations": (
+        "liquidation_cleanup_cursor",
+        "liquidation_backlog",
+    ),
+}
 
 
 class M2Runtime:
@@ -61,6 +69,8 @@ class M2Runtime:
         self.startup_end = None
         self.basis_cleanup_cursor = None
         self.basis_backlog = {}
+        self.liquidation_cleanup_cursor = None
+        self.liquidation_backlog = {}
         self.mover_failures = 0
 
     async def instruments(self):
@@ -146,33 +156,37 @@ class M2Runtime:
             [floors[s] for s in symbols],
         )
 
-    async def maintain_basis_queue(self, catalog, limit=BASIS_CLEANUP_BATCH):
+    async def maintain_exact_queue(self, table, catalog, limit=BASIS_CLEANUP_BATCH):
         """Rotate over bounded key batches; retention is actual feature existence.
 
         Features retain 60 days, not the raw candles' seven. Do not discard an old
         minute while its feature still exists (including delayed chunk removal).
         """
-        cursor = getattr(self, "basis_cleanup_cursor", None)
+        state = EXACT_QUEUE_STATE.get(table)
+        if state is None:
+            raise ValueError("Unknown exact feature invalidation table")
+        cursor_attr, backlog_attr = state
+        cursor = getattr(self, cursor_attr, None)
         args = [*cursor, limit] if cursor else [limit]
         after = "WHERE (time,symbol)>($1::timestamptz,$2::text) " if cursor else ""
         limit_arg = len(args)
         args.append(list(catalog))
+        catalog_arg = len(args)
         async with self.pool.acquire() as db:
             result = await db.fetchrow(
                 "WITH candidates AS MATERIALIZED ("
-                "SELECT time,symbol FROM basis_feature_invalidations "
+                f"SELECT time,symbol FROM {table} "
                 + after
                 + f"ORDER BY time,symbol LIMIT ${limit_arg} FOR UPDATE SKIP LOCKED), "
                 "reasons AS (SELECT c.time,c.symbol,CASE WHEN NOT EXISTS "
                 "(SELECT 1 FROM market_features_1m f "
                 "WHERE f.time=c.time AND f.symbol=c.symbol) THEN 'no_feature' "
-                f"WHEN cardinality(${len(args)}::text[])>0 "
-                f"AND NOT (q.symbol=ANY(${len(args)}::text[])) "
+                f"WHEN cardinality(${catalog_arg}::text[])>0 "
+                f"AND NOT (q.symbol=ANY(${catalog_arg}::text[])) "
                 "AND q.pending_since < clock_timestamp()-interval '24 hours' "
                 "THEN 'not_in_catalog' END AS reason FROM candidates c "
-                "JOIN basis_feature_invalidations q "
-                "ON q.time=c.time AND q.symbol=c.symbol), "
-                "deleted AS (DELETE FROM basis_feature_invalidations q "
+                f"JOIN {table} q ON q.time=c.time AND q.symbol=c.symbol), "
+                f"deleted AS (DELETE FROM {table} q "
                 "USING reasons r WHERE q.time=r.time AND q.symbol=r.symbol "
                 "AND r.reason IS NOT NULL RETURNING r.reason) "
                 "SELECT (SELECT count(*) FROM candidates) AS scanned,"
@@ -187,24 +201,37 @@ class M2Runtime:
                 "LIMIT 1) AS cursor_symbol",
                 *args,
             )
-            self.basis_cleanup_cursor = (
+            setattr(
+                self,
+                cursor_attr,
                 (result["cursor_time"], result["cursor_symbol"])
                 if result["scanned"]
-                else None
+                else None,
             )
             backlog = await db.fetchrow(
                 "SELECT count(*) AS queue_size,"
                 "min(pending_since) AS oldest_pending_since "
-                "FROM basis_feature_invalidations"
+                f"FROM {table}"
             )
-        self.basis_backlog = {
+        value = {
             **dict(backlog),
             "cleanup_scanned": result["scanned"],
             "cleanup_deleted": result["deleted"],
             "no_feature": result["no_feature"],
             "not_in_catalog": result["not_in_catalog"],
         }
-        return self.basis_backlog
+        setattr(self, backlog_attr, value)
+        return value
+
+    async def maintain_basis_queue(self, catalog, limit=BASIS_CLEANUP_BATCH):
+        return await self.maintain_exact_queue(
+            "basis_feature_invalidations", catalog, limit
+        )
+
+    async def maintain_liquidation_queue(self, catalog, limit=BASIS_CLEANUP_BATCH):
+        return await self.maintain_exact_queue(
+            "liquidation_feature_invalidations", catalog, limit
+        )
 
     async def _refresh_cvd_queue(self, catalog, stats):
         """Drain newest UTC days first; diagnostics share the processing budget."""
@@ -291,6 +318,7 @@ class M2Runtime:
         completed = set()
         scheduled = 0
         dirty_rows = dict(recent=0, history=0)
+        liquidation_dirty_rows = 0
         exhausted = False
         cvd_stats = dict(
             markers=0,
@@ -302,7 +330,7 @@ class M2Runtime:
         )
 
         async def calculate():
-            nonlocal scheduled
+            nonlocal scheduled, liquidation_dirty_rows
             now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
             end = now - timedelta(
                 minutes=1
@@ -315,6 +343,7 @@ class M2Runtime:
             async with self.pool.acquire() as modes_db:
                 self.calculator.collection_modes = await modes_db.fetch(MODES_QUERY)
             await self.maintain_basis_queue(catalog)
+            await self.maintain_liquidation_queue(catalog)
             if not catalog:
                 return
             await self._refresh_cvd_queue(catalog, cvd_stats)
@@ -414,6 +443,18 @@ class M2Runtime:
                         cap - len(work),
                     )
                     add(basis_dirty)
+                liquidation_dirty = []
+                if len(work) < cap:
+                    liquidation_dirty = await db.fetch(
+                        "SELECT time,symbol,generation "
+                        "FROM liquidation_feature_invalidations "
+                        "WHERE symbol=ANY($1::text[]) ORDER BY time,symbol LIMIT $2",
+                        list(catalog),
+                        cap - len(work),
+                    )
+                    before = len(work)
+                    add(liquidation_dirty)
+                    liquidation_dirty_rows += len(work) - before
                 await add_dirty(db, "feature_invalidations_recent", "recent")
                 # Startup history uses small slices and a separate quota. Advance
                 # only after all selected holes commit; an incomplete slice is
@@ -477,6 +518,15 @@ class M2Runtime:
                                     row["symbol"],
                                     row["generation"],
                                 )
+                        for row in liquidation_dirty:
+                            if (row["symbol"], row["time"]) in completed:
+                                await db.execute(
+                                    "DELETE FROM liquidation_feature_invalidations "
+                                    "WHERE time=$1 AND symbol=$2 AND generation=$3",
+                                    row["time"],
+                                    row["symbol"],
+                                    row["generation"],
+                                )
                         for table, row, stop, required in chunks:
                             for symbol, minute in sorted(
                                 required, key=lambda item: item[1]
@@ -506,7 +556,11 @@ class M2Runtime:
                 "dirty_recent_rows=%d dirty_history_rows=%d "
                 "basis_queue_size=%s basis_oldest_pending_since=%s "
                 "basis_cleanup_deleted=%s basis_cleanup_no_feature=%s "
-                "basis_cleanup_not_in_catalog=%s cvd_markers=%d cvd_rows=%d "
+                "basis_cleanup_not_in_catalog=%s "
+                "liquidation_dirty_rows=%d liquidation_queue_size=%s "
+                "liquidation_oldest_pending_since=%s "
+                "liquidation_cleanup_deleted=%s liquidation_cleanup_no_feature=%s "
+                "liquidation_cleanup_not_in_catalog=%s cvd_markers=%d cvd_rows=%d "
                 "cvd_duration_seconds=%.3f cvd_remaining=%s "
                 "cvd_oldest_day=%s cvd_newest_day_remaining=%s",
                 monotonic() - began,
@@ -521,6 +575,12 @@ class M2Runtime:
                 getattr(self, "basis_backlog", {}).get("cleanup_deleted"),
                 getattr(self, "basis_backlog", {}).get("no_feature"),
                 getattr(self, "basis_backlog", {}).get("not_in_catalog"),
+                liquidation_dirty_rows,
+                getattr(self, "liquidation_backlog", {}).get("queue_size"),
+                getattr(self, "liquidation_backlog", {}).get("oldest_pending_since"),
+                getattr(self, "liquidation_backlog", {}).get("cleanup_deleted"),
+                getattr(self, "liquidation_backlog", {}).get("no_feature"),
+                getattr(self, "liquidation_backlog", {}).get("not_in_catalog"),
                 cvd_stats["markers"],
                 cvd_stats["rows"],
                 cvd_stats["seconds"],

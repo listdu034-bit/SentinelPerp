@@ -124,6 +124,7 @@ async def tick_fixture(cap, fail=None):
     runtime.startup_end = history + MINUTE
     runtime.instruments = AsyncMock(return_value={SYMBOL: 1})
     runtime.maintain_basis_queue = AsyncMock()
+    runtime.maintain_liquidation_queue = AsyncMock()
     runtime._refresh_cvd_queue = AsyncMock()
     runtime.floors = SimpleNamespace(
         load=AsyncMock(return_value={}), observe=lambda *args: None
