@@ -38,6 +38,41 @@ PROMPT = ChatPromptTemplate.from_messages(
 )
 
 
+def _message_text(message):
+    content = message.content
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text") or ""))
+        return "".join(parts)
+    return "" if content is None else str(content)
+
+
+async def json_mode_text(config, prompt, inputs, timeout, *, deepseek=False):
+    """Return json_mode assistant text. The caller validates it."""
+    options = {"temperature": 0}
+    if deepseek:
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        model = ChatOpenAI(
+            model=config.model,
+            api_key=config.api_key.get_secret_value(),
+            base_url=config.base_url,
+            timeout=timeout,
+            max_retries=2,
+            http_async_client=client,
+            **options,
+        )
+        bound = model.bind(response_format={"type": "json_object"})
+        message = await (prompt | bound).ainvoke(inputs)
+    return _message_text(message)
+
+
 async def structured_chat(
     config,
     prompt,
@@ -81,17 +116,7 @@ async def deepseek_analysis(config, inputs, timeout):
     )
 
 
-async def claude_structured(
-    config,
-    prompt,
-    inputs,
-    schema,
-    timeout,
-    *,
-    tool_name="analysis_result",
-    description="Return structured market analysis",
-    temperature=None,
-):
+def _claude_body(config, prompt, inputs, schema, tool_name, description, temperature):
     messages = prompt.format_messages(**inputs)
     body = {
         "model": config.model,
@@ -109,6 +134,10 @@ async def claude_structured(
     }
     if temperature is not None:
         body["temperature"] = temperature
+    return body
+
+
+async def _claude_post(config, body, timeout):
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
             config.base_url + "/v1/messages",
@@ -119,10 +148,59 @@ async def claude_structured(
             json=body,
         )
         response.raise_for_status()
-        for block in response.json()["content"]:
-            if block.get("type") == "tool_use" and block.get("name") == tool_name:
-                return schema.model_validate(block["input"])
+        return response.json()
+
+
+def _claude_tool_input(payload, tool_name):
+    for block in payload["content"]:
+        if block.get("type") == "tool_use" and block.get("name") == tool_name:
+            return block.get("input")
+    return None
+
+
+async def claude_tool_input(
+    config,
+    prompt,
+    inputs,
+    schema,
+    timeout,
+    *,
+    tool_name="analysis_result",
+    description="Return structured market analysis",
+    temperature=None,
+):
+    """Return the raw tool input. The caller validates it."""
+    body = _claude_body(
+        config, prompt, inputs, schema, tool_name, description, temperature
+    )
+    raw = _claude_tool_input(await _claude_post(config, body, timeout), tool_name)
+    if raw is None:
         raise ValueError("Claude returned no structured analysis")
+    return raw
+
+
+async def claude_structured(
+    config,
+    prompt,
+    inputs,
+    schema,
+    timeout,
+    *,
+    tool_name="analysis_result",
+    description="Return structured market analysis",
+    temperature=None,
+):
+    raw = await claude_tool_input(
+        config,
+        prompt,
+        inputs,
+        schema,
+        timeout,
+        tool_name=tool_name,
+        description=description,
+        temperature=temperature,
+    )
+    return schema.model_validate(raw)
 
 
 async def claude_analysis(config, inputs, timeout):

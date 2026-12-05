@@ -4,14 +4,17 @@ import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import httpx
 import pytest
 from langchain_core.exceptions import OutputParserException
+from langchain_core.runnables import RunnableLambda
 from pydantic import SecretStr, ValidationError
 
 from backend.analysis import explain
+from backend.analysis import service as ai_service
 from backend.library import analysis
 
 START = datetime(2026, 11, 28, 14, tzinfo=timezone.utc)
@@ -340,10 +343,52 @@ def test_schema_rejects_unknown_driver_length_and_extra_fields():
 def test_evidence_ids_must_exist_and_be_non_null():
     parsed = analysis.CaseNarrative.model_validate(narrative())
     analysis.check_evidence(parsed, {"rise.price"})
-    with pytest.raises(analysis.EvidenceError):
+    with pytest.raises(analysis.EvidenceError) as missing:
         analysis.check_evidence(parsed, set())
-    with pytest.raises(analysis.EvidenceError):
-        analysis.check_evidence(parsed, {"rise.oi"})
+    assert missing.value.ids == ("rise.price",)
+    assert (
+        analysis.retry_text(missing.value) == "引用了不存在或没有数值的指标：rise.price"
+    )
+    with pytest.raises(analysis.EvidenceError) as other:
+        analysis.check_evidence(
+            analysis.CaseNarrative.model_validate(
+                narrative(driver_evidence=["missing.metric", "also.null"])
+            ),
+            {"rise.price"},
+        )
+    assert other.value.ids == ("missing.metric", "also.null")
+    assert "missing.metric" in analysis.retry_text(other.value)
+    assert "also.null" in analysis.retry_text(other.value)
+
+
+def test_parse_splits_invalid_json_fenced_json_and_schema_length():
+    with pytest.raises(analysis.InvalidJson):
+        analysis.parse_narrative("not json")
+    assert analysis._kind(analysis.InvalidJson("invalid json")) == "invalid_json"
+    with pytest.raises(analysis.InvalidJson):
+        analysis.parse_narrative("```json\nnot json\n```")
+    fenced = "```json\n" + json.dumps(narrative(), ensure_ascii=False) + "\n```"
+    assert analysis.parse_narrative(fenced).summary == narrative()["summary"]
+    single = "```json " + json.dumps(narrative()) + " ```"
+    assert analysis.parse_narrative(single).driver == "leverage"
+    raw = json.dumps(narrative(summary="字" * 163), ensure_ascii=False)
+    with pytest.raises(ValidationError) as caught:
+        analysis.parse_narrative(raw)
+    assert analysis._kind(caught.value) == "schema"
+    assert (
+        analysis.retry_text(caught.value)
+        == "summary 为 163 字，超过上限 160 字，请缩短"
+    )
+    both = narrative(
+        summary="字" * 163,
+        signals=[{"text": "多" * 161, "evidence": ["rise.price"]}],
+    )
+    with pytest.raises(ValidationError) as many:
+        analysis.CaseNarrative.model_validate(both)
+    text = analysis.retry_text(many.value)
+    assert "summary 为 163 字，超过上限 160 字，请缩短" in text
+    assert "signals.0.text 为 161 字，超过上限 160 字，请缩短" in text
+    assert analysis.failure_fields(many.value) == ["summary", "signals.0.text"]
 
 
 def test_select_analysis_prefers_the_current_fingerprint():
@@ -387,41 +432,118 @@ def test_lease_statements_reuse_the_explanation_text():
     assert analysis.PROMPT_VERSION == "case-v2"
 
 
-@pytest.mark.parametrize(
-    ("provider", "method"),
-    [("deepseek", "json_mode"), ("openai", None), ("claude", None)],
-)
-async def test_generate_routes_each_provider(monkeypatch, provider, method):
+@pytest.mark.parametrize("provider", ["deepseek", "openai", "claude"])
+async def test_generate_routes_each_provider(monkeypatch, provider):
     seen = {}
 
-    async def chat(config, prompt, inputs, schema, timeout, **kwargs):
-        del config, inputs, schema, timeout
+    async def chat(config, prompt, inputs, timeout, **kwargs):
+        del config, inputs, timeout
         seen["prompt"] = prompt
-        seen["method"] = kwargs.get("method")
         seen["deepseek"] = kwargs.get("deepseek")
-        return narrative()
+        return json.dumps(narrative())
 
     async def claude(config, prompt, inputs, schema, timeout, **kwargs):
-        del config, inputs, schema, timeout, prompt
+        del config, inputs, timeout, prompt
         seen["tool"] = kwargs["tool_name"]
+        seen["schema"] = schema
         return narrative()
 
-    monkeypatch.setattr(analysis, "structured_chat", chat)
-    monkeypatch.setattr(analysis, "claude_structured", claude)
+    monkeypatch.setattr(analysis, "json_mode_text", chat)
+    monkeypatch.setattr(analysis, "claude_tool_input", claude)
     config = settings(provider).ai_config()
-    await analysis.generate(config, {"symbol": "ALLO-USDT-SWAP"}, 10)
+    raw = await analysis.generate(config, {"symbol": "ALLO-USDT-SWAP"}, 10)
     if provider == "claude":
         assert seen["tool"] == "case_narrative"
+        assert seen["schema"] is analysis.CaseNarrative
+        assert raw["summary"] == narrative()["summary"]
     else:
-        assert seen["method"] == method
         assert seen["deepseek"] is (provider == "deepseek")
-        assert seen["prompt"] is (
-            analysis.DEEPSEEK_PROMPT if provider == "deepseek" else analysis.PROMPT
-        )
+        assert seen["prompt"] is analysis.DEEPSEEK_PROMPT
+        assert json.loads(raw)["driver"] == "leverage"
     assert "事后回看" in analysis.SYSTEM
     assert "不提供交易建议" in analysis.SYSTEM
     with pytest.raises(ValueError):
         await analysis.generate(SimpleNamespace(provider="local", model="x"), {}, 10)
+
+
+async def test_json_mode_returns_raw_content_without_a_parser(monkeypatch):
+    seen = {}
+
+    async def invoke(prompt):
+        seen["prompt"] = prompt
+        return SimpleNamespace(content='{"summary":"x"}')
+
+    model = Mock()
+    model.bind.return_value = RunnableLambda(invoke)
+    constructor = Mock(return_value=model)
+    monkeypatch.setattr(ai_service, "ChatOpenAI", constructor)
+    original = httpx.AsyncClient
+
+    def forbidden(request):
+        raise AssertionError("No provider HTTP request is permitted in this test")
+
+    def client(**kwargs):
+        return original(transport=httpx.MockTransport(forbidden), **kwargs)
+
+    monkeypatch.setattr(ai_service.httpx, "AsyncClient", client)
+    config = settings("deepseek").ai_config()
+    text = await ai_service.json_mode_text(
+        config, analysis.DEEPSEEK_PROMPT, {"digest": "{}"}, 9, deepseek=True
+    )
+    assert text == '{"summary":"x"}'
+    model.bind.assert_called_once_with(response_format={"type": "json_object"})
+    model.with_structured_output.assert_not_called()
+    kwargs = constructor.call_args.kwargs
+    assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert kwargs["temperature"] == 0
+    assert kwargs["api_key"] == "fake-key"
+    assert kwargs["http_async_client"].is_closed
+    openai = settings("openai").ai_config()
+    model.bind.reset_mock()
+    await ai_service.json_mode_text(
+        openai, analysis.PROMPT, {"digest": "{}"}, 9, deepseek=False
+    )
+    model.bind.assert_called_once_with(response_format={"type": "json_object"})
+    assert "extra_body" not in constructor.call_args.kwargs
+
+
+async def test_claude_tool_input_is_returned_unvalidated(monkeypatch):
+    too_long = "字" * 163
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["tool_choice"] == {"type": "tool", "name": "case_narrative"}
+        assert "不超过 160 字" in body["system"]
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "case_narrative",
+                        "input": {"summary": too_long},
+                    }
+                ]
+            },
+        )
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(
+        ai_service.httpx,
+        "AsyncClient",
+        lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    raw = await ai_service.claude_tool_input(
+        settings("claude").ai_config(),
+        analysis.PROMPT,
+        {"digest": "{}"},
+        analysis.CaseNarrative,
+        5,
+        tool_name="case_narrative",
+        description="用给定数字写周期解读，不提供交易建议",
+        temperature=0,
+    )
+    assert raw == {"summary": too_long}
 
 
 async def test_marker_save_computes_once_off_the_loop(monkeypatch):
@@ -512,7 +634,7 @@ async def test_failed_and_expired_rows_rerun_but_a_live_lease_does_not():
     await owner.close()
 
 
-async def test_bad_evidence_is_retried_once_then_stored():
+async def test_bad_evidence_is_retried_once_then_stored(caplog):
     bad = narrative(driver_evidence=["missing.metric"])
     pool = MemoryPool()
     gen = AsyncMock(side_effect=[bad, narrative()])
@@ -522,7 +644,7 @@ async def test_bad_evidence_is_retried_once_then_stored():
     assert gen.await_count == 2
     first, second = (call.args[1] for call in gen.await_args_list)
     assert "retry_error" not in first and "usable_ids" not in first
-    assert second["retry_error"] == analysis.ERROR_TEXT["invalid_evidence"]
+    assert second["retry_error"] == "引用了不存在或没有数值的指标：missing.metric"
     assert only_row(pool)["status"] == "completed"
     gen.side_effect = [bad, bad]
     stored = only_row(pool)
@@ -533,9 +655,9 @@ async def test_bad_evidence_is_retried_once_then_stored():
     assert gen.await_count == 4
     assert failed["status"] == "failed"
     assert failed["error_kind"] == "invalid_evidence"
-    assert failed["error"] == analysis.ERROR_TEXT["invalid_evidence"]
+    assert failed["error"] == "引用了不存在或没有数值的指标：missing.metric"
     assert failed["result"] is None
-    assert "missing.metric" not in failed["error"]
+    assert "exc_type=EvidenceError" in caplog.text
     await owner.close()
 
 
@@ -544,6 +666,8 @@ async def test_bad_evidence_is_retried_once_then_stored():
     [
         ({"driver": "nope"}, "schema"),
         (OutputParserException(SECRET), "invalid_json"),
+        ("not json", "invalid_json"),
+        ("```json\nstill not\n```", "invalid_json"),
     ],
 )
 async def test_schema_and_json_errors_retry_then_fail(output, kind, caplog):
@@ -556,9 +680,52 @@ async def test_schema_and_json_errors_retry_then_fail(output, kind, caplog):
     assert gen.await_count == 2
     assert failed["status"] == "failed" and failed["result"] is None
     assert failed["error_kind"] == kind
-    assert failed["error"] == analysis.ERROR_TEXT[kind]
     assert SECRET not in caplog.text
     assert SECRET not in failed["error"]
+    if kind == "schema":
+        assert "driver 的取值不在允许范围内" in failed["error"]
+        assert "fields=summary,driver," in caplog.text
+        assert "exc_type=ValidationError" in caplog.text
+    else:
+        assert failed["error"] == "模型返回的不是有效 JSON，请只输出一个 JSON 对象。"
+        name = (
+            "OutputParserException"
+            if isinstance(output, OutputParserException)
+            else "InvalidJson"
+        )
+        assert f"exc_type={name}" in caplog.text
+        assert "fields=-" in caplog.text
+    assert "case_analysis_retry" in caplog.text
+    assert "case_analysis_failed" in caplog.text
+    await owner.close()
+
+
+async def test_long_summary_retries_with_the_limit_then_succeeds(caplog):
+    long = json.dumps(narrative(summary="字" * 163), ensure_ascii=False)
+    good = "```json\n" + json.dumps(narrative(), ensure_ascii=False) + "\n```"
+    pool = MemoryPool()
+    gen = AsyncMock(side_effect=[long, good])
+    owner = service(pool, gen)
+    await owner.request(CASE_ID)
+    await drain(owner)
+    assert gen.await_count == 2
+    first, second = (call.args[1] for call in gen.await_args_list)
+    assert "retry_error" not in first
+    assert second["retry_error"] == "summary 为 163 字，超过上限 160 字，请缩短"
+    assert only_row(pool)["status"] == "completed"
+    assert "fields=summary" in caplog.text
+    assert "error_kind=schema" in caplog.text
+    assert "exc_type=ValidationError" in caplog.text
+    gen.side_effect = [long, long]
+    stored = only_row(pool)
+    stored.update(status="failed", live_lease=False, result=None)
+    await owner.request(CASE_ID)
+    await drain(owner)
+    failed = only_row(pool)
+    assert failed["error_kind"] == "schema"
+    assert failed["error"] == "summary 为 163 字，超过上限 160 字，请缩短"
+    assert "case_analysis_failed" in caplog.text
+    assert "fields=summary" in caplog.text
     await owner.close()
 
 

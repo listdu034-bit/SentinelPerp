@@ -15,7 +15,7 @@ from backend.analysis.explain import CLAIM as EXPLANATION_CLAIM
 from backend.analysis.explain import RECOVER as EXPLANATION_RECOVER
 from backend.analysis.explain import decoded, lease_seconds, statement_for
 from backend.analysis.rules import StrictModel
-from backend.analysis.service import claude_structured, structured_chat
+from backend.analysis.service import claude_tool_input, json_mode_text
 from backend.analysis.snapshot import canonical
 from backend.library.digest import (
     compute_case_digest,
@@ -139,6 +139,25 @@ WHERE id=$1 AND owner_id=$5
 class EvidenceError(Exception):
     """The narrative cited a metric id that is missing or null."""
 
+    def __init__(self, ids=()):
+        self.ids = tuple(ids)
+        super().__init__("invalid evidence")
+
+
+class InvalidJson(ValueError):
+    """The model text was not JSON."""
+
+
+class CaseFailure(Exception):
+    """A parsed-output failure whose stored text is safe to show."""
+
+    def __init__(self, kind, text, exc_type, fields):
+        super().__init__(kind)
+        self.kind = kind
+        self.text = text
+        self.exc_type = exc_type
+        self.fields = tuple(fields)
+
 
 class Signal(StrictModel):
     text: Text160
@@ -170,8 +189,101 @@ def check_evidence(narrative, usable):
     cited = list(narrative.driver_evidence)
     for signal in narrative.signals:
         cited.extend(signal.evidence)
-    if any(item not in usable for item in cited):
-        raise EvidenceError
+    unknown = []
+    for item in cited:
+        if item not in usable and item not in unknown:
+            unknown.append(item)
+    if unknown:
+        raise EvidenceError(unknown)
+
+
+def strip_json_fence(text):
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    rest = stripped[3:].lstrip()
+    if rest[:4].lower() == "json":
+        rest = rest[4:]
+    rest = rest.strip()
+    if rest.endswith("```"):
+        rest = rest[:-3].strip()
+    return rest
+
+
+def parse_narrative(raw):
+    """Validate model text or a Claude tool input. JSON errors stay distinct."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(strip_json_fence(raw))
+        except json.JSONDecodeError as exc:
+            raise InvalidJson("invalid json") from exc
+    return CaseNarrative.model_validate(raw)
+
+
+def _field_path(loc):
+    if not loc:
+        return "结果"
+    return ".".join(str(part) for part in loc)
+
+
+def schema_retry_text(exc):
+    parts = []
+    for err in exc.errors():
+        path = _field_path(err.get("loc") or ())
+        kind = err.get("type")
+        ctx = err.get("ctx") or {}
+        raw = err.get("input")
+        if kind == "string_too_long" and isinstance(raw, str):
+            parts.append(
+                f"{path} 为 {len(raw)} 字，超过上限 {ctx.get('max_length')} 字，请缩短"
+            )
+        elif kind == "string_too_short" and isinstance(raw, str):
+            parts.append(
+                f"{path} 为 {len(raw)} 字，低于下限 {ctx.get('min_length')} 字，请补全"
+            )
+        elif kind == "too_long":
+            parts.append(
+                f"{path} 有 {ctx.get('actual_length')} 项，"
+                f"超过上限 {ctx.get('max_length')} 项，请减少"
+            )
+        elif kind == "too_short":
+            parts.append(
+                f"{path} 有 {ctx.get('actual_length')} 项，"
+                f"低于下限 {ctx.get('min_length')} 项，请补全"
+            )
+        elif kind == "missing":
+            parts.append(f"缺少 {path}")
+        elif kind == "literal_error":
+            parts.append(f"{path} 的取值不在允许范围内")
+        elif kind == "extra_forbidden":
+            parts.append(f"出现了不允许的字段 {path}")
+        else:
+            parts.append(f"{path} 不符合要求")
+    return "；".join(parts) if parts else ERROR_TEXT["schema"]
+
+
+def retry_text(exc):
+    if isinstance(exc, EvidenceError):
+        ids = "、".join(exc.ids) if exc.ids else "未知指标"
+        return f"引用了不存在或没有数值的指标：{ids}"
+    if isinstance(exc, ValidationError):
+        return schema_retry_text(exc)
+    if isinstance(exc, (InvalidJson, OutputParserException, json.JSONDecodeError)):
+        return "模型返回的不是有效 JSON，请只输出一个 JSON 对象。"
+    return ERROR_TEXT[_kind(exc)]
+
+
+def failure_fields(exc):
+    if isinstance(exc, ValidationError):
+        paths = []
+        for err in exc.errors():
+            loc = err.get("loc") or ()
+            if loc:
+                paths.append(_field_path(loc))
+        return paths
+    if isinstance(exc, CaseFailure):
+        return list(exc.fields)
+    return []
 
 
 def public_view(row, *, cached=False, stale=False):
@@ -253,7 +365,7 @@ async def load_case(pool, case_id):
 async def generate(config, payload, timeout):
     inputs = {"digest": canonical(payload)}
     if config.provider == "claude":
-        return await claude_structured(
+        return await claude_tool_input(
             config,
             PROMPT,
             inputs,
@@ -265,15 +377,13 @@ async def generate(config, payload, timeout):
         )
     if config.provider not in {"openai", "deepseek"}:
         raise ValueError("Unsupported provider")
-    return await structured_chat(
+    # json_mode needs the key list. Claude keeps the tool prompt.
+    return await json_mode_text(
         config,
-        DEEPSEEK_PROMPT if config.provider == "deepseek" else PROMPT,
+        DEEPSEEK_PROMPT,
         inputs,
-        CaseNarrative,
         timeout,
-        temperature=0,
         deepseek=config.provider == "deepseek",
-        method="json_mode" if config.provider == "deepseek" else None,
     )
 
 
@@ -385,19 +495,52 @@ class CaseAnalysisService:
                 await self._complete(task_id, narrative, _elapsed(started))
         except asyncio.CancelledError:
             if claimed:
-                self._log(provider, model, started, "provider_error", case_id)
+                self._log(
+                    provider,
+                    model,
+                    started,
+                    "provider_error",
+                    case_id,
+                    exc_type="CancelledError",
+                )
                 await self._fail(
                     task_id, "provider_error", _elapsed(started), CANCELLED_TEXT
                 )
             raise
         except TimeoutError:
             if claimed:
-                self._log(provider, model, started, "timeout", case_id)
+                self._log(
+                    provider,
+                    model,
+                    started,
+                    "timeout",
+                    case_id,
+                    exc_type="TimeoutError",
+                )
                 await self._fail(task_id, "timeout", _elapsed(started))
+        except CaseFailure as exc:
+            if claimed:
+                self._log(
+                    provider,
+                    model,
+                    started,
+                    exc.kind,
+                    case_id,
+                    exc_type=exc.exc_type,
+                    fields=exc.fields,
+                )
+                await self._fail(task_id, exc.kind, _elapsed(started), exc.text)
         except Exception as exc:
             if claimed:
                 kind = _kind(exc)
-                self._log(provider, model, started, kind, case_id)
+                self._log(
+                    provider,
+                    model,
+                    started,
+                    kind,
+                    case_id,
+                    exc_type=type(exc).__name__,
+                )
                 await self._fail(task_id, kind, _elapsed(started))
 
     async def _generate(self, row, provider, model):
@@ -419,7 +562,7 @@ class CaseAnalysisService:
                 if retry_error:
                     call = {**payload, "retry_error": retry_error}
                 try:
-                    narrative = CaseNarrative.model_validate(
+                    narrative = parse_narrative(
                         await self.generator(
                             config,
                             call,
@@ -428,29 +571,60 @@ class CaseAnalysisService:
                     )
                     check_evidence(narrative, usable)
                     return narrative
-                except (ValidationError, OutputParserException, EvidenceError) as exc:
+                except (
+                    InvalidJson,
+                    ValidationError,
+                    OutputParserException,
+                    EvidenceError,
+                ) as exc:
                     kind = _kind(exc)
+                    fields = failure_fields(exc)
+                    text = retry_text(exc)
                     log.warning(
                         "case_analysis_retry attempt=%s error_kind=%s "
-                        "provider=%s model=%s",
+                        "provider=%s model=%s exc_type=%s status=%s "
+                        "provider_code=%s fields=%s",
                         attempt,
                         kind,
                         provider,
                         model,
+                        type(exc).__name__,
+                        "-",
+                        "-",
+                        ",".join(fields) if fields else "-",
                     )
                     if attempt == 2:
-                        raise
-                    retry_error = ERROR_TEXT[kind]
+                        raise CaseFailure(
+                            kind, text, type(exc).__name__, fields
+                        ) from None
+                    retry_error = text
 
-    def _log(self, provider, model, started, error_kind, case_id):
+    def _log(
+        self,
+        provider,
+        model,
+        started,
+        error_kind,
+        case_id,
+        *,
+        exc_type,
+        status=None,
+        provider_code=None,
+        fields=(),
+    ):
         log.warning(
             "case_analysis_failed provider=%s model=%s duration_ms=%s "
-            "error_kind=%s case_id=%s",
+            "error_kind=%s case_id=%s exc_type=%s status=%s "
+            "provider_code=%s fields=%s",
             provider,
             model,
             _elapsed(started),
             error_kind,
             case_id,
+            exc_type or "-",
+            "-" if status is None else status,
+            provider_code or "-",
+            ",".join(fields) if fields else "-",
         )
 
     async def _complete(self, task_id, narrative, duration):
@@ -525,9 +699,11 @@ def _elapsed(started):
 
 
 def _kind(exc):
+    if isinstance(exc, CaseFailure):
+        return exc.kind
     if isinstance(exc, ValidationError):
         return "schema"
-    if isinstance(exc, OutputParserException):
+    if isinstance(exc, (InvalidJson, OutputParserException, json.JSONDecodeError)):
         return "invalid_json"
     if isinstance(exc, EvidenceError):
         return "invalid_evidence"
