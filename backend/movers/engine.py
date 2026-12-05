@@ -134,6 +134,20 @@ def open_event(state, symbol):
     return found[0] if found else None
 
 
+def latest_closed_minute(now):
+    """Newest minute the 6-minute close delay can have closed.
+
+    That minute is not final yet. Finality needs another minute, and only
+    after the feature tick has rewritten the row.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must include a timezone")
+    # minute_time rejects seconds. The live clock is not minute-aligned.
+    return now.astimezone(timezone.utc).replace(second=0, microsecond=0) - timedelta(
+        minutes=6
+    )
+
+
 def catch_up_start(processed_through, now):
     """Minute to resume from, and whether a gap longer than 72h was skipped.
 
@@ -141,12 +155,7 @@ def catch_up_start(processed_through, now):
     that the 6-minute final delay allows. A stored watermark older than 72h
     jumps forward instead of replaying the hole.
     """
-    if now.tzinfo is None or now.utcoffset() is None:
-        raise ValueError("now must include a timezone")
-    # minute_time rejects seconds. The live clock is not minute-aligned.
-    latest = now.astimezone(timezone.utc).replace(second=0, microsecond=0) - timedelta(
-        minutes=6
-    )
+    latest = latest_closed_minute(now)
     if processed_through is None:
         return latest, False
     processed = minute_time(processed_through)

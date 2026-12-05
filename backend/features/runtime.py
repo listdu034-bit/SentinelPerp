@@ -659,17 +659,19 @@ class M2Runtime:
         self.analysis.start()
         self.explanations.start()
         if self.settings.m2_scheduler_enabled:
-            for identifier, callback, minutes in [
-                ("features", self.feature_tick, 1),
-                ("movers", self.mover_tick, 1),
-                ("opportunities", self.opportunity_tick, 5),
-                ("integrity", self.integrity_tick, 15),
+            # Movers runs at second 40, after the feature tick at second 10
+            # has rewritten finality. The other jobs stay at second 10.
+            for identifier, callback, minutes, second in [
+                ("features", self.feature_tick, 1, 10),
+                ("movers", self.mover_tick, 1, 40),
+                ("opportunities", self.opportunity_tick, 5, 10),
+                ("integrity", self.integrity_tick, 15, 10),
             ]:
                 self.scheduler.add_job(
                     callback,
                     "cron",
                     minute=f"*/{minutes}",
-                    second=10,
+                    second=second,
                     id=identifier,
                     max_instances=1,
                     coalesce=True,

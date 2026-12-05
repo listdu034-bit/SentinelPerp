@@ -13,6 +13,7 @@ from backend.movers.engine import (
     Event,
     State,
     catch_up_start,
+    latest_closed_minute,
     opening_symbols,
     step,
 )
@@ -21,6 +22,15 @@ from backend.storage.collection_modes import QUERY as MODES_QUERY
 log = logging.getLogger(__name__)
 
 BATCH = 30
+# A non-final row younger than this still belongs to the feature tick.
+# Older than this, the minute is processed anyway so one stuck symbol
+# cannot hold the watermark forever. step() then treats that row as it
+# does today: no trigger and no track, while a due 7-day end still fires.
+SETTLE_AFTER = timedelta(minutes=30)
+UNSETTLED_SQL = (
+    "SELECT DISTINCT time FROM market_features_1m "
+    "WHERE time = ANY($1::timestamptz[]) AND is_final IS NOT TRUE"
+)
 STATE_SQL = "SELECT processed_through FROM mover_engine_state WHERE id"
 OPEN_SQL = (
     "SELECT symbol, opened_at, last_trigger_at, max_change_24h, "
@@ -140,8 +150,34 @@ async def _write(db, state):
         event.persisted = True
 
 
+def _young(minute, now):
+    return now.astimezone(timezone.utc) - minute <= SETTLE_AFTER
+
+
+async def _blocking_minutes(db, minutes, now):
+    """Young minutes that still have a non-final row. Older ones do not block."""
+    if not minutes:
+        return set()
+    rows = await db.fetch(UNSETTLED_SQL, minutes)
+    return {row["time"] for row in rows if _young(row["time"], now)}
+
+
+def _runnable(minutes, blocking):
+    chosen = []
+    for minute in minutes:
+        if minute in blocking:
+            break
+        chosen.append(minute)
+    return chosen
+
+
 async def run_tick(db, now, *, batch=BATCH):
-    """Process up to `batch` eligible minutes and move the watermark forward."""
+    """Process up to `batch` settled minutes and move the watermark forward.
+
+    Settled means no symbol present for that minute still has a non-final
+    row, or the minute is older than 30 minutes. The batch stops before
+    the first unsettled minute and leaves the watermark before it.
+    """
     if batch < 1:
         raise ValueError("batch must be positive")
     if now.tzinfo is None or now.utcoffset() is None:
@@ -163,18 +199,27 @@ async def run_tick(db, now, *, batch=BATCH):
             start.isoformat(),
             resume.isoformat(),
         )
-    latest = now.astimezone(timezone.utc).replace(second=0, microsecond=0) - timedelta(
-        minutes=6
-    )
+    latest = latest_closed_minute(now)
     end = min(latest, start + (batch - 1) * MINUTE)
+    minutes = []
+    cursor = start
+    while cursor <= end:
+        minutes.append(cursor)
+        cursor += MINUTE
+    runnable = _runnable(minutes, await _blocking_minutes(db, minutes, now))
+    if not runnable:
+        log.info(
+            "mover minute %s is not settled; watermark stays at %s",
+            minutes[0].isoformat(),
+            "null" if processed is None else processed.isoformat(),
+        )
+        return {"processed": 0, "jumped": jumped, "through": processed}
     modes = await db.fetch(MODES_QUERY)
     state = State(
         [_event(item) for item in await db.fetch(OPEN_SQL)],
         processed,
     )
-    minute = start
-    count = 0
-    while minute <= end:
+    for minute in runnable:
         pair = await db.fetch(PAIR_SQL, [minute, minute - WINDOW])
         book = Book(_bars(pair))
         needing = opening_symbols(state, minute, book, modes)
@@ -182,8 +227,7 @@ async def run_tick(db, now, *, batch=BATCH):
             history = await db.fetch(HISTORY_SQL, needing, minute - LOOKBACK, minute)
             book.add(_bars(history))
         step(state, minute, book, modes)
-        minute += MINUTE
-        count += 1
+    count = len(runnable)
     await _write(db, state)
     await db.execute(WATERMARK_SQL, state.processed_through)
     log.info(

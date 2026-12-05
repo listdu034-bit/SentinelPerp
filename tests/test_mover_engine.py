@@ -21,6 +21,7 @@ from backend.movers.engine import (
 )
 from backend.movers.live import (
     INSERT_SQL,
+    PAIR_SQL,
     UPDATE_SQL,
     WATERMARK_SQL,
     _write,
@@ -406,6 +407,16 @@ class FakeDB:
             return []
         if "FROM mover_events" in sql:
             return []
+        if "is_final IS NOT TRUE" in sql:
+            wanted = set(args[0])
+            times = sorted(
+                {
+                    row["time"]
+                    for row in self.rows
+                    if row["time"] in wanted and row["is_final"] is not True
+                }
+            )
+            return [{"time": item} for item in times]
         if "time = ANY" in sql:
             wanted = set(args[0])
             return [row for row in self.rows if row["time"] in wanted]
@@ -444,7 +455,10 @@ def feature(when, close, symbol=SOL, high=None, low=None, final=True):
 def test_runtime_registers_its_own_mover_job():
     text = (ROOT / "backend/features/runtime.py").read_text()
     assert '"movers": 420214' in text
-    assert '("movers", self.mover_tick, 1)' in text
+    assert '("movers", self.mover_tick, 1, 40)' in text
+    assert '("features", self.feature_tick, 1, 10)' in text
+    assert '("opportunities", self.opportunity_tick, 5, 10)' in text
+    assert '("integrity", self.integrity_tick, 15, 10)' in text
     assert "statement_timeout = '4s'" in text
     assert "self.mover_failures" in text
     assert "case_id" not in INSERT_SQL
@@ -474,7 +488,7 @@ async def test_tick_opens_once_then_noops_at_the_watermark(caplog):
     assert inserts[0][1][11] == "rising"
     history = [item for item in db.queries if "symbol = ANY" in item[0]]
     assert history[0][1][0] == [SOL]
-    pair = next(item for item in db.queries if "time = ANY" in item[0])
+    pair = next(item for item in db.queries if item[0] == PAIR_SQL)
     assert pair[1][0] == [latest, latest - 1440 * MINUTE]
     caplog.clear()
     second = await run_tick(db, now)
@@ -497,7 +511,7 @@ async def test_tick_caps_a_batch_and_jumps_a_stale_watermark(caplog):
     assert jumped["processed"] == 30
     horizon = latest - timedelta(hours=72)
     assert jumped["through"] == horizon + 29 * MINUTE
-    pair = next(item for item in stale.queries if "time = ANY" in item[0])
+    pair = next(item for item in stale.queries if item[0] == PAIR_SQL)
     assert pair[1][0][0] == horizon
     assert "exceeds 72h" in caplog.text
     missing = FakeDB([], None, missing=True)
@@ -555,6 +569,66 @@ async def test_write_lands_superseded_rows_before_inserts():
     assert recorder.writes[1][0] == INSERT_SQL
     assert new.persisted is True
     assert old.persisted is True
+
+
+async def test_unsettled_minute_waits_then_triggers_once_it_is_final():
+    now = datetime(2026, 12, 5, 15, 7, 3, tzinfo=UTC)
+    latest = datetime(2026, 12, 5, 15, 1, tzinfo=UTC)
+    current = feature(latest, 120, high=130, low=100, final=False)
+    rows = [
+        feature(latest - timedelta(hours=24), 100, low=50),
+        feature(latest - timedelta(minutes=100), 90, low=80, high=95),
+        current,
+    ]
+    db = FakeDB(rows, latest - MINUTE)
+    waiting = await run_tick(db, now)
+    assert waiting == {"processed": 0, "jumped": False, "through": latest - MINUTE}
+    assert db.watermark == latest - MINUTE
+    assert db.writes == []
+
+    current["is_final"] = True
+    opened = await run_tick(db, now)
+    assert opened == {"processed": 1, "jumped": False, "through": latest}
+    inserts = [item for item in db.writes if item[0] == INSERT_SQL]
+    assert len(inserts) == 1
+    assert inserts[0][1][0] == SOL
+    assert inserts[0][1][11] == "rising"
+
+    again = await run_tick(db, now)
+    assert again["processed"] == 0
+    assert [item for item in db.writes if item[0] == INSERT_SQL] == inserts
+
+
+async def test_batch_stops_before_the_first_unsettled_minute():
+    now = datetime(2026, 12, 5, 15, 7, 3, tzinfo=UTC)
+    latest = datetime(2026, 12, 5, 15, 1, tzinfo=UTC)
+    db = FakeDB(
+        [feature(latest, 120, final=False)],
+        latest - timedelta(minutes=3),
+    )
+    result = await run_tick(db, now)
+    assert result["processed"] == 2
+    assert result["through"] == latest - MINUTE
+    assert db.watermark == latest - MINUTE
+
+
+async def test_old_nonfinal_minute_does_not_block_forever():
+    minute = datetime(2026, 12, 5, 14, 0, tzinfo=UTC)
+    rows = [
+        feature(minute - timedelta(hours=24), 100, low=50),
+        feature(minute, 120, high=130, low=80, final=False),
+    ]
+    forced = FakeDB(rows, minute - MINUTE)
+    result = await run_tick(forced, minute + timedelta(minutes=31, seconds=1), batch=1)
+    assert result == {"processed": 1, "jumped": False, "through": minute}
+    assert forced.watermark == minute
+    assert not any(item[0] == INSERT_SQL for item in forced.writes)
+
+    held = FakeDB(rows, minute - MINUTE)
+    waiting = await run_tick(held, minute + timedelta(minutes=30), batch=1)
+    assert waiting["processed"] == 0
+    assert held.watermark == minute - MINUTE
+    assert held.writes == []
 
 
 def test_trigger_tolerance_rejects_a_real_move_under_20_percent():
