@@ -144,7 +144,7 @@ export default function LibraryChart({ series, symbol, points, relative, onMinut
   hourly?: CaseHour[]; phases?: PhaseWindow;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const priceBands = useRef<HTMLDivElement>(null);
+  const priceBands = useRef<HTMLDivElement | null>(null);
   const stripHosts = useRef<(HTMLDivElement | null)[]>([]);
   const stripBandHosts = useRef<(HTMLDivElement | null)[]>([]);
   const line = useRef<LineApi>();

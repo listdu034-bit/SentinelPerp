@@ -405,7 +405,7 @@ it('draws phase shading and the three strips only when hourly rows are passed', 
 });
 
 it('shows phase metrics, the BTC line and the rule that fired', () => {
-  render(<PhaseCompare digest={sampleDigest} phone={false}/>);
+  const view = render(<PhaseCompare digest={sampleDigest} phone={false}/>);
   const table = screen.getByRole('table', { name: '阶段对比' });
   expect(within(table).getByRole('rowheader', { name: '大户多空比 期末' })).toBeTruthy();
   expect(table.textContent).toContain('+28.80%');
@@ -439,13 +439,13 @@ it('shows phase metrics, the BTC line and the rule that fired', () => {
   expect(css).toMatch(/\.lib-chip-warn::before\s*\{[^}]*var\(--sg-warn\)/);
   expect(css).toMatch(/\.lib-up\s*\{[^}]*var\(--sg-up\)/);
   expect(css).toMatch(/\.lib-down\s*\{[^}]*var\(--sg-down\)/);
-  const signed = render(<PhaseCompare digest={withDisplays({
+  view.rerender(<PhaseCompare digest={withDisplays({
     'pre.price': '−5.60%',
     'pre.funding_avg': '−0.0100%',
     'rise.funding_avg': '-0.0200%',
     'fall.funding_avg': '－0.0300%',
   })} phone={false}/>);
-  const signedTable = within(signed.getByRole('table', { name: '阶段对比' }));
+  const signedTable = within(screen.getByRole('table', { name: '阶段对比' }));
   expect(signedTable.getByText('−5.60%').className).toContain('lib-down');
   expect(signedTable.getByText('−0.0100%').className).toContain('lib-down');
   expect(signedTable.getByText('-0.0200%').className).toContain('lib-down');
