@@ -57,6 +57,9 @@ async def db():
         migration = (SCRIPTS / "migrate_case_library.sql").read_text()
         await connection.execute(migration)
         await connection.execute(migration)
+        analysis = (SCRIPTS / "migrate_case_analysis.sql").read_text()
+        await connection.execute(analysis)
+        await connection.execute(analysis)
         yield connection
     finally:
         if connection.is_in_transaction():

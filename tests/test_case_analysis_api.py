@@ -1,0 +1,295 @@
+"""HTTP contracts for the case digest and analysis routes."""
+
+import json
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
+
+from backend.api.auth import current_user
+from backend.api.dependencies import get_db
+from backend.api.main import create_app
+from backend.api.routes import library
+from backend.config.settings import Settings
+
+START = datetime(2026, 11, 28, 14, tzinfo=timezone.utc)
+CASE_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def case_row():
+    return {
+        "id": CASE_ID,
+        "symbol": "ALLO-USDT-SWAP",
+        "window_start": START,
+        "window_end": START + timedelta(hours=24),
+        "bottom_at": START + timedelta(hours=1),
+        "top_at": START + timedelta(hours=3),
+        "end_bottom_at": START + timedelta(hours=5),
+        "title": "ALLO 周期",
+        "tags": ["用户"],
+        "notes": None,
+        "context_symbols": ["BTC-USDT-SWAP"],
+        "summary": json.dumps({"rise_pct": 0.2}),
+        "created_at": START,
+        "updated_at": START,
+    }
+
+
+class DB:
+    def __init__(self):
+        self.case = case_row()
+        self.minutes = []
+        self.analyses = []
+        self.listed = []
+        self.calls = []
+
+    @asynccontextmanager
+    async def transaction(self, **kwargs):
+        self.calls.append(("transaction", kwargs))
+        yield
+
+    async def execute(self, query, *args):
+        self.calls.append((query, args))
+        return "UPDATE 1"
+
+    async def fetchrow(self, query, *args):
+        self.calls.append((query, args))
+        if "library_cases" in query:
+            return self.case
+        return None
+
+    async def fetch(self, query, *args):
+        self.calls.append((query, args))
+        if "library_case_minutes" in query:
+            return self.minutes
+        if "library_case_analyses" in query and "LATERAL" not in query:
+            return self.analyses
+        if "library_case_digests" in query:
+            return self.listed
+        return []
+
+
+def analysis_row(fingerprint, **changes):
+    base = {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "case_id": CASE_ID,
+        "fingerprint": fingerprint,
+        "status": "completed",
+        "prompt_version": "case-v1",
+        "provider": "deepseek",
+        "model": "test-model",
+        "result": {"driver": "leverage", "summary": "旧解读"},
+        "error": None,
+        "error_kind": None,
+        "created_at": START,
+        "duration_ms": 9,
+        "input": {},
+    }
+    base.update(changes)
+    return base
+
+
+@pytest.fixture
+def api():
+    collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+    if collector is not None:
+        REGISTRY.unregister(collector)
+    app = create_app(
+        Settings(_env_file=None, m2_scheduler_enabled=False, api_docs_enabled=True)
+    )
+    app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
+    db = DB()
+
+    async def database():
+        yield db
+
+    app.dependency_overrides[get_db] = database
+    service = SimpleNamespace(
+        configured=lambda: True,
+        persist=AsyncMock(),
+        request=AsyncMock(
+            return_value={"status": "pending", "cached": False, "driver": None}
+        ),
+    )
+    client = TestClient(app)
+    client.app.state.m2 = SimpleNamespace(case_analyses=service)
+    yield client, db, service
+    collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+    if collector is not None:
+        REGISTRY.unregister(collector)
+
+
+def test_new_routes_require_auth_and_a_uuid(api):
+    client, _, _ = api
+    digest = f"/api/library/cases/{CASE_ID}/digest"
+    analysis = f"/api/library/cases/{CASE_ID}/analysis"
+    client.app.dependency_overrides.pop(current_user)
+    for method, path in (
+        ("GET", digest),
+        ("GET", analysis),
+        ("POST", analysis),
+        ("GET", "/api/library/cases"),
+    ):
+        assert client.request(method, path).status_code == 401
+    client.app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
+    assert client.get("/api/library/cases/not-a-uuid/digest").status_code == 422
+    bad = client.post(analysis, params={"force": "maybe"})
+    assert bad.status_code == 422
+    assert "案例请求参数无效" in bad.json()["error"]["message"]
+
+
+def test_digest_is_computed_and_stored_without_calling_the_model(api):
+    client, db, service = api
+    response = client.get(f"/api/library/cases/{CASE_ID}/digest")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body["phases"]) == {"pre", "rise", "fall", "launch", "after"}
+    assert "metrics" in body["phases"]["rise"]
+    assert body["tags"] == []
+    assert body["tags_version"] == "case-tags-v1"
+    assert isinstance(body["hourly"], list) and body["hourly"]
+    assert len(body["fingerprint"]) == 64
+    assert any(query == library.UPSERT_DIGEST for query, _args in db.calls)
+    service.request.assert_not_awaited()
+    service.persist.assert_not_awaited()
+
+
+def test_analysis_read_reports_none_stale_and_current(api):
+    client, db, service = api
+    path = f"/api/library/cases/{CASE_ID}/analysis"
+    empty = client.get(path)
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["analysis"] is None
+    assert empty.json()["configured"] is True
+    fingerprint = empty.json()["fingerprint"]
+    db.analyses = [analysis_row("other-fingerprint")]
+    stale = client.get(path).json()
+    assert stale["analysis"]["stale"] is True
+    assert stale["analysis"]["driver"] == "leverage"
+    assert stale["analysis"]["status"] == "completed"
+    db.analyses = [analysis_row(fingerprint)]
+    current = client.get(path).json()
+    assert current["analysis"]["stale"] is False
+    assert current["fingerprint"] == fingerprint
+    service.configured = lambda: False
+    db.analyses = []
+    unconfigured = client.get(path)
+    assert unconfigured.status_code == 200
+    assert unconfigured.json()["configured"] is False
+    service.request.assert_not_awaited()
+
+
+def test_post_parses_force_and_maps_queue_and_config_errors(api):
+    client, db, service = api
+    path = f"/api/library/cases/{CASE_ID}/analysis"
+    pending = client.post(path)
+    assert pending.status_code == 202
+    assert pending.json()["status"] == "pending"
+    assert service.request.await_args.kwargs["force"] is False
+    service.request.return_value = {
+        "status": "completed",
+        "cached": True,
+        "driver": "leverage",
+    }
+    forced = client.post(path, params={"force": "true"})
+    assert forced.status_code == 200
+    assert service.request.await_args.kwargs["force"] is True
+    explicit = client.post(path, params={"force": "false"})
+    assert explicit.status_code == 200
+    assert service.request.await_args.kwargs["force"] is False
+    service.request.side_effect = OverflowError("full")
+    blocked = client.post(path)
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["message"] == "分析队列已满或正在关闭"
+    service.configured = lambda: False
+    missing = client.post(path)
+    assert missing.status_code == 503
+    assert missing.json()["error"]["message"] == "AI 服务未配置"
+    client.app.state.m2 = SimpleNamespace()
+    service.configured = lambda: True
+    assert client.post(path).status_code == 503
+    db.case = None
+    client.app.state.m2 = SimpleNamespace(case_analyses=service)
+    assert client.post(path).status_code == 404
+
+
+def test_case_list_adds_judgement_and_keeps_user_tags(api):
+    client, db, _service = api
+    db.listed = [
+        {
+            "id": CASE_ID,
+            "summary": "{}",
+            "tags": ["用户"],
+            "digest_json": json.dumps(
+                {"tags": [{"tag": "持仓随涨大增"}, {"tag": "上涨放量"}]}
+            ),
+            "digest_fingerprint": "fp",
+            "digest_tags_version": "case-tags-v1",
+            "analysis_row_status": "running",
+            "analysis_fingerprint": "fp",
+            "analysis_result": None,
+        }
+    ]
+    response = client.get("/api/library/cases")
+    assert response.status_code == 200, response.text
+    item = response.json()[0]
+    assert item["tags"] == ["用户"]
+    assert item["rule_tags"] == ["持仓随涨大增", "上涨放量"]
+    assert item["analysis_status"] == "running"
+    assert item["driver"] is None
+    assert "digest_json" not in item
+
+
+def test_list_item_marks_a_different_fingerprint_or_tag_version_stale():
+    row = {
+        "id": CASE_ID,
+        "summary": "{}",
+        "tags": ["用户"],
+        "digest_json": {"tags": ["起涨前持仓先增"]},
+        "digest_fingerprint": "fp",
+        "digest_tags_version": "case-tags-v1",
+        "analysis_row_status": "completed",
+        "analysis_fingerprint": "old",
+        "analysis_result": {"driver": "unclear"},
+    }
+    stale = library.list_item(row)
+    assert stale["analysis_status"] == "stale"
+    assert stale["driver"] == "unclear"
+    assert stale["rule_tags"] == ["起涨前持仓先增"]
+    assert stale["tags"] == ["用户"]
+    row["analysis_fingerprint"] = "fp"
+    row["digest_tags_version"] = "case-tags-v0"
+    assert library.list_item(row)["analysis_status"] == "stale"
+    row["analysis_row_status"] = None
+    assert library.list_item(row)["analysis_status"] == "none"
+
+
+def _request(service):
+    runtime = SimpleNamespace(case_analyses=service)
+    state = SimpleNamespace(m2=runtime)
+    return SimpleNamespace(app=SimpleNamespace(state=state))
+
+
+async def test_save_hook_persists_without_waiting_for_the_model(caplog):
+    service = SimpleNamespace(
+        persist=AsyncMock(),
+        request=AsyncMock(side_effect=OverflowError("secret-queue")),
+        configured=lambda: True,
+    )
+    await library.remember_case(_request(service), CASE_ID, enqueue=True)
+    service.persist.assert_awaited_once()
+    service.request.assert_awaited_once()
+    assert "secret-queue" not in caplog.text
+    assert "OverflowError" in caplog.text
+    service.configured = lambda: False
+    service.request.reset_mock()
+    await library.remember_case(_request(service), CASE_ID, enqueue=True)
+    service.request.assert_not_awaited()
+    service.configured = lambda: True
+    await library.remember_case(_request(service), CASE_ID, enqueue=False)
+    service.request.assert_not_awaited()
+    await library.remember_case(None, CASE_ID, enqueue=True)

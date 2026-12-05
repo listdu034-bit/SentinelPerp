@@ -1,6 +1,7 @@
 """Permanent, verbatim snapshots of user-marked market cycles."""
 
 import json
+import logging
 import math
 from collections import Counter
 from datetime import timedelta
@@ -8,11 +9,21 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from asyncpg import QueryCanceledError
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from backend.analysis.snapshot import canonical
 from backend.api.dependencies import get_db
 from backend.config.settings import Settings, get_settings
+from backend.library.analysis import (
+    MINUTE_SQL,
+    UPSERT_DIGEST,
+    select_analysis,
+    tags_match,
+)
+from backend.library.digest import compute_case_digest
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/library")
 DB = Annotated[object, Depends(get_db)]
@@ -222,6 +233,149 @@ def output(row):
     return result
 
 
+LIST_SQL = """
+SELECT c.*,
+       d.fingerprint AS digest_fingerprint,
+       d.tags_version AS digest_tags_version,
+       d.digest AS digest_json,
+       a.status AS analysis_row_status,
+       a.fingerprint AS analysis_fingerprint,
+       a.result AS analysis_result
+FROM library_cases c
+LEFT JOIN LATERAL (
+    SELECT fingerprint, tags_version, digest
+    FROM library_case_digests
+    WHERE case_id = c.id
+    ORDER BY created_at DESC
+    LIMIT 1
+) d ON TRUE
+LEFT JOIN LATERAL (
+    SELECT status, fingerprint, result
+    FROM library_case_analyses
+    WHERE case_id = c.id
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+) a ON TRUE
+ORDER BY c.created_at DESC, c.id DESC
+"""
+ANALYSIS_SQL = """
+SELECT * FROM library_case_analyses
+WHERE case_id=$1
+ORDER BY created_at DESC, id DESC
+"""
+
+
+def _json_object(value):
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+def rule_labels(digest):
+    parsed = _json_object(digest) or {}
+    labels = []
+    for tag in parsed.get("tags") or []:
+        if isinstance(tag, str):
+            labels.append(tag)
+        elif isinstance(tag, dict) and tag.get("tag"):
+            labels.append(tag["tag"])
+    return labels
+
+
+def list_item(row):
+    """Case row plus AI status. User tags stay in ``tags``; rules are separate."""
+    data = output(row)
+    digest = data.pop("digest_json", None)
+    fingerprint = data.pop("digest_fingerprint", None)
+    version = data.pop("digest_tags_version", None)
+    status = data.pop("analysis_row_status", None)
+    analysis_fingerprint = data.pop("analysis_fingerprint", None)
+    result = data.pop("analysis_result", None)
+    parsed = _json_object(result) if result is not None else None
+    driver = parsed.get("driver") if isinstance(parsed, dict) else None
+    current = (
+        fingerprint is not None
+        and tags_match(version)
+        and analysis_fingerprint == fingerprint
+    )
+    if status is None:
+        data["analysis_status"] = "none"
+        data["driver"] = None
+    elif current:
+        data["analysis_status"] = status
+        data["driver"] = driver
+    else:
+        data["analysis_status"] = "stale"
+        data["driver"] = driver
+    data["rule_tags"] = rule_labels(digest)
+    return data
+
+
+def case_analyses(request):
+    if request is None:
+        return None
+    runtime = getattr(request.app.state, "m2", None)
+    if runtime is None:
+        return None
+    return getattr(runtime, "case_analyses", None)
+
+
+async def remember_case(request, case_id, *, enqueue):
+    """Store the digest after a committed save. The model is never awaited."""
+    service = case_analyses(request)
+    if service is None:
+        return
+    try:
+        await service.persist(case_id)
+        if enqueue and service.configured():
+            await service.request(case_id)
+    except Exception as exc:
+        log.warning(
+            "case_analysis_save_hook_failed case_id=%s error_type=%s",
+            case_id,
+            type(exc).__name__,
+        )
+
+
+async def load_digest(db, case_id):
+    try:
+        async with db.transaction(isolation="repeatable_read"):
+            await db.execute("SET LOCAL statement_timeout = '8s'")
+            case = await read_case(db, case_id)
+            rows = await db.fetch(MINUTE_SQL, case_id)
+            digest = compute_case_digest(case, rows)
+            await db.execute(
+                UPSERT_DIGEST,
+                case["id"],
+                digest["fingerprint"],
+                digest["tags_version"],
+                canonical(digest),
+            )
+    except QueryCanceledError:
+        raise HTTPException(503, "读取案例摘要超时，请重试。") from None
+    return case, digest
+
+
+async def load_analysis(db, case_id):
+    try:
+        async with db.transaction(isolation="repeatable_read"):
+            await db.execute("SET LOCAL statement_timeout = '8s'")
+            case = await read_case(db, case_id)
+            rows = await db.fetch(MINUTE_SQL, case_id)
+            analyses = await db.fetch(ANALYSIS_SQL, case_id)
+            digest = compute_case_digest(case, rows)
+            await db.execute(
+                UPSERT_DIGEST,
+                case["id"],
+                digest["fingerprint"],
+                digest["tags_version"],
+                canonical(digest),
+            )
+    except QueryCanceledError:
+        raise HTTPException(503, "读取案例摘要超时，请重试。") from None
+    return case, digest, analyses
+
+
 async def read_case(db, case_id, *, lock=False):
     row = await db.fetchrow(
         "SELECT * FROM library_cases WHERE id=$1" + (" FOR UPDATE" if lock else ""),
@@ -276,7 +430,10 @@ async def preview(symbol: str, start: AwareDatetime, end: AwareDatetime, db: DB)
 
 @router.post("/cases", status_code=201)
 async def create_case(
-    body: CaseCreate, db: DB, settings: Annotated[Settings, Depends(get_settings)]
+    body: CaseCreate,
+    db: DB,
+    settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ):
     start, end = body.window_start, body.window_end
     validate_window(start, end)
@@ -346,7 +503,9 @@ async def create_case(
             )
     except QueryCanceledError:
         raise HTTPException(503, "保存案例超时，请重试。") from None
-    return output(row)
+    saved = output(row)
+    await remember_case(request, saved["id"], enqueue=True)
+    return saved
 
 
 async def stored_rows(db, case_id, symbol, columns):
@@ -360,12 +519,7 @@ async def stored_rows(db, case_id, symbol, columns):
 
 @router.get("/cases")
 async def list_cases(db: DB):
-    return [
-        output(row)
-        for row in await db.fetch(
-            "SELECT * FROM library_cases ORDER BY created_at DESC, id DESC"
-        )
-    ]
+    return [list_item(row) for row in await db.fetch(LIST_SQL)]
 
 
 @router.get("/cases/{case_id}")
@@ -389,8 +543,53 @@ async def get_series(case_id: UUID, db: DB):
         }
 
 
+@router.get("/cases/{case_id}/digest")
+async def get_digest(case_id: UUID, db: DB):
+    _case, digest = await load_digest(db, case_id)
+    return digest
+
+
+@router.get("/cases/{case_id}/analysis")
+async def get_analysis(case_id: UUID, db: DB, request: Request):
+    _case, digest, rows = await load_analysis(db, case_id)
+    service = case_analyses(request)
+    return {
+        "fingerprint": digest["fingerprint"],
+        "configured": bool(service and service.configured()),
+        "analysis": select_analysis(
+            digest["fingerprint"],
+            rows,
+            tags_match=tags_match(digest["tags_version"]),
+        ),
+    }
+
+
+@router.post("/cases/{case_id}/analysis")
+async def post_analysis(
+    case_id: UUID,
+    db: DB,
+    request: Request,
+    response: Response,
+    force: bool = False,
+):
+    await read_case(db, case_id)
+    service = case_analyses(request)
+    if service is None or not service.configured():
+        raise HTTPException(503, "AI 服务未配置")
+    try:
+        view = await service.request(case_id, force=force)
+    except OverflowError:
+        raise HTTPException(429, "分析队列已满或正在关闭") from None
+    except RuntimeError:
+        raise HTTPException(503, "AI 服务未配置") from None
+    if view is None:
+        raise HTTPException(404, "案例不存在。")
+    response.status_code = 200 if view.get("cached") else 202
+    return view
+
+
 @router.patch("/cases/{case_id}")
-async def edit_case(case_id: UUID, body: CaseEdit, db: DB):
+async def edit_case(case_id: UUID, body: CaseEdit, db: DB, request: Request = None):
     changes = body.model_dump(exclude_unset=True)
     for key in changes.keys() - {"notes"}:
         if changes[key] is None:
@@ -398,7 +597,8 @@ async def edit_case(case_id: UUID, body: CaseEdit, db: DB):
     async with db.transaction():
         previous = await read_case(db, case_id, lock=True)
         case = {**previous, **changes}
-        if any(case[key] != previous[key] for key in MARKERS):
+        markers_changed = any(case[key] != previous[key] for key in MARKERS)
+        if markers_changed:
             columns = await feature_columns(db, "library_case_minutes")
             rows = await stored_rows(db, case_id, case["symbol"], columns)
             case["summary"] = summarize(rows, case, status_columns(columns))
@@ -412,7 +612,9 @@ async def edit_case(case_id: UUID, body: CaseEdit, db: DB):
             *(case[key] for key in MARKERS),
             json.dumps(case["summary"], allow_nan=False),
         )
-    return output(row)
+    saved = output(row)
+    await remember_case(request, saved["id"], enqueue=markers_changed)
+    return saved
 
 
 @router.delete("/cases/{case_id}", status_code=204)
