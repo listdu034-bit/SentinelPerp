@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { m2Http } from '../m2';
-import { NarrativeCard, PhaseCompare, RuleTagSummary } from '../signal/caseAnalysis';
+import { NarrativeCard, PhaseCompare, RuleChip, RuleTagSummary } from '../signal/caseAnalysis';
 import LibraryChart from '../signal/LibraryChart';
 import {
   emptyPoints, formError, hours, judgementText, libraryGet, markerNames, markers, minute, percent,
@@ -31,7 +31,7 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
       duration: periodDuration(summary.minutes_expected),
       rise: `${percent(summary.rise_pct)} · ${hours(summary.rise_minutes)}`,
       fall: `${percent(summary.fall_pct)} · ${hours(summary.fall_minutes)}`,
-      tags: item.tags, judgement: judgementText(item), ruleTags: item.rule_tags,
+      tags: item.tags, source: item, ruleTags: item.rule_tags,
       gaps: summary.gap_minutes ? `${summary.gap_minutes} 分钟` : '完整',
       saved: utcText(item.created_at),
     };
@@ -49,19 +49,25 @@ export function CaseList({ cases }: { cases: LibraryCase[] }) {
         <td><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></td>
         <td><span className="lib-period-range">{row.window}</span><span className="lib-muted">{row.duration}</span></td>
         <td>{row.rise}</td><td>{row.fall}</td><td><Tags tags={row.tags}/></td>
-        <td>{row.judgement}</td><td><span className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></span></td>
+        <td><Judgement item={row.source}/></td><td><span className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></span></td>
         <td>{row.gaps}</td><td>{row.saved}</td>
       </tr>)}</tbody>
     </table></div> : <div className="lib-cards">{rows.map(row => <article className="sg-panel lib-card lib-case-card" key={row.id}>
       <h2><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></h2>
       <p>{row.symbol}</p><Tags tags={row.tags}/>
       <dl><dt>周期（UTC）</dt><dd>{row.window} · {row.duration}</dd><dt>底→顶</dt><dd>{row.rise}</dd>
-        <dt>顶→底</dt><dd>{row.fall}</dd><dt>AI 判断</dt><dd>{row.judgement}</dd>
+        <dt>顶→底</dt><dd>{row.fall}</dd><dt>AI 判断</dt><dd><Judgement item={row.source}/></dd>
         <dt>规则标签</dt><dd className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></dd>
         <dt>数据缺口</dt><dd>{row.gaps}</dd>
         <dt>保存时间（UTC）</dt><dd>{row.saved}</dd></dl>
     </article>)}</div>}
   </div>;
+}
+
+function Judgement({ item }: { item: LibraryCase }) {
+  const text = judgementText(item);
+  if (item.analysis_status === 'completed' && text !== '—') return <RuleChip warn>{text}</RuleChip>;
+  return text;
 }
 
 function Tags({ tags }: { tags: string[] }) {

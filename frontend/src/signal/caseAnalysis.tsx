@@ -18,11 +18,32 @@ function volumeText(digest: CaseDigest, phase: string) {
   return ratio ? `${rate} · ${ratio}` : rate;
 }
 
+function valueTone(display: string, signed: boolean) {
+  const text = display.trim();
+  if (signed && text.startsWith('+')) return 'lib-up';
+  if (text.startsWith('-') || text.startsWith('−') || text.startsWith('－')) return 'lib-down';
+  return '';
+}
+
 function ContextCell({ digest, phase, kind }: { digest: CaseDigest; phase: string; kind: 'price' | 'oi' }) {
+  const display = shown(digest, `${phase}.${kind}`);
   return <>
-    <span>{shown(digest, `${phase}.${kind}`)}</span>
+    <span className={valueTone(display, true) || undefined}>{display}</span>
     <span className="lib-btc">BTC {shown(digest, `btc.${phase}.${kind}`)}</span>
   </>;
+}
+
+function FundingCell({ digest, phase }: { digest: CaseDigest; phase: string }) {
+  const avg = shown(digest, `${phase}.funding_avg`);
+  return <>
+    <span className={valueTone(avg, false) || undefined}>{avg}</span>
+    {' / '}
+    <span>{shown(digest, `${phase}.funding_max`)}</span>
+  </>;
+}
+
+export function RuleChip({ title, warn, children }: { title?: string; warn?: boolean; children: ReactNode }) {
+  return <span className={warn ? 'lib-chip lib-chip-warn' : 'lib-chip'} title={title}>{children}</span>;
 }
 
 export function RuleTagSummary({ tags }: { tags?: string[] }) {
@@ -30,7 +51,7 @@ export function RuleTagSummary({ tags }: { tags?: string[] }) {
   if (!list.length) return <>—</>;
   const extra = list.length - 2;
   return <>
-    {list.slice(0, 2).map((tag, index) => <span className="sg-tag" key={`${tag}-${index}`}>{tag}</span>)}
+    {list.slice(0, 2).map((tag, index) => <RuleChip key={`${tag}-${index}`}>{tag}</RuleChip>)}
     {extra > 0 && <span className="lib-muted">+{extra}</span>}
   </>;
 }
@@ -39,7 +60,7 @@ export function PhaseCompare({ digest, phone }: { digest: CaseDigest; phone: boo
   const rows: { label: string; phone: boolean; render: (phase: string) => ReactNode }[] = [
     { label: '价格', phone: true, render: phase => <ContextCell digest={digest} phase={phase} kind="price"/> },
     { label: '持仓量 (USD)', phone: true, render: phase => <ContextCell digest={digest} phase={phase} kind="oi"/> },
-    { label: '资金费 均值 / 最高', phone: true, render: phase => `${shown(digest, `${phase}.funding_avg`)} / ${shown(digest, `${phase}.funding_max`)}` },
+    { label: '资金费 均值 / 最高', phone: true, render: phase => <FundingCell digest={digest} phase={phase}/> },
     { label: '主动买卖差 合计', phone: true, render: phase => shown(digest, `${phase}.delta`) },
     { label: '每小时成交额', phone: false, render: phase => volumeText(digest, phase) },
     { label: '基差 均值', phone: false, render: phase => shown(digest, `${phase}.basis_avg`) },
@@ -52,7 +73,7 @@ export function PhaseCompare({ digest, phone }: { digest: CaseDigest; phone: boo
   return <>
     <div className="lib-tags" aria-label="规则标签">
       <span className="lib-muted">规则标签 {digest.tags_version}</span>
-      {(digest.tags ?? []).length ? digest.tags.map((tag, index) => <span className="sg-tag" key={`${tag.tag}-${index}`} title={tagTitle(digest, tag)}>{tag.tag}</span>)
+      {(digest.tags ?? []).length ? digest.tags.map((tag, index) => <RuleChip key={`${tag.tag}-${index}`} title={tagTitle(digest, tag)}>{tag.tag}</RuleChip>)
         : <span className="lib-muted">没有触发规则</span>}
     </div>
     {phone ? <div className="lib-phase-cards">{phaseKeys.map(phase => <article key={phase} aria-label={phaseLabels[phase]}>
@@ -96,7 +117,7 @@ export function NarrativeCard({ view, digest, phone, busy, fault, regenerate, re
     {!row && <p className="lib-muted">还没有周期解读。</p>}
     {showResult && result && <>
       <p>{result.summary}</p>
-      <p>AI 判断 <span className="sg-tag lib-driver">{driverLabels[result.driver] ?? result.driver}</span></p>
+      <p>AI 判断 <RuleChip warn>{driverLabels[result.driver] ?? result.driver}</RuleChip></p>
       {phaseKeys.map(phase => <div className="lib-copy" key={phase}><h4>{phaseLabels[phase]}</h4><p>{result.phases[phase]}</p></div>)}
       <div className="lib-copy">
         <h4>起涨前与启动时的迹象</h4>

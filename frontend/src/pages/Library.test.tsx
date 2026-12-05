@@ -295,6 +295,15 @@ const sampleDigest: CaseDigest = {
   } } },
   hourly: [{ hour: '2026-11-28T14:00:00Z', close: 1, oi_usd: 2, funding_avg: 0.0001, delta_usd: 3, volume_usd: 4, liq_long: 0, liq_short: 0, context: { btc: 1 } }],
 };
+function withDisplays(displays: Record<string, string>): CaseDigest {
+  return {
+    ...sampleDigest,
+    phases: Object.fromEntries(Object.entries(sampleDigest.phases).map(([name, row]) => [name, {
+      ...row,
+      metrics: row.metrics?.map(item => displays[item.id] === undefined ? item : { ...item, display: displays[item.id] }),
+    }])),
+  };
+}
 const narrative = {
   summary: 'BTC 同期下跌，ALLO 独立上涨。', driver: 'leverage', driver_evidence: ['rise.oi'],
   phases: { pre: '起涨前没有提前建仓。', rise: '新开仓是主要动力。', fall: '多头集中离场。' },
@@ -404,8 +413,44 @@ it('shows phase metrics, the BTC line and the rule that fired', () => {
   const volume = within(table).getByRole('row', { name: /每小时成交额/ });
   expect(within(volume).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['$0.08M', '$0.08M · ×1.8', '$0.08M · ×1.8']);
   const tag = screen.getByText('持仓随涨大增');
+  expect(tag.className).toContain('lib-chip');
+  expect(tag.className).not.toContain('sg-tag');
   expect(tag.getAttribute('title')).toContain('上涨期持仓量增加至少 30%');
   expect(tag.getAttribute('title')).toContain('持仓量 +78.50%');
+  expect(within(table).getByText('+28.80%').className).toContain('lib-up');
+  expect(within(table).getByText('-5.60%').className).toContain('lib-down');
+  expect(within(table).getByText('-28.80%').className).toContain('lib-down');
+  expect(within(table).getByText('+78.50%').className).toContain('lib-up');
+  expect(within(table).getByText('-5.80%').className).toContain('lib-down');
+  expect(within(table).getByText('-37.10%').className).toContain('lib-down');
+  const btc = within(table).getByText('BTC -6.10%');
+  expect(btc.className).toContain('lib-btc');
+  expect(btc.className).not.toContain('lib-down');
+  expect(btc.className).not.toContain('lib-up');
+  for (const node of within(table).getAllByText('0.0011%')) {
+    expect(node.className).not.toContain('lib-down');
+    expect(node.className).not.toContain('lib-up');
+  }
+  for (const node of within(table).getAllByText('-$0.01M')) expect(node.className).not.toContain('lib-down');
+  for (const node of within(table).getAllByText('-5.80 bps')) expect(node.className).not.toContain('lib-down');
+  const css = readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8');
+  expect(css).toMatch(/\.lib-chip\s*\{[^}]*padding:4px 9px[^}]*border-radius:999px[^}]*var\(--sg-raised\)[^}]*font:500 12px/);
+  expect(css).toMatch(/\.lib-chip::before\s*\{[^}]*width:6px[^}]*var\(--sg-accent\)/);
+  expect(css).toMatch(/\.lib-chip-warn::before\s*\{[^}]*var\(--sg-warn\)/);
+  expect(css).toMatch(/\.lib-up\s*\{[^}]*var\(--sg-up\)/);
+  expect(css).toMatch(/\.lib-down\s*\{[^}]*var\(--sg-down\)/);
+  const signed = render(<PhaseCompare digest={withDisplays({
+    'pre.price': '−5.60%',
+    'pre.funding_avg': '−0.0100%',
+    'rise.funding_avg': '-0.0200%',
+    'fall.funding_avg': '－0.0300%',
+  })} phone={false}/>);
+  const signedTable = within(signed.getByRole('table', { name: '阶段对比' }));
+  expect(signedTable.getByText('−5.60%').className).toContain('lib-down');
+  expect(signedTable.getByText('−0.0100%').className).toContain('lib-down');
+  expect(signedTable.getByText('-0.0200%').className).toContain('lib-down');
+  expect(signedTable.getByText('－0.0300%').className).toContain('lib-down');
+  for (const node of signedTable.getAllByText('0.0050%')) expect(node.className).not.toContain('lib-down');
 });
 
 it('turns the phase table into five-row cards on a phone', () => {
@@ -427,8 +472,10 @@ it('renders the narrative, a failure, a stale result and an unconfigured AI', ()
   const props = { digest: sampleDigest, phone: false, busy: false, regenerate, retry };
   const { rerender } = render(<NarrativeCard view={completedView()} {...props}/>);
   expect(screen.getByText('deepseek-v4-pro · 提示词 case-v1 · 生成于 12-05 15:12 · 用时 9 秒')).toBeTruthy();
-  expect(screen.getByText('杠杆推动')).toBeTruthy();
-  expect(screen.getByText('上涨 · BTC -6.10%')).toBeTruthy();
+  expect(screen.getByText('杠杆推动').className).toContain('lib-chip-warn');
+  const evidence = screen.getByText('上涨 · BTC -6.10%');
+  expect(evidence.className).toContain('sg-tag');
+  expect(evidence.className).not.toContain('lib-chip');
   expect(screen.getByText('事后回看：这里只说明这一次发生了什么，单个案例不代表规律。')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
   rerender(<NarrativeCard view={completedView()} {...props} phone/>);
@@ -458,10 +505,11 @@ it('adds the judgement and rule tags without dropping user tags', () => {
   expect(within(table).getByRole('columnheader', { name: '标签' })).toBeTruthy();
   expect(within(table).getByRole('columnheader', { name: 'AI 判断' })).toBeTruthy();
   expect(within(table).getByRole('columnheader', { name: '规则标签' })).toBeTruthy();
-  expect(table.textContent).toContain('杠杆推动');
-  expect(table.textContent).toContain('持仓随涨大增');
+  expect(within(table).getByText('杠杆推动').className).toContain('lib-chip-warn');
+  expect(within(table).getByText('持仓随涨大增').className).toContain('lib-chip');
   expect(within(table).getByText('+1')).toBeTruthy();
-  expect(table.textContent).toContain('观察');
+  expect(within(table).getByText('观察').className).toContain('sg-tag');
+  expect(within(table).getByText('观察').className).not.toContain('lib-chip');
   expect(table.textContent).not.toContain('回落放量');
 });
 
@@ -470,9 +518,9 @@ it('shows the judgement on a phone card', () => {
   render(<MemoryRouter><CaseList cases={[{ ...item, analysis_status: 'running', rule_tags: ['回落放量'] }]}/></MemoryRouter>);
   const card = screen.getByRole('article');
   expect(screen.queryByRole('table')).toBeNull();
-  expect(card.textContent).toContain('生成中…');
-  expect(card.textContent).toContain('回落放量');
-  expect(card.textContent).toContain('观察');
+  expect(within(card).getByText('生成中…').className).not.toContain('lib-chip');
+  expect(within(card).getByText('回落放量').className).toContain('lib-chip');
+  expect(within(card).getByText('观察').className).toContain('sg-tag');
 });
 
 it('loads the phase table and asks to regenerate the narrative', async () => {

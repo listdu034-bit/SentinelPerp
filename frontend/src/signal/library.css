@@ -63,7 +63,11 @@
 .lib-phase-cards dd { margin:0; overflow-wrap:anywhere; }
 .lib-copy { display:grid; gap:4px; min-width:0; }
 .lib-copy ul { margin:0; padding-left:18px; }
-.lib-driver { border-color:var(--sg-accent); color:var(--sg-accent); }
+.lib-up { color:var(--sg-up); }
+.lib-down { color:var(--sg-down); }
+.lib-chip { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-width:0; padding:4px 9px; border:1px solid var(--sg-line-2); border-radius:999px; background:var(--sg-raised); color:var(--sg-text); font:500 12px/1.3 var(--sg-font); white-space:normal; overflow-wrap:anywhere; }
+.lib-chip::before { content:""; width:6px; height:6px; flex:none; border-radius:50%; background:var(--sg-accent); }
+.lib-chip-warn::before { background:var(--sg-warn); }
 .lib-stale { color:var(--sg-warn); }
 .lib-footnote { color:var(--sg-text-2); font-size:12px; }
 .lib-back { justify-self:start; font-size:12px; }
