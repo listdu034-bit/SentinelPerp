@@ -232,9 +232,11 @@ SELECT * FROM library_cases
 ORDER BY created_at DESC, id DESC
 """
 DIGESTS_SQL = """
-SELECT case_id,digest_key,fingerprint,tags_version,digest,created_at
+SELECT case_id,fingerprint,tags_version,digest->'tags' AS tags
 FROM library_case_digests
-ORDER BY created_at DESC
+WHERE (case_id,digest_key) IN (
+    SELECT * FROM unnest($1::uuid[],$2::text[])
+)
 """
 LIST_ANALYSES_SQL = """
 SELECT DISTINCT ON (case_id)
@@ -255,27 +257,18 @@ def _json_object(value):
     return value
 
 
-def rule_labels(digest):
-    parsed = _json_object(digest) or {}
+def rule_labels(tags):
+    """Labels from ``digest->'tags'``, a JSON string, or a full digest object."""
+    parsed = _json_object(tags)
+    if isinstance(parsed, dict):
+        parsed = parsed.get("tags")
     labels = []
-    for tag in parsed.get("tags") or []:
+    for tag in parsed or []:
         if isinstance(tag, str):
             labels.append(tag)
         elif isinstance(tag, dict) and tag.get("tag"):
             labels.append(tag["tag"])
     return labels
-
-
-def choose_digest(case, rows):
-    """Digest for the current markers, not whichever row was written last."""
-    key = digest_key(case)
-    ordered = sorted(rows, key=lambda row: row["created_at"], reverse=True)
-    for row in ordered:
-        if row.get("digest_key") == key:
-            return row
-    if any(row.get("digest_key") for row in ordered):
-        return None
-    return ordered[0] if ordered else None
 
 
 def choose_analysis(rows):
@@ -299,7 +292,7 @@ def _with_judgement(case, digest_row, analysis_row):
     data["digest_tags_version"] = (
         None if digest_row is None else digest_row["tags_version"]
     )
-    data["digest_json"] = None if digest_row is None else digest_row["digest"]
+    data["digest_tags"] = None if digest_row is None else digest_row["tags"]
     data["analysis_row_status"] = (
         None if analysis_row is None else analysis_row["status"]
     )
@@ -315,7 +308,7 @@ def _with_judgement(case, digest_row, analysis_row):
 def list_item(row):
     """Case row plus AI status. User tags stay in ``tags``; rules are separate."""
     data = output(row)
-    digest = data.pop("digest_json", None)
+    tags = data.pop("digest_tags", None)
     fingerprint = data.pop("digest_fingerprint", None)
     version = data.pop("digest_tags_version", None)
     status = data.pop("analysis_row_status", None)
@@ -337,7 +330,7 @@ def list_item(row):
     else:
         data["analysis_status"] = "stale"
         data["driver"] = driver
-    data["rule_tags"] = rule_labels(digest)
+    data["rule_tags"] = rule_labels(tags)
     return data
 
 
@@ -534,13 +527,20 @@ async def stored_rows(db, case_id, symbol, columns):
 @router.get("/cases")
 async def list_cases(db: DB):
     cases = await db.fetch(CASES_SQL)
-    digests = _by_case(await db.fetch(DIGESTS_SQL))
+    if not cases:
+        return []
+    digest_rows = await db.fetch(
+        DIGESTS_SQL,
+        [case["id"] for case in cases],
+        [digest_key(case) for case in cases],
+    )
+    digests = {row["case_id"]: row for row in digest_rows}
     analyses = _by_case(await db.fetch(LIST_ANALYSES_SQL))
     return [
         list_item(
             _with_judgement(
                 case,
-                choose_digest(case, digests.get(case["id"], ())),
+                digests.get(case["id"]),
                 choose_analysis(analyses.get(case["id"], ())),
             )
         )

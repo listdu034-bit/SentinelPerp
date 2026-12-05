@@ -76,6 +76,13 @@ class DB:
         if "library_case_analyses" in query and "LATERAL" not in query:
             return self.analyses
         if "library_case_digests" in query:
+            if len(args) >= 2:
+                wanted = set(zip(args[0], args[1], strict=True))
+                return [
+                    row
+                    for row in self.digest_rows
+                    if (row["case_id"], row.get("digest_key")) in wanted
+                ]
             return self.digest_rows
         if "FROM library_cases" in query:
             return self.cases
@@ -279,7 +286,7 @@ def test_case_list_adds_judgement_and_keeps_user_tags(api):
             "digest_key": digest_key(row),
             "fingerprint": "fp",
             "tags_version": "case-tags-v1",
-            "digest": {"tags": [{"tag": "持仓随涨大增"}, {"tag": "上涨放量"}]},
+            "tags": [{"tag": "持仓随涨大增"}, {"tag": "上涨放量"}],
             "created_at": START,
         }
     ]
@@ -314,19 +321,19 @@ def test_list_keeps_the_digest_when_markers_return_to_an_earlier_value(api):
     db.digest_rows = [
         {
             "case_id": CASE_ID,
-            "digest_key": key_b,
-            "fingerprint": "b" * 64,
-            "tags_version": "case-tags-v1",
-            "digest": {"tags": ["标记B"]},
-            "created_at": START + timedelta(hours=2),
-        },
-        {
-            "case_id": CASE_ID,
             "digest_key": key_a,
             "fingerprint": "a" * 64,
             "tags_version": "case-tags-v1",
-            "digest": {"tags": ["标记A"]},
+            "tags": ["标记A"],
             "created_at": START,
+        },
+        {
+            "case_id": CASE_ID,
+            "digest_key": key_b,
+            "fingerprint": "b" * 64,
+            "tags_version": "case-tags-v1",
+            "tags": ["标记B"],
+            "created_at": START + timedelta(hours=2),
         },
     ]
     db.analyses = [
@@ -340,6 +347,9 @@ def test_list_keeps_the_digest_when_markers_return_to_an_earlier_value(api):
         }
     ]
     item = client.get("/api/library/cases").json()[0]
+    asked = [args for query, args in db.calls if query == library.DIGESTS_SQL]
+    assert asked[-1][0] == [CASE_ID]
+    assert asked[-1][1] == [key_a]
     assert item["rule_tags"] == ["标记A"]
     assert item["analysis_status"] == "completed"
     assert item["driver"] == "leverage"
@@ -347,17 +357,24 @@ def test_list_keeps_the_digest_when_markers_return_to_an_earlier_value(api):
     db.digest_rows = [
         {
             "case_id": CASE_ID,
-            "digest_key": None,
-            "fingerprint": "c" * 64,
+            "digest_key": key_b,
+            "fingerprint": "b" * 64,
             "tags_version": "case-tags-v1",
-            "digest": {"tags": ["旧摘要"]},
+            "tags": ["标记B"],
             "created_at": START,
         }
     ]
     db.analyses = []
-    legacy = client.get("/api/library/cases").json()[0]
-    assert legacy["rule_tags"] == ["旧摘要"]
-    assert legacy["analysis_status"] == "none"
+    missing = client.get("/api/library/cases").json()[0]
+    assert missing["rule_tags"] == []
+    assert missing["analysis_status"] == "none"
+
+
+def test_list_digest_query_does_not_select_the_digest_column():
+    select = library.DIGESTS_SQL.split("FROM", 1)[0]
+    assert "digest->'tags'" in select
+    assert "digest" not in select.replace("digest->'tags'", "")
+    assert "unnest($1::uuid[],$2::text[])" in library.DIGESTS_SQL
 
 
 def test_list_item_marks_a_different_fingerprint_or_tag_version_stale():
@@ -365,7 +382,7 @@ def test_list_item_marks_a_different_fingerprint_or_tag_version_stale():
         "id": CASE_ID,
         "summary": "{}",
         "tags": ["用户"],
-        "digest_json": {"tags": ["起涨前持仓先增"]},
+        "digest_tags": ["起涨前持仓先增"],
         "digest_fingerprint": "fp",
         "digest_tags_version": "case-tags-v1",
         "analysis_row_status": "completed",
