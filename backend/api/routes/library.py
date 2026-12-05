@@ -51,6 +51,7 @@ class CaseCreate(CaseEdit):
     bottom_at: AwareDatetime
     top_at: AwareDatetime
     end_bottom_at: AwareDatetime
+    mover_event_id: int | None = None
 
 
 def invalid(message):
@@ -308,6 +309,16 @@ async def create_case(
                 body.tags,
                 body.notes,
             )
+            if body.mover_event_id is not None:
+                linked = await db.execute(
+                    "UPDATE mover_events SET case_id=$1, updated_at=now() "
+                    "WHERE id=$2 AND symbol=$3",
+                    case_id,
+                    body.mover_event_id,
+                    body.symbol,
+                )
+                if linked == "UPDATE 0":
+                    invalid("异动记录不存在，或与案例合约不一致。")
             columns = await feature_columns(db, "market_features_1m")
             names = ", ".join(col["ident"] for col in columns)
             copied_context = []

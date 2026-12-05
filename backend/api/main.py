@@ -34,6 +34,7 @@ from backend.api.routes import (
     liquidations,
     m2,
     mark_index,
+    movers,
     open_interest,
     quality,
     status,
@@ -211,6 +212,12 @@ def create_app(settings=None):
         library.router,
         prefix="/api",
         tags=["Case library"],
+        dependencies=[Depends(current_user)],
+    )
+    app.include_router(
+        movers.router,
+        prefix="/api",
+        tags=["Movers"],
         dependencies=[Depends(current_user)],
     )
     app.include_router(websocket.router)
