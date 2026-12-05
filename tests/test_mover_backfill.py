@@ -9,7 +9,10 @@ from backend.movers.live import INSERT_SQL, UPDATE_SQL, WATERMARK_SQL, run_tick
 from scripts.backfill_mover_events import (
     DELETE_SQL,
     LOCK_SQL,
+    LOCK_TIMEOUT_SQL,
+    RESET_LOCK_TIMEOUT_SQL,
     SET_WATERMARK_SQL,
+    UNLOCK_SQL,
     backfill,
     in_us_hours,
     replay,
@@ -60,11 +63,13 @@ def test_ci_does_not_execute_the_mover_replay():
 
 
 class FakeDB:
-    def __init__(self, rows, existing=()):
+    def __init__(self, rows, existing=(), watermark=None):
         self.rows = rows
         self.existing = list(existing)
+        self.watermark = watermark
         self.writes = []
         self.reads = []
+        self.queries = []
 
     def transaction(self, **kwargs):
         return self._Txn()
@@ -102,6 +107,12 @@ class FakeDB:
                 for row in self.rows
                 if start <= row["time"] < stop and row["is_final"]
             ]
+        raise AssertionError(sql)
+
+    async def fetchrow(self, sql):
+        self.queries.append((sql, ()))
+        if "mover_engine_state" in sql:
+            return {"processed_through": self.watermark}
         raise AssertionError(sql)
 
     async def execute(self, sql, *args):
@@ -157,7 +168,10 @@ async def test_dry_run_counts_days_and_apply_keeps_linked_rows():
     assert result["opened"][0][3] == 80
     assert "2026-06-02 1" in lines
     assert not any(item[0] == DELETE_SQL for item in dry.writes)
+    assert not any("pg_advisory" in item[0] for item in dry.writes)
+    assert not any(item[0] == LOCK_TIMEOUT_SQL for item in dry.writes)
     assert not any("mover_engine_state" in item[0] for item in dry.writes)
+    assert not any("mover_engine_state" in item[0] for item in dry.queries)
     assert dry.reads[0][0] == start - LOOKBACK
 
     applied = FakeDB(rows, existing)
@@ -178,8 +192,18 @@ async def test_dry_run_counts_days_and_apply_keeps_linked_rows():
     assert len(inserts) == 1
     assert saved["through"] == end - timedelta(minutes=1)
     assert any(item[0] == LOCK_SQL for item in applied.writes)
+    assert any(item[0] == UNLOCK_SQL for item in applied.writes)
+    assert not any("pg_advisory_xact_lock" in item[0] for item in applied.writes)
     mark = next(item for item in applied.writes if item[0] == SET_WATERMARK_SQL)
     assert mark[1] == (saved["through"],)
+    lock_at = next(i for i, item in enumerate(applied.writes) if item[0] == LOCK_SQL)
+    mark_at = next(
+        i for i, item in enumerate(applied.writes) if item[0] == SET_WATERMARK_SQL
+    )
+    unlock_at = next(
+        i for i, item in enumerate(applied.writes) if item[0] == UNLOCK_SQL
+    )
+    assert lock_at < mark_at < unlock_at
     assert not any(item[0] == WATERMARK_SQL for item in applied.writes)
     direct = fold(_engine_bars(rows), [], process_until=end)
     assert direct.events[0].opened_at == saved["opened"][0][1]
@@ -411,4 +435,140 @@ async def test_apply_then_live_tick_tracks_an_event_open_at_end():
     assert any(item[0] == UPDATE_SQL for item in db.writes)
     inserts = [item for item in db.writes if item[0] == INSERT_SQL]
     assert len(inserts) == 1
+
+
+class _Board:
+    def __init__(self):
+        self.held = False
+
+
+async def _live_tick(board):
+    """The real movers job. A held session lock makes it return before the tick."""
+    from backend.features.runtime import M2Runtime
+
+    ran = []
+
+    class Live:
+        def transaction(self, **kwargs):
+            return FakeDB._Txn()
+
+        async def fetchval(self, sql, *args):
+            assert sql == "SELECT pg_try_advisory_xact_lock($1)"
+            assert args == (420214,)
+            return not board.held
+
+        async def fetchrow(self, sql):
+            ran.append("read")
+            return None
+
+    class Pool:
+        def acquire(self):
+            return self
+
+        async def __aenter__(self):
+            return Live()
+
+        async def __aexit__(self, *args):
+            return False
+
+    stub = type("Stub", (), {"stopping": False, "running": set(), "pool": Pool()})()
+
+    async def callback(db):
+        ran.append("tick")
+        await db.fetchrow("mover tick")
+
+    await M2Runtime._job(stub, "movers", callback, with_connection=True)
+    return bool(ran)
+
+
+class LockingDB(FakeDB):
+    def __init__(self, rows, board):
+        super().__init__(rows)
+        self.board = board
+        self.held_during_read = False
+        self.tick_ran_during_read = False
+
+    async def execute(self, sql, *args):
+        await super().execute(sql, *args)
+        if sql == LOCK_SQL:
+            self.board.held = True
+        elif sql == UNLOCK_SQL:
+            self.board.held = False
+
+    async def fetch(self, sql, *args):
+        if (
+            self.board.held
+            and "market_features_1m" in sql
+            and "is_final IS NOT TRUE" not in sql
+        ):
+            self.held_during_read = True
+            self.tick_ran_during_read = await _live_tick(self.board)
+        return await super().fetch(sql, *args)
+
+
+async def test_apply_refuses_an_end_behind_the_stored_watermark():
+    start = datetime(2026, 6, 2, tzinfo=UTC)
+    end = start + 2 * MINUTE
+    now = start + timedelta(hours=1)
+    ahead = FakeDB([], watermark=end)
+    try:
+        await backfill(ahead, start, end, apply=True, now=now, emit=lambda _line: None)
+    except ValueError as error:
+        assert "re-run must end at the latest settled minute" in str(error)
+    else:
+        raise AssertionError("expected rewind refusal")
+    assert ahead.reads == []
+    assert not any(item[0] == SET_WATERMARK_SQL for item in ahead.writes)
+    assert any(item[0] == LOCK_SQL for item in ahead.writes)
+    assert any(item[0] == UNLOCK_SQL for item in ahead.writes)
+
+    level = FakeDB([], watermark=end - MINUTE)
+    held = await backfill(
+        level, start, end, apply=True, now=now, emit=lambda _line: None
+    )
+    assert held["through"] == end - MINUTE
+    forward = FakeDB([], watermark=start - MINUTE)
+    moved = await backfill(
+        forward, start, end, apply=True, now=now, emit=lambda _line: None
+    )
+    assert moved["through"] == end - MINUTE
+    assert any(item[0] == SET_WATERMARK_SQL for item in forward.writes)
+
+
+async def test_apply_holds_the_lock_during_replay():
+    board = _Board()
+    start = datetime(2026, 6, 2, tzinfo=UTC)
+    end = start + 2 * MINUTE
+    now = start + timedelta(hours=1)
+    db = LockingDB([], board)
+    await backfill(db, start, end, apply=True, now=now, emit=lambda _line: None)
+    assert db.held_during_read is True
+    assert db.tick_ran_during_read is False
+    assert board.held is False
+    assert await _live_tick(board) is True
+
+
+async def test_apply_reports_a_lock_timeout():
+    start = datetime(2026, 6, 2, tzinfo=UTC)
+    end = start + 2 * MINUTE
+    now = start + timedelta(hours=1)
+
+    class Busy(FakeDB):
+        async def execute(self, sql, *args):
+            self.writes.append((sql, args))
+            if sql == LOCK_SQL:
+                raise TimeoutError("lock_timeout")
+            return "OK"
+
+    busy = Busy([])
+    try:
+        await backfill(busy, start, end, apply=True, now=now, emit=lambda _line: None)
+    except RuntimeError as error:
+        assert "movers advisory lock" in str(error)
+    else:
+        raise AssertionError("expected lock failure")
+    assert any(item[0] == LOCK_TIMEOUT_SQL for item in busy.writes)
+    assert any(item[0] == RESET_LOCK_TIMEOUT_SQL for item in busy.writes)
+    assert not any(item[0] == UNLOCK_SQL for item in busy.writes)
+    assert busy.reads == []
 
