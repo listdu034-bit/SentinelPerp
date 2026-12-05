@@ -1,4 +1,7 @@
-"""Saved 24h mover cycles. Giveback and the library window are read-time."""
+"""Saved 24h mover cycles.
+
+The library window is read-time. Giveback uses the stored trough.
+"""
 
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
@@ -15,15 +18,10 @@ COLUMNS = (
     "e.id, e.symbol, e.opened_at, e.last_trigger_at, e.max_change_24h, "
     "e.low_at, e.low_price, e.peak_at, e.peak_price, e.back_at, "
     "e.last_at, e.last_price, e.status, e.ended_at, e.spark, e.case_id, "
-    "lows.min_low, latest.latest_final"
+    "e.trough_price, latest.latest_final"
 )
 JOINS = (
     "FROM mover_events e "
-    "LEFT JOIN LATERAL ("
-    "SELECT min(price_low) AS min_low FROM market_features_1m f "
-    "WHERE f.symbol=e.symbol AND f.is_final IS TRUE "
-    "AND f.time > e.peak_at AND f.time <= e.last_at"
-    ") lows ON TRUE "
     "LEFT JOIN LATERAL ("
     "SELECT max(time) AS latest_final FROM market_features_1m f "
     "WHERE f.symbol=e.symbol AND f.is_final IS TRUE"

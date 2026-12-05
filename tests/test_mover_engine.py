@@ -92,6 +92,8 @@ def snap(state):
             event.low_price,
             event.peak_at,
             event.peak_price,
+            event.trough_at,
+            event.trough_price,
             event.back_at,
             event.last_at,
             event.last_price,
@@ -213,11 +215,15 @@ def test_peak_back_and_seven_day_end():
     tied = until(trigger + 20)
     assert tied.peak_at == at(trigger + 10)
     assert tied.peak_price == 150
+    assert tied.trough_price == 90
+    assert tied.trough_at == at(trigger + 20)
     assert until(six).status == "rising"
     assert until(six + 1).status == "falling"
     backed = until(back)
     assert backed.status == "back"
     assert backed.back_at == at(back)
+    assert backed.trough_price == 80
+    assert backed.trough_at == at(back)
     ended = until(end)
     assert ended.status == "ended"
     assert ended.ended_at == at(end)
@@ -233,6 +239,8 @@ def test_peak_back_and_seven_day_end():
     assert rebound.back_at is None
     assert rebound.peak_at == at(trigger + 120)
     assert rebound.peak_price == 140
+    assert rebound.trough_at is None
+    assert rebound.trough_price is None
     assert rebound.status == "rising"
 
 
@@ -648,6 +656,62 @@ async def test_old_nonfinal_minute_does_not_block_forever():
     assert waiting["processed"] == 0
     assert held.watermark == minute - MINUTE
     assert held.writes == []
+
+
+async def test_live_tick_stores_the_same_trough_as_fold():
+    origin = datetime(2026, 6, 2, tzinfo=UTC)
+    trigger = origin + timedelta(hours=24)
+    later = trigger + timedelta(minutes=10)
+    reset = trigger + timedelta(minutes=20)
+    after = trigger + timedelta(minutes=30)
+    specs = [
+        (origin, 100, 50, 100),
+        (trigger, 120, 80, 130),
+        (later, 110, 60, 125),
+        (reset, 140, 100, 180),
+        (after, 150, 70, 160),
+    ]
+    bars = [
+        bar(
+            int((when - origin).total_seconds() // 60),
+            close,
+            low=low,
+            high=high,
+            origin=origin,
+        )
+        for when, close, low, high in specs
+    ]
+    folded = fold(bars, [], process_from=trigger, process_until=after + MINUTE)
+    assert folded.events[0].peak_at == reset
+    assert folded.events[0].trough_price == 70
+    assert folded.events[0].trough_at == after
+    midway = fold(
+        [item for item in bars if item.time <= later],
+        [],
+        process_from=trigger,
+        process_until=later + MINUTE,
+    )
+    assert midway.events[0].trough_price == 60
+    assert midway.events[0].trough_at == later
+    cleared = fold(
+        [item for item in bars if item.time <= reset],
+        [],
+        process_from=trigger,
+        process_until=reset + MINUTE,
+    )
+    assert cleared.events[0].peak_price == 180
+    assert cleared.events[0].trough_price is None
+
+    db = FakeDB(
+        [feature(when, close, low=low, high=high) for when, close, low, high in specs],
+        trigger - MINUTE,
+    )
+    tick = await run_tick(db, after + timedelta(minutes=6, seconds=40), batch=40)
+    assert tick["through"] == after
+    inserts = [item for item in db.writes if item[0] == INSERT_SQL]
+    assert len(inserts) == 1
+    assert inserts[0][1][14] == folded.events[0].trough_at
+    assert inserts[0][1][15] == folded.events[0].trough_price
 
 
 def test_trigger_tolerance_rejects_a_real_move_under_20_percent():

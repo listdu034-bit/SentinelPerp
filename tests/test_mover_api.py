@@ -46,7 +46,7 @@ def row(**changes):
         "ended_at": None,
         "case_id": None,
         "spark": [["2026-11-20T08:00:00+00:00", 90.0]],
-        "min_low": 100.0,
+        "trough_price": 100.0,
         "latest_final": at(80),
     }
     base.update(changes)
@@ -73,7 +73,7 @@ def test_giveback_and_drawdown_are_null_without_a_usable_span():
     assert giveback(150, 80, None) is None
     assert giveback(80, 80, 70) is None
     view = present(
-        row(peak_price=0, low_price=0, min_low=None, latest_final=None), NOW
+        row(peak_price=0, low_price=0, trough_price=None, latest_final=None), NOW
     )
     assert view["drawdown_now"] is None
     assert view["giveback"] is None
@@ -108,7 +108,7 @@ def test_summary_counts_zero_buckets_and_ended_giveback():
                 opened_at=origin + timedelta(days=1),
                 status="rising",
                 back_at=None,
-                min_low=None,
+                trough_price=None,
                 peak_at=at(20),
                 low_at=at(20),
             ),
@@ -155,7 +155,9 @@ def test_routes_filter_in_sql_and_summary_ignores_status():
     assert "LIMIT $4" in LIST_SQL
     assert "e.case_id IS NULL" not in SUMMARY_SQL
     assert "e.status = $2" not in SUMMARY_SQL
-    assert "time > e.peak_at AND f.time <= e.last_at" in LIST_SQL
+    assert "min(price_low)" not in LIST_SQL
+    assert "e.trough_price" in LIST_SQL
+    assert "latest.latest_final" in LIST_SQL
     paths = [route.path for route in router.routes]
     assert paths.index("/movers/summary") < paths.index("/movers/{event_id}")
     assert get_args(list_movers.__annotations__["days"]) == (7, 30, 60)

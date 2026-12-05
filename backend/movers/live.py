@@ -40,7 +40,7 @@ UNSETTLED_RANGE_SQL = (
 STATE_SQL = "SELECT processed_through FROM mover_engine_state WHERE id"
 OPEN_SQL = (
     "SELECT symbol, opened_at, last_trigger_at, max_change_24h, "
-    "low_at, low_price, peak_at, peak_price, back_at, "
+    "low_at, low_price, peak_at, peak_price, trough_at, trough_price, back_at, "
     "last_at, last_price, status, ended_at, spark, rule_version, case_id "
     "FROM mover_events WHERE ended_at IS NULL"
 )
@@ -57,15 +57,17 @@ UPDATE_SQL = (
     "UPDATE mover_events SET last_trigger_at=$3, max_change_24h=$4, "
     "low_at=$5, low_price=$6, peak_at=$7, peak_price=$8, back_at=$9, "
     "last_at=$10, last_price=$11, status=$12, ended_at=$13, "
-    "spark=$14::jsonb, updated_at=now() WHERE symbol=$1 AND opened_at=$2"
+    "spark=$14::jsonb, trough_at=$15, trough_price=$16, updated_at=now() "
+    "WHERE symbol=$1 AND opened_at=$2"
 )
 INSERT_SQL = (
     "INSERT INTO mover_events ("
     "symbol, opened_at, last_trigger_at, max_change_24h, "
     "low_at, low_price, peak_at, peak_price, back_at, "
-    "last_at, last_price, status, ended_at, spark, rule_version"
+    "last_at, last_price, status, ended_at, spark, trough_at, trough_price, "
+    "rule_version"
     ") VALUES ("
-    "$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15"
+    "$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17"
     ") ON CONFLICT (symbol, opened_at) DO UPDATE SET "
     "last_trigger_at=EXCLUDED.last_trigger_at, "
     "max_change_24h=EXCLUDED.max_change_24h, "
@@ -73,7 +75,9 @@ INSERT_SQL = (
     "peak_at=EXCLUDED.peak_at, peak_price=EXCLUDED.peak_price, "
     "back_at=EXCLUDED.back_at, last_at=EXCLUDED.last_at, "
     "last_price=EXCLUDED.last_price, status=EXCLUDED.status, "
-    "ended_at=EXCLUDED.ended_at, spark=EXCLUDED.spark, updated_at=now()"
+    "ended_at=EXCLUDED.ended_at, spark=EXCLUDED.spark, "
+    "trough_at=EXCLUDED.trough_at, trough_price=EXCLUDED.trough_price, "
+    "updated_at=now()"
 )
 WATERMARK_SQL = (
     "UPDATE mover_engine_state SET processed_through=$1 "
@@ -113,6 +117,8 @@ def _event(row):
         low_price=row["low_price"],
         peak_at=row["peak_at"],
         peak_price=row["peak_price"],
+        trough_at=row["trough_at"],
+        trough_price=row["trough_price"],
         back_at=row["back_at"],
         last_at=row["last_at"],
         last_price=row["last_price"],
@@ -141,6 +147,8 @@ def _args(event):
         event.status,
         event.ended_at,
         json.dumps(event.spark),
+        event.trough_at,
+        event.trough_price,
     )
 
 

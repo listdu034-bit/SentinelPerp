@@ -51,6 +51,8 @@ class Event:
     last_price: float
     status: str
     ended_at: datetime | None
+    trough_at: datetime | None = None
+    trough_price: float | None = None
     spark: list = field(default_factory=list)
     rule_version: str = RULE_VERSION
     case_id: object = None
@@ -270,7 +272,23 @@ def _open(symbol, minute, ratio, bar, book):
         ended_at=None,
     )
     _seed_spark(event, book, minute)
+    _seed_trough(event, book, minute)
     return event
+
+
+def _note_trough(event, minute, low):
+    """Lowest final low strictly after the current peak. Ties keep the earlier one."""
+    if minute <= event.peak_at or not _usable(low):
+        return
+    if event.trough_price is None or low < event.trough_price:
+        event.trough_at = minute
+        event.trough_price = low
+
+
+def _seed_trough(event, book, minute):
+    for item in book.window(event.symbol, event.peak_at, minute):
+        if item.final:
+            _note_trough(event, item.time, item.low)
 
 
 def _set_status(event, minute):
@@ -290,9 +308,10 @@ def _track(event, minute, bar):
     if _usable(bar.high) and bar.high > event.peak_price:
         event.peak_at = minute
         event.peak_price = bar.high
-        # A later high makes an earlier back_at no longer "after the peak".
-        if event.back_at is not None:
-            event.back_at = None
+        # A new high is no longer followed by the old back_at or trough.
+        event.back_at = None
+        event.trough_at = None
+        event.trough_price = None
     if (
         event.back_at is None
         and minute > event.peak_at
@@ -303,6 +322,7 @@ def _track(event, minute, bar):
     if _usable(bar.close):
         event.last_at = minute
         event.last_price = bar.close
+    _note_trough(event, minute, bar.low)
     _spark_close(event, bar)
     _set_status(event, minute)
 

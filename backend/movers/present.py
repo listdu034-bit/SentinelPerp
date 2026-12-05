@@ -23,11 +23,11 @@ def _ratio(numerator, denominator):
     return numerator / denominator - 1
 
 
-def giveback(peak, low, min_low):
-    """(peak − min low after the peak) / (peak − low). Null when the low is gone."""
-    if not _finite(peak) or not _finite(low) or not _finite(min_low) or peak == low:
+def giveback(peak, low, trough):
+    """(peak − trough) / (peak − low). Null when the trough was never seen."""
+    if not _finite(peak) or not _finite(low) or not _finite(trough) or peak == low:
         return None
-    return (peak - min_low) / (peak - low)
+    return (peak - trough) / (peak - low)
 
 
 def suggested_window(low_at, back_at, latest_final):
@@ -77,7 +77,7 @@ def present(row, now):
         "rise": _ratio(peak, low),
         "hours_to_peak": (row["peak_at"] - row["low_at"]).total_seconds() / 3600,
         "drawdown_now": drawdown,
-        "giveback": giveback(peak, low, row["min_low"]),
+        "giveback": giveback(peak, low, row["trough_price"]),
         "back_at": row["back_at"],
         "last_at": row["last_at"],
         "last_price": last,

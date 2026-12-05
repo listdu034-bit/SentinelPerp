@@ -218,6 +218,8 @@ def _stored_event(args):
         "status": body[11],
         "ended_at": body[12],
         "spark": body[13],
+        "trough_at": body[14],
+        "trough_price": body[15],
         "rule_version": rule_version,
         "case_id": None,
     }
@@ -306,6 +308,8 @@ def _cycle(state):
             event.low_price,
             event.peak_at,
             event.peak_price,
+            event.trough_at,
+            event.trough_price,
             event.last_at,
             event.last_price,
             event.status,
@@ -324,6 +328,7 @@ async def test_chunked_replay_carry_matches_one_fold():
         feature(trigger - timedelta(hours=24), 100, low=90),
         feature(trigger - timedelta(hours=1), 95, low=40, high=96),
         feature(trigger, 120, low=80, high=130),
+        feature(trigger + timedelta(minutes=10), 115, low=55, high=125),
     ]
     db = FakeDB(rows)
     state = await replay(
@@ -331,6 +336,8 @@ async def test_chunked_replay_carry_matches_one_fold():
     )
     direct = fold(_engine_bars(rows), [], process_from=start, process_until=end)
     assert state.events[0].low_price == 40
+    assert state.events[0].trough_price == 55
+    assert state.events[0].trough_at == trigger + timedelta(minutes=10)
     assert _cycle(state) == _cycle(direct)
     assert state.processed_through == direct.processed_through
     assert db.reads[0] == (start - LOOKBACK, start + timedelta(hours=6))

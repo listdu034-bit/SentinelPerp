@@ -512,6 +512,8 @@ BEGIN
         low_price DOUBLE PRECISION NOT NULL,
         peak_at TIMESTAMPTZ NOT NULL,
         peak_price DOUBLE PRECISION NOT NULL,
+        trough_at TIMESTAMPTZ,
+        trough_price DOUBLE PRECISION,
         back_at TIMESTAMPTZ,
         last_at TIMESTAMPTZ NOT NULL,
         last_price DOUBLE PRECISION NOT NULL,

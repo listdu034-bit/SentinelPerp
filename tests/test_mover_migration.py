@@ -24,6 +24,8 @@ def test_mover_sql_matches_init_guard_and_ci_order():
         "chg24>=0.20/merge72h/track7d",
         "CHECK (status IN ('rising', 'falling', 'back', 'ended'))",
         "spark JSONB NOT NULL DEFAULT '[]'::jsonb",
+        "trough_at TIMESTAMPTZ",
+        "trough_price DOUBLE PRECISION",
     ):
         assert statement in migration
         assert statement in init
