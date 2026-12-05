@@ -484,3 +484,50 @@ CREATE INDEX IF NOT EXISTS idx_feed_episodes_process_started
 SELECT add_retention_policy('feed_episodes', INTERVAL '180 days',
     if_not_exists => TRUE);
 COMMIT;
+
+-- Mirror scripts/migrate_mover_events.sql. init_db runs before
+-- migrate_case_library.sql, so a fresh install cannot create the foreign key
+-- here. CI applies the migration after library_cases exists. Re-running
+-- init_db later repeats the same DDL.
+DO $mover_events$
+BEGIN
+    IF to_regclass('library_cases') IS NULL THEN
+        RETURN;
+    END IF;
+    PERFORM set_config('lock_timeout', '2s', true);
+    CREATE TABLE IF NOT EXISTS mover_engine_state (
+        id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+        processed_through TIMESTAMPTZ
+    );
+    INSERT INTO mover_engine_state (id)
+    VALUES (TRUE)
+    ON CONFLICT (id) DO NOTHING;
+    CREATE TABLE IF NOT EXISTS mover_events (
+        id BIGSERIAL PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        opened_at TIMESTAMPTZ NOT NULL,
+        last_trigger_at TIMESTAMPTZ NOT NULL,
+        max_change_24h DOUBLE PRECISION NOT NULL,
+        low_at TIMESTAMPTZ NOT NULL,
+        low_price DOUBLE PRECISION NOT NULL,
+        peak_at TIMESTAMPTZ NOT NULL,
+        peak_price DOUBLE PRECISION NOT NULL,
+        back_at TIMESTAMPTZ,
+        last_at TIMESTAMPTZ NOT NULL,
+        last_price DOUBLE PRECISION NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('rising', 'falling', 'back', 'ended')),
+        ended_at TIMESTAMPTZ,
+        spark JSONB NOT NULL DEFAULT '[]'::jsonb,
+        case_id UUID REFERENCES library_cases(id) ON DELETE SET NULL,
+        rule_version TEXT NOT NULL DEFAULT 'chg24>=0.20/merge72h/track7d',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE (symbol, opened_at)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_mover_events_one_open
+        ON mover_events (symbol)
+        WHERE ended_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_mover_events_opened
+        ON mover_events (opened_at DESC, id DESC);
+END
+$mover_events$;
