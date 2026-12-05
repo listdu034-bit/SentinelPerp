@@ -18,7 +18,6 @@ FEATURE_FINAL_DELAY = timedelta(minutes=6)
 FEATURE_HOLE_REPAIR_WINDOW = timedelta(minutes=60)
 LATE_COMMIT_DELAY = FEATURE_FINAL_DELAY - timedelta(minutes=1)
 LONG_SHORT_LATE_COMMIT_DELAY = LATE_COMMIT_DELAY
-FEATURE_INVALIDATION_CHUNK_MINUTES = 60
 
 
 def affected_range(event, now):
@@ -107,6 +106,7 @@ async def upsert_ranges(connection, table, ranges):
     if not ranges:
         return
     # Keep intersection and the head-generation fence identical in both lanes.
+    chunk = get_settings().feature_invalidation_chunk_minutes - 1
     await connection.execute(
         f"INSERT INTO {table} (symbol, first_minute, last_minute) "
         "SELECT r.symbol, min(f.time), max(f.time) "
@@ -120,7 +120,7 @@ async def upsert_ranges(connection, table, ranges):
         f"last_minute=greatest({table}.last_minute,EXCLUDED.last_minute), "
         "generation=CASE WHEN EXCLUDED.first_minute <= least("
         f"{table}.last_minute,{table}.first_minute "
-        f"+ interval '{FEATURE_INVALIDATION_CHUNK_MINUTES - 1} minutes') "
+        f"+ interval '{chunk} minutes') "
         f"THEN {table}.generation+1 ELSE {table}.generation END",
         list(ranges),
         [bounds[0] for bounds in ranges.values()],

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     trade_repair_minutes_per_sweep: int = Field(200, ge=1, le=1000)
     feature_tick_budget_seconds: float = Field(45, gt=0, lt=55)
     feature_invalidation_recent_hours: int = Field(6, gt=0)
+    feature_invalidation_chunk_minutes: int = Field(60, ge=15, le=360)
     feature_max_calculations_per_tick: int = Field(1200, ge=1, le=10000)
     feature_cvd_tick_budget_seconds: float = Field(5, gt=0, lt=55)
     feature_cvd_markers_per_tick: int = Field(300, ge=1, le=300)

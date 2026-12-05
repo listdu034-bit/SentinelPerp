@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic import ValidationError
 
 from backend.config.settings import Settings
 from backend.features import invalidation
@@ -152,7 +153,7 @@ def queued(minute, symbol=BTC, generation=4):
     return {"time": minute, "symbol": symbol, "generation": generation}
 
 
-async def run_lane(cap, rows, *, ranges=None, fail=None):
+async def run_lane(cap, rows, *, ranges=None, fail=None, chunk=60):
     ranges = ranges or {}
     queries = []
 
@@ -177,6 +178,7 @@ async def run_lane(cap, rows, *, ranges=None, fail=None):
         _env_file=None,
         feature_max_calculations_per_tick=cap,
         feature_concurrency=1,
+        feature_invalidation_chunk_minutes=chunk,
     )
     runtime.startup_cursor = NOW
     runtime.startup_end = NOW
@@ -379,3 +381,58 @@ async def test_exact_queue_cleanup_is_shared_whitelisted_and_rotates():
     assert runtime.liquidation_cleanup_cursor == (NOW, BTC)
     with pytest.raises(ValueError, match="Unknown exact feature invalidation table"):
         await runtime.maintain_exact_queue("trades; DROP TABLE trades", {ETH: 1})
+
+
+def test_chunk_minutes_defaults_to_60_and_rejects_out_of_bounds():
+    assert Settings(_env_file=None).feature_invalidation_chunk_minutes == 60
+    for accepted in (15, 360):
+        value = Settings(
+            _env_file=None, feature_invalidation_chunk_minutes=accepted
+        ).feature_invalidation_chunk_minutes
+        assert value == accepted
+    for rejected in (14, 361):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, feature_invalidation_chunk_minutes=rejected)
+
+
+async def test_generation_fence_uses_the_chunk_setting(monkeypatch):
+    monkeypatch.setattr(invalidation, "datetime", SimpleNamespace(now=lambda tz: NOW))
+    minute = NOW - timedelta(hours=8)
+    db = SimpleNamespace(execute=AsyncMock())
+    monkeypatch.setattr(
+        invalidation, "get_settings", lambda: Settings(_env_file=None)
+    )
+    await invalidate(db, [candle(minute, BTC)])
+    assert "interval '59 minutes'" in db.execute.call_args.args[0]
+    db.execute.reset_mock()
+    monkeypatch.setattr(
+        invalidation,
+        "get_settings",
+        lambda: Settings(_env_file=None, feature_invalidation_chunk_minutes=15),
+    )
+    await invalidate(db, [candle(minute, BTC)])
+    sql = db.execute.call_args.args[0]
+    assert "interval '14 minutes'" in sql
+    assert "interval '59 minutes'" not in sql
+
+
+async def test_add_dirty_stops_a_wide_range_at_the_configured_chunk():
+    first = NOW - timedelta(days=2)
+    wide = {
+        "symbol": BTC,
+        "first_minute": first,
+        "last_minute": first + timedelta(hours=5),
+        "generation": 1,
+    }
+
+    def stop_for(queries):
+        return next(
+            args[2]
+            for sql, args in queries
+            if "time >= $2 AND time <= $3" in sql
+        )
+
+    _, _, narrow = await run_lane(5, [], ranges={"history": [wide]}, chunk=15)
+    assert stop_for(narrow) == first + timedelta(minutes=14)
+    _, _, default = await run_lane(5, [], ranges={"history": [wide]}, chunk=60)
+    assert stop_for(default) == first + timedelta(minutes=59)

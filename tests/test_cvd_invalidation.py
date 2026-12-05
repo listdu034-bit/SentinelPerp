@@ -8,7 +8,6 @@ import pytest
 
 from backend.features.cvd import refresh_query
 from backend.features.invalidation import (
-    FEATURE_INVALIDATION_CHUNK_MINUTES,
     acknowledge_range,
     affected_range,
     invalidate,
@@ -95,7 +94,7 @@ async def test_ack_is_head_cas_and_delete_checks_the_extended_tail():
         last_minute=DAY + timedelta(hours=3),
         generation=8,
     )
-    stop = DAY + timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1)
+    stop = DAY + timedelta(minutes=59)
     await acknowledge_range(db, row, stop)
     sql, *args = db.execute.call_args.args
     assert args == [row["symbol"], DAY, stop, 8]

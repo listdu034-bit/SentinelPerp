@@ -19,7 +19,6 @@ from backend.features.cvd import refresh_query as cvd_refresh_query
 from backend.features.integrity import IntegrityChecks
 from backend.features.invalidation import (
     FEATURE_HOLE_REPAIR_WINDOW,
-    FEATURE_INVALIDATION_CHUNK_MINUTES,
     acknowledge_range,
     queue_table,
 )
@@ -377,7 +376,10 @@ class M2Runtime:
                     stop = min(
                         row["last_minute"],
                         row["first_minute"]
-                        + timedelta(minutes=FEATURE_INVALIDATION_CHUNK_MINUTES - 1),
+                        + timedelta(
+                            minutes=self.settings.feature_invalidation_chunk_minutes
+                            - 1
+                        ),
                     )
                     existing = await db.fetch(
                         "SELECT symbol,time FROM market_features_1m "
