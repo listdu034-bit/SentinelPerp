@@ -92,8 +92,14 @@ const libraryPreview = {
   ...libraryBounds, ...libraryReport, suggested_markers: libraryPoints, missing_markers: [],
   series: librarySeries.map(({ time, close }) => ({ time, close })),
 };
+const libraryJudgement = [
+  { analysis_status: 'completed', driver: 'leverage', rule_tags: ['持仓随涨大增', '独立于大盘', '回落放量'] },
+  { analysis_status: 'running', driver: null, rule_tags: ['回落放量'] },
+  { analysis_status: 'none', driver: null, rule_tags: [] },
+];
 const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
   ...libraryPoints,
+  ...libraryJudgement[index],
   id: `bb000000-0000-4000-8000-00000000000${index + 1}`, symbol: `${name}-USDT-SWAP`,
   title: `${name} 11-16 周期`, tags: index ? ['观察'] : ['现货放量', '回落'],
   notes: index ? null : '顶部之后出现持续回落。观察回落底部前后盘口质量。',
@@ -110,6 +116,119 @@ const libraryDetailSeries = {
   [librarySymbol]: librarySeries,
   'BTC-USDT-SWAP': librarySeries.map(({ time }, index) => ({ time, close: 90500 + 1800 * Math.sin(index / 650) })),
   'ETH-USDT-SWAP': librarySeries.map(({ time }, index) => ({ time, close: 3020 + 125 * Math.sin(index / 470) })),
+};
+const libraryFingerprint = 'a'.repeat(64);
+const libraryMetric = (id, label, display) => ({
+  id, label, value: display === null ? null : 1, display,
+  ...(display === null ? { reason: '没有可用数据' } : {}),
+});
+const libraryPhase = (name, start, end, price, oi) => ({
+  start, end, hours: (Date.parse(end) - Date.parse(start)) / 3600000,
+  metrics: [
+    libraryMetric(`${name}.price`, '价格', price),
+    libraryMetric(`${name}.oi`, '持仓量 (USD)', oi),
+    libraryMetric(`${name}.funding_avg`, '资金费均值', '0.0011%'),
+    libraryMetric(`${name}.funding_max`, '资金费最高', '0.0050%'),
+    libraryMetric(`${name}.delta`, '主动买卖差合计', '-$0.01M'),
+    libraryMetric(`${name}.vol_per_hour`, '每小时成交额', '$0.08M'),
+    libraryMetric(`${name}.vol_ratio`, '相对起涨前成交', name === 'pre' ? null : '×1.8'),
+    libraryMetric(`${name}.basis_avg`, '基差均值', '-5.80 bps'),
+    libraryMetric(`${name}.obi_avg`, '盘口失衡 10bps', '+0.010'),
+    libraryMetric(`${name}.liq_long`, '爆仓多', '$4.0K'),
+    libraryMetric(`${name}.liq_short`, '爆仓空', '$0.00'),
+    libraryMetric(`${name}.ls_end`, '散户多空比期末', '1.21'),
+    libraryMetric(`${name}.top_ls_end`, '大户多空比期末', '1.40'),
+  ],
+});
+const libraryPhaseNames = ['pre', 'rise', 'fall'];
+const libraryPhaseAt = {
+  pre: [libraryTime(0), libraryPoints.bottom_at],
+  rise: [libraryPoints.bottom_at, libraryPoints.top_at],
+  fall: [libraryPoints.top_at, libraryPoints.end_bottom_at],
+};
+const libraryDigest = {
+  symbol: librarySymbol,
+  fingerprint: libraryFingerprint,
+  tags_version: 'case-tags-v1',
+  window: { start: libraryTime(0), end: libraryEnd },
+  markers: {
+    window_start: libraryTime(0), window_end: libraryEnd, ...libraryPoints,
+  },
+  tags: [
+    { tag: '持仓随涨大增', rule: '上涨期持仓 ≥ +30%', metrics: ['rise.oi'] },
+    { tag: '独立于大盘', rule: '上涨 ≥ +15% 且 BTC 上涨 ≤ 0', metrics: ['rise.price', 'btc.rise.price'] },
+    { tag: '回落放量', rule: '回落期每小时成交额 ≥ 起涨前的 2 倍', metrics: ['fall.vol_ratio'] },
+  ],
+  phases: {
+    pre: libraryPhase('pre', ...libraryPhaseAt.pre, '-5.60%', '-5.80%'),
+    rise: libraryPhase('rise', ...libraryPhaseAt.rise, '+28.80%', '+78.50%'),
+    fall: libraryPhase('fall', ...libraryPhaseAt.fall, '-28.80%', '-37.10%'),
+    launch: libraryPhase(
+      'launch', libraryPoints.bottom_at,
+      new Date(Date.parse(libraryPoints.bottom_at) + 6 * 3600000).toISOString(),
+      '+4.20%', '+6.10%',
+    ),
+    after: { start: libraryPoints.end_bottom_at, end: libraryEnd },
+  },
+  context: {
+    btc: {
+      symbol: 'BTC-USDT-SWAP',
+      phases: Object.fromEntries(libraryPhaseNames.map(name => [name, {
+        metrics: [
+          libraryMetric(`btc.${name}.price`, '价格', { pre: '-1.40%', rise: '-6.10%', fall: '-22.20%' }[name]),
+          libraryMetric(`btc.${name}.oi`, '持仓量 (USD)', { pre: '+0.90%', rise: '+8.70%', fall: '-29.10%' }[name]),
+        ],
+      }])),
+    },
+    eth: {
+      symbol: 'ETH-USDT-SWAP',
+      phases: Object.fromEntries(libraryPhaseNames.map(name => [name, {
+        metrics: [
+          libraryMetric(`eth.${name}.price`, '价格', { pre: '-0.80%', rise: '-2.40%', fall: '-8.10%' }[name]),
+          libraryMetric(`eth.${name}.oi`, '持仓量 (USD)', { pre: '+0.40%', rise: '+1.20%', fall: '-4.60%' }[name]),
+        ],
+      }])),
+    },
+  },
+  hourly: [0, 60, 170, 2200, 3950].map((index, nth) => ({
+    hour: libraryTime(index),
+    close: 0.13 + nth * 0.02,
+    oi_usd: 1000000 + nth * 100000,
+    funding_avg: 0.00011,
+    delta_usd: nth % 2 ? -2500 : 5000,
+    volume_usd: 80000,
+    liq_long: 4000,
+    liq_short: 0,
+    context: { btc: 90500 + nth * 100, eth: 3020 + nth * 20 },
+  })),
+};
+const libraryAnalysis = {
+  fingerprint: libraryFingerprint,
+  configured: true,
+  analysis: {
+    id: 'cc000000-0000-4000-8000-000000000001',
+    case_id: libraryCases[0].id,
+    fingerprint: libraryFingerprint,
+    status: 'completed',
+    error_kind: null,
+    error: null,
+    provider: 'deepseek',
+    model: 'deepseek-v4-pro',
+    prompt_version: 'case-v1',
+    created_at: '2026-12-05T15:12:00Z',
+    duration_ms: 9000,
+    driver: 'leverage',
+    cached: false,
+    stale: false,
+    result: {
+      summary: 'BTC 同期下跌，BLUR 独立上涨。',
+      driver: 'leverage',
+      driver_evidence: ['rise.oi'],
+      phases: { pre: '起涨前没有提前建仓。', rise: '新开仓是主要动力。', fall: '多头集中离场。' },
+      signals: [{ text: '上涨启动后持仓量才增加。', evidence: ['pre.oi', 'rise.oi', 'btc.rise.price'] }],
+      data_gaps: ['持仓量过期 3 分钟'],
+    },
+  },
 };
 const collectionModes = await load('collection-modes');
 const screenshotDir = `${output}/screenshots`;
@@ -263,6 +382,8 @@ try {
         if (path === '/api/library/cases') return reply(evidence.stage === 'library-empty' ? [] : libraryCases);
         if (path === `/api/library/cases/${libraryCases[0].id}`) return reply(libraryCases[0]);
         if (path === `/api/library/cases/${libraryCases[0].id}/series`) return reply(libraryDetailSeries);
+        if (path === `/api/library/cases/${libraryCases[0].id}/digest`) return reply(libraryDigest);
+        if (path === `/api/library/cases/${libraryCases[0].id}/analysis`) return reply(libraryAnalysis);
         if (path === '/api/analysis') return reply([]);
         if (path === '/api/settings/ai-config/status') return reply({configured:true,provider:'deepseek',embeddings_enabled:false});
         if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
