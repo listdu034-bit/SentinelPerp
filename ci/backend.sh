@@ -39,10 +39,14 @@ merge_base() {
 }
 
 bootstrap() {
-  local database=$1 omit=${2:-} script
+  local database=$1 omit=${2:-} script reached_omit=0
   psql_db "$database" -f /task-scripts/init_db.sql
   # init_db alone intentionally precedes M2 on a fresh installation.
   # Match the documented dependencies before adding branch-specific migrations.
+  # Roundtrip omits the migration under test, then applies it itself. Later
+  # ordered scripts can depend on that omitted one (mover_events references
+  # library_cases, which only migrate_case_library creates), so they wait
+  # until a roundtrip whose own subject is not their dependency.
   local ordered=(
     migrate_m2 migrate_mark_index_prices migrate_trade_repair
     migrate_liquidations_unique migrate_feature_invalidations
@@ -55,7 +59,10 @@ bootstrap() {
   local -A applied=()
   for script in "${ordered[@]}"; do
     applied["$script"]=1
-    if [[ -f scripts/$script.sql && $script != "$omit" ]]; then
+    if [[ $script == "$omit" ]]; then
+      reached_omit=1
+    fi
+    if [[ $reached_omit == 0 && -f scripts/$script.sql ]]; then
       psql_db "$database" -f "/task-scripts/$script.sql"
     fi
   done
