@@ -328,9 +328,24 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
         )
         await database.insert_batch([late])
         dirty = await pool.fetchrow(
-            "SELECT * FROM feature_invalidations_recent WHERE symbol=$1", symbol
+            "SELECT * FROM liquidation_feature_invalidations WHERE symbol=$1",
+            symbol,
         )
-        assert dirty["first_minute"] == dirty["last_minute"] == minute
+        assert dirty["time"] == minute and dirty["generation"] == 0
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM feature_invalidations WHERE symbol=$1",
+                symbol,
+            )
+            == 0
+        )
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM feature_invalidations_recent WHERE symbol=$1",
+                symbol,
+            )
+            == 0
+        )
         repaired = await calculator.calculate(symbol, minute, 1)
         assert repaired.liq_count == 1
         assert (
@@ -341,6 +356,9 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
         )
         await pool.execute(
             "DELETE FROM feature_invalidations_recent WHERE symbol=$1", symbol
+        )
+        await pool.execute(
+            "DELETE FROM liquidation_feature_invalidations WHERE symbol=$1", symbol
         )
 
         # Recreate the engine after the real Redis marker has expired, so this
@@ -395,6 +413,7 @@ async def test_late_liquidation_insert_only_invalidation_and_expired_redis_repla
         for table in (
             "feature_invalidations",
             "feature_invalidations_recent",
+            "liquidation_feature_invalidations",
             "market_features_1m",
             "liquidations",
         ):

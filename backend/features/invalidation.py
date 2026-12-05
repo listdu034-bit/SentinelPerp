@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from backend.config.settings import get_settings
 from backend.storage.models import (
     EVENT_TABLES,
+    Liquidation,
     LongShortRatio,
     MarketEvent,
     MarkIndexCandle,
@@ -127,19 +128,42 @@ async def upsert_ranges(connection, table, ranges):
     )
 
 
+async def invalidate_liquidations(connection, keys):
+    """One existing feature minute per late liquidation. Do not merge them."""
+    keys = sorted(keys)
+    if not keys:
+        return
+    await connection.execute(
+        "INSERT INTO liquidation_feature_invalidations(time,symbol) "
+        "SELECT f.time,f.symbol FROM "
+        "unnest($1::timestamptz[],$2::text[]) r(time,symbol) "
+        "JOIN market_features_1m f ON f.time=r.time AND f.symbol=r.symbol "
+        "ORDER BY f.time,f.symbol "
+        "ON CONFLICT(time,symbol) DO UPDATE SET "
+        "generation=liquidation_feature_invalidations.generation+1",
+        [key[0] for key in keys],
+        [key[1] for key in keys],
+    )
+
+
 async def invalidate(connection, events):
     """Run in the source insert transaction; merge at most one range per symbol."""
     events = list(events)
     ranges = {}
+    liquidations = set()
     # Fresh wall time after the source INSERT, not transaction-start now().
     now = datetime.now(timezone.utc)
     for event in events:
         if not isinstance(event, (MarketEvent, LongShortRatio)):
             continue
         bounds = affected_range(event, now)
-        if bounds:
-            old = ranges.get(event.symbol, bounds)
-            ranges[event.symbol] = min(old[0], bounds[0]), max(old[1], bounds[1])
+        if not bounds:
+            continue
+        if isinstance(event, Liquidation):
+            liquidations.add((bounds[0], event.symbol))
+            continue
+        old = ranges.get(event.symbol, bounds)
+        ranges[event.symbol] = min(old[0], bounds[0]), max(old[1], bounds[1])
     if ranges:
         boundary = now.replace(second=0, microsecond=0) - timedelta(
             hours=get_settings().feature_invalidation_recent_hours
@@ -148,6 +172,8 @@ async def invalidate(connection, events):
         # Fixed lock order for cross-boundary writers and the manual split.
         await upsert_ranges(connection, "feature_invalidations", history)
         await upsert_ranges(connection, "feature_invalidations_recent", recent)
+    if liquidations:
+        await invalidate_liquidations(connection, liquidations)
 
     markers = trade_cvd_markers(events, now)
     if markers:

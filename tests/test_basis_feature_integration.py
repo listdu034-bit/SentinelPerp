@@ -54,6 +54,7 @@ def event(symbol, minute, source, close):
 async def clear(db, symbols):
     for table in [
         "basis_feature_invalidations",
+        "liquidation_feature_invalidations",
         "mark_index_candle_revisions",
         "mark_index_candles",
         "quality_logs",
