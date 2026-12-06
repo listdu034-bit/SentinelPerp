@@ -9,7 +9,7 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
-from backend.features.hourly import complete_window, upsert_hours
+from backend.features.hourly import VALUE_COLUMNS, complete_window, upsert_hours
 from scripts.backfill_feature_hourly import backfill
 
 pytestmark = pytest.mark.skipif(
@@ -339,6 +339,47 @@ async def test_partial_hour_keeps_nulls_order_and_reference_symbols():
         stamps = await conn.fetch("SELECT computed_at FROM feature_hourly")
         assert len(stamps) == 3
         assert all(row["computed_at"] == fixed for row in stamps)
+
+
+async def test_many_rows_in_an_unchanged_hour_write_nothing():
+    """Float sums and averages stay bit-stable when the minutes do not change."""
+    hour = datetime(2026, 11, 5, 10, tzinfo=UTC)
+    rows = []
+    for offset in range(40):
+        when = hour + timedelta(minutes=offset)
+        rows.append(
+            minute(
+                when,
+                price_open=100 + offset * 0.1,
+                price_high=110 + offset * 0.1,
+                price_low=90 + offset * 0.1,
+                price_close=105 + offset * 0.1,
+                volume_usd=0.1 * (offset + 1),
+                delta_usd=0.1 * offset - 0.3,
+                trade_status="VALID",
+                funding_rate=0.0001 * (offset + 1),
+                funding_status="VALID",
+                basis_mark_index_bps=0.2 * offset - 0.15,
+                basis_status="VALID",
+                obi_10bps=0.01 * offset - 0.05,
+                obi_10bps_status="VALID",
+                long_liq_usd=0.3 * offset,
+                short_liq_usd=0.2 * offset + 0.05,
+                liq_count=offset,
+            )
+        )
+    async with database() as conn:
+        await insert(conn, rows)
+        first = await upsert_hours(conn, hour, hour + timedelta(hours=1))
+        assert first["rows_written"] == 1 and first["rows_unchanged"] == 0
+        stored = dict(await conn.fetchrow("SELECT * FROM feature_hourly"))
+        assert stored["volume_usd"] is not None
+        assert stored["funding_avg"] is not None
+        second = await upsert_hours(conn, hour, hour + timedelta(hours=1))
+        assert second["rows_written"] == 0 and second["rows_unchanged"] == 1
+        again = dict(await conn.fetchrow("SELECT * FROM feature_hourly"))
+        for name in (*VALUE_COLUMNS, "computed_at"):
+            assert again[name] == stored[name], name
 
 
 async def test_late_liquidation_rewrites_only_that_hour():

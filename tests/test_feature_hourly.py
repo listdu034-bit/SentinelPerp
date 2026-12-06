@@ -70,9 +70,25 @@ def test_aggregate_sql_follows_the_reference_filters():
     assert "array_agg(price_open ORDER BY time)" in AGGREGATE_SQL
     assert "array_agg(price_close ORDER BY time DESC)" in AGGREGATE_SQL
     assert AGGREGATE_SQL.count("coalesce(") == 2
-    assert "coalesce(sum(long_liq_usd), 0)" in AGGREGATE_SQL
-    assert "coalesce(sum(short_liq_usd), 0)" in AGGREGATE_SQL
+    ordered_sums = (
+        "sum(volume_usd ORDER BY time)",
+        "sum(volume_usd ORDER BY time) FILTER "
+        "(WHERE trade_status IN ('VALID', 'ZERO'))",
+        "sum(delta_usd ORDER BY time) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))",
+        "coalesce(sum(long_liq_usd ORDER BY time), 0)",
+        "coalesce(sum(short_liq_usd ORDER BY time), 0)",
+    )
+    ordered_avgs = (
+        "avg(funding_rate ORDER BY time) FILTER (WHERE funding_status = 'VALID')",
+        "avg(basis_mark_index_bps ORDER BY time) FILTER (WHERE basis_status = 'VALID')",
+        "avg(obi_10bps ORDER BY time) FILTER (WHERE obi_10bps_status = 'VALID')",
+    )
+    for expr in (*ordered_sums, *ordered_avgs):
+        assert expr in AGGREGATE_SQL
     assert "sum(liq_count)" in AGGREGATE_SQL
+    assert "sum(liq_count ORDER BY" not in AGGREGATE_SQL
+    assert "max(price_high ORDER BY" not in AGGREGATE_SQL
+    assert "min(price_low ORDER BY" not in AGGREGATE_SQL
     assert "coalesce(sum(liq_count)" not in AGGREGATE_SQL
     assert ";" not in AGGREGATE_SQL
     assert AGGREGATE_SQL in UPSERT_SQL

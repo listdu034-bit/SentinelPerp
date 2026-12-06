@@ -2,8 +2,9 @@
 
 The same upsert serves the scheduler and the backfill. Missing inputs stay
 NULL. Liquidation notionals are the exception: a bucket with no liquidation
-values stores 0. computed_at is excluded from the conflict check so a rerun
-with the same inputs does not write.
+values stores 0. Float sums and averages add in time order, so the same
+minute rows produce the same bits. computed_at is excluded from the conflict
+check so that rerun does not write.
 """
 
 from contextlib import asynccontextmanager
@@ -49,18 +50,18 @@ _EXPRESSIONS = (
     "FILTER (WHERE price_close IS NOT NULL))[1]",
     "max(price_high)",
     "min(price_low)",
-    "sum(volume_usd)",
-    "sum(volume_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))",
-    "sum(delta_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))",
+    "sum(volume_usd ORDER BY time)",
+    "sum(volume_usd ORDER BY time) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))",
+    "sum(delta_usd ORDER BY time) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))",
     "(array_agg(oi_usd ORDER BY time DESC) "
     "FILTER (WHERE oi_status = 'VALID' AND oi_usd > 0))[1]",
-    "avg(funding_rate) FILTER (WHERE funding_status = 'VALID')",
+    "avg(funding_rate ORDER BY time) FILTER (WHERE funding_status = 'VALID')",
     "(array_agg(funding_rate ORDER BY time DESC) "
     "FILTER (WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL))[1]",
-    "avg(basis_mark_index_bps) FILTER (WHERE basis_status = 'VALID')",
-    "avg(obi_10bps) FILTER (WHERE obi_10bps_status = 'VALID')",
-    "coalesce(sum(long_liq_usd), 0)",
-    "coalesce(sum(short_liq_usd), 0)",
+    "avg(basis_mark_index_bps ORDER BY time) FILTER (WHERE basis_status = 'VALID')",
+    "avg(obi_10bps ORDER BY time) FILTER (WHERE obi_10bps_status = 'VALID')",
+    "coalesce(sum(long_liq_usd ORDER BY time), 0)",
+    "coalesce(sum(short_liq_usd ORDER BY time), 0)",
     "sum(liq_count)",
     "(array_agg(account_ls_ratio ORDER BY time DESC) "
     "FILTER (WHERE account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL))[1]",
