@@ -40,8 +40,9 @@ VALUE_COLUMNS = (
     "basis_minutes",
     "obi_minutes",
 )
-# Parallel to VALUE_COLUMNS. array_agg skips NULL inputs, so open/close/last
-# are the first or last non-null value inside the status filter.
+# Parallel to VALUE_COLUMNS. array_agg keeps NULL inputs, so every last-value
+# FILTER also requires the value. A VALID row with a NULL value is counted
+# in the minute counters and ignored by the averages and last values.
 _EXPRESSIONS = (
     "(array_agg(price_open ORDER BY time) FILTER (WHERE price_open IS NOT NULL))[1]",
     "(array_agg(price_close ORDER BY time DESC) "
@@ -55,16 +56,16 @@ _EXPRESSIONS = (
     "FILTER (WHERE oi_status = 'VALID' AND oi_usd > 0))[1]",
     "avg(funding_rate) FILTER (WHERE funding_status = 'VALID')",
     "(array_agg(funding_rate ORDER BY time DESC) "
-    "FILTER (WHERE funding_status = 'VALID'))[1]",
+    "FILTER (WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL))[1]",
     "avg(basis_mark_index_bps) FILTER (WHERE basis_status = 'VALID')",
     "avg(obi_10bps) FILTER (WHERE obi_10bps_status = 'VALID')",
     "coalesce(sum(long_liq_usd), 0)",
     "coalesce(sum(short_liq_usd), 0)",
     "sum(liq_count)",
     "(array_agg(account_ls_ratio ORDER BY time DESC) "
-    "FILTER (WHERE account_ls_status = 'VALID'))[1]",
-    "(array_agg(top_account_ls_ratio ORDER BY time DESC) "
-    "FILTER (WHERE top_account_ls_status = 'VALID'))[1]",
+    "FILTER (WHERE account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL))[1]",
+    "(array_agg(top_account_ls_ratio ORDER BY time DESC) FILTER (WHERE "
+    "top_account_ls_status = 'VALID' AND top_account_ls_ratio IS NOT NULL))[1]",
     "count(*)::integer",
     "(count(*) FILTER (WHERE is_final IS TRUE))::integer",
     "(count(*) FILTER (WHERE trade_status IN ('VALID', 'ZERO')))::integer",

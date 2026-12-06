@@ -58,6 +58,14 @@ def test_aggregate_sql_follows_the_reference_filters():
     assert "obi_10bps_status = 'VALID'" in AGGREGATE_SQL
     assert "account_ls_status = 'VALID'" in AGGREGATE_SQL
     assert "top_account_ls_status = 'VALID'" in AGGREGATE_SQL
+    assert "funding_status = 'VALID' AND funding_rate IS NOT NULL" in AGGREGATE_SQL
+    assert (
+        "account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL" in AGGREGATE_SQL
+    )
+    assert (
+        "top_account_ls_status = 'VALID' AND top_account_ls_ratio IS NOT NULL"
+        in AGGREGATE_SQL
+    )
     assert "is_final IS TRUE" in AGGREGATE_SQL
     assert "array_agg(price_open ORDER BY time)" in AGGREGATE_SQL
     assert "array_agg(price_close ORDER BY time DESC)" in AGGREGATE_SQL

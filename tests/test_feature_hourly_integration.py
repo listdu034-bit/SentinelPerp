@@ -116,8 +116,10 @@ async def test_partial_hour_keeps_nulls_order_and_reference_symbols():
     10:02 open 20, low 8, ZERO trade, oi 999 STALE, funding NULL VALID,
     basis 4, obi -0.5, short liq 4 count 1, account 2.5, top NULL VALID.
     10:50 funding 3 VALID only.
-    10:59 close 30, high 15, low 14, delta 5 VALID, oi -5, funding 9 MISSING,
-    basis 100 INVALID, obi 9 MISSING, not final.
+    10:59 close 30, high 15, low 14, delta 5 VALID, oi -5, funding NULL VALID,
+    basis 100 INVALID, obi 9 MISSING, account NULL VALID, not final.
+    The trailing VALID nulls leave funding_last, account_ls_last, and
+    top_account_ls_last on the earlier numbers.
     """
     hour = datetime(2026, 11, 5, 10, tzinfo=UTC)
     later = hour + timedelta(hours=1)
@@ -205,9 +207,9 @@ async def test_partial_hour_keeps_nulls_order_and_reference_symbols():
                     trade_status="VALID",
                     oi_usd=-5,
                     oi_status="VALID",
-                    funding_rate=9,
-                    funding_status="MISSING",
+                    funding_status="VALID",
                     basis_mark_index_bps=100,
+                    account_ls_status="VALID",
                     basis_status="INVALID",
                     obi_10bps=9,
                     obi_10bps_status="MISSING",
@@ -278,7 +280,7 @@ async def test_partial_hour_keeps_nulls_order_and_reference_symbols():
             final_minutes=3,
             trade_minutes=3,
             oi_minutes=1,
-            funding_minutes=3,
+            funding_minutes=4,
             basis_minutes=2,
             obi_minutes=2,
         )
