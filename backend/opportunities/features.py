@@ -136,10 +136,29 @@ def panels_from_rows(rows, columns=_PANELS):
     return panels
 
 
-def _stack(frame):
-    stacked = frame.stack(future_stack=True)
-    stacked.index.names = ["hour", "symbol"]
-    return stacked
+def _long(frames, present):
+    """Present rows of aligned hour-by-symbol frames.
+
+    Column order follows ``frames``. Row order matches ``stack``: each hour,
+    then each symbol column. Hours a symbol did not have are dropped.
+    """
+    names = tuple(frames)
+    if present.empty:
+        index = pd.MultiIndex.from_arrays([[], []], names=["hour", "symbol"])
+        return pd.DataFrame(
+            {name: pd.Series(dtype="float64") for name in names}, index=index
+        )
+    hours = present.index
+    symbols = present.columns
+    mask = np.ravel(present.notna().to_numpy(dtype=bool), order="C")
+    index = pd.MultiIndex.from_product([hours, symbols], names=["hour", "symbol"])
+    data = {}
+    for name in names:
+        frame = frames[name]
+        if not frame.index.equals(hours) or not frame.columns.equals(symbols):
+            frame = frame.reindex(index=hours, columns=symbols)
+        data[name] = np.ravel(frame.to_numpy(), order="C")[mask]
+    return pd.DataFrame(data, index=index[mask])
 
 
 def _interval_mask(hours, intervals):
@@ -273,10 +292,10 @@ def build(rows, modes, *, btc_symbol=BTC_SYMBOL):
     if panels["present"].empty:
         return _empty_frame()
     raw, _filled = _raw_features(panels, btc_symbol)
-    frame = pd.DataFrame({name: _stack(raw[name]) for name in FEATURE_NAMES})
-    frame["close"] = _stack(panels["close"])
-    present = _stack(panels["present"]).notna()
-    frame = frame.loc[present]
+    frame = _long(
+        {name: raw[name] for name in FEATURE_NAMES} | {"close": panels["close"]},
+        panels["present"],
+    )
     frame["reference"] = _reference_flags(frame.index, modes)
     close = frame["close"].to_numpy(dtype=float)
     r24 = frame["r24"].to_numpy(dtype=float)

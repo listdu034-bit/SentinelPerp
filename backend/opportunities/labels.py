@@ -15,6 +15,7 @@ import pandas as pd
 
 from backend.opportunities.features import (
     THRESHOLD_EPS,
+    _long,
     at_least,
     at_most,
     panels_from_rows,
@@ -38,12 +39,6 @@ def window_complete(hour, complete_through):
     if hour.tzinfo is None or complete_through.tzinfo is None:
         raise ValueError("timestamps must be timezone-aware")
     return hour + OUTCOME_LAG <= complete_through
-
-
-def _stack(frame):
-    stacked = frame.stack(future_stack=True)
-    stacked.index.names = ["hour", "symbol"]
-    return stacked
 
 
 def _up_first(high, low, close, ready):
@@ -114,16 +109,17 @@ def compute_labels(rows):
     up20 = at_least(max_up, UP_MOVE).where(max_up.notna())
     down20 = at_most(max_down, DOWN_MOVE).where(max_down.notna())
     first = _up_first(panels["high"], panels["low"], close, ready)
-    frame = pd.DataFrame(
+    frame = _long(
         {
-            "max_up": _stack(max_up),
-            "max_down": _stack(max_down),
-            "up20": _stack(up20),
-            "down20": _stack(down20),
-            "up_first": _stack(first),
-        }
+            "max_up": max_up,
+            "max_down": max_down,
+            "up20": up20,
+            "down20": down20,
+            "up_first": first,
+        },
+        present,
     )
-    return frame.loc[_stack(present).notna()].sort_index()
+    return frame.sort_index()
 
 
 def _finite_where(frame, ready):
