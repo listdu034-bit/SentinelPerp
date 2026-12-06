@@ -193,6 +193,9 @@ roundtrip() {
         # Operational replay of market_features_1m. Not a schema backfill:
         # do not execute it inside the migration round trip.
         echo "mover_events python replay is operational, not a schema backfill"
+      elif [[ $stem == feature_hourly ]]; then
+        # Same upsert as the hourly job. Not a schema backfill.
+        echo "feature_hourly python backfill is operational, not a schema backfill"
       else
         echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
         return 1

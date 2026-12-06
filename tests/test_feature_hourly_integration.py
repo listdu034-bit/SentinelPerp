@@ -10,6 +10,7 @@ import asyncpg
 import pytest
 
 from backend.features.hourly import complete_window, upsert_hours
+from scripts.backfill_feature_hourly import backfill
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Disposable database required"
@@ -445,3 +446,73 @@ async def test_upsert_window_never_includes_the_current_hour():
             (datetime(2026, 12, 5, 12, tzinfo=UTC), 4),
             (datetime(2026, 12, 6, 11, tzinfo=UTC), 5),
         ]
+
+
+def _hours(rows):
+    return [(row["hour"], row["close"]) for row in rows]
+
+
+async def test_backfill_dry_run_writes_nothing_and_apply_is_idempotent():
+    now = datetime(2026, 11, 7, 0, 30, tzinfo=UTC)
+    async with database() as conn:
+        await insert(
+            conn,
+            [
+                minute(datetime(2026, 11, 5, 10, 30, tzinfo=UTC), price_close=1),
+                minute(datetime(2026, 11, 6, 1, tzinfo=UTC), price_close=2),
+                minute(datetime(2026, 11, 7, 0, 10, tzinfo=UTC), price_close=99),
+            ],
+        )
+        lines = []
+        dry = await backfill(conn, now=now, pause=0, emit=lines.append)
+        assert await conn.fetchval("SELECT count(*) FROM feature_hourly") == 0
+        assert [item["would_write"] for item in dry] == [1, 1]
+        assert lines[0].startswith("2026-11-05T10:00:00+00:00 ")
+        assert lines[1].startswith("2026-11-06T00:00:00+00:00 ")
+        await backfill(conn, apply=True, now=now, pause=0, emit=lines.append)
+        stored = await conn.fetch(
+            "SELECT hour, close, computed_at FROM feature_hourly ORDER BY hour"
+        )
+        assert _hours(stored) == [
+            (datetime(2026, 11, 5, 10, tzinfo=UTC), 1),
+            (datetime(2026, 11, 6, 1, tzinfo=UTC), 2),
+        ]
+        stamps = [row["computed_at"] for row in stored]
+        second = await backfill(conn, apply=True, now=now, pause=0, emit=lines.append)
+        assert [item["rows_written"] for item in second] == [0, 0]
+        again = await conn.fetch(
+            "SELECT hour, computed_at FROM feature_hourly ORDER BY hour"
+        )
+        assert [row["computed_at"] for row in again] == stamps
+
+
+async def test_backfill_start_and_end_limit_the_write():
+    now = datetime(2026, 11, 7, 0, 30, tzinfo=UTC)
+    start = datetime(2026, 11, 6, tzinfo=UTC)
+    end = datetime(2026, 11, 7, tzinfo=UTC)
+    async with database() as conn:
+        await insert(
+            conn,
+            [
+                minute(datetime(2026, 11, 5, 10, 30, tzinfo=UTC), price_close=1),
+                minute(datetime(2026, 11, 6, 1, tzinfo=UTC), price_close=2),
+                minute(datetime(2026, 11, 7, 0, 10, tzinfo=UTC), price_close=99),
+            ],
+        )
+        lines = []
+        dry = await backfill(
+            conn, start=start, end=end, now=now, pause=0, emit=lines.append
+        )
+        assert await conn.fetchval("SELECT count(*) FROM feature_hourly") == 0
+        assert len(dry) == 1 and dry[0]["would_write"] == 1
+        await backfill(
+            conn,
+            apply=True,
+            start=start,
+            end=end,
+            now=now,
+            pause=0,
+            emit=lines.append,
+        )
+        found = await conn.fetch("SELECT hour, close FROM feature_hourly ORDER BY hour")
+        assert _hours(found) == [(datetime(2026, 11, 6, 1, tzinfo=UTC), 2)]
