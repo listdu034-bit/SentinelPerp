@@ -9,10 +9,10 @@
 .om-version { font-family: var(--sg-mono); overflow-wrap: anywhere; }
 .om-auc { font-variant-numeric: tabular-nums; border-bottom: 1px dashed var(--sg-line-2); cursor: help; }
 .om-days { margin-left: auto; min-width: 0; }
-.om-phone .om-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 8px; }
-.om-phone .om-head > .om-segment:not(.om-days) { grid-column: 1; grid-row: 1; }
-.om-phone .om-facts { grid-column: 1 / -1; grid-row: 2; }
-.om-phone .om-days { grid-column: 2; grid-row: 1; margin-left: 0; justify-self: end; }
+.om-phone .om-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+.om-phone .om-segment { flex-wrap: nowrap; max-width: 100%; }
+.om-phone .om-facts { flex: none; align-self: stretch; width: 100%; }
+.om-phone .om-days { margin-left: 0; }
 .om-segment { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; max-width: 100%; padding: 3px; background: var(--sg-bg); border: 1px solid var(--sg-line); border-radius: 8px; }
 .om-segment button { border: 0; border-radius: 6px; padding: 6px 12px; background: none; color: var(--sg-text-2); font: 500 12px/1 var(--sg-font); cursor: pointer; }
 .om-segment button[aria-checked="true"] { background: var(--sg-text); color: var(--sg-bg); }

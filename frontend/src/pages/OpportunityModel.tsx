@@ -196,7 +196,7 @@ function DailyChart({ points, phone }: { points: LiveModel['daily']; phone: bool
       </div>
     </div>
     <p className="om-legend"><span><i className="om-swatch om-swatch-top" />前 10 名命中率</span><span><i className="om-swatch om-swatch-base" />基准</span></p>
-    <table className="sg-sr-only">
+    <div className="sg-sr-only"><table>
       <caption>每日实测</caption>
       <thead><tr><th>日期</th><th>前 10 名命中率</th><th>前 10 名样本</th><th>基准</th><th>基准样本</th><th>已有结果</th></tr></thead>
       <tbody>{points.map(point => <tr key={point.day}>
@@ -205,7 +205,7 @@ function DailyChart({ points, phone }: { points: LiveModel['daily']; phone: bool
         <td>{rateText(point.base_rate)}</td><td>{point.base_count}</td>
         <td>{point.labelled_rows}</td>
       </tr>)}</tbody>
-    </table>
+    </table></div>
   </div>;
 }
 
