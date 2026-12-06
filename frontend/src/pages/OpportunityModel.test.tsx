@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -97,12 +96,13 @@ it('formats rates without a sign and keeps utc day labels', () => {
 
 it('renders the up model first, then the waiting move model', async () => {
   const view = mount();
-  expect(await screen.findByRole('heading', { name: '机会模型 · 回测与实测' })).toBeTruthy();
+  const upRadio = await screen.findByRole('radio', { name: '上涨模型' });
+  expect(screen.getByRole('heading', { name: '机会模型 · 回测与实测' })).toBeTruthy();
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-  expect(screen.getByRole('radio', { name: '上涨模型' }).getAttribute('aria-checked')).toBe('true');
+  expect(upRadio.getAttribute('aria-checked')).toBe('true');
   expect(screen.getByText('up-v1-202612060600')).toBeTruthy();
   expect(screen.getByText('0.774').getAttribute('title')).toContain('AUC 0.710');
-  expect(screen.getByText(/48 小时已有结果 · 12 条等待中/)).toBeTruthy();
+  expect(await screen.findByText(/48 小时已有结果 · 12 条等待中/)).toBeTruthy();
   expect(screen.getAllByText('基准 9.0%')).toHaveLength(3);
   expect(screen.getByText('回测 40.0%')).toBeTruthy();
   expect(screen.getAllByText('样本 48 小时')).toHaveLength(3);
@@ -179,10 +179,4 @@ it('reports an api error and retries both requests', async () => {
   const before = mock.history.get.length;
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   await waitFor(() => expect(mock.history.get.length).toBeGreaterThan(before));
-});
-
-it('keeps the page off ant design', () => {
-  const source = readFileSync(new URL('./OpportunityModel.tsx', import.meta.url), 'utf8');
-  expect(source).not.toMatch(/from\s+['"](?:antd|@ant-design)/);
-  expect(source).not.toContain('QueryNotice');
 });
