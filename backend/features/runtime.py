@@ -26,6 +26,8 @@ from backend.features.invalidation import (
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
 from backend.movers.live import run_tick
+from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
+from backend.opportunities.live import run as score_hour
 from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
@@ -109,6 +111,7 @@ class M2Runtime:
                         "pipeline_hours": 420213,
                         "movers": 420214,
                         "hourly": HOURLY_LOCK,
+                        "opportunity_score": OPPORTUNITY_SCORE_LOCK,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
@@ -707,6 +710,34 @@ class M2Runtime:
             monotonic() - began,
         )
 
+    async def opportunity_score_tick(self):
+        # At :13 the hour that started at :00 has been closed for 13 minutes,
+        # and hourly has rewritten it. T is that closed hour.
+        began = monotonic()
+        summary = None
+
+        async def write(db):
+            nonlocal summary
+            summary = await score_hour(db)
+
+        try:
+            await self._job("opportunity_score", write, with_connection=True)
+        except Exception:
+            log.exception("opportunity_score failed")
+            return
+        if summary is None or summary.get("skipped"):
+            return
+        log.info(
+            "opportunity_score hour=%s models=%s symbols=%d eligible=%d "
+            "filled=%d duration_seconds=%.3f",
+            summary["hour"].isoformat(),
+            ",".join(summary["models"]),
+            summary["symbols"],
+            summary["eligible"],
+            summary["filled"],
+            monotonic() - began,
+        )
+
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -777,6 +808,16 @@ class M2Runtime:
                 minute=12,
                 second=10,
                 id="hourly",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
+            self.scheduler.add_job(
+                self.opportunity_score_tick,
+                "cron",
+                minute=13,
+                second=30,
+                id="opportunity_score",
                 max_instances=1,
                 coalesce=True,
                 misfire_grace_time=30,

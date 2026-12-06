@@ -321,6 +321,7 @@ async def test_scheduler_job_registration_and_shutdown():
         "integrity",
         "pipeline_hours",
         "hourly",
+        "opportunity_score",
     }
     assert jobs["features"].max_instances == 1
     assert "*/1" in str(jobs["features"].trigger)
@@ -338,6 +339,11 @@ async def test_scheduler_job_registration_and_shutdown():
     assert "minute='12'" in str(hourly.trigger)
     assert "second='10'" in str(hourly.trigger)
     assert "*/12" not in str(hourly.trigger)
+    score = jobs["opportunity_score"]
+    assert score.max_instances == 1 and score.coalesce
+    assert score.misfire_grace_time == 30
+    assert "minute='13'" in str(score.trigger)
+    assert "second='30'" in str(score.trigger)
     warm = jobs["pipeline_hours"]
     assert warm.max_instances == 1 and warm.coalesce
     assert warm.misfire_grace_time == 30
