@@ -247,7 +247,7 @@ def test_short_history_fits_without_folds():
 
 def test_assemble_labels_the_one_hour_whose_forward_window_is_complete():
     rows = []
-    for offset in range(45):
+    for offset in range(49):
         hour = START + timedelta(hours=offset)
         rows.append(_row(hour, "SOL-USDT-SWAP"))
         rows.append(_row(hour, BTC_SYMBOL, close=50.0, high=51.0, low=49.0))

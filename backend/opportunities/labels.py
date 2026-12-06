@@ -1,9 +1,11 @@
 """Labels for a prediction at hour T, from buckets T+1 through T+24.
 
 The same function fills live outcomes and the walk-forward backtest. A label
-exists only when at least 20 of those 24 buckets exist and close_T is a
-non-zero finite price. up_first is true only when a +20% high arrives in a
-strictly earlier bucket than a -10% low. The same bucket is not up_first.
+exists only when the input reaches T+24h, at least 20 of those 24 buckets
+exist, and close_T is a non-zero finite price. A hole inside that horizon is
+allowed. A bucket past the last input hour is not a hole: the window is still
+open. up_first is true only when a +20% high arrives in a strictly earlier
+bucket than a -10% low. The same bucket is not up_first.
 """
 
 from datetime import timedelta
@@ -83,7 +85,11 @@ def _empty():
 
 
 def compute_labels(rows):
-    """max_up, max_down, up20, down20, and up_first for each stored hour."""
+    """max_up, max_down, up20, down20, and up_first for each stored hour.
+
+    The input horizon is the last hour present in ``rows``. Hour T is labelled
+    only when that horizon includes T+24h.
+    """
     panels = panels_from_rows(rows, ("close", "high", "low"))
     close = panels["close"]
     if close.empty:
@@ -97,7 +103,11 @@ def compute_labels(rows):
     forward_low = (
         panels["low"][::-1].rolling(LABEL_HOURS, min_periods=1).min()[::-1].shift(-1)
     )
+    covered = np.asarray(
+        close.index + pd.Timedelta(hours=LABEL_HOURS) <= close.index[-1]
+    )
     ready = (forward_n >= MIN_BUCKETS) & np.isfinite(close) & (close != 0)
+    ready = ready & covered[:, None]
     with np.errstate(divide="ignore", invalid="ignore"):
         max_up = _finite_where(forward_high / close - 1, ready)
         max_down = _finite_where(forward_low / close - 1, ready)

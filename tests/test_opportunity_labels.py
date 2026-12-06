@@ -99,7 +99,19 @@ def test_exact_twenty_percent_counts_and_the_current_bar_does_not():
 def test_labels_need_twenty_buckets_and_a_real_close():
     assert np.isnan(_label(_flat(19))["up20"])
     assert np.isnan(_label(_flat(19))["up_first"])
-    got = _label(_flat(20))
+    # 19 buckets inside an input that does reach T+24h.
+    rows = _panel(_flat(24))
+    dropped = {START + timedelta(hours=hour) for hour in (2, 4, 6, 8, 10)}
+    thin = [row for row in rows if row["hour"] not in dropped]
+    assert len([row for row in thin if row["hour"] > START]) == 19
+    assert np.isnan(
+        compute_labels(thin).loc[(pd.Timestamp(START), "SOL-USDT-SWAP")]["up20"]
+    )
+    # 20 buckets inside that same horizon.
+    dropped = {START + timedelta(hours=hour) for hour in (2, 4, 6, 8)}
+    wide = [row for row in rows if row["hour"] not in dropped]
+    assert len([row for row in wide if row["hour"] > START]) == 20
+    got = compute_labels(wide).loc[(pd.Timestamp(START), "SOL-USDT-SWAP")]
     assert got["up20"] == pytest.approx(0)
     assert got["down20"] == pytest.approx(0)
     # A hole inside the window still leaves 23 buckets.
@@ -131,6 +143,15 @@ def test_up_first_is_vectorised_across_symbols():
     hour = pd.Timestamp(START)
     assert frame.loc[(hour, "UP-USDT-SWAP"), "up_first"] == pytest.approx(1)
     assert frame.loc[(hour, "DN-USDT-SWAP"), "up_first"] == pytest.approx(0)
+
+
+def test_a_window_cut_off_by_the_input_horizon_has_no_label():
+    # 22 future buckets is above the 20-bucket minimum, and the input ends
+    # 22h after T, so T+24h is still outside the data.
+    got = _label(_flat(22))
+    assert np.isnan(got["max_up"])
+    assert np.isnan(got["up20"])
+    assert np.isnan(got["up_first"])
 
 
 def test_outcome_window_completes_twenty_five_hours_later():
