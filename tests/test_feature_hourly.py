@@ -166,6 +166,65 @@ async def test_upsert_is_one_statement_and_reuses_an_open_transaction():
         await upsert_hours(conn, start, datetime(2026, 11, 5, 12, 30, tzinfo=UTC))
 
 
+async def test_hourly_tick_rewrites_the_last_24_complete_hours(monkeypatch, caplog):
+    import logging
+
+    from backend.features import runtime as runtime_module
+
+    fixed = datetime(2026, 12, 6, 12, 12, 10, tzinfo=UTC)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr(runtime_module, "datetime", Frozen)
+    seen = {}
+    runtime = runtime_module.M2Runtime.__new__(runtime_module.M2Runtime)
+
+    async def job(name, callback, *, with_connection):
+        assert name == "hourly" and with_connection
+        conn = Conn({"rows": 3, "written": 1}, in_transaction=True)
+        await callback(conn)
+        seen["args"] = conn.calls[-1][1]
+        seen["sql"] = conn.calls[-1][0]
+
+    runtime._job = job
+    with caplog.at_level(logging.INFO):
+        await runtime.hourly_tick()
+    assert seen["args"] == complete_window(fixed)
+    assert seen["sql"] == UPSERT_SQL
+    current = datetime(2026, 12, 6, 12, 5, tzinfo=UTC)
+    assert not (seen["args"][0] <= current < seen["args"][1])
+    assert "hourly hours=24 rows_written=1 rows_unchanged=2 " in caplog.text
+    assert "duration_seconds=" in caplog.text
+
+
+async def test_hourly_tick_does_not_summarize_a_missed_lock_or_a_failure(caplog):
+    import logging
+
+    from backend.features import runtime as runtime_module
+
+    runtime = runtime_module.M2Runtime.__new__(runtime_module.M2Runtime)
+
+    async def skipped(name, callback, *, with_connection):
+        return None
+
+    runtime._job = skipped
+    with caplog.at_level(logging.INFO):
+        await runtime.hourly_tick()
+    assert "rows_written=" not in caplog.text
+
+    async def broken(name, callback, *, with_connection):
+        raise RuntimeError("db down")
+
+    runtime._job = broken
+    with caplog.at_level(logging.ERROR):
+        await runtime.hourly_tick()
+    assert "hourly failed" in caplog.text
+    assert "rows_written=" not in caplog.text
+
+
 async def test_plan_hours_does_not_write():
     start = datetime(2026, 11, 5, 10, tzinfo=UTC)
     end = datetime(2026, 11, 5, 11, tzinfo=UTC)

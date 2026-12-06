@@ -16,6 +16,7 @@ from backend.api.schemas import PipelineStatusResponse
 from backend.cases.service import CaseService, EmbeddingService
 from backend.features.calculator import MarketFeatureCalculator
 from backend.features.cvd import refresh_query as cvd_refresh_query
+from backend.features.hourly import HOURLY_LOCK, complete_window, upsert_hours
 from backend.features.integrity import IntegrityChecks
 from backend.features.invalidation import (
     FEATURE_HOLE_REPAIR_WINDOW,
@@ -107,6 +108,7 @@ class M2Runtime:
                         "integrity": 420212,
                         "pipeline_hours": 420213,
                         "movers": 420214,
+                        "hourly": HOURLY_LOCK,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
@@ -679,6 +681,32 @@ class M2Runtime:
             self.mover_failures += 1
             log.exception("mover_tick failed")
 
+    async def hourly_tick(self):
+        # Features are final six minutes after the minute. At :12 the previous
+        # hour is complete; the bucket that contains now is left unwritten.
+        began = monotonic()
+        summary = None
+
+        async def write(db):
+            nonlocal summary
+            start, end = complete_window(datetime.now(timezone.utc))
+            summary = await upsert_hours(db, start, end)
+
+        try:
+            await self._job("hourly", write, with_connection=True)
+        except Exception:
+            log.exception("hourly failed")
+            return
+        if summary is None:
+            return
+        log.info(
+            "hourly hours=%d rows_written=%d rows_unchanged=%d duration_seconds=%.3f",
+            summary["hours"],
+            summary["rows_written"],
+            summary["rows_unchanged"],
+            monotonic() - began,
+        )
+
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -743,6 +771,16 @@ class M2Runtime:
                     coalesce=True,
                     misfire_grace_time=30,
                 )
+            self.scheduler.add_job(
+                self.hourly_tick,
+                "cron",
+                minute=12,
+                second=10,
+                id="hourly",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
             now = datetime.now(timezone.utc)
             first_warm = now.replace(second=40, microsecond=0)
             if first_warm <= now:
