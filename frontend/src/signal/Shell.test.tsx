@@ -19,7 +19,7 @@ it('orders the primary links and supports keyboard navigation in the system menu
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities',
+    '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities', '/opportunity-model',
   ]);
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   const trigger = within(nav).getByRole('button', {name:'系统'});
@@ -36,6 +36,11 @@ it('orders the primary links and supports keyboard navigation in the system menu
   fireEvent.keyDown(items[2], {key:'Escape'});
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('数据质量');
+});
+it('leaves the opportunity model title to the page', () => {
+  show('/opportunity-model', <h1>机会模型 · 回测与实测</h1>);
+  expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
+  expect(screen.getByRole('link', {name:'回测'}).getAttribute('aria-current')).toBe('page');
 });
 it('activates the contract link and leaves titles owned by the market and screener pages', () => {
   const view = show('/markets/ETH-USDT-SWAP', <h1>ETH-USDT-SWAP</h1>);
@@ -56,7 +61,7 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
     '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library',
-    '/opportunities', '/status', '/quality', '/settings',
+    '/opportunities', '/opportunity-model', '/status', '/quality', '/settings',
   ]);
   for (const group of ['市场','分析','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
