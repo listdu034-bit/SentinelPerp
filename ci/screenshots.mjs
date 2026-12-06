@@ -66,6 +66,7 @@ const hasQuality = /path\s*=\s*["']\/quality["']/.test(appSource);
 const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
   ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
   : [null, null, [], null];
+const opportunityModel = await load('opportunity-model');
 const [analysisBlur, analysisAztec, analysisExplanation] = await Promise.all([load('analysis-blur'), load('analysis-aztec'), load('analysis-explanation')]);
 const librarySymbol = 'BLUR-USDT-SWAP';
 const libraryEnd = '2026-11-19T07:45:00Z';
@@ -433,6 +434,11 @@ try {
           const scenario = new URL(request.headers().referer || origin).searchParams.get('scenario');
           return reply(scenario === 'empty' ? emptyQuality : qualityFixture);
         }
+        if (path === '/api/opportunity-model/models') return reply(opportunityModel.models);
+        if (path === '/api/opportunity-model/live') {
+          const days = Number(url.searchParams.get('days') || opportunityModel.live.days);
+          return reply({ ...opportunityModel.live, days });
+        }
         if (path === '/api/v1/quality/logs') {
           const params = url.searchParams;
           const filtered = qualityLogs.filter(row =>
@@ -692,6 +698,39 @@ try {
           await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'library', width, scenario, screenshot });
         }
+      }
+      if (width === 1440 || width === 390) {
+        await page.clock.setFixedTime(new Date(profile.now));
+        evidence.stage = 'opportunity-model';
+        await page.goto(origin + '/opportunity-model', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '机会模型 · 回测与实测', exact: true }).waitFor();
+        await page.getByText('18.4%', { exact: true }).first().waitFor();
+        await paint(page);
+        if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate opportunity model heading');
+        if (await page.locator('.om-page [class^="ant-"], .om-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on the opportunity model page');
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity model horizontal overflow');
+        if (width < 760) {
+          if (await page.locator('.om-card').count() !== 5) throw new Error('Phone opportunity model should show one card per band');
+          if (await page.locator('.om-table').count() !== 0) throw new Error('Phone opportunity model should hide the band table');
+        } else if (await page.locator('.om-table').count() !== 1) {
+          throw new Error('Desktop opportunity model should show the band table');
+        }
+        const modelShot = `${screenshotDir}/opportunity-model-${width}.png`;
+        await page.screenshot({ path: modelShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'opportunity-model', width, scenario: 'up', screenshot: modelShot });
+        evidence.stage = 'opportunity-model-waiting';
+        await page.getByRole('radio', { name: '大波动模型', exact: true }).click();
+        await page.getByText('等待首批结果（评分满 24 小时后填入）', { exact: true }).first().waitFor();
+        await paint(page);
+        if (await page.locator('.om-page [class^="ant-"], .om-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on the waiting model');
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity model waiting horizontal overflow');
+        if (width < 760) {
+          if (await page.locator('.om-card').count() !== 5) throw new Error('Phone waiting model should show cards');
+          if (await page.locator('.om-table').count() !== 0) throw new Error('Phone waiting model should hide the band table');
+        }
+        const waitingShot = `${screenshotDir}/opportunity-model-waiting-${width}.png`;
+        await page.screenshot({ path: waitingShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'opportunity-model', width, scenario: 'waiting', screenshot: waitingShot });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

@@ -1,0 +1,122 @@
+{
+  "models": [
+    {
+      "version": "move-v1-202612060600",
+      "kind": "move",
+      "label": "up20_or_down20",
+      "trained_from": "2026-10-01T00:00:00Z",
+      "trained_until": "2026-12-01T00:00:00Z",
+      "created_at": "2026-12-02T00:00:00Z",
+      "backtest": {
+        "auc": 0.812,
+        "fold_auc": [
+          {"start": "2026-11-01T00:00:00Z", "end": "2026-11-08T00:00:00Z", "auc": 0.74, "test": 12}
+        ],
+        "precision": {
+          "top1": {"rate": 0.5, "base": 0.22, "count": 9, "hours": null},
+          "top3": {"rate": 0.4, "base": 0.22, "count": 20, "hours": null},
+          "top10": {"rate": 0.3, "base": 0.22, "count": 40, "hours": null}
+        },
+        "bands": [
+          {"band": "1-3", "count": 50, "up20": 0.3, "down20": 0.2, "up_first": 0.2, "median_max_up": 0.2, "median_max_down": -0.1, "either20": 0.44},
+          {"band": "4-10", "count": 30, "up20": 0.2, "down20": 0.18, "up_first": 0.12, "median_max_up": null, "median_max_down": null, "either20": 0.33},
+          {"band": "11-30", "count": 20, "up20": 0.1, "down20": 0.1, "up_first": 0.06, "median_max_up": null, "median_max_down": null, "either20": 0.18},
+          {"band": "31+", "count": 10, "up20": 0.05, "down20": 0.08, "up_first": 0.02, "median_max_up": null, "median_max_down": null, "either20": 0.11}
+        ],
+        "base": {"band": null, "count": 90, "up20": 0.12, "down20": 0.11, "up_first": 0.1, "median_max_up": null, "median_max_down": null, "either20": 0.22},
+        "mover_recall": {"events": 40, "hits": 9, "share": 0.225, "median_lead_hours": 5.5},
+        "symbols_per_day": 4.0
+      }
+    },
+    {
+      "version": "up-v1-202612060600",
+      "kind": "up",
+      "label": "up_first",
+      "trained_from": "2026-10-01T00:00:00Z",
+      "trained_until": "2026-12-01T00:00:00Z",
+      "created_at": "2026-12-06T06:00:00Z",
+      "backtest": {
+        "auc": 0.774,
+        "fold_auc": [
+          {"start": "2026-11-01T00:00:00Z", "end": "2026-11-08T00:00:00Z", "auc": 0.71, "test": 12},
+          {"start": "2026-11-08T00:00:00Z", "end": "2026-11-15T00:00:00Z", "auc": 0.8, "test": 11}
+        ],
+        "precision": {
+          "top1": {"rate": 0.4, "base": 0.1, "count": 8, "hours": null},
+          "top3": {"rate": 0.33, "base": 0.1, "count": 24, "hours": null},
+          "top10": {"rate": 0.28, "base": 0.1, "count": 80, "hours": null}
+        },
+        "bands": [
+          {"band": "1-3", "count": 40, "up20": 0.4, "down20": 0.2, "up_first": 0.31, "median_max_up": 0.2, "median_max_down": -0.1, "either20": null},
+          {"band": "4-10", "count": 20, "up20": 0.25, "down20": 0.15, "up_first": 0.2, "median_max_up": null, "median_max_down": null, "either20": null},
+          {"band": "11-30", "count": 10, "up20": 0.12, "down20": 0.11, "up_first": 0.1, "median_max_up": null, "median_max_down": null, "either20": null},
+          {"band": "31+", "count": 5, "up20": 0.05, "down20": 0.08, "up_first": 0.04, "median_max_up": null, "median_max_down": null, "either20": null}
+        ],
+        "base": {"band": null, "count": 100, "up20": 0.14, "down20": 0.1, "up_first": 0.12, "median_max_up": null, "median_max_down": null, "either20": null},
+        "mover_recall": {"events": 40, "hits": 12, "share": 0.3, "median_lead_hours": 6.3},
+        "symbols_per_day": 3.5
+      }
+    }
+  ],
+  "live": {
+    "days": 7,
+    "start": "2026-11-29T00:00:00Z",
+    "as_of": "2026-12-06T00:00:00Z",
+    "models": [
+      {
+        "version": "move-v1-202612060600",
+        "kind": "move",
+        "label": "up20_or_down20",
+        "scored_hours": 24,
+        "last_scored_hour": "2026-12-06T11:00:00Z",
+        "labelled_hours": 0,
+        "pending_rows": 576,
+        "bands": [
+          {"band": "1-3", "count": 0, "up20": null, "down20": null, "up_first": null, "median_max_up": null, "median_max_down": null, "either20": null},
+          {"band": "4-10", "count": 0, "up20": null, "down20": null, "up_first": null, "median_max_up": null, "median_max_down": null, "either20": null},
+          {"band": "11-30", "count": 0, "up20": null, "down20": null, "up_first": null, "median_max_up": null, "median_max_down": null, "either20": null},
+          {"band": "31+", "count": 0, "up20": null, "down20": null, "up_first": null, "median_max_up": null, "median_max_down": null, "either20": null}
+        ],
+        "base": {"band": null, "count": 0, "up20": null, "down20": null, "up_first": null, "median_max_up": null, "median_max_down": null, "either20": null},
+        "precision": {
+          "top1": {"rate": null, "base": null, "count": 0, "hours": 0},
+          "top3": {"rate": null, "base": null, "count": 0, "hours": 0},
+          "top10": {"rate": null, "base": null, "count": 0, "hours": 0}
+        },
+        "daily": [],
+        "mover_recall": {"events": 0, "hits": 0, "share": null, "median_lead_hours": null}
+      },
+      {
+        "version": "up-v1-202612060600",
+        "kind": "up",
+        "label": "up_first",
+        "scored_hours": 60,
+        "last_scored_hour": "2026-12-06T11:00:00Z",
+        "labelled_hours": 48,
+        "pending_rows": 12,
+        "bands": [
+          {"band": "1-3", "count": 80, "up20": 0.2, "down20": 0.1, "up_first": 0.184, "median_max_up": 0.18, "median_max_down": -0.04, "either20": 0.25},
+          {"band": "4-10", "count": 12, "up20": 0.5, "down20": 0.25, "up_first": 0.41, "median_max_up": null, "median_max_down": null, "either20": 0.58},
+          {"band": "11-30", "count": 40, "up20": 0.08, "down20": 0.07, "up_first": 0.05, "median_max_up": null, "median_max_down": null, "either20": 0.12},
+          {"band": "31+", "count": 40, "up20": 0.06, "down20": 0.2, "up_first": 0.05, "median_max_up": null, "median_max_down": null, "either20": 0.22}
+        ],
+        "base": {"band": null, "count": 200, "up20": 0.1, "down20": 0.08, "up_first": 0.09, "median_max_up": null, "median_max_down": null, "either20": 0.16},
+        "precision": {
+          "top1": {"rate": 0.5, "base": 0.09, "count": 48, "hours": 48},
+          "top3": {"rate": 0.33, "base": 0.09, "count": 90, "hours": 48},
+          "top10": {"rate": 0.22, "base": 0.09, "count": 200, "hours": 48}
+        },
+        "daily": [
+          {"day": "2026-11-29", "labelled_rows": 6, "top10_rate": 0.25, "base_rate": 0.1, "top10_count": 30, "base_count": 90},
+          {"day": "2026-11-30", "labelled_rows": 8, "top10_rate": 0.4, "base_rate": 0.12, "top10_count": 40, "base_count": 100},
+          {"day": "2026-12-01", "labelled_rows": 7, "top10_rate": 0.18, "base_rate": 0.08, "top10_count": 28, "base_count": 80},
+          {"day": "2026-12-02", "labelled_rows": 9, "top10_rate": 0.33, "base_rate": 0.11, "top10_count": 36, "base_count": 95},
+          {"day": "2026-12-03", "labelled_rows": 5, "top10_rate": 0.2, "base_rate": 0.09, "top10_count": 22, "base_count": 70},
+          {"day": "2026-12-04", "labelled_rows": 8, "top10_rate": 0.28, "base_rate": 0.1, "top10_count": 31, "base_count": 88},
+          {"day": "2026-12-05", "labelled_rows": 5, "top10_rate": 0.16, "base_rate": 0.07, "top10_count": 13, "base_count": 60}
+        ],
+        "mover_recall": {"events": 8, "hits": 2, "share": 0.25, "median_lead_hours": 4.5}
+      }
+    ]
+  }
+}
