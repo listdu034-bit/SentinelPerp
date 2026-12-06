@@ -36,6 +36,7 @@ from backend.api.routes import (
     mark_index,
     movers,
     open_interest,
+    opportunity_model,
     quality,
     status,
     trades,
@@ -218,6 +219,12 @@ def create_app(settings=None):
         movers.router,
         prefix="/api",
         tags=["Movers"],
+        dependencies=[Depends(current_user)],
+    )
+    app.include_router(
+        opportunity_model.router,
+        prefix="/api",
+        tags=["Opportunity model"],
         dependencies=[Depends(current_user)],
     )
     app.include_router(websocket.router)
