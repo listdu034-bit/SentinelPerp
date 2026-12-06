@@ -711,8 +711,8 @@ class M2Runtime:
         )
 
     async def opportunity_score_tick(self):
-        # At :13 the hour that started at :00 has been closed for 13 minutes,
-        # and hourly has rewritten it. T is that closed hour.
+        # At :13, T is the previous hour: floor(now) - 1h. Hourly at :12 has
+        # rewritten that hour. The hour that contains now is still open.
         began = monotonic()
         summary = None
 
