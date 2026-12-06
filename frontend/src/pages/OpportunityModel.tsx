@@ -71,16 +71,21 @@ function activeKind(catalog: OpportunityModel[], kind: ModelKind): ModelKind {
   return kind;
 }
 
-function LiveValue({ value, count, labelled }: { value: number | null; count: number | null; labelled: number }) {
+function classes(...names: Array<string | false | null | undefined>): string | undefined {
+  const value = names.filter((name): name is string => Boolean(name)).join(' ');
+  return value || undefined;
+}
+
+function LiveValue({ value, count, labelled, note = false }: { value: number | null; count: number | null; labelled: number; note?: boolean }) {
   if (labelled === 0) return <span className="om-muted">—</span>;
   if (!thinSample(count, labelled)) return <span className="om-num">{rateText(value)}</span>;
-  return <span className="om-thin om-num">{rateText(value)}<small className="om-thin-note">样本不足 {count ?? 0}</small></span>;
+  return <span className="om-thin om-num">{rateText(value)}{note ? <small className="om-thin-note">样本不足 {count ?? 0}</small> : null}</span>;
 }
 
 function LiveCount({ count, labelled }: { count: number | null; labelled: number }) {
   if (labelled === 0) return <span className="om-muted">—</span>;
-  if (!thinSample(count, labelled)) return <span className="om-num">{countText(count)}</span>;
-  return <span className="om-thin om-num">{count ?? 0}<small className="om-thin-note">样本不足</small></span>;
+  const text = countText(count);
+  return <span className={thinSample(count, labelled) ? 'om-thin om-num' : 'om-num'}>{text}</span>;
 }
 
 function RateCells({ band, columns, labelled, live }: {
@@ -88,13 +93,13 @@ function RateCells({ band, columns, labelled, live }: {
 }) {
   const count = band?.count ?? null;
   return <>
-    {columns.map(column => {
+    {columns.map((column, index) => {
       const text = rateText(metricOf(band, column.key));
-      return <td key={column.key} className={column.focus ? 'om-focus' : undefined}>{live
-        ? <LiveValue value={metricOf(band, column.key)} count={count} labelled={labelled} />
+      return <td key={column.key} className={classes(column.focus && 'om-focus', 'om-metric', live && index === 0 && 'om-split')}>{live
+        ? <LiveValue value={metricOf(band, column.key)} count={count} labelled={labelled} note={column.focus} />
         : <span className="om-num">{text}</span>}</td>;
     })}
-    <td>{live ? <LiveCount count={count} labelled={labelled} /> : <span className="om-num">{countText(count)}</span>}</td>
+    <td className="om-metric">{live ? <LiveCount count={count} labelled={labelled} /> : <span className="om-num">{countText(count)}</span>}</td>
   </>;
 }
 
@@ -109,8 +114,8 @@ function BandTable({ model, live, columns }: { model: OpportunityModel; live: Li
   ];
   return <div className="om-table-wrap"><table className="om-table">
     <thead>
-      <tr><th rowSpan={2}>档位</th><th className="om-group" colSpan={columns.length + 1}>回测</th><th className="om-group" colSpan={columns.length + 1}>实测</th></tr>
-      <tr>{['回测', '实测'].map(group => <Fragment key={group}>{columns.map(column => <th key={column.key}>{column.label}</th>)}<th>样本</th></Fragment>)}</tr>
+      <tr><th rowSpan={2}>档位</th><th className="om-group" colSpan={columns.length + 1}>回测</th><th className="om-group om-split" colSpan={columns.length + 1}>实测</th></tr>
+      <tr>{['回测', '实测'].map(group => <Fragment key={group}>{columns.map((column, index) => <th key={`${group}-${column.key}`} className={classes('om-metric', group === '实测' && index === 0 && 'om-split')}>{column.label}</th>)}<th className="om-metric">样本</th></Fragment>)}</tr>
     </thead>
     <tbody>
       {rows.map(row => <tr key={row.label}>
@@ -136,11 +141,15 @@ function BandCards({ model, live, columns }: { model: OpportunityModel; live: Li
   return <div className="om-cards">{rows.map(row => {
     const backCount = row.back?.count ?? null;
     const liveCount = row.scored?.count ?? null;
+    const pending = live.labelled_hours === 0;
+    const liveThin = thinSample(liveCount, live.labelled_hours);
+    const liveRate = pending ? '—' : rateText(metricOf(row.scored, target.key));
+    const liveSample = pending ? '—' : liveThin ? `样本不足 ${liveCount ?? 0}` : `样本 ${countText(liveCount)}`;
     return <article key={row.label} className="om-card sg-panel">
       <h3>{row.label}</h3>
       <div className="om-card-pair">
         <div><span>回测 · {target.label}</span><strong className="om-focus om-num">{rateText(metricOf(row.back, target.key))}</strong><small className="om-muted">样本 {countText(backCount)}</small></div>
-        <div><span>实测 · {target.label}</span><strong className="om-focus"><LiveValue value={metricOf(row.scored, target.key)} count={liveCount} labelled={live.labelled_hours} /></strong><small><LiveCount count={liveCount} labelled={live.labelled_hours} /></small></div>
+        <div><span>实测 · {target.label}</span><strong className={classes('om-focus', 'om-num', (liveThin || pending) && 'om-thin')}>{liveRate}</strong><small className={liveThin ? 'om-thin' : 'om-muted'}>{liveSample}</small></div>
       </div>
       <dl className="om-card-lines">{rest.map(column => <div key={column.key} className="om-card-line">
         <dt>{column.label}</dt>
@@ -150,45 +159,43 @@ function BandCards({ model, live, columns }: { model: OpportunityModel; live: Li
   })}</div>;
 }
 
-function DailyChart({ points }: { points: LiveModel['daily'] }) {
+function DailyChart({ points, phone }: { points: LiveModel['daily']; phone: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   if (!points.length) return <p className="om-waiting">{WAITING}</p>;
   const finite = points.flatMap(point => [point.top10_rate, point.base_rate]).filter((value): value is number => value != null && Number.isFinite(value));
   const max = Math.max(0.05, ...finite);
-  const slot = 28;
-  const height = 100;
+  const barsHeight = phone ? 116 : 156;
+  const inner = barsHeight - 1;
   const step = points.length > 16 ? 5 : points.length > 8 ? 2 : 1;
-  const bar = (rate: number | null, x: number, className: string) => {
-    if (rate == null || !Number.isFinite(rate)) return null;
-    const barHeight = Math.max(0, (rate / max) * height);
-    return <rect className={className} x={x} y={height - barHeight} width={6} height={barHeight} />;
+  const heightOf = (rate: number | null) => {
+    if (rate == null || !Number.isFinite(rate) || rate <= 0) return 0;
+    return Math.max(1, Math.round((rate / max) * inner));
   };
-  const hovered = hover == null ? null : points[hover];
+  const hovered = hover == null ? null : points[hover] ?? null;
   return <div className="om-chart">
     <div className="om-plot">
-      <div className="om-ylabels"><span>{rateText(max)}</span><span>{rateText(max / 2)}</span><span>0.0%</span></div>
-      <svg className="om-chart-svg" viewBox={`0 0 ${points.length * slot} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-        {[0, 0.5, 1].map(tick => <line key={tick} className="om-grid" x1="0" x2={points.length * slot} y1={height * tick} y2={height * tick} />)}
-        {points.map((point, index) => {
-          const left = index * slot + 6;
-          return <g key={point.day} data-day={point.day} onMouseEnter={() => setHover(index)} onMouseLeave={() => setHover(null)}>
-            <rect x={index * slot} y={0} width={slot} height={height} fill="transparent" />
-            {bar(point.top10_rate, left, 'om-bar-top')}
-            {bar(point.base_rate, left + 8, 'om-bar-base')}
-          </g>;
-        })}
-      </svg>
-    </div>
-    <div className="om-xlabels" style={{ gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}>
-      {points.map((point, index) => <span key={point.day}>{index % step === 0 || index === points.length - 1 ? dayLabel(point.day) : ''}</span>)}
+      <div className="om-ylabels" style={{ height: barsHeight }}><span>{rateText(max)}</span><span>{rateText(max / 2)}</span><span>0.0%</span></div>
+      <div className="om-stage">
+        <div className="om-bars" style={{ height: barsHeight }}>
+          <span className="om-gridline om-gridline-max" />
+          <span className="om-gridline om-gridline-mid" />
+          {points.map((point, index) => <button key={point.day} type="button" className="om-day" data-day={point.day} aria-label={`${point.day} 前 10 名 ${rateText(point.top10_rate)}`} onMouseEnter={() => setHover(index)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}>
+            <span className="om-bar om-bar-top" style={{ height: heightOf(point.top10_rate) }} />
+            <span className="om-bar om-bar-base" style={{ height: heightOf(point.base_rate) }} />
+          </button>)}
+          {hovered && <div className="om-tip sg-panel" role="tooltip">
+            <strong>{hovered.day}</strong>
+            <span>前 10 名 {rateText(hovered.top10_rate)} · {hovered.top10_count} 条</span>
+            <span>基准 {rateText(hovered.base_rate)} · {hovered.base_count} 条</span>
+            <span>已有结果 {hovered.labelled_rows} 条</span>
+          </div>}
+        </div>
+        <div className="om-xlabels">
+          {points.map((point, index) => <span key={point.day}>{index % step === 0 || index === points.length - 1 ? dayLabel(point.day) : ''}</span>)}
+        </div>
+      </div>
     </div>
     <p className="om-legend"><span><i className="om-swatch om-swatch-top" />前 10 名命中率</span><span><i className="om-swatch om-swatch-base" />基准</span></p>
-    {hovered && <div className="om-tip sg-panel" role="tooltip">
-      <strong>{hovered.day}</strong>
-      <span>前 10 名 {rateText(hovered.top10_rate)} · {hovered.top10_count} 条</span>
-      <span>基准 {rateText(hovered.base_rate)} · {hovered.base_count} 条</span>
-      <span>已有结果 {hovered.labelled_rows} 条</span>
-    </div>}
     <table className="sg-sr-only">
       <caption>每日实测</caption>
       <thead><tr><th>日期</th><th>前 10 名命中率</th><th>前 10 名样本</th><th>基准</th><th>基准样本</th><th>已有结果</th></tr></thead>
@@ -222,12 +229,16 @@ function Header({ model, live, kind, days, catalog, onKind, onDays }: {
   onDays: (days: Days) => void;
 }) {
   const folds = foldTitle(model.backtest.fold_auc);
-  return <header className="om-head">
+  const progress = live ? `${live.labelled_hours} 小时已有结果 · ${live.pending_rows} 条等待中` : '加载实测…';
+  return <header className="om-head sg-panel">
     <div className="om-segment" role="radiogroup" aria-label="模型">{KINDS.map(item => <button key={item.id} type="button" role="radio" aria-checked={kind === item.id} disabled={!catalog.some(row => row.kind === item.id)} onClick={() => onKind(item.id)}>{item.label}</button>)}</div>
-    <p className="om-meta"><span className="om-version">{model.version}</span><span>训练数据 {shortTime(model.trained_from)} → {shortTime(model.trained_until)}</span></p>
-    <p className="om-meta">回测准确度 <Tip reason={folds}><span className="om-auc" tabIndex={0} title={folds}>{aucText(model.backtest.auc)}</span></Tip></p>
-    <p className="om-live">{live ? <>实测 {live.labelled_hours} 小时已有结果 · {live.pending_rows} 条等待中</> : '加载实测…'}</p>
-    <div className="om-segment" role="radiogroup" aria-label="实测窗口">{DAY_CHOICES.map(value => <button key={value} type="button" role="radio" aria-checked={days === value} onClick={() => onDays(value)}>{value} 天</button>)}</div>
+    <div className="om-facts">
+      <span className="om-fact"><span className="om-fact-label">版本</span><span className="om-version">{model.version}</span></span>
+      <span className="om-fact"><span className="om-fact-label">训练数据</span><span>{shortTime(model.trained_from)} → {shortTime(model.trained_until)}</span></span>
+      <span className="om-fact"><span className="om-fact-label">回测准确度</span><Tip reason={folds}><span className="om-auc" tabIndex={0} title={folds}>{aucText(model.backtest.auc)}</span></Tip></span>
+      <span className="om-fact"><span className="om-fact-label">实测进度</span><span>{progress}</span></span>
+    </div>
+    <div className="om-days om-segment" role="radiogroup" aria-label="实测窗口">{DAY_CHOICES.map(value => <button key={value} type="button" role="radio" aria-checked={days === value} onClick={() => onDays(value)}>{value} 天</button>)}</div>
   </header>;
 }
 
@@ -268,7 +279,7 @@ export default function OpportunityModel() {
         ? <BandCards model={model} live={scored} columns={columns} />
         : <BandTable model={model} live={scored} columns={columns} />}</section>
       <section className="om-section" aria-label="每小时前 N 名"><h2>每小时前 N 名</h2>{waiting ? <p className="om-waiting">{WAITING}</p> : <div className="om-tiles">{PICKS.map(pick => <Tile key={pick.id} label={pick.label} scored={scored.precision[pick.id]} back={model.backtest.precision[pick.id]} />)}</div>}</section>
-      <section className="om-section" aria-label="每日实测"><h2>每日实测</h2><DailyChart points={waiting ? [] : scored.daily} /></section>
+      <section className="om-section" aria-label="每日实测"><h2>每日实测</h2><DailyChart points={waiting ? [] : scored.daily} phone={phone} /></section>
       <section className="om-section om-recall-panel sg-panel" aria-label="异动提前识别"><h2>异动提前识别</h2><div className="om-recall"><p>{recallLine('回测', model.backtest.mover_recall)}</p><p>{recallLine('实测', scored.mover_recall)}</p></div></section>
       <details className="om-method"><summary>回测方法</summary><p>每小时用当时已有数据给每个币算 24 项指标并在全市场排名；结果看之后 24 小时；按周滚动，只用之前的数据训练，检验下一周；命中率只来自检验期；实测为上线后真实评分 24 小时后的结果。</p></details>
       <p className="om-footer">仅供研究，不构成交易建议。</p>
