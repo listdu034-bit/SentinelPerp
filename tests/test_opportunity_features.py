@@ -331,6 +331,71 @@ def test_reference_intervals_are_applied_once_per_symbol():
     assert _at(frame, hours[5], "SOL-USDT-SWAP")["reference"]
 
 
+def test_build_keeps_column_order_index_order_and_nans():
+    """Ragged hours stay in (hour, symbol) order and absent hours stay out."""
+    hours = _hours(4)
+    shifted = datetime(2026, 11, 1, 2, tzinfo=timezone(timedelta(hours=2)))
+    rows = [
+        _row(hours[0], "SOL-USDT-SWAP", close=100.0, funding_avg=0.001),
+        _row(shifted, "SOL-USDT-SWAP", close=999.0, funding_avg=0.001),
+        _row(hours[1], "SOL-USDT-SWAP", close=110.0, funding_avg="nope"),
+        _row(hours[3], "SOL-USDT-SWAP", close=130.0, funding_avg=0.002),
+        _row(hours[0], "ETH-USDT-SWAP", close=1.0),
+        _row(hours[0], "ETH-USDT-SWAP", close=7.0),
+        _row(hours[0], BTC_SYMBOL, close=50.0),
+        _row(hours[3], BTC_SYMBOL, close=55.0),
+    ]
+    modes = [
+        {
+            "symbol": BTC_SYMBOL,
+            "mode": "reference",
+            "valid_from": hours[0],
+            "valid_to": hours[3],
+        }
+    ]
+    frame = build(rows, modes)
+    assert list(frame.columns) == [
+        *FEATURE_NAMES,
+        "close",
+        "reference",
+        "eligible",
+        "already_moving",
+        *(f"rank_{name}" for name in FEATURE_NAMES),
+    ]
+    assert list(frame.index) == [
+        (pd.Timestamp(hours[0]), BTC_SYMBOL),
+        (pd.Timestamp(hours[0]), "ETH-USDT-SWAP"),
+        (pd.Timestamp(hours[0]), "SOL-USDT-SWAP"),
+        (pd.Timestamp(hours[1]), "SOL-USDT-SWAP"),
+        (pd.Timestamp(hours[3]), BTC_SYMBOL),
+        (pd.Timestamp(hours[3]), "SOL-USDT-SWAP"),
+    ]
+    assert frame.index.is_monotonic_increasing
+    assert hours[2] not in set(frame.index.get_level_values("hour"))
+    assert _at(frame, hours[0], "ETH-USDT-SWAP")["close"] == 7
+    assert _at(frame, hours[0], "SOL-USDT-SWAP")["close"] == 999
+    sol0 = _at(frame, hours[0], "SOL-USDT-SWAP")
+    sol1 = _at(frame, hours[1], "SOL-USDT-SWAP")
+    assert np.isnan(sol0["r1"]) and np.isnan(sol0["r72"])
+    assert sol1["r1"] == pytest.approx(110 / 999 - 1)
+    assert np.isnan(sol1["fund_last"])
+    assert sol0["fund_last"] == pytest.approx(0.001)
+    assert bool(_at(frame, hours[0], BTC_SYMBOL)["reference"])
+    assert not bool(_at(frame, hours[3], BTC_SYMBOL)["reference"])
+    assert not bool(frame["eligible"].any())
+    assert frame["rank_r1"].isna().all()
+
+
+def test_naive_and_off_hour_stamps_still_fail():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        build([_row(datetime(2026, 11, 1), "SOL-USDT-SWAP")], [])
+    with pytest.raises(ValueError, match="hour boundary"):
+        build(
+            [_row(datetime(2026, 11, 1, 0, 30, tzinfo=UTC), "SOL-USDT-SWAP")],
+            [],
+        )
+
+
 def test_exact_twenty_percent_is_already_moving():
     hours = _hours(30)
     rows = []

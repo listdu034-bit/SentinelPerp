@@ -154,6 +154,48 @@ def test_a_window_cut_off_by_the_input_horizon_has_no_label():
     assert np.isnan(got["up_first"])
 
 
+def test_labels_follow_present_rows_in_hour_symbol_order():
+    rows = []
+    last = 30
+    for offset in range(last + 1):
+        hour = START + timedelta(hours=offset)
+        rows.append(_row(hour, "SOL-USDT-SWAP"))
+        if offset % 2 == 0:
+            rows.append(_row(hour, "ETH-USDT-SWAP", close=1.0))
+    rows.append(_row(START, "ETH-USDT-SWAP", close=4.0))
+    frame = compute_labels(rows)
+    expected = []
+    for offset in range(last + 1):
+        hour = pd.Timestamp(START + timedelta(hours=offset))
+        if offset % 2 == 0:
+            expected.append((hour, "ETH-USDT-SWAP"))
+        expected.append((hour, "SOL-USDT-SWAP"))
+    assert list(frame.columns) == [
+        "max_up",
+        "max_down",
+        "up20",
+        "down20",
+        "up_first",
+    ]
+    assert list(frame.index) == expected
+    assert frame.index.is_monotonic_increasing
+    eth = frame.xs("ETH-USDT-SWAP", level="symbol")
+    assert list(eth.index) == [
+        pd.Timestamp(START + timedelta(hours=offset))
+        for offset in range(0, last + 1, 2)
+    ]
+    assert eth["max_up"].isna().all()
+    sol = frame.xs("SOL-USDT-SWAP", level="symbol")
+    for hour in sol.index:
+        labelled = bool(hour + pd.Timedelta(hours=24) <= sol.index[-1])
+        if labelled:
+            assert sol.loc[hour, "max_up"] == pytest.approx(0.01)
+            assert not pd.isna(sol.loc[hour, "up20"])
+        else:
+            assert np.isnan(sol.loc[hour, "max_up"])
+            assert np.isnan(sol.loc[hour, "up20"])
+
+
 def test_outcome_window_completes_twenty_five_hours_later():
     now = datetime(2026, 12, 6, 13, 30, tzinfo=UTC)
     boundary = datetime(2026, 12, 6, 13, tzinfo=UTC)
