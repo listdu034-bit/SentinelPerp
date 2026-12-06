@@ -73,14 +73,27 @@ def at_most(change, level):
     return change <= level + THRESHOLD_EPS
 
 
-def _as_utc_hour(value):
-    stamp = pd.Timestamp(value)
-    if stamp.tzinfo is None:
+def _utc_hours(values):
+    """UTC hour stamps for a whole column.
+
+    Naive values raise ``hour must be timezone-aware``. Times that are not on
+    the hour raise ``hour must be an hour boundary``.
+    """
+    raw = values if isinstance(values, pd.Series) else pd.Series(values, dtype=object)
+    try:
+        parsed = pd.to_datetime(raw)
+    except (ValueError, TypeError) as error:
+        if "utc=True" not in str(error):
+            raise
+        parsed = pd.to_datetime(raw, utc=True)
+    stamps = pd.DatetimeIndex(parsed)
+    if stamps.tz is None or bool(stamps.isna().any()):
         raise ValueError("hour must be timezone-aware")
-    stamp = stamp.tz_convert("UTC")
-    if stamp != stamp.floor("h"):
+    stamps = stamps.tz_convert("UTC")
+    aligned = stamps == stamps.floor("h")
+    if not bool(aligned.all()):
         raise ValueError("hour must be an hour boundary")
-    return stamp
+    return stamps
 
 
 def _finite(frame):
@@ -100,28 +113,26 @@ def _ratio(numerator, denominator):
 def panels_from_rows(rows, columns=_PANELS):
     """Hour-by-symbol frames on a complete UTC index, plus ``present``."""
     columns = tuple(columns)
-    records = []
-    for row in rows:
-        item = {"hour": _as_utc_hour(row["hour"]), "symbol": str(row["symbol"])}
-        for column in columns:
-            item[column] = row.get(column)
-        records.append(item)
     empty = pd.DataFrame(index=pd.DatetimeIndex([], tz="UTC"))
     panels = {column: empty.copy() for column in columns}
     panels["present"] = empty.copy()
-    if not records:
+    if not rows:
         return panels
-    frame = pd.DataFrame.from_records(records).drop_duplicates(
-        ["hour", "symbol"], keep="last"
-    )
-    hours = pd.date_range(frame["hour"].min(), frame["hour"].max(), freq="h", tz="UTC")
+    frame = pd.DataFrame.from_records(rows)
+    frame["hour"] = _utc_hours(frame["hour"])
+    frame["symbol"] = frame["symbol"].map(str)
     for column in columns:
-        pivot = frame.pivot(index="hour", columns="symbol", values=column)
-        panels[column] = pivot.reindex(hours).apply(pd.to_numeric, errors="coerce")
-    present = frame.assign(_present=1).pivot(
-        index="hour", columns="symbol", values="_present"
-    )
-    panels["present"] = present.reindex(hours)
+        if column not in frame.columns:
+            frame[column] = np.nan
+        else:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    frame = frame.drop_duplicates(["hour", "symbol"], keep="last")
+    hours = pd.date_range(frame["hour"].min(), frame["hour"].max(), freq="h", tz="UTC")
+    indexed = frame.set_index(["hour", "symbol"])
+    for column in columns:
+        panels[column] = indexed[column].unstack("symbol").reindex(hours)
+    present = pd.Series(1, index=indexed.index)
+    panels["present"] = present.unstack("symbol").reindex(hours)
     return panels
 
 
