@@ -11,7 +11,7 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from backend.storage.collection_modes import reference
+from backend.storage.collection_modes import index_by_symbol
 
 FEATURE_NAMES = (
     "r1",
@@ -131,15 +131,31 @@ def _stack(frame):
     return stacked
 
 
+def _interval_mask(hours, intervals):
+    """Hours covered by any interval. ``valid_from`` is inclusive."""
+    covered = np.zeros(len(hours), dtype=bool)
+    stamps = pd.DatetimeIndex(hours)
+    for row in intervals:
+        hit = np.asarray(stamps >= pd.Timestamp(row["valid_from"]))
+        valid_to = row["valid_to"]
+        if valid_to is not None:
+            hit &= np.asarray(stamps < pd.Timestamp(valid_to))
+        covered |= hit
+    return covered
+
+
 def _reference_flags(index, modes):
+    """Reference flag per row. Intervals are applied once per symbol."""
     flags = np.zeros(len(index), dtype=bool)
     if len(index) == 0 or not modes:
         return pd.Series(flags, index=index)
     symbols = np.asarray(index.get_level_values("symbol"))
-    hours = index.get_level_values("hour")
-    for symbol in pd.unique(symbols):
-        for pos in np.flatnonzero(symbols == symbol):
-            flags[pos] = reference(modes, symbol, hours[pos].to_pydatetime())
+    hours = pd.DatetimeIndex(index.get_level_values("hour"))
+    for symbol, intervals in index_by_symbol(modes).items():
+        positions = np.flatnonzero(symbols == symbol)
+        if len(positions) == 0:
+            continue
+        flags[positions] = _interval_mask(hours[positions], intervals)
     return pd.Series(flags, index=index)
 
 

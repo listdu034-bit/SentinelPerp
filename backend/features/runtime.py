@@ -729,13 +729,14 @@ class M2Runtime:
             return
         log.info(
             "opportunity_score hour=%s models=%s symbols=%d eligible=%d "
-            "filled=%d duration_seconds=%.3f",
+            "filled=%d duration_seconds=%.3f cpu_seconds=%.3f",
             summary["hour"].isoformat(),
             ",".join(summary["models"]),
             summary["symbols"],
             summary["eligible"],
             summary["filled"],
             monotonic() - began,
+            summary["cpu_seconds"],
         )
 
     async def pipeline_hours_tick(self):

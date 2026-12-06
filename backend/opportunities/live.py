@@ -8,7 +8,9 @@ filled outcome in place.
 
 import json
 import logging
+from asyncio import to_thread
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 import numpy as np
 import pandas as pd
@@ -177,23 +179,45 @@ def _outcome_rows(pending, labels):
     return hours, symbols, max_up, max_down, up20, down20, up_first
 
 
+def _score_loaded(rows, modes, models, hour):
+    """Features, ranks, and prediction records. No database access."""
+    frame = build(rows, modes)
+    hour_frame = _hour_slice(frame, hour)
+    records = []
+    for model in models:
+        records.extend(_records(predictions_at(hour_frame, model)))
+    return records
+
+
+def _pack_outcomes(rows, pending):
+    """Labels for the loaded rows, packed for the outcome update."""
+    return _outcome_rows(pending, compute_labels(rows))
+
+
 async def fill_outcomes(db, complete_through):
     """Write labels for pending rows whose 24h window has closed.
 
     A complete window with fewer than 20 buckets stays NULL and is retried.
+    Returns the number of (hour, symbol) pairs written and the CPU seconds
+    spent labelling them.
     """
     pending = await db.fetch(PENDING_SQL, complete_through)
     if not pending:
-        return 0
+        return 0, 0.0
     start = min(row["hour"] for row in pending)
     end = max(row["hour"] for row in pending) + OUTCOME_LAG
-    rows = await db.fetch(HOURLY_SQL, start, end)
-    labels = compute_labels([dict(row) for row in rows])
-    packed = _outcome_rows(pending, labels)
+    loaded = await db.fetch(HOURLY_SQL, start, end)
+    started = monotonic()
+    packed = await to_thread(
+        _pack_outcomes,
+        [dict(row) for row in loaded],
+        [dict(row) for row in pending],
+    )
+    cpu_seconds = monotonic() - started
     if packed is None:
-        return 0
+        return 0, cpu_seconds
     await db.execute(OUTCOME_SQL, *packed)
-    return len(packed[0])
+    return len(packed[0]), cpu_seconds
 
 
 def _hour_slice(frame, hour):
@@ -216,14 +240,18 @@ async def run(db, now=None):
     hour = floor_hour(now) - timedelta(hours=1)
     loaded = await db.fetch(HOURLY_SQL, hour - HISTORY, hour + timedelta(hours=1))
     modes = await db.fetch(MODES_QUERY)
-    frame = build([dict(row) for row in loaded], [dict(row) for row in modes])
-    hour_frame = _hour_slice(frame, hour)
-    records = []
-    for model in models:
-        records.extend(_records(predictions_at(hour_frame, model)))
+    started = monotonic()
+    records = await to_thread(
+        _score_loaded,
+        [dict(row) for row in loaded],
+        [dict(row) for row in modes],
+        models,
+        hour,
+    )
+    cpu_seconds = monotonic() - started
     if records:
         await db.execute(INSERT_SQL, *_columns(records))
-    filled = await fill_outcomes(db, floor_hour(now))
+    filled, label_cpu = await fill_outcomes(db, floor_hour(now))
     return {
         "skipped": False,
         "hour": hour,
@@ -231,4 +259,5 @@ async def run(db, now=None):
         "symbols": len({item["symbol"] for item in records}),
         "eligible": len({item["symbol"] for item in records if item["eligible"]}),
         "filled": filled,
+        "cpu_seconds": cpu_seconds + label_cpu,
     }

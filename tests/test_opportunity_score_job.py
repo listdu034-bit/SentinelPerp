@@ -278,6 +278,7 @@ async def _tick():
             "symbols": 4,
             "eligible": 3,
             "filled": 1,
+            "cpu_seconds": 0.25,
         }
 
     async def called(name, callback, *, with_connection):
@@ -301,6 +302,7 @@ async def _tick():
             "symbols=4 eligible=3 filled=1 "
         )
         assert "duration_seconds=" in summary
+        assert "cpu_seconds=0.250" in summary
         found.clear()
         runtime._job = missed
         await runtime.opportunity_score_tick()
@@ -312,6 +314,37 @@ async def _tick():
     finally:
         runtime_module.score_hour = original
         logger.removeHandler(handler)
+
+
+def test_scoring_and_labels_leave_the_event_loop():
+    asyncio.run(_off_loop())
+
+
+async def _off_loop():
+    from backend.opportunities import live
+
+    seen = []
+
+    async def spy(func, /, *args, **kwargs):
+        seen.append(func.__name__)
+        return func(*args, **kwargs)
+
+    original = live.to_thread
+    live.to_thread = spy
+    try:
+        db = _DB(
+            [_stored("move")],
+            _score_rows(),
+            _label_rows(),
+            [{"hour": READY, "symbol": "SOL-USDT-SWAP"}],
+        )
+        result = await live.run(db, now=NOW)
+    finally:
+        live.to_thread = original
+    assert seen == ["_score_loaded", "_pack_outcomes"]
+    assert result["cpu_seconds"] >= 0
+    assert result["filled"] == 1
+    assert result["symbols"] == 4
 
 
 def test_live_and_the_fit_script_share_one_scorer():

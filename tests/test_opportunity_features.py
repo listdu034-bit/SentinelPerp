@@ -12,6 +12,7 @@ from backend.opportunities.features import (
     FEATURE_NAMES,
     build,
 )
+from backend.storage.collection_modes import reference
 
 UTC = timezone.utc
 START = datetime(2026, 11, 1, tzinfo=UTC)
@@ -291,6 +292,43 @@ def test_eligibility_already_moving_and_ranks():
     assert not _at(ranked, hour, "A")["eligible"]
     assert np.isnan(_at(ranked, hour, "A")["rank_r24"])
     assert _at(ranked, hour, "B")["rank_r24"] == pytest.approx(1)
+
+
+def test_reference_intervals_are_applied_once_per_symbol():
+    hours = _hours(6)
+    rows = []
+    for symbol in ("SOL-USDT-SWAP", "ETH-USDT-SWAP"):
+        rows.extend(_row(hour, symbol) for hour in hours)
+    modes = [
+        {
+            "symbol": "SOL-USDT-SWAP",
+            "mode": "reference",
+            "valid_from": hours[2],
+            "valid_to": hours[4],
+        },
+        {
+            "symbol": "SOL-USDT-SWAP",
+            "mode": "reference",
+            "valid_from": hours[5],
+            "valid_to": None,
+        },
+        {
+            "symbol": "ETH-USDT-SWAP",
+            "mode": "reference",
+            "valid_from": hours[0],
+            "valid_to": None,
+        },
+    ]
+    frame = build(rows, modes)
+    for symbol in ("SOL-USDT-SWAP", "ETH-USDT-SWAP"):
+        for hour in hours:
+            assert _at(frame, hour, symbol)["reference"] == reference(
+                modes, symbol, hour
+            )
+    assert not _at(frame, hours[1], "SOL-USDT-SWAP")["reference"]
+    assert _at(frame, hours[2], "SOL-USDT-SWAP")["reference"]
+    assert not _at(frame, hours[4], "SOL-USDT-SWAP")["reference"]
+    assert _at(frame, hours[5], "SOL-USDT-SWAP")["reference"]
 
 
 def test_exact_twenty_percent_is_already_moving():
