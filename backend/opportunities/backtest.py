@@ -358,7 +358,7 @@ def evaluate(frame, events=(), *, end=None):
         final = fit(design(_filled_ranks(rank_values[labelled])), target[labelled])
         models.append(
             {
-                "version": f"{kind}-v1-{trained_until:%Y%m%d}",
+                "version": f"{kind}-v1-{trained_until:%Y%m%d%H%M}",
                 "kind": kind,
                 "label": LABELS[kind],
                 "features": list(FEATURE_NAMES),

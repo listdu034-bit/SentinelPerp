@@ -6,7 +6,9 @@ the features and the 24h labels of every scored hour are defined.
 
 --apply inserts the models inactive. --activate requires --apply and, in one
 transaction, deactivates the previous active model of each kind, then inserts
-the new rows active. A version that already exists is an insert error.
+the new rows active. A version that already exists is an insert error. The
+version is ``{kind}-v1-YYYYMMDDHHMM`` of trained_until, so two ends on the
+same calendar day do not collide.
 
 The api image does not include scripts/. Copy this file and run it with the
 working directory and PYTHONPATH set to the app root:

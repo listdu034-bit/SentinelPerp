@@ -225,7 +225,7 @@ def test_walk_forward_holds_out_the_label_window_and_calibrates_on_oos_only():
         assert recall["share"] == 0.5
         assert recall["median_lead_hours"] == pytest.approx(24.5)
         assert metrics["distinct_symbols_per_day"] == pytest.approx(2)
-        assert model["version"] == f"{model['kind']}-v1-20261121"
+        assert model["version"] == f"{model['kind']}-v1-202611210000"
         assert len(model["weights"]) == 2 * len(FEATURE_NAMES)
         assert "NaN" not in json_text(metrics)
 
@@ -238,11 +238,22 @@ def test_short_history_fits_without_folds():
     assert models[0]["metrics"]["calibration"]["base"]["count"] == 0
     assert models[0]["trained_from"] == START
     assert models[0]["trained_until"] == START + timedelta(days=10)
-    assert models[0]["version"] == "move-v1-20261111"
+    assert models[0]["version"] == "move-v1-202611110000"
     assert len(models[0]["weights"]) == 2 * len(FEATURE_NAMES)
     report = format_report(models)
     assert "folds=0" in report
     assert "samples=240" in report
+
+
+def test_same_day_ends_do_not_share_a_version():
+    frame = _ranked(10, ["A"])
+    morning = START + timedelta(days=10)
+    evening = morning + timedelta(hours=15)
+    first = evaluate(frame, (), end=morning)[0]
+    second = evaluate(frame, (), end=evening)[0]
+    assert first["trained_until"].date() == second["trained_until"].date()
+    assert first["version"] == "move-v1-202611110000"
+    assert second["version"] == "move-v1-202611111500"
 
 
 def test_assemble_labels_the_one_hour_whose_forward_window_is_complete():
