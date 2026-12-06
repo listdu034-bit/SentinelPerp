@@ -56,6 +56,7 @@ bootstrap() {
     migrate_cvd_rollup migrate_retire_oi_direction migrate_case_library
     migrate_collection_modes migrate_mover_events migrate_feed_episodes
     migrate_case_analysis migrate_liquidation_row_queue
+    migrate_feature_hourly
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
