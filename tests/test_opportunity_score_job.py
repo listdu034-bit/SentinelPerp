@@ -1,6 +1,7 @@
 """Live opportunity_score job: skip, ranks, outcomes, and scorer parity."""
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -179,6 +180,39 @@ async def _no_model():
     assert PENDING_SQL not in sqls
     assert INSERT_SQL not in sqls
     assert OUTCOME_SQL not in sqls
+
+
+def _text_model(kind):
+    row = _stored(kind)
+    for key in ("features", "weights", "mean", "sd"):
+        row[key] = json.dumps(row[key])
+    return row
+
+
+def test_json_text_models_score_the_same_rows_as_lists():
+    asyncio.run(_json_text_models())
+
+
+async def _json_text_models():
+    from backend.opportunities.live import model_from_row
+
+    listed = model_from_row(_stored("move"))
+    decoded = model_from_row(_text_model("move"))
+    assert decoded["features"] == list(FEATURE_NAMES)
+    assert np.array_equal(decoded["weights"], listed["weights"])
+    assert np.array_equal(decoded["mean"], listed["mean"])
+    assert np.array_equal(decoded["sd"], listed["sd"])
+    lists = _DB([_stored("move"), _stored("up")], _score_rows(), [], [])
+    texts = _DB([_text_model("move"), _text_model("up")], _score_rows(), [], [])
+    left = await run(lists, now=NOW)
+    right = await run(texts, now=NOW)
+    assert left["symbols"] == right["symbols"] == 4
+    assert left["eligible"] == right["eligible"] == 3
+    left_insert = next(call[2] for call in lists.calls if call[1] == INSERT_SQL)
+    right_insert = next(call[2] for call in texts.calls if call[1] == INSERT_SQL)
+    assert left_insert[4] == right_insert[4]
+    assert left_insert[5] == right_insert[5]
+    assert left_insert[8] == right_insert[8]
 
 
 def test_scores_the_last_complete_hour_and_fills_a_closed_window():

@@ -68,17 +68,28 @@ OUTCOME_SQL = (
 )
 
 
+def _json_field(value):
+    """jsonb is text when the pool has no codec, and a list when a test does."""
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
 def model_from_row(row):
-    """Stored jsonb lists become the arrays ``predict`` multiplies."""
+    """Stored jsonb lists become the arrays ``predict`` multiplies.
+
+    ``features``, ``weights``, ``mean``, and ``sd`` are the jsonb columns this
+    job reads. Text from asyncpg is decoded; lists are left as they are.
+    """
     return {
         "version": row["version"],
         "kind": row["kind"],
         "label": row["label"],
-        "features": list(row["features"]),
-        "weights": np.asarray(row["weights"], dtype=np.float64),
+        "features": list(_json_field(row["features"])),
+        "weights": np.asarray(_json_field(row["weights"]), dtype=np.float64),
         "intercept": float(row["intercept"]),
-        "mean": np.asarray(row["mean"], dtype=np.float64),
-        "sd": np.asarray(row["sd"], dtype=np.float64),
+        "mean": np.asarray(_json_field(row["mean"]), dtype=np.float64),
+        "sd": np.asarray(_json_field(row["sd"]), dtype=np.float64),
     }
 
 
