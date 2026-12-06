@@ -1,0 +1,1154 @@
+{
+  "commit_sha": "5a7b3c90da3946096a14b36d3d07b7d47ef1878f",
+  "ref": "refs/heads/feat/feature-hourly",
+  "branch": "feat/feature-hourly",
+  "repository": "listdu034-bit/SentinelPerp",
+  "run_id": "47604709500",
+  "attempt": "1",
+  "run_url": "https://github.com/listdu034-bit/SentinelPerp/actions/runs/47604709500/attempts/1",
+  "collected_utc": "2026-12-06T03:58:05.938812+00:00",
+  "jobs": {
+    "backend": {
+      "result": "success",
+      "steps": {
+        "checkout": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "python": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "prepare": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "select": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "dependencies": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "trade_ingest_benchmark": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "start": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "initialize": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "old_api": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "full": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "heavy": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "migrations": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "ruff_check": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "ruff_format": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "diff": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "cleanup": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "summary": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "upload": {
+          "outcome": "success",
+          "conclusion": "success"
+        }
+      },
+      "step_outputs_available": true,
+      "artifact_present": true,
+      "files": [
+        {
+          "path": "cleanup.log",
+          "source_bytes": 77,
+          "bytes": 77,
+          "tail_only": false
+        },
+        {
+          "path": "diff.log",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        },
+        {
+          "path": "environment-reads.json",
+          "source_bytes": 6484,
+          "bytes": 6484,
+          "tail_only": false
+        },
+        {
+          "path": "full/junit.xml",
+          "source_bytes": 170543,
+          "bytes": 170543,
+          "tail_only": false
+        },
+        {
+          "path": "full/legacy-data/book-band-depth/migration.json",
+          "source_bytes": 1852,
+          "bytes": 1852,
+          "tail_only": false
+        },
+        {
+          "path": "full/legacy-data/book-hedge-handoff/busy-fixed.json",
+          "source_bytes": 375,
+          "bytes": 375,
+          "tail_only": false
+        },
+        {
+          "path": "full/legacy-data/book-pacer-drift/busy-fixed.json",
+          "source_bytes": 377,
+          "bytes": 377,
+          "tail_only": false
+        },
+        {
+          "path": "full/legacy-data/obi-10bps-feature/audit.json",
+          "source_bytes": 6069,
+          "bytes": 6069,
+          "tail_only": false
+        },
+        {
+          "path": "full/reports/basis-migration.json",
+          "source_bytes": 1494,
+          "bytes": 1494,
+          "tail_only": false
+        },
+        {
+          "path": "full/reports/book-db.json",
+          "source_bytes": 617,
+          "bytes": 617,
+          "tail_only": false
+        },
+        {
+          "path": "full/reports/funding-timing.json",
+          "source_bytes": 493,
+          "bytes": 493,
+          "tail_only": false
+        },
+        {
+          "path": "full/reports/long-short-feature.json",
+          "source_bytes": 429,
+          "bytes": 429,
+          "tail_only": false
+        },
+        {
+          "path": "full/reports/obi-migration.json",
+          "source_bytes": 1696,
+          "bytes": 1696,
+          "tail_only": false
+        },
+        {
+          "path": "full/reports/sql-timings.jsonl",
+          "source_bytes": 2944,
+          "bytes": 2944,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/junit.xml",
+          "source_bytes": 1669,
+          "bytes": 1669,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/legacy-data/book-band-depth/migration.json",
+          "source_bytes": 1852,
+          "bytes": 1852,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/legacy-data/book-hedge-handoff/busy-fixed.json",
+          "source_bytes": 375,
+          "bytes": 375,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/legacy-data/book-pacer-drift/busy-fixed.json",
+          "source_bytes": 377,
+          "bytes": 377,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/legacy-data/obi-10bps-feature/audit.json",
+          "source_bytes": 6069,
+          "bytes": 6069,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-lagging.json",
+          "source_bytes": 116008,
+          "bytes": 116008,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-lagging.txt",
+          "source_bytes": 28416,
+          "bytes": 28416,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-steady-wm-equals-last.json",
+          "source_bytes": 88010,
+          "bytes": 88010,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-steady-wm-equals-last.txt",
+          "source_bytes": 21866,
+          "bytes": 21866,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-steady.json",
+          "source_bytes": 116005,
+          "bytes": 116005,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-steady.txt",
+          "source_bytes": 28416,
+          "bytes": 28416,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-unrefreshed.json",
+          "source_bytes": 90731,
+          "bytes": 90731,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/explain-unrefreshed.txt",
+          "source_bytes": 21680,
+          "bytes": 21680,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section-status/steady-raw-count.json",
+          "source_bytes": 97,
+          "bytes": 97,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/cross-section.json",
+          "source_bytes": 124543,
+          "bytes": 124543,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0000.txt",
+          "source_bytes": 110419,
+          "bytes": 110419,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0001.txt",
+          "source_bytes": 2706,
+          "bytes": 2706,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0002.txt",
+          "source_bytes": 22582,
+          "bytes": 22582,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0003.txt",
+          "source_bytes": 90666,
+          "bytes": 90666,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0004.txt",
+          "source_bytes": 29554,
+          "bytes": 29554,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0005.txt",
+          "source_bytes": 115986,
+          "bytes": 115986,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0006.txt",
+          "source_bytes": 29554,
+          "bytes": 29554,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0007.txt",
+          "source_bytes": 115986,
+          "bytes": 115986,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0008.txt",
+          "source_bytes": 22704,
+          "bytes": 22704,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/explain-0009.txt",
+          "source_bytes": 87964,
+          "bytes": 87964,
+          "tail_only": false
+        },
+        {
+          "path": "heavy/reports/sql-timings.jsonl",
+          "source_bytes": 96050,
+          "bytes": 96050,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-db-47604709500-1.log",
+          "source_bytes": 212995,
+          "bytes": 212995,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-redis-47604709500-1.log",
+          "source_bytes": 932,
+          "bytes": 932,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-selection.json",
+          "source_bytes": 1176,
+          "bytes": 1176,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-selectors.txt",
+          "source_bytes": 897,
+          "bytes": 897,
+          "tail_only": false
+        },
+        {
+          "path": "initialize.log",
+          "source_bytes": 38241,
+          "bytes": 38241,
+          "tail_only": false
+        },
+        {
+          "path": "ls-migration-introduction.txt",
+          "source_bytes": 41,
+          "bytes": 41,
+          "tail_only": false
+        },
+        {
+          "path": "ls-old-api-provenance.json",
+          "source_bytes": 168,
+          "bytes": 168,
+          "tail_only": false
+        },
+        {
+          "path": "new-migrations.txt",
+          "source_bytes": 457,
+          "bytes": 457,
+          "tail_only": false
+        },
+        {
+          "path": "old-api-build.log",
+          "source_bytes": 87786,
+          "bytes": 87786,
+          "tail_only": false
+        },
+        {
+          "path": "pip.log",
+          "source_bytes": 39292,
+          "bytes": 39292,
+          "tail_only": false
+        },
+        {
+          "path": "resources.txt",
+          "source_bytes": 180,
+          "bytes": 180,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-analysis_explanations-migrate.log",
+          "source_bytes": 303,
+          "bytes": 303,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-analysis_explanations-remigrate.log",
+          "source_bytes": 43,
+          "bytes": 43,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-analysis_explanations-rollback.log",
+          "source_bytes": 28,
+          "bytes": 28,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-case_analysis-migrate.log",
+          "source_bytes": 69,
+          "bytes": 69,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-case_analysis-remigrate.log",
+          "source_bytes": 69,
+          "bytes": 69,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-case_analysis-rollback.log",
+          "source_bytes": 39,
+          "bytes": 39,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-case_library-migrate.log",
+          "source_bytes": 55,
+          "bytes": 55,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-case_library-remigrate.log",
+          "source_bytes": 55,
+          "bytes": 55,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-case_library-rollback.log",
+          "source_bytes": 49,
+          "bytes": 49,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-collection_modes-migrate.log",
+          "source_bytes": 62,
+          "bytes": 62,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-collection_modes-remigrate.log",
+          "source_bytes": 564,
+          "bytes": 564,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-collection_modes-rollback.log",
+          "source_bytes": 20,
+          "bytes": 20,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-cvd_invalidation-migrate.log",
+          "source_bytes": 136,
+          "bytes": 136,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-cvd_invalidation-remigrate.log",
+          "source_bytes": 13,
+          "bytes": 13,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-cvd_invalidation-rollback.log",
+          "source_bytes": 3,
+          "bytes": 3,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-drop_feature_aggregates-migrate.log",
+          "source_bytes": 793,
+          "bytes": 793,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-drop_feature_aggregates-remigrate.log",
+          "source_bytes": 394,
+          "bytes": 394,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-drop_feature_aggregates-rollback.log",
+          "source_bytes": 457,
+          "bytes": 457,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_hourly-migrate.log",
+          "source_bytes": 279,
+          "bytes": 279,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_hourly-remigrate.log",
+          "source_bytes": 43,
+          "bytes": 43,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_hourly-rollback.log",
+          "source_bytes": 28,
+          "bytes": 28,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_invalidation_recent-migrate.log",
+          "source_bytes": 149,
+          "bytes": 149,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_invalidation_recent-remigrate.log",
+          "source_bytes": 13,
+          "bytes": 13,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_invalidation_recent-rollback.log",
+          "source_bytes": 46,
+          "bytes": 46,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-backfill.log",
+          "source_bytes": 535,
+          "bytes": 535,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-migrate.log",
+          "source_bytes": 135,
+          "bytes": 135,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-remigrate.log",
+          "source_bytes": 135,
+          "bytes": 135,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feature_status_1h-rollback.log",
+          "source_bytes": 26,
+          "bytes": 26,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feed_episodes-migrate.log",
+          "source_bytes": 699,
+          "bytes": 699,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feed_episodes-remigrate.log",
+          "source_bytes": 218,
+          "bytes": 218,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-feed_episodes-rollback.log",
+          "source_bytes": 28,
+          "bytes": 28,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-liquidation_row_queue-migrate.log",
+          "source_bytes": 166,
+          "bytes": 166,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-liquidation_row_queue-remigrate.log",
+          "source_bytes": 30,
+          "bytes": 30,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-liquidation_row_queue-rollback.log",
+          "source_bytes": 28,
+          "bytes": 28,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-mover_events-migrate.log",
+          "source_bytes": 80,
+          "bytes": 80,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-mover_events-remigrate.log",
+          "source_bytes": 80,
+          "bytes": 80,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip-mover_events-rollback.log",
+          "source_bytes": 39,
+          "bytes": 39,
+          "tail_only": false
+        },
+        {
+          "path": "roundtrip.log",
+          "source_bytes": 233049,
+          "bytes": 233049,
+          "tail_only": false
+        },
+        {
+          "path": "ruff-check.log",
+          "source_bytes": 19,
+          "bytes": 19,
+          "tail_only": false
+        },
+        {
+          "path": "ruff-format.log",
+          "source_bytes": 28,
+          "bytes": 28,
+          "tail_only": false
+        },
+        {
+          "path": "select.log",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        },
+        {
+          "path": "start.log",
+          "source_bytes": 36485,
+          "bytes": 36485,
+          "tail_only": false
+        },
+        {
+          "path": "suite-full.log",
+          "source_bytes": 927354,
+          "bytes": 927354,
+          "tail_only": false
+        },
+        {
+          "path": "suite-heavy.log",
+          "source_bytes": 261146,
+          "bytes": 261146,
+          "tail_only": false
+        },
+        {
+          "path": "summary.md",
+          "source_bytes": 1457,
+          "bytes": 1457,
+          "tail_only": false
+        },
+        {
+          "path": "timings.log",
+          "source_bytes": 6195,
+          "bytes": 6195,
+          "tail_only": false
+        },
+        {
+          "path": "trade-ingest-benchmark.json",
+          "source_bytes": 723,
+          "bytes": 723,
+          "tail_only": false
+        }
+      ]
+    },
+    "frontend": {
+      "result": "success",
+      "steps": {
+        "checkout": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "node": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "python": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "dependencies": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "vitest": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "build": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "browser": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "screenshots": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "summary": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "upload": {
+          "outcome": "success",
+          "conclusion": "success"
+        }
+      },
+      "step_outputs_available": true,
+      "artifact_present": true,
+      "files": [
+        {
+          "path": "browser-install.log",
+          "source_bytes": 17468,
+          "bytes": 17468,
+          "tail_only": false
+        },
+        {
+          "path": "build.log",
+          "source_bytes": 8234,
+          "bytes": 8234,
+          "tail_only": false
+        },
+        {
+          "path": "npm-ci.log",
+          "source_bytes": 463,
+          "bytes": 463,
+          "tail_only": false
+        },
+        {
+          "path": "preview.log",
+          "source_bytes": 77,
+          "bytes": 77,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/analysis-aztec-insufficient-1440.png",
+          "source_bytes": 188215,
+          "bytes": 188215,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/analysis-aztec-insufficient-390.png",
+          "source_bytes": 182208,
+          "bytes": 182208,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/analysis-blur-completed-1440.png",
+          "source_bytes": 251998,
+          "bytes": 251998,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/analysis-blur-completed-390.png",
+          "source_bytes": 240675,
+          "bytes": 240675,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/diagnostics-1024.json",
+          "source_bytes": 71391,
+          "bytes": 71391,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/diagnostics-1440.json",
+          "source_bytes": 101820,
+          "bytes": 101820,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/diagnostics-390.json",
+          "source_bytes": 101117,
+          "bytes": 101117,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-detail-1440.png",
+          "source_bytes": 260746,
+          "bytes": 260746,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-detail-390.png",
+          "source_bytes": 210391,
+          "bytes": 210391,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-empty-1440.png",
+          "source_bytes": 39630,
+          "bytes": 39630,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-empty-390.png",
+          "source_bytes": 25818,
+          "bytes": 25818,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-list-1440.png",
+          "source_bytes": 77766,
+          "bytes": 77766,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-list-390.png",
+          "source_bytes": 85750,
+          "bytes": 85750,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-new-1440.png",
+          "source_bytes": 94832,
+          "bytes": 94832,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/library-new-390.png",
+          "source_bytes": 84062,
+          "bytes": 84062,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/login-default-1024.png",
+          "source_bytes": 23913,
+          "bytes": 23913,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/login-default-1440.png",
+          "source_bytes": 25225,
+          "bytes": 25225,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/login-default-390.png",
+          "source_bytes": 21153,
+          "bytes": 21153,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/login-error-1024.png",
+          "source_bytes": 23731,
+          "bytes": 23731,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/login-error-1440.png",
+          "source_bytes": 25038,
+          "bytes": 25038,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/login-error-390.png",
+          "source_bytes": 21065,
+          "bytes": 21065,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/manifest.json",
+          "source_bytes": 12554,
+          "bytes": 12554,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-1024.png",
+          "source_bytes": 222211,
+          "bytes": 222211,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-1440.png",
+          "source_bytes": 199022,
+          "bytes": 199022,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-390.png",
+          "source_bytes": 161242,
+          "bytes": 161242,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-reference-1024.png",
+          "source_bytes": 228729,
+          "bytes": 228729,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-reference-1440.png",
+          "source_bytes": 204237,
+          "bytes": 204237,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/market-reference-390.png",
+          "source_bytes": 168232,
+          "bytes": 168232,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-1024.png",
+          "source_bytes": 465419,
+          "bytes": 465419,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-1440.png",
+          "source_bytes": 455077,
+          "bytes": 455077,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-390.png",
+          "source_bytes": 281288,
+          "bytes": 281288,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-empty-1024.png",
+          "source_bytes": 313400,
+          "bytes": 313400,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-empty-1440.png",
+          "source_bytes": 323903,
+          "bytes": 323903,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-empty-390.png",
+          "source_bytes": 233072,
+          "bytes": 233072,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-expanded-1024.png",
+          "source_bytes": 478095,
+          "bytes": 478095,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-expanded-1440.png",
+          "source_bytes": 471335,
+          "bytes": 471335,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/quality-expanded-390.png",
+          "source_bytes": 297645,
+          "bytes": 297645,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-1024.png",
+          "source_bytes": 311799,
+          "bytes": 311799,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-1440.png",
+          "source_bytes": 278665,
+          "bytes": 278665,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-390.png",
+          "source_bytes": 95869,
+          "bytes": 95869,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-72h-1024.png",
+          "source_bytes": 88688,
+          "bytes": 88688,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-72h-1440.png",
+          "source_bytes": 83195,
+          "bytes": 83195,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/rankings-72h-390.png",
+          "source_bytes": 55184,
+          "bytes": 55184,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/screener-1024.png",
+          "source_bytes": 124135,
+          "bytes": 124135,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/screener-1440.png",
+          "source_bytes": 140762,
+          "bytes": 140762,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/screener-390.png",
+          "source_bytes": 106749,
+          "bytes": 106749,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-1024.png",
+          "source_bytes": 304076,
+          "bytes": 304076,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-1440.png",
+          "source_bytes": 304823,
+          "bytes": 304823,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-390.png",
+          "source_bytes": 138062,
+          "bytes": 138062,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-partial-1024.png",
+          "source_bytes": 305422,
+          "bytes": 305422,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-partial-1440.png",
+          "source_bytes": 304144,
+          "bytes": 304144,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-partial-390.png",
+          "source_bytes": 138458,
+          "bytes": 138458,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-separate-books-1024.png",
+          "source_bytes": 314755,
+          "bytes": 314755,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-separate-books-1440.png",
+          "source_bytes": 315583,
+          "bytes": 315583,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-separate-books-390.png",
+          "source_bytes": 236074,
+          "bytes": 236074,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-separate-trades-1024.png",
+          "source_bytes": 337809,
+          "bytes": 337809,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-separate-trades-1440.png",
+          "source_bytes": 361016,
+          "bytes": 361016,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-separate-trades-390.png",
+          "source_bytes": 278622,
+          "bytes": 278622,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-unavailable-1024.png",
+          "source_bytes": 203964,
+          "bytes": 203964,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-unavailable-1440.png",
+          "source_bytes": 194542,
+          "bytes": 194542,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots/status-unavailable-390.png",
+          "source_bytes": 129823,
+          "bytes": 129823,
+          "tail_only": false
+        },
+        {
+          "path": "screenshots.log",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        },
+        {
+          "path": "summary.md",
+          "source_bytes": 731,
+          "bytes": 731,
+          "tail_only": false
+        },
+        {
+          "path": "vitest.log",
+          "source_bytes": 31491,
+          "bytes": 31491,
+          "tail_only": false
+        },
+        {
+          "path": "vitest.xml",
+          "source_bytes": 94711,
+          "bytes": 94711,
+          "tail_only": false
+        }
+      ]
+    }
+  },
+  "artifact_downloads": {
+    "backend": {
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    "frontend": {
+      "outcome": "success",
+      "conclusion": "success"
+    }
+  }
+}
