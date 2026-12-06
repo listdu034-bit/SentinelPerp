@@ -61,6 +61,8 @@ _PANELS = (
     "account_ls_last",
     "top_account_ls_last",
 )
+# Columns the fit script and the live job read from feature_hourly.
+HOURLY_COLUMNS = ("hour", "symbol", *_PANELS)
 
 
 def at_least(change, level):

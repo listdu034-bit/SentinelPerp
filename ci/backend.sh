@@ -185,7 +185,10 @@ roundtrip() {
     bootstrap "$database" "migrate_$stem"
     logged "roundtrip-$stem-migrate" psql_db "$database" -f "/task-scripts/migrate_$stem.sql"
     backfill="scripts/backfill_$stem.sql"
-    if [[ -f $backfill ]]; then
+    if [[ $stem == opportunity_score ]]; then
+      # Operational fit over feature_hourly. Not a schema backfill.
+      echo "opportunity_score fit script is operational, not a schema backfill"
+    elif [[ -f $backfill ]]; then
       logged "roundtrip-$stem-backfill" psql_db "$database" -f "/task-scripts/backfill_$stem.sql"
     elif [[ -f scripts/backfill_$stem.sh || -f scripts/backfill_$stem.py ]]; then
       # Never invent a backfill CLI or accidentally use its production defaults.
