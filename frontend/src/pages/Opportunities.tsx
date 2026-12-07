@@ -357,7 +357,7 @@ function LookbackPanel({ kind, query, phone, open, onToggle, onHour }: {
   if (phone && !open) {
     return <section className="sg-panel op-summary" aria-label="回看">
       <strong>上一批榜单后来怎样</strong>
-      <p>{hourLabel(data.hour)} 的前 10 名，{summary ?? <><b className={sentence.hits ? 'op-up' : undefined}>{sentence.hits} / {sentence.total}</b> {kind === 'move' ? '涨或跌过 20%' : '先涨过 20%'}</>}。</p>
+      <p>{hourLabel(data.hour)} 的前 10 名，{sentence.pending ? <span className="op-muted">{summary}</span> : summary ?? <><b className={sentence.hits ? 'op-up' : undefined}>{sentence.hits} / {sentence.total}</b> {kind === 'move' ? '涨或跌过 20%' : '先涨过 20%'}</>}。</p>
       <button type="button" onClick={onToggle}>查看明细和异动触发前排名 →</button>
     </section>;
   }
