@@ -1,0 +1,1284 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Library.test.tsx[2m > [22m[2mshows the empty-state explanation and creation link
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Library.test.tsx [2m([22m[2m35 tests[22m[2m)[22m[33m 868[2mms[22m[39m
+[90mstderr[2m | src/pages/Screener.test.tsx[2m > [22m[2mrenders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Screener.test.tsx [2m([22m[2m30 tests[22m[2m)[22m[33m 4386[2mms[22m[39m
+   [33m[2m✓[22m[39m renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse [33m 379[2mms[22m[39m
+   [33m[2m✓[22m[39m resets the phone page size when a missed search is cleared [33m 490[2mms[22m[39m
+[90mstderr[2m | src/pages/FeatureAnalysis.test.tsx[2m > [22m[2mrenders BLUR verdicts, the active 24h quadrant, neutral 1h, and missing funding without zero
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/FeatureAnalysis.test.tsx [2m([22m[2m24 tests[22m[2m)[22m[33m 1118[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /status with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /rankings with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /quality with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mputs the screener first in the market group and uses its header title
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+ [32m✓[39m src/App.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 15803[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 9469[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 2100[2mms[22m[39m
+   [33m[2m✓[22m[39m puts the screener first in the market group and uses its header title [33m 758[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 2215[2mms[22m[39m
+[90mstderr[2m | src/pages/Quality.test.tsx[2m > [22m[2mnames candles-only symbols and does not call their missing sources a failure
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Quality.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 3159[2mms[22m[39m
+   [33m[2m✓[22m[39m names candles-only symbols and does not call their missing sources a failure [33m 388[2mms[22m[39m
+   [33m[2m✓[22m[39m sends bounded filters, translates sources and issues, and expands full details JSON [33m 330[2mms[22m[39m
+[90mstderr[2m | src/pages/Status.test.tsx[2m > [22m[2mrenders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Status.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 2531[2mms[22m[39m
+   [33m[2m✓[22m[39m renders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source [33m 345[2mms[22m[39m
+[90mstderr[2m | src/pages/Opportunities.test.tsx[2m > [22m[2mrenders the up ranking, the emphasized band, the mover, and a pending lookback
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [31m❯[39m src/pages/Opportunities.test.tsx [2m([22m[2m7 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 2013[2mms[22m[39m
+   [33m[2m✓[22m[39m renders the up ranking, the emphasized band, the mover, and a pending lookback [33m 441[2mms[22m[39m
+[31m   [31m×[31m keeps the kind and the selected symbol in the url[39m[33m 847[2mms[22m[39m
+   [32m✓[39m steps to the previous hour and stops at the latest[32m 189[2mms[22m[39m
+   [32m✓[39m shows every rank and leaves reasons blank past 30[32m 154[2mms[22m[39m
+   [32m✓[39m draws future bars and the outcome on an old hour[32m 86[2mms[22m[39m
+   [32m✓[39m expands a phone card and reveals ranks 13 to 30[32m 281[2mms[22m[39m
+   [32m✓[39m shows the no-model and no-hour states[32m 14[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m26 tests[22m[2m)[22m[33m 461[2mms[22m[39m
+ [32m✓[39m src/signal/quality.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+[90mstderr[2m | src/pages/OpportunityModel.test.tsx[2m > [22m[2mrenders the up model first, then the waiting move model
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/OpportunityModel.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 437[2mms[22m[39m
+[90mstderr[2m | src/pages/Rankings.interaction.test.tsx[2m > [22m[2mreads only the cross-section API, showing six boards and contract links
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Rankings.interaction.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 857[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 161[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 24968[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 11329[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 3636[2mms[22m[39m
+   [33m[2m✓[22m[39m offers DeepSeek defaults and models, saves its provider and explains embedding limits [33m 6314[2mms[22m[39m
+   [33m[2m✓[22m[39m restores saved DeepSeek settings with its common models and status label [33m 3687[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 1078[2mms[22m[39m
+   [33m[2m✓[22m[39m shows 60 newest rows initially and expands in batches [33m 421[2mms[22m[39m
+[90mstderr[2m | src/pages/Movers.test.tsx[2m > [22m[2mrenders the desktop list, tiles, expiry, and the library link
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Movers.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 384[2mms[22m[39m
+[90mstderr[2m | src/pages/Login.test.tsx[2m > [22m[2muses a plain Signal form, wordmark, h1, labels and autocomplete without antd
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mshows the errorMessage result in an alert and clears it on the next submit
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/quality?window=24h"
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets/BTC-USDT-SWAP#chart"
+[22m[39m[auth] Redirecting to /markets/BTC-USDT-SWAP#chart
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "//evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login?next=/quality"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "\\"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets\\evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for undefined
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for 123
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for {"pathname":"/quality"}
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mhonors the safe destination after login through the form submit path
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+ [32m✓[39m src/pages/Login.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[32m 220[2mms[22m[39m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 91[2mms[22m[39m
+ [32m✓[39m src/signal/CollectionModes.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 281[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/signal/pipeline.test.ts [2m([22m[2m34 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2morders the primary links and supports keyboard navigation in the system menu
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 268[2mms[22m[39m
+ [32m✓[39m src/signal/marketCells.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[32m 219[2mms[22m[39m
+ [32m✓[39m src/signal/Table.reset.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 198[2mms[22m[39m
+ [32m✓[39m src/pages/Rankings.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+[90mstderr[2m | src/signal/QualityLogDetails.test.tsx[2m > [22m[2mlabels findings and links every contract, keeping raw JSON collapsed until toggled
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/QualityLogDetails.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 138[2mms[22m[39m
+ [32m✓[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 155[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 240[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 115[2mms[22m[39m
+ [32m✓[39m src/signal/opportunityReasons.test.ts [2m([22m[2m38 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 66[2mms[22m[39m
+[90mstderr[2m | src/signal/depthLowBase.test.tsx[2m > [22m[2mlabels LOW_BASE and explains it in the cell
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/depthLowBase.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 207[2mms[22m[39m
+ [32m✓[39m src/signal/Pulse.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 76[2mms[22m[39m
+ [32m✓[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 176[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/screenerEmpty.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/components/useSustainedFlag.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 66[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 79[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 4[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/pages/Opportunities.test.tsx[2m > [22mkeeps the kind and the selected symbol in the url
+[31m[1mTestingLibraryElementError[22m[39m: Unable to find an accessible element with the role "row" and name `/S2-USDT-SWAP/`
+
+Here are the accessible roles:
+
+  table:
+
+  Name "":
+  [36m<table[39m
+    [33mclass[39m=[32m"op-table"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  rowgroup:
+
+  Name "":
+  [36m<thead />[39m
+
+  Name "":
+  [36m<tbody />[39m
+
+  --------------------------------------------------
+  row:
+
+  Name "# 合约 24h 振幅 主要理由 24h 走势 近 24 时排名 上涨 分析":
+  [36m<tr />[39m
+
+  Name "第 1–3 名 这一档历史上 24 小时内： 涨或跌 20% 44.0% · 涨过 20% 17.6% · 跌过 20% 13.4% · 随便挑 8.0% · 回测检验期 40 个样本":
+  [36m<tr[39m
+    [33mclass[39m=[32m"op-band"[39m
+  [36m/>[39m
+
+  Name "1 WOO -USDT-SWAP 异动 12-07 +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "2 LAB -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"true"[39m
+    [33mclass[39m=[32m"op-pick is-selected"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "3 S2 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "第 4–10 名 这一档历史上 24 小时内： 涨或跌 20% 30.0% · 涨过 20% 12.0% · 跌过 20% 11.0% · 随便挑 8.0% · 回测检验期 70 个样本":
+  [36m<tr[39m
+    [33mclass[39m=[32m"op-band"[39m
+  [36m/>[39m
+
+  Name "4 S3 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "5 S4 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "6 S5 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "7 S6 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "8 S7 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "9 S8 -USDT-SWAP −26.7% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "10 S9 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "第 11–30 名 这一档历史上 24 小时内： 涨或跌 20% 20.0% · 涨过 20% 6.0% · 跌过 20% 8.0% · 随便挑 8.0% · 回测检验期 200 个样本":
+  [36m<tr[39m
+    [33mclass[39m=[32m"op-band"[39m
+  [36m/>[39m
+
+  Name "11 S10 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "12 S11 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  Name "13 S12 -USDT-SWAP +19.5% 46% 24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8% 前 30 名 3/24 时 上涨 #15 分析":
+  [36m<tr[39m
+    [33maria-selected[39m=[32m"false"[39m
+    [33mclass[39m=[32m"op-pick"[39m
+    [33mtabindex[39m=[32m"0"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  columnheader:
+
+  Name "#":
+  [36m<th[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "合约":
+  [36m<th />[39m
+
+  Name "24h":
+  [36m<th[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "振幅":
+  [36m<th[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "主要理由":
+  [36m<th />[39m
+
+  Name "24h 走势":
+  [36m<th />[39m
+
+  Name "近 24 时排名":
+  [36m<th />[39m
+
+  Name "上涨":
+  [36m<th />[39m
+
+  Name "分析":
+  [36m<th />[39m
+
+  Name "第 1–3 名 这一档历史上 24 小时内： 涨或跌 20% 44.0% · 涨过 20% 17.6% · 跌过 20% 13.4% · 随便挑 8.0% · 回测检验期 40 个样本":
+  [36m<th[39m
+    [33mcolspan[39m=[32m"9"[39m
+  [36m/>[39m
+
+  Name "第 4–10 名 这一档历史上 24 小时内： 涨或跌 20% 30.0% · 涨过 20% 12.0% · 跌过 20% 11.0% · 随便挑 8.0% · 回测检验期 70 个样本":
+  [36m<th[39m
+    [33mcolspan[39m=[32m"9"[39m
+  [36m/>[39m
+
+  Name "第 11–30 名 这一档历史上 24 小时内： 涨或跌 20% 20.0% · 涨过 20% 6.0% · 跌过 20% 8.0% · 随便挑 8.0% · 回测检验期 200 个样本":
+  [36m<th[39m
+    [33mcolspan[39m=[32m"9"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  cell:
+
+  Name "1":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "WOO -USDT-SWAP 异动 12-07":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "2":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "LAB -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "3":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S2 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "4":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S3 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "5":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S4 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "6":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S5 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "7":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S6 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "8":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S7 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "9":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S8 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "−26.7%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-down"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "10":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S9 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "11":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S10 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "12":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S11 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  Name "13":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "S12 -USDT-SWAP":
+  [36m<td />[39m
+
+  Name "+19.5%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num op-up"[39m
+  [36m/>[39m
+
+  Name "46%":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-num"[39m
+  [36m/>[39m
+
+  Name "24h 振幅 46% 成交是 7 天均值的 51.6 倍 跑输 BTC −8%":
+  [36m<td />[39m
+
+  Name "":
+  [36m<td />[39m
+
+  Name "前 30 名 3/24 时":
+  [36m<td />[39m
+
+  Name "上涨 #15":
+  [36m<td[39m
+    [33mclass[39m=[32m"op-muted"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<td />[39m
+
+  --------------------------------------------------
+  link:
+
+  Name "WOO -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/WOO-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "异动 12-07":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-mover"[39m
+    [33mhref[39m=[32m"/movers"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=WOO-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "LAB -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/LAB-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=LAB-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S2 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S2-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S2-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S3 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S3-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S3-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S4 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S4-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S4-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S5 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S5-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S5-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S6 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S6-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S6-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S7 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S7-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S7-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S8 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S8-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S8-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S9 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S9-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S9-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S10 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S10-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S10-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S11 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S11-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S11-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "S12 -USDT-SWAP":
+  [36m<a[39m
+    [33mhref[39m=[32m"/markets/S12-USDT-SWAP"[39m
+  [36m/>[39m
+
+  Name "分析":
+  [36m<a[39m
+    [33mclass[39m=[32m"op-link"[39m
+    [33mhref[39m=[32m"/feature-analysis?symbol=S12-USDT-SWAP"[39m
+  [36m/>[39m
+
+  --------------------------------------------------button:
+
+  Name "显示全部排名":
+  [36m<button[39m
+    [33mclass[39m=[32m"sg-button"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+
+Ignored nodes: comments, script, style
+[36m<section[39m
+  [33maria-label[39m=[32m"机会排名"[39m
+  [33mclass[39m=[32m"op-table-card sg-panel"[39m
+[36m>[39m
+  [36m<div[39m
+    [33mclass[39m=[32m"op-scroll"[39m
+  [36m>[39m
+    [36m<table[39m
+      [33mclass[39m=[32m"op-table"[39m
+    [36m>[39m
+      [36m<thead>[39m
+        [36m<tr>[39m
+          [36m<th[39m
+            [33mclass[39m=[32m"op-num"[39m
+          [36m>[39m
+            [0m#[0m
+          [36m</th>[39m
+          [36m<th>[39m
+            [0m合约[0m
+          [36m</th>[39m
+          [36m<th[39m
+            [33mclass[39m=[32m"op-num"[39m
+          [36m>[39m
+            [0m24h[0m
+          [36m</th>[39m
+          [36m<th[39m
+            [33mclass[39m=[32m"op-num"[39m
+          [36m>[39m
+            [0m振幅[0m
+          [36m</th>[39m
+          [36m<th>[39m
+            [0m主要理由[0m
+          [36m</th>[39m
+          [36m<th>[39m
+            [0m24h 走势[0m
+          [36m</th>[39m
+          [36m<th>[39m
+            [0m近 24 时排名[0m
+          [36m</th>[39m
+          [36m<th>[39m
+            [0m上涨[0m
+          [36m</th>[39m
+          [36m<th>[39m
+            [0m分析[0m
+          [36m</th>[39m
+        [36m</tr>[39m
+      [36m</thead>[39m
+      [36m<tbody>[39m
+        [36m<tr[39m
+          [33mclass[39m=[32m"op-band"[39m
+        [36m>[39m
+          [36m<th[39m
+            [33mcolspan[39m=[32m"9"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"op-band-line"[39m
+            [36m>[39m
+              [36m<span>[39m
+                [0m第 1–3 名[0m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"op-band-stats"[39m
+              [36m>[39m
+                [0m这一档历史上 24 小时内：[0m
+                [36m<span>[39m
+                  [36m<b[39m
+                    [33mclass[39m=[32m"op-target"[39m
+                  [36m>[39m
+                    [0m涨或跌 20% 44.0%[0m
+                  [36m</b>[39m
+                [36m</span>[39m
+                [36m<span>[39m
+                  [0m · [0m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"op-up"[39m
+                  [36m>[39m
+                    [0m涨过 20% 17.6%[0m
+                  [36m</span>[39m
+                [36m</span>[39m
+                [36m<span>[39m
+                  [0m · [0m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"op-down"[39m
+                  [36m>[39m
+                    [0m跌过 20% 13.4%[0m
+                  [36m</span>[39m
+                [36m</span>[39m
+                [36m<span>[39m
+                  [0m · [0m
+                  [36m<span>[39m
+                    [0m随便挑 8.0%[0m
+                  [36m</span>[39m
+                [36m</span>[39m
+                [0m · 回测检验期 40 个样本[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</th>[39m
+        [36m</tr>[39m
+        [36m<tr[39m
+          [33maria-selected[39m=[32m"false"[39m
+          [33mclass[39m=[32m"op-pick"[39m
+          [33mtabindex[39m=[32m"0"[39m
+        [36m>[39m
+          [36m<td[39m
+            [33mclass[39m=[32m"op-num"[39m
+          [36m>[39m
+            [0m1[0m
+          [36m</td>[39m
+          [36m<td>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"op-contract"[39m
+            [36m>[39m
+              [36m<a[39m
+                [33mhref[39m=[32m"/markets/WOO-USDT-SWAP"[39m
+              [36m>[39m
+                [36m<b>[39m
+                  [0mWOO[0m
+                [36m</b>[39m
+                [36m<small>[39m
+                  [0m-USDT-SWAP[0m
+                [36m</small>[39m
+              [36m</a>[39m
+              [36m<a[39m
+                [33mclass[39m=[32m"op-mover"[39m
+                [33mhref[39m=[32m"/movers"[39m
+              [36m>[39m
+                [36m<i[39m
+                  [33maria-hidden[39m=[32m"true"[39m
+                [36m/>[39m
+                [0m异动 [0m
+                [0m12-07[0m
+              [36m</a>[39m
+            [36m</span>[39m
+          [36m</td>[39m
+          [36m<td[39m
+            [33mclass[39m=[32m"op-num op-up"[39m
+          [36m>[39m
+            [0m+19.5%[0m
+          [36m</td>[39m
+          [36m<td[39m
+            [33mclass[39m=[32m"op-num"[39m
+          [36m>[39m
+            [0m46%[0m
+          [36m</td>[39m
+          [36m<td>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"op-chips"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"op-chip"[39m
+              [36m>[39m
+                [0m24h 振幅 46%[0m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"op-chip"[39m
+              [36m>[39m
+                [0m成交是 7 天均值的 51.6 倍[0m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"op-chip is-down"[39m
+              [36m>[39m
+                [0m跑输 BTC −8%[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</td>[39m
+          [36m<td>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mheight[39m=[32m"26"[39m
+              [33mviewBox[39m=[32m"0 0 104 26"[39m
+              [33mwidth[39m=[32m"104"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M0.0,24.0 L34.7,18.5 L69.3,13.0 L104.0,2.0"[39m
+                [33mfill[39m=[32m"none"[39m
+                [33mstroke[39m=[32m"var(--sg-up)"[39m
+                [33mstroke-linecap[39m=[32m"round"[39m
+                [33mstroke-linejoin[39m=[32m"round"[39m
+                [33mstroke-width[39m=[32m"1.5"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+          [36m</td>[39m
+          [36m<td>[39m
+            [36m<span>[39m
+              [36m<span[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mclass[39m=[32m"op-heat"[39m
+              [36m>[39m
+                [36m<i[39m
+                  [33mclass[39m=[32m""[39m
+                [36m/>[39m
+                [36m<i[39m
+                  [33mclass[39m=[32m"is-top"[39m
+                [36m/>[39m
+                [36m<i[39m
+                  [33mclass[39m=[32m"is-high"[39m
+                [36m/>[39m
+                [36m<i[39m
+                  [33mclass[39m=[32m"is-mid"[39m
+                [36m/>[39m
+                [36m<i[39m
+                  [33mclass[39m=[32m"is-low"[39m
+                [36m/>[39m
+                [36m<i[39m
+                  [33mclass[39m=[32m""[39m
+                [36m/>[39m
+                [36m<i[39m
+                  [33mclass[39m=[32m""[39m
+                [36m/>[39m
+                [36m<...
+[90m [2m❯[22m Object.getElementError node_modules/@testing-library/dom/dist/config.js:[2m37:19[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m76:38[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m52:17[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m95:19[22m[39m
+[36m [2m❯[22m src/pages/Opportunities.test.tsx:[2m173:33[22m[39m
+    [90m171|[39m   [35mconst[39m lab [33m=[39m [34mwithin[39m(ranking)[33m.[39m[34mgetByRole[39m([32m'row'[39m[33m,[39m { name[33m:[39m [36m/LAB/[39m })[33m;[39m
+    [90m172|[39m   [34mexpect[39m(lab[33m.[39m[34mgetAttribute[39m([32m'aria-selected'[39m))[33m.[39m[34mtoBe[39m([32m'true'[39m)[33m;[39m
+    [90m173|[39m   const third = within(ranking).getByRole('row', { name: /S2-USDT-SWAP…
+    [90m   |[39m                                 [31m^[39m
+    [90m174|[39m   third[33m.[39m[34mfocus[39m()[33m;[39m
+    [90m175|[39m   fireEvent[33m.[39m[34mkeyDown[39m(third[33m,[39m { key[33m:[39m [32m'Enter'[39m })[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m45 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (47)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m472 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (476)[39m
+[2m   Start at [22m 17:57:51
+[2m   Duration [22m 88.89s[2m (transform 2.38s, setup 0ms, import 14.46s, tests 61.03s, environment 8.82s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml

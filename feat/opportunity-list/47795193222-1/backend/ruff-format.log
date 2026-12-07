@@ -1,0 +1,100 @@
+unformatted: File would be reformatted
+   --> backend/api/routes/m2.py:322:1
+    |
+321 |         raise HTTPException(404, "Container not found")
+    -
+    -
+    |
+
+unformatted: File would be reformatted
+   --> backend/opportunities/ranking.py:557:32
+    |
+556 |         other_version = None if other_row is None else _get(other_row, "version")
+    -         rows = await read.many(
+    -             ROWS_SQL, model.version, chosen, other_version, limit
+    -         )
+557 +         rows = await read.many(ROWS_SQL, model.version, chosen, other_version, limit)
+558 |     ranked = 0 if counted is None else _int(_get(counted, "ranked")) or 0
+    |
+
+unformatted: File would be reformatted
+   --> scripts/rescore_opportunity_hours.py:211:15
+    |
+210 |         raise ValueError(f"missing model {missing[0]}")
+    -     loaded = [
+    -         dict(row) for row in await db.fetch(HOURLY_SQL, start - HISTORY, end)
+    -     ]
+211 +     loaded = [dict(row) for row in await db.fetch(HOURLY_SQL, start - HISTORY, end)]
+212 |     modes = [dict(row) for row in await db.fetch(MODES_QUERY)]
+    |
+
+unformatted: File would be reformatted
+  --> tests/test_deepseek_provider.py:22:1
+   |
+21 | from backend.config.key_store import AIConfig, load_openai_key
+22 +
+23 | T = datetime(2026, 1, 1, tzinfo=timezone.utc)
+   |
+
+unformatted: File would be reformatted
+   --> tests/test_opportunity_backtest.py:355:72
+    |
+354 |         assert [
+    -             (item["feature"], item["rank"], item["weight_times_value"])
+    -             for item in left
+355 +             (item["feature"], item["rank"], item["weight_times_value"]) for item in left
+356 |         ] == [
+--------------------------------------------------------------------------------
+392 |         (item["feature"], item["rank"], item["weight_times_value"]) for item in terms
+    -     ] == [
+    -         (item["feature"], item["rank"], item["weight_times_value"]) for item in bare
+    -     ]
+393 +     ] == [(item["feature"], item["rank"], item["weight_times_value"]) for item in bare]
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_opportunity_ranking_integration.py:328:33
+    |
+327 |         )
+    -         await insert_prediction(
+    -             conn, T, SKIP, UP, "up", None, outcome=pending(None)
+    -         )
+328 +         await insert_prediction(conn, T, SKIP, UP, "up", None, outcome=pending(None))
+329 |         await insert_prediction(conn, T, SOL, MOVE, "move", 4, outcome=pending(None))
+    -         await insert_prediction(
+    -             conn, T, SOL, RETIRED, "move", 9, outcome=pending(None)
+    -         )
+330 +         await insert_prediction(conn, T, SOL, RETIRED, "move", 9, outcome=pending(None))
+331 |         await insert_prediction(
+--------------------------------------------------------------------------------
+335 |             conn, T - timedelta(hours=1), SOL, UP, "up", None, outcome=pending(None)
+    -         )
+    -         await insert_prediction(
+    -             conn, NOV1, SOL, UP, "up", 50, outcome=pending(None)
+336 |         )
+337 +         await insert_prediction(conn, NOV1, SOL, UP, "up", 50, outcome=pending(None))
+338 |         look_sol = filled(False, False, True, 0.3, -0.05, T)
+--------------------------------------------------------------------------------
+343 |         )
+    -         await insert_prediction(
+    -             conn, L, ETH, UP, "up", 2, outcome=pending(0.99)
+    -         )
+344 +         await insert_prediction(conn, L, ETH, UP, "up", 2, outcome=pending(0.99))
+345 |         await insert_prediction(conn, L, GAP, UP, "up", 3, outcome=look_gap)
+--------------------------------------------------------------------------------
+432 |
+    -         payload, latest = await read_ranking(
+    -             conn, kind="up", hour=T, limit=30, now=NOW
+    -         )
+433 +         payload, latest = await read_ranking(conn, kind="up", hour=T, limit=30, now=NOW)
+434 |         assert latest == T
+--------------------------------------------------------------------------------
+514 |         assert eth_detail.other_rank is None
+    -         missing = await read_symbol(
+    -             conn, kind="up", symbol="NOPE-USDT-SWAP", hour=T
+    -         )
+515 +         missing = await read_symbol(conn, kind="up", symbol="NOPE-USDT-SWAP", hour=T)
+516 |         assert missing is None
+    |
+
+6 files would be reformatted, 262 files already formatted
