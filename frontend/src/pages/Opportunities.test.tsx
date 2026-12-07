@@ -172,6 +172,7 @@ it('keeps the kind and the selected symbol in the url', async () => {
   const lab = within(ranking).getByRole('row', { name: /LAB/ });
   expect(lab.getAttribute('aria-selected')).toBe('true');
   const third = within(ranking).getByRole('row', { name: /S2-USDT-SWAP/ });
+  expect(third.getAttribute('title')).toBe('跑输 BTC 8%');
   third.focus();
   fireEvent.keyDown(third, { key: 'Enter' });
   await waitFor(() => expect(decodeURIComponent(screen.getByTestId('url').textContent || '')).toContain('symbol=S2-USDT-SWAP'));
