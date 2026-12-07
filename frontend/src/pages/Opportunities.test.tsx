@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import MockAdapter from 'axios-mock-adapter';
 import { m2Http } from '../m2';
 import type { BandStats } from '../signal/opportunityModel';
-import type { RankingResponse } from '../signal/opportunities';
+import { chartAxisLeft, chartTextWidth, chartTickShow, clockText, hourLabel, priceText, type RankingResponse } from '../signal/opportunities';
 import Opportunities from './Opportunities';
 
 const fixture = vi.hoisted(() => ({ width: 1200 }));
@@ -112,6 +112,25 @@ function Probe() {
 let mock: MockAdapter;
 afterEach(() => { cleanup(); fixture.width = 1200; mock?.restore(); });
 
+function chartBox(width: number, hour = HOUR) {
+  const yLabel = priceText(0.00829);
+  const padL = chartAxisLeft([yLabel]);
+  const plotW = Math.max(1, width - padL - 12);
+  const xSlot = (slot: number) => padL + (slot * plotW) / 71;
+  const xT = xSlot(47);
+  const xEnd = xSlot(71);
+  const startText = hourLabel(new Date(Date.parse(hour) - 47 * 3600000).toISOString());
+  const scoreText = `评分 ${clockText(hour)}`;
+  const endText = hourLabel(new Date(Date.parse(hour) + 24 * 3600000).toISOString());
+  const ticks = chartTickShow({
+    padL, xT, xEnd,
+    startWidth: chartTextWidth(startText),
+    scoreWidth: chartTextWidth(scoreText),
+    endWidth: chartTextWidth(endText),
+  });
+  return { padL, plotW, xT, xEnd, yLabel, startText, scoreText, endText, ticks };
+}
+
 function mount(mode: 'ok' | 'no-model' | 'no-hour' = 'ok', entry = '/opportunities') {
   mock = new MockAdapter(m2Http);
   mock.onGet('/opportunity-model/ranking').reply(config => {
@@ -149,6 +168,10 @@ it('renders the up ranking, the emphasized band, the mover, and a pending lookba
   expect(within(ranking).getByRole('link', { name: /异动 \d{2}-\d{2}/ }).getAttribute('href')).toBe('/movers');
   expect(within(ranking).getAllByText('#15').length).toBeGreaterThan(0);
   expect(within(ranking).queryByText(/大波动 #/)).toBeNull();
+  expect(within(ranking).queryByRole('columnheader', { name: '分析' })).toBeNull();
+  expect(within(ranking).queryByRole('link', { name: '分析' })).toBeNull();
+  expect(ranking.querySelector('.op-spark svg')?.getAttribute('width')).toBe('96');
+  expect(bandRow.querySelector('.op-band-stats')?.textContent?.endsWith('回测检验期 40 个样本')).toBe(true);
   expect((screen.getByRole('button', { name: '下一小时' }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getAllByText('等待结果').length).toBeGreaterThan(0);
   const waiting = screen.getByText('等待结果（评分满 24 小时后填入）');
@@ -159,13 +182,56 @@ it('renders the up ranking, the emphasized band, the mover, and a pending lookba
   expect(blanks.some(cell => cell.className.includes('op-muted'))).toBe(true);
   expect(screen.getByText(/11 次进过前 10/)).toBeTruthy();
   const chart = await screen.findByRole('img', { name: /WOO-USDT-SWAP 过去 48 小时走势/ });
+  const box = chartBox(400);
   expect(chart.getAttribute('width')).toBe('400');
   expect(chart.getAttribute('height')).toBe('220');
-  expect(Number(chart.querySelector('rect')?.getAttribute('width'))).toBeCloseTo((24 / 71) * (400 - 56 - 12), 5);
+  expect(Number(chart.querySelector('rect')?.getAttribute('width'))).toBeCloseTo((24 / 71) * box.plotW, 5);
   expect(chart.getAttribute('data-future')).toBe('0');
-  expect(chart.textContent).toContain('+20%');
-  expect(chart.textContent).toContain('−10%');
   expect(chart.querySelector('[data-part="future"]')).toBeNull();
+  const texts = [...chart.querySelectorAll('text')];
+  const caption = texts.find(node => node.textContent === '结果窗口 24 小时');
+  expect(caption?.getAttribute('text-anchor')).toBe('start');
+  expect(caption?.getAttribute('font-size')).toBe('10.5');
+  expect(Number(caption?.getAttribute('x'))).toBeCloseTo(box.xT, 3);
+  expect(Number(caption?.getAttribute('y'))).toBeLessThan(22);
+  const dashed = [...chart.querySelectorAll('line')].filter(node => node.getAttribute('stroke-dasharray'));
+  const up = texts.find(node => node.textContent?.startsWith('+20%'));
+  const down = texts.find(node => node.textContent?.startsWith('−10%'));
+  const upLine = Number(dashed[0]?.getAttribute('y1'));
+  const downLine = Number(dashed[1]?.getAttribute('y1'));
+  expect(Number(up?.getAttribute('y'))).toBeGreaterThan(upLine);
+  expect(Number(up?.getAttribute('y'))).toBeLessThan(downLine);
+  expect(Number(down?.getAttribute('y'))).toBeLessThan(downLine);
+  expect(Number(down?.getAttribute('y'))).toBeGreaterThan(upLine);
+  expect(up?.getAttribute('text-anchor')).toBe('end');
+  expect(down?.getAttribute('text-anchor')).toBe('end');
+  const axis = texts.find(node => node.textContent === box.yLabel);
+  expect(Number(axis?.getAttribute('x'))).toBeCloseTo(box.padL - 6, 3);
+  expect(texts.some(node => node.textContent === box.scoreText)).toBe(true);
+  expect(texts.some(node => node.textContent === box.startText)).toBe(box.ticks.start);
+  expect(texts.some(node => node.textContent === box.endText)).toBe(box.ticks.end);
+});
+
+it('fits the ranking table in the card at 1440', async () => {
+  fixture.width = 1440;
+  mount();
+  const ranking = await screen.findByRole('region', { name: '机会排名' });
+  const scroll = ranking.querySelector('.op-scroll') as HTMLElement;
+  expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth);
+  expect(within(ranking).queryByRole('link', { name: '分析' })).toBeNull();
+});
+
+it('keeps the analysis link on tablet and phone', async () => {
+  fixture.width = 900;
+  mount();
+  const ranking = await screen.findByRole('region', { name: '机会排名' });
+  expect(within(ranking).getAllByRole('link', { name: '分析' }).length).toBeGreaterThan(0);
+  cleanup();
+  mock.restore();
+  fixture.width = 390;
+  mount();
+  expect(await screen.findByRole('button', { name: '显示第 13–30 名' })).toBeTruthy();
+  expect(screen.getAllByRole('link', { name: '分析' }).length).toBeGreaterThan(0);
 });
 
 it('keeps the kind and the selected symbol in the url', async () => {
@@ -175,6 +241,11 @@ it('keeps the kind and the selected symbol in the url', async () => {
   await waitFor(() => expect(decodeURIComponent(screen.getByTestId('url').textContent || '')).toContain('kind=move'));
   const moved = await screen.findByRole('row', { name: /第 1–3 名/ });
   expect(within(moved).getByText('涨或跌 20% 44.0%').className).toContain('op-target');
+  const moveChart = await screen.findByRole('img', { name: /WOO-USDT-SWAP 过去 48 小时走势/ });
+  const moveDown = [...moveChart.querySelectorAll('text')].find(node => node.textContent?.startsWith('−20%'));
+  const moveLines = [...moveChart.querySelectorAll('line')].filter(node => node.getAttribute('stroke-dasharray'));
+  expect(Number(moveDown?.getAttribute('y'))).toBeLessThan(Number(moveLines[1]?.getAttribute('y1')));
+  expect(Number(moveDown?.getAttribute('y'))).toBeGreaterThan(Number(moveLines[0]?.getAttribute('y1')));
   expect(screen.getByText(/全市场齐涨齐跌时不准/)).toBeTruthy();
   expect(screen.getByText(/4\.0–10\.4 倍/)).toBeTruthy();
   const ranking = screen.getByRole('region', { name: '机会排名' });
@@ -231,8 +302,16 @@ it('expands a phone card and reveals ranks 13 to 30', async () => {
   expect(screen.queryByRole('button', { name: /S12/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /LAB/ }));
   const phoneChart = await screen.findByRole('img', { name: /LAB-USDT-SWAP 过去 48 小时走势/ });
+  const phoneBox = chartBox(320);
   expect(phoneChart.getAttribute('width')).toBe('320');
   expect(phoneChart.getAttribute('height')).toBe('170');
+  expect(phoneBox.ticks.end).toBe(false);
+  expect(phoneBox.ticks.start).toBe(true);
+  const phoneTexts = [...phoneChart.querySelectorAll('text')];
+  expect(phoneTexts.some(node => node.textContent === phoneBox.scoreText)).toBe(true);
+  expect(phoneTexts.some(node => node.textContent === phoneBox.startText)).toBe(true);
+  expect(phoneTexts.some(node => node.textContent === phoneBox.endText)).toBe(false);
+  expect(Number(phoneTexts.find(node => node.textContent === '结果窗口 24 小时')?.getAttribute('y'))).toBeLessThan(22);
   expect(screen.queryByRole('img', { name: /WOO-USDT-SWAP 过去 48 小时走势/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '显示第 13–30 名' }));
   expect(await screen.findByRole('button', { name: /S12/ })).toBeTruthy();

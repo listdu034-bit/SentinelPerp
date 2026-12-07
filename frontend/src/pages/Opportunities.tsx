@@ -15,6 +15,9 @@ import {
   bandId,
   bandLabel,
   bandParts,
+  chartAxisLeft,
+  chartTextWidth,
+  chartTickShow,
   clockText,
   closingLine,
   contractBase,
@@ -124,13 +127,20 @@ function useChartWidth(fallback: number) {
   return { ref: setNode, width };
 }
 
-function chartLabelY(yLine: number, prefer: 'above' | 'below', padT: number, height: number, padB: number) {
-  const above = yLine - 4;
-  const below = yLine + 12;
-  const preferred = prefer === 'above' ? above : below;
-  const other = prefer === 'above' ? below : above;
-  if (preferred < padT + 11 || preferred > height - padB - 2) return other;
-  return preferred;
+const CHART_FONT = '10.5px "JetBrains Mono", ui-monospace, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", monospace';
+
+function measuredLabel(text: string): number {
+  try {
+    if (typeof document === 'undefined') return 0;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) return 0;
+    context.font = CHART_FONT;
+    const width = context.measureText(text).width;
+    return Number.isFinite(width) && width > 0 ? width : 0;
+  } catch {
+    return 0;
+  }
 }
 
 function PriceChart({ bars, hour, kind, symbol, compact }: { bars: SymbolResponse['bars']; hour: string; kind: ModelKind; symbol: string; compact: boolean }) {
@@ -141,18 +151,19 @@ function PriceChart({ bars, hour, kind, symbol, compact }: { bars: SymbolRespons
   if (!Number.isFinite(scored)) return <p className="op-muted">没有足够的小时收盘价</p>;
   const start = scored - 47 * 3600000;
   const end = scored + 24 * 3600000;
-  const padL = 56;
   const padR = 12;
-  const padT = 18;
+  const padT = 22;
   const padB = 28;
-  const plotW = Math.max(1, width - padL - padR);
-  const plotH = height - padT - padB;
   const points = bars.flatMap(bar => {
     const ms = Date.parse(bar.hour);
     return bar.close != null && Number.isFinite(bar.close) && Number.isFinite(ms) ? [{ ms, close: bar.close }] : [];
   }).filter(point => point.ms >= start - 1000 && point.ms <= end + 1000).sort((left, right) => left.ms - right.ms);
   const anchor = [...points].reverse().find(point => point.ms <= scored + 60000) ?? points[0];
   if (!points.length || !anchor) return <div ref={ref} className="op-chart-frame"><p className="op-muted">没有足够的小时收盘价</p></div>;
+  const yLabel = priceText(anchor.close);
+  const padL = chartAxisLeft([yLabel], [measuredLabel(yLabel)]);
+  const plotW = Math.max(1, width - padL - padR);
+  const plotH = height - padT - padB;
   const upPrice = anchor.close * 1.2;
   const downPrice = anchor.close * (kind === 'move' ? 0.8 : 0.9);
   const prices = [...points.map(point => point.close), upPrice, downPrice];
@@ -173,22 +184,31 @@ function PriceChart({ bars, hour, kind, symbol, compact }: { bars: SymbolRespons
   const xT = xSlot(47);
   const xEnd = xSlot(71);
   const downLabel = kind === 'move' ? '−20%' : '−10%';
-  return <div ref={ref} className="op-chart-frame"><svg className="op-chart" width={width} height={height} style={{ width, height }} viewBox={`0 0 ${width} ${height}`} role="img" data-future={future.length ? '1' : '0'} aria-label={`${symbol} 过去 48 小时走势和接下来 24 小时的结果窗口`}>
+  const startText = hourLabel(new Date(start).toISOString());
+  const scoreText = `评分 ${clockText(hour)}`;
+  const endText = hourLabel(new Date(end).toISOString());
+  const ticks = chartTickShow({
+    padL, xT, xEnd,
+    startWidth: chartTextWidth(startText, measuredLabel(startText)),
+    scoreWidth: chartTextWidth(scoreText, measuredLabel(scoreText)),
+    endWidth: chartTextWidth(endText, measuredLabel(endText)),
+  });
+  return <div ref={ref} className="op-chart-frame"><svg className="op-chart" width={width} height={height} style={{ width, height, fontFamily: 'var(--sg-mono)' }} viewBox={`0 0 ${width} ${height}`} role="img" data-future={future.length ? '1' : '0'} aria-label={`${symbol} 过去 48 小时走势和接下来 24 小时的结果窗口`}>
     <rect x={xT} y={padT} width={Math.max(0, xEnd - xT)} height={plotH} fill="var(--sg-accent)" opacity="0.06" />
-    <text x={(xT + xEnd) / 2} y={height - padB - 6} textAnchor="middle" fill="var(--sg-text-3)" fontSize="11">结果窗口 24 小时</text>
+    <text x={xT} y={14} textAnchor="start" fill="var(--sg-text-3)" fontSize="10.5">结果窗口 24 小时</text>
     <line x1={xT} x2={xEnd} y1={yOf(upPrice)} y2={yOf(upPrice)} stroke="var(--sg-up)" strokeDasharray="4 4" />
-    <text x={padL + plotW} y={chartLabelY(yOf(upPrice), 'above', padT, height, padB)} textAnchor="end" fill="var(--sg-up)" fontSize="10.5">{`+20% ${priceText(upPrice)}`}</text>
+    <text x={xEnd} y={yOf(upPrice) + 12} textAnchor="end" fill="var(--sg-up)" fontSize="10.5">{`+20% ${priceText(upPrice)}`}</text>
     <line x1={xT} x2={xEnd} y1={yOf(downPrice)} y2={yOf(downPrice)} stroke="var(--sg-down)" strokeDasharray="4 4" />
-    <text x={padL + plotW} y={chartLabelY(yOf(downPrice), 'below', padT, height, padB)} textAnchor="end" fill="var(--sg-down)" fontSize="10.5">{`${downLabel} ${priceText(downPrice)}`}</text>
+    <text x={xEnd} y={yOf(downPrice) - 4} textAnchor="end" fill="var(--sg-down)" fontSize="10.5">{`${downLabel} ${priceText(downPrice)}`}</text>
     <line x1={padL} x2={xT} y1={yOf(anchor.close)} y2={yOf(anchor.close)} stroke="var(--sg-line)" />
-    <text x={padL - 6} y={yOf(anchor.close) + 4} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{priceText(anchor.close)}</text>
+    <text x={padL - 6} y={yOf(anchor.close) + 4} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{yLabel}</text>
     <path d={path(past)} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
     {joined.length > 1 && <path data-part="future" d={path(joined)} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
     <line x1={xT} x2={xT} y1={padT} y2={height - padB} stroke="var(--sg-accent)" />
     <circle cx={xOf(anchor.ms)} cy={yOf(anchor.close)} r="3" fill="var(--sg-accent)" />
-    <text x={padL} y={height - 8} fill="var(--sg-text-3)" fontSize="10.5">{hourLabel(new Date(start).toISOString())}</text>
-    <text x={xT} y={height - 8} textAnchor="middle" fill="var(--sg-text-3)" fontSize="10.5">{`评分 ${clockText(hour)}`}</text>
-    <text x={xEnd} y={height - 8} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{hourLabel(new Date(end).toISOString())}</text>
+    {ticks.start && <text x={padL} y={height - 8} fill="var(--sg-text-3)" fontSize="10.5">{startText}</text>}
+    <text x={xT} y={height - 8} textAnchor="middle" fill="var(--sg-text-3)" fontSize="10.5">{scoreText}</text>
+    {ticks.end && <text x={xEnd} y={height - 8} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{endText}</text>}
   </svg></div>;
 }
 
@@ -248,8 +268,8 @@ function rowSelect(event: KeyboardEvent, select: () => void) {
   }
 }
 
-function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit }: {
-  rows: RankingRow[]; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number;
+function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit, showAnalysis }: {
+  rows: RankingRow[]; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number; showAnalysis: boolean;
 }) {
   const groups: { id: string; rows: RankingRow[] }[] = [];
   rows.forEach(row => {
@@ -259,19 +279,20 @@ function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit }
     else groups.push({ id, rows: [row] });
   });
   const other = otherKindLabel(kind);
+  const columns = showAnalysis ? 9 : 8;
   return <div className="op-scroll"><table className="op-table">
     <thead><tr>
-      <th className="op-num">#</th><th>合约</th><th className="op-num">24h</th><th className="op-num">振幅</th><th className="op-why">主要理由</th><th className="op-spark">24h 走势</th><th className="op-ranks">近 24 时排名</th><th>{other}</th><th>分析</th>
+      <th className="op-num op-col-rank">#</th><th className="op-col-symbol">合约</th><th className="op-num op-col-change">24h</th><th className="op-num op-col-amp">振幅</th><th className="op-why">主要理由</th><th className="op-spark">24h 走势</th><th className="op-ranks">近 24 时排名</th><th className="op-num op-col-other">{other}</th>{showAnalysis && <th className="op-col-link">分析</th>}
     </tr></thead>
-    <tbody>{groups.map(group => <Group key={group.id} group={group} kind={kind} bands={bands} base={base} selected={selected} onSelect={onSelect} chipLimit={chipLimit} />)}</tbody>
+    <tbody>{groups.map(group => <Group key={group.id} group={group} kind={kind} bands={bands} base={base} selected={selected} onSelect={onSelect} chipLimit={chipLimit} columns={columns} showAnalysis={showAnalysis} />)}</tbody>
   </table></div>;
 }
 
-function Group({ group, kind, bands, base, selected, onSelect, chipLimit }: {
-  group: { id: string; rows: RankingRow[] }; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number;
+function Group({ group, kind, bands, base, selected, onSelect, chipLimit, columns, showAnalysis }: {
+  group: { id: string; rows: RankingRow[] }; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number; columns: number; showAnalysis: boolean;
 }) {
   return <>
-    <tr className="op-band"><th colSpan={9}><span className="op-band-line"><span>{bandLabel(group.id)}</span><BandLine kind={kind} band={findBand(bands, group.id)} base={base} phone={false} /></span></th></tr>
+    <tr className="op-band"><th colSpan={columns}><span className="op-band-line"><span>{bandLabel(group.id)}</span><BandLine kind={kind} band={findBand(bands, group.id)} base={base} phone={false} /></span></th></tr>
     {group.rows.map(row => {
       const picked = row.symbol === selected;
       const reasons = topReasons(row.contributions, chipLimit);
@@ -282,10 +303,10 @@ function Group({ group, kind, bands, base, selected, onSelect, chipLimit }: {
         <td className={`op-num ${row.r24 == null ? '' : row.r24 < 0 ? 'op-down' : 'op-up'}`}>{signedPct(row.r24)}</td>
         <td className="op-num">{amplitude(row.range24)}</td>
         <td className="op-why"><Chips items={row.contributions} limit={chipLimit} /></td>
-        <td className="op-spark"><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={104} height={26} /></td>
+        <td className="op-spark"><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={96} height={26} /></td>
         <td className="op-ranks"><Heat ranks={row.rank_hist} /></td>
-        <td className="op-muted op-num">{row.other_rank == null ? '—' : `#${row.other_rank}`}</td>
-        <td><Link className="op-link" to={`/feature-analysis?symbol=${encodeURIComponent(row.symbol)}`} onClick={event => event.stopPropagation()}>分析</Link></td>
+        <td className="op-muted op-num op-col-other">{row.other_rank == null ? '—' : `#${row.other_rank}`}</td>
+        {showAnalysis && <td className="op-col-link"><Link className="op-link" to={`/feature-analysis?symbol=${encodeURIComponent(row.symbol)}`} onClick={event => event.stopPropagation()}>分析</Link></td>}
       </tr>;
     })}
   </>;
@@ -469,11 +490,11 @@ export default function Opportunities() {
       <Tiles kind={kind} ranking={scored} live={live.data} phone={phone} />
       <p className="op-note"><span className="op-tag">说明</span><span>{noteCopy(kind, findBand(scored.bands, '1-3')?.down20)}</span></p>
       {phone ? <>
-        <div className="sg-sr-only"><RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} /></div>
+        <div className="sg-sr-only"><RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} showAnalysis /></div>
         <PhoneCards rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} showRest={showRest} onShowRest={() => setShowRest(true)} query={detail} />
       </> : <div className="op-split">
         <section className="op-table-card sg-panel" aria-label="机会排名">
-          <RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} />
+          <RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} showAnalysis={tier !== 'desktop'} />
           <div className="op-foot"><span>{limit === 'all' ? '显示全部排名' : '显示前 30 名'} · 共 {scored.ranked} 个币参与排名</span><button className="sg-button" type="button" onClick={() => setLimit(value => value === 'all' ? '30' : 'all')}>{limit === 'all' ? '只看前 30 名' : '显示全部排名'}</button></div>
         </section>
         {tier === 'desktop' && selected && <DetailBody kind={kind} row={selectedRow} query={detail} phone={false} />}

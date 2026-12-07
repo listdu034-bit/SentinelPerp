@@ -164,6 +164,35 @@ export function clockText(value: string | null | undefined): string {
   return time || '—';
 }
 
+/** Width of a 10.5px chart label. A canvas measurement wins when it is positive. */
+export function chartTextWidth(text: string, measured = 0): number {
+  return measured > 0 ? measured : text.length * 6.6;
+}
+
+/** Left inset so the longest y label ends before the plot and is never clipped. */
+export function chartAxisLeft(labels: string[], measured: number[] = []): number {
+  const longest = labels.reduce((best, label, index) => Math.max(best, chartTextWidth(label, measured[index] ?? 0)), 0);
+  return Math.ceil(longest + 10);
+}
+
+/** Keep the centred 评分 tick. Drop a neighbour whose box would touch it. */
+export function chartTickShow(input: {
+  padL: number;
+  xT: number;
+  xEnd: number;
+  startWidth: number;
+  scoreWidth: number;
+  endWidth: number;
+}): { start: boolean; end: boolean } {
+  const gap = 6;
+  const scoreLeft = input.xT - input.scoreWidth / 2;
+  const scoreRight = input.xT + input.scoreWidth / 2;
+  return {
+    start: scoreLeft >= input.padL + input.startWidth + gap,
+    end: input.xEnd - input.endWidth >= scoreRight + gap,
+  };
+}
+
 /** Calendar date of a UTC timestamp, so a fold day does not shift with the zone. */
 export function utcMonthDay(value: string | null | undefined): string {
   const match = value ? /^(\d{4})-(\d{2})-(\d{2})/.exec(value) : null;

@@ -861,6 +861,10 @@ try {
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error(`Opportunities ${scenario} horizontal overflow`);
           if (width === 390 && scenario === 'live' && await page.locator('.op-card').count() !== 12) throw new Error('Phone opportunities should show 12 cards before the rest');
           if (width === 1440 && await page.locator('.op-table').count() !== 1) throw new Error('Desktop opportunities should show the ranking table');
+          if (width === 1440 && await page.evaluate(() => {
+            const el = document.querySelector('.op-scroll');
+            return !el || el.scrollWidth > el.clientWidth;
+          })) throw new Error(`Opportunities ${scenario} table scrolls sideways`);
           const shot = `${screenshotDir}/opportunities-${scenario}-${width}.png`;
           await page.screenshot({ path: shot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
@@ -876,6 +880,10 @@ try {
           if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on the move ranking');
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunities move horizontal overflow');
           if (await page.locator('.op-table').count() !== 1) throw new Error('Desktop move ranking should show the table');
+          if (await page.evaluate(() => {
+            const el = document.querySelector('.op-scroll');
+            return !el || el.scrollWidth > el.clientWidth;
+          })) throw new Error('Opportunities move table scrolls sideways');
           const moveShot = `${screenshotDir}/opportunities-move-1440.png`;
           await page.screenshot({ path: moveShot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario: 'move', screenshot: moveShot });
