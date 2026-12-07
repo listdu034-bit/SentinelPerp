@@ -16,7 +16,7 @@ const groups = [
   { label: '分析', items: [
     { path: '/feature-analysis', label: '特征分析', title: '特征分析' },
     { path: '/library', label: '特征库', title: '特征库' },
-    { path: '/opportunities', label: '机会', title: '机会发现' },
+    { path: '/opportunities', label: '机会', title: '机会' },
     { path: '/opportunity-model', label: '回测', title: '机会模型 · 回测与实测' },
   ] },
   { label: '系统', items: [
@@ -74,7 +74,7 @@ export default function Shell({ username, loggingOut, logoutError, onLogout, chi
       </div>
     </div></header>
     <main className="shell-content">
-      {current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/opportunity-model' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
+      {current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/opportunity-model' && current?.path !== '/opportunities' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
       {!menuOpen && error}
       {children}
     </main>

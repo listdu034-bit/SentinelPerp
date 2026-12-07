@@ -16,6 +16,7 @@ const LibraryNew = lazy(() => import("./pages/Library").then(module => ({ defaul
 const LibraryDetail = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryDetail })));
 const Quality = lazy(() => import("./pages/Quality"));
 const OpportunityModel = lazy(() => import("./pages/OpportunityModel"));
+const Opportunities = lazy(() => import("./pages/Opportunities"));
 
 export default function App() {
   return <AuthProvider><AuthenticatedApp /></AuthProvider>;
@@ -52,6 +53,7 @@ function AuthenticatedApp() {
               <Route path="/library" element={<LibraryList />} />
               <Route path="/library/new" element={<LibraryNew />} />
               <Route path="/library/:id" element={<LibraryDetail />} />
+              <Route path="/opportunities" element={<Opportunities />} />
               <Route path="/opportunity-model" element={<OpportunityModel />} />
               <Route path="/quality" element={<Quality />} />
               <Route
