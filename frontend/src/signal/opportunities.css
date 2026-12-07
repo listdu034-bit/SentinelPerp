@@ -31,6 +31,10 @@
 .op-table .op-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .op-table .op-col-rank { width: 28px; }
 .op-table .op-col-symbol { width: 112px; }
+.op-table td.op-col-symbol { padding-right: 12px; overflow: hidden; }
+.op-table .op-contract > a:first-child { display: flex; align-items: baseline; min-width: 0; max-width: 100%; overflow: hidden; }
+.op-table .op-contract > a:first-child b { flex: none; }
+.op-table .op-contract > a:first-child small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .op-table .op-col-change, .op-table .op-col-amp { width: 56px; }
 .op-table .op-col-other, .op-table .op-col-link { width: 48px; }
 .op-table .op-why { width: auto; min-width: 0; white-space: normal; }
@@ -68,6 +72,7 @@
 .op-heat i.is-mid { background: #33446a; box-shadow: none; }
 .op-heat i.is-low { background: #161a22; box-shadow: none; }
 .op-heat-caption { display: block; margin-top: 4px; color: var(--sg-text-3); font: 400 10.5px/1 var(--sg-mono); }
+.op-table .op-heat-caption { white-space: nowrap; }
 .op-link { color: var(--sg-accent); font-size: 12px; }
 .op-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; color: var(--sg-text-3); font: 400 12px/1.4 var(--sg-mono); }
 .op-detail { position: sticky; top: 12px; width: 440px; flex: none; align-self: flex-start; max-height: calc(100dvh - 80px); overflow: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 16px; }

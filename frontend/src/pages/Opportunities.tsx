@@ -87,7 +87,7 @@ function Heat({ ranks }: { ranks: Array<number | null> }) {
   const cells = padSeries(ranks);
   return <span>
     <span className="op-heat" aria-hidden="true">{cells.map((rank, index) => <i key={index} className={heatClass(rank)} />)}</span>
-    <span className="op-heat-caption">前 30 名 {top30Count(cells)}/24 时</span>
+    <span className="op-heat-caption">前30 {top30Count(cells)}/24时</span>
   </span>;
 }
 
@@ -299,7 +299,7 @@ function Group({ group, kind, bands, base, selected, onSelect, chipLimit, column
       const hiddenReason = reasons.length >= 3 ? reasons[2].text : undefined;
       return <tr key={row.symbol} className={picked ? 'op-pick is-selected' : 'op-pick'} aria-label={`${row.rank} ${row.symbol}`} title={hiddenReason} aria-selected={picked} tabIndex={0} onClick={() => onSelect(row.symbol)} onKeyDown={event => rowSelect(event, () => onSelect(row.symbol))}>
         <td className="op-num">{row.rank}</td>
-        <td><span className="op-contract"><Link to={`/markets/${row.symbol}`} onClick={event => event.stopPropagation()}><b>{contractBase(row.symbol)}</b><small>-USDT-SWAP</small></Link>{row.mover && <Link className="op-mover" to="/movers" onClick={event => event.stopPropagation()}><i aria-hidden="true" />异动 {moverDay(row.mover.opened_at)}</Link>}</span></td>
+        <td className="op-col-symbol"><span className="op-contract"><Link to={`/markets/${row.symbol}`} onClick={event => event.stopPropagation()}><b>{contractBase(row.symbol)}</b><small>-USDT-SWAP</small></Link>{row.mover && <Link className="op-mover" to="/movers" onClick={event => event.stopPropagation()}><i aria-hidden="true" />异动 {moverDay(row.mover.opened_at)}</Link>}</span></td>
         <td className={`op-num ${row.r24 == null ? '' : row.r24 < 0 ? 'op-down' : 'op-up'}`}>{signedPct(row.r24)}</td>
         <td className="op-num">{amplitude(row.range24)}</td>
         <td className="op-why"><Chips items={row.contributions} limit={chipLimit} /></td>

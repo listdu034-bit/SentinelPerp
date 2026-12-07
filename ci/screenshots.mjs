@@ -78,7 +78,7 @@ const oppBand = (id, upFirst, up20, down20, either, count) => ({
 });
 function oppRanking(kind, hour, limit) {
   const resolved = hour || oppHour;
-  const rows = oppNames.map((name, index) => ({
+  const rows = [...oppNames, '1000000MOG'].map((name, index) => ({
     rank: index + 1,
     symbol: `${name}-USDT-SWAP`,
     score: 2 - index * 0.05,
