@@ -27,6 +27,7 @@ from backend.opportunities.ranking import (
     BARS_SQL,
     LOOKBACK_MOVERS_SQL,
     LOOKBACK_ROWS_SQL,
+    NAV_SQL,
     ROWS_SQL,
     SYMBOL_MOVERS_SQL,
     cache_ttl,
@@ -227,6 +228,15 @@ def test_old_contribution_text_gets_a_null_value():
     assert missing[0].value is None
     assert present[0].value == pytest.approx(0.516)
     assert present[0].feature == "|r24|"
+
+
+def test_nav_looks_up_the_neighbouring_hours():
+    assert "SELECT DISTINCT" not in NAV_SQL
+    assert "max(hour) FROM opportunity_predictions" in NAV_SQL
+    assert "min(hour) FROM opportunity_predictions" in NAV_SQL
+    assert "hour < $2" in NAV_SQL
+    assert "hour > $2" in NAV_SQL
+    assert "-- Previous and next scored hour" in NAV_SQL
 
 
 def test_windows_are_the_ones_the_page_describes():

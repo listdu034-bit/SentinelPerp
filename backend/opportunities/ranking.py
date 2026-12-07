@@ -42,10 +42,11 @@ LATEST_SQL = (
 )
 NAV_SQL = (
     "-- Previous and next scored hour\n"
-    "SELECT max(hour) FILTER (WHERE hour < $2) AS prev_hour, "
-    "min(hour) FILTER (WHERE hour > $2) AS next_hour "
-    "FROM (SELECT DISTINCT hour FROM opportunity_predictions "
-    "WHERE model_version = $1) AS scored"
+    "SELECT "
+    "(SELECT max(hour) FROM opportunity_predictions "
+    "WHERE model_version = $1 AND hour < $2) AS prev_hour, "
+    "(SELECT min(hour) FROM opportunity_predictions "
+    "WHERE model_version = $1 AND hour > $2) AS next_hour"
 )
 COUNTS_SQL = (
     "-- Ranked row count\n"
