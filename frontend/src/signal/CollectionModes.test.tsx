@@ -8,7 +8,7 @@ import { CollectionModes, ReferenceNote, type ModeSnapshot } from './CollectionM
 
 const mocks:MockAdapter[]=[],clients:QueryClient[]=[];
 afterEach(()=>{cleanup();mocks.forEach(m=>m.restore());mocks.length=0;clients.forEach(c=>c.clear());clients.length=0;vi.useRealTimers();vi.restoreAllMocks();});
-const snapshot:ModeSnapshot={time:'2026-11-22T09:00:00Z',reference_symbols:['BTC-USDT-SWAP','ETH-USDT-SWAP'],history:[{symbol:'BTC-USDT-SWAP',mode:'reference',valid_from:'2026-11-01T00:00:00Z',valid_to:null,note:null}]};
+const snapshot:ModeSnapshot={time:'2026-11-22T09:00:00Z',reference_symbols:['BTC-USDT-SWAP','ETH-USDT-SWAP'],candles_only_symbols:[],history:[{symbol:'BTC-USDT-SWAP',mode:'reference',valid_from:'2026-11-01T00:00:00Z',valid_to:null,note:null}]};
 function show(failed=false,data=snapshot){const mock=new MockAdapter(http);mocks.push(mock);mock.onGet('/collection/modes').reply(failed?503:200,failed?{}:data);const client=new QueryClient({defaultOptions:{queries:{retry:false,refetchInterval:30000}}});clients.push(client);return {mock,...render(<QueryClientProvider client={client}><CollectionModes/><ReferenceNote/></QueryClientProvider>)};}
 it('lists reference modes and requires confirmation before resuming trades',async()=>{
   const {mock}=show();mock.onPut('/collection/modes/BTC-USDT-SWAP').reply(200,{effective_minute:'2026-11-22T09:03:00Z'});
@@ -58,4 +58,30 @@ it('formats a pending trade resumption with the same UTC receipt wording',async(
   vi.spyOn(Date,'now').mockReturnValue(Date.parse(snapshot.time));
   show(false,{...snapshot,history:[{...snapshot.history[0],valid_to:'2026-11-22T09:04:00Z'}]});
   expect(await screen.findByText('BTC-USDT-SWAP · 恢复采集成交 · 将于 09:04 UTC 生效')).toBeTruthy();
+});
+
+it('labels candles-only symbols and does not claim the other sources stay on',async()=>{
+  const interval={symbol:'BTC-USDT-SWAP',mode:'candles_only' as const,valid_from:'2026-11-01T00:00:00Z',valid_to:null,note:null};
+  const {mock}=show(false,{...snapshot,candles_only_symbols:['BTC-USDT-SWAP'],current:[interval],history:[interval]});
+  mock.onPut('/collection/modes/ETH-USDT-SWAP').reply(200,{effective_minute:'2026-11-22T09:03:00Z'});
+  expect(await screen.findByText('仅 K 线')).toBeTruthy();
+  expect(screen.getByRole('button',{name:'改为参考模式 BTC-USDT-SWAP'})).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox',{name:'新增参考币'}),{target:{value:'eth'}});
+  fireEvent.click(screen.getByRole('button',{name:'设为仅 K 线'}));
+  const dialog=screen.getByRole('dialog');
+  expect(dialog.textContent).toContain('ETH-USDT-SWAP');
+  expect(dialog.textContent).toContain('1 分钟 K 线');
+  expect(dialog.textContent).not.toContain('其他数据源保持采集');
+  fireEvent.click(screen.getByRole('button',{name:'确认切换'}));
+  await waitFor(()=>expect(mock.history.put).toHaveLength(1));
+  expect(JSON.parse(mock.history.put[0].data)).toEqual({mode:'candles_only'});
+});
+
+it('formats a pending candles-only switch and its close in UTC',async()=>{
+  vi.spyOn(Date,'now').mockReturnValue(Date.parse(snapshot.time));
+  const opening={symbol:'ETH-USDT-SWAP',mode:'candles_only' as const,valid_from:'2026-11-22T09:03:00Z',valid_to:null,note:null};
+  const closing={symbol:'BTC-USDT-SWAP',mode:'candles_only' as const,valid_from:'2026-11-01T00:00:00Z',valid_to:'2026-11-22T09:04:00Z',note:null};
+  show(false,{...snapshot,history:[opening,closing]});
+  expect(await screen.findByText('ETH-USDT-SWAP · 切换仅 K 线 · 将于 09:03 UTC 生效')).toBeTruthy();
+  expect(screen.getByText('BTC-USDT-SWAP · 结束仅 K 线 · 将于 09:04 UTC 生效')).toBeTruthy();
 });

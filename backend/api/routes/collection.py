@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.api.dependencies import Symbol, get_db
-from backend.storage.collection_modes import QUERY, reference, switch
+from backend.storage.collection_modes import QUERY, candles_only, reference, switch
 
 router = APIRouter(prefix="/collection/modes")
 DB = Annotated[object, Depends(get_db)]
@@ -15,7 +15,7 @@ DB = Annotated[object, Depends(get_db)]
 
 class ModeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["full", "reference"]
+    mode: Literal["full", "reference", "candles_only"]
     note: str | None = Field(None, max_length=1000)
 
 
@@ -24,9 +24,13 @@ async def modes(db: DB):
     now = datetime.now(timezone.utc)
     rows = await db.fetch(QUERY + " ORDER BY valid_from DESC")
     symbols = sorted({r["symbol"] for r in rows if reference(rows, r["symbol"], now)})
+    candles = sorted(
+        {r["symbol"] for r in rows if candles_only(rows, r["symbol"], now)}
+    )
     return {
         "time": now,
         "reference_symbols": symbols,
+        "candles_only_symbols": candles,
         "current": [
             dict(r)
             for r in rows

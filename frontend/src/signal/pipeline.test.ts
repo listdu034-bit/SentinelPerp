@@ -79,6 +79,8 @@ it.each([
 
 it('keeps deliberately uncollected trades outside the failure count',()=>{
   expect(sourceNonValid('trade',{VALID:2,NOT_COLLECTED:3})).toBe(0);
+  expect(sourceNonValid('oi',{NOT_COLLECTED:10,MISSING:0})).toBe(0);
+  expect(sourceNonValid('oi',{NOT_COLLECTED:10,MISSING:2})).toBe(2);
   expect(statusPresentation('NOT_COLLECTED','trade')).toEqual({label:'未采集（参考币，按设计）',className:'null',unit:'合约分钟'});
   expect(referenceBaseNames(['BTC-USDT-SWAP','ETH-USDT-SWAP'])).toBe('BTC、ETH');
   expect(referenceBaseNames([])).toBe('');

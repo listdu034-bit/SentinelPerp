@@ -61,7 +61,7 @@ export default function Market() {
       <dl className="mk-stats"><div><dt>24h 高</dt><dd>{price(daily?.high)}</dd></div><div><dt>24h 低</dt><dd>{price(daily?.low)}</dd></div><div><dt>24h 成交量（张）</dt><dd>{compact(daily?.volume)}</dd></div><div><dt>资金费率</dt><dd>{current?<MarketCell row={current} field="funding_rate"/>:'—'}</dd></div><div><dt>持仓（张）</dt><dd>{current?<MarketCell row={current} field="oi"/>:'—'}</dd></div></dl>
       <div className="mk-header-right"><span className="mk-latest-final">最新 final <b>{final?clockMinute(final.time):'—'}</b></span><MarketSearch symbol={symbol}/><Link className="sg-button" to={windowLink(symbol)}>保存为案例</Link></div>
     </header>
-    {current?.trade_status==='NOT_COLLECTED'&&<p className="sg-muted cm-note">参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）</p>}
+    {current?.trade_status==='NOT_COLLECTED'&&current.oi_status==='NOT_COLLECTED'?<p className="sg-muted cm-note">仅 K 线：只采集 1 分钟 K 线，其余来源为未采集，不计为缺失</p>:current?.trade_status==='NOT_COLLECTED'?<p className="sg-muted cm-note">参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）</p>:null}
 
     {!/^[A-Z0-9]+-USDT-SWAP$/.test(symbol)&&<p className="mk-error" role="alert">请输入有效合约代码，例如 BTC-USDT-SWAP。</p>}
     <Notice query={candles}/><Notice query={hourly}/><Notice query={features}/>

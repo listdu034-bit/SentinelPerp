@@ -33,7 +33,7 @@ beforeEach(()=>{
   width=1440;data=structuredClone(fixture) as unknown as QualityOverview;
   vi.spyOn(Date,'now').mockReturnValue(Date.parse(fixture.time));
   vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockImplementation(()=>width);
-  mock=new MockAdapter(http);mock.onGet('/quality/overview').reply(()=>[200,data]);mock.onGet('/status/pipeline').reply(200,pipelineFixture);
+  mock=new MockAdapter(http);mock.onGet('/quality/overview').reply(()=>[200,data]);mock.onGet('/status/pipeline').reply(200,pipelineFixture);mock.onGet('/collection/modes').reply(200,{time:fixture.time,reference_symbols:[],candles_only_symbols:[],history:[]});
   mock.onGet('/quality/logs').reply(200,{items:logFixture,total:logFixture.length,page:1,size:20,pages:1});
 });
 afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;mock.restore();vi.restoreAllMocks();});
@@ -44,6 +44,11 @@ async function show(w=1440,shell=false){
   await waitFor(()=>expect(view.container.querySelector('.q-check-row')).not.toBeNull());
   await waitFor(()=>expect(view.container.querySelector('.q-log-row')).not.toBeNull());return view;
 }
+it('names candles-only symbols and does not call their missing sources a failure',async()=>{
+  mock.onGet('/collection/modes').reply(200,{time:fixture.time,reference_symbols:['BTC-USDT-SWAP','ETH-USDT-SWAP'],candles_only_symbols:['BTC-USDT-SWAP','ETH-USDT-SWAP'],history:[]});
+  await show();
+  expect(await screen.findByText('仅 K 线：BTC、ETH。未采集的来源不计为缺失。')).toBeTruthy();
+});
 it('owns one h1 with only the Shell banner and renders eight checks with recorded summaries',async()=>{
   const view=await show(1440,true);
   expect(screen.getAllByRole('heading',{level:1})).toHaveLength(1);expect(screen.getAllByRole('banner')).toHaveLength(1);

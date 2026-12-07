@@ -75,3 +75,10 @@ it.each([1440,390])('explains reference collection under the market header at %s
   expect(note.classList.contains('sg-muted')).toBe(true);
   expect(view.container.querySelector('.mk-header')!.nextElementSibling).toBe(note);
 });
+
+it('explains candles-only collection when trades and open interest are both uncollected',()=>{
+  fixture.rows=fixture.rows.map(row=>({...row,trade_status:'NOT_COLLECTED',oi_status:'NOT_COLLECTED',volume_usd:null,oi:null}));
+  page();
+  expect(screen.getByText('仅 K 线：只采集 1 分钟 K 线，其余来源为未采集，不计为缺失')).toBeTruthy();
+  expect(screen.queryByText('参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）')).toBeNull();
+});
