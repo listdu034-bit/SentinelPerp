@@ -325,31 +325,23 @@ async def test_ranking_sql_windows_other_rank_and_lookback_lead():
             already_moving=True,
             outcome=pending(None),
         )
-        await insert_prediction(
-            conn, T, SKIP, UP, "up", None, outcome=pending(None)
-        )
+        await insert_prediction(conn, T, SKIP, UP, "up", None, outcome=pending(None))
         await insert_prediction(conn, T, SOL, MOVE, "move", 4, outcome=pending(None))
-        await insert_prediction(
-            conn, T, SOL, RETIRED, "move", 9, outcome=pending(None)
-        )
+        await insert_prediction(conn, T, SOL, RETIRED, "move", 9, outcome=pending(None))
         await insert_prediction(
             conn, T - timedelta(hours=23), SOL, UP, "up", 5, outcome=pending(None)
         )
         await insert_prediction(
             conn, T - timedelta(hours=1), SOL, UP, "up", None, outcome=pending(None)
         )
-        await insert_prediction(
-            conn, NOV1, SOL, UP, "up", 50, outcome=pending(None)
-        )
+        await insert_prediction(conn, NOV1, SOL, UP, "up", 50, outcome=pending(None))
         look_sol = filled(False, False, True, 0.3, -0.05, T)
         look_gap = filled(True, False, False, 0.21, -0.02, T)
         look_wide = filled(False, False, True, 0.5, -0.1, T)
         await insert_prediction(
             conn, L, SOL, UP, "up", 1, contributions=bare, outcome=look_sol
         )
-        await insert_prediction(
-            conn, L, ETH, UP, "up", 2, outcome=pending(0.99)
-        )
+        await insert_prediction(conn, L, ETH, UP, "up", 2, outcome=pending(0.99))
         await insert_prediction(conn, L, GAP, UP, "up", 3, outcome=look_gap)
         await insert_prediction(conn, L, WIDE, UP, "up", 11, outcome=look_wide)
         move_hit = filled(False, True, False, 0.05, -0.22, T)
@@ -438,9 +430,7 @@ async def test_ranking_sql_windows_other_rank_and_lookback_lead():
         )
         assert retired_rank == 9
 
-        payload, latest = await read_ranking(
-            conn, kind="up", hour=T, limit=30, now=NOW
-        )
+        payload, latest = await read_ranking(conn, kind="up", hour=T, limit=30, now=NOW)
         assert latest == T
         assert payload.hour == T
         assert payload.prev_hour == T - timedelta(hours=1)
@@ -522,9 +512,7 @@ async def test_ranking_sql_windows_other_rank_and_lookback_lead():
         assert eth_detail is not None
         assert eth_detail.outcome is None
         assert eth_detail.other_rank is None
-        missing = await read_symbol(
-            conn, kind="up", symbol="NOPE-USDT-SWAP", hour=T
-        )
+        missing = await read_symbol(conn, kind="up", symbol="NOPE-USDT-SWAP", hour=T)
         assert missing is None
 
         lookback = await read_lookback(conn, kind="up", hour=None, now=NOW)

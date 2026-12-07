@@ -19,6 +19,7 @@ from backend.api.routes import m2
 from backend.cases import service as cases_service
 from backend.cases.service import EmbeddingService
 from backend.config.key_store import AIConfig, load_openai_key
+
 T = datetime(2026, 1, 1, tzinfo=timezone.utc)
 FAKE_KEY = "test-only-not-a-real-key"
 

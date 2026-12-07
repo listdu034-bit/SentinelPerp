@@ -352,8 +352,7 @@ def test_raw_value_does_not_change_scores_ranks_or_terms():
         left = scored.loc[(hour, symbol), "contributions"]
         right = bare.loc[(hour, symbol), "contributions"]
         assert [
-            (item["feature"], item["rank"], item["weight_times_value"])
-            for item in left
+            (item["feature"], item["rank"], item["weight_times_value"]) for item in left
         ] == [
             (item["feature"], item["rank"], item["weight_times_value"])
             for item in right
@@ -391,6 +390,4 @@ def test_absolute_term_carries_the_base_value_and_nan_is_null():
     bare = contributions(ranks, model)
     assert [
         (item["feature"], item["rank"], item["weight_times_value"]) for item in terms
-    ] == [
-        (item["feature"], item["rank"], item["weight_times_value"]) for item in bare
-    ]
+    ] == [(item["feature"], item["rank"], item["weight_times_value"]) for item in bare]

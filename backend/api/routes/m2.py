@@ -319,5 +319,3 @@ async def delete_container(container_id: UUID, db: DB):
     )
     if not row:
         raise HTTPException(404, "Container not found")
-
-

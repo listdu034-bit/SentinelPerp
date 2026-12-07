@@ -554,9 +554,7 @@ async def read_ranking(db, *, kind, hour, limit, now):
         counted = await read.one(COUNTS_SQL, model.version, chosen)
         moving = await read.many(MOVING_SQL, model.version, chosen)
         other_version = None if other_row is None else _get(other_row, "version")
-        rows = await read.many(
-            ROWS_SQL, model.version, chosen, other_version, limit
-        )
+        rows = await read.many(ROWS_SQL, model.version, chosen, other_version, limit)
     ranked = 0 if counted is None else _int(_get(counted, "ranked")) or 0
     payload = RankingResponse(
         hour=chosen,

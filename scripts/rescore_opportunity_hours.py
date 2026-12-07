@@ -208,9 +208,7 @@ async def rescore(db, start, end, *, apply):
     missing = [version for version in versions if version not in models]
     if missing:
         raise ValueError(f"missing model {missing[0]}")
-    loaded = [
-        dict(row) for row in await db.fetch(HOURLY_SQL, start - HISTORY, end)
-    ]
+    loaded = [dict(row) for row in await db.fetch(HOURLY_SQL, start - HISTORY, end)]
     modes = [dict(row) for row in await db.fetch(MODES_QUERY)]
     scored = await to_thread(_score_plan, loaded, modes, plan, models)
     summaries = []
