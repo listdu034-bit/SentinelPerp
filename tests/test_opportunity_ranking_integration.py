@@ -228,7 +228,14 @@ def sol_features():
     for offset in range(25):
         hour = start + timedelta(hours=offset)
         close = None if offset == 2 else (110.0 if offset == 24 else 100.0)
-        high = 12.0 if offset == 2 else 10.0
+        # T−24h is outside (T−24h, T]; T is inside. A spike only at the open
+        # edge must not move the range, and the bar at T must.
+        if offset == 0:
+            high = 100.0
+        elif offset == 24:
+            high = 15.0
+        else:
+            high = 10.0
         rows.append(feature(hour, SOL, close, high, 10.0))
     rows.append(feature(T - timedelta(hours=48), SOL, 1.0, 1.0, 1.0))
     rows.append(feature(T - timedelta(hours=47), SOL, 2.0, 2.0, 2.0))
@@ -271,7 +278,15 @@ async def test_ranking_sql_windows_other_rank_and_lookback_lead():
         await insert_model(conn, UP, "up", True, T)
         await insert_model(conn, MOVE, "move", True, T)
         await insert_model(conn, RETIRED, "move", False, L)
-        bare = [{"feature": "r24", "rank": 0.2, "weight_times_value": 0.1}]
+        bare = [
+            {"feature": "r24", "rank": 0.2, "weight_times_value": 0.1},
+            {
+                "feature": "range24",
+                "rank": 0.4,
+                "weight_times_value": 0.05,
+                "value": 0.5,
+            },
+        ]
         valued = [
             {
                 "feature": "oi24",
@@ -449,7 +464,11 @@ async def test_ranking_sql_windows_other_rank_and_lookback_lead():
         sol, eth = payload.rows
         assert sol.other_rank == 4
         assert sol.r24 == pytest.approx(0.1)
-        assert sol.range24 == pytest.approx(0.2)
+        assert sol.range24 == pytest.approx(0.5)
+        range_term = next(
+            item for item in sol.contributions if item.feature == "range24"
+        )
+        assert sol.range24 == pytest.approx(range_term.value)
         assert sol.closes[0] == pytest.approx(100)
         assert sol.closes[1] is None
         assert sol.closes[2] == pytest.approx(100)

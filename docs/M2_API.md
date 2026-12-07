@@ -273,7 +273,7 @@ title 长度 1..200；container_id 可选；outcome 为 `success / failure / nul
 没有激活模型时 `model` 为 null，该小时没有评分时 `hour` 为 null，两种都是 200。
 `rows` 按 rank 升序：rank、symbol、score、other_rank（另一种 kind 的激活模型在同一小时的排名）、r24、range24、closes（T−23…T 共 24 根）、rank_hist、contributions、mover。
 contributions 是 jsonb 文本解码后的列表；旧行没有 `value` 时该项为 null。rank 大于 30 的贡献为 null。
-r24 是 close(T) / close(T−24h) − 1。range24 是 [T−24h, T) 24 根里最高价 / 最低价 − 1。缺桶则为 null。
+r24 是 close(T) / close(T−24h) − 1。range24 是 (T−24h, T] 24 根里最高价 / 最低价 − 1。缺桶则为 null。
 mover 是 `opened_at` 落在 [T+1h−7d, T+1h) 内、按打开时间最新的一条异动。
 `limit=30` 只返回 rank ≤ 30；`all` 不设上限。`ranked` 与 `already_moving` 不受 limit 影响。
 排名按 `(kind, hour, limit)` 缓存。已过去的小时 1 小时，最近一小时 60 秒。

@@ -232,6 +232,8 @@ def test_old_contribution_text_gets_a_null_value():
 def test_windows_are_the_ones_the_page_describes():
     assert "interval '23 hours'" in ROWS_SQL
     assert "interval '24 hours'" in ROWS_SQL
+    assert "f.hour > $2::timestamptz - interval '24 hours'" in ROWS_SQL
+    assert "AND f.hour <= $2::timestamptz" in ROWS_SQL
     assert "interval '7 days'" in ROWS_SQL
     assert "+ interval '1 hour'" in ROWS_SQL
     assert "interval '47 hours'" in BARS_SQL

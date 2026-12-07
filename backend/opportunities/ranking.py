@@ -2,7 +2,7 @@
 
 Hours are UTC. ``T`` is the scored hour. A sparkline or rank history has 24
 slots, index 0 at T−23h and index 23 at T. ``r24`` is close(T) / close(T−24h)
-− 1. ``range24`` is max high / min low − 1 over the 24 buckets [T−24h, T).
+− 1. ``range24`` is max high / min low − 1 over the 24 buckets (T−24h, T].
 Either is null when a bucket it needs is missing. The list mover is the
 latest event in [T+1h−7d, T+1h). Detail events are those in [T−7d, T+24h].
 Lookback events opened in [now−7d, now) at or after the model's first scored
@@ -83,8 +83,8 @@ ROWS_SQL = (
     "THEN max(f.high) / min(f.low) - 1 END AS range24 "
     "FROM feature_hourly AS f "
     "JOIN syms AS s ON s.symbol = f.symbol "
-    "WHERE f.hour >= $2::timestamptz - interval '24 hours' "
-    "AND f.hour < $2::timestamptz "
+    "WHERE f.hour > $2::timestamptz - interval '24 hours' "
+    "AND f.hour <= $2::timestamptz "
     "GROUP BY f.symbol"
     "), closes AS ("
     "SELECT s.symbol, array_agg(f.close ORDER BY h.hour) AS closes "
