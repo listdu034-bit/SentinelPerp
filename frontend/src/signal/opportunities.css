@@ -65,7 +65,8 @@
 .op-detail h2 { font: 600 16px/1.2 var(--sg-mono); }
 .op-detail-links { display: flex; gap: 14px; align-items: center; font-size: 12px; }
 .op-detail-links .op-quote { margin-left: auto; }
-.op-chart { width: 100%; height: auto; display: block; overflow: hidden; }
+.op-chart-frame { width: 100%; min-width: 0; }
+.op-chart { display: block; overflow: visible; }
 .op-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--sg-line); border: 1px solid var(--sg-line); border-radius: 8px; overflow: hidden; }
 .op-metrics div { background: var(--sg-surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .op-metrics span { color: var(--sg-text-3); font-size: 11px; }

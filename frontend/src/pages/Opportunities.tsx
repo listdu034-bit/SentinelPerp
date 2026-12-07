@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useState, type KeyboardEvent } from 'react';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -104,23 +104,55 @@ function BandLine({ kind, band, base, phone }: { kind: ModelKind; band: BandStat
   })}{phone ? null : ` · 回测检验期 ${sampleText(band)}`}</span>;
 }
 
+function useChartWidth(fallback: number) {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(fallback);
+  useLayoutEffect(() => {
+    if (!node) return undefined;
+    const apply = (next: number) => {
+      const measured = Math.round(next);
+      if (measured > 0) setWidth(current => (current === measured ? current : measured));
+    };
+    apply(node.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(entries => {
+      apply(entries[0]?.contentRect.width ?? node.clientWidth);
+    });
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [node]);
+  return { ref: setNode, width };
+}
+
+function chartLabelY(yLine: number, prefer: 'above' | 'below', padT: number, height: number, padB: number) {
+  const above = yLine - 4;
+  const below = yLine + 12;
+  const preferred = prefer === 'above' ? above : below;
+  const other = prefer === 'above' ? below : above;
+  if (preferred < padT + 11 || preferred > height - padB - 2) return other;
+  return preferred;
+}
+
 function PriceChart({ bars, hour, kind, symbol, compact }: { bars: SymbolResponse['bars']; hour: string; kind: ModelKind; symbol: string; compact: boolean }) {
+  const fallback = compact ? 320 : 400;
+  const height = compact ? 170 : 220;
+  const { ref, width } = useChartWidth(fallback);
   const scored = Date.parse(hour);
   if (!Number.isFinite(scored)) return <p className="op-muted">没有足够的小时收盘价</p>;
   const start = scored - 47 * 3600000;
   const end = scored + 24 * 3600000;
-  const width = compact ? 340 : 620;
-  const height = compact ? 170 : 220;
-  const padL = 48;
-  const padR = 8;
-  const padT = 16;
-  const padB = 22;
+  const padL = 56;
+  const padR = 12;
+  const padT = 18;
+  const padB = 28;
+  const plotW = Math.max(1, width - padL - padR);
+  const plotH = height - padT - padB;
   const points = bars.flatMap(bar => {
     const ms = Date.parse(bar.hour);
     return bar.close != null && Number.isFinite(bar.close) && Number.isFinite(ms) ? [{ ms, close: bar.close }] : [];
   }).filter(point => point.ms >= start - 1000 && point.ms <= end + 1000).sort((left, right) => left.ms - right.ms);
   const anchor = [...points].reverse().find(point => point.ms <= scored + 60000) ?? points[0];
-  if (!points.length || !anchor) return <p className="op-muted">没有足够的小时收盘价</p>;
+  if (!points.length || !anchor) return <div ref={ref} className="op-chart-frame"><p className="op-muted">没有足够的小时收盘价</p></div>;
   const upPrice = anchor.close * 1.2;
   const downPrice = anchor.close * (kind === 'move' ? 0.8 : 0.9);
   const prices = [...points.map(point => point.close), upPrice, downPrice];
@@ -129,33 +161,35 @@ function PriceChart({ bars, hour, kind, symbol, compact }: { bars: SymbolRespons
   const span = max - min || Math.abs(max) || 1;
   const yLo = min - span * 0.08;
   const yHi = max + span * 0.16;
-  const xOf = (ms: number) => padL + ((ms - start) / (end - start)) * (width - padL - padR);
-  const yOf = (price: number) => padT + ((yHi - price) / (yHi - yLo)) * (height - padT - padB);
+  const xSlot = (slot: number) => padL + (slot * plotW) / 71;
+  const xOf = (ms: number) => xSlot((ms - start) / 3600000);
+  const yOf = (price: number) => padT + ((yHi - price) / (yHi - yLo)) * plotH;
   const path = (series: typeof points) => series.map((point, index) => `${index ? 'L' : 'M'}${xOf(point.ms).toFixed(1)},${yOf(point.close).toFixed(1)}`).join(' ');
   const past = points.filter(point => point.ms <= scored);
   const future = points.filter(point => point.ms > scored);
   const joined = future.length && past.length ? [past[past.length - 1], ...future] : future;
   const rising = points[points.length - 1].close >= points[0].close;
   const color = rising ? 'var(--sg-up)' : 'var(--sg-down)';
-  const xT = xOf(scored);
+  const xT = xSlot(47);
+  const xEnd = xSlot(71);
   const downLabel = kind === 'move' ? '−20%' : '−10%';
-  return <svg className="op-chart" viewBox={`0 0 ${width} ${height}`} role="img" data-future={future.length ? '1' : '0'} aria-label={`${symbol} 过去 48 小时走势和接下来 24 小时的结果窗口`}>
-    <rect x={xT} y={padT} width={Math.max(0, xOf(end) - xT)} height={height - padT - padB} fill="var(--sg-accent)" opacity="0.06" />
-    <text x={(xT + xOf(end)) / 2} y={padT + 12} textAnchor="middle" fill="var(--sg-text-3)" fontSize="11">结果窗口 24 小时</text>
-    <line x1={xT} x2={xOf(end)} y1={yOf(upPrice)} y2={yOf(upPrice)} stroke="var(--sg-up)" strokeDasharray="4 4" />
-    <text x={width - 10} y={Math.max(12, yOf(upPrice) - 4)} textAnchor="end" fill="var(--sg-up)" fontSize="10.5">{`+20% ${priceText(upPrice)}`}</text>
-    <line x1={xT} x2={xOf(end)} y1={yOf(downPrice)} y2={yOf(downPrice)} stroke="var(--sg-down)" strokeDasharray="4 4" />
-    <text x={width - 10} y={Math.min(height - 24, yOf(downPrice) + 12)} textAnchor="end" fill="var(--sg-down)" fontSize="10.5">{`${downLabel} ${priceText(downPrice)}`}</text>
+  return <div ref={ref} className="op-chart-frame"><svg className="op-chart" width={width} height={height} style={{ width, height }} viewBox={`0 0 ${width} ${height}`} role="img" data-future={future.length ? '1' : '0'} aria-label={`${symbol} 过去 48 小时走势和接下来 24 小时的结果窗口`}>
+    <rect x={xT} y={padT} width={Math.max(0, xEnd - xT)} height={plotH} fill="var(--sg-accent)" opacity="0.06" />
+    <text x={(xT + xEnd) / 2} y={height - padB - 6} textAnchor="middle" fill="var(--sg-text-3)" fontSize="11">结果窗口 24 小时</text>
+    <line x1={xT} x2={xEnd} y1={yOf(upPrice)} y2={yOf(upPrice)} stroke="var(--sg-up)" strokeDasharray="4 4" />
+    <text x={padL + plotW} y={chartLabelY(yOf(upPrice), 'above', padT, height, padB)} textAnchor="end" fill="var(--sg-up)" fontSize="10.5">{`+20% ${priceText(upPrice)}`}</text>
+    <line x1={xT} x2={xEnd} y1={yOf(downPrice)} y2={yOf(downPrice)} stroke="var(--sg-down)" strokeDasharray="4 4" />
+    <text x={padL + plotW} y={chartLabelY(yOf(downPrice), 'below', padT, height, padB)} textAnchor="end" fill="var(--sg-down)" fontSize="10.5">{`${downLabel} ${priceText(downPrice)}`}</text>
     <line x1={padL} x2={xT} y1={yOf(anchor.close)} y2={yOf(anchor.close)} stroke="var(--sg-line)" />
-    <text x={padL - 4} y={yOf(anchor.close) + 4} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{priceText(anchor.close)}</text>
+    <text x={padL - 6} y={yOf(anchor.close) + 4} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{priceText(anchor.close)}</text>
     <path d={path(past)} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
     {joined.length > 1 && <path data-part="future" d={path(joined)} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
     <line x1={xT} x2={xT} y1={padT} y2={height - padB} stroke="var(--sg-accent)" />
     <circle cx={xOf(anchor.ms)} cy={yOf(anchor.close)} r="3" fill="var(--sg-accent)" />
-    <text x={padL} y={height - 6} fill="var(--sg-text-3)" fontSize="10.5">{hourLabel(new Date(start).toISOString())}</text>
-    <text x={xT} y={height - 6} textAnchor="middle" fill="var(--sg-text-3)" fontSize="10.5">{`评分 ${clockText(hour)}`}</text>
-    <text x={xOf(end)} y={height - 6} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{hourLabel(new Date(end).toISOString())}</text>
-  </svg>;
+    <text x={padL} y={height - 8} fill="var(--sg-text-3)" fontSize="10.5">{hourLabel(new Date(start).toISOString())}</text>
+    <text x={xT} y={height - 8} textAnchor="middle" fill="var(--sg-text-3)" fontSize="10.5">{`评分 ${clockText(hour)}`}</text>
+    <text x={xEnd} y={height - 8} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{hourLabel(new Date(end).toISOString())}</text>
+  </svg></div>;
 }
 
 function ReasonList({ items }: { items: RankingRow['contributions'] }) {

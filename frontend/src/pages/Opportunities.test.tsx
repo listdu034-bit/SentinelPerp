@@ -153,6 +153,9 @@ it('renders the up ranking, the emphasized band, the mover, and a pending lookba
   expect(screen.getAllByText('等待结果').length).toBeGreaterThan(0);
   expect(screen.getByText(/11 次进过前 10/)).toBeTruthy();
   const chart = await screen.findByRole('img', { name: /WOO-USDT-SWAP 过去 48 小时走势/ });
+  expect(chart.getAttribute('width')).toBe('400');
+  expect(chart.getAttribute('height')).toBe('220');
+  expect(Number(chart.querySelector('rect')?.getAttribute('width'))).toBeCloseTo((24 / 71) * (400 - 56 - 12), 5);
   expect(chart.getAttribute('data-future')).toBe('0');
   expect(chart.textContent).toContain('+20%');
   expect(chart.textContent).toContain('−10%');
@@ -217,7 +220,9 @@ it('expands a phone card and reveals ranks 13 to 30', async () => {
   expect(document.querySelectorAll('.op-card')).toHaveLength(12);
   expect(screen.queryByRole('button', { name: /S12/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /LAB/ }));
-  expect(await screen.findByRole('img', { name: /LAB-USDT-SWAP 过去 48 小时走势/ })).toBeTruthy();
+  const phoneChart = await screen.findByRole('img', { name: /LAB-USDT-SWAP 过去 48 小时走势/ });
+  expect(phoneChart.getAttribute('width')).toBe('320');
+  expect(phoneChart.getAttribute('height')).toBe('170');
   expect(screen.queryByRole('img', { name: /WOO-USDT-SWAP 过去 48 小时走势/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '显示第 13–30 名' }));
   expect(await screen.findByRole('button', { name: /S12/ })).toBeTruthy();
