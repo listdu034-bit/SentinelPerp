@@ -197,8 +197,14 @@ def _row():
 
 
 def test_next_score_and_cache_ttl_follow_the_clock():
+    assert next_score_at(datetime(2026, 12, 7, 13, 13, 29, tzinfo=UTC)) == datetime(
+        2026, 12, 7, 13, 13, 30, tzinfo=UTC
+    )
+    assert next_score_at(datetime(2026, 12, 7, 13, 13, 30, tzinfo=UTC)) == datetime(
+        2026, 12, 7, 14, 13, 30, tzinfo=UTC
+    )
     assert next_score_at(datetime(2026, 12, 7, 13, 29, 59, tzinfo=UTC)) == datetime(
-        2026, 12, 7, 13, 30, tzinfo=UTC
+        2026, 12, 7, 14, 13, 30, tzinfo=UTC
     )
     assert next_score_at(datetime(2026, 12, 7, 13, 30, tzinfo=UTC)) == datetime(
         2026, 12, 7, 14, 13, 30, tzinfo=UTC

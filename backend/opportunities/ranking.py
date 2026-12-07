@@ -329,7 +329,7 @@ class LookbackResponse(BaseModel):
 
 
 def next_score_at(now):
-    """The next 13:30 UTC strictly after ``now``."""
+    """The next :13:30 of an hour (UTC) strictly after ``now``."""
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     moment = now.astimezone(timezone.utc)
