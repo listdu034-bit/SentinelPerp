@@ -1,0 +1,296 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from timescaledb.Dockerfile
+#1 transferring dockerfile: 662B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/timescale/timescaledb:2.17.2-pg15
+#2 ...
+
+#3 [auth] timescale/timescaledb:pull token for registry-1.docker.io
+#3 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/timescale/timescaledb:2.17.2-pg15
+#2 DONE 1.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 125B done
+#4 DONE 0.0s
+
+#5 [vector-build 1/2] FROM docker.io/timescale/timescaledb:2.17.2-pg15@sha256:d33b93c43b9db7a065f660847d4390d4a84ea1dd72395258aa8873f314de58c7
+#5 resolve docker.io/timescale/timescaledb:2.17.2-pg15@sha256:d33b93c43b9db7a065f660847d4390d4a84ea1dd72395258aa8873f314de58c7 done
+#5 sha256:f74040a77544227fc269b66ed23d9e0205d53f706c8ddaf00ed7032440b271ca 15.83kB / 15.83kB done
+#5 sha256:c7c53cad100a643188d9a062647026ed7e78abcc89bfaa077524ca80a64a0b7e 0B / 1.12MB 0.1s
+#5 sha256:66a3d608f3fa52124f8463e9467f170c784abd549e8216aa45c6960b00b4b79b 0B / 3.63MB 0.1s
+#5 sha256:2a34a6ee134131848e17d73f5b594ec51db0524d414a32ec9e896466d3d874eb 0B / 986B 0.1s
+#5 sha256:d33b93c43b9db7a065f660847d4390d4a84ea1dd72395258aa8873f314de58c7 3.91kB / 3.91kB done
+#5 sha256:5c211ad8f7af6472892d80c8e262a647876672befc9472a228ac624b7e6059aa 3.90kB / 3.90kB done
+#5 sha256:66a3d608f3fa52124f8463e9467f170c784abd549e8216aa45c6960b00b4b79b 3.63MB / 3.63MB 0.2s done
+#5 sha256:2a34a6ee134131848e17d73f5b594ec51db0524d414a32ec9e896466d3d874eb 986B / 986B 0.2s done
+#5 extracting sha256:66a3d608f3fa52124f8463e9467f170c784abd549e8216aa45c6960b00b4b79b 0.1s done
+#5 sha256:8325fbde49beb8fbe2e8dc3f7913689b330167711fc424acf78cc1c36eaae18f 0B / 114B 0.2s
+#5 sha256:67e23ae122f9125bd12b02f0bc91ba3e36e9be37227d91bbf2e663754fe65d06 0B / 170B 0.2s
+#5 sha256:c7c53cad100a643188d9a062647026ed7e78abcc89bfaa077524ca80a64a0b7e 1.12MB / 1.12MB 0.3s done
+#5 sha256:8325fbde49beb8fbe2e8dc3f7913689b330167711fc424acf78cc1c36eaae18f 114B / 114B 0.3s done
+#5 sha256:67e23ae122f9125bd12b02f0bc91ba3e36e9be37227d91bbf2e663754fe65d06 170B / 170B 0.2s done
+#5 sha256:b0f6c284f72d21bd1bfb0857afc70d4f713f7ac8ae413a956444f9a00001988c 0B / 91.27MB 0.3s
+#5 sha256:a7f19d9539a25e4b4200eeda32167980cda357853dbf7f487f9429f8e7427ba1 0B / 9.44kB 0.3s
+#5 sha256:85b3a0548d354f8ce058be18e178954ff6f2bc69a83cc9247d7f8b65f8c5d453 0B / 128B 0.3s
+#5 extracting sha256:2a34a6ee134131848e17d73f5b594ec51db0524d414a32ec9e896466d3d874eb done
+#5 extracting sha256:c7c53cad100a643188d9a062647026ed7e78abcc89bfaa077524ca80a64a0b7e 0.0s done
+#5 sha256:b0f6c284f72d21bd1bfb0857afc70d4f713f7ac8ae413a956444f9a00001988c 19.92MB / 91.27MB 0.5s
+#5 sha256:a7f19d9539a25e4b4200eeda32167980cda357853dbf7f487f9429f8e7427ba1 9.44kB / 9.44kB 0.3s done
+#5 sha256:85b3a0548d354f8ce058be18e178954ff6f2bc69a83cc9247d7f8b65f8c5d453 128B / 128B 0.4s done
+#5 sha256:26136719cd86d29eccb21577d676ebeed47d1cad645050a278f529e0515940bf 168B / 168B 0.4s done
+#5 extracting sha256:67e23ae122f9125bd12b02f0bc91ba3e36e9be37227d91bbf2e663754fe65d06 done
+#5 sha256:b28b55eb4c0dab82c765c0cc085f07ad02b267cdfe2361244f0dac8b446e9665 5.42kB / 5.42kB 0.5s done
+#5 sha256:aa85539f8ed510cd82bc345d885bef05c1cadd2d29e338ad612a6ced66a0f231 0B / 184B 0.5s
+#5 sha256:7ab4f6a477cbb22a1fc0ad7fd9b59b1fbc4bbcacc49f4167cfdfc39621c7add9 0B / 23.20MB 0.5s
+#5 sha256:b0f6c284f72d21bd1bfb0857afc70d4f713f7ac8ae413a956444f9a00001988c 91.27MB / 91.27MB 0.7s
+#5 sha256:aa85539f8ed510cd82bc345d885bef05c1cadd2d29e338ad612a6ced66a0f231 184B / 184B 0.5s done
+#5 sha256:3494dc8d2541c0ee4d0b66072201f2c549247da9e83e956f95bfa845599f8785 5.64MB / 5.64MB 0.7s
+#5 sha256:7ab4f6a477cbb22a1fc0ad7fd9b59b1fbc4bbcacc49f4167cfdfc39621c7add9 23.20MB / 23.20MB 0.9s
+#5 sha256:3494dc8d2541c0ee4d0b66072201f2c549247da9e83e956f95bfa845599f8785 5.64MB / 5.64MB 1.1s done
+#5 sha256:b0f6c284f72d21bd1bfb0857afc70d4f713f7ac8ae413a956444f9a00001988c 91.27MB / 91.27MB 1.3s done
+#5 sha256:7ab4f6a477cbb22a1fc0ad7fd9b59b1fbc4bbcacc49f4167cfdfc39621c7add9 23.20MB / 23.20MB 1.3s done
+#5 sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1 0B / 32B 1.4s
+#5 sha256:6a03855d1714fce276dd621f29ab436ddd3bebf778b595ced9c2e68cb7dbf176 0B / 8.17MB 1.4s
+#5 sha256:7e0a7ce79e5d9039d979bff5db1f0d15e9bd2e570d9b83ada58c66e43135e41d 2.29kB / 2.29kB 1.4s done
+#5 sha256:0f537414accf1c41817db8b54f9231ba4d4190b24ce70a925e95d2c0e9a3b5de 0B / 130.87MB 1.4s
+#5 sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1 32B / 32B 1.5s done
+#5 sha256:6a03855d1714fce276dd621f29ab436ddd3bebf778b595ced9c2e68cb7dbf176 8.17MB / 8.17MB 1.6s
+#5 sha256:0f537414accf1c41817db8b54f9231ba4d4190b24ce70a925e95d2c0e9a3b5de 39.85MB / 130.87MB 1.6s
+#5 sha256:4801d9594d70a1c5347694ad1cdf432beedbabc982b6708c60c3b7d511b74c57 0B / 46.84MB 1.6s
+#5 sha256:6a03855d1714fce276dd621f29ab436ddd3bebf778b595ced9c2e68cb7dbf176 8.17MB / 8.17MB 1.6s done
+#5 sha256:0f537414accf1c41817db8b54f9231ba4d4190b24ce70a925e95d2c0e9a3b5de 104.86MB / 130.87MB 1.8s
+#5 sha256:4801d9594d70a1c5347694ad1cdf432beedbabc982b6708c60c3b7d511b74c57 13.63MB / 46.84MB 1.8s
+#5 sha256:97c95b63c7b2467b4c9bac9851a2a2b6d28fea54e6b1937b0a3ad4b05149cdc8 0B / 6.81MB 1.8s
+#5 sha256:0f537414accf1c41817db8b54f9231ba4d4190b24ce70a925e95d2c0e9a3b5de 130.87MB / 130.87MB 2.0s
+#5 sha256:4801d9594d70a1c5347694ad1cdf432beedbabc982b6708c60c3b7d511b74c57 46.84MB / 46.84MB 2.0s
+#5 sha256:97c95b63c7b2467b4c9bac9851a2a2b6d28fea54e6b1937b0a3ad4b05149cdc8 6.81MB / 6.81MB 2.0s
+#5 sha256:0f537414accf1c41817db8b54f9231ba4d4190b24ce70a925e95d2c0e9a3b5de 130.87MB / 130.87MB 2.4s done
+#5 sha256:4801d9594d70a1c5347694ad1cdf432beedbabc982b6708c60c3b7d511b74c57 46.84MB / 46.84MB 2.6s done
+#5 sha256:97c95b63c7b2467b4c9bac9851a2a2b6d28fea54e6b1937b0a3ad4b05149cdc8 6.81MB / 6.81MB 2.5s done
+#5 extracting sha256:8325fbde49beb8fbe2e8dc3f7913689b330167711fc424acf78cc1c36eaae18f done
+#5 extracting sha256:b0f6c284f72d21bd1bfb0857afc70d4f713f7ac8ae413a956444f9a00001988c 0.1s
+#5 extracting sha256:b0f6c284f72d21bd1bfb0857afc70d4f713f7ac8ae413a956444f9a00001988c 2.0s done
+#5 extracting sha256:a7f19d9539a25e4b4200eeda32167980cda357853dbf7f487f9429f8e7427ba1
+#5 extracting sha256:a7f19d9539a25e4b4200eeda32167980cda357853dbf7f487f9429f8e7427ba1 done
+#5 extracting sha256:85b3a0548d354f8ce058be18e178954ff6f2bc69a83cc9247d7f8b65f8c5d453 done
+#5 extracting sha256:26136719cd86d29eccb21577d676ebeed47d1cad645050a278f529e0515940bf done
+#5 extracting sha256:b28b55eb4c0dab82c765c0cc085f07ad02b267cdfe2361244f0dac8b446e9665 done
+#5 extracting sha256:aa85539f8ed510cd82bc345d885bef05c1cadd2d29e338ad612a6ced66a0f231 done
+#5 extracting sha256:7ab4f6a477cbb22a1fc0ad7fd9b59b1fbc4bbcacc49f4167cfdfc39621c7add9 0.1s
+#5 extracting sha256:7ab4f6a477cbb22a1fc0ad7fd9b59b1fbc4bbcacc49f4167cfdfc39621c7add9 0.7s done
+#5 extracting sha256:3494dc8d2541c0ee4d0b66072201f2c549247da9e83e956f95bfa845599f8785
+#5 extracting sha256:3494dc8d2541c0ee4d0b66072201f2c549247da9e83e956f95bfa845599f8785 0.1s done
+#5 extracting sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1 done
+#5 extracting sha256:7e0a7ce79e5d9039d979bff5db1f0d15e9bd2e570d9b83ada58c66e43135e41d done
+#5 extracting sha256:6a03855d1714fce276dd621f29ab436ddd3bebf778b595ced9c2e68cb7dbf176 0.1s done
+#5 extracting sha256:0f537414accf1c41817db8b54f9231ba4d4190b24ce70a925e95d2c0e9a3b5de 0.1s
+#5 extracting sha256:0f537414accf1c41817db8b54f9231ba4d4190b24ce70a925e95d2c0e9a3b5de 1.8s done
+#5 extracting sha256:4801d9594d70a1c5347694ad1cdf432beedbabc982b6708c60c3b7d511b74c57
+#5 extracting sha256:4801d9594d70a1c5347694ad1cdf432beedbabc982b6708c60c3b7d511b74c57 1.4s done
+#5 extracting sha256:97c95b63c7b2467b4c9bac9851a2a2b6d28fea54e6b1937b0a3ad4b05149cdc8
+#5 extracting sha256:97c95b63c7b2467b4c9bac9851a2a2b6d28fea54e6b1937b0a3ad4b05149cdc8 0.2s done
+#5 DONE 12.3s
+
+#6 [vector-build 2/2] RUN apk add --no-cache --virtual .build-deps build-base clang15 llvm15-dev git     && git clone --branch v0.8.0 --depth 1 https://github.com/pgvector/pgvector.git /tmp/pgvector     && cd /tmp/pgvector && make OPTFLAGS="" && make install
+#6 0.183 fetch https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/APKINDEX.tar.gz
+#6 0.389 fetch https://dl-cdn.alpinelinux.org/alpine/v3.20/community/x86_64/APKINDEX.tar.gz
+#6 0.774 (1/46) Upgrading musl (1.2.5-r0 -> 1.2.5-r4)
+#6 0.798 (2/46) Installing jansson (2.14-r4)
+#6 0.817 (3/46) Upgrading libstdc++ (13.2.1_git20240309-r0 -> 13.2.1_git20240309-r1)
+#6 0.848 (4/46) Upgrading zlib (1.3.1-r1 -> 1.3.2-r0)
+#6 0.868 (5/46) Installing binutils (2.42-r1)
+#6 0.949 (6/46) Installing libmagic (5.45-r1)
+#6 0.982 (7/46) Installing file (5.45-r1)
+#6 1.001 (8/46) Installing libgomp (13.2.1_git20240309-r1)
+#6 1.023 (9/46) Installing libatomic (13.2.1_git20240309-r1)
+#6 1.041 (10/46) Installing gmp (6.3.0-r1)
+#6 1.064 (11/46) Installing isl26 (0.26-r1)
+#6 1.095 (12/46) Installing mpfr4 (4.2.1-r0)
+#6 1.119 (13/46) Installing mpc1 (1.3.1-r1)
+#6 1.137 (14/46) Installing gcc (13.2.1_git20240309-r1)
+#6 1.803 (15/46) Installing libstdc++-dev (13.2.1_git20240309-r1)
+#6 1.969 (16/46) Installing musl-dev (1.2.5-r4)
+#6 2.042 (17/46) Installing g++ (13.2.1_git20240309-r1)
+#6 2.249 (18/46) Installing make (4.4.1-r2)
+#6 2.269 (19/46) Installing fortify-headers (1.1-r3)
+#6 2.289 (20/46) Installing patch (2.7.6-r10)
+#6 2.309 (21/46) Installing build-base (0.5-r3)
+#6 2.328 (22/46) Installing clang15-headers (15.0.7-r19)
+#6 2.391 (23/46) Upgrading llvm15-libs (15.0.7-r13 -> 15.0.7-r14)
+#6 2.985 (24/46) Installing clang15-libs (15.0.7-r19)
+#6 3.283 (25/46) Installing clang15-libclang (15.0.7-r19)
+#6 3.458 (26/46) Installing clang15 (15.0.7-r19)
+#6 3.631 (27/46) Installing ca-certificates (20261020-r0)
+#6 3.664 (28/46) Installing brotli-libs (1.1.0-r2)
+#6 3.689 (29/46) Installing c-ares (1.33.1-r0)
+#6 3.709 (30/46) Installing libunistring (1.2-r0)
+#6 3.736 (31/46) Installing libidn2 (2.3.7-r0)
+#6 3.755 (32/46) Installing nghttp2-libs (1.62.1-r0)
+#6 3.774 (33/46) Installing libpsl (0.21.5-r1)
+#6 3.793 (34/46) Installing libcurl (8.14.1-r2)
+#6 3.815 (35/46) Installing llvm15 (15.0.7-r14)
+#6 4.187 (36/46) Installing linux-headers (6.6-r0)
+#6 4.326 (37/46) Installing pkgconf (2.2.0-r0)
+#6 4.346 (38/46) Installing libffi-dev (3.4.6-r0)
+#6 4.367 (39/46) Installing zlib-dev (1.3.2-r0)
+#6 4.387 (40/46) Installing zstd-dev (1.5.6-r0)
+#6 4.407 (41/46) Installing llvm15-test-utils (15.0.7-r14)
+#6 4.441 (42/46) Installing llvm15-dev (15.0.7-r14)
+#6 4.720 (43/46) Installing pcre2 (10.43-r0)
+#6 4.744 (44/46) Installing git (2.45.4-r0)
+#6 4.818 (45/46) Installing git-init-template (2.45.4-r0)
+#6 4.838 (46/46) Installing .build-deps (20261207.103209)
+#6 4.839 Executing busybox-1.36.1-r29.trigger
+#6 4.847 Executing ca-certificates-20261020-r0.trigger
+#6 4.884 OK: 685 MiB in 101 packages
+#6 4.964 Cloning into '/tmp/pgvector'...
+#6 5.556 Note: switching to '2627c5ff775ae6d7aef0c430121ccf857842d2f2'.
+#6 5.556 
+#6 5.556 You are in 'detached HEAD' state. You can look around, make experimental
+#6 5.556 changes and commit them, and you can discard any commits you make in this
+#6 5.556 state without impacting any branches by switching back to a branch.
+#6 5.556 
+#6 5.556 If you want to create a new branch to retain commits you create, you may
+#6 5.556 do so (now or later) by using -c with the switch command. Example:
+#6 5.556 
+#6 5.556   git switch -c <new-branch-name>
+#6 5.556 
+#6 5.556 Or undo this operation with:
+#6 5.556 
+#6 5.556   git switch -
+#6 5.556 
+#6 5.556 Turn off this advice by setting config variable advice.detachedHead to false
+#6 5.556 
+#6 5.595 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/bitutils.o src/bitutils.c
+#6 6.249 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/bitvec.o src/bitvec.c
+#6 6.309 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/halfutils.o src/halfutils.c
+#6 7.009 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/halfvec.o src/halfvec.c
+#6 7.840 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/hnsw.o src/hnsw.c
+#6 7.997 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/hnswbuild.o src/hnswbuild.c
+#6 8.354 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/hnswinsert.o src/hnswinsert.c
+#6 8.654 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/hnswscan.o src/hnswscan.c
+#6 8.824 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/hnswutils.o src/hnswutils.c
+#6 9.868 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/hnswvacuum.o src/hnswvacuum.c
+#6 10.14 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/ivfbuild.o src/ivfbuild.c
+#6 10.46 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/ivfflat.o src/ivfflat.c
+#6 10.60 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/ivfinsert.o src/ivfinsert.c
+#6 10.72 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/ivfkmeans.o src/ivfkmeans.c
+#6 11.51 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/ivfscan.o src/ivfscan.c
+#6 11.86 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/ivfutils.o src/ivfutils.c
+#6 12.12 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/ivfvacuum.o src/ivfvacuum.c
+#6 12.25 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/sparsevec.o src/sparsevec.c
+#6 12.88 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2   -c -o src/vector.o src/vector.c
+#6 13.61 gcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2  -ftree-vectorize -fassociative-math -fno-signed-zeros -fno-trapping-math -fPIC -shared -o vector.so src/bitutils.o src/bitvec.o src/halfutils.o src/halfvec.o src/hnsw.o src/hnswbuild.o src/hnswinsert.o src/hnswscan.o src/hnswutils.o src/hnswvacuum.o src/ivfbuild.o src/ivfflat.o src/ivfinsert.o src/ivfkmeans.o src/ivfscan.o src/ivfutils.o src/ivfvacuum.o src/sparsevec.o src/vector.o -L/usr/local/lib   -L/usr/lib/llvm15/lib  -L/usr/local/lib -Wl,--as-needed  
+#6 13.63 cp sql/vector.sql sql/vector--0.8.0.sql
+#6 13.63 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/bitutils.bc src/bitutils.c
+#6 13.92 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/bitvec.bc src/bitvec.c
+#6 13.98 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/halfutils.bc src/halfutils.c
+#6 14.31 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/halfvec.bc src/halfvec.c
+#6 14.58 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/hnsw.bc src/hnsw.c
+#6 14.69 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/hnswbuild.bc src/hnswbuild.c
+#6 14.92 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/hnswinsert.bc src/hnswinsert.c
+#6 15.12 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/hnswscan.bc src/hnswscan.c
+#6 15.25 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/hnswutils.bc src/hnswutils.c
+#6 15.63 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/hnswvacuum.bc src/hnswvacuum.c
+#6 15.79 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/ivfbuild.bc src/ivfbuild.c
+#6 16.00 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/ivfflat.bc src/ivfflat.c
+#6 16.11 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/ivfinsert.bc src/ivfinsert.c
+#6 16.22 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/ivfkmeans.bc src/ivfkmeans.c
+#6 16.43 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/ivfscan.bc src/ivfscan.c
+#6 16.57 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/ivfutils.bc src/ivfutils.c
+#6 16.70 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/ivfvacuum.bc src/ivfvacuum.c
+#6 16.80 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/sparsevec.bc src/sparsevec.c
+#6 17.03 clang-15 -Wno-ignored-attributes -fno-strict-aliasing -fwrapv -Xclang -no-opaque-pointers -Wno-unused-command-line-argument -Wno-compound-token-split-by-macro -Wno-deprecated-non-prototype -O2  -I. -I./ -I/usr/local/include/postgresql/server -I/usr/local/include/postgresql/internal  -D_GNU_SOURCE -I/usr/include/libxml2  -flto=thin -emit-llvm -c -o src/vector.bc src/vector.c
+#6 17.32 /bin/mkdir -p '/usr/local/lib/postgresql'
+#6 17.32 /bin/mkdir -p '/usr/local/share/postgresql/extension'
+#6 17.32 /bin/mkdir -p '/usr/local/share/postgresql/extension'
+#6 17.32 /usr/bin/install -c -m 755  vector.so '/usr/local/lib/postgresql/vector.so'
+#6 17.33 /usr/bin/install -c -m 644 .//vector.control '/usr/local/share/postgresql/extension/'
+#6 17.33 /usr/bin/install -c -m 644 .//sql/vector--0.1.0--0.1.1.sql .//sql/vector--0.1.1--0.1.3.sql .//sql/vector--0.1.3--0.1.4.sql .//sql/vector--0.1.4--0.1.5.sql .//sql/vector--0.1.5--0.1.6.sql .//sql/vector--0.1.6--0.1.7.sql .//sql/vector--0.1.7--0.1.8.sql .//sql/vector--0.1.8--0.2.0.sql .//sql/vector--0.2.0--0.2.1.sql .//sql/vector--0.2.1--0.2.2.sql .//sql/vector--0.2.2--0.2.3.sql .//sql/vector--0.2.3--0.2.4.sql .//sql/vector--0.2.4--0.2.5.sql .//sql/vector--0.2.5--0.2.6.sql .//sql/vector--0.2.6--0.2.7.sql .//sql/vector--0.2.7--0.3.0.sql .//sql/vector--0.3.0--0.3.1.sql .//sql/vector--0.3.1--0.3.2.sql .//sql/vector--0.3.2--0.4.0.sql .//sql/vector--0.4.0--0.4.1.sql .//sql/vector--0.4.1--0.4.2.sql .//sql/vector--0.4.2--0.4.3.sql .//sql/vector--0.4.3--0.4.4.sql .//sql/vector--0.4.4--0.5.0.sql .//sql/vector--0.5.0--0.5.1.sql .//sql/vector--0.5.1--0.6.0.sql .//sql/vector--0.6.0--0.6.1.sql .//sql/vector--0.6.1--0.6.2.sql .//sql/vector--0.6.2--0.7.0.sql .//sql/vector--0.7.0--0.7.1.sql .//sql/vector--0.7.1--0.7.2.sql .//sql/vector--0.7.2--0.7.3.sql .//sql/vector--0.7.3--0.7.4.sql .//sql/vector--0.7.4--0.8.0.sql sql/vector--0.8.0.sql '/usr/local/share/postgresql/extension/'
+#6 17.33 /bin/mkdir -p '/usr/local/include/postgresql/server/extension/vector/'
+#6 17.33 /usr/bin/install -c -m 644   .//src/halfvec.h .//src/sparsevec.h .//src/vector.h '/usr/local/include/postgresql/server/extension/vector/'
+#6 17.33 /bin/mkdir -p '/usr/local/lib/postgresql/bitcode/vector'
+#6 17.33 /bin/mkdir -p '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/bitutils.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/bitvec.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/halfutils.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/halfvec.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/hnsw.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/hnswbuild.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/hnswinsert.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/hnswscan.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/hnswutils.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/hnswvacuum.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/ivfbuild.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.34 /usr/bin/install -c -m 644 src/ivfflat.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 /usr/bin/install -c -m 644 src/ivfinsert.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 /usr/bin/install -c -m 644 src/ivfkmeans.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 /usr/bin/install -c -m 644 src/ivfscan.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 /usr/bin/install -c -m 644 src/ivfutils.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 /usr/bin/install -c -m 644 src/ivfvacuum.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 /usr/bin/install -c -m 644 src/sparsevec.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 /usr/bin/install -c -m 644 src/vector.bc '/usr/local/lib/postgresql/bitcode'/vector/src/
+#6 17.35 cd '/usr/local/lib/postgresql/bitcode' && /usr/lib/llvm15/bin/llvm-lto -thinlto -thinlto-action=thinlink -o vector.index.bc vector/src/bitutils.bc vector/src/bitvec.bc vector/src/halfutils.bc vector/src/halfvec.bc vector/src/hnsw.bc vector/src/hnswbuild.bc vector/src/hnswinsert.bc vector/src/hnswscan.bc vector/src/hnswutils.bc vector/src/hnswvacuum.bc vector/src/ivfbuild.bc vector/src/ivfflat.bc vector/src/ivfinsert.bc vector/src/ivfkmeans.bc vector/src/ivfscan.bc vector/src/ivfutils.bc vector/src/ivfvacuum.bc vector/src/sparsevec.bc vector/src/vector.bc
+#6 DONE 17.8s
+
+#7 [stage-1 2/3] COPY --from=vector-build /usr/local/lib/postgresql/vector.so /usr/local/lib/postgresql/vector.so
+#7 DONE 0.0s
+
+#8 [stage-1 3/3] COPY --from=vector-build /usr/local/share/postgresql/extension/vector* /usr/local/share/postgresql/extension/
+#8 DONE 0.0s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 0.4s done
+#9 writing image sha256:44b37088302f3358f0f7cd0a54bb04d3e967cf956e2df533c7294a5da9870f3f done
+#9 naming to docker.io/library/heavy-db:47800845551-1 done
+#9 DONE 0.4s
+3f0f3da85adb0ef84ebe21f0fabc9db43c0487b521798568eec601405af79abd
+Unable to find image 'redis:7.4-alpine' locally
+7.4-alpine: Pulling from library/redis
+710f3da1112f: Pulling fs layer
+6c0bde7286d0: Pulling fs layer
+ad83137ff0b2: Pulling fs layer
+f55179448640: Pulling fs layer
+0e50696bc150: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+4a603bc2424c: Pulling fs layer
+f55179448640: Waiting
+0e50696bc150: Waiting
+4f4fb700ef54: Waiting
+4a603bc2424c: Waiting
+6c0bde7286d0: Verifying Checksum
+6c0bde7286d0: Download complete
+ad83137ff0b2: Verifying Checksum
+ad83137ff0b2: Download complete
+710f3da1112f: Verifying Checksum
+710f3da1112f: Download complete
+0e50696bc150: Download complete
+4f4fb700ef54: Verifying Checksum
+4f4fb700ef54: Download complete
+710f3da1112f: Pull complete
+f55179448640: Verifying Checksum
+f55179448640: Download complete
+6c0bde7286d0: Pull complete
+4a603bc2424c: Verifying Checksum
+4a603bc2424c: Download complete
+ad83137ff0b2: Pull complete
+f55179448640: Pull complete
+0e50696bc150: Pull complete
+4f4fb700ef54: Pull complete
+4a603bc2424c: Pull complete
+Digest: sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+Status: Downloaded newer image for redis:7.4-alpine
+5ae919621abbaa1f4063e8855b9b0b96daa99a56ca5c361a45160644cbcf9cdc
+127.0.0.1:5432 - no response
+127.0.0.1:5432 - accepting connections
+PONG
+ extversion 
+------------
+ 2.17.2
+(1 row)
+
