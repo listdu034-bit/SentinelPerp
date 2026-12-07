@@ -19,14 +19,13 @@ from backend.api.routes.m2 import CaseRequest
 from backend.cases.service import CaseService
 from backend.config.settings import Settings
 from backend.features.calculator import MarketFeatureCalculator
-from backend.opportunities.service import OpportunityFinder
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_M2_DATABASE_URL"), reason="Requires dedicated M2 test database"
 )
 
 
-async def test_migration_calculation_analysis_cases_vectors_and_opportunities():
+async def test_migration_calculation_analysis_cases_and_vectors():
     pool = await asyncpg.create_pool(
         os.environ["TEST_M2_DATABASE_URL"], min_size=2, max_size=5
     )
@@ -201,34 +200,6 @@ async def test_migration_calculation_analysis_cases_vectors_and_opportunities():
             )
             is None
         )
-        # A fresh hour of feature rows drives the real scanner persistence path.
-        await pool.execute(
-            "INSERT INTO "
-            "market_features_1m(time,symbol,price_change_pct,qu"
-            "ality,coverage,age_seconds,source_flags) "
-            "SELECT $1::timestamptz-i*interval '1 "
-            "minute',$2,5,.95,.85,1,63 FROM generate_series(3,60) i",
-            now,
-            symbol,
-        )
-        embeddings.embed.return_value = np.ones(1536)
-        finder = OpportunityFinder(pool, cases, Settings(_env_file=None))
-        opportunity = await finder.scan_symbol(symbol, now)
-        assert opportunity["historical_success_rate"] == 1
-        assert opportunity["stage"] == "accumulation"
-        assert (
-            await pool.fetchval(
-                "SELECT count(*) FROM opportunities WHERE symbol=$1", symbol
-            )
-            == 1
-        )
-        assert await finder.scan_symbol(symbol, now + timedelta(hours=2)) is None
-        assert (
-            await pool.fetchval(
-                "SELECT count(*) FROM opportunities WHERE symbol=$1", symbol
-            )
-            == 0
-        )
         await service.close()
         # Fresh/reapplied M2 must not recreate retired status-blind aggregates.
         async with pool.acquire() as db:
@@ -247,7 +218,6 @@ async def test_migration_calculation_analysis_cases_vectors_and_opportunities():
             for view in ("market_features_status_1h", "candles_1h", "trades_hourly"):
                 assert await db.fetchval("SELECT to_regclass($1)::text", view)
     finally:
-        await pool.execute("DELETE FROM opportunities WHERE symbol=$1", symbol)
         await pool.execute("DELETE FROM feature_cases WHERE symbol=$1", symbol)
         assert (
             await pool.fetchval(

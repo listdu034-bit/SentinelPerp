@@ -6,7 +6,6 @@ import Login from "./pages/Login";
 import Shell, { MissingPage, ShellSkeleton } from "./signal/Shell";
 const Screener = lazy(() => import("./pages/Screener"));
 const FeatureAnalysis = lazy(() => import("./pages/FeatureAnalysis"));
-const Opportunities = lazy(() => import("./pages/Opportunities"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Status = lazy(() => import("./pages/Status"));
 const Rankings = lazy(() => import("./pages/Rankings"));
@@ -53,7 +52,6 @@ function AuthenticatedApp() {
               <Route path="/library" element={<LibraryList />} />
               <Route path="/library/new" element={<LibraryNew />} />
               <Route path="/library/:id" element={<LibraryDetail />} />
-              <Route path="/opportunities" element={<Opportunities />} />
               <Route path="/opportunity-model" element={<OpportunityModel />} />
               <Route path="/quality" element={<Quality />} />
               <Route

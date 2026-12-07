@@ -61,8 +61,6 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_analysis_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
-    opportunity_min_quality: float = Field(0.7, ge=0, le=1)
-    opportunity_min_similarity: float = Field(0.8, ge=0, le=1)
     log_level: str = "INFO"
     okx_market_filter: str = "*-USDT-SWAP"
     okx_rest_url: str = "https://www.okx.com"

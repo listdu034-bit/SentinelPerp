@@ -61,3 +61,22 @@ def test_opportunity_score_sql_matches_init_and_follows_ci_order():
         ordered.index("migrate_opportunity_score")
         == ordered.index("migrate_feature_hourly") + 1
     )
+    assert (
+        ordered.index("migrate_drop_legacy_opportunities")
+        == ordered.index("migrate_opportunity_score") + 1
+    )
+
+
+def test_legacy_opportunities_table_is_dropped_and_not_in_init():
+    raw = (ROOT / "scripts/migrate_m2.sql").read_text()
+    body = raw.split("CREATE TABLE IF NOT EXISTS opportunities (", 1)[1]
+    body = body.split(");", 1)[0]
+    created = "CREATE TABLE IF NOT EXISTS opportunities (" + body + ");"
+    drop = (ROOT / "scripts/migrate_drop_legacy_opportunities.sql").read_text()
+    rollback = (ROOT / "scripts/rollback_drop_legacy_opportunities.sql").read_text()
+    init = (ROOT / "scripts/init_db.sql").read_text()
+    assert "DROP TABLE IF EXISTS opportunities;" in drop
+    assert "SET LOCAL lock_timeout = '2s';" in drop
+    assert "SET LOCAL lock_timeout = '2s';" in rollback
+    assert created in rollback
+    assert "CREATE TABLE IF NOT EXISTS opportunities" not in init

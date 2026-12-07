@@ -13,7 +13,6 @@ export const backendErrorMessages: Readonly<Record<string,string>> = {
   'No features in window':'所选时间窗口内没有特征数据',
   'Container name already exists':'特征库名称已存在',
   'Container not found':'特征库不存在',
-  'Opportunity not found':'机会不存在或已过期',
   'Completed analysis task not found':'未找到已完成的分析任务',
   'Analysis has no feature snapshot; create a new analysis':'分析缺少特征快照，请重新创建分析任务',
   'No market features in window':'所选时间窗口内没有市场特征数据',

@@ -58,6 +58,7 @@ bootstrap() {
     migrate_feed_episodes
     migrate_case_analysis migrate_liquidation_row_queue
     migrate_feature_hourly migrate_opportunity_score
+    migrate_drop_legacy_opportunities
   )
   local -A applied=()
   for script in "${ordered[@]}"; do

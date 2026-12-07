@@ -1,6 +1,6 @@
 # M2 后端 API 与运行指南
 
-M2 在 M1 FastAPI 应用内提供特征计算、异步市场分析、案例库、容器管理和机会扫描。
+M2 在 M1 FastAPI 应用内提供特征计算、异步市场分析、案例库、容器管理和每小时机会排名。
 接口前缀为 `/api`，M1 的 `/api/v1` 保持可用。需设置 `API_DOCS_ENABLED=true`（默认关闭）才能访问文档。交互文档：`/docs`；完整机器可读契约：`/openapi.json`。
 时间均须带时区，开始时间包含、结束时间不包含；推荐使用 UTC `Z`。
 
@@ -263,19 +263,36 @@ title 长度 1..200；container_id 可选；outcome 为 `success / failure / nul
 容器包含 id、name、description、created_at。名称唯一，冲突返回 409，未知 id 返回 404。
 容器用于人工分类与搜索过滤，本版本不实现规则 DSL 或自动归类。
 
-## GET /api/opportunities
+## GET /api/opportunity-model/ranking
 
-参数：`limit=100`（1..1000）、`min_confidence=0`（0..1）。
-按 confidence 降序返回未过期机会。
-扫描使用最近 1 小时内至少 45 根特征，最后一根不超过 3 分钟，平均质量至少 `OPPORTUNITY_MIN_QUALITY`。
-匹配最多 10 个案例，最低相似度默认为 .8。
-无新鲜数据或无匹配时移除该 symbol 的旧机会；结果 TTL 为 10 分钟。
+参数：`kind=up`（`up` 或 `move`）、`hour` 可省略、`limit=30`（`30` 或 `all`）。
+`hour` 必须是带时区、对齐到整点的时间；省略时用该 kind 激活模型最近一个有评分的小时。
+`kind`、`hour`、`limit` 不合法返回 422，消息分别为「kind 只接受 up 或 move。」、「hour 必须是对齐到整点的 UTC 时间。」、「limit 只接受 30 或 all。」。
 
-返回 symbol、observed_at、expires_at、stage、similarity、confidence、historical_success_rate、labeled_cases、matches。
-stage 取最相似历史案例最后一个阶段；confidence 为相似度乘该阶段的 AI 置信度。
-`historical_success_rate` 只统计显式 success/failure 标注，没有标注则为 null，并同时返回样本数。
-这是基础模式匹配假设和经验比例，未经校准，不是未来收益概率。
-matches 包含 case id、symbol、title、similarity、outcome。
+返回该小时的排名。字段包括 `hour`、`prev_hour`、`next_hour`（同一模型版本已评分小时的前后邻，两端为 null）、`model`（version、kind、trained_from、trained_until，以及指标里的 fold_start、fold_end）、`next_score_at`（严格晚于现在的下一个 :13:30 UTC）、`ranked`、`already_moving`、`bands`、`base`、`rows`。
+没有激活模型时 `model` 为 null，该小时没有评分时 `hour` 为 null，两种都是 200。
+`rows` 按 rank 升序：rank、symbol、score、other_rank（另一种 kind 的激活模型在同一小时的排名）、r24、range24、closes（T−23…T 共 24 根）、rank_hist、contributions、mover。
+contributions 是 jsonb 文本解码后的列表；旧行没有 `value` 时该项为 null。rank 大于 30 的贡献为 null。
+r24 是 close(T) / close(T−24h) − 1。range24 是 [T−24h, T) 24 根里最高价 / 最低价 − 1。缺桶则为 null。
+mover 是 `opened_at` 落在 [T+1h−7d, T+1h) 内、按打开时间最新的一条异动。
+`limit=30` 只返回 rank ≤ 30；`all` 不设上限。`ranked` 与 `already_moving` 不受 limit 影响。
+排名按 `(kind, hour, limit)` 缓存。已过去的小时 1 小时，最近一小时 60 秒。
+
+## GET /api/opportunity-model/symbols/{symbol}
+
+参数：`kind`、`hour`，规则与排名相同。该小时没有这个合约的评分，或没有激活模型，返回 404，消息「这个小时没有该合约的评分。」。非法 symbol 返回 422。
+
+返回 rank、other_rank、score、contributions、band（该名次所在档的回测和 base）、两种 kind 的 24 小时 rank_hist、movers（`opened_at` 在 [T−7d, T+24h] 内）、bars（`feature_hourly` 的 close/high/low，范围 T−47h…T+24h，未来桶只在已有行时出现）、outcome（已回填时含 max_up、max_down、up20、down20、up_first、filled_at）。
+
+## GET /api/opportunity-model/lookback
+
+参数：`kind`、`hour`。`hour` 省略时等于该模型最近评分小时减 24 小时，即使那个小时本身没有评分。
+
+返回 hour、prev_hour、next_hour、rows、movers、counts。
+rows 是该小时 rank ≤ 10 的合约：rank、symbol、max_up、max_down、up20、down20、up_first、change_24h（close(T+24h) / close(T) − 1，缺桶为 null）、hit、pending。
+`up` 的 hit 是 up_first，`move` 的 hit 是 up20 或 down20。`outcome_at` 为空时这些结果列为 null，且 pending 为 true。
+movers 是现在之前 7 天内、且不早于该模型第一次评分小时的异动。best_rank 是 [opened_at−24h, opened_at−1h] 内的最好排名，没排过名为 null。lead_hours 是第一次进入前 10 名到打开时刻的小时数。
+counts 是 total、best_le_10、best_11_30、worse_or_never。按 best_rank 升序，null 在最后，其次 opened_at、symbol。
 
 ## 错误与验证
 
@@ -301,13 +318,9 @@ TEST_M2_DATABASE_URL=postgresql://... python -m pytest tests/test_m2_integration
 
 返回 AnalysisTask[]，按 created_at 倒序；limit 默认 100，范围 1–500。跳过无法解码的历史记录。
 
-## GET /api/opportunities/{symbol}
-
-返回单个 Opportunity，matches 解码规则与列表一致；不存在或已过期返回 404，非法 symbol 返回 422。
-
 ## 接口状态码对照
 
-下表依据 `backend/api/routes/m2.py`；除 DELETE 外，未特别标注的成功响应为 200。
+下表依据 `backend/api/routes/m2.py` 和 `backend/api/routes/opportunity_model.py`；除 DELETE 外，未特别标注的成功响应为 200。
 全部接口未认证返回 401，认证 Redis 不可用返回 503；参数或请求体校验失败返回 422，
 依赖故障通常返回 503，未处理的其他异常为 500。
 
@@ -323,8 +336,9 @@ TEST_M2_DATABASE_URL=postgresql://... python -m pytest tests/test_m2_integration
 | GET /api/containers | limit=100 (1..1000) | 200，数组 |
 | PUT /api/containers/{container_id} | UUID；请求体同创建（替换） | 200；不存在 404；名称冲突 409 |
 | DELETE /api/containers/{container_id} | UUID | 204，无响应体；不存在 404 |
-| GET /api/opportunities | limit=100 (1..1000)、min_confidence=0 (0..1) | 200，数组；confidence 相同按 symbol 排序 |
-| GET /api/opportunities/{symbol} | symbol | 200；不存在或已过期 404 |
+| GET /api/opportunity-model/ranking | kind=up、hour 可省略、limit=30 | 200；kind/hour/limit 非法 422 |
+| GET /api/opportunity-model/symbols/{symbol} | symbol；kind、hour 同排名 | 200；该小时无评分 404；非法 symbol 422 |
+| GET /api/opportunity-model/lookback | kind=up、hour 可省略 | 200；kind/hour 非法 422 |
 
 所有 symbol 遵循 `^[A-Z0-9]+-USDT-SWAP$`，最多 80 字符。分析、案例、容器请求体
 拒绝额外字段，评分和标签尚不支持。分析创建检查未来结束时间，搜索只验证窗口长度和分钟对齐。

@@ -1,4 +1,4 @@
-import type { AnalysisResult, AnalysisTask, Opportunity, Case } from "./m2";
+import type { AnalysisResult, AnalysisTask, Case } from "./m2";
 import blurSnapshot from '../e2e/fixtures/analysis-blur.json';
 import aztecSnapshot from '../e2e/fixtures/analysis-aztec.json';
 import explanation from '../e2e/fixtures/analysis-explanation.json';
@@ -85,25 +85,6 @@ const tasks: AnalysisTask[] = [
     error: null,
   },
 ];
-const opportunities: Opportunity[] = ["BTC", "ETH", "SOL"].map((symbol, i) => ({
-  symbol: `${symbol}-USDT-SWAP`,
-  stage: "markup",
-  confidence: 0.86 - i * 0.08,
-  historical_success_rate: i === 2 ? null : 0.74 - i * 0.06,
-  labeled_cases: i === 2 ? 0 : 12,
-  similarity: 0.9,
-  observed_at: time(i),
-  expires_at: new Date(now + 600000).toISOString(),
-  matches: [
-    {
-      id: "case-demo",
-      symbol: "BTC-USDT-SWAP",
-      title: "历史突破案例",
-      similarity: 0.9,
-      outcome: "success",
-    },
-  ],
-}));
 export async function mockRequest(
   method: string,
   path: string,
@@ -178,14 +159,6 @@ export async function mockRequest(
         container_id: null,
       },
     ] satisfies Case[];
-  if (path === "/opportunities")
-    return opportunities.filter(
-      (o) => o.confidence >= Number(input?.min_confidence || 0),
-    );
-  if (path.startsWith("/opportunities/"))
-    return opportunities.find(
-      (o) => o.symbol === decodeURIComponent(path.split("/").pop()!),
-    );
   if (/^\/features\/[^/]+\/rolling$/.test(path)) {
     const symbol = decodeURIComponent(path.split('/')[2]);
     const points = await mockRequest('get', '/features/cross-section', { windows: '15m,1h,6h,24h,72h', time: input?.start }) as Record<string,string|number|boolean|null>[];
@@ -243,17 +216,5 @@ export async function mockRequest(
         quality: 0.92,
       },
     ];
-  if (path === "/demo/candles")
-    return Array.from({ length: 240 }, (_, i) => ({
-      time: new Date(now - (240 - i) * 60000).toISOString(),
-      symbol: input?.symbol,
-      exchange: "OKX",
-      interval: "1m",
-      open: 65000 + i * 10,
-      close: 65010 + i * 10,
-      high: 65020 + i * 10,
-      low: 64990 + i * 10,
-      volume: 100 + i,
-    }));
   throw new Error(`Mock endpoint missing: ${path}`);
 }

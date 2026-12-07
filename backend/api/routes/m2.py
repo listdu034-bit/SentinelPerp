@@ -1,6 +1,5 @@
-"""M2 feature, analysis, case library and opportunity endpoints."""
+"""M2 feature, analysis, and case library endpoints."""
 
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
@@ -82,18 +81,6 @@ class CaseMatch(BaseModel):
     analysis: dict
     outcome: Literal["success", "failure"] | None
     similarity: float
-
-
-class Opportunity(BaseModel):
-    symbol: str
-    observed_at: AwareDatetime
-    expires_at: AwareDatetime
-    stage: str
-    similarity: float
-    confidence: float
-    historical_success_rate: float | None
-    labeled_cases: int
-    matches: list[dict]
 
 
 @router.get(
@@ -334,34 +321,3 @@ async def delete_container(container_id: UUID, db: DB):
         raise HTTPException(404, "Container not found")
 
 
-@router.get("/opportunities", response_model=list[Opportunity])
-async def opportunities(
-    db: DB,
-    limit: int = Query(100, ge=1, le=1000),
-    min_confidence: float = Query(0, ge=0, le=1),
-):
-    """Unexpired matches. Historical success uses only explicitly labeled cases."""
-    rows = await db.fetch(
-        "SELECT * FROM opportunities WHERE expires_at > now() AND confidence >= $1 "
-        "ORDER BY confidence DESC, symbol LIMIT $2",
-        min_confidence,
-        limit,
-    )
-    return [decode_opportunity(row) for row in rows]
-
-
-def decode_opportunity(row):
-    item = dict(row)
-    if isinstance(item["matches"], str):
-        item["matches"] = json.loads(item["matches"])
-    return item
-
-
-@router.get("/opportunities/{symbol}", response_model=Opportunity)
-async def opportunity(symbol: Symbol, db: DB):
-    row = await db.fetchrow(
-        "SELECT * FROM opportunities WHERE symbol=$1 AND expires_at > now()", symbol
-    )
-    if not row:
-        raise HTTPException(404, "Opportunity not found")
-    return decode_opportunity(row)

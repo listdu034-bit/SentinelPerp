@@ -28,7 +28,6 @@ from backend.library.analysis import CaseAnalysisService
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
-from backend.opportunities.service import OpportunityFinder
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
@@ -58,7 +57,6 @@ class M2Runtime:
         )
         self.embeddings = EmbeddingService(settings)
         self.cases = CaseService(pool, self.embeddings, settings.openai_embedding_model)
-        self.opportunities = OpportunityFinder(pool, self.cases, settings)
         self.scheduler = AsyncIOScheduler(timezone="UTC")
         self.running = set()
         self.stopping = False
@@ -102,11 +100,11 @@ class M2Runtime:
         try:
             # Transaction advisory locks release on cancellation/connection failure.
             # Separate job keys permit a scan and a feature tick to run together.
+            # 420211 stays reserved for the removed embedding opportunity scan.
             async with self.pool.acquire() as db:
                 async with db.transaction():
                     key = {
                         "features": 420210,
-                        "opportunities": 420211,
                         "integrity": 420212,
                         "pipeline_hours": 420213,
                         "movers": 420214,
@@ -659,20 +657,6 @@ class M2Runtime:
             # Observation history must never break a completed integrity job.
             log.exception("Cannot persist integrity run history")
 
-    async def opportunity_tick(self):
-        async def scan():
-            if not self.embeddings.configured():
-                return
-            # Sequential requests bound external API cost/rate, with
-            # per-symbol isolation.
-            for symbol in await self.instruments():
-                try:
-                    await self.opportunities.scan_symbol(symbol)
-                except Exception:
-                    log.exception("Opportunity scan failed for %s", symbol)
-
-        await self._job("opportunities", scan)
-
     async def _mover_tick(self, db):
         await db.execute("SET LOCAL statement_timeout = '4s'")
         await run_tick(db, datetime.now(timezone.utc))
@@ -790,7 +774,6 @@ class M2Runtime:
             for identifier, callback, minutes, second in [
                 ("features", self.feature_tick, 1, 10),
                 ("movers", self.mover_tick, 1, 40),
-                ("opportunities", self.opportunity_tick, 5, 10),
                 ("integrity", self.integrity_tick, 15, 10),
             ]:
                 self.scheduler.add_job(

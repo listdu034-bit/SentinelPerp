@@ -2,8 +2,7 @@ import { AI_SYNC_TIMEOUT_MS } from "./timeouts";
 import {phaseLabel} from './labels';
 import axios from "axios";
 import { authenticated } from "./session";
-import { useQuery } from "@tanstack/react-query";
-import type { CandleResponse } from "./types";
+
 import { mockRequest } from "./m2Mock";
 export const analysisDurations = {
   "15m": 15 * 60000,
@@ -59,23 +58,6 @@ export interface Case {
   outcome: "success" | "failure" | null;
   analysis: AnalysisResult;
   container_id: string | null;
-}
-export interface Opportunity {
-  symbol: string;
-  observed_at: string;
-  expires_at: string;
-  stage: string;
-  similarity: number;
-  confidence: number;
-  historical_success_rate: number | null;
-  labeled_cases: number;
-  matches: {
-    id: string;
-    symbol: string;
-    title: string;
-    similarity: number;
-    outcome: "success" | "failure" | null;
-  }[];
 }
 export type Feature = {
   time: string;
@@ -150,24 +132,8 @@ export function analysisWindow(
     end_time: new Date(end).toISOString(),
   };
 }
-export function opportunityWindow(opportunity: Opportunity) {
-  const end = Math.floor(Date.parse(opportunity.observed_at) / 60000) * 60000;
-  return {
-    symbol: opportunity.symbol,
-    start_time: new Date(end - 3600000).toISOString(),
-    end_time: new Date(end).toISOString(),
-  };
-}
 export function saveCase(values: SaveCase) {
   // Rating/tags are not accepted by the current backend (extra=forbid).
   const { rating, tags, ...body } = values;
   return request<{ id: string }>("post", "/cases", demoMode ? values : body, undefined, AI_SYNC_TIMEOUT_MS);
-}
-export function useOpportunityCandles(symbol?: string) {
-  return useQuery({
-    queryKey: ["opportunity-candles", symbol],
-    enabled: !!symbol && demoMode,
-    queryFn: () =>
-      request<CandleResponse[]>("get", "/demo/candles", { symbol }),
-  });
 }

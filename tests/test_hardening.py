@@ -62,31 +62,11 @@ def test_analysis_list_order_limit_and_bad_rows(api, caplog):
         assert client.get(f"/api/analysis?limit={limit}").status_code == 422
 
 
-def test_opportunity_detail_freshness_and_decode(api):
-    client, db, _ = api
-    row = dict(
-        symbol=SYMBOL,
-        observed_at=NOW,
-        expires_at=NOW,
-        stage="accumulation",
-        similarity=0.9,
-        confidence=0.8,
-        historical_success_rate=None,
-        labeled_cases=0,
-        matches="[]",
-    )
-    db.fetchrow.return_value = row
-    db.fetch.return_value = [row]
-    detail = client.get(f"/api/opportunities/{SYMBOL}")
-    assert detail.status_code == 200
-    assert detail.json() == client.get("/api/opportunities").json()[0]
-    sql, symbol = db.fetchrow.call_args.args
-    assert "expires_at > now()" in sql and symbol == SYMBOL
-    # The database predicate excludes both expired and absent records.
-    for _state in ("expired", "absent"):
-        db.fetchrow.return_value = None
-        assert client.get(f"/api/opportunities/{SYMBOL}").status_code == 404
-    assert client.get("/api/opportunities/invalid").status_code == 422
+def test_legacy_opportunity_routes_are_not_registered(api):
+    client, _, _ = api
+    assert client.get("/api/opportunities").status_code == 404
+    assert client.get(f"/api/opportunities/{SYMBOL}").status_code == 404
+    assert client.get("/api/opportunities/invalid").status_code == 404
 
 
 async def test_embedding_deadline_cancels_before_case_write(monkeypatch):

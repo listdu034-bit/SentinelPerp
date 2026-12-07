@@ -65,7 +65,8 @@ def login(client):
 
 
 @pytest.mark.parametrize(
-    "path", ["/users/me", "/api/v1/status", "/api/opportunities", "/metrics"]
+    "path",
+    ["/users/me", "/api/v1/status", "/api/opportunity-model/ranking", "/metrics"],
 )
 def test_no_anonymous_business_access(auth_api, path):
     assert auth_api[0].get(path).status_code == 401
@@ -247,7 +248,7 @@ def test_all_registered_business_routes_reject_anonymous(auth_api):
             checked.add((method, route.path))
     assert checked
     assert ("GET", "/api/v1/status") in checked
-    assert ("GET", "/api/opportunities") in checked
+    assert ("GET", "/api/opportunity-model/ranking") in checked
     assert ("GET", "/metrics") in checked
     assert ("GET", "/users/me") in checked
     assert ("POST", "/auth/jwt/logout") in checked

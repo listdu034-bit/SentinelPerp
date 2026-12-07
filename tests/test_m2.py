@@ -4,6 +4,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -24,7 +25,6 @@ from backend.cases.service import CaseService, EmbeddingService
 from backend.config.settings import Settings
 from backend.features.calculator import calculate_features
 from backend.features.runtime import M2Runtime
-from backend.opportunities.service import OpportunityFinder
 
 NOW = datetime(2026, 10, 30, 12, 30, tzinfo=timezone.utc)
 SYMBOL = "BTC-USDT-SWAP"
@@ -263,53 +263,6 @@ async def test_search_filters_model_representation_container_and_threshold():
     assert args[1:] == ["test-model", "market-window-v1", container, 0.8, 5]
 
 
-async def test_opportunities_freshness_matching_and_empirical_probability():
-    db = pool()
-    db.fetch.return_value = [
-        dict(feature().model_dump(), time=NOW - timedelta(minutes=i))
-        for i in reversed(range(60))
-    ]
-    cases = SimpleNamespace(
-        embeddings=SimpleNamespace(embed=AsyncMock(return_value=np.ones(1536))),
-        search=AsyncMock(
-            return_value=[
-                dict(
-                    id=uuid4(),
-                    symbol=SYMBOL,
-                    title="A",
-                    similarity=0.9,
-                    outcome="success",
-                    analysis=analysis_output(),
-                ),
-                dict(
-                    id=uuid4(),
-                    symbol=SYMBOL,
-                    title="B",
-                    similarity=0.8,
-                    outcome="failure",
-                    analysis=analysis_output(),
-                ),
-                dict(
-                    id=uuid4(),
-                    symbol=SYMBOL,
-                    title="C",
-                    similarity=0.8,
-                    outcome=None,
-                    analysis=analysis_output(),
-                ),
-            ]
-        ),
-    )
-    finder = OpportunityFinder(db, cases, Settings(_env_file=None))
-    result = await finder.scan_symbol(SYMBOL, NOW + timedelta(minutes=1))
-    assert result["stage"] == "accumulation"
-    assert result["confidence"] == pytest.approx(0.72)
-    assert result["historical_success_rate"] == 0.5 and result["labeled_cases"] == 2
-    db.fetch.return_value = []
-    assert await finder.scan_symbol(SYMBOL, NOW) is None
-    assert "DELETE" in db.execute.call_args.args[0]
-
-
 async def test_scheduler_job_registration_and_shutdown():
     runtime = M2Runtime(Pool(Connection()), None, Settings(_env_file=None))
     runtime.start()
@@ -317,18 +270,21 @@ async def test_scheduler_job_registration_and_shutdown():
     assert set(jobs) == {
         "features",
         "movers",
-        "opportunities",
         "integrity",
         "pipeline_hours",
         "hourly",
         "opportunity_score",
     }
+    source = (
+        Path(__file__).parents[1].joinpath("backend/features/runtime.py").read_text()
+    )
+    assert "420211" in source
+    assert "opportunity_tick" not in source
     assert jobs["features"].max_instances == 1
     assert "*/1" in str(jobs["features"].trigger)
     assert "second='10'" in str(jobs["features"].trigger)
     assert jobs["integrity"].max_instances == 1
     assert "*/15" in str(jobs["integrity"].trigger)
-    assert "*/5" in str(jobs["opportunities"].trigger)
     movers = jobs["movers"]
     assert movers.max_instances == 1 and movers.coalesce
     assert movers.misfire_grace_time == 30
@@ -435,25 +391,10 @@ def test_task_case_search_and_container_api_errors(api):
     assert response.status_code == 200
 
 
-def test_opportunities_api_decodes_matches(api):
-    client, db, _ = api
-    db.fetch.return_value = [
-        dict(
-            symbol=SYMBOL,
-            observed_at=NOW,
-            expires_at=NOW + timedelta(minutes=10),
-            stage="unknown",
-            similarity=0.8,
-            confidence=0.4,
-            historical_success_rate=None,
-            labeled_cases=0,
-            matches="[]",
-        )
-    ]
-    response = client.get("/api/opportunities")
-    assert response.status_code == 200, response.text
-    assert response.json()[0]["matches"] == []
-    assert "expires_at > now()" in db.fetch.call_args.args[0]
+def test_legacy_opportunity_routes_are_gone(api):
+    client, _, _ = api
+    assert client.get("/api/opportunities").status_code == 404
+    assert client.get(f"/api/opportunities/{SYMBOL}").status_code == 404
 
 
 def test_analysis_case_container_and_search_success_paths(api):

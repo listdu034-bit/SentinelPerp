@@ -19,8 +19,6 @@ from backend.api.routes import m2
 from backend.cases import service as cases_service
 from backend.cases.service import EmbeddingService
 from backend.config.key_store import AIConfig, load_openai_key
-from backend.features.runtime import M2Runtime
-
 T = datetime(2026, 1, 1, tzinfo=timezone.utc)
 FAKE_KEY = "test-only-not-a-real-key"
 
@@ -150,7 +148,7 @@ async def test_analysis_dispatch_is_explicit_and_completes_valid_output(
     assert json.loads(payload)["summary"] == "Mock analysis"
 
 
-async def test_deepseek_disables_embeddings_and_skips_opportunity_work(monkeypatch):
+async def test_deepseek_disables_embeddings(monkeypatch):
     settings = SimpleNamespace(ai_config=lambda: config())
     embeddings = EmbeddingService(settings)
     client = Mock(side_effect=AssertionError("Provider calls are forbidden"))
@@ -158,19 +156,6 @@ async def test_deepseek_disables_embeddings_and_skips_opportunity_work(monkeypat
     assert not embeddings.configured()
     with pytest.raises(RuntimeError, match="Embeddings service is not configured"):
         await embeddings.embed({})
-    runtime = M2Runtime.__new__(M2Runtime)
-    runtime.embeddings = embeddings
-    runtime.opportunities = SimpleNamespace(scan_symbol=AsyncMock())
-    runtime.instruments = AsyncMock()
-
-    async def job(name, callback):
-        assert name == "opportunities"
-        await callback()
-
-    runtime._job = AsyncMock(side_effect=job)
-    await runtime.opportunity_tick()
-    runtime.instruments.assert_not_awaited()
-    runtime.opportunities.scan_symbol.assert_not_awaited()
     client.assert_not_called()
 
 

@@ -466,7 +466,8 @@ def test_runtime_registers_its_own_mover_job():
     assert '"movers": 420214' in text
     assert '("movers", self.mover_tick, 1, 40)' in text
     assert '("features", self.feature_tick, 1, 10)' in text
-    assert '("opportunities", self.opportunity_tick, 5, 10)' in text
+    assert '("opportunities", self.opportunity_tick, 5, 10)' not in text
+    assert "420211" in text
     assert '("integrity", self.integrity_tick, 15, 10)' in text
     assert "statement_timeout = '4s'" in text
     assert "self.mover_failures" in text
