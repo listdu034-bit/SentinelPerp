@@ -304,7 +304,11 @@ def _with_judgement(case, digest_row, analysis_row):
 
 
 def list_item(row):
-    """Case row plus AI status. User tags stay in ``tags``; rules are separate."""
+    """Case row plus AI status. User tags stay in ``tags``; rules are separate.
+
+    ``stale`` is only a stored digest whose fingerprint or tag version no longer
+    matches the newest analysis. A missing digest is not stale.
+    """
     data = output(row)
     tags = data.pop("digest_tags", None)
     fingerprint = data.pop("digest_fingerprint", None)
@@ -312,13 +316,21 @@ def list_item(row):
     status = data.pop("analysis_row_status", None)
     analysis_fingerprint = data.pop("analysis_fingerprint", None)
     result = data.pop("analysis_result", None)
+    failed = data.pop("digest_failed", False)
     parsed = _json_object(result) if result is not None else None
     driver = parsed.get("driver") if isinstance(parsed, dict) else None
-    current = (
-        fingerprint is not None
-        and tags_match(version)
-        and analysis_fingerprint == fingerprint
-    )
+    if failed or fingerprint is None:
+        # No digest to compare. A failed recompute stays unknown even with no
+        # analysis; a plain miss with no analysis is still "none".
+        if failed or status is not None:
+            data["analysis_status"] = "unknown"
+            data["driver"] = driver
+        else:
+            data["analysis_status"] = "none"
+            data["driver"] = None
+        data["rule_tags"] = []
+        return data
+    current = tags_match(version) and analysis_fingerprint == fingerprint
     if status is None:
         data["analysis_status"] = "none"
         data["driver"] = None
@@ -522,6 +534,30 @@ async def stored_rows(db, case_id, symbol, columns):
     )
 
 
+async def _digest_on_miss(db, case):
+    """Compute one missing digest in its own short transaction.
+
+    Same statement timeout as the detail read. A timeout or error stays on
+    this case. Callers run misses one at a time.
+    """
+    try:
+        async with db.transaction(isolation="repeatable_read"):
+            await db.execute("SET LOCAL statement_timeout = '8s'")
+            digest = await ensure_digest(db, case)
+    except Exception as exc:
+        log.warning(
+            "case_list_digest_failed case_id=%s exc_type=%s",
+            case["id"],
+            type(exc).__name__,
+        )
+        return None
+    return {
+        "fingerprint": digest["fingerprint"],
+        "tags_version": digest["tags_version"],
+        "tags": digest.get("tags"),
+    }
+
+
 @router.get("/cases")
 async def list_cases(db: DB):
     cases = await db.fetch(CASES_SQL)
@@ -534,16 +570,22 @@ async def list_cases(db: DB):
     )
     digests = {row["case_id"]: row for row in digest_rows}
     analyses = _by_case(await db.fetch(LIST_ANALYSES_SQL))
-    return [
-        list_item(
-            _with_judgement(
-                case,
-                digests.get(case["id"]),
-                choose_analysis(analyses.get(case["id"], ())),
-            )
+    items = []
+    for case in cases:
+        found = digests.get(case["id"])
+        failed = False
+        if found is None:
+            found = await _digest_on_miss(db, case)
+            failed = found is None
+        row = _with_judgement(
+            case,
+            found,
+            choose_analysis(analyses.get(case["id"], ())),
         )
-        for case in cases
-    ]
+        if failed:
+            row["digest_failed"] = True
+        items.append(list_item(row))
+    return items
 
 
 @router.get("/cases/{case_id}")

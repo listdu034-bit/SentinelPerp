@@ -1,5 +1,6 @@
 """Case snapshots against the same disposable DB used by M2 integration tests."""
 
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +12,8 @@ import pytest
 from fastapi import HTTPException
 
 from backend.api.routes import library
+from backend.library.analysis import ensure_digest
+from backend.library.digest import digest_key
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 START = datetime(2026, 11, 19, tzinfo=timezone.utc)
@@ -248,3 +251,146 @@ async def test_stored_schema_parity_and_migration_roundtrip(db):
             )
             is not None
         )
+
+
+TAG = "上涨期资金费走高"
+
+
+async def _save_tagged(db, **changes):
+    saved = await library.create_case(body(**changes), db, SETTINGS)
+    await db.execute(
+        "UPDATE library_case_minutes SET funding_rate=$4, funding_status='VALID' "
+        "WHERE case_id=$1 AND symbol=$2 AND time=$3",
+        saved["id"],
+        SYMBOL,
+        at(1),
+        0.001,
+    )
+    digest = await ensure_digest(db, saved)
+    assert TAG in [tag["tag"] for tag in digest["tags"]]
+    return saved, digest
+
+
+async def _store_analysis(db, case_id, fingerprint, driver):
+    await db.execute(
+        "INSERT INTO library_case_analyses "
+        "(id,case_id,fingerprint,prompt_version,provider,model,status,input,result) "
+        "VALUES ($1,$2,$3,'case-v2','deepseek','test-model','completed',"
+        "'{}'::jsonb,$4::jsonb)",
+        uuid4(),
+        case_id,
+        fingerprint,
+        json.dumps({"driver": driver}),
+    )
+
+
+async def _shift_key(db, case_id):
+    await db.execute(
+        "UPDATE library_case_digests SET digest_key=$2 WHERE case_id=$1",
+        case_id,
+        "digest-v1",
+    )
+
+
+def _by_id(items):
+    return {item["id"]: item for item in items}
+
+
+async def test_list_recomputes_a_digest_miss_and_then_only_looks_it_up(db, monkeypatch):
+    await seed(db)
+    saved, digest = await _save_tagged(db)
+    await _store_analysis(db, saved["id"], digest["fingerprint"], "leverage")
+    await _shift_key(db, saved["id"])
+    item = (await library.list_cases(db))[0]
+    assert item["analysis_status"] == "completed"
+    assert item["driver"] == "leverage"
+    assert TAG in item["rule_tags"]
+    current = digest_key(
+        await db.fetchrow("SELECT * FROM library_cases WHERE id=$1", saved["id"])
+    )
+    assert (
+        await db.fetchval(
+            "SELECT digest_key FROM library_case_digests "
+            "WHERE case_id=$1 AND fingerprint=$2",
+            saved["id"],
+            digest["fingerprint"],
+        )
+        == current
+    )
+    count = await db.fetchval("SELECT count(*) FROM library_case_digests")
+    called = False
+
+    async def forbidden(pool, case, rows=None, *, refresh=False):
+        del pool, case, rows, refresh
+        nonlocal called
+        called = True
+        raise RuntimeError("second list should not compute")
+
+    monkeypatch.setattr(library, "ensure_digest", forbidden)
+    again = (await library.list_cases(db))[0]
+    assert called is False
+    assert again["analysis_status"] == "completed"
+    assert again["driver"] == "leverage"
+    assert TAG in again["rule_tags"]
+    assert await db.fetchval("SELECT count(*) FROM library_case_digests") == count
+
+
+async def test_list_stays_stale_when_markers_change_the_fingerprint(db):
+    await seed(db)
+    saved, digest = await _save_tagged(db)
+    await _store_analysis(db, saved["id"], digest["fingerprint"], "leverage")
+    await db.execute(
+        "UPDATE library_cases SET end_bottom_at=$2 WHERE id=$1",
+        saved["id"],
+        at(4),
+    )
+    item = (await library.list_cases(db))[0]
+    assert item["analysis_status"] == "stale"
+    assert item["driver"] == "leverage"
+    assert TAG in item["rule_tags"]
+    stored = await db.fetchrow("SELECT * FROM library_cases WHERE id=$1", saved["id"])
+    fresh = await db.fetchval(
+        "SELECT fingerprint FROM library_case_digests "
+        "WHERE case_id=$1 AND digest_key=$2",
+        saved["id"],
+        digest_key(stored),
+    )
+    assert fresh is not None
+    assert fresh != digest["fingerprint"]
+
+
+async def test_list_digest_failure_is_unknown_and_leaves_other_cases(
+    db, monkeypatch, caplog
+):
+    await seed(db)
+    good, good_digest = await _save_tagged(db)
+    await _store_analysis(db, good["id"], good_digest["fingerprint"], "leverage")
+    await _shift_key(db, good["id"])
+    bad = await library.create_case(body(title="BILL 周期"), db, SETTINGS)
+    await _store_analysis(db, bad["id"], "f" * 64, "short_squeeze")
+    await db.execute(
+        "UPDATE library_cases SET created_at=$2 WHERE id=$1", bad["id"], at(30)
+    )
+    await db.execute(
+        "UPDATE library_cases SET created_at=$2 WHERE id=$1", good["id"], at(0)
+    )
+
+    async def explode(pool, case, rows=None, *, refresh=False):
+        if case["id"] == bad["id"]:
+            raise RuntimeError("digest failed")
+        return await ensure_digest(pool, case, rows, refresh=refresh)
+
+    monkeypatch.setattr(library, "ensure_digest", explode)
+    listed = _by_id(await library.list_cases(db))
+    assert listed[bad["id"]]["analysis_status"] == "unknown"
+    assert listed[bad["id"]]["driver"] == "short_squeeze"
+    assert listed[bad["id"]]["rule_tags"] == []
+    assert listed[good["id"]]["analysis_status"] == "completed"
+    assert listed[good["id"]]["driver"] == "leverage"
+    assert TAG in listed[good["id"]]["rule_tags"]
+    assert caplog.text.count("case_list_digest_failed") == 1
+    assert f"case_list_digest_failed case_id={good['id']} exc_type=" not in caplog.text
+    assert (
+        f"case_list_digest_failed case_id={bad['id']} exc_type=RuntimeError"
+        in caplog.text
+    )

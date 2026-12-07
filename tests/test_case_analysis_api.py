@@ -408,6 +408,98 @@ def test_list_digest_query_does_not_select_the_digest_column():
     assert "unnest($1::uuid[],$2::text[])" in library.DIGESTS_SQL
 
 
+def test_list_computes_a_missing_digest_inside_a_short_transaction(api, monkeypatch):
+    client, db, _service = api
+    row = case_row()
+    db.cases = [row]
+    db.analyses = [
+        {
+            "case_id": CASE_ID,
+            "id": "22222222-2222-4222-8222-222222222222",
+            "status": "completed",
+            "fingerprint": "fp",
+            "result": {"driver": "leverage"},
+            "created_at": START,
+        }
+    ]
+    calls = []
+
+    async def fake_ensure(pool, case, rows=None, *, refresh=False):
+        del pool, rows, refresh
+        calls.append(case["id"])
+        return {
+            "fingerprint": "fp",
+            "tags_version": "case-tags-v1",
+            "tags": [{"tag": "持仓随涨大增"}],
+        }
+
+    monkeypatch.setattr(library, "ensure_digest", fake_ensure)
+    item = client.get("/api/library/cases").json()[0]
+    assert item["analysis_status"] == "completed"
+    assert item["driver"] == "leverage"
+    assert item["rule_tags"] == ["持仓随涨大增"]
+    assert item["tags"] == ["用户"]
+    assert calls == [CASE_ID]
+    assert ("transaction", {"isolation": "repeatable_read"}) in db.calls
+    assert any(
+        query == "SET LOCAL statement_timeout = '8s'" for query, _args in db.calls
+    )
+
+
+def test_list_digest_failure_marks_that_case_unknown(api, monkeypatch, caplog):
+    client, db, _service = api
+    good = case_row()
+    bad_id = "33333333-3333-4333-8333-333333333333"
+    bad = {**good, "id": bad_id, "title": "BILL 周期"}
+    db.cases = [bad, good]
+    db.digest_rows = [
+        {
+            "case_id": CASE_ID,
+            "digest_key": digest_key(good),
+            "fingerprint": "fp",
+            "tags_version": "case-tags-v1",
+            "tags": [{"tag": "持仓随涨大增"}],
+            "created_at": START,
+        }
+    ]
+    db.analyses = [
+        {
+            "case_id": CASE_ID,
+            "id": "22222222-2222-4222-8222-222222222222",
+            "status": "completed",
+            "fingerprint": "fp",
+            "result": {"driver": "leverage"},
+            "created_at": START,
+        },
+        {
+            "case_id": bad_id,
+            "id": "44444444-4444-4444-8444-444444444444",
+            "status": "completed",
+            "fingerprint": "other",
+            "result": {"driver": "short_squeeze"},
+            "created_at": START,
+        },
+    ]
+
+    async def explode(pool, case, rows=None, *, refresh=False):
+        del pool, case, rows, refresh
+        raise RuntimeError("digest failed")
+
+    monkeypatch.setattr(library, "ensure_digest", explode)
+    body = client.get("/api/library/cases").json()
+    by_id = {item["id"]: item for item in body}
+    assert by_id[CASE_ID]["analysis_status"] == "completed"
+    assert by_id[CASE_ID]["driver"] == "leverage"
+    assert by_id[CASE_ID]["rule_tags"] == ["持仓随涨大增"]
+    assert by_id[bad_id]["analysis_status"] == "unknown"
+    assert by_id[bad_id]["driver"] == "short_squeeze"
+    assert by_id[bad_id]["rule_tags"] == []
+    assert by_id[bad_id]["tags"] == ["用户"]
+    assert (
+        f"case_list_digest_failed case_id={bad_id} exc_type=RuntimeError" in caplog.text
+    )
+
+
 def test_list_item_marks_a_different_fingerprint_or_tag_version_stale():
     row = {
         "id": CASE_ID,
@@ -430,6 +522,21 @@ def test_list_item_marks_a_different_fingerprint_or_tag_version_stale():
     assert library.list_item(row)["analysis_status"] == "stale"
     row["analysis_row_status"] = None
     assert library.list_item(row)["analysis_status"] == "none"
+    missing = {
+        "id": CASE_ID,
+        "summary": "{}",
+        "tags": ["用户"],
+        "digest_failed": True,
+        "analysis_row_status": "completed",
+        "analysis_fingerprint": "old",
+        "analysis_result": {"driver": "leverage"},
+    }
+    unknown = library.list_item(missing)
+    assert unknown["analysis_status"] == "unknown"
+    assert unknown["driver"] == "leverage"
+    assert unknown["rule_tags"] == []
+    assert unknown["tags"] == ["用户"]
+    assert "digest_failed" not in unknown
 
 
 def _request(service):
