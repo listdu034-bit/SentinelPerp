@@ -117,7 +117,8 @@ async def test_candles_only_check_and_switch_roundtrip(modes_db):
     assert mode_at(rows, eth, first["effective_minute"]) == "reference"
     assert mode_at(rows, eth, narrowed["effective_minute"]) == "candles_only"
     with pytest.raises(asyncpg.PostgresError, match="candles_only"):
-        await db.execute(Path("scripts/rollback_candles_only_mode.sql").read_text())
+        async with db.transaction():
+            await db.execute(Path("scripts/rollback_candles_only_mode.sql").read_text())
     await db.execute("DELETE FROM collection_modes WHERE mode='candles_only'")
     await db.execute(Path("scripts/rollback_candles_only_mode.sql").read_text())
     with pytest.raises(asyncpg.CheckViolationError):
