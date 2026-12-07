@@ -95,8 +95,8 @@
 .op-mchip { border: 1px solid var(--sg-accent); border-radius: 4px; padding: 4px 8px; color: var(--sg-text); font: 400 11px/1 var(--sg-mono); }
 .op-mchip.is-mid { border-color: #33446a; }
 .op-mchip.is-low, .op-mchip.is-never { border-style: dashed; border-color: var(--sg-line); color: var(--sg-text-3); }
-.op-legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--sg-text-3); font: 400 11px/1 var(--sg-mono); }
-.op-legend i { width: 10px; height: 10px; border: 1px solid var(--sg-accent); border-radius: 2px; display: inline-block; margin-right: 6px; }
+.op-legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 0 0 12px; color: var(--sg-text-3); font: 400 11px/1 var(--sg-mono); }
+.op-legend i { width: 10px; height: 10px; box-sizing: border-box; border: 1px solid var(--sg-accent); border-radius: 4px; background: transparent; display: inline-block; margin-right: 6px; vertical-align: -1px; }
 .op-legend .is-mid { border-color: #33446a; }
 .op-legend .is-low { border-style: dashed; border-color: var(--sg-line); }
 .op-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--sg-text-3); font: 400 11.5px/1.4 var(--sg-mono); }
