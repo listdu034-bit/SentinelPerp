@@ -263,6 +263,7 @@ async def _score():
         assert sol[0] == pytest.approx(0.25) and sol[1] == 2 and sol[2] is True
         assert eth[3] is False and sol[3] is False
         assert "weight_times_value" in eth[4]
+        assert '"value"' in eth[4]
         assert hot[0] is None and hot[1] is None and hot[2] is True and hot[3] is True
         assert hot[4] is None
         assert btc[0] is None and btc[1] is None and btc[2] is False and btc[4] is None

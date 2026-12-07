@@ -92,8 +92,32 @@ def score_ranks(rank_frame, model):
     return scores
 
 
-def contributions(ranks, model, limit=5):
-    """Largest logit terms. ``ranks`` maps a feature name to its percentile."""
+def _raw_value(values, name):
+    """Finite raw feature value, or null when it was missing."""
+    if values is None:
+        return None
+    try:
+        value = values[name]
+    except (KeyError, IndexError, TypeError):
+        return None
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def contributions(ranks, model, limit=5, values=None):
+    """Largest logit terms. ``ranks`` maps a feature name to its percentile.
+
+    ``values`` maps each feature to its raw value at T. A missing or
+    non-finite value is null. An ``|x|`` term carries the raw value of ``x``.
+    The value is not an input to the score, the rank, or the term order.
+    """
     names = list(model["features"])
     raw = np.array([ranks[name] for name in names], dtype=np.float64)
     raw = np.where(np.isfinite(raw), raw, 0.5)
@@ -106,11 +130,13 @@ def contributions(ranks, model, limit=5):
     picked = []
     width = len(names)
     for index in order[:limit]:
+        name = names[int(index) % width]
         picked.append(
             {
                 "feature": labels[int(index)],
                 "rank": float(raw[int(index) % width]),
                 "weight_times_value": float(terms[int(index)]),
+                "value": _raw_value(values, name),
             }
         )
     return picked

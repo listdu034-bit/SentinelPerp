@@ -11,7 +11,7 @@ import pytest
 
 from backend.opportunities.backtest import assemble, evaluate, predictions_at
 from backend.opportunities.features import BTC_SYMBOL, FEATURE_NAMES, HOURLY_COLUMNS
-from backend.opportunities.model import design, predict
+from backend.opportunities.model import contributions, design, predict
 from scripts.fit_opportunity_models import (
     DEACTIVATE_SQL,
     HOURLY_SQL,
@@ -329,6 +329,68 @@ def test_contributions_are_omitted_after_rank_30():
     best = scored.loc[(hour, "S00"), "contributions"]
     assert scored.loc[(hour, "S00"), "rank"] == 1
     assert len(best) == 5
-    assert set(best[0]) == {"feature", "rank", "weight_times_value"}
+    assert set(best[0]) == {"feature", "rank", "weight_times_value", "value"}
+    assert best[0]["value"] is None
     assert scored.loc[(hour, "S30"), "rank"] == 31
     assert scored.loc[(hour, "S30"), "contributions"] is None
+
+
+def test_raw_value_does_not_change_scores_ranks_or_terms():
+    symbols = ["B", "A"]
+    hour, frame = _one_hour(symbols, {"A": 0.8, "B": 0.3})
+    model = _hand_model(first_weight=1.0)
+    bare = predictions_at(frame, model)
+    for name in FEATURE_NAMES:
+        frame[name] = 0.0
+    frame.loc[(hour, "A"), "r24"] = 0.516
+    frame.loc[(hour, "A"), "range24"] = np.nan
+    frame.loc[(hour, "B"), "r24"] = -0.02
+    scored = predictions_at(frame, model)
+    assert list(scored["score"]) == list(bare["score"])
+    assert list(scored["rank"]) == list(bare["rank"])
+    for symbol in symbols:
+        left = scored.loc[(hour, symbol), "contributions"]
+        right = bare.loc[(hour, symbol), "contributions"]
+        assert [
+            (item["feature"], item["rank"], item["weight_times_value"])
+            for item in left
+        ] == [
+            (item["feature"], item["rank"], item["weight_times_value"])
+            for item in right
+        ]
+        assert all(item["value"] is None for item in right)
+        for item in left:
+            feature = item["feature"]
+            base = feature[1:-1] if feature.startswith("|") else feature
+            raw = frame.loc[(hour, symbol), base]
+            if not np.isfinite(raw):
+                assert item["value"] is None
+            else:
+                assert item["value"] == float(raw)
+
+
+def test_absolute_term_carries_the_base_value_and_nan_is_null():
+    ranks = {name: 0.2 for name in FEATURE_NAMES}
+    values = {name: 1.25 for name in FEATURE_NAMES}
+    values["r24"] = 0.516
+    values["range24"] = float("nan")
+    model = _hand_model()
+    width = len(FEATURE_NAMES)
+    r24 = FEATURE_NAMES.index("r24")
+    missing = FEATURE_NAMES.index("range24")
+    model["weights"][r24] = -0.4
+    model["weights"][width + r24] = 2.0
+    model["weights"][width + missing] = 3.0
+    terms = contributions(ranks, model, values=values)
+    plain = next(item for item in terms if item["feature"] == "r24")
+    absolute = next(item for item in terms if item["feature"] == "|r24|")
+    blank = next(item for item in terms if item["feature"] == "|range24|")
+    assert plain["value"] == 0.516
+    assert absolute["value"] == plain["value"]
+    assert blank["value"] is None
+    bare = contributions(ranks, model)
+    assert [
+        (item["feature"], item["rank"], item["weight_times_value"]) for item in terms
+    ] == [
+        (item["feature"], item["rank"], item["weight_times_value"]) for item in bare
+    ]

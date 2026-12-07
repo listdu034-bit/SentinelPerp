@@ -397,7 +397,8 @@ def predictions_at(frame, model):
 
     Rank 1 is the best score in the hour. Reference, ineligible, and
     already-moving rows keep a null score and rank. Contributions are the
-    top five logit terms and are present only for rank <= 30.
+    top five logit terms and are present only for rank <= 30. Each term
+    includes the raw feature value at T; an ``|x|`` term carries ``x``.
     """
     if frame.empty:
         return _empty_predictions()
@@ -410,7 +411,11 @@ def predictions_at(frame, model):
             notes.append(None)
             continue
         raw = {name: data[f"rank_{name}"].iloc[index] for name in names}
-        notes.append(contributions(raw, model))
+        values = {
+            name: data[name].iloc[index] if name in data.columns else None
+            for name in names
+        }
+        notes.append(contributions(raw, model, values=values))
     scored = data.loc[:, ["hour", "symbol"]].copy()
     scored["score"] = scores
     scored["rank"] = score_rank

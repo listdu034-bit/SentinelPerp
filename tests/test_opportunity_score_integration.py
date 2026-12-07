@@ -173,6 +173,7 @@ async def test_live_run_scores_jsonb_models_and_fills_an_outcome():
                 "feature",
                 "rank",
                 "weight_times_value",
+                "value",
             }
         ranks = {(row["kind"], row["rank"]) for row in written}
         assert ranks == {
