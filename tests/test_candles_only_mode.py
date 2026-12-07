@@ -4,11 +4,19 @@ import importlib.util
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from test_m2 import NOW, SYMBOL
 from test_reference_symbols import ModesDB
 
+from backend.collector import cryptofeed_wrapper as feeds
+from backend.collector.long_short import LongShortCollector
+from backend.collector.mark_index_candles import (
+    MarkIndexCandleCollector,
+    candles_only_slots,
+)
 from backend.storage.collection_modes import (
     active_symbols,
     candles_only,
@@ -16,6 +24,7 @@ from backend.storage.collection_modes import (
     reference,
     switch,
 )
+from backend.storage.models import LongShortRatio
 
 ETH = "ETH-USDT-SWAP"
 
@@ -185,3 +194,163 @@ async def test_set_collection_mode_dry_run_rolls_back_and_apply_commits():
     with pytest.raises(ValueError, match="待生效"):
         await module.apply_switch(applied, SYMBOL, "candles_only", None, True)
     assert applied.outcome == "rollback"
+
+
+def test_feed_channels_keep_only_candles_for_candles_only_symbols(monkeypatch):
+    factory = Mock()
+    mapping = {
+        "BTC-USDT-PERP": "BTC-USDT-SWAP",
+        "ETH-USDT-PERP": "ETH-USDT-SWAP",
+        "ALT-USDT-PERP": "ALT-USDT-SWAP",
+    }
+    factory.symbol_mapping.return_value = mapping
+    monkeypatch.setattr(feeds, "PublicOKX", factory)
+    owner = object.__new__(feeds.CryptofeedWrapper)
+    owner.rest = None
+    owner.reference_symbols = {"BTC-USDT-SWAP", "ETH-USDT-SWAP"}
+    owner.candles_only_symbols = {"ETH-USDT-SWAP"}
+    owner.settings = SimpleNamespace(
+        orderbook_rest_enabled=False,
+        book_sampler_process="inline",
+        orderbook_depth=10,
+        feed_timeout_seconds=30,
+    )
+    owner._build_feed(set(mapping.values()))
+    subscriptions = factory.call_args.kwargs["subscription"]
+    assert subscriptions[feeds.TRADES] == ["ALT-USDT-PERP"]
+    assert set(subscriptions[feeds.CANDLES]) == set(mapping)
+    for channel in (
+        feeds.OPEN_INTEREST,
+        feeds.FUNDING,
+        feeds.LIQUIDATIONS,
+        feeds.L2_BOOK,
+    ):
+        assert set(subscriptions[channel]) == {"BTC-USDT-PERP", "ALT-USDT-PERP"}
+    owner.trade_only = True
+    owner._build_feed(set(mapping.values()))
+    trade_only = factory.call_args.kwargs["subscription"]
+    assert list(trade_only) == [feeds.TRADES]
+    assert trade_only[feeds.TRADES] == ["ALT-USDT-PERP"]
+
+
+def _mode_owner(rows, **attrs):
+    owner = object.__new__(feeds.CryptofeedWrapper)
+    database = ModesDB()
+    database.rows = rows
+    owner.database = database
+    owner.quality = SimpleNamespace()
+    owner.completeness = SimpleNamespace()
+    owner.reference_symbols = set()
+    owner.subscribed_reference_symbols = set()
+    owner.setup_feeds = AsyncMock()
+    for key, value in attrs.items():
+        setattr(owner, key, value)
+    return owner
+
+
+async def test_candles_only_rebuilds_the_main_feed_until_switch_applies():
+    row = dict(symbol=SYMBOL, mode="candles_only", valid_from=NOW, valid_to=None)
+    owner = _mode_owner([row], collects_trades=False, trade_only=False)
+    await owner.poll_collection_modes()
+    await owner.poll_collection_modes()
+    assert owner.setup_feeds.await_count == 2
+    owner.subscribed_reference_symbols = set(owner.reference_symbols)
+    owner.subscribed_candles_only_symbols = set(owner.candles_only_symbols)
+    await owner.poll_collection_modes()
+    assert owner.setup_feeds.await_count == 2
+
+
+async def test_trade_shard_keeps_its_feed_when_the_mode_flips():
+    row = dict(symbol=SYMBOL, mode="candles_only", valid_from=NOW, valid_to=None)
+    owner = _mode_owner([row], collects_trades=True, trade_only=True)
+    owner.reference_symbols = {SYMBOL}
+    owner.subscribed_reference_symbols = {SYMBOL}
+    await owner.poll_collection_modes()
+    row["mode"] = "reference"
+    await owner.poll_collection_modes()
+    owner.setup_feeds.assert_not_awaited()
+
+
+async def test_separate_trade_process_does_not_rebuild_for_reference_only():
+    row = dict(symbol=SYMBOL, mode="reference", valid_from=NOW, valid_to=None)
+    owner = _mode_owner([row], collects_trades=False, trade_only=False)
+    await owner.poll_collection_modes()
+    owner.setup_feeds.assert_not_awaited()
+    assert owner.subscribed_reference_symbols == {SYMBOL}
+    assert owner.candles_only_symbols == set()
+
+
+class _GapDB:
+    def __init__(self):
+        self.queries = []
+
+    async def wait_for_background(self):
+        return None
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield self
+
+    async def fetch(self, sql, *args):
+        self.queries.append(sql)
+        return []
+
+
+async def test_mark_index_and_long_short_skip_candles_only_history(monkeypatch):
+    start = NOW.replace(second=0, microsecond=0)
+    end = start + timedelta(minutes=10)
+    modes = [
+        dict(
+            symbol=SYMBOL,
+            mode="candles_only",
+            valid_from=start,
+            valid_to=start + timedelta(minutes=4),
+        )
+    ]
+    assert candles_only_slots(modes, SYMBOL, start, end) == 4
+    assert candles_only_slots(modes, SYMBOL, end, end + timedelta(minutes=10)) == 0
+    database = _GapDB()
+    collector = MarkIndexCandleCollector(
+        database, {}, lambda: {SYMBOL}, modes=lambda: modes
+    )
+    await collector.gaps(start, end)
+    assert len(database.queries) == 2
+    assert all(
+        "collection_modes cm" in sql and "candles_only" in sql
+        for sql in database.queries
+    )
+    assert "cm.valid_from<=m" in database.queries[1]
+    monkeypatch.setattr("backend.collector.long_short.invalidate", AsyncMock())
+    ratios = LongShortCollector(
+        SimpleNamespace(), None, lambda: {SYMBOL}, lambda: modes
+    )
+    event = LongShortRatio(
+        time=start,
+        symbol=SYMBOL,
+        metric="all_accounts",
+        ratio=1,
+        receipt_timestamp=start,
+    )
+    await ratios.persist([event])
+    kept = LongShortRatio(
+        time=end,
+        symbol=SYMBOL,
+        metric="all_accounts",
+        ratio=1,
+        receipt_timestamp=end,
+    )
+    entered = False
+
+    class Recording:
+        @asynccontextmanager
+        async def transaction(self):
+            nonlocal entered
+            entered = True
+            yield self
+
+        async def fetch(self, *args):
+            return []
+
+    ratios.database = Recording()
+    await ratios.persist([kept])
+    assert entered

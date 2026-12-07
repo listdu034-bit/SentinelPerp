@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from backend.collector.minute_attempts import MinuteAttempts
 from backend.collector.rest import RestClient
 from backend.features.invalidation import invalidate_basis, invalidate_basis_revisions
+from backend.storage.collection_modes import candles_only
 from backend.storage.models import MarkIndexCandle, utc_timestamp
 
 log = structlog.get_logger(__name__)
@@ -172,10 +173,35 @@ def parse_rows(payload, symbol, source, receipt):
     return events, reasons
 
 
+def candles_only_slots(modes, symbol, first, end):
+    """Minutes inside [first, end) covered by a candles_only interval."""
+    total = 0
+    for row in modes:
+        if row["symbol"] != symbol or row.get("mode") != "candles_only":
+            continue
+        start = row["valid_from"]
+        stop = row["valid_to"] or end
+        lo = max(first, start)
+        hi = min(end, stop)
+        if hi > lo:
+            total += int((hi - lo) / MINUTE)
+    return total
+
+
+def _candles_only_exclusion(symbol, stamp):
+    # Alias cm: the gap scan already uses m for the generated minute.
+    return (
+        f"NOT EXISTS (SELECT 1 FROM collection_modes cm WHERE cm.symbol={symbol} "
+        f"AND cm.mode='candles_only' AND cm.valid_from<={stamp} "
+        f"AND (cm.valid_to IS NULL OR {stamp}<cm.valid_to))"
+    )
+
+
 class MarkIndexCandleCollector:
-    def __init__(self, database, clients, symbols, listing_times=None):
+    def __init__(self, database, clients, symbols, listing_times=None, modes=None):
         self.database, self.clients, self.symbols = database, clients, symbols
         self.listing_times = listing_times or (lambda: {})
+        self.modes = modes or (lambda: [])
         self.idle = asyncio.Event()
         self.idle.set()
         self.stopped = False
@@ -730,6 +756,7 @@ class MarkIndexCandleCollector:
         for attempts in self.attempts.values():
             attempts.retain_symbols(set(symbols))
         floors = self.listing_times()
+        mode_rows = self.modes()
         starts = []
         expected, full_expected, exhausted = {}, {}, {}
         for symbol in symbols:
@@ -738,12 +765,20 @@ class MarkIndexCandleCollector:
                 listed = listed.replace(second=0, microsecond=0) + MINUTE
             first = max(start, listed)
             starts.append(first)
-            slots = max(0, int((end - first) / MINUTE))
+            raw_slots = max(0, int((end - first) / MINUTE))
+            slots = max(
+                0, raw_slots - candles_only_slots(mode_rows, symbol, first, end)
+            )
             for source in ENDPOINTS:
                 key = symbol, source
                 full_expected[key] = slots
                 exhausted[key] = self.attempts[source].exhausted(symbol, first, end)
-                expected[key] = slots - len(exhausted[key])
+                counted = sum(
+                    1
+                    for minute in exhausted[key]
+                    if not candles_only(mode_rows, symbol, minute)
+                )
+                expected[key] = slots - counted
         if not symbols or not any(full_expected.values()):
             return GapRows()
         args = [start, end, symbols]
@@ -777,8 +812,10 @@ class MarkIndexCandleCollector:
                 + eligible_count
                 + " FROM mark_index_candles c "
                 + joins
-                + " WHERE c.time >= $1 AND c.time < $2 AND c.symbol=ANY($3::text[]) "
-                "GROUP BY 1,2",
+                + " WHERE c.time >= $1 AND c.time < $2 "
+                "AND c.symbol=ANY($3::text[]) AND "
+                + _candles_only_exclusion("c.symbol", "c.time")
+                + " GROUP BY 1,2",
                 *args,
             )
             found = {(r["symbol"], r["source"]): r for r in counts}
@@ -802,8 +839,10 @@ class MarkIndexCandleCollector:
                 "generate_series(p.first,$4::timestamptz-interval '1 minute',"
                 "interval '1 minute') m WHERE NOT EXISTS "
                 "(SELECT 1 FROM mark_index_candles c WHERE c.symbol=p.symbol "
-                "AND c.source=p.source AND c.time=m AND c.time >= $5 AND c.time<$4) "
-                "ORDER BY m DESC,p.symbol,p.source",
+                "AND c.source=p.source AND c.time=m AND c.time >= $5 "
+                "AND c.time<$4) AND "
+                + _candles_only_exclusion("p.symbol", "m")
+                + " ORDER BY m DESC,p.symbol,p.source",
                 [key[0] for key in short],
                 [key[1] for key in short],
                 [first_by_symbol[key[0]] for key in short],

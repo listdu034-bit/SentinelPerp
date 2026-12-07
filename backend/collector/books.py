@@ -4,6 +4,7 @@ import asyncio
 import json
 import signal
 from contextlib import AsyncExitStack
+from datetime import datetime, timezone
 from time import time
 
 import structlog
@@ -20,6 +21,8 @@ from backend.collector.book_runtime import (
 from backend.collector.diagnostics import LoopHealth
 from backend.collector.quality_monitor import QualityMonitor
 from backend.config.settings import get_settings
+from backend.storage.collection_modes import QUERY as MODES_QUERY
+from backend.storage.collection_modes import active_symbols
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
 from backend.utils.logger import configure_logging
@@ -28,15 +31,66 @@ log = structlog.get_logger(__name__)
 POLL_SECONDS = 5
 
 
+class BookModes:
+    """Candles-only symbols for this process. Fail closed until the first read."""
+
+    def __init__(self, database):
+        self.database = database
+        self.candles_only = set()
+        self.ready = False
+
+    async def refresh(self):
+        try:
+            async with asyncio.timeout(2):
+                async with self.database.transaction() as db:
+                    rows = await db.fetch(MODES_QUERY)
+        except Exception:
+            log.warning("books_modes_read_failed", exc_info=True)
+            return
+        now = datetime.now(timezone.utc)
+        self.candles_only = {
+            row["symbol"] for row in active_symbols(rows, now, mode="candles_only")
+        }
+        self.ready = True
+
+    def sampled(self, symbols):
+        if not self.ready:
+            return set()
+        return set(symbols) - self.candles_only
+
+
+def books_can_sweep(modes, symbols):
+    return modes.ready and bool(symbols.sampled_symbols())
+
+
 class PublishedSymbols:
-    def __init__(self, redis, quality=None, process="books"):
+    def __init__(self, redis, quality=None, process="books", modes=None):
         self.redis, self.quality = redis, quality
         self.process = process
+        self.modes = modes
         self.symbols = set()
+        self._watched = None
         self.updated_at = None
         self.state = "waiting_symbols"
 
+    def sampled_symbols(self):
+        if self.modes is None:
+            return set(self.symbols)
+        return self.modes.sampled(self.symbols)
+
+    def _sync_watches(self):
+        sampled = self.sampled_symbols()
+        if sampled == self._watched:
+            return
+        if self.quality is not None:
+            self.quality.retain_symbols(sampled)
+            for symbol in sampled:
+                self.quality.watch("orderbook", symbol)
+        self._watched = set(sampled)
+
     async def refresh(self):
+        if self.modes is not None:
+            await self.modes.refresh()
         stale = True
         try:
             async with asyncio.timeout(2):
@@ -47,18 +101,16 @@ class PublishedSymbols:
                 updated_at = float(payload["updated_at"])
                 stale = time() - updated_at > SYMBOLS_TTL
                 if not stale or self.updated_at is None:
-                    if symbols != self.symbols:
-                        if self.quality is not None:
-                            self.quality.retain_symbols(symbols)
-                            for symbol in symbols:
-                                self.quality.watch("orderbook", symbol)
-                        self.symbols = symbols
+                    self.symbols = symbols
                     self.updated_at = updated_at
+                    self._sync_watches()
         except Exception:
             log.warning(f"{self.process}_symbols_read_failed", exc_info=True)
             stale = True
         if self.updated_at is None:
             return
+        if self.modes is not None:
+            self._sync_watches()
         state = "symbols_stale" if stale else "ok"
         if state == "symbols_stale" and self.state != state:
             log.warning(
@@ -131,14 +183,17 @@ async def run():
                 process="books",
             )
             owner = BookOwner(redis, "separate")
-            symbols = BookSymbols(redis, quality)
+            modes = BookModes(database)
+            symbols = BookSymbols(redis, quality, modes=modes)
             await symbols.refresh()
             diagnostics = LoopHealth()
             failure = loop.create_future()
             publisher = BookPublisher(database, redis, quality, {}, failure)
 
             async def before_sweep(close):
-                return bool(symbols.symbols) and await owner.claim_sweep(close)
+                return books_can_sweep(modes, symbols) and await owner.claim_sweep(
+                    close
+                )
 
             async def quality_loop():
                 while True:
@@ -149,7 +204,7 @@ async def run():
                 stack,
                 settings,
                 database,
-                lambda: symbols.symbols,
+                lambda: symbols.sampled_symbols(),
                 publisher.publish_rest_book,
                 diagnostics,
                 before_sweep,

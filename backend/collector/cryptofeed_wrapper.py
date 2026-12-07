@@ -5,7 +5,7 @@ import hashlib
 import json
 from collections import deque
 from contextlib import suppress
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from time import monotonic, time
 from urllib.parse import urlsplit
@@ -31,6 +31,7 @@ from backend.collector.quality_monitor import QualityMonitor
 from backend.collector.trade_dedup import TradeDedup
 from backend.config.settings import Settings
 from backend.storage.collection_modes import QUERY as MODES_QUERY
+from backend.storage.collection_modes import active_symbols
 from backend.storage.models import (
     Candle,
     FundingRate,
@@ -1037,7 +1038,9 @@ class CryptofeedWrapper:
         self.collection_modes = []
         self.modes_checked_at = float("-inf")
         self.reference_symbols = set()
+        self.candles_only_symbols = set()
         self.subscribed_reference_symbols = set()
+        self.subscribed_candles_only_symbols = set()
         self.mode_switched_at = None
         self.trade_dedup = None
         self.trade_consumer = None
@@ -1096,6 +1099,7 @@ class CryptofeedWrapper:
 
     def _build_feed(self, symbols: set[str]) -> PublicOKX:
         reference_symbols = set(self.reference_symbols)
+        candles_only_symbols = set(getattr(self, "candles_only_symbols", ()))
         # Cryptofeed symbol lookup uses synchronous requests; call in a thread.
         mapping = PublicOKX.symbol_mapping(refresh=self.rest is None)
         inverse = {native: normalized for normalized, native in mapping.items()}
@@ -1113,16 +1117,26 @@ class CryptofeedWrapper:
             LIQUIDATIONS: self.on_liquidation,
             CANDLES: self.on_candle,
         }
+
+        def members(channel):
+            selected = []
+            for native in normalized:
+                symbol = mapping[native]
+                # candles_only keeps the candle channel and drops every other one,
+                # including the liquidation stream whose REST sweep follows it.
+                if symbol in candles_only_symbols and channel != CANDLES:
+                    continue
+                if channel == TRADES and symbol in reference_symbols:
+                    continue
+                selected.append(native)
+            return selected
+
+        subscription = {
+            channel: members(channel) for channel in channels if members(channel)
+        }
         feed = PublicOKX(
-            subscription={
-                channel: [
-                    s
-                    for s in normalized
-                    if channel != TRADES or mapping[s] not in reference_symbols
-                ]
-                for channel in channels
-            },
-            callbacks={channel: callbacks[channel] for channel in channels},
+            subscription=subscription,
+            callbacks={channel: callbacks[channel] for channel in subscription},
             candle_interval="1m",
             candle_closed_only=True,
             max_depth=self.settings.orderbook_depth,
@@ -1131,6 +1145,7 @@ class CryptofeedWrapper:
             config={"log": {"disabled": True}},
         )
         feed.collection_reference_symbols = reference_symbols
+        feed.collection_candles_only_symbols = candles_only_symbols
         return feed
 
     async def setup_feeds(self, symbols: set[str] | None) -> None:
@@ -1195,21 +1210,31 @@ class CryptofeedWrapper:
             self.completeness.collection_modes = self.collection_modes
         self.modes_checked_at = monotonic()
         now = datetime.now(timezone.utc)
-        # Stop early enough to unsubscribe before the first reference minute.
-        # Resume full at its actual boundary, not 60 seconds early.
-        next_reference = {
-            r["symbol"]
-            for r in self.collection_modes
-            if r["valid_from"] <= now + timedelta(seconds=60)
-            and (r["valid_to"] is None or now < r["valid_to"])
+        # Stop early enough to unsubscribe before the first quiet minute.
+        # Resume at valid_to, not 60 seconds early.
+        active = active_symbols(self.collection_modes, now)
+        next_reference = {row["symbol"] for row in active}
+        next_candles = {
+            row["symbol"] for row in active if row.get("mode") == "candles_only"
         }
         self.reference_symbols = next_reference
-        if not self.collects_trades:
-            if next_reference != self.subscribed_reference_symbols:
-                self.mode_switched_at = now.isoformat()
-                self.subscribed_reference_symbols = next_reference
-            return False
-        return next_reference != self.subscribed_reference_symbols
+        self.candles_only_symbols = next_candles
+        subscribed_candles = getattr(self, "subscribed_candles_only_symbols", set())
+        changed_reference = next_reference != self.subscribed_reference_symbols
+        changed_candles = next_candles != subscribed_candles
+        # Trade shards only care that trades stay off. reference and candles_only
+        # are the same trade set, so a mode flip does not rebuild that feed.
+        if self.trade_only:
+            if changed_candles and not changed_reference:
+                self.subscribed_candles_only_symbols = next_candles
+            return changed_reference
+        if changed_candles or (changed_reference and self.collects_trades):
+            return True
+        if changed_reference:
+            self.mode_switched_at = now.isoformat()
+            self.subscribed_reference_symbols = next_reference
+            self.subscribed_candles_only_symbols = next_candles
+        return False
 
     async def poll_collection_modes(self):
         if await self.refresh_collection_modes():
@@ -1268,9 +1293,21 @@ class CryptofeedWrapper:
             applied = set(
                 getattr(feed, "collection_reference_symbols", self.reference_symbols)
             )
-            if self.subscribed_reference_symbols != applied:
+            applied_candles = set(
+                getattr(
+                    feed,
+                    "collection_candles_only_symbols",
+                    getattr(self, "candles_only_symbols", ()),
+                )
+            )
+            subscribed_candles = getattr(self, "subscribed_candles_only_symbols", set())
+            if (
+                self.subscribed_reference_symbols != applied
+                or subscribed_candles != applied_candles
+            ):
                 self.mode_switched_at = datetime.now(timezone.utc).isoformat()
                 self.subscribed_reference_symbols = applied
+                self.subscribed_candles_only_symbols = applied_candles
             self.last_snapshot = {
                 key: value
                 for key, value in self.last_snapshot.items()
@@ -1290,6 +1327,7 @@ class CryptofeedWrapper:
                     self.quality.watch("trade", symbol)
                 if (
                     not self.trade_only
+                    and symbol not in applied_candles
                     and self.settings.book_sampler_process == "inline"
                 ):
                     self.quality.watch("orderbook", symbol)
@@ -1370,6 +1408,9 @@ class CryptofeedWrapper:
             "long_short": self.long_short.status() if self.long_short else {},
             "collection_modes": {
                 "reference_symbols": sorted(self.subscribed_reference_symbols),
+                "candles_only_symbols": sorted(
+                    getattr(self, "subscribed_candles_only_symbols", ())
+                ),
                 "last_switch_time": self.mode_switched_at,
             },
             "mark_index_candles": self.mark_index_candles.status()

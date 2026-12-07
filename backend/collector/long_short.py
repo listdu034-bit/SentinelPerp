@@ -11,6 +11,7 @@ import structlog
 from pydantic import ValidationError
 
 from backend.features.invalidation import invalidate
+from backend.storage.collection_modes import candles_only
 from backend.storage.models import LongShortRatio, utc_timestamp
 
 log = structlog.get_logger(__name__)
@@ -102,8 +103,9 @@ def round_slot(now):
 
 
 class LongShortCollector:
-    def __init__(self, database, rest, symbols):
+    def __init__(self, database, rest, symbols, modes=None):
         self.database, self.rest, self.symbols = database, rest, symbols
+        self.modes = modes or (lambda: [])
         self.latest = {}
         self.values = {}  # Last committed ratio per recent slot; empty on restart.
         self.known = set()
@@ -172,6 +174,12 @@ class LongShortCollector:
         )
 
     async def persist(self, events):
+        modes = self.modes()
+        events = [
+            event
+            for event in events
+            if not candles_only(modes, event.symbol, event.time)
+        ]
         if not events:
             return
         # Only suppress consecutive equal observations, never a return to an

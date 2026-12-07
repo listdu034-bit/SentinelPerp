@@ -92,7 +92,7 @@ async def run() -> None:
                     stack,
                     settings,
                     database,
-                    lambda: wrapper.symbols,
+                    lambda: wrapper.symbols - wrapper.candles_only_symbols,
                     wrapper.publish_rest_book,
                     wrapper.diagnostics,
                     owner.claim_sweep,
@@ -111,7 +111,10 @@ async def run() -> None:
                 stack.push_async_callback(ratio_pacer.close)
                 stack.push_async_callback(ratio_rest.close)
                 wrapper.long_short = LongShortCollector(
-                    database, ratio_rest, lambda: wrapper.symbols
+                    database,
+                    ratio_rest,
+                    lambda: wrapper.symbols - wrapper.candles_only_symbols,
+                    lambda: wrapper.collection_modes,
                 )
                 long_short_tasks = [
                     asyncio.create_task(wrapper.long_short.run(), name="long-short")
@@ -131,8 +134,9 @@ async def run() -> None:
                 wrapper.mark_index_candles = MarkIndexCandleCollector(
                     database,
                     candle_clients,
-                    lambda: wrapper.symbols,
+                    lambda: wrapper.symbols - wrapper.candles_only_symbols,
                     listing_times=lambda: discovery.listing_times,
+                    modes=lambda: wrapper.collection_modes,
                 )
                 candle_tasks = [
                     asyncio.create_task(

@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -175,6 +176,64 @@ async def test_symbols_wait_keep_stale_and_replace_at_next_sweep(monkeypatch):
     await put(["ETH-USDT-SWAP"], 601)
     assert symbols.state == "ok" and symbols.symbols == {"ETH-USDT-SWAP"}
     assert snapshot == {BTC}
+
+
+class _ModeDB:
+    def __init__(self):
+        self.rows = []
+        self.failed = False
+
+    @asynccontextmanager
+    async def transaction(self):
+        if self.failed:
+            raise RuntimeError("modes unavailable")
+        yield self
+
+    async def fetch(self, _query):
+        return [row.copy() for row in self.rows]
+
+
+async def test_books_skip_candles_only_and_resume_after_switch_back(monkeypatch):
+    redis = FakeRedis()
+    quality = Mock()
+    database = _ModeDB()
+    modes = books.BookModes(database)
+    symbols = books.BookSymbols(redis, quality, modes=modes)
+    monkeypatch.setattr(books, "time", lambda: redis.now)
+    eth = "ETH-USDT-SWAP"
+    await redis.set(
+        SYMBOLS_KEY,
+        json.dumps(dict(symbols=[BTC, eth], updated_at=0)),
+        ex=300,
+    )
+    database.failed = True
+    await symbols.refresh()
+    assert symbols.symbols == {BTC, eth}
+    assert not modes.ready
+    assert symbols.sampled_symbols() == set()
+    assert not books.books_can_sweep(modes, symbols)
+    quality.watch.assert_not_called()
+    quality.retain_symbols.assert_called_with(set())
+
+    database.failed = False
+    opened = datetime.now(timezone.utc) - timedelta(minutes=1)
+    database.rows = [
+        dict(symbol=BTC, mode="candles_only", valid_from=opened, valid_to=None)
+    ]
+    await symbols.refresh()
+    assert symbols.sampled_symbols() == {eth}
+    assert books.books_can_sweep(modes, symbols)
+    quality.watch.assert_called_with("orderbook", eth)
+
+    database.failed = True
+    await symbols.refresh()
+    assert modes.ready and symbols.sampled_symbols() == {eth}
+
+    database.failed = False
+    database.rows = []
+    await symbols.refresh()
+    assert symbols.sampled_symbols() == {BTC, eth}
+    quality.watch.assert_any_call("orderbook", BTC)
 
 
 @pytest.mark.parametrize(
