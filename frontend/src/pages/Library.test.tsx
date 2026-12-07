@@ -347,6 +347,7 @@ it('keeps a running delta through gaps and names each judgement', () => {
   expect(judgementText({ analysis_status: 'completed', driver: 'market_beta' })).toBe('跟随大盘');
   expect(judgementText({ analysis_status: 'completed', driver: 'unclear' })).toBe('无法判断');
   expect(judgementText({ analysis_status: 'none' })).toBe('—');
+  expect(judgementText({ analysis_status: 'unknown', driver: 'leverage' })).toBe('—');
   expect(analysisMeta({ model: 'deepseek-v4-pro', prompt_version: 'case-v1', created_at: '2026-12-05T15:12:00Z', duration_ms: 9000 })).toBe('deepseek-v4-pro · 提示词 case-v1 · 生成于 12-05 15:12 · 用时 9 秒');
   expect(analysisMeta({ model: 'deepseek-v4-pro', prompt_version: 'case-v1', created_at: '2026-12-05T15:12:00Z', duration_ms: 9000 }, true)).toBe('deepseek-v4-pro · case-v1 · 12-05 15:12');
   expect(evidenceText(sampleDigest, 'btc.rise.price')).toBe('上涨 · BTC -6.10%');

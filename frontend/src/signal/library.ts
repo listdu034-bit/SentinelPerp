@@ -56,7 +56,7 @@ export interface LibraryCase extends CaseFields, Points {
   summary: Summary;
   created_at: string;
   updated_at: string;
-  analysis_status?: 'none' | 'pending' | 'running' | 'completed' | 'failed' | 'stale' | null;
+  analysis_status?: 'none' | 'pending' | 'running' | 'completed' | 'failed' | 'stale' | 'unknown' | null;
   driver?: string | null;
   rule_tags?: string[];
 }
@@ -275,6 +275,7 @@ export function judgementText(item: { analysis_status?: string | null; driver?: 
   if (status === 'stale') return '已过期';
   if (status === 'pending' || status === 'running') return '生成中…';
   if (status === 'failed') return '失败';
+  if (status === 'unknown') return '—';
   if (status === 'completed') return driverLabels[item.driver ?? ''] ?? '—';
   return '—';
 }

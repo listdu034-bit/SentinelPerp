@@ -305,6 +305,10 @@ const libraryDigest = {
     context: { btc: 90500 + nth * 100, eth: 3020 + nth * 20 },
   })),
 };
+const libraryNarrativeSummary = '这一轮 BLUR 先在起涨前保持平静，随后价格独立于 BTC 上涨，持仓在上涨段明显放大，说明新开仓是主要动力。回落时多头集中离场，主动卖盘一起增多，资金费没有被推到极端。这次更像杠杆推动的一轮，而不是单纯跟随大盘。阶段对比里可以看到上涨段的持仓和价格一起走高，回落段则对应多头离场。这里只说明这一次已经结束的周期，不把单个案例当成之后的规律。回落之后价格没有再创新高。资金费全程没有脱离观察到的区间。只把这一次已经结束的那个周期讲完而已。';
+if (libraryNarrativeSummary.length !== 220) {
+  throw new Error(`library analysis summary is ${libraryNarrativeSummary.length}, expected 220`);
+}
 const libraryAnalysis = {
   fingerprint: libraryFingerprint,
   configured: true,
@@ -324,7 +328,7 @@ const libraryAnalysis = {
     cached: false,
     stale: false,
     result: {
-      summary: 'BTC 同期下跌，BLUR 独立上涨。',
+      summary: libraryNarrativeSummary,
       driver: 'leverage',
       driver_evidence: ['rise.oi'],
       phases: { pre: '起涨前没有提前建仓。', rise: '新开仓是主要动力。', fall: '多头集中离场。' },
