@@ -228,7 +228,8 @@ def test_randomized_sliding_matches_brute_force_with_ties_gaps_and_statuses():
             assert getattr(output, VALUE) is None
 
 
-def test_funding_status_does_not_change_endpoint_openapi_enum():
+def test_funding_openapi_enum_adds_only_not_collected():
+    """NOT_COLLECTED is the only addition to these OpenAPI status enums."""
     from backend.features.rolling import RollingFeature
 
     properties = RollingFeature.model_json_schema()["properties"]
@@ -244,6 +245,7 @@ def test_funding_status_does_not_change_endpoint_openapi_enum():
         "ENDPOINT_INVALID",
         "INSUFFICIENT_HISTORY",
         "VALID",
+        "NOT_COLLECTED",
     }
     assert choices("oi_change_pct_24h_status") == {
         "VALID",
@@ -251,4 +253,5 @@ def test_funding_status_does_not_change_endpoint_openapi_enum():
         "ENDPOINT_STALE",
         "ENDPOINT_INVALID",
         "ZERO_BASE",
+        "NOT_COLLECTED",
     }

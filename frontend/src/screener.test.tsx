@@ -125,6 +125,18 @@ it.each([
   } finally { view.unmount(); cleanup(); }
 }, 15000);
 
+it('labels uncollected funding percentile and rolling statuses as neutral 未采集', () => {
+  const cases = [
+    fundingMetric,
+    metrics('1h').find(metric => metric.id === 'oi')!,
+    metrics('1h').find(metric => metric.id === 'volume')!,
+    metrics('24h').find(metric => metric.id === 'acceleration')!,
+  ];
+  for (const metric of cases) {
+    expect(cellState({ symbol: 'A', time: '', is_final: true, [metric.key]: null, [metric.status]: 'NOT_COLLECTED' }, metric)).toEqual({ text: '未采集', reason: '参考币不采集成交', tone: 'muted' });
+  }
+});
+
 it.each(['24h', '72h'] as const)('exposes group metric contracts and reliable states for %s', window => {
   const fields = metrics(window);
   expect(fields).toHaveLength(9);
