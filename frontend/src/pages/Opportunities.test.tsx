@@ -224,6 +224,9 @@ it('expands a phone card and reveals ranks 13 to 30', async () => {
   mount();
   expect(await screen.findByRole('button', { name: '显示第 13–30 名' })).toBeTruthy();
   expect(document.querySelectorAll('.op-card')).toHaveLength(12);
+  const amplitude = within(document.querySelector('.op-card') as HTMLElement).getByText(/振幅/);
+  expect(amplitude.className).toContain('op-muted');
+  expect(amplitude.className.includes('op-up')).toBe(false);
   expect(screen.queryByRole('button', { name: /S12/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /LAB/ }));
   const phoneChart = await screen.findByRole('img', { name: /LAB-USDT-SWAP 过去 48 小时走势/ });

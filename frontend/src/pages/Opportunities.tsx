@@ -310,7 +310,7 @@ function PhoneCards({ rows, kind, bands, base, selected, onSelect, showRest, onS
         <button type="button" className="op-card-button" aria-expanded={open} onClick={() => onSelect(row.symbol)}>
           <span className="op-rank">{row.rank}</span>
           <span className="op-contract"><b>{contractBase(row.symbol)}</b><small>-USDT-SWAP</small>{row.mover && <span className="op-mover"><i aria-hidden="true" />异动 {moverDay(row.mover.opened_at)}</span>}</span>
-          <span className="op-card-side"><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={72} height={22} /><span className={row.r24 != null && row.r24 < 0 ? 'op-down' : 'op-up'}>{signedPct(row.r24)} · 振幅 {amplitude(row.range24)}</span></span>
+          <span className="op-card-side"><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={72} height={22} /><span><span className={row.r24 == null ? 'op-muted' : row.r24 < 0 ? 'op-down' : 'op-up'}>{signedPct(row.r24)}</span><span className="op-muted"> · 振幅 {amplitude(row.range24)}</span></span></span>
           <Chips items={row.contributions} limit={2} />
         </button>
         {open && <DetailBody kind={kind} row={row} query={query} phone />}
