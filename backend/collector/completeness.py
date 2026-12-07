@@ -15,7 +15,7 @@ from backend.collector.minute_attempts import MinuteAttempts
 from backend.config.settings import Settings
 from backend.features.invalidation import invalidate
 from backend.storage.collection_floors import CollectionFloors
-from backend.storage.collection_modes import reference
+from backend.storage.collection_modes import active_symbols, reference
 from backend.storage.models import (
     Candle,
     MarkIndexPrice,
@@ -155,9 +155,15 @@ class Completeness:
         )
         events = []
         issues = []
+        quiet = {
+            row["symbol"]
+            for row in active_symbols(
+                self.collection_modes, sample, mode="candles_only"
+            )
+        }
         for row in marks:
             symbol = row["instId"]
-            if symbol not in self.symbols():
+            if symbol not in self.symbols() or symbol in quiet:
                 continue
             index = indexes.get(symbol.removesuffix("-SWAP"))
             try:

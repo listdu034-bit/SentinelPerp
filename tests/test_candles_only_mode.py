@@ -12,11 +12,14 @@ from test_m2 import NOW, SYMBOL
 from test_reference_symbols import ModesDB
 
 from backend.collector import cryptofeed_wrapper as feeds
+from backend.collector.completeness import Completeness
 from backend.collector.long_short import LongShortCollector
 from backend.collector.mark_index_candles import (
     MarkIndexCandleCollector,
     candles_only_slots,
 )
+from backend.collector.quality_monitor import QualityMonitor
+from backend.features.integrity import CHECKS
 from backend.storage.collection_modes import (
     active_symbols,
     candles_only,
@@ -354,3 +357,134 @@ async def test_mark_index_and_long_short_skip_candles_only_history(monkeypatch):
     ratios.database = Recording()
     await ratios.persist([kept])
     assert entered
+
+
+def _quality():
+    settings = SimpleNamespace(
+        trade_max_latency_ms=1,
+        out_of_order_tolerance_ms=10**9,
+        trade_stale_seconds=10**9,
+        trade_id_gap_detection=False,
+        orderbook_rest_enabled=True,
+        quality_issue_min_interval_seconds=0,
+        quality_cache_seconds=3600,
+    )
+    monitor = QualityMonitor(settings, SimpleNamespace(), SimpleNamespace())
+    monitor.issue = AsyncMock()
+    return monitor
+
+
+async def test_quality_ignores_sources_candles_only_does_not_collect():
+    monitor = _quality()
+    start = NOW.replace(second=0, microsecond=0)
+    monitor.set_collection_modes(
+        [
+            dict(
+                symbol=SYMBOL,
+                mode="candles_only",
+                valid_from=start,
+                valid_to=None,
+            )
+        ],
+        start,
+    )
+    event = SimpleNamespace(
+        symbol=SYMBOL,
+        time=start,
+        receipt_timestamp=start + timedelta(seconds=30),
+        book_timestamp=None,
+    )
+    await monitor.check("orderbook", event)
+    await monitor.check("funding", event)
+    await monitor.check("liquidation", event)
+    await monitor.check("mark_index", event)
+    monitor.issue.assert_not_awaited()
+    monitor.last_received[("orderbook", SYMBOL)] = start.timestamp() - 600
+    await monitor.check_silence(start.timestamp())
+    monitor.issue.assert_not_awaited()
+    candle = SimpleNamespace(
+        symbol=SYMBOL,
+        time=start,
+        receipt_timestamp=start,
+        book_timestamp=None,
+    )
+    await monitor.check("candle", candle)
+    monitor.issue.assert_not_awaited()
+    assert monitor.metrics[SYMBOL]["received"] == 1
+    monitor.set_collection_modes([], start + timedelta(minutes=1))
+    assert ("orderbook", SYMBOL) not in monitor.last_received
+    assert SYMBOL not in monitor.candles_only_now
+
+
+async def test_quality_still_checks_the_reference_minute_before_candles_only():
+    monitor = _quality()
+    start = NOW.replace(second=0, microsecond=0)
+    boundary = start + timedelta(minutes=5)
+    monitor.set_collection_modes(
+        [
+            dict(
+                symbol=SYMBOL,
+                mode="reference",
+                valid_from=start,
+                valid_to=boundary,
+            ),
+            dict(
+                symbol=SYMBOL,
+                mode="candles_only",
+                valid_from=boundary,
+                valid_to=None,
+            ),
+        ],
+        start,
+    )
+    event = SimpleNamespace(
+        symbol=SYMBOL,
+        time=start,
+        receipt_timestamp=start + timedelta(seconds=30),
+        book_timestamp=None,
+    )
+    await monitor.check("orderbook", event)
+    monitor.issue.assert_awaited()
+    assert monitor.issue.await_args.args[2] == "latency"
+
+
+async def test_price_poll_skips_candles_only_and_resumes():
+    database = SimpleNamespace(insert_batch=AsyncMock())
+    rest = SimpleNamespace(get=AsyncMock())
+    quality = SimpleNamespace(issue=AsyncMock())
+    eth = "ETH-USDT-SWAP"
+    worker = Completeness(database, rest, quality, lambda: {SYMBOL, eth})
+    sample = NOW.replace(second=0, microsecond=0)
+    worker.collection_modes = [
+        dict(symbol=SYMBOL, mode="candles_only", valid_from=sample, valid_to=None)
+    ]
+    ts = str(int(sample.timestamp() * 1000))
+    pages = [
+        [
+            {"instId": SYMBOL, "markPx": "102", "ts": ts},
+            {"instId": eth, "markPx": "102", "ts": ts},
+        ],
+        [
+            {"instId": "BTC-USDT", "idxPx": "100", "ts": ts},
+            {"instId": "ETH-USDT", "idxPx": "100", "ts": ts},
+        ],
+    ]
+    rest.get.side_effect = [list(pages[0]), list(pages[1])]
+    await worker.poll_prices(sample)
+    stored = database.insert_batch.await_args.args[0]
+    assert [event.symbol for event in stored] == [eth]
+    assert quality.issue.await_count == 1
+    assert quality.issue.await_args.args[:2] == ("mark_index", eth)
+    worker.collection_modes = []
+    rest.get.side_effect = [list(pages[0]), list(pages[1])]
+    await worker.poll_prices(sample)
+    stored = database.insert_batch.await_args.args[0]
+    assert {event.symbol for event in stored} == {SYMBOL, eth}
+
+
+def test_integrity_trade_checks_skip_every_collection_mode():
+    for name in ("trade_gap_unrepaired", "trade_volume_over"):
+        sql = CHECKS[name]
+        assert "collection_modes" in sql
+        assert "candles_only" not in sql
+    assert "collection_modes" not in CHECKS["missing_candles"]

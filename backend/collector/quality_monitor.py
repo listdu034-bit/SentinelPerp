@@ -8,12 +8,24 @@ from time import monotonic
 import structlog
 
 from backend.config.settings import Settings
-from backend.storage.collection_modes import index_by_symbol, reference
+from backend.storage.collection_modes import (
+    active_symbols,
+    candles_only,
+    index_by_symbol,
+    reference,
+)
 from backend.storage.models import MarketEvent, QualityLog, Trade
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
 
 log = structlog.get_logger(__name__)
+QUIET_KINDS = (
+    "orderbook",
+    "funding",
+    "open_interest",
+    "liquidation",
+    "mark_index",
+)
 
 
 class QualityMonitor:
@@ -33,6 +45,7 @@ class QualityMonitor:
         self.log = log.bind(process=process) if process else log
         self.collection_modes = []
         self.reference_now = set()
+        self.candles_only_now = set()
         self.last_event: dict[tuple[str, str], float] = {}
         self.last_received: dict[tuple[str, str], float] = {}
         self.trade_ids: dict[str, int] = {}
@@ -64,7 +77,19 @@ class QualityMonitor:
             self.stale_reported.discard(key)
             if watch_trades and symbol not in active:
                 self.last_received[key] = now.timestamp()
+        candles = {
+            row["symbol"] for row in active_symbols(rows, now, mode="candles_only")
+        }
+        # Drop silence for sources this mode does not collect. watch() re-arms
+        # them on the way back; do not start a fresh silence clock here.
+        for symbol in self.candles_only_now ^ candles:
+            for kind in QUIET_KINDS:
+                key = kind, symbol
+                self.last_event.pop(key, None)
+                self.stale_reported.discard(key)
+                self.last_received.pop(key, None)
         self.reference_now = active
+        self.candles_only_now = candles
 
     def watch(self, kind: str, symbol: str) -> None:
         """Monitor a source even before its first event."""
@@ -130,6 +155,10 @@ class QualityMonitor:
         """Check latency, ordering, staleness and numeric trade-ID gaps."""
         symbol = event.symbol
         if kind == "trade" and reference(self._reference_intervals, symbol, event.time):
+            return
+        if kind != "candle" and candles_only(
+            self._reference_intervals, symbol, event.time
+        ):
             return
         key = kind, symbol
         source = getattr(event, "book_timestamp", None)
@@ -200,6 +229,10 @@ class QualityMonitor:
                 symbol,
                 datetime.fromtimestamp(now, timezone.utc),
             ):
+                continue
+            # The 60s lead is already in candles_only_now, so the last minute
+            # before a candles_only interval does not raise a silence alert.
+            if kind != "candle" and symbol in self.candles_only_now:
                 continue
             if kind not in ("trade", "orderbook"):
                 continue
