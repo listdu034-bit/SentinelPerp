@@ -865,6 +865,21 @@ try {
           await page.screenshot({ path: shot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
         }
+        if (width === 1440) {
+          await page.clock.setFixedTime(new Date(profile.now));
+          evidence.stage = 'opportunities-move';
+          await page.goto(origin + '/opportunities?kind=move', { waitUntil: 'domcontentloaded' });
+          await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
+          await page.getByRole('img', { name: /过去 48 小时/ }).waitFor();
+          await paint(page);
+          if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate opportunities heading');
+          if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on the move ranking');
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunities move horizontal overflow');
+          if (await page.locator('.op-table').count() !== 1) throw new Error('Desktop move ranking should show the table');
+          const moveShot = `${screenshotDir}/opportunities-move-1440.png`;
+          await page.screenshot({ path: moveShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'opportunities', width, scenario: 'move', screenshot: moveShot });
+        }
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';
