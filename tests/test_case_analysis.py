@@ -292,7 +292,7 @@ def only_row(pool):
 def test_prompts_state_length_limits_and_the_exact_symbol():
     for prompt in (analysis.PROMPT, analysis.DEEPSEEK_PROMPT):
         text = prompt.format_messages(digest="ALLO-USDT-SWAP")[0].content
-        assert "summary 不超过 160 字，尽量不超过 120 字。" in text
+        assert "summary 不超过 220 字，尽量不超过 120 字。" in text
         assert "各不超过 400 字，尽量不超过 250 字。" in text
         assert "text 不超过 160 字，signals 不超过 5 条。" in text
         assert "data_gaps 不超过 6 条。" in text
@@ -320,12 +320,13 @@ def test_case_v1_row_stays_readable():
 
 def test_schema_rejects_unknown_driver_length_and_extra_fields():
     analysis.CaseNarrative.model_validate(narrative())
+    analysis.CaseNarrative.model_validate(narrative(summary="长" * 200))
     with pytest.raises(ValidationError):
         analysis.CaseNarrative.model_validate(narrative(driver="momentum"))
     with pytest.raises(ValidationError):
         analysis.CaseNarrative.model_validate(narrative(summary=""))
     with pytest.raises(ValidationError):
-        analysis.CaseNarrative.model_validate(narrative(summary="长" * 161))
+        analysis.CaseNarrative.model_validate(narrative(summary="长" * 221))
     with pytest.raises(ValidationError):
         analysis.CaseNarrative.model_validate(narrative(extra=True))
     with pytest.raises(ValidationError):
@@ -373,22 +374,22 @@ def test_parse_splits_invalid_json_fenced_json_and_schema_length():
     assert analysis.parse_narrative(fenced).summary == narrative()["summary"]
     single = "```json " + json.dumps(narrative()) + " ```"
     assert analysis.parse_narrative(single).driver == "leverage"
-    raw = json.dumps(narrative(summary="字" * 163), ensure_ascii=False)
+    raw = json.dumps(narrative(summary="字" * 221), ensure_ascii=False)
     with pytest.raises(ValidationError) as caught:
         analysis.parse_narrative(raw)
     assert analysis._kind(caught.value) == "schema"
     assert (
         analysis.retry_text(caught.value)
-        == "summary 为 163 字，超过上限 160 字，请缩短"
+        == "summary 为 221 字，超过上限 220 字，请缩短"
     )
     both = narrative(
-        summary="字" * 163,
+        summary="字" * 221,
         signals=[{"text": "多" * 161, "evidence": ["rise.price"]}],
     )
     with pytest.raises(ValidationError) as many:
         analysis.CaseNarrative.model_validate(both)
     text = analysis.retry_text(many.value)
-    assert "summary 为 163 字，超过上限 160 字，请缩短" in text
+    assert "summary 为 221 字，超过上限 220 字，请缩短" in text
     assert "signals.0.text 为 161 字，超过上限 160 字，请缩短" in text
     assert analysis.failure_fields(many.value) == ["summary", "signals.0.text"]
 
@@ -515,6 +516,7 @@ async def test_claude_tool_input_is_returned_unvalidated(monkeypatch):
     def respond(request):
         body = json.loads(request.content)
         assert body["tool_choice"] == {"type": "tool", "name": "case_narrative"}
+        assert "summary 不超过 220 字，尽量不超过 120 字。" in body["system"]
         assert "不超过 160 字" in body["system"]
         return httpx.Response(
             200,
@@ -703,7 +705,7 @@ async def test_schema_and_json_errors_retry_then_fail(output, kind, caplog):
 
 
 async def test_long_summary_retries_with_the_limit_then_succeeds(caplog):
-    long = json.dumps(narrative(summary="字" * 163), ensure_ascii=False)
+    long = json.dumps(narrative(summary="字" * 221), ensure_ascii=False)
     good = "```json\n" + json.dumps(narrative(), ensure_ascii=False) + "\n```"
     pool = MemoryPool()
     gen = AsyncMock(side_effect=[long, good])
@@ -713,7 +715,7 @@ async def test_long_summary_retries_with_the_limit_then_succeeds(caplog):
     assert gen.await_count == 2
     first, second = (call.args[1] for call in gen.await_args_list)
     assert "retry_error" not in first
-    assert second["retry_error"] == "summary 为 163 字，超过上限 160 字，请缩短"
+    assert second["retry_error"] == "summary 为 221 字，超过上限 220 字，请缩短"
     assert only_row(pool)["status"] == "completed"
     assert "fields=summary" in caplog.text
     assert "error_kind=schema" in caplog.text
@@ -725,7 +727,7 @@ async def test_long_summary_retries_with_the_limit_then_succeeds(caplog):
     await drain(owner)
     failed = only_row(pool)
     assert failed["error_kind"] == "schema"
-    assert failed["error"] == "summary 为 163 字，超过上限 160 字，请缩短"
+    assert failed["error"] == "summary 为 221 字，超过上限 220 字，请缩短"
     assert "case_analysis_failed" in caplog.text
     assert "fields=summary" in caplog.text
     await owner.close()

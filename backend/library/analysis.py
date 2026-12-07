@@ -35,6 +35,7 @@ PROMPT_VERSION = "case-v2"
 TABLE = "library_case_analyses"
 MetricId = Annotated[str, StringConstraints(min_length=1, max_length=80)]
 Text160 = Annotated[str, StringConstraints(min_length=1, max_length=160)]
+Text220 = Annotated[str, StringConstraints(min_length=1, max_length=220)]
 Text400 = Annotated[str, StringConstraints(min_length=1, max_length=400)]
 Gap = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 ERROR_TEXT = {
@@ -55,7 +56,7 @@ SYSTEM = (
     "taker_buying 主动买盘推动，market_beta 跟随大盘，unclear 无法判断。"
     "phases 分别写起涨前、上涨、回落。signals 写起涨前与启动时还能看到的迹象。"
     "数据缺口只写输入里确实缺失的部分。请使用简体中文。"
-    "summary 不超过 160 字，尽量不超过 120 字。"
+    "summary 不超过 220 字，尽量不超过 120 字。"
     "phases 的 pre、rise、fall 各不超过 400 字，尽量不超过 250 字。"
     "每条 signal 的 text 不超过 160 字，signals 不超过 5 条。"
     "data_gaps 不超过 6 条。"
@@ -176,7 +177,7 @@ class Phases(StrictModel):
 
 
 class CaseNarrative(StrictModel):
-    summary: Text160
+    summary: Text220
     driver: Literal[
         "leverage",
         "short_squeeze",
