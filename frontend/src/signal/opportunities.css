@@ -100,8 +100,8 @@
 .op-skeleton { display: grid; gap: 10px; padding: 16px; }
 .op-skeleton i { display: block; height: 14px; border-radius: 6px; background: var(--sg-raised, var(--sg-line)); }
 .op-cards { display: flex; flex-direction: column; gap: 10px; }
-.op-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-.op-card-button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 10px; width: 100%; border: 0; background: none; padding: 0; color: inherit; text-align: left; cursor: pointer; align-items: start; }
+.op-card { min-width: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.op-card-button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 10px; width: 100%; min-width: 0; border: 0; background: none; padding: 0; color: inherit; text-align: left; cursor: pointer; align-items: start; }
 .op-summary { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .op-summary button { min-height: 44px; border: 0; background: none; padding: 0; color: var(--sg-accent); font-size: 12px; cursor: pointer; }
 .op-panel { padding: 14px 16px; min-width: 0; overflow-x: auto; }
@@ -114,10 +114,14 @@
 .op-phone .op-controls, .op-phone .op-segment, .op-phone .op-step { width: 100%; }
 .op-phone .op-segment { display: grid; grid-template-columns: 1fr 1fr; }
 .op-phone .op-segment button, .op-phone .op-step button, .op-phone .op-card-button, .op-phone .op-more, .op-phone .op-detail-links a { min-height: 44px; }
-.op-phone .op-rank-block .op-heat i { width: 12px; flex: none; height: 14px; }
+.op-phone .op-rank-block .op-heat { width: 100%; min-width: 0; }
+.op-phone .op-rank-block .op-heat i { flex: 1 1 0; width: auto; min-width: 0; max-width: 14px; height: 14px; }
+.op-phone .op-band-line { flex-wrap: wrap; min-width: 0; }
+.op-phone .op-footer span { min-width: 0; }
 .op-phone .op-step { justify-content: space-between; }
 .op-phone .op-step button { width: 44px; height: 44px; }
 .op-phone .op-tiles { grid-template-columns: 1fr 1fr; }
+.op-phone .op-chips, .op-phone .op-chip { max-width: 100%; }
 .op-phone .op-look { grid-template-columns: 1fr; }
 .op-phone .op-detail { position: static; width: auto; max-height: none; padding: 4px 0 0; }
 .op-phone .op-reason { grid-template-columns: minmax(0, 1fr) 64px; }

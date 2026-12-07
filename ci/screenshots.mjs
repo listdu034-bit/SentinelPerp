@@ -67,6 +67,108 @@ const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
   ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
   : [null, null, [], null];
 const opportunityModel = await load('opportunity-model');
+const oppHour = '2026-11-09T11:00:00Z';
+const oppPrev = '2026-11-09T10:00:00Z';
+const oppOld = '2026-11-08T11:00:00Z';
+const oppNames = ['WOO', 'LAB', 'AKE', 'JELLYJELLY', 'RIVER', 'CASHCAT', 'MET', 'BLUR', 'MEME', 'NES', 'STRK', 'CNPY', 'DOGE', 'WIF', 'PEPE'];
+const oppCloses = seed => Array.from({ length: 24 }, (_, index) => 1 + Math.sin((index + seed) / 3) * 0.08 + index * 0.004);
+const oppRanks = seed => Array.from({ length: 24 }, (_, index) => (index % 7 === 0 ? null : ((index * 3 + seed) % 40) + 1));
+const oppBand = (id, upFirst, up20, down20, either, count) => ({
+  band: id, count, up20, down20, up_first: upFirst, median_max_up: 0.074, median_max_down: -0.087, either20: either,
+});
+function oppRanking(kind, hour, limit) {
+  const resolved = hour || oppHour;
+  const rows = oppNames.map((name, index) => ({
+    rank: index + 1,
+    symbol: `${name}-USDT-SWAP`,
+    score: 2 - index * 0.05,
+    other_rank: 15 + index,
+    r24: index === 8 ? -0.267 : 0.195,
+    range24: 0.46 - index * 0.01,
+    closes: oppCloses(index),
+    rank_hist: oppRanks(index),
+    contributions: [
+      { feature: 'range24', rank: 0.99, weight_times_value: 1.2, value: 0.46 },
+      { feature: '|vratio24_7d|', rank: 0.99, weight_times_value: 0.8, value: 51.6 },
+      { feature: 'dist_low72', rank: 0.9, weight_times_value: 0.3, value: 0.39 },
+    ],
+    mover: index < 2 ? { id: index + 1, opened_at: '2026-11-08T20:49:00Z', status: index ? 'rising' : 'ended' } : null,
+  }));
+  return {
+    hour: resolved,
+    prev_hour: resolved === oppOld ? '2026-11-08T10:00:00Z' : oppPrev,
+    next_hour: resolved === oppOld ? oppHour : null,
+    model: {
+      version: kind === 'move' ? 'move-v1-202612060600' : 'up-v1-202612060600',
+      kind,
+      trained_from: '2026-11-07T00:00:00Z',
+      trained_until: '2026-12-06T00:00:00Z',
+      fold_start: '2026-11-21T00:00:00Z',
+      fold_end: '2026-12-05T00:00:00Z',
+    },
+    next_score_at: '2026-11-09T13:13:30Z',
+    ranked: 280,
+    already_moving: ['AZTEC-USDT-SWAP', 'ESP-USDT-SWAP', 'JCT-USDT-SWAP', 'MUBARAK-USDT-SWAP', 'RAVE-USDT-SWAP', 'ZETA-USDT-SWAP'],
+    bands: [
+      oppBand('1-3', 0.145, 0.176, 0.134, kind === 'move' ? 0.44 : null, 40),
+      oppBand('4-10', 0.09, 0.12, 0.11, kind === 'move' ? 0.3 : null, 70),
+      oppBand('11-30', 0.04, 0.06, 0.08, kind === 'move' ? 0.2 : null, 200),
+      oppBand('31+', 0.02, 0.03, 0.05, kind === 'move' ? 0.12 : null, 800),
+    ],
+    base: oppBand(null, 0.021, 0.04, 0.03, kind === 'move' ? 0.08 : null, 4000),
+    rows: limit === 'all' ? rows : rows.filter(row => row.rank <= 30),
+  };
+}
+function oppSymbol(kind, symbol, hour) {
+  const resolved = hour || oppHour;
+  const scored = Date.parse(resolved);
+  const bars = Array.from({ length: 48 }, (_, index) => {
+    const close = 0.008 + Math.sin(index / 6) * 0.0004;
+    return { hour: new Date(scored - (47 - index) * 3600000).toISOString(), close, high: close * 1.01, low: close * 0.99 };
+  });
+  if (resolved === oppOld) {
+    for (let step = 1; step <= 12; step += 1) {
+      const close = 0.00829 * (1 + step * 0.012);
+      bars.push({ hour: new Date(scored + step * 3600000).toISOString(), close, high: close * 1.01, low: close * 0.99 });
+    }
+  }
+  const ranking = oppRanking(kind, resolved, '30');
+  return {
+    symbol, hour: resolved, rank: 1, other_rank: 15, score: 1.4,
+    contributions: ranking.rows[0].contributions,
+    band: ranking.bands[0],
+    base: ranking.base,
+    rank_hist: { up: oppRanks(1), move: oppRanks(4) },
+    movers: [{ id: 1, opened_at: '2026-11-08T20:49:00Z', status: 'ended' }],
+    bars,
+    outcome: resolved === oppOld ? { max_up: 0.195, max_down: -0.087, up20: true, down20: false, up_first: true, filled_at: new Date(scored + 25 * 3600000).toISOString() } : null,
+  };
+}
+function oppLookback(old) {
+  return {
+    hour: old ? oppOld : '2026-11-08T11:00:00Z',
+    prev_hour: '2026-11-08T10:00:00Z',
+    next_hour: old ? oppHour : '2026-11-08T12:00:00Z',
+    rows: oppNames.slice(0, 10).map((name, index) => ({
+      rank: index + 1,
+      symbol: `${name}-USDT-SWAP`,
+      max_up: old ? 0.21 : null,
+      max_down: old ? -0.06 : null,
+      up20: old ? index < 4 : null,
+      down20: old ? false : null,
+      up_first: old ? index < 4 : null,
+      change_24h: old ? 0.08 : null,
+      hit: old ? index < 4 : null,
+      pending: !old,
+    })),
+    movers: [
+      { id: 9, symbol: 'WOO-USDT-SWAP', opened_at: '2026-11-08T20:49:00Z', status: 'ended', best_rank: 4, lead_hours: 6 },
+      { id: 10, symbol: 'LAB-USDT-SWAP', opened_at: '2026-11-08T18:00:00Z', status: 'rising', best_rank: 18, lead_hours: 3 },
+      { id: 11, symbol: 'MEME-USDT-SWAP', opened_at: '2026-11-07T12:00:00Z', status: 'ended', best_rank: null, lead_hours: null },
+    ],
+    counts: { total: 41, best_le_10: 11, best_11_30: 14, worse_or_never: 16 },
+  };
+}
 const [analysisBlur, analysisAztec, analysisExplanation] = await Promise.all([load('analysis-blur'), load('analysis-aztec'), load('analysis-explanation')]);
 const librarySymbol = 'BLUR-USDT-SWAP';
 const libraryEnd = '2026-11-19T07:45:00Z';
@@ -439,6 +541,18 @@ try {
           const days = Number(url.searchParams.get('days') || opportunityModel.live.days);
           return reply({ ...opportunityModel.live, days });
         }
+        if (path === '/api/opportunity-model/ranking') {
+          return reply(oppRanking(url.searchParams.get('kind') || 'up', url.searchParams.get('hour'), url.searchParams.get('limit') || '30'));
+        }
+        if (path.startsWith('/api/opportunity-model/symbols/')) {
+          const symbol = decodeURIComponent(path.split('/').pop());
+          return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour')));
+        }
+        if (path === '/api/opportunity-model/lookback') {
+          const refererHour = new URL(request.headers().referer || origin).searchParams.get('hour');
+          const hour = url.searchParams.get('hour') || refererHour;
+          return reply(oppLookback(hour === oppOld));
+        }
         if (path === '/api/v1/quality/logs') {
           const params = url.searchParams;
           const filtered = qualityLogs.filter(row =>
@@ -731,6 +845,26 @@ try {
         const waitingShot = `${screenshotDir}/opportunity-model-waiting-${width}.png`;
         await page.screenshot({ path: waitingShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'opportunity-model', width, scenario: 'waiting', screenshot: waitingShot });
+        await page.clock.setFixedTime(new Date(profile.now));
+        for (const [scenario, path, ready] of [
+          ['live', '/opportunities', /WOO-USDT-SWAP 过去 48 小时/],
+          ['outcome', `/opportunities?hour=${encodeURIComponent(oppOld)}`, '最大涨 +19.5%'],
+        ]) {
+          evidence.stage = `opportunities-${scenario}`;
+          await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+          await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
+          if (ready instanceof RegExp) await page.getByRole('img', { name: ready }).waitFor();
+          else await page.getByText(ready, { exact: false }).first().waitFor();
+          await paint(page);
+          if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate opportunities heading');
+          if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on opportunities');
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error(`Opportunities ${scenario} horizontal overflow`);
+          if (width === 390 && scenario === 'live' && await page.locator('.op-card').count() !== 12) throw new Error('Phone opportunities should show 12 cards before the rest');
+          if (width === 1440 && await page.locator('.op-table').count() !== 1) throw new Error('Desktop opportunities should show the ranking table');
+          const shot = `${screenshotDir}/opportunities-${scenario}-${width}.png`;
+          await page.screenshot({ path: shot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
+        }
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

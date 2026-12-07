@@ -42,6 +42,12 @@ it('leaves the opportunity model title to the page', () => {
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
   expect(screen.getByRole('link', {name:'回测'}).getAttribute('aria-current')).toBe('page');
 });
+it('leaves the opportunities title to the page', () => {
+  show('/opportunities', <h1>机会</h1>);
+  expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('机会');
+  expect(screen.getByRole('link', {name:'机会'}).getAttribute('aria-current')).toBe('page');
+});
 it('activates the contract link and leaves titles owned by the market and screener pages', () => {
   const view = show('/markets/ETH-USDT-SWAP', <h1>ETH-USDT-SWAP</h1>);
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
