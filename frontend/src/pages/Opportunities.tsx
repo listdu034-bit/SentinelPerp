@@ -227,7 +227,7 @@ function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit }
   const other = otherKindLabel(kind);
   return <div className="op-scroll"><table className="op-table">
     <thead><tr>
-      <th className="op-num">#</th><th>合约</th><th className="op-num">24h</th><th className="op-num">振幅</th><th>主要理由</th><th>24h 走势</th><th>近 24 时排名</th><th>{other}</th><th>分析</th>
+      <th className="op-num">#</th><th>合约</th><th className="op-num">24h</th><th className="op-num">振幅</th><th className="op-why">主要理由</th><th className="op-spark">24h 走势</th><th className="op-ranks">近 24 时排名</th><th>{other}</th><th>分析</th>
     </tr></thead>
     <tbody>{groups.map(group => <Group key={group.id} group={group} kind={kind} bands={bands} base={base} selected={selected} onSelect={onSelect} chipLimit={chipLimit} other={other} />)}</tbody>
   </table></div>;
@@ -240,14 +240,16 @@ function Group({ group, kind, bands, base, selected, onSelect, chipLimit, other 
     <tr className="op-band"><th colSpan={9}><span className="op-band-line"><span>{bandLabel(group.id)}</span><BandLine kind={kind} band={findBand(bands, group.id)} base={base} phone={false} /></span></th></tr>
     {group.rows.map(row => {
       const picked = row.symbol === selected;
-      return <tr key={row.symbol} className={picked ? 'op-pick is-selected' : 'op-pick'} aria-label={`${row.rank} ${row.symbol}`} aria-selected={picked} tabIndex={0} onClick={() => onSelect(row.symbol)} onKeyDown={event => rowSelect(event, () => onSelect(row.symbol))}>
+      const reasons = topReasons(row.contributions, chipLimit);
+      const hiddenReason = reasons.length >= 3 ? reasons[2].text : undefined;
+      return <tr key={row.symbol} className={picked ? 'op-pick is-selected' : 'op-pick'} aria-label={`${row.rank} ${row.symbol}`} title={hiddenReason} aria-selected={picked} tabIndex={0} onClick={() => onSelect(row.symbol)} onKeyDown={event => rowSelect(event, () => onSelect(row.symbol))}>
         <td className="op-num">{row.rank}</td>
         <td><span className="op-contract"><Link to={`/markets/${row.symbol}`} onClick={event => event.stopPropagation()}><b>{contractBase(row.symbol)}</b><small>-USDT-SWAP</small></Link>{row.mover && <Link className="op-mover" to="/movers" onClick={event => event.stopPropagation()}><i aria-hidden="true" />异动 {moverDay(row.mover.opened_at)}</Link>}</span></td>
         <td className={`op-num ${row.r24 == null ? '' : row.r24 < 0 ? 'op-down' : 'op-up'}`}>{signedPct(row.r24)}</td>
         <td className="op-num">{amplitude(row.range24)}</td>
-        <td><Chips items={row.contributions} limit={chipLimit} /></td>
-        <td><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={104} height={26} /></td>
-        <td><Heat ranks={row.rank_hist} /></td>
+        <td className="op-why"><Chips items={row.contributions} limit={chipLimit} /></td>
+        <td className="op-spark"><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={104} height={26} /></td>
+        <td className="op-ranks"><Heat ranks={row.rank_hist} /></td>
         <td className="op-muted">{other} {row.other_rank == null ? '—' : `#${row.other_rank}`}</td>
         <td><Link className="op-link" to={`/feature-analysis?symbol=${encodeURIComponent(row.symbol)}`} onClick={event => event.stopPropagation()}>分析</Link></td>
       </tr>;

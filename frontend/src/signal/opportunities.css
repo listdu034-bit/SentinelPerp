@@ -26,8 +26,12 @@
 .op-scroll { overflow-x: auto; }
 .op-table { width: 100%; min-width: 860px; border-collapse: collapse; }
 .op-table th, .op-table td { padding: 10px 12px; text-align: left; vertical-align: middle; white-space: nowrap; }
+.op-table td { padding: 6px 8px; }
 .op-table th { color: var(--sg-text-3); font: 500 11.5px/1 var(--sg-font); }
-.op-table .op-num { text-align: right; font-variant-numeric: tabular-nums; }
+.op-table .op-num { width: 1%; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.op-table .op-why { min-width: 340px; white-space: normal; }
+.op-table .op-spark { width: 104px; }
+.op-table .op-ranks { width: 140px; }
 .op-table tbody tr { border-top: 1px solid var(--sg-line); }
 .op-table tbody tr.op-pick { cursor: pointer; }
 .op-table tbody tr.op-pick:hover, .op-table tbody tr.is-selected { background: color-mix(in srgb, var(--sg-accent) 10%, transparent); }
@@ -44,8 +48,8 @@
 .op-contract small, .op-quote { color: var(--sg-text-3); font: 400 10.5px/1 var(--sg-mono); }
 .op-mover { display: inline-flex; align-items: center; gap: 4px; color: var(--sg-warn); font: 500 10.5px/1 var(--sg-mono); }
 .op-mover i, .op-warn i { width: 6px; height: 6px; border-radius: 50%; background: var(--sg-warn); flex: none; }
-.op-chips { display: flex; flex-wrap: wrap; gap: 4px; max-width: 280px; white-space: normal; }
-.op-chip { border: 1px solid var(--sg-line-2); border-radius: 4px; padding: 2px 6px; color: var(--sg-text); font: 400 11px/1.3 var(--sg-mono); }
+.op-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-height: 46px; overflow: hidden; }
+.op-chip { border: 1px solid var(--sg-line-2); border-radius: 4px; padding: 2px 6px; color: var(--sg-text); font: 400 11px/1.3 var(--sg-mono); white-space: nowrap; }
 .op-chip.is-down { color: var(--sg-text-3); }
 .op-heat { display: flex; gap: 2px; }
 .op-heat i { width: 4px; height: 12px; border-radius: 1.5px; background: transparent; box-shadow: inset 0 0 0 1px var(--sg-line); }
@@ -121,7 +125,8 @@
 .op-phone .op-step { justify-content: space-between; }
 .op-phone .op-step button { width: 44px; height: 44px; }
 .op-phone .op-tiles { grid-template-columns: 1fr 1fr; }
-.op-phone .op-chips, .op-phone .op-chip { max-width: 100%; }
+.op-phone .op-chips { max-width: 100%; }
+.op-phone .op-chip { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .op-phone .op-look { grid-template-columns: 1fr; }
 .op-phone .op-detail { position: static; width: auto; max-height: none; padding: 4px 0 0; }
 .op-phone .op-reason { grid-template-columns: minmax(0, 1fr) 64px; }
