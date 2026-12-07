@@ -240,7 +240,7 @@ function Group({ group, kind, bands, base, selected, onSelect, chipLimit, other 
     <tr className="op-band"><th colSpan={9}><span className="op-band-line"><span>{bandLabel(group.id)}</span><BandLine kind={kind} band={findBand(bands, group.id)} base={base} phone={false} /></span></th></tr>
     {group.rows.map(row => {
       const picked = row.symbol === selected;
-      return <tr key={row.symbol} className={picked ? 'op-pick is-selected' : 'op-pick'} aria-selected={picked} tabIndex={0} onClick={() => onSelect(row.symbol)} onKeyDown={event => rowSelect(event, () => onSelect(row.symbol))}>
+      return <tr key={row.symbol} className={picked ? 'op-pick is-selected' : 'op-pick'} aria-label={`${row.rank} ${row.symbol}`} aria-selected={picked} tabIndex={0} onClick={() => onSelect(row.symbol)} onKeyDown={event => rowSelect(event, () => onSelect(row.symbol))}>
         <td className="op-num">{row.rank}</td>
         <td><span className="op-contract"><Link to={`/markets/${row.symbol}`} onClick={event => event.stopPropagation()}><b>{contractBase(row.symbol)}</b><small>-USDT-SWAP</small></Link>{row.mover && <Link className="op-mover" to="/movers" onClick={event => event.stopPropagation()}><i aria-hidden="true" />异动 {moverDay(row.mover.opened_at)}</Link>}</span></td>
         <td className={`op-num ${row.r24 == null ? '' : row.r24 < 0 ? 'op-down' : 'op-up'}`}>{signedPct(row.r24)}</td>
