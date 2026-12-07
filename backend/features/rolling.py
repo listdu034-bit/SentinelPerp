@@ -27,7 +27,12 @@ RANK_STATUSES = ("VALID", "ENDPOINT_INVALID", "ENDPOINT_STALE", "ENDPOINT_MISSIN
 
 GroupStatus = Literal["VALID", "INCOMPLETE", "MISSING", "NOT_COLLECTED"]
 EndpointStatus = Literal[
-    "VALID", "ENDPOINT_MISSING", "ENDPOINT_STALE", "ENDPOINT_INVALID", "ZERO_BASE"
+    "VALID",
+    "ENDPOINT_MISSING",
+    "ENDPOINT_STALE",
+    "ENDPOINT_INVALID",
+    "ZERO_BASE",
+    "NOT_COLLECTED",
 ]
 DepthEndpointStatus = Literal[EndpointStatus, "LOW_BASE"]
 
@@ -37,6 +42,7 @@ FundingPercentileStatus = Literal[
     "ENDPOINT_INVALID",
     "INSUFFICIENT_HISTORY",
     "VALID",
+    "NOT_COLLECTED",
 ]
 
 
@@ -146,7 +152,9 @@ def endpoint_inputs(grid, field, status_key):
             value = row.get(field)
             status = row.get(status_key) if status_key else "VALID"
             rank = (
-                2
+                4
+                if status == "NOT_COLLECTED"
+                else 2
                 if status == "STALE"
                 else 1
                 if status != "VALID" or not finite(value)
@@ -160,6 +168,8 @@ def endpoint_inputs(grid, field, status_key):
 def endpoint_change(values, ranks, index, previous, min_base=0):
     """Identical endpoint precedence and DOUBLE arithmetic for both read views."""
     rank = max(ranks[index], ranks[previous])
+    if rank == 4:
+        return None, "NOT_COLLECTED"
     if rank:
         return None, RANK_STATUSES[rank]
     if values[previous] == 0:
@@ -172,6 +182,8 @@ def endpoint_change(values, ranks, index, previous, min_base=0):
 def oi_acceleration(values, ranks, index):
     """Two 12h log changes in percentage points, reusing all three OI ranks."""
     rank = max(ranks[index], ranks[index - 720], ranks[index - 1440])
+    if rank == 4:
+        return None, "NOT_COLLECTED"
     if rank:
         return None, RANK_STATUSES[rank]
     current, middle, previous = (
@@ -225,7 +237,9 @@ def funding_percentiles(rows, start, end, settled_close, symbol):
         if i < FUNDING_PERCENTILE_MINUTES - 1:
             continue
         value = None
-        if ranks[i]:
+        if ranks[i] == 4:
+            status = "NOT_COLLECTED"
+        elif ranks[i]:
             status = RANK_STATUSES[ranks[i]]
         elif len(samples) < FUNDING_PERCENTILE_MIN_SAMPLES:
             status = "INSUFFICIENT_HISTORY"
@@ -308,7 +322,7 @@ def rolling(
             for metric in ENDPOINTS
         ]
         layouts.append((w, groups, pairs))
-    not_collected = [0]
+    not_collected = {"trade": [0], "liq": [0]}
     unsettled = [0]
     counts = {"trade": [0], "liq": [0]}
     totals = {metric: [Decimal(0)] for metric in (*TRADES, *LIQUIDATIONS)}
@@ -317,10 +331,6 @@ def rolling(
     with localcontext() as context:
         context.prec = 700
         for index, row in enumerate(grid):
-            not_collected.append(
-                not_collected[-1]
-                + (row is not None and row.get("trade_status") == "NOT_COLLECTED")
-            )
             pending = (
                 row.get("is_final") is not True
                 if row is not None
@@ -331,6 +341,10 @@ def rolling(
                 ("trade", TRADES, "trade_status", "VALID", "ZERO"),
                 ("liq", LIQUIDATIONS, "liq_status", "OBSERVED", "NONE_OBSERVED"),
             ):
+                status = row.get(key) if row is not None else None
+                not_collected[group].append(
+                    not_collected[group][-1] + (status == "NOT_COLLECTED")
+                )
                 values = group_values(row, metrics, key, valid, zero)
                 counts[group].append(counts[group][-1] + (values is not None))
                 for metric, value in zip(metrics, values or (0,) * len(metrics)):
@@ -348,7 +362,7 @@ def rolling(
                 for group, count_key, state_key, metrics in groups:
                     count = counts[group][right] - counts[group][left]
                     absent_by_design = (
-                        group == "trade" and not_collected[right] > not_collected[left]
+                        not_collected[group][right] > not_collected[group][left]
                     )
                     output[count_key] = count
                     output[state_key] = (

@@ -95,6 +95,9 @@ def test_reference_feature_ignores_inflight_trades_and_normalizes_coverage():
     assert ordinary.model_dump() == unchanged.model_dump()
     row = calculate_features(SYMBOL, NOW, dict(data, reference=True), 0.01)
     assert row.trade_status == "NOT_COLLECTED"
+    assert row.oi_status == "VALID"
+    assert row.liq_status == "OBSERVED"
+    assert row.long_liq_usd == 1 and row.short_liq_usd == 2
     assert row.coverage == row.quality == 1
     assert row.source_flags & 1  # Existing bit 0 is candles, not trades.
     assert not row.source_flags & 2
@@ -117,6 +120,54 @@ def test_reference_feature_ignores_inflight_trades_and_normalizes_coverage():
     assert after.trade_status == ordinary.trade_status
     assert after.cvd is None and after.cvd_status == "INCOMPLETE_DAY"
     assert ordinary.cvd is not None
+
+
+def test_candles_only_minute_keeps_the_candle_and_nulls_other_sources():
+    data = sources()
+    data["long_short"] = {
+        "all_accounts": dict(time=NOW, ratio=1.2),
+        "top_accounts": dict(time=NOW, ratio=0.8),
+    }
+    data["basis"] = {
+        "mark": dict(close=106, revised=False),
+        "index": dict(close=105, revised=False),
+    }
+    row = calculate_features(SYMBOL, NOW, dict(data, candles_only=True), 0.01)
+    assert row.price_close == 105 and row.volume == 20
+    assert row.coverage == row.quality == 1
+    assert row.source_flags == 1
+    for name in (
+        "trade_status",
+        "cvd_status",
+        "oi_status",
+        "funding_status",
+        "book_status",
+        "basis_status",
+        "obi_10bps_status",
+        "account_ls_status",
+        "top_account_ls_status",
+        "liq_status",
+    ):
+        assert getattr(row, name) == "NOT_COLLECTED", name
+    for name in (
+        "volume_usd",
+        "oi",
+        "oi_usd",
+        "funding_rate",
+        "obi",
+        "long_liq_usd",
+        "short_liq_usd",
+        "liq_count",
+        "account_ls_ratio",
+        "mark_close",
+        "index_close",
+        "basis_mark_index_bps",
+    ):
+        assert getattr(row, name) is None, name
+    blank = calculate_features(SYMBOL, NOW, dict(candles=[], candles_only=True), 0.01)
+    assert blank.coverage == 0 and blank.source_flags == 0
+    assert blank.price_close is None
+    assert blank.trade_status == blank.oi_status == blank.liq_status == "NOT_COLLECTED"
 
 
 def test_trade_window_with_reference_minute_never_returns_partial_number():

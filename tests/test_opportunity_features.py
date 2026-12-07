@@ -406,3 +406,44 @@ def test_exact_twenty_percent_is_already_moving():
     assert got["r24"] == pytest.approx(0.2)
     assert got["already_moving"]
     assert np.isnan(got["rank_r24"])
+
+
+def test_excess24_uses_btc_close_when_other_btc_columns_are_null():
+    hours = _hours(30)
+    absent = {
+        "high": None,
+        "low": None,
+        "volume_usd": None,
+        "trade_volume_usd": None,
+        "delta_usd": None,
+        "oi_usd": None,
+        "funding_avg": None,
+        "basis_avg": None,
+        "obi_10bps_avg": None,
+        "long_liq_usd": None,
+        "short_liq_usd": None,
+        "account_ls_last": None,
+        "top_account_ls_last": None,
+    }
+    rows = []
+    for offset, hour in enumerate(hours):
+        rows.append(_row(hour, "SOL-USDT-SWAP", close=100 + offset, **absent))
+        rows.append(_row(hour, BTC_SYMBOL, close=50 + offset, **absent))
+    frame = build(
+        rows,
+        [
+            {
+                "symbol": BTC_SYMBOL,
+                "mode": "candles_only",
+                "valid_from": START,
+                "valid_to": None,
+            }
+        ],
+    )
+    last = hours[-1]
+    sol = _at(frame, last, "SOL-USDT-SWAP")
+    btc = _at(frame, last, BTC_SYMBOL)
+    assert np.isfinite(sol["excess24"])
+    assert sol["excess24"] == pytest.approx(sol["r24"] - btc["r24"])
+    assert bool(btc["reference"])
+    assert not bool(btc["eligible"])

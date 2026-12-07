@@ -11,7 +11,7 @@ import pandas as pd
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.features.models import MarketFeature1Min
 from backend.storage.collection_modes import QUERY as MODES_QUERY
-from backend.storage.collection_modes import incomplete_day, reference
+from backend.storage.collection_modes import candles_only, incomplete_day, reference
 
 BASIS_QUERY = (
     "SELECT c.source,c.close,EXISTS(SELECT 1 FROM mark_index_candle_revisions r "
@@ -65,7 +65,9 @@ def source_status(row, end, max_age, time_key="time"):
 def book_band_features(book, book_status, contract_size):
     """Same selected book, independent status; convert Decimal results only at end."""
     values = dict(bid_depth_10bps_usd=None, ask_depth_10bps_usd=None, obi_10bps=None)
-    if book_status == "MISSING":
+    if book_status == "NOT_COLLECTED":
+        status = "NOT_COLLECTED"
+    elif book_status == "MISSING" or not book:
         status = "MISSING"
     elif book_status == "STALE":
         status = "STALE"
@@ -145,9 +147,12 @@ def calculate_features(symbol, minute, sources, contract_size):
     trade, oi, funding, book, liq = (
         sources.get(key) for key in ("trades", "oi", "funding", "book", "liquidations")
     )
-    reference_minute = sources.get("reference", False)
+    only_candles = bool(sources.get("candles_only"))
+    reference_minute = bool(sources.get("reference")) or only_candles
     if reference_minute:
         trade = None
+    if only_candles:
+        oi = funding = book = liq = None
     trade_status = (
         "NOT_COLLECTED" if reference_minute else trade_source_status(candle, trade)
     )
@@ -174,7 +179,7 @@ def calculate_features(symbol, minute, sources, contract_size):
         (max(0, int((end - stamp).total_seconds())) for stamp in stamps if stamp),
         default=600,
     )
-    coverage = sum(valid) / (4 if reference_minute else 5)
+    coverage = sum(valid) / (1 if only_candles else 4 if reference_minute else 5)
     values = dict(
         time=minute,
         symbol=symbol,
@@ -301,7 +306,64 @@ def calculate_features(symbol, minute, sources, contract_size):
     if reference_minute or sources.get("incomplete_cvd_day"):
         values["cvd"] = None
         values["cvd_status"] = "NOT_COLLECTED" if reference_minute else "INCOMPLETE_DAY"
-    values.update(basis_features(sources.get("basis", {})))
+    if only_candles:
+        values.update(basis_features({}))
+        for name in (
+            "trade_status",
+            "cvd_status",
+            "oi_status",
+            "funding_status",
+            "book_status",
+            "basis_status",
+            "obi_10bps_status",
+            "account_ls_status",
+            "top_account_ls_status",
+            "liq_status",
+        ):
+            values[name] = "NOT_COLLECTED"
+        for name in (
+            "volume_usd",
+            "buy_volume_usd",
+            "sell_volume_usd",
+            "delta_usd",
+            "cvd",
+            "trade_count",
+            "buy_sell_ratio",
+            "avg_trade_size_usd",
+            "oi",
+            "oi_usd",
+            "oi_delta",
+            "oi_change_pct",
+            "oi_volume_ratio",
+            "oi_time",
+            "funding_rate",
+            "funding_trend",
+            "funding_time",
+            "bid_depth_10",
+            "ask_depth_10",
+            "obi",
+            "spread_bps",
+            "book_time",
+            "bid_depth_10bps_usd",
+            "ask_depth_10bps_usd",
+            "obi_10bps",
+            "long_liq_usd",
+            "short_liq_usd",
+            "liq_count",
+            "liq_imbalance",
+            "liquidation_intensity",
+            "liquidation_long_short_ratio",
+            "account_ls_ratio",
+            "top_account_ls_ratio",
+            "account_ls_time",
+            "top_account_ls_time",
+            "mark_close",
+            "index_close",
+            "basis_mark_index_bps",
+        ):
+            values[name] = None
+    else:
+        values.update(basis_features(sources.get("basis", {})))
     return MarketFeature1Min(**values)
 
 
@@ -371,6 +433,7 @@ class MarketFeatureCalculator:
         if modes is None:
             modes = await db.fetch(MODES_QUERY)
         is_reference = reference(modes, symbol, minute)
+        only_candles = candles_only(modes, symbol, minute)
         poisoned = incomplete_day(modes, symbol, minute)
         candles = await db.fetch(
             "SELECT * FROM candles WHERE symbol=$1 AND interval='1m' "
@@ -420,64 +483,27 @@ class MarketFeatureCalculator:
             trades=dict(trades),
             cvd=cvd,
             reference=is_reference,
+            candles_only=only_candles,
             incomplete_cvd_day=poisoned,
         )
-        observations = await db.fetch(
-            "SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp "
-            "FROM long_short_ratios WHERE symbol=$1 AND period='5m' "
-            "AND metric IN ('all_accounts','top_accounts') "
-            "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
-            "ORDER BY metric,time DESC,receipt_timestamp DESC",
-            symbol,
-            end,
-            end - timedelta(minutes=30),
-        )
-        sources["long_short"] = {r["metric"]: dict(r) for r in observations}
-        sources["basis"] = {
-            r["source"]: dict(r) for r in await db.fetch(BASIS_QUERY, minute, symbol)
-        }
-        for key, table, lookback in [
-            ("oi", "open_interest", timedelta(minutes=5)),
-            ("funding", "funding_rates", timedelta(hours=9)),
-            ("book", "orderbook_snapshots", timedelta(minutes=2)),
-        ]:
-            if key == "book":
-                sources[key] = await read_book_source(db, symbol, minute)
-                continue
-            rows = await db.fetch(
-                f"SELECT * FROM {table} WHERE symbol=$1 AND time >= $2 "
-                "AND time < $3 "
-                "ORDER BY time DESC LIMIT 2",
-                symbol,
-                end - lookback,
-                end,
+        if only_candles:
+            sources.update(
+                long_short={},
+                basis={},
+                oi=None,
+                previous_oi=None,
+                funding=None,
+                previous_funding=None,
+                book=None,
+                liquidations={
+                    "time": None,
+                    "liq_count": 0,
+                    "long_notional": 0,
+                    "short_notional": 0,
+                },
             )
-            sources[key] = dict(rows[0]) if rows else None
-            if key == "oi":
-                sources["previous_oi"] = await db.fetchrow(
-                    "SELECT * FROM open_interest "
-                    "WHERE symbol=$1 AND time >= $2 "
-                    "AND time < $3 ORDER BY time DESC LIMIT 1",
-                    symbol,
-                    minute - timedelta(minutes=5),
-                    minute,
-                )
-            elif key == "funding":
-                sources["previous_funding"] = dict(rows[1]) if len(rows) > 1 else None
-        sources["liquidations"] = dict(
-            await db.fetchrow(
-                "SELECT max(time) AS time, count(*)::int AS liq_count, "
-                "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
-                "long_notional, "
-                "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
-                "short_notional "
-                "FROM liquidations WHERE symbol=$1 "
-                "AND time >= $2 AND time < $3",
-                symbol,
-                minute,
-                end,
-            )
-        )
+        else:
+            await _read_collected_sources(db, sources, symbol, minute, end)
         sources["has_anomalies"] = await db.fetchval(
             "SELECT EXISTS(SELECT 1 FROM quality_logs WHERE symbol=$1 "
             "AND time >= $2 AND time < $3 AND severity='error')",
@@ -486,3 +512,62 @@ class MarketFeatureCalculator:
             end,
         )
         return calculate_features(symbol, minute, sources, contract_size)
+
+
+async def _read_collected_sources(db, sources, symbol, minute, end):
+    observations = await db.fetch(
+        "SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp "
+        "FROM long_short_ratios WHERE symbol=$1 AND period='5m' "
+        "AND metric IN ('all_accounts','top_accounts') "
+        "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
+        "ORDER BY metric,time DESC,receipt_timestamp DESC",
+        symbol,
+        end,
+        end - timedelta(minutes=30),
+    )
+    sources["long_short"] = {r["metric"]: dict(r) for r in observations}
+    sources["basis"] = {
+        r["source"]: dict(r) for r in await db.fetch(BASIS_QUERY, minute, symbol)
+    }
+    for key, table, lookback in [
+        ("oi", "open_interest", timedelta(minutes=5)),
+        ("funding", "funding_rates", timedelta(hours=9)),
+        ("book", "orderbook_snapshots", timedelta(minutes=2)),
+    ]:
+        if key == "book":
+            sources[key] = await read_book_source(db, symbol, minute)
+            continue
+        rows = await db.fetch(
+            f"SELECT * FROM {table} WHERE symbol=$1 AND time >= $2 "
+            "AND time < $3 "
+            "ORDER BY time DESC LIMIT 2",
+            symbol,
+            end - lookback,
+            end,
+        )
+        sources[key] = dict(rows[0]) if rows else None
+        if key == "oi":
+            sources["previous_oi"] = await db.fetchrow(
+                "SELECT * FROM open_interest "
+                "WHERE symbol=$1 AND time >= $2 "
+                "AND time < $3 ORDER BY time DESC LIMIT 1",
+                symbol,
+                minute - timedelta(minutes=5),
+                minute,
+            )
+        elif key == "funding":
+            sources["previous_funding"] = dict(rows[1]) if len(rows) > 1 else None
+    sources["liquidations"] = dict(
+        await db.fetchrow(
+            "SELECT max(time) AS time, count(*)::int AS liq_count, "
+            "coalesce(sum(price*quantity) FILTER (WHERE side='sell'),0) AS "
+            "long_notional, "
+            "coalesce(sum(price*quantity) FILTER (WHERE side='buy'),0) AS "
+            "short_notional "
+            "FROM liquidations WHERE symbol=$1 "
+            "AND time >= $2 AND time < $3",
+            symbol,
+            minute,
+            end,
+        )
+    )

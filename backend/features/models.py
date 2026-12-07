@@ -44,7 +44,16 @@ class MarketFeature1Min(BaseModel):
     ask_depth_10bps_usd: Annotated[float | None, Field(ge=0)] = None
     obi_10bps: Annotated[float | None, Field(ge=-1, le=1)] = None
     obi_10bps_status: (
-        Literal["MISSING", "STALE", "NO_BAND", "INVALID", "UNCOVERED", "ZERO", "VALID"]
+        Literal[
+            "MISSING",
+            "STALE",
+            "NO_BAND",
+            "INVALID",
+            "UNCOVERED",
+            "ZERO",
+            "VALID",
+            "NOT_COLLECTED",
+        ]
         | None
     ) = None
     long_liq_usd: float | None = None
@@ -60,23 +69,27 @@ class MarketFeature1Min(BaseModel):
         ]
         | None
     ) = None
-    book_status: Literal["VALID", "STALE", "MISSING"] | None = None
-    oi_status: Literal["VALID", "STALE", "MISSING"] | None = None
-    funding_status: Literal["VALID", "STALE", "MISSING"] | None = None
-    liq_status: Literal["OBSERVED", "NONE_OBSERVED"] | None = None
+    book_status: Literal["VALID", "STALE", "MISSING", "NOT_COLLECTED"] | None = None
+    oi_status: Literal["VALID", "STALE", "MISSING", "NOT_COLLECTED"] | None = None
+    funding_status: Literal["VALID", "STALE", "MISSING", "NOT_COLLECTED"] | None = None
+    liq_status: Literal["OBSERVED", "NONE_OBSERVED", "NOT_COLLECTED"] | None = None
     oi_time: AwareDatetime | None = None
     funding_time: AwareDatetime | None = None
     book_time: AwareDatetime | None = None
     account_ls_ratio: float | None = None
     top_account_ls_ratio: float | None = None
-    account_ls_status: Literal["VALID", "STALE", "MISSING"] | None = None
-    top_account_ls_status: Literal["VALID", "STALE", "MISSING"] | None = None
+    account_ls_status: Literal["VALID", "STALE", "MISSING", "NOT_COLLECTED"] | None = (
+        None
+    )
+    top_account_ls_status: (
+        Literal["VALID", "STALE", "MISSING", "NOT_COLLECTED"] | None
+    ) = None
     account_ls_time: AwareDatetime | None = None
     top_account_ls_time: AwareDatetime | None = None
     mark_close: float | None = None
     index_close: float | None = None
     basis_mark_index_bps: float | None = None
-    basis_status: Literal["VALID", "MISSING", "INVALID"] | None = None
+    basis_status: Literal["VALID", "MISSING", "INVALID", "NOT_COLLECTED"] | None = None
     coverage: Score
     quality: Score
     age_seconds: int = Field(ge=0)

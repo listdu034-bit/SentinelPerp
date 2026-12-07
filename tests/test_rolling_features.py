@@ -11,6 +11,9 @@ from backend.features.rolling import (
     LIQUIDATIONS,
     TRADES,
     RollingFeature,
+    endpoint_change,
+    funding_percentiles,
+    oi_acceleration,
     rolling,
 )
 
@@ -251,3 +254,52 @@ def test_present_provisional_never_settles_with_age(offset):
     rows = history(4320)
     rows[offset + 4320]["is_final"] = False
     assert not compute(rows, (15, 4320), now=T + timedelta(days=5))["is_final"]
+
+
+def test_not_collected_liquidation_window_is_absent_by_design():
+    rows = history()
+    rows[-2]["liq_status"] = "NOT_COLLECTED"
+    value = compute(rows)
+    assert value["liq_status_15m"] == "NOT_COLLECTED"
+    assert value["long_liq_usd_15m"] is None
+    assert value["short_liq_usd_15m"] is None
+    assert value["trade_status_15m"] == "VALID"
+    for row in rows:
+        row["liq_status"] = "NOT_COLLECTED"
+    whole = compute(rows)
+    assert whole["liq_valid_minutes_15m"] == 0
+    assert whole["liq_status_15m"] == "NOT_COLLECTED"
+    assert whole["long_liq_usd_15m"] is None
+
+
+def test_not_collected_endpoint_outranks_missing_and_invalid():
+    rows = history()
+    rows[-1]["oi_status"] = "NOT_COLLECTED"
+    value = compute(rows)
+    assert value["oi_change_pct_15m"] is None
+    assert value["oi_change_pct_15m_status"] == "NOT_COLLECTED"
+    assert endpoint_change([1, None], [0, 4], 1, 0) == (None, "NOT_COLLECTED")
+    ranks = [0] * 1441
+    ranks[1440] = 4
+    assert oi_acceleration([1.0] * 1441, ranks, 1440) == (None, "NOT_COLLECTED")
+
+
+def test_funding_percentile_not_collected_is_not_a_sample():
+    symbol, outputs = funding_percentiles(
+        [
+            dict(
+                time=T,
+                symbol=SYMBOL,
+                funding_rate=0.001,
+                funding_status="NOT_COLLECTED",
+                is_final=True,
+            )
+        ],
+        T,
+        T,
+        T,
+        SYMBOL,
+    )
+    assert symbol == SYMBOL
+    assert outputs[-1][0] is None
+    assert outputs[-1][1] == "NOT_COLLECTED"

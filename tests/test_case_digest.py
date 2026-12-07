@@ -362,7 +362,7 @@ def test_hourly_series_is_capped_and_keeps_the_latest_hours():
 def test_digest_key_tracks_markers_and_not_minute_values():
     from backend.library.digest import DIGEST_VERSION, digest_key
 
-    assert DIGEST_VERSION == "digest-v1"
+    assert DIGEST_VERSION == "digest-v2"
     first = digest_key(case())
     assert first == digest_key(case())
     assert len(first) == 64
@@ -437,3 +437,58 @@ def test_prompt_view_keeps_displays_and_drops_the_after_phase():
     assert hour["funding_avg"] == "0.0011%"
     assert hour["delta_usd"] == "−$250.00"
     assert "value" not in hour
+
+
+def _rise_window(**changes):
+    base = dict(
+        symbol=SYMBOL,
+        window_start=START,
+        window_end=at(24 * 60),
+        bottom_at=at(60),
+        top_at=at(180),
+        end_bottom_at=at(300),
+        context_symbols=(BTC,),
+    )
+    base.update(changes)
+    return base
+
+
+def test_not_collected_context_oi_is_blank_without_an_error_reason():
+    rows = [
+        row(60, price_close=10),
+        row(179, price_close=12),
+        row(60, symbol=BTC, price_close=100, oi_status="NOT_COLLECTED"),
+        row(179, symbol=BTC, price_close=110, oi_status="NOT_COLLECTED"),
+    ]
+    digest = build_digest(rows, **_rise_window())
+    item = context_metric(digest, "btc.rise.oi")
+    assert item["value"] is None and item["display"] is None
+    assert "reason" not in item
+    view = prompt_view(digest)
+    shown = next(
+        metric
+        for metric in view["context"]["btc"]["phases"]["rise"]["metrics"]
+        if metric["id"] == "btc.rise.oi"
+    )
+    assert shown["display"] is None and "reason" not in shown
+    empty = build_digest([], **_rise_window())
+    assert context_metric(empty, "btc.rise.oi")["reason"] == "没有有效的正持仓"
+    mixed = build_digest(
+        [
+            row(60, price_close=10),
+            row(179, price_close=12),
+            row(60, symbol=BTC, price_close=100, oi_status="NOT_COLLECTED"),
+            row(179, symbol=BTC, price_close=110),
+        ],
+        **_rise_window(),
+    )
+    assert context_metric(mixed, "btc.rise.oi")["reason"] == "没有有效的正持仓"
+
+
+def test_not_collected_liquidations_stay_null():
+    digest = build_digest(
+        [row(60, liq_status="NOT_COLLECTED", long_liq_usd=9, short_liq_usd=9)],
+        **_rise_window(context_symbols=()),
+    )
+    assert metric(digest, "rise.liq_long")["value"] is None
+    assert metric(digest, "rise.liq_long")["value"] != 0

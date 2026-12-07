@@ -40,7 +40,7 @@ BTC = "BTC-USDT-SWAP"
 ETH = "ETH-USDT-SWAP"
 METRIC_PHASES = ("pre", "rise", "fall", "launch")
 # Bump when metric code changes. Stored rows are then a lookup miss.
-DIGEST_VERSION = "digest-v1"
+DIGEST_VERSION = "digest-v2"
 MARKER_KEYS = (
     "window_start",
     "window_end",
@@ -308,7 +308,10 @@ def _price_metric(identifier, rows):
 def _oi_metric(identifier, rows):
     values = _positive_oi(rows)
     if len(values) < 1:
-        return _metric(identifier, None, None, "没有有效的正持仓")
+        metric = _metric(identifier, None, None, "没有有效的正持仓")
+        if rows and all(row.get("oi_status") == "NOT_COLLECTED" for row in rows):
+            metric.pop("reason", None)
+        return metric
     return _percent_ratio(identifier, _ratio(values[-1], values[0]), None)
 
 
@@ -620,8 +623,8 @@ def metric_index(digest):
 
 def _prompt_metric(item):
     view = {"id": item["id"], "label": item["label"], "display": item["display"]}
-    if item["value"] is None:
-        view["reason"] = item.get("reason")
+    if item["value"] is None and item.get("reason"):
+        view["reason"] = item["reason"]
     elif item["id"].endswith(".quality"):
         view["quality"] = item["value"]
     return view

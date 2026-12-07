@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from backend.features.hourly import (
+    _EXPRESSIONS,
     AGGREGATE_SQL,
     HOURLY_LOCK,
     LOCK_TIMEOUT_SQL,
@@ -247,6 +248,15 @@ async def test_hourly_tick_does_not_summarize_a_missed_lock_or_a_failure(caplog)
         await runtime.hourly_tick()
     assert "hourly failed" in caplog.text
     assert "rows_written=" not in caplog.text
+
+
+def test_hourly_leaves_liquidation_sums_coalesced_and_trade_volume_unfiltered():
+    paired = dict(zip(VALUE_COLUMNS, _EXPRESSIONS, strict=True))
+    assert "oi_status" not in paired["open"]
+    assert "oi_status = 'VALID' AND oi_usd > 0" in paired["oi_usd"]
+    assert paired["volume_usd"] == "sum(volume_usd ORDER BY time)"
+    assert paired["long_liq_usd"] == "coalesce(sum(long_liq_usd ORDER BY time), 0)"
+    assert paired["short_liq_usd"] == "coalesce(sum(short_liq_usd ORDER BY time), 0)"
 
 
 async def test_plan_hours_does_not_write():
