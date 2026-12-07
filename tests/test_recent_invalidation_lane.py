@@ -13,6 +13,7 @@ from backend.features.audit import PENDING
 from backend.features.calculator import (
     BASIS_QUERY,
     MarketFeatureCalculator,
+    _read_collected_sources,
     read_book_source,
 )
 from backend.features.integrity import CHECKS, INVALIDATION_QUEUES
@@ -240,8 +241,10 @@ def test_minute_read_feature_has_no_other_feature_row_dependency():
     # Runtime scheduling, row revisions, and CVD target enumeration are not inputs.
     # The source reader itself must never select a stored feature value.
     source = inspect.getsource(MarketFeatureCalculator.read_feature)
+    collected = inspect.getsource(_read_collected_sources)
     assert "market_features_1m" not in source
+    assert "market_features_1m" not in collected
     assert "market_features_1m" not in inspect.getsource(read_book_source)
     assert "market_features_1m" not in BASIS_QUERY
     assert "FROM trade_notional_1m" in source and "FROM trades" in source
-    assert "FROM candles" in source and "FROM long_short_ratios" in source
+    assert "FROM candles" in source and "FROM long_short_ratios" in collected
