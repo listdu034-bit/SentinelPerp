@@ -151,6 +151,12 @@ it('renders the up ranking, the emphasized band, the mover, and a pending lookba
   expect(within(ranking).queryByText(/大波动 #/)).toBeNull();
   expect((screen.getByRole('button', { name: '下一小时' }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getAllByText('等待结果').length).toBeGreaterThan(0);
+  const waiting = screen.getByText('等待结果（评分满 24 小时后填入）');
+  expect(waiting.className).toContain('op-muted');
+  const look = screen.getByRole('region', { name: '回看' });
+  const blanks = within(look).getAllByText('—');
+  expect(blanks.some(cell => cell.className.includes('op-up') || cell.className.includes('op-down'))).toBe(false);
+  expect(blanks.some(cell => cell.className.includes('op-muted'))).toBe(true);
   expect(screen.getByText(/11 次进过前 10/)).toBeTruthy();
   const chart = await screen.findByRole('img', { name: /WOO-USDT-SWAP 过去 48 小时走势/ });
   expect(chart.getAttribute('width')).toBe('400');

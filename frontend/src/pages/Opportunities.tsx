@@ -353,7 +353,7 @@ function LookbackPanel({ kind, query, phone, open, onToggle, onHour }: {
   if (query.isError || !query.data) return <div className="sg-panel op-error" role="alert"><p>回看暂时不可用：{errorMessage(query.error)}</p><button className="sg-button" type="button" onClick={() => void query.refetch()}>重试</button></div>;
   const data = query.data;
   const sentence = lookbackSentence(kind, data.rows);
-  const summary = data.rows.length === 0 ? '这一小时没有前 10 名。' : sentence.pending ? '等待结果' : null;
+  const summary = data.rows.length === 0 ? '这一小时没有前 10 名。' : sentence.pending ? '等待结果（评分满 24 小时后填入）' : null;
   if (phone && !open) {
     return <section className="sg-panel op-summary" aria-label="回看">
       <strong>上一批榜单后来怎样</strong>
@@ -366,7 +366,7 @@ function LookbackPanel({ kind, query, phone, open, onToggle, onHour }: {
       <div className="op-look-head"><h2>上一批榜单后来怎样</h2>
         <div className="op-step"><button type="button" aria-label="更早" disabled={!data.prev_hour} onClick={() => onHour(data.prev_hour)}>‹</button><span>{hourLabel(data.hour)} 的前 10 名</span><button type="button" aria-label="更晚" disabled={!data.next_hour} onClick={() => onHour(data.next_hour)}>›</button></div>
       </div>
-      <p>{summary ?? <>之后 24 小时里 <b>{sentence.hits} / {sentence.total}</b> {sentence.what}。</>}</p>
+      <p className={sentence.pending ? 'op-muted' : undefined}>{summary ?? <>之后 24 小时里 <b>{sentence.hits} / {sentence.total}</b> {sentence.what}。</>}</p>
       <LookbackTable kind={kind} rows={data.rows} />
       {phone && <button className="sg-button" type="button" onClick={onToggle}>收起</button>}
     </div>
@@ -384,7 +384,7 @@ function LookbackTable({ kind, rows }: { kind: ModelKind; rows: LookbackRow[] })
   return <table><thead><tr><th className="op-num">排名</th><th>合约</th><th className="op-num">最大涨</th><th className="op-num">最大跌</th><th className="op-num">24 小时后</th><th>结果</th></tr></thead>
     <tbody>{rows.map(row => {
       const result = resultLabel(kind, row);
-      return <tr key={row.symbol}><td className="op-num">{row.rank}</td><td><Link to={`/markets/${row.symbol}`}>{contractBase(row.symbol)}</Link></td><td className="op-num op-up">{signedPct(row.max_up)}</td><td className="op-num op-down">{signedPct(row.max_down)}</td><td className="op-num">{signedPct(row.change_24h)}</td><td>{result.tone === 'hit' ? <span className="op-hit">{result.text}</span> : <span className="op-muted">{result.text}</span>}</td></tr>;
+      return <tr key={row.symbol}><td className="op-num">{row.rank}</td><td><Link to={`/markets/${row.symbol}`}>{contractBase(row.symbol)}</Link></td><td className={`op-num ${row.max_up == null ? 'op-muted' : 'op-up'}`}>{signedPct(row.max_up)}</td><td className={`op-num ${row.max_down == null ? 'op-muted' : 'op-down'}`}>{signedPct(row.max_down)}</td><td className="op-num">{signedPct(row.change_24h)}</td><td>{result.tone === 'hit' ? <span className="op-hit">{result.text}</span> : <span className="op-muted">{result.text}</span>}</td></tr>;
     })}</tbody></table>;
 }
 
