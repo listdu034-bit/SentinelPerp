@@ -172,7 +172,7 @@ it('renders the up ranking, the emphasized band, the mover, and a pending lookba
   expect(within(ranking).queryByRole('link', { name: '分析' })).toBeNull();
   expect(ranking.querySelector('.op-spark svg')?.getAttribute('width')).toBe('96');
   expect(ranking.querySelector('.op-heat-caption')?.textContent).toBe('前30 3/24时');
-  const symbol = ranking.querySelector('.op-col-symbol') as HTMLElement;
+  const symbol = ranking.querySelector('td.op-col-symbol') as HTMLElement;
   expect(symbol.querySelector('b')?.textContent).toBe('WOO');
   expect(symbol.querySelector('small')?.textContent).toBe('-USDT-SWAP');
   expect(bandRow.querySelector('.op-band-stats')?.textContent?.endsWith('回测检验期 40 个样本')).toBe(true);
