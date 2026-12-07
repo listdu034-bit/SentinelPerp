@@ -67,7 +67,7 @@ def book_band_features(book, book_status, contract_size):
     values = dict(bid_depth_10bps_usd=None, ask_depth_10bps_usd=None, obi_10bps=None)
     if book_status == "NOT_COLLECTED":
         status = "NOT_COLLECTED"
-    elif book_status == "MISSING" or not book:
+    elif book_status == "MISSING":
         status = "MISSING"
     elif book_status == "STALE":
         status = "STALE"
