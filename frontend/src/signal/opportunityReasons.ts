@@ -101,7 +101,7 @@ export function reasonText(feature: string, value: number | null): string {
     case 'obi6': return `盘口失衡 ${signed(value, 2)}`;
     case 'liq_short_share24': return `空头爆仓占 ${plainPercent(value, 0)}`;
     case 'liq24_over_vol': return `爆仓 / 成交 ${plainPercent(value, 2)}`;
-    case 'excess24': return `${value < 0 ? '跑输' : '跑赢'} BTC ${percent(value, 0)}`;
+    case 'excess24': return `${value < 0 ? '跑输' : '跑赢'} BTC ${plainPercent(Math.abs(value), 0)}`;
     case 'ls_chg24': return `多空比 24h ${percent(value, 0)}`;
     case 'tls_chg24': return `大户多空比 24h ${percent(value, 0)}`;
     case 'range24': return `24h 振幅 ${plainPercent(value, 0)}`;
