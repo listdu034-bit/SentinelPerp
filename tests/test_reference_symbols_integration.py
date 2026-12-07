@@ -106,7 +106,7 @@ async def test_candles_only_check_and_switch_roundtrip(modes_db):
         await switch(db, eth, "reference", None, later)
     restored = await switch(db, eth, "reference", None, later + timedelta(minutes=5))
     rows = await db.fetch(
-        "SELECT mode,valid_from,valid_to FROM collection_modes "
+        "SELECT symbol,mode,valid_from,valid_to FROM collection_modes "
         "WHERE symbol=$1 ORDER BY valid_from",
         eth,
     )
