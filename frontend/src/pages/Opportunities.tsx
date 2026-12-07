@@ -229,12 +229,12 @@ function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit }
     <thead><tr>
       <th className="op-num">#</th><th>合约</th><th className="op-num">24h</th><th className="op-num">振幅</th><th className="op-why">主要理由</th><th className="op-spark">24h 走势</th><th className="op-ranks">近 24 时排名</th><th>{other}</th><th>分析</th>
     </tr></thead>
-    <tbody>{groups.map(group => <Group key={group.id} group={group} kind={kind} bands={bands} base={base} selected={selected} onSelect={onSelect} chipLimit={chipLimit} other={other} />)}</tbody>
+    <tbody>{groups.map(group => <Group key={group.id} group={group} kind={kind} bands={bands} base={base} selected={selected} onSelect={onSelect} chipLimit={chipLimit} />)}</tbody>
   </table></div>;
 }
 
-function Group({ group, kind, bands, base, selected, onSelect, chipLimit, other }: {
-  group: { id: string; rows: RankingRow[] }; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number; other: string;
+function Group({ group, kind, bands, base, selected, onSelect, chipLimit }: {
+  group: { id: string; rows: RankingRow[] }; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number;
 }) {
   return <>
     <tr className="op-band"><th colSpan={9}><span className="op-band-line"><span>{bandLabel(group.id)}</span><BandLine kind={kind} band={findBand(bands, group.id)} base={base} phone={false} /></span></th></tr>
@@ -250,7 +250,7 @@ function Group({ group, kind, bands, base, selected, onSelect, chipLimit, other 
         <td className="op-why"><Chips items={row.contributions} limit={chipLimit} /></td>
         <td className="op-spark"><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={104} height={26} /></td>
         <td className="op-ranks"><Heat ranks={row.rank_hist} /></td>
-        <td className="op-muted">{other} {row.other_rank == null ? '—' : `#${row.other_rank}`}</td>
+        <td className="op-muted op-num">{row.other_rank == null ? '—' : `#${row.other_rank}`}</td>
         <td><Link className="op-link" to={`/feature-analysis?symbol=${encodeURIComponent(row.symbol)}`} onClick={event => event.stopPropagation()}>分析</Link></td>
       </tr>;
     })}

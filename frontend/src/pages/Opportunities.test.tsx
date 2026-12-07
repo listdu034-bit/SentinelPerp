@@ -147,6 +147,8 @@ it('renders the up ranking, the emphasized band, the mover, and a pending lookba
   expect(screen.getByText('评分满 24 小时后填入')).toBeTruthy();
   const ranking = screen.getByRole('region', { name: '机会排名' });
   expect(within(ranking).getByRole('link', { name: /异动 \d{2}-\d{2}/ }).getAttribute('href')).toBe('/movers');
+  expect(within(ranking).getAllByText('#15').length).toBeGreaterThan(0);
+  expect(within(ranking).queryByText(/大波动 #/)).toBeNull();
   expect((screen.getByRole('button', { name: '下一小时' }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getAllByText('等待结果').length).toBeGreaterThan(0);
   expect(screen.getByText(/11 次进过前 10/)).toBeTruthy();
