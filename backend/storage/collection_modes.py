@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 QUERY = "SELECT symbol,mode,valid_from,valid_to,created_at,note FROM collection_modes"
+MODES = ("full", "reference", "candles_only")
 
 
 def index_by_symbol(intervals):
@@ -13,15 +14,59 @@ def index_by_symbol(intervals):
     return dict(indexed)
 
 
-def reference(intervals, symbol, minute):
+def _rows(intervals, symbol):
     if isinstance(intervals, dict):
-        intervals = intervals.get(symbol, ())
-    return any(
+        return intervals.get(symbol, ())
+    return intervals
+
+
+def _covers(row, symbol, minute):
+    return (
         row["symbol"] == symbol
         and row["valid_from"] <= minute
         and (row["valid_to"] is None or minute < row["valid_to"])
-        for row in intervals
     )
+
+
+def mode_at(intervals, symbol, minute):
+    """Covering mode, or None when the minute is fully collected."""
+    for row in _rows(intervals, symbol):
+        if _covers(row, symbol, minute):
+            return row["mode"]
+    return None
+
+
+def reference(intervals, symbol, minute):
+    """Trades are off for every stored mode, including candles_only.
+
+    The mode column is ignored on purpose. Trade shards that have not been
+    restarted still treat any covering interval as trades-off.
+    """
+    return any(_covers(row, symbol, minute) for row in _rows(intervals, symbol))
+
+
+def candles_only(intervals, symbol, minute):
+    return any(
+        _covers(row, symbol, minute) and row.get("mode") == "candles_only"
+        for row in _rows(intervals, symbol)
+    )
+
+
+def active_symbols(intervals, now, mode=None, lead=timedelta(seconds=60)):
+    """Intervals already open, or opening within ``lead`` (pre-unsubscribe).
+
+    A symbol resumes at ``valid_to``. The lead does not end the interval early.
+    """
+    if isinstance(intervals, dict):
+        intervals = [row for rows in intervals.values() for row in rows]
+    horizon = now + lead
+    return [
+        row
+        for row in intervals
+        if row["valid_from"] <= horizon
+        and (row["valid_to"] is None or now < row["valid_to"])
+        and (mode is None or row.get("mode") == mode)
+    ]
 
 
 def incomplete_day(intervals, symbol, minute):
@@ -52,6 +97,8 @@ def effective_minute(now):
 
 
 async def switch(db, symbol, mode, note, now=None):
+    if mode not in MODES:
+        raise ValueError(f"unknown collection mode: {mode}")
     now = now or datetime.now(timezone.utc)
     effective = effective_minute(now)
     async with db.transaction():
@@ -61,8 +108,9 @@ async def switch(db, symbol, mode, note, now=None):
             QUERY + " WHERE symbol=$1 ORDER BY valid_from FOR UPDATE", symbol
         )
         opened = next((r for r in rows if r["valid_to"] is None), None)
+        current = opened["mode"] if opened is not None else "full"
         # Idempotence follows the requested (possibly pending) state.
-        if (opened is not None) == (mode == "reference"):
+        if current == mode:
             return dict(
                 symbol=symbol,
                 mode=mode,
@@ -77,19 +125,20 @@ async def switch(db, symbol, mode, note, now=None):
             for r in rows
         ):
             raise ValueError("已有待生效切换，请等待生效后重试")
-        if mode == "reference":
-            await db.execute(
-                "INSERT INTO collection_modes(symbol,mode,valid_from,note) "
-                "VALUES($1,'reference',$2,$3)",
-                symbol,
-                effective,
-                note,
-            )
-        else:
+        if opened is not None:
             await db.execute(
                 "UPDATE collection_modes SET valid_to=$2 WHERE symbol=$1 "
                 "AND valid_to IS NULL",
                 symbol,
                 effective,
+            )
+        if mode != "full":
+            await db.execute(
+                "INSERT INTO collection_modes(symbol,mode,valid_from,note) "
+                "VALUES($1,$2,$3,$4)",
+                symbol,
+                mode,
+                effective,
+                note,
             )
     return dict(symbol=symbol, mode=mode, effective_minute=effective, changed=True)

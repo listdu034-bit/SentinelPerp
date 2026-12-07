@@ -14,7 +14,7 @@ from backend.features.audit import differences
 from backend.features.calculator import MarketFeatureCalculator
 from backend.features.rolling import ROLLING_QUERY
 from backend.features.rolling_read import read_rolling
-from backend.storage.collection_modes import switch
+from backend.storage.collection_modes import mode_at, switch
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Disposable CI database required"
@@ -82,6 +82,52 @@ async def test_constraints_and_idempotent_switch_roundtrip(modes_db):
     await db.execute(Path("scripts/rollback_collection_modes.sql").read_text())
     await db.execute(Path("scripts/migrate_collection_modes.sql").read_text())
     assert await db.fetchval("SELECT count(*) FROM collection_modes") == 1
+
+
+async def test_candles_only_check_and_switch_roundtrip(modes_db):
+    db = modes_db
+    eth = "ETH-USDT-SWAP"
+    with pytest.raises(asyncpg.CheckViolationError):
+        await db.execute(
+            "INSERT INTO collection_modes(symbol,mode,valid_from) "
+            "VALUES($1,'candles_only',$2)",
+            eth,
+            NOW,
+        )
+    script = Path("scripts/migrate_candles_only_mode.sql").read_text()
+    await db.execute(script)
+    await db.execute(script)
+    first = await switch(db, eth, "reference", "CI only", NOW)
+    with pytest.raises(ValueError, match="待生效"):
+        await switch(db, eth, "candles_only", None, NOW)
+    later = NOW + timedelta(minutes=5)
+    narrowed = await switch(db, eth, "candles_only", None, later)
+    with pytest.raises(ValueError, match="待生效"):
+        await switch(db, eth, "reference", None, later)
+    restored = await switch(db, eth, "reference", None, later + timedelta(minutes=5))
+    rows = await db.fetch(
+        "SELECT mode,valid_from,valid_to FROM collection_modes "
+        "WHERE symbol=$1 ORDER BY valid_from",
+        eth,
+    )
+    assert [row["mode"] for row in rows] == ["reference", "candles_only", "reference"]
+    assert rows[0]["valid_to"] == rows[1]["valid_from"] == narrowed["effective_minute"]
+    assert rows[1]["valid_to"] == rows[2]["valid_from"] == restored["effective_minute"]
+    assert rows[2]["valid_to"] is None
+    assert mode_at(rows, eth, first["effective_minute"]) == "reference"
+    assert mode_at(rows, eth, narrowed["effective_minute"]) == "candles_only"
+    with pytest.raises(asyncpg.PostgresError, match="candles_only"):
+        await db.execute(Path("scripts/rollback_candles_only_mode.sql").read_text())
+    await db.execute("DELETE FROM collection_modes WHERE mode='candles_only'")
+    await db.execute(Path("scripts/rollback_candles_only_mode.sql").read_text())
+    with pytest.raises(asyncpg.CheckViolationError):
+        await db.execute(
+            "INSERT INTO collection_modes(symbol,mode,valid_from) "
+            "VALUES($1,'candles_only',$2)",
+            eth,
+            NOW + timedelta(days=1),
+        )
+    assert await db.fetchval("SELECT count(*) FROM collection_modes") == 2
 
 
 async def test_recompute_after_full_restoration_and_audit_are_historical(modes_db):

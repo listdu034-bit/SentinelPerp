@@ -44,10 +44,10 @@ class ModesDB:
             self.rows.append(
                 dict(
                     symbol=args[0],
-                    mode="reference",
-                    valid_from=args[1],
+                    mode=args[1],
+                    valid_from=args[2],
                     valid_to=None,
-                    note=args[2],
+                    note=args[3],
                 )
             )
         elif query.startswith("UPDATE collection_modes"):

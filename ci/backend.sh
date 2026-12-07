@@ -54,7 +54,8 @@ bootstrap() {
     migrate_long_short migrate_long_short_features migrate_mark_index_candles
     migrate_basis_feature migrate_book_band_depth migrate_obi_10bps_feature
     migrate_cvd_rollup migrate_retire_oi_direction migrate_case_library
-    migrate_collection_modes migrate_mover_events migrate_feed_episodes
+    migrate_collection_modes migrate_candles_only_mode migrate_mover_events
+    migrate_feed_episodes
     migrate_case_analysis migrate_liquidation_row_queue
     migrate_feature_hourly migrate_opportunity_score
   )
