@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, type UseQueryOptions } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import MockAdapter from 'axios-mock-adapter';
@@ -224,7 +224,7 @@ it('expands a phone card and reveals ranks 13 to 30', async () => {
   mount();
   expect(await screen.findByRole('button', { name: '显示第 13–30 名' })).toBeTruthy();
   expect(document.querySelectorAll('.op-card')).toHaveLength(12);
-  const amplitude = within(document.querySelector('.op-card') as HTMLElement).getByText(/振幅/);
+  const amplitude = within(document.querySelector('.op-card') as HTMLElement).getByText('· 振幅 46%');
   expect(amplitude.className).toContain('op-muted');
   expect(amplitude.className.includes('op-up')).toBe(false);
   expect(screen.getByText('等待结果（评分满 24 小时后填入）').className).toContain('op-muted');
@@ -243,16 +243,18 @@ it('polls the latest ranking and leaves a pinned hour still', async () => {
   await screen.findByRole('region', { name: '机会排名' });
   const live = latest.client.getQueryCache().findAll({ queryKey: ['opportunity-ranking'] });
   expect(live).toHaveLength(1);
-  expect(live[0].options.refetchInterval).toBe(60000);
-  expect(live[0].options.refetchOnWindowFocus).toBe(true);
+  const liveOptions = live[0].options as UseQueryOptions;
+  expect(liveOptions.refetchInterval).toBe(60000);
+  expect(liveOptions.refetchOnWindowFocus).toBe(true);
   cleanup();
   mock.restore();
   const pinned = mount('ok', `/opportunities?hour=${encodeURIComponent(OLD)}`);
   await screen.findByRole('region', { name: '机会排名' });
   const past = pinned.client.getQueryCache().findAll({ queryKey: ['opportunity-ranking'] });
   expect(past).toHaveLength(1);
-  expect(past[0].options.refetchInterval).toBe(false);
-  expect(past[0].options.refetchOnWindowFocus).toBe(false);
+  const pastOptions = past[0].options as UseQueryOptions;
+  expect(pastOptions.refetchInterval).toBe(false);
+  expect(pastOptions.refetchOnWindowFocus).toBe(false);
 });
 
 it('shows the no-model and no-hour states', async () => {
