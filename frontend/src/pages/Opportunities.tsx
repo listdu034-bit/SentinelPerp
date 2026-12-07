@@ -391,6 +391,8 @@ export default function Opportunities() {
     queryFn: async ({ signal }) => (await m2Http.get<RankingResponse>('/opportunity-model/ranking', {
       signal, params: { kind, limit, ...(hourParam ? { hour: hourParam } : {}) },
     })).data,
+    refetchInterval: hourParam ? false : 60_000,
+    refetchOnWindowFocus: !hourParam,
   });
   const resolvedHour = ranking.data?.hour ?? null;
   const rows = ranking.data?.rows ?? [];

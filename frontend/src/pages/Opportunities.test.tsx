@@ -128,7 +128,8 @@ function mount(mode: 'ok' | 'no-model' | 'no-hour' = 'ok', entry = '/opportuniti
   mock.onGet('/opportunity-model/lookback').reply(200, lookbackBody);
   mock.onGet('/opportunity-model/live').reply(200, liveBody);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Opportunities /><Probe /></MemoryRouter></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Opportunities /><Probe /></MemoryRouter></QueryClientProvider>);
+  return { ...view, client };
 }
 
 it('renders the up ranking, the emphasized band, the mover, and a pending lookback', async () => {
@@ -217,6 +218,23 @@ it('expands a phone card and reveals ranks 13 to 30', async () => {
   expect(screen.queryByRole('img', { name: /WOO-USDT-SWAP 过去 48 小时走势/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '显示第 13–30 名' }));
   expect(await screen.findByRole('button', { name: /S12/ })).toBeTruthy();
+});
+
+it('polls the latest ranking and leaves a pinned hour still', async () => {
+  const latest = mount();
+  await screen.findByRole('region', { name: '机会排名' });
+  const live = latest.client.getQueryCache().findAll({ queryKey: ['opportunity-ranking'] });
+  expect(live).toHaveLength(1);
+  expect(live[0].options.refetchInterval).toBe(60000);
+  expect(live[0].options.refetchOnWindowFocus).toBe(true);
+  cleanup();
+  mock.restore();
+  const pinned = mount('ok', `/opportunities?hour=${encodeURIComponent(OLD)}`);
+  await screen.findByRole('region', { name: '机会排名' });
+  const past = pinned.client.getQueryCache().findAll({ queryKey: ['opportunity-ranking'] });
+  expect(past).toHaveLength(1);
+  expect(past[0].options.refetchInterval).toBe(false);
+  expect(past[0].options.refetchOnWindowFocus).toBe(false);
 });
 
 it('shows the no-model and no-hour states', async () => {
