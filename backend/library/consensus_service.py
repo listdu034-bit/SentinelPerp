@@ -13,6 +13,9 @@ from datetime import datetime, timedelta, timezone
 from time import monotonic
 from uuid import UUID, uuid4
 
+import numpy as np
+import pandas as pd
+
 from backend.analysis.provider_errors import classify_provider
 from backend.analysis.snapshot import canonical
 from backend.features.hourly import floor_hour
@@ -32,7 +35,7 @@ from backend.library.consensus import (
     support_case_ids,
 )
 from backend.opportunities.backtest import assemble
-from backend.opportunities.features import HISTORY
+from backend.opportunities.features import FEATURE_NAMES, HISTORY, HOURLY_COLUMNS
 from backend.opportunities.live import HOURLY_SQL
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 
@@ -210,8 +213,99 @@ class Prepared:
     frame: object
 
 
-def assemble_rows(rows, modes):
-    return assemble([dict(row) for row in rows], [dict(row) for row in modes])
+# Measured on 43 cases and 194k hourly rows: a fresh process peaked at 840 MB
+# after prepare and 950 MB after _score (cgroup memory.peak). The api container
+# was limited to 768 MB and already used about 465 MB.
+_FRAME_COLUMNS = (*FEATURE_NAMES, "eligible", "up20", "down20")
+_RAW_NUMBERS = tuple(name for name in HOURLY_COLUMNS if name not in {"hour", "symbol"})
+
+
+def load_bounds(hours, now):
+    """One window covering snapshot history and the backtest."""
+    snapshot_start = min(hours) - timedelta(hours=SUPPORT_HOURS) - HISTORY
+    snapshot_end = max(hours) + timedelta(hours=1)
+    backtest_end = floor_hour(now) + timedelta(hours=1)
+    return (
+        min(snapshot_start, BACKTEST_START - HISTORY),
+        max(snapshot_end, backtest_end),
+    )
+
+
+def _positional(row):
+    try:
+        row[0]
+    except (KeyError, IndexError, TypeError):
+        return False
+    return True
+
+
+def _columns_from_records(rows):
+    """Columnar values. Numeric inputs become float arrays, not per-row dicts."""
+    if not rows:
+        return {}
+    names = list(rows[0].keys())
+    count = len(rows)
+    positional = _positional(rows[0])
+    columns = [[None] * count for _name in names]
+    for row_index, row in enumerate(rows):
+        for col_index, name in enumerate(names):
+            value = row[col_index] if positional else row[name]
+            columns[col_index][row_index] = value
+    numbers = set(_RAW_NUMBERS)
+    data = {}
+    for name, values in zip(names, columns, strict=True):
+        if name in numbers:
+            numeric = pd.to_numeric(values, errors="coerce")
+            data[name] = np.asarray(numeric, dtype="float64")
+            values.clear()
+        else:
+            data[name] = values
+    return data
+
+
+def _trim_frame(frame):
+    """Keep the columns snapshots, support, and the backtest read."""
+    data = {}
+    for name in _FRAME_COLUMNS:
+        if name in frame.columns:
+            data[name] = frame[name].to_numpy(copy=True)
+        elif name == "eligible":
+            data[name] = np.zeros(len(frame), dtype=bool)
+        else:
+            data[name] = np.full(len(frame), np.nan, dtype=float)
+    return pd.DataFrame(data, index=frame.index)
+
+
+def _assemble_owned(payload):
+    """Assemble from columnar values, then drop the records and the wide frame."""
+    rows, modes = payload
+    payload.clear()
+    columns = _columns_from_records(rows)
+    del rows
+    frame = assemble(columns, modes)
+    del columns, modes
+    trimmed = _trim_frame(frame)
+    del frame
+    return trimmed
+
+
+def _score_prepared(frame, conditions):
+    started = monotonic()
+    scored = score_all(frame, conditions)
+    return _log_score(conditions, scored, frame, started)
+
+
+def _log_score(conditions, scored, frame, started):
+    hours = scored[0]["stats"]["base"]["hours"] if scored else 0
+    if not hours and not frame.empty:
+        hours = int(labelled_mask(frame).sum())
+    log.info(
+        "consensus_backtest conditions=%s hours=%s duration=%.3f",
+        len(conditions),
+        hours,
+        monotonic() - started,
+    )
+    return scored
 
 
 def side_report(side, missing, with_data):
@@ -310,19 +404,25 @@ class ConsensusService:
             for case in cases
             for column in ("bottom_at", "top_at")
         ]
-        load_start = min(hours) - timedelta(hours=SUPPORT_HOURS) - HISTORY
-        load_end = max(hours) + timedelta(hours=1)
+        load_start, load_end = load_bounds(hours, datetime.now(timezone.utc))
         rows, modes = await self._load(conn, load_start, load_end)
-        frame = await asyncio.to_thread(assemble_rows, rows, modes)
-        snapshots = {}
-        skipped = {}
-        allowed = set()
-        for side in ("long", "short"):
-            found, missing = side_snapshots(frame, cases, side, drivers)
-            snapshots[side] = found
-            skipped[side] = side_report(side, missing, len(found))
-            if len(found) >= MIN_SIDE:
-                allowed.add(side)
+        payload = [rows, modes]
+        del rows, modes
+
+        def work():
+            frame = _assemble_owned(payload)
+            snapshots = {}
+            skipped = {}
+            allowed = set()
+            for side in ("long", "short"):
+                found, missing = side_snapshots(frame, cases, side, drivers)
+                snapshots[side] = found
+                skipped[side] = side_report(side, missing, len(found))
+                if len(found) >= MIN_SIDE:
+                    allowed.add(side)
+            return frame, snapshots, skipped, allowed
+
+        frame, snapshots, skipped, allowed = await asyncio.to_thread(work)
         if not allowed:
             raise ConsensusTooFew(
                 len(snapshots["long"]), len(snapshots["short"]), counted=True
@@ -382,10 +482,12 @@ class ConsensusService:
                     prepared.allowed,
                     self.settings.ai_timeout_seconds,
                 )
-            stored = _with_support(prepared, conditions)
+            stored = await asyncio.to_thread(_with_support, prepared, conditions)
             scored = None
             try:
-                scored = await self._score(stored)
+                scored = await asyncio.to_thread(
+                    _score_prepared, prepared.frame, stored
+                )
             except Exception:
                 log.exception("consensus_backtest failed")
             async with self._connect() as conn:
@@ -487,24 +589,16 @@ class ConsensusService:
         async with self._connect() as conn:
             end = floor_hour(datetime.now(timezone.utc)) + timedelta(hours=1)
             rows, modes = await self._load(conn, BACKTEST_START - HISTORY, end)
+        payload = [rows, modes]
+        del rows, modes
 
         def work():
-            frame = assemble_rows(rows, modes)
+            started = monotonic()
+            frame = _assemble_owned(payload)
             scored = score_all(frame, conditions)
-            hours = scored[0]["stats"]["base"]["hours"] if scored else 0
-            if not hours and not frame.empty:
-                hours = int(labelled_mask(frame).sum())
-            return scored, hours
+            return _log_score(conditions, scored, frame, started)
 
-        started = monotonic()
-        scored, hours = await asyncio.to_thread(work)
-        log.info(
-            "consensus_backtest conditions=%s hours=%s duration=%.3f",
-            len(conditions),
-            hours,
-            monotonic() - started,
-        )
-        return scored
+        return await asyncio.to_thread(work)
 
     async def view(self, conn):
         current = await conn.fetchrow(CURRENT_SQL)

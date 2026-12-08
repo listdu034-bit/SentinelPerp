@@ -8,8 +8,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import asyncpg
+import numpy as np
 import pytest
 
+from backend.library.consensus import BACKTEST_START, FEATURE_NAMES, SUPPORT_HOURS
 from backend.library.consensus_service import (
     INTERRUPTED_MESSAGE,
     ConsensusBusy,
@@ -17,8 +19,12 @@ from backend.library.consensus_service import (
     ConsensusTooFew,
     ConsensusUnconfigured,
     Prepared,
+    _assemble_owned,
     daily_due,
+    load_bounds,
 )
+from backend.opportunities.backtest import assemble
+from backend.opportunities.features import HISTORY, HOURLY_COLUMNS
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 UTC = timezone.utc
@@ -377,3 +383,82 @@ async def test_backtest_refreshes_episodes_and_keeps_a_user_switch(db):
     assert stored["enabled"] is True
     assert stored["enabled_by_user"] is True
     assert await service.set_enabled(db, uuid4(), False) is None
+
+
+class _Record:
+    def __init__(self, row):
+        self._names = list(row)
+        self._values = [row[name] for name in self._names]
+
+    def keys(self):
+        return self._names
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return self._values[self._names.index(key)]
+
+
+def _hourly(hour, symbol, close):
+    row = {name: 1.0 for name in HOURLY_COLUMNS}
+    row["hour"] = hour
+    row["symbol"] = symbol
+    row["close"] = close
+    row["high"] = close + 1
+    row["low"] = close - 1
+    return row
+
+
+def test_load_bounds_cover_markers_and_the_backtest():
+    now = datetime(2026, 12, 8, 3, 40, tzinfo=UTC)
+    inside = datetime(2026, 11, 20, 5, tzinfo=UTC)
+    start, end = load_bounds([inside], now)
+    assert start == BACKTEST_START - HISTORY
+    assert end == datetime(2026, 12, 8, 4, tzinfo=UTC)
+    early = datetime(2026, 10, 1, tzinfo=UTC)
+    start, end = load_bounds([early, inside], now)
+    assert start == early - timedelta(hours=SUPPORT_HOURS) - HISTORY
+    later = datetime(2026, 12, 9, 6, tzinfo=UTC)
+    _start, end = load_bounds([inside, later], now)
+    assert end == later + timedelta(hours=1)
+
+
+def test_owned_frame_matches_assemble_and_drops_records():
+    hour = datetime(2026, 11, 5, tzinfo=UTC)
+    rows = []
+    for offset in range(4):
+        stamp = hour + timedelta(hours=offset)
+        rows.append(_hourly(stamp, "SOL-USDT-SWAP", 100.0 + offset))
+        rows.append(_hourly(stamp, "BTC-USDT-SWAP", 50.0))
+    modes = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "valid_from": hour - timedelta(days=1),
+            "valid_to": None,
+        }
+    ]
+    expected = assemble([dict(row) for row in rows], [dict(mode) for mode in modes])
+    payload = [[_Record(row) for row in rows], modes]
+    found = _assemble_owned(payload)
+    assert payload == []
+    assert list(found.columns) == [*FEATURE_NAMES, "eligible", "up20", "down20"]
+    assert found.index.equals(expected.index)
+    for name in (*FEATURE_NAMES, "up20", "down20"):
+        assert np.allclose(
+            found[name].to_numpy(dtype=float),
+            expected[name].to_numpy(dtype=float),
+            equal_nan=True,
+        )
+    assert np.array_equal(
+        found["eligible"].to_numpy(dtype=bool),
+        expected["eligible"].to_numpy(dtype=bool),
+    )
+    assert not bool(found.xs("BTC-USDT-SWAP", level="symbol")["eligible"].any())
+    dict_payload = [rows, modes]
+    from_dicts = _assemble_owned(dict_payload)
+    assert dict_payload == []
+    assert from_dicts.index.equals(found.index)
+    assert np.array_equal(
+        from_dicts["eligible"].to_numpy(dtype=bool),
+        found["eligible"].to_numpy(dtype=bool),
+    )
