@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { analysisURL } from '../analysis';
 import { errorMessage } from '../api';
 import ContractName from '../components/ContractName';
@@ -19,6 +19,13 @@ const DAY_MS = 86_400_000;
 type Status = 'rising' | 'falling' | 'back' | 'ended';
 type StatusFilter = 'all' | Status;
 type Days = 7 | 30 | 60;
+
+function dayChoice(value: string | null): Days {
+  return value === '7' || value === '30' || value === '60' ? Number(value) as Days : 30;
+}
+function eventChoice(value: string | null) {
+  return value && /^\d+$/.test(value) ? Number(value) : null;
+}
 
 interface Mover {
   id: number;
@@ -277,12 +284,13 @@ function Cards({ events, selectedId, onSelect }: { events: Mover[]; selectedId: 
 }
 
 export default function Movers() {
+  const [params] = useSearchParams();
   const { containerRef, width } = useContainerWidth();
   const phone = width !== null && width < PHONE_WIDTH;
   const [status, setStatus] = useState<StatusFilter>('all');
-  const [days, setDays] = useState<Days>(30);
+  const [days, setDays] = useState<Days>(dayChoice(params.get('days')));
   const [uncased, setUncased] = useState(false);
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(eventChoice(params.get('event')));
   const list = useQuery({
     queryKey: ['movers', status, days, uncased],
     queryFn: async ({ signal }) => (await m2Http.get<Mover[]>('/movers', { signal, params: { status, days, uncased, limit: 100 } })).data,

@@ -48,12 +48,12 @@ const summary = {
 let mock: MockAdapter;
 afterEach(() => { cleanup(); fixture.width = 1440; mock?.restore(); });
 
-function mount() {
+function mount(entry = '/movers') {
   mock = new MockAdapter(m2Http);
   mock.onGet('/movers/summary').reply(config => [200, { ...summary, days: Number(config.params?.days) }]);
   mock.onGet('/movers').reply(200, [fresh, saved, expired]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(<QueryClientProvider client={client}><MemoryRouter><Movers /></MemoryRouter></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Movers /></MemoryRouter></QueryClientProvider>);
   return view;
 }
 const lastParams = (url: string) => mock.history.get.filter(request => request.url === url).at(-1)?.params;
@@ -110,6 +110,24 @@ it('changes the list query from the status, day, and uncased filters', async () 
   await waitFor(() => expect(lastParams('/movers')).toEqual({ status: 'rising', days: 7, uncased: true, limit: 100 }));
   expect(lastParams('/movers/summary')).toEqual({ days: 7 });
   await waitFor(() => expect(screen.getByText('7 天异动')).toBeTruthy());
+});
+
+it('opens a linked event on the 60 day window', async () => {
+  mount('/movers?event=2&days=60');
+  await screen.findByRole('row', { name: /^MEME\s*-USDT-SWAP/ });
+  expect(lastParams('/movers')).toEqual({ status: 'all', days: 60, uncased: false, limit: 100 });
+  expect(lastParams('/movers/summary')).toEqual({ days: 60 });
+  const detail = screen.getByRole('region', { name: '异动详情' });
+  expect(within(detail).getByRole('heading', { name: /MEME-USDT-SWAP/ })).toBeTruthy();
+  expect(within(detail).getByText('已入库')).toBeTruthy();
+});
+
+it('ignores a day count outside 7, 30, and 60 and falls back when the event is absent', async () => {
+  mount('/movers?days=14&event=99');
+  await screen.findByRole('row', { name: /^O\s*-USDT-SWAP/ });
+  expect(lastParams('/movers')).toEqual({ status: 'all', days: 30, uncased: false, limit: 100 });
+  expect(screen.getByText('30 天异动')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '异动详情' })).getByRole('heading', { name: /O-USDT-SWAP/ })).toBeTruthy();
 });
 
 it('uses cards on a phone width and does not mount the scrolling table', async () => {

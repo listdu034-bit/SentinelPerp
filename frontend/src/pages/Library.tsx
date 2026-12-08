@@ -3,13 +3,14 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
+import ContractName from '../components/ContractName';
 import { m2Http } from '../m2';
 import { NarrativeCard, PhaseCompare, RuleChip, RuleTagSummary } from '../signal/caseAnalysis';
 import LibraryChart from '../signal/LibraryChart';
 import {
-  emptyPoints, formError, hours, judgementText, libraryGet, markerNames, markers, minute, percent,
+  cstMinute, emptyPoints, formError, hours, integerPercent, judgementText, libraryGet, markerNames, markers, minute, percent,
   periodDuration, phaseSummary, phaseWindow, qualityText, suggestedPoints, utcField, utcText, utcValue, windowError,
-  type Bounds, type CaseAnalysisView, type CaseDigest, type CaseFields, type LibraryCase, type Marker, type Points, type Preview, type Series,
+  type Bounds, type CaseAnalysisView, type CaseDigest, type CaseFields, type LibraryCase, type LibraryCaseList, type Marker, type Points, type Preview, type Series,
 } from '../signal/library';
 import { useContainerWidth } from '../signal/layout';
 import { resolveMarket } from '../signal/marketData';
@@ -19,55 +20,155 @@ import '../signal/library.css';
 
 const noCases: LibraryCase[] = [];
 const initialFields: CaseFields = { title: '', tags: [], notes: null };
+const headers: { label: string; className?: string }[] = [
+  { label: '合约' }, { label: '来源' }, { label: '起涨前最低点' }, { label: '顶点' }, { label: '结束' },
+  { label: '涨幅', className: 'lib-num' }, { label: '回落', className: 'lib-num' },
+  { label: '回到起点', className: 'lib-center' }, { label: 'AI 判断' }, { label: '查看', className: 'lib-end' },
+];
 
-export function CaseList({ cases }: { cases: LibraryCase[] }) {
-  const { containerRef, width } = useContainerWidth();
-  const phone = width !== null && width < 700;
-  const rows = useMemo(() => cases.map(item => {
-    const summary = item.summary;
-    return {
-      id: item.id, symbol: item.symbol, title: item.title,
-      window: `${utcText(item.window_start).slice(5)} → ${utcText(item.window_end).slice(5)}`,
-      duration: periodDuration(summary.minutes_expected),
-      rise: `${percent(summary.rise_pct)} · ${hours(summary.rise_minutes)}`,
-      fall: `${percent(summary.fall_pct)} · ${hours(summary.fall_minutes)}`,
-      tags: item.tags, source: item, ruleTags: item.rule_tags,
-      gaps: summary.gap_minutes ? `${summary.gap_minutes} 分钟` : '完整',
-      saved: utcText(item.created_at),
-    };
-  }), [cases]);
-  if (!rows.length) return <section className="sg-panel lib-empty">
-    <h2>还没有保存的案例</h2>
-    <p>一个山寨币从底部到顶部再回落到底部的完整周期，保存后永久保留，不受 60 天数据保留影响。</p>
-    <Link className="sg-button lib-primary" to="/library/new">新建案例</Link>
-  </section>;
-  return <div ref={containerRef}>
-    {!phone ? <div className="lib-table sg-panel"><table aria-label="案例">
-      <thead><tr>{['合约', '标题', '周期（UTC）', '底→顶', '顶→底', '标签', 'AI 判断', '规则标签', '数据缺口', '保存时间（UTC）'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-      <tbody>{rows.map(row => <tr key={row.id}>
-        <td><span title={row.symbol}>{row.symbol.replace(/-USDT-SWAP$/, '')}</span></td>
-        <td><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></td>
-        <td><span className="lib-period-range">{row.window}</span><span className="lib-muted">{row.duration}</span></td>
-        <td className="lib-num">{row.rise}</td><td className="lib-num">{row.fall}</td><td><Tags tags={row.tags}/></td>
-        <td><Judgement item={row.source}/></td><td><span className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></span></td>
-        <td>{row.gaps}</td><td>{row.saved}</td>
-      </tr>)}</tbody>
-    </table></div> : <div className="lib-cards">{rows.map(row => <article className="sg-panel lib-card lib-case-card" key={row.id}>
-      <h2><Link className="lib-row-link" to={`/library/${row.id}`}>{row.title}</Link></h2>
-      <p>{row.symbol}</p><Tags tags={row.tags}/>
-      <dl><dt>周期（UTC）</dt><dd>{row.window} · {row.duration}</dd><dt>底→顶</dt><dd>{row.rise}</dd>
-        <dt>顶→底</dt><dd>{row.fall}</dd><dt>AI 判断</dt><dd><Judgement item={row.source}/></dd>
-        <dt>规则标签</dt><dd className="lib-tags"><RuleTagSummary tags={row.ruleTags}/></dd>
-        <dt>数据缺口</dt><dd>{row.gaps}</dd>
-        <dt>保存时间（UTC）</dt><dd>{row.saved}</dd></dl>
-    </article>)}</div>}
-  </div>;
+const sourceOf = (item: LibraryCase) => item.source ?? 'manual';
+const reviewOf = (item: LibraryCase) => item.review ?? 'kept';
+const tone = (ratio: number | null) => ratio === null || !Number.isFinite(ratio) || ratio === 0 ? '' : ratio > 0 ? 'lib-up' : 'lib-down';
+const rulesVisible = (item: LibraryCase) => reviewOf(item) !== 'pending' || sourceOf(item) === 'manual';
+
+function SourceBadge({ item }: { item: LibraryCase }) {
+  const mover = sourceOf(item) === 'mover';
+  return <span className={mover ? 'lib-source lib-source-mover' : 'lib-source'}>{mover ? '异动自动' : '手动'}</span>;
+}
+
+function SymbolLink({ item }: { item: LibraryCase }) {
+  return <Link className="lib-symbol" to={`/library/${item.id}`} title={item.symbol}><ContractName symbol={item.symbol}/></Link>;
 }
 
 function Judgement({ item }: { item: LibraryCase }) {
   const text = judgementText(item);
+  if (item.analysis_status === 'queued') return <span className="lib-queued">{text}</span>;
   if (item.analysis_status === 'completed' && text !== '—') return <RuleChip warn>{text}</RuleChip>;
   return text;
+}
+
+function AiCell({ item }: { item: LibraryCase }) {
+  return <div className="lib-ai">
+    <Judgement item={item}/>
+    {rulesVisible(item) && !!item.rule_tags?.length && <span className="lib-tags"><RuleTagSummary tags={item.rule_tags}/></span>}
+  </div>;
+}
+
+function ReviewActions({ item }: { item: LibraryCase }) {
+  const client = useQueryClient();
+  const keep = useMutation({
+    mutationFn: () => m2Http.patch(`/library/cases/${item.id}`, { review: 'kept' }),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: ['library', 'cases'] }); },
+  });
+  const remove = useMutation({
+    mutationFn: () => m2Http.delete(`/library/cases/${item.id}`),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: ['library', 'cases'] }); },
+  });
+  return <div className="lib-review">
+    <button className="sg-button" type="button" disabled={keep.isPending} onClick={() => keep.mutate()}>保留</button>
+    <DeleteCase plain title={item.title} busy={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined} remove={() => remove.mutate()}/>
+  </div>;
+}
+
+function CaseActions({ item }: { item: LibraryCase }) {
+  if (reviewOf(item) === 'pending') return <ReviewActions item={item}/>;
+  return <span className="lib-kept">已保留</span>;
+}
+
+function CaseFilters({ total, moverCount, pendingCount, source, review, choose }: {
+  total: number; moverCount: number; pendingCount: number;
+  source: 'mover' | 'manual' | null; review: 'pending' | 'kept' | null;
+  choose: (key: 'source' | 'review', value: string | null) => void;
+}) {
+  const sources = [
+    { value: null, label: `全部 ${total}` },
+    { value: 'mover', label: `异动自动 ${moverCount}` },
+    { value: 'manual', label: `手动 ${total - moverCount}` },
+  ] as const;
+  const reviews = [
+    { value: null, label: '全部' },
+    { value: 'pending', label: `待查看 ${pendingCount}` },
+    { value: 'kept', label: `已保留 ${total - pendingCount}` },
+  ] as const;
+  return <div className="lib-filters">
+    <div className="lib-filter-row">
+      <div className="lib-segment" role="radiogroup" aria-label="来源">
+        {sources.map(option => <button key={option.label} type="button" role="radio" aria-checked={source === option.value} onClick={() => choose('source', option.value)}>{option.label}</button>)}
+      </div>
+      <div className="lib-segment" role="radiogroup" aria-label="状态">
+        {reviews.map(option => <button key={option.value ?? 'all'} type="button" role="radio" aria-checked={review === option.value} onClick={() => choose('review', option.value)}>{option.label}</button>)}
+      </div>
+    </div>
+  </div>;
+}
+
+export function CaseList({ cases, skippedNoFall = 0 }: { cases: LibraryCase[]; skippedNoFall?: number }) {
+  const { containerRef, width } = useContainerWidth();
+  const phone = width !== null && width < 700;
+  const [params, setParams] = useSearchParams();
+  const sourceParam = params.get('source');
+  const reviewParam = params.get('review');
+  const source = sourceParam === 'mover' || sourceParam === 'manual' ? sourceParam : null;
+  const review = reviewParam === 'pending' || reviewParam === 'kept' ? reviewParam : null;
+  const rows = useMemo(() => cases.map(item => {
+    const summary = item.summary;
+    return {
+      item,
+      bottom: cstMinute(item.bottom_at),
+      top: cstMinute(item.top_at),
+      end: cstMinute(item.end_bottom_at),
+      rise: integerPercent(summary.rise_pct),
+      fall: integerPercent(summary.fall_pct),
+      riseTone: tone(summary.rise_pct),
+      fallTone: tone(summary.fall_pct),
+      backed: Boolean(item.back_at),
+    };
+  }), [cases]);
+  const shown = rows.filter(row => (source === null || sourceOf(row.item) === source) && (review === null || reviewOf(row.item) === review));
+  const moverCount = cases.filter(item => sourceOf(item) === 'mover').length;
+  const pendingCount = cases.filter(item => reviewOf(item) === 'pending').length;
+  function choose(key: 'source' | 'review', value: string | null) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  }
+  return <div className={phone ? 'lib-list lib-narrow' : 'lib-list'} ref={containerRef}>
+    <CaseFilters total={cases.length} moverCount={moverCount} pendingCount={pendingCount} source={source} review={review} choose={choose}/>
+    {cases.length === 0 ? <section className="sg-panel lib-empty">
+      <h2>还没有保存的案例</h2>
+      <p>一个山寨币从底部到顶部再回落到底部的完整周期，保存后永久保留，不受 60 天数据保留影响。</p>
+      <Link className="sg-button lib-primary" to="/library/new">新建案例</Link>
+    </section> : shown.length === 0 ? <p className="lib-muted">没有符合筛选的案例</p> : !phone ? <div className="lib-table sg-panel"><table aria-label="案例">
+      <thead><tr>{headers.map(column => <th key={column.label} scope="col" className={column.className}>{column.label}</th>)}</tr></thead>
+      <tbody>{shown.map(row => <tr key={row.item.id}>
+        <td><SymbolLink item={row.item}/></td>
+        <td><SourceBadge item={row.item}/></td>
+        <td className="lib-when">{row.bottom}</td>
+        <td className="lib-when">{row.top}</td>
+        <td className="lib-when">{row.end}</td>
+        <td className={`lib-num ${row.riseTone}`}>{row.rise}</td>
+        <td className={`lib-num ${row.fallTone}`}>{row.fall}</td>
+        <td className={row.backed ? 'lib-center lib-up' : 'lib-center'}>{row.backed ? '✓' : '—'}</td>
+        <td><AiCell item={row.item}/></td>
+        <td className="lib-end"><CaseActions item={row.item}/></td>
+      </tr>)}</tbody>
+    </table></div> : <div className="lib-cards">{shown.map(row => <article className="sg-panel lib-card lib-case-card" key={row.item.id}>
+      <h2><SymbolLink item={row.item}/></h2>
+      <SourceBadge item={row.item}/>
+      <dl>
+        <dt>起涨前最低点</dt><dd className="lib-when">{row.bottom}</dd>
+        <dt>顶点</dt><dd className="lib-when">{row.top}</dd>
+        <dt>结束</dt><dd className="lib-when">{row.end}</dd>
+        <dt>涨幅</dt><dd className={`lib-num ${row.riseTone}`}>{row.rise}</dd>
+        <dt>回落</dt><dd className={`lib-num ${row.fallTone}`}>{row.fall}</dd>
+        <dt>回到起点</dt><dd className={row.backed ? 'lib-up' : undefined}>{row.backed ? '✓' : '—'}</dd>
+        <dt>AI 判断</dt><dd><AiCell item={row.item}/></dd>
+        <dt>查看</dt><dd><CaseActions item={row.item}/></dd>
+      </dl>
+    </article>)}</div>}
+    {skippedNoFall > 0 && <p className="lib-caption">{skippedNoFall} 个异动从顶点回落不到 20%，行情没走完，不自动存</p>}
+  </div>;
 }
 
 function Tags({ tags }: { tags: string[] }) {
@@ -75,12 +176,12 @@ function Tags({ tags }: { tags: string[] }) {
 }
 
 export function LibraryList() {
-  const query = useQuery({ queryKey: ['library', 'cases'], queryFn: ({ signal }) => libraryGet<LibraryCase[]>('/cases', signal), refetchInterval: false });
-  const cases = query.data ?? noCases;
+  const query = useQuery({ queryKey: ['library', 'cases'], queryFn: ({ signal }) => libraryGet<LibraryCaseList>('/cases', signal), refetchInterval: false });
+  const cases = query.data?.cases ?? noCases;
   return <div className="sg lib-page">
     {cases.length > 0 && <div className="lib-actions"><Link className="sg-button lib-primary" to="/library/new">新建案例</Link></div>}
     {query.isPending ? <p role="status">读取案例…</p> : query.isError
-      ? <p role="alert">{errorMessage(query.error)}</p> : <CaseList cases={cases}/>}
+      ? <p role="alert">{errorMessage(query.error)}</p> : <CaseList cases={cases} skippedNoFall={query.data?.skipped_no_fall ?? 0}/>}
   </div>;
 }
 
@@ -228,9 +329,9 @@ export function LibraryNew() {
   </div>;
 }
 
-export function DeleteCase({ title, remove, busy, error }: { title: string; remove: () => void; busy: boolean; error?: string }) {
+export function DeleteCase({ title, remove, busy, error, plain = false }: { title: string; remove: () => void; busy: boolean; error?: string; plain?: boolean }) {
   return <Dialog.Root>
-    <Dialog.Trigger asChild><button className="sg-button lib-delete-trigger" type="button">删除</button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button className={plain ? 'sg-button' : 'sg-button lib-delete-trigger'} type="button">删除</button></Dialog.Trigger>
     <Dialog.Portal><Dialog.Overlay className="sg sg-sheet-overlay"/><Dialog.Content className="sg sg-panel lib-dialog">
       <Dialog.Title>删除案例</Dialog.Title>
       <Dialog.Description>确定删除「{title}」及保存的分钟数据？</Dialog.Description>
@@ -288,6 +389,13 @@ function Detail({ item, series, phone }: { item: LibraryCase; series: Series; ph
       navigate('/library');
     },
   });
+  const keep = useMutation({
+    mutationFn: async () => (await m2Http.patch<LibraryCase>('/library' + path, { review: 'kept' })).data,
+    onSuccess: next => {
+      client.setQueryData(['library', 'case', item.id], next);
+      void client.invalidateQueries({ queryKey: ['library', 'cases'] });
+    },
+  });
   const invalid = fields ? formError(fields, points, series[item.symbol] ?? [], item.window_start, item.window_end) : '';
   function save(event: FormEvent) {
     event.preventDefault();
@@ -300,6 +408,7 @@ function Detail({ item, series, phone }: { item: LibraryCase; series: Series; ph
       <div className="lib-detail-title">
         <h2>{item.title}</h2>
         <div className="lib-actions lib-detail-actions">
+          {reviewOf(item) === 'pending' && <button className="sg-button" type="button" disabled={keep.isPending || !!fields} onClick={() => keep.mutate()}>保留</button>}
           <button className="sg-button" type="button" disabled={!!fields} onClick={() => {
             patch.reset();
             setFields({ title: item.title, tags: item.tags, notes: item.notes });
@@ -309,6 +418,11 @@ function Detail({ item, series, phone }: { item: LibraryCase; series: Series; ph
         </div>
       </div>
       <p>{item.symbol} · {utcText(item.window_start)} → {utcText(item.window_end)} UTC · {periodDuration(summary.minutes_expected)}</p>
+      {item.source === 'mover' && <p>
+        <span>来源：异动自动</span>
+        {item.mover_event_id != null && <> · <Link to={`/movers?event=${item.mover_event_id}&days=60`}>查看异动</Link></>}
+      </p>}
+      {keep.isError && <p role="alert">{errorMessage(keep.error)}</p>}
       <Tags tags={item.tags}/>
     </header>
     {fields ? <form onSubmit={save}><fieldset className="lib-grid" disabled={patch.isPending}>

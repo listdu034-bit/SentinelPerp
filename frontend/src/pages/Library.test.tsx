@@ -4,15 +4,15 @@ import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import MockAdapter from 'axios-mock-adapter';
 import { m2Http } from '../m2';
-import { CaseList, DeleteCase, LibraryDetail, LibraryNew, MarkerEditor } from './Library';
+import { CaseList, DeleteCase, LibraryDetail, LibraryList, LibraryNew, MarkerEditor } from './Library';
 import { NarrativeCard, PhaseCompare } from '../signal/caseAnalysis';
 import LibraryChart from '../signal/LibraryChart';
 import {
-  analysisMeta, cumulativeDelta, evidenceText, isHealthyStatus, judgementText, qualityText, emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
+  analysisMeta, cstMinute, cumulativeDelta, evidenceText, integerPercent, isHealthyStatus, judgementText, qualityText, emptyPoints, formError, percentSeries, periodDuration, priceAxisFormat, suggestedPoints, utcValue, windowError,
   type CaseAnalysis, type CaseAnalysisView, type CaseDigest, type CaseMetric, type CasePhase, type LibraryCase, type Points, type Preview,
 } from '../signal/library';
 
@@ -196,14 +196,14 @@ it('reuses mapped list data while the cases reference remains the same', () => {
   const view = render(<MemoryRouter><CaseList cases={cases}/></MemoryRouter>);
   view.rerender(<MemoryRouter><CaseList cases={cases}/></MemoryRouter>);
   expect(summary).toHaveBeenCalledTimes(1);
-  expect(within(screen.getByRole('table')).getByRole('link', { name: item.title }).getAttribute('href')).toBe('/library/case-1');
+  expect(within(screen.getByRole('table')).getByRole('link', { name: 'BLUR-USDT-SWAP' }).getAttribute('href')).toBe('/library/case-1');
 });
 
 it('renders case cards instead of a table at a 390 px content width', () => {
   fixture.width = 390;
   render(<MemoryRouter><CaseList cases={[item]}/></MemoryRouter>);
   expect(screen.queryByRole('table')).toBeNull();
-  expect(within(screen.getByRole('article')).getByRole('link', { name: item.title })).toBeTruthy();
+  expect(within(screen.getByRole('article')).getByRole('link', { name: 'BLUR-USDT-SWAP' })).toBeTruthy();
 });
 
 it('names the case and requires explicit deletion confirmation', () => {
@@ -319,14 +319,14 @@ function completedView(overrides: Partial<CaseAnalysis> = {}): CaseAnalysisView 
     },
   };
 }
-function renderCase(view: CaseAnalysisView = completedView()) {
+function renderCase(view: CaseAnalysisView = completedView(), caseItem: LibraryCase = item) {
   const mock = new MockAdapter(m2Http);
   mock.onGet(/library\/cases\/case-1/).reply(config => {
     const url = config.url ?? '';
     if (url.endsWith('/digest')) return [200, sampleDigest];
     if (url.endsWith('/series')) return [200, { [symbol]: series }];
     if (url.endsWith('/analysis')) return [200, view];
-    return [200, item];
+    return [200, caseItem];
   });
   mock.onPost('/library/cases/case-1/analysis').reply(202, { status: 'pending' });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -348,6 +348,12 @@ it('keeps a running delta through gaps and names each judgement', () => {
   expect(judgementText({ analysis_status: 'completed', driver: 'unclear' })).toBe('无法判断');
   expect(judgementText({ analysis_status: 'none' })).toBe('—');
   expect(judgementText({ analysis_status: 'unknown', driver: 'leverage' })).toBe('—');
+  expect(judgementText({ analysis_status: 'queued' })).toBe('排队中');
+  expect(integerPercent(1.74)).toBe('+174%');
+  expect(integerPercent(-0.69)).toBe('−69%');
+  expect(integerPercent(null)).toBe('—');
+  expect(cstMinute('2026-11-29T23:07:00Z')).toBe('11-30 07:07');
+  expect(cstMinute(null)).toBe('—');
   expect(analysisMeta({ model: 'deepseek-v4-pro', prompt_version: 'case-v1', created_at: '2026-12-05T15:12:00Z', duration_ms: 9000 })).toBe('deepseek-v4-pro · 提示词 case-v1 · 生成于 12-05 15:12 · 用时 9 秒');
   expect(analysisMeta({ model: 'deepseek-v4-pro', prompt_version: 'case-v1', created_at: '2026-12-05T15:12:00Z', duration_ms: 9000 }, true)).toBe('deepseek-v4-pro · case-v1 · 12-05 15:12');
   expect(evidenceText(sampleDigest, 'btc.rise.price')).toBe('上涨 · BTC -6.10%');
@@ -520,26 +526,30 @@ it('renders the narrative, a failure, a stale result and an unconfigured AI', ()
   expect(regenerate).toHaveBeenCalledTimes(2);
 });
 
-it('adds the judgement and rule tags without dropping user tags', () => {
+it('shows the judgement, integer moves, and rule tags on a kept case', () => {
   render(<MemoryRouter><CaseList cases={[{ ...item, analysis_status: 'completed', driver: 'leverage', rule_tags: ['持仓随涨大增', '独立于大盘', '回落放量'] }]}/></MemoryRouter>);
   const table = screen.getByRole('table', { name: '案例' });
-  expect(within(table).getByRole('columnheader', { name: '标签' })).toBeTruthy();
-  expect(within(table).getByRole('columnheader', { name: 'AI 判断' })).toBeTruthy();
-  expect(within(table).getByRole('columnheader', { name: '规则标签' })).toBeTruthy();
+  for (const label of ['合约', '来源', '起涨前最低点', '顶点', '结束', '涨幅', '回落', '回到起点', 'AI 判断', '查看']) {
+    expect(within(table).getByRole('columnheader', { name: label })).toBeTruthy();
+  }
+  expect(within(table).queryByRole('columnheader', { name: '规则标签' })).toBeNull();
+  expect(within(table).queryByRole('columnheader', { name: '标签' })).toBeNull();
   expect(within(table).getByText('杠杆推动').className).toContain('lib-chip-warn');
   expect(within(table).getByText('持仓随涨大增').className).toContain('lib-chip');
   expect(within(table).getByText('+1')).toBeTruthy();
-  expect(within(table).getByText('观察').className).toContain('sg-tag');
-  expect(within(table).getByText('观察').className).not.toContain('lib-chip');
+  expect(within(table).queryByText('观察')).toBeNull();
   expect(table.textContent).not.toContain('回落放量');
-  const row = within(table).getAllByRole('row')[1];
-  const cells = within(row).getAllByRole('cell');
-  expect(cells[2].querySelector('.lib-period-range')?.className).toContain('lib-period-range');
-  expect(cells[3].className).toContain('lib-num');
-  expect(cells[4].className).toContain('lib-num');
+  expect(within(table).getByText('手动')).toBeTruthy();
+  expect(within(table).getByText('已保留')).toBeTruthy();
+  expect(within(table).getByText('11-19 16:01').className).toContain('lib-when');
+  expect(within(table).getByText('+100%').className).toContain('lib-num');
+  expect(within(table).getByText('−25%').className).toContain('lib-down');
   const css = readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8');
-  expect(css).toMatch(/\.lib-period-range\s*\{[^}]*white-space:normal/);
   expect(css).toMatch(/\.lib-num\s*\{[^}]*white-space:nowrap/);
+  expect(css).toMatch(/\.lib-segment button\[aria-checked="true"\]\s*\{[^}]*var\(--sg-text\)[^}]*var\(--sg-bg\)/);
+  expect(css).toMatch(/\.lib-source-mover\s*\{[^}]*#7AA2FF/);
+  expect(css).toMatch(/\.lib-queued\s*\{[^}]*var\(--sg-mono\)/);
+  expect(css).not.toMatch(/\.lib-row-link::after/);
 });
 
 it('shows the judgement on a phone card', () => {
@@ -549,7 +559,76 @@ it('shows the judgement on a phone card', () => {
   expect(screen.queryByRole('table')).toBeNull();
   expect(within(card).getByText('生成中…').className).not.toContain('lib-chip');
   expect(within(card).getByText('回落放量').className).toContain('lib-chip');
-  expect(within(card).getByText('观察').className).toContain('sg-tag');
+  expect(within(card).queryByText('观察')).toBeNull();
+  const css = readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8');
+  expect(css).toMatch(/\.lib-narrow \.lib-review \.sg-button\s*\{[^}]*min-height:44px/);
+});
+
+it('hides cases the source filter excludes', () => {
+  render(<MemoryRouter initialEntries={['/library?source=mover']}><CaseList cases={[item]}/></MemoryRouter>);
+  expect(screen.getByText('没有符合筛选的案例')).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: '还没有保存的案例' })).toBeNull();
+  expect(screen.getByRole('radio', { name: '异动自动 0' }).getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByRole('radio', { name: '全部 1' }).getAttribute('aria-checked')).toBe('false');
+  expect(screen.getByRole('radio', { name: '全部' }).getAttribute('aria-checked')).toBe('true');
+});
+
+it('filters mover cases from the URL and confirms keeping or deleting one', async () => {
+  const mock = new MockAdapter(m2Http);
+  const mover: LibraryCase = {
+    ...item, id: 'case-m', symbol: 'RIVER-USDT-SWAP', title: 'RIVER 11-30', source: 'mover', review: 'pending',
+    analysis_status: 'queued', mover_event_id: 9, back_at: end,
+    summary: { ...item.summary, rise_pct: 1.74, fall_pct: -0.69 },
+  };
+  mock.onGet('/library/cases').reply(200, { cases: [mover, item], skipped_no_fall: 2 });
+  mock.onPatch('/library/cases/case-m').reply(200, { ...mover, review: 'kept' });
+  mock.onDelete('/library/cases/case-m').reply(204);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Search() {
+    const location = useLocation();
+    return <div data-testid="search">{location.search}</div>;
+  }
+  try {
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library?source=mover&review=pending']}><Routes><Route path="/library" element={<><LibraryList/><Search/></>}/></Routes></MemoryRouter></QueryClientProvider>);
+    const table = await screen.findByRole('table', { name: '案例' });
+    expect(within(table).getByText('RIVER')).toBeTruthy();
+    expect(within(table).queryByText('BLUR')).toBeNull();
+    expect(within(table).getByText('排队中').className).toContain('lib-queued');
+    expect(within(table).getByText('✓').className).toContain('lib-up');
+    expect(within(table).getByText('+174%')).toBeTruthy();
+    expect(within(table).getByText('−69%')).toBeTruthy();
+    expect(within(table).queryByText('观察')).toBeNull();
+    expect(screen.getByText('2 个异动从顶点回落不到 20%，行情没走完，不自动存')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: '异动自动 1' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: '待查看 1' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: '手动 1' }));
+    expect(screen.getByTestId('search').textContent).toContain('source=manual');
+    expect(screen.getByTestId('search').textContent).toContain('review=pending');
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByText('没有符合筛选的案例')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: '全部' }));
+    expect(screen.getByTestId('search').textContent).not.toContain('review=');
+    fireEvent.click(screen.getByRole('radio', { name: '全部 2' }));
+    expect(screen.getByTestId('search').textContent).toBe('');
+    const riverRow = () => within(screen.getByRole('table', { name: '案例' })).getByText('RIVER').closest('tr') as HTMLElement;
+    fireEvent.click(within(riverRow()).getByRole('button', { name: '保留' }));
+    await waitFor(() => expect(mock.history.patch.length).toBe(1));
+    const raw = mock.history.patch[0].data;
+    expect(typeof raw === 'string' ? JSON.parse(raw) : raw).toEqual({ review: 'kept' });
+    expect(mock.history.patch[0].url).toContain('/library/cases/case-m');
+    fireEvent.click(within(riverRow()).getByRole('button', { name: '删除' }));
+    const dialog = screen.getByRole('dialog', { name: '删除案例' });
+    expect(dialog.textContent).toContain('RIVER 11-30');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(mock.history.delete).toHaveLength(0);
+    fireEvent.click(within(riverRow()).getByRole('button', { name: '删除' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(mock.history.delete.length).toBe(1));
+    expect(mock.history.delete[0].url).toContain('/library/cases/case-m');
+  } finally {
+    client.clear();
+    mock.restore();
+  }
 });
 
 it('shows a failed analysis reason and retries without force', async () => {
@@ -574,6 +653,8 @@ it('loads the phase table and asks to regenerate the narrative', async () => {
   const { mock, client } = renderCase();
   try {
     await waitFor(() => expect(screen.getByRole('table', { name: '阶段对比' })).toBeTruthy());
+    expect(screen.queryByText('来源：异动自动')).toBeNull();
+    expect(screen.queryByRole('button', { name: '保留' })).toBeNull();
     expect(screen.getByRole('table', { name: '阶段对比' }).textContent).toContain('+28.80%');
     expect(screen.getByLabelText('窗口收盘价变化与阶段指标').className).toContain('strips');
     expect(screen.getByText('逐小时 · UTC · 阶段由三个标记划分')).toBeTruthy();
@@ -581,6 +662,24 @@ it('loads the phase table and asks to regenerate the narrative', async () => {
     await waitFor(() => expect(mock.history.post.length).toBe(1));
     expect(mock.history.post[0].url).toContain('/analysis');
     expect(mock.history.post[0].params).toEqual({ force: true });
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it('links a pending automatic case to its mover and keeps it', async () => {
+  const mover: LibraryCase = { ...item, source: 'mover', review: 'pending', mover_event_id: 42, back_at: end };
+  const { mock, client } = renderCase(completedView(), mover);
+  mock.onPatch('/library/cases/case-1').reply(200, { ...mover, review: 'kept' });
+  try {
+    expect(await screen.findByText('来源：异动自动')).toBeTruthy();
+    expect(screen.getByRole('link', { name: '查看异动' }).getAttribute('href')).toBe('/movers?event=42&days=60');
+    fireEvent.click(screen.getByRole('button', { name: '保留' }));
+    await waitFor(() => expect(mock.history.patch.length).toBe(1));
+    const raw = mock.history.patch[0].data;
+    expect(typeof raw === 'string' ? JSON.parse(raw) : raw).toEqual({ review: 'kept' });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '保留' })).toBeNull());
   } finally {
     client.clear();
     mock.restore();

@@ -196,9 +196,9 @@ const libraryPreview = {
   series: librarySeries.map(({ time, close }) => ({ time, close })),
 };
 const libraryJudgement = [
-  { analysis_status: 'completed', driver: 'leverage', rule_tags: ['持仓随涨大增', '独立于大盘', '回落放量'] },
-  { analysis_status: 'running', driver: null, rule_tags: ['回落放量'] },
-  { analysis_status: 'none', driver: null, rule_tags: [] },
+  { analysis_status: 'completed', driver: 'leverage', rule_tags: ['持仓随涨大增', '独立于大盘', '回落放量'], source: 'manual', review: 'kept', mover_event_id: null, back_at: null },
+  { analysis_status: 'queued', driver: null, rule_tags: ['回落放量'], source: 'mover', review: 'pending', mover_event_id: 11, back_at: libraryPoints.end_bottom_at },
+  { analysis_status: 'none', driver: null, rule_tags: [], source: 'manual', review: 'kept', mover_event_id: null, back_at: null },
 ];
 const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
   ...libraryPoints,
@@ -486,7 +486,7 @@ try {
         }
         if (path === '/api/library/bounds') return reply(libraryBounds);
         if (path === '/api/library/preview') return reply(libraryPreview);
-        if (path === '/api/library/cases') return reply(evidence.stage === 'library-empty' ? [] : libraryCases);
+        if (path === '/api/library/cases') return reply(evidence.stage === 'library-empty' ? { cases: [], skipped_no_fall: 0 } : { cases: libraryCases, skipped_no_fall: 2 });
         if (path === `/api/library/cases/${libraryCases[0].id}`) return reply(libraryCases[0]);
         if (path === `/api/library/cases/${libraryCases[0].id}/series`) return reply(libraryDetailSeries);
         if (path === `/api/library/cases/${libraryCases[0].id}/digest`) return reply(libraryDigest);

@@ -56,9 +56,17 @@ export interface LibraryCase extends CaseFields, Points {
   summary: Summary;
   created_at: string;
   updated_at: string;
-  analysis_status?: 'none' | 'pending' | 'running' | 'completed' | 'failed' | 'stale' | 'unknown' | null;
+  source?: 'manual' | 'mover';
+  review?: 'pending' | 'kept';
+  mover_event_id?: number | null;
+  back_at?: string | null;
+  analysis_status?: 'none' | 'pending' | 'running' | 'completed' | 'failed' | 'stale' | 'unknown' | 'queued' | null;
   driver?: string | null;
   rule_tags?: string[];
+}
+export interface LibraryCaseList {
+  cases: LibraryCase[];
+  skipped_no_fall: number;
 }
 export interface CaseMetric {
   id: string;
@@ -141,6 +149,22 @@ export const utcText = (time: string) => utcField(time).replace('T', ' ');
 export const utcValue = (input: string) => input ? input + ':00Z' : '';
 export const percent = (ratio: number | null) =>
   ratio === null ? '—' : `${ratio > 0 ? '+' : ''}${(ratio * 100).toFixed(2)}%`;
+export function integerPercent(ratio: number | null) {
+  if (ratio === null || !Number.isFinite(ratio)) return '—';
+  const value = Math.round(Math.abs(ratio) * 100);
+  if (ratio < 0) return `−${value}%`;
+  if (ratio > 0) return `+${value}%`;
+  return '0%';
+}
+const cstOffset = 8 * 60 * 60 * 1000;
+export function cstMinute(value?: string | null) {
+  if (!value) return '—';
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return '—';
+  const shifted = new Date(ms + cstOffset);
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`;
+}
 export const hours = (minutes: number) => `${(minutes / 60).toFixed(1)} 小时`;
 export function periodDuration(minutes: number) {
   const isSubDay = minutes < 1440;
@@ -277,6 +301,7 @@ export function judgementText(item: { analysis_status?: string | null; driver?: 
   if (status === 'failed') return '失败';
   if (status === 'unknown') return '—';
   if (status === 'completed') return driverLabels[item.driver ?? ''] ?? '—';
+  if (status === 'queued') return '排队中';
   return '—';
 }
 
