@@ -70,6 +70,8 @@ DRIVERS = {
 }
 _RATE_WORDS = ("命中率", "胜率", "成功率")
 _NUMBER = re.compile(r"[-−]?\d+(?:\.\d+)?")
+# Window lengths named in the vocabulary (hours, and the 7-day baseline).
+_WINDOWS = (1, 6, 7, 18, 24, 72)
 _KEYS = {"name", "side", "clauses", "rationale"}
 _CLAUSE_KEYS = {"feature", "op", "value"}
 
@@ -231,13 +233,16 @@ def _check_rationale(text, clauses):
     for word in _RATE_WORDS:
         if word in text:
             raise ConsensusReject("说明里不能写命中率、胜率或成功率")
-    allowed = []
+    allowed = set(_WINDOWS)
     for clause in clauses:
-        allowed.append(round(clause["value"], 8))
-        allowed.append(round(clause["value"] * 100, 8))
+        magnitude = abs(float(clause["value"]))
+        percent = round(magnitude * 100, 8)
+        for places in (0, 1, 2):
+            allowed.add(round(magnitude, places))
+            allowed.add(round(percent, places))
     for match in _NUMBER.finditer(text):
         token = match.group().replace("−", "-")
-        number = round(float(token), 8)
+        number = round(abs(float(token)), 8)
         if not any(abs(number - item) <= 1e-8 for item in allowed):
             raise ConsensusReject("说明里的数字不是条款阈值")
 
@@ -315,7 +320,8 @@ def build_prompt(snapshots, allowed_sides):
         "两条条款可以作用在同一个特征上，组成一个区间。",
         "最多输出 8 个条件。name 不超过 12 个字。",
         "rationale 不超过 120 个字，用白话说明这些条款为什么会一起出现。",
-        "说明里不要写命中率、胜率、成功率，也不要写条款阈值以外的数字。",
+        "说明里不要写命中率、胜率、成功率。"
+        "时间窗口如 24 小时可以写，其他数字必须是条款阈值。",
         "只输出一个 JSON 对象，键只有 conditions。不要增加字段。",
         "条件的顺序就是保存顺序。不要输出被跳过的方向。",
         "",

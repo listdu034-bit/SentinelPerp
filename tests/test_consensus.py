@@ -241,7 +241,7 @@ def test_threshold_slack_and_each_rejection():
         ("说明里不能写命中率、胜率或成功率", _condition(rationale="命中率很高")),
         ("说明里不能写命中率、胜率或成功率", _condition(rationale="胜率上升")),
         ("说明里不能写命中率、胜率或成功率", _condition(rationale="成功率一般")),
-        ("说明里的数字不是条款阈值", _condition(rationale="大约 24 小时")),
+        ("说明里的数字不是条款阈值", _condition(rationale="大约 37%")),
         ("阈值超出案例取值范围", _condition(clauses=[_clause(value=1.2)])),
         ("阈值超出案例取值范围", _condition(clauses=[_clause(value=-0.11)])),
         ("跳过的方向不能输出条件", _condition(side="short")),
@@ -307,6 +307,25 @@ async def test_collect_sends_the_error_back_and_stops_after_three():
         )
     assert len(seen) == 3
     assert "conditions 必须是数组" in seen[1]
+
+
+def test_rationale_allows_windows_and_rounded_thresholds():
+    def accept(rationale, value=0.2):
+        return parse_conditions(
+            _payload(_condition(rationale=rationale, clauses=[_clause(value=value)])),
+            {"long": RANGES, "short": RANGES},
+            {"long"},
+        )
+
+    assert accept("持仓 24 小时增加 20%")
+    assert accept("下跌 10%", value=-0.10)
+    assert accept("涨幅超过 15%", value=0.153)
+    with pytest.raises(ConsensusReject, match="说明里的数字不是条款阈值"):
+        accept("涨幅超过 37%")
+    with pytest.raises(ConsensusReject, match="说明里不能写命中率、胜率或成功率"):
+        accept("命中率很高")
+    text = build_prompt({"long": [], "short": []}, set())
+    assert "时间窗口如 24 小时可以写，其他数字必须是条款阈值。" in text
 
 
 def test_prompt_lists_the_vocabulary_and_no_secrets():
