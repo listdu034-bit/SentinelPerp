@@ -17,7 +17,9 @@ def test_consensus_sql_matches_init_and_follows_ci_order():
     assert "CREATE TABLE IF NOT EXISTS consensus_conditions" in migration
     assert "id UUID PRIMARY KEY" in migration
     assert "REFERENCES consensus_runs (id) ON DELETE CASCADE" in migration
-    assert "CHECK (status IN ('pending', 'running', 'completed', 'failed'))" in migration
+    assert (
+        "CHECK (status IN ('pending', 'running', 'completed', 'failed'))" in migration
+    )
     assert "CHECK (trigger IN ('manual', 'daily'))" in migration
     assert "CHECK (side IN ('long', 'short'))" in migration
     assert "CHECK (char_length(name) BETWEEN 1 AND 12)" in migration
@@ -62,6 +64,5 @@ def test_consensus_sql_matches_init_and_follows_ci_order():
     assert "DROP TABLE IF EXISTS feature_hourly" not in rollback
     ordered = ci.split("local ordered=(", 1)[1].split(")", 1)[0].split()
     assert (
-        ordered.index("migrate_consensus")
-        == ordered.index("migrate_case_analysis") + 1
+        ordered.index("migrate_consensus") == ordered.index("migrate_case_analysis") + 1
     )
