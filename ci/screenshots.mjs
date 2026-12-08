@@ -215,6 +215,52 @@ const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
     rise_minutes: 2030, fall_minutes: 1750,
   },
 }));
+const consensusBase = { up20: 0.024, down20: 0.034, hours: 104832, from: '2026-11-05T00:00:00Z', to: '2026-12-08T00:00:00Z', symbols: 286 };
+const consensusStats = (n, symbols, up20, down20) => ({ n, symbols, up20, down20, first: { n: Math.floor(n / 2), up20, down20 }, second: { n: Math.ceil(n / 2), up20, down20 } });
+const libraryConsensus = {
+  run: {
+    id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z', status: 'completed', trigger: 'manual',
+    case_count: 106, prompt_version: 'consensus-v1', model: 'DeepSeek',
+    skipped: {
+      long: { missing: 3, with_data: 103, skipped: null },
+      short: { missing: 0, with_data: 106, skipped: null },
+    },
+  },
+  running: false,
+  base: consensusBase,
+  new_cases_since_run: 0,
+  failure: null,
+  conditions: [
+    {
+      id: 'cc000000-0000-4000-8000-000000000001', name: '持仓悄悄堆积', side: 'long', enabled: true, unstable: false, verdict: '偏多',
+      clauses: [{ feature: 'oi24', op: '>=', value: 0.2 }, { feature: 'r24', op: '>=', value: -0.05 }, { feature: 'r24', op: '<=', value: 0.05 }],
+      rationale: '多个案例起涨前一天持仓明显增加、价格却几乎不动，说明有人在横盘时建仓。',
+      support: { count: 7, total: 184, cases: [{ id: libraryCases[2].id, symbol: libraryCases[2].symbol }, { id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
+      stats: consensusStats(275, 157, 0.065, 0.036),
+    },
+    {
+      id: 'cc000000-0000-4000-8000-000000000002', name: '横盘突然放量', side: 'long', enabled: false, unstable: false, verdict: '无效',
+      clauses: [{ feature: 'r24', op: '>=', value: -0.05 }, { feature: 'r24', op: '<=', value: 0.05 }, { feature: 'vratio6', op: '>=', value: 3 }],
+      rationale: '部分案例起涨前出现放量，但量能放大本身很常见。',
+      support: { count: 29, total: 184, cases: [{ id: libraryCases[1].id, symbol: libraryCases[1].symbol }] },
+      stats: consensusStats(1491, 286, 0.016, 0.015),
+    },
+    {
+      id: 'cc000000-0000-4000-8000-000000000003', name: '冲高时持仓骤降', side: 'short', enabled: false, unstable: false, verdict: '偏空 · 样本不足',
+      clauses: [{ feature: 'r24', op: '>=', value: 0.3 }, { feature: 'oi6', op: '<=', value: -0.1 }],
+      rationale: '见顶前价格还在涨，持仓却快速下降，说明多头在高位兑现。',
+      support: { count: 5, total: 184, cases: [{ id: libraryCases[1].id, symbol: libraryCases[1].symbol }] },
+      stats: consensusStats(24, 20, 0.167, 0.458),
+    },
+    {
+      id: 'cc000000-0000-4000-8000-000000000004', name: '三天大涨后缩量', side: 'short', enabled: false, unstable: true, verdict: '方向不明',
+      clauses: [{ feature: 'r72', op: '>=', value: 0.5 }, { feature: 'vratio6', op: '<=', value: 0.5 }],
+      rationale: '连续大涨后成交萎缩，追高的人变少。',
+      support: { count: 4, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
+      stats: consensusStats(40, 18, 0.1, 0.1),
+    },
+  ],
+};
 const libraryDetailSeries = {
   [librarySymbol]: librarySeries,
   'BTC-USDT-SWAP': librarySeries.map(({ time }, index) => ({ time, close: 90500 + 1800 * Math.sin(index / 650) })),
@@ -491,6 +537,11 @@ try {
         if (path === `/api/library/cases/${libraryCases[0].id}/series`) return reply(libraryDetailSeries);
         if (path === `/api/library/cases/${libraryCases[0].id}/digest`) return reply(libraryDigest);
         if (path === `/api/library/cases/${libraryCases[0].id}/analysis`) return reply(libraryAnalysis);
+        if (path === '/api/library/consensus' && request.method() === 'GET') {
+          return reply(evidence.stage === 'library-consensus' ? libraryConsensus : {
+            run: null, running: false, base: null, conditions: [], new_cases_since_run: 0, failure: null,
+          });
+        }
         if (path === '/api/analysis') return reply([]);
         if (path === '/api/settings/ai-config/status') return reply({configured:true,provider:'deepseek',embeddings_enabled:false});
         if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
@@ -816,6 +867,36 @@ try {
           await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'library', width, scenario, screenshot });
         }
+        evidence.stage = 'library-consensus';
+        await page.goto(origin + '/library?tab=consensus', { waitUntil: 'domcontentloaded' });
+        await page.locator('.cc-card').nth(3).waitFor();
+        await paint(page);
+        if (await page.locator('.cc-card').count() !== 4) throw new Error('Expected four consensus cards');
+        for (const verdict of ['偏多', '无效', '偏空 · 样本不足', '方向不明']) {
+          if (await page.locator('.cc-card').filter({ hasText: verdict }).count() < 1) throw new Error(`Missing verdict ${verdict}`);
+        }
+        if (await page.getByText('前后两段结论不一致', { exact: true }).count() !== 1) throw new Error('Missing unstable line');
+        if (await page.getByText('手写示例').count()) throw new Error('Info strip should use the task copy');
+        await page.getByText('新增 5 个案例后会在每天 10:40（北京时间）自动重新提取', { exact: true }).waitFor();
+        await page.getByText('持仓 24h ≥ +20%', { exact: true }).waitFor();
+        await page.getByText('价格 24h 在 −5% ~ +5%', { exact: true }).first().waitFor();
+        await page.getByText('成交 6h < 前 18h 的一半', { exact: true }).waitFor();
+        await page.getByText('3 个案例缺少数据', { exact: true }).waitFor();
+        if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate library heading');
+        if (width === 390) await page.locator('.lib-page.cc-narrow').waitFor();
+        else if (await page.locator('.lib-page.cc-narrow').count()) throw new Error('Desktop consensus should not use the phone layout');
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus horizontal overflow');
+        if (width === 390) {
+          const short = await page.locator('.cc-switch, .cc-extract').evaluateAll(nodes => nodes.some(node => parseFloat(getComputedStyle(node).minHeight) < 44));
+          if (short || await page.locator('.cc-switch').count() !== 4) throw new Error('Phone consensus controls are under 44px');
+        }
+        if (width === 1440) {
+          const height = await page.locator('.cc-extract').evaluate(node => parseFloat(getComputedStyle(node).minHeight));
+          if (height !== 34) throw new Error(`Desktop extract min-height ${height}`);
+        }
+        const consensusShot = `${screenshotDir}/library-consensus-${width}.png`;
+        await page.screenshot({ path: consensusShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'library', width, scenario: 'consensus', screenshot: consensusShot });
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));

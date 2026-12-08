@@ -78,6 +78,7 @@ afterEach(() => {
   fixture.fitContent.mockClear();
   fixture.lineSeries.length = 0;
   fixture.histograms.length = 0;
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -588,6 +589,7 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
     summary: { ...item.summary, rise_pct: 1.74, fall_pct: -0.69 },
   };
   mock.onGet('/library/cases').reply(200, { cases: [mover, item], skipped_no_fall: 2 });
+  mock.onGet('/library/consensus').reply(200, { run: null, running: false, base: null, conditions: [], new_cases_since_run: 0, failure: null });
   mock.onPatch('/library/cases/case-m').reply(200, { ...mover, review: 'kept' });
   mock.onDelete('/library/cases/case-m').reply(204);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -648,6 +650,7 @@ it('shows a list keep error and disables both review buttons while one is pendin
   };
   let finish!: (value: [number, unknown]) => void;
   mock.onGet('/library/cases').reply(200, { cases: [mover], skipped_no_fall: 0 });
+  mock.onGet('/library/consensus').reply(200, { run: null, running: false, base: null, conditions: [], new_cases_since_run: 0, failure: null });
   mock.onPatch('/library/cases/case-m').reply(() => new Promise(resolve => { finish = resolve; }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
@@ -731,6 +734,193 @@ it('stacks phase cards on a narrow case page', async () => {
     expect(screen.queryByRole('table', { name: '阶段对比' })).toBeNull();
     expect(screen.getByRole('article', { name: '上涨' }).textContent).not.toContain('基差');
     expect(screen.getByText('事后回看：单个案例不代表规律。')).toBeTruthy();
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+const idleConsensus = { run: null, running: false, base: null, conditions: [], new_cases_since_run: 0, failure: null };
+const consensusBase = { up20: 0.024, down20: 0.034, hours: 104, from: '2026-11-05T00:00:00Z', to: '2026-12-08T00:00:00Z', symbols: 286 };
+const consensusRun = {
+  id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z', status: 'completed', trigger: 'manual',
+  case_count: 106, prompt_version: 'consensus-v1', model: 'DeepSeek',
+  skipped: { long: { missing: 2, with_data: 104, skipped: null }, short: { missing: 0, with_data: 106, skipped: null } },
+};
+const longCondition = {
+  id: 'cc000000-0000-4000-8000-000000000001', name: '持仓悄悄堆积', side: 'long',
+  clauses: [
+    { feature: 'oi24', op: '>=', value: 0.2 },
+    { feature: 'r24', op: '>=', value: -0.05 },
+    { feature: 'r24', op: '<=', value: 0.05 },
+  ],
+  rationale: '多个案例起涨前一天持仓明显增加、价格却几乎不动。',
+  support: { count: 7, total: 184, cases: [{ id: 'case-1', symbol: 'BLUR-USDT-SWAP' }] },
+  stats: { n: 275, symbols: 157, up20: 0.065, down20: 0.036 },
+  verdict: '偏多', unstable: false, enabled: true,
+};
+const shortCondition = {
+  id: 'cc000000-0000-4000-8000-000000000004', name: '三天大涨后缩量', side: 'short',
+  clauses: [{ feature: 'r72', op: '>=', value: 0.5 }, { feature: 'vratio6', op: '<=', value: 0.5 }],
+  rationale: '连续大涨后成交萎缩。',
+  support: { count: 4, total: 184, cases: [{ id: 'case-1', symbol: 'BLUR-USDT-SWAP' }] },
+  stats: { n: 40, symbols: 18, up20: 0.1, down20: 0.1 },
+  verdict: '方向不明', unstable: true, enabled: false,
+};
+const consensusReady = {
+  run: consensusRun, running: false, base: consensusBase, conditions: [longCondition, shortCondition],
+  new_cases_since_run: 0, failure: { error: '模型超时，请重试。', error_kind: 'timeout' },
+};
+
+function mountLibrary(path: string, consensusBody: unknown, cases: LibraryCase[] = [item]) {
+  const mock = new MockAdapter(m2Http);
+  mock.onGet('/library/cases').reply(200, { cases, skipped_no_fall: 0 });
+  mock.onGet('/library/consensus').reply(200, consensusBody);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Search() {
+    const location = useLocation();
+    return <div data-testid="search">{location.search}</div>;
+  }
+  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/library" element={<><LibraryList/><Search/></>}/>
+  </Routes></MemoryRouter></QueryClientProvider>);
+  return { mock, client, view };
+}
+
+it('keeps case filters when switching tabs and hides a consensus error on the cases tab', async () => {
+  const mock = new MockAdapter(m2Http);
+  const mover: LibraryCase = { ...item, id: 'case-m', symbol: 'RIVER-USDT-SWAP', title: 'RIVER 11-30', source: 'mover', review: 'pending' };
+  mock.onGet('/library/cases').reply(200, { cases: [mover, item], skipped_no_fall: 0 });
+  mock.onGet('/library/consensus').reply(500, { error: { message: '共识读取失败' } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Search() {
+    const location = useLocation();
+    return <div data-testid="search">{location.search}</div>;
+  }
+  try {
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library?source=mover&review=pending']}><Routes>
+      <Route path="/library" element={<><LibraryList/><Search/></>}/>
+    </Routes></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByRole('table', { name: '案例' })).toBeTruthy();
+    await waitFor(() => expect(mock.history.get.some(row => String(row.url).includes('/library/consensus'))).toBe(true));
+    expect(screen.queryByText('共识读取失败')).toBeNull();
+    expect(screen.getByRole('tab', { name: '案例 2' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: '共识条件' }).getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByTestId('search').textContent).not.toContain('tab=');
+    fireEvent.click(screen.getByRole('tab', { name: '共识条件' }));
+    expect(screen.getByTestId('search').textContent).toContain('tab=consensus');
+    expect(screen.getByTestId('search').textContent).toContain('source=mover');
+    expect(screen.getByTestId('search').textContent).toContain('review=pending');
+    expect((await screen.findByRole('alert')).textContent).toBe('共识读取失败');
+    expect(screen.queryByRole('table', { name: '案例' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '新建案例' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: '案例 2' }));
+    expect(screen.getByTestId('search').textContent).not.toContain('tab=');
+    expect(screen.getByTestId('search').textContent).toContain('source=mover');
+    expect(screen.getByTestId('search').textContent).toContain('review=pending');
+    expect(screen.queryByText('共识读取失败')).toBeNull();
+    expect(screen.getByRole('table', { name: '案例' })).toBeTruthy();
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it('renders condition cards and patches the enable switch', async () => {
+  const { mock, client } = mountLibrary('/library?tab=consensus', consensusReady);
+  mock.onPatch('/library/consensus/conditions/cc000000-0000-4000-8000-000000000001').reply(200, { ...longCondition, enabled: false });
+  try {
+    const pile = await screen.findByRole('article', { name: '持仓悄悄堆积' });
+    expect(pile.className).toContain('cc-on');
+    expect(within(pile).getByText('持仓 24h ≥ +20%')).toBeTruthy();
+    expect(within(pile).getByText('价格 24h 在 −5% ~ +5%')).toBeTruthy();
+    expect(within(pile).getByText('偏多', { exact: true })).toBeTruthy();
+    expect(within(pile).getByText('6.5%')).toBeTruthy();
+    expect(within(pile).getByText('2.7×')).toBeTruthy();
+    expect(within(pile).getByText(/184 个案例中/).textContent).toContain('7');
+    expect(within(pile).getByRole('link', { name: 'BLUR' }).getAttribute('href')).toBe('/library/case-1');
+    expect(screen.getByText('2 个案例缺少数据')).toBeTruthy();
+    expect(screen.getByText('12-08 15:40', { exact: false })).toBeTruthy();
+    expect(screen.getByText(/DeepSeek consensus-v1/)).toBeTruthy();
+    expect(screen.getByText(/检验数据 11-05 → 12-08，286 个山寨合约/)).toBeTruthy();
+    expect(screen.getByText('新增 5 个案例后会在每天 10:40（北京时间）自动重新提取')).toBeTruthy();
+    expect(screen.getByText('条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。')).toBeTruthy();
+    const fade = screen.getByRole('article', { name: '三天大涨后缩量' });
+    expect(fade.className).toContain('cc-off');
+    expect(within(fade).getByText('成交 6h < 前 18h 的一半')).toBeTruthy();
+    expect(within(fade).getByText('方向不明', { exact: true })).toBeTruthy();
+    expect(within(fade).getByText('前后两段结论不一致')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('模型超时，请重试。');
+    expect(document.querySelector('.cc-narrow')).toBeNull();
+    fireEvent.click(within(pile).getByRole('switch', { name: '启用 持仓悄悄堆积' }));
+    await waitFor(() => expect(mock.history.patch.length).toBe(1));
+    const raw = mock.history.patch[0].data;
+    expect(typeof raw === 'string' ? JSON.parse(raw) : raw).toEqual({ enabled: false });
+    expect(mock.history.patch[0].url).toContain('/library/consensus/conditions/cc000000-0000-4000-8000-000000000001');
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it('polls a running extraction every 5 seconds and then stops', async () => {
+  vi.useFakeTimers();
+  const mock = new MockAdapter(m2Http);
+  let polls = 0;
+  const running = { ...idleConsensus, running: true };
+  mock.onGet('/library/cases').reply(200, { cases: [], skipped_no_fall: 0 });
+  mock.onGet('/library/consensus').reply(() => {
+    polls += 1;
+    return [200, polls >= 2 ? { ...consensusReady, running: false, failure: null } : running];
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library?tab=consensus']}><LibraryList/></MemoryRouter></QueryClientProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(polls).toBe(1);
+    expect((screen.getByRole('button', { name: '提取中…' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(polls).toBe(2);
+    expect(screen.getByRole('button', { name: '重新提取' })).toBeTruthy();
+    expect(screen.getByRole('article', { name: '持仓悄悄堆积' })).toBeTruthy();
+    const after = polls;
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+    expect(polls).toBe(after);
+  } finally {
+    client.clear();
+    mock.restore();
+    vi.useRealTimers();
+  }
+});
+
+it('explains an empty consensus tab and shows how many cases are still needed', async () => {
+  const { mock, client } = mountLibrary('/library?tab=consensus', idleConsensus, []);
+  const message = '特征库只有 3 个案例，起涨前和见顶前都至少需要 10 个有数据的案例。';
+  mock.onPost('/library/consensus/runs').reply(422, { error: { message } });
+  try {
+    expect(await screen.findByText('还没有提取过共识条件。AI 会从案例里找出起涨前和见顶前反复出现的特征，系统再在全部山寨合约上计算涨跌比例。')).toBeTruthy();
+    expect(screen.queryByText(/自动重新提取/)).toBeNull();
+    expect(screen.queryByText(/条件由 AI 从案例里提取/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '开始提取' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(message);
+    expect(mock.history.post[0].url).toContain('/library/consensus/runs');
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it('uses the phone layout under 700px and keeps the controls at least 44px', async () => {
+  fixture.width = 390;
+  const { mock, client } = mountLibrary('/library?tab=consensus', { ...consensusReady, failure: null });
+  try {
+    expect(await screen.findByRole('switch', { name: '启用 持仓悄悄堆积' })).toBeTruthy();
+    expect(document.querySelector('.lib-page')?.className).toContain('cc-narrow');
+    const css = readFileSync(resolve(__dirname, '../signal/consensus.css'), 'utf8');
+    expect(css).toMatch(/\.cc-narrow \.cc-switch\s*\{[^}]*min-height:\s*44px/);
+    expect(css).toMatch(/\.cc-narrow \.cc-extract\s*\{[^}]*min-height:\s*44px/);
+    expect(css).toMatch(/\.cc-narrow \.cc-legend\s*\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+    expect(css).toMatch(/\.cc-card\s*\{[^}]*grid-template-columns:minmax\(0,1\.25fr\) minmax\(0,1fr\) 150px/);
   } finally {
     client.clear();
     mock.restore();

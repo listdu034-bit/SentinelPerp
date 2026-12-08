@@ -6,6 +6,7 @@ import { errorMessage } from '../api';
 import ContractName from '../components/ContractName';
 import { m2Http } from '../m2';
 import { NarrativeCard, PhaseCompare, RuleChip, RuleTagSummary } from '../signal/caseAnalysis';
+import { ConsensusPanel, type ConsensusView } from '../signal/consensus';
 import LibraryChart from '../signal/LibraryChart';
 import {
   cstMinute, emptyPoints, formError, hours, integerPercent, judgementText, libraryGet, markerNames, markers, minute, percent,
@@ -17,6 +18,7 @@ import { resolveMarket } from '../signal/marketData';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 import '../signal/library.css';
+import '../signal/consensus.css';
 
 const noCases: LibraryCase[] = [];
 const initialFields: CaseFields = { title: '', tags: [], notes: null };
@@ -186,12 +188,41 @@ function Tags({ tags }: { tags: string[] }) {
 }
 
 export function LibraryList() {
+  const [params, setParams] = useSearchParams();
+  const consensusTab = params.get('tab') === 'consensus';
   const query = useQuery({ queryKey: ['library', 'cases'], queryFn: ({ signal }) => libraryGet<LibraryCaseList>('/cases', signal), refetchInterval: false });
+  const consensus = useQuery({
+    queryKey: ['library', 'consensus'],
+    queryFn: ({ signal }) => libraryGet<ConsensusView>('/consensus', signal),
+    refetchInterval: current => current.state.data?.running ? 5000 : false,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: false,
+  });
   const cases = query.data?.cases ?? noCases;
-  return <div className="sg lib-page">
-    {cases.length > 0 && <div className="lib-actions"><Link className="sg-button lib-primary" to="/library/new">新建案例</Link></div>}
-    {query.isPending ? <p role="status">读取案例…</p> : query.isError
-      ? <p role="alert">{errorMessage(query.error)}</p> : <CaseList cases={cases} skippedNoFall={query.data?.skipped_no_fall ?? 0}/>}
+  const { containerRef, width } = useContainerWidth();
+  const narrow = width !== null && width < 700;
+  const caseCount = query.data ? cases.length : null;
+  const conditionCount = !consensus.isPending && !consensus.isError && consensus.data ? consensus.data.conditions.length : null;
+  function selectTab(tab: 'cases' | 'consensus') {
+    const next = new URLSearchParams(params);
+    if (tab === 'consensus') next.set('tab', 'consensus');
+    else next.delete('tab');
+    setParams(next, { replace: true });
+  }
+  return <div className={narrow ? 'sg lib-page cc-narrow' : 'sg lib-page'} ref={containerRef}>
+    <div className="cc-tabs" role="tablist" aria-label="特征库">
+      <button className="cc-tab" type="button" role="tab" aria-selected={!consensusTab} onClick={() => selectTab('cases')}>
+        案例{caseCount !== null && <> <span className="cc-tab-count">{caseCount}</span></>}
+      </button>
+      <button className="cc-tab" type="button" role="tab" aria-selected={consensusTab} onClick={() => selectTab('consensus')}>
+        共识条件{conditionCount !== null && <> <span className="cc-tab-count">{conditionCount}</span></>}
+      </button>
+    </div>
+    {consensusTab ? <ConsensusPanel data={consensus.data} pending={consensus.isPending} failed={consensus.isError} error={consensus.error}/> : <>
+      {cases.length > 0 && <div className="lib-actions"><Link className="sg-button lib-primary" to="/library/new">新建案例</Link></div>}
+      {query.isPending ? <p role="status">读取案例…</p> : query.isError
+        ? <p role="alert">{errorMessage(query.error)}</p> : <CaseList cases={cases} skippedNoFall={query.data?.skipped_no_fall ?? 0}/>}
+    </>}
   </div>;
 }
 
