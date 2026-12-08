@@ -7,6 +7,7 @@ failure after a successful extraction still keeps the conditions.
 import asyncio
 import json
 import logging
+from bisect import bisect_left
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,7 @@ from backend.library.consensus import (
 )
 from backend.opportunities.backtest import assemble
 from backend.opportunities.features import FEATURE_NAMES, HISTORY, HOURLY_COLUMNS
+from backend.opportunities.labels import OUTCOME_LAG
 from backend.opportunities.live import HOURLY_SQL
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 
@@ -213,11 +215,13 @@ class Prepared:
     frame: object
 
 
-# Measured on 43 cases and 194k hourly rows: a fresh process peaked at 840 MB
-# after prepare and 950 MB after _score (cgroup memory.peak). The api container
-# was limited to 768 MB and already used about 465 MB.
+# 53 cases, 224k hourly rows, fresh process, cgroup memory.peak / current:
+# baseline — / 126 MB; fetch 286 / 286; columnar 320 / 313;
+# assemble 840 / 346; trim 840 / 303. The +520 MB is inside one assemble of
+# 34 + 7 days and grows with the backtest. Seven scored days per chunk.
 _FRAME_COLUMNS = (*FEATURE_NAMES, "eligible", "up20", "down20")
 _RAW_NUMBERS = tuple(name for name in HOURLY_COLUMNS if name not in {"hour", "symbol"})
+SCORE_CHUNK = timedelta(days=7)
 
 
 def load_bounds(hours, now):
@@ -276,17 +280,62 @@ def _trim_frame(frame):
     return pd.DataFrame(data, index=frame.index)
 
 
+def _slice_columns(columns, start, end):
+    """Rows with hour in ``[start, end)``. The fetch is ordered by hour, symbol."""
+    hours = columns["hour"]
+    lo = bisect_left(hours, start)
+    hi = bisect_left(hours, end)
+    return {name: values[lo:hi] for name, values in columns.items()}
+
+
+def _assemble_chunked(columns, modes):
+    """Trimmed frame for every stored hour, one scored week at a time.
+
+    A chunk ``[a, b)`` is assembled from ``[a - HISTORY, b + 25 h)`` and
+    clipped, so lookback, per-hour ranks, and the 24 h labels match one
+    assemble of the whole window. The wide chunk is dropped before the next.
+    """
+    hours = columns.get("hour") if columns else None
+    if not hours:
+        wide = assemble(columns or {}, modes)
+        trimmed = _trim_frame(wide)
+        del wide
+        return trimmed
+    start = hours[0]
+    end = hours[-1] + timedelta(hours=1)
+    parts = []
+    cursor = start
+    while cursor < end:
+        nxt = min(cursor + SCORE_CHUNK, end)
+        if bisect_left(hours, cursor) == bisect_left(hours, nxt):
+            cursor = nxt
+            continue
+        piece = _slice_columns(columns, cursor - HISTORY, nxt + OUTCOME_LAG)
+        wide = assemble(piece, modes, start=cursor, end=nxt)
+        del piece
+        trimmed = _trim_frame(wide)
+        del wide
+        if len(trimmed):
+            parts.append(trimmed)
+        cursor = nxt
+    if not parts:
+        return _trim_frame(assemble({}, modes))
+    if len(parts) == 1:
+        return parts[0]
+    frame = pd.concat(parts)
+    del parts
+    return frame
+
+
 def _assemble_owned(payload):
-    """Assemble from columnar values, then drop the records and the wide frame."""
+    """Columnar values, then a chunked frame. Records are not kept."""
     rows, modes = payload
     payload.clear()
     columns = _columns_from_records(rows)
     del rows
-    frame = assemble(columns, modes)
+    frame = _assemble_chunked(columns, modes)
     del columns, modes
-    trimmed = _trim_frame(frame)
-    del frame
-    return trimmed
+    return frame
 
 
 def _score_prepared(frame, conditions):

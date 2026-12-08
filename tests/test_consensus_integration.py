@@ -11,15 +11,23 @@ import asyncpg
 import numpy as np
 import pytest
 
-from backend.library.consensus import BACKTEST_START, FEATURE_NAMES, SUPPORT_HOURS
+import backend.library.consensus_service as consensus_service
+from backend.library.consensus import (
+    BACKTEST_START,
+    FEATURE_NAMES,
+    SUPPORT_HOURS,
+    score_all,
+)
 from backend.library.consensus_service import (
     INTERRUPTED_MESSAGE,
+    SCORE_CHUNK,
     ConsensusBusy,
     ConsensusService,
     ConsensusTooFew,
     ConsensusUnconfigured,
     Prepared,
     _assemble_owned,
+    _trim_frame,
     daily_due,
     load_bounds,
 )
@@ -462,3 +470,62 @@ def test_owned_frame_matches_assemble_and_drops_records():
         from_dicts["eligible"].to_numpy(dtype=bool),
         found["eligible"].to_numpy(dtype=bool),
     )
+
+
+def test_chunked_frame_matches_one_assemble_across_borders():
+    origin = datetime(2026, 11, 5, tzinfo=UTC)
+    span = timedelta(days=15)
+    assert span > 2 * SCORE_CHUNK
+    rows = []
+    hour = origin
+    while hour < origin + span:
+        step = (hour - origin).total_seconds() / 3600
+        rows.append(_hourly(hour, "AAA-USDT-SWAP", 100.0 + step))
+        rows.append(_hourly(hour, "BBB-USDT-SWAP", 80.0 + step / 2))
+        hour += timedelta(hours=1)
+    modes = [
+        {
+            "symbol": "BBB-USDT-SWAP",
+            "valid_from": origin - timedelta(days=1),
+            "valid_to": None,
+        }
+    ]
+    expected = _trim_frame(assemble([dict(row) for row in rows], modes))
+    calls = {"n": 0}
+    real_assemble = consensus_service.assemble
+
+    def counting(rows, modes, **kwargs):
+        calls["n"] += 1
+        return real_assemble(rows, modes, **kwargs)
+
+    consensus_service.assemble = counting
+    try:
+        found = _assemble_owned([[_Record(row) for row in rows], modes])
+    finally:
+        consensus_service.assemble = real_assemble
+    assert calls["n"] > 2
+    assert found.index.equals(expected.index)
+    assert list(found.columns) == list(expected.columns)
+    for name in found.columns:
+        if name == "eligible":
+            assert np.array_equal(
+                found[name].to_numpy(dtype=bool),
+                expected[name].to_numpy(dtype=bool),
+            )
+        else:
+            assert np.array_equal(
+                found[name].to_numpy(dtype=float),
+                expected[name].to_numpy(dtype=float),
+                equal_nan=True,
+            )
+    borders = [origin + SCORE_CHUNK, origin + 2 * SCORE_CHUNK]
+    for stamp in borders:
+        assert stamp in set(found.index.get_level_values("hour").to_pydatetime())
+    assert np.isfinite(found["r24"].to_numpy(dtype=float)).any()
+    assert found["eligible"].to_numpy(dtype=bool).any()
+    assert found["up20"].notna().to_numpy().any()
+    conditions = [
+        {"clauses": [{"feature": "r24", "op": ">=", "value": 0.0}]},
+        {"clauses": [{"feature": "oi24", "op": "<=", "value": 0.0}]},
+    ]
+    assert score_all(found, conditions) == score_all(expected, conditions)
