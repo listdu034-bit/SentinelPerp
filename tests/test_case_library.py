@@ -227,10 +227,18 @@ async def test_stored_schema_parity_and_migration_roundtrip(db):
         assert {name: stored.get(name) for name in source} == source
         assert stored["case_id"] == "uuid"
 
-    # Digests and analyses reference library_cases. Drop those first.
+    # Digests, analyses, and mover_events.case_id all reference library_cases.
+    # Drop that dependency before the library. The column rollback is not
+    # idempotent once the tables are gone, so it runs once; the drops run twice.
+    # Production rollbacks stay without CASCADE. Re-apply in CI order so a
+    # later test on this connection still sees mover events and case columns.
+    mover_cases_rollback = (SCRIPTS / "rollback_mover_cases.sql").read_text()
+    mover_events_rollback = (SCRIPTS / "rollback_mover_events.sql").read_text()
     analysis_rollback = (SCRIPTS / "rollback_case_analysis.sql").read_text()
     library_rollback = (SCRIPTS / "rollback_case_library.sql").read_text()
+    await db.execute(mover_cases_rollback)
     for _ in range(2):
+        await db.execute(mover_events_rollback)
         await db.execute(analysis_rollback)
         await db.execute(library_rollback)
     dropped = (
@@ -238,6 +246,8 @@ async def test_stored_schema_parity_and_migration_roundtrip(db):
         "library_case_digests",
         "library_cases",
         "library_case_minutes",
+        "mover_events",
+        "mover_engine_state",
     )
     for name in dropped:
         assert (
@@ -249,6 +259,8 @@ async def test_stored_schema_parity_and_migration_roundtrip(db):
         )
     await db.execute((SCRIPTS / "migrate_case_library.sql").read_text())
     await db.execute((SCRIPTS / "migrate_case_analysis.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_mover_events.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_mover_cases.sql").read_text())
     assert (await shape("library_case_minutes"))["case_id"] == "uuid"
     for name in dropped:
         assert (
@@ -258,6 +270,14 @@ async def test_stored_schema_parity_and_migration_roundtrip(db):
             )
             is not None
         )
+    assert (
+        await db.fetchval(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'mover_events' "
+            "AND column_name = 'case_skip_reason'"
+        )
+        == 1
+    )
 
 
 TAG = "上涨期资金费走高"
