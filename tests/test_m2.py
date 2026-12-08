@@ -275,6 +275,8 @@ async def test_scheduler_job_registration_and_shutdown():
         "hourly",
         "opportunity_score",
         "mover_cases",
+        "consensus_daily",
+        "consensus_backtest",
     }
     source = (
         Path(__file__).parents[1].joinpath("backend/features/runtime.py").read_text()
@@ -311,6 +313,19 @@ async def test_scheduler_job_registration_and_shutdown():
     assert "*/5" in str(warm.trigger) and "second='40'" in str(warm.trigger)
     assert warm.next_run_time.second == 40
     assert 0 < (warm.next_run_time - datetime.now(timezone.utc)).total_seconds() <= 60
+    daily = jobs["consensus_daily"]
+    assert daily.max_instances == 1 and daily.coalesce
+    assert daily.misfire_grace_time == 3600
+    assert "hour='2'" in str(daily.trigger)
+    assert "minute='40'" in str(daily.trigger)
+    assert "second='0'" in str(daily.trigger)
+    backtest = jobs["consensus_backtest"]
+    assert backtest.max_instances == 1 and backtest.coalesce
+    assert backtest.misfire_grace_time == 3600
+    assert "hour='2'" in str(backtest.trigger)
+    assert "minute='50'" in str(backtest.trigger)
+    assert "second='0'" in str(backtest.trigger)
+    assert '"opportunity_score": OPPORTUNITY_SCORE_LOCK' in source
     await runtime.close()
 
 

@@ -1,0 +1,713 @@
+"""Store consensus runs and backtest the current conditions.
+
+One run is active at a time. Pandas stays off the event loop. A backtest
+failure after a successful extraction still keeps the conditions.
+"""
+
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+from uuid import UUID, uuid4
+
+from backend.analysis.provider_errors import classify_provider
+from backend.analysis.snapshot import canonical
+from backend.features.hourly import floor_hour
+from backend.library.consensus import (
+    BACKTEST_START,
+    MIN_SIDE,
+    PROMPT_VERSION,
+    SUPPORT_HOURS,
+    build_prompt,
+    collect_conditions,
+    driver_label,
+    labelled_mask,
+    marker_hour,
+    ranges_for,
+    score_all,
+    side_snapshots,
+    support_case_ids,
+)
+from backend.opportunities.backtest import assemble
+from backend.opportunities.features import HISTORY
+from backend.opportunities.live import HOURLY_SQL
+from backend.storage.collection_modes import QUERY as MODES_QUERY
+
+log = logging.getLogger(__name__)
+CONSENSUS_LOCK = 420217
+DAILY_NEW_CASES = 5
+BUSY_MESSAGE = "已有提取在进行"
+UNCONFIGURED_MESSAGE = "AI 服务未配置"
+INTERRUPTED_MESSAGE = "提取已中断，请重试。"
+STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '60s'"
+LOCK_SQL = "SELECT pg_advisory_xact_lock($1)"
+COUNT_SQL = "SELECT count(*) FROM library_cases"
+CASES_SQL = """
+SELECT id, symbol, bottom_at, top_at, created_at
+FROM library_cases
+ORDER BY created_at, id
+"""
+DRIVERS_SQL = """
+SELECT DISTINCT ON (case_id) case_id, result
+FROM library_case_analyses
+WHERE status = 'completed' AND case_id = ANY($1::uuid[])
+ORDER BY case_id, created_at DESC
+"""
+ACTIVE_SQL = """
+SELECT id FROM consensus_runs
+WHERE status IN ('pending', 'running')
+LIMIT 1
+"""
+DAILY_EXISTS_SQL = """
+SELECT EXISTS (
+    SELECT 1 FROM consensus_runs
+    WHERE trigger = 'daily'
+      AND created_at >= date_trunc('day', $1::timestamptz AT TIME ZONE 'UTC')
+          AT TIME ZONE 'UTC'
+)
+"""
+SINCE_COMPLETED_SQL = """
+SELECT count(*) FROM library_cases
+WHERE created_at > coalesce(
+    (SELECT max(created_at) FROM consensus_runs WHERE status = 'completed'),
+    '-infinity'::timestamptz
+)
+"""
+INSERT_SQL = """
+INSERT INTO consensus_runs (
+    id, status, provider, model, prompt_version, trigger,
+    case_ids, skipped_cases, input
+) VALUES (
+    $1, 'pending', $2, $3, $4, $5, $6::uuid[], $7::jsonb, $8::jsonb
+)
+RETURNING id, created_at, status, trigger, prompt_version, model,
+    case_ids, skipped_cases
+"""
+MARK_RUNNING_SQL = """
+UPDATE consensus_runs
+SET status = 'running', updated_at = now()
+WHERE id = $1 AND status = 'pending'
+"""
+COMPLETE_SQL = """
+UPDATE consensus_runs
+SET status = 'completed', is_current = true, result = $2::jsonb,
+    duration_ms = $3, error = NULL, error_kind = NULL, updated_at = now()
+WHERE id = $1
+"""
+CLEAR_CURRENT_SQL = """
+UPDATE consensus_runs SET is_current = false WHERE is_current
+"""
+FAIL_SQL = """
+UPDATE consensus_runs
+SET status = 'failed', error = $2, error_kind = $3, duration_ms = $4,
+    updated_at = now()
+WHERE id = $1 AND status IN ('pending', 'running')
+"""
+RECOVER_SQL = """
+UPDATE consensus_runs
+SET status = 'failed', error_kind = 'interrupted', error = $1,
+    updated_at = now()
+WHERE status IN ('pending', 'running')
+"""
+INSERT_CONDITION_SQL = """
+INSERT INTO consensus_conditions (
+    id, run_id, ordinal, name, side, clauses, rationale,
+    support_count, support_total, support_case_ids,
+    stats, verdict, unstable, enabled, stats_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::uuid[],
+    $11::jsonb, $12, $13, $14, $15
+)
+"""
+UPDATE_STATS_SQL = """
+UPDATE consensus_conditions
+SET stats = $2::jsonb, verdict = $3, unstable = $4, stats_at = $5,
+    enabled = CASE WHEN enabled_by_user THEN enabled ELSE $6 END
+WHERE id = $1
+"""
+UPDATE_ENABLED_SQL = """
+UPDATE consensus_conditions
+SET enabled = $2, enabled_by_user = true
+WHERE id = $1
+RETURNING id, name, side, clauses, rationale, support_count, support_total,
+    support_case_ids, stats, verdict, unstable, enabled
+"""
+CURRENT_SQL = """
+SELECT id, created_at, status, trigger, prompt_version, model,
+       case_ids, skipped_cases
+FROM consensus_runs
+WHERE is_current
+ORDER BY created_at DESC
+LIMIT 1
+"""
+RUNNING_SQL = """
+SELECT id FROM consensus_runs
+WHERE status IN ('pending', 'running')
+LIMIT 1
+"""
+FAILED_SQL = """
+SELECT error, error_kind, created_at
+FROM consensus_runs
+WHERE status = 'failed'
+ORDER BY created_at DESC
+LIMIT 1
+"""
+CONDITIONS_SQL = """
+SELECT id, name, side, clauses, rationale, support_count, support_total,
+       support_case_ids, stats, verdict, unstable, enabled
+FROM consensus_conditions
+WHERE run_id = $1
+ORDER BY ordinal
+"""
+SYMBOLS_SQL = """
+SELECT id, symbol FROM library_cases WHERE id = ANY($1::uuid[])
+"""
+SINCE_SQL = """
+SELECT count(*) FROM library_cases
+WHERE created_at > coalesce($1::timestamptz, '-infinity'::timestamptz)
+"""
+
+
+class ConsensusBusy(Exception):
+    message = BUSY_MESSAGE
+
+
+class ConsensusUnconfigured(Exception):
+    message = UNCONFIGURED_MESSAGE
+
+
+class ConsensusTooFew(Exception):
+    def __init__(self, long_n, short_n, *, counted):
+        self.long_n = int(long_n)
+        self.short_n = int(short_n)
+        self.counted = counted
+        super().__init__(self.message)
+
+    @property
+    def message(self):
+        if not self.counted:
+            return (
+                f"特征库只有 {self.long_n} 个案例，"
+                f"起涨前和见顶前都至少需要 {MIN_SIDE} 个有数据的案例。"
+            )
+        return (
+            f"起涨前只有 {self.long_n} 个案例有数据，至少需要 {MIN_SIDE} 个；"
+            f"见顶前只有 {self.short_n} 个案例有数据，至少需要 {MIN_SIDE} 个"
+        )
+
+
+@dataclass
+class Prepared:
+    case_ids: list
+    skipped: dict
+    snapshots: dict
+    ranges: dict
+    prompt: str
+    allowed: set
+    frame: object
+
+
+def assemble_rows(rows, modes):
+    return assemble([dict(row) for row in rows], [dict(row) for row in modes])
+
+
+def side_report(side, missing, with_data):
+    label = "起涨前" if side == "long" else "见顶前"
+    reason = None
+    if with_data < MIN_SIDE:
+        reason = f"{label}只有 {with_data} 个案例有数据，至少需要 {MIN_SIDE} 个"
+    return {"missing": missing, "with_data": with_data, "skipped": reason}
+
+
+def public_run(row):
+    return {
+        "id": row["id"],
+        "created_at": row["created_at"],
+        "status": row["status"],
+        "trigger": row["trigger"],
+        "case_count": len(row.get("case_ids") or []),
+        "prompt_version": row.get("prompt_version"),
+        "model": row.get("model"),
+        "skipped": _json(row.get("skipped_cases")) or {},
+    }
+
+
+async def daily_due(conn, now):
+    """True when five new cases exist and this UTC day has no daily row."""
+    if await conn.fetchval(DAILY_EXISTS_SQL, now):
+        return False
+    count = await conn.fetchval(SINCE_COMPLETED_SQL)
+    return int(count or 0) >= DAILY_NEW_CASES
+
+
+async def recover_interrupted(conn):
+    await conn.execute(RECOVER_SQL, INTERRUPTED_MESSAGE)
+
+
+class ConsensusService:
+    def __init__(self, pool, settings, semaphore, generator=None):
+        self.pool = pool
+        self.settings = settings
+        self.semaphore = semaphore
+        self.generator = generator or collect_generate
+        self.task = None
+        self._refreshing = False
+
+    def configured(self):
+        return self.settings.ai_config() is not None
+
+    def _task_busy(self):
+        return self.task is not None and not self.task.done()
+
+    async def start_manual(self):
+        return await self.start("manual")
+
+    async def maybe_daily(self, now=None):
+        try:
+            return await self.start("daily", now=now)
+        except Exception:
+            log.exception("consensus_daily failed")
+            return None
+
+    async def start(self, trigger, now=None):
+        now = now or datetime.now(timezone.utc)
+        config = self.settings.ai_config()
+        if config is None:
+            return _gate(trigger, ConsensusUnconfigured(), "unconfigured")
+        if self._task_busy():
+            return _gate(trigger, ConsensusBusy(), "busy")
+        async with self._connect() as conn:
+            if await conn.fetchrow(ACTIVE_SQL):
+                return _gate(trigger, ConsensusBusy(), "busy")
+            total = int(await conn.fetchval(COUNT_SQL) or 0)
+            if trigger == "daily" and not await daily_due(conn, now):
+                log.info("consensus_daily skipped=not_due")
+                return None
+            if total < MIN_SIDE:
+                return _gate(
+                    trigger,
+                    ConsensusTooFew(total, total, counted=False),
+                    "too_few",
+                )
+            try:
+                prepared = await self.prepare(conn)
+            except ConsensusTooFew as exc:
+                return _gate(trigger, exc, "too_few")
+        run = await self._begin(config, trigger, prepared, now)
+        if run is None:
+            return None
+        self._launch(run, prepared, config)
+        return public_run(run)
+
+    async def prepare(self, conn):
+        cases = [dict(row) for row in await conn.fetch(CASES_SQL)]
+        drivers = await _drivers(conn, [row["id"] for row in cases])
+        hours = [
+            marker_hour(case[column])
+            for case in cases
+            for column in ("bottom_at", "top_at")
+        ]
+        load_start = min(hours) - timedelta(hours=SUPPORT_HOURS) - HISTORY
+        load_end = max(hours) + timedelta(hours=1)
+        rows, modes = await self._load(conn, load_start, load_end)
+        frame = await asyncio.to_thread(assemble_rows, rows, modes)
+        snapshots = {}
+        skipped = {}
+        allowed = set()
+        for side in ("long", "short"):
+            found, missing = side_snapshots(frame, cases, side, drivers)
+            snapshots[side] = found
+            skipped[side] = side_report(side, missing, len(found))
+            if len(found) >= MIN_SIDE:
+                allowed.add(side)
+        if not allowed:
+            raise ConsensusTooFew(
+                len(snapshots["long"]), len(snapshots["short"]), counted=True
+            )
+        return Prepared(
+            case_ids=[row["id"] for row in cases],
+            skipped=skipped,
+            snapshots=snapshots,
+            ranges={side: ranges_for(snapshots[side]) for side in ("long", "short")},
+            prompt=build_prompt(snapshots, allowed),
+            allowed=allowed,
+            frame=frame,
+        )
+
+    async def _begin(self, config, trigger, prepared, now):
+        async with self._connect() as conn:
+            async with conn.transaction():
+                await conn.execute(LOCK_SQL, CONSENSUS_LOCK)
+                if await conn.fetchrow(ACTIVE_SQL):
+                    return _gate(trigger, ConsensusBusy(), "busy")
+                if trigger == "daily" and not await daily_due(conn, now):
+                    log.info("consensus_daily skipped=not_due")
+                    return None
+                payload = {
+                    "allowed": sorted(prepared.allowed),
+                    "skipped": prepared.skipped,
+                }
+                row = await conn.fetchrow(
+                    INSERT_SQL,
+                    uuid4(),
+                    config.provider,
+                    config.model,
+                    PROMPT_VERSION,
+                    trigger,
+                    prepared.case_ids,
+                    canonical(prepared.skipped),
+                    canonical(payload),
+                )
+                return dict(row)
+
+    def _launch(self, run, prepared, config):
+        task = asyncio.create_task(self._execute(run["id"], prepared, config))
+        self.task = task
+        task.add_done_callback(_consume)
+
+    async def _execute(self, run_id, prepared, config):
+        started = monotonic()
+        try:
+            async with self._connect() as conn:
+                await conn.execute(MARK_RUNNING_SQL, run_id)
+            async with self.semaphore:
+                conditions = await collect_conditions(
+                    self.generator,
+                    config,
+                    prepared.prompt,
+                    prepared.ranges,
+                    prepared.allowed,
+                    self.settings.ai_timeout_seconds,
+                )
+            stored = _with_support(prepared, conditions)
+            scored = None
+            try:
+                scored = await self._score(stored)
+            except Exception:
+                log.exception("consensus_backtest failed")
+            async with self._connect() as conn:
+                await self._complete(
+                    conn, run_id, stored, scored, _elapsed(started), conditions
+                )
+        except asyncio.CancelledError:
+            await self._fail(run_id, "interrupted", INTERRUPTED_MESSAGE, started)
+            raise
+        except Exception as exc:
+            kind, text = _failure(exc)
+            await self._fail(run_id, kind, text, started)
+
+    async def _complete(self, conn, run_id, stored, scored, duration_ms, raw):
+        scored = scored or [None] * len(stored)
+        now = datetime.now(timezone.utc)
+        async with conn.transaction():
+            await conn.execute(LOCK_SQL, CONSENSUS_LOCK)
+            for row, score in zip(stored, scored, strict=True):
+                stats = verdict = stats_at = None
+                unstable = enabled = False
+                if score is not None:
+                    stats = canonical(score["stats"])
+                    verdict = score["verdict"]
+                    unstable = score["unstable"]
+                    enabled = score["enabled"]
+                    stats_at = now
+                await conn.execute(
+                    INSERT_CONDITION_SQL,
+                    uuid4(),
+                    run_id,
+                    row["ordinal"],
+                    row["name"],
+                    row["side"],
+                    canonical(row["clauses"]),
+                    row["rationale"],
+                    row["support_count"],
+                    row["support_total"],
+                    [_uuid(item) for item in row["support_case_ids"]],
+                    stats,
+                    verdict,
+                    unstable,
+                    enabled,
+                    stats_at,
+                )
+            await conn.execute(CLEAR_CURRENT_SQL)
+            await conn.execute(
+                COMPLETE_SQL, run_id, canonical({"conditions": raw}), duration_ms
+            )
+
+    async def _fail(self, run_id, kind, text, started):
+        try:
+            async with self._connect() as conn:
+                await conn.execute(FAIL_SQL, run_id, text, kind, _elapsed(started))
+        except Exception:
+            log.exception("consensus_fail_write")
+
+    async def refresh_backtest(self):
+        if self._task_busy() or self._refreshing:
+            log.info("consensus_backtest skipped=busy")
+            return None
+        self._refreshing = True
+        try:
+            async with self._connect() as conn:
+                if await conn.fetchrow(ACTIVE_SQL):
+                    log.info("consensus_backtest skipped=busy")
+                    return None
+                current = await conn.fetchrow(CURRENT_SQL)
+                if current is None:
+                    return None
+                conditions = [
+                    _decoded_condition(row)
+                    for row in await conn.fetch(CONDITIONS_SQL, current["id"])
+                ]
+            if not conditions:
+                return None
+            scored = await self._score(conditions)
+            now = datetime.now(timezone.utc)
+            async with self._connect() as conn:
+                async with conn.transaction():
+                    for row, score in zip(conditions, scored, strict=True):
+                        await conn.execute(
+                            UPDATE_STATS_SQL,
+                            row["id"],
+                            canonical(score["stats"]),
+                            score["verdict"],
+                            score["unstable"],
+                            now,
+                            score["enabled"],
+                        )
+            return len(conditions)
+        except Exception:
+            log.exception("consensus_backtest failed")
+            return None
+        finally:
+            self._refreshing = False
+
+    async def _score(self, conditions):
+        async with self._connect() as conn:
+            end = floor_hour(datetime.now(timezone.utc)) + timedelta(hours=1)
+            rows, modes = await self._load(conn, BACKTEST_START - HISTORY, end)
+
+        def work():
+            frame = assemble_rows(rows, modes)
+            scored = score_all(frame, conditions)
+            hours = scored[0]["stats"]["base"]["hours"] if scored else 0
+            if not hours and not frame.empty:
+                hours = int(labelled_mask(frame).sum())
+            return scored, hours
+
+        started = monotonic()
+        scored, hours = await asyncio.to_thread(work)
+        log.info(
+            "consensus_backtest conditions=%s hours=%s duration=%.3f",
+            len(conditions),
+            hours,
+            monotonic() - started,
+        )
+        return scored
+
+    async def view(self, conn):
+        current = await conn.fetchrow(CURRENT_SQL)
+        running = await conn.fetchrow(RUNNING_SQL)
+        failed = await conn.fetchrow(FAILED_SQL)
+        current = None if current is None else dict(current)
+        conditions = []
+        base = None
+        if current is not None:
+            rows = await conn.fetch(CONDITIONS_SQL, current["id"])
+            decoded = [_decoded_condition(row) for row in rows]
+            symbols = await _symbols(conn, _support_ids(decoded))
+            for item in decoded:
+                stats = item["stats"]
+                if isinstance(stats, dict) and stats.get("base") and base is None:
+                    base = stats["base"]
+                conditions.append(_public_condition(item, symbols))
+        since = None if current is None else current["created_at"]
+        new_cases = int(await conn.fetchval(SINCE_SQL, since) or 0)
+        failure = _failure_view(failed, current)
+        return {
+            "run": None if current is None else public_run(current),
+            "running": running is not None,
+            "base": base,
+            "conditions": conditions,
+            "new_cases_since_run": new_cases,
+            "failure": failure,
+        }
+
+    async def set_enabled(self, conn, condition_id, enabled):
+        row = await conn.fetchrow(UPDATE_ENABLED_SQL, condition_id, enabled)
+        if row is None:
+            return None
+        item = _decoded_condition(row)
+        symbols = await _symbols(conn, item["support_case_ids"])
+        return _public_condition(item, symbols)
+
+    async def recover(self):
+        async with self._connect() as conn:
+            await recover_interrupted(conn)
+
+    async def close(self):
+        task = self.task
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    async def _load(self, conn, start, end):
+        async with conn.transaction():
+            await conn.execute(STATEMENT_TIMEOUT_SQL)
+            rows = await conn.fetch(HOURLY_SQL, start, end)
+        modes = await conn.fetch(MODES_QUERY)
+        return rows, modes
+
+    @asynccontextmanager
+    async def _connect(self):
+        acquire = getattr(self.pool, "acquire", None)
+        if acquire is None:
+            yield self.pool
+            return
+        async with self.pool.acquire() as conn:
+            yield conn
+
+
+def collect_generate(config, brief, timeout):
+    from backend.library.consensus import generate
+
+    return generate(config, brief, timeout)
+
+
+def _gate(trigger, exc, reason):
+    if trigger == "daily":
+        log.info("consensus_daily skipped=%s", reason)
+        return None
+    raise exc
+
+
+def _consume(task):
+    if not task.cancelled():
+        task.exception()
+
+
+def _with_support(prepared, conditions):
+    stored = []
+    for ordinal, condition in enumerate(conditions):
+        snaps = prepared.snapshots[condition["side"]]
+        ids = support_case_ids(prepared.frame, snaps, condition["clauses"])
+        stored.append(
+            {
+                **condition,
+                "ordinal": ordinal,
+                "support_count": len(ids),
+                "support_total": len(snaps),
+                "support_case_ids": ids,
+            }
+        )
+    return stored
+
+
+def _decoded_condition(row):
+    item = dict(row)
+    item["clauses"] = _json(item.get("clauses")) or []
+    item["stats"] = _json(item.get("stats"))
+    item["support_case_ids"] = list(item.get("support_case_ids") or [])
+    return item
+
+
+def _public_condition(item, symbols):
+    cases = []
+    for case_id in item["support_case_ids"]:
+        symbol = symbols.get(case_id)
+        if symbol is None:
+            symbol = symbols.get(str(case_id))
+        if symbol is None:
+            continue
+        cases.append({"id": case_id, "symbol": symbol})
+        if len(cases) == 5:
+            break
+    stats = item["stats"]
+    if isinstance(stats, dict):
+        stats = {key: value for key, value in stats.items() if key != "base"}
+    return {
+        "id": item["id"],
+        "name": item["name"],
+        "side": item["side"],
+        "clauses": item["clauses"],
+        "rationale": item["rationale"],
+        "support": {
+            "count": item["support_count"],
+            "total": item["support_total"],
+            "cases": cases,
+        },
+        "stats": stats,
+        "verdict": item["verdict"],
+        "unstable": item["unstable"],
+        "enabled": item["enabled"],
+    }
+
+
+def _support_ids(conditions):
+    ids = []
+    for item in conditions:
+        ids.extend(item["support_case_ids"])
+    return ids
+
+
+async def _symbols(conn, ids):
+    if not ids:
+        return {}
+    found = await conn.fetch(SYMBOLS_SQL, [_uuid(item) for item in ids])
+    symbols = {}
+    for row in found:
+        symbols[row["id"]] = row["symbol"]
+        symbols[str(row["id"])] = row["symbol"]
+    return symbols
+
+
+async def _drivers(conn, ids):
+    if not ids:
+        return {}
+    found = {}
+    for row in await conn.fetch(DRIVERS_SQL, ids):
+        found[row["case_id"]] = driver_label(_json(row["result"]))
+    return found
+
+
+def _failure_view(failed, current):
+    if failed is None:
+        return None
+    failed = dict(failed)
+    current_at = None if current is None else current["created_at"]
+    if current_at is not None and failed["created_at"] <= current_at:
+        return None
+    return {"error": failed["error"], "error_kind": failed["error_kind"]}
+
+
+def _failure(exc):
+    if isinstance(exc, ConsensusTooFew):
+        return "schema", exc.message
+    from backend.library.consensus import ConsensusReject
+
+    if isinstance(exc, ConsensusReject):
+        return "schema", str(exc)
+    if isinstance(exc, TimeoutError):
+        return "timeout", "模型超时，请重试。"
+    found = classify_provider(exc)
+    if found is not None:
+        return found.kind, found.text
+    return "provider_error", "提取失败，请重试。"
+
+
+def _json(value):
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+def _uuid(value):
+    if isinstance(value, UUID):
+        return value
+    return UUID(str(value))
+
+
+def _elapsed(started):
+    return int((monotonic() - started) * 1000)

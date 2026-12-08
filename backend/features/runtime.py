@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import math
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 
@@ -25,6 +26,7 @@ from backend.features.invalidation import (
 )
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
+from backend.library.consensus_service import ConsensusService
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
@@ -56,6 +58,8 @@ class M2Runtime:
         self.case_analyses = CaseAnalysisService(
             pool, settings, self.analysis.semaphore
         )
+        self.consensus = ConsensusService(pool, settings, self.analysis.semaphore)
+        self.consensus_recovery = None
         self.embeddings = EmbeddingService(settings)
         self.cases = CaseService(pool, self.embeddings, settings.openai_embedding_model)
         self.scheduler = AsyncIOScheduler(timezone="UTC")
@@ -803,10 +807,29 @@ class M2Runtime:
                 monotonic() - began,
             )
 
+    async def consensus_daily(self):
+        if self.stopping:
+            return
+        try:
+            await self.consensus.maybe_daily()
+        except Exception:
+            log.exception("consensus_daily failed")
+
+    async def consensus_backtest(self):
+        if self.stopping:
+            return
+        try:
+            await self.consensus.refresh_backtest()
+        except Exception:
+            log.exception("consensus_backtest failed")
+
     def start(self):
         self.analysis.start()
         self.explanations.start()
         self.case_analyses.start()
+        # The loop is running: lifespan and the scheduler test both call start
+        # from a coroutine. A crashed pending row must not 409 the next boot.
+        self.consensus_recovery = asyncio.create_task(self.consensus.recover())
         if self.settings.m2_scheduler_enabled:
             # Movers runs at second 40, after the feature tick at second 10
             # has rewritten finality. The other jobs stay at second 10.
@@ -871,10 +894,36 @@ class M2Runtime:
                     coalesce=True,
                     misfire_grace_time=30,
                 )
+            self.scheduler.add_job(
+                self.consensus_daily,
+                "cron",
+                hour=2,
+                minute=40,
+                second=0,
+                id="consensus_daily",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=3600,
+            )
+            self.scheduler.add_job(
+                self.consensus_backtest,
+                "cron",
+                hour=2,
+                minute=50,
+                second=0,
+                id="consensus_backtest",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=3600,
+            )
             self.scheduler.start()
 
     async def close(self):
         self.stopping = True
+        recovery = self.consensus_recovery
+        if recovery is not None:
+            with suppress(Exception):
+                await recovery
         if self.scheduler.running:
             self.scheduler.pause()
         for task in list(self.running):
@@ -882,6 +931,7 @@ class M2Runtime:
         await asyncio.gather(*list(self.running), return_exceptions=True)
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
+        await self.consensus.close()
         await self.case_analyses.close()
         await self.explanations.close()
         await self.analysis.close()
