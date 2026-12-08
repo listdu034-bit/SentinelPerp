@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { marketPlace, mergeReasons, reasonText, topReasons, type ContributionTerm } from './opportunityReasons';
+import { clauseChips, clauseText, marketPlace, mergeReasons, reasonText, topReasons, type ContributionTerm } from './opportunityReasons';
 
 const cases: Array<[string, number | null, string]> = [
   ['r1', 0.012, '1 小时 +1.2%'],
@@ -58,6 +58,44 @@ it('merges x with |x|, keeps the top three, and marks a negative sum', () => {
   expect(merged[2].text).toBe('持仓 6h');
   expect(topReasons(items).map(reason => reason.feature)).toEqual(['range24', 'r24', 'oi6']);
   expect(topReasons(null)).toEqual([]);
+});
+
+const clauseCases: Array<[string, string, number, string]> = [
+  ['oi24', '>=', 0.2, '持仓 24h ≥ +20%'],
+  ['oi6', '<=', -0.1, '持仓 6h ≤ −10%'],
+  ['r24', '>=', 0.3, '价格 24h ≥ +30%'],
+  ['r72', '>=', 0.5, '价格 72h ≥ +50%'],
+  ['r1', '>=', 0.012, '价格 1h ≥ +1.2%'],
+  ['fund24', '<=', 0, '资金费 24h 均 < 0'],
+  ['fund24', '>=', 0.0001, '资金费 24h 均 ≥ +0.010%'],
+  ['r24', '<=', 0, '价格 24h < 0'],
+  ['vratio6', '>=', 3, '成交 6h ≥ 前 18h 的 3 倍'],
+  ['vratio6', '<=', 0.5, '成交 6h < 前 18h 的一半'],
+  ['vratio6', '<=', 2, '成交 6h ≤ 前 18h 的 2 倍'],
+  ['vratio24_7d', '>=', 2, '7 天成交 ≥ 此前 7 天 的 2 倍'],
+  ['basis24', '<=', -0.0003, '基差 24h ≤ −0.03%'],
+  ['obi6', '>=', 0.42, '盘口失衡 ≥ +0.42'],
+  ['range24', '>=', 0.46, '24h 振幅 ≥ 46%'],
+  ['liq_short_share24', '>=', 0.62, '空头爆仓占比 ≥ 62%'],
+  ['excess24', '<=', -0.08, '相对 BTC ≤ −8%'],
+  ['log_vol24', '>=', 8, '24h 成交 ≥ 1.0亿'],
+];
+
+it.each(clauseCases)('reads clause %s %s %s', (feature, op, value, text) => {
+  expect(clauseText(feature, op, value)).toBe(text);
+});
+
+it('joins a feature range and keeps a lone zero comparison outside it', () => {
+  expect(clauseChips([
+    { feature: 'oi24', op: '>=', value: 0.2 },
+    { feature: 'r24', op: '<=', value: 0.05 },
+    { feature: 'r24', op: '>=', value: -0.05 },
+  ])).toEqual(['持仓 24h ≥ +20%', '价格 24h 在 −5% ~ +5%']);
+  expect(clauseChips([
+    { feature: 'r24', op: '>=', value: -0.05 },
+    { feature: 'r24', op: '<=', value: 0 },
+  ])).toEqual(['价格 24h 在 −5% ~ +0%']);
+  expect(clauseText('fund24', '<=', 0)).toBe('资金费 24h 均 < 0');
 });
 
 it('reads a high percentile as the front of the market', () => {

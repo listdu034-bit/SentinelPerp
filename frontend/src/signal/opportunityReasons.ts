@@ -75,6 +75,111 @@ function volumeText(log10: number): string {
   return `24h 成交 ${usd.toFixed(0)}`;
 }
 
+const CLAUSE_NAME: Record<string, string> = {
+  r1: '价格 1h',
+  r6: '价格 6h',
+  r24: '价格 24h',
+  r72: '价格 72h',
+  oi6: '持仓 6h',
+  oi24: '持仓 24h',
+  oi6_minus_r6: '持仓增速 − 涨幅',
+  fund24: '资金费 24h 均',
+  fund_last: '资金费',
+  vratio6: '成交 6h',
+  vratio24_7d: '7 天成交',
+  dnorm6: '主动买卖差 6h',
+  dnorm24: '主动买卖差 24h',
+  basis6: '基差 6h',
+  basis24: '基差 24h',
+  obi6: '盘口失衡',
+  liq_short_share24: '空头爆仓占比',
+  liq24_over_vol: '爆仓 / 成交',
+  excess24: '相对 BTC',
+  ls_chg24: '多空比 24h',
+  tls_chg24: '大户多空比 24h',
+  range24: '24h 振幅',
+  dist_low72: '离 3 天低点',
+  log_vol24: '24h 成交',
+};
+
+const COMPARE: Record<string, string> = { '>=': '≥', '<=': '≤' };
+
+export interface Clause {
+  feature: string;
+  op: string;
+  value: number;
+}
+
+function whole(value: number): boolean {
+  return Math.abs(value - Math.round(value)) < 1e-6;
+}
+
+function adaptiveDigits(value: number): number {
+  return whole(value * 100) ? 0 : 1;
+}
+
+function volumeAmount(log10: number): string {
+  const usd = 10 ** log10;
+  if (!Number.isFinite(usd)) return '—';
+  if (usd >= 1e8) return `${(usd / 1e8).toFixed(1)}亿`;
+  if (usd >= 1e4) return `${(usd / 1e4).toFixed(1)}万`;
+  return usd.toFixed(0);
+}
+
+function multipleText(value: number): string {
+  return whole(value) ? String(Math.round(value)) : value.toFixed(1);
+}
+
+/** The value half of a clause, without the feature name or the comparator. */
+function boundText(feature: string, value: number): string {
+  if (feature === 'fund24' || feature === 'fund_last') return percent(value, 3);
+  if (feature === 'basis6' || feature === 'basis24') return percent(value, 2);
+  if (feature === 'range24' || feature === 'liq_short_share24') return plainPercent(value, adaptiveDigits(value));
+  if (feature === 'liq24_over_vol') return plainPercent(value, 2);
+  if (feature === 'obi6') return signed(value, 2);
+  if (feature === 'log_vol24') return volumeAmount(value);
+  if (feature === 'vratio6' || feature === 'vratio24_7d') return `${multipleText(value)} 倍`;
+  return percent(value, adaptiveDigits(value));
+}
+
+/** One raw-value clause, e.g. `持仓 24h ≥ +20%`. A lone `<= 0` reads `< 0`. */
+export function clauseText(feature: string, op: string, value: number): string {
+  const name = CLAUSE_NAME[feature] ?? feature;
+  if (op === '<=' && value === 0) return `${name} < 0`;
+  if (feature === 'vratio6' && op === '<=' && value === 0.5) return '成交 6h < 前 18h 的一半';
+  const compare = COMPARE[op] ?? op;
+  if (feature === 'vratio6') return `成交 6h ${compare} 前 18h 的 ${multipleText(value)} 倍`;
+  if (feature === 'vratio24_7d') return `7 天成交 ${compare} 此前 7 天 的 ${multipleText(value)} 倍`;
+  return `${name} ${compare} ${boundText(feature, value)}`;
+}
+
+/** Collapse two opposite comparisons on one feature into `名称 在 低 ~ 高`. */
+export function clauseChips(clauses: Clause[]): string[] {
+  const order: string[] = [];
+  const groups = new Map<string, Clause[]>();
+  for (const clause of clauses) {
+    const group = groups.get(clause.feature);
+    if (group) group.push(clause);
+    else {
+      groups.set(clause.feature, [clause]);
+      order.push(clause.feature);
+    }
+  }
+  const chips: string[] = [];
+  for (const feature of order) {
+    const group = groups.get(feature) ?? [];
+    const ops = new Set(group.map(clause => clause.op));
+    if (group.length === 2 && ops.size === 2) {
+      const [left, right] = [...group].sort((a, b) => a.value - b.value);
+      const name = CLAUSE_NAME[feature] ?? feature;
+      chips.push(`${name} 在 ${boundText(feature, left.value)} ~ ${boundText(feature, right.value)}`);
+    } else {
+      for (const clause of group) chips.push(clauseText(clause.feature, clause.op, clause.value));
+    }
+  }
+  return chips;
+}
+
 /** One feature, already stripped of `| |`. Null value → the short name. */
 export function reasonText(feature: string, value: number | null): string {
   const key = featureKey(feature);
