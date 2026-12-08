@@ -57,7 +57,7 @@ bootstrap() {
     migrate_collection_modes migrate_candles_only_mode migrate_mover_events
     migrate_mover_cases
     migrate_feed_episodes
-    migrate_case_analysis migrate_liquidation_row_queue
+    migrate_case_analysis migrate_consensus migrate_liquidation_row_queue
     migrate_feature_hourly migrate_opportunity_score
     migrate_drop_legacy_opportunities
   )
