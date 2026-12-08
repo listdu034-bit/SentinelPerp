@@ -64,5 +64,6 @@ def test_consensus_sql_matches_init_and_follows_ci_order():
     assert "DROP TABLE IF EXISTS feature_hourly" not in rollback
     ordered = ci.split("local ordered=(", 1)[1].split(")", 1)[0].split()
     assert (
-        ordered.index("migrate_consensus") == ordered.index("migrate_case_analysis") + 1
+        ordered.index("migrate_consensus")
+        == ordered.index("migrate_drop_legacy_opportunities") + 1
     )
