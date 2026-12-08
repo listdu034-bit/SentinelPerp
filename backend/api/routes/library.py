@@ -6,7 +6,7 @@ import math
 from collections import Counter
 from datetime import timedelta
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from asyncpg import QueryCanceledError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -15,6 +15,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from backend.api.dependencies import get_db
 from backend.config.settings import Settings, get_settings
 from backend.library.analysis import ensure_digest, select_analysis, tags_match
+from backend.library.cases import CaseError
+from backend.library.cases import context_symbols
+from backend.library.cases import create_case as save_case
 from backend.library.digest import digest_key
 
 log = logging.getLogger(__name__)
@@ -452,75 +455,19 @@ async def create_case(
     settings: Annotated[Settings, Depends(get_settings)],
     request: Request = None,
 ):
-    start, end = body.window_start, body.window_end
-    validate_window(start, end)
-    validate_markers(body.model_dump())
-    case_id = uuid4()
-    context = list(
-        dict.fromkeys(
-            symbol
-            for entry in settings.library_context_symbols.split(",")
-            if (symbol := entry.strip().upper()) and symbol != body.symbol
-        )
-    )
     try:
-        async with db.transaction(isolation="repeatable_read"):
-            await db.execute("SET LOCAL statement_timeout = '8s'")
-            validate_bounds(start, end, *await bounds(db, body.symbol))
-            await db.execute(
-                "INSERT INTO library_cases "
-                "(id,symbol,window_start,window_end,bottom_at,top_at,end_bottom_at,"
-                "title,tags,notes) "
-                "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-                case_id,
-                body.symbol,
-                start,
-                end,
-                body.bottom_at,
-                body.top_at,
-                body.end_bottom_at,
-                body.title,
-                body.tags,
-                body.notes,
-            )
-            if body.mover_event_id is not None:
-                linked = await db.execute(
-                    "UPDATE mover_events SET case_id=$1, updated_at=now() "
-                    "WHERE id=$2 AND symbol=$3",
-                    case_id,
-                    body.mover_event_id,
-                    body.symbol,
-                )
-                if linked == "UPDATE 0":
-                    invalid("异动记录不存在，或与案例合约不一致。")
-            columns = await feature_columns(db, "market_features_1m")
-            names = ", ".join(col["ident"] for col in columns)
-            copied_context = []
-            for symbol in [body.symbol, *context]:
-                result = await db.execute(
-                    f"INSERT INTO library_case_minutes (case_id, {names}) "
-                    f"SELECT $1, {names} FROM market_features_1m "
-                    "WHERE symbol=$2 AND time >= $3 AND time < $4",
-                    case_id,
-                    symbol,
-                    start,
-                    end,
-                )
-                if symbol != body.symbol and result != "INSERT 0 0":
-                    copied_context.append(symbol)
-            rows = await stored_rows(db, case_id, body.symbol, columns)
-            summary = summarize(rows, body.model_dump(), status_columns(columns))
-            reject_non_final(summary)
-            row = await db.fetchrow(
-                "UPDATE library_cases SET context_symbols=$2, summary=$3 "
-                "WHERE id=$1 RETURNING *",
-                case_id,
-                copied_context,
-                json.dumps(summary, allow_nan=False),
-            )
+        saved = await save_case(
+            db,
+            body.model_dump(),
+            context=context_symbols(settings.library_context_symbols, body.symbol),
+            source="manual",
+            review="kept",
+            mover_event_id=body.mover_event_id,
+        )
+    except CaseError as error:
+        raise HTTPException(error.status, error.message) from None
     except QueryCanceledError:
         raise HTTPException(503, "保存案例超时，请重试。") from None
-    saved = output(row)
     await remember_case(request, saved["id"], enqueue=True)
     return saved
 

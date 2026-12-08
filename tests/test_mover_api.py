@@ -182,12 +182,16 @@ def test_routes_filter_in_sql_and_summary_ignores_status():
 
 
 class FakeDB:
-    def __init__(self, rows, *, mover_result="UPDATE 1"):
+    def __init__(self, rows, *, mover_result="UPDATE 1", mover_row=None):
         self.rows = rows
         self.mover_result = mover_result
+        self.mover_row = mover_row
         self.log = []
         self.oldest = datetime(2026, 11, 21, tzinfo=UTC)
         self.latest = self.oldest + timedelta(minutes=59)
+
+    def is_in_transaction(self):
+        return False
 
     def transaction(self, **kwargs):
         return self._Txn()
@@ -229,7 +233,15 @@ class FakeDB:
 
     async def fetchrow(self, sql, *args):
         self.log.append((sql, args))
-        return {"id": args[0], "summary": "{}", "symbol": SOL}
+        if "FROM mover_events" in sql:
+            return self.mover_row
+        return {
+            "id": args[0],
+            "summary": "{}",
+            "symbol": SOL,
+            "source": "manual",
+            "review": "kept",
+        }
 
     async def fetchval(self, sql, *args):
         if "is_final" in sql:
@@ -290,6 +302,7 @@ async def test_case_save_links_the_mover_or_rolls_back():
     update = next(item for item in db.log if "UPDATE mover_events" in item[0])
     assert update[1][1:] == (7, SOL)
     assert "case_id=$1" in update[0]
+    assert "case_id IS NULL" in update[0]
     plain = FakeDB([])
     await library.create_case(case_body(), plain, settings)
     assert not any("mover_events" in sql for sql, _ in plain.log)
@@ -354,6 +367,29 @@ def test_mover_day_query_is_an_int(mover_client):
 
     detail = client.get("/api/movers/1")
     assert detail.status_code == 200, detail.text
+
+
+def test_create_rejects_a_mover_that_already_has_a_case(mover_client):
+    client, db = mover_client
+    db.mover_result = "UPDATE 0"
+    db.mover_row = {"case_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}
+    start = datetime(2026, 11, 21, tzinfo=UTC)
+    response = client.post(
+        "/api/library/cases",
+        json={
+            "symbol": SOL,
+            "window_start": start.isoformat(),
+            "window_end": (start + timedelta(minutes=60)).isoformat(),
+            "bottom_at": (start + timedelta(minutes=1)).isoformat(),
+            "top_at": (start + timedelta(minutes=2)).isoformat(),
+            "end_bottom_at": (start + timedelta(minutes=3)).isoformat(),
+            "title": "SOL 周期",
+            "mover_event_id": 7,
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["message"] == "该异动已存入特征库。"
+    assert not any("library_case_minutes" in sql for sql, _ in db.log)
     assert detail.json()["id"] == 1
     db.rows = []
     missing = client.get("/api/movers/9")

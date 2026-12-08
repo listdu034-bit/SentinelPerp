@@ -63,6 +63,12 @@ async def db():
         analysis = (SCRIPTS / "migrate_case_analysis.sql").read_text()
         await connection.execute(analysis)
         await connection.execute(analysis)
+        movers = (SCRIPTS / "migrate_mover_events.sql").read_text()
+        await connection.execute(movers)
+        await connection.execute(movers)
+        mover_cases = (SCRIPTS / "migrate_mover_cases.sql").read_text()
+        await connection.execute(mover_cases)
+        await connection.execute(mover_cases)
         yield connection
     finally:
         if connection.is_in_transaction():
