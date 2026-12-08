@@ -895,7 +895,7 @@ it('polls a running extraction every 5 seconds and then stops', async () => {
 
 it('explains an empty consensus tab and shows how many cases are still needed', async () => {
   const { mock, client } = mountLibrary('/library?tab=consensus', idleConsensus, []);
-  const message = '特征库只有 3 个案例，起涨前和见顶前都至少需要 10 个有数据的案例。';
+  const message = '特征库只有 3 个案例，至少需要 10 个有数据的案例才能提取。';
   mock.onPost('/library/consensus/runs').reply(422, { error: { message } });
   try {
     expect(await screen.findByText('还没有提取过共识条件。AI 会从案例里找出起涨前和见顶前反复出现的特征，系统再在全部山寨合约上计算涨跌比例。')).toBeTruthy();

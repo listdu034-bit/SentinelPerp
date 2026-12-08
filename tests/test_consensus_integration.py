@@ -28,7 +28,7 @@ from backend.opportunities.features import HISTORY, HOURLY_COLUMNS
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 UTC = timezone.utc
-FAST_FEW = "特征库只有 3 个案例，起涨前和见顶前都至少需要 10 个有数据的案例。"
+FAST_FEW = "特征库只有 3 个案例，至少需要 10 个有数据的案例才能提取。"
 COUNTED_FEW = (
     "起涨前只有 4 个案例有数据，至少需要 10 个；"
     "见顶前只有 7 个案例有数据，至少需要 10 个"

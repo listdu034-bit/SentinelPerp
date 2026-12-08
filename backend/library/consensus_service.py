@@ -194,7 +194,7 @@ class ConsensusTooFew(Exception):
         if not self.counted:
             return (
                 f"特征库只有 {self.long_n} 个案例，"
-                f"起涨前和见顶前都至少需要 {MIN_SIDE} 个有数据的案例。"
+                f"至少需要 {MIN_SIDE} 个有数据的案例才能提取。"
             )
         return (
             f"起涨前只有 {self.long_n} 个案例有数据，至少需要 {MIN_SIDE} 个；"
