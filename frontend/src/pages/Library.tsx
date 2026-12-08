@@ -37,7 +37,15 @@ function SourceBadge({ item }: { item: LibraryCase }) {
 }
 
 function SymbolLink({ item }: { item: LibraryCase }) {
-  return <Link className="lib-symbol" to={`/library/${item.id}`} title={item.symbol}><ContractName symbol={item.symbol}/></Link>;
+  return <Link className="lib-symbol" to={`/library/${item.id}`} aria-label={item.symbol} title={item.symbol}><ContractName symbol={item.symbol}/></Link>;
+}
+
+function CaseName({ item, heading = false }: { item: LibraryCase; heading?: boolean }) {
+  const link = <SymbolLink item={item}/>;
+  return <div className="lib-name">
+    {heading ? <h2>{link}</h2> : link}
+    {sourceOf(item) === 'manual' && <span className="lib-case-title">{item.title}</span>}
+  </div>;
 }
 
 function Judgement({ item }: { item: LibraryCase }) {
@@ -64,9 +72,11 @@ function ReviewActions({ item }: { item: LibraryCase }) {
     mutationFn: () => m2Http.delete(`/library/cases/${item.id}`),
     onSuccess: () => { void client.invalidateQueries({ queryKey: ['library', 'cases'] }); },
   });
+  const pending = keep.isPending || remove.isPending;
   return <div className="lib-review">
-    <button className="sg-button" type="button" disabled={keep.isPending} onClick={() => keep.mutate()}>保留</button>
-    <DeleteCase plain title={item.title} busy={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined} remove={() => remove.mutate()}/>
+    <button className="sg-button" type="button" disabled={pending} onClick={() => keep.mutate()}>保留</button>
+    <DeleteCase plain title={item.title} busy={pending} error={remove.isError ? errorMessage(remove.error) : undefined} remove={() => remove.mutate()}/>
+    {keep.isError && <p role="alert">{errorMessage(keep.error)}</p>}
   </div>;
 }
 
@@ -142,7 +152,7 @@ export function CaseList({ cases, skippedNoFall = 0 }: { cases: LibraryCase[]; s
     </section> : shown.length === 0 ? <p className="lib-muted">没有符合筛选的案例</p> : !phone ? <div className="lib-table sg-panel"><table aria-label="案例">
       <thead><tr>{headers.map(column => <th key={column.label} scope="col" className={column.className}>{column.label}</th>)}</tr></thead>
       <tbody>{shown.map(row => <tr key={row.item.id}>
-        <td><SymbolLink item={row.item}/></td>
+        <td><CaseName item={row.item}/></td>
         <td><SourceBadge item={row.item}/></td>
         <td className="lib-when">{row.bottom}</td>
         <td className="lib-when">{row.top}</td>
@@ -154,7 +164,7 @@ export function CaseList({ cases, skippedNoFall = 0 }: { cases: LibraryCase[]; s
         <td className="lib-end"><CaseActions item={row.item}/></td>
       </tr>)}</tbody>
     </table></div> : <div className="lib-cards">{shown.map(row => <article className="sg-panel lib-card lib-case-card" key={row.item.id}>
-      <h2><SymbolLink item={row.item}/></h2>
+      <CaseName item={row.item} heading/>
       <SourceBadge item={row.item}/>
       <dl>
         <dt>起涨前最低点</dt><dd className="lib-when">{row.bottom}</dd>
@@ -167,7 +177,7 @@ export function CaseList({ cases, skippedNoFall = 0 }: { cases: LibraryCase[]; s
         <dt>查看</dt><dd><CaseActions item={row.item}/></dd>
       </dl>
     </article>)}</div>}
-    {skippedNoFall > 0 && <p className="lib-caption">{skippedNoFall} 个异动从顶点回落不到 20%，行情没走完，不自动存</p>}
+    <p className="lib-caption">{skippedNoFall > 0 ? `${skippedNoFall} 个异动从顶点回落不到 20%，行情没走完，不自动存 · 时间为北京时间（UTC+8）` : '时间为北京时间（UTC+8）'}</p>
   </div>;
 }
 
@@ -331,7 +341,7 @@ export function LibraryNew() {
 
 export function DeleteCase({ title, remove, busy, error, plain = false }: { title: string; remove: () => void; busy: boolean; error?: string; plain?: boolean }) {
   return <Dialog.Root>
-    <Dialog.Trigger asChild><button className={plain ? 'sg-button' : 'sg-button lib-delete-trigger'} type="button">删除</button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button className={plain ? 'sg-button' : 'sg-button lib-delete-trigger'} type="button" disabled={busy}>删除</button></Dialog.Trigger>
     <Dialog.Portal><Dialog.Overlay className="sg sg-sheet-overlay"/><Dialog.Content className="sg sg-panel lib-dialog">
       <Dialog.Title>删除案例</Dialog.Title>
       <Dialog.Description>确定删除「{title}」及保存的分钟数据？</Dialog.Description>

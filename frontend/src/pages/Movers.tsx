@@ -213,7 +213,7 @@ function Detail({ event }: { event: Mover }) {
   return <section className="sg-panel mv-detail" aria-label="异动详情">
     <div>
       <header>
-        <h2><ContractName symbol={event.symbol} /></h2>
+        <h2 aria-label={event.symbol}><ContractName symbol={event.symbol} /></h2>
         <StatusMark status={event.status} />
         <p>每小时收盘 · 蓝色底纹 = 将带入特征库的时间范围</p>
       </header>

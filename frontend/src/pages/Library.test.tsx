@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -544,6 +544,8 @@ it('shows the judgement, integer moves, and rule tags on a kept case', () => {
   expect(within(table).getByText('11-19 16:01').className).toContain('lib-when');
   expect(within(table).getByText('+100%').className).toContain('lib-num');
   expect(within(table).getByText('−25%').className).toContain('lib-down');
+  expect(within(table).getByText('BLUR 11-19 周期').className).toContain('lib-case-title');
+  expect(screen.getByText('时间为北京时间（UTC+8）')).toBeTruthy();
   const css = readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8');
   expect(css).toMatch(/\.lib-num\s*\{[^}]*white-space:nowrap/);
   expect(css).toMatch(/\.lib-segment button\[aria-checked="true"\]\s*\{[^}]*var\(--sg-text\)[^}]*var\(--sg-bg\)/);
@@ -560,8 +562,13 @@ it('shows the judgement on a phone card', () => {
   expect(within(card).getByText('生成中…').className).not.toContain('lib-chip');
   expect(within(card).getByText('回落放量').className).toContain('lib-chip');
   expect(within(card).queryByText('观察')).toBeNull();
+  expect(within(card).getByText('BLUR 11-19 周期').className).toContain('lib-case-title');
   const css = readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8');
   expect(css).toMatch(/\.lib-narrow \.lib-review \.sg-button\s*\{[^}]*min-height:44px/);
+  expect(css).toMatch(/\.lib-narrow \.lib-segment\s*\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+  expect(css).not.toMatch(/\.lib-narrow \.lib-filter-row\s*\{[^}]*overflow-x:\s*auto/);
+  expect(css).toMatch(/\.lib-case-card \.lib-source\s*\{[^}]*justify-self:start[^}]*width:fit-content/);
+  expect(css).toMatch(/\.lib-case-title\s*\{[^}]*11\.5px/);
 });
 
 it('hides cases the source filter excludes', () => {
@@ -598,7 +605,8 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
     expect(within(table).getByText('+174%')).toBeTruthy();
     expect(within(table).getByText('−69%')).toBeTruthy();
     expect(within(table).queryByText('观察')).toBeNull();
-    expect(screen.getByText('2 个异动从顶点回落不到 20%，行情没走完，不自动存')).toBeTruthy();
+    expect(screen.getByText(/2 个异动从顶点回落不到 20%，行情没走完，不自动存/)).toBeTruthy();
+    expect(screen.getByText(/时间为北京时间（UTC\+8）/)).toBeTruthy();
     expect(screen.getByRole('radio', { name: '异动自动 1' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('radio', { name: '待查看 1' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: '手动 1' }));
@@ -611,6 +619,8 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
     fireEvent.click(screen.getByRole('radio', { name: '全部 2' }));
     expect(screen.getByTestId('search').textContent).toBe('');
     const riverRow = () => within(screen.getByRole('table', { name: '案例' })).getByText('RIVER').closest('tr') as HTMLElement;
+    expect(within(screen.getByRole('table', { name: '案例' })).getByText('BLUR 11-19 周期').className).toContain('lib-case-title');
+    expect(within(riverRow()).queryByText('RIVER 11-30')).toBeNull();
     fireEvent.click(within(riverRow()).getByRole('button', { name: '保留' }));
     await waitFor(() => expect(mock.history.patch.length).toBe(1));
     const raw = mock.history.patch[0].data;
@@ -625,6 +635,33 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认删除' }));
     await waitFor(() => expect(mock.history.delete.length).toBe(1));
     expect(mock.history.delete[0].url).toContain('/library/cases/case-m');
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it('shows a list keep error and disables both review buttons while one is pending', async () => {
+  const mock = new MockAdapter(m2Http);
+  const mover: LibraryCase = {
+    ...item, id: 'case-m', symbol: 'RIVER-USDT-SWAP', title: 'RIVER 11-30', source: 'mover', review: 'pending',
+  };
+  let finish!: (value: [number, unknown]) => void;
+  mock.onGet('/library/cases').reply(200, { cases: [mover], skipped_no_fall: 0 });
+  mock.onPatch('/library/cases/case-m').reply(() => new Promise(resolve => { finish = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    render(<QueryClientProvider client={client}><MemoryRouter><LibraryList/></MemoryRouter></QueryClientProvider>);
+    const keep = await screen.findByRole('button', { name: '保留' }) as HTMLButtonElement;
+    const remove = screen.getByRole('button', { name: '删除' }) as HTMLButtonElement;
+    fireEvent.click(keep);
+    await waitFor(() => expect(keep.disabled).toBe(true));
+    expect(remove.disabled).toBe(true);
+    await act(async () => { finish([500, { error: { message: '未能保留' } }]); });
+    const row = screen.getByText('RIVER').closest('tr') as HTMLElement;
+    expect((await within(row).findByRole('alert')).textContent).toBe('未能保留');
+    expect(keep.disabled).toBe(false);
+    expect(remove.disabled).toBe(false);
   } finally {
     client.clear();
     mock.restore();
