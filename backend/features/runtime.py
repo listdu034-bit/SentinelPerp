@@ -25,6 +25,7 @@ from backend.features.invalidation import (
 )
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
+from backend.library.mover_cases import run_mover_cases
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
@@ -72,6 +73,7 @@ class M2Runtime:
         self.liquidation_cleanup_cursor = None
         self.liquidation_backlog = {}
         self.mover_failures = 0
+        self.mover_case_attempts = {}
 
     async def instruments(self):
         async with self.catalog_lock:
@@ -668,6 +670,37 @@ class M2Runtime:
             self.mover_failures += 1
             log.exception("mover_tick failed")
 
+    async def mover_cases_tick(self):
+        # Not an advisory-lock job: SKIP LOCKED plus one scheduler instance
+        # is the race control. A database-wide lock would collide in CI.
+        if self.stopping or not self.settings.mover_cases_enabled:
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        began = monotonic()
+        result = {"created": 0, "skipped": 0, "analysed": 0, "pending_events": 0}
+        try:
+            async with self.pool.acquire() as db:
+                result = await run_mover_cases(
+                    db,
+                    self.settings,
+                    self.case_analyses,
+                    self.mover_case_attempts,
+                )
+        except Exception:
+            log.exception("mover_cases failed")
+        finally:
+            self.running.discard(task)
+            log.info(
+                "mover_cases created=%d skipped=%d analysed=%d "
+                "pending_events=%d duration=%.3f",
+                result["created"],
+                result["skipped"],
+                result["analysed"],
+                result["pending_events"],
+                monotonic() - began,
+            )
+
     async def hourly_tick(self):
         # Features are final six minutes after the minute. At :12 the previous
         # hour is complete; the bucket that contains now is left unwritten.
@@ -821,6 +854,17 @@ class M2Runtime:
                 misfire_grace_time=30,
                 next_run_time=first_warm,
             )
+            if self.settings.mover_cases_enabled:
+                self.scheduler.add_job(
+                    self.mover_cases_tick,
+                    "cron",
+                    minute="*/2",
+                    second=50,
+                    id="mover_cases",
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
             self.scheduler.start()
 
     async def close(self):

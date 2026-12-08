@@ -466,6 +466,12 @@ def test_runtime_registers_its_own_mover_job():
     assert '"movers": 420214' in text
     assert '("movers", self.mover_tick, 1, 40)' in text
     assert '("features", self.feature_tick, 1, 10)' in text
+    assert 'id="mover_cases"' in text
+    assert 'minute="*/2"' in text
+    assert "second=50" in text
+    assert "self.mover_cases_tick" in text
+    assert "self.mover_case_attempts" in text
+    assert "mover_cases_enabled" in text
     assert '("opportunities", self.opportunity_tick, 5, 10)' not in text
     assert "420211" in text
     assert '("integrity", self.integrity_tick, 15, 10)' in text

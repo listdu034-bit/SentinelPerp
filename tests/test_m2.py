@@ -274,6 +274,7 @@ async def test_scheduler_job_registration_and_shutdown():
         "pipeline_hours",
         "hourly",
         "opportunity_score",
+        "mover_cases",
     }
     source = (
         Path(__file__).parents[1].joinpath("backend/features/runtime.py").read_text()
@@ -300,6 +301,10 @@ async def test_scheduler_job_registration_and_shutdown():
     assert score.misfire_grace_time == 30
     assert "minute='13'" in str(score.trigger)
     assert "second='30'" in str(score.trigger)
+    cases = jobs["mover_cases"]
+    assert cases.max_instances == 1 and cases.coalesce
+    assert cases.misfire_grace_time == 30
+    assert "*/2" in str(cases.trigger) and "second='50'" in str(cases.trigger)
     warm = jobs["pipeline_hours"]
     assert warm.max_instances == 1 and warm.coalesce
     assert warm.misfire_grace_time == 30

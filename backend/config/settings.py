@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     integrity_invalidation_max_age_seconds: int = Field(900, gt=0)
     depth_change_min_base_usd: float = Field(1000, gt=0, allow_inf_nan=False)
     library_context_symbols: str = "BTC-USDT-SWAP,ETH-USDT-SWAP"
+    mover_cases_enabled: bool = True
+    mover_cases_per_run: int = Field(1, ge=1, le=20)
     feature_concurrency: int = Field(4, ge=1, le=32)
     analysis_concurrency: int = Field(2, ge=1, le=16)
     analysis_queue_size: int = Field(100, ge=1, le=1000)
