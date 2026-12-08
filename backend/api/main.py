@@ -27,6 +27,7 @@ from backend.api.routes import (
     analysis_rules,
     candles,
     collection,
+    consensus,
     funding,
     health,
     instruments,
@@ -137,7 +138,9 @@ def create_app(settings=None):
                 "error": {
                     "code": 422,
                     "message": (
-                        "案例请求参数无效，请检查时间、标题和标签。"
+                        "共识条件请求参数无效。"
+                        if request.url.path.startswith("/api/library/consensus")
+                        else "案例请求参数无效，请检查时间、标题和标签。"
                         if request.url.path.startswith("/api/library/")
                         else "Invalid request"
                     ),
@@ -211,6 +214,12 @@ def create_app(settings=None):
     )
     app.include_router(
         library.router,
+        prefix="/api",
+        tags=["Case library"],
+        dependencies=[Depends(current_user)],
+    )
+    app.include_router(
+        consensus.router,
         prefix="/api",
         tags=["Case library"],
         dependencies=[Depends(current_user)],
