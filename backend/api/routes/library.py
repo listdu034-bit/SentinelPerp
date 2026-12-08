@@ -15,8 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from backend.api.dependencies import get_db
 from backend.config.settings import Settings, get_settings
 from backend.library.analysis import ensure_digest, select_analysis, tags_match
-from backend.library.cases import CaseError
-from backend.library.cases import context_symbols
+from backend.library.cases import CaseError, context_symbols
 from backend.library.cases import create_case as save_case
 from backend.library.digest import digest_key
 

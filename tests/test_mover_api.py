@@ -367,6 +367,19 @@ def test_mover_day_query_is_an_int(mover_client):
 
     detail = client.get("/api/movers/1")
     assert detail.status_code == 200, detail.text
+    assert detail.json()["id"] == 1
+    db.rows = []
+    missing = client.get("/api/movers/9")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["message"] == "异动记录不存在。"
+
+    for path in ("/api/movers?days=5", "/api/movers/summary?days=5"):
+        rejected = client.get(path)
+        assert rejected.status_code == 422, rejected.text
+        assert rejected.json()["error"]["message"] == "天数只接受 7、30 或 60。"
+    bogus = client.get("/api/movers?status=bogus")
+    assert bogus.status_code == 422, bogus.text
+    assert bogus.json()["error"]["message"] == "Invalid request"
 
 
 def test_create_rejects_a_mover_that_already_has_a_case(mover_client):
@@ -390,16 +403,3 @@ def test_create_rejects_a_mover_that_already_has_a_case(mover_client):
     assert response.status_code == 409, response.text
     assert response.json()["error"]["message"] == "该异动已存入特征库。"
     assert not any("library_case_minutes" in sql for sql, _ in db.log)
-    assert detail.json()["id"] == 1
-    db.rows = []
-    missing = client.get("/api/movers/9")
-    assert missing.status_code == 404
-    assert missing.json()["error"]["message"] == "异动记录不存在。"
-
-    for path in ("/api/movers?days=5", "/api/movers/summary?days=5"):
-        rejected = client.get(path)
-        assert rejected.status_code == 422, rejected.text
-        assert rejected.json()["error"]["message"] == "天数只接受 7、30 或 60。"
-    bogus = client.get("/api/movers?status=bogus")
-    assert bogus.status_code == 422, bogus.text
-    assert bogus.json()["error"]["message"] == "Invalid request"

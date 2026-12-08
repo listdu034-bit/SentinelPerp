@@ -69,7 +69,8 @@ def test_ended_fall_uses_the_earlier_of_trough_and_ended():
         peak_price=10.0,
         ended_at=ended,
     )
-    assert plan_case(body, oldest=at(hours=-48), latest=at(hours=11))["action"] == "wait"
+    waiting = plan_case(body, oldest=at(hours=-48), latest=at(hours=11))
+    assert waiting["action"] == "wait"
     planned = plan_case(body, oldest=at(hours=-48), latest=at(hours=12))
     assert planned["action"] == "ready"
     assert planned["end_bottom"] == trough
@@ -150,7 +151,8 @@ def test_span_from_bottom_to_end_with_no_room_is_too_long():
 def test_title_uses_the_utc8_date_and_a_minus_sign():
     bottom = datetime(2026, 11, 29, 16, 30, tzinfo=UTC)
     assert bottom.astimezone(CST).strftime("%m-%d") == "11-30"
-    assert case_title("RIVER-USDT-SWAP", bottom, 1.74, -0.69) == "RIVER 11-30 +174% / −69%"
+    title = case_title("RIVER-USDT-SWAP", bottom, 1.74, -0.69)
+    assert title == "RIVER 11-30 +174% / −69%"
     assert "−" in case_title("RIVER-USDT-SWAP", bottom, 1.74, -0.69)
     assert "-" not in case_title("RIVER-USDT-SWAP", bottom, 1.74, -0.69).split("/")[1]
     long = case_title("X" * 90 + "-USDT-SWAP", bottom, 1.74, -0.69)
