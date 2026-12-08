@@ -177,11 +177,19 @@ async def _bounds(db, symbol, cache):
     return cache[symbol]
 
 
-async def _skip(db, event_id, reason):
+async def _skip(db, event_id, symbol, reason):
     async with db.transaction():
         await db.execute("SET LOCAL statement_timeout = '8s'")
         result = await db.execute(SKIP_SQL, event_id, reason)
-    return result != "UPDATE 0"
+    skipped = result != "UPDATE 0"
+    if skipped:
+        log.info(
+            "mover_cases skip event_id=%s symbol=%s reason=%s",
+            event_id,
+            symbol,
+            reason,
+        )
+    return skipped
 
 
 async def _insert(db, event, plan, settings):
@@ -225,21 +233,23 @@ async def _remember(analyses, case_id):
         )
 
 
-async def _on_case_error(db, event_id, error, attempts):
+async def _on_case_error(db, event, error, attempts):
     if error.kind not in RETRY_KINDS:
         return "none"
+    event_id = event["id"]
     attempt = attempts.get(event_id, 0) + 1
     attempts[event_id] = attempt
     log.warning(
-        "mover_cases create_failed event_id=%s kind=%s attempt=%s",
+        "mover_cases create_failed event_id=%s symbol=%s kind=%s attempt=%s",
         event_id,
+        event["symbol"],
         error.kind,
         attempt,
     )
     if attempt < 3:
         return "none"
     attempts.pop(event_id, None)
-    if await _skip(db, event_id, error.kind):
+    if await _skip(db, event_id, event["symbol"], error.kind):
         return "skipped"
     return "none"
 
@@ -248,7 +258,7 @@ async def _create(db, event, plan, settings, attempts, analyses):
     try:
         saved = await _insert(db, event, plan, settings)
     except CaseError as error:
-        return await _on_case_error(db, event["id"], error, attempts)
+        return await _on_case_error(db, event, error, attempts)
     if saved is None:
         return "none"
     attempts.pop(event["id"], None)
@@ -262,7 +272,7 @@ async def _visit(db, event, settings, attempts, analyses, bounds, created, limit
     if plan["action"] == "wait":
         return "none"
     if plan["action"] == "skip":
-        if await _skip(db, event["id"], plan["reason"]):
+        if await _skip(db, event["id"], event["symbol"], plan["reason"]):
             return "skipped"
         return "none"
     if created >= limit:
@@ -270,17 +280,19 @@ async def _visit(db, event, settings, attempts, analyses, bounds, created, limit
     return await _create(db, event, plan, settings, attempts, analyses)
 
 
-async def _analyse(db, analyses):
-    if analyses is None:
-        return 0
+async def _queued_case(db, analyses):
+    if analyses is None or not analyses.configured():
+        return None
     try:
-        if not analyses.configured():
-            return 0
-        case_id = await db.fetchval(QUEUED_SQL)
+        return await db.fetchval(QUEUED_SQL)
     except Exception:
         log.exception("mover_cases analysis_failed")
-        return 0
-    if case_id is None:
+        return None
+
+
+async def request_queued_case(analyses, case_id):
+    """Ask for one analysis. The caller must not hold a pool connection."""
+    if analyses is None or case_id is None:
         return 0
     try:
         await analyses.request(case_id)
@@ -297,11 +309,12 @@ async def _analyse(db, analyses):
     return 1
 
 
-async def run_mover_cases(db, settings, analyses, attempts):
-    """Save at most one batch of finished events, then queue one analysis.
+async def prepare_mover_cases(db, settings, analyses, attempts):
+    """Save finished events and look up one queued case. Does not call the AI.
 
     ``attempts`` maps an event id to how many validation failures this process
-    has already seen. The caller keeps that map across runs.
+    has already seen. The caller keeps that map across runs and must release
+    ``db`` before ``request_queued_case``.
     """
     created = 0
     skipped = 0
@@ -325,6 +338,19 @@ async def run_mover_cases(db, settings, analyses, attempts):
     return {
         "created": created,
         "skipped": skipped,
-        "analysed": await _analyse(db, analyses),
         "pending_events": await db.fetchval(PENDING_SQL),
+        "queued_case_id": await _queued_case(db, analyses),
     }
+
+
+async def run_mover_cases(db, settings, analyses, attempts):
+    """Save finished events, then request one analysis on the caller's connection.
+
+    The scheduler tick uses ``prepare_mover_cases`` and ``request_queued_case``
+    so the pool connection is back before the provider wait. Tests that already
+    hold a connection call this helper.
+    """
+    prepared = await prepare_mover_cases(db, settings, analyses, attempts)
+    case_id = prepared.pop("queued_case_id")
+    prepared["analysed"] = await request_queued_case(analyses, case_id)
+    return prepared

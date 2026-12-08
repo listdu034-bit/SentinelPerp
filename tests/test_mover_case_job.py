@@ -1,5 +1,6 @@
 """Control flow of the mover-case job, without a database."""
 
+import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -397,3 +398,117 @@ async def test_too_long_is_skipped_without_a_create():
     assert first["skipped"] == 1
     assert second["skipped"] == 0
     assert row["case_skip_reason"] == "too_long"
+
+
+class _Capture(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.messages = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+async def test_skip_and_create_failure_logs_include_the_symbol():
+    capture = _Capture()
+    logger = logging.getLogger("backend.library.mover_cases")
+    level = logger.level
+    logger.setLevel(logging.INFO)
+    logger.addHandler(capture)
+    try:
+        missed = event(
+            4,
+            END_BOTTOM,
+            symbol="NOFALL-USDT-SWAP",
+            status="ended",
+            back_at=None,
+            peak_price=100.0,
+            trough_price=90.0,
+            ended_at=END_BOTTOM,
+        )
+        await run_mover_cases(FakeDB([missed], {}), settings(), None, {})
+
+        async def create(db, spec, **kwargs):
+            raise CaseError("bounds", "开始时间早于最早保留分钟。")
+
+        module, previous = _install(create)
+        try:
+            await run_mover_cases(
+                FakeDB([event(7, BOTTOM)], _ready_bounds()),
+                settings(),
+                None,
+                {},
+            )
+        finally:
+            _restore(module, previous)
+    finally:
+        logger.removeHandler(capture)
+        logger.setLevel(level)
+    assert (
+        "mover_cases skip event_id=4 symbol=NOFALL-USDT-SWAP reason=no_fall"
+        in capture.messages
+    )
+    assert (
+        "mover_cases create_failed event_id=7 symbol=RIVER-USDT-SWAP "
+        "kind=bounds attempt=1"
+    ) in capture.messages
+
+
+async def test_tick_releases_the_connection_before_the_analysis_request():
+    from backend.features.runtime import M2Runtime
+
+    order = []
+
+    class Pool:
+        def __init__(self):
+            self.held = False
+
+        def acquire(self):
+            pool = self
+
+            class Hold:
+                async def __aenter__(self):
+                    order.append("acquire")
+                    pool.held = True
+                    return db
+
+                async def __aexit__(self, exc_type, exc, tb):
+                    pool.held = False
+                    order.append("release")
+                    return False
+
+            return Hold()
+
+    class Recording(Analyses):
+        def __init__(self, pool):
+            super().__init__()
+            self.pool = pool
+
+        async def request(self, case_id):
+            order.append("request" if not self.pool.held else "request-held")
+            await super().request(case_id)
+
+    db = FakeDB([event(2, datetime(2026, 11, 1, tzinfo=UTC))], _ready_bounds())
+    db.queued = "case-2"
+    pool = Pool()
+    analyses = Recording(pool)
+
+    async def create(db, spec, **kwargs):
+        return {"id": "case-2"}
+
+    runtime = SimpleNamespace(
+        stopping=False,
+        settings=settings(),
+        running=set(),
+        pool=pool,
+        case_analyses=analyses,
+        mover_case_attempts={},
+    )
+    module, previous = _install(create)
+    try:
+        await M2Runtime.mover_cases_tick(runtime)
+    finally:
+        _restore(module, previous)
+    assert order == ["acquire", "release", "request"]
+    assert analyses.requested == ["case-2"]
+    assert runtime.running == set()

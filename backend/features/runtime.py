@@ -25,7 +25,7 @@ from backend.features.invalidation import (
 )
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
-from backend.library.mover_cases import run_mover_cases
+from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
@@ -680,13 +680,19 @@ class M2Runtime:
         began = monotonic()
         result = {"created": 0, "skipped": 0, "analysed": 0, "pending_events": 0}
         try:
+            # The provider call waits 15-60s. Return the connection before it.
             async with self.pool.acquire() as db:
-                result = await run_mover_cases(
+                prepared = await prepare_mover_cases(
                     db,
                     self.settings,
                     self.case_analyses,
                     self.mover_case_attempts,
                 )
+            case_id = prepared.pop("queued_case_id")
+            prepared["analysed"] = await request_queued_case(
+                self.case_analyses, case_id
+            )
+            result = prepared
         except Exception:
             log.exception("mover_cases failed")
         finally:
