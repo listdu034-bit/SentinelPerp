@@ -117,7 +117,7 @@ services:
       TRADE_SHARD_INDEX: "1"
   api:
     logging: *default-logging
-    mem_limit: ${API_MEM_LIMIT:-768m}
+    mem_limit: ${API_MEM_LIMIT:-1536m}
     build:
       context: .
       dockerfile: docker/api.Dockerfile

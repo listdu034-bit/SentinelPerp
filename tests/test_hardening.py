@@ -224,7 +224,7 @@ def memory_bytes(value):
         ("timescaledb", "DB_MEM_LIMIT", "2500m"),
         ("redis", "REDIS_MEM_LIMIT", "1g"),
         ("backend", "COLLECTOR_MEM_LIMIT", "1500m"),
-        ("api", "API_MEM_LIMIT", "768m"),
+        ("api", "API_MEM_LIMIT", "1536m"),
         ("frontend", "FRONTEND_MEM_LIMIT", "128m"),
     ],
 )
