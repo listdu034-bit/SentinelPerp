@@ -5,7 +5,7 @@ import logging
 import math
 from collections import Counter
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from asyncpg import QueryCanceledError
@@ -47,6 +47,7 @@ class CaseEdit(BaseModel):
     bottom_at: AwareDatetime | None = None
     top_at: AwareDatetime | None = None
     end_bottom_at: AwareDatetime | None = None
+    review: Literal["kept"] | None = None
 
 
 class CaseCreate(CaseEdit):
@@ -226,12 +227,31 @@ def summarize(rows, case, statuses):
 def output(row):
     result = dict(row)
     result["summary"] = json.loads(result["summary"])
+    result.setdefault("source", "manual")
+    result.setdefault("review", "kept")
+    result.setdefault("mover_event_id", None)
+    result.setdefault("back_at", None)
     return result
 
 
-CASES_SQL = """
-SELECT * FROM library_cases
-ORDER BY created_at DESC, id DESC
+_CASE_JOIN = """
+FROM library_cases c
+LEFT JOIN LATERAL (
+    SELECT id AS mover_event_id, back_at
+    FROM mover_events
+    WHERE case_id = c.id
+    ORDER BY id
+    LIMIT 1
+) e ON TRUE
+"""
+CASES_SQL = (
+    "SELECT c.*, e.mover_event_id, e.back_at "
+    + _CASE_JOIN
+    + "ORDER BY c.created_at DESC, c.id DESC"
+)
+CASE_SQL = "SELECT c.*, e.mover_event_id, e.back_at " + _CASE_JOIN + "WHERE c.id=$1"
+SKIPPED_NO_FALL_SQL = """
+SELECT count(*) FROM mover_events WHERE case_skip_reason = 'no_fall'
 """
 DIGESTS_SQL = """
 SELECT case_id,fingerprint,tags_version,digest->'tags' AS tags
@@ -305,6 +325,13 @@ def _with_judgement(case, digest_row, analysis_row):
     return data
 
 
+def _idle_status(data):
+    """A mover case with no analysis is waiting in the queue."""
+    if data.get("source") == "mover":
+        return "queued"
+    return "none"
+
+
 def list_item(row):
     """Case row plus AI status. User tags stay in ``tags``; rules are separate.
 
@@ -328,13 +355,13 @@ def list_item(row):
             data["analysis_status"] = "unknown"
             data["driver"] = driver
         else:
-            data["analysis_status"] = "none"
+            data["analysis_status"] = _idle_status(data)
             data["driver"] = None
         data["rule_tags"] = []
         return data
     current = tags_match(version) and analysis_fingerprint == fingerprint
     if status is None:
-        data["analysis_status"] = "none"
+        data["analysis_status"] = _idle_status(data)
         data["driver"] = None
     elif current:
         data["analysis_status"] = status
@@ -397,7 +424,7 @@ async def load_analysis(db, case_id):
 
 async def read_case(db, case_id, *, lock=False):
     row = await db.fetchrow(
-        "SELECT * FROM library_cases WHERE id=$1" + (" FOR UPDATE" if lock else ""),
+        CASE_SQL + (" FOR UPDATE OF c" if lock else ""),
         case_id,
     )
     if row is None:
@@ -507,8 +534,9 @@ async def _digest_on_miss(db, case):
 @router.get("/cases")
 async def list_cases(db: DB):
     cases = await db.fetch(CASES_SQL)
+    skipped = await db.fetchval(SKIPPED_NO_FALL_SQL)
     if not cases:
-        return []
+        return {"cases": [], "skipped_no_fall": skipped}
     digest_rows = await db.fetch(
         DIGESTS_SQL,
         [case["id"] for case in cases],
@@ -531,7 +559,7 @@ async def list_cases(db: DB):
         if failed:
             row["digest_failed"] = True
         items.append(list_item(row))
-    return items
+    return {"cases": items, "skipped_no_fall": skipped}
 
 
 @router.get("/cases/{case_id}")
@@ -603,33 +631,48 @@ async def post_analysis(
 @router.patch("/cases/{case_id}")
 async def edit_case(case_id: UUID, body: CaseEdit, db: DB, request: Request = None):
     changes = body.model_dump(exclude_unset=True)
-    for key in changes.keys() - {"notes"}:
+    for key in changes.keys() - {"notes", "review"}:
         if changes[key] is None:
             invalid("标题、标签和标记不能设为空值。")
+    if "review" in changes and changes["review"] is None:
+        invalid("复核状态只能设为已保留。")
     async with db.transaction():
         previous = await read_case(db, case_id, lock=True)
         case = {**previous, **changes}
+        review = changes.get("review", previous["review"])
+        edited = {"title", "tags", "notes", *MARKERS} & changes.keys()
+        if previous["source"] == "mover" and edited:
+            review = "kept"
         markers_changed = any(case[key] != previous[key] for key in MARKERS)
         if markers_changed:
             columns = await feature_columns(db, "library_case_minutes")
             rows = await stored_rows(db, case_id, case["symbol"], columns)
             case["summary"] = summarize(rows, case, status_columns(columns))
-        row = await db.fetchrow(
-            "UPDATE library_cases SET title=$2,tags=$3,notes=$4,bottom_at=$5,top_at=$6,"
-            "end_bottom_at=$7,summary=$8,updated_at=now() WHERE id=$1 RETURNING *",
+        await db.fetchrow(
+            "UPDATE library_cases SET title=$2,tags=$3,notes=$4,bottom_at=$5,"
+            "top_at=$6,end_bottom_at=$7,summary=$8,review=$9,updated_at=now() "
+            "WHERE id=$1 RETURNING id",
             case_id,
             case["title"],
             case["tags"],
             case["notes"],
             *(case[key] for key in MARKERS),
             json.dumps(case["summary"], allow_nan=False),
+            review,
         )
-    saved = output(row)
+        saved = await read_case(db, case_id)
     await remember_case(request, saved["id"], enqueue=markers_changed)
     return saved
 
 
 @router.delete("/cases/{case_id}", status_code=204)
 async def delete_case(case_id: UUID, db: DB):
-    if await db.execute("DELETE FROM library_cases WHERE id=$1", case_id) == "DELETE 0":
+    async with db.transaction():
+        await db.execute(
+            "UPDATE mover_events SET case_dismissed_at=now(), updated_at=now() "
+            "WHERE case_id=$1",
+            case_id,
+        )
+        deleted = await db.execute("DELETE FROM library_cases WHERE id=$1", case_id)
+    if deleted == "DELETE 0":
         raise HTTPException(404, "案例不存在。")

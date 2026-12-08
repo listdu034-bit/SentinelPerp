@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from backend.api.routes import library
 from backend.library.analysis import ensure_digest
+from backend.library.cases import create_case as save_case
 from backend.library.digest import digest_key
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -124,7 +125,7 @@ async def test_verbatim_snapshot_preview_patch_and_cascade(db):
     assert [
         {k: v for k, v in dict(row).items() if k != "case_id"} for row in copied
     ] == [dict(row) for row in source]
-    assert (await library.list_cases(db))[0]["id"] == case_id
+    assert (await library.list_cases(db))["cases"][0]["id"] == case_id
     summary = saved["summary"]
     assert summary["gap_minutes"] == 60
     assert (summary["minutes_present"], summary["minutes_expected"]) == (6, 60)
@@ -307,7 +308,7 @@ async def test_list_recomputes_a_digest_miss_and_then_only_looks_it_up(db, monke
     saved, digest = await _save_tagged(db)
     await _store_analysis(db, saved["id"], digest["fingerprint"], "leverage")
     await _shift_key(db, saved["id"])
-    item = (await library.list_cases(db))[0]
+    item = (await library.list_cases(db))["cases"][0]
     assert item["analysis_status"] == "completed"
     assert item["driver"] == "leverage"
     assert TAG in item["rule_tags"]
@@ -333,7 +334,7 @@ async def test_list_recomputes_a_digest_miss_and_then_only_looks_it_up(db, monke
         raise RuntimeError("second list should not compute")
 
     monkeypatch.setattr(library, "ensure_digest", forbidden)
-    again = (await library.list_cases(db))[0]
+    again = (await library.list_cases(db))["cases"][0]
     assert called is False
     assert again["analysis_status"] == "completed"
     assert again["driver"] == "leverage"
@@ -350,7 +351,7 @@ async def test_list_stays_stale_when_markers_change_the_fingerprint(db):
         saved["id"],
         at(4),
     )
-    item = (await library.list_cases(db))[0]
+    item = (await library.list_cases(db))["cases"][0]
     assert item["analysis_status"] == "stale"
     assert item["driver"] == "leverage"
     assert TAG in item["rule_tags"]
@@ -387,7 +388,7 @@ async def test_list_digest_failure_is_unknown_and_leaves_other_cases(
         return await ensure_digest(pool, case, rows, refresh=refresh)
 
     monkeypatch.setattr(library, "ensure_digest", explode)
-    listed = _by_id(await library.list_cases(db))
+    listed = _by_id((await library.list_cases(db))["cases"])
     assert listed[bad["id"]]["analysis_status"] == "unknown"
     assert listed[bad["id"]]["driver"] == "short_squeeze"
     assert listed[bad["id"]]["rule_tags"] == []
@@ -400,3 +401,58 @@ async def test_list_digest_failure_is_unknown_and_leaves_other_cases(
         f"case_list_digest_failed case_id={bad['id']} exc_type=RuntimeError"
         in caplog.text
     )
+
+
+async def test_mover_case_is_queued_until_kept_or_deleted(db):
+    await seed(db)
+    saved = await save_case(
+        db,
+        body().model_dump(),
+        context=[],
+        source="mover",
+        review="pending",
+    )
+    event_id = await db.fetchval(
+        "INSERT INTO mover_events ("
+        "symbol, opened_at, last_trigger_at, max_change_24h, "
+        "low_at, low_price, peak_at, peak_price, last_at, last_price, status, "
+        "back_at, case_id"
+        ") VALUES ($1,$2,$2,1,$3,10,$4,20,$4,12,'back',$5,$6) RETURNING id",
+        SYMBOL,
+        START,
+        at(1),
+        at(2),
+        at(5),
+        saved["id"],
+    )
+    await db.execute(
+        "INSERT INTO mover_events ("
+        "symbol, opened_at, last_trigger_at, max_change_24h, "
+        "low_at, low_price, peak_at, peak_price, last_at, last_price, status, "
+        "ended_at, case_skip_reason"
+        ") VALUES ($1,$2,$2,0.1,$2,10,$2,10,$2,10,'ended',$2,'no_fall')",
+        "NOFALL-USDT-SWAP",
+        START,
+    )
+    listed = await library.list_cases(db)
+    assert listed["skipped_no_fall"] == 1
+    item = listed["cases"][0]
+    assert item["source"] == "mover"
+    assert item["review"] == "pending"
+    assert item["analysis_status"] == "queued"
+    assert item["mover_event_id"] == event_id
+    assert item["back_at"] == at(5)
+    edited = await library.edit_case(saved["id"], library.CaseEdit(notes="看过"), db)
+    assert edited["review"] == "kept"
+    assert edited["mover_event_id"] == event_id
+    assert (
+        await db.fetchval("SELECT review FROM library_cases WHERE id=$1", saved["id"])
+        == "kept"
+    )
+    await library.delete_case(saved["id"], db)
+    dismissed = await db.fetchrow(
+        "SELECT case_id, case_dismissed_at FROM mover_events WHERE id=$1", event_id
+    )
+    assert dismissed["case_id"] is None
+    assert dismissed["case_dismissed_at"] is not None
+    assert await db.fetchval("SELECT count(*) FROM library_cases") == 0

@@ -50,7 +50,11 @@ async def test_migration_engine_unique_open_and_case_link():
             "price_close DOUBLE PRECISION, is_final BOOLEAN, "
             "PRIMARY KEY (symbol, time))"
         )
-        for name in ("migrate_case_library.sql", "migrate_mover_events.sql"):
+        for name in (
+            "migrate_case_library.sql",
+            "migrate_mover_events.sql",
+            "migrate_mover_cases.sql",
+        ):
             text = sql(name)
             await conn.execute(text)
             await conn.execute(text)

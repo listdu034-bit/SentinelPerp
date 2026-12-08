@@ -51,6 +51,8 @@ class DB:
         self.digest_rows = []
         self.stored = None
         self.calls = []
+        self.skipped_no_fall = 0
+        self.delete_result = "DELETE 1"
 
     @asynccontextmanager
     async def transaction(self, **kwargs):
@@ -59,7 +61,15 @@ class DB:
 
     async def execute(self, query, *args):
         self.calls.append((query, args))
+        if query.lstrip().startswith("DELETE"):
+            return self.delete_result
         return "UPDATE 1"
+
+    async def fetchval(self, query, *args):
+        self.calls.append((query, args))
+        if "case_skip_reason" in query:
+            return self.skipped_no_fall
+        return 0
 
     async def fetchrow(self, query, *args):
         self.calls.append((query, args))
@@ -333,7 +343,7 @@ def test_case_list_adds_judgement_and_keeps_user_tags(api):
     ]
     response = client.get("/api/library/cases")
     assert response.status_code == 200, response.text
-    item = response.json()[0]
+    item = response.json()["cases"][0]
     assert item["tags"] == ["用户"]
     assert item["rule_tags"] == ["持仓随涨大增", "上涨放量"]
     assert item["analysis_status"] == "running"
@@ -377,7 +387,7 @@ def test_list_keeps_the_digest_when_markers_return_to_an_earlier_value(api):
             "created_at": START,
         }
     ]
-    item = client.get("/api/library/cases").json()[0]
+    item = client.get("/api/library/cases").json()["cases"][0]
     asked = [args for query, args in db.calls if query == library.DIGESTS_SQL]
     assert asked[-1][0] == [CASE_ID]
     assert asked[-1][1] == [key_a]
@@ -396,7 +406,7 @@ def test_list_keeps_the_digest_when_markers_return_to_an_earlier_value(api):
         }
     ]
     db.analyses = []
-    missing = client.get("/api/library/cases").json()[0]
+    missing = client.get("/api/library/cases").json()["cases"][0]
     assert missing["rule_tags"] == []
     assert missing["analysis_status"] == "none"
 
@@ -434,7 +444,7 @@ def test_list_computes_a_missing_digest_inside_a_short_transaction(api, monkeypa
         }
 
     monkeypatch.setattr(library, "ensure_digest", fake_ensure)
-    item = client.get("/api/library/cases").json()[0]
+    item = client.get("/api/library/cases").json()["cases"][0]
     assert item["analysis_status"] == "completed"
     assert item["driver"] == "leverage"
     assert item["rule_tags"] == ["持仓随涨大增"]
@@ -486,7 +496,7 @@ def test_list_digest_failure_marks_that_case_unknown(api, monkeypatch, caplog):
         raise RuntimeError("digest failed")
 
     monkeypatch.setattr(library, "ensure_digest", explode)
-    body = client.get("/api/library/cases").json()
+    body = client.get("/api/library/cases").json()["cases"]
     by_id = {item["id"]: item for item in body}
     assert by_id[CASE_ID]["analysis_status"] == "completed"
     assert by_id[CASE_ID]["driver"] == "leverage"
@@ -537,6 +547,100 @@ def test_list_item_marks_a_different_fingerprint_or_tag_version_stale():
     assert unknown["rule_tags"] == []
     assert unknown["tags"] == ["用户"]
     assert "digest_failed" not in unknown
+
+
+def test_mover_without_an_analysis_is_queued():
+    row = {
+        "id": CASE_ID,
+        "summary": "{}",
+        "tags": [],
+        "source": "mover",
+        "digest_fingerprint": "fp",
+        "digest_tags_version": "case-tags-v1",
+        "digest_tags": [],
+        "analysis_row_status": None,
+    }
+    assert library.list_item(row)["analysis_status"] == "queued"
+    row["digest_failed"] = True
+    row["digest_fingerprint"] = None
+    assert library.list_item(row)["analysis_status"] == "unknown"
+
+
+def test_list_returns_skipped_moves_and_a_queued_case(api):
+    client, db, _service = api
+    row = {
+        **case_row(),
+        "source": "mover",
+        "review": "pending",
+        "mover_event_id": 7,
+        "back_at": START,
+    }
+    db.cases = [row]
+    db.skipped_no_fall = 2
+    db.digest_rows = [
+        {
+            "case_id": CASE_ID,
+            "digest_key": digest_key(row),
+            "fingerprint": "fp",
+            "tags_version": "case-tags-v1",
+            "tags": [],
+            "created_at": START,
+        }
+    ]
+    body = client.get("/api/library/cases").json()
+    assert body["skipped_no_fall"] == 2
+    item = body["cases"][0]
+    assert item["source"] == "mover"
+    assert item["review"] == "pending"
+    assert item["mover_event_id"] == 7
+    assert item["analysis_status"] == "queued"
+    db.cases = []
+    empty = client.get("/api/library/cases").json()
+    assert empty == {"cases": [], "skipped_no_fall": 2}
+
+
+def test_patch_keeps_a_case_and_delete_marks_the_mover(api):
+    client, db, _service = api
+    db.case = {**case_row(), "source": "mover", "review": "pending"}
+    pending = client.patch(
+        f"/api/library/cases/{CASE_ID}",
+        json={"review": "pending"},
+    )
+    assert pending.status_code == 422
+    kept = client.patch(
+        f"/api/library/cases/{CASE_ID}",
+        json={"review": "kept"},
+    )
+    assert kept.status_code == 200, kept.text
+    review_update = next(
+        item
+        for item in db.calls
+        if "UPDATE library_cases" in item[0] and "review=$9" in item[0]
+    )
+    assert review_update[1][-1] == "kept"
+    titled = client.patch(
+        f"/api/library/cases/{CASE_ID}",
+        json={"title": "新的标题"},
+    )
+    assert titled.status_code == 200, titled.text
+    title_update = next(
+        item for item in reversed(db.calls) if "UPDATE library_cases" in item[0]
+    )
+    assert title_update[1][1] == "新的标题"
+    assert title_update[1][-1] == "kept"
+    removed = client.delete(f"/api/library/cases/{CASE_ID}")
+    assert removed.status_code == 204
+    statements = [query for query, _args in db.calls]
+    dismiss = next(
+        i for i, query in enumerate(statements) if "case_dismissed_at" in query
+    )
+    delete = next(
+        i for i, query in enumerate(statements) if query.lstrip().startswith("DELETE")
+    )
+    assert dismiss < delete
+    db.delete_result = "DELETE 0"
+    missing = client.delete(f"/api/library/cases/{CASE_ID}")
+    assert missing.status_code == 404
 
 
 def _request(service):
