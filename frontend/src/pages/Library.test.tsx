@@ -838,6 +838,7 @@ it('renders condition cards and patches the enable switch', async () => {
     expect(within(pile).getByText('6.5%')).toBeTruthy();
     expect(within(pile).getByText('2.7×')).toBeTruthy();
     expect(within(pile).getByText(/184 个案例中/).textContent).toContain('7');
+    expect(pile.querySelector('.cc-counts')?.textContent).toBe('出现 275 次 · 157 个币 · 之后 24 小时');
     expect(within(pile).getByRole('link', { name: 'BLUR' }).getAttribute('href')).toBe('/library/case-1');
     expect(screen.getByText('2 个案例缺少数据')).toBeTruthy();
     expect(screen.getByText('12-08 15:40', { exact: false })).toBeTruthy();
@@ -846,6 +847,7 @@ it('renders condition cards and patches the enable switch', async () => {
     expect(screen.getByText('新增 5 个案例后会在每天 10:40（北京时间）自动重新提取')).toBeTruthy();
     expect(screen.getByText('条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。')).toBeTruthy();
     const fade = screen.getByRole('article', { name: '三天大涨后缩量' });
+    expect(fade.querySelector('.cc-counts')?.textContent).toBe('出现 40 次 · 18 个币 · 之后 24 小时');
     expect(fade.className).toContain('cc-off');
     expect(within(fade).getByText('成交 6h < 前 18h 的一半')).toBeTruthy();
     expect(within(fade).getByText('方向不明', { exact: true })).toBeTruthy();
@@ -857,6 +859,28 @@ it('renders condition cards and patches the enable switch', async () => {
     const raw = mock.history.patch[0].data;
     expect(typeof raw === 'string' ? JSON.parse(raw) : raw).toEqual({ enabled: false });
     expect(mock.history.patch[0].url).toContain('/library/consensus/conditions/cc000000-0000-4000-8000-000000000001');
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
+it('marks a backtest that appeared fewer than 30 times', async () => {
+  const low = {
+    ...shortCondition,
+    id: 'cc-low',
+    name: '样本偏少',
+    stats: { n: 24, symbols: 20, up20: 0.1, down20: 0.2 },
+  };
+  const { mock, client } = mountLibrary('/library?tab=consensus', {
+    ...consensusReady,
+    conditions: [low],
+    failure: null,
+  });
+  try {
+    const card = await screen.findByRole('article', { name: '样本偏少' });
+    expect(card.querySelector('.cc-counts')?.textContent).toBe('出现 24 次（需 ≥ 30） · 20 个币 · 之后 24 小时');
+    expect(card.querySelector('.cc-low')?.textContent).toBe('出现 24 次（需 ≥ 30）');
   } finally {
     client.clear();
     mock.restore();

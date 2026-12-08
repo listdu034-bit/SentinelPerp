@@ -157,11 +157,7 @@ function ConditionCard({ item, base, pending, toggle }: {
     </div>
     <div className="cc-stats">
       {stats ? <>
-        <p className="cc-counts">
-          <span className={stats.n < 30 ? 'cc-low' : undefined}>出现{stats.n}次{stats.n < 30 ? '（需 ≥ 30）' : ''}</span>
-          <span>{stats.symbols}个币</span>
-          <span>之后 24 小时</span>
-        </p>
+        <p className="cc-counts"><span className={stats.n < 30 ? 'cc-low' : undefined}>出现 {stats.n} 次{stats.n < 30 ? '（需 ≥ 30）' : ''}</span>{' · '}<span>{stats.symbols} 个币</span>{' · '}<span>之后 24 小时</span></p>
         <RateBar label="涨 20%" rate={stats.up20} base={base ? base.up20 : null} tone="up"/>
         <RateBar label="跌 20%" rate={stats.down20} base={base ? base.down20 : null} tone="down"/>
         {base && <p className="cc-base">白线 = 全市场基准（涨 {oneDecimal(base.up20)} / 跌 {oneDecimal(base.down20)}）</p>}
