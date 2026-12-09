@@ -1022,6 +1022,18 @@ try {
         if (width === 390) {
           if (await page.locator('.cs-table').count() !== 0) throw new Error('Phone consensus signals should use cards');
           if (await page.locator('.cs-cards:not(.is-muted) .cs-card').count() !== 4) throw new Error('Phone consensus signals should show four enabled cards');
+          const four = page.locator('.cs-cards:not(.is-muted) .cs-card').filter({ hasText: '四类指标同时异常' });
+          if (await four.locator('.op-chip').count() !== 4) throw new Error('FOUR consensus card should show four chips');
+          const clipped = await four.evaluate(card => {
+            const box = card.getBoundingClientRect();
+            return [...card.querySelectorAll('.op-chip')].some(chip => {
+              const rect = chip.getBoundingClientRect();
+              const row = chip.parentElement.getBoundingClientRect();
+              const inside = (outer, eps) => rect.left >= outer.left - eps && rect.right <= outer.right + eps && rect.top >= outer.top - eps && rect.bottom <= outer.bottom + eps;
+              return rect.width === 0 || rect.height === 0 || !inside(box, 0.5) || !inside(row, 0.5);
+            });
+          });
+          if (clipped) throw new Error('FOUR consensus card chips are clipped');
           const short = await page.locator('.op-segment button, .op-step button, .cs-card-head').evaluateAll(nodes => nodes.some(node => node.getBoundingClientRect().height < 44));
           if (short) throw new Error('Phone consensus signal controls are under 44px');
         } else if (await page.locator('.cs-table').count() < 1) throw new Error('Desktop consensus signals should show the table');
