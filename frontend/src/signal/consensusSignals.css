@@ -9,13 +9,14 @@
 .op-table.cs-table { table-layout: auto; min-width: 760px; }
 .op-table.cs-table td { white-space: normal; vertical-align: top; }
 .op-table.cs-table th { white-space: normal; vertical-align: bottom; }
-.op-table.cs-table td.cs-wrap { min-width: 160px; }
+.op-table.cs-table td.cs-wrap { min-width: 160px; max-width: 300px; }
 .op-table.cs-table .op-chips { max-height: none; overflow: visible; }
 .op-table.cs-table .op-chip { white-space: normal; }
 .op-table.cs-table .cs-col-symbol { width: 64px; }
 .op-table.cs-table .cs-col-streak { width: 84px; }
 .op-table.cs-table .cs-col-rank { width: 76px; }
 .op-table.cs-table .cs-num { font-variant-numeric: tabular-nums; }
+.op-table.cs-table .cs-num .cs-stack > span { white-space: nowrap; }
 .cs-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .cs-table.is-muted, .cs-cards.is-muted { opacity: 0.65; }
 .cs-disabled { border: 1px solid var(--sg-line); border-radius: 8px; padding: 10px 14px; color: var(--sg-text-2); font-size: 12px; }
