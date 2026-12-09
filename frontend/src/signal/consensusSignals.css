@@ -29,5 +29,6 @@
 .op-phone .op-step button { min-width: 44px; }
 .op-phone .cs-detail a { display: inline-flex; align-items: center; min-height: 44px; }
 .op-phone .op-controls { width: 100%; }
-.op-phone .op-segment { width: 100%; }
-.op-phone .op-segment button { flex: 1; }
+.op-segment button { white-space: nowrap; min-width: 0; }
+.op-phone .op-segment { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; box-sizing: border-box; }
+.op-phone .op-segment button { padding-left: 4px; padding-right: 4px; }

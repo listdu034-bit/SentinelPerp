@@ -31,8 +31,25 @@ async def db():
     try:
         await connection.execute(f'CREATE SCHEMA "{schema}"')
         await connection.execute(f'SET search_path TO "{schema}"')
+        await connection.execute(
+            "CREATE TABLE market_features_1m (LIKE public.market_features_1m "
+            "INCLUDING DEFAULTS INCLUDING INDEXES)"
+        )
+        for name in ("migrate_case_library.sql", "migrate_feature_hourly.sql"):
+            await connection.execute((SCRIPTS / name).read_text())
+        await connection.execute(
+            """
+            CREATE TABLE collection_modes (
+                symbol TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                valid_from TIMESTAMPTZ NOT NULL,
+                valid_to TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                note TEXT
+            )
+            """
+        )
         for name in (
-            "migrate_case_library",
             "migrate_opportunity_score",
             "migrate_consensus",
             "migrate_consensus_signals",
@@ -100,9 +117,9 @@ async def test_scan_seeds_then_writes_and_rescan_keeps_outcomes(db):
     summary = await scan(db, plan, frame, HOUR)
     assert summary == {"hits": 1, "new": 0, "seeded": True}
     assert await db.fetchval("SELECT count(*) FROM consensus_scans") == 25
-    assert await db.fetchval(
-        "SELECT count(*) FROM consensus_scans WHERE backfill"
-    ) == 24
+    assert (
+        await db.fetchval("SELECT count(*) FROM consensus_scans WHERE backfill") == 24
+    )
     row = await db.fetchrow(
         "SELECT streak_hours, episode_start, backfill, enabled FROM "
         "consensus_signals WHERE hour = $1",

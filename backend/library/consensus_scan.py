@@ -25,14 +25,13 @@ HOUR = timedelta(hours=1)
 
 # Not imported from consensus_service: that module imports the live job.
 CURRENT_SQL = (
-    "SELECT id FROM consensus_runs WHERE is_current "
-    "ORDER BY created_at DESC LIMIT 1"
+    "SELECT id FROM consensus_runs WHERE is_current ORDER BY created_at DESC LIMIT 1"
 )
 CONDITIONS_SQL = (
     "SELECT id, side, clauses, enabled FROM consensus_conditions "
     "WHERE run_id = $1 ORDER BY ordinal"
 )
-SCANNED_SQL ="SELECT 1 FROM consensus_scans WHERE run_id = $1 LIMIT 1"
+SCANNED_SQL = "SELECT 1 FROM consensus_scans WHERE run_id = $1 LIMIT 1"
 PRIOR_SQL = """
 SELECT condition_id, symbol,
        max(streak_hours) FILTER (WHERE hour = $2::timestamptz - interval '1 hour')

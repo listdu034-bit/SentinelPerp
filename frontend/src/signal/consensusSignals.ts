@@ -1,4 +1,4 @@
-import { clauseText, reasonText } from './opportunityReasons';
+import { clauseLabel, clauseText, clauseValue } from './opportunityReasons';
 import { rateText } from './opportunityModel';
 import { signedPct } from './opportunities';
 
@@ -55,7 +55,8 @@ export function thresholdText(clause: SignalClause): string {
 /** `持仓 6h +27%（≥ +20%）`. A missing actual reads as the clause itself. */
 export function actualChip(clause: SignalClause): string {
   if (clause.actual == null) return clauseText(clause.feature, clause.op, clause.value);
-  return `${reasonText(clause.feature, clause.actual)}（${thresholdText(clause)}）`;
+  const name = clauseLabel(clause.feature);
+  return `${name} ${clauseValue(clause.feature, clause.actual)}（${thresholdText(clause)}）`;
 }
 
 export function streakText(signal: ConsensusSignal): string {

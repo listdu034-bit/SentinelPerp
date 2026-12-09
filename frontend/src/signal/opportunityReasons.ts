@@ -142,6 +142,16 @@ function boundText(feature: string, value: number): string {
   return percent(value, adaptiveDigits(value));
 }
 
+/** The clause's own feature label, e.g. `价格 24h`. */
+export function clauseLabel(feature: string): string {
+  return CLAUSE_NAME[feature] ?? feature;
+}
+
+/** A raw value formatted like a clause bound, e.g. `+41%`. */
+export function clauseValue(feature: string, value: number): string {
+  return boundText(feature, value);
+}
+
 /** One raw-value clause, e.g. `持仓 24h ≥ +20%`. A lone `<= 0` reads `< 0`. */
 export function clauseText(feature: string, op: string, value: number): string {
   const name = CLAUSE_NAME[feature] ?? feature;

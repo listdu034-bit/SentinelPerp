@@ -1002,7 +1002,7 @@ try {
         if (await page.getByText(/最大涨 \+5\.0%/).count() < 1) throw new Error('Filled outcome missing');
         if (width === 390) {
           if (await page.locator('.cs-table').count() !== 0) throw new Error('Phone consensus signals should use cards');
-          if (await page.locator('.cs-card').count() !== 3) throw new Error('Phone consensus signals should show three enabled cards');
+          if (await page.locator('.cs-cards:not(.is-muted) .cs-card').count() !== 3) throw new Error('Phone consensus signals should show three enabled cards');
           const short = await page.locator('.op-segment button, .op-step button, .cs-card-head').evaluateAll(nodes => nodes.some(node => node.getBoundingClientRect().height < 44));
           if (short) throw new Error('Phone consensus signal controls are under 44px');
         } else if (await page.locator('.cs-table').count() < 1) throw new Error('Desktop consensus signals should show the table');

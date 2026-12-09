@@ -70,6 +70,12 @@ it('formats the actual value next to the threshold', () => {
   expect(actualChip(clause)).toBe('持仓 6h +27%（≥ +20%）');
 });
 
+it('names the price clause by its own feature label', () => {
+  expect(actualChip({ feature: 'r24', op: '>=', value: 0.3, actual: 0.41 })).toBe('价格 24h +41%（≥ +30%）');
+  expect(actualChip({ feature: 'oi6', op: '>=', value: 0.2, actual: 0.27 })).toBe('持仓 6h +27%（≥ +20%）');
+  expect(actualChip({ feature: 'r24', op: '<=', value: 0, actual: -0.05 })).toBe('价格 24h −5%（< 0）');
+});
+
 it('shows live rates only from ten finished episodes', () => {
   expect(liveText(signal({ live: { n: 9, up20: 1, down20: 0 } }))).toBe('累计中 · 9 次');
   expect(liveText(signal({ live: { n: 10, up20: 0.3, down20: 0.1 } }))).toBe('涨 30.0% / 跌 10.0% · 10 次');
@@ -77,7 +83,7 @@ it('shows live rates only from ten finished episodes', () => {
 
 it('lists enabled hits first with new, streak, backfill, and outcome', async () => {
   mount(body());
-  const table = await screen.findByRole('table');
+  const table = within(await screen.findByRole('region', { name: '共识信号' })).getByRole('table');
   expect(screen.getByText('已启用的共识条件，在这一小时触发的合约')).toBeTruthy();
   expect(screen.getByText(summaryText(body()))).toBeTruthy();
   expect(summaryText(body())).toBe('已启用 2 / 3 条条件 · 这一小时 3 个信号（新出现 1）');
@@ -121,7 +127,7 @@ it('says when nothing fired', async () => {
 
 it('steps hours with the endpoint neighbours and keeps the tab in the url', async () => {
   mount(body());
-  await screen.findByRole('table');
+  await screen.findByRole('region', { name: '共识信号' });
   expect(screen.getByRole('radio', { name: '共识信号' }).getAttribute('aria-checked')).toBe('true');
   expect((screen.getByRole('button', { name: '下一小时' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '上一小时' }));
