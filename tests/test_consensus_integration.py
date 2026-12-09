@@ -217,6 +217,27 @@ async def test_daily_gate_one_running_and_recovery(db):
     assert failed["error"] == INTERRUPTED_MESSAGE
     assert await daily_due(db, now) is False
 
+    await db.execute("DELETE FROM consensus_runs")
+    assert await daily_due(db, now) is True
+    manual = await service.start_manual()
+    assert manual["trigger"] == "manual"
+    assert (
+        await db.fetchval("SELECT count(*) FROM consensus_runs WHERE trigger = 'daily'")
+        == 0
+    )
+    assert await daily_due(db, now) is True
+    with pytest.raises(ConsensusBusy) as busy:
+        await service.start_manual()
+    assert busy.value.message == "已有提取在进行"
+    assert await db.fetchval("SELECT count(*) FROM consensus_runs") == 1
+
+    await db.execute(
+        "UPDATE consensus_runs SET status = 'completed', is_current = true"
+    )
+    assert await daily_due(db, now) is False
+    await insert_cases(db, 5, now + timedelta(minutes=5))
+    assert await daily_due(db, now) is True
+
 
 async def test_failed_run_keeps_the_raw_output_only_when_given(db):
     service = service_for(db, None)
@@ -265,27 +286,6 @@ async def test_failed_run_keeps_the_raw_output_only_when_given(db):
     assert view["run"] is None
     assert view["running"] is False
     assert view["failure"] == {"error": "模型超时，请重试。", "error_kind": "timeout"}
-
-    await db.execute("DELETE FROM consensus_runs")
-    assert await daily_due(db, now) is True
-    manual = await service.start_manual()
-    assert manual["trigger"] == "manual"
-    assert (
-        await db.fetchval("SELECT count(*) FROM consensus_runs WHERE trigger = 'daily'")
-        == 0
-    )
-    assert await daily_due(db, now) is True
-    with pytest.raises(ConsensusBusy) as busy:
-        await service.start_manual()
-    assert busy.value.message == "已有提取在进行"
-    assert await db.fetchval("SELECT count(*) FROM consensus_runs") == 1
-
-    await db.execute(
-        "UPDATE consensus_runs SET status = 'completed', is_current = true"
-    )
-    assert await daily_due(db, now) is False
-    await insert_cases(db, 5, now + timedelta(minutes=5))
-    assert await daily_due(db, now) is True
 
 
 def _oi(index):
@@ -578,7 +578,7 @@ def test_chunked_frame_matches_one_assemble_across_borders():
     assert found["eligible"].to_numpy(dtype=bool).any()
     assert found["up20"].notna().to_numpy().any()
     conditions = [
-        {"clauses": [{"feature": "r24", "op": ">=", "value": 0.0}]},
-        {"clauses": [{"feature": "oi24", "op": "<=", "value": 0.0}]},
+        {"side": "long", "clauses": [{"feature": "r24", "op": ">=", "value": 0.0}]},
+        {"side": "short", "clauses": [{"feature": "oi24", "op": "<=", "value": 0.0}]},
     ]
     assert score_all(found, conditions) == score_all(expected, conditions)

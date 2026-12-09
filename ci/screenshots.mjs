@@ -876,9 +876,9 @@ try {
         }
         evidence.stage = 'library-consensus';
         await page.goto(origin + '/library?tab=consensus', { waitUntil: 'domcontentloaded' });
-        await page.locator('.cc-card').nth(3).waitFor();
+        await page.locator('.cc-card').nth(4).waitFor();
         await paint(page);
-        if (await page.locator('.cc-card').count() !== 4) throw new Error('Expected four consensus cards');
+        if (await page.locator('.cc-card').count() !== 5) throw new Error('Expected five consensus cards');
         for (const verdict of ['偏多', '无效', '偏空 · 样本不足', '方向不明']) {
           if (await page.locator('.cc-card').filter({ hasText: verdict }).count() < 1) throw new Error(`Missing verdict ${verdict}`);
         }
