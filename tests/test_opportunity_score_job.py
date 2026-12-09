@@ -20,6 +20,7 @@ from backend.opportunities.live import (
     MODELS_SQL,
     OPPORTUNITY_SCORE_LOCK,
     OUTCOME_SQL,
+    PENDING_SIGNALS_SQL,
     PENDING_SQL,
     STATEMENT_TIMEOUT_SQL,
     run,
@@ -100,6 +101,7 @@ class _DB:
         self.score_rows = score_rows
         self.label_rows = label_rows
         self.pending = pending
+        self.pending_signals = []
         self.calls = []
 
     async def execute(self, sql, *args):
@@ -120,11 +122,28 @@ class _DB:
             ]
         if sql == PENDING_SQL:
             return self.pending
+        if sql == PENDING_SIGNALS_SQL:
+            return self.pending_signals
         if sql == HOURLY_SQL:
             if args[0] == HOUR - timedelta(hours=168):
                 return self.score_rows
             return self.label_rows
         raise AssertionError(sql)
+
+    async def fetchrow(self, sql, *args):
+        self.calls.append(("fetchrow", sql, args))
+        return None
+
+    def transaction(self):
+        return _Savepoint()
+
+
+class _Savepoint:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
 
 
 def _messages(logger_name):
@@ -173,7 +192,10 @@ async def _no_model():
     finally:
         logger.removeHandler(handler)
     assert result == {"skipped": True}
-    assert found == ["opportunity_score skipped=no_model"]
+    assert found == [
+        "opportunity_score skipped=no_model",
+        "consensus_scan skipped=no_conditions",
+    ]
     sqls = [sql for _kind, sql, _args in db.calls]
     assert LOCK_TIMEOUT_SQL in sqls and STATEMENT_TIMEOUT_SQL in sqls
     assert HOURLY_SQL not in sqls
