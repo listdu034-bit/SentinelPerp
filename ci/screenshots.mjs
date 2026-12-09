@@ -229,7 +229,7 @@ const consensusSignalRow = changes => ({
 const consensusSignalsBody = {
   hour: oppHour, prev_hour: oppOld, next_hour: null, scanned: true,
   run: { id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-11-08T07:40:00Z', prompt_version: 'consensus-v2' },
-  base: { up20: 0.024, down20: 0.034 }, enabled_count: 4, condition_count: 5,
+  base: { up20: 0.024, down20: 0.034 }, enabled_count: 5, condition_count: 6,
   signals: [
     consensusSignalRow({}),
     consensusSignalRow({ symbol: 'LAB-USDT-SWAP', episode_start: false, streak_hours: 5, live: signalRate(4, 0.5, 0) }),
@@ -237,6 +237,14 @@ const consensusSignalsBody = {
       symbol: 'S1-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000002', name: '冲高回落', side: 'short',
       clauses: [signalClause('r24', '>=', 0.3, 0.41)], episode_start: false, streak_hours: 2, backfill: true,
       rank: { kind: 'move', rank: 12 }, outcome: { max_up: 0.05, max_down: -0.22, up20: false, down20: true },
+    }),
+    consensusSignalRow({
+      symbol: 'FOUR-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000006', name: '四类指标同时异常', side: 'long',
+      clauses: [
+        signalClause('oi24', '>=', 0.2, 0.31), signalClause('r24', '<=', 0.05, 0.02),
+        signalClause('fund24', '>=', 0.0001, 0.00032), signalClause('vratio6', '>=', 3, 4.2),
+      ],
+      episode_start: true, streak_hours: 1,
     }),
     consensusSignalRow({ symbol: 'S2-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000003', name: '关着的条件', enabled: false, rank: null }),
   ],
@@ -289,6 +297,17 @@ const libraryConsensus = {
       rationale: '价格一天大跌后贴近 72 小时低点，案例里常见。',
       support: { count: 9, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
       stats: consensusStats(88, 61, 0.031, 0.13),
+    },
+    {
+      id: 'cc000000-0000-4000-8000-000000000006', name: '四类指标同时异常', side: 'long', enabled: false, unstable: false, verdict: '偏多',
+      agrees: true,
+      clauses: [
+        { feature: 'oi24', op: '>=', value: 0.2 }, { feature: 'r24', op: '<=', value: 0.05 },
+        { feature: 'fund24', op: '>=', value: 0.0001 }, { feature: 'vratio6', op: '>=', value: 3 },
+      ],
+      rationale: '持仓增加、价格没动、资金费转正、成交放量同时出现，多个案例起涨前都有。',
+      support: { count: 6, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
+      stats: consensusStats(52, 40, 0.077, 0.019),
     },
   ],
 };
@@ -901,16 +920,16 @@ try {
         }
         evidence.stage = 'library-consensus';
         await page.goto(origin + '/library?tab=consensus', { waitUntil: 'domcontentloaded' });
-        await page.locator('.cc-card').nth(4).waitFor();
+        await page.locator('.cc-card').nth(5).waitFor();
         await paint(page);
-        if (await page.locator('.cc-card').count() !== 5) throw new Error('Expected five consensus cards');
+        if (await page.locator('.cc-card').count() !== 6) throw new Error('Expected six consensus cards');
         for (const verdict of ['偏多', '无效', '偏空 · 样本不足', '方向不明']) {
           if (await page.locator('.cc-card').filter({ hasText: verdict }).count() < 1) throw new Error(`Missing verdict ${verdict}`);
         }
         if (await page.getByText('前后两段结论不一致', { exact: true }).count() !== 1) throw new Error('Missing unstable line');
         if (await page.getByText('手写示例').count()) throw new Error('Info strip should use the task copy');
         await page.getByText('新增 5 个案例后会在每天 10:40（北京时间）自动重新提取', { exact: true }).waitFor();
-        await page.getByText('持仓 24h ≥ +20%', { exact: true }).waitFor();
+        await page.getByText('持仓 24h ≥ +20%', { exact: true }).first().waitFor();
         await page.getByText('价格 24h 在 −5% ~ +5%', { exact: true }).first().waitFor();
         await page.getByText('成交 6h < 前 18h 的一半', { exact: true }).waitFor();
         await page.getByText('3 个案例缺少数据', { exact: true }).waitFor();
@@ -920,7 +939,7 @@ try {
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus horizontal overflow');
         if (width === 390) {
           const short = await page.locator('.cc-switch, .cc-extract').evaluateAll(nodes => nodes.some(node => parseFloat(getComputedStyle(node).minHeight) < 44));
-          if (short || await page.locator('.cc-switch').count() !== 5) throw new Error('Phone consensus controls are under 44px');
+          if (short || await page.locator('.cc-switch').count() !== 6) throw new Error('Phone consensus controls are under 44px');
         }
         if (width === 1440) {
           const height = await page.locator('.cc-extract').evaluate(node => parseFloat(getComputedStyle(node).minHeight));
@@ -990,7 +1009,7 @@ try {
         evidence.stage = 'opportunities-consensus';
         await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
-        await page.getByText('已启用 4 / 5 条条件', { exact: false }).waitFor();
+        await page.getByText('已启用 5 / 6 条条件', { exact: false }).waitFor();
         await paint(page);
         if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate consensus signals heading');
         if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on consensus signals');
@@ -1002,7 +1021,7 @@ try {
         if (await page.getByText(/最大涨 \+5\.0%/).count() < 1) throw new Error('Filled outcome missing');
         if (width === 390) {
           if (await page.locator('.cs-table').count() !== 0) throw new Error('Phone consensus signals should use cards');
-          if (await page.locator('.cs-cards:not(.is-muted) .cs-card').count() !== 3) throw new Error('Phone consensus signals should show three enabled cards');
+          if (await page.locator('.cs-cards:not(.is-muted) .cs-card').count() !== 4) throw new Error('Phone consensus signals should show four enabled cards');
           const short = await page.locator('.op-segment button, .op-step button, .cs-card-head').evaluateAll(nodes => nodes.some(node => node.getBoundingClientRect().height < 44));
           if (short) throw new Error('Phone consensus signal controls are under 44px');
         } else if (await page.locator('.cs-table').count() < 1) throw new Error('Desktop consensus signals should show the table');
