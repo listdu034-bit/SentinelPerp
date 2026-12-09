@@ -67,3 +67,23 @@ def test_consensus_sql_matches_init_and_follows_ci_order():
         ordered.index("migrate_consensus")
         == ordered.index("migrate_drop_legacy_opportunities") + 1
     )
+    assert ordered.index("migrate_consensus_signals") == (
+        ordered.index("migrate_consensus") + 1
+    )
+
+
+def test_consensus_signals_sql_matches_init_and_rolls_back():
+    migration = (ROOT / "scripts/migrate_consensus_signals.sql").read_text()
+    rollback = (ROOT / "scripts/rollback_consensus_signals.sql").read_text()
+    init = (ROOT / "scripts/init_db.sql").read_text()
+    assert migration.split("BEGIN;", 1)[1] in init
+    assert "SET LOCAL lock_timeout = '2s';" in migration
+    assert "SET LOCAL lock_timeout = '2s';" in rollback
+    assert "CREATE TABLE IF NOT EXISTS consensus_scans" in migration
+    assert "CREATE TABLE IF NOT EXISTS consensus_signals" in migration
+    assert "PRIMARY KEY (run_id, hour)" in migration
+    assert "PRIMARY KEY (condition_id, symbol, hour)" in migration
+    assert "CHECK (streak_hours >= 1)" in migration
+    assert "WHERE outcome_at IS NULL" in migration
+    assert rollback.index("consensus_signals") < rollback.index("consensus_scans")
+    assert "DROP TABLE IF EXISTS consensus_runs" not in rollback
