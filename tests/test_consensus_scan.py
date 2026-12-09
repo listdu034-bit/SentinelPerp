@@ -69,6 +69,41 @@ def test_hits_empty_frame():
     assert hits_at(_frame([]), [CONDITION]) == []
 
 
+def test_four_clause_condition_needs_every_clause_and_reports_each_actual():
+    index = pd.MultiIndex.from_tuples(
+        [(pd.Timestamp(HOUR), symbol) for symbol in ("A", "B")],
+        names=["hour", "symbol"],
+    )
+    frame = pd.DataFrame(
+        {
+            "oi24": [0.3, 0.3],
+            "r24": [0.01, 0.01],
+            "fund24": [0.0002, 0.0002],
+            "vratio6": [3.0, 0.5],
+            "eligible": [True, True],
+        },
+        index=index,
+    )
+    condition = {
+        "id": CID,
+        "side": "long",
+        "clauses": [
+            {"feature": "oi24", "op": ">=", "value": 0.2},
+            {"feature": "r24", "op": "<=", "value": 0.05},
+            {"feature": "fund24", "op": ">=", "value": 0.0001},
+            {"feature": "vratio6", "op": ">=", "value": 2.0},
+        ],
+    }
+    hits = hits_at(frame, [condition])
+    assert [hit["symbol"] for hit in hits] == ["A"]
+    assert hits[0]["actual"] == {
+        "oi24": 0.3,
+        "r24": 0.01,
+        "fund24": 0.0002,
+        "vratio6": 3.0,
+    }
+
+
 def test_streak_and_episode_follow_stored_rows():
     hits = [
         {"symbol": s, "condition_id": CID, "side": "long", "actual": {}}

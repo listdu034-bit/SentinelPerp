@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 
 from backend.library.consensus import (
+    FAMILIES,
+    FEATURE_FAMILY,
     FEATURE_NAMES,
     PROMPT_VERSION,
     VOCABULARY,
@@ -41,11 +43,16 @@ def _clause(feature="oi24", op=">=", value=0.2):
     return {"feature": feature, "op": op, "value": value}
 
 
+def _other():
+    """A price clause: a second family next to the default oi24 clause."""
+    return _clause("r24", "<=", 0.05)
+
+
 def _condition(**changes):
     condition = {
         "name": "持仓堆积",
         "side": "long",
-        "clauses": [_clause()],
+        "clauses": [_clause(), _other()],
         "rationale": "横盘时持仓增加",
     }
     condition.update(changes)
@@ -70,6 +77,15 @@ def _frame(rows):
 
 def _hour(offset):
     return T + timedelta(hours=offset)
+
+
+def test_family_map_covers_every_feature_exactly_once():
+    listed = [name for _label, names in FAMILIES.values() for name in names]
+    assert sorted(listed) == sorted(FEATURE_NAMES)
+    assert len(listed) == len(set(listed))
+    assert set(FEATURE_FAMILY) == set(FEATURE_NAMES)
+    assert len(FAMILIES) == 8
+    assert FAMILIES["oi"][0] == "持仓"
 
 
 def test_clause_ranges_use_raw_thresholds():
@@ -147,7 +163,7 @@ def test_rejections_name_the_field_and_the_condition():
     with pytest.raises(
         ConsensusReject, match="条款含有多余字段 op2；条款的键只能是 feature、op、value"
     ):
-        accept(_payload(_condition(clauses=[{**_clause(), "op2": 1}])))
+        accept(_payload(_condition(clauses=[{**_clause(), "op2": 1}, _other()])))
     with pytest.raises(
         ConsensusReject, match="结果含有多余字段 note；结果的键只能是 conditions"
     ):
@@ -158,7 +174,18 @@ def test_rejections_name_the_field_and_the_condition():
 
 def test_prompt_states_the_exact_keys_and_version():
     text = build_prompt({"long": [], "short": []}, {"long", "short"})
-    assert PROMPT_VERSION == "consensus-v2"
+    assert PROMPT_VERSION == "consensus-v3"
+    assert "2 到 4 条同时成立的条款" in text
+    assert "至少两个不同的指标类别" in text
+    assert "持仓：oi6、oi24、oi6_minus_r6" in text
+    assert "持仓 + 价格、资金费 + 多空比、成交量 + 爆仓" in text
+    assert "rank_" in text
+    assert "只算一个类别" in text
+    assert "优先用 2 到 3 条" in text
+    assert (
+        '"clauses":[{"feature":"oi24","op":">=","value":0.2},'
+        '{"feature":"r24","op":"<=","value":0.05}]'
+    ) in text
     assert "name、side、clauses、rationale" in text
     assert "feature、op、value" in text
     assert '{"conditions":[{"name":' in text
@@ -276,11 +303,21 @@ def test_threshold_slack_and_each_rejection():
     fenced = "```json\n" + __import__("json").dumps(_payload(_condition())) + "\n```"
     assert accept(fenced)
     ranged = _condition(
-        clauses=[_clause("r24", ">=", -0.05), _clause("r24", "<=", 0.05)]
+        clauses=[_clause("r24", ">=", -0.05), _clause("r24", "<=", 0.05), _clause()]
     )
-    assert len(accept(_payload(ranged))[0]["clauses"]) == 2
+    assert len(accept(_payload(ranged))[0]["clauses"]) == 3
+    four = _condition(
+        name="四条",
+        clauses=[
+            _clause(),
+            _other(),
+            _clause("fund24", ">=", 0.0),
+            _clause("vratio6", ">=", 0.5),
+        ],
+    )
+    assert len(accept(_payload(four))[0]["clauses"]) == 4
     assert accept(_payload(_condition(rationale="阈值 0.20 或 20%")))
-    near = _condition(clauses=[_clause(value=0.200000001)])
+    near = _condition(clauses=[_clause(value=0.200000001), _other()])
     with pytest.raises(ConsensusReject, match="条件重复"):
         accept(_payload(_condition(), near))
     reordered = _condition(
@@ -290,16 +327,38 @@ def test_threshold_slack_and_each_rejection():
     with pytest.raises(ConsensusReject, match="条件重复"):
         accept(_payload(reordered, same))
     cases = [
-        ("未知特征", _condition(clauses=[_clause("nope")])),
-        ("比较符无效", _condition(clauses=[_clause(op=">")])),
-        ("阈值不是有限数", _condition(clauses=[_clause(value=float("inf"))])),
-        ("阈值不是有限数", _condition(clauses=[_clause(value=float("nan"))])),
-        ("阈值不是有限数", _condition(clauses=[_clause(value=True)])),
+        ("未知特征", _condition(clauses=[_clause("nope"), _other()])),
+        ("比较符无效", _condition(clauses=[_clause(op=">"), _other()])),
         (
-            "条款超过 3 条",
+            "阈值不是有限数",
+            _condition(clauses=[_clause(value=float("inf")), _other()]),
+        ),
+        (
+            "阈值不是有限数",
+            _condition(clauses=[_clause(value=float("nan")), _other()]),
+        ),
+        ("阈值不是有限数", _condition(clauses=[_clause(value=True), _other()])),
+        ("条款至少 2 条", _condition(clauses=[_clause()])),
+        ("条款至少 2 条", _condition(clauses=[])),
+        (
+            "条款超过 4 条",
             _condition(
-                clauses=[_clause(), _clause("r1"), _clause("r6"), _clause("r24")]
+                clauses=[
+                    _clause(),
+                    _clause("r1"),
+                    _clause("r6"),
+                    _clause("r24"),
+                    _clause("fund24"),
+                ]
             ),
+        ),
+        (
+            "第 1 个条件：条款只用了一类指标（持仓），至少要两类不同的指标",
+            _condition(clauses=[_clause(), _clause("oi6")]),
+        ),
+        (
+            "条款只用了一类指标（价格），至少要两类不同的指标",
+            _condition(clauses=[_clause("r24", ">=", -0.05), _other()]),
         ),
         (
             "同一特征的同一比较符重复",
@@ -314,8 +373,8 @@ def test_threshold_slack_and_each_rejection():
         ("说明里不能写命中率、胜率或成功率", _condition(rationale="胜率上升")),
         ("说明里不能写命中率、胜率或成功率", _condition(rationale="成功率一般")),
         ("说明里的数字不是条款阈值", _condition(rationale="大约 37%")),
-        ("阈值超出案例取值范围", _condition(clauses=[_clause(value=1.2)])),
-        ("阈值超出案例取值范围", _condition(clauses=[_clause(value=-0.11)])),
+        ("阈值超出案例取值范围", _condition(clauses=[_clause(value=1.2), _other()])),
+        ("阈值超出案例取值范围", _condition(clauses=[_clause(value=-0.11), _other()])),
         ("跳过的方向不能输出条件", _condition(side="short")),
         ("条件含有多余字段 note", {**_condition(), "note": "x"}),
     ]
@@ -332,11 +391,11 @@ def test_threshold_slack_and_each_rejection():
     empty = {name: None for name in FEATURE_NAMES}
     empty["oi24"] = (-0.1, 1.1)
     with pytest.raises(ConsensusReject, match="该特征在案例中没有数值"):
-        accept(_payload(_condition(clauses=[_clause("r1")])), empty)
+        accept(_payload(_condition(clauses=[_clause("r1"), _clause()])), empty)
     edge = accept(
         _payload(
-            _condition(clauses=[_clause(value=-0.1)]),
-            _condition(name="上沿", clauses=[_clause(value=1.1)]),
+            _condition(clauses=[_clause(value=-0.1), _other()]),
+            _condition(name="上沿", clauses=[_clause(value=1.1), _other()]),
         )
     )
     assert [item["clauses"][0]["value"] for item in edge] == [-0.1, 1.1]
@@ -384,7 +443,11 @@ async def test_collect_sends_the_error_back_and_stops_after_three():
 def test_rationale_allows_windows_and_rounded_thresholds():
     def accept(rationale, value=0.2):
         return parse_conditions(
-            _payload(_condition(rationale=rationale, clauses=[_clause(value=value)])),
+            _payload(
+                _condition(
+                    rationale=rationale, clauses=[_clause(value=value), _other()]
+                )
+            ),
             {"long": RANGES, "short": RANGES},
             {"long"},
         )
