@@ -217,6 +217,30 @@ const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
 }));
 const consensusBase = { up20: 0.024, down20: 0.034, hours: 104832, from: '2026-11-05T00:00:00Z', to: '2026-12-08T00:00:00Z', symbols: 286 };
 const consensusStats = (n, symbols, up20, down20) => ({ n, symbols, up20, down20, first: { n: Math.floor(n / 2), up20, down20 }, second: { n: Math.ceil(n / 2), up20, down20 } });
+const signalRate = (n, up20, down20) => ({ n, up20, down20 });
+const signalClause = (feature, op, value, actual) => ({ feature, op, value, actual });
+const consensusSignalRow = changes => ({
+  symbol: 'WOO-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000001', name: '持仓暴增', side: 'long',
+  enabled: true, verdict: '偏多', agrees: true, history: signalRate(275, 0.065, 0.036), live: signalRate(14, 0.214, 0.071),
+  clauses: [signalClause('oi6', '>=', 0.2, 0.27)], streak_hours: 1, episode_start: true, backfill: false,
+  rank: { kind: 'up', rank: 5 }, outcome: null, cases: [{ id: 'dd000000-0000-4000-8000-000000000001', symbol: 'LAB-USDT-SWAP' }],
+  ...changes,
+});
+const consensusSignalsBody = {
+  hour: oppHour, prev_hour: oppOld, next_hour: null, scanned: true,
+  run: { id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-11-08T07:40:00Z', prompt_version: 'consensus-v2' },
+  base: { up20: 0.024, down20: 0.034 }, enabled_count: 4, condition_count: 5,
+  signals: [
+    consensusSignalRow({}),
+    consensusSignalRow({ symbol: 'LAB-USDT-SWAP', episode_start: false, streak_hours: 5, live: signalRate(4, 0.5, 0) }),
+    consensusSignalRow({
+      symbol: 'S1-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000002', name: '冲高回落', side: 'short',
+      clauses: [signalClause('r24', '>=', 0.3, 0.41)], episode_start: false, streak_hours: 2, backfill: true,
+      rank: { kind: 'move', rank: 12 }, outcome: { max_up: 0.05, max_down: -0.22, up20: false, down20: true },
+    }),
+    consensusSignalRow({ symbol: 'S2-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000003', name: '关着的条件', enabled: false, rank: null }),
+  ],
+};
 const libraryConsensus = {
   run: {
     id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z', status: 'completed', trigger: 'manual',
@@ -610,6 +634,7 @@ try {
           const symbol = decodeURIComponent(path.split('/').pop());
           return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour')));
         }
+        if (path === '/api/opportunity-model/consensus-signals') return reply(consensusSignalsBody);
         if (path === '/api/opportunity-model/lookback') {
           const refererHour = new URL(request.headers().referer || origin).searchParams.get('hour');
           const hour = url.searchParams.get('hour') || refererHour;
@@ -961,6 +986,29 @@ try {
           await page.screenshot({ path: shot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
         }
+        await page.clock.setFixedTime(new Date(profile.now));
+        evidence.stage = 'opportunities-consensus';
+        await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
+        await page.getByText('已启用 4 / 5 条条件', { exact: false }).waitFor();
+        await paint(page);
+        if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate consensus signals heading');
+        if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on consensus signals');
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus signals horizontal overflow');
+        if (await page.getByText('未启用条件的触发（1）').count() !== 1) throw new Error('Disabled consensus section missing');
+        if (await page.getByText('回补', { exact: true }).count() < 1) throw new Error('Backfill tag missing');
+        if (await page.getByText('新', { exact: true }).count() < 1) throw new Error('New episode badge missing');
+        if (await page.getByText('5 小时', { exact: true }).count() < 1) throw new Error('Five hour streak missing');
+        if (await page.getByText(/最大涨 \+5\.0%/).count() < 1) throw new Error('Filled outcome missing');
+        if (width === 390) {
+          if (await page.locator('.cs-table').count() !== 0) throw new Error('Phone consensus signals should use cards');
+          if (await page.locator('.cs-card').count() !== 3) throw new Error('Phone consensus signals should show three enabled cards');
+          const short = await page.locator('.op-segment button, .op-step button, .cs-card-head').evaluateAll(nodes => nodes.some(node => node.getBoundingClientRect().height < 44));
+          if (short) throw new Error('Phone consensus signal controls are under 44px');
+        } else if (await page.locator('.cs-table').count() < 1) throw new Error('Desktop consensus signals should show the table');
+        const signalShot = `${screenshotDir}/opportunities-consensus-${width}.png`;
+        await page.screenshot({ path: signalShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'opportunities', width, scenario: 'consensus', screenshot: signalShot });
         if (width === 1440) {
           await page.clock.setFixedTime(new Date(profile.now));
           evidence.stage = 'opportunities-move';
