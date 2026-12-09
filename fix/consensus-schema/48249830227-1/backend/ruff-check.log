@@ -1,0 +1,51 @@
+F821 Undefined name `now`
+   --> tests/test_consensus_integration.py:270:32
+    |
+269 |     await db.execute("DELETE FROM consensus_runs")
+270 |     assert await daily_due(db, now) is True
+    |                                ^^^
+271 |     manual = await service.start_manual()
+272 |     assert manual["trigger"] == "manual"
+    |
+
+F821 Undefined name `now`
+   --> tests/test_consensus_integration.py:277:32
+    |
+275 |         == 0
+276 |     )
+277 |     assert await daily_due(db, now) is True
+    |                                ^^^
+278 |     with pytest.raises(ConsensusBusy) as busy:
+279 |         await service.start_manual()
+    |
+
+F821 Undefined name `now`
+   --> tests/test_consensus_integration.py:286:32
+    |
+284 |         "UPDATE consensus_runs SET status = 'completed', is_current = true"
+285 |     )
+286 |     assert await daily_due(db, now) is False
+    |                                ^^^
+287 |     await insert_cases(db, 5, now + timedelta(minutes=5))
+288 |     assert await daily_due(db, now) is True
+    |
+
+F821 Undefined name `now`
+   --> tests/test_consensus_integration.py:287:31
+    |
+285 |     )
+286 |     assert await daily_due(db, now) is False
+287 |     await insert_cases(db, 5, now + timedelta(minutes=5))
+    |                               ^^^
+288 |     assert await daily_due(db, now) is True
+    |
+
+F821 Undefined name `now`
+   --> tests/test_consensus_integration.py:288:32
+    |
+286 |     assert await daily_due(db, now) is False
+287 |     await insert_cases(db, 5, now + timedelta(minutes=5))
+288 |     assert await daily_due(db, now) is True
+    |                                ^^^
+
+Found 5 errors.
