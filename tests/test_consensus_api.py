@@ -284,6 +284,25 @@ def test_get_returns_the_current_run_without_the_nested_base(api):
         {"id": str(CASE_A), "symbol": "BLUR-USDT-SWAP"},
     ]
     assert condition["verdict"] == "方向不明 · 样本不足"
+    assert condition["agrees"] is False
+    db.conditions[0]["verdict"] = "偏多 · 样本不足"
+    again = client.get("/api/library/consensus").json()
+    assert again["conditions"][0]["agrees"] is True
+    db.conditions[0]["verdict"] = "偏空"
+    opposed = client.get("/api/library/consensus").json()
+    assert opposed["conditions"][0]["agrees"] is False
+
+
+def test_a_schema_failure_stores_the_raw_output_and_other_failures_do_not():
+    from backend.library.consensus import ConsensusReject
+    from backend.library.consensus_service import _failed_result
+
+    exc = ConsensusReject("条件含有多余字段 direction")
+    exc.raw = '{"conditions":[{"direction":"long"}]}'
+    stored = json.loads(_failed_result(exc, str(exc)))
+    assert stored == {"raw": exc.raw, "error": "条件含有多余字段 direction"}
+    assert _failed_result(TimeoutError(), "模型超时，请重试。") is None
+    assert _failed_result(ConsensusReject("x"), "x") is None
 
 
 def test_post_starts_a_run_and_rejects_busy_unconfigured_and_too_few(api):

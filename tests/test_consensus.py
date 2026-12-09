@@ -8,8 +8,10 @@ import pytest
 
 from backend.library.consensus import (
     FEATURE_NAMES,
+    PROMPT_VERSION,
     VOCABULARY,
     ConsensusReject,
+    agrees,
     build_prompt,
     collect_conditions,
     default_enabled,
@@ -107,15 +109,85 @@ def test_verdict_branches_and_the_small_sample_suffix():
     assert verdict_text(24, 0.05, 0.2, 0.05, 0.05) == "偏空 · 样本不足"
     assert verdict_text(30, 0.2, 0.05, 0.05, 0.05) == "偏多"
     assert verdict_text(0, 0.0, 0.0, 0.0, 0.0) == "方向不明 · 样本不足"
-    assert default_enabled("偏多", False)
-    assert default_enabled("偏空", False)
-    assert not default_enabled("偏多", True)
-    assert not default_enabled("偏多 · 样本不足", False)
-    assert not default_enabled("无效", False)
-    assert not default_enabled("方向不明", False)
     assert not halves_unstable(14, "偏多", 20, "偏空")
     assert not halves_unstable(15, "偏多", 15, "偏多")
     assert halves_unstable(15, "偏多", 15, "无效")
+
+
+def test_default_enabled_needs_the_history_to_agree_with_the_side():
+    for side, good, bad in (("long", "偏多", "偏空"), ("short", "偏空", "偏多")):
+        assert default_enabled(good, False, side)
+        assert not default_enabled(good, True, side)
+        assert not default_enabled(f"{good} · 样本不足", False, side)
+        assert not default_enabled(bad, False, side)
+        assert not default_enabled("方向不明", False, side)
+        assert not default_enabled("无效", False, side)
+        assert agrees(good, side)
+        assert agrees(f"{good} · 样本不足", side)
+        assert not agrees(bad, side)
+        assert not agrees("方向不明", side)
+    assert not agrees(None, "long")
+
+
+def test_rejections_name_the_field_and_the_condition():
+    bounds = {name: (-0.1, 1.1) for name in FEATURE_NAMES}
+
+    def accept(raw):
+        return parse_conditions(raw, {"long": bounds}, {"long"})
+
+    renamed = _condition()
+    renamed["direction"] = renamed.pop("side")
+    with pytest.raises(ConsensusReject) as caught:
+        accept(_payload(_condition(), renamed))
+    text = str(caught.value)
+    assert text.startswith("第 2 个条件：")
+    assert "多余字段 direction" in text
+    assert "缺少字段 side" in text
+    assert "name、side、clauses、rationale" in text
+    with pytest.raises(
+        ConsensusReject, match="条款含有多余字段 op2；条款的键只能是 feature、op、value"
+    ):
+        accept(_payload(_condition(clauses=[{**_clause(), "op2": 1}])))
+    with pytest.raises(
+        ConsensusReject, match="结果含有多余字段 note；结果的键只能是 conditions"
+    ):
+        accept({"conditions": [], "note": 1})
+    with pytest.raises(ConsensusReject, match="结果缺少字段 conditions"):
+        accept({})
+
+
+def test_prompt_states_the_exact_keys_and_version():
+    text = build_prompt({"long": [], "short": []}, {"long", "short"})
+    assert PROMPT_VERSION == "consensus-v2"
+    assert "name、side、clauses、rationale" in text
+    assert "feature、op、value" in text
+    assert '{"conditions":[{"name":' in text
+    assert '"side":"long"' in text
+    assert "long（起涨前）或 short（见顶前）" in text
+
+
+@pytest.mark.asyncio
+async def test_a_failed_collect_keeps_the_last_raw_output():
+    renamed = _condition()
+    renamed["direction"] = renamed.pop("side")
+
+    async def generate(_config, _text, _timeout):
+        return _payload(renamed)
+
+    with pytest.raises(ConsensusReject) as caught:
+        await collect_conditions(
+            generate, object(), "PROMPT", {"long": RANGES}, {"long"}, 30
+        )
+    assert '"direction": "long"' in caught.value.raw
+
+    async def long_text(_config, _text, _timeout):
+        return "x" * 30000
+
+    with pytest.raises(ConsensusReject) as caught:
+        await collect_conditions(
+            long_text, object(), "PROMPT", {"long": RANGES}, {"long"}, 30
+        )
+    assert len(caught.value.raw) == 20000
 
 
 def test_support_stays_inside_the_previous_24_hours():
@@ -245,7 +317,7 @@ def test_threshold_slack_and_each_rejection():
         ("阈值超出案例取值范围", _condition(clauses=[_clause(value=1.2)])),
         ("阈值超出案例取值范围", _condition(clauses=[_clause(value=-0.11)])),
         ("跳过的方向不能输出条件", _condition(side="short")),
-        ("结果含有多余字段", {**_condition(), "note": "x"}),
+        ("条件含有多余字段 note", {**_condition(), "note": "x"}),
     ]
     for phrase, condition in cases:
         raw = (
@@ -430,12 +502,12 @@ def test_backtest_counts_episodes_and_keeps_already_moving():
     mask = labelled_mask(frame)
     assert mask.all()
     assert frame.loc[mask, "already_moving"].any()
-    scored = score_condition(frame, [_clause()])
+    scored = score_condition(frame, [_clause()], "long")
     assert scored["stats"]["n"] == 3
     assert scored["stats"]["symbols"] == 2
     assert scored["stats"]["base"]["hours"] == len(rows)
     assert scored["verdict"].endswith("样本不足")
-    quiet = score_condition(frame, [_clause("oi24", ">=", 10)])
+    quiet = score_condition(frame, [_clause("oi24", ">=", 10)], "long")
     assert quiet["stats"]["n"] == 0
     assert quiet["stats"]["up20"] == 0.0
     assert quiet["stats"]["down20"] == 0.0
@@ -468,7 +540,7 @@ def test_half_leaning_uses_the_global_base_rate():
             }
         )
     frame = _frame(rows)
-    scored = score_condition(frame, [_clause()])
+    scored = score_condition(frame, [_clause()], "long")
     assert scored["stats"]["n"] == 60
     assert scored["stats"]["symbols"] == 30
     assert scored["stats"]["first"]["n"] == 30

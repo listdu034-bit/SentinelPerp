@@ -309,7 +309,7 @@ async def test_backtest_refreshes_episodes_and_keeps_a_user_switch(db):
         INSERT INTO consensus_runs (
             id, status, trigger, is_current, prompt_version, model, case_ids
         ) VALUES (
-            $1, 'completed', 'manual', true, 'consensus-v1', 'DeepSeek', $2::uuid[]
+            $1, 'completed', 'manual', true, 'consensus-v2', 'DeepSeek', $2::uuid[]
         )
         """,
         run_id,
