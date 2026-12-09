@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 
 from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.features.hourly import align_hour
+from backend.library.consensus_signals import ConsensusSignalsResponse, read_signals
 from backend.opportunities.ranking import (
     LookbackResponse,
     RankingResponse,
@@ -212,6 +213,11 @@ async def symbol_detail(
     if payload is None:
         raise HTTPException(404, MISSING_SYMBOL)
     return payload
+
+
+@router.get("/consensus-signals", response_model=ConsensusSignalsResponse)
+async def consensus_signals(db: DB, hour: str | None = None):
+    return await read_signals(db, parse_hour(hour))
 
 
 @router.get("/lookback", response_model=LookbackResponse)
