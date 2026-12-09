@@ -1,0 +1,228 @@
+import type { ComponentType, KeyboardEvent, ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
+import * as Dialog from '@radix-ui/react-dialog';
+import { Link } from 'react-router-dom';
+import { errorMessage } from '../api';
+import { m2Http } from '../m2';
+import { hourLabel, type SymbolResponse } from '../signal/opportunities';
+import {
+  SIDE_LABEL,
+  actualChip,
+  detailKind,
+  historyText,
+  liveText,
+  outcomeText,
+  rankText,
+  splitSignals,
+  streakText,
+  summaryText,
+  type ConsensusSignal,
+  type ConsensusSignalsResponse,
+} from '../signal/consensusSignals';
+import '../signal/consensusSignals.css';
+
+export type ChartComponent = ComponentType<{
+  bars: SymbolResponse['bars'];
+  hour: string;
+  kind: 'up' | 'move';
+  symbol: string;
+  compact: boolean;
+}>;
+
+export type Tier = 'desktop' | 'tablet' | 'phone';
+
+const FOOTER = '条件由 AI 从特征库提取，涨跌比例由系统计算；实测只算上线后新出现的信号。仅供研究，不构成交易建议';
+
+export const signalKey = (item: ConsensusSignal) => `${item.symbol}|${item.condition_id}`;
+
+function Side({ side }: { side: ConsensusSignal['side'] }) {
+  return <span className={`cs-side is-${side}`}>{SIDE_LABEL[side]}</span>;
+}
+
+function Streak({ item }: { item: ConsensusSignal }) {
+  return <span className="cs-streak">
+    {item.episode_start ? <b className="cs-new">新</b> : <span>{streakText(item)}</span>}
+    {item.backfill && <small className="cs-tag">回补</small>}
+  </span>;
+}
+
+function Actuals({ item }: { item: ConsensusSignal }) {
+  return <span className="op-chips">{item.clauses.map(clause => <span key={clause.feature + clause.op + clause.value} className="op-chip">{actualChip(clause)}</span>)}</span>;
+}
+
+function pick(event: KeyboardEvent, select: () => void) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    select();
+  }
+}
+
+function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string) => void; muted?: boolean }) {
+  return <div className="op-scroll"><table className={`op-table cs-table${muted ? ' is-muted' : ''}`}>
+    <thead><tr>
+      <th>合约</th><th>方向</th><th>条件</th><th>当时数值</th><th>已持续</th><th>历史 涨/跌 20%</th><th>实测</th><th>排名</th><th>24 小时后</th>
+    </tr></thead>
+    <tbody>{items.map(item => {
+      const key = signalKey(item);
+      return <tr key={key} className={`op-pick${selected === key ? ' is-selected' : ''}`} tabIndex={0} aria-selected={selected === key}
+        onClick={() => onSelect(key)} onKeyDown={event => pick(event, () => onSelect(key))}>
+        <td><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b></td>
+        <td><Side side={item.side} /></td>
+        <td>{item.name}</td>
+        <td className="cs-wrap"><Actuals item={item} /></td>
+        <td><Streak item={item} /></td>
+        <td>{historyText(item)}</td>
+        <td>{liveText(item)}</td>
+        <td>{rankText(item)}</td>
+        <td>{outcomeText(item)}</td>
+      </tr>;
+    })}</tbody>
+  </table></div>;
+}
+
+function SignalCards({ items, selected, onSelect, detail, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string | null) => void; detail: (item: ConsensusSignal) => ReactNode; muted?: boolean }) {
+  return <div className={`cs-cards${muted ? ' is-muted' : ''}`}>{items.map(item => {
+    const key = signalKey(item);
+    const open = selected === key;
+    return <article key={key} className="cs-card sg-panel">
+      <button type="button" className="cs-card-head" aria-expanded={open} onClick={() => onSelect(open ? null : key)}>
+        <span className="cs-card-title"><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b><Side side={item.side} /></span>
+        <span className="cs-card-name">{item.name} · <Streak item={item} /></span>
+      </button>
+      <Actuals item={item} />
+      <dl className="cs-facts">
+        <div><dt>历史</dt><dd>{historyText(item)}</dd></div>
+        <div><dt>实测</dt><dd>{liveText(item)}</dd></div>
+        <div><dt>排名</dt><dd>{rankText(item)}</dd></div>
+        <div><dt>24 小时后</dt><dd>{outcomeText(item)}</dd></div>
+      </dl>
+      {open && detail(item)}
+    </article>;
+  })}</div>;
+}
+
+function Detail({ item, hour, Chart, phone }: { item: ConsensusSignal; hour: string; Chart: ChartComponent; phone: boolean }) {
+  const kind = detailKind(item.side);
+  const query = useQuery({
+    queryKey: ['consensus-signal-chart', kind, hour, item.symbol],
+    queryFn: async ({ signal }) => (await m2Http.get<SymbolResponse>(`/opportunity-model/symbols/${encodeURIComponent(item.symbol)}`, {
+      signal, params: { kind, hour },
+    })).data,
+  });
+  const missing = query.isError && isAxiosError(query.error) && query.error.response?.status === 404;
+  return <aside className="op-detail cs-detail" aria-label={`${item.symbol} 详情`}>
+    <header>
+      {!phone && <h2>{item.symbol}</h2>}
+      <div className="op-detail-links">
+        <Link to={`/markets/${item.symbol}`}>合约详情</Link>
+        <Link to={`/feature-analysis?symbol=${encodeURIComponent(item.symbol)}`}>特征分析</Link>
+        <span className="op-quote">{item.name} · {SIDE_LABEL[item.side]}</span>
+      </div>
+    </header>
+    {missing ? <p className="op-muted">这个小时没有该合约的走势评分。</p>
+      : query.isPending ? <p className="op-muted" role="status">读取走势…</p>
+        : query.isError ? <p role="alert">{errorMessage(query.error)}</p>
+          : <Chart bars={query.data.bars} hour={query.data.hour} kind={kind} symbol={item.symbol} compact={phone} />}
+    <section aria-label="条件与当时数值">
+      <p className="op-section-label">条件与当时数值</p>
+      <ul className="cs-clauses">{item.clauses.map(clause => <li key={clause.feature + clause.op + clause.value}>{actualChip(clause)}</li>)}</ul>
+    </section>
+    <section aria-label="历史与实测" className="cs-rates">
+      <div><span>历史</span><strong>{historyText(item)}</strong><small>{item.history.n} 次</small></div>
+      <div><span>实测</span><strong>{liveText(item)}</strong></div>
+    </section>
+    {item.cases.length > 0 && <p className="cs-cases"><span className="op-muted">支持案例</span>{item.cases.map(found => <Link key={found.id} to={`/library/${found.id}`}>{found.symbol.replace('-USDT-SWAP', '')}</Link>)}</p>}
+    {item.outcome && <p>{outcomeText(item)}</p>}
+  </aside>;
+}
+
+export function KindSegment({ kind, onChange }: { kind: 'up' | 'move' | 'consensus'; onChange: (kind: 'up' | 'move' | 'consensus') => void }) {
+  const options: Array<['up' | 'move' | 'consensus', string]> = [['up', '上涨'], ['move', '大波动'], ['consensus', '共识信号']];
+  return <div className="op-segment" role="radiogroup" aria-label="模型">
+    {options.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={kind === value} onClick={() => onChange(value)}>{label}</button>)}
+  </div>;
+}
+
+export default function ConsensusSignals({ tier, hourParam, signalParam, onKind, onHour, onSignal, Chart }: {
+  tier: Tier;
+  hourParam: string | null;
+  signalParam: string | null;
+  onKind: (kind: 'up' | 'move' | 'consensus') => void;
+  onHour: (hour: string) => void;
+  onSignal: (key: string | null) => void;
+  Chart: ChartComponent;
+}) {
+  const phone = tier === 'phone';
+  const query = useQuery({
+    queryKey: ['consensus-signals', hourParam],
+    queryFn: async ({ signal }) => (await m2Http.get<ConsensusSignalsResponse>('/opportunity-model/consensus-signals', {
+      signal, params: hourParam ? { hour: hourParam } : {},
+    })).data,
+    refetchInterval: hourParam ? false : 60_000,
+  });
+  const data = query.data;
+  const { enabled, disabled } = splitSignals(data?.signals ?? []);
+  const all = [...enabled, ...disabled];
+  const found = signalParam ? all.find(item => signalKey(item) === signalParam) ?? null : null;
+  const selected = tier === 'desktop' ? found ?? enabled[0] ?? null : found;
+  const selectedKey = selected ? signalKey(selected) : null;
+  const hour = data?.hour ?? null;
+  const detail = (item: ConsensusSignal) => <Detail item={item} hour={hour ?? ''} Chart={Chart} phone={phone} />;
+
+  let body = <div className="sg-panel op-skeleton" role="status" aria-label="加载共识信号"><i /><i /><i /></div>;
+  if (query.isError) {
+    body = <div className="sg-panel op-error" role="alert"><p>数据暂时不可用：{errorMessage(query.error)}</p><button className="sg-button" type="button" onClick={() => void query.refetch()}>重试</button></div>;
+  } else if (data) {
+    const noConditions = data.condition_count === 0;
+    const lead = noConditions
+      ? <p className="sg-panel op-empty">还没有共识条件 <Link to="/library?tab=consensus">去 特征库 → 共识条件</Link></p>
+      : data.enabled_count === 0
+        ? <p className="sg-panel op-empty">还没有启用的共识条件，到 特征库 → 共识条件 里启用 <Link to="/library?tab=consensus">去启用</Link></p>
+        : enabled.length === 0 ? <p className="sg-panel op-empty">这一小时没有合约满足已启用的条件</p> : null;
+    const disabledBlock = disabled.length > 0 && <details className="cs-disabled">
+      <summary>未启用条件的触发（{disabled.length}）</summary>
+      {phone
+        ? <SignalCards items={disabled} selected={selectedKey} onSelect={onSignal} detail={detail} muted />
+        : <SignalTable items={disabled} selected={selectedKey} onSelect={onSignal} muted />}
+    </details>;
+    body = <>
+      {!noConditions && <p className="op-note cs-summary"><span className="op-tag">汇总</span><span>{summaryText(data)}</span></p>}
+      {lead}
+      {enabled.length > 0 && (phone
+        ? <SignalCards items={enabled} selected={selectedKey} onSelect={onSignal} detail={detail} />
+        : <div className="op-split">
+          <section className="op-table-card sg-panel" aria-label="共识信号">
+            <SignalTable items={enabled} selected={selectedKey} onSelect={onSignal} />
+          </section>
+          {tier === 'desktop' && selected && selected.enabled && detail(selected)}
+        </div>)}
+      {disabledBlock}
+      {tier === 'desktop' && selected && !selected.enabled && detail(selected)}
+      {tier === 'tablet' && <Dialog.Root open={Boolean(found)} onOpenChange={open => { if (!open) onSignal(null); }}>
+        <Dialog.Portal><Dialog.Overlay className="sg sg-sheet-overlay" /><Dialog.Content className="sg sg-sheet op-sheet">
+          <Dialog.Title className="sg-sr-only">{found?.symbol} 详情</Dialog.Title>
+          <Dialog.Description className="sg-sr-only">这一小时触发的共识条件、走势和实测</Dialog.Description>
+          <Dialog.Close asChild><button className="sg-button" type="button">关闭</button></Dialog.Close>
+          {found && detail(found)}
+        </Dialog.Content></Dialog.Portal>
+      </Dialog.Root>}
+      <p className="op-footer"><span>{FOOTER}</span></p>
+    </>;
+  }
+
+  return <div className={`sg op-page${phone ? ' op-phone' : ''}`} data-tier={tier}>
+    <header className="op-heading">
+      <div><h1>机会</h1><p className="op-lead">已启用的共识条件，在这一小时触发的合约</p></div>
+      <div className="op-controls">
+        <KindSegment kind="consensus" onChange={onKind} />
+        <div className="op-step">
+          <button type="button" aria-label="上一小时" disabled={!data?.prev_hour} onClick={() => data?.prev_hour && onHour(data.prev_hour)}>‹</button>
+          <span>{data?.hour ? `${hourLabel(data.hour)} 扫描` : '— 扫描'}</span>
+          <button type="button" aria-label="下一小时" disabled={!data?.next_hour} onClick={() => data?.next_hour && onHour(data.next_hour)}>›</button>
+        </div>
+      </div>
+    </header>
+    {body}
+  </div>;
+}
