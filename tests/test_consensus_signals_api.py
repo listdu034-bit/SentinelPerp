@@ -71,7 +71,10 @@ class FakeDB:
 
     async def fetch(self, sql, *args):
         if sql == view.CONDITIONS_SQL:
-            stats = '{"n": 40, "up20": 0.3, "down20": 0.1, "base": {"up20": 0.1, "down20": 0.1}}'
+            stats = (
+                '{"n": 40, "up20": 0.3, "down20": 0.1, '
+                '"base": {"up20": 0.1, "down20": 0.1}}'
+            )
             return [
                 {
                     "id": LONG,
