@@ -25,6 +25,7 @@ from backend.library.consensus import (
     MIN_SIDE,
     PROMPT_VERSION,
     SUPPORT_HOURS,
+    agrees,
     build_prompt,
     collect_conditions,
     driver_label,
@@ -108,7 +109,7 @@ UPDATE consensus_runs SET is_current = false WHERE is_current
 FAIL_SQL = """
 UPDATE consensus_runs
 SET status = 'failed', error = $2, error_kind = $3, duration_ms = $4,
-    updated_at = now()
+    result = coalesce($5::jsonb, result), updated_at = now()
 WHERE id = $1 AND status IN ('pending', 'running')
 """
 RECOVER_SQL = """
@@ -548,7 +549,7 @@ class ConsensusService:
             raise
         except Exception as exc:
             kind, text = _failure(exc)
-            await self._fail(run_id, kind, text, started)
+            await self._fail(run_id, kind, text, started, _failed_result(exc, text))
 
     async def _complete(self, conn, run_id, stored, scored, duration_ms, raw):
         scored = scored or [None] * len(stored)
@@ -587,10 +588,12 @@ class ConsensusService:
                 COMPLETE_SQL, run_id, canonical({"conditions": raw}), duration_ms
             )
 
-    async def _fail(self, run_id, kind, text, started):
+    async def _fail(self, run_id, kind, text, started, result=None):
         try:
             async with self._connect() as conn:
-                await conn.execute(FAIL_SQL, run_id, text, kind, _elapsed(started))
+                await conn.execute(
+                    FAIL_SQL, run_id, text, kind, _elapsed(started), result
+                )
         except Exception:
             log.exception("consensus_fail_write")
 
@@ -783,6 +786,7 @@ def _public_condition(item, symbols):
         },
         "stats": stats,
         "verdict": item["verdict"],
+        "agrees": agrees(item["verdict"], item["side"]),
         "unstable": item["unstable"],
         "enabled": item["enabled"],
     }
@@ -823,6 +827,14 @@ def _failure_view(failed, current):
     if current_at is not None and failed["created_at"] <= current_at:
         return None
     return {"error": failed["error"], "error_kind": failed["error_kind"]}
+
+
+def _failed_result(exc, text):
+    """Keep the last raw model output of a schema failure for diagnosis."""
+    raw = getattr(exc, "raw", None)
+    if raw is None:
+        return None
+    return canonical({"raw": raw, "error": text})
 
 
 def _failure(exc):
