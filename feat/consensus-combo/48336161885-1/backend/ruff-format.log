@@ -1,0 +1,13 @@
+unformatted: File would be reformatted
+   --> backend/library/consensus.py:375:11
+    |
+374 |         "指标类别和包含的特征：",
+    -         *[
+    -             f"- {label}：{'、'.join(names)}"
+    -             for label, names in FAMILIES.values()
+    -         ],
+375 +         *[f"- {label}：{'、'.join(names)}" for label, names in FAMILIES.values()],
+376 |         "目标是找出在许多案例里同时异常的、来自不同类别的指标，"
+    |
+
+1 file would be reformatted, 285 files already formatted
