@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from time import monotonic
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,6 +17,8 @@ from backend.library.consensus import (
     BACKTEST_START,
     FEATURE_NAMES,
     SUPPORT_HOURS,
+    ConsensusReject,
+    raw_excerpt,
     score_all,
 )
 from backend.library.consensus_service import (
@@ -27,6 +30,7 @@ from backend.library.consensus_service import (
     ConsensusUnconfigured,
     Prepared,
     _assemble_owned,
+    _failed_result,
     _trim_frame,
     daily_due,
     load_bounds,
@@ -212,6 +216,55 @@ async def test_daily_gate_one_running_and_recovery(db):
     assert failed["error_kind"] == "interrupted"
     assert failed["error"] == INTERRUPTED_MESSAGE
     assert await daily_due(db, now) is False
+
+
+async def test_failed_run_keeps_the_raw_output_only_when_given(db):
+    service = service_for(db, None)
+    text = "第 1 个条件：条件含有多余字段 direction；条件的键只能是 name、side"
+    exc = ConsensusReject(text)
+    exc.raw = raw_excerpt("x" * 25000)
+    assert len(exc.raw) == 20000
+
+    with_raw = uuid4()
+    await db.execute(
+        "INSERT INTO consensus_runs (id, status, trigger) "
+        "VALUES ($1, 'running', 'manual')",
+        with_raw,
+    )
+    await service._fail(
+        with_raw, "schema", text, monotonic(), _failed_result(exc, text)
+    )
+    row = await db.fetchrow(
+        "SELECT status, error_kind, error, result->>'error' AS stored, "
+        "length(result->>'raw') AS size FROM consensus_runs WHERE id = $1",
+        with_raw,
+    )
+    assert row["status"] == "failed"
+    assert row["error_kind"] == "schema"
+    assert row["error"] == text
+    assert row["stored"] == text
+    assert row["size"] == 20000
+
+    without = uuid4()
+    await db.execute(
+        "INSERT INTO consensus_runs (id, status, trigger) "
+        "VALUES ($1, 'running', 'manual')",
+        without,
+    )
+    await service._fail(without, "timeout", "模型超时，请重试。", monotonic(), None)
+    row = await db.fetchrow(
+        "SELECT status, error_kind, result IS NULL AS empty "
+        "FROM consensus_runs WHERE id = $1",
+        without,
+    )
+    assert row["status"] == "failed"
+    assert row["error_kind"] == "timeout"
+    assert row["empty"] is True
+
+    view = await service.view(db)
+    assert view["run"] is None
+    assert view["running"] is False
+    assert view["failure"] == {"error": "模型超时，请重试。", "error_kind": "timeout"}
 
     await db.execute("DELETE FROM consensus_runs")
     assert await daily_due(db, now) is True
