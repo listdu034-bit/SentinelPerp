@@ -372,10 +372,7 @@ def build_prompt(snapshots, allowed_sides):
         "每个条件是一个方向加上 2 到 4 条同时成立的条款。",
         "条款必须来自至少两个不同的指标类别，只用一类的条件会被拒绝。",
         "指标类别和包含的特征：",
-        *[
-            f"- {label}：{'、'.join(names)}"
-            for label, names in FAMILIES.values()
-        ],
+        *[f"- {label}：{'、'.join(names)}" for label, names in FAMILIES.values()],
         "目标是找出在许多案例里同时异常的、来自不同类别的指标，"
         "例如 持仓 + 价格、资金费 + 多空比、成交量 + 爆仓。"
         "请参考 rank_ 列判断哪些指标在案例里偏高或偏低。",
