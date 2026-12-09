@@ -895,7 +895,7 @@ try {
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus horizontal overflow');
         if (width === 390) {
           const short = await page.locator('.cc-switch, .cc-extract').evaluateAll(nodes => nodes.some(node => parseFloat(getComputedStyle(node).minHeight) < 44));
-          if (short || await page.locator('.cc-switch').count() !== 4) throw new Error('Phone consensus controls are under 44px');
+          if (short || await page.locator('.cc-switch').count() !== 5) throw new Error('Phone consensus controls are under 44px');
         }
         if (width === 1440) {
           const height = await page.locator('.cc-extract').evaluate(node => parseFloat(getComputedStyle(node).minHeight));
