@@ -1,8 +1,9 @@
 """Score the last complete hour and fill outcomes whose window has closed.
 
 T is the hour before the one that contains now. At 13:30, T is 12:00. With
-no active model the job logs ``opportunity_score skipped=no_model`` and does
-not fill outcomes. Re-scoring the same hour replaces scores and leaves a
+no active model the job logs ``opportunity_score skipped=no_model``; it
+still scans consensus conditions when the current run has some, and returns
+early only when it has none. Re-scoring the same hour replaces scores and leaves a
 filled outcome in place.
 """
 
@@ -16,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from backend.features.hourly import floor_hour
+from backend.library import consensus_scan
 from backend.opportunities.backtest import predictions_at
 from backend.opportunities.features import HISTORY, HOURLY_COLUMNS, build
 from backend.opportunities.labels import OUTCOME_LAG, compute_labels
@@ -39,6 +41,20 @@ MODELS_SQL = (
 PENDING_SQL = (
     "SELECT DISTINCT hour, symbol FROM opportunity_predictions "
     "WHERE outcome_at IS NULL AND hour + interval '25 hours' <= $1"
+)
+PENDING_SIGNALS_SQL = (
+    "SELECT DISTINCT hour, symbol FROM consensus_signals "
+    "WHERE outcome_at IS NULL AND hour + interval '25 hours' <= $1"
+)
+SIGNAL_OUTCOME_SQL = (
+    "UPDATE consensus_signals AS s SET "
+    "max_up = v.max_up, max_down = v.max_down, up20 = v.up20, "
+    "down20 = v.down20, outcome_at = now() "
+    "FROM unnest("
+    "$1::timestamptz[], $2::text[], $3::float8[], $4::float8[], "
+    "$5::bool[], $6::bool[]"
+    ") AS v(hour, symbol, max_up, max_down, up20, down20) "
+    "WHERE s.hour = v.hour AND s.symbol = v.symbol AND s.outcome_at IS NULL"
 )
 INSERT_SQL = (
     "INSERT INTO opportunity_predictions ("
@@ -191,44 +207,58 @@ def _outcome_rows(pending, labels):
 
 
 def _score_loaded(rows, modes, models, hour):
-    """Features, ranks, and prediction records. No database access."""
+    """Features, prediction records, and the frame. No database access.
+
+    The frame is built once and also feeds the consensus scan. With no
+    models the records are empty.
+    """
     frame = build(rows, modes)
     hour_frame = _hour_slice(frame, hour)
     records = []
     for model in models:
         records.extend(_records(predictions_at(hour_frame, model)))
-    return records
+    return records, frame
 
 
-def _pack_outcomes(rows, pending):
-    """Labels for the loaded rows, packed for the outcome update."""
-    return _outcome_rows(pending, compute_labels(rows))
+def _pack_outcomes(rows, pending, pending_signals=()):
+    """Labels for the loaded rows, packed for both outcome updates."""
+    labels = compute_labels(rows)
+    signals = _outcome_rows(pending_signals, labels)
+    return _outcome_rows(pending, labels), None if signals is None else signals[:6]
 
 
 async def fill_outcomes(db, complete_through):
     """Write labels for pending rows whose 24h window has closed.
 
-    A complete window with fewer than 20 buckets stays NULL and is retried.
-    Returns the number of (hour, symbol) pairs written and the CPU seconds
+    Predictions and consensus signals share one label pass. A complete
+    window with fewer than 20 buckets stays NULL and is retried. Returns the
+    prediction pairs written, the signal pairs written, and the CPU seconds
     spent labelling them.
     """
     pending = await db.fetch(PENDING_SQL, complete_through)
-    if not pending:
-        return 0, 0.0
-    start = min(row["hour"] for row in pending)
-    end = max(row["hour"] for row in pending) + OUTCOME_LAG
+    pending_signals = await db.fetch(PENDING_SIGNALS_SQL, complete_through)
+    both = [*pending, *pending_signals]
+    if not both:
+        return 0, 0, 0.0
+    start = min(row["hour"] for row in both)
+    end = max(row["hour"] for row in both) + OUTCOME_LAG
     loaded = await db.fetch(HOURLY_SQL, start, end)
     started = monotonic()
-    packed = await to_thread(
+    packed, signals = await to_thread(
         _pack_outcomes,
         [dict(row) for row in loaded],
         [dict(row) for row in pending],
+        [dict(row) for row in pending_signals],
     )
     cpu_seconds = monotonic() - started
-    if packed is None:
-        return 0, cpu_seconds
-    await db.execute(OUTCOME_SQL, *packed)
-    return len(packed[0]), cpu_seconds
+    filled = filled_signals = 0
+    if packed is not None:
+        await db.execute(OUTCOME_SQL, *packed)
+        filled = len(packed[0])
+    if signals is not None:
+        await db.execute(SIGNAL_OUTCOME_SQL, *signals)
+        filled_signals = len(signals[0])
+    return filled, filled_signals, cpu_seconds
 
 
 def _hour_slice(frame, hour):
@@ -238,21 +268,52 @@ def _hour_slice(frame, hour):
     return frame.loc[stamps == pd.Timestamp(hour)]
 
 
+async def _plan_scan(db):
+    """The consensus scan plan, or None. Never raises."""
+    try:
+        async with db.transaction():
+            return await consensus_scan.prepare(db)
+    except Exception:
+        log.exception("consensus_scan failed")
+        return None
+
+
+async def _scan(db, plan, frame, hour):
+    """Scan inside a savepoint so a failure cannot undo the scores."""
+    try:
+        async with db.transaction():
+            return await consensus_scan.scan(db, plan, frame, hour)
+    except Exception:
+        log.exception("consensus_scan failed")
+        return None
+
+
 async def run(db, now=None):
-    """Score T and fill due outcomes. ``now`` defaults to the current time."""
+    """Score T, scan consensus conditions, and fill due outcomes.
+
+    ``now`` defaults to the current time. The feature frame is built once
+    and feeds both the scores and the scan.
+    """
     now = now or datetime.now(timezone.utc)
     await db.execute(LOCK_TIMEOUT_SQL)
     await db.execute(STATEMENT_TIMEOUT_SQL)
     stored = await db.fetch(MODELS_SQL)
+    plan = await _plan_scan(db)
     if not stored:
         log.info("opportunity_score skipped=no_model")
-        return {"skipped": True}
+    if plan is None:
+        log.info("consensus_scan skipped=no_conditions")
+        if not stored:
+            return {"skipped": True}
     models = [model_from_row(row) for row in stored]
     hour = floor_hour(now) - timedelta(hours=1)
-    loaded = await db.fetch(HOURLY_SQL, hour - HISTORY, hour + timedelta(hours=1))
+    start = hour - HISTORY
+    if plan is not None and plan.seed:
+        start -= timedelta(hours=consensus_scan.SEED_HOURS)
+    loaded = await db.fetch(HOURLY_SQL, start, hour + timedelta(hours=1))
     modes = await db.fetch(MODES_QUERY)
     started = monotonic()
-    records = await to_thread(
+    records, frame = await to_thread(
         _score_loaded,
         [dict(row) for row in loaded],
         [dict(row) for row in modes],
@@ -262,7 +323,11 @@ async def run(db, now=None):
     cpu_seconds = monotonic() - started
     if records:
         await db.execute(INSERT_SQL, *_columns(records))
-    filled, label_cpu = await fill_outcomes(db, floor_hour(now))
+    scan = None
+    if plan is not None:
+        scan = await _scan(db, plan, frame, hour)
+    del frame
+    filled, filled_signals, label_cpu = await fill_outcomes(db, floor_hour(now))
     return {
         "skipped": False,
         "hour": hour,
@@ -270,5 +335,7 @@ async def run(db, now=None):
         "symbols": len({item["symbol"] for item in records}),
         "eligible": len({item["symbol"] for item in records if item["eligible"]}),
         "filled": filled,
+        "signals_filled": filled_signals,
+        "scan": scan,
         "cpu_seconds": cpu_seconds + label_cpu,
     }
