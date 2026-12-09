@@ -1,0 +1,5 @@
+BEGIN
+SET
+psql:/task-scripts/rollback_consensus.sql:4: ERROR:  cannot drop table consensus_conditions because other objects depend on it
+DETAIL:  constraint consensus_signals_condition_id_fkey on table consensus_signals depends on table consensus_conditions
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.

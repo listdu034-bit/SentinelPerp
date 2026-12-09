@@ -1,0 +1,29 @@
+unformatted: File would be reformatted
+  --> backend/library/consensus_scan.py:28:53
+   |
+27 | CURRENT_SQL = (
+   -     "SELECT id FROM consensus_runs WHERE is_current "
+   -     "ORDER BY created_at DESC LIMIT 1"
+28 +     "SELECT id FROM consensus_runs WHERE is_current ORDER BY created_at DESC LIMIT 1"
+29 | )
+--------------------------------------------------------------------------------
+33 | )
+   - SCANNED_SQL ="SELECT 1 FROM consensus_scans WHERE run_id = $1 LIMIT 1"
+34 + SCANNED_SQL = "SELECT 1 FROM consensus_scans WHERE run_id = $1 LIMIT 1"
+35 | PRIOR_SQL = """
+   |
+
+unformatted: File would be reformatted
+   --> tests/test_consensus_scan_integration.py:103:12
+    |
+102 |     assert await db.fetchval("SELECT count(*) FROM consensus_scans") == 25
+    -     assert await db.fetchval(
+    -         "SELECT count(*) FROM consensus_scans WHERE backfill"
+    -     ) == 24
+103 +     assert (
+104 +         await db.fetchval("SELECT count(*) FROM consensus_scans WHERE backfill") == 24
+105 +     )
+106 |     row = await db.fetchrow(
+    |
+
+2 files would be reformatted, 284 files already formatted
