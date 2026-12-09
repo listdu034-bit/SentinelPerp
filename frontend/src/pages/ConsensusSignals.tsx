@@ -12,6 +12,7 @@ import {
   detailKind,
   historyText,
   liveText,
+  outcomeLines,
   outcomeText,
   rankText,
   splitSignals,
@@ -61,21 +62,20 @@ function pick(event: KeyboardEvent, select: () => void) {
 function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string) => void; muted?: boolean }) {
   return <div className="op-scroll"><table className={`op-table cs-table${muted ? ' is-muted' : ''}`}>
     <thead><tr>
-      <th>合约</th><th>方向</th><th>条件</th><th>当时数值</th><th>已持续</th><th>历史 涨/跌 20%</th><th>实测</th><th>排名</th><th>24 小时后</th>
+      <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测（涨/跌 20%）</th><th className="cs-col-rank">排名</th><th>24 小时后</th>
     </tr></thead>
     <tbody>{items.map(item => {
       const key = signalKey(item);
+      const lines = outcomeLines(item);
       return <tr key={key} className={`op-pick${selected === key ? ' is-selected' : ''}`} tabIndex={0} aria-selected={selected === key}
         onClick={() => onSelect(key)} onKeyDown={event => pick(event, () => onSelect(key))}>
-        <td><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b></td>
-        <td><Side side={item.side} /></td>
-        <td>{item.name}</td>
+        <td className="cs-col-symbol"><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b></td>
+        <td><span className="cs-stack"><span>{item.name}</span><Side side={item.side} /></span></td>
         <td className="cs-wrap"><Actuals item={item} /></td>
-        <td><Streak item={item} /></td>
-        <td>{historyText(item)}</td>
-        <td>{liveText(item)}</td>
-        <td>{rankText(item)}</td>
-        <td>{outcomeText(item)}</td>
+        <td className="cs-col-streak"><Streak item={item} /></td>
+        <td className="cs-num"><span className="cs-stack"><span>历史 {historyText(item)}</span><span className="op-muted">实测 {liveText(item)}</span></span></td>
+        <td className="cs-col-rank">{rankText(item)}</td>
+        <td className="cs-num">{lines ? <span className="cs-stack"><span>{lines[0]}</span><span>{lines[1]}</span></span> : '—'}</td>
       </tr>;
     })}</tbody>
   </table></div>;

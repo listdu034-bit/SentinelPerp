@@ -91,13 +91,18 @@ it('lists enabled hits first with new, streak, backfill, and outcome', async () 
   expect(rows.map(row => within(row).getAllByRole('cell')[0].textContent)).toEqual(['AAA', 'BBB', 'CCC']);
   expect(within(rows[0]).getByText('新')).toBeTruthy();
   expect(within(rows[1]).getByText('5 小时')).toBeTruthy();
-  expect(within(rows[1]).getByText('累计中 · 4 次')).toBeTruthy();
+  const cells = (row: HTMLElement) => within(row).getAllByRole('cell');
+  expect(cells(rows[0])).toHaveLength(7);
+  expect(within(cells(rows[1])[4]).getByText('实测 累计中 · 4 次')).toBeTruthy();
+  expect(within(cells(rows[0])[4]).getByText('历史 涨 30.0% / 跌 10.0%')).toBeTruthy();
+  expect(within(cells(rows[0])[1]).getByText('起涨前·找做多')).toBeTruthy();
   expect(within(rows[2]).getByText('回补')).toBeTruthy();
-  expect(within(rows[2]).getByText('大波动 #12')).toBeTruthy();
-  expect(within(rows[2]).getByText(/最大涨 \+5\.0% \/ 最大跌 −22\.0%/)).toBeTruthy();
-  expect(within(rows[0]).getByText('上涨 #5')).toBeTruthy();
-  expect(within(rows[0]).getByText('持仓 6h +27%（≥ +20%）')).toBeTruthy();
-  expect(within(rows[1]).getByText('—', { selector: 'td' })).toBeTruthy();
+  expect(within(cells(rows[2])[5]).getByText('大波动 #12')).toBeTruthy();
+  expect(within(cells(rows[2])[6]).getByText('最大涨 +5.0%')).toBeTruthy();
+  expect(within(cells(rows[2])[6]).getByText('最大跌 −22.0%')).toBeTruthy();
+  expect(within(cells(rows[0])[5]).getByText('上涨 #5')).toBeTruthy();
+  expect(within(cells(rows[0])[2]).getByText('持仓 6h +27%（≥ +20%）')).toBeTruthy();
+  expect(cells(rows[1])[6].textContent).toBe('—');
 });
 
 it('keeps disabled hits in a collapsed section', async () => {

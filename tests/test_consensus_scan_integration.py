@@ -175,6 +175,15 @@ async def test_read_view_orders_and_computes_live_rates(db):
             up,
         )
     await db.execute(
+        "INSERT INTO opportunity_models ("
+        "version, kind, label, features, weights, intercept, mean, sd, "
+        "trained_from, trained_until, calibration, metrics, active, created_at"
+        ") VALUES ("
+        "'up-v1', 'up', 'up_first', '[]'::jsonb, '[]'::jsonb, 0, '[]'::jsonb, "
+        "'[]'::jsonb, $1, $1, '{}'::jsonb, '{}'::jsonb, true, $1)",
+        HOUR,
+    )
+    await db.execute(
         "INSERT INTO opportunity_predictions (hour, symbol, model_version, kind, "
         "score, rank, eligible, already_moving) VALUES "
         "($1, 'AAA-USDT-SWAP', 'up-v1', 'up', 0.5, 5, true, false)",

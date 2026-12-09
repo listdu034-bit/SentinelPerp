@@ -5,7 +5,18 @@
 .cs-new { border-radius: 4px; padding: 2px 6px; background: var(--sg-accent); color: var(--sg-bg); font: 600 11px/1.2 var(--sg-font); }
 .cs-streak { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .cs-tag { color: var(--sg-text-3); border: 1px solid var(--sg-line); border-radius: 4px; padding: 1px 4px; font: 400 10px/1.2 var(--sg-font); }
-.cs-table td.cs-wrap { white-space: normal; min-width: 200px; }
+/* Beat .op-table (fixed layout, nowrap), which loads after this file. */
+.op-table.cs-table { table-layout: auto; min-width: 760px; }
+.op-table.cs-table td { white-space: normal; vertical-align: top; }
+.op-table.cs-table th { white-space: normal; vertical-align: bottom; }
+.op-table.cs-table td.cs-wrap { min-width: 160px; }
+.op-table.cs-table .op-chips { max-height: none; overflow: visible; }
+.op-table.cs-table .op-chip { white-space: normal; }
+.op-table.cs-table .cs-col-symbol { width: 64px; }
+.op-table.cs-table .cs-col-streak { width: 84px; }
+.op-table.cs-table .cs-col-rank { width: 76px; }
+.op-table.cs-table .cs-num { font-variant-numeric: tabular-nums; }
+.cs-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .cs-table.is-muted, .cs-cards.is-muted { opacity: 0.65; }
 .cs-disabled { border: 1px solid var(--sg-line); border-radius: 8px; padding: 10px 14px; color: var(--sg-text-2); font-size: 12px; }
 .cs-disabled summary { cursor: pointer; min-height: 24px; }
@@ -30,5 +41,4 @@
 .op-phone .cs-detail a { display: inline-flex; align-items: center; min-height: 44px; }
 .op-phone .op-controls { width: 100%; }
 .op-segment button { white-space: nowrap; min-width: 0; }
-.op-phone .op-segment { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; box-sizing: border-box; }
 .op-phone .op-segment button { padding-left: 4px; padding-right: 4px; }

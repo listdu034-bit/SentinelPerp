@@ -84,6 +84,12 @@ export function outcomeText(signal: ConsensusSignal): string {
   return `最大涨 ${signedPct(signal.outcome.max_up)} / 最大跌 ${signedPct(signal.outcome.max_down)}`;
 }
 
+/** The two lines of the 24-hour outcome, or null before it is filled. */
+export function outcomeLines(signal: ConsensusSignal): [string, string] | null {
+  if (!signal.outcome) return null;
+  return [`最大涨 ${signedPct(signal.outcome.max_up)}`, `最大跌 ${signedPct(signal.outcome.max_down)}`];
+}
+
 export function summaryText(data: ConsensusSignalsResponse): string {
   const on = data.signals.filter(item => item.enabled);
   const fresh = on.filter(item => item.episode_start).length;
