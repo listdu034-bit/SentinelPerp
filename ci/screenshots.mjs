@@ -220,7 +220,7 @@ const consensusStats = (n, symbols, up20, down20) => ({ n, symbols, up20, down20
 const libraryConsensus = {
   run: {
     id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z', status: 'completed', trigger: 'manual',
-    case_count: 106, prompt_version: 'consensus-v1', model: 'DeepSeek',
+    case_count: 106, prompt_version: 'consensus-v2', model: 'DeepSeek',
     skipped: {
       long: { missing: 3, with_data: 103, skipped: null },
       short: { missing: 0, with_data: 106, skipped: null },
@@ -232,7 +232,7 @@ const libraryConsensus = {
   failure: null,
   conditions: [
     {
-      id: 'cc000000-0000-4000-8000-000000000001', name: '持仓悄悄堆积', side: 'long', enabled: true, unstable: false, verdict: '偏多',
+      id: 'cc000000-0000-4000-8000-000000000001', name: '持仓悄悄堆积', side: 'long', enabled: true, unstable: false, verdict: '偏多', agrees: true,
       clauses: [{ feature: 'oi24', op: '>=', value: 0.2 }, { feature: 'r24', op: '>=', value: -0.05 }, { feature: 'r24', op: '<=', value: 0.05 }],
       rationale: '多个案例起涨前一天持仓明显增加、价格却几乎不动，说明有人在横盘时建仓。',
       support: { count: 7, total: 184, cases: [{ id: libraryCases[2].id, symbol: libraryCases[2].symbol }, { id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
@@ -246,7 +246,7 @@ const libraryConsensus = {
       stats: consensusStats(1491, 286, 0.016, 0.015),
     },
     {
-      id: 'cc000000-0000-4000-8000-000000000003', name: '冲高时持仓骤降', side: 'short', enabled: false, unstable: false, verdict: '偏空 · 样本不足',
+      id: 'cc000000-0000-4000-8000-000000000003', name: '冲高时持仓骤降', side: 'short', enabled: false, unstable: false, verdict: '偏空 · 样本不足', agrees: true,
       clauses: [{ feature: 'r24', op: '>=', value: 0.3 }, { feature: 'oi6', op: '<=', value: -0.1 }],
       rationale: '见顶前价格还在涨，持仓却快速下降，说明多头在高位兑现。',
       support: { count: 5, total: 184, cases: [{ id: libraryCases[1].id, symbol: libraryCases[1].symbol }] },
@@ -258,6 +258,13 @@ const libraryConsensus = {
       rationale: '连续大涨后成交萎缩，追高的人变少。',
       support: { count: 4, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
       stats: consensusStats(40, 18, 0.1, 0.1),
+    },
+    {
+      id: 'cc000000-0000-4000-8000-000000000005', name: '超跌反弹', side: 'long', enabled: false, unstable: false, verdict: '偏空', agrees: false,
+      clauses: [{ feature: 'r24', op: '<=', value: -0.2 }, { feature: 'dist_low72', op: '<=', value: 0.05 }],
+      rationale: '价格一天大跌后贴近 72 小时低点，案例里常见。',
+      support: { count: 9, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
+      stats: consensusStats(88, 61, 0.031, 0.13),
     },
   ],
 };

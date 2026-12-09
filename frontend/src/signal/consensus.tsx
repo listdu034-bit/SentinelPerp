@@ -67,6 +67,7 @@ export interface ConsensusCondition {
   support: { count: number; total: number; cases: { id: string; symbol: string }[] };
   stats: ConsensusStats | null;
   verdict: string | null;
+  agrees?: boolean;
   unstable: boolean;
   enabled: boolean;
 }
@@ -145,6 +146,7 @@ function ConditionCard({ item, base, pending, toggle }: {
 }) {
   const lean = leanOf(item.verdict);
   const side = item.side === 'long' ? '起涨前' : '见顶前';
+  const opposed = item.agrees === false && lean === (item.side === 'long' ? 'down' : 'up');
   const stats = item.stats;
   return <article className={`cc-card cc-${lean}${item.enabled ? ' cc-on' : ' cc-off'}`} aria-label={item.name}>
     <div className="cc-main">
@@ -157,7 +159,7 @@ function ConditionCard({ item, base, pending, toggle }: {
     </div>
     <div className="cc-stats">
       {stats ? <>
-        <p className="cc-counts"><span className={stats.n < 30 ? 'cc-low' : undefined}>出现 {stats.n} 次{stats.n < 30 ? '（需 ≥ 30）' : ''}</span>{' · '}<span>{stats.symbols} 个币</span>{' · '}<span>之后 24 小时</span></p>
+        <p className="cc-counts"><span className={stats.n < 30 ? 'cc-low' : undefined}>出现 {stats.n} 次{stats.n < 30 ? '（需 ≥ 30）' : ''}</span><span className="cc-dot" aria-hidden="true">{' · '}</span><span>{stats.symbols} 个币</span><span className="cc-dot" aria-hidden="true">{' · '}</span><span>之后 24 小时</span></p>
         <RateBar label="涨 20%" rate={stats.up20} base={base ? base.up20 : null} tone="up"/>
         <RateBar label="跌 20%" rate={stats.down20} base={base ? base.down20 : null} tone="down"/>
         {base && <p className="cc-base">白线 = 全市场基准（涨 {oneDecimal(base.up20)} / 跌 {oneDecimal(base.down20)}）</p>}
@@ -166,6 +168,7 @@ function ConditionCard({ item, base, pending, toggle }: {
     <div className="cc-verdict">
       <div className="cc-badge-col">
         {item.verdict && <span className={`cc-badge cc-badge-${lean}`}><span aria-hidden="true">{GLYPH[lean]}</span><span>{item.verdict}</span></span>}
+        {opposed && <p className="cc-unstable">{item.side === 'long' ? '历史上更常下跌，与做多方向相反' : '历史上更常继续上涨，与做空方向相反'}</p>}
         {item.unstable && <p className="cc-unstable">前后两段结论不一致</p>}
       </div>
       <button className="cc-switch" type="button" role="switch" aria-checked={item.enabled} aria-label={`启用 ${item.name}`}

@@ -744,7 +744,7 @@ const idleConsensus = { run: null, running: false, base: null, conditions: [], n
 const consensusBase = { up20: 0.024, down20: 0.034, hours: 104, from: '2026-11-05T00:00:00Z', to: '2026-12-08T00:00:00Z', symbols: 286 };
 const consensusRun = {
   id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z', status: 'completed', trigger: 'manual',
-  case_count: 106, prompt_version: 'consensus-v1', model: 'DeepSeek',
+  case_count: 106, prompt_version: 'consensus-v2', model: 'DeepSeek',
   skipped: { long: { missing: 2, with_data: 104, skipped: null }, short: { missing: 0, with_data: 106, skipped: null } },
 };
 const longCondition = {
@@ -757,7 +757,15 @@ const longCondition = {
   rationale: '多个案例起涨前一天持仓明显增加、价格却几乎不动。',
   support: { count: 7, total: 184, cases: [{ id: 'case-1', symbol: 'BLUR-USDT-SWAP' }] },
   stats: { n: 275, symbols: 157, up20: 0.065, down20: 0.036 },
-  verdict: '偏多', unstable: false, enabled: true,
+  verdict: '偏多', agrees: true, unstable: false, enabled: true,
+};
+const opposedCondition = {
+  id: 'cc000000-0000-4000-8000-000000000005', name: '超跌反弹', side: 'long',
+  clauses: [{ feature: 'r24', op: '<=', value: -0.2 }],
+  rationale: '价格一天大跌后出现。',
+  support: { count: 5, total: 184, cases: [{ id: 'case-1', symbol: 'BLUR-USDT-SWAP' }] },
+  stats: { n: 60, symbols: 30, up20: 0.031, down20: 0.13 },
+  verdict: '偏空', agrees: false, unstable: false, enabled: false,
 };
 const shortCondition = {
   id: 'cc000000-0000-4000-8000-000000000004', name: '三天大涨后缩量', side: 'short',
@@ -765,10 +773,10 @@ const shortCondition = {
   rationale: '连续大涨后成交萎缩。',
   support: { count: 4, total: 184, cases: [{ id: 'case-1', symbol: 'BLUR-USDT-SWAP' }] },
   stats: { n: 40, symbols: 18, up20: 0.1, down20: 0.1 },
-  verdict: '方向不明', unstable: true, enabled: false,
+  verdict: '方向不明', agrees: false, unstable: true, enabled: false,
 };
 const consensusReady = {
-  run: consensusRun, running: false, base: consensusBase, conditions: [longCondition, shortCondition],
+  run: consensusRun, running: false, base: consensusBase, conditions: [longCondition, opposedCondition, shortCondition],
   new_cases_since_run: 0, failure: { error: '模型超时，请重试。', error_kind: 'timeout' },
 };
 
@@ -838,20 +846,24 @@ it('renders condition cards and patches the enable switch', async () => {
     expect(within(pile).getByText('6.5%')).toBeTruthy();
     expect(within(pile).getByText('2.7×')).toBeTruthy();
     expect(within(pile).getByText(/184 个案例中/).textContent).toContain('7');
-    expect(pile.querySelector('.cc-counts')?.textContent).toBe('出现 275 次 · 157 个币 · 之后 24 小时');
+    expect(pile.querySelector('.cc-counts')?.textContent).toBe('出现 275 次 · 157 个币 · 之后 24 小时');
     expect(within(pile).getByRole('link', { name: 'BLUR' }).getAttribute('href')).toBe('/library/case-1');
     expect(screen.getByText('2 个案例缺少数据')).toBeTruthy();
     expect(screen.getByText('12-08 15:40', { exact: false })).toBeTruthy();
-    expect(screen.getByText(/DeepSeek consensus-v1/)).toBeTruthy();
+    expect(screen.getByText(/DeepSeek consensus-v2/)).toBeTruthy();
     expect(screen.getByText(/检验数据 11-05 → 12-08，286 个山寨合约/)).toBeTruthy();
     expect(screen.getByText('新增 5 个案例后会在每天 10:40（北京时间）自动重新提取')).toBeTruthy();
     expect(screen.getByText('条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。')).toBeTruthy();
     const fade = screen.getByRole('article', { name: '三天大涨后缩量' });
-    expect(fade.querySelector('.cc-counts')?.textContent).toBe('出现 40 次 · 18 个币 · 之后 24 小时');
+    expect(fade.querySelector('.cc-counts')?.textContent).toBe('出现 40 次 · 18 个币 · 之后 24 小时');
     expect(fade.className).toContain('cc-off');
     expect(within(fade).getByText('成交 6h < 前 18h 的一半')).toBeTruthy();
     expect(within(fade).getByText('方向不明', { exact: true })).toBeTruthy();
     expect(within(fade).getByText('前后两段结论不一致')).toBeTruthy();
+    expect(within(fade).queryByText(/与做空方向相反/)).toBeNull();
+    const opposed = screen.getByRole('article', { name: '超跌反弹' });
+    expect(within(opposed).getByText('历史上更常下跌，与做多方向相反')).toBeTruthy();
+    expect(within(pile).queryByText(/方向相反/)).toBeNull();
     expect(screen.getByRole('alert').textContent).toBe('模型超时，请重试。');
     expect(document.querySelector('.cc-narrow')).toBeNull();
     fireEvent.click(within(pile).getByRole('switch', { name: '启用 持仓悄悄堆积' }));
@@ -879,7 +891,7 @@ it('marks a backtest that appeared fewer than 30 times', async () => {
   });
   try {
     const card = await screen.findByRole('article', { name: '样本偏少' });
-    expect(card.querySelector('.cc-counts')?.textContent).toBe('出现 24 次（需 ≥ 30） · 20 个币 · 之后 24 小时');
+    expect(card.querySelector('.cc-counts')?.textContent).toBe('出现 24 次（需 ≥ 30） · 20 个币 · 之后 24 小时');
     expect(card.querySelector('.cc-low')?.textContent).toBe('出现 24 次（需 ≥ 30）');
   } finally {
     client.clear();
