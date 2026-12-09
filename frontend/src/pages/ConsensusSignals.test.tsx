@@ -19,7 +19,7 @@ const HOUR = '2026-12-07T14:00:00Z';
 function signal(changes: Partial<ConsensusSignal>): ConsensusSignal {
   return {
     symbol: 'AAA-USDT-SWAP', condition_id: 'c1', name: '持仓暴增', side: 'long', enabled: true,
-    verdict: '偏多', agrees: true,
+    enabled_at_scan: true, verdict: '偏多', agrees: true,
     history: { n: 40, up20: 0.3, down20: 0.1 }, live: { n: 12, up20: 0.25, down20: 0.083 },
     clauses: [{ feature: 'oi6', op: '>=', value: 0.2, actual: 0.27 }],
     streak_hours: 1, episode_start: true, backfill: false, rank: { kind: 'up', rank: 5 }, outcome: null,

@@ -166,6 +166,26 @@ def test_default_hour_is_the_latest_scan_with_ordered_signals():
     assert first["outcome"] is None
 
 
+def test_grouping_follows_the_current_switch_not_the_scan_time_one():
+    rows = [
+        _signal("ZZZ-USDT-SWAP", SHORT, "short", enabled=True),
+        _signal("OLD-USDT-SWAP", LONG, "long", enabled=False),
+        _signal("BBB-USDT-SWAP", LONG, "long"),
+    ]
+    body = _client(FakeDB((HOUR,), rows)).get(URL).json()
+    got = [
+        (item["symbol"], item["enabled"], item["enabled_at_scan"])
+        for item in body["signals"]
+    ]
+    # LONG is enabled now, SHORT is not; the stored flags say the opposite.
+    assert got == [
+        ("BBB-USDT-SWAP", True, True),
+        ("OLD-USDT-SWAP", True, False),
+        ("ZZZ-USDT-SWAP", False, True),
+    ]
+    assert body["enabled_count"] == 1
+
+
 def test_explicit_hour_and_neighbours():
     earlier = HOUR - timedelta(hours=1)
     later = HOUR + timedelta(hours=1)

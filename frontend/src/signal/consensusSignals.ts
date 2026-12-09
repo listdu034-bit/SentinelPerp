@@ -10,6 +10,7 @@ export interface ConsensusSignal {
   name: string;
   side: 'long' | 'short';
   enabled: boolean;
+  enabled_at_scan: boolean;
   verdict: string | null;
   agrees: boolean;
   history: SignalRate;

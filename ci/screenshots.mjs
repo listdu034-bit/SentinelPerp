@@ -221,7 +221,7 @@ const signalRate = (n, up20, down20) => ({ n, up20, down20 });
 const signalClause = (feature, op, value, actual) => ({ feature, op, value, actual });
 const consensusSignalRow = changes => ({
   symbol: 'WOO-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000001', name: '持仓暴增', side: 'long',
-  enabled: true, verdict: '偏多', agrees: true, history: signalRate(275, 0.065, 0.036), live: signalRate(14, 0.214, 0.071),
+  enabled: true, enabled_at_scan: true, verdict: '偏多', agrees: true, history: signalRate(275, 0.065, 0.036), live: signalRate(14, 0.214, 0.071),
   clauses: [signalClause('oi6', '>=', 0.2, 0.27)], streak_hours: 1, episode_start: true, backfill: false,
   rank: { kind: 'up', rank: 5 }, outcome: null, cases: [{ id: 'dd000000-0000-4000-8000-000000000001', symbol: 'LAB-USDT-SWAP' }],
   ...changes,

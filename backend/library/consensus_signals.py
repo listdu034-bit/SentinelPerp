@@ -93,7 +93,8 @@ class SignalView(BaseModel):
     condition_id: str
     name: str
     side: str
-    enabled: bool
+    enabled: bool  # the condition's current switch
+    enabled_at_scan: bool
     verdict: str | None
     agrees: bool
     history: RateView
@@ -239,7 +240,8 @@ async def read_signals(db, hour):
                 condition_id=str(item["id"]),
                 name=item["name"],
                 side=row["side"],
-                enabled=bool(row["enabled"]),
+                enabled=bool(item["enabled"]),
+                enabled_at_scan=bool(row["enabled"]),
                 verdict=item["verdict"],
                 agrees=agrees(item["verdict"], row["side"]),
                 history=_history(item["stats"]),
