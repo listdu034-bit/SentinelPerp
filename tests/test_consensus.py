@@ -180,7 +180,9 @@ def test_rejections_name_the_field_and_the_condition():
 
 def test_short_requires_a_drawdown_clause_and_two_families():
     ranges = {"long": RANGES, "short": RANGES}
-    valid = _condition(side="short", clauses=[_clause(), _clause("dd_high24", "<=", -0.1)])
+    valid = _condition(
+        side="short", clauses=[_clause(), _clause("dd_high24", "<=", -0.1)]
+    )
     for clauses in (
         [_clause(), _other()],
         [_clause(), _clause("dd_high24", ">=", -0.1)],
@@ -190,7 +192,7 @@ def test_short_requires_a_drawdown_clause_and_two_families():
             parse_conditions(_payload({**valid, "clauses": clauses}), ranges, {"short"})
         assert str(caught.value) == (
             '第 1 个条件：做空条件必须包含"离 24h 高点"或"离 72h 高点"'
-            '≤ −5% 的条款，表示已经从高点回落'
+            "≤ −5% 的条款，表示已经从高点回落"
         )
     with pytest.raises(ConsensusReject, match="至少要两类不同的指标"):
         parse_conditions(
@@ -315,12 +317,14 @@ def test_support_stays_inside_the_previous_24_hours():
 
 
 def test_rollover_uses_the_first_qualifying_close_after_the_top():
-    frame = _frame([
-        {"hour": T, "symbol": "A", "high": 100, "close": 80},
-        {"hour": _hour(1), "symbol": "A", "high": 200, "close": 86},
-        {"hour": _hour(2), "symbol": "A", "close": 85},
-        {"hour": _hour(3), "symbol": "A", "close": 80},
-    ])
+    frame = _frame(
+        [
+            {"hour": T, "symbol": "A", "high": 100, "close": 80},
+            {"hour": _hour(1), "symbol": "A", "high": 200, "close": 86},
+            {"hour": _hour(2), "symbol": "A", "close": 85},
+            {"hour": _hour(3), "symbol": "A", "close": 80},
+        ]
+    )
     history = frame.xs("A", level="symbol")
     top = T + timedelta(minutes=30)
     assert rollover_hour(history, top, _hour(3)) == _hour(2)
@@ -337,31 +341,40 @@ def test_rollover_uses_the_first_qualifying_close_after_the_top():
 def test_rollover_contrast_deduplicates_then_splits_labelled_hours():
     def row(hour, symbol, **values):
         return {
-            "hour": hour, "symbol": symbol, "dd_high72": -0.2, "dist_low72": 0.12,
-            "up20": False, "down20": True, **values,
+            "hour": hour,
+            "symbol": symbol,
+            "dd_high72": -0.2,
+            "dist_low72": 0.12,
+            "up20": False,
+            "down20": True,
+            **values,
         }
 
-    frame = _frame([
-        row(_hour(-7), "A"),
-        row(T, "A"),
-        row(_hour(1), "A", up20=True),
-        row(_hour(24), "A", up20=True),
-        row(T, "B", down20=False),
-        row(T, "C", down20=None),
-        row(T, "D", dist_low72=0.10),
-        row(T, "E", dd_high72=-0.09, dist_low72=0.5),
-        row(T, "F", eligible=False),
-        row(T, "G", dd_high72=-0.31),
-        row(T, "H", dd_high72=-0.30),
-        row(T, "I", dd_high72=-0.10, dist_low72=0.26, up20=True, down20=False),
-    ])
+    frame = _frame(
+        [
+            row(_hour(-7), "A"),
+            row(T, "A"),
+            row(_hour(1), "A", up20=True),
+            row(_hour(24), "A", up20=True),
+            row(T, "B", down20=False),
+            row(T, "C", down20=None),
+            row(T, "D", dist_low72=0.10),
+            row(T, "E", dd_high72=-0.09, dist_low72=0.5),
+            row(T, "F", eligible=False),
+            row(T, "G", dd_high72=-0.31),
+            row(T, "H", dd_high72=-0.30),
+            row(T, "I", dd_high72=-0.10, dist_low72=0.26, up20=True, down20=False),
+        ]
+    )
     fell, bounced = rollover_contrast(frame)
     assert list(fell.index) == [(T, "A"), (T, "H")]
     assert list(bounced.index) == [(T, "I"), (_hour(24), "A")]
 
 
 def test_short_prompt_includes_contrast_medians_only_with_enough_hours():
-    snapshots = {"short": [{"id": "case", "symbol": "A", "values": {"dd_high72": -0.15}}]}
+    snapshots = {
+        "short": [{"id": "case", "symbol": "A", "values": {"dd_high72": -0.15}}]
+    }
     fell = pd.DataFrame([{name: -0.2 for name in CONSENSUS_FEATURES}] * 20)
     bounced = pd.DataFrame([{name: -0.1 for name in CONSENSUS_FEATURES}] * 20)
     header = "feature | cases median | fell median | bounced median"
@@ -569,7 +582,8 @@ def test_prompt_lists_the_vocabulary_and_no_secrets():
                 "driver": "无",
                 "values": {name: 0.2 for name in CONSENSUS_FEATURES},
                 "ranks": {
-                    name: 0.95 if name == "oi24" else None for name in CONSENSUS_FEATURES
+                    name: 0.95 if name == "oi24" else None
+                    for name in CONSENSUS_FEATURES
                 },
             }
         ],

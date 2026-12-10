@@ -30,10 +30,30 @@ def test_fit_is_deterministic_and_stored_weights_reproduce_scores():
     assert np.array_equal(first["weights"], second["weights"])
     assert first["intercept"] == second["intercept"]
     expected_features = (
-        "r1", "r6", "r24", "r72", "oi6", "oi24", "oi6_minus_r6", "fund24",
-        "fund_last", "vratio6", "vratio24_7d", "dnorm6", "dnorm24", "basis6",
-        "basis24", "obi6", "liq_short_share24", "liq24_over_vol", "excess24",
-        "ls_chg24", "tls_chg24", "range24", "dist_low72", "log_vol24",
+        "r1",
+        "r6",
+        "r24",
+        "r72",
+        "oi6",
+        "oi24",
+        "oi6_minus_r6",
+        "fund24",
+        "fund_last",
+        "vratio6",
+        "vratio24_7d",
+        "dnorm6",
+        "dnorm24",
+        "basis6",
+        "basis24",
+        "obi6",
+        "liq_short_share24",
+        "liq24_over_vol",
+        "excess24",
+        "ls_chg24",
+        "tls_chg24",
+        "range24",
+        "dist_low72",
+        "log_vol24",
     )
     assert FEATURE_NAMES == expected_features
     assert first["features"] == list(expected_features)
