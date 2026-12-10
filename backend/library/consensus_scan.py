@@ -149,7 +149,8 @@ def live_rates(rows):
     episodes = [row for row in rows if row["episode_start"] and not row["backfill"]]
     used = [row for row in episodes if row["outcome_at"] is not None]
     trades = [
-        row for row in episodes
+        row
+        for row in episodes
         if row.get("trade_at") is not None and row.get("trade_kind") is not None
     ]
     total = len(used)
@@ -157,8 +158,10 @@ def live_rates(rows):
     down = sum(1 for row in used if row["down20"])
     count = len(trades)
     return {
-        "n": count, "outcome_n": total,
-        "up20": _rate(up, total), "down20": _rate(down, total),
+        "n": count,
+        "outcome_n": total,
+        "up20": _rate(up, total),
+        "down20": _rate(down, total),
         "tp_rate": _rate(sum(row["trade_kind"] == "tp" for row in trades), count),
         "sl_rate": _rate(sum(row["trade_kind"] == "sl" for row in trades), count),
         "ev": sum(row["trade_ret"] for row in trades) / count if count else None,

@@ -275,9 +275,9 @@ async def read_signals(db, hour):
                 backfill=bool(row["backfill"]),
                 rank=None if rank is None else RankView(kind=kind, rank=rank),
                 outcome=_outcome(row),
-                trade=None if row.get("trade_kind") is None else TradeView(
-                    kind=row["trade_kind"], ret=row["trade_ret"]
-                ),
+                trade=None
+                if row.get("trade_kind") is None
+                else TradeView(kind=row["trade_kind"], ret=row["trade_ret"]),
                 cases=cases,
             )
         )

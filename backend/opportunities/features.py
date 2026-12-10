@@ -265,6 +265,7 @@ def _empty_frame():
         *EXTRA_FEATURES,
         "close",
         "high",
+        "low",
         "reference",
         "eligible",
         "already_moving",

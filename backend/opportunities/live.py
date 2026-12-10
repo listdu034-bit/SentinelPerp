@@ -308,7 +308,9 @@ async def fill_trades(db, now):
     pending = await db.fetch(PENDING_TRADES_SQL, now - hold - timedelta(hours=1))
     if not pending:
         return
-    hours, symbols = zip(*{(row["hour"], row["symbol"]) for row in pending}, strict=True)
+    hours, symbols = zip(
+        *{(row["hour"], row["symbol"]) for row in pending}, strict=True
+    )
     prices = await db.fetch(TRADE_PRICES_SQL, hours, symbols, hold)
     updates = await to_thread(
         _pack_trades,
