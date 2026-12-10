@@ -843,13 +843,16 @@ it('renders standard trade stats and verdicts', async () => {
   const { mock, client } = mountLibrary('/library?tab=consensus', {
     ...consensusReady, run: { ...consensusRun, prompt_version: 'consensus-v5' },
     conditions: [
-      { ...longCondition, verdict: '可交易', stats },
-      { ...shortCondition, verdict: '比随机好但仍亏', stats: { ...stats, ev: -0.0028 } },
+      { ...shortCondition, verdict: '可交易', unstable: false, stats },
+      { ...longCondition, verdict: '比随机好但仍亏', stats: { ...stats, ev: -0.0028 } },
       { ...opposedCondition, verdict: '不如随机 · 触发过多', stats: { ...stats, per_day: 45.2, too_many: true } },
     ],
   });
   try {
-    const pile = within(await screen.findByRole('article', { name: longCondition.name }));
+    const pile = within(await screen.findByRole('article', { name: shortCondition.name }));
+    expect(pile.getByText('可交易', { exact: true }).closest('.cc-badge-ok')?.textContent).toBe('✓可交易');
+    expect(screen.getAllByText('可交易', { exact: true }).map(label =>
+      label.closest('.cc-badge-ok')?.textContent)).toEqual(['✓可交易', '✓可交易']);
     expect(pile.getByText('触发 8.3 次/天')).toBeTruthy();
     expect(pile.getByText('标准交易（止盈 10% / 止损 5% / 48h）')).toBeTruthy();
     expect(pile.getByText('先止盈 25.0%')).toBeTruthy();
@@ -859,9 +862,9 @@ it('renders standard trade stats and verdicts', async () => {
     expect(pile.getByText('超额 −0.39%')).toBeTruthy();
     expect(pile.getByText('前半段 −0.25% · 后半段 +0.64%')).toBeTruthy();
     expect(pile.getByText(/24h 涨 20%/)).toBeTruthy();
-    const short = within(screen.getByRole('article', { name: shortCondition.name }));
-    expect(short.getByText('比随机好但仍亏').closest('.cc-badge-mixed')).toBeTruthy();
-    expect(short.getByText('随机做空 +0.67%')).toBeTruthy();
+    expect(pile.getByText('随机做空 +0.67%')).toBeTruthy();
+    const long = within(screen.getByRole('article', { name: longCondition.name }));
+    expect(long.getByText('比随机好但仍亏').closest('.cc-badge-mixed')).toBeTruthy();
     const frequent = within(screen.getByRole('article', { name: opposedCondition.name }));
     expect(frequent.getByText('⚠ 触发过多')).toBeTruthy();
     expect(frequent.getByText('不如随机 · 触发过多').closest('.cc-badge-muted')).toBeTruthy();

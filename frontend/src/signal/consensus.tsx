@@ -12,7 +12,7 @@ const INFO = '条件由 AI 从案例里提取；涨跌比例由系统在全部�
 const BRACKET_INFO = '条件由 AI 从案例里提取。系统用全部山寨合约的历史数据模拟标准交易，并与同方向的随机交易比较。历史结果可能偏乐观，启用后可查看实测。';
 const EMPTY = '还没有提取过共识条件。AI 会从案例里找出起涨前和从顶点回落 15% 时反复出现的特征，系统再模拟标准交易。';
 const DASH = '\u2014';
-const GLYPH = { up: '▲', down: '▼', mixed: '◆', none: '\u2013', muted: '', sample: '' } as const;
+const GLYPH = { ok: '✓', up: '▲', down: '▼', mixed: '◆', none: '\u2013', muted: '', sample: '' } as const;
 
 const SIDES = [
   { id: 'long', title: '起涨前', hint: '用来找做多机会 · 案例起涨前 24 小时' },
@@ -20,7 +20,7 @@ const SIDES = [
 ] as const;
 
 const LEGEND = [
-  { lean: 'up', name: '可交易', text: '超额至少 0.5 个百分点，期望为正，且通过分段检验' },
+  { lean: 'ok', name: '可交易', text: '超额至少 0.5 个百分点，期望为正，且通过分段检验' },
   { lean: 'mixed', name: '比随机好但仍亏', text: '超额至少 0.5 个百分点，但每笔期望不为正' },
   { lean: 'mixed', name: '前后不一致', text: '至少一段有 15 笔交易且期望不为正' },
   { lean: 'muted', name: '不如随机', text: '超额不足 0.5 个百分点' },
