@@ -504,7 +504,7 @@ def test_owned_frame_matches_assemble_and_drops_records():
     payload = [[_Record(row) for row in rows], modes]
     found = _assemble_owned(payload)
     assert payload == []
-    numeric = (*CONSENSUS_FEATURES, "close", "high")
+    numeric = (*CONSENSUS_FEATURES, "close", "high", "low")
     assert list(found.columns) == [*numeric, "eligible", "up20", "down20"]
     assert found.index.equals(expected.index)
     for name in (*numeric, "up20", "down20"):
