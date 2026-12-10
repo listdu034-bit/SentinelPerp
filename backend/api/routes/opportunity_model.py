@@ -203,12 +203,16 @@ async def symbol_detail(
     db: DB,
     kind: str = "up",
     hour: str | None = None,
+    future_hours: int = 24,
 ):
+    if future_hours not in (24, 48):
+        raise HTTPException(422, "future_hours must be 24 or 48")
     payload = await read_symbol(
         db,
         kind=parse_kind(kind),
         symbol=symbol,
         hour=parse_hour(hour),
+        future_hours=future_hours,
     )
     if payload is None:
         raise HTTPException(404, MISSING_SYMBOL)

@@ -118,7 +118,9 @@ class RankingDB:
         if "Already-moving symbols" in sql:
             return self.moving
         if "Symbol bars" in sql:
-            return self.bars
+            _, hour, future_hours = args
+            end = hour + timedelta(hours=future_hours)
+            return [bar for bar in self.bars if bar["hour"] <= end]
         if "Lookback mover lead" in sql:
             return self.lookback_movers
         if "Lookback top 10" in sql:
@@ -442,6 +444,36 @@ def test_unknown_symbol_is_404_and_a_bad_symbol_is_422():
     assert body["contributions"][0]["value"] == pytest.approx(0.46)
     assert body["bars"][0]["close"] == pytest.approx(1.5)
     assert body["movers"][0]["id"] == 3
+
+
+@pytest.mark.parametrize(
+    "param, expected",
+    [(None, 24), ("24", 24), ("48", 48), ("25", None), ("bad", None)],
+)
+def test_symbol_detail_parses_future_hours_and_limits_bars(param, expected):
+    db = RankingDB()
+    db.models = {"up": _model()}
+    db.symbol = {"rank": 1}
+    db.bars = [
+        {"hour": HOUR + timedelta(hours=offset), "close": 1.0}
+        for offset in (0, 24, 25, 48, 49)
+    ]
+    params = {} if param is None else {"future_hours": param}
+    response = _client(db, FakeRedis()).get(
+        f"/api/opportunity-model/symbols/{SOL}", params=params
+    )
+    calls = [args for sql, args in db.log if sql == BARS_SQL]
+    if expected is None:
+        assert response.status_code == 422
+        assert calls == []
+    else:
+        assert response.status_code == 200, response.text
+        assert calls == [(SOL, HOUR, expected)]
+        hours = [bar["hour"] for bar in response.json()["bars"]]
+        assert len(hours) == (2 if expected == 24 else 4)
+        assert hours[-1].startswith(
+            (HOUR + timedelta(hours=expected)).strftime("%Y-%m-%dT%H:%M:%S")
+        )
 
 
 def test_lookback_defaults_to_latest_minus_24h_and_keeps_pending():

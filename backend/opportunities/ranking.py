@@ -146,7 +146,7 @@ BARS_SQL = (
     "-- Symbol bars around the score hour\n"
     "SELECT hour, close, high, low FROM feature_hourly "
     "WHERE symbol = $1 AND hour >= $2::timestamptz - interval '47 hours' "
-    "AND hour <= $2::timestamptz + interval '24 hours' "
+    "AND hour <= $2::timestamptz + $3::integer * interval '1 hour' "
     "ORDER BY hour"
 )
 SYMBOL_MOVERS_SQL = (
@@ -572,7 +572,7 @@ async def read_ranking(db, *, kind, hour, limit, now):
     return payload, latest
 
 
-async def read_symbol(db, *, kind, symbol, hour):
+async def read_symbol(db, *, kind, symbol, hour, future_hours=24):
     """None when that symbol has no prediction for the active model at hour."""
     async with _Read(db) as read:
         model_row = await _active(read, kind)
@@ -601,7 +601,7 @@ async def read_symbol(db, *, kind, symbol, hour):
         )
         if row is None:
             return None
-        bars = await read.many(BARS_SQL, symbol, chosen)
+        bars = await read.many(BARS_SQL, symbol, chosen, future_hours)
         movers = await read.many(SYMBOL_MOVERS_SQL, symbol, chosen)
     rank = _int(_get(row, "rank"))
     filled = _time(_get(row, "filled_at"))
