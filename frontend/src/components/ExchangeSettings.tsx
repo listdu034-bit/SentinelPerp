@@ -8,6 +8,7 @@ import {
   EXCHANGES_QUERY, envLabel, exchangeAccountQuery, exchangePath, useExchanges,
   type ExchangeConnection, type ExchangeKeyStatus,
 } from '../signal/exchanges';
+import { botQuery } from '../signal/trading';
 import '../signal/signal.css';
 import '../signal/exchangeSettings.css';
 
@@ -40,6 +41,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
           : connection
       ));
       client.removeQueries({ queryKey: exchangeAccountQuery(exchange.id, env), exact: true });
+      if (exchange.id === 'okx' && env === 'demo') await client.invalidateQueries({ queryKey: botQuery });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {

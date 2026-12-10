@@ -13,20 +13,20 @@ export default function DemoBotSettings({ configured }: { configured: boolean })
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  async function save(enabled: boolean, stop = false) {
-    if (!stop && !form.current?.reportValidity()) return;
+  async function save(enabled: boolean, action: 'toggle' | 'parameters' | 'stop') {
+    if (!data || (action === 'parameters' && !form.current?.reportValidity())) return;
     setBusy(true);
     setError('');
     try {
-      if (stop) {
+      if (action === 'stop') {
         await authHttp.post(`${botPath}/stop`, null, { params: botParams });
       } else {
-        const fields = new FormData(form.current!);
+        const fields = action === 'parameters' ? new FormData(form.current!) : null;
         await authHttp.put(botPath, {
           enabled,
-          pct: Number(fields.get('pct')) / 100,
-          max_positions: Number(fields.get('max_positions')),
-          daily_loss_pct: Number(fields.get('daily_loss_pct')) / 100,
+          pct: fields ? Number(fields.get('pct')) / 100 : data.pct,
+          max_positions: fields ? Number(fields.get('max_positions')) : data.max_positions,
+          daily_loss_pct: fields ? Number(fields.get('daily_loss_pct')) / 100 : data.daily_loss_pct,
         }, { params: botParams });
       }
       await client.invalidateQueries({ queryKey: botQuery });
@@ -44,7 +44,7 @@ export default function DemoBotSettings({ configured }: { configured: boolean })
     {data && <>
       <form className="exchange-key-form" ref={form} onSubmit={event => {
         event.preventDefault();
-        void save(data.enabled);
+        void save(data.enabled, 'parameters');
       }}>
         <div className="exchange-bot-fields" key={`${data.pct}:${data.max_positions}:${data.daily_loss_pct}`}>
           <label>每笔占可用 USDT %
@@ -59,16 +59,16 @@ export default function DemoBotSettings({ configured }: { configured: boolean })
         </div>
         <div className="exchange-bot-actions">
           <Popconfirm title="将按已启用的共识条件在模拟盘自动下单"
-            okText="开启" cancelText="取消" onConfirm={() => save(true)} disabled={data.enabled || busy || !configured}>
+            okText="开启" cancelText="取消" onConfirm={() => save(true, 'toggle')} disabled={data.enabled || busy || !configured}>
             <button className="sg-button" type="button" role="switch" aria-label="自动交易"
               aria-checked={data.enabled} disabled={busy || (!configured && !data.enabled)}
-              onClick={() => { if (data.enabled) void save(false); }}>
+              onClick={() => { if (data.enabled) void save(false, 'toggle'); }}>
               {data.enabled ? '已开启' : '已关闭'}
             </button>
           </Popconfirm>
           <button className="sg-button" type="submit" disabled={busy}>保存参数</button>
           <button className="sg-button exchange-bot-stop" type="button" disabled={busy}
-            onClick={() => void save(false, true)}>全部停止</button>
+            onClick={() => void save(false, 'stop')}>全部停止</button>
         </div>
       </form>
       <p className="sg-muted exchange-bot-status">
