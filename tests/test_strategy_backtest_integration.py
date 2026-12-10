@@ -49,7 +49,8 @@ async def test_minute_entry_query_respects_symbol_finality_and_bounds(db):
     target = START + ENTRY_DELAY
     await db.executemany(
         "INSERT INTO market_features_1m "
-        "(time, symbol, is_final, price_close) VALUES ($1, $2, $3, $4)",
+        "(time, symbol, is_final, price_close, coverage, quality, "
+        "age_seconds, source_flags) VALUES ($1, $2, $3, $4, 1, 1, 0, 0)",
         [
             (target - MINUTE, "AAA", True, 90),
             (target, "AAA", False, 97),
