@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from backend.exchange.contracts import ExchangeError, ExchangeUnavailable
 from backend.exchange.okx_keys import OkxEnv, OkxKeys
 
 _signed_request = ContextVar("okx_signed_request", default=False)
@@ -34,15 +35,18 @@ for _logger in (
     logging.getLogger(_logger).addFilter(_SignedRequestFilter())
 
 
-class OkxError(Exception):
+class OkxError(ExchangeError):
     def __init__(self, code: str, msg: str):
         self.code = code
         self.msg = msg
-        self.auth_error = code in _AUTH_CODES
-        super().__init__(f"OKX 拒绝了这个密钥：{msg}" if self.auth_error else msg)
+        auth_error = code in _AUTH_CODES
+        super().__init__(
+            f"OKX 拒绝了这个密钥：{msg}" if auth_error else msg,
+            auth_error=auth_error,
+        )
 
 
-class OkxUnavailable(Exception):
+class OkxUnavailable(ExchangeUnavailable):
     pass
 
 

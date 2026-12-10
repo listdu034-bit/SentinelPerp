@@ -1,7 +1,7 @@
-"""Authenticated, read-only access to the OKX demo account."""
+"""Authenticated exchange connections and read-only account snapshots."""
 
 import asyncio
-import math
+from collections import defaultdict
 from datetime import UTC, datetime
 from time import monotonic
 
@@ -10,10 +10,20 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from backend.api.auth import current_user
-from backend.exchange.okx_client import OkxClient, OkxError, OkxUnavailable
-from backend.exchange.okx_keys import OkxEnv, OkxKeys, OkxKeyStore, SavedOkxKeys
+from backend.exchange.contracts import (
+    ExchangeClient,
+    ExchangeError,
+    ExchangeUnavailable,
+)
+from backend.exchange.key_store import (
+    Credentials,
+    ExchangeKeyStore,
+    SavedExchangeKeys,
+    credentials_json,
+)
+from backend.exchange.registry import EXCHANGES, ExchangeAdapter
 
-router = APIRouter(prefix="/exchange/okx", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
 _LIVE_DISABLED = "实盘密钥在后续步骤开放"
 _EMPTY_STATUS = {
     "configured": False,
@@ -27,162 +37,117 @@ _EMPTY_STATUS = {
 
 class _AccountCache:
     def __init__(self):
-        self.lock = asyncio.Lock()
-        self.entries: dict[OkxEnv, tuple[float, dict]] = {}
+        self.locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.entries: dict[tuple[str, str], tuple[float, dict]] = {}
 
 
 def _cache(request: Request) -> _AccountCache:
     state = request.app.state
-    if not hasattr(state, "okx_account_cache"):
-        state.okx_account_cache = _AccountCache()
-    return state.okx_account_cache
+    if not hasattr(state, "exchange_account_cache"):
+        state.exchange_account_cache = _AccountCache()
+    return state.exchange_account_cache
 
 
-def _env(value: str) -> OkxEnv:
-    if value == "demo" or value == "live":
-        return value
-    raise HTTPException(422, "请选择模拟盘或实盘")
+def _connection(exchange: str, env: str) -> ExchangeAdapter:
+    adapter = EXCHANGES.get(exchange)
+    if adapter is None:
+        raise HTTPException(404, "不支持这个交易所")
+    if not adapter.supported:
+        raise HTTPException(400, f"暂未支持 {adapter.name}")
+    if env not in adapter.envs:
+        raise HTTPException(422, "请选择有效的交易环境")
+    return adapter
 
 
-def _store(request: Request) -> OkxKeyStore:
-    return OkxKeyStore(request.app.state.settings.ai_store())
+def _store(request: Request) -> ExchangeKeyStore:
+    return ExchangeKeyStore(request.app.state.settings.ai_store())
 
 
-def _client(request: Request, keys: OkxKeys, env: OkxEnv) -> OkxClient:
-    return OkxClient(request.app.state.settings.okx_rest_url, keys, env)
+def _client(
+    request: Request, adapter: ExchangeAdapter, keys: Credentials, env: str
+) -> ExchangeClient:
+    assert adapter.factory is not None
+    return adapter.factory(request.app.state.settings, keys, env)
 
 
-@router.get("/keys")
-async def key_status(request: Request, response: Response):
+@router.get("")
+async def list_exchanges(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     store = _store(request)
-    demo, live = store.load("demo"), store.load("live")
-    return {
-        "demo": demo.status() if demo else _EMPTY_STATUS,
-        "live": live.status() if live else _EMPTY_STATUS,
-    }
+    exchanges = []
+    for adapter in EXCHANGES.values():
+        statuses = {}
+        for env in adapter.envs:
+            record = store.load(adapter.id, env) if adapter.supported else None
+            statuses[env] = (
+                record.status(adapter.fields[0].id) if record else _EMPTY_STATUS
+            )
+        exchanges.append(
+            {
+                "id": adapter.id,
+                "name": adapter.name,
+                "supported": adapter.supported,
+                "envs": adapter.envs,
+                "fields": adapter.fields,
+                "status": statuses,
+            }
+        )
+    return exchanges
 
 
-@router.put("/keys/{env}")
-async def save_keys(env: str, request: Request, response: Response):
-    slot = _env(env)
-    if slot == "live":
+@router.put("/{exchange}/keys/{env}")
+async def save_keys(exchange: str, env: str, request: Request, response: Response):
+    adapter = _connection(exchange, env)
+    if env == "live":
         raise HTTPException(403, _LIVE_DISABLED)
     try:
-        keys = OkxKeys.model_validate_json(await request.body())
+        keys = credentials_json.validate_json(await request.body())
     except ValidationError:
-        raise HTTPException(
-            422, "请填写 API Key、Secret Key 和 Passphrase，每项 1–128 个字符"
-        ) from None
+        raise HTTPException(422, "请填写密钥表单，每项 1–128 个字符") from None
+    if keys.keys() != {field.id for field in adapter.fields}:
+        raise HTTPException(422, "请填写交易所要求的所有密钥字段")
 
     try:
-        config = await _client(request, keys, slot).account_config()
-    except OkxError as exc:
+        config = await _client(request, adapter, keys, env).account_config()
+    except ExchangeError as exc:
         raise HTTPException(400 if exc.auth_error else 502, str(exc)) from None
-    except OkxUnavailable as exc:
+    except ExchangeUnavailable as exc:
         raise HTTPException(502, str(exc)) from None
 
-    perm = _string(config.get("perm"))
+    perm = config["perm"]
     if perm and "withdraw" in perm.lower():
         raise HTTPException(
             400, "这个密钥带提现权限，不能保存。请重新创建只有读取和交易权限的密钥。"
         )
-    record = SavedOkxKeys(
+    record = SavedExchangeKeys(
         keys=keys,
         perm=perm,
-        ip=_string(config.get("ip")),
-        label=_string(config.get("label")),
-        uid=_string(config.get("uid")),
+        ip=config["ip"],
+        label=config["label"],
+        uid=config["uid"],
         saved_at=datetime.now(UTC),
     )
     cache = _cache(request)
-    async with cache.lock:
-        _store(request).save(slot, record)
+    slot = (exchange, env)
+    async with cache.locks[slot]:
+        _store(request).save(exchange, env, record)
         cache.entries.pop(slot, None)
     response.headers["Cache-Control"] = "no-store"
-    return record.status()
+    return record.status(adapter.fields[0].id)
 
 
-@router.delete("/keys/{env}", status_code=204)
-async def delete_keys(env: str, request: Request):
-    slot = _env(env)
+@router.delete("/{exchange}/keys/{env}", status_code=204)
+async def delete_keys(exchange: str, env: str, request: Request):
+    _connection(exchange, env)
     cache = _cache(request)
-    async with cache.lock:
-        _store(request).delete(slot)
+    slot = (exchange, env)
+    async with cache.locks[slot]:
+        _store(request).delete(exchange, env)
         cache.entries.pop(slot, None)
     return Response(status_code=204)
 
 
-def _string(value) -> str | None:
-    return (value.strip() or None) if isinstance(value, str) else None
-
-
-def _number(value) -> float | None:
-    try:
-        number = float(value)
-    except (ValueError, TypeError, OverflowError):
-        return None
-    return number if math.isfinite(number) else None
-
-
-def _fields(row, *, strings, numbers):
-    return {
-        **{key: _string(row.get(source)) for key, source in strings.items()},
-        **{key: _number(row.get(source)) for key, source in numbers.items()},
-    }
-
-
-def _position(row):
-    position = _fields(
-        row,
-        strings={"inst_id": "instId", "side": "posSide", "margin_mode": "mgnMode"},
-        numbers={
-            "size": "pos",
-            "notional_usd": "notionalUsd",
-            "avg_px": "avgPx",
-            "mark_px": "markPx",
-            "upl": "upl",
-            "upl_ratio": "uplRatio",
-            "lever": "lever",
-            "liq_px": "liqPx",
-        },
-    )
-    size = position["size"]
-    if size is not None:
-        position["size"] = abs(size)
-        if position["side"] == "net" and size != 0:
-            position["side"] = "long" if size > 0 else "short"
-    return position
-
-
-def _order(row):
-    return _fields(
-        row,
-        strings={
-            "inst_id": "instId",
-            "side": "side",
-            "pos_side": "posSide",
-            "ord_type": "ordType",
-            "state": "state",
-        },
-        numbers={"px": "px", "sz": "sz", "filled": "accFillSz", "created_at": "cTime"},
-    )
-
-
-def _fill(row):
-    return _fields(
-        row,
-        strings={
-            "inst_id": "instId",
-            "side": "side",
-            "pos_side": "posSide",
-            "fee_ccy": "feeCcy",
-        },
-        numbers={"px": "fillPx", "sz": "fillSz", "fee": "fee", "ts": "ts"},
-    )
-
-
-async def _read_account(client: OkxClient, env: OkxEnv):
+async def _read_account(client: ExchangeClient, env: str):
     reads = {
         "账户配置": client.account_config(),
         "余额": client.balance(),
@@ -192,63 +157,50 @@ async def _read_account(client: OkxClient, env: OkxEnv):
     }
     results = await asyncio.gather(*reads.values(), return_exceptions=True)
     for part, result in zip(reads, results):
-        if isinstance(result, (OkxError, OkxUnavailable)):
+        if isinstance(result, (ExchangeError, ExchangeUnavailable)):
             raise HTTPException(502, f"{part}读取失败：{result}")
         if isinstance(result, BaseException):
             raise result
 
     config, balance, positions, orders, fills = results
-    uid = _string(config.get("uid"))
-    details = balance.get("details")
-    usdt = (
-        next(
-            (
-                row
-                for row in details
-                if isinstance(row, dict) and row.get("ccy") == "USDT"
-            ),
-            {},
-        )
-        if isinstance(details, list)
-        else {}
-    )
+    uid = config["uid"]
     return {
         "env": env,
         "fetched_at": datetime.now(UTC).isoformat(),
         "config": {
             "uid_tail": uid[-4:] if uid else None,
-            "acct_lv": _string(config.get("acctLv")),
-            "pos_mode": _string(config.get("posMode")),
+            "acct_lv": config["acct_lv"],
+            "pos_mode": config["pos_mode"],
         },
-        "balance": {
-            "total_eq": _number(balance.get("totalEq")),
-            "avail_usdt": _number(usdt.get("availBal")),
-            "upl": _number(balance.get("upl")),
-        },
-        "positions": [_position(row) for row in positions],
-        "orders": [_order(row) for row in orders],
-        "fills": [_fill(row) for row in fills],
+        "balance": balance,
+        "positions": positions,
+        "orders": orders,
+        "fills": fills,
     }
 
 
-@router.get("/account")
-async def account(request: Request, response: Response, env: str = "demo"):
-    slot = _env(env)
-    if slot == "live":
+@router.get("/{exchange}/account")
+async def account(
+    exchange: str, request: Request, response: Response, env: str = "demo"
+):
+    adapter = _connection(exchange, env)
+    if env == "live":
         raise HTTPException(403, _LIVE_DISABLED)
     cache = _cache(request)
-    async with cache.lock:
+    slot = (exchange, env)
+    async with cache.locks[slot]:
         cached = cache.entries.get(slot)
         response.headers["Cache-Control"] = "no-store"
         if cached and monotonic() < cached[0]:
             return cached[1]
-        record = _store(request).load(slot)
+        record = _store(request).load(exchange, env)
         if record is None:
+            detail = "还没有保存模拟盘密钥" if env == "demo" else "还没有保存密钥"
             return JSONResponse(
-                {"detail": "还没有保存模拟盘密钥"},
+                {"detail": detail},
                 status_code=404,
                 headers={"Cache-Control": "no-store"},
             )
-        data = await _read_account(_client(request, record.keys, slot), slot)
+        data = await _read_account(_client(request, adapter, record.keys, env), env)
         cache.entries[slot] = (monotonic() + 10, data)
         return data

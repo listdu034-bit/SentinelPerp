@@ -2,6 +2,7 @@
 
 import ast
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,10 +17,14 @@ from backend.api.routes import exchange
 from backend.config.key_store import AIConfig, KeyStore
 from backend.config.settings import Settings
 from backend.exchange import okx_client
+from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
+from backend.exchange.okx_adapter import OkxAdapter
 from backend.exchange.okx_client import OkxClient
-from backend.exchange.okx_keys import OkxKeys, OkxKeyStore, SavedOkxKeys
+from backend.exchange.okx_keys import OkxKeys
+from backend.exchange.registry import EXCHANGES
 
-ROOT = "/api/exchange/okx"
+EXCHANGES_URL = "/api/exchanges"
+ROOT = f"{EXCHANGES_URL}/okx"
 KEYS = {
     "api_key": "fixture-api-key-1234",
     "secret_key": "fixture-signing-secret",
@@ -68,26 +73,38 @@ async def test_signing(env, monkeypatch, caplog):
     assert "instType" not in caplog.text
 
 
-def test_client_exposes_only_read_methods():
-    path = Path(okx_client.__file__)
-    tree = ast.parse(path.read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            assert node.func.attr not in {"post", "put", "delete", "request", "send"}
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            endpoint = node.value.split("?", 1)[0]
-            if endpoint == ORDERS:
-                continue
-            assert not endpoint.startswith(
-                (
-                    "/api/v5/trade/order",
-                    "/api/v5/trade/batch",
-                    "/api/v5/trade/cancel",
-                    "/api/v5/trade/amend",
-                    "/api/v5/asset/withdrawal",
-                    "/api/v5/asset/transfer",
+def test_exchange_adapters_are_get_only():
+    directory = Path(okx_client.__file__).parent
+    modules = sorted(directory.rglob("*.py"))
+    assert modules
+    for path in modules:
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                assert node.func.attr not in {
+                    "post",
+                    "put",
+                    "delete",
+                    "request",
+                    "send",
+                }
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                endpoint = node.value.split("?", 1)[0]
+                if endpoint == ORDERS:
+                    continue
+                assert not endpoint.startswith(
+                    (
+                        "/api/v5/trade/order",
+                        "/api/v5/trade/batch",
+                        "/api/v5/trade/cancel",
+                        "/api/v5/trade/amend",
+                        "/api/v5/asset/withdrawal",
+                        "/api/v5/asset/transfer",
+                    )
                 )
-            )
+
+
+def test_client_exposes_only_read_methods():
     assert {name for name in vars(OkxClient) if not name.startswith("_")} == {
         "account_config",
         "balance",
@@ -101,34 +118,42 @@ def test_key_store_shares_ai_cipher(tmp_path):
     ai = KeyStore(tmp_path)
     ai_config = AIConfig(api_key="fixture-ai-key", model="test-model")
     ai.save(ai_config)
-    store = OkxKeyStore(ai)
-    record = SavedOkxKeys(
-        keys=OkxKeys(**{key: f" {value} " for key, value in KEYS.items()}),
+    store = ExchangeKeyStore(ai)
+    record = SavedExchangeKeys(
+        keys={key: f" {value} " for key, value in KEYS.items()},
         perm="read,trade",
         uid="987654321",
         ip="162.35.36.135",
         saved_at=NOW,
     )
-    store.save("demo", record)
-    path = tmp_path / "okx_demo.enc"
+    store.save("okx", "demo", record)
+    store.save("bybit", "demo", record)
+    store.save("okx", "live", record)
+    path = tmp_path / "exchange_okx_demo.enc"
     assert path.stat().st_mode & 0o777 == 0o600
-    assert store.load("demo") == record
-    assert store.load("live") is None
+    assert store.load("okx", "demo") == record
+    assert store.load("okx", "live") == record
+    assert store.load("bybit", "demo") == record
+    assert store.load("bitget", "demo") is None
     assert ai.load() == ai_config
     encrypted = path.read_bytes()
-    assert SavedOkxKeys.model_validate_json(ai._cipher().decrypt(encrypted)) == record
+    assert (
+        SavedExchangeKeys.model_validate_json(ai._cipher().decrypt(encrypted)) == record
+    )
     for name, secret in KEYS.items():
-        assert getattr(record.keys, name).get_secret_value() == secret
+        assert record.keys[name].get_secret_value() == secret
         assert secret not in repr(record)
         assert secret.encode() not in encrypted
-        assert secret not in str(record.status())
-    assert record.status()["masked_api_key"] == "••••1234"
+        assert secret not in str(record.status("api_key"))
+    assert record.status("api_key")["masked_api_key"] == "••••1234"
     with pytest.raises(ValidationError) as exc:
         OkxKeys(**{**KEYS, "secret_key": KEYS["secret_key"] * 10})
     assert KEYS["secret_key"] not in repr(exc.value)
-    store.delete("demo")
-    store.delete("demo")
-    assert store.load("demo") is None
+    store.delete("okx", "demo")
+    store.delete("okx", "demo")
+    assert store.load("okx", "demo") is None
+    assert store.load("okx", "live") == record
+    assert store.load("bybit", "demo") == record
 
 
 @pytest.fixture
@@ -142,12 +167,16 @@ def api(tmp_path, monkeypatch):
     app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
 
     def connect(handler):
-        monkeypatch.setattr(
-            exchange,
-            "_client",
-            lambda request, keys, env: OkxClient(
-                settings.okx_rest_url, keys, env, transport=httpx.MockTransport(handler)
-            ),
+        def factory(settings, keys, env):
+            return OkxAdapter(
+                settings.okx_rest_url,
+                OkxKeys(**keys),
+                env,
+                transport=httpx.MockTransport(handler),
+            )
+
+        monkeypatch.setitem(
+            EXCHANGES, "okx", replace(EXCHANGES["okx"], factory=factory)
         )
         return TestClient(app)
 
@@ -171,6 +200,113 @@ def test_key_guards_and_missing_account(api):
     assert missing.status_code == 404
     assert missing.json() == {"detail": "还没有保存模拟盘密钥"}
     assert client.delete(f"{ROOT}/keys/live").status_code == 204
+
+
+def test_exchange_list_and_unavailable_adapters(api):
+    def unexpected(request):
+        pytest.fail(f"Unexpected mock OKX call: {request.url.path}")
+
+    client = api(unexpected)
+    response = client.get(EXCHANGES_URL)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    listed = response.json()
+    assert [(row["id"], row["name"], row["supported"]) for row in listed] == [
+        ("okx", "OKX", True),
+        ("binance", "Binance", False),
+        ("bybit", "Bybit", False),
+        ("bitget", "Bitget", False),
+    ]
+    assert [field["id"] for field in listed[0]["fields"]] == [
+        "api_key",
+        "secret_key",
+        "passphrase",
+    ]
+    assert [field["id"] for field in listed[1]["fields"]] == ["api_key", "secret_key"]
+    for row in listed:
+        assert row["envs"] == ["demo", "live"]
+        assert set(row["status"]) == set(row["envs"])
+        assert not any(slot["configured"] for slot in row["status"].values())
+    for exchange_id, status, message in (
+        ("unknown", 404, "不支持这个交易所"),
+        ("binance", 400, "暂未支持 Binance"),
+    ):
+        root = f"{EXCHANGES_URL}/{exchange_id}"
+        for result in (
+            client.put(f"{root}/keys/demo", json=KEYS),
+            client.delete(f"{root}/keys/demo"),
+            client.get(f"{root}/account"),
+        ):
+            assert result.status_code == status
+            assert result.json()["error"]["message"] == message
+
+
+def test_registered_adapter_uses_same_routes_and_separate_cache(api, monkeypatch):
+    class FakeAdapter:
+        def __init__(self, env):
+            self.env = env
+
+        async def account_config(self):
+            return {
+                "uid": None,
+                "acct_lv": None,
+                "pos_mode": None,
+                "perm": "read",
+                "ip": None,
+                "label": None,
+            }
+
+        async def balance(self):
+            calls.append(self.env)
+            return {
+                "total_eq": 125.0 if self.env == "demo" else 250.0,
+                "avail_usdt": 100.0,
+                "upl": None,
+            }
+
+        async def positions(self):
+            return []
+
+        async def pending_orders(self):
+            return []
+
+        async def fills(self, days=7):
+            return []
+
+    def okx_response(request):
+        data = [{"totalEq": "10"}] if request.url.path == BALANCE else []
+        if request.url.path == CONFIG:
+            data = [{"perm": "read"}]
+        return httpx.Response(200, json={"code": "0", "data": data})
+
+    calls = []
+    client = api(okx_response)
+    monkeypatch.setitem(
+        EXCHANGES,
+        "bybit",
+        replace(
+            EXCHANGES["bybit"],
+            envs=("demo", "testnet"),
+            factory=lambda settings, keys, env: FakeAdapter(env),
+        ),
+    )
+    alternative = f"{EXCHANGES_URL}/bybit"
+    assert client.put(f"{ROOT}/keys/demo", json=KEYS).status_code == 200
+    assert client.put(f"{alternative}/keys/demo", json=KEYS).status_code == 422
+    keys = {name: KEYS[name] for name in ("api_key", "secret_key")}
+    for env in ("demo", "testnet"):
+        assert client.put(f"{alternative}/keys/{env}", json=keys).status_code == 200
+
+    for root, env, expected in (
+        (ROOT, "demo", 10.0),
+        (alternative, "demo", 125.0),
+        (alternative, "testnet", 250.0),
+        (alternative, "demo", 125.0),
+    ):
+        result = client.get(f"{root}/account", params={"env": env})
+        assert result.status_code == 200
+        assert result.json()["balance"]["total_eq"] == expected
+    assert calls == ["demo", "testnet"]
 
 
 @pytest.mark.parametrize(
@@ -204,7 +340,7 @@ def test_failed_validation_leaves_slot_empty(api, failure, status, message):
     assert response.status_code == status
     assert message in response.json()["error"]["message"]
     assert all(secret not in response.text for secret in KEYS.values())
-    assert not client.get(f"{ROOT}/keys").json()["demo"]["configured"]
+    assert not client.get(EXCHANGES_URL).json()[0]["status"]["demo"]["configured"]
 
 
 def test_account_mapping_cache_failure_and_delete(api, monkeypatch):
@@ -292,9 +428,9 @@ def test_account_mapping_cache_failure_and_delete(api, monkeypatch):
     assert saved.json()["masked_api_key"] == "••••1234"
     assert saved.json()["ip_bound"] is False
     assert saved.json()["label"] == "fixture ••••"
-    status = client.get(f"{ROOT}/keys")
-    assert status.json()["demo"] == saved.json()
-    assert not status.json()["live"]["configured"]
+    status = client.get(EXCHANGES_URL)
+    assert status.json()[0]["status"]["demo"] == saved.json()
+    assert not status.json()[0]["status"]["live"]["configured"]
     assert calls == [CONFIG]
     calls.clear()
     response = client.get(f"{ROOT}/account")
