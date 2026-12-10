@@ -39,6 +39,7 @@ FEATURE_NAMES = (
     "dist_low72",
     "log_vol24",
 )
+EXTRA_FEATURES = ("dd_high24", "dd_high72")
 HISTORY = timedelta(hours=168)
 BTC_SYMBOL = "BTC-USDT-SWAP"
 ALREADY_MOVING_RETURN = 0.20
@@ -240,10 +241,13 @@ def _raw_features(panels, btc_symbol):
     raw["ls_chg24"] = _change(ls, 24)
     raw["tls_chg24"] = _change(tls, 24)
     high24 = panels["high"].rolling(24, min_periods=24).max()
+    high72 = panels["high"].rolling(72, min_periods=72).max()
     low24 = panels["low"].rolling(24, min_periods=24).min()
     low72 = panels["low"].rolling(72, min_periods=72).min()
     raw["range24"] = _finite(_ratio(high24, low24.where(low24 > 0)) - 1)
     raw["dist_low72"] = _finite(_ratio(close, low72.where(low72 > 0)) - 1)
+    for name, high in zip(EXTRA_FEATURES, (high24, high72), strict=True):
+        raw[name] = (_ratio(panels["close"], high.where(high > 0)) - 1).clip(upper=0)
     total = volume.rolling(24, min_periods=24).sum()
     logged = pd.DataFrame(
         np.log10(total.where(total > 0).to_numpy(dtype=float)),
@@ -258,7 +262,9 @@ def _empty_frame():
     names = ["hour", "symbol"]
     columns = [
         *FEATURE_NAMES,
+        *EXTRA_FEATURES,
         "close",
+        "high",
         "reference",
         "eligible",
         "already_moving",
@@ -293,7 +299,8 @@ def build(rows, modes, *, btc_symbol=BTC_SYMBOL):
         return _empty_frame()
     raw, _filled = _raw_features(panels, btc_symbol)
     frame = _long(
-        {name: raw[name] for name in FEATURE_NAMES} | {"close": panels["close"]},
+        {name: raw[name] for name in (*FEATURE_NAMES, *EXTRA_FEATURES)}
+        | {"close": panels["close"], "high": panels["high"]},
         panels["present"],
     )
     frame["reference"] = _reference_flags(frame.index, modes)

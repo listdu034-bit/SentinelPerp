@@ -9,6 +9,7 @@ import pytest
 from backend.opportunities.features import (
     ALREADY_MOVING_RETURN,
     BTC_SYMBOL,
+    EXTRA_FEATURES,
     FEATURE_NAMES,
     build,
 )
@@ -51,6 +52,26 @@ def _flat(symbol, count, **values):
 
 def _at(frame, hour, symbol):
     return frame.loc[(pd.Timestamp(hour), symbol)]
+
+
+def test_drawdowns_use_complete_trailing_highs_without_changing_model_features():
+    symbol = "SOL-USDT-SWAP"
+    hours = _hours(75)
+    rows = [_row(hour, symbol, high=100) for hour in hours]
+    rows[2]["high"] = None
+    rows[3]["high"] = 200
+    rows[73]["high"] = 125
+    rows[74]["high"] = 400
+    frame = build(rows, [])
+    assert np.isnan(_at(frame, hours[23], symbol)["dd_high24"])
+    assert _at(frame, hours[26], symbol)["dd_high24"] == pytest.approx(-0.5)
+    assert np.isnan(_at(frame, hours[73], symbol)["dd_high72"])
+    assert _at(frame, hours[73], symbol)["dd_high24"] == pytest.approx(-0.2)
+    assert _at(frame, hours[74], symbol)["dd_high72"] == pytest.approx(-0.75)
+    assert not set(EXTRA_FEATURES).intersection(FEATURE_NAMES)
+    assert [name for name in frame if name.startswith("rank_")] == [
+        f"rank_{name}" for name in FEATURE_NAMES
+    ]
 
 
 def test_each_definition_on_a_flat_panel_and_a_step():
@@ -356,7 +377,9 @@ def test_build_keeps_column_order_index_order_and_nans():
     frame = build(rows, modes)
     assert list(frame.columns) == [
         *FEATURE_NAMES,
+        *EXTRA_FEATURES,
         "close",
+        "high",
         "reference",
         "eligible",
         "already_moving",
