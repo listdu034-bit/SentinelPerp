@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 from pydantic import ValidationError
 
 from backend.api.auth import current_user
@@ -158,10 +159,14 @@ def test_key_store_shares_ai_cipher(tmp_path):
 
 @pytest.fixture
 def api(tmp_path, monkeypatch):
+    collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+    if collector is not None:
+        REGISTRY.unregister(collector)
     settings = Settings(
         _env_file=None,
         ai_settings_dir=str(tmp_path),
         okx_rest_url="https://okx.invalid",
+        m2_scheduler_enabled=False,
     )
     app = create_app(settings)
     app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
@@ -180,7 +185,10 @@ def api(tmp_path, monkeypatch):
         )
         return TestClient(app)
 
-    return connect
+    yield connect
+    collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+    if collector is not None:
+        REGISTRY.unregister(collector)
 
 
 def test_key_guards_and_missing_account(api):
