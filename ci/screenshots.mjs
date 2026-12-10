@@ -255,28 +255,33 @@ const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
   },
 }));
 const consensusBase = { up20: 0.024, down20: 0.034, hours: 104832, from: '2026-11-05T00:00:00Z', to: '2026-12-08T00:00:00Z', symbols: 286 };
-const consensusStats = (n, symbols, up20, down20) => ({ n, symbols, up20, down20, first: { n: Math.floor(n / 2), up20, down20 }, second: { n: Math.ceil(n / 2), up20, down20 } });
-const signalRate = (n, up20, down20) => ({ n, up20, down20 });
+const consensusStats = (n, symbols, up20, down20, ev, base_ev, too_many = false) => ({
+  n, symbols, up20, down20, ev, base_ev, excess: ev - base_ev, too_many, per_day: n / 33,
+  tp_rate: 0.26, sl_rate: 0.47, time_rate: 0.27,
+  first: { n: Math.floor(n / 2), ev: ev - 0.0036 }, second: { n: Math.ceil(n / 2), ev: ev + 0.0036 },
+});
+const signalRate = (n, up20, down20, ev = 0.0028, tp_rate = 0.26) => ({ n, up20, down20, ev, tp_rate, sl_rate: 0.47 });
 const signalClause = (feature, op, value, actual) => ({ feature, op, value, actual });
 const consensusSignalRow = changes => ({
   symbol: 'WOO-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000001', name: '持仓暴增', side: 'long',
-  enabled: true, enabled_at_scan: true, verdict: '偏多', agrees: true, history: signalRate(275, 0.065, 0.036), live: signalRate(14, 0.214, 0.071),
+  enabled: true, enabled_at_scan: true, verdict: '可交易', agrees: true, history: signalRate(275, 0.065, 0.036), live: signalRate(14, 0.214, 0.071),
   clauses: [signalClause('oi6', '>=', 0.2, 0.27)], streak_hours: 1, episode_start: true, backfill: false,
-  rank: { kind: 'up', rank: 5 }, outcome: null, cases: [{ id: 'dd000000-0000-4000-8000-000000000001', symbol: 'LAB-USDT-SWAP' }],
+  rank: { kind: 'up', rank: 5 }, outcome: null, trade: null, cases: [{ id: 'dd000000-0000-4000-8000-000000000001', symbol: 'LAB-USDT-SWAP' }],
   ...changes,
 });
 const consensusSignalsBody = {
   hour: oppHour, prev_hour: oppOld, next_hour: null, scanned: true,
-  run: { id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-11-08T07:40:00Z', prompt_version: 'consensus-v4' },
+  run: { id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-11-08T07:40:00Z', prompt_version: 'consensus-v5' },
   base: { up20: 0.024, down20: 0.034 }, enabled_count: 5, condition_count: 6,
   signals: [
-    consensusSignalRow({}),
+    consensusSignalRow({ trade: { kind: 'tp', ret: 0.097 } }),
     consensusSignalRow({ symbol: 'LAB-USDT-SWAP', episode_start: false, streak_hours: 5, live: signalRate(4, 0.5, 0) }),
     consensusSignalRow({
       symbol: 'S1-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000002', name: '冲高回落', side: 'short',
       clauses: [signalClause('dd_high24', '<=', -0.1, -0.15), signalClause('oi6', '<=', -0.1, -0.12)],
-      episode_start: false, streak_hours: 2, backfill: true,
-      rank: { kind: 'move', rank: 12 }, outcome: { max_up: 0.05, max_down: -0.22, up20: false, down20: true },
+      backfill: true, verdict: '比随机好但仍亏', agrees: false,
+      history: signalRate(84, 0.05, 0.11, -0.0028), live: signalRate(11, 0.04, 0.12, -0.0012),
+      rank: { kind: 'move', rank: 12 }, trade: { kind: 'sl', ret: -0.053 },
     }),
     consensusSignalRow({
       symbol: 'FOUR-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000006', name: '四类指标同时异常', side: 'long',
@@ -284,15 +289,19 @@ const consensusSignalsBody = {
         signalClause('oi24', '>=', 0.2, 0.31), signalClause('r24', '<=', 0.05, 0.02),
         signalClause('fund24', '>=', 0.0001, 0.00032), signalClause('vratio6', '>=', 3, 4.2),
       ],
-      episode_start: true, streak_hours: 1,
+      episode_start: true, streak_hours: 1, trade: { kind: 'time', ret: 0.012 },
     }),
-    consensusSignalRow({ symbol: 'S2-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000003', name: '关着的条件', enabled: false, rank: null }),
+    consensusSignalRow({
+      symbol: 'S2-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000003', name: '横盘突然放量',
+      enabled: false, rank: null, verdict: '不如随机 · 触发过多', agrees: false,
+      history: signalRate(1491, 0.016, 0.015, -0.016), live: signalRate(5, null, null, null, null),
+    }),
   ],
 };
 const libraryConsensus = {
   run: {
     id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z', status: 'completed', trigger: 'manual',
-    case_count: 106, prompt_version: 'consensus-v4', model: 'DeepSeek',
+    case_count: 106, prompt_version: 'consensus-v5', model: 'DeepSeek',
     skipped: {
       long: { missing: 3, with_data: 103, skipped: null },
       short: { missing: 0, with_data: 106, skipped: null },
@@ -304,42 +313,42 @@ const libraryConsensus = {
   failure: null,
   conditions: [
     {
-      id: 'cc000000-0000-4000-8000-000000000001', name: '持仓悄悄堆积', side: 'long', enabled: true, unstable: false, verdict: '偏多', agrees: true,
+      id: 'cc000000-0000-4000-8000-000000000001', name: '持仓悄悄堆积', side: 'long', enabled: true, unstable: false, verdict: '可交易', agrees: true,
       clauses: [{ feature: 'oi24', op: '>=', value: 0.2 }, { feature: 'r24', op: '>=', value: -0.05 }, { feature: 'r24', op: '<=', value: 0.05 }],
       rationale: '多个案例起涨前一天持仓明显增加、价格却几乎不动，说明有人在横盘时建仓。',
       support: { count: 7, total: 184, cases: [{ id: libraryCases[2].id, symbol: libraryCases[2].symbol }, { id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
-      stats: consensusStats(275, 157, 0.065, 0.036),
+      stats: consensusStats(275, 157, 0.065, 0.036, 0.0082, -0.0113),
     },
     {
-      id: 'cc000000-0000-4000-8000-000000000002', name: '横盘突然放量', side: 'long', enabled: false, unstable: false, verdict: '无效',
+      id: 'cc000000-0000-4000-8000-000000000002', name: '横盘突然放量', side: 'long', enabled: false, unstable: false, verdict: '不如随机 · 触发过多',
       clauses: [{ feature: 'r24', op: '>=', value: -0.05 }, { feature: 'r24', op: '<=', value: 0.05 }, { feature: 'vratio6', op: '>=', value: 3 }],
       rationale: '部分案例起涨前出现放量，但量能放大本身很常见。',
       support: { count: 29, total: 184, cases: [{ id: libraryCases[1].id, symbol: libraryCases[1].symbol }] },
-      stats: consensusStats(1491, 286, 0.016, 0.015),
+      stats: consensusStats(1491, 286, 0.016, 0.015, -0.016, -0.0113, true),
     },
     {
-      id: 'cc000000-0000-4000-8000-000000000003', name: '回落时持仓骤降', side: 'short', enabled: false, unstable: false, verdict: '偏空 · 样本不足', agrees: true,
+      id: 'cc000000-0000-4000-8000-000000000003', name: '回落时持仓骤降', side: 'short', enabled: false, unstable: false, verdict: '样本不足',
       clauses: [{ feature: 'dd_high24', op: '<=', value: -0.1 }, { feature: 'oi6', op: '<=', value: -0.1 }],
       rationale: '价格从高点回落，持仓同时快速下降，说明多头在高位兑现。',
       support: { count: 5, total: 184, cases: [{ id: libraryCases[1].id, symbol: libraryCases[1].symbol }] },
-      stats: consensusStats(24, 20, 0.167, 0.458),
+      stats: consensusStats(24, 20, 0.167, 0.458, 0.0028, 0.0067),
     },
     {
-      id: 'cc000000-0000-4000-8000-000000000004', name: '三天大涨后缩量', side: 'short', enabled: false, unstable: true, verdict: '方向不明',
+      id: 'cc000000-0000-4000-8000-000000000004', name: '三天大涨后缩量', side: 'short', enabled: false, unstable: true, verdict: '前后不一致',
       clauses: [{ feature: 'dd_high72', op: '<=', value: -0.15 }, { feature: 'vratio6', op: '<=', value: 0.5 }],
       rationale: '价格从高点回落后成交萎缩，反弹时买盘不足。',
       support: { count: 4, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
-      stats: consensusStats(40, 18, 0.1, 0.1),
+      stats: consensusStats(40, 18, 0.1, 0.1, 0.0028, -0.004),
     },
     {
-      id: 'cc000000-0000-4000-8000-000000000005', name: '超跌反弹', side: 'long', enabled: false, unstable: false, verdict: '偏空', agrees: false,
+      id: 'cc000000-0000-4000-8000-000000000005', name: '超跌反弹', side: 'long', enabled: false, unstable: false, verdict: '比随机好但仍亏', agrees: false,
       clauses: [{ feature: 'r24', op: '<=', value: -0.2 }, { feature: 'dist_low72', op: '<=', value: 0.05 }],
       rationale: '价格一天大跌后贴近 72 小时低点，案例里常见。',
       support: { count: 9, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
-      stats: consensusStats(88, 61, 0.031, 0.13),
+      stats: consensusStats(88, 61, 0.031, 0.13, -0.0028, -0.0113),
     },
     {
-      id: 'cc000000-0000-4000-8000-000000000006', name: '四类指标同时异常', side: 'long', enabled: false, unstable: false, verdict: '偏多',
+      id: 'cc000000-0000-4000-8000-000000000006', name: '四类指标同时异常', side: 'long', enabled: false, unstable: false, verdict: '可交易',
       agrees: true,
       clauses: [
         { feature: 'oi24', op: '>=', value: 0.2 }, { feature: 'r24', op: '<=', value: 0.05 },
@@ -347,7 +356,7 @@ const libraryConsensus = {
       ],
       rationale: '持仓增加、价格没动、资金费转正、成交放量同时出现，多个案例起涨前都有。',
       support: { count: 6, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
-      stats: consensusStats(52, 40, 0.077, 0.019),
+      stats: consensusStats(52, 40, 0.077, 0.019, 0.009, -0.0113),
     },
   ],
 };
@@ -967,7 +976,7 @@ try {
         await page.locator('.cc-card').nth(5).waitFor();
         await paint(page);
         if (await page.locator('.cc-card').count() !== 6) throw new Error('Expected six consensus cards');
-        for (const verdict of ['偏多', '无效', '偏空 · 样本不足', '方向不明']) {
+        for (const verdict of ['可交易', '不如随机 · 触发过多', '样本不足', '前后不一致', '比随机好但仍亏']) {
           if (await page.locator('.cc-card').filter({ hasText: verdict }).count() < 1) throw new Error(`Missing verdict ${verdict}`);
         }
         if (await page.getByText('前后两段结论不一致', { exact: true }).count() !== 1) throw new Error('Missing unstable line');
@@ -1062,7 +1071,7 @@ try {
         if (await page.getByText('回补', { exact: true }).count() < 1) throw new Error('Backfill tag missing');
         if (await page.getByText('新', { exact: true }).count() < 1) throw new Error('New episode badge missing');
         if (await page.getByText('5 小时', { exact: true }).count() < 1) throw new Error('Five hour streak missing');
-        if (await page.getByText(/最大涨 \+5\.0%/).count() < 1) throw new Error('Filled outcome missing');
+        if (await page.getByText('止损 −5.3%', { exact: true }).count() < 1) throw new Error('Filled trade missing');
         if (width === 390) {
           if (await page.locator('.cs-table').count() !== 0) throw new Error('Phone consensus signals should use cards');
           if (await page.locator('.cs-cards:not(.is-muted) .cs-card').count() !== 4) throw new Error('Phone consensus signals should show four enabled cards');

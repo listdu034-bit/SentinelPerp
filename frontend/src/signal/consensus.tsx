@@ -5,12 +5,14 @@ import { errorMessage } from '../api';
 import { m2Http } from '../m2';
 import { cstMinute } from './library';
 import { clauseChips, type Clause } from './opportunityReasons';
+import { signedReturn } from './consensusSignals';
 import './consensus.css';
 
 const INFO = '条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。';
-const EMPTY = '还没有提取过共识条件。AI 会从案例里找出起涨前和从顶点回落 15% 时反复出现的特征，系统再在全部山寨合约上计算涨跌比例。';
+const BRACKET_INFO = '条件由 AI 从案例里提取。系统用全部山寨合约的历史数据模拟标准交易，并与同方向的随机交易比较。历史结果可能偏乐观，启用后可查看实测。';
+const EMPTY = '还没有提取过共识条件。AI 会从案例里找出起涨前和从顶点回落 15% 时反复出现的特征，系统再模拟标准交易。';
 const DASH = '\u2014';
-const GLYPH = { up: '▲', down: '▼', mixed: '◆', none: '\u2013' } as const;
+const GLYPH = { up: '▲', down: '▼', mixed: '◆', none: '\u2013', muted: '', sample: '' } as const;
 
 const SIDES = [
   { id: 'long', title: '起涨前', hint: '用来找做多机会 · 案例起涨前 24 小时' },
@@ -18,11 +20,11 @@ const SIDES = [
 ] as const;
 
 const LEGEND = [
-  { lean: 'up', name: '偏多', text: '涨 20% ≥ 基准 2 倍，且 ≥ 跌 20% 的 1.5 倍' },
-  { lean: 'down', name: '偏空', text: '跌 20% ≥ 基准 2 倍，且 ≥ 涨 20% 的 1.5 倍' },
-  { lean: 'mixed', name: '方向不明', text: '涨跌都 ≥ 基准 2 倍，但分不出方向' },
-  { lean: 'none', name: '无效', text: '涨跌都不到基准 1.5 倍' },
-  { lean: 'sample', name: '样本不足', text: '出现不到 30 次（同一个币 24 小时内只算 1 次）' },
+  { lean: 'up', name: '可交易', text: '超额至少 0.5 个百分点，期望为正，且通过分段检验' },
+  { lean: 'mixed', name: '比随机好但仍亏', text: '超额至少 0.5 个百分点，但每笔期望不为正' },
+  { lean: 'mixed', name: '前后不一致', text: '至少一段有 15 笔交易且期望不为正' },
+  { lean: 'muted', name: '不如随机', text: '超额不足 0.5 个百分点' },
+  { lean: 'sample', name: '样本不足', text: '完成的交易少于 30 笔' },
 ] as const;
 
 export interface SideSkip {
@@ -47,6 +49,16 @@ export interface ConsensusStats {
   symbols: number;
   up20: number;
   down20: number;
+  ev?: number;
+  tp_rate?: number;
+  sl_rate?: number;
+  time_rate?: number;
+  base_ev?: number;
+  excess?: number;
+  per_day?: number;
+  too_many?: boolean;
+  first?: { ev?: number };
+  second?: { ev?: number };
 }
 
 export interface ConsensusBase {
@@ -84,10 +96,38 @@ export interface ConsensusView {
 type Lean = keyof typeof GLYPH;
 
 function leanOf(verdict: string | null): Lean {
+  const tradeVerdict = LEGEND.find(item => verdict?.split(' · ')[0] === item.name);
+  if (tradeVerdict) return tradeVerdict.lean;
   if (verdict?.startsWith('偏多')) return 'up';
   if (verdict?.startsWith('偏空')) return 'down';
   if (verdict?.startsWith('方向不明')) return 'mixed';
   return 'none';
+}
+
+function BracketStats({ stats, side }: { stats: ConsensusStats; side: ConsensusCondition['side'] }) {
+  const segments = [
+    { label: '先止盈', rate: stats.tp_rate ?? 0, tone: 'up' },
+    { label: '先止损', rate: stats.sl_rate ?? 0, tone: 'down' },
+    { label: '到期', rate: stats.time_rate ?? 0, tone: 'time' },
+  ];
+  return <>
+    <p className="cc-trigger">触发 {(stats.per_day ?? 0).toFixed(1)} 次/天
+      {stats.too_many && <span className="cc-badge cc-badge-mixed">⚠ 触发过多</span>}
+    </p>
+    <p>标准交易（止盈 10% / 止损 5% / 48h）</p>
+    <div className="cc-trade-track" aria-hidden="true">{segments.map(({ rate, tone }) =>
+      <span className={`cc-fill-${tone}`} key={tone} style={{ width: oneDecimal(rate) }}/>)}
+    </div>
+    <p className="cc-trade-values">{segments.map(({ label, rate }) =>
+      <span key={label}>{label} {oneDecimal(rate)}</span>)}</p>
+    <p className="cc-trade-values">
+      <b>每笔期望 {signedReturn(stats.ev)}</b>
+      <span>随机{side === 'long' ? '做多' : '做空'} {signedReturn(stats.base_ev)}</span>
+      <span>超额 {signedReturn(stats.excess)}</span>
+    </p>
+    <p>前半段 {signedReturn(stats.first?.ev)} · 后半段 {signedReturn(stats.second?.ev)}</p>
+    <p className="cc-base">24h 涨 20% {oneDecimal(stats.up20)} / 跌 20% {oneDecimal(stats.down20)}</p>
+  </>;
 }
 
 function monthDay(value: string): string {
@@ -158,7 +198,7 @@ function ConditionCard({ item, base, pending, toggle }: {
         <Link className="cc-case" key={row.id} to={`/library/${row.id}`}>{row.symbol.split('-')[0]}</Link>)}</div>}
     </div>
     <div className="cc-stats">
-      {stats ? <>
+      {stats?.ev != null ? <BracketStats stats={stats} side={item.side}/> : stats ? <>
         <p className="cc-counts"><span className={stats.n < 30 ? 'cc-low' : undefined}>出现 {stats.n} 次{stats.n < 30 ? '（需 ≥ 30）' : ''}</span><span className="cc-dot" aria-hidden="true">{' · '}</span><span>{stats.symbols} 个币</span><span className="cc-dot" aria-hidden="true">{' · '}</span><span>之后 24 小时</span></p>
         <RateBar label="涨 20%" rate={stats.up20} base={base ? base.up20 : null} tone="up"/>
         <RateBar label="跌 20%" rate={stats.down20} base={base ? base.down20 : null} tone="down"/>
@@ -167,7 +207,7 @@ function ConditionCard({ item, base, pending, toggle }: {
     </div>
     <div className="cc-verdict">
       <div className="cc-badge-col">
-        {item.verdict && <span className={`cc-badge cc-badge-${lean}`}><span aria-hidden="true">{GLYPH[lean]}</span><span>{item.verdict}</span></span>}
+        {item.verdict && <span className={`cc-badge cc-badge-${lean}`}>{GLYPH[lean] && <span aria-hidden="true">{GLYPH[lean]}</span>}<span>{item.verdict}</span></span>}
         {opposed && <p className="cc-unstable">{item.side === 'long' ? '历史上更常下跌，与做多方向相反' : '历史上更常继续上涨，与做空方向相反'}</p>}
         {item.unstable && <p className="cc-unstable">前后两段结论不一致</p>}
       </div>
@@ -231,7 +271,7 @@ export function ConsensusPanel({ data, pending, failed, error }: {
         {button}
       </div>
     </div>
-    <p className="cc-info">{INFO}</p>
+    <p className="cc-info">{run.prompt_version === 'consensus-v5' ? BRACKET_INFO : INFO}</p>
     {SIDES.map(side => {
       const skip = run.skipped?.[side.id];
       const rows = data.conditions.filter(item => item.side === side.id);
@@ -245,7 +285,7 @@ export function ConsensusPanel({ data, pending, failed, error }: {
     })}
     <div className="cc-legend">{LEGEND.map(item => <div className="cc-legend-item" key={item.name}>
       <span className={`cc-badge cc-badge-${item.lean}`}>
-        {item.lean !== 'sample' && <span aria-hidden="true">{GLYPH[item.lean]}</span>}
+        {GLYPH[item.lean] && <span aria-hidden="true">{GLYPH[item.lean]}</span>}
         <span>{item.name}</span>
       </span>
       <p>{item.text}</p>

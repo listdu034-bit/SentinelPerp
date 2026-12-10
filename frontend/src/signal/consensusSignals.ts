@@ -1,9 +1,16 @@
 import { clauseLabel, clauseText, clauseValue } from './opportunityReasons';
 import { rateText } from './opportunityModel';
-import { signedPct } from './opportunities';
 
 export interface SignalClause { feature: string; op: string; value: number; actual: number | null }
-export interface SignalRate { n: number; up20: number | null; down20: number | null }
+export interface SignalRate {
+  n: number;
+  up20: number | null;
+  down20: number | null;
+  tp_rate?: number | null;
+  sl_rate?: number | null;
+  ev?: number | null;
+  outcome_n?: number | null;
+}
 export interface ConsensusSignal {
   symbol: string;
   condition_id: string;
@@ -21,6 +28,7 @@ export interface ConsensusSignal {
   backfill: boolean;
   rank: { kind: 'up' | 'move'; rank: number } | null;
   outcome: { max_up: number | null; max_down: number | null; up20: boolean | null; down20: boolean | null } | null;
+  trade?: { kind: 'tp' | 'sl' | 'time'; ret: number } | null;
   cases: Array<{ id: string; symbol: string }>;
 }
 export interface ConsensusSignalsResponse {
@@ -64,14 +72,28 @@ export function streakText(signal: ConsensusSignal): string {
 }
 
 export function historyText(signal: ConsensusSignal): string {
-  const { up20, down20 } = signal.history;
+  const { up20, down20, ev, tp_rate } = signal.history;
+  if (ev != null) return tradeRateText(ev, tp_rate);
   return `涨 ${rateText(up20)} / 跌 ${rateText(down20)}`;
 }
 
 export function liveText(signal: ConsensusSignal): string {
-  const { n, up20, down20 } = signal.live;
-  if (n < LIVE_MIN) return `累计中 · ${n} 次`;
-  return `涨 ${rateText(up20)} / 跌 ${rateText(down20)} · ${n} 次`;
+  const { n, up20, down20, ev, tp_rate, outcome_n } = signal.live;
+  if (signal.history.ev != null || ev != null) {
+    return n < LIVE_MIN ? `累计中 · ${n} 次` : tradeRateText(ev, tp_rate);
+  }
+  const count = outcome_n ?? n;
+  if (count < LIVE_MIN) return `累计中 · ${count} 次`;
+  return `涨 ${rateText(up20)} / 跌 ${rateText(down20)} · ${count} 次`;
+}
+
+export function signedReturn(value: number | null | undefined, digits = 2): string {
+  if (value == null) return '—';
+  return `${value < 0 ? '−' : '+'}${(Math.abs(value) * 100).toFixed(digits)}%`;
+}
+
+function tradeRateText(ev: number | null | undefined, tpRate: number | null | undefined): string {
+  return `期望 ${signedReturn(ev)} · 先止盈 ${rateText(tpRate ?? null)}`;
 }
 
 export function rankText(signal: ConsensusSignal): string {
@@ -80,14 +102,9 @@ export function rankText(signal: ConsensusSignal): string {
 }
 
 export function outcomeText(signal: ConsensusSignal): string {
-  if (!signal.outcome) return '—';
-  return `最大涨 ${signedPct(signal.outcome.max_up)} / 最大跌 ${signedPct(signal.outcome.max_down)}`;
-}
-
-/** The two lines of the 24-hour outcome, or null before it is filled. */
-export function outcomeLines(signal: ConsensusSignal): [string, string] | null {
-  if (!signal.outcome) return null;
-  return [`最大涨 ${signedPct(signal.outcome.max_up)}`, `最大跌 ${signedPct(signal.outcome.max_down)}`];
+  if (!signal.trade) return '—';
+  const labels = { tp: '止盈', sl: '止损', time: '到期' };
+  return `${labels[signal.trade.kind]} ${signedReturn(signal.trade.ret, 1)}`;
 }
 
 export function summaryText(data: ConsensusSignalsResponse): string {

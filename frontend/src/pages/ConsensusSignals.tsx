@@ -12,7 +12,6 @@ import {
   detailKind,
   historyText,
   liveText,
-  outcomeLines,
   outcomeText,
   rankText,
   splitSignals,
@@ -33,7 +32,7 @@ export type ChartComponent = ComponentType<{
 
 export type Tier = 'desktop' | 'tablet' | 'phone';
 
-const FOOTER = '条件由 AI 从特征库提取，涨跌比例由系统计算；实测只算上线后新出现的信号。仅供研究，不构成交易建议';
+const FOOTER = '条件由 AI 从特征库提取，标准交易结果由系统计算；实测只算上线后新出现的信号。仅供研究，不构成交易建议';
 
 export const signalKey = (item: ConsensusSignal) => `${item.symbol}|${item.condition_id}`;
 
@@ -62,11 +61,10 @@ function pick(event: KeyboardEvent, select: () => void) {
 function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string) => void; muted?: boolean }) {
   return <div className="op-scroll"><table className={`op-table cs-table${muted ? ' is-muted' : ''}`}>
     <thead><tr>
-      <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测（涨/跌 20%）</th><th className="cs-col-rank">排名</th><th>24 小时后</th>
+      <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测</th><th className="cs-col-rank">排名</th><th>48 小时交易</th>
     </tr></thead>
     <tbody>{items.map(item => {
       const key = signalKey(item);
-      const lines = outcomeLines(item);
       return <tr key={key} className={`op-pick${selected === key ? ' is-selected' : ''}`} tabIndex={0} aria-selected={selected === key}
         onClick={() => onSelect(key)} onKeyDown={event => pick(event, () => onSelect(key))}>
         <td className="cs-col-symbol"><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b></td>
@@ -75,7 +73,7 @@ function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSig
         <td className="cs-col-streak"><Streak item={item} /></td>
         <td className="cs-num"><span className="cs-stack"><span>历史 {historyText(item)}</span><span className="op-muted">实测 {liveText(item)}</span></span></td>
         <td className="cs-col-rank">{rankText(item)}</td>
-        <td className="cs-num">{lines ? <span className="cs-stack"><span>{lines[0]}</span><span>{lines[1]}</span></span> : '—'}</td>
+        <td className="cs-num">{outcomeText(item)}</td>
       </tr>;
     })}</tbody>
   </table></div>;
@@ -95,7 +93,7 @@ function SignalCards({ items, selected, onSelect, detail, muted }: { items: Cons
         <div><dt>历史</dt><dd>{historyText(item)}</dd></div>
         <div><dt>实测</dt><dd>{liveText(item)}</dd></div>
         <div><dt>排名</dt><dd>{rankText(item)}</dd></div>
-        <div><dt>24 小时后</dt><dd>{outcomeText(item)}</dd></div>
+        <div><dt>48 小时交易</dt><dd>{outcomeText(item)}</dd></div>
       </dl>
       {open && detail(item)}
     </article>;
@@ -133,7 +131,7 @@ function Detail({ item, hour, Chart, phone }: { item: ConsensusSignal; hour: str
       <div><span>实测</span><strong>{liveText(item)}</strong></div>
     </section>
     {item.cases.length > 0 && <p className="cs-cases"><span className="op-muted">支持案例</span>{item.cases.map(found => <Link key={found.id} to={`/library/${found.id}`}>{found.symbol.replace('-USDT-SWAP', '')}</Link>)}</p>}
-    {item.outcome && <p>{outcomeText(item)}</p>}
+    {item.trade && <p>{outcomeText(item)}</p>}
   </aside>;
 }
 

@@ -49,6 +49,10 @@
 .cc-badge-up { color:var(--sg-up); border-color:color-mix(in srgb,var(--sg-up) 40%,transparent); background:color-mix(in srgb,var(--sg-up) 12%,transparent); }
 .cc-badge-down { color:var(--sg-down); border-color:color-mix(in srgb,var(--sg-down) 40%,transparent); background:color-mix(in srgb,var(--sg-down) 12%,transparent); }
 .cc-badge-mixed { color:var(--sg-warn); border-color:color-mix(in srgb,var(--sg-warn) 40%,transparent); background:color-mix(in srgb,var(--sg-warn) 12%,transparent); }
+.cc-badge-muted { background:var(--sg-hover); }
+.cc-trigger,.cc-trade-values { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.cc-trade-track { display:flex; width:100%; height:8px; border-radius:4px; overflow:hidden; background:var(--sg-line); }
+.cc-fill-time { background:var(--sg-text-3); }
 .sg .cc-switch { display:inline-flex; align-items:center; gap:8px; min-height:34px; padding:6px 0; border:0; background:transparent; color:var(--sg-text-3); }
 .sg .cc-switch[aria-checked="true"] { color:var(--sg-text); }
 .cc-knob { position:relative; width:36px; height:20px; border-radius:10px; background:var(--sg-line-2); }
