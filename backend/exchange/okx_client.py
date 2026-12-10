@@ -128,8 +128,21 @@ class OkxClient:
                 code = payload.get("code")
                 if isinstance(code, str):
                     signature = headers["OK-ACCESS-SIGN"]
+                    data = payload.get("data")
                     if code != "0":
                         msg = payload.get("msg")
+                        if (
+                            method == "POST"
+                            and isinstance(data, list)
+                            and data
+                            and isinstance(data[0], dict)
+                        ):
+                            row_code = data[0].get("sCode")
+                            row_msg = data[0].get("sMsg")
+                            if isinstance(row_code, str) and row_code not in {"", "0"}:
+                                code = row_code
+                            if isinstance(row_msg, str) and row_msg:
+                                msg = row_msg
                         safe_msg = (
                             self._redact(msg, signature) if isinstance(msg, str) else ""
                         )
@@ -139,7 +152,6 @@ class OkxClient:
                             else self._redact(code, signature)
                         )
                         raise OkxError(safe_code, safe_msg or "OKX 请求失败")
-                    data = payload.get("data")
                     if (
                         response.is_success
                         and isinstance(data, list)

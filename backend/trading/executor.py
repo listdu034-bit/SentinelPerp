@@ -188,10 +188,11 @@ class DemoTrader:
             if trade["missing_since"] is None and any(
                 matches_position(trade, position) for position in positions
             ):
-                if (
-                    trade["close_confirmed_at"] is None
-                    and opened + timedelta(hours=HOLD) <= now
-                ):
+                confirmed_at = trade["close_confirmed_at"]
+                retry_due = confirmed_at is None or now - confirmed_at >= timedelta(
+                    minutes=15
+                )
+                if retry_due and opened + timedelta(hours=HOLD) <= now:
                     # A full exit can be followed by a new position between polls.
                     if await self._close_from_history(
                         db, client, trade, now, present=True

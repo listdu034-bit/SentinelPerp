@@ -207,8 +207,9 @@ class DemoTransport:
                 return httpx.Response(
                     200,
                     json={
-                        "code": "0",
-                        "data": [{"sCode": "51000", "sMsg": "rejected"}],
+                        "code": "1",
+                        "msg": "All operations failed",
+                        "data": [{"sCode": "51008", "sMsg": "Insufficient balance"}],
                     },
                 )
             if self.scenario != "pending_lost":
@@ -230,7 +231,8 @@ class DemoTransport:
                 ]
         elif path == "/api/v5/trade/close-position":
             self.closes.append(json.loads(request.content))
-            self.position = False
+            if self.scenario != "close_retry" or len(self.closes) > 1:
+                self.position = False
             data = [{"instId": "AAA-USDT-SWAP"}]
         else:
             pytest.fail(f"Unexpected request {request.method} {path}")
@@ -328,7 +330,7 @@ async def test_trade_submission_and_recovery(db, scenario, expected):
     assert row["entry_px"] == (Decimal("101") if expected == "open" else None)
     assert len(fake.orders) == 1
     if scenario == "rejection":
-        assert row["error"] == "rejected"
+        assert row["error"] == "Insufficient balance"
 
 
 async def test_demo_executor_checks_settings_and_orders_only_first_condition(
@@ -441,6 +443,28 @@ async def test_demo_trade_exit(db, kind, history_type, exit_price):
     assert row["exit_px"] == (Decimal(exit_price) if exit_price else None)
     assert row["pnl_usdt"] == (Decimal("5.25") if history_type else None)
     assert row["fee_usdt"] == (Decimal("-0.10") if history_type else None)
+
+
+async def test_demo_time_exit_retries_after_confirmed_close(db):
+    trader, client, fake, now, run_id, _ = await _demo_trade(db, "close_retry")
+    await trader.open_candidates(
+        db, client, await db.fetchrow(SETTINGS), HOUR, run_id, [], now
+    )
+    first = now + timedelta(hours=48)
+    for minutes, attempts, last_confirmed in ((0, 1, 0), (14, 1, 0), (15, 2, 15)):
+        await trader.reconcile(
+            db,
+            client,
+            await db.fetch(ACTIVE),
+            await client.positions(),
+            first + timedelta(minutes=minutes),
+        )
+        assert len(fake.closes) == attempts
+        (trade,) = await db.fetch(ACTIVE)
+        assert trade["close_requested_at"] == first
+        assert trade["close_confirmed_at"] == first + timedelta(minutes=last_confirmed)
+    assert not fake.position
+    assert fake.closes[0] == fake.closes[1]
 
 
 async def test_scan_seeds_then_writes_and_rescan_keeps_outcomes(db):

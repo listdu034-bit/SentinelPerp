@@ -102,8 +102,9 @@ async def test_write_allowlist_and_live_refusal():
 
 
 @pytest.mark.parametrize("pos_side", [None, "long"])
+@pytest.mark.parametrize("code", ["0", "1"])
 async def test_post_signature_exact_order_and_safe_rejection(
-    pos_side, monkeypatch, caplog
+    pos_side, code, monkeypatch, caplog
 ):
     monkeypatch.setattr(okx_client, "datetime", FixedClock)
     caplog.set_level(logging.DEBUG)
@@ -145,11 +146,13 @@ async def test_post_signature_exact_order_and_safe_rejection(
         return httpx.Response(
             200,
             json={
-                "code": "0",
+                "code": code,
+                "msg": "All operations failed" if code == "1" else "",
                 "data": [
                     {
-                        "sCode": "51000",
-                        "sMsg": "rejected " + " ".join((*KEYS.values(), signature)),
+                        "sCode": "51008",
+                        "sMsg": "Insufficient balance "
+                        + " ".join((*KEYS.values(), signature)),
                     }
                 ],
             },
@@ -161,8 +164,11 @@ async def test_post_signature_exact_order_and_safe_rejection(
         "demo",
         transport=httpx.MockTransport(respond),
     )
-    with pytest.raises(okx_client.OkxError, match="rejected •••• •••• •••• ••••"):
+    with pytest.raises(
+        okx_client.OkxError, match="Insufficient balance •••• •••• •••• ••••"
+    ) as exc:
         await client.place_order("BTC-USDT-SWAP", "buy", pos_side, 2, "spfake", 110, 95)
+    assert exc.value.code == "51008"
     assert not any(secret in caplog.text for secret in KEYS.values())
     assert "/api/v5/trade/order" not in caplog.text
 
