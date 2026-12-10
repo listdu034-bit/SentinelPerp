@@ -887,8 +887,13 @@ class M2Runtime:
                 misfire_grace_time=30,
             )
             self.scheduler.add_job(
-                self.demo_trade_tick, "interval", minutes=5, id="demo_trade_bot",
-                max_instances=1, coalesce=True, misfire_grace_time=30,
+                self.demo_trade_tick,
+                "interval",
+                minutes=5,
+                id="demo_trade_bot",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
             )
             now = datetime.now(timezone.utc)
             first_warm = now.replace(second=40, microsecond=0)

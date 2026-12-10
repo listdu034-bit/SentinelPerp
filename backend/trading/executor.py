@@ -16,7 +16,9 @@ log = logging.getLogger(__name__)
 LOCK = 420217
 SLOT = "exchange = 'okx' AND env = 'demo'"
 SETTINGS = f"SELECT * FROM trade_bot_settings WHERE {SLOT}"
-ACTIVE = f"SELECT * FROM trade_bot_trades WHERE {SLOT} AND status IN ('pending', 'open')"
+ACTIVE = (
+    f"SELECT * FROM trade_bot_trades WHERE {SLOT} AND status IN ('pending', 'open')"
+)
 TODAY_PNL = f"""
     SELECT coalesce(sum(pnl_usdt), 0) FROM trade_bot_trades
     WHERE {SLOT} AND status = 'closed' AND closed_at >= $1::timestamptz
@@ -64,10 +66,13 @@ def matches_position(trade, position):
 
 async def _update(db, trade_id, **fields):
     # Column names are supplied exclusively by the calls below.
-    assignments = ", ".join(f"{name} = ${index}" for index, name in enumerate(fields, 2))
+    assignments = ", ".join(
+        f"{name} = ${index}" for index, name in enumerate(fields, 2)
+    )
     await db.execute(
         f"UPDATE trade_bot_trades SET {assignments}, updated_at = now() WHERE id = $1",
-        trade_id, *fields.values(),
+        trade_id,
+        *fields.values(),
     )
 
 
@@ -92,7 +97,13 @@ class DemoTrader:
             return
         try:
             async with pool.acquire() as db:
-                if not await db.fetchval("SELECT pg_try_advisory_lock($1::bigint)", LOCK):
+                if hour is not None:
+                    await db.fetchval(
+                        "SELECT pg_advisory_lock($1::bigint)", LOCK, timeout=60
+                    )
+                elif not await db.fetchval(
+                    "SELECT pg_try_advisory_lock($1::bigint)", LOCK
+                ):
                     return
                 try:
                     await self._tick_locked(db, hour, run_id)
@@ -117,29 +128,54 @@ class DemoTrader:
         saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "demo")
         if not saved:
             return
+        if any(
+            trade["account_uid"] and trade["account_uid"] != saved.uid
+            for trade in active
+        ):
+            log.warning(
+                "demo_trade_bot requires the original demo account for active trades"
+            )
+            return
         if self.credentials != saved:
             self.leverage.clear()
             self.credentials = saved
         client = create_okx_client(self.settings, saved.keys, "demo")
         if opening:
-            await db.execute(f"UPDATE trade_bot_settings SET last_run = $1 WHERE {SLOT}", now)
+            await db.execute(
+                f"UPDATE trade_bot_settings SET last_run = $1 WHERE {SLOT}", now
+            )
         positions = _open_positions(await client.positions())
         await self.reconcile(db, client, active, positions, now)
         if opening:
-            await self.open_candidates(db, client, settings, hour, run_id, positions, now)
+            await self.open_candidates(
+                db,
+                client,
+                settings,
+                hour,
+                run_id,
+                positions,
+                now,
+                account_uid=saved.uid,
+            )
 
     async def _read_order(self, db, client, trade, now):
         order = await client.order(trade["symbol"], trade["cl_ord_id"])
         trade_id = trade["id"]
         if order is None:
-            if trade["status"] == "pending" and now - trade["created_at"] >= timedelta(minutes=10):
-                await _update(db, trade_id, status="failed", error="10 分钟内未找到订单")
+            if trade["status"] == "pending" and now - trade["created_at"] >= timedelta(
+                minutes=10
+            ):
+                await _update(
+                    db, trade_id, status="failed", error="10 分钟内未找到订单"
+                )
             return
         entry = _decimal(order.get("avgPx"))
         if order.get("state") in {"canceled", "mmp_canceled"} and not entry:
             await _update(db, trade_id, status="failed", error="订单已取消")
             return
-        opened = _timestamp(order.get("fillTime") or order.get("cTime")) if entry else None
+        opened = (
+            _timestamp(order.get("fillTime") or order.get("cTime")) if entry else None
+        )
         await _update(db, trade_id, status="open", entry_px=entry, opened_at=opened)
 
     async def reconcile(self, db, client, active, positions, now):
@@ -149,13 +185,25 @@ class DemoTrader:
             if opened is None:
                 await self._read_order(db, client, trade, now)
                 continue
-            if any(matches_position(trade, position) for position in positions):
-                if trade["missing_since"] is not None:
-                    await _update(db, trade_id, missing_since=None)
-                if trade["close_confirmed_at"] is None and opened + timedelta(hours=HOLD) <= now:
+            if trade["missing_since"] is None and any(
+                matches_position(trade, position) for position in positions
+            ):
+                if (
+                    trade["close_confirmed_at"] is None
+                    and opened + timedelta(hours=HOLD) <= now
+                ):
+                    # A full exit can be followed by a new position between polls.
+                    if await self._close_from_history(
+                        db, client, trade, now, present=True
+                    ):
+                        continue
                     mode = (await client.account_config())["pos_mode"]
                     side = _pos_side(mode, trade["side"])
-                    await _update(db, trade_id, close_requested_at=trade["close_requested_at"] or now)
+                    await _update(
+                        db,
+                        trade_id,
+                        close_requested_at=trade["close_requested_at"] or now,
+                    )
                     try:
                         await client.close_position(trade["symbol"], side)
                     except OkxError:
@@ -168,17 +216,20 @@ class DemoTrader:
                 await _update(db, trade_id, missing_since=now)
             await self._close_from_history(db, client, trade, now)
 
-    async def _close_from_history(self, db, client, trade, now):
+    async def _close_from_history(self, db, client, trade, now, *, present=False):
         rows = await client.positions_history(trade["symbol"])
         matching = []
+        exit_types = {"2", "3", "5"} if present else {"2", "3", "4", "5"}
         for row in rows:
             stamp = _timestamp(row.get("uTime"))
             side = row.get("direction") or row.get("posSide")
             if (
-                row.get("instId") == trade["symbol"] and side == trade["side"]
+                row.get("instId") == trade["symbol"]
+                and side == trade["side"]
                 and row.get("mgnMode", "isolated") == "isolated"
-                and row.get("type") in {"2", "3", "4", "5"}
-                and stamp and stamp > trade["opened_at"]
+                and row.get("type") in exit_types
+                and stamp
+                and stamp > trade["opened_at"]
             ):
                 matching.append((stamp, row))
         if matching:
@@ -186,21 +237,40 @@ class DemoTrader:
             price = _decimal(row.get("closeAvgPx"))
             kind = exit_reason(trade, row["type"], price)
             await _update(
-                db, trade["id"], status="closed", exit_reason=kind, closed_at=stamp,
-                exit_px=price, pnl_usdt=_decimal(row.get("realizedPnl")), fee_usdt=_decimal(row.get("fee")),
+                db,
+                trade["id"],
+                status="closed",
+                exit_reason=kind,
+                closed_at=stamp,
+                exit_px=price,
+                pnl_usdt=_decimal(row.get("realizedPnl")),
+                fee_usdt=_decimal(row.get("fee")),
             )
-        elif trade["missing_since"] and now - trade["missing_since"] >= timedelta(hours=1):
+            return True
+        elif trade["missing_since"] and now - trade["missing_since"] >= timedelta(
+            hours=1
+        ):
             kind = "time" if trade["close_requested_at"] else "unknown"
             await _update(
-                db, trade["id"], status="closed", exit_reason=kind, closed_at=trade["missing_since"],
+                db,
+                trade["id"],
+                status="closed",
+                exit_reason=kind,
+                closed_at=trade["missing_since"],
             )
+            return True
+        return False
 
-    async def open_candidates(self, db, client, settings, hour, run_id, positions, now):
+    async def open_candidates(
+        self, db, client, settings, hour, run_id, positions, now, *, account_uid=None
+    ):
         signals = await db.fetch(CANDIDATES, hour, run_id)
         if not signals:
             return
         active = await db.fetch(ACTIVE)
-        taken = {trade["symbol"] for trade in active} | {position["inst_id"] for position in positions}
+        taken = {trade["symbol"] for trade in active} | {
+            position["inst_id"] for position in positions
+        }
         count = len(active)
         stopped = settings["stopped_day"] == now.date()
         if not stopped:
@@ -221,35 +291,59 @@ class DemoTrader:
             duplicate = symbol in seen
             seen.add(symbol)
             reason = (
-                "daily_stop" if stopped else "full" if count >= settings["max_positions"]
-                else "already_open" if duplicate or symbol in taken else None
+                "daily_stop"
+                if stopped
+                else "full"
+                if count >= settings["max_positions"]
+                else "already_open"
+                if duplicate or symbol in taken
+                else None
             )
             cl_ord_id = client_order_id(hour, symbol, signal["condition_id"])
             trade_id = await db.fetchval(
                 """INSERT INTO trade_bot_trades
-                   (exchange, env, signal_hour, symbol, condition_id, side, cl_ord_id, status, skip_reason)
-                   VALUES ('okx', 'demo', $1, $2, $3, $4, $5, $6, $7)
+                   (exchange, env, signal_hour, symbol, condition_id, side,
+                    cl_ord_id, status, skip_reason, account_uid)
+                   VALUES ('okx', 'demo', $1, $2, $3, $4, $5, $6, $7, $8)
                    ON CONFLICT DO NOTHING RETURNING id""",
-                hour, symbol, signal["condition_id"], side, cl_ord_id,
-                "skipped" if reason else "pending", reason,
+                hour,
+                symbol,
+                signal["condition_id"],
+                side,
+                cl_ord_id,
+                "skipped" if reason else "pending",
+                reason,
+                account_uid,
             )
             if trade_id is not None and not reason:
-                if await self._submit(db, client, settings, trade_id, symbol, side, cl_ord_id, now):
+                if await self._submit(
+                    db, client, settings, trade_id, symbol, side, cl_ord_id, now
+                ):
                     count += 1
 
-    async def _submit(self, db, client, settings, trade_id, symbol, side, cl_ord_id, now):
+    async def _submit(
+        self, db, client, settings, trade_id, symbol, side, cl_ord_id, now
+    ):
         try:
             if monotonic() >= self.catalog_until:
-                self.catalog = {row["instId"]: row for row in await client.instruments()}
+                self.catalog = {
+                    row["instId"]: row for row in await client.instruments()
+                }
                 self.catalog_until = monotonic() + 3600
             inst = self.catalog.get(symbol)
             if not inst or inst.get("state") != "live":
-                await _update(db, trade_id, status="skipped", skip_reason="no_instrument")
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="no_instrument"
+                )
                 return False
             price = _decimal((await client.ticker(symbol))["last"])
-            ct, lot, minimum, tick = (_decimal(inst[key]) for key in ("ctVal", "lotSz", "minSz", "tickSz"))
+            ct, lot, minimum, tick = (
+                _decimal(inst[key]) for key in ("ctVal", "lotSz", "minSz", "tickSz")
+            )
             available = _decimal((await client.balance())["avail_usdt"])
-            if available is None or any(value is None or value <= 0 for value in (price, ct, lot, minimum, tick)):
+            if available is None or any(
+                value is None or value <= 0 for value in (price, ct, lot, minimum, tick)
+            ):
                 raise OkxUnavailable("OKX 合约规格、价格或余额不可用")
             size = contract_size(available, settings["pct"], price, ct, lot, minimum)
             if size is None:
@@ -257,16 +351,34 @@ class DemoTrader:
                 return False
             tp, sl = bracket_prices(price, tick, side)
             if min(tp, sl) <= 0:
-                await _update(db, trade_id, status="skipped", skip_reason="no_instrument")
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="no_instrument"
+                )
                 return False
-            await _update(db, trade_id, size=size, ct_val=ct, ref_px=price, tp_px=tp, sl_px=sl)
+            await _update(
+                db, trade_id, size=size, ct_val=ct, ref_px=price, tp_px=tp, sl_px=sl
+            )
+            positions = _open_positions(await client.positions())
+            if any(position["inst_id"] == symbol for position in positions):
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="already_open"
+                )
+                return False
             mode = (await client.account_config())["pos_mode"]
             pos_side = _pos_side(mode, side)
             leverage_key = (symbol, pos_side)
             if leverage_key not in self.leverage:
                 await client.set_leverage(symbol, pos_side)
                 self.leverage.add(leverage_key)
-            await client.place_order(symbol, "buy" if side == "long" else "sell", pos_side, size, cl_ord_id, tp, sl)
+            await client.place_order(
+                symbol,
+                "buy" if side == "long" else "sell",
+                pos_side,
+                size,
+                cl_ord_id,
+                tp,
+                sl,
+            )
         except OkxError as exc:
             await _update(db, trade_id, status="failed", error=str(exc))
             return False
@@ -275,7 +387,15 @@ class DemoTrader:
             raise
         await _update(db, trade_id, status="open")
         await self._read_order(
-            db, client, {"id": trade_id, "symbol": symbol, "cl_ord_id": cl_ord_id, "status": "open"}, now,
+            db,
+            client,
+            {
+                "id": trade_id,
+                "symbol": symbol,
+                "cl_ord_id": cl_ord_id,
+                "status": "open",
+            },
+            now,
         )
         return True
 

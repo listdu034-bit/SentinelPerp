@@ -774,6 +774,7 @@ CREATE TABLE IF NOT EXISTS trade_bot_trades (
     condition_id UUID NOT NULL,
     side TEXT NOT NULL CHECK (side IN ('long', 'short')),
     cl_ord_id TEXT UNIQUE NOT NULL,
+    account_uid TEXT,
     status TEXT NOT NULL CHECK (status IN ('skipped', 'pending', 'open', 'closed', 'failed')),
     skip_reason TEXT,
     size NUMERIC,

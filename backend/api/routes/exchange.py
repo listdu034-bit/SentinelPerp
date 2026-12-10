@@ -25,7 +25,15 @@ from backend.exchange.key_store import (
     credentials_json,
 )
 from backend.exchange.registry import EXCHANGES, ExchangeAdapter
-from backend.trading.executor import ACTIVE, LOCK, SETTINGS, SLOT, TODAY_PNL, day_start, matches_position
+from backend.trading.executor import (
+    ACTIVE,
+    LOCK,
+    SETTINGS,
+    SLOT,
+    TODAY_PNL,
+    day_start,
+    matches_position,
+)
 
 router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
 _LIVE_DISABLED = "实盘密钥在后续步骤开放"
@@ -212,6 +220,8 @@ async def account(
 
 def _bot_connection(exchange: str, env: str = "demo"):
     adapter = _connection(exchange, env)
+    if adapter.id != "okx":
+        raise HTTPException(400, f"暂未支持 {adapter.name}")
     if env == "live":
         raise HTTPException(403, "实盘交易在后续步骤开放")
     return adapter
@@ -231,7 +241,9 @@ class BotSettings(BaseModel):
 
 
 @router.get("/{exchange}/bot")
-async def bot_status(adapter: BotConnection, db: DB, request: Request, response: Response):
+async def bot_status(
+    adapter: BotConnection, db: DB, request: Request, response: Response
+):
     response.headers["Cache-Control"] = "no-store"
     now = datetime.now(UTC)
     stored = await db.fetchrow(SETTINGS)
@@ -242,8 +254,14 @@ async def bot_status(adapter: BotConnection, db: DB, request: Request, response:
         try:
             positions = await _client(request, adapter, saved.keys, "demo").positions()
             non_bot = [
-                position for position in positions if position["size"]
-                and not any(matches_position(trade, position) for trade in active)
+                position
+                for position in positions
+                if position["size"]
+                and not any(
+                    trade["account_uid"] in (None, saved.uid)
+                    and matches_position(trade, position)
+                    for trade in active
+                )
             ]
         except (ExchangeError, ExchangeUnavailable):
             non_bot = None
@@ -265,16 +283,23 @@ async def save_bot_settings(adapter: BotConnection, db: DB, settings: BotSetting
     async with db.transaction():
         await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LOCK)
         row = await db.fetchrow(
-            """INSERT INTO trade_bot_settings AS s (exchange, env, enabled, pct, max_positions, daily_loss_pct)
+            """INSERT INTO trade_bot_settings AS s
+                    (exchange, env, enabled, pct, max_positions, daily_loss_pct)
                 VALUES ('okx', 'demo', $1, $2, $3, $4)
                 ON CONFLICT (exchange, env) DO UPDATE SET enabled = EXCLUDED.enabled,
                     pct = EXCLUDED.pct, max_positions = EXCLUDED.max_positions,
                     daily_loss_pct = EXCLUDED.daily_loss_pct,
-                    stopped_reason = CASE WHEN EXCLUDED.enabled AND s.stopped_day = (now() AT TIME ZONE 'UTC')::date
-                        THEN 'daily_stop' WHEN EXCLUDED.enabled AND s.stopped_reason = 'manual'
-                        THEN NULL ELSE s.stopped_reason END, updated_at = now()
-                RETURNING enabled, pct, max_positions, daily_loss_pct, stopped_reason""",
-            settings.enabled, settings.pct, settings.max_positions, settings.daily_loss_pct,
+                    stopped_reason = CASE
+                        WHEN EXCLUDED.enabled AND s.stopped_day =
+                            (now() AT TIME ZONE 'UTC')::date THEN 'daily_stop'
+                        WHEN EXCLUDED.enabled AND s.stopped_reason = 'manual' THEN NULL
+                        ELSE s.stopped_reason END, updated_at = now()
+                RETURNING enabled, pct, max_positions, daily_loss_pct, stopped_reason
+            """,
+            settings.enabled,
+            settings.pct,
+            settings.max_positions,
+            settings.daily_loss_pct,
         )
     return dict(row)
 
@@ -293,12 +318,20 @@ async def stop_bot(adapter: BotConnection, db: DB):
 
 
 @router.get("/{exchange}/bot/trades")
-async def bot_trades(adapter: BotConnection, db: DB, limit: Annotated[int, Query(ge=1, le=500)] = 100):
+async def bot_trades(
+    adapter: BotConnection, db: DB, limit: Annotated[int, Query(ge=1, le=500)] = 100
+):
     rows = await db.fetch(
-        """SELECT t.*, c.name AS condition_name, (c.stats->>'ev')::float8 AS ev,
+        """SELECT t.id, t.signal_hour, t.symbol, t.condition_id, t.side, t.status,
+                  t.skip_reason,
+                  t.size, t.ct_val, t.ref_px, t.entry_px, t.tp_px, t.sl_px, t.opened_at,
+                  t.exit_px, t.closed_at, t.exit_reason, t.pnl_usdt, t.fee_usdt,
+                  t.error, t.created_at, t.updated_at, t.cl_ord_id,
+                  c.name AS condition_name, (c.stats->>'ev')::float8 AS ev,
                   (c.stats->>'tp_rate')::float8 AS tp_rate,
                   t.pnl_usdt / nullif(t.size * t.ct_val * t.ref_px, 0) AS return_pct
-           FROM trade_bot_trades t LEFT JOIN consensus_conditions c ON c.id = t.condition_id
+           FROM trade_bot_trades t
+           LEFT JOIN consensus_conditions c ON c.id = t.condition_id
            WHERE t.exchange = 'okx' AND t.env = 'demo'
            ORDER BY t.signal_hour DESC, t.id DESC LIMIT $1""",
         limit,
