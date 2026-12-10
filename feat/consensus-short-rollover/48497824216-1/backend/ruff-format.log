@@ -1,0 +1,151 @@
+unformatted: File would be reformatted
+   --> backend/library/consensus.py:75:10
+    |
+74  |         "价格",
+    -         ("r1", "r6", "r24", "r72", "excess24", "range24", "dist_low72", *EXTRA_FEATURES),
+75  +         (
+76  +             "r1",
+77  +             "r6",
+78  +             "r24",
+79  +             "r72",
+80  +             "excess24",
+81  +             "range24",
+82  +             "dist_low72",
+83  +             *EXTRA_FEATURES,
+84  +         ),
+85  |     ),
+--------------------------------------------------------------------------------
+602 |                 },
+    -                 "ranks": {name: _finite(ranks.at[key, name]) for name in CONSENSUS_FEATURES},
+603 +                 "ranks": {
+604 +                     name: _finite(ranks.at[key, name]) for name in CONSENSUS_FEATURES
+605 +                 },
+606 |             }
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_consensus.py:183:24
+    |
+182 |     ranges = {"long": RANGES, "short": RANGES}
+    -     valid = _condition(side="short", clauses=[_clause(), _clause("dd_high24", "<=", -0.1)])
+183 +     valid = _condition(
+184 +         side="short", clauses=[_clause(), _clause("dd_high24", "<=", -0.1)]
+185 +     )
+186 |     for clauses in (
+--------------------------------------------------------------------------------
+194 |             '第 1 个条件：做空条件必须包含"离 24h 高点"或"离 72h 高点"'
+    -             '≤ −5% 的条款，表示已经从高点回落'
+195 +             "≤ −5% 的条款，表示已经从高点回落"
+196 |         )
+--------------------------------------------------------------------------------
+319 | def test_rollover_uses_the_first_qualifying_close_after_the_top():
+    -     frame = _frame([
+    -         {"hour": T, "symbol": "A", "high": 100, "close": 80},
+    -         {"hour": _hour(1), "symbol": "A", "high": 200, "close": 86},
+    -         {"hour": _hour(2), "symbol": "A", "close": 85},
+    -         {"hour": _hour(3), "symbol": "A", "close": 80},
+    -     ])
+320 +     frame = _frame(
+321 +         [
+322 +             {"hour": T, "symbol": "A", "high": 100, "close": 80},
+323 +             {"hour": _hour(1), "symbol": "A", "high": 200, "close": 86},
+324 +             {"hour": _hour(2), "symbol": "A", "close": 85},
+325 +             {"hour": _hour(3), "symbol": "A", "close": 80},
+326 +         ]
+327 +     )
+328 |     history = frame.xs("A", level="symbol")
+--------------------------------------------------------------------------------
+343 |         return {
+    -             "hour": hour, "symbol": symbol, "dd_high72": -0.2, "dist_low72": 0.12,
+    -             "up20": False, "down20": True, **values,
+344 +             "hour": hour,
+345 +             "symbol": symbol,
+346 +             "dd_high72": -0.2,
+347 +             "dist_low72": 0.12,
+348 +             "up20": False,
+349 +             "down20": True,
+350 +             **values,
+351 |         }
+352 |
+    -     frame = _frame([
+    -         row(_hour(-7), "A"),
+    -         row(T, "A"),
+    -         row(_hour(1), "A", up20=True),
+    -         row(_hour(24), "A", up20=True),
+    -         row(T, "B", down20=False),
+    -         row(T, "C", down20=None),
+    -         row(T, "D", dist_low72=0.10),
+    -         row(T, "E", dd_high72=-0.09, dist_low72=0.5),
+    -         row(T, "F", eligible=False),
+    -         row(T, "G", dd_high72=-0.31),
+    -         row(T, "H", dd_high72=-0.30),
+    -         row(T, "I", dd_high72=-0.10, dist_low72=0.26, up20=True, down20=False),
+    -     ])
+353 +     frame = _frame(
+354 +         [
+355 +             row(_hour(-7), "A"),
+356 +             row(T, "A"),
+357 +             row(_hour(1), "A", up20=True),
+358 +             row(_hour(24), "A", up20=True),
+359 +             row(T, "B", down20=False),
+360 +             row(T, "C", down20=None),
+361 +             row(T, "D", dist_low72=0.10),
+362 +             row(T, "E", dd_high72=-0.09, dist_low72=0.5),
+363 +             row(T, "F", eligible=False),
+364 +             row(T, "G", dd_high72=-0.31),
+365 +             row(T, "H", dd_high72=-0.30),
+366 +             row(T, "I", dd_high72=-0.10, dist_low72=0.26, up20=True, down20=False),
+367 +         ]
+368 +     )
+369 |     fell, bounced = rollover_contrast(frame)
+--------------------------------------------------------------------------------
+374 | def test_short_prompt_includes_contrast_medians_only_with_enough_hours():
+    -     snapshots = {"short": [{"id": "case", "symbol": "A", "values": {"dd_high72": -0.15}}]}
+375 +     snapshots = {
+376 +         "short": [{"id": "case", "symbol": "A", "values": {"dd_high72": -0.15}}]
+377 +     }
+378 |     fell = pd.DataFrame([{name: -0.2 for name in CONSENSUS_FEATURES}] * 20)
+--------------------------------------------------------------------------------
+584 |                 "ranks": {
+    -                     name: 0.95 if name == "oi24" else None for name in CONSENSUS_FEATURES
+585 +                     name: 0.95 if name == "oi24" else None
+586 +                     for name in CONSENSUS_FEATURES
+587 |                 },
+    |
+
+unformatted: File would be reformatted
+  --> tests/test_opportunity_model.py:33:14
+   |
+32 |     expected_features = (
+   -         "r1", "r6", "r24", "r72", "oi6", "oi24", "oi6_minus_r6", "fund24",
+   -         "fund_last", "vratio6", "vratio24_7d", "dnorm6", "dnorm24", "basis6",
+   -         "basis24", "obi6", "liq_short_share24", "liq24_over_vol", "excess24",
+   -         "ls_chg24", "tls_chg24", "range24", "dist_low72", "log_vol24",
+33 +         "r1",
+34 +         "r6",
+35 +         "r24",
+36 +         "r72",
+37 +         "oi6",
+38 +         "oi24",
+39 +         "oi6_minus_r6",
+40 +         "fund24",
+41 +         "fund_last",
+42 +         "vratio6",
+43 +         "vratio24_7d",
+44 +         "dnorm6",
+45 +         "dnorm24",
+46 +         "basis6",
+47 +         "basis24",
+48 +         "obi6",
+49 +         "liq_short_share24",
+50 +         "liq24_over_vol",
+51 +         "excess24",
+52 +         "ls_chg24",
+53 +         "tls_chg24",
+54 +         "range24",
+55 +         "dist_low72",
+56 +         "log_vol24",
+57 |     )
+   |
+
+3 files would be reformatted, 283 files already formatted
