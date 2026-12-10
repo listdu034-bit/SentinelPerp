@@ -1,10 +1,12 @@
 """OKX account tests with temporary encrypted storage and mock HTTP only."""
 
-import ast
+import base64
+import hmac
+import json
 import logging
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
-from pathlib import Path
 
 import httpx
 import pytest
@@ -13,6 +15,7 @@ from prometheus_client import REGISTRY
 from pydantic import ValidationError
 
 from backend.api.auth import current_user
+from backend.api.dependencies import get_db
 from backend.api.main import create_app
 from backend.api.routes import exchange
 from backend.config.key_store import AIConfig, KeyStore
@@ -74,45 +77,94 @@ async def test_signing(env, monkeypatch, caplog):
     assert "instType" not in caplog.text
 
 
-def test_exchange_adapters_are_get_only():
-    directory = Path(okx_client.__file__).parent
-    modules = sorted(directory.rglob("*.py"))
-    assert modules
-    for path in modules:
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                assert node.func.attr not in {
-                    "post",
-                    "put",
-                    "delete",
-                    "request",
-                    "send",
-                }
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                endpoint = node.value.split("?", 1)[0]
-                if endpoint == ORDERS:
-                    continue
-                assert not endpoint.startswith(
-                    (
-                        "/api/v5/trade/order",
-                        "/api/v5/trade/batch",
-                        "/api/v5/trade/cancel",
-                        "/api/v5/trade/amend",
-                        "/api/v5/asset/withdrawal",
-                        "/api/v5/asset/transfer",
-                    )
-                )
-
-
-def test_client_exposes_only_read_methods():
-    assert {name for name in vars(OkxClient) if not name.startswith("_")} == {
-        "account_config",
-        "balance",
-        "positions",
-        "pending_orders",
-        "fills",
+async def test_write_allowlist_and_live_refusal():
+    assert okx_client.WRITE_ENDPOINTS == {
+        "/api/v5/account/set-leverage",
+        "/api/v5/trade/order",
+        "/api/v5/trade/close-position",
     }
+
+    def unexpected(request):
+        pytest.fail(f"Unexpected OKX request: {request.url.path}")
+
+    transport = httpx.MockTransport(unexpected)
+    live = OkxClient(
+        "https://okx.invalid", OkxKeys(**KEYS), "live", transport=transport
+    )
+    for path in okx_client.WRITE_ENDPOINTS:
+        with pytest.raises(ValueError):
+            await live._post(path, {})
+    demo = OkxClient(
+        "https://okx.invalid", OkxKeys(**KEYS), "demo", transport=transport
+    )
+    with pytest.raises(ValueError):
+        await demo._post("/api/v5/trade/cancel-order", {})
+
+
+@pytest.mark.parametrize("pos_side", [None, "long"])
+async def test_post_signature_exact_order_and_safe_rejection(
+    pos_side, monkeypatch, caplog
+):
+    monkeypatch.setattr(okx_client, "datetime", FixedClock)
+    caplog.set_level(logging.DEBUG)
+
+    def respond(request):
+        assert request.method == "POST"
+        assert request.url.path == "/api/v5/trade/order"
+        assert request.headers["x-simulated-trading"] == "1"
+        payload = {
+            "instId": "BTC-USDT-SWAP",
+            "tdMode": "isolated",
+            "side": "buy",
+            "ordType": "market",
+            "sz": "2",
+            "clOrdId": "spfake",
+            "attachAlgoOrds": [
+                {
+                    "tpTriggerPx": "110",
+                    "slTriggerPx": "95",
+                    "tpOrdPx": "-1",
+                    "slOrdPx": "-1",
+                    "tpTriggerPxType": "last",
+                    "slTriggerPxType": "last",
+                }
+            ],
+        }
+        if pos_side:
+            payload["posSide"] = pos_side
+        assert json.loads(request.content) == payload
+        assert (
+            request.content
+            == json.dumps(json.loads(request.content), separators=(",", ":")).encode()
+        )
+        prehash = b"2026-12-10T08:00:00.123ZPOST/api/v5/trade/order" + request.content
+        signature = base64.b64encode(
+            hmac.digest(KEYS["secret_key"].encode(), prehash, "sha256")
+        ).decode()
+        assert request.headers["OK-ACCESS-SIGN"] == signature
+        return httpx.Response(
+            200,
+            json={
+                "code": "0",
+                "data": [
+                    {
+                        "sCode": "51000",
+                        "sMsg": "rejected " + " ".join((*KEYS.values(), signature)),
+                    }
+                ],
+            },
+        )
+
+    client = OkxClient(
+        "https://okx.invalid",
+        OkxKeys(**KEYS),
+        "demo",
+        transport=httpx.MockTransport(respond),
+    )
+    with pytest.raises(okx_client.OkxError, match="rejected •••• •••• •••• ••••"):
+        await client.place_order("BTC-USDT-SWAP", "buy", pos_side, 2, "spfake", 110, 95)
+    assert not any(secret in caplog.text for secret in KEYS.values())
+    assert "/api/v5/trade/order" not in caplog.text
 
 
 def test_key_store_shares_ai_cipher(tmp_path):
@@ -208,6 +260,96 @@ def test_key_guards_and_missing_account(api):
     assert missing.status_code == 404
     assert missing.json() == {"detail": "还没有保存模拟盘密钥"}
     assert client.delete(f"{ROOT}/keys/live").status_code == 204
+
+
+def test_bot_http_guards_and_validation(api):
+    def unexpected(request):
+        pytest.fail(f"Unexpected OKX request: {request.url.path}")
+
+    client = api(unexpected)
+    for method, suffix in (
+        ("GET", ""),
+        ("PUT", ""),
+        ("POST", "/stop"),
+        ("GET", "/trades"),
+    ):
+        result = client.request(method, f"{ROOT}/bot{suffix}", params={"env": "live"})
+        assert result.status_code == 403
+        assert result.json()["error"]["message"] == "实盘交易在后续步骤开放"
+    assert client.get(f"{EXCHANGES_URL}/binance/bot").status_code == 400
+    assert client.get(f"{EXCHANGES_URL}/unknown/bot").status_code == 404
+    client.app.dependency_overrides[get_db] = lambda: object()
+    for invalid in (
+        {"pct": 0},
+        {"pct": 0.251},
+        {"max_positions": 0},
+        {"max_positions": 11},
+        {"daily_loss_pct": 0.201},
+        {"enabled": "true"},
+    ):
+        assert client.put(f"{ROOT}/bot", json=invalid).status_code == 422
+    assert client.get(f"{ROOT}/bot/trades", params={"limit": 0}).status_code == 422
+
+
+def test_bot_http_status_update_stop_and_history(api):
+    def unexpected(request):
+        pytest.fail(f"Unexpected OKX request: {request.url.path}")
+
+    class DB:
+        stored = None
+
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+        async def fetchval(self, sql, *args):
+            return 0
+
+        async def fetch(self, sql, *args):
+            if "LEFT JOIN consensus_conditions" in sql:
+                assert args == (5,)
+                return [
+                    {"id": 3, "condition_name": "持仓增量", "ev": 0.06, "tp_rate": 0.5}
+                ]
+            return [{"status": "open", "account_uid": None}]
+
+        async def fetchrow(self, sql, *args):
+            if "INSERT INTO trade_bot_settings" in sql:
+                self.stored = dict(
+                    zip(("enabled", "pct", "max_positions", "daily_loss_pct"), args)
+                )
+                self.stored.update(stopped_reason=None, last_run=None)
+            if "count(*)" in sql:
+                return {"n": 1, "tp": 1, "total_pnl": 10}
+            return self.stored
+
+        async def execute(self, sql, *args):
+            self.stored.update(enabled=False, stopped_reason="manual")
+
+    client = api(unexpected)
+    db = DB()
+    client.app.dependency_overrides[get_db] = lambda: db
+    status = client.get(f"{ROOT}/bot")
+    assert status.status_code == 200
+    assert status.json()["enabled"] is False
+    assert status.json()["open_count"] == 1
+    assert status.json()["non_bot_positions"] == []
+    changed = client.put(
+        f"{ROOT}/bot",
+        json={"enabled": True, "pct": 0.15, "max_positions": 4, "daily_loss_pct": 0.04},
+    )
+    assert changed.status_code == 200
+    assert changed.json()["pct"] == 0.15
+    assert client.get(f"{ROOT}/bot").json()["enabled"] is True
+    assert client.post(f"{ROOT}/bot/stop").json() == {
+        "enabled": False,
+        "stopped_reason": "manual",
+    }
+    assert client.get(f"{ROOT}/bot").json()["open_count"] == 1
+    history = client.get(f"{ROOT}/bot/trades", params={"limit": 5})
+    assert history.status_code == 200
+    assert history.json()["trades"][0]["ev"] == 0.06
+    assert history.json()["summary"]["tp"] == 1
 
 
 def test_exchange_list_and_unavailable_adapters(api):
