@@ -132,8 +132,12 @@ INSERT INTO consensus_conditions (
 """
 UPDATE_STATS_SQL = """
 UPDATE consensus_conditions
-SET stats = $2::jsonb, verdict = $3, unstable = $4, stats_at = $5,
-    enabled = CASE WHEN enabled_by_user THEN enabled ELSE $6 END
+SET stats = $2::jsonb,
+    verdict = CASE WHEN $7 THEN coalesce(verdict, $3) ELSE $3 END,
+    unstable = CASE WHEN $7 AND verdict IS NOT NULL THEN unstable ELSE $4 END,
+    stats_at = $5,
+    enabled = CASE WHEN enabled_by_user OR ($7 AND verdict IS NOT NULL)
+                   THEN enabled ELSE $6 END
 WHERE id = $1
 """
 UPDATE_ENABLED_SQL = """
@@ -623,7 +627,8 @@ class ConsensusService:
                 ]
             if not conditions:
                 return None
-            scored = await self._score(conditions)
+            legacy = current["prompt_version"] != PROMPT_VERSION
+            scored = await self._score(conditions, legacy=legacy)
             now = datetime.now(timezone.utc)
             async with self._connect() as conn:
                 async with conn.transaction():
@@ -636,6 +641,7 @@ class ConsensusService:
                             score["unstable"],
                             now,
                             score["enabled"],
+                            legacy,
                         )
             return len(conditions)
         except Exception:
@@ -644,7 +650,7 @@ class ConsensusService:
         finally:
             self._refreshing = False
 
-    async def _score(self, conditions):
+    async def _score(self, conditions, *, legacy=False):
         async with self._connect() as conn:
             end = floor_hour(datetime.now(timezone.utc)) + timedelta(hours=1)
             rows, modes = await self._load(conn, BACKTEST_START - HISTORY, end)
@@ -654,7 +660,7 @@ class ConsensusService:
         def work():
             started = monotonic()
             frame = _assemble_owned(payload)
-            scored = score_all(frame, conditions)
+            scored = score_all(frame, conditions, legacy=legacy)
             return _log_score(conditions, scored, frame, started)
 
         return await asyncio.to_thread(work)
