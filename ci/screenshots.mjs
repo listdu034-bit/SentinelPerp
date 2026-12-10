@@ -42,6 +42,26 @@ const okxAccount = {
   ],
 };
 const emptyOkxSlot = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
+const botStatus = {
+  enabled: true, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
+  stopped_reason: null, last_run: profile.now, open_count: 1, today_pnl: 67.50,
+  non_bot_positions: [okxAccount.positions[0]],
+};
+const botTrade = {
+  signal_hour: profile.now, side: 'long', condition_name: '持仓增量',
+  entry_px: 100, tp_px: 110, sl_px: 95, exit_px: null, exit_reason: null,
+  pnl_usdt: null, return_pct: null, ev: 0.026, tp_rate: 0.44, skip_reason: null, error: null,
+};
+const botHistory = {
+  summary: { n: 3, win_rate: 2 / 3, avg_return: 0.0225, total_pnl: 67.50, tp: 1, sl: 1, time: 1 },
+  trades: [
+    { ...botTrade, id: 5, symbol: 'ETH-USDT-SWAP', side: 'short', status: 'open', tp_px: 90, sl_px: 105 },
+    { ...botTrade, id: 4, symbol: 'SOL-USDT-SWAP', status: 'closed', exit_px: 110, exit_reason: 'tp', pnl_usdt: 100, return_pct: 0.1 },
+    { ...botTrade, id: 3, symbol: 'XRP-USDT-SWAP', status: 'closed', exit_px: 95, exit_reason: 'sl', pnl_usdt: -50, return_pct: -0.05 },
+    { ...botTrade, id: 2, symbol: 'LINK-USDT-SWAP', status: 'closed', exit_px: 101.75, exit_reason: 'time', pnl_usdt: 17.50, return_pct: 0.0175 },
+    { ...botTrade, id: 1, symbol: 'BTC-USDT-SWAP', status: 'skipped', skip_reason: 'already_open' },
+  ],
+};
 function exchangeFixture(connected) {
   const apiFields = [{ id: 'api_key', label: 'API Key' }, { id: 'secret_key', label: 'Secret Key' }];
   const passphrase = { id: 'passphrase', label: 'Passphrase' };
@@ -650,6 +670,8 @@ try {
         if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'demo') {
           return reply(okxAccount);
         }
+        if (path === '/api/exchanges/okx/bot' && request.method() === 'GET') return reply(botStatus);
+        if (path === '/api/exchanges/okx/bot/trades' && request.method() === 'GET') return reply(botHistory);
         if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
         if (path === '/api/analysis/explanations') {
           const {input: _input, ...row} = analysisExplanation;
@@ -1129,11 +1151,15 @@ try {
         await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
         await page.getByText('24,872.36', { exact: true }).waitFor();
+        await page.getByText('持仓中', { exact: true }).waitFor();
+        const skipped = page.getByText('未下单的信号 (1)', { exact: true });
+        await skipped.click();
+        await page.getByText('已有持仓', { exact: true }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Account horizontal overflow');
         if (width === 390) {
-          if (await page.locator('.account-card').count() !== 6 || await page.locator('.account-table').count() !== 0) throw new Error('Phone account should show six cards');
-        } else if (await page.locator('.account-table').count() !== 3) throw new Error('Desktop account should show three tables');
+          if (await page.locator('.account-card').count() !== 11 || await page.locator('.account-table').count() !== 0) throw new Error('Phone account should show eleven cards');
+        } else if (await page.locator('.account-table').count() !== 5) throw new Error('Desktop account should show five tables');
         const accountShot = `${screenshotDir}/account-${width}.png`;
         await page.screenshot({ path: accountShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'account', width, scenario: 'demo', screenshot: accountShot });
@@ -1157,6 +1183,7 @@ try {
       if (width === 1440 || width === 390) {
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
         await exchanges.getByRole('region', { name: 'OKX' }).getByText(/未绑定 IP/).waitFor();
+        await exchanges.getByRole('switch', { name: '自动交易', checked: true }).waitFor();
         for (const name of ['Binance', 'Bybit', 'Bitget']) {
           await exchanges.getByRole('region', { name }).getByText('暂未支持').waitFor();
         }

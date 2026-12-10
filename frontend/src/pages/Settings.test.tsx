@@ -29,6 +29,10 @@ async function start(status: Record<string,unknown> = { configured: false, ai_en
     queryClient = new QueryClient();
     mock.onGet("/api/settings/ai-config/status").reply(200, status);
     mock.onGet("/api/exchanges").reply(200, exchanges);
+    mock.onGet("/api/exchanges/okx/bot").reply(200, {
+        enabled: false, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
+        stopped_reason: null, last_run: null, open_count: 0, today_pnl: 0, non_bot_positions: [],
+    });
     render(<QueryClientProvider client={queryClient}><ConfigProvider theme={{ token: { motion: false } }}><Settings /></ConfigProvider></QueryClientProvider>);
     await waitFor(() => expect((screen.getByRole("button", { name: /保存配置/ }) as HTMLButtonElement).disabled).toBe(false));
 }
@@ -145,6 +149,34 @@ it('requires confirmation before deleting the saved demo key', async () => {
     fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
     expect(await screen.findByRole('button', { name: '验证并保存' })).toBeTruthy();
     expect(mock.history.delete).toHaveLength(1);
+});
+
+it('confirms enabling demo orders and stops new orders immediately', async () => {
+    await start();
+    const endpoint = '/api/exchanges/okx/bot';
+    let data = {
+        enabled: false, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
+        stopped_reason: null as string | null, last_run: null, open_count: 1, today_pnl: -12, non_bot_positions: [],
+    };
+    mock.onGet(endpoint).reply(() => [200, data]);
+    mock.onPut(endpoint).reply(config => {
+        expect(config.params).toEqual({ env: 'demo' });
+        expect(JSON.parse(config.data)).toEqual({ enabled: true, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03 });
+        data = { ...data, enabled: true };
+        return [200, data];
+    });
+    mock.onPost(`${endpoint}/stop`).reply(() => {
+        data = { ...data, enabled: false, stopped_reason: 'manual' };
+        return [200, data];
+    });
+    fireEvent.click(await screen.findByRole('switch', { name: '自动交易' }));
+    expect(await screen.findByText('将按已启用的共识条件在模拟盘自动下单')).toBeTruthy();
+    expect(mock.history.put).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '开启', exact: true }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: '自动交易' }).getAttribute('aria-checked')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: '全部停止' }));
+    expect(await screen.findByText('手动停止')).toBeTruthy();
+    expect(screen.getByText('当前持仓 1/5')).toBeTruthy();
 });
 
 it('shows unsupported cards without credential forms', async () => {

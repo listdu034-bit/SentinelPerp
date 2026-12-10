@@ -29,7 +29,15 @@
 .account-card h3 { font-size:13px; margin:0 0 8px; overflow-wrap:anywhere; }
 .account-card dl { margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; }
 .account-card dd { margin:3px 0 0; }
-.account-footer { padding:6px 0 0; font-size:11.5px; }
+.account-trade-history { display:block; color:var(--sg-text-3); }
+.account-trade-stats { display:flex; flex-wrap:wrap; gap:10px 20px; margin:0; padding:12px 14px; border-bottom:1px solid var(--sg-line); }
+.account-trade-stats dt { color:var(--sg-text-3); font-size:11.5px; }
+.account-trade-stats dd { margin:4px 0 0; font-family:var(--sg-mono); }
+.account-trades .account-table { table-layout:fixed; }
+.account-trades .account-table :is(th,td) { padding-inline:6px; overflow-wrap:anywhere; }
+.account-skipped { padding:12px 14px; }
+.account-skipped summary { cursor:pointer; }
+.account-skipped .account-section { margin:10px 0 0; }
 .account-page :is(.sg-tag.sg-up,.sg-tag.sg-down) { border-color:currentColor; }
 .account-page .sg-tag.sg-up { color:var(--sg-up); }
 .account-page .sg-tag.sg-down { color:var(--sg-down); }

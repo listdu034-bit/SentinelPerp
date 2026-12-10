@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHttp } from '../auth';
 import { EXCHANGES_ENDPOINT, exchangeAccountQuery, exchangePath, type ExchangeAccount } from '../signal/exchanges';
+import { botPath, type BotTrade } from '../signal/trading';
 import { exchangeList, savedKey } from '../../tests/exchanges';
 import Account from './Account';
 
@@ -37,6 +38,9 @@ let client: QueryClient;
 beforeEach(() => {
   mock = new MockAdapter(authHttp);
   mock.onGet(EXCHANGES_ENDPOINT).reply(200, exchangeList(savedKey));
+  mock.onGet(`${botPath}/trades`).reply(200, {
+    trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0 },
+  });
   client = new QueryClient();
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -75,7 +79,7 @@ it('renders the demo balance and all three read-only tables', async () => {
   expect(positions.getByText('+2.00%').className).toBe('sg-up');
   expect(within(screen.getByRole('table', { name: '挂单' })).getByText('待成交')).toBeTruthy();
   expect(within(screen.getByRole('table', { name: '近 7 天成交' })).getByText('-0.25 USDT')).toBeTruthy();
-  expect(screen.getByText('只读。当前版本不会下单。')).toBeTruthy();
+  expect(screen.getByRole('region', { name: '自动交易记录' })).toBeTruthy();
 });
 
 it('shows independent empty states for a configured account', async () => {
@@ -84,6 +88,28 @@ it('shows independent empty states for a configured account', async () => {
   expect(await screen.findByText('暂无持仓')).toBeTruthy();
   expect(screen.getByText('暂无挂单')).toBeTruthy();
   expect(screen.getByText('近 7 天暂无成交')).toBeTruthy();
+});
+
+it('shows realized returns and keeps skipped signals collapsed on phone', async () => {
+  const closed: BotTrade = {
+    id: 1, signal_hour: empty.fetched_at, symbol: 'BTC-USDT-SWAP', side: 'long',
+    condition_name: '持仓增量', entry_px: 100, tp_px: 110, sl_px: 95, exit_px: 95,
+    exit_reason: 'sl', pnl_usdt: -50, return_pct: -0.05, ev: 0.02, tp_rate: 0.4,
+    status: 'closed', skip_reason: null, error: null,
+  };
+  mock.onGet(endpoint).reply(200, empty);
+  mock.onGet(`${botPath}/trades`).reply(200, {
+    trades: [closed, { ...closed, id: 2, status: 'skipped', skip_reason: 'full' }],
+    summary: { n: 1, win_rate: 0, avg_return: -0.05, total_pnl: -50, tp: 0, sl: 1, time: 0 },
+  });
+  show(390);
+  expect(await screen.findByText('已平仓')).toBeTruthy();
+  const history = within(screen.getByRole('region', { name: '自动交易记录' }));
+  expect(history.getAllByText('−50.00')).toHaveLength(2);
+  expect(history.getByText('每笔期望', { exact: false })).toBeTruthy();
+  const details = screen.getByText('未下单的信号 (1)').closest('details');
+  expect(details?.open).toBe(false);
+  expect(screen.getByText('仓位已满')).toBeTruthy();
 });
 
 it('links to settings without requesting an account when no exchanges are connected', async () => {

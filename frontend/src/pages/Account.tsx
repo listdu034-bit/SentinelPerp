@@ -9,6 +9,7 @@ import {
   envLabel, exchangeAccountQuery, exchangePath, useExchanges,
   type ExchangeAccount, type ExchangeFill, type ExchangeOrder, type ExchangePosition,
 } from '../signal/exchanges';
+import { signedAmount, useBotHistory, type BotTrade } from '../signal/trading';
 import '../signal/signal.css';
 import '../signal/account.css';
 
@@ -74,15 +75,17 @@ const fillColumns: Column<ExchangeFill>[] = [
   { label: '成交时间', render: row => row.ts == null ? '—' : dateTime.format(row.ts) },
 ];
 
-function AccountRows<T>({ title, empty, rows, columns, cards }: {
+function AccountRows<T>({ title, empty, rows, columns, cards, children }: {
   title: string;
   empty: string;
   rows: T[];
   columns: Column<T>[];
   cards: boolean;
+  children?: ReactNode;
 }) {
   return <section className="sg-panel account-section" aria-label={title}>
     <h2>{title}</h2>
+    {children}
     {rows.length === 0 ? <p className="account-table-empty">{empty}</p> : cards ? (
       <ul className="account-cards">
         {rows.map((row, index) => <li className="account-card" key={index}>
@@ -101,6 +104,73 @@ function AccountRows<T>({ title, empty, rows, columns, cards }: {
       </table></div>
     )}
   </section>;
+}
+
+const tradeReasons: Record<string, string> = {
+  tp: '止盈', sl: '止损', time: '到期', manual: '手动', liquidation: '强平', unknown: '未知',
+  full: '仓位已满', daily_stop: '当日止损', already_open: '已有持仓',
+  min_size: '数量太小', no_instrument: '合约不可交易',
+};
+const tradeStatuses = { open: '持仓中', closed: '已平仓', pending: '待确认', failed: '失败', skipped: '未下单' };
+
+function tradeSigned(value: number | null, percent = false) {
+  if (value == null) return '—';
+  return <span className={value > 0 ? 'sg-up' : value < 0 ? 'sg-down' : undefined}>
+    {signedAmount(value * (percent ? 100 : 1))}{percent ? '%' : ''}
+  </span>;
+}
+
+const tradeIdentity: Column<BotTrade>[] = [
+  { label: '时间', render: row => dateTime.format(new Date(row.signal_hour)) },
+  { label: '合约', render: row => row.symbol },
+  { label: '方向', render: row => direction(row.side) },
+  { label: '条件', render: row => <>
+    {row.condition_name ?? '—'}
+    {row.ev != null && <small className="account-trade-history">每笔期望 {tradeSigned(row.ev, true)}</small>}
+  </> },
+];
+const tradeColumns: Column<BotTrade>[] = [
+  ...tradeIdentity,
+  { label: '开仓价', render: row => numberText(row.entry_px) },
+  { label: '止盈 / 止损', render: row => <>{numberText(row.tp_px)} / {numberText(row.sl_px)}</> },
+  { label: '平仓价', render: row => numberText(row.exit_px) },
+  { label: '原因', render: row => row.exit_reason ? tradeReasons[row.exit_reason] : row.error },
+  { label: '盈亏（USDT / %）', render: row => <>{tradeSigned(row.pnl_usdt)} / {tradeSigned(row.return_pct, true)}</> },
+  { label: '状态', render: row => tradeStatuses[row.status] },
+];
+const skippedColumns: Column<BotTrade>[] = [
+  ...tradeIdentity,
+  { label: '原因', render: row => row.skip_reason && tradeReasons[row.skip_reason] },
+];
+
+function DemoTradeHistory({ cards }: { cards: boolean }) {
+  const history = useBotHistory();
+  const data = history.data;
+  if (!data) return <section className="sg-panel account-section" aria-label="自动交易记录">
+    <h2>自动交易记录</h2>
+    {history.error
+      ? <p className="sg-inline-error account-table-empty" role="alert">{errorMessage(history.error)}</p>
+      : <p className="account-table-empty" role="status">正在读取自动交易记录…</p>}
+  </section>;
+
+  const { summary, trades } = data;
+  const skipped = trades.filter(trade => trade.status === 'skipped');
+  return <div className="account-trades">
+    <AccountRows title="自动交易记录" empty="暂无自动交易记录"
+      rows={trades.filter(trade => trade.status !== 'skipped')} columns={tradeColumns} cards={cards}>
+      <dl className="account-trade-stats">
+        <div><dt>笔数</dt><dd>{summary.n}</dd></div>
+        <div><dt>胜率</dt><dd>{summary.win_rate == null ? '—' : `${money.format(summary.win_rate * 100)}%`}</dd></div>
+        <div><dt>每笔平均</dt><dd>{tradeSigned(summary.avg_return, true)}</dd></div>
+        <div><dt>累计盈亏（USDT）</dt><dd>{tradeSigned(summary.total_pnl)}</dd></div>
+        <div><dt>止盈 / 止损 / 到期</dt><dd>{summary.tp} / {summary.sl} / {summary.time}</dd></div>
+      </dl>
+    </AccountRows>
+    {!!skipped.length && <details className="sg-panel account-skipped">
+      <summary>未下单的信号 ({skipped.length})</summary>
+      <AccountRows title="未下单明细" empty="" rows={skipped} columns={skippedColumns} cards={cards} />
+    </details>}
+  </div>;
 }
 
 export default function Account() {
@@ -177,6 +247,6 @@ export default function Account() {
       <AccountRows title="挂单" empty="暂无挂单" rows={account.orders} columns={orderColumns} cards={cards} />
       <AccountRows title="近 7 天成交" empty="近 7 天暂无成交" rows={account.fills} columns={fillColumns} cards={cards} />
     </>}
-    <footer className="sg-muted account-footer">只读。当前版本不会下单。</footer>
+    {selectedId === 'okx' && selectedEnv === 'demo' && <DemoTradeHistory cards={cards} />}
   </div>;
 }

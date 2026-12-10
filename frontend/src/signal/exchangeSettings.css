@@ -20,3 +20,9 @@
 .exchange-key-form input { width:100%; min-height:36px; padding:6px 9px; border:1px solid var(--sg-line-2); border-radius:8px; background:var(--sg-bg); }
 .exchange-key-form .exchange-save-button { justify-self:start; border-color:var(--sg-accent); color:var(--sg-accent); }
 @media (max-width:600px) { .exchange-list, .exchange-slots { grid-template-columns:minmax(0,1fr); } }
+.exchange-bot { border-top:1px solid var(--sg-line); margin-top:14px; padding-top:12px; overflow-wrap:anywhere; }
+.exchange-bot h5 { font-size:14px; margin:0 0 10px; }
+.exchange-bot-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr)); gap:8px; }
+.exchange-bot-actions, .exchange-bot-status { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.exchange-bot .exchange-bot-stop { color:var(--sg-down); border-color:currentColor; }
+.exchange-bot [aria-checked="true"] { color:var(--sg-accent); border-color:currentColor; }

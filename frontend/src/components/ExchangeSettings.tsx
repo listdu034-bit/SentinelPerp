@@ -3,6 +3,7 @@ import { Popconfirm } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
+import DemoBotSettings from './DemoBotSettings';
 import {
   EXCHANGES_QUERY, envLabel, exchangeAccountQuery, exchangePath, useExchanges,
   type ExchangeConnection, type ExchangeKeyStatus,
@@ -87,6 +88,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
       </label>)}
       <button className="sg-button exchange-save-button" type="submit" disabled={!!busy}>{busy === 'save' ? '验证中…' : '验证并保存'}</button>
     </form>}
+    {exchange.id === 'okx' && env === 'demo' && <DemoBotSettings configured={status.configured} />}
   </section>;
 }
 
