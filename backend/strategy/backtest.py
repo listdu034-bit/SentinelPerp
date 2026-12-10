@@ -8,8 +8,6 @@ from math import isfinite
 from random import Random
 from statistics import mean
 
-import pandas as pd
-
 from backend.library.consensus import (
     _starts_from_mask,
     condition_mask,
@@ -123,7 +121,9 @@ def extract_signals(frame, conditions, start, end):
 def merge_signals(signals):
     winners = {}
     merged = Counter()
-    for signal in sorted(signals, key=lambda row: (row.hour, row.symbol, row.condition)):
+    for signal in sorted(
+        signals, key=lambda row: (row.hour, row.symbol, row.condition)
+    ):
         key = signal.hour, signal.symbol
         if key in winners:
             merged[signal.condition] += 1
@@ -147,6 +147,16 @@ def select_parameters(training):
             -training[params]["drawdown"],
         ),
     )
+
+
+def evaluate_training(signals, bars, minutes, start, midpoint, costs):
+    first_signals = [signal for signal in signals if start <= signal.hour < midpoint]
+    return {
+        params: metrics(
+            replay(first_signals, bars, minutes, start, midpoint, params, costs)
+        )
+        for params in GRID
+    }
 
 
 def random_signals(trades, eligible_hours, seed):
@@ -185,7 +195,9 @@ def hour_exit(position, bar, hour, params, minutes):
     if position.direction < 0:
         adverse, favorable = favorable, adverse
     stop_hit = valid_price(adverse) and position.direction * (adverse - stop) <= 0
-    profit_hit = valid_price(favorable) and position.direction * (favorable - profit) >= 0
+    profit_hit = (
+        valid_price(favorable) and position.direction * (favorable - profit) >= 0
+    )
     if entry_hour or (stop_hit and profit_hit):
         first = position.entry_time + timedelta(minutes=1) if entry_hour else hour
         for stamp, price in minutes(position.signal.symbol, first, last_in_hour):
@@ -311,7 +323,8 @@ def replay(signals, bars, minutes, start, end, params, costs=Costs()):
             close = bars.get((hour, symbol), empty_bar).close
             if valid_price(close):
                 position.mark = close
-            marked += position.notional * (position.gross_return(position.mark) - costs.fee)
+            unrealized = position.gross_return(position.mark) - costs.fee
+            marked += position.notional * unrealized
             marked -= position.funding
         result.equity.append((hour, equity, marked))
         hour += HOUR
@@ -340,7 +353,9 @@ def metrics(result):
         "profit_factor": gains / lost if lost else (float("inf") if gains else None),
         "avg_hold": mean(
             (trade.exit_time - trade.entry_time) / HOUR for trade in trades
-        ) if trades else 0.0,
+        )
+        if trades
+        else 0.0,
         "skipped": result.skipped,
         "exits": Counter(trade.reason for trade in trades),
         "fees": result.fees,
