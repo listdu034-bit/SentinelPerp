@@ -3,13 +3,16 @@
 import asyncio
 from collections import defaultdict
 from datetime import UTC, datetime
+from decimal import Decimal
 from time import monotonic
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.api.auth import current_user
+from backend.api.dependencies import get_db
 from backend.exchange.contracts import (
     ExchangeClient,
     ExchangeError,
@@ -22,6 +25,7 @@ from backend.exchange.key_store import (
     credentials_json,
 )
 from backend.exchange.registry import EXCHANGES, ExchangeAdapter
+from backend.trading.executor import ACTIVE, LOCK, SETTINGS, SLOT, TODAY_PNL, day_start, matches_position
 
 router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
 _LIVE_DISABLED = "实盘密钥在后续步骤开放"
@@ -204,3 +208,108 @@ async def account(
         data = await _read_account(_client(request, adapter, record.keys, env), env)
         cache.entries[slot] = (monotonic() + 10, data)
         return data
+
+
+def _bot_connection(exchange: str, env: str = "demo"):
+    adapter = _connection(exchange, env)
+    if env == "live":
+        raise HTTPException(403, "实盘交易在后续步骤开放")
+    return adapter
+
+
+BotConnection = Annotated[ExchangeAdapter, Depends(_bot_connection)]
+DB = Annotated[object, Depends(get_db)]
+
+
+class BotSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Annotated[bool, Field(strict=True)] = False
+    pct: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("0.25"))
+    max_positions: int = Field(default=5, strict=True, ge=1, le=10)
+    daily_loss_pct: Decimal = Field(default=Decimal("0.03"), gt=0, le=Decimal("0.2"))
+
+
+@router.get("/{exchange}/bot")
+async def bot_status(adapter: BotConnection, db: DB, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    now = datetime.now(UTC)
+    stored = await db.fetchrow(SETTINGS)
+    active = await db.fetch(ACTIVE)
+    saved = _store(request).load(adapter.id, "demo")
+    non_bot = []
+    if saved:
+        try:
+            positions = await _client(request, adapter, saved.keys, "demo").positions()
+            non_bot = [
+                position for position in positions if position["size"]
+                and not any(matches_position(trade, position) for trade in active)
+            ]
+        except (ExchangeError, ExchangeUnavailable):
+            non_bot = None
+    reason = stored["stopped_reason"] if stored else None
+    if reason == "daily_stop" and stored["stopped_day"] != now.date():
+        reason = None
+    return {
+        **(dict(stored) if stored else BotSettings().model_dump()),
+        "stopped_reason": reason,
+        "last_run": stored["last_run"] if stored else None,
+        "open_count": sum(trade["status"] == "open" for trade in active),
+        "today_pnl": await db.fetchval(TODAY_PNL, day_start(now)),
+        "non_bot_positions": non_bot,
+    }
+
+
+@router.put("/{exchange}/bot")
+async def save_bot_settings(adapter: BotConnection, db: DB, settings: BotSettings):
+    async with db.transaction():
+        await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LOCK)
+        row = await db.fetchrow(
+            """INSERT INTO trade_bot_settings AS s (exchange, env, enabled, pct, max_positions, daily_loss_pct)
+                VALUES ('okx', 'demo', $1, $2, $3, $4)
+                ON CONFLICT (exchange, env) DO UPDATE SET enabled = EXCLUDED.enabled,
+                    pct = EXCLUDED.pct, max_positions = EXCLUDED.max_positions,
+                    daily_loss_pct = EXCLUDED.daily_loss_pct,
+                    stopped_reason = CASE WHEN EXCLUDED.enabled AND s.stopped_day = (now() AT TIME ZONE 'UTC')::date
+                        THEN 'daily_stop' WHEN EXCLUDED.enabled AND s.stopped_reason = 'manual'
+                        THEN NULL ELSE s.stopped_reason END, updated_at = now()
+                RETURNING enabled, pct, max_positions, daily_loss_pct, stopped_reason""",
+            settings.enabled, settings.pct, settings.max_positions, settings.daily_loss_pct,
+        )
+    return dict(row)
+
+
+@router.post("/{exchange}/bot/stop")
+async def stop_bot(adapter: BotConnection, db: DB):
+    async with db.transaction():
+        await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LOCK)
+        await db.execute(
+            """INSERT INTO trade_bot_settings (exchange, env, enabled, stopped_reason)
+               VALUES ('okx', 'demo', FALSE, 'manual')
+               ON CONFLICT (exchange, env) DO UPDATE SET enabled = FALSE,
+                   stopped_reason = 'manual', updated_at = now()"""
+        )
+    return {"enabled": False, "stopped_reason": "manual"}
+
+
+@router.get("/{exchange}/bot/trades")
+async def bot_trades(adapter: BotConnection, db: DB, limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    rows = await db.fetch(
+        """SELECT t.*, c.name AS condition_name, (c.stats->>'ev')::float8 AS ev,
+                  (c.stats->>'tp_rate')::float8 AS tp_rate,
+                  t.pnl_usdt / nullif(t.size * t.ct_val * t.ref_px, 0) AS return_pct
+           FROM trade_bot_trades t LEFT JOIN consensus_conditions c ON c.id = t.condition_id
+           WHERE t.exchange = 'okx' AND t.env = 'demo'
+           ORDER BY t.signal_hour DESC, t.id DESC LIMIT $1""",
+        limit,
+    )
+    summary = await db.fetchrow(
+        f"""SELECT count(*) AS n, avg((pnl_usdt > 0)::int) AS win_rate,
+                   avg(pnl_usdt / nullif(size * ct_val * ref_px, 0)) AS avg_return,
+                   coalesce(sum(pnl_usdt), 0) AS total_pnl,
+                   count(*) FILTER (WHERE exit_reason = 'tp') AS tp,
+                   count(*) FILTER (WHERE exit_reason = 'sl') AS sl,
+                   count(*) FILTER (WHERE exit_reason = 'time') AS time
+            FROM trade_bot_trades WHERE {SLOT} AND status = 'closed'"""
+    )
+    return {"trades": [dict(row) for row in rows], "summary": dict(summary)}

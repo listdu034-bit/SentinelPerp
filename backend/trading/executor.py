@@ -152,7 +152,7 @@ class DemoTrader:
             if any(matches_position(trade, position) for position in positions):
                 if trade["missing_since"] is not None:
                     await _update(db, trade_id, missing_since=None)
-                if opened + timedelta(hours=HOLD) <= now:
+                if trade["close_confirmed_at"] is None and opened + timedelta(hours=HOLD) <= now:
                     mode = (await client.account_config())["pos_mode"]
                     side = _pos_side(mode, trade["side"])
                     await _update(db, trade_id, close_requested_at=trade["close_requested_at"] or now)
@@ -162,6 +162,7 @@ class DemoTrader:
                         if trade["close_requested_at"] is None:
                             await _update(db, trade_id, close_requested_at=None)
                         raise
+                    await _update(db, trade_id, close_confirmed_at=now)
                 continue
             if trade["missing_since"] is None:
                 await _update(db, trade_id, missing_since=now)
@@ -201,7 +202,7 @@ class DemoTrader:
         active = await db.fetch(ACTIVE)
         taken = {trade["symbol"] for trade in active} | {position["inst_id"] for position in positions}
         count = len(active)
-        stopped = settings["stopped_reason"] == "daily_stop"
+        stopped = settings["stopped_day"] == now.date()
         if not stopped:
             pnl = await db.fetchval(TODAY_PNL, day_start(now))
             equity = _decimal((await client.balance())["total_eq"])

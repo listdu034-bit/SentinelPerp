@@ -787,6 +787,7 @@ CREATE TABLE IF NOT EXISTS trade_bot_trades (
     closed_at TIMESTAMPTZ,
     exit_reason TEXT CHECK (exit_reason IN ('tp', 'sl', 'time', 'manual', 'liquidation', 'unknown')),
     close_requested_at TIMESTAMPTZ,
+    close_confirmed_at TIMESTAMPTZ,
     missing_since TIMESTAMPTZ,
     pnl_usdt NUMERIC,
     fee_usdt NUMERIC,
