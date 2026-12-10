@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from backend.features.hourly import floor_hour
-from backend.library import consensus_scan
+from backend.library import bracket, consensus_scan
 from backend.opportunities.backtest import predictions_at
 from backend.opportunities.features import HISTORY, HOURLY_COLUMNS, build
 from backend.opportunities.labels import OUTCOME_LAG, compute_labels
@@ -46,6 +46,24 @@ PENDING_SIGNALS_SQL = (
     "SELECT DISTINCT hour, symbol FROM consensus_signals "
     "WHERE outcome_at IS NULL AND hour + interval '25 hours' <= $1"
 )
+PENDING_TRADES_SQL = """
+SELECT DISTINCT hour, symbol, side FROM consensus_signals
+WHERE trade_at IS NULL AND episode_start AND hour <= $1
+"""
+TRADE_PRICES_SQL = """
+SELECT DISTINCT f.hour, f.symbol, f.close, f.high, f.low
+FROM unnest($1::timestamptz[], $2::text[]) AS v(hour, symbol)
+JOIN feature_hourly f ON f.symbol = v.symbol
+    AND f.hour BETWEEN v.hour AND v.hour + $3::interval
+"""
+TRADE_UPDATE_SQL = """
+UPDATE consensus_signals AS s
+SET trade_kind = v.kind, trade_ret = v.ret, trade_at = now()
+FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::float8[])
+    AS v(hour, symbol, side, kind, ret)
+WHERE s.hour = v.hour AND s.symbol = v.symbol AND s.side = v.side
+    AND s.episode_start AND s.trade_at IS NULL
+"""
 SIGNAL_OUTCOME_SQL = (
     "UPDATE consensus_signals AS s SET "
     "max_up = v.max_up, max_down = v.max_down, up20 = v.up20, "
@@ -261,6 +279,47 @@ async def fill_outcomes(db, complete_through):
     return filled, filled_signals, cpu_seconds
 
 
+def _pack_trades(prices, pending, cutoff):
+    frame = pd.DataFrame.from_records(
+        prices, columns=["hour", "symbol", "close", "high", "low"]
+    ).set_index(["hour", "symbol"])
+    updates = []
+    for side, direction in bracket.DIRECTION.items():
+        keys = [(hour, symbol) for hour, symbol, found in pending if found == side]
+        if not keys:
+            continue
+        positions = frame.index.get_indexer(keys)
+        entries = np.zeros(len(frame), dtype=bool)
+        entries[positions[positions >= 0]] = True
+        kinds, returns = bracket.outcomes(frame, direction, entries)
+        for (hour, symbol), position in zip(keys, positions, strict=True):
+            if position >= 0 and kinds[position]:
+                updates.append(
+                    (hour, symbol, side, str(kinds[position]), float(returns[position]))
+                )
+            elif hour < cutoff:
+                updates.append((hour, symbol, side, None, None))
+    return updates
+
+
+async def fill_trades(db, now):
+    """Resolve due bracket trades and retire unresolved episodes after seven days."""
+    hold = timedelta(hours=bracket.HOLD)
+    pending = await db.fetch(PENDING_TRADES_SQL, now - hold - timedelta(hours=1))
+    if not pending:
+        return
+    hours, symbols = zip(*{(row["hour"], row["symbol"]) for row in pending}, strict=True)
+    prices = await db.fetch(TRADE_PRICES_SQL, hours, symbols, hold)
+    updates = await to_thread(
+        _pack_trades,
+        [tuple(row) for row in prices],
+        [tuple(row) for row in pending],
+        now - timedelta(days=7),
+    )
+    if updates:
+        await db.execute(TRADE_UPDATE_SQL, *zip(*updates, strict=True))
+
+
 def _hour_slice(frame, hour):
     if frame.empty:
         return frame
@@ -304,6 +363,7 @@ async def run(db, now=None):
     if plan is None:
         log.info("consensus_scan skipped=no_conditions")
         if not stored:
+            await fill_trades(db, now)
             return {"skipped": True}
     models = [model_from_row(row) for row in stored]
     hour = floor_hour(now) - timedelta(hours=1)
@@ -328,6 +388,7 @@ async def run(db, now=None):
         scan = await _scan(db, plan, frame, hour)
     del frame
     filled, filled_signals, label_cpu = await fill_outcomes(db, floor_hour(now))
+    await fill_trades(db, now)
     return {
         "skipped": False,
         "hour": hour,

@@ -60,7 +60,7 @@ bootstrap() {
     migrate_case_analysis migrate_liquidation_row_queue
     migrate_feature_hourly migrate_opportunity_score
     migrate_drop_legacy_opportunities migrate_consensus
-    migrate_consensus_signals
+    migrate_consensus_signals migrate_consensus_bracket
   )
   local -A applied=()
   for script in "${ordered[@]}"; do

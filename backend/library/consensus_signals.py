@@ -1,7 +1,9 @@
 """Read side of the hourly consensus scan: one hour of signals for the 机会 page."""
 
 import json
+from collections import defaultdict
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -27,14 +29,17 @@ ORDER BY ordinal
 """
 SIGNALS_SQL = """
 SELECT symbol, condition_id, side, enabled, actual, episode_start,
-       streak_hours, backfill, max_up, max_down, up20, down20, outcome_at
+       streak_hours, backfill, max_up, max_down, up20, down20, outcome_at,
+       trade_kind, trade_ret
 FROM consensus_signals
 WHERE run_id = $1 AND hour = $2
 """
 LIVE_SQL = """
-SELECT condition_id, episode_start, backfill, outcome_at, up20, down20
+SELECT condition_id, episode_start, backfill, outcome_at, up20, down20,
+       trade_at, trade_kind, trade_ret
 FROM consensus_signals
-WHERE run_id = $1 AND episode_start AND NOT backfill AND outcome_at IS NOT NULL
+WHERE run_id = $1 AND episode_start AND NOT backfill
+  AND (outcome_at IS NOT NULL OR trade_kind IS NOT NULL)
 """
 RANKS_SQL = """
 SELECT DISTINCT ON (symbol, kind) symbol, kind, rank
@@ -62,6 +67,15 @@ class RateView(BaseModel):
     n: int
     up20: float | None
     down20: float | None
+    tp_rate: float | None = None
+    sl_rate: float | None = None
+    ev: float | None = None
+    outcome_n: int | None = None
+
+
+class TradeView(BaseModel):
+    kind: Literal["tp", "sl", "time"]
+    ret: float
 
 
 class ClauseView(BaseModel):
@@ -105,6 +119,7 @@ class SignalView(BaseModel):
     backfill: bool
     rank: RankView | None
     outcome: OutcomeView | None
+    trade: TradeView | None
     cases: list[CaseView]
 
 
@@ -130,6 +145,9 @@ def _history(stats):
         n=int(stats.get("n") or 0),
         up20=stats.get("up20"),
         down20=stats.get("down20"),
+        tp_rate=stats.get("tp_rate"),
+        sl_rate=stats.get("sl_rate"),
+        ev=stats.get("ev"),
     )
 
 
@@ -209,7 +227,13 @@ async def read_signals(db, hour):
     by_id = {item["id"]: item for item in found}
     position = {item["id"]: item["ordinal"] for item in found}
     stored = await db.fetch(SIGNALS_SQL, run_id, chosen)
-    live_rows = [dict(row) for row in await db.fetch(LIVE_SQL, run_id)]
+    live_rows = defaultdict(list)
+    for row in await db.fetch(LIVE_SQL, run_id):
+        live_rows[row["condition_id"]].append(dict(row))
+    live_by_condition = {
+        condition_id: RateView(**live_rates(live_rows[condition_id]))
+        for condition_id in by_id
+    }
     ranks = {}
     for row in await db.fetch(RANKS_SQL, chosen):
         ranks[(row["symbol"], row["kind"])] = int(row["rank"])
@@ -225,7 +249,6 @@ async def read_signals(db, hour):
         item = by_id.get(row["condition_id"])
         if item is None:
             continue
-        mine = [r for r in live_rows if r["condition_id"] == item["id"]]
         kind = RANK_KIND[row["side"]]
         rank = ranks.get((row["symbol"], kind))
         cases = [
@@ -245,13 +268,16 @@ async def read_signals(db, hour):
                 verdict=item["verdict"],
                 agrees=agrees(item["verdict"], row["side"]),
                 history=_history(item["stats"]),
-                live=RateView(**live_rates(mine)),
+                live=live_by_condition[item["id"]],
                 clauses=_clauses(item["clauses"], actual),
                 streak_hours=row["streak_hours"],
                 episode_start=bool(row["episode_start"]),
                 backfill=bool(row["backfill"]),
                 rank=None if rank is None else RankView(kind=kind, rank=rank),
                 outcome=_outcome(row),
+                trade=None if row.get("trade_kind") is None else TradeView(
+                    kind=row["trade_kind"], ret=row["trade_ret"]
+                ),
                 cases=cases,
             )
         )
