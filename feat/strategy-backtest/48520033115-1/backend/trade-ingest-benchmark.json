@@ -1,0 +1,15 @@
+{
+  "scope": "Legacy and batch on asyncio, plus batch on uvloop. Trade callback normalization, quality checks, admission, writer scheduling and post-commit handoff with in-process fakes. Excludes Redis batching and pipeline, SQL, WebSocket, TLS and cryptofeed parsing. The quality cache scenario counts Redis round trips over one simulated minute with metrics for 289 symbols.",
+  "trades_per_mode": 50000,
+  "cpu_seconds_per_1000_trades": {
+    "legacy": 0.21157766788000001,
+    "batch": 0.033129457280000024
+  },
+  "batch_uvloop_ms_per_trade": 0.032917818919999994,
+  "batch_saving_fraction": 0.8434170410707524,
+  "minimum_saving_fraction": 0.15,
+  "quality_cache_round_trips_per_minute": {
+    "old": 3468,
+    "new": 2
+  }
+}
