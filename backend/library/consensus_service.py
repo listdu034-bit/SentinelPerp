@@ -222,7 +222,7 @@ class Prepared:
 # baseline — / 126 MB; fetch 286 / 286; columnar 320 / 313;
 # assemble 840 / 346; trim 840 / 303. The +520 MB is inside one assemble of
 # 34 + 7 days and grows with the backtest. Seven scored days per chunk.
-_FRAME_COLUMNS = (*CONSENSUS_FEATURES, "close", "high", "eligible", "up20", "down20")
+_FRAME_COLUMNS = (*CONSENSUS_FEATURES, "close", "high", "low", "eligible", "up20", "down20")
 _RAW_NUMBERS = tuple(name for name in HOURLY_COLUMNS if name not in {"hour", "symbol"})
 SCORE_CHUNK = timedelta(days=7)
 

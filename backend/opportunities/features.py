@@ -300,7 +300,7 @@ def build(rows, modes, *, btc_symbol=BTC_SYMBOL):
     raw, _filled = _raw_features(panels, btc_symbol)
     frame = _long(
         {name: raw[name] for name in (*FEATURE_NAMES, *EXTRA_FEATURES)}
-        | {"close": panels["close"], "high": panels["high"]},
+        | {name: panels[name] for name in ("close", "high", "low")},
         panels["present"],
     )
     frame["reference"] = _reference_flags(frame.index, modes)
