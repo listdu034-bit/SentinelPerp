@@ -158,16 +158,19 @@ function oppRanking(kind, hour, limit) {
     rows: limit === 'all' ? rows : rows.filter(row => row.rank <= 30),
   };
 }
-function oppSymbol(kind, symbol, hour) {
+function oppSymbol(kind, symbol, hour, futureHours) {
   const resolved = hour || oppHour;
   const scored = Date.parse(resolved);
   const bars = Array.from({ length: 48 }, (_, index) => {
     const close = 0.008 + Math.sin(index / 6) * 0.0004;
     return { hour: new Date(scored - (47 - index) * 3600000).toISOString(), close, high: close * 1.01, low: close * 0.99 };
   });
-  if (resolved === oppOld) {
-    for (let step = 1; step <= 12; step += 1) {
-      const close = 0.00829 * (1 + step * 0.012);
+  const future = futureHours === '48' ? 48 : resolved === oppOld ? 12 : 0;
+  if (future) {
+    for (let step = 1; step <= future; step += 1) {
+      const close = future === 48
+        ? bars[47].close * (1 + 0.0025 * step + 0.015 * Math.sin(step / 3))
+        : 0.00829 * (1 + step * 0.012);
       bars.push({ hour: new Date(scored + step * 3600000).toISOString(), close, high: close * 1.01, low: close * 0.99 });
     }
   }
@@ -704,7 +707,7 @@ try {
         }
         if (path.startsWith('/api/opportunity-model/symbols/')) {
           const symbol = decodeURIComponent(path.split('/').pop());
-          return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour')));
+          return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour'), url.searchParams.get('future_hours')));
         }
         if (path === '/api/opportunity-model/consensus-signals') return reply(consensusSignalsBody);
         if (path === '/api/opportunity-model/lookback') {
@@ -1091,6 +1094,13 @@ try {
           const short = await page.locator('.op-segment button, .op-step button, .cs-card-head').evaluateAll(nodes => nodes.some(node => node.getBoundingClientRect().height < 44));
           if (short) throw new Error('Phone consensus signal controls are under 44px');
         } else if (await page.locator('.cs-table').count() < 1) throw new Error('Desktop consensus signals should show the table');
+        if (width === 390) await page.locator('.cs-cards:not(.is-muted) .cs-card-head').first().click();
+        if (width === 390 || width === 1440) {
+          const chart = page.getByRole('img', { name: /标准交易 48 小时/ });
+          await chart.locator('[data-part="future"]').waitFor();
+          await chart.getByText('止盈 +10%', { exact: true }).waitFor();
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus detail horizontal overflow');
         const signalShot = `${screenshotDir}/opportunities-consensus-${width}.png`;
         await page.screenshot({ path: signalShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'opportunities', width, scenario: 'consensus', screenshot: signalShot });

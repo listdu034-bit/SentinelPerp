@@ -52,7 +52,7 @@ import {
   type RankingRow,
   type SymbolResponse,
 } from '../signal/opportunities';
-import ConsensusSignals, { KindSegment } from './ConsensusSignals';
+import ConsensusSignals, { KindSegment, type PriceChartProps } from './ConsensusSignals';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 import '../signal/opportunities.css';
@@ -144,14 +144,15 @@ function measuredLabel(text: string): number {
   }
 }
 
-export function PriceChart({ bars, hour, kind, symbol, compact }: { bars: SymbolResponse['bars']; hour: string; kind: ModelKind; symbol: string; compact: boolean }) {
+export function PriceChart({ bars, hour, kind, symbol, compact, bracket }: PriceChartProps) {
   const fallback = compact ? 320 : 400;
   const height = compact ? 170 : 220;
   const { ref, width } = useChartWidth(fallback);
   const scored = Date.parse(hour);
   if (!Number.isFinite(scored)) return <p className="op-muted">没有足够的小时收盘价</p>;
   const start = scored - 47 * 3600000;
-  const end = scored + 24 * 3600000;
+  const futureHours = bracket ? 48 : 24;
+  const end = scored + futureHours * 3600000;
   const padR = 12;
   const padT = 22;
   const padB = 28;
@@ -159,21 +160,31 @@ export function PriceChart({ bars, hour, kind, symbol, compact }: { bars: Symbol
     const ms = Date.parse(bar.hour);
     return bar.close != null && Number.isFinite(bar.close) && Number.isFinite(ms) ? [{ ms, close: bar.close }] : [];
   }).filter(point => point.ms >= start - 1000 && point.ms <= end + 1000).sort((left, right) => left.ms - right.ms);
-  const anchor = [...points].reverse().find(point => point.ms <= scored + 60000) ?? points[0];
-  if (!points.length || !anchor) return <div ref={ref} className="op-chart-frame"><p className="op-muted">没有足够的小时收盘价</p></div>;
+  const anchor = bracket
+    ? points.find(point => point.ms === scored)
+    : [...points].reverse().find(point => point.ms <= scored + 60000) ?? points[0];
+  if (!anchor) return <div ref={ref} className="op-chart-frame"><p className="op-muted">{bracket ? '缺少信号小时收盘价' : '没有足够的小时收盘价'}</p></div>;
   const yLabel = priceText(anchor.close);
   const padL = chartAxisLeft([yLabel], [measuredLabel(yLabel)]);
   const plotW = Math.max(1, width - padL - padR);
   const plotH = height - padT - padB;
-  const upPrice = anchor.close * 1.2;
-  const downPrice = anchor.close * (kind === 'move' ? 0.8 : 0.9);
+  const short = bracket?.side === 'short';
+  const upPrice = anchor.close * (bracket ? short ? 1.05 : 1.1 : 1.2);
+  const downPrice = anchor.close * (bracket ? short ? 0.9 : 0.95 : kind === 'move' ? 0.8 : 0.9);
+  const downLabel = kind === 'move' ? '−20%' : '−10%';
+  const levels = [
+    { price: upPrice, offset: 12, color: short ? 'var(--sg-down)' : 'var(--sg-up)',
+      label: bracket ? short ? '止损 +5%' : '止盈 +10%' : `+20% ${priceText(upPrice)}` },
+    { price: downPrice, offset: -4, color: short ? 'var(--sg-up)' : 'var(--sg-down)',
+      label: bracket ? short ? '止盈 −10%' : '止损 −5%' : `${downLabel} ${priceText(downPrice)}` },
+  ];
   const prices = [...points.map(point => point.close), upPrice, downPrice];
   const min = Math.min(...prices);
   const max = Math.max(...prices);
   const span = max - min || Math.abs(max) || 1;
   const yLo = min - span * 0.08;
   const yHi = max + span * 0.16;
-  const xSlot = (slot: number) => padL + (slot * plotW) / 71;
+  const xSlot = (slot: number) => padL + (slot * plotW) / (47 + futureHours);
   const xOf = (ms: number) => xSlot((ms - start) / 3600000);
   const yOf = (price: number) => padT + ((yHi - price) / (yHi - yLo)) * plotH;
   const path = (series: typeof points) => series.map((point, index) => `${index ? 'L' : 'M'}${xOf(point.ms).toFixed(1)},${yOf(point.close).toFixed(1)}`).join(' ');
@@ -183,10 +194,11 @@ export function PriceChart({ bars, hour, kind, symbol, compact }: { bars: Symbol
   const rising = points[points.length - 1].close >= points[0].close;
   const color = rising ? 'var(--sg-up)' : 'var(--sg-down)';
   const xT = xSlot(47);
-  const xEnd = xSlot(71);
-  const downLabel = kind === 'move' ? '−20%' : '−10%';
+  const xEnd = xOf(end);
+  const windowLabel = bracket ? '标准交易 48 小时' : '结果窗口 24 小时';
+  const chartLabel = bracket ? `${symbol} 过去 48 小时走势和${windowLabel}` : `${symbol} 过去 48 小时走势和接下来 24 小时的结果窗口`;
   const startText = hourLabel(new Date(start).toISOString());
-  const scoreText = `评分 ${clockText(hour)}`;
+  const scoreText = `${bracket ? '入场' : '评分'} ${clockText(hour)}`;
   const endText = hourLabel(new Date(end).toISOString());
   const ticks = chartTickShow({
     padL, xT, xEnd,
@@ -194,13 +206,13 @@ export function PriceChart({ bars, hour, kind, symbol, compact }: { bars: Symbol
     scoreWidth: chartTextWidth(scoreText, measuredLabel(scoreText)),
     endWidth: chartTextWidth(endText, measuredLabel(endText)),
   });
-  return <div ref={ref} className="op-chart-frame"><svg className="op-chart" width={width} height={height} style={{ width, height, fontFamily: 'var(--sg-mono)' }} viewBox={`0 0 ${width} ${height}`} role="img" data-future={future.length ? '1' : '0'} aria-label={`${symbol} 过去 48 小时走势和接下来 24 小时的结果窗口`}>
+  return <div ref={ref} className="op-chart-frame"><svg className="op-chart" width={width} height={height} style={{ width, height, fontFamily: 'var(--sg-mono)' }} viewBox={`0 0 ${width} ${height}`} role="img" data-future={future.length ? '1' : '0'} aria-label={chartLabel}>
     <rect x={xT} y={padT} width={Math.max(0, xEnd - xT)} height={plotH} fill="var(--sg-accent)" opacity="0.06" />
-    <text x={xT} y={14} textAnchor="start" fill="var(--sg-text-3)" fontSize="10.5">结果窗口 24 小时</text>
-    <line x1={xT} x2={xEnd} y1={yOf(upPrice)} y2={yOf(upPrice)} stroke="var(--sg-up)" strokeDasharray="4 4" />
-    <text x={xEnd} y={yOf(upPrice) + 12} textAnchor="end" fill="var(--sg-up)" fontSize="10.5">{`+20% ${priceText(upPrice)}`}</text>
-    <line x1={xT} x2={xEnd} y1={yOf(downPrice)} y2={yOf(downPrice)} stroke="var(--sg-down)" strokeDasharray="4 4" />
-    <text x={xEnd} y={yOf(downPrice) - 4} textAnchor="end" fill="var(--sg-down)" fontSize="10.5">{`${downLabel} ${priceText(downPrice)}`}</text>
+    <text x={xT} y={14} textAnchor="start" fill="var(--sg-text-3)" fontSize="10.5">{windowLabel}</text>
+    {levels.map(({ price, offset, color: stroke, label }) => <g key={label}>
+      <line x1={xT} x2={xEnd} y1={yOf(price)} y2={yOf(price)} stroke={stroke} strokeDasharray="4 4" />
+      <text x={xEnd} y={yOf(price) + offset} textAnchor="end" fill={stroke} fontSize="10.5">{label}</text>
+    </g>)}
     <line x1={padL} x2={xT} y1={yOf(anchor.close)} y2={yOf(anchor.close)} stroke="var(--sg-line)" />
     <text x={padL - 6} y={yOf(anchor.close) + 4} textAnchor="end" fill="var(--sg-text-3)" fontSize="10.5">{yLabel}</text>
     <path d={path(past)} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />

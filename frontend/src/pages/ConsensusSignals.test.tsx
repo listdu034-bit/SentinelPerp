@@ -59,7 +59,11 @@ function mount(data: ConsensusSignalsResponse, entry = '/opportunities?kind=cons
   mock = new MockAdapter(m2Http);
   mock.onGet('/opportunity-model/consensus-signals').reply(200, data);
   mock.onGet(/\/opportunity-model\/symbols\//).reply(200, {
-    symbol: 'AAA-USDT-SWAP', hour: HOUR, bars: [{ hour: HOUR, close: 1, high: 1.1, low: 0.9 }],
+    symbol: 'AAA-USDT-SWAP', hour: HOUR, bars: [
+      { hour: HOUR, close: 1, high: 1.1, low: 0.9 },
+      { hour: '2026-12-09T14:00:00Z', close: 1.03, high: 1.05, low: 1 },
+      { hour: '2026-12-09T15:00:00Z', close: 1.5, high: 1.55, low: 1.4 },
+    ],
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Opportunities /><Probe /></MemoryRouter></QueryClientProvider>);
@@ -162,9 +166,27 @@ it('opens the detail panel with chart request, clauses, rates, and case links', 
   const detail = await screen.findByRole('complementary', { name: /AAA-USDT-SWAP 详情/ });
   expect(within(detail).getByRole('link', { name: 'OLD' }).getAttribute('href')).toBe('/library/case-1');
   expect(within(detail).getByText('40 次')).toBeTruthy();
-  await waitFor(() => expect(mock.history.get.some(call => String(call.url).includes('/symbols/AAA-USDT-SWAP') && call.params?.kind === 'up')).toBe(true));
+  const longChart = await within(detail).findByRole('img', { name: /标准交易 48 小时/ });
+  const takeProfit = within(longChart).getByText('止盈 +10%');
+  const stopLoss = within(longChart).getByText('止损 −5%');
+  expect(takeProfit.getAttribute('fill')).toBe('var(--sg-up)');
+  expect(stopLoss.getAttribute('fill')).toBe('var(--sg-down)');
+  expect(Number(takeProfit.getAttribute('y'))).toBeLessThan(Number(stopLoss.getAttribute('y')));
+  const endX = Number(takeProfit.getAttribute('x'));
+  const futurePath = longChart.querySelector('[data-part="future"]')?.getAttribute('d') ?? '';
+  expect(futurePath.match(/L/g)).toHaveLength(1);
+  expect(Number(futurePath.match(/L([\d.]+),/)?.[1])).toBeCloseTo(endX, 0);
+  expect(mock.history.get.find(call => String(call.url).includes('/symbols/AAA-USDT-SWAP'))?.params)
+    .toMatchObject({ kind: 'up', future_hours: 48 });
   fireEvent.click(screen.getByText('CCC').closest('tr') as HTMLElement);
-  await waitFor(() => expect(mock.history.get.some(call => String(call.url).includes('/symbols/CCC-USDT-SWAP') && call.params?.kind === 'move')).toBe(true));
+  const shortChart = await screen.findByRole('img', { name: /CCC-USDT-SWAP.*标准交易 48 小时/ });
+  const shortProfit = within(shortChart).getByText('止盈 −10%');
+  const shortStop = within(shortChart).getByText('止损 +5%');
+  expect(shortProfit.getAttribute('fill')).toBe('var(--sg-up)');
+  expect(shortStop.getAttribute('fill')).toBe('var(--sg-down)');
+  expect(Number(shortProfit.getAttribute('y'))).toBeGreaterThan(Number(shortStop.getAttribute('y')));
+  expect(mock.history.get.find(call => String(call.url).includes('/symbols/CCC-USDT-SWAP'))?.params)
+    .toMatchObject({ kind: 'move', future_hours: 48 });
 });
 
 it('renders cards on a phone and expands one inline', async () => {

@@ -22,13 +22,16 @@ import {
 } from '../signal/consensusSignals';
 import '../signal/consensusSignals.css';
 
-export type ChartComponent = ComponentType<{
+export type PriceChartProps = {
   bars: SymbolResponse['bars'];
   hour: string;
   kind: 'up' | 'move';
   symbol: string;
   compact: boolean;
-}>;
+  bracket?: { side: ConsensusSignal['side'] };
+};
+
+type ChartComponent = ComponentType<PriceChartProps>;
 
 export type Tier = 'desktop' | 'tablet' | 'phone';
 
@@ -61,7 +64,7 @@ function pick(event: KeyboardEvent, select: () => void) {
 function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string) => void; muted?: boolean }) {
   return <div className="op-scroll"><table className={`op-table cs-table${muted ? ' is-muted' : ''}`}>
     <thead><tr>
-      <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测</th><th className="cs-col-rank">排名</th><th>48 小时交易</th>
+      <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测</th><th className="cs-col-rank">排名</th><th className="cs-col-trade">48 小时交易</th>
     </tr></thead>
     <tbody>{items.map(item => {
       const key = signalKey(item);
@@ -105,7 +108,7 @@ function Detail({ item, hour, Chart, phone }: { item: ConsensusSignal; hour: str
   const query = useQuery({
     queryKey: ['consensus-signal-chart', kind, hour, item.symbol],
     queryFn: async ({ signal }) => (await m2Http.get<SymbolResponse>(`/opportunity-model/symbols/${encodeURIComponent(item.symbol)}`, {
-      signal, params: { kind, hour },
+      signal, params: { kind, hour, future_hours: 48 },
     })).data,
   });
   const missing = query.isError && isAxiosError(query.error) && query.error.response?.status === 404;
@@ -121,7 +124,7 @@ function Detail({ item, hour, Chart, phone }: { item: ConsensusSignal; hour: str
     {missing ? <p className="op-muted">这个小时没有该合约的走势评分。</p>
       : query.isPending ? <p className="op-muted" role="status">读取走势…</p>
         : query.isError ? <p role="alert">{errorMessage(query.error)}</p>
-          : <Chart bars={query.data.bars} hour={query.data.hour} kind={kind} symbol={item.symbol} compact={phone} />}
+          : <Chart bars={query.data.bars} hour={hour} kind={kind} symbol={item.symbol} compact={phone} bracket={{ side: item.side }} />}
     <section aria-label="条件与当时数值">
       <p className="op-section-label">条件与当时数值</p>
       <ul className="cs-clauses">{item.clauses.map(clause => <li key={clause.feature + clause.op + clause.value}>{actualChip(clause)}</li>)}</ul>
