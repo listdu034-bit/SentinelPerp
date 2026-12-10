@@ -5,7 +5,7 @@ import { ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { AI_SYNC_TIMEOUT_MS } from "../timeouts";
 import { authHttp } from "../auth";
 import { errorMessage } from "../api";
-import OkxSettings from "../components/OkxSettings";
+import ExchangeSettings from "../components/ExchangeSettings";
 type Provider = "openai" | "claude" | "deepseek";
 const defaults = { openai: "https://api.openai.com/v1", claude: "https://api.anthropic.com", deepseek: "https://api.deepseek.com/v1" };
 const common = { openai: ["gpt-4o-mini", "gpt-4o", "gpt-4-turbo"], claude: ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-opus-20240229"], deepseek: ["deepseek-v4-pro", "deepseek-flash"] };
@@ -147,6 +147,6 @@ export default function Settings() {
         }}><Button disabled={!status?.configured || !!busy} loading={busy === "delete"}>删除配置</Button></Popconfirm>
       </Card><Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>左侧为编辑草稿，右侧显示已保存配置。测试连接会调用所选模型，可能产生少量 API 费用。</Typography.Paragraph></Col>
     </Row></Skeleton>
-    <OkxSettings />
+    <ExchangeSettings />
   </div>;
 }

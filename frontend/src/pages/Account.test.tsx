@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import MockAdapter from 'axios-mock-adapter';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHttp } from '../auth';
-import { OKX_ACCOUNT_QUERY, OKX_ENDPOINT, type OkxAccount } from '../signal/okx';
+import { EXCHANGES_ENDPOINT, exchangeAccountQuery, exchangePath, type ExchangeAccount } from '../signal/exchanges';
+import { exchangeList, savedKey } from '../../tests/exchanges';
 import Account from './Account';
 
-const endpoint = `${OKX_ENDPOINT}/account`;
-const empty: OkxAccount = {
+const endpoint = `${exchangePath('okx')}/account`;
+const empty: ExchangeAccount = {
   env: 'demo', fetched_at: '2026-12-10T08:00:00Z',
   config: { uid_tail: '1234', acct_lv: '2', pos_mode: 'long_short_mode' },
   balance: { total_eq: 12000, avail_usdt: 9600, upl: -23.4 },
   positions: [], orders: [], fills: [],
 };
-const account: OkxAccount = {
+const account: ExchangeAccount = {
   ...empty,
   positions: [{
     inst_id: 'BTC-USDT-SWAP', side: 'long', size: 2, notional_usd: 2000, avg_px: 98000,
@@ -35,6 +36,7 @@ let client: QueryClient;
 
 beforeEach(() => {
   mock = new MockAdapter(authHttp);
+  mock.onGet(EXCHANGES_ENDPOINT).reply(200, exchangeList(savedKey));
   client = new QueryClient();
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -50,15 +52,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function show(width = 1320) {
+function Search() {
+  return <output data-testid="account-search">{useLocation().search}</output>;
+}
+
+function show(width = 1320, path = '/account') {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
-  return render(<QueryClientProvider client={client}><MemoryRouter><Account /></MemoryRouter></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Account /><Search /></MemoryRouter></QueryClientProvider>);
 }
 
 it('renders the demo balance and all three read-only tables', async () => {
   mock.onGet(endpoint).reply(200, account);
   show();
   expect(await screen.findByText('12,000.00')).toBeTruthy();
+  expect(screen.getByText('OKX')).toBeTruthy();
+  expect(screen.queryByRole('radiogroup', { name: '交易所' })).toBeNull();
+  expect(screen.getByTestId('account-search').textContent).toBe('?exchange=okx&env=demo');
   expect(screen.getByText('−23.40').className).toBe('sg-down');
   expect(screen.getByText(/更新于 \d\d:\d\d:\d\d/)).toBeTruthy();
   const positions = within(screen.getByRole('table', { name: '持仓' }));
@@ -77,11 +86,19 @@ it('shows independent empty states for a configured account', async () => {
   expect(screen.getByText('近 7 天暂无成交')).toBeTruthy();
 });
 
-it('links to the exchange settings when the demo key is missing', async () => {
+it('links to settings without requesting an account when no exchanges are connected', async () => {
+  mock.onGet(EXCHANGES_ENDPOINT).reply(200, exchangeList());
+  show();
+  const link = await screen.findByRole('link', { name: '设置 › 交易所' });
+  expect(link.getAttribute('href')).toBe('/settings#exchanges');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(mock.history.get.map(request => request.url)).toEqual([EXCHANGES_ENDPOINT]);
+});
+
+it('shows the empty state when the key is removed after the exchange list loads', async () => {
   mock.onGet(endpoint).reply(404, { detail: '还没有保存模拟盘密钥' });
   show();
-  const link = await screen.findByRole('link', { name: '设置 › OKX 交易所' });
-  expect(link.getAttribute('href')).toBe('/settings#okx-exchange');
+  expect(await screen.findByRole('link', { name: '设置 › 交易所' })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -90,9 +107,32 @@ it('retains the last successful response when OKX becomes unavailable', async ()
   show();
   expect(await screen.findByText('BTC-USDT-SWAP')).toBeTruthy();
   mock.onGet(endpoint).reply(502, { error: { message: '余额读取失败' } });
-  await client.invalidateQueries({ queryKey: OKX_ACCOUNT_QUERY });
+  await client.invalidateQueries({ queryKey: exchangeAccountQuery('okx', 'demo') });
   expect((await screen.findByRole('alert')).textContent).toContain('OKX 暂时读不到：余额读取失败');
   expect(screen.getByText('BTC-USDT-SWAP')).toBeTruthy();
+});
+
+it('restores the selection from the URL and switches only between connected exchanges', async () => {
+  const entries = exchangeList(savedKey).map(exchange => exchange.id === 'bybit'
+    ? { ...exchange, supported: true, envs: ['testnet'], status: { testnet: savedKey } }
+    : exchange);
+  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
+  mock.onGet(`${exchangePath('bybit')}/account`).reply(config => {
+    expect(config.params).toEqual({ env: 'testnet' });
+    return [200, { ...empty, env: 'testnet', balance: { ...empty.balance, total_eq: 500 } }];
+  });
+  mock.onGet(endpoint).reply(config => {
+    expect(config.params).toEqual({ env: 'demo' });
+    return [200, account];
+  });
+  show(1320, '/account?exchange=bybit&env=testnet');
+  expect(await screen.findByText('500.00')).toBeTruthy();
+  const switcher = within(screen.getByRole('radiogroup', { name: '交易所' }));
+  expect((switcher.getByRole('radio', { name: 'Bybit' }) as HTMLInputElement).checked).toBe(true);
+  expect(switcher.getAllByRole('radio')).toHaveLength(2);
+  fireEvent.click(switcher.getByRole('radio', { name: 'OKX' }));
+  expect(await screen.findByText('12,000.00')).toBeTruthy();
+  expect(screen.getByTestId('account-search').textContent).toBe('?exchange=okx&env=demo');
 });
 
 it('renders cards at phone width', async () => {

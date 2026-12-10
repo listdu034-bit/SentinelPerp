@@ -1,0 +1,83 @@
+import { useQuery } from '@tanstack/react-query';
+import { authHttp } from '../auth';
+
+export const EXCHANGES_ENDPOINT = '/api/exchanges';
+export const EXCHANGES_QUERY = ['exchanges'] as const;
+export const exchangeAccountQuery = (exchange: string, env: string) => ['exchange-account', exchange, env] as const;
+export const exchangePath = (exchange: string) => `${EXCHANGES_ENDPOINT}/${encodeURIComponent(exchange)}`;
+export const envLabel = (env: string) => env === 'demo' ? '模拟盘' : env === 'live' ? '实盘' : env;
+
+export interface ExchangeKeyStatus {
+  configured: boolean;
+  masked_api_key: string | null;
+  perm: string | null;
+  ip_bound: boolean | null;
+  label: string | null;
+  saved_at: string | null;
+}
+
+export interface ExchangeConnection {
+  id: string;
+  name: string;
+  supported: boolean;
+  envs: string[];
+  fields: { id: string; label: string }[];
+  status: Record<string, ExchangeKeyStatus>;
+}
+
+export function useExchanges() {
+  return useQuery({
+    queryKey: EXCHANGES_QUERY,
+    queryFn: async ({ signal }) => (await authHttp.get<ExchangeConnection[]>(EXCHANGES_ENDPOINT, { signal })).data,
+    staleTime: 0,
+    refetchInterval: false,
+    retry: false,
+  });
+}
+
+export interface ExchangePosition {
+  inst_id: string | null;
+  side: string | null;
+  size: number | null;
+  notional_usd: number | null;
+  avg_px: number | null;
+  mark_px: number | null;
+  upl: number | null;
+  upl_ratio: number | null;
+  lever: number | null;
+  liq_px: number | null;
+  margin_mode: string | null;
+}
+
+export interface ExchangeOrder {
+  inst_id: string | null;
+  side: string | null;
+  pos_side: string | null;
+  ord_type: string | null;
+  px: number | null;
+  sz: number | null;
+  filled: number | null;
+  state: string | null;
+  created_at: number | null;
+}
+
+export interface ExchangeFill {
+  inst_id: string | null;
+  side: string | null;
+  pos_side: string | null;
+  px: number | null;
+  sz: number | null;
+  fee: number | null;
+  fee_ccy: string | null;
+  ts: number | null;
+}
+
+export interface ExchangeAccount {
+  env: string;
+  fetched_at: string;
+  config: { uid_tail: string | null; acct_lv: string | null; pos_mode: string | null };
+  balance: { total_eq: number | null; avail_usdt: number | null; upl: number | null };
+  positions: ExchangePosition[];
+  orders: ExchangeOrder[];
+  fills: ExchangeFill[];
+}

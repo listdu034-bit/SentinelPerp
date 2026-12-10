@@ -7,6 +7,7 @@ import MockAdapter from "axios-mock-adapter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Settings from "./Settings";
 import { authHttp } from "../auth";
+import { exchangeList, savedKey } from "../../tests/exchanges";
 vi.mock("@ant-design/icons", () => ({ ApiOutlined: () => null, ReloadOutlined: () => null, SaveOutlined: () => null, CheckCircleOutlined:()=>null,ClockCircleOutlined:()=>null,ExclamationCircleFilled:()=>null,WarningOutlined:()=>null }));
 vi.setConfig({ testTimeout: 120000 });
 configure({ asyncUtilTimeout: 15000, defaultHidden: true });
@@ -22,14 +23,12 @@ beforeAll(() => {
 });
 let mock: MockAdapter;
 let queryClient: QueryClient;
-const emptyOkx = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
-const savedOkx = { configured: true, masked_api_key: '••••demo', perm: 'read,trade', ip_bound: false, label: 'fixture', saved_at: '2026-12-10T08:00:00Z' };
 afterEach(() => { cleanup(); queryClient.clear(); mock.restore(); });
-async function start(status: Record<string,unknown> = { configured: false, ai_enabled: false }, demo = emptyOkx as typeof emptyOkx | typeof savedOkx) {
+async function start(status: Record<string,unknown> = { configured: false, ai_enabled: false }, exchanges = exchangeList(savedKey)) {
     mock = new MockAdapter(authHttp);
     queryClient = new QueryClient();
     mock.onGet("/api/settings/ai-config/status").reply(200, status);
-    mock.onGet("/api/exchange/okx/keys").reply(200, { demo, live: emptyOkx });
+    mock.onGet("/api/exchanges").reply(200, exchanges);
     render(<QueryClientProvider client={queryClient}><ConfigProvider theme={{ token: { motion: false } }}><Settings /></ConfigProvider></QueryClientProvider>);
     await waitFor(() => expect((screen.getByRole("button", { name: /保存配置/ }) as HTMLButtonElement).disabled).toBe(false));
 }
@@ -109,10 +108,11 @@ it("restores saved DeepSeek settings with its common models and status label", a
 });
 
 it('validates demo credentials, displays the API error and shows only the masked key after saving', async () => {
-    await start();
-    const exchange = within(screen.getByRole('region', { name: 'OKX 交易所' }));
-    const demo = within(exchange.getByRole('region', { name: '模拟盘' }));
-    const live = within(exchange.getByRole('region', { name: '实盘' }));
+    await start(undefined, exchangeList());
+    const exchange = within(screen.getByRole('region', { name: '交易所' }));
+    const okx = within(await exchange.findByRole('region', { name: 'OKX' }));
+    const demo = within(okx.getByRole('region', { name: '模拟盘' }));
+    const live = within(okx.getByRole('region', { name: '实盘' }));
     expect(live.getByText('后续步骤开放')).toBeTruthy();
     expect(live.queryByRole('button')).toBeNull();
     for (const [label, value] of [['API Key', 'fixture-demo'], ['Secret Key', 'fixture-secret'], ['Passphrase', 'fixture-passphrase']]) {
@@ -121,10 +121,10 @@ it('validates demo credentials, displays the API error and shows only the masked
         expect(input.getAttribute('autocomplete')).toBe('off');
         fireEvent.change(input, { target: { value } });
     }
-    mock.onPut('/api/exchange/okx/keys/demo').replyOnce(400, { error: { message: 'OKX 拒绝了这个密钥：密钥无效' } });
-    mock.onPut('/api/exchange/okx/keys/demo').reply(config => {
+    mock.onPut('/api/exchanges/okx/keys/demo').replyOnce(400, { error: { message: 'OKX 拒绝了这个密钥：密钥无效' } });
+    mock.onPut('/api/exchanges/okx/keys/demo').reply(config => {
         expect(JSON.parse(config.data)).toEqual({ api_key: 'fixture-demo', secret_key: 'fixture-secret', passphrase: 'fixture-passphrase' });
-        return [200, savedOkx];
+        return [200, savedKey];
     });
     fireEvent.click(demo.getByRole('button', { name: '验证并保存' }));
     expect((await demo.findByRole('alert')).textContent).toContain('OKX 拒绝了这个密钥：密钥无效');
@@ -137,12 +137,39 @@ it('validates demo credentials, displays the API error and shows only the masked
 });
 
 it('requires confirmation before deleting the saved demo key', async () => {
-    await start(undefined, { ...savedOkx, ip_bound: true });
+    await start(undefined, exchangeList({ ...savedKey, ip_bound: true }));
     expect(await screen.findByText('已绑定')).toBeTruthy();
-    mock.onDelete('/api/exchange/okx/keys/demo').reply(204);
+    mock.onDelete('/api/exchanges/okx/keys/demo').reply(204);
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
     expect(mock.history.delete).toHaveLength(0);
     fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
     expect(await screen.findByRole('button', { name: '验证并保存' })).toBeTruthy();
     expect(mock.history.delete).toHaveLength(1);
+});
+
+it('shows unsupported cards without credential forms', async () => {
+    await start();
+    const exchanges = within(screen.getByRole('region', { name: '交易所' }));
+    for (const name of ['Binance', 'Bybit', 'Bitget']) {
+        const card = within(await exchanges.findByRole('region', { name }));
+        expect(card.getByText('暂未支持')).toBeTruthy();
+        expect(card.queryByLabelText('API Key')).toBeNull();
+        expect(card.queryByRole('button')).toBeNull();
+    }
+});
+
+it('builds the form from the selected exchange credential fields', async () => {
+    const exchanges = exchangeList().map(exchange => exchange.id === 'bybit'
+        ? { ...exchange, supported: true, fields: [{ id: 'token', label: 'Connection Token' }] }
+        : exchange);
+    await start(undefined, exchanges);
+    const bybit = within(await screen.findByRole('region', { name: 'Bybit' }));
+    expect(bybit.queryByLabelText('API Key')).toBeNull();
+    fireEvent.change(bybit.getByLabelText('Connection Token'), { target: { value: 'test-token' } });
+    mock.onPut('/api/exchanges/bybit/keys/demo').reply(config => {
+        expect(JSON.parse(config.data)).toEqual({ token: 'test-token' });
+        return [200, { ...savedKey, masked_api_key: '••••oken' }];
+    });
+    fireEvent.click(bybit.getByRole('button', { name: '验证并保存' }));
+    expect(await bybit.findByText('••••oken')).toBeTruthy();
 });

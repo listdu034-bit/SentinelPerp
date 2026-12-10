@@ -1,11 +1,14 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import { useContainerWidth } from '../signal/layout';
-import { OKX_ACCOUNT_QUERY, OKX_ENDPOINT, type OkxAccount, type OkxFill, type OkxOrder, type OkxPosition } from '../signal/okx';
+import {
+  envLabel, exchangeAccountQuery, exchangePath, useExchanges,
+  type ExchangeAccount, type ExchangeFill, type ExchangeOrder, type ExchangePosition,
+} from '../signal/exchanges';
 import '../signal/signal.css';
 import '../signal/account.css';
 
@@ -35,7 +38,7 @@ function direction(value: string | null) {
 
 type Column<T> = { label: string; render: (row: T) => ReactNode };
 
-const positionColumns: Column<OkxPosition>[] = [
+const positionColumns: Column<ExchangePosition>[] = [
   { label: '合约', render: row => row.inst_id },
   { label: '方向', render: row => direction(row.side) },
   { label: '数量（张）', render: row => numberText(row.size) },
@@ -49,7 +52,7 @@ const positionColumns: Column<OkxPosition>[] = [
 
 const orderTypes: Record<string, string> = { limit: '限价', market: '市价', post_only: '只做挂单', fok: '全部成交或取消', ioc: '立即成交或取消' };
 const orderStates: Record<string, string> = { live: '待成交', partially_filled: '部分成交' };
-const orderColumns: Column<OkxOrder>[] = [
+const orderColumns: Column<ExchangeOrder>[] = [
   { label: '合约', render: row => row.inst_id },
   { label: '方向', render: row => direction(row.side) },
   { label: '持仓方向', render: row => direction(row.pos_side) },
@@ -61,7 +64,7 @@ const orderColumns: Column<OkxOrder>[] = [
   { label: '创建时间', render: row => row.created_at == null ? '—' : dateTime.format(row.created_at) },
 ];
 
-const fillColumns: Column<OkxFill>[] = [
+const fillColumns: Column<ExchangeFill>[] = [
   { label: '合约', render: row => row.inst_id },
   { label: '方向', render: row => direction(row.side) },
   { label: '持仓方向', render: row => direction(row.pos_side) },
@@ -103,25 +106,66 @@ function AccountRows<T>({ title, empty, rows, columns, cards }: {
 export default function Account() {
   const { containerRef, width } = useContainerWidth();
   const cards = width != null && width < 760;
+  const [params, setParams] = useSearchParams();
+  const exchanges = useExchanges();
+  const connected = (exchanges.data ?? []).flatMap(exchange => {
+    const envs = exchange.envs.filter(env => env !== 'live' && exchange.status[env]?.configured);
+    return exchange.supported && envs.length ? [{ id: exchange.id, name: exchange.name, envs }] : [];
+  });
+  const selected = connected.find(exchange => exchange.id === params.get('exchange')) ?? connected[0];
+  const requestedEnv = params.get('env');
+  const selectedEnv = selected?.envs.find(env => env === requestedEnv) ?? selected?.envs[0] ?? '';
+  const selectedId = selected?.id ?? '';
+
+  useEffect(() => {
+    if (!selectedId || (params.get('exchange') === selectedId && params.get('env') === selectedEnv)) return;
+    const next = new URLSearchParams(params);
+    next.set('exchange', selectedId);
+    next.set('env', selectedEnv);
+    setParams(next, { replace: true });
+  }, [params, selectedId, selectedEnv, setParams]);
+
   const { data, error, isPending } = useQuery({
-    queryKey: OKX_ACCOUNT_QUERY,
-    queryFn: async ({ signal }) => (await authHttp.get<OkxAccount>(`${OKX_ENDPOINT}/account`, { signal })).data,
+    queryKey: exchangeAccountQuery(selectedId, selectedEnv),
+    queryFn: async ({ signal }) => (await authHttp.get<ExchangeAccount>(`${exchangePath(selectedId)}/account`, {
+      signal, params: { env: selectedEnv },
+    })).data,
+    enabled: !!selected,
     refetchInterval: 30000,
     refetchIntervalInBackground: false,
     retry: false,
   });
-  const notConfigured = isAxiosError(error) && error.response?.status === 404;
-  const account = notConfigured ? undefined : data;
+  const missingAccount = isAxiosError(error) && error.response?.status === 404;
+  const notConfigured = (exchanges.data && !selected) || missingAccount;
+  const account = selected && !missingAccount ? data : undefined;
   return <div className="sg sg-page account-page" ref={containerRef}>
     <header className="sg-title-row">
-      <div className="account-heading"><h1>账户</h1><span className="sg-tag sg-tag-warning">模拟盘</span></div>
+      <div className="account-heading">
+        <h1>账户</h1>
+        {connected.length > 1 ? <div className="account-switcher" role="radiogroup" aria-label="交易所">
+          {connected.map(exchange => <label key={exchange.id}>
+            <input className="sg-sr-only" type="radio" name="account-exchange" checked={exchange.id === selectedId} onChange={() => {
+              const next = new URLSearchParams(params);
+              next.set('exchange', exchange.id);
+              next.set('env', exchange.envs.includes(selectedEnv) ? selectedEnv : exchange.envs[0]);
+              setParams(next);
+            }} />
+            <span>{exchange.name}</span>
+          </label>)}
+        </div> : selected && <span className="sg-tag">{selected.name}</span>}
+        {selected && <span className="sg-tag sg-tag-warning">{envLabel(selectedEnv)}</span>}
+      </div>
       {account && <time className="sg-muted sg-number" dateTime={account.fetched_at}>更新于 {clock.format(new Date(account.fetched_at))}</time>}
     </header>
-    {error && !notConfigured && <div className="sg-panel sg-inline-error account-error" role="alert">OKX 暂时读不到：{errorMessage(error)}</div>}
-    {isPending && <div className="sg-panel sg-empty" role="status">正在读取 OKX 账户…</div>}
+    {error && !notConfigured && <div className="sg-panel sg-inline-error account-error" role="alert">{selected?.name} 暂时读不到：{errorMessage(error)}</div>}
+    {exchanges.error && !exchanges.data && <div className="sg-panel sg-inline-error account-error" role="alert">
+      <p>交易所列表暂时读不到：{errorMessage(exchanges.error)}</p>
+      <button className="sg-button" onClick={() => void exchanges.refetch()}>重试</button>
+    </div>}
+    {(exchanges.isPending || (selected && isPending)) && <div className="sg-panel sg-empty" role="status">正在读取账户…</div>}
     {notConfigured && <div className="sg-panel sg-empty">
-      <p className="sg-empty-title">还没有保存模拟盘密钥</p>
-      <div className="sg-empty-actions"><Link className="sg-button" to="/settings#okx-exchange">设置 › OKX 交易所</Link></div>
+      <p className="sg-empty-title">还没有连接交易所账户</p>
+      <div className="sg-empty-actions"><Link className="sg-button" to="/settings#exchanges">设置 › 交易所</Link></div>
     </div>}
     {account && <>
       <dl className="sg-panel account-stats">
