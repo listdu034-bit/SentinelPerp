@@ -61,13 +61,14 @@ def test_drawdowns_use_complete_trailing_highs_without_changing_model_features()
     rows[2]["high"] = None
     rows[3]["high"] = 200
     rows[73]["high"] = 125
-    rows[74]["high"] = 400
+    rows[74]["high"] = 150
     frame = build(rows, [])
     assert np.isnan(_at(frame, hours[23], symbol)["dd_high24"])
     assert _at(frame, hours[26], symbol)["dd_high24"] == pytest.approx(-0.5)
     assert np.isnan(_at(frame, hours[73], symbol)["dd_high72"])
     assert _at(frame, hours[73], symbol)["dd_high24"] == pytest.approx(-0.2)
-    assert _at(frame, hours[74], symbol)["dd_high72"] == pytest.approx(-0.75)
+    assert _at(frame, hours[74], symbol)["dd_high24"] == pytest.approx(100 / 150 - 1)
+    assert _at(frame, hours[74], symbol)["dd_high72"] == pytest.approx(-0.5)
     assert not set(EXTRA_FEATURES).intersection(FEATURE_NAMES)
     assert [name for name in frame if name.startswith("rank_")] == [
         f"rank_{name}" for name in FEATURE_NAMES
