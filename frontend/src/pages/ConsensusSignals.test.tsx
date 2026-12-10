@@ -38,6 +38,7 @@ function body(changes: Partial<ConsensusSignalsResponse> = {}): ConsensusSignals
       signal({ symbol: 'BBB-USDT-SWAP', episode_start: false, streak_hours: 5, live: { n: 4, up20: 0.5, down20: 0 }, rank: null }),
       signal({
         symbol: 'CCC-USDT-SWAP', condition_id: 'c2', side: 'short', name: '冲高回落', episode_start: false, streak_hours: 2, backfill: true,
+        clauses: [{ feature: 'dd_high24', op: '<=', value: -0.1, actual: -0.15 }],
         rank: { kind: 'move', rank: 12 }, outcome: { max_up: 0.05, max_down: -0.22, up20: false, down20: true },
       }),
       signal({ symbol: 'DDD-USDT-SWAP', condition_id: 'c3', enabled: false, name: '关着的条件' }),
@@ -96,6 +97,8 @@ it('lists enabled hits first with new, streak, backfill, and outcome', async () 
   expect(within(cells(rows[1])[4]).getByText('实测 累计中 · 4 次')).toBeTruthy();
   expect(within(cells(rows[0])[4]).getByText('历史 涨 30.0% / 跌 10.0%')).toBeTruthy();
   expect(within(cells(rows[0])[1]).getByText('起涨前·找做多')).toBeTruthy();
+  expect(within(cells(rows[2])[1]).getByText('见顶回落·找做空')).toBeTruthy();
+  expect(within(cells(rows[2])[2]).getByText('离 24h 高点 −15%（≤ −10%）')).toBeTruthy();
   expect(within(rows[2]).getByText('回补')).toBeTruthy();
   expect(within(cells(rows[2])[5]).getByText('大波动 #12')).toBeTruthy();
   expect(within(cells(rows[2])[6]).getByText('最大涨 +5.0%')).toBeTruthy();

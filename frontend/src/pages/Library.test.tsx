@@ -769,7 +769,7 @@ const opposedCondition = {
 };
 const shortCondition = {
   id: 'cc000000-0000-4000-8000-000000000004', name: '三天大涨后缩量', side: 'short',
-  clauses: [{ feature: 'r72', op: '>=', value: 0.5 }, { feature: 'vratio6', op: '<=', value: 0.5 }],
+  clauses: [{ feature: 'dd_high24', op: '<=', value: -0.1 }, { feature: 'vratio6', op: '<=', value: 0.5 }],
   rationale: '连续大涨后成交萎缩。',
   support: { count: 4, total: 184, cases: [{ id: 'case-1', symbol: 'BLUR-USDT-SWAP' }] },
   stats: { n: 40, symbols: 18, up20: 0.1, down20: 0.1 },
@@ -855,6 +855,10 @@ it('renders condition cards and patches the enable switch', async () => {
     expect(screen.getByText('新增 5 个案例后会在每天 10:40（北京时间）自动重新提取')).toBeTruthy();
     expect(screen.getByText('条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。')).toBeTruthy();
     const fade = screen.getByRole('article', { name: '三天大涨后缩量' });
+    const short = screen.getByRole('region', { name: '见顶回落' });
+    expect(within(short).getByText('用来找做空机会 · 案例从顶点回落 15% 时')).toBeTruthy();
+    expect(within(fade).getByText('见顶回落')).toBeTruthy();
+    expect(within(fade).getByText('离 24h 高点 ≤ −10%')).toBeTruthy();
     expect(fade.querySelector('.cc-counts')?.textContent).toBe('出现 40 次 · 18 个币 · 之后 24 小时');
     expect(fade.className).toContain('cc-off');
     expect(within(fade).getByText('成交 6h < 前 18h 的一半')).toBeTruthy();
@@ -934,7 +938,7 @@ it('explains an empty consensus tab and shows how many cases are still needed', 
   const message = '特征库只有 3 个案例，至少需要 10 个有数据的案例才能提取。';
   mock.onPost('/library/consensus/runs').reply(422, { error: { message } });
   try {
-    expect(await screen.findByText('还没有提取过共识条件。AI 会从案例里找出起涨前和见顶前反复出现的特征，系统再在全部山寨合约上计算涨跌比例。')).toBeTruthy();
+    expect(await screen.findByText('还没有提取过共识条件。AI 会从案例里找出起涨前和从顶点回落 15% 时反复出现的特征，系统再在全部山寨合约上计算涨跌比例。')).toBeTruthy();
     expect(screen.queryByText(/自动重新提取/)).toBeNull();
     expect(screen.queryByText(/条件由 AI 从案例里提取/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '开始提取' }));

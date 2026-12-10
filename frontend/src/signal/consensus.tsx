@@ -8,13 +8,13 @@ import { clauseChips, type Clause } from './opportunityReasons';
 import './consensus.css';
 
 const INFO = '条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。';
-const EMPTY = '还没有提取过共识条件。AI 会从案例里找出起涨前和见顶前反复出现的特征，系统再在全部山寨合约上计算涨跌比例。';
+const EMPTY = '还没有提取过共识条件。AI 会从案例里找出起涨前和从顶点回落 15% 时反复出现的特征，系统再在全部山寨合约上计算涨跌比例。';
 const DASH = '\u2014';
 const GLYPH = { up: '▲', down: '▼', mixed: '◆', none: '\u2013' } as const;
 
 const SIDES = [
   { id: 'long', title: '起涨前', hint: '用来找做多机会 · 案例起涨前 24 小时' },
-  { id: 'short', title: '见顶前', hint: '用来找做空机会 · 案例见顶前 24 小时' },
+  { id: 'short', title: '见顶回落', hint: '用来找做空机会 · 案例从顶点回落 15% 时' },
 ] as const;
 
 const LEGEND = [
@@ -145,7 +145,7 @@ function ConditionCard({ item, base, pending, toggle }: {
   toggle: (id: string, enabled: boolean) => void;
 }) {
   const lean = leanOf(item.verdict);
-  const side = item.side === 'long' ? '起涨前' : '见顶前';
+  const side = item.side === 'long' ? '起涨前' : '见顶回落';
   const opposed = item.agrees === false && lean === (item.side === 'long' ? 'down' : 'up');
   const stats = item.stats;
   return <article className={`cc-card cc-${lean}${item.enabled ? ' cc-on' : ' cc-off'}`} aria-label={item.name}>

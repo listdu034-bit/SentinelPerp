@@ -228,14 +228,15 @@ const consensusSignalRow = changes => ({
 });
 const consensusSignalsBody = {
   hour: oppHour, prev_hour: oppOld, next_hour: null, scanned: true,
-  run: { id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-11-08T07:40:00Z', prompt_version: 'consensus-v2' },
+  run: { id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-11-08T07:40:00Z', prompt_version: 'consensus-v4' },
   base: { up20: 0.024, down20: 0.034 }, enabled_count: 5, condition_count: 6,
   signals: [
     consensusSignalRow({}),
     consensusSignalRow({ symbol: 'LAB-USDT-SWAP', episode_start: false, streak_hours: 5, live: signalRate(4, 0.5, 0) }),
     consensusSignalRow({
       symbol: 'S1-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000002', name: '冲高回落', side: 'short',
-      clauses: [signalClause('r24', '>=', 0.3, 0.41)], episode_start: false, streak_hours: 2, backfill: true,
+      clauses: [signalClause('dd_high24', '<=', -0.1, -0.15), signalClause('oi6', '<=', -0.1, -0.12)],
+      episode_start: false, streak_hours: 2, backfill: true,
       rank: { kind: 'move', rank: 12 }, outcome: { max_up: 0.05, max_down: -0.22, up20: false, down20: true },
     }),
     consensusSignalRow({
@@ -252,7 +253,7 @@ const consensusSignalsBody = {
 const libraryConsensus = {
   run: {
     id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z', status: 'completed', trigger: 'manual',
-    case_count: 106, prompt_version: 'consensus-v2', model: 'DeepSeek',
+    case_count: 106, prompt_version: 'consensus-v4', model: 'DeepSeek',
     skipped: {
       long: { missing: 3, with_data: 103, skipped: null },
       short: { missing: 0, with_data: 106, skipped: null },
@@ -278,16 +279,16 @@ const libraryConsensus = {
       stats: consensusStats(1491, 286, 0.016, 0.015),
     },
     {
-      id: 'cc000000-0000-4000-8000-000000000003', name: '冲高时持仓骤降', side: 'short', enabled: false, unstable: false, verdict: '偏空 · 样本不足', agrees: true,
-      clauses: [{ feature: 'r24', op: '>=', value: 0.3 }, { feature: 'oi6', op: '<=', value: -0.1 }],
-      rationale: '见顶前价格还在涨，持仓却快速下降，说明多头在高位兑现。',
+      id: 'cc000000-0000-4000-8000-000000000003', name: '回落时持仓骤降', side: 'short', enabled: false, unstable: false, verdict: '偏空 · 样本不足', agrees: true,
+      clauses: [{ feature: 'dd_high24', op: '<=', value: -0.1 }, { feature: 'oi6', op: '<=', value: -0.1 }],
+      rationale: '价格从高点回落，持仓同时快速下降，说明多头在高位兑现。',
       support: { count: 5, total: 184, cases: [{ id: libraryCases[1].id, symbol: libraryCases[1].symbol }] },
       stats: consensusStats(24, 20, 0.167, 0.458),
     },
     {
       id: 'cc000000-0000-4000-8000-000000000004', name: '三天大涨后缩量', side: 'short', enabled: false, unstable: true, verdict: '方向不明',
-      clauses: [{ feature: 'r72', op: '>=', value: 0.5 }, { feature: 'vratio6', op: '<=', value: 0.5 }],
-      rationale: '连续大涨后成交萎缩，追高的人变少。',
+      clauses: [{ feature: 'dd_high72', op: '<=', value: -0.15 }, { feature: 'vratio6', op: '<=', value: 0.5 }],
+      rationale: '价格从高点回落后成交萎缩，反弹时买盘不足。',
       support: { count: 4, total: 184, cases: [{ id: libraryCases[0].id, symbol: libraryCases[0].symbol }] },
       stats: consensusStats(40, 18, 0.1, 0.1),
     },

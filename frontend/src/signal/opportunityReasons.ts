@@ -76,6 +76,8 @@ function volumeText(log10: number): string {
 }
 
 const CLAUSE_NAME: Record<string, string> = {
+  dd_high24: '离 24h 高点',
+  dd_high72: '离 72h 高点',
   r1: '价格 1h',
   r6: '价格 6h',
   r24: '价格 24h',
