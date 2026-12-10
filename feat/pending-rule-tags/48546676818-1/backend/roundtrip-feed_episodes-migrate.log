@@ -1,0 +1,19 @@
+BEGIN
+SET
+CREATE TABLE
+psql:/task-scripts/migrate_feed_episodes.sql:20: NOTICE:  relation "feed_episodes" already exists, skipping
+      create_hypertable      
+-----------------------------
+ (22,public,feed_episodes,f)
+(1 row)
+
+psql:/task-scripts/migrate_feed_episodes.sql:22: NOTICE:  table "feed_episodes" is already a hypertable, skipping
+psql:/task-scripts/migrate_feed_episodes.sql:24: NOTICE:  relation "idx_feed_episodes_process_started" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_feed_episodes.sql:26: NOTICE:  retention policy already exists for hypertable "feed_episodes", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
