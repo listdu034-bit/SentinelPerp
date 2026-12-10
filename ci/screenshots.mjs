@@ -42,11 +42,20 @@ const okxAccount = {
   ],
 };
 const emptyOkxSlot = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
-const okxSlots = {
-  demo: { configured: true, masked_api_key: '••••7f2a', perm: 'read,trade',
-    ip_bound: false, label: 'CI 模拟盘', saved_at: new Date(accountTime - 86400000).toISOString() },
-  live: emptyOkxSlot,
-};
+function exchangeFixture(connected) {
+  const apiFields = [{ id: 'api_key', label: 'API Key' }, { id: 'secret_key', label: 'Secret Key' }];
+  const passphrase = { id: 'passphrase', label: 'Passphrase' };
+  const envs = ['demo', 'live'];
+  const status = { demo: emptyOkxSlot, live: emptyOkxSlot };
+  const demo = connected ? { configured: true, masked_api_key: '••••7f2a', perm: 'read,trade',
+    ip_bound: false, label: 'CI 模拟盘', saved_at: new Date(accountTime - 86400000).toISOString() } : emptyOkxSlot;
+  return [
+    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { ...status, demo } },
+    { id: 'binance', name: 'Binance', supported: false, envs, fields: apiFields, status },
+    { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status },
+    { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status },
+  ];
+}
 const expiryDelay = profile.user.expires_at * 1000 - Date.parse(profile.now);
 if (!(expiryDelay > 0 && expiryDelay <= 86400000)) {
   throw new Error('Fixture session expiry must be within one day of its fixed clock');
@@ -625,11 +634,9 @@ try {
         }
         if (path === '/api/analysis') return reply([]);
         if (path === '/api/settings/ai-config/status') return reply({configured:true,ai_enabled:true,provider:'deepseek',model:'deepseek-v4-pro',base_url:'https://api.deepseek.com/v1',masked_api_key:'••••demo',embeddings_enabled:false});
-        if (path === '/api/exchange/okx/keys' && request.method() === 'GET') return reply(okxSlots);
-        if (path === '/api/exchange/okx/account' && request.method() === 'GET') {
-          return evidence.stage === 'account-empty'
-            ? route.fulfill({ status: 404, json: { detail: '还没有保存模拟盘密钥' } })
-            : reply(okxAccount);
+        if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
+        if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'demo') {
+          return reply(okxAccount);
         }
         if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
         if (path === '/api/analysis/explanations') {
@@ -1114,21 +1121,30 @@ try {
       if (width === 1440) {
         evidence.stage = 'account-empty';
         await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
-        const settingsLink = page.getByRole('link', { name: '设置 › OKX 交易所' });
+        const settingsLink = page.getByRole('link', { name: '设置 › 交易所' });
         await settingsLink.waitFor();
         await paint(page);
         const emptyShot = `${screenshotDir}/account-empty-1440.png`;
         await page.screenshot({ path: emptyShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'account', width, scenario: 'empty', screenshot: emptyShot });
 
-        evidence.stage = 'settings-okx';
+        evidence.stage = 'settings-exchanges';
         await settingsLink.click();
-        const exchange = page.getByRole('region', { name: 'OKX 交易所' });
-        await exchange.getByText(/未绑定 IP/).waitFor();
+      } else if (width === 390) {
+        evidence.stage = 'settings-exchanges';
+        await page.goto(origin + '/settings#exchanges', { waitUntil: 'domcontentloaded' });
+      }
+      if (width === 1440 || width === 390) {
+        const exchanges = page.getByRole('region', { name: '交易所', exact: true });
+        await exchanges.getByRole('region', { name: 'OKX' }).getByText(/未绑定 IP/).waitFor();
+        for (const name of ['Binance', 'Bybit', 'Bitget']) {
+          await exchanges.getByRole('region', { name }).getByText('暂未支持').waitFor();
+        }
         await paint(page);
-        const settingsShot = `${screenshotDir}/settings-okx-1440.png`;
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Exchange settings horizontal overflow');
+        const settingsShot = `${screenshotDir}/settings-exchanges-${width}.png`;
         await page.screenshot({ path: settingsShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'settings', width, scenario: 'okx', screenshot: settingsShot });
+        manifest.push({ page: 'settings', width, scenario: 'exchanges', screenshot: settingsShot });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';
