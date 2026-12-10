@@ -15,7 +15,7 @@ import pytest
 import backend.library.consensus_service as consensus_service
 from backend.library.consensus import (
     BACKTEST_START,
-    FEATURE_NAMES,
+    CONSENSUS_FEATURES,
     SUPPORT_HOURS,
     ConsensusReject,
     raw_excerpt,
@@ -43,7 +43,7 @@ UTC = timezone.utc
 FAST_FEW = "特征库只有 3 个案例，至少需要 10 个有数据的案例才能提取。"
 COUNTED_FEW = (
     "起涨前只有 4 个案例有数据，至少需要 10 个；"
-    "见顶前只有 7 个案例有数据，至少需要 10 个"
+    "见顶回落只有 7 个案例有数据，至少需要 10 个"
 )
 _SEQ = {"n": 0}
 
@@ -502,9 +502,10 @@ def test_owned_frame_matches_assemble_and_drops_records():
     payload = [[_Record(row) for row in rows], modes]
     found = _assemble_owned(payload)
     assert payload == []
-    assert list(found.columns) == [*FEATURE_NAMES, "eligible", "up20", "down20"]
+    numeric = (*CONSENSUS_FEATURES, "close", "high")
+    assert list(found.columns) == [*numeric, "eligible", "up20", "down20"]
     assert found.index.equals(expected.index)
-    for name in (*FEATURE_NAMES, "up20", "down20"):
+    for name in (*numeric, "up20", "down20"):
         assert np.allclose(
             found[name].to_numpy(dtype=float),
             expected[name].to_numpy(dtype=float),

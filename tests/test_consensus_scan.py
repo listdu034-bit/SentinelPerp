@@ -300,6 +300,32 @@ def _model_row():
     }
 
 
+def test_short_drawdown_condition_hits_on_the_live_frame():
+    rows = [
+        {
+            "hour": HOUR - timedelta(hours=back),
+            "symbol": "A",
+            "close": 80 if back == 0 else 100,
+            "high": 100,
+            "oi_usd": 130 if back == 0 else 100,
+            "volume_usd": 100,
+        }
+        for back in range(24, -1, -1)
+    ]
+    _, frame = live._score_loaded(rows, [], [], HOUR)
+    condition = {
+        "id": CID,
+        "side": "short",
+        "clauses": [
+            {"feature": "dd_high24", "op": "<=", "value": -0.1},
+            {"feature": "oi24", "op": ">=", "value": 0.2},
+        ],
+    }
+    [hit] = hits_at(frame.loc[[HOUR]], [condition])
+    assert hit["symbol"] == "A" and hit["side"] == "short"
+    assert hit["actual"] == pytest.approx({"dd_high24": -0.2, "oi24": 0.3})
+
+
 def test_a_failing_scan_is_swallowed_and_scores_still_commit(monkeypatch, caplog):
     plan = ScanPlan(uuid4(), [{**CONDITION, "enabled": True}], False)
     db = _JobDB(plan)

@@ -7,10 +7,11 @@ import pandas as pd
 import pytest
 
 from backend.library.consensus import (
+    CONSENSUS_FEATURES,
     FAMILIES,
     FEATURE_FAMILY,
-    FEATURE_NAMES,
     PROMPT_VERSION,
+    SHORT_DRAWDOWN_REQUIRED,
     VOCABULARY,
     ConsensusReject,
     agrees,
@@ -25,6 +26,8 @@ from backend.library.consensus import (
     marker_hour,
     parse_conditions,
     ranges_for,
+    rollover_contrast,
+    rollover_hour,
     score_condition,
     side_snapshots,
     snapshot_ranks,
@@ -36,7 +39,7 @@ from backend.opportunities.features import feature_ranks
 
 UTC = timezone.utc
 T = datetime(2026, 11, 5, 6, tzinfo=UTC)
-RANGES = {name: (-0.1, 1.1) for name in FEATURE_NAMES}
+RANGES = {name: (-0.1, 1.1) for name in CONSENSUS_FEATURES}
 
 
 def _clause(feature="oi24", op=">=", value=0.2):
@@ -67,7 +70,10 @@ def _frame(rows):
     index = pd.MultiIndex.from_tuples(
         [(row["hour"], row["symbol"]) for row in rows], names=["hour", "symbol"]
     )
-    data = {name: [row.get(name, 0.0) for row in rows] for name in FEATURE_NAMES}
+    data = {
+        name: [row.get(name, 0.0) for row in rows]
+        for name in (*CONSENSUS_FEATURES, "close", "high")
+    }
     data["eligible"] = [row.get("eligible", True) for row in rows]
     data["already_moving"] = [row.get("already_moving", False) for row in rows]
     data["up20"] = [row.get("up20", False) for row in rows]
@@ -81,9 +87,9 @@ def _hour(offset):
 
 def test_family_map_covers_every_feature_exactly_once():
     listed = [name for _label, names in FAMILIES.values() for name in names]
-    assert sorted(listed) == sorted(FEATURE_NAMES)
+    assert sorted(listed) == sorted(CONSENSUS_FEATURES)
     assert len(listed) == len(set(listed))
-    assert set(FEATURE_FAMILY) == set(FEATURE_NAMES)
+    assert set(FEATURE_FAMILY) == set(CONSENSUS_FEATURES)
     assert len(FAMILIES) == 8
     assert FAMILIES["oi"][0] == "持仓"
 
@@ -146,7 +152,7 @@ def test_default_enabled_needs_the_history_to_agree_with_the_side():
 
 
 def test_rejections_name_the_field_and_the_condition():
-    bounds = {name: (-0.1, 1.1) for name in FEATURE_NAMES}
+    bounds = RANGES
 
     def accept(raw):
         return parse_conditions(raw, {"long": bounds}, {"long"})
@@ -172,9 +178,34 @@ def test_rejections_name_the_field_and_the_condition():
         accept({})
 
 
+def test_short_requires_a_drawdown_clause_and_two_families():
+    ranges = {"long": RANGES, "short": RANGES}
+    valid = _condition(side="short", clauses=[_clause(), _clause("dd_high24", "<=", -0.1)])
+    for clauses in (
+        [_clause(), _other()],
+        [_clause(), _clause("dd_high24", ">=", -0.1)],
+        [_clause(), _clause("dd_high72", "<=", -0.04)],
+    ):
+        with pytest.raises(ConsensusReject) as caught:
+            parse_conditions(_payload({**valid, "clauses": clauses}), ranges, {"short"})
+        assert str(caught.value) == (
+            '第 1 个条件：做空条件必须包含"离 24h 高点"或"离 72h 高点"'
+            '≤ −5% 的条款，表示已经从高点回落'
+        )
+    with pytest.raises(ConsensusReject, match="至少要两类不同的指标"):
+        parse_conditions(
+            _payload({**valid, "clauses": [_other(), valid["clauses"][1]]}),
+            ranges,
+            {"short"},
+        )
+    assert parse_conditions(_payload(valid), ranges, {"short"}) == [valid]
+    long = _condition()
+    assert parse_conditions(_payload(long), ranges, {"long"}) == [long]
+
+
 def test_prompt_states_the_exact_keys_and_version():
     text = build_prompt({"long": [], "short": []}, {"long", "short"})
-    assert PROMPT_VERSION == "consensus-v3"
+    assert PROMPT_VERSION == "consensus-v4"
     assert "2 到 4 条同时成立的条款" in text
     assert "至少两个不同的指标类别" in text
     assert "持仓：oi6、oi24、oi6_minus_r6" in text
@@ -190,7 +221,8 @@ def test_prompt_states_the_exact_keys_and_version():
     assert "feature、op、value" in text
     assert '{"conditions":[{"name":' in text
     assert '"side":"long"' in text
-    assert "long（起涨前）或 short（见顶前）" in text
+    assert "long（起涨前）或 short（见顶后回落 15% 时）" in text
+    assert SHORT_DRAWDOWN_REQUIRED in text
 
 
 @pytest.mark.asyncio
@@ -282,6 +314,70 @@ def test_support_stays_inside_the_previous_24_hours():
     assert ordered == ["newer", "older"]
 
 
+def test_rollover_uses_the_first_qualifying_close_after_the_top():
+    frame = _frame([
+        {"hour": T, "symbol": "A", "high": 100, "close": 80},
+        {"hour": _hour(1), "symbol": "A", "high": 200, "close": 86},
+        {"hour": _hour(2), "symbol": "A", "close": 85},
+        {"hour": _hour(3), "symbol": "A", "close": 80},
+    ])
+    history = frame.xs("A", level="symbol")
+    top = T + timedelta(minutes=30)
+    assert rollover_hour(history, top, _hour(3)) == _hour(2)
+    assert rollover_hour(history, top, _hour(2)) == _hour(2)
+    assert rollover_hour(history, top, _hour(1)) is None
+    assert rollover_hour(history, top, T) is None
+    case = {"id": "kept", "symbol": "A", "top_at": top, "end_bottom_at": _hour(3)}
+    missing_case = {**case, "id": "missing", "end_bottom_at": _hour(1)}
+    kept, missing = side_snapshots(frame, [case, missing_case], "short", {})
+    assert missing == 1
+    assert [(snap["id"], snap["hour"]) for snap in kept] == [("kept", _hour(2))]
+
+
+def test_rollover_contrast_deduplicates_then_splits_labelled_hours():
+    def row(hour, symbol, **values):
+        return {
+            "hour": hour, "symbol": symbol, "dd_high72": -0.2, "dist_low72": 0.12,
+            "up20": False, "down20": True, **values,
+        }
+
+    frame = _frame([
+        row(_hour(-7), "A"),
+        row(T, "A"),
+        row(_hour(1), "A", up20=True),
+        row(_hour(24), "A", up20=True),
+        row(T, "B", down20=False),
+        row(T, "C", down20=None),
+        row(T, "D", dist_low72=0.10),
+        row(T, "E", dd_high72=-0.09, dist_low72=0.5),
+        row(T, "F", eligible=False),
+        row(T, "G", dd_high72=-0.31),
+        row(T, "H", dd_high72=-0.30),
+        row(T, "I", dd_high72=-0.10, dist_low72=0.26, up20=True, down20=False),
+    ])
+    fell, bounced = rollover_contrast(frame)
+    assert list(fell.index) == [(T, "A"), (T, "H")]
+    assert list(bounced.index) == [(T, "I"), (_hour(24), "A")]
+
+
+def test_short_prompt_includes_contrast_medians_only_with_enough_hours():
+    snapshots = {"short": [{"id": "case", "symbol": "A", "values": {"dd_high72": -0.15}}]}
+    fell = pd.DataFrame([{name: -0.2 for name in CONSENSUS_FEATURES}] * 20)
+    bounced = pd.DataFrame([{name: -0.1 for name in CONSENSUS_FEATURES}] * 20)
+    header = "feature | cases median | fell median | bounced median"
+    text = build_prompt(snapshots, {"short"}, (fell, bounced))
+    assert "见顶后回落 15% 时案例" in text
+    assert "案例 1 个；fell 20 小时；bounced 20 小时。" in text
+    assert "只描述价格仍在冲高的条件会被判为偏多" in text
+    assert f"{header}\n" in text
+    assert "dd_high72 | -0.15 | -0.2 | -0.1" in text
+    assert text.index("case A 无") < text.index(header)
+    text = build_prompt(snapshots, {"short"}, (fell, bounced.iloc[:19]))
+    assert "回落对照样本不足" in text
+    assert "fell 20 小时；bounced 19 小时" in text
+    assert header not in text
+
+
 def test_threshold_slack_and_each_rejection():
     assert threshold_bounds([]) is None
     assert threshold_bounds([float("nan"), None]) is None
@@ -291,7 +387,7 @@ def test_threshold_slack_and_each_rejection():
     flat_lo, flat_hi = threshold_bounds([5, 5])
     assert flat_lo == pytest.approx(4.5)
     assert flat_hi == pytest.approx(5.5)
-    bounds = {name: (-0.1, 1.1) for name in FEATURE_NAMES}
+    bounds = RANGES
 
     def accept(raw, side_ranges=None):
         return parse_conditions(
@@ -388,7 +484,7 @@ def test_threshold_slack_and_each_rejection():
         accept([_condition()])
     with pytest.raises(ConsensusReject, match="模型返回的不是有效 JSON"):
         accept("not json")
-    empty = {name: None for name in FEATURE_NAMES}
+    empty = {name: None for name in CONSENSUS_FEATURES}
     empty["oi24"] = (-0.1, 1.1)
     with pytest.raises(ConsensusReject, match="该特征在案例中没有数值"):
         accept(_payload(_condition(clauses=[_clause("r1"), _clause()])), empty)
@@ -400,8 +496,8 @@ def test_threshold_slack_and_each_rejection():
     )
     assert [item["clauses"][0]["value"] for item in edge] == [-0.1, 1.1]
     snaps = [
-        {"values": {name: 0.0 for name in FEATURE_NAMES}},
-        {"values": {name: 1.0 for name in FEATURE_NAMES}},
+        {"values": {name: 0.0 for name in CONSENSUS_FEATURES}},
+        {"values": {name: 1.0 for name in CONSENSUS_FEATURES}},
     ]
     assert ranges_for(snaps)["oi24"][0] == pytest.approx(-0.1)
     assert ranges_for([{"values": {}}])["oi24"] is None
@@ -464,16 +560,16 @@ def test_rationale_allows_windows_and_rounded_thresholds():
 
 
 def test_prompt_lists_the_vocabulary_and_no_secrets():
-    assert [name for name, _meaning, _unit in VOCABULARY] == list(FEATURE_NAMES)
+    assert [name for name, _meaning, _unit in VOCABULARY] == list(CONSENSUS_FEATURES)
     snaps = {
         "long": [
             {
                 "id": "abcdef12-0000-4000-8000-000000000001",
                 "symbol": "SOL-USDT-SWAP",
                 "driver": "无",
-                "values": {name: 0.2 for name in FEATURE_NAMES},
+                "values": {name: 0.2 for name in CONSENSUS_FEATURES},
                 "ranks": {
-                    name: 0.95 if name == "oi24" else None for name in FEATURE_NAMES
+                    name: 0.95 if name == "oi24" else None for name in CONSENSUS_FEATURES
                 },
             }
         ],

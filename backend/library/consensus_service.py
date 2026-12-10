@@ -22,6 +22,7 @@ from backend.analysis.snapshot import canonical
 from backend.features.hourly import floor_hour
 from backend.library.consensus import (
     BACKTEST_START,
+    CONSENSUS_FEATURES,
     MIN_SIDE,
     PROMPT_VERSION,
     SUPPORT_HOURS,
@@ -32,12 +33,13 @@ from backend.library.consensus import (
     labelled_mask,
     marker_hour,
     ranges_for,
+    rollover_contrast,
     score_all,
     side_snapshots,
     support_case_ids,
 )
 from backend.opportunities.backtest import assemble
-from backend.opportunities.features import FEATURE_NAMES, HISTORY, HOURLY_COLUMNS
+from backend.opportunities.features import HISTORY, HOURLY_COLUMNS
 from backend.opportunities.labels import OUTCOME_LAG
 from backend.opportunities.live import HOURLY_SQL
 from backend.storage.collection_modes import QUERY as MODES_QUERY
@@ -52,7 +54,7 @@ STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '60s'"
 LOCK_SQL = "SELECT pg_advisory_xact_lock($1)"
 COUNT_SQL = "SELECT count(*) FROM library_cases"
 CASES_SQL = """
-SELECT id, symbol, bottom_at, top_at, created_at
+SELECT id, symbol, bottom_at, top_at, end_bottom_at, created_at
 FROM library_cases
 ORDER BY created_at, id
 """
@@ -201,7 +203,7 @@ class ConsensusTooFew(Exception):
             )
         return (
             f"起涨前只有 {self.long_n} 个案例有数据，至少需要 {MIN_SIDE} 个；"
-            f"见顶前只有 {self.short_n} 个案例有数据，至少需要 {MIN_SIDE} 个"
+            f"见顶回落只有 {self.short_n} 个案例有数据，至少需要 {MIN_SIDE} 个"
         )
 
 
@@ -220,7 +222,7 @@ class Prepared:
 # baseline — / 126 MB; fetch 286 / 286; columnar 320 / 313;
 # assemble 840 / 346; trim 840 / 303. The +520 MB is inside one assemble of
 # 34 + 7 days and grows with the backtest. Seven scored days per chunk.
-_FRAME_COLUMNS = (*FEATURE_NAMES, "eligible", "up20", "down20")
+_FRAME_COLUMNS = (*CONSENSUS_FEATURES, "close", "high", "eligible", "up20", "down20")
 _RAW_NUMBERS = tuple(name for name in HOURLY_COLUMNS if name not in {"hour", "symbol"})
 SCORE_CHUNK = timedelta(days=7)
 
@@ -359,7 +361,7 @@ def _log_score(conditions, scored, frame, started):
 
 
 def side_report(side, missing, with_data):
-    label = "起涨前" if side == "long" else "见顶前"
+    label = "起涨前" if side == "long" else "见顶回落"
     reason = None
     if with_data < MIN_SIDE:
         reason = f"{label}只有 {with_data} 个案例有数据，至少需要 {MIN_SIDE} 个"
@@ -450,9 +452,13 @@ class ConsensusService:
         cases = [dict(row) for row in await conn.fetch(CASES_SQL)]
         drivers = await _drivers(conn, [row["id"] for row in cases])
         hours = [
-            marker_hour(case[column])
+            hour
             for case in cases
-            for column in ("bottom_at", "top_at")
+            for hour in (
+                marker_hour(case["bottom_at"]),
+                floor_hour(case["top_at"]),
+                floor_hour(case["end_bottom_at"]),
+            )
         ]
         load_start, load_end = load_bounds(hours, datetime.now(timezone.utc))
         rows, modes = await self._load(conn, load_start, load_end)
@@ -470,9 +476,10 @@ class ConsensusService:
                 skipped[side] = side_report(side, missing, len(found))
                 if len(found) >= MIN_SIDE:
                     allowed.add(side)
-            return frame, snapshots, skipped, allowed
+            contrast = rollover_contrast(frame) if "short" in allowed else None
+            return frame, snapshots, skipped, allowed, contrast
 
-        frame, snapshots, skipped, allowed = await asyncio.to_thread(work)
+        frame, snapshots, skipped, allowed, contrast = await asyncio.to_thread(work)
         if not allowed:
             raise ConsensusTooFew(
                 len(snapshots["long"]), len(snapshots["short"]), counted=True
@@ -482,7 +489,7 @@ class ConsensusService:
             skipped=skipped,
             snapshots=snapshots,
             ranges={side: ranges_for(snapshots[side]) for side in ("long", "short")},
-            prompt=build_prompt(snapshots, allowed),
+            prompt=build_prompt(snapshots, allowed, contrast),
             allowed=allowed,
             frame=frame,
         )
