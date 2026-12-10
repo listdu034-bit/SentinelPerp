@@ -31,7 +31,6 @@ const headers: { label: string; className?: string }[] = [
 const sourceOf = (item: LibraryCase) => item.source ?? 'manual';
 const reviewOf = (item: LibraryCase) => item.review ?? 'kept';
 const tone = (ratio: number | null) => ratio === null || !Number.isFinite(ratio) || ratio === 0 ? '' : ratio > 0 ? 'lib-up' : 'lib-down';
-const rulesVisible = (item: LibraryCase) => reviewOf(item) !== 'pending' || sourceOf(item) === 'manual';
 
 function SourceBadge({ item }: { item: LibraryCase }) {
   const mover = sourceOf(item) === 'mover';
@@ -60,7 +59,7 @@ function Judgement({ item }: { item: LibraryCase }) {
 function AiCell({ item }: { item: LibraryCase }) {
   return <div className="lib-ai">
     <Judgement item={item}/>
-    {rulesVisible(item) && !!item.rule_tags?.length && <span className="lib-tags"><RuleTagSummary tags={item.rule_tags}/></span>}
+    {!!item.rule_tags?.length && <span className="lib-tags"><RuleTagSummary tags={item.rule_tags}/></span>}
   </div>;
 }
 

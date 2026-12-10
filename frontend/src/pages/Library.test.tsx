@@ -585,7 +585,7 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
   const mock = new MockAdapter(m2Http);
   const mover: LibraryCase = {
     ...item, id: 'case-m', symbol: 'RIVER-USDT-SWAP', title: 'RIVER 11-30', source: 'mover', review: 'pending',
-    analysis_status: 'queued', mover_event_id: 9, back_at: end,
+    analysis_status: 'queued', rule_tags: ['回落放量'], mover_event_id: 9, back_at: end,
     summary: { ...item.summary, rise_pct: 1.74, fall_pct: -0.69 },
   };
   mock.onGet('/library/cases').reply(200, { cases: [mover, item], skipped_no_fall: 2 });
@@ -603,6 +603,7 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
     expect(within(table).getByText('RIVER')).toBeTruthy();
     expect(within(table).queryByText('BLUR')).toBeNull();
     expect(within(table).getByText('排队中').className).toContain('lib-queued');
+    expect(within(table).getByText('回落放量').className).toContain('lib-chip');
     expect(within(table).getByText('✓').className).toContain('lib-up');
     expect(within(table).getByText('+174%')).toBeTruthy();
     expect(within(table).getByText('−69%')).toBeTruthy();
@@ -621,7 +622,9 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
     fireEvent.click(screen.getByRole('radio', { name: '全部 2' }));
     expect(screen.getByTestId('search').textContent).toBe('');
     const riverRow = () => within(screen.getByRole('table', { name: '案例' })).getByText('RIVER').closest('tr') as HTMLElement;
-    expect(within(screen.getByRole('table', { name: '案例' })).getByText('BLUR 11-19 周期').className).toContain('lib-case-title');
+    const manualTitle = within(screen.getByRole('table', { name: '案例' })).getByText('BLUR 11-19 周期');
+    expect(manualTitle.className).toContain('lib-case-title');
+    expect(manualTitle.closest('tr')?.querySelector('.lib-tags')).toBeNull();
     expect(within(riverRow()).queryByText('RIVER 11-30')).toBeNull();
     fireEvent.click(within(riverRow()).getByRole('button', { name: '保留' }));
     await waitFor(() => expect(mock.history.patch.length).toBe(1));
