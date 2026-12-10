@@ -59,7 +59,7 @@ export default function DemoBotSettings({ configured }: { configured: boolean })
         </div>
         <div className="exchange-bot-actions">
           <Popconfirm title="将按已启用的共识条件在模拟盘自动下单"
-            okText="开启" cancelText="取消" onConfirm={() => save(true, 'toggle')} disabled={data.enabled || busy || !configured}>
+            okText="确认开启" cancelText="取消" onConfirm={() => save(true, 'toggle')} disabled={data.enabled || busy || !configured}>
             <button className="sg-button" type="button" role="switch" aria-label="自动交易"
               aria-checked={data.enabled} disabled={busy || (!configured && !data.enabled)}
               onClick={() => { if (data.enabled) void save(false, 'toggle'); }}>

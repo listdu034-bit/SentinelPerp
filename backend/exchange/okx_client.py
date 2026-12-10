@@ -58,6 +58,11 @@ class OkxUnavailable(ExchangeUnavailable):
     pass
 
 
+def _order_number(value):
+    fixed = format(value, "f")
+    return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
+
+
 class OkxClient:
     def __init__(self, base_url: str, keys: OkxKeys, env: OkxEnv, *, transport=None):
         self._base_url = base_url
@@ -212,13 +217,13 @@ class OkxClient:
             "tdMode": "isolated",
             "side": side,
             "ordType": "market",
-            "sz": format(size, "f"),
+            "sz": _order_number(size),
             "clOrdId": cl_ord_id,
             "attachAlgoOrds": [
                 {
-                    "tpTriggerPx": format(tp, "f"),
+                    "tpTriggerPx": _order_number(tp),
                     "tpOrdPx": "-1",
-                    "slTriggerPx": format(sl, "f"),
+                    "slTriggerPx": _order_number(sl),
                     "slOrdPx": "-1",
                     "tpTriggerPxType": "last",
                     "slTriggerPxType": "last",

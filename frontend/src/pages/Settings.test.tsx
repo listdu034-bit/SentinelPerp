@@ -172,7 +172,7 @@ it('confirms enabling demo orders and stops new orders immediately', async () =>
     fireEvent.click(await screen.findByRole('switch', { name: '自动交易' }));
     expect(await screen.findByText('将按已启用的共识条件在模拟盘自动下单')).toBeTruthy();
     expect(mock.history.put).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: '开启', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: '确认开启' }));
     await waitFor(() => expect(screen.getByRole('switch', { name: '自动交易' }).getAttribute('aria-checked')).toBe('true'));
     fireEvent.click(screen.getByRole('button', { name: '全部停止' }));
     expect(await screen.findByText('手动停止')).toBeTruthy();

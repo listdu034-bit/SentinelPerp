@@ -7,6 +7,7 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -167,10 +168,44 @@ async def test_post_signature_exact_order_and_safe_rejection(
     with pytest.raises(
         okx_client.OkxError, match="Insufficient balance •••• •••• •••• ••••"
     ) as exc:
-        await client.place_order("BTC-USDT-SWAP", "buy", pos_side, 2, "spfake", 110, 95)
+        await client.place_order(
+            "BTC-USDT-SWAP",
+            "buy",
+            pos_side,
+            Decimal("2.000000"),
+            "spfake",
+            Decimal("110.000000"),
+            Decimal("95.000000"),
+        )
     assert exc.value.code == "51008"
     assert not any(secret in caplog.text for secret in KEYS.values())
     assert "/api/v5/trade/order" not in caplog.text
+
+
+async def test_order_formats_small_ticks_and_exponent_form_size():
+    def respond(request):
+        payload = json.loads(request.content)
+        assert payload["sz"] == "100"
+        (bracket,) = payload["attachAlgoOrds"]
+        assert bracket["tpTriggerPx"] == "0.0014"
+        assert bracket["slTriggerPx"] == "0.0001"
+        return httpx.Response(200, json={"code": "0", "data": [{"sCode": "0"}]})
+
+    client = OkxClient(
+        "https://okx.invalid",
+        OkxKeys(**KEYS),
+        "demo",
+        transport=httpx.MockTransport(respond),
+    )
+    await client.place_order(
+        "AAA-USDT-SWAP",
+        "buy",
+        None,
+        Decimal("1E+2"),
+        "spfake",
+        Decimal("0.00140000"),
+        Decimal("0.00010000"),
+    )
 
 
 def test_key_store_shares_ai_cipher(tmp_path):
