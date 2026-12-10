@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from backend.library import bracket
 from backend.library.consensus import (
     CONSENSUS_FEATURES,
     FAMILIES,
@@ -14,6 +15,7 @@ from backend.library.consensus import (
     SHORT_DRAWDOWN_REQUIRED,
     VOCABULARY,
     ConsensusReject,
+    _trade_verdict,
     agrees,
     build_prompt,
     collect_conditions,
@@ -28,6 +30,7 @@ from backend.library.consensus import (
     ranges_for,
     rollover_contrast,
     rollover_hour,
+    score_all,
     score_condition,
     side_snapshots,
     snapshot_ranks,
@@ -72,7 +75,7 @@ def _frame(rows):
     )
     data = {
         name: [row.get(name, 0.0) for row in rows]
-        for name in (*CONSENSUS_FEATURES, "close", "high")
+        for name in (*CONSENSUS_FEATURES, "close", "high", "low")
     }
     data["eligible"] = [row.get("eligible", True) for row in rows]
     data["already_moving"] = [row.get("already_moving", False) for row in rows]
@@ -137,17 +140,12 @@ def test_verdict_branches_and_the_small_sample_suffix():
 
 
 def test_default_enabled_needs_the_history_to_agree_with_the_side():
-    for side, good, bad in (("long", "偏多", "偏空"), ("short", "偏空", "偏多")):
-        assert default_enabled(good, False, side)
-        assert not default_enabled(good, True, side)
-        assert not default_enabled(f"{good} · 样本不足", False, side)
-        assert not default_enabled(bad, False, side)
-        assert not default_enabled("方向不明", False, side)
-        assert not default_enabled("无效", False, side)
-        assert agrees(good, side)
-        assert agrees(f"{good} · 样本不足", side)
-        assert not agrees(bad, side)
-        assert not agrees("方向不明", side)
+    assert default_enabled("可交易", False)
+    assert not default_enabled("可交易 · 触发过多", True)
+    assert not default_enabled("前后不一致", False)
+    assert agrees("可交易", "short")
+    assert agrees("可交易 · 触发过多", "long")
+    assert not agrees("偏多", "long")
     assert not agrees(None, "long")
 
 
@@ -207,7 +205,11 @@ def test_short_requires_a_drawdown_clause_and_two_families():
 
 def test_prompt_states_the_exact_keys_and_version():
     text = build_prompt({"long": [], "short": []}, {"long", "short"})
-    assert PROMPT_VERSION == "consensus-v4"
+    assert PROMPT_VERSION == "consensus-v5"
+    assert "止盈 10%、止损 5%、持有 48 小时" in text
+    assert "同方向的随机交易" in text
+    assert "全市场每天触发约 10 次以内" in text
+    assert "在普涨或普跌时匹配大多数币的条件没有用" in text
     assert "2 到 4 条同时成立的条款" in text
     assert "至少两个不同的指标类别" in text
     assert "持仓：oi6、oi24、oi6_minus_r6" in text
@@ -381,7 +383,7 @@ def test_short_prompt_includes_contrast_medians_only_with_enough_hours():
     text = build_prompt(snapshots, {"short"}, (fell, bounced))
     assert "见顶后回落 15% 时案例" in text
     assert "案例 1 个；fell 20 小时；bounced 20 小时。" in text
-    assert "只描述价格仍在冲高的条件会被判为偏多" in text
+    assert "避免只描述价格仍在冲高的条件" in text
     assert f"{header}\n" in text
     assert "dd_high72 | -0.15 | -0.2 | -0.1" in text
     assert text.index("case A 无") < text.index(header)
@@ -671,7 +673,7 @@ def test_backtest_counts_episodes_and_keeps_already_moving():
             "down20": False,
         }
     )
-    frame = _frame(rows)
+    frame = _frame(rows).assign(close=100.0, high=112.0, low=98.0)
     mask = labelled_mask(frame)
     assert mask.all()
     assert frame.loc[mask, "already_moving"].any()
@@ -684,9 +686,7 @@ def test_backtest_counts_episodes_and_keeps_already_moving():
     assert quiet["stats"]["n"] == 0
     assert quiet["stats"]["up20"] == 0.0
     assert quiet["stats"]["down20"] == 0.0
-    assert quiet["verdict"] == "无效 · 样本不足" or quiet["verdict"].endswith(
-        "样本不足"
-    )
+    assert quiet["verdict"] == "样本不足"
 
 
 def test_half_leaning_uses_the_global_base_rate():
@@ -713,7 +713,9 @@ def test_half_leaning_uses_the_global_base_rate():
             }
         )
     frame = _frame(rows)
-    scored = score_condition(frame, [_clause()], "long")
+    (scored,) = score_all(
+        frame, [{"clauses": [_clause()], "side": "long"}], legacy=True
+    )
     assert scored["stats"]["n"] == 60
     assert scored["stats"]["symbols"] == 30
     assert scored["stats"]["first"]["n"] == 30
@@ -723,3 +725,66 @@ def test_half_leaning_uses_the_global_base_rate():
     assert scored["unstable"]
     assert scored["verdict"] == "无效"
     assert scored["enabled"] is False
+
+
+@pytest.mark.parametrize(
+    "n,excess,ev,first,second,verdict",
+    [
+        (29, 0.04, 0.02, (15, 0.01), (14, 0.03), "样本不足"),
+        (30, 0.0049, 0.02, (15, 0.01), (15, 0.03), "不如随机"),
+        (30, 0.005, 0, (15, -0.01), (15, 0.01), "比随机好但仍亏"),
+        (30, 0.02, 0.01, (15, 0), (15, 0.02), "前后不一致"),
+        (30, 0.02, 0.01, (15, 0.03), (15, -0.01), "前后不一致"),
+        (30, 0.02, 0.01, (16, 0.03), (14, -0.01), "可交易"),
+    ],
+)
+def test_trade_verdict_ladder(n, excess, ev, first, second, verdict):
+    stats = {
+        "n": n,
+        "excess": excess,
+        "ev": ev,
+        "first": dict(zip(("n", "ev"), first, strict=True)),
+        "second": dict(zip(("n", "ev"), second, strict=True)),
+    }
+    assert _trade_verdict(stats) == verdict
+
+
+@pytest.mark.parametrize("spacing,too_many", [(24, True), (48, False)])
+def test_score_all_caches_a_baseline_per_side(monkeypatch, spacing, too_many):
+    prices = _frame(
+        [
+            {
+                "hour": T + timedelta(hours=offset),
+                "symbol": f"S{symbol}",
+                "oi24": 0.3 if symbol < 15 else 0.0,
+            }
+            for offset in (0, spacing)
+            for symbol in range(40)
+        ]
+    )
+    calls = []
+
+    def trades(frame, direction, entries):
+        calls.append(direction)
+        wins = (
+            (frame["oi24"] > 0).to_numpy()
+            if direction == 1
+            else np.zeros(len(frame), bool)
+        )
+        return np.where(wins, "tp", "sl"), np.where(wins, 0.097, -0.053)
+
+    monkeypatch.setattr(bracket, "outcomes", trades)
+    long = {"clauses": [_clause()], "side": "long"}
+    first, repeat, short = score_all(prices, [long, long, long | {"side": "short"}])
+    assert sorted(calls) == [-1, 1]
+    assert first == repeat
+    stats = first["stats"]
+    assert stats["n"] == 30
+    assert stats["first"]["n"] == stats["second"]["n"] == 15
+    assert stats["base_tp_rate"] == 30 / 80
+    assert stats["base_ev"] == pytest.approx(0.00325)
+    assert stats["ev"] == pytest.approx(0.097)
+    assert stats["too_many"] is too_many
+    assert first["enabled"] is not too_many
+    assert first["verdict"] == ("可交易 · 触发过多" if too_many else "可交易")
+    assert short["verdict"].startswith("不如随机")

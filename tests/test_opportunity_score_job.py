@@ -22,6 +22,7 @@ from backend.opportunities.live import (
     OUTCOME_SQL,
     PENDING_SIGNALS_SQL,
     PENDING_SQL,
+    PENDING_TRADES_SQL,
     STATEMENT_TIMEOUT_SQL,
     run,
 )
@@ -124,6 +125,8 @@ class _DB:
             return self.pending
         if sql == PENDING_SIGNALS_SQL:
             return self.pending_signals
+        if sql == PENDING_TRADES_SQL:
+            return []
         if sql == HOURLY_SQL:
             if args[0] == HOUR - timedelta(hours=168):
                 return self.score_rows

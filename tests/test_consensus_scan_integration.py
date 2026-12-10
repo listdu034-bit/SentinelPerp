@@ -13,7 +13,7 @@ import pytest
 from backend.library import consensus_scan
 from backend.library.consensus_scan import ScanPlan, prepare, scan
 from backend.library.consensus_signals import read_signals
-from backend.opportunities.live import SIGNAL_OUTCOME_SQL
+from backend.opportunities.live import SIGNAL_OUTCOME_SQL, fill_trades
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 UTC = timezone.utc
@@ -53,6 +53,7 @@ async def db():
             "migrate_opportunity_score",
             "migrate_consensus",
             "migrate_consensus_signals",
+            "migrate_consensus_bracket",
         ):
             text = (SCRIPTS / f"{name}.sql").read_text()
             await connection.execute(text)
@@ -101,10 +102,23 @@ def full_frame(levels):
 async def test_migration_round_trip(db):
     for table in ("consensus_scans", "consensus_signals"):
         assert await db.fetchval("SELECT to_regclass($1)", table) is not None
+    assert await db.fetchval(
+        "SELECT to_regclass('idx_consensus_signals_trade_pending')"
+    )
+    await db.execute((SCRIPTS / "rollback_consensus_bracket.sql").read_text())
+    assert (
+        await db.fetchval("SELECT to_regclass('idx_consensus_signals_trade_pending')")
+        is None
+    )
+    await db.execute((SCRIPTS / "migrate_consensus_bracket.sql").read_text())
+    assert await db.fetchval(
+        "SELECT to_regclass('idx_consensus_signals_trade_pending')"
+    )
     await db.execute((SCRIPTS / "rollback_consensus_signals.sql").read_text())
     assert await db.fetchval("SELECT to_regclass('consensus_signals')") is None
     assert await db.fetchval("SELECT to_regclass('consensus_runs')") is not None
     await db.execute((SCRIPTS / "migrate_consensus_signals.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_consensus_bracket.sql").read_text())
     assert await db.fetchval("SELECT to_regclass('consensus_scans')") is not None
 
 
@@ -146,6 +160,67 @@ async def test_scan_seeds_then_writes_and_rescan_keeps_outcomes(db):
     assert kept["max_up"] == 0.25 and kept["up20"] is True
     assert kept["outcome_at"] is not None
     assert condition_id is not None
+
+
+async def test_fill_trades_waits_for_due_windows_and_retires_old_gaps(db):
+    run_id, condition_id = await seed_run(db)
+    due = HOUR - timedelta(hours=49)
+    await db.executemany(
+        """
+        INSERT INTO consensus_signals (
+            hour, symbol, condition_id, run_id, side, enabled, actual,
+            episode_start, streak_hours, backfill
+        ) VALUES ($1, $2, $3, $4, 'long', true, '{}'::jsonb, $5, 1, false)
+        """,
+        [
+            (due, "TP", condition_id, run_id, True),
+            (due, "TIME", condition_id, run_id, True),
+            (due, "RETRY", condition_id, run_id, True),
+            (HOUR - timedelta(days=8), "EXPIRED", condition_id, run_id, True),
+            (due + timedelta(hours=1), "EARLY", condition_id, run_id, True),
+            (due - timedelta(days=8), "STREAK", condition_id, run_id, False),
+        ],
+    )
+    await db.executemany(
+        """
+        INSERT INTO feature_hourly (
+            hour, symbol, close, high, low, long_liq_usd, short_liq_usd,
+            minutes, final_minutes, trade_minutes, oi_minutes, funding_minutes,
+            basis_minutes, obi_minutes
+        ) VALUES ($1, $2, $3, $4, $5, 0, 0, 60, 60, 60, 60, 60, 60, 60)
+        """,
+        [
+            (due, "TP", 100, 100, 100),
+            (due + timedelta(hours=2), "TP", 111, 111, 100),
+            (due, "TIME", 100, 100, 100),
+            (due + timedelta(hours=48), "TIME", 102, 103, 100),
+        ],
+    )
+    await fill_trades(db, HOUR)
+    rows = {
+        row["symbol"]: row
+        for row in await db.fetch(
+            "SELECT symbol, trade_kind, trade_ret, trade_at FROM consensus_signals"
+        )
+    }
+    assert rows["TP"]["trade_at"] is not None
+    assert rows["TP"]["trade_kind"] == "tp"
+    assert rows["TP"]["trade_ret"] == pytest.approx(0.097)
+    assert rows["TIME"]["trade_kind"] == "time"
+    assert rows["TIME"]["trade_ret"] == pytest.approx(0.017)
+    assert rows["EXPIRED"]["trade_at"] is not None
+    assert (
+        rows["EXPIRED"]["trade_kind"] is None and rows["EXPIRED"]["trade_ret"] is None
+    )
+    assert all(
+        rows[symbol]["trade_at"] is None for symbol in ("RETRY", "EARLY", "STREAK")
+    )
+
+    await fill_trades(db, HOUR)
+    assert (
+        await db.fetchval("SELECT trade_at FROM consensus_signals WHERE symbol = 'TP'")
+        == rows["TP"]["trade_at"]
+    )
 
 
 async def test_read_view_orders_and_computes_live_rates(db):
@@ -193,9 +268,10 @@ async def test_read_view_orders_and_computes_live_rates(db):
     assert view.hour == HOUR and view.scanned and view.condition_count == 1
     assert [item.symbol for item in view.signals] == ["AAA-USDT-SWAP"]
     item = view.signals[0]
-    assert item.live.n == 2 and item.live.up20 == 0.5 and item.live.down20 == 0.0
+    assert item.live.n == 0 and item.live.outcome_n == 2
+    assert item.live.up20 == 0.5 and item.live.down20 == 0.0
     assert item.rank.kind == "up" and item.rank.rank == 5
-    assert item.history.n == 12 and item.agrees is True
+    assert item.history.n == 12 and item.agrees is False
     assert item.outcome.up20 is True
     assert item.clauses[0].actual == pytest.approx(0.3)
     assert view.base.up20 == pytest.approx(0.1)

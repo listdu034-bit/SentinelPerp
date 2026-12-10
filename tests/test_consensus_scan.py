@@ -137,16 +137,25 @@ def test_live_rates_count_only_finished_new_live_episodes():
         return base | changes
 
     rows = [
-        row(up20=True),
-        row(down20=True),
-        row(),
+        row(up20=True, trade_kind="tp", trade_ret=0.097, trade_at=HOUR),
+        row(down20=True, trade_kind="sl", trade_ret=-0.053, trade_at=HOUR),
+        row(trade_kind=None, trade_at=HOUR),
         row(),
         row(episode_start=False, up20=True),
-        row(backfill=True, up20=True),
+        row(backfill=True, up20=True, trade_kind="tp", trade_ret=0.097, trade_at=HOUR),
         row(outcome_at=None),
     ]
-    assert live_rates(rows) == {"n": 4, "up20": 0.25, "down20": 0.25}
-    assert live_rates([]) == {"n": 0, "up20": None, "down20": None}
+    found = live_rates(rows)
+    assert found == {
+        "n": 2,
+        "outcome_n": 4,
+        "up20": 0.25,
+        "down20": 0.25,
+        "tp_rate": 0.5,
+        "sl_rate": 0.5,
+        "ev": pytest.approx(0.022),
+    }
+    assert live_rates([])["ev"] is None
 
 
 class _Store:
@@ -275,7 +284,7 @@ class _JobDB:
             return [_model_row()]
         if sql == live.MODES_QUERY:
             return []
-        if sql in (PENDING_SQL,):
+        if sql in (PENDING_SQL, live.PENDING_TRADES_SQL):
             return []
         if sql == PENDING_SIGNALS_SQL:
             return self.pending_signals
@@ -364,7 +373,13 @@ def test_the_scan_runs_without_a_model_and_seeding_extends_the_load(monkeypatch)
         db.calls.append((sql, args, db.depth))
         if sql == live.MODELS_SQL:
             return []
-        if sql in (live.MODES_QUERY, PENDING_SQL, PENDING_SIGNALS_SQL, HOURLY_SQL):
+        if sql in (
+            live.MODES_QUERY,
+            PENDING_SQL,
+            PENDING_SIGNALS_SQL,
+            HOURLY_SQL,
+            live.PENDING_TRADES_SQL,
+        ):
             return []
         raise AssertionError(sql)
 

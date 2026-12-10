@@ -287,7 +287,7 @@ def test_get_returns_the_current_run_without_the_nested_base(api):
     assert condition["agrees"] is False
     db.conditions[0]["verdict"] = "偏多 · 样本不足"
     again = client.get("/api/library/consensus").json()
-    assert again["conditions"][0]["agrees"] is True
+    assert again["conditions"][0]["agrees"] is False
     db.conditions[0]["verdict"] = "偏空"
     opposed = client.get("/api/library/consensus").json()
     assert opposed["conditions"][0]["agrees"] is False

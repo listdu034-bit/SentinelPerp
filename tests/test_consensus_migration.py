@@ -70,6 +70,9 @@ def test_consensus_sql_matches_init_and_follows_ci_order():
     assert ordered.index("migrate_consensus_signals") == (
         ordered.index("migrate_consensus") + 1
     )
+    assert ordered.index("migrate_consensus_bracket") == (
+        ordered.index("migrate_consensus_signals") + 1
+    )
 
 
 def test_consensus_signals_sql_matches_init_and_rolls_back():
@@ -87,3 +90,15 @@ def test_consensus_signals_sql_matches_init_and_rolls_back():
     assert "WHERE outcome_at IS NULL" in migration
     assert rollback.index("consensus_signals") < rollback.index("consensus_scans")
     assert "DROP TABLE IF EXISTS consensus_runs" not in rollback
+
+
+def test_consensus_bracket_sql_matches_init_and_rolls_back():
+    migration = (ROOT / "scripts/migrate_consensus_bracket.sql").read_text()
+    rollback = (ROOT / "scripts/rollback_consensus_bracket.sql").read_text()
+    init = (ROOT / "scripts/init_db.sql").read_text()
+    assert migration in init
+    assert "SET LOCAL lock_timeout = '2s';" in rollback
+    assert "WHERE trade_at IS NULL AND episode_start" in migration
+    for column in ("trade_kind", "trade_ret", "trade_at"):
+        assert f"ADD COLUMN IF NOT EXISTS {column}" in migration
+        assert f"DROP COLUMN IF EXISTS {column}" in rollback

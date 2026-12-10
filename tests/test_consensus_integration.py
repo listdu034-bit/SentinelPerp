@@ -385,8 +385,8 @@ async def test_backtest_refreshes_episodes_and_keeps_a_user_switch(db):
         """
         INSERT INTO consensus_conditions (
             id, run_id, ordinal, name, side, clauses, rationale,
-            enabled, enabled_by_user
-        ) VALUES ($1,$2,1,'不会出现','long',$3::jsonb,'阈值过高',false,false)
+            enabled, enabled_by_user, verdict
+        ) VALUES ($1,$2,1,'不会出现','long',$3::jsonb,'阈值过高',false,false,'偏空')
         """,
         plain,
         run_id,
@@ -423,6 +423,8 @@ async def test_backtest_refreshes_episodes_and_keeps_a_user_switch(db):
     assert rows[kept]["enabled"] is True
     assert rows[kept]["enabled_by_user"] is True
     assert rows[plain]["enabled"] is False
+    assert rows[plain]["verdict"] == "偏空"
+    assert "ev" not in miss
     assert rows[kept]["stats_at"] is not None
     assert rows[plain]["stats_at"] is not None
     assert "样本不足" in rows[kept]["verdict"]

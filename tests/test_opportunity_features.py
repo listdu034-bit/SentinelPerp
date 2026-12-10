@@ -381,6 +381,7 @@ def test_build_keeps_column_order_index_order_and_nans():
         *EXTRA_FEATURES,
         "close",
         "high",
+        "low",
         "reference",
         "eligible",
         "already_moving",

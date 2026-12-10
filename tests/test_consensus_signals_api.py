@@ -156,14 +156,58 @@ def test_default_hour_is_the_latest_scan_with_ordered_signals():
     first = body["signals"][0]
     assert first["rank"] == {"kind": "up", "rank": 5}
     assert body["signals"][1]["rank"] is None
-    assert first["agrees"] is True and body["signals"][2]["agrees"] is False
-    assert first["history"] == {"n": 40, "up20": 0.3, "down20": 0.1}
-    assert first["live"] == {"n": 0, "up20": None, "down20": None}
+    assert first["agrees"] is False and body["signals"][2]["agrees"] is False
+    assert first["history"]["n"] == 40
+    assert first["history"]["up20"] == 0.3 and first["history"]["down20"] == 0.1
+    assert first["history"]["ev"] is None
+    assert first["live"]["n"] == 0 and first["live"]["ev"] is None
+    assert first["trade"] is None
     assert first["clauses"] == [
         {"feature": "oi6", "op": ">=", "value": 0.2, "actual": 0.27}
     ]
     assert first["cases"] == [{"id": str(CASE), "symbol": "OLD-USDT-SWAP"}]
     assert first["outcome"] is None
+
+
+def test_new_signals_serialize_history_live_rates_and_trade():
+    rows = [
+        _signal(
+            "AAA-USDT-SWAP",
+            LONG,
+            "long",
+            episode_start=True,
+            trade_at=HOUR,
+            trade_kind="tp",
+            trade_ret=0.097,
+        )
+    ]
+
+    class BracketDB(FakeDB):
+        async def fetch(self, sql, *args):
+            if sql == view.LIVE_SQL:
+                return rows
+            found = await super().fetch(sql, *args)
+            if sql == view.CONDITIONS_SQL:
+                found[0].update(
+                    verdict="可交易",
+                    stats={"n": 40, "ev": 0.012, "tp_rate": 0.35, "sl_rate": 0.4},
+                )
+            return found
+
+    found = _client(BracketDB((HOUR,), rows)).get(URL).json()["signals"][0]
+    assert found["agrees"] is True
+    assert found["history"]["ev"] == 0.012
+    assert found["history"]["tp_rate"] == 0.35
+    assert found["trade"] == {"kind": "tp", "ret": 0.097}
+    assert found["live"] == {
+        "n": 1,
+        "outcome_n": 0,
+        "up20": None,
+        "down20": None,
+        "tp_rate": 1.0,
+        "sl_rate": 0.0,
+        "ev": 0.097,
+    }
 
 
 def test_grouping_follows_the_current_switch_not_the_scan_time_one():
