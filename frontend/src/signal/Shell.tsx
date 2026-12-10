@@ -19,14 +19,17 @@ const groups = [
     { path: '/opportunities', label: '机会', title: '机会' },
     { path: '/opportunity-model', label: '回测', title: '机会模型 · 回测与实测' },
   ] },
+  { label: '交易', items: [
+    { path: '/account', label: '账户', title: '账户' },
+  ] },
   { label: '系统', items: [
     { path: '/status', label: '系统状态', title: '系统状态' },
     { path: '/quality', label: '数据质量', title: '数据质量' },
-    { path: '/settings', label: 'AI 设置', title: 'AI 设置' },
+    { path: '/settings', label: '设置', title: '设置' },
   ] },
 ];
-const primary = groups.slice(0, 2).flatMap(group => group.items);
-const system = groups[2].items;
+const primary = groups.slice(0, -1).flatMap(group => group.items);
+const system = groups[groups.length - 1].items;
 const activePath = (path: string, pathname: string) => path.startsWith('/markets/') ? pathname === '/markets' || pathname.startsWith('/markets/') : path === pathname || (path === '/library' && pathname.startsWith('/library/'));
 const subscribe = (listener: () => void) => {
   const media = window.matchMedia('(min-width: 900px)');
@@ -74,10 +77,10 @@ export default function Shell({ username, loggingOut, logoutError, onLogout, chi
       </div>
     </div></header>
     <main className="shell-content">
-      {current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/opportunity-model' && current?.path !== '/opportunities' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
+      {current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/opportunity-model' && current?.path !== '/opportunities' && current?.path !== '/account' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
       {!menuOpen && error}
       {children}
     </main>
-    <Dialog.Root open={!wide && menuOpen} onOpenChange={setMenuOpen}><Dialog.Portal><Dialog.Overlay className="shell-sheet-overlay" /><Dialog.Content className="shell-sheet"><Dialog.Title className="shell-sr-only">导航</Dialog.Title><Dialog.Description className="shell-sr-only">市场、分析和系统页面导航</Dialog.Description><div className="shell-sheet-heading"><Wordmark navigate={closeNavigation} /><Dialog.Close asChild><button className="shell-menu-button" aria-label="关闭导航">×</button></Dialog.Close></div><nav className="shell-sheet-nav" aria-label="移动导航">{groups.map(group => <section key={group.label}><h2>{group.label}</h2>{group.items.map(item => navLink(item, true))}</section>)}</nav><div className="shell-sheet-account"><span>{username}</span>{error}{logoutButton}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
+    <Dialog.Root open={!wide && menuOpen} onOpenChange={setMenuOpen}><Dialog.Portal><Dialog.Overlay className="shell-sheet-overlay" /><Dialog.Content className="shell-sheet"><Dialog.Title className="shell-sr-only">导航</Dialog.Title><Dialog.Description className="shell-sr-only">市场、分析、交易和系统页面导航</Dialog.Description><div className="shell-sheet-heading"><Wordmark navigate={closeNavigation} /><Dialog.Close asChild><button className="shell-menu-button" aria-label="关闭导航">×</button></Dialog.Close></div><nav className="shell-sheet-nav" aria-label="移动导航">{groups.map(group => <section key={group.label}><h2>{group.label}</h2>{group.items.map(item => navLink(item, true))}</section>)}</nav><div className="shell-sheet-account"><span>{username}</span>{error}{logoutButton}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
   </div>;
 }

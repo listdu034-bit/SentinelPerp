@@ -7,6 +7,7 @@ import Shell, { MissingPage, ShellSkeleton } from "./signal/Shell";
 const Screener = lazy(() => import("./pages/Screener"));
 const FeatureAnalysis = lazy(() => import("./pages/FeatureAnalysis"));
 const Settings = lazy(() => import("./pages/Settings"));
+const Account = lazy(() => import("./pages/Account"));
 const Status = lazy(() => import("./pages/Status"));
 const Rankings = lazy(() => import("./pages/Rankings"));
 const Movers = lazy(() => import("./pages/Movers"));
@@ -40,6 +41,7 @@ function AuthenticatedApp() {
             <Routes>
               <Route path="/" element={<Navigate to="/status" replace />} />
               <Route path="/settings" element={<Settings />} />
+              <Route path="/account" element={<Account />} />
               <Route path="/status" element={<Status />} />
               <Route path="/screener" element={<Screener />} />
               <Route path="/rankings" element={<Rankings />} />

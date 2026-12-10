@@ -19,7 +19,7 @@ it('orders the primary links and supports keyboard navigation in the system menu
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities', '/opportunity-model',
+    '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities', '/opportunity-model', '/account',
   ]);
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   const trigger = within(nav).getByRole('button', {name:'系统'});
@@ -28,6 +28,7 @@ it('orders the primary links and supports keyboard navigation in the system menu
   const menu = await screen.findByRole('menu', {name:'系统导航'});
   const items = within(menu).getAllByRole('menuitem');
   expect(items.map(item => item.getAttribute('href'))).toEqual(['/status','/quality','/settings']);
+  expect(within(menu).getByRole('menuitem', {name:'设置'})).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(items[0]));
   fireEvent.keyDown(items[0], {key:'ArrowDown'});
   expect(document.activeElement).toBe(items[1]);
@@ -67,9 +68,9 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
     '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library',
-    '/opportunities', '/opportunity-model', '/status', '/quality', '/settings',
+    '/opportunities', '/opportunity-model', '/account', '/status', '/quality', '/settings',
   ]);
-  for (const group of ['市场','分析','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
+  for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
   fireEvent.keyDown(sheet, {key:'Escape'});
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

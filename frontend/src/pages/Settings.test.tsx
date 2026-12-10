@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { configure } from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import MockAdapter from "axios-mock-adapter";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Settings from "./Settings";
 import { authHttp } from "../auth";
 vi.mock("@ant-design/icons", () => ({ ApiOutlined: () => null, ReloadOutlined: () => null, SaveOutlined: () => null, CheckCircleOutlined:()=>null,ClockCircleOutlined:()=>null,ExclamationCircleFilled:()=>null,WarningOutlined:()=>null }));
@@ -20,16 +21,21 @@ beforeAll(() => {
     window.getComputedStyle = element => original(element);
 });
 let mock: MockAdapter;
-afterEach(() => { cleanup(); mock.restore(); });
-async function start(status: Record<string,unknown> = { configured: false, ai_enabled: false }) {
+let queryClient: QueryClient;
+const emptyOkx = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
+const savedOkx = { configured: true, masked_api_key: '••••demo', perm: 'read,trade', ip_bound: false, label: 'fixture', saved_at: '2026-12-10T08:00:00Z' };
+afterEach(() => { cleanup(); queryClient.clear(); mock.restore(); });
+async function start(status: Record<string,unknown> = { configured: false, ai_enabled: false }, demo = emptyOkx as typeof emptyOkx | typeof savedOkx) {
     mock = new MockAdapter(authHttp);
+    queryClient = new QueryClient();
     mock.onGet("/api/settings/ai-config/status").reply(200, status);
-    render(<ConfigProvider theme={{ token: { motion: false } }}><Settings /></ConfigProvider>);
+    mock.onGet("/api/exchange/okx/keys").reply(200, { demo, live: emptyOkx });
+    render(<QueryClientProvider client={queryClient}><ConfigProvider theme={{ token: { motion: false } }}><Settings /></ConfigProvider></QueryClientProvider>);
     await waitFor(() => expect((screen.getByRole("button", { name: /保存配置/ }) as HTMLButtonElement).disabled).toBe(false));
 }
 it("switches protocols, restores defaults, saves and tests a custom model", async () => {
     await start();
-    await waitFor(() => expect(mock.history.get).toHaveLength(1));
+    await waitFor(() => expect(mock.history.get.filter(request => request.url === '/api/settings/ai-config/status')).toHaveLength(1));
     fireEvent.click(screen.getByLabelText("Claude 协议"));
     expect((screen.getByRole("textbox", { name: "Base URL" }) as HTMLInputElement).value).toBe("https://api.anthropic.com");
     fireEvent.change(screen.getByRole("textbox", { name: "Base URL" }), { target: { value: "https://proxy.example" } });
@@ -100,4 +106,43 @@ it("restores saved DeepSeek settings with its common models and status label", a
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "模型名称" }));
     expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeTruthy();
     expect(await screen.findByRole("option", { name: "deepseek-flash" })).toBeTruthy();
+});
+
+it('validates demo credentials, displays the API error and shows only the masked key after saving', async () => {
+    await start();
+    const exchange = within(screen.getByRole('region', { name: 'OKX 交易所' }));
+    const demo = within(exchange.getByRole('region', { name: '模拟盘' }));
+    const live = within(exchange.getByRole('region', { name: '实盘' }));
+    expect(live.getByText('后续步骤开放')).toBeTruthy();
+    expect(live.queryByRole('button')).toBeNull();
+    for (const [label, value] of [['API Key', 'fixture-demo'], ['Secret Key', 'fixture-secret'], ['Passphrase', 'fixture-passphrase']]) {
+        const input = await demo.findByLabelText(label);
+        expect(input.getAttribute('type')).toBe('password');
+        expect(input.getAttribute('autocomplete')).toBe('off');
+        fireEvent.change(input, { target: { value } });
+    }
+    mock.onPut('/api/exchange/okx/keys/demo').replyOnce(400, { error: { message: 'OKX 拒绝了这个密钥：密钥无效' } });
+    mock.onPut('/api/exchange/okx/keys/demo').reply(config => {
+        expect(JSON.parse(config.data)).toEqual({ api_key: 'fixture-demo', secret_key: 'fixture-secret', passphrase: 'fixture-passphrase' });
+        return [200, savedOkx];
+    });
+    fireEvent.click(demo.getByRole('button', { name: '验证并保存' }));
+    expect((await demo.findByRole('alert')).textContent).toContain('OKX 拒绝了这个密钥：密钥无效');
+    fireEvent.click(demo.getByRole('button', { name: '验证并保存' }));
+    expect(await demo.findByText('••••demo')).toBeTruthy();
+    expect(demo.getByText('读取')).toBeTruthy();
+    expect(demo.getByText('交易')).toBeTruthy();
+    expect(demo.getByText(/未绑定 IP/)).toBeTruthy();
+    expect(demo.queryByLabelText('Passphrase')).toBeNull();
+});
+
+it('requires confirmation before deleting the saved demo key', async () => {
+    await start(undefined, { ...savedOkx, ip_bound: true });
+    expect(await screen.findByText('已绑定')).toBeTruthy();
+    mock.onDelete('/api/exchange/okx/keys/demo').reply(204);
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(mock.history.delete).toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
+    expect(await screen.findByRole('button', { name: '验证并保存' })).toBeTruthy();
+    expect(mock.history.delete).toHaveLength(1);
 });
