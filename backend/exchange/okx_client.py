@@ -1,8 +1,9 @@
-"""Signed, read-only OKX account requests."""
+"""Signed OKX account requests with a demo-only write allowlist."""
 
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import re
 from contextvars import ContextVar
@@ -16,6 +17,11 @@ from backend.exchange.okx_keys import OkxEnv, OkxKeys
 
 _signed_request = ContextVar("okx_signed_request", default=False)
 _AUTH_CODES = {str(code) for code in range(50100, 50120)}
+WRITE_ENDPOINTS = frozenset({
+    "/api/v5/account/set-leverage",
+    "/api/v5/trade/order",
+    "/api/v5/trade/close-position",
+})
 
 
 class _SignedRequestFilter(logging.Filter):
@@ -57,10 +63,10 @@ class OkxClient:
         self._env = env
         self._transport = transport
 
-    def _headers(self, path: str, timestamp: str) -> dict[str, str]:
+    def _headers(self, path: str, timestamp: str, method="GET", body="") -> dict[str, str]:
         signature = hmac.new(
             self._keys.secret_key.get_secret_value().encode(),
-            (timestamp + "GET" + path).encode(),
+            (timestamp + method + path + body).encode(),
             hashlib.sha256,
         ).digest()
         headers = {
@@ -84,16 +90,28 @@ class OkxClient:
         return re.sub(pattern, "••••", value)
 
     async def _get(self, path: str) -> list[dict]:
+        return await self._request("GET", path)
+
+    async def _post(self, path: str, body: dict) -> list[dict]:
+        return await self._request("POST", path, json.dumps(body, separators=(",", ":")))
+
+    async def _request(self, method: str, path: str, body="") -> list[dict]:
+        if method != "GET" and (
+            method != "POST" or self._env != "demo" or path not in WRITE_ENDPOINTS
+        ):
+            raise ValueError("OKX write is restricted to approved demo endpoints")
         timestamp = (
             datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         )
-        headers = self._headers(path, timestamp)
+        headers = self._headers(path, timestamp, method, body)
+        if method == "POST":
+            headers["Content-Type"] = "application/json"
         token = _signed_request.set(True)
         try:
             async with httpx.AsyncClient(
                 base_url=self._base_url, timeout=10, transport=self._transport
             ) as client:
-                response = await client.get(path, headers=headers)
+                response = await client.request(method, path, headers=headers, content=body or None)
             payload = response.json()
         except (httpx.HTTPError, ValueError):
             pass
@@ -120,12 +138,71 @@ class OkxClient:
                         and all(isinstance(row, dict) for row in data)
                     ):
                         for row in data:
+                            if method == "POST" and row.get("sCode", "0") != "0":
+                                raise OkxError(
+                                    self._redact(str(row["sCode"]), signature),
+                                    self._redact(str(row.get("sMsg") or "OKX 拒绝请求"), signature),
+                                )
                             if isinstance(row.get("label"), str):
                                 row["label"] = self._redact(row["label"], signature)
                         return data
         finally:
             _signed_request.reset(token)
         raise OkxUnavailable("无法读取 OKX 响应")
+
+    async def instruments(self):
+        return await self._get("/api/v5/public/instruments?instType=SWAP")
+
+    async def ticker(self, inst_id):
+        rows = await self._get("/api/v5/market/ticker?" + urlencode({"instId": inst_id}))
+        if not rows:
+            raise OkxUnavailable("OKX 未返回最新价格")
+        return rows[0]
+
+    async def order(self, inst_id, cl_ord_id):
+        query = urlencode({"instId": inst_id, "clOrdId": cl_ord_id})
+        try:
+            rows = await self._get("/api/v5/trade/order?" + query)
+        except OkxError as exc:
+            if exc.code == "51603":
+                return None
+            raise
+        return rows[0] if rows else None
+
+    async def positions_history(self, inst_id=None):
+        params = {"instType": "SWAP"}
+        if inst_id is not None:
+            params["instId"] = inst_id
+        return await self._get("/api/v5/account/positions-history?" + urlencode(params))
+
+    async def set_leverage(self, inst_id, pos_side=None):
+        body = {"instId": inst_id, "lever": "1", "mgnMode": "isolated"}
+        if pos_side is not None:
+            body["posSide"] = pos_side
+        return await self._post("/api/v5/account/set-leverage", body)
+
+    async def place_order(self, inst_id, side, pos_side, size, cl_ord_id, tp, sl):
+        body = {
+            "instId": inst_id, "tdMode": "isolated", "side": side, "ordType": "market",
+            "sz": format(size, "f"), "clOrdId": cl_ord_id,
+            "attachAlgoOrds": [{
+                "tpTriggerPx": format(tp, "f"), "tpOrdPx": "-1",
+                "slTriggerPx": format(sl, "f"), "slOrdPx": "-1",
+                "tpTriggerPxType": "last", "slTriggerPxType": "last",
+            }],
+        }
+        if pos_side is not None:
+            body["posSide"] = pos_side
+        rows = await self._post("/api/v5/trade/order", body)
+        if not rows:
+            raise OkxUnavailable("OKX 未返回订单确认")
+        return rows[0]
+
+    async def close_position(self, inst_id, pos_side=None):
+        body = {"instId": inst_id, "mgnMode": "isolated", "autoCxl": True}
+        if pos_side is not None:
+            body["posSide"] = pos_side
+        return await self._post("/api/v5/trade/close-position", body)
 
     async def account_config(self) -> dict:
         rows = await self._get("/api/v5/account/config")
