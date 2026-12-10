@@ -292,7 +292,7 @@ const consensusSignalsBody = {
       episode_start: true, streak_hours: 1, trade: { kind: 'time', ret: 0.012 },
     }),
     consensusSignalRow({
-      symbol: 'S2-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000003', name: '横盘突然放量',
+      symbol: 'S2-USDT-SWAP', condition_id: 'cc000000-0000-4000-8000-000000000002', name: '横盘突然放量',
       enabled: false, rank: null, verdict: '不如随机 · 触发过多', agrees: false,
       history: signalRate(1491, 0.016, 0.015, -0.016), live: signalRate(5, null, null, null, null),
     }),
@@ -1063,6 +1063,7 @@ try {
         await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
         await page.getByText('已启用 5 / 6 条条件', { exact: false }).waitFor();
+        await page.getByText('未启用条件的触发（1）', { exact: true }).click();
         await paint(page);
         if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate consensus signals heading');
         if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on consensus signals');

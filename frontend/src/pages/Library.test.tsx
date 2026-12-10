@@ -834,6 +834,43 @@ it('keeps case filters when switching tabs and hides a consensus error on the ca
   }
 });
 
+it('renders standard trade stats and verdicts', async () => {
+  const stats = {
+    ...longCondition.stats, ev: 0.0028, base_ev: 0.0067, excess: -0.0039,
+    per_day: 8.3, tp_rate: 0.25, sl_rate: 0.45, time_rate: 0.3,
+    first: { ev: -0.0025 }, second: { ev: 0.0064 },
+  };
+  const { mock, client } = mountLibrary('/library?tab=consensus', {
+    ...consensusReady, run: { ...consensusRun, prompt_version: 'consensus-v5' },
+    conditions: [
+      { ...longCondition, verdict: '可交易', stats },
+      { ...shortCondition, verdict: '比随机好但仍亏', stats: { ...stats, ev: -0.0028 } },
+      { ...opposedCondition, verdict: '不如随机 · 触发过多', stats: { ...stats, per_day: 45.2, too_many: true } },
+    ],
+  });
+  try {
+    const pile = within(await screen.findByRole('article', { name: longCondition.name }));
+    expect(pile.getByText('触发 8.3 次/天')).toBeTruthy();
+    expect(pile.getByText('标准交易（止盈 10% / 止损 5% / 48h）')).toBeTruthy();
+    expect(pile.getByText('先止盈 25.0%')).toBeTruthy();
+    expect(pile.getByText('先止损 45.0%')).toBeTruthy();
+    expect(pile.getByText('到期 30.0%')).toBeTruthy();
+    expect(pile.getByText('每笔期望 +0.28%')).toBeTruthy();
+    expect(pile.getByText('超额 −0.39%')).toBeTruthy();
+    expect(pile.getByText('前半段 −0.25% · 后半段 +0.64%')).toBeTruthy();
+    expect(pile.getByText(/24h 涨 20%/)).toBeTruthy();
+    const short = within(screen.getByRole('article', { name: shortCondition.name }));
+    expect(short.getByText('比随机好但仍亏').closest('.cc-badge-mixed')).toBeTruthy();
+    expect(short.getByText('随机做空 +0.67%')).toBeTruthy();
+    const frequent = within(screen.getByRole('article', { name: opposedCondition.name }));
+    expect(frequent.getByText('⚠ 触发过多')).toBeTruthy();
+    expect(frequent.getByText('不如随机 · 触发过多').closest('.cc-badge-muted')).toBeTruthy();
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});
+
 it('renders condition cards and patches the enable switch', async () => {
   const { mock, client } = mountLibrary('/library?tab=consensus', consensusReady);
   mock.onPatch('/library/consensus/conditions/cc000000-0000-4000-8000-000000000001').reply(200, { ...longCondition, enabled: false });

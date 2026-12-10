@@ -39,7 +39,7 @@ function body(changes: Partial<ConsensusSignalsResponse> = {}): ConsensusSignals
       signal({
         symbol: 'CCC-USDT-SWAP', condition_id: 'c2', side: 'short', name: '冲高回落', episode_start: false, streak_hours: 2, backfill: true,
         clauses: [{ feature: 'dd_high24', op: '<=', value: -0.1, actual: -0.15 }],
-        rank: { kind: 'move', rank: 12 }, outcome: { max_up: 0.05, max_down: -0.22, up20: false, down20: true },
+        rank: { kind: 'move', rank: 12 }, trade: { kind: 'sl', ret: -0.053 },
       }),
       signal({ symbol: 'DDD-USDT-SWAP', condition_id: 'c3', enabled: false, name: '关着的条件' }),
     ],
@@ -101,11 +101,25 @@ it('lists enabled hits first with new, streak, backfill, and outcome', async () 
   expect(within(cells(rows[2])[2]).getByText('离 24h 高点 −15%（≤ −10%）')).toBeTruthy();
   expect(within(rows[2]).getByText('回补')).toBeTruthy();
   expect(within(cells(rows[2])[5]).getByText('大波动 #12')).toBeTruthy();
-  expect(within(cells(rows[2])[6]).getByText('最大涨 +5.0%')).toBeTruthy();
-  expect(within(cells(rows[2])[6]).getByText('最大跌 −22.0%')).toBeTruthy();
+  expect(within(table).getByRole('columnheader', { name: '48 小时交易' })).toBeTruthy();
+  expect(within(cells(rows[2])[6]).getByText('止损 −5.3%')).toBeTruthy();
   expect(within(cells(rows[0])[5]).getByText('上涨 #5')).toBeTruthy();
   expect(within(cells(rows[0])[2]).getByText('持仓 6h +27%（≥ +20%）')).toBeTruthy();
   expect(cells(rows[1])[6].textContent).toBe('—');
+});
+
+it.each([1200, 390])('renders bracket records at width %i', async width => {
+  fixture.width = width;
+  mount(body({ signals: [
+    signal({
+      history: { n: 40, up20: 0.3, down20: 0.1, ev: 0.0028, tp_rate: 0.31 },
+      live: { n: 12, up20: null, down20: null, ev: -0.0039, tp_rate: 0.24 },
+      trade: { kind: 'tp', ret: 0.097 },
+    }),
+  ] }));
+  expect((await screen.findAllByText(/期望 \+0\.28% · 先止盈 31\.0%/)).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/期望 −0\.39% · 先止盈 24\.0%/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText('止盈 +9.7%').length).toBeGreaterThan(0);
 });
 
 it('keeps disabled hits in a collapsed section', async () => {
