@@ -34,6 +34,7 @@ from backend.opportunities.live import run as score_hour
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
+from backend.trading.executor import DemoTrader
 
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
@@ -52,6 +53,7 @@ class M2Runtime:
     def __init__(self, pool, discovery, settings, redis=None):
         self.redis = redis
         self.pool, self.discovery, self.settings = pool, discovery, settings
+        self.demo_trader = DemoTrader(settings)
         self.calculator = MarketFeatureCalculator(pool)
         self.analysis = FeatureExtractionService(pool, settings)
         self.explanations = ExplanationService(pool, settings, self.analysis.semaphore)
@@ -765,6 +767,22 @@ class M2Runtime:
             monotonic() - began,
             summary["cpu_seconds"],
         )
+        run_id = summary.get("scan_run_id")
+        if run_id is not None and not self.stopping:
+            await self.demo_trade_tick(hour=summary["hour"], run_id=run_id)
+
+    async def demo_trade_tick(self, *, hour=None, run_id=None):
+        if self.stopping:
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        try:
+            # Use a separate, autocommit connection after publishing the scan.
+            await self.demo_trader.tick(self.pool, hour=hour, run_id=run_id)
+        except Exception:
+            log.exception("demo_trade_bot failed")
+        finally:
+            self.running.discard(task)
 
     async def pipeline_hours_tick(self):
         began = monotonic()
@@ -867,6 +885,10 @@ class M2Runtime:
                 max_instances=1,
                 coalesce=True,
                 misfire_grace_time=30,
+            )
+            self.scheduler.add_job(
+                self.demo_trade_tick, "interval", minutes=5, id="demo_trade_bot",
+                max_instances=1, coalesce=True, misfire_grace_time=30,
             )
             now = datetime.now(timezone.utc)
             first_warm = now.replace(second=40, microsecond=0)

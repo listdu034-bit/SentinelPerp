@@ -400,5 +400,6 @@ async def run(db, now=None):
         "filled": filled,
         "signals_filled": filled_signals,
         "scan": scan,
+        "scan_run_id": plan.run_id if scan is not None else None,
         "cpu_seconds": cpu_seconds + label_cpu,
     }

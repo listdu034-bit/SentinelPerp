@@ -274,6 +274,7 @@ async def test_scheduler_job_registration_and_shutdown():
         "pipeline_hours",
         "hourly",
         "opportunity_score",
+        "demo_trade_bot",
         "mover_cases",
         "consensus_daily",
         "consensus_backtest",
