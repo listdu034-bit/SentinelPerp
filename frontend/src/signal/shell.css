@@ -23,6 +23,7 @@
 .shell-sheet-account { display:grid; gap:10px; padding:16px; border-top:1px solid var(--sg-line); }.shell-sheet-account>.shell-action { min-height:44px; border:1px solid var(--sg-line-2); text-align:center; }.shell-sheet-account .shell-logout-error { margin:0; }
 .shell-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .shell-loading { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding:20px 24px; }.shell-loading i { display:block; min-height:96px; border-radius:6px; background:var(--sg-raised); }.shell-missing { padding:40px 0; color:var(--sg-text-2); }.shell-missing a { color:var(--sg-accent); }
+@media (900px <= width <= 1050px) { .shell-bar-inner { gap:16px; }.shell-primary { gap:12px; }.shell-right { gap:10px; } }
 @media(max-width:899px) { .shell-bar-inner { gap:12px; padding-inline:16px; }.shell-right { gap:12px; }.shell-bar .connection { font-size:12px; } }
 @media(max-width:699px) { .shell-content { padding:16px 16px 24px; } }
 .shell-heartbeat { display:flex; align-items:center; gap:12px; min-width:0; font:400 12px var(--num); font-variant-numeric:tabular-nums; color:var(--tx-2); }

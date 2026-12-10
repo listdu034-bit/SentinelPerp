@@ -17,6 +17,36 @@ const load = async name => JSON.parse(await readFile(`frontend/e2e/fixtures/${na
 const [profile, rows, minutes, candles, loginFixture] = await Promise.all([
   load('profile'), load('rolling'), load('minutes'), load('candles'), load('login'),
 ]);
+const accountTime = Date.parse(profile.now);
+const okxAccount = {
+  env: 'demo', fetched_at: profile.now,
+  config: { uid_tail: '4821', acct_lv: '2', pos_mode: 'long_short_mode' },
+  balance: { total_eq: 24872.36, avail_usdt: 18421.70, upl: 142.18 },
+  positions: [
+    { inst_id: 'BTC-USDT-SWAP', side: 'long', size: 12, notional_usd: 11710.08,
+      avg_px: 96001.20, mark_px: 97584.00, upl: 189.94, upl_ratio: 0.0495,
+      lever: 3, liq_px: 65212.50, margin_mode: 'cross' },
+    { inst_id: 'ETH-USDT-SWAP', side: 'short', size: 18, notional_usd: 6444.90,
+      avg_px: 3554.00, mark_px: 3580.50, upl: -47.76, upl_ratio: -0.0299,
+      lever: 4, liq_px: 4397.62, margin_mode: 'isolated' },
+  ],
+  orders: [{ inst_id: 'SOL-USDT-SWAP', side: 'buy', pos_side: 'long', ord_type: 'limit',
+    px: 168.80, sz: 6, filled: 0, state: 'live', created_at: accountTime - 600000 }],
+  fills: [
+    { inst_id: 'BTC-USDT-SWAP', side: 'buy', pos_side: 'long', px: 96001.20, sz: 12,
+      fee: -5.76, fee_ccy: 'USDT', ts: accountTime - 3600000 },
+    { inst_id: 'ETH-USDT-SWAP', side: 'sell', pos_side: 'short', px: 3554.00, sz: 18,
+      fee: -3.20, fee_ccy: 'USDT', ts: accountTime - 7200000 },
+    { inst_id: 'SOL-USDT-SWAP', side: 'sell', pos_side: 'long', px: 175.32, sz: 4,
+      fee: -0.35, fee_ccy: 'USDT', ts: accountTime - 86400000 },
+  ],
+};
+const emptyOkxSlot = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
+const okxSlots = {
+  demo: { configured: true, masked_api_key: '••••7f2a', perm: 'read,trade',
+    ip_bound: false, label: 'CI 模拟盘', saved_at: new Date(accountTime - 86400000).toISOString() },
+  live: emptyOkxSlot,
+};
 const expiryDelay = profile.user.expires_at * 1000 - Date.parse(profile.now);
 if (!(expiryDelay > 0 && expiryDelay <= 86400000)) {
   throw new Error('Fixture session expiry must be within one day of its fixed clock');
@@ -594,7 +624,13 @@ try {
           });
         }
         if (path === '/api/analysis') return reply([]);
-        if (path === '/api/settings/ai-config/status') return reply({configured:true,provider:'deepseek',embeddings_enabled:false});
+        if (path === '/api/settings/ai-config/status') return reply({configured:true,ai_enabled:true,provider:'deepseek',model:'deepseek-v4-pro',base_url:'https://api.deepseek.com/v1',masked_api_key:'••••demo',embeddings_enabled:false});
+        if (path === '/api/exchange/okx/keys' && request.method() === 'GET') return reply(okxSlots);
+        if (path === '/api/exchange/okx/account' && request.method() === 'GET') {
+          return evidence.stage === 'account-empty'
+            ? route.fulfill({ status: 404, json: { detail: '还没有保存模拟盘密钥' } })
+            : reply(okxAccount);
+        }
         if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
         if (path === '/api/analysis/explanations') {
           const {input: _input, ...row} = analysisExplanation;
@@ -1060,6 +1096,39 @@ try {
           await page.screenshot({ path: moveShot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario: 'move', screenshot: moveShot });
         }
+      }
+      if (width === 1440 || width === 390) {
+        evidence.stage = 'account';
+        await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
+        await page.getByText('24,872.36', { exact: true }).waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Account horizontal overflow');
+        if (width === 390) {
+          if (await page.locator('.account-card').count() !== 6 || await page.locator('.account-table').count() !== 0) throw new Error('Phone account should show six cards');
+        } else if (await page.locator('.account-table').count() !== 3) throw new Error('Desktop account should show three tables');
+        const accountShot = `${screenshotDir}/account-${width}.png`;
+        await page.screenshot({ path: accountShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'account', width, scenario: 'demo', screenshot: accountShot });
+      }
+      if (width === 1440) {
+        evidence.stage = 'account-empty';
+        await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
+        const settingsLink = page.getByRole('link', { name: '设置 › OKX 交易所' });
+        await settingsLink.waitFor();
+        await paint(page);
+        const emptyShot = `${screenshotDir}/account-empty-1440.png`;
+        await page.screenshot({ path: emptyShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'account', width, scenario: 'empty', screenshot: emptyShot });
+
+        evidence.stage = 'settings-okx';
+        await settingsLink.click();
+        const exchange = page.getByRole('region', { name: 'OKX 交易所' });
+        await exchange.getByText(/未绑定 IP/).waitFor();
+        await paint(page);
+        const settingsShot = `${screenshotDir}/settings-okx-1440.png`;
+        await page.screenshot({ path: settingsShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'settings', width, scenario: 'okx', screenshot: settingsShot });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

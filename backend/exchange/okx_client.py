@@ -14,6 +14,7 @@ import httpx
 from backend.exchange.okx_keys import OkxEnv, OkxKeys
 
 _signed_request = ContextVar("okx_signed_request", default=False)
+_AUTH_CODES = {str(code) for code in range(50100, 50120)}
 
 
 class _SignedRequestFilter(logging.Filter):
@@ -37,7 +38,7 @@ class OkxError(Exception):
     def __init__(self, code: str, msg: str):
         self.code = code
         self.msg = msg
-        self.auth_error = code in {str(n) for n in range(50100, 50120)}
+        self.auth_error = code in _AUTH_CODES
         super().__init__(f"OKX 拒绝了这个密钥：{msg}" if self.auth_error else msg)
 
 
@@ -68,6 +69,16 @@ class OkxClient:
             headers["x-simulated-trading"] = "1"
         return headers
 
+    def _redact(self, value: str, signature: str) -> str:
+        secrets = [
+            self._keys.api_key.get_secret_value(),
+            self._keys.passphrase.get_secret_value(),
+            self._keys.secret_key.get_secret_value(),
+            signature,
+        ]
+        pattern = "|".join(map(re.escape, sorted(secrets, key=len, reverse=True)))
+        return re.sub(pattern, "••••", value)
+
     async def _get(self, path: str) -> list[dict]:
         timestamp = (
             datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -85,28 +96,28 @@ class OkxClient:
         else:
             if isinstance(payload, dict):
                 code = payload.get("code")
-                if isinstance(code, str) and code.isascii() and code.isdecimal():
+                if isinstance(code, str):
+                    signature = headers["OK-ACCESS-SIGN"]
                     if code != "0":
-                        secrets = [
-                            headers["OK-ACCESS-KEY"],
-                            headers["OK-ACCESS-PASSPHRASE"],
-                            headers["OK-ACCESS-SIGN"],
-                            self._keys.secret_key.get_secret_value(),
-                        ]
-                        pattern = "|".join(
-                            map(re.escape, sorted(secrets, key=len, reverse=True))
-                        )
                         msg = payload.get("msg")
                         safe_msg = (
-                            re.sub(pattern, "••••", msg) if isinstance(msg, str) else ""
+                            self._redact(msg, signature) if isinstance(msg, str) else ""
                         )
-                        raise OkxError(code, safe_msg or "OKX 请求失败")
+                        safe_code = (
+                            code
+                            if code in _AUTH_CODES
+                            else self._redact(code, signature)
+                        )
+                        raise OkxError(safe_code, safe_msg or "OKX 请求失败")
                     data = payload.get("data")
                     if (
                         response.is_success
                         and isinstance(data, list)
                         and all(isinstance(row, dict) for row in data)
                     ):
+                        for row in data:
+                            if isinstance(row.get("label"), str):
+                                row["label"] = self._redact(row["label"], signature)
                         return data
         finally:
             _signed_request.reset(token)
