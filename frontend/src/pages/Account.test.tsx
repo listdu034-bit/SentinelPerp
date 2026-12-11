@@ -238,13 +238,13 @@ it.each(['unknown response', 'network error', 409, 503])(
   mock.onGet(endpoint).reply(200, { ...empty, env: 'live' });
   mock.onGet(`${manualPath}/contract`).reply(({ params }) => {
     expect(params).toEqual({ env: 'live', symbol: 'SOL-USDT-SWAP' });
-    return [200, { last: 100, min_notional_usdt: 1, tradable: true, max_leverage: 1 }];
+    return [200, { last: '100.13', tick: '0.25', min_notional_usdt: 1, tradable: true, max_leverage: 1 }];
   });
   mock.onPost(`${manualPath}/preview`).reply(({ data, params }) => {
     expect(params).toEqual({ env: 'live' });
     expect(JSON.parse(data)).toEqual({
       action: 'place', symbol: 'SOL-USDT-SWAP', side: 'short', type: 'market',
-      notional_usdt: '12', leverage: 1, sl_px: '105.00000', tp_px: '90.000000',
+      notional_usdt: '12', leverage: 1, sl_px: '105.25', tp_px: '90',
     });
     return [200, {
       id: 'preview-fixture', expires_at: new Date(Date.now() + 60000).toISOString(),
@@ -268,7 +268,9 @@ it.each(['unknown response', 'network error', 409, 503])(
   expect(dialog.getByText('实盘 · 真实资金')).toBeTruthy();
   expect((dialog.getByLabelText('合约搜索') as HTMLInputElement).value).toBe('SOL-USDT-SWAP');
   expect((dialog.getByLabelText('方向') as HTMLSelectElement).value).toBe('short');
-  await dialog.findByText(/最新价 100/);
+  await dialog.findByText(/最新价 100.13/);
+  expect((dialog.getByLabelText('止损价') as HTMLInputElement).value).toBe('105.25');
+  expect((dialog.getByLabelText('止盈价') as HTMLInputElement).value).toBe('90');
   expect(mock.history.post).toHaveLength(0);
   fireEvent.change(dialog.getByLabelText('金额 USDT'), { target: { value: '12' } });
   fireEvent.click(dialog.getByRole('button', { name: '预览下单' }));
@@ -322,4 +324,49 @@ it('can preview an isolated net-mode short close in the live slot', async () => 
   fireEvent.click(dialog.getByRole('button', { name: '预览平仓' }));
   expect(await dialog.findByRole('button', { name: '确认实盘平仓' })).toBeTruthy();
   expect(mock.history.post).toHaveLength(1);
+});
+
+it.each([true, false])('separates the manual trading state from its action when enabled=%s', async enabled => {
+  mock.onGet(endpoint).reply(200, account);
+  mock.onGet(`${manualPath}/settings`).reply(200, {
+    enabled, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
+  });
+  show(390);
+  const panel = within(await screen.findByRole('region', { name: '手动交易' }));
+  const toggle = await panel.findByRole('switch', { name: enabled ? '停止开仓' : '开启手动交易', checked: enabled });
+  expect(panel.getByText(enabled ? '已开启' : '已停止')).toBeTruthy();
+  const order = (await panel.findByRole('button', { name: '下单' })) as HTMLButtonElement;
+  expect(order.disabled).toBe(!enabled);
+  expect(order.title).toBe(enabled ? '' : '请先开启手动交易');
+  expect(toggle.closest('form')).toBeTruthy();
+  expect(panel.getByRole('button', { name: '保存限制' }).nextElementSibling).toBe(toggle);
+  expect(order.parentElement).toBe(panel.getByRole('button', { name: '全部停止' }).parentElement);
+});
+
+it('leaves emergency stop available if manual settings fail to load', async () => {
+  mock.onGet(endpoint).reply(200, account);
+  mock.onGet(`${manualPath}/settings`).reply(502, { error: { message: '暂时读不到设置' } });
+  show();
+  const panel = within(await screen.findByRole('region', { name: '手动交易' }));
+  expect((await panel.findByRole('alert')).textContent).toBe('暂时读不到设置');
+  expect((panel.getByRole('button', { name: '全部停止' }) as HTMLButtonElement).disabled).toBe(false);
+  expect((panel.getByRole('button', { name: '下单' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('shows the cross-margin hint and actions for an isolated position and an entry order', async () => {
+  mock.onGet(endpoint).reply(200, {
+    ...account,
+    positions: [
+      account.positions[0],
+      { ...account.positions[0], inst_id: 'ETH-USDT-SWAP', margin_mode: 'isolated' },
+    ],
+    orders: [{ ...account.orders[0], ord_id: '17833', entry: true }],
+  });
+  show();
+  const positions = within(await screen.findByRole('region', { name: '持仓' }));
+  expect(positions.getByText('全仓，请在 OKX 操作')).toBeTruthy();
+  expect(positions.getAllByRole('button', { name: '平仓' })).toHaveLength(1);
+  const orders = within(screen.getByRole('region', { name: '挂单' }));
+  expect(orders.getByRole('button', { name: '改单' })).toBeTruthy();
+  expect(orders.getByRole('button', { name: '撤单' })).toBeTruthy();
 });

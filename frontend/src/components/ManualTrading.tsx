@@ -34,7 +34,9 @@ const directionLabel = (side: ManualSide | null | undefined) => side === 'long' 
 const format = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 });
 const show = (value: string | number | undefined) => value == null ? '—' : format.format(Number(value));
 
-function LimitsForm({ env, settings, refresh }: { env: string; settings?: ManualSettings; refresh: () => void }) {
+function ManualPanel({ env, settings, settingsError, refresh, openOrder }: {
+  env: string; settings?: ManualSettings; settingsError: unknown; refresh: () => void; openOrder?: () => void;
+}) {
   const form = useRef<HTMLFormElement>(null);
   const inFlight = useRef(false);
   const stopInFlight = useRef(false);
@@ -80,28 +82,44 @@ function LimitsForm({ env, settings, refresh }: { env: string; settings?: Manual
     }
   }
 
-  return <>
-    {settings && <form ref={form} className="manual-limits" onSubmit={event => { event.preventDefault(); void update(settings.enabled); }}>
-      <label>每个合约上限 USDT<input name="max_notional_usdt" type="number" min="0.01" step="any" required defaultValue={settings.max_notional_usdt} /></label>
-      <label>最多仓位<input name="max_positions" type="number" min="1" max="2147483647" required defaultValue={settings.max_positions} /></label>
-      <label>最大杠杆<input name="max_leverage" type="number" min="1" max="5" required defaultValue={settings.max_leverage} /></label>
-      <label>当日亏损上限 USDT<input name="daily_loss_usdt" type="number" min="0.01" step="any" required defaultValue={settings.daily_loss_usdt} /></label>
-      <div className="manual-buttons">
-        <button className="sg-button" type="submit" disabled={busy || stopping}>保存限制</button>
-        <Popconfirm title={settings.enabled ? '停止新开仓？' : `开启${env === 'live' ? '实盘' : '模拟盘'}手动交易？`}
-          okText="确认" cancelText="取消" onConfirm={() => update(!settings.enabled)} disabled={busy || stopping}>
-          <button className="sg-button" type="button" role="switch" aria-label="手动交易"
-            aria-checked={settings.enabled} disabled={busy || stopping}>{settings.enabled ? '开启' : '停止'}</button>
+  return <section aria-label="手动交易" className="sg-panel account-section manual-panel">
+    <header className="manual-panel-header">
+      <div className="manual-panel-heading">
+        <h2>手动交易</h2>
+        {settings && <span className={`sg-tag${settings.enabled ? ' manual-enabled' : ''}`}>
+          {settings.enabled ? '已开启' : '已停止'}
+        </span>}
+      </div>
+      <div className="manual-header-actions">
+        {openOrder && <button className="sg-button manual-order-primary" type="button"
+          onClick={openOrder} disabled={!settings?.enabled || stopping}
+          title={settings?.enabled === false ? '请先开启手动交易' : undefined}>下单</button>}
+        <Popconfirm title="停止手动交易，并撤销该账户的开仓挂单？" okText="确认停止" cancelText="取消"
+          onConfirm={() => update(false, true)} disabled={stopping}>
+          <button type="button" className="sg-button manual-danger" disabled={stopping}>全部停止</button>
         </Popconfirm>
       </div>
-    </form>}
-    <Popconfirm title="停止手动交易，并撤销该账户的开仓挂单？" okText="确认停止" cancelText="取消"
-      onConfirm={() => update(false, true)} disabled={stopping}>
-      <button type="button" className="sg-button manual-danger" disabled={stopping}>全部停止</button>
-    </Popconfirm>
-    {notice && <p role="status">{notice}</p>}
-    {error && <p className="sg-inline-error" role="alert">{error}</p>}
-  </>;
+    </header>
+    <div className="manual-content">
+      {!!settingsError && <p role="alert" className="sg-inline-error">{errorMessage(settingsError)}</p>}
+      {settings && <form ref={form} className="manual-limits" onSubmit={event => { event.preventDefault(); void update(settings.enabled); }}>
+        <label>每个合约上限 USDT<input name="max_notional_usdt" type="number" min="0.01" step="any" required defaultValue={settings.max_notional_usdt} /></label>
+        <label>最多仓位<input name="max_positions" type="number" min="1" max="2147483647" required defaultValue={settings.max_positions} /></label>
+        <label>最大杠杆<input name="max_leverage" type="number" min="1" max="5" required defaultValue={settings.max_leverage} /></label>
+        <label>当日亏损上限 USDT<input name="daily_loss_usdt" type="number" min="0.01" step="any" required defaultValue={settings.daily_loss_usdt} /></label>
+        <div className="manual-limit-actions">
+          <button className="sg-button" type="submit" disabled={busy || stopping}>保存限制</button>
+          <Popconfirm title={settings.enabled ? '停止新开仓？' : `开启${env === 'live' ? '实盘' : '模拟盘'}手动交易？`}
+            okText="确认" cancelText="取消" onConfirm={() => update(!settings.enabled)} disabled={busy || stopping}>
+            <button className="sg-button" type="button" role="switch" aria-checked={settings.enabled}
+              disabled={busy || stopping}>{settings.enabled ? '停止开仓' : '开启手动交易'}</button>
+          </Popconfirm>
+        </div>
+      </form>}
+      {notice && <p role="status">{notice}</p>}
+      {error && <p className="sg-inline-error" role="alert">{error}</p>}
+    </div>
+  </section>;
 }
 
 function Input({ name, label, value, required = false, max, digits = 'any' }: {
@@ -129,6 +147,19 @@ function PreviewNumbers({ summary }: { summary: ManualPreview['summary'] }) {
   </>;
 }
 
+function defaultTrigger(price: number, tick: string | number | undefined, roundUp: boolean) {
+  const step = Number(tick);
+  if (!Number.isFinite(step) || step <= 0) return '';
+  const [mantissa, exponent = '0'] = String(step).split('e');
+  const places = Math.max(0, (mantissa.split('.')[1]?.length ?? 0) - Number(exponent));
+  const ticks = price / step;
+  const nearest = Math.round(ticks);
+  // Treat floating-point noise at an exact tick as on the tick.
+  const aligned = Math.abs(ticks - nearest) <= Math.min(0.001, Number.EPSILON * Math.abs(ticks) * 4)
+    ? nearest : (roundUp ? Math.ceil(ticks) : Math.floor(ticks));
+  return (aligned * step).toFixed(places).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+}
+
 function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
   env: string; draft: ManualDraft; maxLeverage: number; close: () => void; refresh: (previewOnly?: boolean) => void;
 }) {
@@ -153,8 +184,8 @@ function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
   const dir = side === 'long' ? 1 : -1;
   const defaultPrice = previewedSettings?.get('px') || contract.data?.last;
   const reference = type === 'limit' && defaultPrice ? Number(defaultPrice) : last;
-  const stop = validPrice ? (reference * (1 - dir * 0.05)).toPrecision(8) : '';
-  const take = validPrice ? (reference * (1 + dir * 0.1)).toPrecision(8) : '';
+  const stop = validPrice ? defaultTrigger(reference * (1 - dir * 0.05), contract.data?.tick, side === 'short') : '';
+  const take = validPrice ? defaultTrigger(reference * (1 + dir * 0.1), contract.data?.tick, side === 'long') : '';
 
   useEffect(() => {
     if (!preview) return;
@@ -337,14 +368,8 @@ export default function ManualTrading({ env, cards, canOrder, initial, clearInit
     if (initial) clearInitial();
   }
   return <>
-    <section aria-label="手动交易" className="sg-panel account-section manual-panel">
-      <h2>手动交易</h2>
-      <div className="manual-content">
-        {settings.error && <p role="alert" className="sg-inline-error">{errorMessage(settings.error)}</p>}
-        <LimitsForm env={env} settings={settings.data} refresh={refresh} />
-        {settings.data && canOrder && <button className="sg-button" type="button" onClick={() => setDraft({ action: 'place' })}>下单</button>}
-      </div>
-    </section>
+    <ManualPanel env={env} settings={settings.data} settingsError={settings.error} refresh={refresh}
+      openOrder={canOrder ? () => setDraft({ action: 'place' }) : undefined} />
     {children(canOrder ? setDraft : undefined)}
     <AccountRows title="止盈止损单" empty="暂无止盈止损单" rows={tpsl.data ?? []} cards={cards} columns={[
       { label: '合约', render: item => item.symbol },

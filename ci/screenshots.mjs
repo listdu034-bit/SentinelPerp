@@ -30,7 +30,7 @@ const okxAccount = {
       avg_px: 3554.00, mark_px: 3580.50, upl: -47.76, upl_ratio: -0.0299,
       lever: 4, liq_px: 4397.62, margin_mode: 'isolated' },
   ],
-  orders: [{ inst_id: 'SOL-USDT-SWAP', side: 'buy', pos_side: 'long', ord_type: 'limit',
+  orders: [{ inst_id: 'SOL-USDT-SWAP', ord_id: '17833', entry: true, side: 'buy', pos_side: 'long', ord_type: 'limit',
     px: 168.80, sz: 6, filled: 0, state: 'live', created_at: accountTime - 600000 }],
   fills: [
     { inst_id: 'BTC-USDT-SWAP', side: 'buy', pos_side: 'long', px: 96001.20, sz: 12,
@@ -1216,6 +1216,12 @@ try {
         const coverage = page.getByText('可交易合约 285 / 287，缺 2 个', { exact: true });
         await coverage.click();
         await page.getByText('ADA', { exact: true }).waitFor();
+        const liveOrders = page.getByRole('region', { name: '挂单', exact: true });
+        await liveOrders.getByRole('button', { name: '改单' }).waitFor();
+        await liveOrders.getByRole('button', { name: '撤单' }).waitFor();
+        const livePositions = page.getByRole('region', { name: '持仓', exact: true });
+        await livePositions.getByText('全仓，请在 OKX 操作').waitFor();
+        await livePositions.getByRole('button', { name: '平仓' }).waitFor();
         await page.getByRole('region', { name: '止盈止损单' }).getByText('158.4').waitFor();
         await page.getByRole('region', { name: '操作记录' }).getByText('结果未确认，请在 OKX 核对').waitFor();
         if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Live account shows demo trade history');

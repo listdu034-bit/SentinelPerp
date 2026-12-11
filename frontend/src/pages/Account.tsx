@@ -190,7 +190,9 @@ function AccountHoldings({ account, cards, open }: {
     label: '操作',
     render: row => {
       const { inst_id: symbol, side } = row;
-      if (!symbol?.endsWith('-USDT-SWAP') || (side !== 'long' && side !== 'short') || row.margin_mode !== 'isolated' || !row.size) return '—';
+      if (!symbol?.endsWith('-USDT-SWAP') || (side !== 'long' && side !== 'short') || !row.size) return '—';
+      if (row.margin_mode === 'cross') return <span className="sg-muted">全仓，请在 OKX 操作</span>;
+      if (row.margin_mode !== 'isolated') return '—';
       return <button type="button" className="sg-button" onClick={() => open({ action: 'close', symbol, side })}>平仓</button>;
     },
   }] : positionColumns;
