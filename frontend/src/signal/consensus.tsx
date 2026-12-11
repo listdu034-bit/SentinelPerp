@@ -13,6 +13,7 @@ import './consensus.css';
 const INFO = '条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。';
 const BRACKET_INFO = '条件由 AI 从案例里提取。系统用全部山寨合约的历史数据模拟标准交易，并与同方向的随机交易比较。历史结果可能偏乐观，启用后可查看实测。';
 const V6_INFO = '共识用前半段案例提取；能不能交易，看后半段的检验结果。';
+const V7_INFO = '先提取案例共识，再检验过滤能否区分真假启动。交易结论看检验段。';
 const EMPTY = '还没有提取过共识条件。AI 会从案例里找出启动和从顶点回落 15% 时反复出现的特征，系统再模拟标准交易。';
 const DASH = '\u2014';
 const GLYPH = { ok: '✓', up: '▲', down: '▼', mixed: '◆', none: '\u2013', muted: '', sample: '' } as const;
@@ -57,6 +58,7 @@ export interface ConsensusRun {
   model: string | null;
   agreement?: Agreement;
   cutoff?: string;
+  holdout_uses?: number;
   train_case_counts?: Record<'long' | 'short', number>;
   holdout_case_counts?: Record<'long' | 'short', number>;
   skipped: { long?: SideSkip; short?: SideSkip };
@@ -68,7 +70,22 @@ interface SegmentStats {
   excess: number;
 }
 
+interface AdditionalChecks {
+  weeks: { week: string; n: number; ev: number }[];
+  stress_ev: number | null;
+  comparison: { n: number; ev: number; excess: number | null } | null;
+}
+
+interface FilterResult {
+  clauses: Clause[];
+  tried: number;
+  message: string | null;
+  kept?: number;
+  support?: { count: number; total: number };
+}
+
 export interface ConsensusStats {
+  checks?: AdditionalChecks;
   train?: SegmentStats;
   holdout?: SegmentStats;
   n: number;
@@ -101,6 +118,7 @@ export interface ConsensusCondition {
   name: string;
   side: 'long' | 'short';
   clauses: Clause[];
+  filter?: FilterResult;
   rationale: string;
   support: { count: number; total: number; cases: { id: string; symbol: string }[] };
   stats: ConsensusStats | null;
@@ -189,6 +207,7 @@ function runMeta(run: ConsensusRun, base: ConsensusBase | null): string {
   const parts = [`基于 ${run.case_count} 个案例`, `${cstMinute(run.created_at)} 提取`];
   const model = [run.model, run.prompt_version].filter(Boolean).join(' ');
   if (model) parts.push(model);
+  if (run.holdout_uses != null) parts.push(`检验段已用 ${run.holdout_uses} 次`);
   if (run.cutoff) parts.push(`切分于 ${cstMinute(run.cutoff)}`);
   if (base) parts.push(`检验数据 ${monthDay(base.from)} → ${monthDay(base.to)}，${base.symbols} 个山寨合约`);
   return parts.join(' · ');
@@ -251,6 +270,25 @@ function SplitStats({ stats, train, holdout }: { stats: ConsensusStats; train: S
   </>;
 }
 
+function MoreChecks({ checks, tried }: { checks: AdditionalChecks; tried: number }) {
+  return <details className="cc-checks">
+    <summary>更多检验</summary>
+    <p className="cc-hint">试过 {tried} 个过滤条件</p>
+    {checks.weeks.length ? <table aria-label="每周检验">
+      <thead><tr><th scope="col">周起始日</th><th scope="col">笔数</th><th scope="col">每笔</th></tr></thead>
+      <tbody>{checks.weeks.map(week => <tr key={week.week}>
+        <th scope="row">{week.week}</th><td>{week.n}</td><td>{signedReturn(week.ev)}</td>
+      </tr>)}</tbody>
+    </table> : <p>检验段暂无每周数据</p>}
+    <p>成本提高到 0.6% 时，每笔 {signedReturn(checks.stress_ev)}</p>
+    <div className="cc-comparison">
+      <b>统计模型对照</b>
+      {checks.comparison?.n ? <p>{checks.comparison.n} 笔 · 每笔 {signedReturn(checks.comparison.ev)} · 比随机 {signedReturn(checks.comparison.excess)}</p>
+        : <p>检验段暂无对照结果</p>}
+    </div>
+  </details>;
+}
+
 function ConditionCard({ item, v6, base, pending, toggle }: {
   v6: boolean;
   item: ConsensusCondition;
@@ -263,13 +301,22 @@ function ConditionCard({ item, v6, base, pending, toggle }: {
   const support = item.support;
   const opposed = item.agrees === false && lean === (item.side === 'long' ? 'down' : 'up');
   const stats = item.stats;
+  const filter = item.filter;
+  const extraCount = filter?.clauses.length ?? 0;
+  const candidate = extraCount ? item.clauses.slice(0, -extraCount) : item.clauses;
   return <article className={`cc-card cc-${lean}${item.enabled ? ' cc-on' : ' cc-off'}`} aria-label={item.name}>
     <div className="cc-main">
       <div className="cc-title"><span className="cc-side">{side}</span><span className="cc-name">{item.name}</span></div>
-      <div className="cc-chips">{clauseChips(item.clauses).map((text, index) => <span className="cc-chip" key={index}>{text}</span>)}</div>
+      <div className="cc-chips">{clauseChips(candidate).map((text, index) => <span className="cc-chip" key={index}>{text}</span>)}</div>
       <p className="cc-why"><span className="cc-ai">AI</span>{item.rationale}</p>
       {v6 ? <p className="cc-support cc-support-v6">共识 <b>{support.count} / {support.total}</b> 个案例（{support.total ? Math.round(100 * support.count / support.total) : 0}%）</p>
         : <p className="cc-support">{support.total} 个案例中 <b>{support.count}</b> 个{side}出现</p>}
+      {filter && (extraCount ? <div className="cc-filter">
+        <div className="cc-chips"><b>过滤</b>{clauseChips(filter.clauses).map(text => <span className="cc-chip" key={text}>{text}</span>)}</div>
+        {filter.kept != null && filter.support && <p className="cc-hint">
+          过滤后保留 {Math.round(filter.kept * 100)}% 的触发，覆盖 {filter.support.count} / {filter.support.total} 个案例
+        </p>}
+      </div> : <p className="cc-hint">{filter.message}</p>)}
       {!!item.support.cases.length && <div className="cc-cases">{item.support.cases.map(row =>
         <Link className="cc-case" key={row.id} to={`/library/${row.id}`}>{row.symbol.split('-')[0]}</Link>)}</div>}
     </div>
@@ -281,6 +328,7 @@ function ConditionCard({ item, v6, base, pending, toggle }: {
         <RateBar label="跌 20%" rate={stats.down20} base={base ? base.down20 : null} tone="down"/>
         {base && <p className="cc-base">白线 = 全市场基准（涨 {oneDecimal(base.up20)} / 跌 {oneDecimal(base.down20)}）</p>}
       </> : <p className="cc-wait">检验尚未完成</p>}
+      {stats?.checks && <MoreChecks checks={stats.checks} tried={filter?.tried ?? 0}/>}
     </div>
     <div className="cc-verdict">
       <div className="cc-badge-col">
@@ -362,9 +410,10 @@ export function ConsensusPanel({ data, pending, failed, error }: {
     </section>;
   }
   const run = data.run;
-  const v6 = run.prompt_version === 'consensus-v6';
+  const v7 = run.prompt_version === 'consensus-v7';
+  const v6 = v7 || run.prompt_version === 'consensus-v6';
   const legend = v6 ? [...LEGEND.map(item => item.name === '前后不一致'
-    ? { ...item, text: '检验段每笔为正，提取段每笔不为正' } : item), SIGNIFICANCE] : LEGEND;
+    ? { ...item, text: v7 ? '提取段每笔不为正，或检验段每周表现不稳' : '检验段每笔为正，提取段每笔不为正' } : item), SIGNIFICANCE] : LEGEND;
   return <section className="cc-page" aria-label="共识条件">
     {alerts}
     <div className="cc-top">
@@ -377,7 +426,7 @@ export function ConsensusPanel({ data, pending, failed, error }: {
         {button}
       </div>
     </div>
-    <p className="cc-info">{v6 ? V6_INFO : run.prompt_version === 'consensus-v5' ? BRACKET_INFO : INFO}</p>
+    <p className="cc-info">{v7 ? V7_INFO : v6 ? V6_INFO : run.prompt_version === 'consensus-v5' ? BRACKET_INFO : INFO}</p>
     {run.agreement && <CaseAgreement agreement={run.agreement}/>}
     {SIDES.map(side => {
       const skip = run.skipped?.[side.id];

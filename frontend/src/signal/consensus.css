@@ -88,3 +88,11 @@
 .cc-split-stats dl { display:grid; gap:4px; margin:6px 0 0; font-size:12px; }
 .cc-split-stats dl > div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 6px; }
 .cc-split-stats dd { margin:0; font-family:var(--sg-mono); }
+.cc-filter { display:grid; gap:6px; min-width:0; }
+.cc-filter b { align-self:center; font-size:12px; }
+.cc-checks { width:100%; min-width:0; font-size:12px; }
+.cc-checks summary { cursor:pointer; font-weight:600; }
+.cc-checks :is(p,table,.cc-comparison) { margin-top:6px; }
+.cc-checks table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.cc-checks :is(th,td) { padding:3px 4px; text-align:right; border-bottom:1px solid var(--sg-line); }
+.cc-checks th:first-child { text-align:left; font-weight:500; }
