@@ -569,7 +569,7 @@ def test_chunked_frame_matches_one_assemble_across_borders():
     assert score_all(found, conditions) == score_all(expected, conditions)
 
 
-async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db):
+async def test_v7_round_trip_and_old_runs_preserve_verdict(db):
     now = datetime.now(UTC)
     config = SimpleNamespace(provider="deepseek", model="fixture")
     service = service_for(db, config)
@@ -590,7 +590,10 @@ async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db
     run = await service._begin(config, "manual", now)
     await db.execute(consensus_service.MARK_RUNNING_SQL, run["id"])
     await service._save_input(db, run["id"], work)
-    clauses = [{"feature": "oi6_rank", "op": ">=", "value": 0.9}]
+    clauses = [
+        {"feature": "oi6_rank", "op": ">=", "value": 0.9},
+        {"feature": "r6_rank", "op": ">=", "value": 0.8},
+    ]
     condition = {
         "ordinal": 0,
         "name": "持仓领先",
@@ -601,12 +604,26 @@ async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db
         "support_total": 1,
         "support_case_ids": case_ids,
         "train_support": {"count": 8, "total": 10},
+        "filter": {
+            "clauses": clauses[1:],
+            "tried": 2,
+            "message": None,
+            "kept": 0.41,
+            "support": {"count": 1, "total": 1},
+        },
+        "baseline_model": {"coefficients": [0] * len(CONSENSUS_FEATURES), "median": 0},
     }
     stats = {
         "n": 43,
         "ev": 0.02,
         "train": {"n": 12},
         "holdout": {"n": 31},
+        "base": {"to": (BACKTEST_START + timedelta(days=14)).isoformat()},
+        "checks": {
+            "weeks": [],
+            "stress_ev": 0.017,
+            "comparison": {"n": 15, "ev": 0.01},
+        },
     }
     scored = [
         {
@@ -621,16 +638,16 @@ async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db
     assert all(view["run"][key] == value for key, value in work.metadata.items())
     item = view["conditions"][0]
     assert item["clauses"] == clauses
-    assert item["stats"] == stats
+    assert item["stats"] == {
+        key: value for key, value in stats.items() if key != "base"
+    }
+    assert item["filter"] == condition["filter"]
+    assert "baseline_model" not in item and "baseline_model" not in item["stats"]
     assert item["support"]["train"] == {"count": 8, "total": 10}
-
-    await db.execute(
-        "UPDATE consensus_runs SET prompt_version = 'consensus-v5' WHERE id = $1",
-        run["id"],
-    )
+    assert view["run"]["holdout_uses"] == 1
 
     async def legacy_score(_conditions, *, legacy, cutoff):
-        assert legacy is False and cutoff is None
+        assert legacy is False
         return [
             {
                 "stats": {"n": 0},
@@ -641,12 +658,18 @@ async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db
         ]
 
     service._score = legacy_score
-    assert await service.refresh_backtest() == 1
-    view = await service.view(db)
-    assert "agreement" not in view["run"]
-    assert view["conditions"][0]["verdict"] == "可交易"
-    assert view["conditions"][0]["enabled"] is True
-    assert view["conditions"][0]["unstable"] is False
+    for version in ("consensus-v5", "consensus-v6"):
+        await db.execute(
+            "UPDATE consensus_runs SET prompt_version = $2 WHERE id = $1",
+            run["id"],
+            version,
+        )
+        assert await service.refresh_backtest() == 1
+        view = await service.view(db)
+        assert ("agreement" in view["run"]) == (version == "consensus-v6")
+        assert view["conditions"][0]["verdict"] == "可交易"
+        assert view["conditions"][0]["enabled"] is True
+        assert view["conditions"][0]["unstable"] is False
 
 
 async def test_background_prepare_keeps_run_busy_and_records_too_few(db):

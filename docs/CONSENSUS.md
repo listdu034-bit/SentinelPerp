@@ -81,3 +81,46 @@ V5 backtests keep their bracket stats and earlier runs keep their
 The hourly job checks episode starts once 49 hours have elapsed from the
 signal hour. It retries unresolved trades for up to seven days. Live
 rates count only resolved new episodes and exclude backfilled signals.
+
+## Consensus v7
+
+Extraction is queued before preparation. The start endpoint returns 202
+once the run row is reserved. Preparation, case validation, and model
+calls happen in the background. A run with too few cases records the
+same validation message as a failure.
+
+Stage A keeps up to two candidates per side with at least 60% extraction
+case support. A later candidate is dropped when more than 80% of its
+extraction episodes also appear in an earlier candidate. Stage B uses
+only entries whose full outcome horizon ends by the cutoff. For a
+candidate with at least 60 resolved training trades and at least 15
+profitable trades, the model sees raw and rank medians for profitable
+and unprofitable trades in two chronological halves, with rank AUCs.
+
+Each of up to three rounds can propose up to three filters. A filter
+adds one or two clauses to the candidate, for at most five clauses
+total. Filtering is evaluated on the candidate's fixed training episode
+starts, and case coverage uses the full anchor support window. To
+qualify, a filter must keep at least 40 trades, cover at least 30% of
+training cases, and improve same-hour excess in both training halves.
+The filter with the highest worst-half excess wins. If no filter
+qualifies or the filter provider fails before finding one, the candidate
+remains available. Stage A and B use at most three model calls each,
+with stage B called separately for each candidate. The run records call
+counts and the number of distinct filters evaluated per candidate.
+
+The final clauses are replayed together for historical episodes and
+checked together for live signals. The holdout also shows weekly
+results and net returns with costs doubled to 0.6%. A tradable verdict
+needs at least two UTC weeks with ten or more resolved trades and
+positive returns in a majority of those weeks.
+
+A separate comparison fits ridge logistic on the candidate's training
+episode ranks, with missing ranks replaced by 0.5 and a positive net
+return treated as a winner. It keeps holdout candidate episodes whose
+score exceeds the training median. It has no enable switch and does
+not affect selection or the verdict. The run shows how many completed
+v6 or v7 runs, including itself, evaluated an overlapping holdout.
+For earlier v6 runs, the end of the original evaluation window is
+bounded by the last scored entry and the run timestamp minus the
+49-hour outcome lag.

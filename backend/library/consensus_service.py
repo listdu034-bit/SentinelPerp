@@ -25,6 +25,7 @@ from backend.library.consensus import (
     CONSENSUS_FEATURES,
     MIN_SIDE,
     PROMPT_VERSION,
+    SPLIT_VERSIONS,
     SUPPORT_HOURS,
     agrees,
     build_prompt,
@@ -36,6 +37,11 @@ from backend.library.consensus import (
     support_case_ids,
 )
 from backend.library.consensus_extraction import prepare_evidence, public_agreement
+from backend.library.consensus_filter import (
+    generate_filter,
+    holdout_diagnostics,
+    refine_candidates,
+)
 from backend.opportunities.backtest import assemble
 from backend.opportunities.features import HISTORY, HOURLY_COLUMNS
 from backend.opportunities.labels import OUTCOME_LAG
@@ -86,6 +92,26 @@ INSERT INTO consensus_runs (
 RETURNING id, created_at, status, trigger, prompt_version, model,
     case_ids, skipped_cases, input
 """
+HOLDOUT_USES_SQL = """
+WITH windows AS (
+    SELECT (r.input->>'cutoff')::timestamptz AS start_at,
+           CASE WHEN r.prompt_version = 'consensus-v6' THEN
+               CASE WHEN history.end_at IS NOT NULL THEN
+                   least(history.end_at, r.created_at - interval '49 hours')
+               END
+           ELSE (r.input->>'holdout_end')::timestamptz END AS end_at
+    FROM consensus_runs r
+    LEFT JOIN LATERAL (
+        SELECT max((c.stats->'base'->>'to')::timestamptz) AS end_at
+        FROM consensus_conditions c
+        WHERE c.run_id = r.id AND r.prompt_version = 'consensus-v6'
+    ) history ON true
+    WHERE r.status = 'completed'
+      AND r.prompt_version IN ('consensus-v6', 'consensus-v7')
+)
+SELECT count(*) FROM windows
+WHERE start_at < $2::timestamptz AND end_at > $1::timestamptz AND end_at > start_at
+"""
 MARK_RUNNING_SQL = """
 UPDATE consensus_runs
 SET status = 'running', updated_at = now()
@@ -100,7 +126,8 @@ WHERE id = $1 AND status = 'running'
 COMPLETE_SQL = """
 UPDATE consensus_runs
 SET status = 'completed', is_current = true, result = $2::jsonb,
-    duration_ms = $3, error = NULL, error_kind = NULL, updated_at = now()
+    duration_ms = $3, error = NULL, error_kind = NULL, updated_at = now(),
+    input = coalesce(input, '{}'::jsonb) || $4::jsonb
 WHERE id = $1
 """
 CLEAR_CURRENT_SQL = """
@@ -355,7 +382,12 @@ def _assemble_owned(payload):
 
 def _score_prepared(frame, conditions, cutoff=None):
     started = monotonic()
-    scored = score_all(frame, conditions, cutoff=cutoff)
+    scored = score_all(
+        frame,
+        conditions,
+        cutoff=cutoff,
+        diagnostics=holdout_diagnostics if cutoff else None,
+    )
     return _log_score(conditions, scored, frame, started)
 
 
@@ -391,7 +423,7 @@ def public_run(row):
         "model": row.get("model"),
         "skipped": _json(row.get("skipped_cases")) or {},
     }
-    if run["prompt_version"] == PROMPT_VERSION:
+    if run["prompt_version"] in SPLIT_VERSIONS:
         payload = _json(row.get("input")) or {}
         for key in ("agreement", "cutoff", "train_case_counts", "holdout_case_counts"):
             if key in payload:
@@ -412,11 +444,14 @@ async def recover_interrupted(conn):
 
 
 class ConsensusService:
-    def __init__(self, pool, settings, semaphore, generator=None):
+    def __init__(
+        self, pool, settings, semaphore, generator=None, filter_generator=None
+    ):
         self.pool = pool
         self.settings = settings
         self.semaphore = semaphore
         self.generator = generator or collect_generate
+        self.filter_generator = filter_generator or generate_filter
         self.task = None
         self._refreshing = False
 
@@ -451,6 +486,8 @@ class ConsensusService:
 
     async def prepare(self, conn):
         cases = [dict(row) for row in await conn.fetch(CASES_SQL)]
+        if len(cases) < MIN_SIDE:
+            raise ConsensusTooFew(len(cases), len(cases), counted=False)
         hours = [
             hour
             for case in cases
@@ -537,6 +574,16 @@ class ConsensusService:
 
     async def _execute(self, run_id, config):
         started = monotonic()
+        calls = {"candidate": 0, "filter": 0}
+
+        async def counted_candidate(*args):
+            calls["candidate"] += 1
+            return await self.generator(*args)
+
+        async def counted_filter(*args):
+            calls["filter"] += 1
+            return await self.filter_generator(*args)
+
         try:
             async with self._connect() as conn:
                 await conn.execute(MARK_RUNNING_SQL, run_id)
@@ -554,14 +601,26 @@ class ConsensusService:
 
             async with self.semaphore:
                 conditions = await collect_conditions(
-                    self.generator,
+                    counted_candidate,
                     config,
                     prepared.prompt,
                     prepared.ranges,
                     prepared.allowed,
                     self.settings.ai_timeout_seconds,
                     support=training_support if prepared.training is not None else None,
+                    per_side=2,
                 )
+                cutoff = (prepared.metadata or {}).get("cutoff")
+                if cutoff is not None and prepared.training is not None:
+                    conditions = await refine_candidates(
+                        prepared.frame,
+                        conditions,
+                        prepared.training,
+                        cutoff,
+                        counted_filter,
+                        config,
+                        self.settings.ai_timeout_seconds,
+                    )
             stored = await asyncio.to_thread(_with_support, prepared, conditions)
             scored = None
             try:
@@ -575,7 +634,13 @@ class ConsensusService:
                 log.exception("consensus_backtest failed")
             async with self._connect() as conn:
                 await self._complete(
-                    conn, run_id, stored, scored, _elapsed(started), conditions
+                    conn,
+                    run_id,
+                    stored,
+                    scored,
+                    _elapsed(started),
+                    conditions,
+                    calls=calls,
                 )
         except asyncio.CancelledError:
             await self._fail(run_id, "interrupted", INTERRUPTED_MESSAGE, started)
@@ -583,6 +648,13 @@ class ConsensusService:
         except Exception as exc:
             kind, text = _failure(exc)
             await self._fail(run_id, kind, text, started, _failed_result(exc, text))
+        finally:
+            log.info(
+                "consensus_model_calls run=%s candidate=%s filter=%s",
+                run_id,
+                calls["candidate"],
+                calls["filter"],
+            )
 
     async def _save_input(self, conn, run_id, prepared):
         payload = {
@@ -598,15 +670,19 @@ class ConsensusService:
             canonical(payload),
         )
 
-    async def _complete(self, conn, run_id, stored, scored, duration_ms, raw):
+    async def _complete(
+        self, conn, run_id, stored, scored, duration_ms, raw, *, calls=None
+    ):
         scored = scored or [None] * len(stored)
         now = datetime.now(timezone.utc)
         async with conn.transaction():
             await conn.execute(LOCK_SQL, CONSENSUS_LOCK)
             for row, score in zip(stored, scored, strict=True):
-                data = {}
-                if "train_support" in row:
-                    data["train_support"] = row["train_support"]
+                data = {
+                    key: row[key]
+                    for key in ("train_support", "filter", "baseline_model")
+                    if key in row
+                }
                 verdict = stats_at = None
                 unstable = enabled = False
                 if score is not None:
@@ -634,8 +710,33 @@ class ConsensusService:
                     stats_at,
                 )
             await conn.execute(CLEAR_CURRENT_SQL)
+            end = next(
+                (
+                    item["stats"]["base"]["to"]
+                    for item in scored
+                    if item and item["stats"].get("base")
+                ),
+                None,
+            )
+            metadata = {"holdout_end": end} if end else {}
+            result = {
+                "conditions": [
+                    {
+                        key: value
+                        for key, value in item.items()
+                        if key != "baseline_model"
+                    }
+                    for item in raw
+                ]
+            }
+            if calls is not None:
+                result["model_calls"] = calls
             await conn.execute(
-                COMPLETE_SQL, run_id, canonical({"conditions": raw}), duration_ms
+                COMPLETE_SQL,
+                run_id,
+                canonical(result),
+                duration_ms,
+                canonical(metadata),
             )
 
     async def _fail(self, run_id, kind, text, started, result=None):
@@ -669,13 +770,13 @@ class ConsensusService:
             legacy = current["prompt_version"] != PROMPT_VERSION
             cutoff = (
                 (_json(current.get("input")) or {}).get("cutoff")
-                if not legacy
+                if current["prompt_version"] in SPLIT_VERSIONS
                 else None
             )
             scored = await self._score(
                 conditions,
                 legacy=current["prompt_version"]
-                not in {PROMPT_VERSION, "consensus-v5"},
+                not in SPLIT_VERSIONS | {"consensus-v5"},
                 cutoff=cutoff,
             )
             now = datetime.now(timezone.utc)
@@ -683,9 +784,9 @@ class ConsensusService:
                 async with conn.transaction():
                     for row, score in zip(conditions, scored, strict=True):
                         stats = score["stats"]
-                        train_support = (row["stats"] or {}).get("train_support")
-                        if train_support is not None:
-                            stats["train_support"] = train_support
+                        for key in ("train_support", "filter", "baseline_model"):
+                            if key in (row["stats"] or {}):
+                                stats[key] = row["stats"][key]
                         await conn.execute(
                             UPDATE_STATS_SQL,
                             row["id"],
@@ -713,7 +814,15 @@ class ConsensusService:
         def work():
             started = monotonic()
             frame = _assemble_owned(payload)
-            scored = score_all(frame, conditions, legacy=legacy, cutoff=cutoff)
+            scored = score_all(
+                frame,
+                conditions,
+                legacy=legacy,
+                cutoff=cutoff,
+                diagnostics=holdout_diagnostics
+                if any("filter" in row for row in conditions)
+                else None,
+            )
             return _log_score(conditions, scored, frame, started)
 
         return await asyncio.to_thread(work)
@@ -737,8 +846,18 @@ class ConsensusService:
         since = None if current is None else current["created_at"]
         new_cases = int(await conn.fetchval(SINCE_SQL, since) or 0)
         failure = _failure_view(failed, current)
+        run = None if current is None else public_run(current)
+        if run and run["prompt_version"] == PROMPT_VERSION and run.get("cutoff"):
+            end = (_json(current.get("input")) or {}).get("holdout_end")
+            cutoff = datetime.fromisoformat(run["cutoff"])
+            stop = datetime.fromisoformat(end) if end else cutoff
+            run["holdout_uses"] = (
+                int(await conn.fetchval(HOLDOUT_USES_SQL, cutoff, stop) or 0)
+                if stop > cutoff
+                else 0
+            )
         return {
-            "run": None if current is None else public_run(current),
+            "run": run,
             "running": running is not None,
             "base": base,
             "conditions": conditions,
@@ -804,14 +923,29 @@ def _with_support(prepared, conditions):
     stored = []
     for ordinal, condition in enumerate(conditions):
         snaps = prepared.snapshots[condition["side"]]
-        ids = support_case_ids(prepared.frame, snaps, condition["clauses"])
+        extra = (condition.get("filter") or {}).get("clauses", [])
+        bare = condition["clauses"][: -len(extra)] if extra else condition["clauses"]
+        ids = support_case_ids(prepared.frame, snaps, bare)
+        if extra:
+            condition = {
+                **condition,
+                "filter": {
+                    **condition["filter"],
+                    "support": {
+                        "count": len(
+                            support_case_ids(
+                                prepared.frame, snaps, condition["clauses"]
+                            )
+                        ),
+                        "total": len(snaps),
+                    },
+                },
+            }
         training = {}
         if prepared.training is not None:
             rows = prepared.training[condition["side"]]
             training["train_support"] = {
-                "count": len(
-                    support_case_ids(prepared.frame, rows, condition["clauses"])
-                ),
+                "count": len(support_case_ids(prepared.frame, rows, bare)),
                 "total": len(rows),
             }
         stored.append(
@@ -832,6 +966,9 @@ def _decoded_condition(row):
     item["clauses"] = _json(item.get("clauses")) or []
     item["stats"] = _json(item.get("stats"))
     item["support_case_ids"] = list(item.get("support_case_ids") or [])
+    for key in ("filter", "baseline_model"):
+        if key in (item["stats"] or {}):
+            item[key] = item["stats"][key]
     return item
 
 
@@ -852,7 +989,7 @@ def _public_condition(item, symbols):
         stats = {
             key: value
             for key, value in stats.items()
-            if key not in {"base", "train_support"}
+            if key not in {"base", "train_support", "filter", "baseline_model"}
         }
         stats = stats or None
     return {
@@ -860,6 +997,7 @@ def _public_condition(item, symbols):
         "name": item["name"],
         "side": item["side"],
         "clauses": item["clauses"],
+        **({"filter": item["filter"]} if "filter" in item else {}),
         "rationale": item["rationale"],
         "support": {
             "count": item["support_count"],

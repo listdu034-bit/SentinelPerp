@@ -206,9 +206,9 @@ def test_short_requires_a_drawdown_clause_and_two_families():
 
 def test_prompt_states_the_exact_keys_and_version():
     text = build_prompt({"long": [], "short": []}, {"long", "short"})
-    assert PROMPT_VERSION == "consensus-v6"
+    assert PROMPT_VERSION == "consensus-v7"
     assert "至少覆盖该方向 60%" in text
-    assert "每方向最多 3 个" in text
+    assert "每方向最多 2 个" in text
     assert "每天" not in text
     assert "至少来自两个不同的指标类别" in text
     assert "持仓：oi6、oi24、oi6_minus_r6" in text
