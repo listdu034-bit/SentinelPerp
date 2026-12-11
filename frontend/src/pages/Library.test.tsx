@@ -1009,3 +1009,19 @@ it('uses the phone layout under 700px and keeps the controls at least 44px', asy
     mock.restore();
   }
 });
+
+it('polls after an extraction request times out and hides the transport error', async () => {
+  const { mock, client } = mountLibrary('/library?tab=consensus', idleConsensus, []);
+  mock.onPost('/library/consensus/runs').timeoutOnce();
+  try {
+    const button = await screen.findByRole('button', { name: '开始提取' });
+    mock.onGet('/library/consensus').reply(200, { ...idleConsensus, running: true });
+    fireEvent.click(button);
+    expect(await screen.findByText('已提交，正在提取')).toBeTruthy();
+    await waitFor(() => expect(mock.history.get.filter(row => row.url === '/library/consensus').length).toBeGreaterThan(1));
+    expect(screen.queryByText(/timeout of/)).toBeNull();
+  } finally {
+    client.clear();
+    mock.restore();
+  }
+});

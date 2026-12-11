@@ -166,7 +166,8 @@ export default function ConsensusSignals({ tier, hourParam, signalParam, onKind,
     refetchInterval: hourParam ? false : 60_000,
   });
   const data = query.data;
-  const v6 = data?.run?.prompt_version === 'consensus-v6';
+  const version = data?.run?.prompt_version;
+  const v6 = version === 'consensus-v6' || version === 'consensus-v7';
   const { enabled, disabled } = splitSignals(data?.signals ?? []);
   const all = [...enabled, ...disabled];
   const found = signalParam ? all.find(item => signalKey(item) === signalParam) ?? null : null;

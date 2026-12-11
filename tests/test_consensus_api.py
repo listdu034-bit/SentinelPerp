@@ -1,14 +1,16 @@
 """HTTP contracts for the consensus routes."""
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from prometheus_client import REGISTRY
 
 from backend.api.auth import current_user
@@ -72,6 +74,9 @@ class DB:
 
     async def execute(self, query, *args):
         self.calls.append((query, args))
+        if "SET status = 'failed'" in query:
+            self.active = None
+            self.failed = {"created_at": START, "error": args[1], "error_kind": args[2]}
         return "UPDATE 1"
 
     async def fetchval(self, query, *args):
@@ -169,7 +174,6 @@ def api():
     settings = SimpleNamespace(ai_timeout_seconds=5, ai_config=lambda: holder["config"])
     service = ConsensusService(db, settings, None)
     service.prepare = AsyncMock(return_value=_prepared())
-    service._launch = Mock()
     service.holder = holder
 
     async def database():
@@ -305,45 +309,49 @@ def test_a_schema_failure_stores_the_raw_output_and_other_failures_do_not():
     assert _failed_result(ConsensusReject("x"), "x") is None
 
 
-def test_post_starts_a_run_and_rejects_busy_unconfigured_and_too_few(api):
+@pytest.mark.asyncio
+async def test_post_accepts_while_preparing_and_publishes_failures(api):
     client, db, service = api
-    started = client.post("/api/library/consensus/runs")
-    assert started.status_code == 202, started.text
-    body = started.json()
-    assert body["status"] == "pending"
-    assert body["trigger"] == "manual"
-    assert body["prompt_version"] == PROMPT_VERSION
-    assert body["model"] == "DeepSeek"
-    assert body["case_count"] == 1
-    service.prepare.assert_awaited()
-    service._launch.assert_called_once()
+    entered = asyncio.Event()
+    release = asyncio.Event()
 
-    db.active = {"id": RUN}
-    busy = client.post("/api/library/consensus/runs")
-    assert busy.status_code == 409
-    assert _error(busy) == "已有提取在进行"
+    async def prepare(_conn):
+        entered.set()
+        await release.wait()
+        raise ConsensusTooFew(4, 7, counted=True)
 
-    db.active = None
-    service.holder["config"] = None
-    unconfigured = client.post("/api/library/consensus/runs")
-    assert unconfigured.status_code == 503
-    assert _error(unconfigured) == "AI 服务未配置"
+    service.prepare.side_effect = prepare
+    path = "/api/library/consensus"
+    async with AsyncClient(
+        transport=ASGITransport(app=client.app), base_url="http://test"
+    ) as http:
+        started = await http.post(path + "/runs")
+        assert started.status_code == 202
+        assert started.json()["status"] == "pending"
+        assert started.json()["prompt_version"] == PROMPT_VERSION
+        await asyncio.wait_for(entered.wait(), 2)
+        assert (await http.get(path)).json()["running"] is True
+        busy = await http.post(path + "/runs")
+        assert busy.status_code == 409
+        assert _error(busy) == "已有提取在进行"
+        release.set()
+        await service.task
+        view = (await http.get(path)).json()
+        assert view["running"] is False
+        assert view["failure"]["error"] == COUNTED_FEW
 
-    service.holder["config"] = _config()
-    db.count = 3
-    service.prepare.reset_mock()
-    few = client.post("/api/library/consensus/runs")
-    assert few.status_code == 422
-    assert _error(few) == FAST_FEW
-    service.prepare.assert_not_awaited()
+        service.holder["config"] = None
+        unconfigured = await http.post(path + "/runs")
+        assert unconfigured.status_code == 503
+        assert _error(unconfigured) == "AI 服务未配置"
 
-    db.count = 12
-    db.calls.clear()
-    service.prepare.side_effect = ConsensusTooFew(4, 7, counted=True)
-    counted = client.post("/api/library/consensus/runs")
-    assert counted.status_code == 422
-    assert _error(counted) == COUNTED_FEW
-    assert not any("INSERT INTO consensus_runs" in call[0] for call in db.calls)
+        service.holder["config"] = _config()
+        db.count = 3
+        service.prepare.reset_mock()
+        assert (await http.post(path + "/runs")).status_code == 202
+        await service.task
+        assert (await http.get(path)).json()["failure"]["error"] == FAST_FEW
+        service.prepare.assert_not_awaited()
 
 
 def test_patch_sets_the_user_switch_and_404s_when_missing(api):

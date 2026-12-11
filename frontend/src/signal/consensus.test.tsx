@@ -70,3 +70,29 @@ it('renders a stored v5 bracket condition with its original label and switch', (
   expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
   expect(screen.queryByText('案例共识一览')).toBeNull();
 });
+
+it('shows v7 candidate, selected filter and additional checks', () => {
+  const original = view.conditions[0];
+  const extra = { feature: 'fund24_rank', op: '<=', value: 0.2 };
+  mount({
+    ...view,
+    run: { ...view.run!, prompt_version: 'consensus-v7', holdout_uses: 3 },
+    conditions: [{
+      ...original,
+      clauses: [...original.clauses, extra],
+      filter: { clauses: [extra], tried: 3, kept: 0.41, support: { count: 38, total: 88 }, message: null },
+      stats: {
+        ...original.stats!,
+        checks: { weeks: [{ week: '2026-11-30', n: 15, ev: 0.01 }], stress_ev: 0.002, comparison: { n: 18, ev: 0.004, excess: 0.005 } },
+      },
+    }],
+  });
+  expect(screen.getByText(/检验段已用 3 次/)).toBeTruthy();
+  expect(screen.getByText('过滤后保留 41% 的触发，覆盖 38 / 88 个案例')).toBeTruthy();
+  expect(screen.getByText('资金费 24h 均 全市场后 20%').closest('.cc-filter')).toBeTruthy();
+  fireEvent.click(screen.getByText('更多检验'));
+  expect(screen.getByRole('table', { name: '每周检验' })).toBeTruthy();
+  expect(screen.getByText('统计模型对照')).toBeTruthy();
+  expect(screen.getByText('成本提高到 0.6% 时，每笔 +0.20%')).toBeTruthy();
+  expect(screen.getAllByRole('switch')).toHaveLength(1);
+});

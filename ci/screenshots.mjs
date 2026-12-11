@@ -294,6 +294,14 @@ const consensusStats = (n, symbols, ev, base_ev, train, holdout) => ({
   n, symbols, up20: 0.065, down20: 0.036, ev, base_ev, excess: ev - base_ev,
   tp_rate: 0.26, sl_rate: 0.47, time_rate: 0.27, per_day: n / 33, too_many: n / 33 > 20,
   train, holdout,
+  checks: {
+    weeks: [
+      { week: '2026-11-23', n: Math.floor(holdout.n / 2), ev: holdout.ev - 0.002 },
+      { week: '2026-11-30', n: Math.ceil(holdout.n / 2), ev: holdout.ev + 0.002 },
+    ],
+    stress_ev: holdout.ev - 0.003,
+    comparison: { n: Math.ceil(holdout.n / 2), ev: 0.004, excess: 0.004 - holdout.base_ev },
+  },
 });
 const consensusClause = (feature, op, value) => ({ feature, op, value });
 const agreementFeature = (name, direction, share, n) => ({ name, direction, share, n });
@@ -303,12 +311,12 @@ const consensusSupport = (count, total, trainCount, trainTotal) => ({
 });
 const consensusRun = {
   id: 'aa000000-0000-4000-8000-000000000001', created_at: '2026-12-08T07:40:00Z',
-  prompt_version: 'consensus-v6',
+  prompt_version: 'consensus-v7',
 };
 const libraryConsensus = {
   run: {
     ...consensusRun, status: 'completed', trigger: 'manual', case_count: 91, model: 'DeepSeek',
-    cutoff: '2026-11-22T08:00:00Z',
+    cutoff: '2026-11-22T08:00:00Z', holdout_uses: 3,
     train_case_counts: { long: 40, short: 37 },
     holdout_case_counts: { long: 44, short: 46 },
     skipped: {
@@ -337,9 +345,16 @@ const libraryConsensus = {
     {
       id: 'cc000000-0000-4000-8000-000000000001', name: '价仓同升', side: 'long',
       enabled: true, unstable: false, verdict: '可交易', agrees: true,
-      clauses: [consensusClause('oi6_rank', '>=', 0.9), consensusClause('r6_rank', '>=', 0.8)],
+      clauses: [
+        consensusClause('oi6_rank', '>=', 0.9), consensusClause('r6_rank', '>=', 0.8),
+        consensusClause('fund24_rank', '<=', 0.35), consensusClause('vratio6_rank', '>=', 0.8),
+      ],
       rationale: '启动时，持仓增幅和价格涨幅都在全市场靠前。',
-      support: consensusSupport(62, 88, 29, 40),
+      support: consensusSupport(65, 88, 29, 40),
+      filter: {
+        clauses: [consensusClause('fund24_rank', '<=', 0.35), consensusClause('vratio6_rank', '>=', 0.8)],
+        tried: 4, kept: 0.41, support: { count: 38, total: 88 }, message: null,
+      },
       stats: consensusStats(275, 157, 0.0082, -0.0113,
         consensusSegment(119, 0.010, -0.012, 0.015, 0.004),
         consensusSegment(146, 0.007, -0.011, 0.011, 0.003)),
@@ -350,6 +365,7 @@ const libraryConsensus = {
       clauses: [consensusClause('vratio6_rank', '>=', 0.8), consensusClause('r6_rank', '>=', 0.75)],
       rationale: '启动伴随放量，价格涨幅也在全市场靠前。',
       support: consensusSupport(56, 88, 26, 40),
+      filter: { clauses: [], tried: 3, message: '没有找到能区分真假启动的条件' },
       stats: consensusStats(174, 121, 0.005, -0.009,
         consensusSegment(72, 0.010, -0.008, 0.009, 0.003),
         consensusSegment(92, 0.003, -0.010, 0.003, 0.004)),
@@ -360,6 +376,7 @@ const libraryConsensus = {
       clauses: [consensusClause('dd_high24', '<=', -0.15), consensusClause('oi6_rank', '<=', 0.2)],
       rationale: '价格从高点回落，持仓变化也在全市场靠后。',
       support: consensusSupport(60, 86, 25, 37),
+      filter: { clauses: [], tried: 2, message: '没有找到能区分真假启动的条件' },
       stats: consensusStats(84, 52, 0.008, -0.004,
         consensusSegment(38, 0.009, -0.004, 0.012, 0.003),
         consensusSegment(40, 0.007, -0.005, 0.010, 0.003)),
@@ -370,32 +387,10 @@ const libraryConsensus = {
       clauses: [consensusClause('dd_high72', '<=', -0.15), consensusClause('vratio6_rank', '<=', 0.3)],
       rationale: '回落时成交量偏低。',
       support: consensusSupport(53, 86, 23, 37),
+      filter: { clauses: [], tried: 1, message: '没有找到能区分真假启动的条件' },
       stats: consensusStats(75, 41, 0.003, -0.004,
         consensusSegment(32, -0.003, -0.005, 0.002, 0.002),
         consensusSegment(38, 0.008, -0.003, 0.009, 0.003)),
-    },
-    {
-      id: 'cc000000-0000-4000-8000-000000000005', name: '回落时主动卖盘偏多', side: 'short',
-      enabled: false, unstable: false, verdict: '样本不足', agrees: false,
-      clauses: [consensusClause('dd_high24', '<=', -0.15), consensusClause('dnorm6_rank', '<=', 0.2)],
-      rationale: '从高点回落时，主动买卖差偏低。',
-      support: consensusSupport(54, 86, 24, 37),
-      stats: consensusStats(24, 20, 0.0028, 0.0067,
-        consensusSegment(8, 0.004, 0.006, -0.002, 0.004),
-        consensusSegment(14, 0.002, 0.007, -0.005, 0.004)),
-    },
-    {
-      id: 'cc000000-0000-4000-8000-000000000006', name: '四类指标同时异常', side: 'long',
-      enabled: true, unstable: false, verdict: '可交易', agrees: true,
-      clauses: [
-        consensusClause('oi24_rank', '>=', 0.75), consensusClause('r24_rank', '>=', 0.7),
-        consensusClause('fund24_rank', '<=', 0.35), consensusClause('vratio6_rank', '>=', 0.8),
-      ],
-      rationale: '启动时持仓、涨幅和成交排名靠前，资金费仍偏低。',
-      support: consensusSupport(57, 88, 24, 40),
-      stats: consensusStats(94, 65, 0.009, -0.0113,
-        consensusSegment(40, 0.010, -0.011, 0.012, 0.004),
-        consensusSegment(50, 0.008, -0.011, 0.011, 0.004)),
     },
   ],
 };
@@ -409,7 +404,7 @@ const consensusSignalRow = (condition, actuals, changes) => ({
   outcome: null, trade: null, cases: condition.support.cases,
   ...changes,
 });
-const [launchCondition, volumeCondition, rolloverCondition, , , fourClauseCondition] = libraryConsensus.conditions;
+const [launchCondition, volumeCondition, rolloverCondition] = libraryConsensus.conditions;
 const consensusSignalsBody = {
   hour: oppHour, prev_hour: oppOld, next_hour: null, scanned: true,
   run: consensusRun,
@@ -417,15 +412,15 @@ const consensusSignalsBody = {
   enabled_count: libraryConsensus.conditions.filter(condition => condition.enabled).length,
   condition_count: libraryConsensus.conditions.length,
   signals: [
-    consensusSignalRow(launchCondition, [0.96, 0.88], { trade: { kind: 'tp', ret: 0.097 } }),
-    consensusSignalRow(launchCondition, [0.92, 0.84], {
+    consensusSignalRow(launchCondition, [0.96, 0.88, 0.29, 0.93], { trade: { kind: 'tp', ret: 0.097 } }),
+    consensusSignalRow(launchCondition, [0.92, 0.84, 0.32, 0.90], {
       symbol: 'LAB-USDT-SWAP', episode_start: false, streak_hours: 5, live: signalRate(4, 0.5, 0),
     }),
     consensusSignalRow(rolloverCondition, [-0.17, 0.08], {
       symbol: 'S1-USDT-SWAP', backfill: true, live: signalRate(11, 0.04, 0.12, -0.0012),
       rank: { kind: 'move', rank: 12 }, trade: { kind: 'sl', ret: -0.053 },
     }),
-    consensusSignalRow(fourClauseCondition, [0.87, 0.81, 0.29, 0.93], {
+    consensusSignalRow(launchCondition, [0.94, 0.81, 0.29, 0.93], {
       symbol: 'FOUR-USDT-SWAP', trade: { kind: 'time', ret: 0.012 },
     }),
     consensusSignalRow(volumeCondition, [0.89, 0.82], {
@@ -1080,10 +1075,10 @@ try {
         }
         evidence.stage = 'library-consensus';
         await page.goto(origin + '/library?tab=consensus', { waitUntil: 'domcontentloaded' });
-        await page.locator('.cc-card').nth(5).waitFor();
+        await page.locator('.cc-card').nth(3).waitFor();
         await paint(page);
-        if (await page.locator('.cc-card').count() !== 6) throw new Error('Expected six consensus cards');
-        for (const verdict of ['可交易', '优势不显著', '样本不足', '前后不一致']) {
+        if (await page.locator('.cc-card').count() !== 4) throw new Error('Expected four consensus cards');
+        for (const verdict of ['可交易', '优势不显著', '前后不一致']) {
           if (await page.locator('.cc-card').filter({ hasText: verdict }).count() < 1) throw new Error(`Missing verdict ${verdict}`);
         }
         if (await page.getByText('前后两段结论不一致', { exact: true }).count() !== 1) throw new Error('Missing unstable line');
@@ -1103,9 +1098,17 @@ try {
         }
         await page.getByRole('heading', { name: /^启动·找做多/ }).waitFor();
         await page.getByText('持仓 6h 全市场前 10%', { exact: true }).waitFor();
-        await page.locator('.cc-support').filter({ hasText: '共识 62 / 88 个案例（70%）' }).waitFor();
+        const candidate = page.getByRole('article', { name: '价仓同升' });
+        await candidate.locator('.cc-support').filter({ hasText: '共识 65 / 88 个案例（74%）' }).waitFor();
+        await candidate.getByText('过滤后保留 41% 的触发，覆盖 38 / 88 个案例', { exact: true }).waitFor();
+        await page.getByRole('article', { name: '放量启动' })
+          .getByText('没有找到能区分真假启动的条件', { exact: true }).waitFor();
+        await page.getByText('检验段已用 3 次').waitFor();
+        await candidate.getByText('更多检验', { exact: true }).click();
+        await candidate.getByRole('table', { name: '每周检验' }).waitFor();
+        await candidate.getByText('统计模型对照', { exact: true }).waitFor();
         for (const label of ['提取段', '检验段']) {
-          if (await page.locator('.cc-split-stats').getByText(label, { exact: true }).count() !== 6) {
+          if (await page.locator('.cc-split-stats').getByText(label, { exact: true }).count() !== 4) {
             throw new Error(`Missing ${label} score segments`);
           }
         }
@@ -1117,7 +1120,7 @@ try {
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus horizontal overflow');
         if (width === 390) {
           const short = await page.locator('.cc-switch, .cc-extract').evaluateAll(nodes => nodes.some(node => parseFloat(getComputedStyle(node).minHeight) < 44));
-          if (short || await page.locator('.cc-switch').count() !== 6) throw new Error('Phone consensus controls are under 44px');
+          if (short || await page.locator('.cc-switch').count() !== 4) throw new Error('Phone consensus controls are under 44px');
         }
         if (width === 1440) {
           const height = await page.locator('.cc-extract').evaluate(node => parseFloat(getComputedStyle(node).minHeight));
@@ -1187,7 +1190,7 @@ try {
         evidence.stage = 'opportunities-consensus';
         await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
-        await page.getByText('已启用 3 / 6 条条件', { exact: false }).waitFor();
+        await page.getByText('已启用 2 / 4 条条件', { exact: false }).waitFor();
         await page.locator('.cs-side').filter({ hasText: /^启动·找做多$/ }).first().waitFor();
         await page.getByText('持仓 6h 前 4%（全市场前 10%）', { exact: true }).first().waitFor();
         await page.getByText('未启用条件的触发（1）', { exact: true }).click();
@@ -1203,7 +1206,7 @@ try {
         if (width === 390) {
           if (await page.locator('.cs-table').count() !== 0) throw new Error('Phone consensus signals should use cards');
           if (await page.locator('.cs-cards:not(.is-muted) .cs-card').count() !== 4) throw new Error('Phone consensus signals should show four enabled cards');
-          const four = page.locator('.cs-cards:not(.is-muted) .cs-card').filter({ hasText: '四类指标同时异常' });
+          const four = page.locator('.cs-cards:not(.is-muted) .cs-card').filter({ hasText: /FOUR/ });
           if (await four.locator('.op-chip').count() !== 4) throw new Error('FOUR consensus card should show four chips');
           const clipped = await four.evaluate(card => {
             const box = card.getBoundingClientRect();

@@ -10,7 +10,6 @@ from backend.api.dependencies import get_db
 from backend.api.routes.m2 import get_runtime
 from backend.library.consensus_service import (
     ConsensusBusy,
-    ConsensusTooFew,
     ConsensusUnconfigured,
 )
 
@@ -29,8 +28,6 @@ def _raise(exc):
         raise HTTPException(409, exc.message) from exc
     if isinstance(exc, ConsensusUnconfigured):
         raise HTTPException(503, exc.message) from exc
-    if isinstance(exc, ConsensusTooFew):
-        raise HTTPException(422, exc.message) from exc
     raise exc
 
 
@@ -43,7 +40,7 @@ async def read_consensus(db: DB, runtime: Runtime):
 async def start_consensus(runtime: Runtime):
     try:
         return await runtime.consensus.start_manual()
-    except (ConsensusBusy, ConsensusUnconfigured, ConsensusTooFew) as exc:
+    except (ConsensusBusy, ConsensusUnconfigured) as exc:
         _raise(exc)
 
 
