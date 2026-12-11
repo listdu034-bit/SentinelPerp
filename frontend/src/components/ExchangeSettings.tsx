@@ -5,7 +5,7 @@ import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import DemoBotSettings from './DemoBotSettings';
 import {
-  EXCHANGES_QUERY, envLabel, exchangeAccountQuery, exchangePath, useExchanges,
+  EXCHANGES_QUERY, envLabel, exchangeAccountQuery, exchangeContractsQuery, exchangePath, useExchanges,
   type ExchangeConnection, type ExchangeKeyStatus,
 } from '../signal/exchanges';
 import { botQuery } from '../signal/trading';
@@ -22,6 +22,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
   const [notice, setNotice] = useState('');
   const status = exchange.status[env];
   const label = envLabel(env);
+  const live = env === 'live';
   const endpoint = `${exchangePath(exchange.id)}/keys/${encodeURIComponent(env)}`;
 
   async function updateKeys(action: 'save' | 'delete', values?: Record<string, string>) {
@@ -41,6 +42,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
           : connection
       ));
       client.removeQueries({ queryKey: exchangeAccountQuery(exchange.id, env), exact: true });
+      client.removeQueries({ queryKey: exchangeContractsQuery(exchange.id, env), exact: true });
       if (exchange.id === 'okx' && env === 'demo') await client.invalidateQueries({ queryKey: botQuery });
     } catch (error) {
       setNotice(errorMessage(error));
@@ -60,22 +62,21 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
     void updateKeys('save', values);
   }
 
-  if (env === 'live') return <section className="sg-panel exchange-key-card" aria-label={label} aria-disabled="true">
-    <header><h4>{label}</h4></header>
-    <p className="sg-muted">后续步骤开放</p>
-  </section>;
-
   const permissions = status.perm?.toLowerCase().split(',').map(value => value.trim()) ?? [];
+  const canRead = permissions.includes('read') || permissions.includes('read_only');
+  const canTrade = permissions.includes('trade');
   return <section className="sg-panel exchange-key-card" aria-label={label}>
     <header><h4>{label}</h4><span className="sg-tag">{status.configured ? '已配置' : '未配置'}</span></header>
+    {live && <p className="sg-muted exchange-live-note">实盘手动交易需要在账户页开启并逐笔确认</p>}
     {notice && <div className="sg-inline-error" role="alert">{notice}</div>}
     {status.configured ? <>
       <dl className="exchange-key-details">
         <dt>{exchange.fields[0]?.label}</dt><dd className="sg-number">{status.masked_api_key}</dd>
         <dt>权限</dt><dd className="exchange-permissions">
-          {permissions.includes('read') && <span className="sg-tag">读取</span>}
-          {permissions.includes('trade') && <span className="sg-tag">交易</span>}
-          {!permissions.includes('read') && !permissions.includes('trade') && '—'}
+          {canRead && <span className="sg-tag">读取</span>}
+          {canTrade && <span className="sg-tag">交易</span>}
+          {live && canTrade && <small className="sg-muted">交易权限仅用于你确认的手动操作</small>}
+          {!canRead && !canTrade && '—'}
         </dd>
         <dt>IP 绑定</dt><dd>{status.ip_bound ? '已绑定' : <span className="exchange-ip-warning">⚠ 未绑定 IP，建议在 {exchange.name} 绑定 162.35.36.135</span>}</dd>
         <dt>保存时间</dt><dd>{status.saved_at ? <time dateTime={status.saved_at}>{new Date(status.saved_at).toLocaleString('zh-CN', { hour12: false })}</time> : '—'}</dd>
@@ -84,7 +85,9 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
         <button className="sg-button" type="button" disabled={!!busy}>{busy === 'delete' ? '删除中…' : '删除'}</button>
       </Popconfirm>
     </> : <form onSubmit={save} autoComplete="off" className="exchange-key-form">
-      <p className="sg-muted">只勾选"读取"和"交易"，不要勾选"提现"；绑定 IP 162.35.36.135</p>
+      <p className="sg-muted">{live
+        ? '查看账户只需勾选"读取"；手动下单另需"交易"；不要勾选"提现"；必须绑定 IP 162.35.36.135'
+        : '只勾选"读取"和"交易"，不要勾选"提现"；绑定 IP 162.35.36.135'}</p>
       {exchange.fields.map(field => <label key={field.id}>
         {field.label}<input type="password" name={field.id} autoComplete="off" required maxLength={128} disabled={!!busy} />
       </label>)}

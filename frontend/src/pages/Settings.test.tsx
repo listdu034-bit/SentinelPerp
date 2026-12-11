@@ -44,7 +44,7 @@ it("switches protocols, restores defaults, saves and tests a custom model", asyn
     fireEvent.change(screen.getByRole("textbox", { name: "Base URL" }), { target: { value: "https://proxy.example" } });
     fireEvent.click(screen.getByText("恢复默认"));
     expect((screen.getByRole("textbox", { name: "Base URL" }) as HTMLInputElement).value).toBe("https://api.anthropic.com");
-    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-ant-test-secret" } });
+    fireEvent.change(screen.getByPlaceholderText(/输入(?:提供商 API Key| API Key 以修改或测试配置)/), { target: { value: "sk-ant-test-secret" } });
     fireEvent.click(screen.getByLabelText("手动输入"));
     fireEvent.change(screen.getByRole("textbox", { name: "模型名称" }), { target: { value: "my-claude" } });
     mock.onPost("/api/settings/ai-config").reply(config => {
@@ -55,8 +55,8 @@ it("switches protocols, restores defaults, saves and tests a custom model", asyn
     });
     fireEvent.click(screen.getByRole("button", { name: /保存配置/ }));
     expect(await screen.findByText(/配置已加密保存/)).toBeTruthy();
-    expect((screen.getByLabelText("API Key") as HTMLInputElement).value).toBe("");
-    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-ant-test-secret" } });
+    expect((screen.getByPlaceholderText(/输入(?:提供商 API Key| API Key 以修改或测试配置)/) as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByPlaceholderText(/输入(?:提供商 API Key| API Key 以修改或测试配置)/), { target: { value: "sk-ant-test-secret" } });
     mock.onPost("/api/settings/ai-config/test").reply(200, { message: "模拟连接成功" });
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     expect(await screen.findByText("模拟连接成功")).toBeTruthy();
@@ -71,7 +71,7 @@ it("switches protocols, restores defaults, saves and tests a custom model", asyn
 });
 it("shows fallback model warning and keeps manual input available", async () => {
     await start();
-    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-test-secret" } });
+    fireEvent.change(screen.getByPlaceholderText(/输入(?:提供商 API Key| API Key 以修改或测试配置)/), { target: { value: "sk-test-secret" } });
     mock.onPost("/api/settings/ai-config/models").reply(200, { models: ["fallback-model"], source: "fallback", warning: "模型服务暂不可用，已降级" });
     fireEvent.click(screen.getByRole("button", { name: /获取模型列表/ }));
     expect(await screen.findByText("模型服务暂不可用，已降级")).toBeTruthy();
@@ -89,7 +89,7 @@ it("offers DeepSeek defaults and models, saves its provider and explains embeddi
     expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeTruthy();
     expect(await screen.findByRole("option", { name: "deepseek-flash" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("combobox", { name: "模型名称" }), { key: "Escape", keyCode: 27 });
-    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "test-only-not-a-real-key" } });
+    fireEvent.change(screen.getByPlaceholderText(/输入(?:提供商 API Key| API Key 以修改或测试配置)/), { target: { value: "test-only-not-a-real-key" } });
     mock.onPost("/api/settings/ai-config").reply(config => {
         const body = JSON.parse(config.data);
         expect(body).toEqual({ provider: "deepseek", api_key: "test-only-not-a-real-key", base_url: "https://api.deepseek.com/v1", model: "deepseek-v4-pro" });
@@ -99,7 +99,7 @@ it("offers DeepSeek defaults and models, saves its provider and explains embeddi
     expect(await screen.findByText(/配置已加密保存/)).toBeTruthy();
     expect(await screen.findByText("DeepSeek 支持特征分析；它不提供 Embedding，机会扫描和相似案例暂不可用。")).toBeTruthy();
     expect(screen.getByText("当前提供商").closest("tr")!.textContent).toContain("DeepSeek");
-    expect((screen.getByLabelText("API Key") as HTMLInputElement).value).toBe("");
+    expect((screen.getByPlaceholderText(/输入(?:提供商 API Key| API Key 以修改或测试配置)/) as HTMLInputElement).value).toBe("");
 });
 it("restores saved DeepSeek settings with its common models and status label", async () => {
     await start({ configured: true, ai_enabled: true, provider: "deepseek", model: "deepseek-flash", base_url: "https://api.deepseek.com/v1", masked_api_key: "••••fake", embeddings_enabled: false });
@@ -117,8 +117,7 @@ it('validates demo credentials, displays the API error and shows only the masked
     const okx = within(await exchange.findByRole('region', { name: 'OKX' }));
     const demo = within(okx.getByRole('region', { name: '模拟盘' }));
     const live = within(okx.getByRole('region', { name: '实盘' }));
-    expect(live.getByText('后续步骤开放')).toBeTruthy();
-    expect(live.queryByRole('button')).toBeNull();
+    expect(live.getByText('实盘手动交易需要在账户页开启并逐笔确认')).toBeTruthy();
     for (const [label, value] of [['API Key', 'fixture-demo'], ['Secret Key', 'fixture-secret'], ['Passphrase', 'fixture-passphrase']]) {
         const input = await demo.findByLabelText(label);
         expect(input.getAttribute('type')).toBe('password');
@@ -147,7 +146,8 @@ it('requires confirmation before deleting the saved demo key', async () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
     expect(mock.history.delete).toHaveLength(0);
     fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
-    expect(await screen.findByRole('button', { name: '验证并保存' })).toBeTruthy();
+    const demo = within(screen.getByRole('region', { name: '模拟盘' }));
+    expect(await demo.findByRole('button', { name: '验证并保存' })).toBeTruthy();
     expect(mock.history.delete).toHaveLength(1);
 });
 
@@ -197,11 +197,52 @@ it('builds the form from the selected exchange credential fields', async () => {
     await start(undefined, exchanges);
     const bybit = within(await screen.findByRole('region', { name: 'Bybit' }));
     expect(bybit.queryByLabelText('API Key')).toBeNull();
-    fireEvent.change(bybit.getByLabelText('Connection Token'), { target: { value: 'test-token' } });
+    const demo = within(bybit.getByRole('region', { name: '模拟盘' }));
+    fireEvent.change(demo.getByLabelText('Connection Token'), { target: { value: 'test-token' } });
     mock.onPut('/api/exchanges/bybit/keys/demo').reply(config => {
         expect(JSON.parse(config.data)).toEqual({ token: 'test-token' });
         return [200, { ...savedKey, masked_api_key: '••••oken' }];
     });
-    fireEvent.click(bybit.getByRole('button', { name: '验证并保存' }));
+    fireEvent.click(demo.getByRole('button', { name: '验证并保存' }));
     expect(await bybit.findByText('••••oken')).toBeTruthy();
+});
+
+it('shows live key rejections, saves a masked key and keeps all bot controls out of the live slot', async () => {
+    await start();
+    const live = within(await screen.findByRole('region', { name: '实盘' }));
+    expect(live.getByText(/查看账户只需勾选"读取"/)).toBeTruthy();
+    expect(live.queryByRole('switch')).toBeNull();
+    for (const label of ['API Key', 'Secret Key', 'Passphrase']) {
+        fireEvent.change(live.getByLabelText(label), { target: { value: `fixture-${label}` } });
+    }
+    const endpoint = '/api/exchanges/okx/keys/live';
+    for (const message of [
+        '这个密钥带提现权限，不能保存。',
+        '实盘密钥必须绑定服务器 IP 162.35.36.135，请在 OKX 绑定后重试。',
+        '读不到这个密钥的权限，无法确认安全，未保存。',
+    ]) {
+        mock.onPut(endpoint).replyOnce(400, { error: { message } });
+        fireEvent.click(live.getByRole('button', { name: '验证并保存' }));
+        expect((await live.findByRole('alert')).textContent).toBe(message);
+    }
+    mock.onPut(endpoint).reply(config => {
+        expect(JSON.parse(config.data)).toEqual({
+            api_key: 'fixture-API Key', secret_key: 'fixture-Secret Key', passphrase: 'fixture-Passphrase',
+        });
+        return [200, { ...savedKey, masked_api_key: '••••live', perm: 'read_only,trade', ip_bound: true }];
+    });
+    fireEvent.click(live.getByRole('button', { name: '验证并保存' }));
+    expect(await live.findByText('••••live')).toBeTruthy();
+    expect(live.getByText('读取')).toBeTruthy();
+    expect(live.getByText('交易')).toBeTruthy();
+    expect(live.getByText('交易权限仅用于你确认的手动操作')).toBeTruthy();
+    expect(live.queryByRole('switch')).toBeNull();
+    expect(live.queryByLabelText('Secret Key')).toBeNull();
+    mock.onDelete(endpoint).reply(204);
+    fireEvent.click(live.getByRole('button', { name: '删除' }));
+    expect(await screen.findByText('删除实盘密钥？')).toBeTruthy();
+    expect(mock.history.delete).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    expect(await live.findByRole('button', { name: '验证并保存' })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: '模拟盘' })).getByText('••••demo')).toBeTruthy();
 });

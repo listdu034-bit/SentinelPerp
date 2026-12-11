@@ -30,7 +30,7 @@ const okxAccount = {
       avg_px: 3554.00, mark_px: 3580.50, upl: -47.76, upl_ratio: -0.0299,
       lever: 4, liq_px: 4397.62, margin_mode: 'isolated' },
   ],
-  orders: [{ inst_id: 'SOL-USDT-SWAP', side: 'buy', pos_side: 'long', ord_type: 'limit',
+  orders: [{ inst_id: 'SOL-USDT-SWAP', ord_id: '17833', entry: true, side: 'buy', pos_side: 'long', ord_type: 'limit',
     px: 168.80, sz: 6, filled: 0, state: 'live', created_at: accountTime - 600000 }],
   fills: [
     { inst_id: 'BTC-USDT-SWAP', side: 'buy', pos_side: 'long', px: 96001.20, sz: 12,
@@ -76,8 +76,10 @@ function exchangeFixture(connected) {
   const status = { demo: emptyOkxSlot, live: emptyOkxSlot };
   const demo = connected ? { configured: true, masked_api_key: '••••7f2a', perm: 'read,trade',
     ip_bound: false, label: 'CI 模拟盘', saved_at: new Date(accountTime - 86400000).toISOString() } : emptyOkxSlot;
+  const live = connected ? { ...demo, masked_api_key: '••••8d3b', perm: 'read_only,trade',
+    ip_bound: true, label: 'CI 实盘' } : emptyOkxSlot;
   return [
-    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { ...status, demo } },
+    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { demo, live } },
     { id: 'binance', name: 'Binance', supported: false, envs, fields: apiFields, status },
     { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status },
     { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status },
@@ -674,8 +676,40 @@ try {
         if (path === '/api/analysis') return reply([]);
         if (path === '/api/settings/ai-config/status') return reply({configured:true,ai_enabled:true,provider:'deepseek',model:'deepseek-v4-pro',base_url:'https://api.deepseek.com/v1',masked_api_key:'••••demo',embeddings_enabled:false});
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
-        if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'demo') {
-          return reply(okxAccount);
+        if (path === '/api/exchanges/okx/account' && request.method() === 'GET') {
+          return reply(url.searchParams.get('env') === 'live'
+            ? { ...okxAccount, env: 'live', balance: { total_eq: 12345.67, avail_usdt: 8654.32, upl: -38.42 } }
+            : okxAccount);
+        }
+        if (path === '/api/exchanges/okx/contracts' && request.method() === 'GET') {
+          const env = url.searchParams.get('env');
+          const missing = env === 'live' ? ['ADA-USDT-SWAP', 'XRP-USDT-SWAP'] : ['ADA-USDT-SWAP'];
+          return reply({ env, fetched_at: profile.now, tracked: 287, tradable: 287 - missing.length, missing });
+        }
+        if (path.startsWith('/api/exchanges/okx/manual/')) {
+          const env = url.searchParams.get('env');
+          const resource = path.split('/').at(-1);
+          if (resource === 'settings' && request.method() === 'GET') return reply({
+            enabled: true, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
+          });
+          if (resource === 'tpsl' && request.method() === 'GET') return reply(env === 'live' ? [
+            { algo_id: '18451', symbol: 'SOL-USDT-SWAP', side: 'long', sl_px: '158.4', tp_px: '183.4' },
+          ] : []);
+          if (resource === 'actions' && request.method() === 'GET') return reply(env === 'live' ? [
+            { id: 'fixture-unknown', action: 'amend', symbol: 'SOL-USDT-SWAP', status: 'unknown',
+              ord_id: '17833', error: '结果未确认，请在 OKX 核对', created_at: profile.now },
+          ] : []);
+          if (resource === 'contract' && request.method() === 'GET') return reply({
+            symbol: 'SOL-USDT-SWAP', last: '168.8', tick: '0.01', lot: '0.01', min_size: '0.01',
+            min_notional_usdt: '1.688', ct_val: '1', max_leverage: 5, tradable: true,
+          });
+          if (resource === 'preview' && request.method() === 'POST' && env === 'live') return reply({
+            id: 'fixture-preview', expires_at: new Date(accountTime + 60000).toISOString(),
+            summary: { symbol: 'SOL-USDT-SWAP', side: 'long', size: '0.1', notional_usdt: '16.88',
+              price: '168.8', est_fee_usdt: '0.01688', margin_usdt: '16.88', leverage: 1,
+              sl_px: '160.36', tp_px: '185.68', sl_distance_pct: '5', tp_distance_pct: '10',
+              est_loss_usdt: '0.844', est_profit_usdt: '1.688', warnings: ['手续费按 0.1% 估算，实际成交价和费用可能变化'] },
+          });
         }
         if (path === '/api/exchanges/okx/bot' && request.method() === 'GET') return reply(botStatus);
         if (path === '/api/exchanges/okx/bot/trades' && request.method() === 'GET') return reply(botHistory);
@@ -1174,6 +1208,50 @@ try {
         const accountShot = `${screenshotDir}/account-${width}.png`;
         await page.screenshot({ path: accountShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'account', width, scenario: 'demo', screenshot: accountShot });
+
+        evidence.stage = 'account-live';
+        await page.getByRole('radiogroup', { name: '交易环境' }).getByText('实盘', { exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get('env') === 'live');
+        await page.getByText('12,345.67', { exact: true }).waitFor();
+        const coverage = page.getByText('可交易合约 285 / 287，缺 2 个', { exact: true });
+        await coverage.click();
+        await page.getByText('ADA', { exact: true }).waitFor();
+        const liveOrders = page.getByRole('region', { name: '挂单', exact: true });
+        await liveOrders.getByRole('button', { name: '改单' }).waitFor();
+        await liveOrders.getByRole('button', { name: '撤单' }).waitFor();
+        const livePositions = page.getByRole('region', { name: '持仓', exact: true });
+        await livePositions.getByText('全仓，请在 OKX 操作').waitFor();
+        await livePositions.getByRole('button', { name: '平仓' }).waitFor();
+        await page.getByRole('region', { name: '止盈止损单' }).getByText('158.4').waitFor();
+        await page.getByRole('region', { name: '操作记录' }).getByText('结果未确认，请在 OKX 核对').waitFor();
+        if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Live account shows demo trade history');
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
+        const liveShot = `${screenshotDir}/account-live-${width}.png`;
+        await page.screenshot({ path: liveShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'account', width, scenario: 'live', screenshot: liveShot });
+
+        evidence.stage = 'account-live-order';
+        await page.getByRole('region', { name: '手动交易' }).getByRole('button', { name: '下单', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: '下单' });
+        await dialog.getByLabel('合约搜索').fill('SOL');
+        await dialog.getByRole('button', { name: '查找合约' }).click();
+        await dialog.getByText(/最新价 168.8/).waitFor();
+        await dialog.getByLabel('金额 USDT').fill('17');
+        await paint(page);
+        if (await dialog.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error('Manual order dialog horizontal overflow');
+        const orderShot = `${screenshotDir}/account-live-order-${width}.png`;
+        await page.screenshot({ path: orderShot, animations: 'disabled' });
+        manifest.push({ page: 'account', width, scenario: 'live-order', screenshot: orderShot });
+        await dialog.getByRole('button', { name: '预览下单' }).click();
+        await dialog.getByRole('button', { name: '确认实盘下单' }).waitFor();
+        await dialog.getByText('实盘 · 真实资金', { exact: true }).waitFor();
+        await dialog.getByText(/止损时约亏/).waitFor();
+        await paint(page);
+        const confirmShot = `${screenshotDir}/account-live-confirm-${width}.png`;
+        await page.screenshot({ path: confirmShot, animations: 'disabled' });
+        manifest.push({ page: 'account', width, scenario: 'live-confirm', screenshot: confirmShot });
+
       }
       if (width === 1440) {
         evidence.stage = 'account-empty';
@@ -1195,6 +1273,9 @@ try {
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
         await exchanges.getByRole('region', { name: 'OKX' }).getByText(/未绑定 IP/).waitFor();
         await exchanges.getByRole('switch', { name: '自动交易', checked: true }).waitFor();
+        const liveSlot = exchanges.getByRole('region', { name: '实盘' });
+        await liveSlot.getByText('••••8d3b', { exact: true }).waitFor();
+        await liveSlot.getByText('交易权限仅用于你确认的手动操作', { exact: true }).waitFor();
         for (const name of ['Binance', 'Bybit', 'Bitget']) {
           await exchanges.getByRole('region', { name }).getByText('暂未支持').waitFor();
         }

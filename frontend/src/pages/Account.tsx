@@ -4,9 +4,12 @@ import { isAxiosError } from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
+import ManualTrading, { type ManualDraft } from '../components/ManualTrading';
+import AccountRows, { type Column } from '../components/AccountRows';
+import { selectSignalOrderEnv } from '../signal/manualTrading';
 import { useContainerWidth } from '../signal/layout';
 import {
-  envLabel, exchangeAccountQuery, exchangePath, useExchanges,
+  envLabel, exchangeAccountQuery, exchangePath, useExchangeContracts, useExchanges,
   type ExchangeAccount, type ExchangeFill, type ExchangeOrder, type ExchangePosition,
 } from '../signal/exchanges';
 import { signedAmount, useBotHistory, type BotTrade, type OutcomeSummary, type TradeOutcome } from '../signal/trading';
@@ -36,8 +39,6 @@ function direction(value: string | null) {
   if (value === 'short' || value === 'sell') return <span className="sg-tag sg-down">{value === 'short' ? '空' : '卖'}</span>;
   return value ?? '—';
 }
-
-type Column<T> = { label: string; render: (row: T) => ReactNode };
 
 const positionColumns: Column<ExchangePosition>[] = [
   { label: '合约', render: row => row.inst_id },
@@ -75,36 +76,6 @@ const fillColumns: Column<ExchangeFill>[] = [
   { label: '成交时间', render: row => row.ts == null ? '—' : dateTime.format(row.ts) },
 ];
 
-function AccountRows<T>({ title, empty, rows, columns, cards, children }: {
-  title: string;
-  empty: string;
-  rows: T[];
-  columns: Column<T>[];
-  cards: boolean;
-  children?: ReactNode;
-}) {
-  return <section className="sg-panel account-section" aria-label={title}>
-    <h2>{title}</h2>
-    {children}
-    {rows.length === 0 ? <p className="account-table-empty">{empty}</p> : cards ? (
-      <ul className="account-cards">
-        {rows.map((row, index) => <li className="account-card" key={index}>
-          <h3>{columns[0].render(row) ?? '—'}</h3>
-          <dl>{columns.slice(1).map(column => <div key={column.label}>
-            <dt>{column.label}</dt><dd>{column.render(row) ?? '—'}</dd>
-          </div>)}</dl>
-        </li>)}
-      </ul>
-    ) : (
-      <div className="account-table-wrap"><table className="account-table" aria-label={title}>
-        <thead><tr>{columns.map(column => <th key={column.label} scope="col">{column.label}</th>)}</tr></thead>
-        <tbody>{rows.map((row, index) => <tr key={index}>
-          {columns.map(column => <td key={column.label}>{column.render(row) ?? '—'}</td>)}
-        </tr>)}</tbody>
-      </table></div>
-    )}
-  </section>;
-}
 
 const tradeReasons: Record<string, string> = {
   tp: '止盈', sl: '止损', time: '到期', manual: '手动', liquidation: '强平', unknown: '未知',
@@ -212,18 +183,70 @@ function DemoTradeHistory({ cards }: { cards: boolean }) {
   </div>;
 }
 
+function AccountHoldings({ account, cards, open }: {
+  account: ExchangeAccount; cards: boolean; open?: (draft: ManualDraft) => void;
+}) {
+  const positions: Column<ExchangePosition>[] = open ? [...positionColumns, {
+    label: '操作',
+    render: row => {
+      const { inst_id: symbol, side } = row;
+      if (!symbol?.endsWith('-USDT-SWAP') || (side !== 'long' && side !== 'short') || !row.size) return '—';
+      if (row.margin_mode === 'cross') return <span className="sg-muted">全仓，请在 OKX 操作</span>;
+      if (row.margin_mode !== 'isolated') return '—';
+      return <button type="button" className="sg-button" onClick={() => open({ action: 'close', symbol, side })}>平仓</button>;
+    },
+  }] : positionColumns;
+  const orders: Column<ExchangeOrder>[] = open ? [...orderColumns, {
+    label: '操作',
+    render: row => {
+      if (!row.ord_id || !row.entry) return '—';
+      const target = { ordId: row.ord_id, symbol: row.inst_id ?? undefined,
+        side: row.side === 'buy' ? 'long' as const : 'short' as const, px: row.px, size: row.sz };
+      return <div className="manual-buttons">
+        {row.ord_type === 'limit' || row.ord_type === 'post_only'
+          ? <button type="button" className="sg-button" onClick={() => open({ action: 'amend', ...target })}>改单</button>
+          : null}
+        <button type="button" className="sg-button" onClick={() => open({ action: 'cancel', ...target })}>撤单</button>
+      </div>;
+    },
+  }] : orderColumns;
+  return <>
+    <AccountRows title="持仓" empty="暂无持仓" rows={account.positions} columns={positions} cards={cards} />
+    <AccountRows title="挂单" empty="暂无挂单" rows={account.orders} columns={orders} cards={cards} />
+    <AccountRows title="近 7 天成交" empty="近 7 天暂无成交" rows={account.fills} columns={fillColumns} cards={cards} />
+  </>;
+}
+
+function ContractCoverage({ exchange, env }: { exchange: string; env: string }) {
+  const { data } = useExchangeContracts(exchange, env);
+  if (data?.env !== env) return null;
+  const summary = `可交易合约 ${data.tradable} / ${data.tracked}，缺 ${data.missing.length} 个`;
+  return <div className="account-contracts">
+    {data.missing.length ? <details>
+      <summary>{summary}</summary>
+      <ul>{data.missing.map(symbol => <li key={symbol}>{symbol.replace(/-USDT-SWAP$/, '')}</li>)}</ul>
+    </details> : <p>{summary}</p>}
+    <small className="sg-muted">按 OKX 返回的列表，个别合约下单时仍可能被限制</small>
+  </div>;
+}
+
+function environmentTag(env: string) {
+  return env === 'live' ? 'sg-tag sg-tag-danger' : 'sg-tag sg-tag-warning';
+}
+
 export default function Account() {
   const { containerRef, width } = useContainerWidth();
   const cards = width != null && width < 760;
   const [params, setParams] = useSearchParams();
   const exchanges = useExchanges();
   const connected = (exchanges.data ?? []).flatMap(exchange => {
-    const envs = exchange.envs.filter(env => env !== 'live' && exchange.status[env]?.configured);
+    const envs = exchange.envs.filter(env => exchange.status[env]?.configured);
     return exchange.supported && envs.length ? [{ id: exchange.id, name: exchange.name, envs }] : [];
   });
   const selected = connected.find(exchange => exchange.id === params.get('exchange')) ?? connected[0];
   const requestedEnv = params.get('env');
-  const selectedEnv = selected?.envs.find(env => env === requestedEnv) ?? selected?.envs[0] ?? '';
+  const selectedEnv = selected?.envs.find(env => env === requestedEnv)
+    ?? selected?.envs.find(env => env === 'demo') ?? selected?.envs[0] ?? '';
   const selectedId = selected?.id ?? '';
 
   useEffect(() => {
@@ -231,8 +254,12 @@ export default function Account() {
     const next = new URLSearchParams(params);
     next.set('exchange', selectedId);
     next.set('env', selectedEnv);
+    if (requestedEnv && requestedEnv !== selectedEnv) {
+      next.delete('order');
+      next.delete('side');
+    }
     setParams(next, { replace: true });
-  }, [params, selectedId, selectedEnv, setParams]);
+  }, [params, requestedEnv, selectedId, selectedEnv, setParams]);
 
   const { data, error, isPending } = useQuery({
     queryKey: exchangeAccountQuery(selectedId, selectedEnv),
@@ -240,6 +267,7 @@ export default function Account() {
       signal, params: { env: selectedEnv },
     })).data,
     enabled: !!selected,
+    placeholderData: undefined,
     refetchInterval: 30000,
     refetchIntervalInBackground: false,
     retry: false,
@@ -247,6 +275,17 @@ export default function Account() {
   const missingAccount = isAxiosError(error) && error.response?.status === 404;
   const notConfigured = (exchanges.data && !selected) || missingAccount;
   const account = selected && !missingAccount ? data : undefined;
+  const symbol = params.get('order');
+  const side = params.get('side');
+  const initial: ManualDraft | undefined = requestedEnv === selectedEnv && symbol
+    && /^[A-Z0-9]+-USDT-SWAP$/.test(symbol) && symbol.length <= 80
+    ? { action: 'place', symbol, side: side === 'short' ? 'short' : 'long' } : undefined;
+  function clearInitial() {
+    const next = new URLSearchParams(params);
+    next.delete('order');
+    next.delete('side');
+    setParams(next, { replace: true });
+  }
   return <div className="sg sg-page account-page" ref={containerRef}>
     <header className="sg-title-row">
       <div className="account-heading">
@@ -262,7 +301,16 @@ export default function Account() {
             <span>{exchange.name}</span>
           </label>)}
         </div> : selected && <span className="sg-tag">{selected.name}</span>}
-        {selected && <span className="sg-tag sg-tag-warning">{envLabel(selectedEnv)}</span>}
+        {selected && (selected.envs.length > 1 ? <div className="account-switcher account-env-switcher" role="radiogroup" aria-label="交易环境">
+          {selected.envs.map(env => <label key={env}>
+            <input className="sg-sr-only" type="radio" name="account-env" checked={env === selectedEnv} onChange={() => {
+              const next = new URLSearchParams(params);
+              next.set('env', env);
+              setParams(next);
+            }} />
+            <span className={environmentTag(env)}>{envLabel(env)}</span>
+          </label>)}
+        </div> : <span className={environmentTag(selectedEnv)}>{envLabel(selectedEnv)}</span>)}
       </div>
       {account && <time className="sg-muted sg-number" dateTime={account.fetched_at}>更新于 {clock.format(new Date(account.fetched_at))}</time>}
     </header>
@@ -282,10 +330,13 @@ export default function Account() {
         <div><dt>可用 USDT</dt><dd>{numberText(account.balance.avail_usdt, money)}</dd></div>
         <div><dt>未实现盈亏 <span>USD</span></dt><dd>{signed(account.balance.upl)}</dd></div>
       </dl>
-      <AccountRows title="持仓" empty="暂无持仓" rows={account.positions} columns={positionColumns} cards={cards} />
-      <AccountRows title="挂单" empty="暂无挂单" rows={account.orders} columns={orderColumns} cards={cards} />
-      <AccountRows title="近 7 天成交" empty="近 7 天暂无成交" rows={account.fills} columns={fillColumns} cards={cards} />
+      <ContractCoverage exchange={selectedId} env={selectedEnv} />
     </>}
+    {selectedId === 'okx' && !missingAccount
+      ? <ManualTrading key={selectedEnv} env={selectedEnv} cards={cards} canOrder={!!account && !error} initial={initial} clearInitial={clearInitial}>
+        {open => account && <AccountHoldings account={account} cards={cards} open={open} />}
+      </ManualTrading>
+      : account && <AccountHoldings account={account} cards={cards} />}
     {selectedId === 'okx' && selectedEnv === 'demo' && <DemoTradeHistory cards={cards} />}
   </div>;
 }

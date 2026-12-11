@@ -2,11 +2,13 @@
 
 import asyncio
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from time import monotonic
 from typing import Annotated
+from uuid import UUID
 
+from asyncpg import LockNotAvailableError, PostgresError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -34,9 +36,29 @@ from backend.trading.executor import (
     day_start,
     matches_position,
 )
+from backend.trading.manual import ManualTrading
+from backend.trading.manual_models import (
+    Action,
+    Env,
+    ManualModel,
+    ManualSettings,
+    Symbol,
+)
+from backend.trading.manual_orders import ManualRejected
 
 router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
-_LIVE_DISABLED = "实盘密钥在后续步骤开放"
+# Consensus scans use feature_hourly. Use a recent window so a late hourly
+# feature row doesn't drop a tracked contract from the comparison.
+_TRACKED_CONTRACTS = """
+    SELECT DISTINCT f.symbol
+    FROM feature_hourly f
+    WHERE f.hour >= $1 AND f.hour < $2
+      AND NOT EXISTS (
+          SELECT 1 FROM collection_modes m
+          WHERE m.symbol = f.symbol AND m.mode IN ('reference', 'candles_only')
+            AND m.valid_from <= $2 AND (m.valid_to IS NULL OR $2 < m.valid_to)
+      )
+"""
 _EMPTY_STATUS = {
     "configured": False,
     "masked_api_key": None,
@@ -50,7 +72,15 @@ _EMPTY_STATUS = {
 class _AccountCache:
     def __init__(self):
         self.locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.contract_locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(
+            asyncio.Lock
+        )
         self.entries: dict[tuple[str, str], tuple[float, dict]] = {}
+        self.contracts: dict[tuple[str, str], tuple[float, dict]] = {}
+
+    def invalidate(self, slot: tuple[str, str]):
+        self.entries.pop(slot, None)
+        self.contracts.pop(slot, None)
 
 
 def _cache(request: Request) -> _AccountCache:
@@ -110,8 +140,6 @@ async def list_exchanges(request: Request, response: Response):
 @router.put("/{exchange}/keys/{env}")
 async def save_keys(exchange: str, env: str, request: Request, response: Response):
     adapter = _connection(exchange, env)
-    if env == "live":
-        raise HTTPException(403, _LIVE_DISABLED)
     try:
         keys = credentials_json.validate_json(await request.body())
     except ValidationError:
@@ -131,6 +159,13 @@ async def save_keys(exchange: str, env: str, request: Request, response: Respons
         raise HTTPException(
             400, "这个密钥带提现权限，不能保存。请重新创建只有读取和交易权限的密钥。"
         )
+    if env == "live":
+        if not perm:
+            raise HTTPException(400, "读不到这个密钥的权限，无法确认安全，未保存。")
+        if not config["ip"]:
+            raise HTTPException(
+                400, "实盘密钥必须绑定服务器 IP 162.35.36.135，请在 OKX 绑定后重试。"
+            )
     record = SavedExchangeKeys(
         keys=keys,
         perm=perm,
@@ -141,9 +176,9 @@ async def save_keys(exchange: str, env: str, request: Request, response: Respons
     )
     cache = _cache(request)
     slot = (exchange, env)
-    async with cache.locks[slot]:
+    async with cache.locks[slot], cache.contract_locks[slot]:
         _store(request).save(exchange, env, record)
-        cache.entries.pop(slot, None)
+        cache.invalidate(slot)
     response.headers["Cache-Control"] = "no-store"
     return record.status(adapter.fields[0].id)
 
@@ -153,9 +188,9 @@ async def delete_keys(exchange: str, env: str, request: Request):
     _connection(exchange, env)
     cache = _cache(request)
     slot = (exchange, env)
-    async with cache.locks[slot]:
+    async with cache.locks[slot], cache.contract_locks[slot]:
         _store(request).delete(exchange, env)
-        cache.entries.pop(slot, None)
+        cache.invalidate(slot)
     return Response(status_code=204)
 
 
@@ -196,8 +231,6 @@ async def account(
     exchange: str, request: Request, response: Response, env: str = "demo"
 ):
     adapter = _connection(exchange, env)
-    if env == "live":
-        raise HTTPException(403, _LIVE_DISABLED)
     cache = _cache(request)
     slot = (exchange, env)
     async with cache.locks[slot]:
@@ -207,14 +240,68 @@ async def account(
             return cached[1]
         record = _store(request).load(exchange, env)
         if record is None:
-            detail = "还没有保存模拟盘密钥" if env == "demo" else "还没有保存密钥"
-            return JSONResponse(
-                {"detail": detail},
-                status_code=404,
-                headers={"Cache-Control": "no-store"},
-            )
+            return _missing_keys(env)
         data = await _read_account(_client(request, adapter, record.keys, env), env)
         cache.entries[slot] = (monotonic() + 10, data)
+        return data
+
+
+def _missing_keys(env: str):
+    label = {"demo": "模拟盘", "live": "实盘"}.get(env, "")
+    return JSONResponse(
+        {"detail": f"还没有保存{label}密钥"},
+        status_code=404,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/{exchange}/contracts")
+async def contracts(
+    exchange: str, request: Request, response: Response, env: str = "demo"
+):
+    adapter = _connection(exchange, env)
+    cache = _cache(request)
+    slot = (exchange, env)
+    async with cache.contract_locks[slot]:
+        response.headers["Cache-Control"] = "no-store"
+        cached = cache.contracts.get(slot)
+        if cached and monotonic() < cached[0]:
+            return cached[1]
+        record = _store(request).load(exchange, env)
+        if record is None:
+            return _missing_keys(env)
+        try:
+            client = _client(request, adapter, record.keys, env)
+            instruments = await client.account_instruments()
+        except (ExchangeError, ExchangeUnavailable) as exc:
+            raise HTTPException(502, f"可交易合约读取失败：{exc}") from None
+
+        now = datetime.now(UTC)
+        pool = request.app.state.database.pool
+        if pool is None:
+            raise HTTPException(502, "暂时读不到已追踪的合约")
+        try:
+            async with pool.acquire(timeout=2) as db:
+                symbols = await db.fetch(
+                    _TRACKED_CONTRACTS, now - timedelta(days=1), now, timeout=2
+                )
+        except (PostgresError, TimeoutError):
+            raise HTTPException(502, "暂时读不到已追踪的合约") from None
+        tracked = {row["symbol"] for row in symbols}
+        available = {
+            row["instId"]
+            for row in instruments
+            if row.get("state") == "live" and isinstance(row.get("instId"), str)
+        }
+        missing = sorted(tracked - available)
+        data = {
+            "env": env,
+            "fetched_at": datetime.now(UTC).isoformat(),
+            "tracked": len(tracked),
+            "tradable": len(tracked) - len(missing),
+            "missing": missing,
+        }
+        cache.contracts[slot] = (monotonic() + 3600, data)
         return data
 
 
@@ -376,3 +463,85 @@ async def bot_trades(
         block = dict(row)
         totals[block.pop("comparison")] = block
     return {"trades": [dict(row) for row in rows], "summary": totals}
+
+
+async def _manual_service(
+    exchange: str, env: Env, db: DB, request: Request, response: Response
+):
+    _connection(exchange, env)
+    if exchange != "okx":
+        raise HTTPException(400, "暂未支持此交易所的手动交易")
+    response.headers["Cache-Control"] = "no-store"
+
+    async def invalidate_account():
+        cache = _cache(request)
+        slot = (exchange, env)
+        async with cache.locks[slot]:
+            cache.entries.pop(slot, None)
+
+    return ManualTrading(db, request.app.state.settings, env, invalidate_account)
+
+
+ManualService = Annotated[ManualTrading, Depends(_manual_service)]
+
+
+async def _manual_call(operation):
+    try:
+        return await operation
+    except (TimeoutError, LockNotAvailableError):
+        raise HTTPException(409, "上一笔操作还在处理，请稍后查看记录") from None
+    except ManualRejected as exc:
+        raise HTTPException(400, str(exc)) from None
+    except ExchangeError as exc:
+        raise HTTPException(400 if exc.auth_error else 502, str(exc)) from None
+    except ExchangeUnavailable as exc:
+        raise HTTPException(502, str(exc)) from None
+
+
+class ManualConfirmation(ManualModel):
+    id: UUID
+
+
+@router.get("/{exchange}/manual/settings")
+async def manual_settings(service: ManualService):
+    return await service.read_settings()
+
+
+@router.put("/{exchange}/manual/settings")
+async def update_manual_settings(service: ManualService, settings: ManualSettings):
+    return await _manual_call(service.save_settings(settings))
+
+
+@router.post("/{exchange}/manual/stop")
+async def manual_stop(service: ManualService):
+    return await _manual_call(service.stop())
+
+
+@router.get("/{exchange}/manual/contract")
+async def manual_contract(service: ManualService, symbol: Annotated[Symbol, Query()]):
+    return await _manual_call(service.contract(symbol))
+
+
+@router.post("/{exchange}/manual/preview")
+async def manual_preview(service: ManualService, action: Action):
+    return await _manual_call(service.preview(action))
+
+
+@router.post("/{exchange}/manual/confirm")
+async def manual_confirm(service: ManualService, confirmation: ManualConfirmation):
+    result = await _manual_call(service.confirm(confirmation.id))
+    if result is None:
+        raise HTTPException(404, "找不到此交易环境的订单预览")
+    return result
+
+
+@router.get("/{exchange}/manual/actions")
+async def manual_actions(
+    service: ManualService, limit: Annotated[int, Query(ge=1, le=100)] = 30
+):
+    return await service.actions(limit)
+
+
+@router.get("/{exchange}/manual/tpsl")
+async def manual_tpsl(service: ManualService):
+    return await _manual_call(service.tpsl())

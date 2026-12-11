@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -85,13 +87,28 @@ async def test_write_allowlist_and_live_refusal():
         "/api/v5/trade/close-position",
     }
 
+    requests = []
+
     def unexpected(request):
+        requests.append(request)
         pytest.fail(f"Unexpected OKX request: {request.url.path}")
 
     transport = httpx.MockTransport(unexpected)
     live = OkxClient(
         "https://okx.invalid", OkxKeys(**KEYS), "live", transport=transport
     )
+    symbol = "BTC-USDT-SWAP"
+    for method, args in (
+        (live.set_leverage, (symbol,)),
+        (
+            live.place_order,
+            (symbol, "buy", None, Decimal(1), "fake", Decimal(2), Decimal(1)),
+        ),
+        (live.close_position, (symbol,)),
+    ):
+        with pytest.raises(ValueError, match="restricted to approved endpoints"):
+            await method(*args)
+    assert requests == []
     for path in okx_client.WRITE_ENDPOINTS:
         with pytest.raises(ValueError):
             await live._post(path, {})
@@ -266,12 +283,16 @@ def api(tmp_path, monkeypatch):
 
     def connect(handler):
         def factory(settings, keys, env):
-            return OkxAdapter(
+            client = OkxAdapter(
                 settings.okx_rest_url,
                 OkxKeys(**keys),
                 env,
                 transport=httpx.MockTransport(handler),
             )
+            assert client._write_endpoints == (
+                frozenset() if env == "live" else okx_client.WRITE_ENDPOINTS
+            )
+            return client
 
         monkeypatch.setitem(
             EXCHANGES, "okx", replace(EXCHANGES["okx"], factory=factory)
@@ -289,8 +310,10 @@ def test_key_guards_and_missing_account(api):
         pytest.fail(f"Unexpected mock OKX call: {request.url.path}")
 
     client = api(unexpected)
-    assert client.put(f"{ROOT}/keys/live", json={}).status_code == 403
-    assert client.get(f"{ROOT}/account", params={"env": "live"}).status_code == 403
+    assert client.put(f"{ROOT}/keys/live", json={}).status_code == 422
+    live = client.get(f"{ROOT}/account", params={"env": "live"})
+    assert live.status_code == 404
+    assert live.json() == {"detail": "还没有保存实盘密钥"}
     assert client.put(f"{ROOT}/keys/other", json=KEYS).status_code == 422
     assert client.delete(f"{ROOT}/keys/other").status_code == 422
     assert client.get(f"{ROOT}/account", params={"env": "other"}).status_code == 422
@@ -554,6 +577,7 @@ def test_registered_adapter_uses_same_routes_and_separate_cache(api, monkeypatch
     assert calls == ["demo", "testnet"]
 
 
+@pytest.mark.parametrize("env", ["demo", "live"])
 @pytest.mark.parametrize(
     ("failure", "status", "message"),
     [
@@ -562,9 +586,16 @@ def test_registered_adapter_uses_same_routes_and_separate_cache(api, monkeypatch
         ("network", 502, "无法读取 OKX 响应"),
     ],
 )
-def test_failed_validation_leaves_slot_empty(api, failure, status, message):
+def test_failed_validation_leaves_slot_empty(
+    api, env, failure, status, message, caplog
+):
+    caplog.set_level(logging.DEBUG)
+
     def respond(request):
         assert request.url.path == CONFIG
+        assert request.headers.get("x-simulated-trading") == (
+            "1" if env == "demo" else None
+        )
         if failure == "network":
             raise httpx.ConnectError(KEYS["secret_key"], request=request)
         if failure == "auth":
@@ -572,7 +603,8 @@ def test_failed_validation_leaves_slot_empty(api, failure, status, message):
                 401,
                 json={
                     "code": "50111",
-                    "msg": "Invalid key " + KEYS["api_key"],
+                    "msg": "Invalid key "
+                    + " ".join((*KEYS.values(), request.headers["OK-ACCESS-SIGN"])),
                     "data": [],
                 },
             )
@@ -581,14 +613,18 @@ def test_failed_validation_leaves_slot_empty(api, failure, status, message):
         )
 
     client = api(respond)
-    response = client.put(f"{ROOT}/keys/demo", json=KEYS)
+    response = client.put(f"{ROOT}/keys/{env}", json=KEYS)
     assert response.status_code == status
     assert message in response.json()["error"]["message"]
-    assert all(secret not in response.text for secret in KEYS.values())
-    assert not client.get(EXCHANGES_URL).json()[0]["status"]["demo"]["configured"]
+    assert all(
+        secret not in response.text and secret not in caplog.text
+        for secret in KEYS.values()
+    )
+    assert not client.get(EXCHANGES_URL).json()[0]["status"][env]["configured"]
 
 
-def test_account_mapping_cache_failure_and_delete(api, monkeypatch):
+@pytest.mark.parametrize("env", ["demo", "live"])
+def test_account_mapping_cache_failure_and_delete(api, monkeypatch, env):
     calls = []
     time = 0.0
     fail_positions = False
@@ -600,7 +636,7 @@ def test_account_mapping_cache_failure_and_delete(api, monkeypatch):
                 "acctLv": "2",
                 "posMode": "net_mode",
                 "perm": "read,trade",
-                "ip": "",
+                "ip": "162.35.36.135" if env == "live" else "",
                 "label": "fixture " + KEYS["passphrase"],
             }
         ],
@@ -660,7 +696,9 @@ def test_account_mapping_cache_failure_and_delete(api, monkeypatch):
         path = request.url.path
         calls.append(path)
         assert request.method == "GET"
-        assert request.headers["x-simulated-trading"] == "1"
+        assert request.headers.get("x-simulated-trading") == (
+            "1" if env == "demo" else None
+        )
         if path in {POSITIONS, ORDERS, FILLS}:
             assert request.url.params["instType"] == "SWAP"
         if path == POSITIONS and fail_positions:
@@ -668,19 +706,22 @@ def test_account_mapping_cache_failure_and_delete(api, monkeypatch):
         return httpx.Response(200, json={"code": "0", "data": data[path]})
 
     client = api(respond)
-    saved = client.put(f"{ROOT}/keys/demo", json=KEYS)
+    saved = client.put(f"{ROOT}/keys/{env}", json=KEYS)
     assert saved.status_code == 200, saved.text
     assert saved.json()["masked_api_key"] == "••••1234"
-    assert saved.json()["ip_bound"] is False
+    assert saved.json()["ip_bound"] is (env == "live")
     assert saved.json()["label"] == "fixture ••••"
     status = client.get(EXCHANGES_URL)
-    assert status.json()[0]["status"]["demo"] == saved.json()
-    assert not status.json()[0]["status"]["live"]["configured"]
+    assert status.json()[0]["status"][env] == saved.json()
+    other = "demo" if env == "live" else "live"
+    assert not status.json()[0]["status"][other]["configured"]
     assert calls == [CONFIG]
     calls.clear()
-    response = client.get(f"{ROOT}/account")
+    account_url = f"{ROOT}/account?env={env}"
+    response = client.get(account_url)
     assert response.status_code == 200, response.text
     account = response.json()
+    assert account["env"] == env
     assert account["config"] == {
         "uid_tail": "4321",
         "acct_lv": "2",
@@ -709,18 +750,18 @@ def test_account_mapping_cache_failure_and_delete(api, monkeypatch):
     for result in (saved, status, response):
         assert all(secret not in result.text for secret in KEYS.values())
     time = 9.9
-    assert client.get(f"{ROOT}/account").json() == account
+    assert client.get(account_url).json() == account
     assert sorted(calls) == sorted(data)
     time = 10.0
     fail_positions = True
-    error = client.get(f"{ROOT}/account")
+    error = client.get(account_url)
     assert error.status_code == 502
     assert "持仓读取失败" in error.json()["error"]["message"]
     fail_positions = False
-    assert client.get(f"{ROOT}/account").status_code == 200
-    assert client.delete(f"{ROOT}/keys/demo").status_code == 204
-    assert client.delete(f"{ROOT}/keys/demo").status_code == 204
-    assert client.get(f"{ROOT}/account").status_code == 404
+    assert client.get(account_url).status_code == 200
+    assert client.delete(f"{ROOT}/keys/{env}").status_code == 204
+    assert client.delete(f"{ROOT}/keys/{env}").status_code == 204
+    assert client.get(account_url).status_code == 404
 
 
 async def test_fills_follows_after_cursor_and_caps_at_five_pages(monkeypatch):
@@ -746,3 +787,177 @@ async def test_fills_follows_after_cursor_and_caps_at_five_pages(monkeypatch):
     )
     assert len(await client.fills()) == 500
     assert cursors == [None, "801", "701", "601", "501"]
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        (
+            {"perm": "read_only", "ip": ""},
+            "实盘密钥必须绑定服务器 IP 162.35.36.135，请在 OKX 绑定后重试。",
+        ),
+        ({"ip": "162.35.36.135"}, "读不到这个密钥的权限，无法确认安全，未保存。"),
+        (
+            {"perm": " ", "ip": "162.35.36.135"},
+            "读不到这个密钥的权限，无法确认安全，未保存。",
+        ),
+    ],
+)
+def test_live_key_requires_permissions_and_bound_ip(api, config, message):
+    def respond(request):
+        assert request.url.path == CONFIG
+        assert "x-simulated-trading" not in request.headers
+        return httpx.Response(200, json={"code": "0", "data": [config]})
+
+    client = api(respond)
+    result = client.put(f"{ROOT}/keys/live", json=KEYS)
+    assert result.status_code == 400
+    assert result.json()["error"]["message"] == message
+    assert not client.get(EXCHANGES_URL).json()[0]["status"]["live"]["configured"]
+
+
+def test_contracts_and_account_caches_are_isolated_by_slot(api, monkeypatch):
+    now = 0
+    monkeypatch.setattr(exchange, "monotonic", lambda: now)
+    calls = []
+    fail_contracts = False
+
+    def respond(request):
+        env = "demo" if request.headers.get("x-simulated-trading") == "1" else "live"
+        path = request.url.path
+        calls.append((env, path))
+        assert request.method == "GET"
+        if path == CONFIG:
+            data = [{"perm": "read_only", "ip": "162.35.36.135"}]
+        elif path == BALANCE:
+            data = [{"totalEq": "15" if env == "demo" else "25"}]
+        elif path == "/api/v5/account/instruments":
+            assert request.url.raw_path == b"/api/v5/account/instruments?instType=SWAP"
+            assert request.headers["OK-ACCESS-SIGN"]
+            if fail_contracts:
+                raise httpx.ReadTimeout("timeout", request=request)
+            data = [
+                {"instId": "SOL-USDT-SWAP", "state": "live"},
+                {"instId": "ADA-USDT-SWAP", "state": "suspend"},
+                {"instId": "BTC-USDT-SWAP", "state": "live"},
+            ]
+            if env == "live":
+                data.append({"instId": "XRP-USDT-SWAP", "state": "live"})
+        else:
+            data = []
+        return httpx.Response(200, json={"code": "0", "data": data})
+
+    db = SimpleNamespace(
+        fetch=AsyncMock(
+            return_value=[
+                {"symbol": f"{symbol}-USDT-SWAP"} for symbol in ("XRP", "SOL", "ADA")
+            ]
+        )
+    )
+
+    @asynccontextmanager
+    async def acquire(*, timeout):
+        assert timeout > 0
+        yield db
+
+    client = api(respond)
+    monkeypatch.setattr(
+        client.app.state,
+        "database",
+        SimpleNamespace(pool=SimpleNamespace(acquire=acquire)),
+        raising=False,
+    )
+    endpoint = f"{ROOT}/contracts"
+    assert client.get(endpoint, params={"env": "other"}).status_code == 422
+    for env in ("live", "demo"):
+        assert client.get(endpoint, params={"env": env}).status_code == 404
+    assert calls == []
+
+    def snapshot(env):
+        params = {"env": env}
+        account = client.get(f"{ROOT}/account", params=params)
+        contracts = client.get(endpoint, params=params)
+        assert account.status_code == contracts.status_code == 200
+        assert contracts.headers["Cache-Control"] == "no-store"
+        return account.json(), contracts.json()
+
+    assert client.put(f"{ROOT}/keys/demo", json=KEYS).status_code == 200
+    demo = snapshot("demo")
+    assert demo[0]["balance"]["total_eq"] == 15
+    assert demo[1] == {
+        "env": "demo",
+        "fetched_at": demo[1]["fetched_at"],
+        "tracked": 3,
+        "tradable": 1,
+        "missing": ["ADA-USDT-SWAP", "XRP-USDT-SWAP"],
+    }
+    live_keys = {key: value + "-live" for key, value in KEYS.items()}
+    assert client.put(f"{ROOT}/keys/live", json=live_keys).status_code == 200
+    live = snapshot("live")
+    assert live[0]["balance"]["total_eq"] == 25
+    assert live[1]["missing"] == ["ADA-USDT-SWAP"]
+    assert live[1]["tradable"] == 2
+    assert db.fetch.await_count == 2
+    query, start, end = db.fetch.call_args.args
+    assert "feature_hourly" in query and "candles_only" in query
+    assert (end - start).days == 1
+    assert db.fetch.call_args.kwargs["timeout"] > 0
+
+    calls.clear()
+    assert snapshot("demo") == demo
+    assert snapshot("live") == live
+    assert calls == []
+
+    # Replace demo while live is cached, then verify only demo was refreshed.
+    assert client.put(f"{ROOT}/keys/demo", json=KEYS).status_code == 200
+    calls.clear()
+    snapshot("demo")
+    assert snapshot("live") == live
+    assert db.fetch.await_count == 3
+    assert {env for env, _ in calls} == {"demo"}
+    assert client.delete(f"{ROOT}/keys/live").status_code == 204
+    assert client.get(endpoint, params={"env": "live"}).status_code == 404
+    assert client.get(f"{ROOT}/account", params={"env": "live"}).status_code == 404
+    assert client.get(EXCHANGES_URL).json()[0]["status"]["demo"]["configured"]
+    calls.clear()
+    assert snapshot("demo")[1]["missing"] == demo[1]["missing"]
+    assert calls == []
+
+    time_saved = 3600
+    fail_contracts = True
+    now = time_saved - 1
+    assert client.get(endpoint).status_code == 200
+    now = time_saved
+    error = client.get(endpoint)
+    assert error.status_code == 502
+    assert "可交易合约读取失败" in error.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(("size", "side"), [("2", "long"), ("-2", "short")])
+async def test_net_position_reports_operable_direction(size, side):
+    def respond(request):
+        assert request.url.path == POSITIONS
+        return httpx.Response(
+            200,
+            json={
+                "code": "0",
+                "data": [
+                    {
+                        "instId": "SOL-USDT-SWAP",
+                        "posSide": "net",
+                        "pos": size,
+                        "mgnMode": "isolated",
+                    }
+                ],
+            },
+        )
+
+    client = OkxAdapter(
+        "https://okx.invalid",
+        OkxKeys(**KEYS),
+        "live",
+        transport=httpx.MockTransport(respond),
+    )
+    (position,) = await client.positions()
+    assert position["side"] == side
+    assert position["size"] == 2

@@ -97,7 +97,9 @@ it('lists enabled hits first with new, streak, backfill, and outcome', async () 
   expect(within(rows[0]).getByText('新')).toBeTruthy();
   expect(within(rows[1]).getByText('5 小时')).toBeTruthy();
   const cells = (row: HTMLElement) => within(row).getAllByRole('cell');
-  expect(cells(rows[0])).toHaveLength(7);
+  expect(cells(rows[0])).toHaveLength(8);
+  expect(within(rows[0]).getByRole('link', { name: '下单' }).getAttribute('href'))
+    .toBe('/account?env=demo&order=AAA-USDT-SWAP&side=long');
   expect(within(cells(rows[1])[4]).getByText('实测 累计中 · 4 次')).toBeTruthy();
   expect(within(cells(rows[0])[4]).getByText('历史 涨 30.0% / 跌 10.0%')).toBeTruthy();
   expect(within(cells(rows[0])[1]).getByText('起涨前·找做多')).toBeTruthy();

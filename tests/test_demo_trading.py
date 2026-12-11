@@ -200,3 +200,113 @@ def test_algo_falls_back_when_history_and_entry_ids_differ(actual_side):
     assert _matching_algo(trade, [row], order, stamp) == row
     assert _matching_algo(trade, [row], order, stamp + timedelta(minutes=3)) is None
     assert _matching_algo(trade, [{**row, "slTriggerPx": "0.1"}], order, stamp) is None
+
+
+async def test_demo_trader_cannot_use_a_saved_live_key(tmp_path, monkeypatch):
+    from backend.config.key_store import KeyStore
+    from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
+    from backend.trading import executor
+
+    key_store = KeyStore(tmp_path)
+    store = ExchangeKeyStore(key_store)
+    store.save(
+        "okx",
+        "live",
+        SavedExchangeKeys(
+            keys={
+                "api_key": "fixture-live",
+                "secret_key": "fixture-secret",
+                "passphrase": "fixture-pass",
+            },
+            perm="read_only",
+            ip="162.35.36.135",
+            saved_at=datetime.now(UTC),
+        ),
+    )
+    loads = []
+    original_load = ExchangeKeyStore.load
+
+    def load(self, exchange, env):
+        loads.append((exchange, env))
+        return original_load(self, exchange, env)
+
+    def unexpected(*args):
+        pytest.fail("Demo trader created a client with only live keys saved")
+
+    monkeypatch.setattr(ExchangeKeyStore, "load", load)
+    monkeypatch.setattr(executor, "create_okx_client", unexpected)
+    db = SimpleNamespace(
+        execute=AsyncMock(),
+        fetchrow=AsyncMock(return_value={"enabled": True}),
+        fetch=AsyncMock(return_value=[]),
+        fetchval=AsyncMock(return_value=True),
+    )
+
+    @asynccontextmanager
+    async def acquire():
+        yield db
+
+    trader = executor.DemoTrader(SimpleNamespace(ai_store=lambda: key_store))
+    pool = SimpleNamespace(acquire=acquire)
+    await trader.tick(pool, env="live", hour=datetime.now(UTC))
+    assert loads == []
+    await trader.tick(pool, hour=datetime.now(UTC))
+    assert loads == [("okx", "demo")]
+    assert trader.credentials is None
+
+
+async def test_demo_bot_reconciles_ambiguous_placement_without_retry(monkeypatch):
+    from backend.trading import executor
+
+    stamp = datetime.now(UTC)
+    symbol = "SOL-USDT-SWAP"
+    client = SimpleNamespace(
+        instruments=AsyncMock(
+            return_value=[
+                {
+                    "instId": symbol,
+                    "state": "live",
+                    "ctVal": "1",
+                    "lotSz": "0.1",
+                    "minSz": "0.1",
+                    "tickSz": "0.1",
+                }
+            ]
+        ),
+        ticker=AsyncMock(return_value={"last": "100"}),
+        balance=AsyncMock(return_value={"avail_usdt": "1000"}),
+        positions=AsyncMock(return_value=[]),
+        account_config=AsyncMock(return_value={"pos_mode": "net_mode"}),
+        set_leverage=AsyncMock(),
+        place_order=AsyncMock(
+            side_effect=executor.OkxUnavailable("Endpoint timeout", code="50004")
+        ),
+        order=AsyncMock(
+            return_value={
+                "state": "filled",
+                "avgPx": "100",
+                "fillTime": str(int(stamp.timestamp() * 1000)),
+            }
+        ),
+    )
+    update = AsyncMock()
+    monkeypatch.setattr(executor, "_update", update)
+    trader = executor.DemoTrader(None)
+    db = object()
+    with pytest.raises(executor.OkxUnavailable):
+        await trader._submit(
+            db, client, {"pct": Decimal("0.1")}, 1, symbol, "long", "spid", stamp
+        )
+    assert not any(
+        call.kwargs.get("status") == "failed" for call in update.await_args_list
+    )
+    await trader.reconcile(
+        db,
+        client,
+        [{"id": 1, "symbol": symbol, "cl_ord_id": "spid", "opened_at": None}],
+        [],
+        stamp + timedelta(minutes=1),
+    )
+    client.place_order.assert_awaited_once()
+    client.order.assert_awaited_once_with(symbol, "spid")
+    assert update.await_args.kwargs["status"] == "open"

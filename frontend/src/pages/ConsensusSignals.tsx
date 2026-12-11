@@ -20,6 +20,7 @@ import {
   type ConsensusSignal,
   type ConsensusSignalsResponse,
 } from '../signal/consensusSignals';
+import { signalOrderPath } from '../signal/manualTrading';
 import '../signal/consensusSignals.css';
 
 export type PriceChartProps = {
@@ -55,7 +56,7 @@ function Actuals({ item }: { item: ConsensusSignal }) {
 }
 
 function pick(event: KeyboardEvent, select: () => void) {
-  if (event.key === 'Enter' || event.key === ' ') {
+  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
     select();
   }
@@ -64,7 +65,7 @@ function pick(event: KeyboardEvent, select: () => void) {
 function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string) => void; muted?: boolean }) {
   return <div className="op-scroll"><table className={`op-table cs-table${muted ? ' is-muted' : ''}`}>
     <thead><tr>
-      <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测</th><th className="cs-col-rank">排名</th><th className="cs-col-trade">48 小时交易</th>
+      <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测</th><th className="cs-col-rank">排名</th><th className="cs-col-trade">48 小时交易</th><th>操作</th>
     </tr></thead>
     <tbody>{items.map(item => {
       const key = signalKey(item);
@@ -77,6 +78,7 @@ function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSig
         <td className="cs-num"><span className="cs-stack"><span>历史 {historyText(item)}</span><span className="op-muted">实测 {liveText(item)}</span></span></td>
         <td className="cs-col-rank">{rankText(item)}</td>
         <td className="cs-num">{outcomeText(item)}</td>
+        <td><Link to={signalOrderPath(item.symbol, item.side)} onClick={event => event.stopPropagation()}>下单</Link></td>
       </tr>;
     })}</tbody>
   </table></div>;
@@ -98,6 +100,7 @@ function SignalCards({ items, selected, onSelect, detail, muted }: { items: Cons
         <div><dt>排名</dt><dd>{rankText(item)}</dd></div>
         <div><dt>48 小时交易</dt><dd>{outcomeText(item)}</dd></div>
       </dl>
+      <Link to={signalOrderPath(item.symbol, item.side)}>下单</Link>
       {open && detail(item)}
     </article>;
   })}</div>;

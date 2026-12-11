@@ -51,3 +51,11 @@
   .account-stats dd { font-size:15px; }
   .account-stats dt span { display:block; }
 }
+
+.account-page .sg-tag-danger { color:var(--sg-down); border-color:currentColor; }
+.account-env-switcher input:not(:checked) + span { border-color:transparent; background:none; }
+.account-env-switcher input:checked + .sg-tag-warning { background:var(--sg-raised); color:var(--sg-warn); }
+.account-env-switcher input:checked + .sg-tag-danger { background:var(--sg-raised); color:var(--sg-down); }
+.account-contracts { margin:0 0 14px; font-size:12px; }
+.account-contracts summary { cursor:pointer; }
+.account-contracts ul { display:flex; flex-wrap:wrap; gap:4px 12px; margin:6px 0; padding:0; list-style:none; overflow-wrap:anywhere; }
