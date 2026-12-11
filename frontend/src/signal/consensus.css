@@ -73,6 +73,9 @@
 .cc-agreement summary { cursor:pointer; font-weight:600; }
 .cc-agreement > p { margin-top:8px; }
 .cc-stages { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:12px; margin-top:10px; }
+@media (min-width:1280px) {
+  .cc-stages { grid-template-columns:repeat(7,minmax(0,1fr)); }
+}
 .cc-stages section { min-width:0; border:1px solid var(--sg-line); border-radius:8px; padding:10px; }
 .cc-stages h3 { margin-bottom:6px; font-size:13px; }
 .cc-stages ul { display:grid; gap:8px; margin:0; padding:0; list-style:none; font-size:12px; }

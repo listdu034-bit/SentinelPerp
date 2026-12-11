@@ -10,7 +10,7 @@ import './consensus.css';
 
 const INFO = '条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。';
 const BRACKET_INFO = '条件由 AI 从案例里提取。系统用全部山寨合约的历史数据模拟标准交易，并与同方向的随机交易比较。历史结果可能偏乐观，启用后可查看实测。';
-const V6_INFO = '共识来自提取段的案例。交易结论依据检验段。';
+const V6_INFO = '共识用前半段案例提取；能不能交易，看后半段的检验结果。';
 const EMPTY = '还没有提取过共识条件。AI 会从案例里找出启动和从顶点回落 15% 时反复出现的特征，系统再模拟标准交易。';
 const DASH = '\u2014';
 const GLYPH = { ok: '✓', up: '▲', down: '▼', mixed: '◆', none: '\u2013', muted: '', sample: '' } as const;
@@ -20,7 +20,7 @@ const SIDES = [
   { id: 'short', title: '见顶回落', hint: '用来找做空机会 · 案例从顶点回落 15% 时' },
 ] as const;
 
-const SIGNIFICANCE = { lean: 'muted', name: '优势不显著', text: '同小时超额低于两个按日聚类的标准误，或无法估计标准误' } as const;
+const SIGNIFICANCE = { lean: 'muted', name: '优势不显著', text: '和同一时刻的其他币比，优势可能只是运气' } as const;
 
 const LEGEND = [
   { lean: 'ok', name: '可交易', text: '超额至少 0.5 个百分点，期望为正，且通过分段检验' },

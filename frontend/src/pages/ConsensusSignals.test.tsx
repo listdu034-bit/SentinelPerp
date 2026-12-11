@@ -209,5 +209,5 @@ it('shows the launch label and the market percentile on v6 signals', async () =>
   }));
   const table = within(await screen.findByRole('region', { name: '共识信号' })).getByRole('table');
   expect(within(table).getByText('启动·找做多')).toBeTruthy();
-  expect(within(table).getByText('6 小时持仓增幅 前 4%（全市场前 10%）')).toBeTruthy();
+  expect(within(table).getByText('持仓 6h 前 4%（全市场前 10%）')).toBeTruthy();
 });

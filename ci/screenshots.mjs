@@ -1062,8 +1062,13 @@ try {
         const emptyStages = agreement.getByText('没有明显共识', { exact: true });
         if (await emptyStages.count() !== 1 || !await emptyStages.isVisible()) throw new Error('Expected one visible empty agreement stage');
         await agreement.getByText('持仓 6h · 偏高 · 80% 案例', { exact: true }).waitFor();
-        await page.getByText('启动·找做多', { exact: true }).waitFor();
-        await page.getByText('6 小时持仓增幅 全市场前 10%', { exact: true }).waitFor();
+        if (width === 1440) {
+          const rows = await agreement.locator('.cc-stages > section').evaluateAll(nodes =>
+            new Set(nodes.map(node => node.getBoundingClientRect().top)).size);
+          if (rows !== 1) throw new Error('Desktop consensus stages should fit in one row');
+        }
+        await page.getByRole('heading', { name: /^启动·找做多/ }).waitFor();
+        await page.getByText('持仓 6h 全市场前 10%', { exact: true }).waitFor();
         await page.locator('.cc-support').filter({ hasText: '共识 62 / 88 个案例（70%）' }).waitFor();
         for (const label of ['提取段', '检验段']) {
           if (await page.locator('.cc-split-stats').getByText(label, { exact: true }).count() !== 6) {
@@ -1149,8 +1154,8 @@ try {
         await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
         await page.getByText('已启用 3 / 6 条条件', { exact: false }).waitFor();
-        await page.getByText('启动·找做多', { exact: true }).first().waitFor();
-        await page.getByText('6 小时持仓增幅 前 4%（全市场前 10%）', { exact: true }).first().waitFor();
+        await page.locator('.cs-side').filter({ hasText: /^启动·找做多$/ }).first().waitFor();
+        await page.getByText('持仓 6h 前 4%（全市场前 10%）', { exact: true }).first().waitFor();
         await page.getByText('未启用条件的触发（1）', { exact: true }).click();
         await paint(page);
         if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate consensus signals heading');

@@ -107,10 +107,10 @@ it('reads a high percentile as the front of the market', () => {
 });
 
 it('formats rank bounds as market tails', () => {
-  expect(clauseText('oi6_rank', '>=', 0.9)).toBe('6 小时持仓增幅 全市场前 10%');
+  expect(clauseText('oi6_rank', '>=', 0.9)).toBe('持仓 6h 全市场前 10%');
   expect(clauseText('basis6_rank', '<=', 0.1)).toBe('基差 6h 全市场后 10%');
   expect(clauseChips([
     { feature: 'oi6_rank', op: '>=', value: 0.2 },
     { feature: 'oi6_rank', op: '<=', value: 0.8 },
-  ])).toEqual(['6 小时持仓增幅 全市场前 80%', '6 小时持仓增幅 全市场后 80%']);
+  ])).toEqual(['持仓 6h 全市场前 80%', '持仓 6h 全市场后 80%']);
 });

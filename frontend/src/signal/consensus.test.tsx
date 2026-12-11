@@ -46,7 +46,9 @@ it('renders v6 case support, agreement, and both score segments', () => {
     .toBe('共识 62 / 88 个案例（70%）');
   expect(screen.getByText('提取段', { exact: true })).toBeTruthy();
   expect(screen.getByText('检验段', { exact: true })).toBeTruthy();
-  expect(screen.getByText('6 小时持仓增幅 全市场前 10%')).toBeTruthy();
+  expect(screen.getByText('持仓 6h 全市场前 10%')).toBeTruthy();
+  expect(screen.getByText('共识用前半段案例提取；能不能交易，看后半段的检验结果。')).toBeTruthy();
+  expect(screen.getByText('和同一时刻的其他币比，优势可能只是运气')).toBeTruthy();
   fireEvent.click(screen.getByText('案例共识一览'));
   expect(screen.getByText('持仓 6h · 偏高 · 80% 案例')).toBeTruthy();
   expect(screen.getAllByText('没有明显共识')).toHaveLength(6);

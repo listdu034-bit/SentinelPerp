@@ -146,7 +146,6 @@ function boundText(feature: string, value: number): string {
 
 /** The clause's own feature label, e.g. `价格 24h`. */
 export function clauseLabel(feature: string): string {
-  if (feature === 'oi6_rank') return '6 小时持仓增幅';
   const base = feature.replace(/_rank$/, '');
   return CLAUSE_NAME[base] ?? base;
 }
