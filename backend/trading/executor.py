@@ -19,6 +19,12 @@ SETTINGS = f"SELECT * FROM trade_bot_settings WHERE {SLOT}"
 ACTIVE = (
     f"SELECT * FROM trade_bot_trades WHERE {SLOT} AND status IN ('pending', 'open')"
 )
+UNCHECKED = f"""
+    SELECT * FROM trade_bot_trades
+    WHERE {SLOT} AND status = 'closed' AND trigger_checked_at IS NULL
+        AND closed_at > $1 AND (account_uid IS NULL OR account_uid = $2)
+    ORDER BY closed_at DESC, id DESC LIMIT 5
+"""
 TODAY_PNL = f"""
     SELECT coalesce(sum(pnl_usdt), 0) FROM trade_bot_trades
     WHERE {SLOT} AND status = 'closed' AND closed_at >= $1::timestamptz
@@ -50,6 +56,42 @@ def _decimal(value):
 
 def _timestamp(value):
     return datetime.fromtimestamp(int(value) / 1000, UTC) if value else None
+
+
+def _matching_algo(trade, rows, order, closed_at):
+    attached = order.get("attachAlgoOrds") or []
+    client_ids = {item.get("attachAlgoClOrdId") for item in attached} - {None, ""}
+    algo_ids = {item.get("attachAlgoId") for item in attached} - {None, ""}
+    order_id = order.get("ordId")
+    linked = []
+    fallback = []
+    for row in rows:
+        if row.get("instId") != trade["symbol"] or row.get("actualSide") not in {
+            "tp",
+            "sl",
+        }:
+            continue
+        stamp = _timestamp(row.get("uTime"))
+        distance = abs(stamp - closed_at) if stamp else timedelta.max
+        client_id = row.get("attachAlgoClOrdId") or row.get("algoClOrdId")
+        algo_id = row.get("algoId")
+        if (
+            client_id in client_ids
+            or algo_id in algo_ids
+            or (order_id and row.get("ordId") == order_id)
+        ):
+            linked.append((distance, row))
+        elif (
+            distance <= timedelta(minutes=2)
+            and not (client_ids and client_id)
+            and not (algo_ids and algo_id)
+            and trade["tp_px"] is not None
+            and trade["sl_px"] is not None
+            and _decimal(row.get("tpTriggerPx")) == trade["tp_px"]
+            and _decimal(row.get("slTriggerPx")) == trade["sl_px"]
+        ):
+            fallback.append((distance, row))
+    return min(linked or fallback, key=lambda match: match[0], default=(None, None))[1]
 
 
 def _open_positions(positions):
@@ -123,8 +165,6 @@ class DemoTrader:
         settings = await db.fetchrow(SETTINGS)
         active = await db.fetch(ACTIVE)
         opening = bool(hour is not None and settings and settings["enabled"])
-        if not opening and not active:
-            return
         saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "demo")
         if not saved:
             return
@@ -140,6 +180,12 @@ class DemoTrader:
             self.leverage.clear()
             self.credentials = saved
         client = create_okx_client(self.settings, saved.keys, "demo")
+        try:
+            await self._backfill_triggers(db, client, now, saved.uid)
+        except Exception:
+            log.exception("demo_trade_bot trigger backfill failed")
+        if not opening and not active:
+            return
         if opening:
             await db.execute(
                 f"UPDATE trade_bot_settings SET last_run = $1 WHERE {SLOT}", now
@@ -157,6 +203,41 @@ class DemoTrader:
                 now,
                 account_uid=saved.uid,
             )
+
+    async def _trigger_fields(self, client, trade, closed_at, kind, now):
+        fields = {"trigger_checked_at": now, "exit_reason": kind}
+        if kind in {"liquidation", "time"}:
+            return fields
+        rows = await client.algo_history(trade["symbol"])
+        if not rows:
+            return fields
+        try:
+            order = await client.order(trade["symbol"], trade["cl_ord_id"])
+        except (OkxError, OkxUnavailable):
+            log.warning("Could not read demo entry order id=%s", trade["id"])
+            order = None
+        algo = _matching_algo(trade, rows, order or {}, closed_at)
+        if algo:
+            trigger = algo["actualSide"]
+            fields.update(
+                exit_reason=trigger,
+                trigger_kind=trigger,
+                trigger_px=_decimal(algo.get(f"{trigger}TriggerPx")),
+            )
+        return fields
+
+    async def _backfill_triggers(self, db, client, now, account_uid):
+        trades = await db.fetch(UNCHECKED, now - timedelta(days=7), account_uid)
+        for trade in trades:
+            try:
+                fields = await self._trigger_fields(
+                    client, trade, trade["closed_at"], trade["exit_reason"], now
+                )
+                await _update(db, trade["id"], **fields)
+            except Exception:
+                log.exception(
+                    "demo_trade_bot trigger backfill failed id=%s", trade["id"]
+                )
 
     async def _read_order(self, db, client, trade, now):
         order = await client.order(trade["symbol"], trade["cl_ord_id"])
@@ -237,15 +318,23 @@ class DemoTrader:
             stamp, row = min(matching, key=lambda item: item[0])
             price = _decimal(row.get("closeAvgPx"))
             kind = exit_reason(trade, row["type"], price)
+            try:
+                trigger_fields = await self._trigger_fields(
+                    client, trade, stamp, kind, now
+                )
+            except Exception:
+                log.exception("demo_trade_bot trigger lookup failed id=%s", trade["id"])
+                trigger_fields = {"exit_reason": kind, "trigger_checked_at": now}
             await _update(
                 db,
                 trade["id"],
                 status="closed",
-                exit_reason=kind,
                 closed_at=stamp,
                 exit_px=price,
                 pnl_usdt=_decimal(row.get("realizedPnl")),
                 fee_usdt=_decimal(row.get("fee")),
+                funding_usdt=_decimal(row.get("fundingFee")),
+                **trigger_fields,
             )
             return True
         elif trade["missing_since"] and now - trade["missing_since"] >= timedelta(
@@ -258,6 +347,7 @@ class DemoTrader:
                 status="closed",
                 exit_reason=kind,
                 closed_at=trade["missing_since"],
+                trigger_checked_at=now,
             )
             return True
         return False

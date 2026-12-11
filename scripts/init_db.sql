@@ -801,4 +801,14 @@ CREATE TABLE IF NOT EXISTS trade_bot_trades (
 CREATE INDEX IF NOT EXISTS idx_trade_bot_trades_active
     ON trade_bot_trades (status) WHERE status IN ('pending', 'open');
 
+ALTER TABLE trade_bot_trades
+    ADD COLUMN IF NOT EXISTS trigger_kind TEXT CHECK (trigger_kind IN ('tp', 'sl')),
+    ADD COLUMN IF NOT EXISTS trigger_px NUMERIC,
+    ADD COLUMN IF NOT EXISTS funding_usdt NUMERIC,
+    ADD COLUMN IF NOT EXISTS trigger_checked_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS real_kind TEXT CHECK (real_kind IN ('tp', 'sl', 'time')),
+    ADD COLUMN IF NOT EXISTS real_px NUMERIC,
+    ADD COLUMN IF NOT EXISTS real_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS real_ret DOUBLE PRECISION;
+
 COMMIT;

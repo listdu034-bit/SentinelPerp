@@ -34,6 +34,7 @@ from backend.opportunities.live import run as score_hour
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
+from backend.trading import real_replay
 from backend.trading.executor import DemoTrader
 
 log = logging.getLogger(__name__)
@@ -778,9 +779,15 @@ class M2Runtime:
         self.running.add(task)
         try:
             # Use a separate, autocommit connection after publishing the scan.
-            await self.demo_trader.tick(self.pool, hour=hour, run_id=run_id)
-        except Exception:
-            log.exception("demo_trade_bot failed")
+            try:
+                await self.demo_trader.tick(self.pool, hour=hour, run_id=run_id)
+            except Exception:
+                log.exception("demo_trade_bot failed")
+            try:
+                async with self.pool.acquire() as db:
+                    await real_replay.replay(db, datetime.now(timezone.utc))
+            except Exception:
+                log.exception("demo_trade_bot real replay failed")
         finally:
             self.running.discard(task)
 

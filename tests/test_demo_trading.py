@@ -1,7 +1,8 @@
 """Pure demo trading rules and scheduler failure isolation."""
 
 import hashlib
-from datetime import UTC, datetime
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,7 +11,7 @@ from uuid import UUID
 import pytest
 
 from backend.features import runtime as runtime_module
-from backend.trading.executor import client_order_id
+from backend.trading.executor import _matching_algo, client_order_id
 from backend.trading.sizing import bracket_prices, contract_size
 
 
@@ -50,7 +51,15 @@ async def test_okx_failure_leaves_hourly_scoring_committed(monkeypatch, caplog):
     runtime = runtime_module.M2Runtime.__new__(runtime_module.M2Runtime)
     runtime.stopping = False
     runtime.running = set()
-    runtime.pool = object()
+    db = object()
+
+    @asynccontextmanager
+    async def acquire():
+        yield db
+
+    runtime.pool = SimpleNamespace(acquire=acquire)
+    replay = AsyncMock()
+    monkeypatch.setattr(runtime_module.real_replay, "replay", replay)
     monkeypatch.setattr(
         runtime_module,
         "score_hour",
@@ -82,4 +91,27 @@ async def test_okx_failure_leaves_hourly_scoring_committed(monkeypatch, caplog):
     await runtime.opportunity_score_tick()
     assert phases == ["score committed", "OKX failure"]
     assert "demo_trade_bot failed" in caplog.text
+    replay.assert_awaited_once()
+    assert replay.call_args.args[0] is db
     assert not runtime.running
+
+
+def test_prefer_linked_algo_over_price_and_time_match():
+    stamp = datetime(2026, 12, 10, 8, tzinfo=UTC)
+    trade = {"symbol": "TEST", "tp_px": Decimal(110), "sl_px": Decimal(95)}
+    fallback = {
+        "instId": "TEST",
+        "uTime": str(int(stamp.timestamp() * 1000)),
+        "actualSide": "sl",
+        "tpTriggerPx": "110",
+        "slTriggerPx": "95",
+    }
+    linked = {
+        **fallback,
+        "actualSide": "tp",
+        "algoClOrdId": "bracket1",
+        "uTime": str(int((stamp - timedelta(minutes=3)).timestamp() * 1000)),
+    }
+    order = {"attachAlgoOrds": [{"attachAlgoClOrdId": "bracket1"}]}
+    assert _matching_algo(trade, [fallback, linked], order, stamp) == linked
+    assert _matching_algo(trade, [fallback, linked], {}, stamp) == fallback
