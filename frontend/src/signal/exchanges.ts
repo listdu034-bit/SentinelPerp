@@ -51,6 +51,8 @@ export interface ExchangePosition {
 }
 
 export interface ExchangeOrder {
+  ord_id?: string;
+  entry?: boolean;
   inst_id: string | null;
   side: string | null;
   pos_side: string | null;

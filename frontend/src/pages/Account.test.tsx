@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHttp } from '../auth';
 import { EXCHANGES_ENDPOINT, exchangeAccountQuery, exchangePath, type ExchangeAccount } from '../signal/exchanges';
+import { manualPath } from '../signal/manualTrading';
 import { botPath, type BotTrade } from '../signal/trading';
 import { exchangeList, savedKey } from '../../tests/exchanges';
 import Account from './Account';
@@ -43,6 +44,11 @@ beforeEach(() => {
     trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0,
       real: emptyOutcome, signals: emptyOutcome },
   });
+  mock.onGet(`${manualPath}/settings`).reply(200, {
+    enabled: true, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
+  });
+  mock.onGet(`${manualPath}/tpsl`).reply(200, []);
+  mock.onGet(`${manualPath}/actions`).reply(200, []);
   client = new QueryClient();
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -56,6 +62,7 @@ afterEach(() => {
   mock.restore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  sessionStorage.clear();
 });
 
 function Search() {
@@ -221,4 +228,98 @@ it('switches from demo to live without displaying demo data during a slow live r
   const coverage = await screen.findByText('可交易合约 2 / 3，缺 1 个');
   expect(coverage.closest('details')?.textContent).toContain('ADA');
   expect(coverage.closest('details')?.textContent).not.toContain('ADA-USDT-SWAP');
+});
+
+it.each(['unknown response', 'network error', 409, 503])(
+  'requires a live preview and confirmation and prevents retry after %s', async outcome => {
+  const entries = exchangeList(savedKey);
+  entries[0].status.live = { ...savedKey, perm: 'read_only,trade', ip_bound: true };
+  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
+  mock.onGet(endpoint).reply(200, { ...empty, env: 'live' });
+  mock.onGet(`${manualPath}/contract`).reply(({ params }) => {
+    expect(params).toEqual({ env: 'live', symbol: 'SOL-USDT-SWAP' });
+    return [200, { last: 100, min_notional_usdt: 1, tradable: true, max_leverage: 1 }];
+  });
+  mock.onPost(`${manualPath}/preview`).reply(({ data, params }) => {
+    expect(params).toEqual({ env: 'live' });
+    expect(JSON.parse(data)).toEqual({
+      action: 'place', symbol: 'SOL-USDT-SWAP', side: 'short', type: 'market',
+      notional_usdt: '12', leverage: 1, sl_px: '105.00000', tp_px: '90.000000',
+    });
+    return [200, {
+      id: 'preview-fixture', expires_at: new Date(Date.now() + 60000).toISOString(),
+      summary: { symbol: 'SOL-USDT-SWAP', side: 'short', size: '1.2', sl_px: '105', tp_px: '90',
+        notional_usdt: '12', est_loss_usdt: '0.6', est_fee_usdt: '0.012', warnings: [] },
+    }];
+  });
+  const confirmRequest = mock.onPost(`${manualPath}/confirm`);
+  if (outcome === 'network error') {
+    confirmRequest.networkError();
+  } else {
+    confirmRequest.reply(({ params }) => {
+      expect(params).toEqual({ env: 'live' });
+      return typeof outcome === 'number'
+        ? [outcome, { error: { message: '上一笔操作还在处理，请稍后查看记录' } }]
+        : [200, { status: 'unknown', error: '结果未确认，请在 OKX 核对', ord_id: null }];
+    });
+  }
+  show(390, '/account?env=live&order=SOL-USDT-SWAP&side=short');
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText('实盘 · 真实资金')).toBeTruthy();
+  expect((dialog.getByLabelText('合约搜索') as HTMLInputElement).value).toBe('SOL-USDT-SWAP');
+  expect((dialog.getByLabelText('方向') as HTMLSelectElement).value).toBe('short');
+  await dialog.findByText(/最新价 100/);
+  expect(mock.history.post).toHaveLength(0);
+  fireEvent.change(dialog.getByLabelText('金额 USDT'), { target: { value: '12' } });
+  fireEvent.click(dialog.getByRole('button', { name: '预览下单' }));
+  const confirm = await dialog.findByRole('button', { name: '确认实盘下单' });
+  expect(confirm.classList.contains('manual-confirm-live')).toBe(true);
+  expect(dialog.getByText('止损时约亏 0.6 USDT')).toBeTruthy();
+  expect(mock.history.post).toHaveLength(1);
+  fireEvent.click(confirm);
+  expect(await dialog.findByText('结果未确认，请在 OKX 核对')).toBeTruthy();
+  expect(mock.history.post).toHaveLength(2);
+  expect(JSON.parse(mock.history.post[1].data)).toEqual({ id: 'preview-fixture' });
+  expect(dialog.queryByRole('button', { name: '确认实盘下单' })).toBeNull();
+  expect(dialog.queryByRole('button', { name: '返回修改' })).toBeNull();
+});
+
+it('keeps emergency stop accessible while the live account read fails and hides order buttons', async () => {
+  const entries = exchangeList(savedKey);
+  entries[0].status.live = { ...savedKey, perm: 'read_only,trade', ip_bound: true };
+  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
+  mock.onGet(endpoint).reply(502, { error: { message: '余额读取失败' } });
+  show(390, '/account?env=live&order=SOL-USDT-SWAP&side=long');
+  expect((await screen.findByRole('alert')).textContent).toContain('余额读取失败');
+  const manual = within(screen.getByRole('region', { name: '手动交易' }));
+  expect(manual.getByRole('button', { name: '全部停止' })).toBeTruthy();
+  expect(await manual.findByLabelText('单笔上限 USDT')).toBeTruthy();
+  expect(manual.queryByRole('button', { name: '下单' })).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(mock.history.post).toHaveLength(0);
+});
+
+it('can preview an isolated net-mode short close in the live slot', async () => {
+  const entries = exchangeList(savedKey);
+  entries[0].status.live = { ...savedKey, perm: 'read_only,trade', ip_bound: true };
+  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
+  mock.onGet(endpoint).reply(200, {
+    ...empty, env: 'live', config: { ...empty.config, pos_mode: 'net_mode' },
+    positions: [{ ...account.positions[0], side: 'short', margin_mode: 'isolated' }],
+  });
+  mock.onPost(`${manualPath}/preview`).reply(({ data, params }) => {
+    expect(JSON.parse(data)).toEqual({ action: 'close', symbol: 'BTC-USDT-SWAP', side: 'short' });
+    expect(params).toEqual({ env: 'live' });
+    return [200, {
+      id: 'close-fixture', expires_at: new Date(Date.now() + 60000).toISOString(),
+      summary: { symbol: 'BTC-USDT-SWAP', side: 'short', size: '2', warnings: [] },
+    }];
+  });
+  show(390, '/account?env=live');
+  const positions = within(await screen.findByRole('region', { name: '持仓' }));
+  fireEvent.click(positions.getByRole('button', { name: '平仓' }));
+  const dialog = within(await screen.findByRole('dialog', { name: '平仓' }));
+  fireEvent.click(dialog.getByRole('button', { name: '预览平仓' }));
+  expect(await dialog.findByRole('button', { name: '确认实盘平仓' })).toBeTruthy();
+  expect(mock.history.post).toHaveLength(1);
 });

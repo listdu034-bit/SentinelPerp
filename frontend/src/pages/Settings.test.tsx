@@ -117,7 +117,7 @@ it('validates demo credentials, displays the API error and shows only the masked
     const okx = within(await exchange.findByRole('region', { name: 'OKX' }));
     const demo = within(okx.getByRole('region', { name: '模拟盘' }));
     const live = within(okx.getByRole('region', { name: '实盘' }));
-    expect(live.getByText('当前只读：只查看账户，不会下单')).toBeTruthy();
+    expect(live.getByText('实盘手动交易需要在账户页开启并逐笔确认')).toBeTruthy();
     for (const [label, value] of [['API Key', 'fixture-demo'], ['Secret Key', 'fixture-secret'], ['Passphrase', 'fixture-passphrase']]) {
         const input = await demo.findByLabelText(label);
         expect(input.getAttribute('type')).toBe('password');
@@ -210,7 +210,7 @@ it('builds the form from the selected exchange credential fields', async () => {
 it('shows live key rejections, saves a masked key and keeps all bot controls out of the live slot', async () => {
     await start();
     const live = within(await screen.findByRole('region', { name: '实盘' }));
-    expect(live.getByText(/现在只需勾选"读取"/)).toBeTruthy();
+    expect(live.getByText(/查看账户只需勾选"读取"/)).toBeTruthy();
     expect(live.queryByRole('switch')).toBeNull();
     for (const label of ['API Key', 'Secret Key', 'Passphrase']) {
         fireEvent.change(live.getByLabelText(label), { target: { value: `fixture-${label}` } });
@@ -235,7 +235,7 @@ it('shows live key rejections, saves a masked key and keeps all bot controls out
     expect(await live.findByText('••••live')).toBeTruthy();
     expect(live.getByText('读取')).toBeTruthy();
     expect(live.getByText('交易')).toBeTruthy();
-    expect(live.getByText('系统目前不会使用交易权限')).toBeTruthy();
+    expect(live.getByText('交易权限仅用于你确认的手动操作')).toBeTruthy();
     expect(live.queryByRole('switch')).toBeNull();
     expect(live.queryByLabelText('Secret Key')).toBeNull();
     mock.onDelete(endpoint).reply(204);

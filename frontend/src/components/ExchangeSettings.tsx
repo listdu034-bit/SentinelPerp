@@ -67,7 +67,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
   const canTrade = permissions.includes('trade');
   return <section className="sg-panel exchange-key-card" aria-label={label}>
     <header><h4>{label}</h4><span className="sg-tag">{status.configured ? '已配置' : '未配置'}</span></header>
-    {live && <p className="sg-muted exchange-read-only">当前只读：只查看账户，不会下单</p>}
+    {live && <p className="sg-muted exchange-live-note">实盘手动交易需要在账户页开启并逐笔确认</p>}
     {notice && <div className="sg-inline-error" role="alert">{notice}</div>}
     {status.configured ? <>
       <dl className="exchange-key-details">
@@ -75,7 +75,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
         <dt>权限</dt><dd className="exchange-permissions">
           {canRead && <span className="sg-tag">读取</span>}
           {canTrade && <span className="sg-tag">交易</span>}
-          {live && canTrade && <small className="sg-muted">系统目前不会使用交易权限</small>}
+          {live && canTrade && <small className="sg-muted">交易权限仅用于你确认的手动操作</small>}
           {!canRead && !canTrade && '—'}
         </dd>
         <dt>IP 绑定</dt><dd>{status.ip_bound ? '已绑定' : <span className="exchange-ip-warning">⚠ 未绑定 IP，建议在 {exchange.name} 绑定 162.35.36.135</span>}</dd>
@@ -86,7 +86,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
       </Popconfirm>
     </> : <form onSubmit={save} autoComplete="off" className="exchange-key-form">
       <p className="sg-muted">{live
-        ? '现在只需勾选"读取"；不要勾选"提现"；必须绑定 IP 162.35.36.135'
+        ? '查看账户只需勾选"读取"；手动下单另需"交易"；不要勾选"提现"；必须绑定 IP 162.35.36.135'
         : '只勾选"读取"和"交易"，不要勾选"提现"；绑定 IP 162.35.36.135'}</p>
       {exchange.fields.map(field => <label key={field.id}>
         {field.label}<input type="password" name={field.id} autoComplete="off" required maxLength={128} disabled={!!busy} />
