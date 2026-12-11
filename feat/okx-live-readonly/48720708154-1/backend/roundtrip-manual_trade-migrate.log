@@ -1,0 +1,13 @@
+BEGIN
+SET
+CREATE TABLE
+psql:/task-scripts/migrate_manual_trade.sql:15: NOTICE:  relation "manual_trade_settings" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_manual_trade.sql:18: NOTICE:  column "stop_generation" of relation "manual_trade_settings" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_manual_trade.sql:40: NOTICE:  relation "manual_trade_actions" already exists, skipping
+psql:/task-scripts/migrate_manual_trade.sql:43: NOTICE:  relation "idx_manual_trade_actions_audit" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_manual_trade.sql:45: NOTICE:  relation "idx_manual_trade_actions_sent" already exists, skipping
+CREATE INDEX
+COMMIT
