@@ -9,6 +9,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -348,6 +349,13 @@ def _signature(condition):
     return (condition["side"], clauses)
 
 
+async def call_model(generate, config, text, timeout, semaphore=None):
+    """Limit concurrent provider calls while keeping queue time outside the timeout."""
+    async with semaphore if semaphore is not None else nullcontext():
+        async with asyncio.timeout(timeout):
+            return await generate(config, text, timeout)
+
+
 async def collect_conditions(
     generate,
     config,
@@ -358,6 +366,7 @@ async def collect_conditions(
     *,
     support=None,
     per_side=3,
+    semaphore=None,
 ):
     """Keep the earliest passing conditions across up to three proposals."""
     error = None
@@ -375,8 +384,7 @@ async def collect_conditions(
             )
             text += f"\n已接受 {names}。保留这些条件，只替换未通过的条件。"
         try:
-            async with asyncio.timeout(timeout):
-                raw = await generate(config, text, timeout)
+            raw = await call_model(generate, config, text, timeout, semaphore)
         except Exception:
             if accepted:
                 return list(accepted.values())

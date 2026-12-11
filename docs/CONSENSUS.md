@@ -99,8 +99,9 @@ and unprofitable trades in two chronological halves, with rank AUCs.
 
 Each of up to three rounds can propose up to three filters. A filter
 adds one or two clauses to the candidate, for at most five clauses
-total. Filtering is evaluated on the candidate's fixed training episode
-starts, and case coverage uses the full anchor support window. To
+total. Filtering is evaluated on the training episode starts of the
+combined clauses. The bare candidate’s median entry time defines both
+halves, and case coverage uses the full anchor support window. To
 qualify, a filter must keep at least 40 trades, cover at least 30% of
 training cases, and improve same-hour excess in both training halves.
 The filter with the highest worst-half excess wins. If no filter
@@ -115,7 +116,8 @@ results and net returns with costs doubled to 0.6%. A tradable verdict
 needs at least two UTC weeks with ten or more resolved trades and
 positive returns in a majority of those weeks.
 
-A separate comparison fits ridge logistic on the candidate's training
+A separate comparison fits ridge logistic with a penalty of 30 and an
+unpenalized intercept on the candidate's training
 episode ranks, with missing ranks replaced by 0.5 and a positive net
 return treated as a winner. It keeps holdout candidate episodes whose
 score exceeds the training median. It has no enable switch and does

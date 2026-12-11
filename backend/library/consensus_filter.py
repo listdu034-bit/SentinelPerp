@@ -18,7 +18,6 @@ from backend.library.consensus import (
     BACKTEST_START,
     CONSENSUS_FEATURES,
     OUTCOME_WINDOW,
-    RANK_FEATURES,
     VOCABULARY,
     ClauseModel,
     ConsensusReject,
@@ -28,8 +27,8 @@ from backend.library.consensus import (
     _starts_from_mask,
     _trade_stats,
     _utc,
+    call_model,
     condition_mask,
-    holds,
     labelled_mask,
     snapshot_ranks,
     support_case_ids,
@@ -40,6 +39,7 @@ log = logging.getLogger(__name__)
 NO_FILTER = "没有找到能区分真假启动的条件"
 MAX_ROUNDS = 3
 STRESS_COST = 0.006
+RIDGE_PENALTY = 30
 FILTER_PROMPT = ChatPromptTemplate.from_messages(
     [
         (
@@ -144,7 +144,7 @@ def fit_baseline(ranks, wins):
     columns = np.where(np.isfinite(ranks), ranks, 0.5) - 0.5
     design = np.column_stack((np.ones(len(columns)), columns))
     weights = np.zeros(design.shape[1])
-    ridge = np.eye(len(weights))
+    ridge = RIDGE_PENALTY * np.eye(len(weights))
     ridge[0, 0] = 0
     for _ in range(25):
         logits = np.clip(design @ weights, -30, 30)
@@ -166,45 +166,49 @@ def fit_baseline(ranks, wins):
 
 class CandidateTraining:
     def __init__(self, frame, condition, snapshots, positions, outcomes):
-        kind, returns, same_hour, _universe = outcomes
+        self.kind, self.returns, self.same_hour, self.universe = outcomes
         self.frame = frame
         self.condition = condition
         self.snapshots = snapshots
-        self.positions = positions[kind[positions] != ""]
-        self.returns = returns[self.positions]
-        hours = frame.index.get_level_values("hour")[self.positions]
-        self.excess = self.returns - same_hour.reindex(hours).to_numpy()
-        self.wins = self.returns > 0
-        self.first = (
-            hours.asi8 <= np.median(hours.asi8)
-            if len(hours)
-            else np.zeros(0, dtype=bool)
-        )
+        self.positions = positions[self.kind[positions] != ""]
+        self.hours = frame.index.get_level_values("hour")
+        hours = self.hours[self.positions]
+        self.wins = self.returns[self.positions] > 0
+        self.split_at = np.median(hours.asi8) if len(hours) else None
+        self.first = self._first_half(hours)
         self.ranks = (
             rank_matrix(frame, self.positions)
             if len(hours)
             else np.empty((0, len(CONSENSUS_FEATURES)))
         )
         self.base = self.summary(
-            np.ones(len(self.positions), dtype=bool),
+            self.positions,
             len(support_case_ids(frame, snapshots, condition["clauses"])),
         )
 
-    def summary(self, selected, covered):
+    def _first_half(self, hours):
+        if self.split_at is None:
+            return np.zeros(len(hours), dtype=bool)
+        return hours.asi8 <= self.split_at
+
+    def summary(self, positions, covered):
         def mean(values):
             return float(values.mean()) if len(values) else None
 
+        hours = self.hours[positions]
+        returns = self.returns[positions]
+        excess = returns - self.same_hour.reindex(hours).to_numpy()
+        first = self._first_half(hours)
         return {
-            "n": int(selected.sum()),
-            "kept": float(selected.mean()) if len(selected) else 0.0,
-            "ev": mean(self.returns[selected]),
-            "same_hour": mean(self.excess[selected]),
+            "n": len(positions),
+            "kept": len(positions) / len(self.positions)
+            if len(self.positions)
+            else 0.0,
+            "ev": mean(returns),
+            "same_hour": mean(excess),
             "halves": [
-                {
-                    "ev": mean(self.returns[subset]),
-                    "same_hour": mean(self.excess[subset]),
-                }
-                for subset in (selected & self.first, selected & ~self.first)
+                {"ev": mean(returns[half]), "same_hour": mean(excess[half])}
+                for half in (first, ~first)
             ],
             "covered": covered,
             "cases": len(self.snapshots),
@@ -268,37 +272,27 @@ class CandidateTraining:
         return "\n".join(lines)
 
     def evaluate(self, clauses):
-        values = {}
-        for clause in clauses:
-            name = clause["feature"]
-            if name in RANK_FEATURES:
-                feature = name.removesuffix("_rank")
-                values[name] = self.ranks[:, CONSENSUS_FEATURES.index(feature)]
-            else:
-                values[name] = self.raw(name)
-        entries = np.fromiter(
-            (
-                holds(dict(zip(values, row, strict=True)), clauses)
-                for row in zip(*values.values(), strict=True)
-            ),
-            dtype=bool,
-            count=len(self.positions),
-        )
-        covered = support_case_ids(
-            self.frame,
-            self.snapshots,
-            self.condition["clauses"] + clauses,
-        )
-        return self.summary(entries, len(covered))
+        combined = self.condition["clauses"] + clauses
+        starts = candidate_positions(self.frame, combined, self.universe)
+        resolved = starts[self.kind[starts] != ""]
+        covered = support_case_ids(self.frame, self.snapshots, combined)
+        return self.summary(resolved, len(covered))
+
+
+def _signed_percent(value):
+    return "—" if value is None else f"{value:+.2%}"
 
 
 def _feedback(summary):
+    half_ev = " / ".join(_signed_percent(half["ev"]) for half in summary["halves"])
+    half_excess = " / ".join(
+        _signed_percent(half["same_hour"]) for half in summary["halves"]
+    )
     return (
         f"{summary['n']} 笔，保留 {_cell(summary['kept'] * 100)}%，"
-        f"每笔 {_cell(summary['ev'])}，同小时超额 {_cell(summary['same_hour'])}，"
-        f"两半每笔 {' / '.join(_cell(half['ev']) for half in summary['halves'])}，"
-        f"两半同小时超额 "
-        f"{' / '.join(_cell(half['same_hour']) for half in summary['halves'])}，"
+        f"每笔 {_signed_percent(summary['ev'])}，"
+        f"同小时超额 {_signed_percent(summary['same_hour'])}，"
+        f"两半每笔 {half_ev}，两半同小时超额 {half_excess}，"
         f"覆盖 {summary['covered']} / {summary['cases']} 个案例"
     )
 
@@ -380,7 +374,7 @@ def _evaluate_proposals(items, training, seen):
     return feedback, scored
 
 
-async def select_filter(training, generate, config, timeout):
+async def select_filter(training, generate, config, timeout, *, semaphore=None):
     if len(training.positions) < 60 or int(training.wins.sum()) < 15:
         return {"clauses": [], "tried": 0, "message": NO_FILTER}
     brief = await asyncio.to_thread(training.brief)
@@ -390,8 +384,7 @@ async def select_filter(training, generate, config, timeout):
     for _ in range(MAX_ROUNDS):
         text = "\n".join([brief, *notes])
         try:
-            async with asyncio.timeout(timeout):
-                raw = await generate(config, text, timeout)
+            raw = await call_model(generate, config, text, timeout, semaphore)
         except Exception:
             log.warning("consensus_filter provider failed")
             break
@@ -415,7 +408,15 @@ async def select_filter(training, generate, config, timeout):
 
 
 async def refine_candidates(
-    frame, conditions, training_rows, cutoff, generate, config, timeout
+    frame,
+    conditions,
+    training_rows,
+    cutoff,
+    generate,
+    config,
+    timeout,
+    *,
+    semaphore=None,
 ):
     train = training_frame(frame, cutoff)
     refined = []
@@ -447,7 +448,9 @@ async def refine_candidates(
                 outcomes,
             )
             model = await asyncio.to_thread(fit_baseline, evidence.ranks, evidence.wins)
-            selected = await select_filter(evidence, generate, config, timeout)
+            selected = await select_filter(
+                evidence, generate, config, timeout, semaphore=semaphore
+            )
             refined.append(
                 {
                     **candidate,

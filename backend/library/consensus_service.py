@@ -599,28 +599,29 @@ class ConsensusService:
                     support_case_ids(prepared.frame, rows, condition["clauses"])
                 ), len(rows)
 
-            async with self.semaphore:
-                conditions = await collect_conditions(
-                    counted_candidate,
+            conditions = await collect_conditions(
+                counted_candidate,
+                config,
+                prepared.prompt,
+                prepared.ranges,
+                prepared.allowed,
+                self.settings.ai_timeout_seconds,
+                support=training_support if prepared.training is not None else None,
+                per_side=2,
+                semaphore=self.semaphore,
+            )
+            cutoff = (prepared.metadata or {}).get("cutoff")
+            if cutoff is not None and prepared.training is not None:
+                conditions = await refine_candidates(
+                    prepared.frame,
+                    conditions,
+                    prepared.training,
+                    cutoff,
+                    counted_filter,
                     config,
-                    prepared.prompt,
-                    prepared.ranges,
-                    prepared.allowed,
                     self.settings.ai_timeout_seconds,
-                    support=training_support if prepared.training is not None else None,
-                    per_side=2,
+                    semaphore=self.semaphore,
                 )
-                cutoff = (prepared.metadata or {}).get("cutoff")
-                if cutoff is not None and prepared.training is not None:
-                    conditions = await refine_candidates(
-                        prepared.frame,
-                        conditions,
-                        prepared.training,
-                        cutoff,
-                        counted_filter,
-                        config,
-                        self.settings.ai_timeout_seconds,
-                    )
             stored = await asyncio.to_thread(_with_support, prepared, conditions)
             scored = None
             try:
