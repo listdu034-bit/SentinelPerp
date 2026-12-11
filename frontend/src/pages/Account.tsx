@@ -6,7 +6,7 @@ import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import { useContainerWidth } from '../signal/layout';
 import {
-  envLabel, exchangeAccountQuery, exchangePath, useExchanges,
+  envLabel, exchangeAccountQuery, exchangePath, useExchangeContracts, useExchanges,
   type ExchangeAccount, type ExchangeFill, type ExchangeOrder, type ExchangePosition,
 } from '../signal/exchanges';
 import { signedAmount, useBotHistory, type BotTrade, type OutcomeSummary, type TradeOutcome } from '../signal/trading';
@@ -212,18 +212,36 @@ function DemoTradeHistory({ cards }: { cards: boolean }) {
   </div>;
 }
 
+function ContractCoverage({ exchange, env }: { exchange: string; env: string }) {
+  const { data } = useExchangeContracts(exchange, env);
+  if (data?.env !== env) return null;
+  const summary = `可交易合约 ${data.tradable} / ${data.tracked}，缺 ${data.missing.length} 个`;
+  return <div className="account-contracts">
+    {data.missing.length ? <details>
+      <summary>{summary}</summary>
+      <ul>{data.missing.map(symbol => <li key={symbol}>{symbol.replace(/-USDT-SWAP$/, '')}</li>)}</ul>
+    </details> : <p>{summary}</p>}
+    <small className="sg-muted">按 OKX 返回的列表，个别合约下单时仍可能被限制</small>
+  </div>;
+}
+
+function environmentTag(env: string) {
+  return env === 'live' ? 'sg-tag sg-tag-danger' : 'sg-tag sg-tag-warning';
+}
+
 export default function Account() {
   const { containerRef, width } = useContainerWidth();
   const cards = width != null && width < 760;
   const [params, setParams] = useSearchParams();
   const exchanges = useExchanges();
   const connected = (exchanges.data ?? []).flatMap(exchange => {
-    const envs = exchange.envs.filter(env => env !== 'live' && exchange.status[env]?.configured);
+    const envs = exchange.envs.filter(env => exchange.status[env]?.configured);
     return exchange.supported && envs.length ? [{ id: exchange.id, name: exchange.name, envs }] : [];
   });
   const selected = connected.find(exchange => exchange.id === params.get('exchange')) ?? connected[0];
   const requestedEnv = params.get('env');
-  const selectedEnv = selected?.envs.find(env => env === requestedEnv) ?? selected?.envs[0] ?? '';
+  const selectedEnv = selected?.envs.find(env => env === requestedEnv)
+    ?? selected?.envs.find(env => env === 'demo') ?? selected?.envs[0] ?? '';
   const selectedId = selected?.id ?? '';
 
   useEffect(() => {
@@ -240,6 +258,7 @@ export default function Account() {
       signal, params: { env: selectedEnv },
     })).data,
     enabled: !!selected,
+    placeholderData: undefined,
     refetchInterval: 30000,
     refetchIntervalInBackground: false,
     retry: false,
@@ -262,7 +281,16 @@ export default function Account() {
             <span>{exchange.name}</span>
           </label>)}
         </div> : selected && <span className="sg-tag">{selected.name}</span>}
-        {selected && <span className="sg-tag sg-tag-warning">{envLabel(selectedEnv)}</span>}
+        {selected && (selected.envs.length > 1 ? <div className="account-switcher account-env-switcher" role="radiogroup" aria-label="交易环境">
+          {selected.envs.map(env => <label key={env}>
+            <input className="sg-sr-only" type="radio" name="account-env" checked={env === selectedEnv} onChange={() => {
+              const next = new URLSearchParams(params);
+              next.set('env', env);
+              setParams(next);
+            }} />
+            <span className={environmentTag(env)}>{envLabel(env)}</span>
+          </label>)}
+        </div> : <span className={environmentTag(selectedEnv)}>{envLabel(selectedEnv)}</span>)}
       </div>
       {account && <time className="sg-muted sg-number" dateTime={account.fetched_at}>更新于 {clock.format(new Date(account.fetched_at))}</time>}
     </header>
@@ -282,6 +310,7 @@ export default function Account() {
         <div><dt>可用 USDT</dt><dd>{numberText(account.balance.avail_usdt, money)}</dd></div>
         <div><dt>未实现盈亏 <span>USD</span></dt><dd>{signed(account.balance.upl)}</dd></div>
       </dl>
+      <ContractCoverage exchange={selectedId} env={selectedEnv} />
       <AccountRows title="持仓" empty="暂无持仓" rows={account.positions} columns={positionColumns} cards={cards} />
       <AccountRows title="挂单" empty="暂无挂单" rows={account.orders} columns={orderColumns} cards={cards} />
       <AccountRows title="近 7 天成交" empty="近 7 天暂无成交" rows={account.fills} columns={fillColumns} cards={cards} />

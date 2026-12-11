@@ -76,8 +76,10 @@ function exchangeFixture(connected) {
   const status = { demo: emptyOkxSlot, live: emptyOkxSlot };
   const demo = connected ? { configured: true, masked_api_key: '••••7f2a', perm: 'read,trade',
     ip_bound: false, label: 'CI 模拟盘', saved_at: new Date(accountTime - 86400000).toISOString() } : emptyOkxSlot;
+  const live = connected ? { ...demo, masked_api_key: '••••8d3b', perm: 'read_only,trade',
+    ip_bound: true, label: 'CI 实盘' } : emptyOkxSlot;
   return [
-    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { ...status, demo } },
+    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { demo, live } },
     { id: 'binance', name: 'Binance', supported: false, envs, fields: apiFields, status },
     { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status },
     { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status },
@@ -674,8 +676,15 @@ try {
         if (path === '/api/analysis') return reply([]);
         if (path === '/api/settings/ai-config/status') return reply({configured:true,ai_enabled:true,provider:'deepseek',model:'deepseek-v4-pro',base_url:'https://api.deepseek.com/v1',masked_api_key:'••••demo',embeddings_enabled:false});
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
-        if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'demo') {
-          return reply(okxAccount);
+        if (path === '/api/exchanges/okx/account' && request.method() === 'GET') {
+          return reply(url.searchParams.get('env') === 'live'
+            ? { ...okxAccount, env: 'live', balance: { total_eq: 12345.67, avail_usdt: 8654.32, upl: -38.42 } }
+            : okxAccount);
+        }
+        if (path === '/api/exchanges/okx/contracts' && request.method() === 'GET') {
+          const env = url.searchParams.get('env');
+          const missing = env === 'live' ? ['ADA-USDT-SWAP', 'XRP-USDT-SWAP'] : ['ADA-USDT-SWAP'];
+          return reply({ env, fetched_at: profile.now, tracked: 287, tradable: 287 - missing.length, missing });
         }
         if (path === '/api/exchanges/okx/bot' && request.method() === 'GET') return reply(botStatus);
         if (path === '/api/exchanges/okx/bot/trades' && request.method() === 'GET') return reply(botHistory);
@@ -1174,6 +1183,20 @@ try {
         const accountShot = `${screenshotDir}/account-${width}.png`;
         await page.screenshot({ path: accountShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'account', width, scenario: 'demo', screenshot: accountShot });
+
+        evidence.stage = 'account-live';
+        await page.getByRole('radiogroup', { name: '交易环境' }).getByText('实盘', { exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get('env') === 'live');
+        await page.getByText('12,345.67', { exact: true }).waitFor();
+        const coverage = page.getByText('可交易合约 285 / 287，缺 2 个', { exact: true });
+        await coverage.click();
+        await page.getByText('ADA', { exact: true }).waitFor();
+        if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Live account shows demo trade history');
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
+        const liveShot = `${screenshotDir}/account-live-${width}.png`;
+        await page.screenshot({ path: liveShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'account', width, scenario: 'live', screenshot: liveShot });
       }
       if (width === 1440) {
         evidence.stage = 'account-empty';
@@ -1195,6 +1218,9 @@ try {
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
         await exchanges.getByRole('region', { name: 'OKX' }).getByText(/未绑定 IP/).waitFor();
         await exchanges.getByRole('switch', { name: '自动交易', checked: true }).waitFor();
+        const liveSlot = exchanges.getByRole('region', { name: '实盘' });
+        await liveSlot.getByText('••••8d3b', { exact: true }).waitFor();
+        await liveSlot.getByText('系统目前不会使用交易权限', { exact: true }).waitFor();
         for (const name of ['Binance', 'Bybit', 'Bitget']) {
           await exchanges.getByRole('region', { name }).getByText('暂未支持').waitFor();
         }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -185,4 +185,40 @@ it('renders cards at phone width', async () => {
   expect(await screen.findByRole('heading', { name: 'BTC-USDT-SWAP' })).toBeTruthy();
   expect(screen.queryByRole('table')).toBeNull();
   expect(view.container.querySelectorAll('.account-card')).toHaveLength(3);
+});
+
+it('switches from demo to live without displaying demo data during a slow live response', async () => {
+  const entries = exchangeList(savedKey);
+  entries[0].status.live = { ...savedKey, perm: 'read_only', ip_bound: true };
+  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
+  let finishLive!: (response: [number, ExchangeAccount]) => void;
+  mock.onGet(endpoint).reply(config => config.params.env === 'demo'
+    ? [200, account]
+    : new Promise<[number, ExchangeAccount]>(resolve => { finishLive = resolve; }));
+  mock.onGet(`${exchangePath('okx')}/contracts`).reply(({ params }) => [200, {
+    env: params.env, fetched_at: empty.fetched_at,
+    tracked: 3, tradable: params.env === 'demo' ? 1 : 2,
+    missing: params.env === 'demo' ? ['ADA-USDT-SWAP', 'XRP-USDT-SWAP'] : ['ADA-USDT-SWAP'],
+  }]);
+  show(390);
+  expect(await screen.findByText('12,000.00')).toBeTruthy();
+  expect(await screen.findByText('可交易合约 1 / 3，缺 2 个')).toBeTruthy();
+  const switcher = within(screen.getByRole('radiogroup', { name: '交易环境' }));
+  const live = (switcher.getByRole('radio', { name: '实盘' }) as HTMLInputElement);
+  expect((switcher.getByRole('radio', { name: '模拟盘' }) as HTMLInputElement).checked).toBe(true);
+  expect(switcher.getByText('实盘').classList.contains('sg-tag-danger')).toBe(true);
+  fireEvent.click(live);
+  await waitFor(() => expect(typeof finishLive).toBe('function'));
+  expect(live.checked).toBe(true);
+  expect(screen.getByTestId('account-search').textContent).toBe('?exchange=okx&env=live');
+  expect(screen.getByText('正在读取账户…')).toBeTruthy();
+  expect(screen.queryByText('12,000.00')).toBeNull();
+  expect(screen.queryByText('BTC-USDT-SWAP')).toBeNull();
+  expect(screen.queryByText('可交易合约 1 / 3，缺 2 个')).toBeNull();
+  expect(screen.queryByRole('region', { name: '自动交易记录' })).toBeNull();
+  finishLive([200, { ...empty, env: 'live', balance: { ...empty.balance, total_eq: 34000 } }]);
+  expect(await screen.findByText('34,000.00')).toBeTruthy();
+  const coverage = await screen.findByText('可交易合约 2 / 3，缺 1 个');
+  expect(coverage.closest('details')?.textContent).toContain('ADA');
+  expect(coverage.closest('details')?.textContent).not.toContain('ADA-USDT-SWAP');
 });

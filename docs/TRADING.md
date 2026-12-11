@@ -17,3 +17,9 @@ A thin demo order book can trigger a bracket on a price spike that the live mark
 The daily stop uses the sum of reported realized P&L for bot trades closed since midnight UTC, compared with current account equity. Once reached, it blocks new entries through the end of that UTC day.
 
 Click **全部停止** to disable new orders. Orders already placed retain their attached exchange-side exits, and reconciliation and 48-hour exits continue while the demo keys are available. Keep the original demo account connected until those trades close. If you remove or replace its key before then, manage any remaining positions from that account in OKX.
+
+## OKX live account (read-only)
+
+Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server IP `162.35.36.135`. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. A key that also has trading permission can be saved, but this connection never uses that permission.
+
+On **账户**, select **实盘** to view balances, positions, open orders, fills from the past seven days, and the number of tracked perpetual contracts OKX lists as available to the account. Individual contracts may still have restrictions at order time. The live connection cannot place, amend or cancel orders. Automatic trading and its history are available only in **模拟盘**. The two environments store their credentials separately.

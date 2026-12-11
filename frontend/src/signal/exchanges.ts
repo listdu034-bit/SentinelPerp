@@ -4,6 +4,7 @@ import { authHttp } from '../auth';
 export const EXCHANGES_ENDPOINT = '/api/exchanges';
 export const EXCHANGES_QUERY = ['exchanges'] as const;
 export const exchangeAccountQuery = (exchange: string, env: string) => ['exchange-account', exchange, env] as const;
+export const exchangeContractsQuery = (exchange: string, env: string) => ['exchange-contracts', exchange, env] as const;
 export const exchangePath = (exchange: string) => `${EXCHANGES_ENDPOINT}/${encodeURIComponent(exchange)}`;
 export const envLabel = (env: string) => env === 'demo' ? '模拟盘' : env === 'live' ? '实盘' : env;
 
@@ -80,4 +81,28 @@ export interface ExchangeAccount {
   positions: ExchangePosition[];
   orders: ExchangeOrder[];
   fills: ExchangeFill[];
+}
+
+interface ExchangeContracts {
+  env: string;
+  fetched_at: string;
+  tracked: number;
+  tradable: number;
+  missing: string[];
+}
+
+export function useExchangeContracts(exchange: string, env: string) {
+  return useQuery({
+    queryKey: exchangeContractsQuery(exchange, env),
+    queryFn: async ({ signal }) => (await authHttp.get<ExchangeContracts>(`${exchangePath(exchange)}/contracts`, {
+      signal, params: { env },
+    })).data,
+    placeholderData: undefined,
+    staleTime: 60 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
 }
