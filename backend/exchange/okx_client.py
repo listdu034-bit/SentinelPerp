@@ -181,6 +181,9 @@ class OkxClient:
     async def instruments(self):
         return await self._get("/api/v5/public/instruments?instType=SWAP")
 
+    async def account_instruments(self) -> list[dict]:
+        return await self._get("/api/v5/account/instruments?instType=SWAP")
+
     async def ticker(self, inst_id):
         rows = await self._get(
             "/api/v5/market/ticker?" + urlencode({"instId": inst_id})
