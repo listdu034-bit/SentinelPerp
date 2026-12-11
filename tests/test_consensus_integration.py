@@ -1,5 +1,6 @@
 """Consensus runs against the disposable M2 database."""
 
+import asyncio
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -173,31 +174,12 @@ async def test_daily_gate_one_running_and_recovery(db):
 
     service._holder["config"] = SimpleNamespace(provider="deepseek", model="DeepSeek")
     await insert_cases(db, 3, now - timedelta(days=2))
-    with pytest.raises(ConsensusTooFew) as few:
-        await service.start_manual()
-    assert few.value.message == FAST_FEW
-    assert await db.fetchval("SELECT count(*) FROM consensus_runs") == 0
-
     await insert_cases(db, 2, now - timedelta(days=2))
     assert await daily_due(db, now) is True
     assert await service.maybe_daily(now) is None
     assert await db.fetchval("SELECT count(*) FROM consensus_runs") == 0
 
-    ids = await insert_cases(db, 5, now - timedelta(days=2))
-
-    async def counted(_conn):
-        raise ConsensusTooFew(4, 7, counted=True)
-
-    service.prepare = counted
-    with pytest.raises(ConsensusTooFew) as both:
-        await service.start_manual()
-    assert both.value.message == COUNTED_FEW
-    assert await db.fetchval("SELECT count(*) FROM consensus_runs") == 0
-
-    async def ready(_conn):
-        return prepared(ids)
-
-    service.prepare = ready
+    await insert_cases(db, 5, now - timedelta(days=2))
     started = await service.maybe_daily(now)
     assert started["trigger"] == "daily"
     assert started["status"] == "pending"
@@ -605,7 +587,9 @@ async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db
             }
         },
     }
-    run = await service._begin(config, "manual", work, now)
+    run = await service._begin(config, "manual", now)
+    await db.execute(consensus_service.MARK_RUNNING_SQL, run["id"])
+    await service._save_input(db, run["id"], work)
     clauses = [{"feature": "oi6_rank", "op": ">=", "value": 0.9}]
     condition = {
         "ordinal": 0,
@@ -663,3 +647,36 @@ async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db
     assert view["conditions"][0]["verdict"] == "可交易"
     assert view["conditions"][0]["enabled"] is True
     assert view["conditions"][0]["unstable"] is False
+
+
+async def test_background_prepare_keeps_run_busy_and_records_too_few(db):
+    config = SimpleNamespace(provider="deepseek", model="fixture")
+    service = service_for(db, config)
+    del service._launch
+    now = datetime.now(UTC)
+    await insert_cases(db, 3, now)
+    assert (await service.start_manual())["status"] == "pending"
+    await service.task
+    assert (await service.view(db))["failure"]["error"] == FAST_FEW
+
+    await insert_cases(db, 7, now)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def prepare(_conn):
+        entered.set()
+        await release.wait()
+        raise ConsensusTooFew(4, 7, counted=True)
+
+    service.prepare = prepare
+    try:
+        assert (await service.start_manual())["status"] == "pending"
+        await asyncio.wait_for(entered.wait(), 2)
+        assert (await service.view(db))["running"]
+        with pytest.raises(ConsensusBusy):
+            await service.start_manual()
+    finally:
+        release.set()
+        await service.task
+    view = await service.view(db)
+    assert not view["running"]
+    assert view["failure"]["error"] == COUNTED_FEW

@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { isAxiosError } from 'axios';
 /** 特征库 · 共识条件. The shell already renders the page title. */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -295,6 +297,10 @@ function ConditionCard({ item, v6, base, pending, toggle }: {
   </article>;
 }
 
+function isSubmissionTimeout(error: unknown): boolean {
+  return isAxiosError(error) && (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT');
+}
+
 export function ConsensusPanel({ data, pending, failed, error }: {
   data: ConsensusView | undefined;
   pending: boolean;
@@ -302,9 +308,29 @@ export function ConsensusPanel({ data, pending, failed, error }: {
   error: unknown;
 }) {
   const client = useQueryClient();
+  const [uncertain, setUncertain] = useState<ConsensusView>();
+  useEffect(() => {
+    if (!uncertain) return;
+    if (data?.running || data?.run?.id !== uncertain.run?.id ||
+        data?.failure?.error !== uncertain.failure?.error) {
+      setUncertain(undefined);
+      return;
+    }
+    const poll = window.setInterval(() => {
+      void client.invalidateQueries({ queryKey: ['library', 'consensus'] });
+    }, 5000);
+    const stop = window.setTimeout(() => setUncertain(undefined), 30000);
+    return () => { window.clearInterval(poll); window.clearTimeout(stop); };
+  }, [client, data?.running, data?.run?.id, data?.failure?.error, uncertain]);
   const extract = useMutation({
     mutationFn: () => m2Http.post('/library/consensus/runs'),
     onSuccess: () => { void client.invalidateQueries({ queryKey: ['library', 'consensus'] }); },
+    onError: error => {
+      if (data && isSubmissionTimeout(error)) {
+        setUncertain(data);
+        void client.invalidateQueries({ queryKey: ['library', 'consensus'] });
+      }
+    },
   });
   const toggle = useMutation({
     mutationFn: (body: { id: string; enabled: boolean }) =>
@@ -316,12 +342,14 @@ export function ConsensusPanel({ data, pending, failed, error }: {
       ? <p role="status">读取共识条件…</p>
       : <p role="alert">{errorMessage(error)}</p>;
   }
-  const busy = data.running || extract.isPending;
+  const busy = data.running || extract.isPending || Boolean(uncertain);
   const button = <button className="sg-button cc-extract" type="button" disabled={busy} onClick={() => extract.mutate()}>{busy ? '提取中…' : data.run ? '重新提取' : '开始提取'}</button>;
   const alerts = <>
     {failed && <p role="alert">{errorMessage(error)}</p>}
     {!!data.failure?.error && <p role="alert">{data.failure.error}</p>}
-    {extract.isError && <p role="alert">{errorMessage(extract.error)}</p>}
+    {extract.isError && (isSubmissionTimeout(extract.error)
+      ? (uncertain || data.running) && <p role="status">已提交，正在提取</p>
+      : <p role="alert">{errorMessage(extract.error)}</p>)}
     {toggle.isError && <p role="alert">{errorMessage(toggle.error)}</p>}
   </>;
   if (!data.run) {

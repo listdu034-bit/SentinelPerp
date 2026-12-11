@@ -209,6 +209,7 @@ def parse_conditions(raw, ranges, allowed_sides, *, feedback=None):
         feedback.append("条件超过 6 条")
     parsed = []
     seen = set()
+    names = set()
     counts = defaultdict(int)
     for index, item in enumerate(items, start=1):
         try:
@@ -219,6 +220,8 @@ def parse_conditions(raw, ranges, allowed_sides, *, feedback=None):
             signature = _signature(condition)
             if signature in seen:
                 raise ConsensusReject("条件重复")
+            if condition["name"] in names:
+                raise ConsensusReject("条件名称重复")
         except ConsensusReject as exc:
             message = f"第 {index} 个条件：{exc}"
             if feedback is None:
@@ -226,6 +229,7 @@ def parse_conditions(raw, ranges, allowed_sides, *, feedback=None):
             feedback.append(message)
             continue
         seen.add(signature)
+        names.add(condition["name"])
         counts[side] += 1
         parsed.append(condition)
         if feedback is not None:
@@ -350,6 +354,7 @@ async def collect_conditions(
     error = None
     last = None
     accepted = {}
+    accepted_names = set()
     counts = defaultdict(int)
     for attempt in range(3):
         text = prompt
@@ -378,8 +383,14 @@ async def collect_conditions(
             for condition in passing:
                 signature = _signature(condition)
                 side = condition["side"]
-                if signature not in accepted and counts[side] < 3:
+                name = condition["name"]
+                if signature in accepted:
+                    continue
+                if name in accepted_names:
+                    feedback.append(f"条件名称「{name}」重复")
+                elif counts[side] < 3:
                     accepted[signature] = condition
+                    accepted_names.add(name)
                     counts[side] += 1
             if passing and not feedback:
                 return list(accepted.values())

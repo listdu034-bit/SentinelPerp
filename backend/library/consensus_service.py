@@ -91,6 +91,12 @@ UPDATE consensus_runs
 SET status = 'running', updated_at = now()
 WHERE id = $1 AND status = 'pending'
 """
+SAVE_INPUT_SQL = """
+UPDATE consensus_runs
+SET case_ids = $2::uuid[], skipped_cases = $3::jsonb, input = $4::jsonb,
+    updated_at = now()
+WHERE id = $1 AND status = 'running'
+"""
 COMPLETE_SQL = """
 UPDATE consensus_runs
 SET status = 'completed', is_current = true, result = $2::jsonb,
@@ -437,27 +443,10 @@ class ConsensusService:
             return _gate(trigger, ConsensusUnconfigured(), "unconfigured")
         if self._task_busy():
             return _gate(trigger, ConsensusBusy(), "busy")
-        async with self._connect() as conn:
-            if await conn.fetchrow(ACTIVE_SQL):
-                return _gate(trigger, ConsensusBusy(), "busy")
-            total = int(await conn.fetchval(COUNT_SQL) or 0)
-            if trigger == "daily" and not await daily_due(conn, now):
-                log.info("consensus_daily skipped=not_due")
-                return None
-            if total < MIN_SIDE:
-                return _gate(
-                    trigger,
-                    ConsensusTooFew(total, total, counted=False),
-                    "too_few",
-                )
-            try:
-                prepared = await self.prepare(conn)
-            except ConsensusTooFew as exc:
-                return _gate(trigger, exc, "too_few")
-        run = await self._begin(config, trigger, prepared, now)
+        run = await self._begin(config, trigger, now)
         if run is None:
             return None
-        self._launch(run, prepared, config)
+        self._launch(run, config)
         return public_run(run)
 
     async def prepare(self, conn):
@@ -514,7 +503,7 @@ class ConsensusService:
 
         return await asyncio.to_thread(work)
 
-    async def _begin(self, config, trigger, prepared, now):
+    async def _begin(self, config, trigger, now):
         async with self._connect() as conn:
             async with conn.transaction():
                 await conn.execute(LOCK_SQL, CONSENSUS_LOCK)
@@ -523,11 +512,11 @@ class ConsensusService:
                 if trigger == "daily" and not await daily_due(conn, now):
                     log.info("consensus_daily skipped=not_due")
                     return None
-                payload = {
-                    "allowed": sorted(prepared.allowed),
-                    "skipped": prepared.skipped,
-                    **(prepared.metadata or {}),
-                }
+                if (
+                    trigger == "daily"
+                    and int(await conn.fetchval(COUNT_SQL) or 0) < MIN_SIDE
+                ):
+                    return None
                 row = await conn.fetchrow(
                     INSERT_SQL,
                     uuid4(),
@@ -535,22 +524,27 @@ class ConsensusService:
                     config.model,
                     PROMPT_VERSION,
                     trigger,
-                    prepared.case_ids,
-                    canonical(prepared.skipped),
-                    canonical(payload),
+                    [],
+                    canonical({}),
+                    canonical({}),
                 )
                 return dict(row)
 
-    def _launch(self, run, prepared, config):
-        task = asyncio.create_task(self._execute(run["id"], prepared, config))
+    def _launch(self, run, config):
+        task = asyncio.create_task(self._execute(run["id"], config))
         self.task = task
         task.add_done_callback(_consume)
 
-    async def _execute(self, run_id, prepared, config):
+    async def _execute(self, run_id, config):
         started = monotonic()
         try:
             async with self._connect() as conn:
                 await conn.execute(MARK_RUNNING_SQL, run_id)
+                total = int(await conn.fetchval(COUNT_SQL) or 0)
+                if total < MIN_SIDE:
+                    raise ConsensusTooFew(total, total, counted=False)
+                prepared = await self.prepare(conn)
+                await self._save_input(conn, run_id, prepared)
 
             def training_support(condition):
                 rows = prepared.training[condition["side"]]
@@ -589,6 +583,20 @@ class ConsensusService:
         except Exception as exc:
             kind, text = _failure(exc)
             await self._fail(run_id, kind, text, started, _failed_result(exc, text))
+
+    async def _save_input(self, conn, run_id, prepared):
+        payload = {
+            "allowed": sorted(prepared.allowed),
+            "skipped": prepared.skipped,
+            **(prepared.metadata or {}),
+        }
+        await conn.execute(
+            SAVE_INPUT_SQL,
+            run_id,
+            prepared.case_ids,
+            canonical(prepared.skipped),
+            canonical(payload),
+        )
 
     async def _complete(self, conn, run_id, stored, scored, duration_ms, raw):
         scored = scored or [None] * len(stored)
