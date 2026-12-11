@@ -18,8 +18,18 @@ The daily stop uses the sum of reported realized P&L for bot trades closed since
 
 Click **全部停止** to disable new orders. Orders already placed retain their attached exchange-side exits, and reconciliation and 48-hour exits continue while the demo keys are available. Keep the original demo account connected until those trades close. If you remove or replace its key before then, manage any remaining positions from that account in OKX.
 
-## OKX live account (read-only)
+## OKX live account
 
-Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server IP `162.35.36.135`. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. A key that also has trading permission can be saved, but this connection never uses that permission.
+Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server IP `162.35.36.135`. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. Viewing balances, positions, open orders, recent fills, and tracked contract availability works with a read-only key. Individual contracts may still have restrictions at order time. Live and demo credentials are stored separately. The automatic trading bot and its history are available only in **模拟盘**.
 
-On **账户**, select **实盘** to view balances, positions, open orders, fills from the past seven days, and the number of tracked perpetual contracts OKX lists as available to the account. Individual contracts may still have restrictions at order time. The live connection cannot place, amend or cancel orders. Automatic trading and its history are available only in **模拟盘**. The two environments store their credentials separately.
+## Manual orders
+
+Apply `scripts/migrate_manual_trade.sql` to an existing database before using manual trading. New installations receive the tables from `scripts/init_db.sql`. The rollback drops manual settings and the order audit log.
+
+Manual trading starts disabled in both environments. Save a key with **读取** and **交易**, select the intended environment on **账户**, then confirm **开启** in **手动交易**. The defaults are a 20 USDT cap on combined positions and pending entry orders for each contract (**每个合约上限 USDT**), two distinct contracts with exposure, a maximum leverage of 1×, and a 10 USDT daily realized loss cap. New positions use isolated margin and require a stop-loss. Market fills can differ from the last price used for the preview. Fees, margin, and bracket outcomes shown in the preview are estimates.
+
+Each preview expires after 60 seconds. Check the account environment, size, and stop-loss before confirming. The server rechecks the account, the switch and the limits before submitting the stored request. **实盘 · 真实资金** identifies the live confirmation. Signal links prefill the order form and still require a preview and confirmation. The latest environment explicitly selected through the account radio switch applies to signal links in that browser session.
+
+**全部停止** disables new manual risk immediately, then attempts to cancel that environment’s pending entry orders. Existing positions and their TP/SL orders stay active. Entry cancellation and isolated position closure remain available while new manual risk is disabled. Removing or loosening a stop-loss requires the switch and risk checks. The demo automatic trading switch is separate.
+
+If **操作记录** shows **结果未确认，请在 OKX 核对**, verify the order directly in OKX before creating another action. The server records the result and attempts a read-back after an ambiguous exchange response. If setting leverage fails before submission, the result says the order was never sent. Reconfirming the same preview cannot resend the request.

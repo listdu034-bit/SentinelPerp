@@ -82,7 +82,7 @@ function LimitsForm({ env, settings, refresh }: { env: string; settings?: Manual
 
   return <>
     {settings && <form ref={form} className="manual-limits" onSubmit={event => { event.preventDefault(); void update(settings.enabled); }}>
-      <label>单笔上限 USDT<input name="max_notional_usdt" type="number" min="0.01" step="any" required defaultValue={settings.max_notional_usdt} /></label>
+      <label>每个合约上限 USDT<input name="max_notional_usdt" type="number" min="0.01" step="any" required defaultValue={settings.max_notional_usdt} /></label>
       <label>最多仓位<input name="max_positions" type="number" min="1" max="2147483647" required defaultValue={settings.max_positions} /></label>
       <label>最大杠杆<input name="max_leverage" type="number" min="1" max="5" required defaultValue={settings.max_leverage} /></label>
       <label>当日亏损上限 USDT<input name="daily_loss_usdt" type="number" min="0.01" step="any" required defaultValue={settings.daily_loss_usdt} /></label>

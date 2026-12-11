@@ -293,7 +293,7 @@ it('keeps emergency stop accessible while the live account read fails and hides 
   expect((await screen.findByRole('alert')).textContent).toContain('余额读取失败');
   const manual = within(screen.getByRole('region', { name: '手动交易' }));
   expect(manual.getByRole('button', { name: '全部停止' })).toBeTruthy();
-  expect(await manual.findByLabelText('单笔上限 USDT')).toBeTruthy();
+  expect(await manual.findByLabelText('每个合约上限 USDT')).toBeTruthy();
   expect(manual.queryByRole('button', { name: '下单' })).toBeNull();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(mock.history.post).toHaveLength(0);

@@ -32,4 +32,3 @@ export default function AccountRows<T>({ title, empty, rows, columns, cards, chi
     )}
   </section>;
 }
-
