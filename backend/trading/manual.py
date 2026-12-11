@@ -157,12 +157,21 @@ class ManualTrading:
     async def read_settings(self):
         return _public_settings(await self.db.fetchrow(_SETTINGS, self.env))
 
+    async def _arming_state(self, *, for_update=False):
+        sql = """SELECT enabled, stop_generation FROM manual_trade_settings
+                 WHERE exchange = 'okx' AND env = $1"""
+        row = await self.db.fetchrow(
+            sql + (" FOR UPDATE" if for_update else ""), self.env
+        )
+        return (row["enabled"], row["stop_generation"]) if row else (False, 0)
+
     async def save_settings(self, settings):
+        _, generation = await self._arming_state()
         async with _lock(self.db, LOCK_IDS[self.env]):
             if settings.enabled:
                 await self._account(write=True)
             row = await self.db.fetchrow(
-                """INSERT INTO manual_trade_settings
+                """INSERT INTO manual_trade_settings AS stored
                        (exchange, env, enabled, max_notional_usdt, max_positions,
                         max_leverage, daily_loss_usdt)
                    VALUES ('okx', $1, $2, $3, $4, $5, $6)
@@ -173,6 +182,7 @@ class ManualTrading:
                        max_leverage = EXCLUDED.max_leverage,
                        daily_loss_usdt = EXCLUDED.daily_loss_usdt,
                        updated_at = now()
+                   WHERE NOT EXCLUDED.enabled OR stored.stop_generation = $7
                    RETURNING *""",
                 self.env,
                 settings.enabled,
@@ -180,7 +190,10 @@ class ManualTrading:
                 settings.max_positions,
                 settings.max_leverage,
                 settings.daily_loss_usdt,
+                generation,
             )
+            if row is None:
+                raise ManualRejected("手动交易已停止，请重新确认开启")
         return _public_settings(row)
 
     async def contract(self, symbol):
@@ -282,6 +295,7 @@ class ManualTrading:
             if (
                 current["writes"] != stored["writes"]
                 or current["target"] != stored["target"]
+                or current["risk_increasing"] != stored.get("risk_increasing", False)
             ):
                 raise ManualRejected("订单或持仓已变化，请重新预览")
             if self._saved(write=True) != saved:
@@ -303,45 +317,77 @@ class ManualTrading:
             return await self._finish(row, "rejected", error=str(exc))
         return await self._send(saved, client, row, stored)
 
+    async def _claim(self, row, plan):
+        # Commit the intent before performing any exchange write. The short
+        # settings row lock orders the claim against an out-of-band stop.
+        generation = None
+        async with self.db.transaction():
+            if plan.get("risk_increasing"):
+                armed, generation = await self._arming_state(for_update=True)
+                if not armed:
+                    return await self._finish(
+                        row, "rejected", error="手动交易已停止"
+                    ), None
+            claimed = await self.db.execute(
+                """UPDATE manual_trade_actions SET status = 'sending',
+                       sent_at = clock_timestamp(), updated_at = clock_timestamp()
+                   WHERE id = $1 AND status = 'preview'
+                     AND ($2::boolean OR expires_at > clock_timestamp())""",
+                row["id"],
+                plan.get("source") == "stop",
+            )
+            if claimed != "UPDATE 1":
+                return await self._finish(
+                    row, "expired", error="预览已过期，请重新预览"
+                ), None
+        return None, generation
+
     async def _send(self, saved, reader, row, plan):
-        # This statement commits before construction of a write-enabled client.
-        # Check expiry again in the same statement that claims the preview.
-        claimed = await self.db.execute(
-            """UPDATE manual_trade_actions SET status = 'sending',
-                   sent_at = clock_timestamp(), updated_at = clock_timestamp()
-               WHERE id = $1 AND status = 'preview'
-                 AND ($2::boolean OR expires_at > clock_timestamp())""",
-            row["id"],
-            plan.get("source") == "stop",
-        )
-        if claimed != "UPDATE 1":
-            return await self._finish(row, "expired", error="预览已过期，请重新预览")
+        outcome, generation = await self._claim(row, plan)
+        if outcome is not None:
+            return outcome
         client = _client(self.settings, saved, self.env, write=True)
+        wrote = False
         try:
-            returned_id = None
-            for path, body in plan["writes"]:
-                results = await client._post(path, body)
-                if len(results) != 1:
-                    raise OkxUnavailable("OKX 未返回操作确认")
-                result = results[0]
-                if path.startswith(TRADE):
+            for index, (path, body) in enumerate(plan["writes"]):
+                if generation is not None and await self._arming_state() != (
+                    True,
+                    generation,
+                ):
+                    return await self._finish(
+                        row, "rejected", error="手动交易已停止，订单没有发出"
+                    )
+                last = index == len(plan["writes"]) - 1
+                wrote = True
+                try:
+                    results = await client._post(path, body)
+                    if len(results) != 1:
+                        raise OkxUnavailable("OKX 未返回操作确认")
+                    result = results[0]
                     returned_id = _id(result.get("ordId") or result.get("algoId"))
                     if path == TRADE + "order" and returned_id is None:
                         raise OkxUnavailable("OKX 未返回订单编号")
                     if not _safe(returned_id, saved):
                         raise OkxUnavailable("OKX 返回无效的订单编号")
-            return await self._finish(
-                row,
-                "ok",
-                ord_id=returned_id,
-            )
-        except OkxError as exc:
-            return await self._finish(row, "rejected", error=f"{exc.code} · {exc}")
-        except OkxUnavailable:
-            result = await self._finish(row, "unknown", error=_UNKNOWN)
-            return await self._reconcile(reader, saved, row, plan, result)
+                except (OkxError, OkxUnavailable) as exc:
+                    code = exc.code if _safe(exc.code, saved) else "••••"
+                    if not last:
+                        detail = f"：{code} · {exc}" if code else ""
+                        return await self._finish(
+                            row,
+                            "rejected",
+                            error="杠杆设置未确认，订单没有发出" + detail,
+                        )
+                    if isinstance(exc, OkxError):
+                        return await self._finish(
+                            row, "rejected", error=f"{code} · {exc}"
+                        )
+                    outcome = await self._finish(row, "unknown", error=_UNKNOWN)
+                    return await self._reconcile(reader, saved, row, plan, outcome)
+            return await self._finish(row, "ok", ord_id=returned_id)
         finally:
-            await self.invalidate_account()
+            if wrote:
+                await self.invalidate_account()
 
     async def _reconcile(self, reader, saved, row, plan, result):
         action, symbol = row["action"], row["symbol"]
@@ -390,14 +436,18 @@ class ManualTrading:
         return result
 
     async def stop(self):
+        # Disarm and commit even if the currently running confirmation holds
+        # the advisory lock or the subsequent cancellation cannot acquire it.
+        await self.db.execute(
+            """INSERT INTO manual_trade_settings AS stored
+                   (exchange, env, enabled, stop_generation)
+               VALUES ('okx', $1, FALSE, 1)
+               ON CONFLICT (exchange, env) DO UPDATE SET enabled = FALSE,
+                   stop_generation = stored.stop_generation + 1,
+                   updated_at = clock_timestamp()""",
+            self.env,
+        )
         async with _lock(self.db, LOCK_IDS[self.env]):
-            await self.db.execute(
-                """INSERT INTO manual_trade_settings(exchange, env, enabled)
-                   VALUES ('okx', $1, FALSE)
-                   ON CONFLICT (exchange, env) DO UPDATE SET
-                       enabled = FALSE, updated_at = clock_timestamp()""",
-                self.env,
-            )
             result = {"enabled": False, "cancelled": [], "failed": []}
             try:
                 saved, reader, _ = await self._account(write=True)

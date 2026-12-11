@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS manual_trade_settings (
     exchange TEXT NOT NULL,
     env TEXT NOT NULL CHECK (env IN ('demo', 'live')),
     enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    stop_generation BIGINT NOT NULL DEFAULT 0,
     max_notional_usdt NUMERIC NOT NULL DEFAULT 20 CHECK (max_notional_usdt > 0),
     max_positions INTEGER NOT NULL DEFAULT 2 CHECK (max_positions > 0),
     max_leverage INTEGER NOT NULL DEFAULT 1 CHECK (max_leverage BETWEEN 1 AND 5),
@@ -12,6 +13,9 @@ CREATE TABLE IF NOT EXISTS manual_trade_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (exchange, env)
 );
+
+ALTER TABLE manual_trade_settings
+    ADD COLUMN IF NOT EXISTS stop_generation BIGINT NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS manual_trade_actions (
     id UUID PRIMARY KEY,

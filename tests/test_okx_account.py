@@ -106,7 +106,7 @@ async def test_write_allowlist_and_live_refusal():
         ),
         (live.close_position, (symbol,)),
     ):
-        with pytest.raises(ValueError, match="restricted to approved demo endpoints"):
+        with pytest.raises(ValueError, match="restricted to approved endpoints"):
             await method(*args)
     assert requests == []
     for path in okx_client.WRITE_ENDPOINTS:
@@ -283,12 +283,16 @@ def api(tmp_path, monkeypatch):
 
     def connect(handler):
         def factory(settings, keys, env):
-            return OkxAdapter(
+            client = OkxAdapter(
                 settings.okx_rest_url,
                 OkxKeys(**keys),
                 env,
                 transport=httpx.MockTransport(handler),
             )
+            assert client._write_endpoints == (
+                frozenset() if env == "live" else okx_client.WRITE_ENDPOINTS
+            )
+            return client
 
         monkeypatch.setitem(
             EXCHANGES, "okx", replace(EXCHANGES["okx"], factory=factory)
@@ -927,3 +931,33 @@ def test_contracts_and_account_caches_are_isolated_by_slot(api, monkeypatch):
     error = client.get(endpoint)
     assert error.status_code == 502
     assert "可交易合约读取失败" in error.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(("size", "side"), [("2", "long"), ("-2", "short")])
+async def test_net_position_reports_operable_direction(size, side):
+    def respond(request):
+        assert request.url.path == POSITIONS
+        return httpx.Response(
+            200,
+            json={
+                "code": "0",
+                "data": [
+                    {
+                        "instId": "SOL-USDT-SWAP",
+                        "posSide": "net",
+                        "pos": size,
+                        "mgnMode": "isolated",
+                    }
+                ],
+            },
+        )
+
+    client = OkxAdapter(
+        "https://okx.invalid",
+        OkxKeys(**KEYS),
+        "live",
+        transport=httpx.MockTransport(respond),
+    )
+    (position,) = await client.positions()
+    assert position["side"] == side
+    assert position["size"] == 2

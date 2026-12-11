@@ -283,13 +283,14 @@ def _find(rows, key, value, error):
     return row
 
 
-def _plan(action, symbol, writes, summary, *, target=None):
+def _plan(action, symbol, writes, summary, *, target=None, risk_increasing=False):
     return {
         "action": action.model_dump(mode="json", exclude_none=True),
         "symbol": symbol,
         "writes": writes,
         "summary": summary,
         "target": target,
+        "risk_increasing": risk_increasing,
     }
 
 
@@ -433,6 +434,7 @@ async def _place(db, client, env, settings, action, cl_ord_id, hedge):
         symbol,
         [["/api/v5/account/set-leverage", leverage], [TRADE + "order", order]],
         summary,
+        risk_increasing=True,
     )
 
 
@@ -528,6 +530,7 @@ async def _pending(db, client, env, config, settings, action):
         [[TRADE + "amend-order", body]],
         summary,
         target=target,
+        risk_increasing=True,
     )
 
 
@@ -619,4 +622,6 @@ async def _tpsl(db, client, env, config, settings, action):
             margin=ZERO,
             leverage=number(pos.get("lever"), positive=True),
         )
-    return _plan(action, symbol, writes, summary, target=target)
+    return _plan(
+        action, symbol, writes, summary, target=target, risk_increasing=not reducing
+    )

@@ -253,3 +253,60 @@ async def test_demo_trader_cannot_use_a_saved_live_key(tmp_path, monkeypatch):
     await trader.tick(pool, hour=datetime.now(UTC))
     assert loads == [("okx", "demo")]
     assert trader.credentials is None
+
+
+async def test_demo_bot_reconciles_ambiguous_placement_without_retry(monkeypatch):
+    from backend.trading import executor
+
+    stamp = datetime.now(UTC)
+    symbol = "SOL-USDT-SWAP"
+    client = SimpleNamespace(
+        instruments=AsyncMock(
+            return_value=[
+                {
+                    "instId": symbol,
+                    "state": "live",
+                    "ctVal": "1",
+                    "lotSz": "0.1",
+                    "minSz": "0.1",
+                    "tickSz": "0.1",
+                }
+            ]
+        ),
+        ticker=AsyncMock(return_value={"last": "100"}),
+        balance=AsyncMock(return_value={"avail_usdt": "1000"}),
+        positions=AsyncMock(return_value=[]),
+        account_config=AsyncMock(return_value={"pos_mode": "net_mode"}),
+        set_leverage=AsyncMock(),
+        place_order=AsyncMock(
+            side_effect=executor.OkxUnavailable("Endpoint timeout", code="50004")
+        ),
+        order=AsyncMock(
+            return_value={
+                "state": "filled",
+                "avgPx": "100",
+                "fillTime": str(int(stamp.timestamp() * 1000)),
+            }
+        ),
+    )
+    update = AsyncMock()
+    monkeypatch.setattr(executor, "_update", update)
+    trader = executor.DemoTrader(None)
+    db = object()
+    with pytest.raises(executor.OkxUnavailable):
+        await trader._submit(
+            db, client, {"pct": Decimal("0.1")}, 1, symbol, "long", "spid", stamp
+        )
+    assert not any(
+        call.kwargs.get("status") == "failed" for call in update.await_args_list
+    )
+    await trader.reconcile(
+        db,
+        client,
+        [{"id": 1, "symbol": symbol, "cl_ord_id": "spid", "opened_at": None}],
+        [],
+        stamp + timedelta(minutes=1),
+    )
+    client.place_order.assert_awaited_once()
+    client.order.assert_awaited_once_with(symbol, "spid")
+    assert update.await_args.kwargs["status"] == "open"

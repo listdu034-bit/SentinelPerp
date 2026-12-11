@@ -51,7 +51,7 @@ def _position(row):
 
 
 def _order(row):
-    return _fields(
+    order = _fields(
         row,
         strings={
             "inst_id": "instId",
@@ -62,6 +62,21 @@ def _order(row):
         },
         numbers={"px": "px", "sz": "sz", "filled": "accFillSz", "created_at": "cTime"},
     )
+    order_id = row.get("ordId")
+    if isinstance(order_id, str) and order_id.isascii() and order_id.isdigit():
+        order["ord_id"] = order_id
+        side, pos_side = order["side"], order["pos_side"]
+        reduce = row.get("reduceOnly")
+        order["entry"] = (
+            side in {"buy", "sell"}
+            and reduce not in (True, "true")
+            and (
+                (pos_side == "long" and side == "buy")
+                or (pos_side == "short" and side == "sell")
+                or (pos_side in (None, "net") and reduce in (False, "false"))
+            )
+        )
+    return order
 
 
 def _fill(row):

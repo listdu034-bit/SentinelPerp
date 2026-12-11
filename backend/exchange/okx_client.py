@@ -16,6 +16,7 @@ from backend.exchange.contracts import ExchangeError, ExchangeUnavailable
 from backend.exchange.okx_keys import OkxEnv, OkxKeys
 
 _signed_request = ContextVar("okx_signed_request", default=False)
+_AMBIGUOUS_POST_CODES = {"50001", "50004", "50013", "50026"}
 _AUTH_CODES = {str(code) for code in range(50100, 50120)}
 WRITE_ENDPOINTS = frozenset(
     {
@@ -65,7 +66,9 @@ class OkxError(ExchangeError):
 
 
 class OkxUnavailable(ExchangeUnavailable):
-    pass
+    def __init__(self, message: str, *, code: str | None = None):
+        self.code = code
+        super().__init__(message)
 
 
 def _order_number(value):
@@ -160,8 +163,10 @@ class OkxClient:
                 if isinstance(code, str):
                     signature = headers["OK-ACCESS-SIGN"]
                     data = payload.get("data")
-                    if response.status_code >= 500:
-                        raise OkxUnavailable("无法读取 OKX 响应")
+                    if method == "POST":
+                        self._check_post_availability(
+                            response, code, payload, signature
+                        )
                     if code != "0":
                         msg = payload.get("msg")
                         if (
@@ -205,6 +210,28 @@ class OkxClient:
         finally:
             _signed_request.reset(token)
         raise OkxUnavailable("无法读取 OKX 响应")
+
+    def _check_post_availability(self, response, code, payload, signature):
+        data = payload.get("data")
+        row = (
+            data[0]
+            if isinstance(data, list) and data and isinstance(data[0], dict)
+            else {}
+        )
+        row_code = row.get("sCode")
+        if isinstance(row_code, str) and row_code in _AMBIGUOUS_POST_CODES:
+            ambiguous_code, message = row_code, row.get("sMsg") or payload.get("msg")
+        elif code in _AMBIGUOUS_POST_CODES or response.status_code >= 500:
+            ambiguous_code, message = code, payload.get("msg") or row.get("sMsg")
+        else:
+            return
+        safe_code = (
+            self._redact(ambiguous_code, signature) if ambiguous_code != "0" else None
+        )
+        safe_message = (
+            self._redact(message, signature) if isinstance(message, str) else ""
+        )
+        raise OkxUnavailable(safe_message or "无法读取 OKX 响应", code=safe_code)
 
     async def instruments(self):
         return await self._get("/api/v5/public/instruments?instType=SWAP")
