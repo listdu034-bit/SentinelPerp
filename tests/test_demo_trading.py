@@ -156,6 +156,14 @@ async def test_close_with_failed_trigger_lookup_is_retried_by_backfill(monkeypat
     assert closed["trigger_checked_at"] is None
 
     db.fetch.return_value = [{**trade, **closed}]
+    client.positions_history.return_value = [
+        {
+            **row,
+            "uTime": str(int((stamp - timedelta(minutes=10)).timestamp() * 1000)),
+            "fundingFee": "80",
+        },
+        {**row, "fundingFee": "-2.917"},
+    ]
     client.algo_history.side_effect = None
     client.algo_history.return_value = [
         {**row, "actualSide": "tp", "tpTriggerPx": "110", "slTriggerPx": "95"}
@@ -166,4 +174,29 @@ async def test_close_with_failed_trigger_lookup_is_retried_by_backfill(monkeypat
         "trigger_kind": "tp",
         "trigger_px": Decimal(110),
         "trigger_checked_at": now,
+        "funding_usdt": Decimal("-2.917"),
     }
+
+
+@pytest.mark.parametrize("actual_side", ["tp", "sl"])
+def test_algo_falls_back_when_history_and_entry_ids_differ(actual_side):
+    stamp = datetime(2026, 12, 10, 8, tzinfo=UTC)
+    trade = {"symbol": "TEST", "tp_px": Decimal("0.1350"), "sl_px": Decimal("0.1100")}
+    order = {
+        "ordId": "entry-order",
+        "attachAlgoOrds": [{"attachAlgoId": "4174735565010071554"}],
+    }
+    row = {
+        "instId": "TEST",
+        "actualSide": actual_side,
+        "algoId": "4174735565010071560",
+        "algoClOrdId": "",
+        "attachAlgoClOrdId": None,
+        "ordId": "close-order",
+        "uTime": str(int(stamp.timestamp() * 1000)),
+        "tpTriggerPx": "0.135",
+        "slTriggerPx": "0.11",
+    }
+    assert _matching_algo(trade, [row], order, stamp) == row
+    assert _matching_algo(trade, [row], order, stamp + timedelta(minutes=3)) is None
+    assert _matching_algo(trade, [{**row, "slTriggerPx": "0.1"}], order, stamp) is None

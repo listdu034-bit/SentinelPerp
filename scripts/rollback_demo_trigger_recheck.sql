@@ -1,0 +1,1 @@
+-- No-op. Previous lookup timestamps cannot be reconstructed.

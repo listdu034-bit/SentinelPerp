@@ -83,8 +83,6 @@ def _matching_algo(trade, rows, order, closed_at):
             linked.append((distance, row))
         elif (
             distance <= timedelta(minutes=2)
-            and not (client_ids and client_id)
-            and not (algo_ids and algo_id)
             and trade["tp_px"] is not None
             and trade["sl_px"] is not None
             and _decimal(row.get("tpTriggerPx")) == trade["tp_px"]
@@ -92,6 +90,25 @@ def _matching_algo(trade, rows, order, closed_at):
         ):
             fallback.append((distance, row))
     return min(linked or fallback, key=lambda match: match[0], default=(None, None))[1]
+
+
+def _matching_close(trade, rows, *, present=False, closed_at=None):
+    matching = []
+    exit_types = {"2", "3", "5"} if present else {"2", "3", "4", "5"}
+    for row in rows:
+        stamp = _timestamp(row.get("uTime"))
+        side = row.get("direction") or row.get("posSide")
+        if (
+            row.get("instId") == trade["symbol"]
+            and side == trade["side"]
+            and row.get("mgnMode", "isolated") == "isolated"
+            and row.get("type") in exit_types
+            and stamp
+            and stamp > trade["opened_at"]
+            and (closed_at is None or stamp == closed_at)
+        ):
+            matching.append((stamp, row))
+    return min(matching, key=lambda item: item[0], default=None)
 
 
 def _open_positions(positions):
@@ -233,6 +250,11 @@ class DemoTrader:
                 fields = await self._trigger_fields(
                     client, trade, trade["closed_at"], trade["exit_reason"], now
                 )
+                if trade["funding_usdt"] is None and trade["opened_at"] is not None:
+                    rows = await client.positions_history(trade["symbol"])
+                    match = _matching_close(trade, rows, closed_at=trade["closed_at"])
+                    if match:
+                        fields["funding_usdt"] = _decimal(match[1].get("fundingFee"))
                 await _update(db, trade["id"], **fields)
             except Exception:
                 log.exception(
@@ -300,22 +322,9 @@ class DemoTrader:
 
     async def _close_from_history(self, db, client, trade, now, *, present=False):
         rows = await client.positions_history(trade["symbol"])
-        matching = []
-        exit_types = {"2", "3", "5"} if present else {"2", "3", "4", "5"}
-        for row in rows:
-            stamp = _timestamp(row.get("uTime"))
-            side = row.get("direction") or row.get("posSide")
-            if (
-                row.get("instId") == trade["symbol"]
-                and side == trade["side"]
-                and row.get("mgnMode", "isolated") == "isolated"
-                and row.get("type") in exit_types
-                and stamp
-                and stamp > trade["opened_at"]
-            ):
-                matching.append((stamp, row))
-        if matching:
-            stamp, row = min(matching, key=lambda item: item[0])
+        match = _matching_close(trade, rows, present=present)
+        if match:
+            stamp, row = match
             price = _decimal(row.get("closeAvgPx"))
             kind = exit_reason(trade, row["type"], price)
             try:

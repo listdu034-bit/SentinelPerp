@@ -721,16 +721,32 @@ async def test_trigger_backfill_limits_queries_and_continues_after_okx_error(db)
         return None
 
     trader = DemoTrader(None)
-    client = SimpleNamespace(algo_history=history, order=order)
+
+    async def positions_history(symbol):
+        return [
+            {
+                "instId": symbol,
+                "direction": "long",
+                "posSide": "net",
+                "mgnMode": "isolated",
+                "type": "2",
+                "uTime": str(int((HOUR + timedelta(hours=1)).timestamp() * 1000)),
+                "fundingFee": "-2.917",
+            }
+        ]
+
+    client = SimpleNamespace(
+        algo_history=history, order=order, positions_history=positions_history
+    )
     await trader._backfill_triggers(db, client, now, "test-uid")
     assert len(calls) == 5
     rows = await db.fetch(
-        "SELECT id, exit_reason FROM trade_bot_trades "
+        "SELECT id, exit_reason, funding_usdt FROM trade_bot_trades "
         "WHERE trigger_checked_at = $1 ORDER BY id",
         now,
     )
-    assert [(row["id"], row["exit_reason"]) for row in rows] == [
-        (trade_id, "tp") for trade_id in ids[2:6]
+    assert [tuple(row) for row in rows] == [
+        (trade_id, "tp", Decimal("-2.917")) for trade_id in ids[2:6]
     ]
 
 
