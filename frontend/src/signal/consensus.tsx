@@ -4,13 +4,14 @@ import { Link } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { m2Http } from '../m2';
 import { cstMinute } from './library';
-import { clauseChips, type Clause } from './opportunityReasons';
-import { signedReturn } from './consensusSignals';
+import { clauseChips, clauseLabel, type Clause } from './opportunityReasons';
+import { sideLabel, signedReturn } from './consensusSignals';
 import './consensus.css';
 
 const INFO = '条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。';
 const BRACKET_INFO = '条件由 AI 从案例里提取。系统用全部山寨合约的历史数据模拟标准交易，并与同方向的随机交易比较。历史结果可能偏乐观，启用后可查看实测。';
-const EMPTY = '还没有提取过共识条件。AI 会从案例里找出起涨前和从顶点回落 15% 时反复出现的特征，系统再模拟标准交易。';
+const V6_INFO = '共识来自提取段的案例。交易结论依据检验段。';
+const EMPTY = '还没有提取过共识条件。AI 会从案例里找出启动和从顶点回落 15% 时反复出现的特征，系统再模拟标准交易。';
 const DASH = '\u2014';
 const GLYPH = { ok: '✓', up: '▲', down: '▼', mixed: '◆', none: '\u2013', muted: '', sample: '' } as const;
 
@@ -18,6 +19,8 @@ const SIDES = [
   { id: 'long', title: '起涨前', hint: '用来找做多机会 · 案例起涨前 24 小时' },
   { id: 'short', title: '见顶回落', hint: '用来找做空机会 · 案例从顶点回落 15% 时' },
 ] as const;
+
+const SIGNIFICANCE = { lean: 'muted', name: '优势不显著', text: '同小时超额低于两个按日聚类的标准误，或无法估计标准误' } as const;
 
 const LEGEND = [
   { lean: 'ok', name: '可交易', text: '超额至少 0.5 个百分点，期望为正，且通过分段检验' },
@@ -33,6 +36,15 @@ export interface SideSkip {
   skipped: string | null;
 }
 
+interface AgreementFeature {
+  name: string;
+  direction: 'high' | 'low';
+  share: number;
+  n: number;
+}
+
+type Agreement = Record<'long' | 'short', Record<string, AgreementFeature[]>>;
+
 export interface ConsensusRun {
   id: string;
   created_at: string;
@@ -41,10 +53,22 @@ export interface ConsensusRun {
   case_count: number;
   prompt_version: string | null;
   model: string | null;
+  agreement?: Agreement;
+  cutoff?: string;
+  train_case_counts?: Record<'long' | 'short', number>;
+  holdout_case_counts?: Record<'long' | 'short', number>;
   skipped: { long?: SideSkip; short?: SideSkip };
 }
 
+interface SegmentStats {
+  n: number;
+  ev: number;
+  excess: number;
+}
+
 export interface ConsensusStats {
+  train?: SegmentStats;
+  holdout?: SegmentStats;
   n: number;
   symbols: number;
   up20: number;
@@ -98,6 +122,7 @@ type Lean = keyof typeof GLYPH;
 function leanOf(verdict: string | null): Lean {
   const tradeVerdict = LEGEND.find(item => verdict?.split(' · ')[0] === item.name);
   if (tradeVerdict) return tradeVerdict.lean;
+  if (verdict?.startsWith(SIGNIFICANCE.name)) return SIGNIFICANCE.lean;
   if (verdict?.startsWith('偏多')) return 'up';
   if (verdict?.startsWith('偏空')) return 'down';
   if (verdict?.startsWith('方向不明')) return 'mixed';
@@ -162,6 +187,7 @@ function runMeta(run: ConsensusRun, base: ConsensusBase | null): string {
   const parts = [`基于 ${run.case_count} 个案例`, `${cstMinute(run.created_at)} 提取`];
   const model = [run.model, run.prompt_version].filter(Boolean).join(' ');
   if (model) parts.push(model);
+  if (run.cutoff) parts.push(`切分于 ${cstMinute(run.cutoff)}`);
   if (base) parts.push(`检验数据 ${monthDay(base.from)} → ${monthDay(base.to)}，${base.symbols} 个山寨合约`);
   return parts.join(' · ');
 }
@@ -178,14 +204,61 @@ function RateBar({ label, rate, base, tone }: { label: string; rate: number; bas
   </div>;
 }
 
-function ConditionCard({ item, base, pending, toggle }: {
+const STAGES = [
+  ['long', 'bottom_minus_24', '最低点前 24 小时'],
+  ['long', 'bottom_minus_1', '最低点前 1 小时'],
+  ['long', 'launch', '启动'],
+  ['long', 'launch_plus_6', '启动后 6 小时'],
+  ['short', 'top', '见顶'],
+  ['short', 'rollover', '回落'],
+  ['short', 'rollover_plus_6', '回落后 6 小时'],
+] as const;
+
+function CaseAgreement({ agreement }: { agreement: Agreement }) {
+  return <details className="sg-panel cc-agreement">
+    <summary>案例共识一览</summary>
+    <p className="cc-hint">随机情况下约 10%</p>
+    <div className="cc-stages">{STAGES.map(([side, stage, label]) => {
+      const rows = agreement[side]?.[stage] ?? [];
+      return <section key={stage}>
+        <h3>{label}</h3>
+        {rows.length === 0 ? <p className="cc-hint">没有明显共识</p> :
+          <ul>{rows.map(row => <li key={row.name + row.direction}>
+            <span>{clauseLabel(row.name)} · {row.direction === 'high' ? '偏高' : '偏低'} · {Math.round(row.share * 100)}% 案例</span>
+            <span className="cc-track" aria-hidden="true">
+              <span className={`cc-fill cc-fill-${row.direction === 'high' ? 'up' : 'down'}`} style={{ width: oneDecimal(row.share) }}/>
+            </span>
+          </li>)}</ul>}
+      </section>;
+    })}</div>
+  </details>;
+}
+
+function SplitStats({ stats, train, holdout }: { stats: ConsensusStats; train: SegmentStats; holdout: SegmentStats }) {
+  return <>
+    <p className="cc-trigger">触发 {(stats.per_day ?? 0).toFixed(1)} 次/天</p>
+    <div className="cc-split-stats">{([['提取段', train], ['检验段', holdout]] as const).map(([label, segment]) =>
+      <div key={label}>
+        <b>{label}</b>
+        <dl>
+          <div><dt>笔数</dt><dd>{segment.n}</dd></div>
+          <div><dt>每笔</dt><dd>{signedReturn(segment.ev)}</dd></div>
+          <div><dt>比随机</dt><dd>{signedReturn(segment.excess)}</dd></div>
+        </dl>
+      </div>)}</div>
+  </>;
+}
+
+function ConditionCard({ item, v6, base, pending, toggle }: {
+  v6: boolean;
   item: ConsensusCondition;
   base: ConsensusBase | null;
   pending: boolean;
   toggle: (id: string, enabled: boolean) => void;
 }) {
   const lean = leanOf(item.verdict);
-  const side = item.side === 'long' ? '起涨前' : '见顶回落';
+  const side = item.side === 'long' ? (v6 ? '启动' : '起涨前') : '见顶回落';
+  const support = item.support;
   const opposed = item.agrees === false && lean === (item.side === 'long' ? 'down' : 'up');
   const stats = item.stats;
   return <article className={`cc-card cc-${lean}${item.enabled ? ' cc-on' : ' cc-off'}`} aria-label={item.name}>
@@ -193,12 +266,14 @@ function ConditionCard({ item, base, pending, toggle }: {
       <div className="cc-title"><span className="cc-side">{side}</span><span className="cc-name">{item.name}</span></div>
       <div className="cc-chips">{clauseChips(item.clauses).map((text, index) => <span className="cc-chip" key={index}>{text}</span>)}</div>
       <p className="cc-why"><span className="cc-ai">AI</span>{item.rationale}</p>
-      <p className="cc-support">{item.support.total} 个案例中 <b>{item.support.count}</b> 个{side}出现</p>
+      {v6 ? <p className="cc-support cc-support-v6">共识 <b>{support.count} / {support.total}</b> 个案例（{support.total ? Math.round(100 * support.count / support.total) : 0}%）</p>
+        : <p className="cc-support">{support.total} 个案例中 <b>{support.count}</b> 个{side}出现</p>}
       {!!item.support.cases.length && <div className="cc-cases">{item.support.cases.map(row =>
         <Link className="cc-case" key={row.id} to={`/library/${row.id}`}>{row.symbol.split('-')[0]}</Link>)}</div>}
     </div>
     <div className="cc-stats">
-      {stats?.ev != null ? <BracketStats stats={stats} side={item.side}/> : stats ? <>
+      {stats?.train && stats.holdout ? <SplitStats stats={stats} train={stats.train} holdout={stats.holdout}/>
+        : stats?.ev != null ? <BracketStats stats={stats} side={item.side}/> : stats ? <>
         <p className="cc-counts"><span className={stats.n < 30 ? 'cc-low' : undefined}>出现 {stats.n} 次{stats.n < 30 ? '（需 ≥ 30）' : ''}</span><span className="cc-dot" aria-hidden="true">{' · '}</span><span>{stats.symbols} 个币</span><span className="cc-dot" aria-hidden="true">{' · '}</span><span>之后 24 小时</span></p>
         <RateBar label="涨 20%" rate={stats.up20} base={base ? base.up20 : null} tone="up"/>
         <RateBar label="跌 20%" rate={stats.down20} base={base ? base.down20 : null} tone="down"/>
@@ -259,6 +334,9 @@ export function ConsensusPanel({ data, pending, failed, error }: {
     </section>;
   }
   const run = data.run;
+  const v6 = run.prompt_version === 'consensus-v6';
+  const legend = v6 ? [...LEGEND.map(item => item.name === '前后不一致'
+    ? { ...item, text: '检验段每笔为正，提取段每笔不为正' } : item), SIGNIFICANCE] : LEGEND;
   return <section className="cc-page" aria-label="共识条件">
     {alerts}
     <div className="cc-top">
@@ -271,19 +349,22 @@ export function ConsensusPanel({ data, pending, failed, error }: {
         {button}
       </div>
     </div>
-    <p className="cc-info">{run.prompt_version === 'consensus-v5' ? BRACKET_INFO : INFO}</p>
+    <p className="cc-info">{v6 ? V6_INFO : run.prompt_version === 'consensus-v5' ? BRACKET_INFO : INFO}</p>
+    {run.agreement && <CaseAgreement agreement={run.agreement}/>}
     {SIDES.map(side => {
       const skip = run.skipped?.[side.id];
       const rows = data.conditions.filter(item => item.side === side.id);
-      return <section className="cc-group" key={side.id} aria-label={side.title}>
-        <h3>{side.title}<span className="cc-hint">{side.hint}</span></h3>
+      const title = v6 && side.id === 'long' ? sideLabel(side.id, v6) : side.title;
+      const hint = v6 && side.id === 'long' ? '从最低点上涨 10% 的首次收盘' : side.hint;
+      return <section className="cc-group" key={side.id} aria-label={title}>
+        <h3>{title}<span className="cc-hint">{hint}</span></h3>
         {!!skip?.skipped && <p className="cc-skip">{skip.skipped}</p>}
         {!!skip && skip.missing > 0 && <p className="cc-missing">{skip.missing} 个案例缺少数据</p>}
-        {rows.map(item => <ConditionCard key={item.id} item={item} base={data.base} pending={toggle.isPending && toggle.variables?.id === item.id}
+        {rows.map(item => <ConditionCard key={item.id} item={item} v6={v6} base={data.base} pending={toggle.isPending && toggle.variables?.id === item.id}
           toggle={(id, enabled) => toggle.mutate({ id, enabled })}/>)}
       </section>;
     })}
-    <div className="cc-legend">{LEGEND.map(item => <div className="cc-legend-item" key={item.name}>
+    <div className={v6 ? "cc-legend cc-legend-v6" : "cc-legend"}>{legend.map(item => <div className="cc-legend-item" key={item.name}>
       <span className={`cc-badge cc-badge-${item.lean}`}>
         {GLYPH[item.lean] && <span aria-hidden="true">{GLYPH[item.lean]}</span>}
         <span>{item.name}</span>

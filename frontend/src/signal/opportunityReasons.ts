@@ -146,17 +146,26 @@ function boundText(feature: string, value: number): string {
 
 /** The clause's own feature label, e.g. `价格 24h`. */
 export function clauseLabel(feature: string): string {
-  return CLAUSE_NAME[feature] ?? feature;
+  if (feature === 'oi6_rank') return '6 小时持仓增幅';
+  const base = feature.replace(/_rank$/, '');
+  return CLAUSE_NAME[base] ?? base;
 }
 
 /** A raw value formatted like a clause bound, e.g. `+41%`. */
 export function clauseValue(feature: string, value: number): string {
+  if (feature.endsWith('_rank')) return rankPercentile(value, value >= 0.5);
   return boundText(feature, value);
+}
+
+function rankPercentile(value: number, high: boolean): string {
+  const share = high ? 1 - value : value;
+  return `${high ? '前' : '后'} ${plainPercent(share, adaptiveDigits(share))}`;
 }
 
 /** One raw-value clause, e.g. `持仓 24h ≥ +20%`. A lone `<= 0` reads `< 0`. */
 export function clauseText(feature: string, op: string, value: number): string {
-  const name = CLAUSE_NAME[feature] ?? feature;
+  const name = clauseLabel(feature);
+  if (feature.endsWith('_rank')) return `${name} 全市场${rankPercentile(value, op === '>=')}`;
   if (op === '<=' && value === 0) return `${name} < 0`;
   if (feature === 'vratio6' && op === '<=' && value === 0.5) return '成交 6h < 前 18h 的一半';
   const compare = COMPARE[op] ?? op;
@@ -181,7 +190,7 @@ export function clauseChips(clauses: Clause[]): string[] {
   for (const feature of order) {
     const group = groups.get(feature) ?? [];
     const ops = new Set(group.map(clause => clause.op));
-    if (group.length === 2 && ops.size === 2) {
+    if (group.length === 2 && ops.size === 2 && !feature.endsWith('_rank')) {
       const [left, right] = [...group].sort((a, b) => a.value - b.value);
       const name = CLAUSE_NAME[feature] ?? feature;
       chips.push(`${name} 在 ${boundText(feature, left.value)} ~ ${boundText(feature, right.value)}`);

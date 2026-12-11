@@ -46,7 +46,10 @@ export interface ConsensusSignalsResponse {
 /** Live rates need at least this many finished new episodes. */
 export const LIVE_MIN = 10;
 
-export const SIDE_LABEL = { long: '起涨前·找做多', short: '见顶回落·找做空' } as const;
+export function sideLabel(side: ConsensusSignal['side'], v6 = false): string {
+  if (side === 'short') return '见顶回落·找做空';
+  return v6 ? '启动·找做多' : '起涨前·找做多';
+}
 
 /** The ranking model whose detail the page shows: long reads 上涨, short 大波动. */
 export function detailKind(side: 'long' | 'short'): 'up' | 'move' {
@@ -56,7 +59,7 @@ export function detailKind(side: 'long' | 'short'): 'up' | 'move' {
 /** `≥ +20%` part of a clause, without the feature name. */
 export function thresholdText(clause: SignalClause): string {
   const text = clauseText(clause.feature, clause.op, clause.value);
-  const at = text.search(/[≥≤<>]/);
+  const at = text.search(/[≥≤<>]|全市场/);
   return at < 0 ? text : text.slice(at);
 }
 
