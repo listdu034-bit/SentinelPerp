@@ -1,0 +1,76 @@
+{
+  "timescale_version": "2.17.2",
+  "metadata_only": true,
+  "relations": [
+    {
+      "oid": 51538,
+      "relname": "_hyper_22_1_chunk",
+      "filenode": 51603,
+      "bytes": 0
+    },
+    {
+      "oid": 51546,
+      "relname": "1_1_market_features_1m_pkey",
+      "filenode": 51605,
+      "bytes": 8192
+    },
+    {
+      "oid": 51550,
+      "relname": "_hyper_22_1_chunk_market_features_1m_time_idx",
+      "filenode": 51606,
+      "bytes": 8192
+    },
+    {
+      "oid": 51551,
+      "relname": "_hyper_22_1_chunk_idx_features_symbol_time",
+      "filenode": 51607,
+      "bytes": 8192
+    },
+    {
+      "oid": 51570,
+      "relname": "_hyper_22_5_chunk",
+      "filenode": 51570,
+      "bytes": 8192
+    },
+    {
+      "oid": 51587,
+      "relname": "5_2_market_features_1m_pkey",
+      "filenode": 51587,
+      "bytes": 16384
+    },
+    {
+      "oid": 51591,
+      "relname": "_hyper_22_5_chunk_market_features_1m_time_idx",
+      "filenode": 51591,
+      "bytes": 16384
+    },
+    {
+      "oid": 51592,
+      "relname": "_hyper_22_5_chunk_idx_features_symbol_time",
+      "filenode": 51592,
+      "bytes": 16384
+    },
+    {
+      "oid": 51597,
+      "relname": "compress_hyper_26_6_chunk",
+      "filenode": 51597,
+      "bytes": 8192
+    },
+    {
+      "oid": 51602,
+      "relname": "compress_hyper_26_6_chunk_symbol__ts_meta_min_1__ts_meta_ma_idx",
+      "filenode": 51602,
+      "bytes": 16384
+    }
+  ],
+  "rows_preserved": 1000,
+  "old_api_rejects": 4,
+  "compressed": true,
+  "api_downtime": {
+    "seconds": 1.4992777179999734,
+    "ddl_seconds": 0.002727557000014258,
+    "sequence": "stop old API -> migrate -> start new API",
+    "old_http": 200,
+    "new_http": 200
+  }
+}
