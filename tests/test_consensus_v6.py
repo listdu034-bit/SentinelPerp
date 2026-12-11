@@ -213,3 +213,78 @@ def test_holdout_verdict(train_ev, changes, verdict):
         "same_hour_se": 0.01,
     }
     assert _holdout_verdict({"ev": train_ev}, {**holdout, **changes}) == verdict
+
+
+def test_prompt_example_validates_and_large_case_tables_fit():
+    row = {
+        "values": dict.fromkeys(CONSENSUS_FEATURES, 0.2),
+        "ranks": dict.fromkeys(CONSENSUS_FEATURES, 0.9876),
+    }
+    training = {"long": [row] * 1000, "short": [row] * 1000}
+    prompt = build_prompt(training, {"long", "short"})
+    assert len(prompt) <= 60000
+    assert "启动案例排名，每行一个案例（共 1000 个）" in prompt
+    assert "见顶回落案例排名，每行一个案例（共 1000 个）" in prompt
+    assert "原值阈值范围" in prompt
+    example = next(
+        line for line in prompt.splitlines() if line.startswith('{"conditions"')
+    )
+    assert parse_conditions(example, {}, {"long"})[0]["name"] == "持仓放量启动"
+
+
+def proposal(name, level):
+    return {
+        **GOOD,
+        "name": name,
+        "clauses": [{**CLAUSES[0], "value": level}, CLAUSES[1]],
+    }
+
+
+@pytest.mark.asyncio
+async def test_collect_accumulates_in_order_dedupes_and_caps_each_side():
+    first = proposal("第一个", 0.7)
+    second = proposal("第二个", 0.75)
+    third = proposal("第三个", 0.8)
+    fourth = proposal("第四个", 0.85)
+    bad = proposal("不符合", 0.95)
+    generate = AsyncMock(
+        side_effect=[
+            {"conditions": [first, bad]},
+            {"conditions": [proposal("更名", 0.7), second, bad]},
+            {"conditions": [third, fourth]},
+        ]
+    )
+    result = await collect_conditions(
+        generate,
+        None,
+        "brief",
+        {},
+        {"long"},
+        1,
+        support=lambda item: (5 if item == bad else 6, 10),
+    )
+    assert result == [first, second, third]
+    assert generate.await_count == 3
+    assert (
+        "已接受 「第一个」（long）、「第二个」（long）" in generate.await_args.args[1]
+    )
+    assert "只替换未通过的条件" in generate.await_args.args[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure", [TimeoutError(), RuntimeError("provider"), "not JSON"]
+)
+async def test_collect_keeps_accepted_after_later_failure(failure):
+    generate = AsyncMock(
+        side_effect=[
+            {"conditions": [GOOD, {**GOOD, "side": "bad"}]},
+            failure,
+            failure,
+        ]
+    )
+    result = await collect_conditions(
+        generate, None, "brief", {}, {"long"}, 1, support=lambda _: (6, 10)
+    )
+    assert result == [GOOD]
+    assert generate.await_count == (3 if isinstance(failure, str) else 2)

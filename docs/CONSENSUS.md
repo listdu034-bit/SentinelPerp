@@ -40,9 +40,9 @@ Support requires every clause to hold at the same eligible hour between
 the anchor and anchor+3h, capped at the top for longs or the end of the
 fall for shorts. Training support also respects the cutoff horizon.
 The server checks at least 60% training support and returns failures to
-the model for up to two retries. It saves passing conditions from the
-final response, with support across all usable cases and separately
-for the extraction segment.
+the model for up to two retries. It keeps the earliest conditions that
+pass across the three attempts, up to three per side. Saved conditions
+include support across all usable cases and in the extraction segment.
 
 ## Backtest and live signals
 
