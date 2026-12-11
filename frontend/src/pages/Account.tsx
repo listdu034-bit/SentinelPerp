@@ -9,7 +9,7 @@ import {
   envLabel, exchangeAccountQuery, exchangePath, useExchanges,
   type ExchangeAccount, type ExchangeFill, type ExchangeOrder, type ExchangePosition,
 } from '../signal/exchanges';
-import { signedAmount, useBotHistory, type BotTrade } from '../signal/trading';
+import { signedAmount, useBotHistory, type BotTrade, type OutcomeSummary, type TradeOutcome } from '../signal/trading';
 import '../signal/signal.css';
 import '../signal/account.css';
 
@@ -120,6 +120,25 @@ function tradeSigned(value: number | null, percent = false) {
   </span>;
 }
 
+function tradeExit(row: BotTrade) {
+  const kind = row.trigger_kind ?? row.exit_reason;
+  if (!kind) return row.error;
+  if (!row.trigger_kind || row.exit_px == null || row.entry_px == null) return tradeReasons[kind];
+  const move = (row.exit_px - row.entry_px) * (row.side === 'long' ? 1 : -1);
+  const anomaly = row.trigger_kind === 'tp' ? move < 0 : move > 0;
+  const missed = row.real_kind && row.real_kind !== row.trigger_kind;
+  return <>{tradeReasons[kind]} {anomaly && <small className="account-trade-anomaly"
+    title={`触发价 ${numberText(row.trigger_px)}，成交价 ${numberText(row.exit_px)}${missed ? '；真实行情未到达该价格' : ''}`}>
+    模拟盘价格异常
+  </small>}</>;
+}
+
+const replayHelp = '按真实 OKX 1 分钟行情回放相同的开仓价、止盈价和止损价，含 0.1% 手续费，不含资金费。';
+
+function outcomeText(kind: TradeOutcome, ret: number | null) {
+  return <>{tradeReasons[kind]} {ret != null && `${signedAmount(ret * 100, 1)}%`}</>;
+}
+
 const tradeIdentity: Column<BotTrade>[] = [
   { label: '时间', render: row => dateTime.format(new Date(row.signal_hour)) },
   { label: '合约', render: row => row.symbol },
@@ -134,14 +153,30 @@ const tradeColumns: Column<BotTrade>[] = [
   { label: '开仓价', render: row => numberText(row.entry_px) },
   { label: '止盈 / 止损', render: row => <>{numberText(row.tp_px)} / {numberText(row.sl_px)}</> },
   { label: '平仓价', render: row => numberText(row.exit_px) },
-  { label: '原因', render: row => row.exit_reason ? tradeReasons[row.exit_reason] : row.error },
-  { label: '盈亏（USDT / %）', render: row => <>{tradeSigned(row.pnl_usdt)} / {tradeSigned(row.return_pct, true)}</> },
+  { label: '原因', render: tradeExit },
+  { label: '盈亏（USDT / %）', render: row => <span title={row.funding_usdt == null
+    ? undefined : `资金费 ${signedAmount(row.funding_usdt, 4)} USDT`}>
+    {tradeSigned(row.pnl_usdt)} / {tradeSigned(row.return_pct, true)}
+  </span> },
+  { label: '真实行情', render: row => <span title={replayHelp}>
+    {row.real_kind ? outcomeText(row.real_kind, row.real_ret) : row.entry_px == null ? '—' : '进行中'}
+  </span> },
   { label: '状态', render: row => tradeStatuses[row.status] },
 ];
 const skippedColumns: Column<BotTrade>[] = [
   ...tradeIdentity,
   { label: '原因', render: row => row.skip_reason && tradeReasons[row.skip_reason] },
+  { label: '真实行情 48h', render: row => row.sig_trade_kind
+    ? outcomeText(row.sig_trade_kind, row.sig_trade_ret) : '待结算' },
 ];
+
+function OutcomeStats({ label, stats }: { label: string; stats: OutcomeSummary }) {
+  return <dl className="account-trade-stats">
+    <div><dt>{label}</dt><dd>{stats.n} 笔</dd></div>
+    <div><dt>每笔平均</dt><dd>{tradeSigned(stats.avg_ret, true)}</dd></div>
+    <div><dt>止盈 / 止损 / 到期</dt><dd>{stats.tp} / {stats.sl} / {stats.time}</dd></div>
+  </dl>;
+}
 
 function DemoTradeHistory({ cards }: { cards: boolean }) {
   const history = useBotHistory();
@@ -158,13 +193,17 @@ function DemoTradeHistory({ cards }: { cards: boolean }) {
   return <div className="account-trades">
     <AccountRows title="自动交易记录" empty="暂无自动交易记录"
       rows={trades.filter(trade => trade.status !== 'skipped')} columns={tradeColumns} cards={cards}>
-      <dl className="account-trade-stats">
-        <div><dt>笔数</dt><dd>{summary.n}</dd></div>
-        <div><dt>胜率</dt><dd>{summary.win_rate == null ? '—' : `${money.format(summary.win_rate * 100)}%`}</dd></div>
-        <div><dt>每笔平均</dt><dd>{tradeSigned(summary.avg_return, true)}</dd></div>
-        <div><dt>累计盈亏（USDT）</dt><dd>{tradeSigned(summary.total_pnl)}</dd></div>
-        <div><dt>止盈 / 止损 / 到期</dt><dd>{summary.tp} / {summary.sl} / {summary.time}</dd></div>
-      </dl>
+      <div className="account-trade-comparison">
+        <dl className="account-trade-stats">
+          <div><dt>模拟盘</dt><dd>{summary.n} 笔</dd></div>
+          <div><dt>胜率</dt><dd>{summary.win_rate == null ? '—' : `${money.format(summary.win_rate * 100)}%`}</dd></div>
+          <div><dt>每笔平均</dt><dd>{tradeSigned(summary.avg_return, true)}</dd></div>
+          <div><dt>累计盈亏（USDT）</dt><dd>{tradeSigned(summary.total_pnl)}</dd></div>
+          <div><dt>止盈 / 止损 / 到期</dt><dd>{summary.tp} / {summary.sl} / {summary.time}</dd></div>
+        </dl>
+        {summary.real && <OutcomeStats label="真实行情" stats={summary.real} />}
+      </div>
+      {summary.signals && <OutcomeStats label="全部信号·真实行情" stats={summary.signals} />}
     </AccountRows>
     {!!skipped.length && <details className="sg-panel account-skipped">
       <summary>未下单的信号 ({skipped.length})</summary>

@@ -53,13 +53,20 @@ const botTrade = {
   pnl_usdt: null, return_pct: null, ev: 0.026, tp_rate: 0.44, skip_reason: null, error: null,
 };
 const botHistory = {
-  summary: { n: 3, win_rate: 2 / 3, avg_return: 0.0225, total_pnl: 67.50, tp: 1, sl: 1, time: 1 },
+  summary: { n: 3, win_rate: 1 / 3, avg_return: -0.015, total_pnl: -45, tp: 1, sl: 1, time: 1,
+    real: { n: 2, tp: 0, sl: 1, time: 1, avg_ret: -0.0195 },
+    signals: { n: 3, tp: 1, sl: 1, time: 1, avg_ret: 0.02 } },
   trades: [
     { ...botTrade, id: 5, symbol: 'ETH-USDT-SWAP', side: 'short', status: 'open', tp_px: 90, sl_px: 105 },
-    { ...botTrade, id: 4, symbol: 'SOL-USDT-SWAP', status: 'closed', exit_px: 110, exit_reason: 'tp', pnl_usdt: 100, return_pct: 0.1 },
+    { ...botTrade, id: 4, symbol: 'ZETA-USDT-SWAP', status: 'closed',
+      entry_px: 0.03154, tp_px: 0.03462, sl_px: 0.02989, exit_px: 0.03136,
+      exit_reason: 'tp', trigger_kind: 'tp', trigger_px: 0.03462, funding_usdt: -2.917,
+      pnl_usdt: -12.50, return_pct: -0.0125, real_kind: 'sl', real_ret: -0.0533 },
     { ...botTrade, id: 3, symbol: 'XRP-USDT-SWAP', status: 'closed', exit_px: 95, exit_reason: 'sl', pnl_usdt: -50, return_pct: -0.05 },
-    { ...botTrade, id: 2, symbol: 'LINK-USDT-SWAP', status: 'closed', exit_px: 101.75, exit_reason: 'time', pnl_usdt: 17.50, return_pct: 0.0175 },
-    { ...botTrade, id: 1, symbol: 'BTC-USDT-SWAP', status: 'skipped', skip_reason: 'already_open' },
+    { ...botTrade, id: 2, symbol: 'LINK-USDT-SWAP', status: 'closed', exit_px: 101.75, exit_reason: 'time', pnl_usdt: 17.50, return_pct: 0.0175,
+      real_kind: 'time', real_ret: 0.0143 },
+    { ...botTrade, id: 1, symbol: 'BTC-USDT-SWAP', status: 'skipped', skip_reason: 'already_open',
+      sig_trade_kind: 'time', sig_trade_ret: 0.012 },
   ],
 };
 function exchangeFixture(connected) {
@@ -1152,9 +1159,13 @@ try {
         await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
         await page.getByText('24,872.36', { exact: true }).waitFor();
         await page.getByText('持仓中', { exact: true }).waitFor();
+        await page.getByText('模拟盘价格异常', { exact: true }).waitFor();
+        await page.getByText('止损 −5.3%', { exact: true }).waitFor();
+        await page.getByText('全部信号·真实行情', { exact: true }).waitFor();
         const skipped = page.getByText('未下单的信号 (1)', { exact: true });
         await skipped.click();
         await page.getByText('已有持仓', { exact: true }).waitFor();
+        await page.getByText('到期 +1.2%', { exact: true }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Account horizontal overflow');
         if (width === 390) {

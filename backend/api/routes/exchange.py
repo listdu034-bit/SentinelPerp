@@ -326,12 +326,18 @@ async def bot_trades(
                   t.skip_reason,
                   t.size, t.ct_val, t.ref_px, t.entry_px, t.tp_px, t.sl_px, t.opened_at,
                   t.exit_px, t.closed_at, t.exit_reason, t.pnl_usdt, t.fee_usdt,
+                  t.trigger_kind, t.trigger_px, t.funding_usdt,
+                  t.real_kind, t.real_px, t.real_at, t.real_ret,
+                  s.trade_kind AS sig_trade_kind, s.trade_ret AS sig_trade_ret,
                   t.error, t.created_at, t.updated_at, t.cl_ord_id,
                   c.name AS condition_name, (c.stats->>'ev')::float8 AS ev,
                   (c.stats->>'tp_rate')::float8 AS tp_rate,
                   t.pnl_usdt / nullif(t.size * t.ct_val * t.ref_px, 0) AS return_pct
            FROM trade_bot_trades t
            LEFT JOIN consensus_conditions c ON c.id = t.condition_id
+           LEFT JOIN consensus_signals s
+               ON s.condition_id = t.condition_id AND s.symbol = t.symbol
+               AND s.hour = t.signal_hour
            WHERE t.exchange = 'okx' AND t.env = 'demo'
            ORDER BY t.signal_hour DESC, t.id DESC LIMIT $1""",
         limit,
@@ -345,4 +351,28 @@ async def bot_trades(
                    count(*) FILTER (WHERE exit_reason = 'time') AS time
             FROM trade_bot_trades WHERE {SLOT} AND status = 'closed'"""
     )
-    return {"trades": [dict(row) for row in rows], "summary": dict(summary)}
+    comparisons = await db.fetch(
+        """SELECT comparison, count(kind) AS n,
+                  avg(ret) FILTER (WHERE kind IS NOT NULL) AS avg_ret,
+                  count(*) FILTER (WHERE kind = 'tp') AS tp,
+                  count(*) FILTER (WHERE kind = 'sl') AS sl,
+                  count(*) FILTER (WHERE kind = 'time') AS time
+           FROM (VALUES ('real'), ('signals')) AS groups(comparison)
+           LEFT JOIN (
+               SELECT result.*
+               FROM trade_bot_trades t
+               LEFT JOIN consensus_signals s
+                   ON s.condition_id = t.condition_id AND s.symbol = t.symbol
+                   AND s.hour = t.signal_hour
+               CROSS JOIN LATERAL (VALUES ('real', t.real_kind, t.real_ret),
+                                          ('signals', s.trade_kind, s.trade_ret))
+                   AS result(source, kind, ret)
+               WHERE t.exchange = 'okx' AND t.env = 'demo'
+           ) AS outcomes ON source = comparison
+           GROUP BY comparison"""
+    )
+    totals = dict(summary)
+    for row in comparisons:
+        block = dict(row)
+        totals[block.pop("comparison")] = block
+    return {"trades": [dict(row) for row in rows], "summary": totals}

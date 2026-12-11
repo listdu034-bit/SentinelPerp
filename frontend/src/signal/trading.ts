@@ -22,6 +22,8 @@ export interface BotStatus extends BotSettings {
   non_bot_positions: ExchangePosition[] | null;
 }
 
+export type TradeOutcome = 'tp' | 'sl' | 'time';
+
 export interface BotTrade {
   id: number;
   signal_hour: string;
@@ -33,6 +35,15 @@ export interface BotTrade {
   sl_px: number | null;
   exit_px: number | null;
   exit_reason: string | null;
+  trigger_kind: 'tp' | 'sl' | null;
+  trigger_px: number | null;
+  funding_usdt: number | null;
+  real_kind: TradeOutcome | null;
+  real_px: number | null;
+  real_at: string | null;
+  real_ret: number | null;
+  sig_trade_kind: TradeOutcome | null;
+  sig_trade_ret: number | null;
   pnl_usdt: number | null;
   return_pct: number | null;
   ev: number | null;
@@ -40,6 +51,14 @@ export interface BotTrade {
   status: 'skipped' | 'pending' | 'open' | 'closed' | 'failed';
   skip_reason: string | null;
   error: string | null;
+}
+
+export interface OutcomeSummary {
+  n: number;
+  tp: number;
+  sl: number;
+  time: number;
+  avg_ret: number | null;
 }
 
 export interface BotHistory {
@@ -52,6 +71,8 @@ export interface BotHistory {
     tp: number;
     sl: number;
     time: number;
+    real: OutcomeSummary;
+    signals: OutcomeSummary;
   };
 }
 

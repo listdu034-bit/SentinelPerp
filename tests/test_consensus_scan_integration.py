@@ -22,6 +22,7 @@ from backend.library.consensus_signals import read_signals
 from backend.opportunities.live import SIGNAL_OUTCOME_SQL, fill_trades
 from backend.trading import executor
 from backend.trading.executor import ACTIVE, SETTINGS, DemoTrader, client_order_id
+from backend.trading.real_replay import replay
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 UTC = timezone.utc
@@ -43,6 +44,9 @@ async def db():
             "CREATE TABLE market_features_1m (LIKE public.market_features_1m "
             "INCLUDING DEFAULTS INCLUDING INDEXES)"
         )
+        await connection.execute(
+            "CREATE TABLE candles (LIKE public.candles INCLUDING ALL)"
+        )
         for name in ("migrate_case_library.sql", "migrate_feature_hourly.sql"):
             await connection.execute((SCRIPTS / name).read_text())
         await connection.execute(
@@ -63,6 +67,7 @@ async def db():
             "migrate_consensus_signals",
             "migrate_consensus_bracket",
             "migrate_trade_bot",
+            "migrate_demo_real_compare",
         ):
             text = (SCRIPTS / f"{name}.sql").read_text()
             await connection.execute(text)
@@ -155,6 +160,7 @@ class DemoTransport:
         self.closes = []
         self.position = scenario == "already_open"
         self.history = []
+        self.algos = []
 
     def respond(self, request):
         path = request.url.path
@@ -179,6 +185,15 @@ class DemoTransport:
                 ]
         elif path == "/api/v5/account/positions-history":
             data = self.history
+        elif path == "/api/v5/trade/orders-algo-history":
+            assert request.method == "GET"
+            assert dict(request.url.params) == {
+                "ordType": "oco",
+                "instType": "SWAP",
+                "instId": "AAA-USDT-SWAP",
+                "state": "effective",
+            }
+            data = self.algos
         elif path == "/api/v5/public/instruments":
             if self.scenario != "no_instrument":
                 data = [
@@ -385,16 +400,16 @@ async def test_demo_executor_checks_settings_and_orders_only_first_condition(
 
 
 @pytest.mark.parametrize(
-    "kind, history_type, exit_price",
+    "kind, history_type, exit_price, actual_side",
     [
-        ("tp", "2", "110"),
-        ("sl", "2", "95"),
-        ("time", "2", "110"),
-        ("liquidation", "3", "88"),
-        ("unknown", None, None),
+        ("tp", "2", "95", "tp"),
+        ("sl", "2", "95", None),
+        ("time", "2", "110", "tp"),
+        ("liquidation", "3", "88", "tp"),
+        ("unknown", None, None, None),
     ],
 )
-async def test_demo_trade_exit(db, kind, history_type, exit_price):
+async def test_demo_trade_exit(db, kind, history_type, exit_price, actual_side):
     trader, client, fake, now, run_id, _ = await _demo_trade(db, "success")
     await trader.open_candidates(
         db, client, await db.fetchrow(SETTINGS), HOUR, run_id, [], now
@@ -416,6 +431,17 @@ async def test_demo_trade_exit(db, kind, history_type, exit_price):
             {"instId": "AAA-USDT-SWAP", "mgnMode": "isolated", "autoCxl": True}
         ]
     fake.position = False
+    millis = str(int(closed_at.timestamp() * 1000))
+    if actual_side:
+        fake.algos = [
+            {
+                "instId": "AAA-USDT-SWAP",
+                "uTime": millis,
+                "actualSide": actual_side,
+                "tpTriggerPx": "110",
+                "slTriggerPx": "95",
+            }
+        ]
     if history_type:
         fake.history = [
             {
@@ -423,10 +449,11 @@ async def test_demo_trade_exit(db, kind, history_type, exit_price):
                 "posSide": "net",
                 "direction": "long",
                 "type": history_type,
-                "uTime": str(int(closed_at.timestamp() * 1000)),
+                "uTime": millis,
                 "closeAvgPx": exit_price,
                 "realizedPnl": "5.25",
                 "fee": "-0.10",
+                "fundingFee": "-2.917",
             }
         ]
     for delay in (timedelta(minutes=5), timedelta(minutes=66)):
@@ -443,6 +470,10 @@ async def test_demo_trade_exit(db, kind, history_type, exit_price):
     assert row["exit_px"] == (Decimal(exit_price) if exit_price else None)
     assert row["pnl_usdt"] == (Decimal("5.25") if history_type else None)
     assert row["fee_usdt"] == (Decimal("-0.10") if history_type else None)
+    assert row["funding_usdt"] == (Decimal("-2.917") if history_type else None)
+    assert row["trigger_checked_at"] is not None
+    assert row["trigger_kind"] == ("tp" if kind == "tp" else None)
+    assert row["trigger_px"] == (Decimal("110") if kind == "tp" else None)
 
 
 async def test_demo_time_exit_retries_after_confirmed_close(db):
@@ -621,3 +652,129 @@ async def test_read_view_orders_and_computes_live_rates(db):
     assert item.clauses[0].actual == pytest.approx(0.3)
     assert view.base.up20 == pytest.approx(0.1)
     assert consensus_scan.SEED_HOURS == 24
+
+
+async def seed_comparison_trade(db, symbol="AAA-USDT-SWAP", opened=HOUR):
+    return await db.fetchval(
+        """INSERT INTO trade_bot_trades
+           (exchange, env, signal_hour, symbol, condition_id, side, cl_ord_id, status,
+            opened_at, entry_px, tp_px, sl_px, closed_at, exit_reason)
+           VALUES ('okx', 'demo', $1, $2, $3, 'long', $4, 'closed',
+                   $5, 100, 110, 95, $5 + interval '1 hour', 'sl') RETURNING id""",
+        HOUR,
+        symbol,
+        uuid4(),
+        uuid4().hex,
+        opened,
+    )
+
+
+async def test_demo_replay_migration_and_candle_query(db):
+    await db.execute((SCRIPTS / "rollback_demo_real_compare.sql").read_text())
+    statement = await db.prepare("SELECT * FROM trade_bot_trades")
+    assert "real_kind" not in {column.name for column in statement.get_attributes()}
+    await db.execute((SCRIPTS / "migrate_demo_real_compare.sql").read_text())
+    opened = HOUR + timedelta(seconds=25)
+    trade_id = await seed_comparison_trade(db, opened=opened)
+    await db.executemany(
+        """INSERT INTO candles (time, receipt_timestamp, exchange, symbol, interval,
+                                 open, high, low, close, volume)
+           VALUES ($1, $1, $2, $3, $4, 100, $5, 99, 100, 1)""",
+        [
+            (HOUR, "OKX", "AAA-USDT-SWAP", "1m", 120),
+            (HOUR + timedelta(minutes=1), "BINANCE", "AAA-USDT-SWAP", "1m", 120),
+            (HOUR + timedelta(minutes=1), "OKX", "OTHER-USDT-SWAP", "1m", 120),
+            (HOUR + timedelta(minutes=1), "OKX", "AAA-USDT-SWAP", "5m", 120),
+            (HOUR + timedelta(minutes=1), "OKX", "AAA-USDT-SWAP", "1m", 105),
+            (HOUR + timedelta(minutes=2), "OKX", "AAA-USDT-SWAP", "1m", 110),
+        ],
+    )
+    await replay(db, opened + timedelta(minutes=3))
+    trade = await db.fetchrow("SELECT * FROM trade_bot_trades WHERE id = $1", trade_id)
+    assert trade["real_kind"] == "tp"
+    assert trade["real_px"] == Decimal("110")
+    assert trade["real_at"] == HOUR + timedelta(minutes=2)
+    assert trade["real_ret"] == pytest.approx(0.099)
+
+
+async def test_trigger_backfill_limits_queries_and_continues_after_okx_error(db):
+    ids = [await seed_comparison_trade(db, f"PAIR{i}-USDT-SWAP") for i in range(7)]
+    now = HOUR + timedelta(hours=2)
+    calls = []
+
+    async def history(symbol):
+        calls.append(symbol)
+        if symbol == "PAIR6-USDT-SWAP":
+            raise executor.OkxUnavailable("mock timeout")
+        return [
+            {
+                "instId": symbol,
+                "actualSide": "tp",
+                "tpTriggerPx": "110",
+                "slTriggerPx": "95",
+                "uTime": str(int((HOUR + timedelta(hours=1)).timestamp() * 1000)),
+            }
+        ]
+
+    async def order(*args):
+        return None
+
+    trader = DemoTrader(None)
+    client = SimpleNamespace(algo_history=history, order=order)
+    await trader._backfill_triggers(db, client, now, "test-uid")
+    assert len(calls) == 5
+    rows = await db.fetch(
+        "SELECT id, exit_reason FROM trade_bot_trades "
+        "WHERE trigger_checked_at = $1 ORDER BY id",
+        now,
+    )
+    assert [(row["id"], row["exit_reason"]) for row in rows] == [
+        (trade_id, "tp") for trade_id in ids[2:6]
+    ]
+
+
+async def test_comparison_summary_includes_skipped_signals_outside_page(db):
+    from backend.api.routes.exchange import bot_trades
+
+    run_id, condition_id = await seed_run(db)
+    await db.execute(
+        """INSERT INTO consensus_signals
+           (hour, symbol, condition_id, run_id, side, enabled, actual,
+            episode_start, streak_hours, trade_kind, trade_ret)
+           VALUES
+               ($1, 'AAA-USDT-SWAP', $2, $3, 'long', true, '{}', true, 1, 'tp', .099),
+               ($1, 'BBB-USDT-SWAP', $2, $3, 'long', true, '{}', true, 1, 'sl', -.051)
+        """,
+        HOUR,
+        condition_id,
+        run_id,
+    )
+    await db.execute(
+        """INSERT INTO trade_bot_trades
+           (exchange, env, signal_hour, symbol, condition_id, side, cl_ord_id, status,
+            real_kind, real_ret)
+           VALUES ('okx', 'demo', $1, 'BBB-USDT-SWAP', $2, 'long', 'skipped', 'skipped',
+                   NULL, NULL),
+                  ('okx', 'demo', $1, 'AAA-USDT-SWAP', $2, 'long', 'placed', 'closed',
+                   'time', .012)""",
+        HOUR,
+        condition_id,
+    )
+    result = await bot_trades(None, db, limit=1)
+    (row,) = result["trades"]
+    assert row["sig_trade_kind"] == "tp"
+    assert row["sig_trade_ret"] == pytest.approx(0.099)
+    assert result["summary"]["real"] == {
+        "n": 1,
+        "tp": 0,
+        "sl": 0,
+        "time": 1,
+        "avg_ret": 0.012,
+    }
+    assert result["summary"]["signals"] == {
+        "n": 2,
+        "tp": 1,
+        "sl": 1,
+        "time": 0,
+        "avg_ret": pytest.approx(0.024),
+    }
