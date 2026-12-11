@@ -1,4 +1,4 @@
-"""Signed OKX account requests with a demo-only write allowlist."""
+"""Signed OKX account requests with environment-specific write allowlists."""
 
 import base64
 import hashlib
@@ -24,6 +24,16 @@ WRITE_ENDPOINTS = frozenset(
         "/api/v5/trade/close-position",
     }
 )
+
+LIVE_WRITE_ENDPOINTS = WRITE_ENDPOINTS | frozenset(
+    {
+        "/api/v5/trade/amend-order",
+        "/api/v5/trade/cancel-order",
+        "/api/v5/trade/amend-algos",
+        "/api/v5/trade/cancel-algos",
+    }
+)
+_MANUAL_DEMO_ENDPOINTS = LIVE_WRITE_ENDPOINTS - WRITE_ENDPOINTS
 
 
 class _SignedRequestFilter(logging.Filter):
@@ -64,11 +74,27 @@ def _order_number(value):
 
 
 class OkxClient:
-    def __init__(self, base_url: str, keys: OkxKeys, env: OkxEnv, *, transport=None):
+    def __init__(
+        self,
+        base_url: str,
+        keys: OkxKeys,
+        env: OkxEnv,
+        *,
+        transport=None,
+        allow_live_writes=False,
+        allow_manual_demo_writes=False,
+    ):
         self._base_url = base_url
         self._keys = keys
         self._env = env
         self._transport = transport
+        self._write_endpoints = frozenset()
+        if env == "demo":
+            self._write_endpoints = WRITE_ENDPOINTS
+            if allow_manual_demo_writes is True:
+                self._write_endpoints |= _MANUAL_DEMO_ENDPOINTS
+        elif env == "live" and allow_live_writes is True:
+            self._write_endpoints = LIVE_WRITE_ENDPOINTS
 
     def _headers(
         self, path: str, timestamp: str, method="GET", body=""
@@ -101,16 +127,16 @@ class OkxClient:
     async def _get(self, path: str) -> list[dict]:
         return await self._request("GET", path)
 
-    async def _post(self, path: str, body: dict) -> list[dict]:
+    async def _post(self, path: str, body: dict | list[dict]) -> list[dict]:
         return await self._request(
             "POST", path, json.dumps(body, separators=(",", ":"))
         )
 
     async def _request(self, method: str, path: str, body="") -> list[dict]:
-        if method != "GET" and (
-            method != "POST" or self._env != "demo" or path not in WRITE_ENDPOINTS
-        ):
-            raise ValueError("OKX write is restricted to approved demo endpoints")
+        if method != "GET" and (method != "POST" or path not in self._write_endpoints):
+            raise ValueError(
+                "OKX write is restricted to approved endpoints for this client"
+            )
         timestamp = (
             datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         )
@@ -134,6 +160,8 @@ class OkxClient:
                 if isinstance(code, str):
                     signature = headers["OK-ACCESS-SIGN"]
                     data = payload.get("data")
+                    if response.status_code >= 500:
+                        raise OkxUnavailable("无法读取 OKX 响应")
                     if code != "0":
                         msg = payload.get("msg")
                         if (
@@ -192,8 +220,9 @@ class OkxClient:
             raise OkxUnavailable("OKX 未返回最新价格")
         return rows[0]
 
-    async def order(self, inst_id, cl_ord_id):
-        query = urlencode({"instId": inst_id, "clOrdId": cl_ord_id})
+    async def order(self, inst_id, cl_ord_id=None, *, ord_id=None):
+        reference = {"ordId": ord_id} if ord_id is not None else {"clOrdId": cl_ord_id}
+        query = urlencode({"instId": inst_id, **reference})
         try:
             rows = await self._get("/api/v5/trade/order?" + query)
         except OkxError as exc:
@@ -207,6 +236,46 @@ class OkxClient:
         if inst_id is not None:
             params["instId"] = inst_id
         return await self._get("/api/v5/account/positions-history?" + urlencode(params))
+
+    async def paged_swap_rows(self, path, cursor, *, since=None, **filters):
+        params = {"instType": "SWAP", "limit": "100", **filters}
+        rows = []
+        for _ in range(20):
+            page = await self._get(path + "?" + urlencode(params))
+            if since is not None:
+                if any(not str(row.get("uTime", "")).isdigit() for row in page):
+                    raise OkxUnavailable("OKX 未返回有效成交时间")
+                rows.extend(row for row in page if int(row["uTime"]) >= since)
+                if page and int(page[-1]["uTime"]) < since:
+                    return rows
+            else:
+                rows.extend(page)
+            if len(page) < 100:
+                return rows
+            after = page[-1].get(cursor)
+            if not isinstance(after, str) or not after or after == params.get("after"):
+                break
+            params["after"] = after
+        raise OkxUnavailable("无法完整读取 OKX 列表")
+
+    async def manual_pending_orders(self):
+        return await self.paged_swap_rows("/api/v5/trade/orders-pending", "ordId")
+
+    async def pending_algos(self, order_type):
+        return await self.paged_swap_rows(
+            "/api/v5/trade/orders-algo-pending", "algoId", ordType=order_type
+        )
+
+    async def daily_positions_history(self, since):
+        return await self.paged_swap_rows(
+            "/api/v5/account/positions-history", "uTime", since=since
+        )
+
+    async def algo_order(self, algo_id):
+        rows = await self._get(
+            "/api/v5/trade/order-algo?" + urlencode({"algoId": algo_id})
+        )
+        return rows[0] if rows else None
 
     async def algo_history(self, inst_id):
         params = {
