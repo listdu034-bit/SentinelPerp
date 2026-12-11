@@ -427,7 +427,7 @@ async def test_backtest_refreshes_episodes_and_keeps_a_user_switch(db):
     assert "ev" not in miss
     assert rows[kept]["stats_at"] is not None
     assert rows[plain]["stats_at"] is not None
-    assert "样本不足" in rows[kept]["verdict"]
+    assert rows[kept]["verdict"] is None
 
     view = await service.view(db)
     assert view["running"] is False
@@ -585,3 +585,81 @@ def test_chunked_frame_matches_one_assemble_across_borders():
         {"side": "short", "clauses": [{"feature": "oi24", "op": "<=", "value": 0.0}]},
     ]
     assert score_all(found, conditions) == score_all(expected, conditions)
+
+
+async def test_v6_metadata_and_rank_stats_round_trip_and_v5_preserves_verdict(db):
+    now = datetime.now(UTC)
+    config = SimpleNamespace(provider="deepseek", model="fixture")
+    service = service_for(db, config)
+    case_ids = await insert_cases(db, 1, now)
+    work = prepared(case_ids)
+    work.metadata = {
+        "cutoff": BACKTEST_START.isoformat(),
+        "train_case_counts": {"long": 10, "short": 0},
+        "holdout_case_counts": {"long": 2, "short": 0},
+        "agreement": {
+            "long": {
+                "launch": [
+                    {"name": "oi6", "direction": "high", "share": 0.8, "n": 10},
+                ]
+            }
+        },
+    }
+    run = await service._begin(config, "manual", work, now)
+    clauses = [{"feature": "oi6_rank", "op": ">=", "value": 0.9}]
+    condition = {
+        "ordinal": 0,
+        "name": "持仓领先",
+        "side": "long",
+        "clauses": clauses,
+        "rationale": "持仓领先",
+        "support_count": 1,
+        "support_total": 1,
+        "support_case_ids": case_ids,
+        "train_support": {"count": 8, "total": 10},
+    }
+    stats = {
+        "n": 43,
+        "ev": 0.02,
+        "train": {"n": 12},
+        "holdout": {"n": 31},
+    }
+    scored = [
+        {
+            "stats": stats,
+            "verdict": "可交易",
+            "unstable": False,
+            "enabled": True,
+        }
+    ]
+    await service._complete(db, run["id"], [condition], scored, 1, [])
+    view = await service.view(db)
+    assert all(view["run"][key] == value for key, value in work.metadata.items())
+    item = view["conditions"][0]
+    assert item["clauses"] == clauses
+    assert item["stats"] == stats
+    assert item["support"]["train"] == {"count": 8, "total": 10}
+
+    await db.execute(
+        "UPDATE consensus_runs SET prompt_version = 'consensus-v5' WHERE id = $1",
+        run["id"],
+    )
+
+    async def legacy_score(_conditions, *, legacy, cutoff):
+        assert legacy is False and cutoff is None
+        return [
+            {
+                "stats": {"n": 0},
+                "verdict": "样本不足",
+                "unstable": True,
+                "enabled": False,
+            }
+        ]
+
+    service._score = legacy_score
+    assert await service.refresh_backtest() == 1
+    view = await service.view(db)
+    assert "agreement" not in view["run"]
+    assert view["conditions"][0]["verdict"] == "可交易"
+    assert view["conditions"][0]["enabled"] is True
+    assert view["conditions"][0]["unstable"] is False

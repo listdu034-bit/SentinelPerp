@@ -201,3 +201,15 @@ it('renders cards on a phone and expands one inline', async () => {
   fireEvent.click(heads[0]);
   expect(await screen.findByRole('complementary', { name: /详情/ })).toBeTruthy();
 });
+
+it('shows the launch label and the market percentile on v6 signals', async () => {
+  mount(body({
+    run: { id: 'r6', created_at: HOUR, prompt_version: 'consensus-v6' },
+    signals: [signal({
+      clauses: [{ feature: 'oi6_rank', op: '>=', value: 0.9, actual: 0.96 }],
+    })],
+  }));
+  const table = within(await screen.findByRole('region', { name: '共识信号' })).getByRole('table');
+  expect(within(table).getByText('启动·找做多')).toBeTruthy();
+  expect(within(table).getByText('持仓 6h 前 4%（全市场前 10%）')).toBeTruthy();
+});

@@ -7,7 +7,7 @@ import { errorMessage } from '../api';
 import { m2Http } from '../m2';
 import { hourLabel, type SymbolResponse } from '../signal/opportunities';
 import {
-  SIDE_LABEL,
+  sideLabel,
   actualChip,
   detailKind,
   historyText,
@@ -40,8 +40,8 @@ const FOOTER = '条件由 AI 从特征库提取，标准交易结果由系统计
 
 export const signalKey = (item: ConsensusSignal) => `${item.symbol}|${item.condition_id}`;
 
-function Side({ side }: { side: ConsensusSignal['side'] }) {
-  return <span className={`cs-side is-${side}`}>{SIDE_LABEL[side]}</span>;
+function Side({ side, v6 }: { side: ConsensusSignal['side']; v6: boolean }) {
+  return <span className={`cs-side is-${side}`}>{sideLabel(side, v6)}</span>;
 }
 
 function Streak({ item }: { item: ConsensusSignal }) {
@@ -62,7 +62,7 @@ function pick(event: KeyboardEvent, select: () => void) {
   }
 }
 
-function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string) => void; muted?: boolean }) {
+function SignalTable({ v6, items, selected, onSelect, muted }: { v6: boolean; items: ConsensusSignal[]; selected: string | null; onSelect: (key: string) => void; muted?: boolean }) {
   return <div className="op-scroll"><table className={`op-table cs-table${muted ? ' is-muted' : ''}`}>
     <thead><tr>
       <th className="cs-col-symbol">合约</th><th>条件</th><th>当时数值</th><th className="cs-col-streak">已持续</th><th>历史 / 实测</th><th className="cs-col-rank">排名</th><th className="cs-col-trade">48 小时交易</th><th>操作</th>
@@ -72,7 +72,7 @@ function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSig
       return <tr key={key} className={`op-pick${selected === key ? ' is-selected' : ''}`} tabIndex={0} aria-selected={selected === key}
         onClick={() => onSelect(key)} onKeyDown={event => pick(event, () => onSelect(key))}>
         <td className="cs-col-symbol"><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b></td>
-        <td><span className="cs-stack"><span>{item.name}</span><Side side={item.side} /></span></td>
+        <td><span className="cs-stack"><span>{item.name}</span><Side side={item.side} v6={v6} /></span></td>
         <td className="cs-wrap"><Actuals item={item} /></td>
         <td className="cs-col-streak"><Streak item={item} /></td>
         <td className="cs-num"><span className="cs-stack"><span>历史 {historyText(item)}</span><span className="op-muted">实测 {liveText(item)}</span></span></td>
@@ -84,13 +84,13 @@ function SignalTable({ items, selected, onSelect, muted }: { items: ConsensusSig
   </table></div>;
 }
 
-function SignalCards({ items, selected, onSelect, detail, muted }: { items: ConsensusSignal[]; selected: string | null; onSelect: (key: string | null) => void; detail: (item: ConsensusSignal) => ReactNode; muted?: boolean }) {
+function SignalCards({ v6, items, selected, onSelect, detail, muted }: { v6: boolean; items: ConsensusSignal[]; selected: string | null; onSelect: (key: string | null) => void; detail: (item: ConsensusSignal) => ReactNode; muted?: boolean }) {
   return <div className={`cs-cards${muted ? ' is-muted' : ''}`}>{items.map(item => {
     const key = signalKey(item);
     const open = selected === key;
     return <article key={key} className="cs-card sg-panel">
       <button type="button" className="cs-card-head" aria-expanded={open} onClick={() => onSelect(open ? null : key)}>
-        <span className="cs-card-title"><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b><Side side={item.side} /></span>
+        <span className="cs-card-title"><b className="cs-symbol">{item.symbol.replace('-USDT-SWAP', '')}</b><Side side={item.side} v6={v6} /></span>
         <span className="cs-card-name">{item.name} · <Streak item={item} /></span>
       </button>
       <Actuals item={item} />
@@ -106,7 +106,7 @@ function SignalCards({ items, selected, onSelect, detail, muted }: { items: Cons
   })}</div>;
 }
 
-function Detail({ item, hour, Chart, phone }: { item: ConsensusSignal; hour: string; Chart: ChartComponent; phone: boolean }) {
+function Detail({ v6, item, hour, Chart, phone }: { v6: boolean; item: ConsensusSignal; hour: string; Chart: ChartComponent; phone: boolean }) {
   const kind = detailKind(item.side);
   const query = useQuery({
     queryKey: ['consensus-signal-chart', kind, hour, item.symbol],
@@ -121,7 +121,7 @@ function Detail({ item, hour, Chart, phone }: { item: ConsensusSignal; hour: str
       <div className="op-detail-links">
         <Link to={`/markets/${item.symbol}`}>合约详情</Link>
         <Link to={`/feature-analysis?symbol=${encodeURIComponent(item.symbol)}`}>特征分析</Link>
-        <span className="op-quote">{item.name} · {SIDE_LABEL[item.side]}</span>
+        <span className="op-quote">{item.name} · {sideLabel(item.side, v6)}</span>
       </div>
     </header>
     {missing ? <p className="op-muted">这个小时没有该合约的走势评分。</p>
@@ -166,13 +166,14 @@ export default function ConsensusSignals({ tier, hourParam, signalParam, onKind,
     refetchInterval: hourParam ? false : 60_000,
   });
   const data = query.data;
+  const v6 = data?.run?.prompt_version === 'consensus-v6';
   const { enabled, disabled } = splitSignals(data?.signals ?? []);
   const all = [...enabled, ...disabled];
   const found = signalParam ? all.find(item => signalKey(item) === signalParam) ?? null : null;
   const selected = tier === 'desktop' ? found ?? enabled[0] ?? null : found;
   const selectedKey = selected ? signalKey(selected) : null;
   const hour = data?.hour ?? null;
-  const detail = (item: ConsensusSignal) => <Detail item={item} hour={hour ?? ''} Chart={Chart} phone={phone} />;
+  const detail = (item: ConsensusSignal) => <Detail v6={v6} item={item} hour={hour ?? ''} Chart={Chart} phone={phone} />;
 
   let body = <div className="sg-panel op-skeleton" role="status" aria-label="加载共识信号"><i /><i /><i /></div>;
   if (query.isError) {
@@ -187,17 +188,17 @@ export default function ConsensusSignals({ tier, hourParam, signalParam, onKind,
     const disabledBlock = disabled.length > 0 && <details className="cs-disabled">
       <summary>未启用条件的触发（{disabled.length}）</summary>
       {phone
-        ? <SignalCards items={disabled} selected={selectedKey} onSelect={onSignal} detail={detail} muted />
-        : <SignalTable items={disabled} selected={selectedKey} onSelect={onSignal} muted />}
+        ? <SignalCards v6={v6} items={disabled} selected={selectedKey} onSelect={onSignal} detail={detail} muted />
+        : <SignalTable v6={v6} items={disabled} selected={selectedKey} onSelect={onSignal} muted />}
     </details>;
     body = <>
       {!noConditions && <p className="op-note cs-summary"><span className="op-tag">汇总</span><span>{summaryText(data)}</span></p>}
       {lead}
       {enabled.length > 0 && (phone
-        ? <SignalCards items={enabled} selected={selectedKey} onSelect={onSignal} detail={detail} />
+        ? <SignalCards v6={v6} items={enabled} selected={selectedKey} onSelect={onSignal} detail={detail} />
         : <div className="op-split">
           <section className="op-table-card sg-panel" aria-label="共识信号">
-            <SignalTable items={enabled} selected={selectedKey} onSelect={onSignal} />
+            <SignalTable v6={v6} items={enabled} selected={selectedKey} onSelect={onSignal} />
           </section>
           {tier === 'desktop' && selected && selected.enabled && detail(selected)}
         </div>)}
