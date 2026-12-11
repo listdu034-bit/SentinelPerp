@@ -660,7 +660,8 @@ async def seed_comparison_trade(db, symbol="AAA-USDT-SWAP", opened=HOUR):
            (exchange, env, signal_hour, symbol, condition_id, side, cl_ord_id, status,
             opened_at, entry_px, tp_px, sl_px, closed_at, exit_reason)
            VALUES ('okx', 'demo', $1, $2, $3, 'long', $4, 'closed',
-                   $5, 100, 110, 95, $5 + interval '1 hour', 'sl') RETURNING id""",
+                   $5, 100, 110, 95, $5::timestamptz + interval '1 hour', 'sl')
+           RETURNING id""",
         HOUR,
         symbol,
         uuid4(),

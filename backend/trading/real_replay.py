@@ -6,6 +6,7 @@ from decimal import Decimal
 from backend.library.bracket import HOLD
 
 MINUTE = timedelta(minutes=1)
+TIME_EXIT_GRACE = timedelta(minutes=10)
 FEES = Decimal("0.001")
 TRADES = """
     SELECT id, symbol, side, opened_at, entry_px, tp_px, sl_px
@@ -33,7 +34,10 @@ def _outcome(trade, candles, deadline, now):
             return "tp", tp, candle["time"]
     if now >= deadline and candles:
         last = candles[-1]
-        if last["time"] == deadline.replace(second=0, microsecond=0):
+        if (
+            last["time"] == deadline.replace(second=0, microsecond=0)
+            or now >= deadline + TIME_EXIT_GRACE
+        ):
             return "time", last["close"], last["time"]
     return None, None, None
 

@@ -115,3 +115,55 @@ def test_prefer_linked_algo_over_price_and_time_match():
     order = {"attachAlgoOrds": [{"attachAlgoClOrdId": "bracket1"}]}
     assert _matching_algo(trade, [fallback, linked], order, stamp) == linked
     assert _matching_algo(trade, [fallback, linked], {}, stamp) == fallback
+
+
+async def test_close_with_failed_trigger_lookup_is_retried_by_backfill(monkeypatch):
+    from backend.trading import executor
+
+    stamp = datetime(2026, 12, 10, 8, tzinfo=UTC)
+    trade = {
+        "id": 1,
+        "symbol": "TEST",
+        "side": "long",
+        "entry_px": Decimal(100),
+        "tp_px": Decimal(110),
+        "sl_px": Decimal(95),
+        "opened_at": stamp - timedelta(hours=1),
+        "close_requested_at": None,
+        "cl_ord_id": "entry",
+    }
+    row = {
+        "instId": "TEST",
+        "direction": "long",
+        "uTime": str(int(stamp.timestamp() * 1000)),
+        "type": "2",
+        "closeAvgPx": "99",
+    }
+    client = SimpleNamespace(
+        positions_history=AsyncMock(return_value=[row]),
+        algo_history=AsyncMock(side_effect=executor.OkxUnavailable("mock timeout")),
+        order=AsyncMock(return_value=None),
+    )
+    update = AsyncMock()
+    monkeypatch.setattr(executor, "_update", update)
+    trader = executor.DemoTrader(None)
+    now = stamp + timedelta(minutes=5)
+    db = AsyncMock()
+    assert await trader._close_from_history(db, client, trade, now)
+    closed = update.call_args.kwargs
+    assert closed["status"] == "closed"
+    assert closed["exit_reason"] == "sl"
+    assert closed["trigger_checked_at"] is None
+
+    db.fetch.return_value = [{**trade, **closed}]
+    client.algo_history.side_effect = None
+    client.algo_history.return_value = [
+        {**row, "actualSide": "tp", "tpTriggerPx": "110", "slTriggerPx": "95"}
+    ]
+    await trader._backfill_triggers(db, client, now, "test-uid")
+    assert update.call_args.kwargs == {
+        "exit_reason": "tp",
+        "trigger_kind": "tp",
+        "trigger_px": Decimal(110),
+        "trigger_checked_at": now,
+    }

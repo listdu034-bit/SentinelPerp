@@ -324,7 +324,7 @@ class DemoTrader:
                 )
             except Exception:
                 log.exception("demo_trade_bot trigger lookup failed id=%s", trade["id"])
-                trigger_fields = {"exit_reason": kind, "trigger_checked_at": now}
+                trigger_fields = {"exit_reason": kind, "trigger_checked_at": None}
             await _update(
                 db,
                 trade["id"],
