@@ -29,15 +29,13 @@ from backend.library.consensus import (
     agrees,
     build_prompt,
     collect_conditions,
-    driver_label,
     labelled_mask,
     marker_hour,
     ranges_for,
-    rollover_contrast,
     score_all,
-    side_snapshots,
     support_case_ids,
 )
+from backend.library.consensus_extraction import prepare_evidence, public_agreement
 from backend.opportunities.backtest import assemble
 from backend.opportunities.features import HISTORY, HOURLY_COLUMNS
 from backend.opportunities.labels import OUTCOME_LAG
@@ -57,12 +55,6 @@ CASES_SQL = """
 SELECT id, symbol, bottom_at, top_at, end_bottom_at, created_at
 FROM library_cases
 ORDER BY created_at, id
-"""
-DRIVERS_SQL = """
-SELECT DISTINCT ON (case_id) case_id, result
-FROM library_case_analyses
-WHERE status = 'completed' AND case_id = ANY($1::uuid[])
-ORDER BY case_id, created_at DESC
 """
 ACTIVE_SQL = """
 SELECT id FROM consensus_runs
@@ -92,7 +84,7 @@ INSERT INTO consensus_runs (
     $1, 'pending', $2, $3, $4, $5, $6::uuid[], $7::jsonb, $8::jsonb
 )
 RETURNING id, created_at, status, trigger, prompt_version, model,
-    case_ids, skipped_cases
+    case_ids, skipped_cases, input
 """
 MARK_RUNNING_SQL = """
 UPDATE consensus_runs
@@ -133,10 +125,10 @@ INSERT INTO consensus_conditions (
 UPDATE_STATS_SQL = """
 UPDATE consensus_conditions
 SET stats = $2::jsonb,
-    verdict = CASE WHEN $7 THEN coalesce(verdict, $3) ELSE $3 END,
-    unstable = CASE WHEN $7 AND verdict IS NOT NULL THEN unstable ELSE $4 END,
+    verdict = CASE WHEN $7 THEN verdict ELSE $3 END,
+    unstable = CASE WHEN $7 THEN unstable ELSE $4 END,
     stats_at = $5,
-    enabled = CASE WHEN enabled_by_user OR ($7 AND verdict IS NOT NULL)
+    enabled = CASE WHEN enabled_by_user OR $7
                    THEN enabled ELSE $6 END
 WHERE id = $1
 """
@@ -149,7 +141,7 @@ RETURNING id, name, side, clauses, rationale, support_count, support_total,
 """
 CURRENT_SQL = """
 SELECT id, created_at, status, trigger, prompt_version, model,
-       case_ids, skipped_cases
+       case_ids, skipped_cases, input
 FROM consensus_runs
 WHERE is_current
 ORDER BY created_at DESC
@@ -220,6 +212,8 @@ class Prepared:
     prompt: str
     allowed: set
     frame: object
+    training: dict | None = None
+    metadata: dict | None = None
 
 
 # 53 cases, 224k hourly rows, fresh process, cgroup memory.peak / current:
@@ -353,9 +347,9 @@ def _assemble_owned(payload):
     return frame
 
 
-def _score_prepared(frame, conditions):
+def _score_prepared(frame, conditions, cutoff=None):
     started = monotonic()
-    scored = score_all(frame, conditions)
+    scored = score_all(frame, conditions, cutoff=cutoff)
     return _log_score(conditions, scored, frame, started)
 
 
@@ -373,7 +367,7 @@ def _log_score(conditions, scored, frame, started):
 
 
 def side_report(side, missing, with_data):
-    label = "起涨前" if side == "long" else "见顶回落"
+    label = "启动" if side == "long" else "见顶回落"
     reason = None
     if with_data < MIN_SIDE:
         reason = f"{label}只有 {with_data} 个案例有数据，至少需要 {MIN_SIDE} 个"
@@ -381,7 +375,7 @@ def side_report(side, missing, with_data):
 
 
 def public_run(row):
-    return {
+    run = {
         "id": row["id"],
         "created_at": row["created_at"],
         "status": row["status"],
@@ -391,6 +385,12 @@ def public_run(row):
         "model": row.get("model"),
         "skipped": _json(row.get("skipped_cases")) or {},
     }
+    if run["prompt_version"] == PROMPT_VERSION:
+        payload = _json(row.get("input")) or {}
+        for key in ("agreement", "cutoff", "train_case_counts", "holdout_case_counts"):
+            if key in payload:
+                run[key] = payload[key]
+    return run
 
 
 async def daily_due(conn, now):
@@ -462,7 +462,6 @@ class ConsensusService:
 
     async def prepare(self, conn):
         cases = [dict(row) for row in await conn.fetch(CASES_SQL)]
-        drivers = await _drivers(conn, [row["id"] for row in cases])
         hours = [
             hour
             for case in cases
@@ -479,32 +478,41 @@ class ConsensusService:
 
         def work():
             frame = _assemble_owned(payload)
-            snapshots = {}
-            skipped = {}
-            allowed = set()
-            for side in ("long", "short"):
-                found, missing = side_snapshots(frame, cases, side, drivers)
-                snapshots[side] = found
-                skipped[side] = side_report(side, missing, len(found))
-                if len(found) >= MIN_SIDE:
-                    allowed.add(side)
-            contrast = rollover_contrast(frame) if "short" in allowed else None
-            return frame, snapshots, skipped, allowed, contrast
-
-        frame, snapshots, skipped, allowed, contrast = await asyncio.to_thread(work)
-        if not allowed:
-            raise ConsensusTooFew(
-                len(snapshots["long"]), len(snapshots["short"]), counted=True
+            snapshots, training, stages, contrast, cutoff = prepare_evidence(
+                frame, cases
             )
-        return Prepared(
-            case_ids=[row["id"] for row in cases],
-            skipped=skipped,
-            snapshots=snapshots,
-            ranges={side: ranges_for(snapshots[side]) for side in ("long", "short")},
-            prompt=build_prompt(snapshots, allowed, contrast),
-            allowed=allowed,
-            frame=frame,
-        )
+            skipped = {
+                side: side_report(side, len(cases) - len(rows), len(training[side]))
+                for side, rows in snapshots.items()
+            }
+            allowed = {side for side, rows in training.items() if len(rows) >= MIN_SIDE}
+            if not allowed:
+                raise ConsensusTooFew(
+                    len(training["long"]), len(training["short"]), counted=True
+                )
+            return Prepared(
+                case_ids=[row["id"] for row in cases],
+                skipped=skipped,
+                snapshots=snapshots,
+                ranges={side: ranges_for(rows) for side, rows in training.items()},
+                prompt=build_prompt(training, allowed, stages, contrast),
+                allowed=allowed,
+                frame=frame,
+                training=training,
+                metadata={
+                    "agreement": public_agreement(stages),
+                    "cutoff": cutoff.isoformat(),
+                    "train_case_counts": {
+                        side: len(rows) for side, rows in training.items()
+                    },
+                    "holdout_case_counts": {
+                        side: sum(row["hour"] > cutoff for row in rows)
+                        for side, rows in snapshots.items()
+                    },
+                },
+            )
+
+        return await asyncio.to_thread(work)
 
     async def _begin(self, config, trigger, prepared, now):
         async with self._connect() as conn:
@@ -518,6 +526,7 @@ class ConsensusService:
                 payload = {
                     "allowed": sorted(prepared.allowed),
                     "skipped": prepared.skipped,
+                    **(prepared.metadata or {}),
                 }
                 row = await conn.fetchrow(
                     INSERT_SQL,
@@ -542,6 +551,13 @@ class ConsensusService:
         try:
             async with self._connect() as conn:
                 await conn.execute(MARK_RUNNING_SQL, run_id)
+
+            def training_support(condition):
+                rows = prepared.training[condition["side"]]
+                return len(
+                    support_case_ids(prepared.frame, rows, condition["clauses"])
+                ), len(rows)
+
             async with self.semaphore:
                 conditions = await collect_conditions(
                     self.generator,
@@ -550,12 +566,16 @@ class ConsensusService:
                     prepared.ranges,
                     prepared.allowed,
                     self.settings.ai_timeout_seconds,
+                    support=training_support if prepared.training is not None else None,
                 )
             stored = await asyncio.to_thread(_with_support, prepared, conditions)
             scored = None
             try:
                 scored = await asyncio.to_thread(
-                    _score_prepared, prepared.frame, stored
+                    _score_prepared,
+                    prepared.frame,
+                    stored,
+                    (prepared.metadata or {}).get("cutoff"),
                 )
             except Exception:
                 log.exception("consensus_backtest failed")
@@ -576,10 +596,13 @@ class ConsensusService:
         async with conn.transaction():
             await conn.execute(LOCK_SQL, CONSENSUS_LOCK)
             for row, score in zip(stored, scored, strict=True):
-                stats = verdict = stats_at = None
+                data = {}
+                if "train_support" in row:
+                    data["train_support"] = row["train_support"]
+                verdict = stats_at = None
                 unstable = enabled = False
                 if score is not None:
-                    stats = canonical(score["stats"])
+                    data.update(score["stats"])
                     verdict = score["verdict"]
                     unstable = score["unstable"]
                     enabled = score["enabled"]
@@ -596,7 +619,7 @@ class ConsensusService:
                     row["support_count"],
                     row["support_total"],
                     [_uuid(item) for item in row["support_case_ids"]],
-                    stats,
+                    canonical(data) if data else None,
                     verdict,
                     unstable,
                     enabled,
@@ -636,15 +659,29 @@ class ConsensusService:
             if not conditions:
                 return None
             legacy = current["prompt_version"] != PROMPT_VERSION
-            scored = await self._score(conditions, legacy=legacy)
+            cutoff = (
+                (_json(current.get("input")) or {}).get("cutoff")
+                if not legacy
+                else None
+            )
+            scored = await self._score(
+                conditions,
+                legacy=current["prompt_version"]
+                not in {PROMPT_VERSION, "consensus-v5"},
+                cutoff=cutoff,
+            )
             now = datetime.now(timezone.utc)
             async with self._connect() as conn:
                 async with conn.transaction():
                     for row, score in zip(conditions, scored, strict=True):
+                        stats = score["stats"]
+                        train_support = (row["stats"] or {}).get("train_support")
+                        if train_support is not None:
+                            stats["train_support"] = train_support
                         await conn.execute(
                             UPDATE_STATS_SQL,
                             row["id"],
-                            canonical(score["stats"]),
+                            canonical(stats),
                             score["verdict"],
                             score["unstable"],
                             now,
@@ -658,7 +695,7 @@ class ConsensusService:
         finally:
             self._refreshing = False
 
-    async def _score(self, conditions, *, legacy=False):
+    async def _score(self, conditions, *, legacy=False, cutoff=None):
         async with self._connect() as conn:
             end = floor_hour(datetime.now(timezone.utc)) + timedelta(hours=1)
             rows, modes = await self._load(conn, BACKTEST_START - HISTORY, end)
@@ -668,7 +705,7 @@ class ConsensusService:
         def work():
             started = monotonic()
             frame = _assemble_owned(payload)
-            scored = score_all(frame, conditions, legacy=legacy)
+            scored = score_all(frame, conditions, legacy=legacy, cutoff=cutoff)
             return _log_score(conditions, scored, frame, started)
 
         return await asyncio.to_thread(work)
@@ -760,8 +797,18 @@ def _with_support(prepared, conditions):
     for ordinal, condition in enumerate(conditions):
         snaps = prepared.snapshots[condition["side"]]
         ids = support_case_ids(prepared.frame, snaps, condition["clauses"])
+        training = {}
+        if prepared.training is not None:
+            rows = prepared.training[condition["side"]]
+            training["train_support"] = {
+                "count": len(
+                    support_case_ids(prepared.frame, rows, condition["clauses"])
+                ),
+                "total": len(rows),
+            }
         stored.append(
             {
+                **training,
                 **condition,
                 "ordinal": ordinal,
                 "support_count": len(ids),
@@ -792,8 +839,14 @@ def _public_condition(item, symbols):
         if len(cases) == 5:
             break
     stats = item["stats"]
+    train_support = stats.get("train_support") if isinstance(stats, dict) else None
     if isinstance(stats, dict):
-        stats = {key: value for key, value in stats.items() if key != "base"}
+        stats = {
+            key: value
+            for key, value in stats.items()
+            if key not in {"base", "train_support"}
+        }
+        stats = stats or None
     return {
         "id": item["id"],
         "name": item["name"],
@@ -804,6 +857,7 @@ def _public_condition(item, symbols):
             "count": item["support_count"],
             "total": item["support_total"],
             "cases": cases,
+            **({"train": train_support} if train_support is not None else {}),
         },
         "stats": stats,
         "verdict": item["verdict"],
@@ -829,15 +883,6 @@ async def _symbols(conn, ids):
         symbols[row["id"]] = row["symbol"]
         symbols[str(row["id"])] = row["symbol"]
     return symbols
-
-
-async def _drivers(conn, ids):
-    if not ids:
-        return {}
-    found = {}
-    for row in await conn.fetch(DRIVERS_SQL, ids):
-        found[row["case_id"]] = driver_label(_json(row["result"]))
-    return found
 
 
 def _failure_view(failed, current):

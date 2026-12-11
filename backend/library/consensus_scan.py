@@ -15,7 +15,7 @@ from time import monotonic
 import numpy as np
 import pandas as pd
 
-from backend.library.consensus import condition_mask
+from backend.library.consensus import clause_columns, condition_mask
 
 log = logging.getLogger(__name__)
 
@@ -94,15 +94,19 @@ def hits_at(hour_frame, conditions):
         return []
     eligible = hour_frame["eligible"].to_numpy(dtype=bool)
     symbols = hour_frame.index.get_level_values("symbol")
+    ranks = clause_columns(
+        hour_frame, (clause for row in conditions for clause in row["clauses"])
+    )
     found = []
     for condition in conditions:
         clauses = condition["clauses"]
-        mask = condition_mask(hour_frame, clauses) & eligible
+        mask = condition_mask(hour_frame, clauses, ranks) & eligible
         for position in np.flatnonzero(mask):
             actual = {}
             for clause in clauses:
                 name = clause["feature"]
-                actual[name] = _float(hour_frame[name].iloc[position])
+                column = ranks[name] if name in ranks else hour_frame[name]
+                actual[name] = _float(column.iloc[position])
             found.append(
                 {
                     "symbol": str(symbols[position]),
