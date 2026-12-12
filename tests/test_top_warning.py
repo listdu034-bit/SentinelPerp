@@ -140,3 +140,31 @@ async def test_daily_skips_ratio_requests_without_a_pump():
     client.candles.assert_awaited_once_with(COIN, False, NOW)
     client.ratios.assert_not_awaited()
     assert (rows, non_pumps, counts, errors) == ([], [(BAR, COIN)], (1, 0, 0), [])
+
+
+@pytest.mark.parametrize("listing_age", [60, 98])
+async def test_backfill_skips_prelisting_windows_but_reports_missing_candles(
+    listing_age,
+):
+    client = AsyncMock()
+    listed = BAR - listing_age * DAY
+    candles = {BAR - i * DAY: Candle(1, 1) for i in range(listing_age + 1)}
+    client.candles.return_value = candles
+
+    rows, non_pumps, counts, errors = await job.collect(
+        client,
+        {COIN: listed},
+        BAR,
+        NOW,
+        True,
+        {},
+    )
+    assert not errors
+    assert not rows
+    assert counts == (1, 0, 0)
+    assert non_pumps[-1] == (BAR, COIN)
+    assert all(stamp - 30 * DAY >= listed for stamp, _ in non_pumps)
+
+    del candles[BAR - 30 * DAY]
+    _, _, _, errors = await job.collect(client, {COIN: listed}, BAR, NOW, True, {})
+    assert errors == [f"{COIN} missing confirmed candles"]

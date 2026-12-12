@@ -91,7 +91,9 @@ async def test_migration_retry_upsert_and_read(monkeypatch):
             [
                 (BAR - DAY - timedelta(minutes=1), SOL, 1.5),
                 (BAR - DAY, SOL, 99),
+                (retry - 2 * DAY, SOL, 1.75),
                 (BAR + DAY - timedelta(minutes=1), SOL, 2.5),
+                (retry, SOL, 99),
                 (BAR + 5 * DAY, SOL, 3),
             ],
         )
@@ -112,6 +114,18 @@ async def test_migration_retry_upsert_and_read(monkeypatch):
             0.25,
             None,
         )
+        await db.execute(
+            "DELETE FROM market_features_1m WHERE symbol=$1 AND time=$2",
+            SOL,
+            BAR + DAY - timedelta(minutes=1),
+        )
+        assert (await read_top_warnings(db, retry)).lit[0].since == -0.125
+        await db.execute(
+            "DELETE FROM market_features_1m WHERE symbol=$1 AND time=$2",
+            SOL,
+            retry - 2 * DAY,
+        )
+        assert (await read_top_warnings(db, retry)).lit[0].since is None
         assert (await read_top_warnings(db, retry + DAY)).run.status == "stale"
     finally:
         await db.execute("ROLLBACK")

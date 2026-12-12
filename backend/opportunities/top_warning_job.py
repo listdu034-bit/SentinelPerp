@@ -11,6 +11,7 @@ from backend.opportunities.top_warning import (
     DAY,
     HISTORY_DAYS,
     LISTING_DAYS,
+    LOW_DAYS,
     RATIO_DAYS,
     REPEAT_DAYS,
     Candle,
@@ -125,6 +126,9 @@ async def collect(client, catalog, bar_open, now, backfill, previous):
         missing = False
         for offset in reversed(range(count)):
             stamp = bar_open - offset * DAY
+            # Earlier candles are expected to be absent before listing.
+            if stamp - LOW_DAYS * DAY < listed:
+                continue
             try:
                 state = pump(stamp, listed, candles)
             except KeyError:

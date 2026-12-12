@@ -30,6 +30,7 @@ FROM top_warning_days d
 LEFT JOIN LATERAL (
     SELECT price_close FROM market_features_1m
     WHERE d.red AND symbol=d.symbol AND time < $3
+      AND time >= $3 - INTERVAL '2 days'
       AND price_close > 0
     ORDER BY time DESC LIMIT 1
 ) latest ON d.red
