@@ -504,3 +504,33 @@ def test_lookback_defaults_to_latest_minus_24h_and_keeps_pending():
     calls = [args for sql, args in db.log if "Lookback top 10" in sql]
     assert calls[0][1] == HOUR - timedelta(hours=24)
     assert calls[0][2] == "up"
+
+
+def test_top_warnings_auth_and_five_minute_cache(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from backend.api.routes import opportunity_model
+    from backend.opportunities.top_warning_read import Run, TopWarnings
+
+    path = "/api/opportunity-model/top-warnings"
+    payload = TopWarnings(
+        bar_open=None,
+        bar_close=None,
+        run=Run(status="waiting", finished_at=None, next_at=HOUR),
+        lit=[],
+        watch=[],
+        history=[],
+    )
+    read = AsyncMock(return_value=payload)
+    monkeypatch.setattr(opportunity_model, "read_top_warnings", read)
+    redis = FakeRedis()
+    assert _client(RankingDB(), redis, anonymous=True).get(path).status_code == 401
+    read.assert_not_awaited()
+
+    client = _client(RankingDB(), redis)
+    for _ in range(2):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.json() == payload.model_dump(mode="json")
+    read.assert_awaited_once()
+    assert redis.sets == [("api:opportunity-model:top-warnings:v1", 300)]

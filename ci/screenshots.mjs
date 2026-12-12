@@ -286,6 +286,24 @@ const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
     rise_minutes: 2030, fall_minutes: 1750,
   },
 }));
+const topWarningDay = { symbol: 'WOO-USDT-SWAP', date: '2026-12-12', close: 0.0829 };
+const topWarningBody = {
+  bar_open: '2026-12-10T16:00:00Z', bar_close: '2026-12-11T16:00:00Z',
+  run: { status: 'ok', finished_at: '2026-12-11T16:18:00Z', next_at: '2026-12-12T16:15:00Z' },
+  lit: [
+    { ...topWarningDay, first: true, rise: 3.12, ls_min: 0.32, ls: 1.07, ls_multiple: 3.3, tp_max: 1.34, tp: 0.91, tp_drop: 0.32, since: -0.084 },
+    { ...topWarningDay, symbol: 'LAB-USDT-SWAP', date: '2026-12-11', first: false, rise: 1.88, ls_min: 0.44, ls: 1.12, ls_multiple: 2.5, tp_max: 1.5, tp: 1.01, tp_drop: 0.327, since: 0.065 },
+  ],
+  watch: [
+    { ...topWarningDay, symbol: 'SOL-USDT-SWAP', rise: 1.52, retail: { current: 0.97, needed: 1, met: false }, top: { current: 0.62, needed: 0.7, met: true } },
+    { ...topWarningDay, symbol: 'LINK-USDT-SWAP', rise: 1.01, retail: { current: 1.2, needed: 1.08, met: true }, top: { current: 0.85, needed: 0.71, met: false } },
+  ],
+  history: [
+    { ...topWarningDay, change_1d: null, change_3d: null, change_7d: null },
+    { ...topWarningDay, symbol: 'LAB-USDT-SWAP', date: '2026-12-02', change_1d: 0.19, change_3d: -0.21, change_7d: -0.38 },
+  ],
+};
+
 const consensusBase = { up20: 0.024, down20: 0.034, hours: 104832, from: '2026-11-05T00:00:00Z', to: '2026-12-08T00:00:00Z', symbols: 286 };
 const consensusSegment = (n, ev, base_ev, same_hour, same_hour_se) => ({
   n, tp_rate: 0.26, sl_rate: 0.47, ev, base_ev, excess: ev - base_ev, same_hour, same_hour_se,
@@ -808,6 +826,10 @@ try {
           const symbol = decodeURIComponent(path.split('/').pop());
           return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour'), url.searchParams.get('future_hours')));
         }
+        if (path === '/api/opportunity-model/top-warnings') {
+          return reply(evidence.stage === 'opportunities-top-empty'
+            ? { ...topWarningBody, lit: [], watch: [], history: [] } : topWarningBody);
+        }
         if (path === '/api/opportunity-model/consensus-signals') return reply(consensusSignalsBody);
         if (path === '/api/opportunity-model/lookback') {
           const refererHour = new URL(request.headers().referer || origin).searchParams.get('hour');
@@ -1187,6 +1209,26 @@ try {
           manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
         }
         await page.clock.setFixedTime(new Date(profile.now));
+        if (width === 1440 || width === 390) {
+          for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '最近 3 天没有红灯']]) {
+            evidence.stage = `opportunities-${scenario}`;
+            await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });
+            await page.getByText(ready, { exact: true }).waitFor();
+            await paint(page);
+            if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Top warnings horizontal overflow');
+            if (scenario === 'top') {
+              const count = await page.locator('.tw-table').count();
+              if (count !== (width === 390 ? 0 : 2)) throw new Error('Unexpected top warnings table layout');
+              await page.getByText('≥1.00', { exact: false }).waitFor();
+            } else {
+              await page.getByText('现在没有处于拉升中的币', { exact: true }).waitFor();
+            }
+            const shot = `${screenshotDir}/opportunities-${scenario}-${width}.png`;
+            await page.screenshot({ path: shot, fullPage: true, animations: 'disabled' });
+            manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
+          }
+        }
+
         evidence.stage = 'opportunities-consensus';
         await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '机会', exact: true }).waitFor();

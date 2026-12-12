@@ -1,0 +1,177 @@
+import { useQuery } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { m2Http } from '../m2';
+import { contractBase, signedPct } from '../signal/opportunities';
+import { KindSegment, type OpportunityKind } from './ConsensusSignals';
+import '../signal/topWarnings.css';
+
+interface DayRow {
+  symbol: string;
+  date: string;
+  close: number;
+}
+
+interface Lit extends DayRow {
+  first: boolean;
+  rise: number;
+  ls_min: number;
+  ls: number;
+  ls_multiple: number;
+  tp_max: number;
+  tp: number;
+  tp_drop: number;
+  since: number | null;
+}
+
+interface Condition {
+  current: number | null;
+  needed: number | null;
+  met: boolean;
+}
+
+interface Watch extends DayRow {
+  rise: number;
+  retail: Condition;
+  top: Condition;
+}
+
+interface History extends DayRow {
+  change_1d: number | null;
+  change_3d: number | null;
+  change_7d: number | null;
+}
+
+interface Response {
+  bar_close: string | null;
+  run: { status: keyof typeof statusText; next_at: string };
+  lit: Lit[];
+  watch: Watch[];
+  history: History[];
+}
+
+const statusText = {
+  waiting: '等待计算',
+  running: '计算中',
+  ok: '已更新',
+  partial: '部分数据缺失',
+  failed: '计算失败',
+  stale: '数据未更新',
+};
+
+const beijing = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const price = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 8 });
+
+function stamp(value: string | null) {
+  if (!value) return '—';
+  const parts = beijing.formatToParts(new Date(value));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value;
+  return `${part('month')}-${part('day')} ${part('hour')}:${part('minute')}`;
+}
+
+function Coin({ symbol }: { symbol: string }) {
+  return <Link to={`/markets/${symbol}`}>{contractBase(symbol)}</Link>;
+}
+
+function Change({ value, missing = '—' }: { value: number | null; missing?: string }) {
+  if (value == null) return <span className="op-muted">{missing}</span>;
+  return <span className={value > 0 ? 'op-up' : value < 0 ? 'op-down' : undefined}>{signedPct(value)}</span>;
+}
+
+function ratio(value: number | null) {
+  return value?.toFixed(2) ?? '—';
+}
+
+function ConditionValue({ condition, operator }: { condition: Condition; operator: string }) {
+  return <>{ratio(condition.current)} / {condition.needed == null ? '—' : `${operator}${ratio(condition.needed)}`}{' '}
+    <span aria-label={condition.met ? '达标' : '未达标'}>{condition.met ? '✓' : '—'}</span></>;
+}
+
+function Rows({ headings, rows, phone, showDate = false }: {
+  headings: string[];
+  rows: { key: string; symbol: string; date?: string; cells: ReactNode[] }[];
+  phone: boolean;
+  showDate?: boolean;
+}) {
+  if (phone) return <div className="tw-cards">{rows.map(({ key, symbol, date, cells }) =>
+    <article className="sg-panel tw-card" key={key}>
+      <header><strong><Coin symbol={symbol} /></strong>{date && <time className="op-muted" dateTime={date}>{date}</time>}</header>
+      <dl>{cells.map((cell, i) =>
+        <div key={headings[i]}><dt>{headings[i]}</dt><dd>{cell}</dd></div>,
+      )}</dl>
+    </article>,
+  )}</div>;
+  return <div className="sg-panel tw-table"><table>
+    <thead><tr>{showDate && <th scope="col">日期</th>}<th scope="col">币</th>
+      {headings.map(title => <th scope="col" className="tw-num" key={title}>{title}</th>)}
+    </tr></thead>
+    <tbody>{rows.map(({ key, symbol, date, cells }) => <tr key={key}>
+      {showDate && <td>{date}</td>}<td><Coin symbol={symbol} /></td>
+      {cells.map((cell, i) => <td className="tw-num" key={headings[i]}>{cell}</td>)}
+    </tr>)}</tbody>
+  </table></div>;
+}
+
+export default function TopWarnings({ containerRef, phone, onKind }: {
+  containerRef: (node: HTMLDivElement | null) => void;
+  phone: boolean;
+  onKind: (kind: OpportunityKind) => void;
+}) {
+  const query = useQuery({
+    queryKey: ['top-warnings'],
+    queryFn: async ({ signal }) => (await m2Http.get<Response>('/opportunity-model/top-warnings', { signal })).data,
+    refetchInterval: 300_000,
+  });
+  const data = query.data;
+  return <div ref={containerRef} className={`sg op-page tw-page${phone ? ' op-phone' : ''}`}>
+    <header className="op-heading">
+      <div><h1>机会</h1>
+        <p className="op-lead tw-lead">
+          <span>按北京时间日线收盘计算</span>{data && <>
+            {' '}<span>· 最近一次 {stamp(data.bar_close)}</span>
+            {' '}<span>· 下次 {stamp(data.run.next_at)}</span>
+            {' '}<span>· <strong>{statusText[data.run.status]}</strong></span>
+          </>}
+        </p>
+      </div>
+      <div className="op-controls"><KindSegment kind="top" onChange={onKind} /></div>
+    </header>
+    <p className="op-muted">只是提醒，不会自动下单。历史 47 次里，之后 7 天下跌的多，但约三分之一先又涨了 30% 以上。</p>
+    {query.isPending && <p className="sg-panel op-loading" role="status">读取见顶红灯…</p>}
+    {query.isError && <div className="sg-panel op-error" role="alert">
+      <p>见顶红灯数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
+    </div>}
+    {data && <>
+      <section>
+        <h2>亮灯中</h2>
+        {data.lit.length ? <div className="tw-cards">{data.lit.map(row =>
+          <article key={`${row.symbol}-${row.date}`} className="sg-panel tw-card">
+            <header><b><Coin symbol={row.symbol} /></b><span className="op-mover tw-light"><i aria-hidden="true" />红灯 · {row.first ? '首次' : '持续'}</span></header>
+            <p className="op-muted">亮灯日 {row.date}</p>
+            <p>已从 30 天低点涨 <Change value={row.rise} /></p>
+            <p>散户多空比 {ratio(row.ls_min)} → {ratio(row.ls)}（×{row.ls_multiple.toFixed(1)}）</p>
+            <p>大户仓位比 {ratio(row.tp_max)} → {ratio(row.tp)}（{signedPct(-row.tp_drop)}）</p>
+            <p>亮灯后 <Change value={row.since} /></p>
+          </article>,
+        )}</div> : <p className="sg-panel op-empty">最近 3 天没有红灯</p>}
+      </section>
+      <section>
+        <h2>拉升中观察</h2>
+        {data.watch.length ? <Rows phone={phone} headings={['涨幅', '散户条件', '大户条件']} rows={data.watch.map(row => ({
+          key: row.symbol, symbol: row.symbol, cells: [<Change value={row.rise} />,
+            <ConditionValue condition={row.retail} operator="≥" />, <ConditionValue condition={row.top} operator="≤" />],
+        }))} /> : <p className="sg-panel op-empty">现在没有处于拉升中的币</p>}
+      </section>
+      <section>
+        <h2>过去 60 天亮过的灯</h2>
+        {data.history.length ? <Rows phone={phone} showDate headings={['亮灯收盘价', '1 天后', '3 天后', '7 天后']} rows={data.history.map(row => ({
+          key: `${row.symbol}-${row.date}`, symbol: row.symbol, date: row.date, cells: [price.format(row.close),
+            ...[row.change_1d, row.change_3d, row.change_7d].map(value => <Change value={value} missing="未到" />)],
+        }))} /> : <p className="sg-panel op-empty">过去 60 天没有首次红灯</p>}
+      </section>
+    </>}
+  </div>;
+}

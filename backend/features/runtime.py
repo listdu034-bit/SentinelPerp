@@ -31,6 +31,10 @@ from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
+from backend.opportunities.top_warning import SCHEDULE as TOP_WARNING_SCHEDULE
+from backend.opportunities.top_warning import from_ms
+from backend.opportunities.top_warning_job import LOCK as TOP_WARNING_LOCK
+from backend.opportunities.top_warning_job import run_daily as run_top_warning
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
@@ -740,6 +744,38 @@ class M2Runtime:
             monotonic() - began,
         )
 
+    async def _top_warning_catalog(self):
+        catalog = await self.instruments()
+        return {
+            market["id"]: from_ms(stamp)
+            for market in self.discovery.exchange.markets.values()
+            if market["id"] in catalog
+            and (stamp := (market.get("info") or {}).get("listTime"))
+        }
+
+    async def top_warning_tick(self):
+        if self.stopping:
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        try:
+            # The session lock spans public reads without holding a transaction open.
+            async with self.pool.acquire() as db:
+                if not await db.fetchval(
+                    "SELECT pg_try_advisory_lock($1)", TOP_WARNING_LOCK
+                ):
+                    return
+                try:
+                    await run_top_warning(
+                        db, self._top_warning_catalog, self.settings.okx_rest_url
+                    )
+                finally:
+                    await db.fetchval("SELECT pg_advisory_unlock($1)", TOP_WARNING_LOCK)
+        except Exception:
+            log.exception("top_warning_tick failed")
+        finally:
+            self.running.discard(task)
+
     async def opportunity_score_tick(self):
         # At :13, T is the previous hour: floor(now) - 1h. Hourly at :12 has
         # rewritten that hour. The hour that contains now is still open.
@@ -893,6 +929,18 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
+            for hour, minute in TOP_WARNING_SCHEDULE:
+                self.scheduler.add_job(
+                    self.top_warning_tick,
+                    "cron",
+                    hour=hour,
+                    minute=minute,
+                    second=0,
+                    id=f"top_warning_{hour}{minute:02d}",
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
             self.scheduler.add_job(
                 self.demo_trade_tick,
                 "interval",
