@@ -141,8 +141,10 @@ function Detail({ v6, item, hour, Chart, phone }: { v6: boolean; item: Consensus
   </aside>;
 }
 
-export function KindSegment({ kind, onChange }: { kind: 'up' | 'move' | 'consensus'; onChange: (kind: 'up' | 'move' | 'consensus') => void }) {
-  const options: Array<['up' | 'move' | 'consensus', string]> = [['up', '上涨'], ['move', '大波动'], ['consensus', '共识信号']];
+export type OpportunityKind = 'up' | 'move' | 'consensus' | 'top';
+
+export function KindSegment({ kind, onChange }: { kind: OpportunityKind; onChange: (kind: OpportunityKind) => void }) {
+  const options: Array<[OpportunityKind, string]> = [['up', '上涨'], ['move', '大波动'], ['consensus', '共识信号'], ['top', '见顶红灯']];
   return <div className="op-segment" role="radiogroup" aria-label="模型">
     {options.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={kind === value} onClick={() => onChange(value)}>{label}</button>)}
   </div>;
@@ -152,7 +154,7 @@ export default function ConsensusSignals({ tier, hourParam, signalParam, onKind,
   tier: Tier;
   hourParam: string | null;
   signalParam: string | null;
-  onKind: (kind: 'up' | 'move' | 'consensus') => void;
+  onKind: (kind: OpportunityKind) => void;
   onHour: (hour: string) => void;
   onSignal: (key: string | null) => void;
   Chart: ChartComponent;

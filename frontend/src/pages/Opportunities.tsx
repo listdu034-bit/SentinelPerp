@@ -52,7 +52,8 @@ import {
   type RankingRow,
   type SymbolResponse,
 } from '../signal/opportunities';
-import ConsensusSignals, { KindSegment, type PriceChartProps } from './ConsensusSignals';
+import TopWarnings from './TopWarnings';
+import ConsensusSignals, { KindSegment, type OpportunityKind, type PriceChartProps } from './ConsensusSignals';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 import '../signal/opportunities.css';
@@ -426,9 +427,6 @@ export default function Opportunities() {
   const { containerRef, width } = useContainerWidth();
   const tier = tierOf(width);
   const [params, setParams] = useSearchParams();
-  if (params.get('kind') !== 'consensus') {
-    return <RankingTab containerRef={containerRef} tier={tier} params={params} setParams={setParams} />;
-  }
   const change = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(patch)) {
@@ -437,33 +435,34 @@ export default function Opportunities() {
     }
     setParams(next, { replace: true });
   };
+  const onKind = (next: OpportunityKind) => change({ kind: next === 'up' ? null : next, hour: null, symbol: null, signal: null });
+  if (params.get('kind') === 'top') {
+    return <TopWarnings containerRef={containerRef} phone={tier === 'phone'} onKind={onKind} />;
+  }
+  if (params.get('kind') !== 'consensus') {
+    return <RankingTab containerRef={containerRef} tier={tier} params={params} setParams={setParams} onKind={onKind} />;
+  }
   return <div ref={containerRef} className="op-consensus-root">
     <ConsensusSignals
       tier={tier}
       hourParam={params.get('hour')}
       signalParam={params.get('signal')}
       Chart={PriceChart}
-      onKind={next => change({ kind: next === 'up' ? null : next, hour: null, signal: null })}
+      onKind={onKind}
       onHour={hour => change({ hour, signal: null })}
       onSignal={key => change({ signal: key })}
     />
   </div>;
 }
 
-function RankingTab({ containerRef, tier, params, setParams }: {
+function RankingTab({ containerRef, tier, params, setParams, onKind }: {
   containerRef: (node: HTMLDivElement | null) => void;
   tier: Tier;
+  onKind: (kind: OpportunityKind) => void;
   params: URLSearchParams;
   setParams: (next: URLSearchParams, options?: { replace?: boolean }) => void;
 }) {
   const phone = tier === 'phone';
-  const onConsensus = () => {
-    const next = new URLSearchParams(params);
-    next.set('kind', 'consensus');
-    next.delete('hour');
-    next.delete('symbol');
-    setParams(next, { replace: true });
-  };
   const kind: ModelKind = params.get('kind') === 'move' ? 'move' : 'up';
   const hourParam = params.get('hour');
   const symbolParam = params.get('symbol');
@@ -568,7 +567,7 @@ function RankingTab({ containerRef, tier, params, setParams }: {
     <header className="op-heading">
       <div><h1>机会</h1><p className="op-lead">{headline(kind)}</p></div>
       <div className="op-controls">
-        <KindSegment kind={kind} onChange={next => (next === 'consensus' ? onConsensus() : setQuery({ kind: next }))} />
+        <KindSegment kind={kind} onChange={next => (next === 'consensus' || next === 'top' ? onKind(next) : setQuery({ kind: next }))} />
         <div className="op-step">
           <button type="button" aria-label="上一小时" disabled={!scored?.prev_hour} onClick={() => scored?.prev_hour && setQuery({ hour: scored.prev_hour })}>‹</button>
           <span>{phone ? `${stepLabel} · ${nextLabel}` : stepLabel}</span>
