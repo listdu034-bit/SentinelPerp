@@ -242,3 +242,13 @@ query or fragment; production provider connections should use HTTPS.
 ## Minute mark/index history
 
 Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and timezone-aware range filters above. It returns the UTC sampled minute, `mark_price`, nullable `index_price`, native `mark_timestamp`/nullable `index_timestamp`, and `receipt_timestamp`. There is one row per exchange/symbol/minute, retained seven days. It uses two bulk REST calls per minute, not additional WebSocket channels.
+
+## GET `/api/opportunity-model/top-warnings`
+
+需要登录，Redis 缓存 5 分钟。返回 `bar_open`、`bar_close`（带时区的时间，首轮前为 null）及 `run`（`status`、`finished_at`、`next_at`）。状态为 `waiting`、`running`、`ok`、`partial`、`failed` 或 `stale`。下一时间为已安排的重试或下一次每日计算。
+
+- `lit` 为最近 3 根日线的红灯，按日期倒序；含 `symbol`、北京时间收盘 `date`、`first`、`close`、涨幅 `rise`、`ls_min`、`ls`、`ls_multiple`、`tp_max`、`tp`、回落比例 `tp_drop`，以及从亮灯收盘至最新分钟特征价的涨跌 `since`。
+- `watch` 为最新日线满足拉升但未亮灯的合约；含 `symbol`、`date`、`close`、`rise`、`retail` 和 `top`。每个条件包含 `current`、`needed`、`met`，缺比值时用 null。
+- `history` 为最近 60 根日线的首次红灯；含 `symbol`、`date`、`close`、`change_1d`、`change_3d`、`change_7d`。到期前或缺对应分钟价时，收益为 null。
+
+涨跌幅和回落比例用小数表示。详见 [见顶红灯](TOP_WARNING.md)。

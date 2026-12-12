@@ -59,7 +59,7 @@ bootstrap() {
     migrate_feed_episodes
     migrate_case_analysis migrate_liquidation_row_queue
     migrate_feature_hourly migrate_opportunity_score
-    migrate_drop_legacy_opportunities migrate_consensus
+    migrate_drop_legacy_opportunities migrate_consensus migrate_top_warning
     migrate_consensus_signals migrate_consensus_bracket migrate_trade_bot
     migrate_demo_real_compare migrate_demo_trigger_recheck migrate_manual_trade
   )

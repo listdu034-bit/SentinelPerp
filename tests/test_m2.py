@@ -278,6 +278,9 @@ async def test_scheduler_job_registration_and_shutdown():
         "mover_cases",
         "consensus_daily",
         "consensus_backtest",
+        "top_warning_1615",
+        "top_warning_1645",
+        "top_warning_1730",
     }
     source = (
         Path(__file__).parents[1].joinpath("backend/features/runtime.py").read_text()

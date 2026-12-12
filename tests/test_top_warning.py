@@ -1,0 +1,142 @@
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+
+import pytest
+
+from backend.opportunities import top_warning_job as job
+from backend.opportunities.top_warning import DAY, Candle, evaluate, latest_bar, pump
+
+BAR = datetime(2026, 12, 11, 16, tzinfo=timezone.utc)
+NOW = BAR + DAY + timedelta(minutes=15)
+COIN = "SOL-USDT-SWAP"
+
+
+def test_close_timestamp_and_inclusive_thresholds():
+    retail = {BAR - i * DAY: 0.5 for i in range(1, 11)} | {BAR: 1}
+    top = {BAR - i * DAY: 1 for i in range(1, 11)} | {BAR: 0.7, BAR + DAY: 9}
+    before = BAR + DAY - timedelta(microseconds=1)
+    assert latest_bar(before) == BAR - DAY
+    assert evaluate(BAR, before, retail, top, set()).status == "insufficient"
+    assert latest_bar(BAR + DAY) == BAR
+    signal = evaluate(BAR, BAR + DAY, retail, top, set())
+    assert (signal.ls, signal.tp, signal.tp_max) == (1, 0.7, 1)
+    assert signal.first and signal.red
+    assert evaluate(BAR, NOW, retail, top, {BAR - 10 * DAY}).first
+    repeat = evaluate(BAR, NOW, retail, top, {BAR - 9 * DAY})
+    assert repeat.red and not repeat.first
+
+
+def test_independent_window_coverage_and_current_values():
+    stamps = [BAR - i * DAY for i in range(11)]
+    retail = dict.fromkeys(stamps[:8], 0.5) | {BAR: 1}
+    top = dict.fromkeys([BAR, *stamps[4:]], 1) | {BAR: 0.7}
+    assert evaluate(BAR, NOW, retail, top, set()).red
+    del retail[stamps[7]]
+    assert evaluate(BAR, NOW, retail, top, set()).status == "insufficient"
+    del top[BAR]
+    assert evaluate(BAR, NOW, dict.fromkeys(stamps, 2), top, set()).tp is None
+
+
+def test_pump_excludes_current_low_and_requires_listing_age():
+    candles = {BAR - i * DAY: Candle(2, 1) for i in range(1, 31)}
+    candles[BAR] = Candle(2, 0.2)
+    assert pump(BAR, BAR - 60 * DAY, candles) == (2, 1)
+    assert pump(BAR, BAR - 60 * DAY + timedelta(seconds=1), candles) is None
+    candles[BAR] = Candle(1.99, 0.2)
+    assert pump(BAR, BAR - 60 * DAY, candles) is None
+
+
+class Response:
+    def __init__(self, status, code, data):
+        self.status = status
+        self.body = {"code": code, "data": data}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        assert self.status == 200
+
+    async def json(self):
+        return self.body
+
+
+def millis(stamp):
+    return str(int(stamp.timestamp() * 1000))
+
+
+def candle(stamp, close, confirm="1"):
+    return [millis(stamp), "1", "2", "1", str(close), "0", "0", "0", confirm]
+
+
+async def test_mocked_okx_backfill_batches_and_filters(monkeypatch):
+    calls = []
+    candles = [candle(BAR - i * DAY, 2 if i <= 69 else 1) for i in range(99)]
+    candles += [candle(BAR + DAY, 10), candle(BAR, 99, "0")]
+    retail = [
+        [millis(BAR - i * DAY), "1" if i in (0, 60) else "0.5"] for i in range(79)
+    ]
+    top = [[millis(BAR - i * DAY), "0.7" if i in (0, 60) else "1"] for i in range(79)]
+
+    class Session:
+        def get(self, url, *, params, allow_redirects):
+            assert not allow_redirects
+            calls.append((url.split("/")[-1], params))
+            if len(calls) == 1:
+                return Response(429, None, [])
+            if len(calls) == 2:
+                return Response(200, "50011", [])
+            data = {job.METRICS[0]: retail, job.METRICS[1]: top}.get(
+                calls[-1][0], candles
+            )
+            return Response(200, "0", data)
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(job.asyncio, "sleep", sleep)
+    client = job.PublicOKX(Session(), "https://invalid.test")
+    rows, _, counts, errors = await job.collect(
+        client,
+        {COIN: BAR - 200 * DAY, "BTC-USDT-SWAP": BAR - 200 * DAY},
+        BAR,
+        NOW,
+        True,
+        {},
+    )
+    assert not errors
+    assert counts == (1, 60, 1)
+    assert rows[-1][:4] == (BAR, COIN, 2, 1)
+    assert rows[-1][-3:-1] == (True, True)
+    assert calls[0] == (
+        "history-candles",
+        {"instId": COIN, "bar": "1D", "limit": "100"},
+    )
+    assert [call[0] for call in calls[-2:]] == list(job.METRICS)
+    assert calls[-1][1] == {
+        "instId": COIN,
+        "period": "1D",
+        "limit": "100",
+        "begin": str(int(millis(BAR - 78 * DAY)) - 1),
+        "end": str(int(millis(BAR)) + 1),
+    }
+    delays = [call.args[0] for call in sleep.await_args_list]
+    assert delays[1] == pytest.approx(2, abs=0.1)
+    assert delays[2] == pytest.approx(4, abs=0.1)
+
+
+async def test_daily_skips_ratio_requests_without_a_pump():
+    client = AsyncMock()
+    client.candles.return_value = {BAR - i * DAY: Candle(1, 1) for i in range(31)}
+    rows, non_pumps, counts, errors = await job.collect(
+        client,
+        {COIN: BAR - 100 * DAY},
+        BAR,
+        NOW,
+        False,
+        {},
+    )
+    client.candles.assert_awaited_once_with(COIN, False, NOW)
+    client.ratios.assert_not_awaited()
+    assert (rows, non_pumps, counts, errors) == ([], [(BAR, COIN)], (1, 0, 0), [])

@@ -25,6 +25,7 @@ from backend.opportunities.report import (
     read_live,
     read_models,
 )
+from backend.opportunities.top_warning_read import TopWarnings, read_top_warnings
 
 router = APIRouter(prefix="/opportunity-model")
 DB = Annotated[object, Depends(get_db)]
@@ -236,3 +237,17 @@ async def lookback(
         hour=parse_hour(hour),
         now=datetime.now(timezone.utc),
     )
+
+
+@router.get("/top-warnings", response_model=TopWarnings)
+async def top_warnings(db: DB, redis=Depends(get_redis)):
+    key = "api:opportunity-model:top-warnings:v1"
+    try:
+        value = await redis.get(key)
+        if value:
+            return TopWarnings.model_validate_json(value)
+    except (RedisError, TimeoutError, AttributeError, ValueError):
+        pass
+    payload = await read_top_warnings(db, datetime.now(timezone.utc))
+    await _ranking_put(redis, key, payload, 300)
+    return payload
