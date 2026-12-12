@@ -90,19 +90,28 @@ function ConditionValue({ condition, operator }: { condition: Condition; operato
     <span aria-label={condition.met ? '达标' : '未达标'}>{condition.met ? '✓' : '—'}</span></>;
 }
 
-function Rows({ headings, rows, phone }: {
+function Rows({ headings, rows, phone, showDate = false }: {
   headings: string[];
-  rows: { key: string; cells: ReactNode[] }[];
+  rows: { key: string; symbol: string; date?: string; cells: ReactNode[] }[];
   phone: boolean;
+  showDate?: boolean;
 }) {
-  if (phone) return <div className="tw-cards">{rows.map(({ key, cells }) =>
-    <dl className="sg-panel tw-card" key={key}>{cells.map((cell, i) =>
-      <div key={headings[i]}><dt>{headings[i]}</dt><dd>{cell}</dd></div>,
-    )}</dl>,
+  if (phone) return <div className="tw-cards">{rows.map(({ key, symbol, date, cells }) =>
+    <article className="sg-panel tw-card" key={key}>
+      <header><strong><Coin symbol={symbol} /></strong>{date && <time className="op-muted" dateTime={date}>{date}</time>}</header>
+      <dl>{cells.map((cell, i) =>
+        <div key={headings[i]}><dt>{headings[i]}</dt><dd>{cell}</dd></div>,
+      )}</dl>
+    </article>,
   )}</div>;
   return <div className="sg-panel tw-table"><table>
-    <thead><tr>{headings.map(title => <th scope="col" key={title}>{title}</th>)}</tr></thead>
-    <tbody>{rows.map(({ key, cells }) => <tr key={key}>{cells.map((cell, i) => <td key={headings[i]}>{cell}</td>)}</tr>)}</tbody>
+    <thead><tr>{showDate && <th scope="col">日期</th>}<th scope="col">币</th>
+      {headings.map(title => <th scope="col" className="tw-num" key={title}>{title}</th>)}
+    </tr></thead>
+    <tbody>{rows.map(({ key, symbol, date, cells }) => <tr key={key}>
+      {showDate && <td>{date}</td>}<td><Coin symbol={symbol} /></td>
+      {cells.map((cell, i) => <td className="tw-num" key={headings[i]}>{cell}</td>)}
+    </tr>)}</tbody>
   </table></div>;
 }
 
@@ -120,7 +129,13 @@ export default function TopWarnings({ containerRef, phone, onKind }: {
   return <div ref={containerRef} className={`sg op-page tw-page${phone ? ' op-phone' : ''}`}>
     <header className="op-heading">
       <div><h1>机会</h1>
-        <p className="op-lead">按北京时间日线收盘计算{data && <> · 最近一次 {stamp(data.bar_close)} · 下次 {stamp(data.run.next_at)} · <strong>{statusText[data.run.status]}</strong></>}</p>
+        <p className="op-lead tw-lead">
+          <span>按北京时间日线收盘计算</span>{data && <>
+            {' '}<span>· 最近一次 {stamp(data.bar_close)}</span>
+            {' '}<span>· 下次 {stamp(data.run.next_at)}</span>
+            {' '}<span>· <strong>{statusText[data.run.status]}</strong></span>
+          </>}
+        </p>
       </div>
       <div className="op-controls"><KindSegment kind="top" onChange={onKind} /></div>
     </header>
@@ -145,15 +160,15 @@ export default function TopWarnings({ containerRef, phone, onKind }: {
       </section>
       <section>
         <h2>拉升中观察</h2>
-        {data.watch.length ? <Rows phone={phone} headings={['币', '涨幅', '散户条件', '大户条件']} rows={data.watch.map(row => ({
-          key: row.symbol, cells: [<Coin symbol={row.symbol} />, <Change value={row.rise} />,
+        {data.watch.length ? <Rows phone={phone} headings={['涨幅', '散户条件', '大户条件']} rows={data.watch.map(row => ({
+          key: row.symbol, symbol: row.symbol, cells: [<Change value={row.rise} />,
             <ConditionValue condition={row.retail} operator="≥" />, <ConditionValue condition={row.top} operator="≤" />],
         }))} /> : <p className="sg-panel op-empty">现在没有处于拉升中的币</p>}
       </section>
       <section>
         <h2>过去 60 天亮过的灯</h2>
-        {data.history.length ? <Rows phone={phone} headings={['日期', '币', '亮灯收盘价', '1 天后', '3 天后', '7 天后']} rows={data.history.map(row => ({
-          key: `${row.symbol}-${row.date}`, cells: [row.date, <Coin symbol={row.symbol} />, price.format(row.close),
+        {data.history.length ? <Rows phone={phone} showDate headings={['亮灯收盘价', '1 天后', '3 天后', '7 天后']} rows={data.history.map(row => ({
+          key: `${row.symbol}-${row.date}`, symbol: row.symbol, date: row.date, cells: [price.format(row.close),
             ...[row.change_1d, row.change_3d, row.change_7d].map(value => <Change value={value} missing="未到" />)],
         }))} /> : <p className="sg-panel op-empty">过去 60 天没有首次红灯</p>}
       </section>

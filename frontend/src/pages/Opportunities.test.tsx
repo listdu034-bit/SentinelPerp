@@ -374,7 +374,12 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
   mock.onGet('/opportunity-model/top-warnings').reply(200, topWarnings);
   fireEvent.click(await screen.findByRole('radio', { name: '见顶红灯' }));
   expect(await screen.findByText('红灯 · 首次')).toBeTruthy();
-  expect(screen.getByText(/最近一次 12-12 00:00 · 下次 12-13 00:15/)).toBeTruthy();
+  const last = screen.getByText('· 最近一次 12-12 00:00');
+  const next = screen.getByText('· 下次 12-13 00:15');
+  expect(last.tagName).toBe('SPAN');
+  expect(next.tagName).toBe('SPAN');
+  expect(last.nextElementSibling).toBe(next);
+  expect(next.parentElement?.classList.contains('tw-lead')).toBe(true);
   expect(screen.getByText('数据未更新')).toBeTruthy();
   expect(screen.getByText('散户多空比 0.32 → 1.07（×3.3）')).toBeTruthy();
   expect(screen.getByText('−8.4%', { exact: false })).toBeTruthy();
@@ -382,6 +387,27 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
   expect(screen.getByLabelText('达标')).toBeTruthy();
   expect(screen.getByText('未到')).toBeTruthy();
   expect(screen.queryAllByRole('table')).toHaveLength(width === 390 ? 0 : 2);
+
+  if (width === 390) {
+    const watchCoin = screen.getByRole('link', { name: 'WOO' });
+    const historyCoin = screen.getByRole('link', { name: 'LINK' });
+    expect(watchCoin.closest('header')?.querySelector('strong a')).toBe(watchCoin);
+    const historyTitle = historyCoin.closest('header');
+    expect(historyTitle?.querySelector('strong a')).toBe(historyCoin);
+    expect(historyTitle?.querySelector('time')?.textContent).toBe('2026-12-08');
+    expect(screen.queryByText('币', { exact: true })).toBeNull();
+    expect(screen.queryByText('日期', { exact: true })).toBeNull();
+  } else {
+    for (const table of screen.getAllByRole('table')) {
+      const columns = within(table).getAllByRole('columnheader');
+      const cells = within(table).getAllByRole('cell');
+      columns.forEach((column, index) => {
+        const numeric = !['币', '日期'].includes(column.textContent ?? '');
+        expect(column.classList.contains('tw-num')).toBe(numeric);
+        expect(cells[index].classList.contains('tw-num')).toBe(numeric);
+      });
+    }
+  }
 });
 
 it('shows an error, retries, and renders the empty warning states', async () => {
