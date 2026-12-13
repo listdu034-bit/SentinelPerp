@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -835,6 +836,10 @@ try {
           const symbol = decodeURIComponent(path.split('/').pop());
           return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour'), url.searchParams.get('future_hours')));
         }
+        if (path === '/api/opportunity-model/phases') return reply(phasesFixture);
+        if (path.startsWith('/api/opportunity-model/phases/')) {
+          return reply(phaseHistoryFixture(decodeURIComponent(path.split('/').at(-1))));
+        }
         if (path === '/api/opportunity-model/top-warnings') {
           return reply(evidence.stage === 'opportunities-top-empty'
             ? { ...topWarningBody, lit: [], watch: [], history: [] } : topWarningBody);
@@ -919,6 +924,11 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const watch = desk.getByRole('region', { name: '盯盘 · 拉升中' });
+        await watch.getByRole('button', { name: /AT.*亮灯.*高位回撤/ }).waitFor();
+        await watch.getByRole('button', { name: /EDEN.*半亮.*拉升中/ }).waitFor();
+        await watch.getByRole('button', { name: /RIVER.*拉升中/ }).waitFor();
+        if (await watch.getByText('拉升', { exact: true }).count()) throw new Error('Desk watch rows repeat the rally chip');
         const opportunity = desk.getByRole('region', { name: '机会 · 上涨前 8' });
         if (await opportunity.getByRole('button').evaluateAll(buttons => buttons.some(button => {
           const style = getComputedStyle(button);
@@ -990,6 +1000,21 @@ try {
         const screenshot = `${screenshotDir}/market-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'market', width, actual: new URL(page.url()).pathname, screenshot });
+        if (width === 1440 || width === 390) {
+          evidence.stage = 'market-phase';
+          await page.goto(origin + '/markets/BICO-USDT-SWAP', { waitUntil: 'domcontentloaded' });
+          const cells = page.locator('.phase-strip li');
+          await cells.last().waitFor();
+          if (await cells.count() !== 90 || !(await cells.last().getAttribute('title'))?.includes('死寂')) {
+            throw new Error('Market phase strip requires 90 labelled days');
+          }
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Market phase overflow');
+          const phaseShot = `${screenshotDir}/market-phase-${width}.png`;
+          await paint(page);
+          await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'market', width, scenario: 'phase', screenshot: phaseShot });
+        }
+        evidence.stage = 'market-reference';
         await page.goto(origin + '/markets/BTC-USDT-SWAP?scenario=reference', {waitUntil:'domcontentloaded'});
         await page.getByText('参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）',{exact:true}).waitFor();
         await paint(page);
@@ -1285,6 +1310,40 @@ try {
         }
         await page.clock.setFixedTime(new Date(profile.now));
         if (width === 1440 || width === 390) {
+          evidence.stage = 'opportunities-phase';
+          await page.goto(origin + '/opportunities?kind=phase', { waitUntil: 'domcontentloaded' });
+          await page.getByRole('button', { name: '数据不足 1', exact: true }).waitFor();
+          const phone = width === 390;
+          const names = page.locator(phone ? '.phase-card-heading strong' : '.phase-table .phase-coin');
+          await names.last().waitFor();
+          const expected = ['DATA', 'SHELL', 'RIVER', 'EDEN', 'PIEVERSE', 'ZK', 'AT', 'WOO',
+            'ACT', 'BICO', 'PONS', 'UB', 'BARD', 'TRUST', 'UMA', 'XDP'];
+          if ((await names.allTextContents()).join() !== expected.join()) throw new Error('Unexpected default phase order');
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
+          if (phone) {
+            if (await page.locator('.phase-card dl').count()) throw new Error('Phone phases should omit the field grid');
+            await page.getByText(/起爆第 3 天/).waitFor();
+            if (await page.getByRole('link', { name: '查看合约' }).count()) throw new Error('Collapsed phase card shows details');
+          } else {
+            const quiet = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
+            const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'UMA', exact: true }) });
+            await quiet.getByText('振幅 38%', { exact: true }).waitFor();
+            await range.getByText('振幅 61%', { exact: true }).waitFor();
+            await quiet.getByText('缩到 4 成', { exact: true }).waitFor();
+            await range.getByText('缩到 4 成', { exact: true }).waitFor();
+          }
+          await page.getByRole('button', { name: '拉升中 3', exact: true }).click();
+          await page.getByRole('button', { name: 'EDEN', exact: true }).click();
+          await page.getByText(/起爆第 3 天/).waitFor();
+          await page.getByText(/历史参考：过去 94 次拉升/).waitFor();
+          await page.getByRole('link', { name: '查看合约' }).waitFor();
+          if (await page.getByRole('button', { name: 'AT', exact: true }).count()) throw new Error('Phase filter did not hide other phases');
+          await page.getByRole('button', { name: '全部 16', exact: true }).click();
+          const phaseShot = `${screenshotDir}/opportunities-phase-${width}.png`;
+          await paint(page);
+          await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'opportunities', width, scenario: 'phase', screenshot: phaseShot });
+
           for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '最近 3 天没有红灯']]) {
             evidence.stage = `opportunities-${scenario}`;
             await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });

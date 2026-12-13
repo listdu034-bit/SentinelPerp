@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authHttp } from '../auth';
 import { finalLag, healthWords, pipelineVerdict } from '../signal/pipeline';
+import { PhaseChip, PhaseDetails } from '../signal/PhaseView';
+import { phaseLabels } from '../signal/phase';
 import DeskChart, { ReturnLine } from './DeskChart';
 import {
   beijing, coin, decision, interest, jointView, money, multiple, number, percent, price, settlement, tone,
@@ -66,7 +68,8 @@ function WatchList({ rows, symbol, pick }: { rows: Watch[]; symbol?: string; pic
     return <button className="desk-watch-row" key={row.symbol} aria-pressed={symbol === row.symbol} onClick={() => pick(row.symbol)}>
       <span className="desk-watch-coin"><b className="desk-initial">{coin(row.symbol).slice(0, 2)}</b>
         <strong>{coin(row.symbol)}</strong><span className="desk-accent">{multiple(row.multiple)}</span>
-        <span className={`desk-stage ${row.band === 'lit' ? 'desk-down' : ''}`}>{info.stageShort}</span>
+        {info.stageShort !== '拉升' && <span className={`desk-stage ${row.band === 'lit' ? 'desk-down' : ''}`}>{info.stageShort}</span>}
+        <PhaseChip value={row.phase} />
       </span>
       <span className="desk-meters">
         <Meter label="散户转多" progress={info.retailProgress} />
@@ -106,7 +109,7 @@ function Radar({ data, symbol, pick }: { data: DeskData; symbol?: string; pick: 
           const { x, y } = point(dot);
           return <circle key={dot.symbol} cx={x} cy={y} r={dot.band === 'other' ? 2.2 : 5}
             fill={bands[dot.band].color} stroke={dot.symbol === symbol ? '#F2ECE6' : undefined}>
-            <title>{dot.symbol} · {bands[dot.band].label}</title>
+            <title>{dot.symbol} · {bands[dot.band].label} · {phaseLabels[dot.phase?.phase ?? 'insufficient']}</title>
           </circle>;
         })}
         <circle cx="200" cy="200" r="34" fill="#1D1410" stroke="#FF7A2F" strokeWidth="1.5" />
@@ -138,6 +141,7 @@ function Selected({ row, watch }: { row: Watch | Opportunity; watch?: Watch }) {
     <dl className="desk-metrics">{metrics.map(([label, value]) =>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <div className="desk-story"><h3>合起来看</h3><p>{info.story}</p>{watch && <strong>{info.stage}</strong>}</div>
+    <div className="desk-phase"><PhaseChip value={row.phase} />{row.phase && <PhaseDetails row={row.phase} />}</div>
     {watch && <dl className="desk-conditions">
       <dt>散户条件：多空比 ≥ 1 且 ≥ 11 天最低 ×2</dt><dd>{info.retailText}</dd>
       <dt>大户条件：持仓比比 11 天最高少 30%</dt><dd>{info.topText}</dd>
@@ -155,7 +159,7 @@ function Opportunities({ data, symbol, pick }: { data: DeskData; symbol?: string
           <td>{row.rank}</td><td><button aria-pressed={symbol === row.symbol} onClick={event => {
             event.stopPropagation();
             pick(row.symbol);
-          }}>{coin(row.symbol)}</button></td>
+          }}>{coin(row.symbol)}</button> <PhaseChip value={row.phase} /></td>
           <td>{number(row.stats.ls)}</td><td>{number(row.stats.tp)}</td>
           <td>{percent(row.stats.funding, 3)}</td><td>{interest(row.stats.oi)}</td>
         </tr>)}</tbody>

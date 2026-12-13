@@ -95,7 +95,7 @@ def test_desk_http(monkeypatch):
         assert response.json()["bar"] == "4H"
         assert response.json()["buckets"] == []
         assert cache.ttls == {
-            "api:desk:v1": 30,
+            "api:desk:v2": 30,
             "api:desk:chart:v2:UNKNOWN-USDT-SWAP:4H": 60,
         }
 
@@ -156,6 +156,16 @@ async def seed_market_signals(db):
           (bar_open, symbol, close, low30, ls, ls_min, tp, tp_max, status, red,
            first, fetched_at)
         VALUES ($1, $2, 22, 9, 1, 0.5, 0.8, 1.1, 'ready', false, false, $3)
+        """,
+        bar,
+        SYMBOL,
+        NOW,
+    )
+    await db.execute(
+        """
+        INSERT INTO phase_days (bar_open, symbol, status, phase, fetched_at)
+        VALUES ($1, $2, 'ready', 'rally', $3),
+               ($1, 'DESKFIXTURE1-USDT-SWAP', 'ready', 'quiet', $3)
         """,
         bar,
         SYMBOL,
@@ -264,6 +274,11 @@ async def test_desk_queries():
         assert data.watch[0].multiple == pytest.approx(24 / 9)
         assert data.watch[0].ls_min == 0.5
         assert data.up[0].symbol == "DESKFIXTURE1-USDT-SWAP"
+        assert data.watch[0].phase.phase == "rally"
+        assert data.up[0].phase.phase == "quiet"
+        assert next(row for row in data.radar if row.symbol == SYMBOL).phase.phase == (
+            "rally"
+        )
         assert data.backtest.rate == 0.12
         assert {row.band for row in data.radar} == {"watch", "up", "other"}
         assert data.bot.signals.n == 3

@@ -12,6 +12,7 @@ from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.api.pipeline import pipeline_status
 from backend.api.routes.exchange import BOT_SIGNAL_JOIN, read_bot_trades
 from backend.api.schemas import PipelineStatusResponse
+from backend.opportunities.phase_read import PhaseRow, latest_phases
 from backend.opportunities.ranking import read_latest_up
 from backend.opportunities.report import PrecisionSlice
 from backend.opportunities.top_warning_read import Lit, read_top_warnings
@@ -90,6 +91,7 @@ class Stats(BaseModel):
 
 class WatchRow(BaseModel):
     symbol: str
+    phase: PhaseRow | None = None
     band: WATCH_BAND
     multiple: float
     low30: float
@@ -100,12 +102,14 @@ class WatchRow(BaseModel):
 
 class RadarPoint(BaseModel):
     symbol: str
+    phase: PhaseRow | None = None
     band: Literal["lit", "watch", "up", "other"]
     score: float
 
 
 class Opportunity(BaseModel):
     symbol: str
+    phase: PhaseRow | None = None
     rank: int
     stats: Stats
     multiple: float | None = None
@@ -266,6 +270,7 @@ async def read_desk(db, redis, now):
     stats = await latest_stats(db, pipeline.latest_final_minute)
     warnings = await read_top_warnings(db, now, include_history=False)
     watch = warning_rows(warnings, stats)
+    phases = {row.symbol: row for row in await latest_phases(db)}
     hour, ranks, backtest = await read_latest_up(db)
     top = ranks[:8]
     opportunity_prices = {
@@ -311,14 +316,21 @@ async def read_desk(db, redis, now):
             bot_enabled=bool(enabled),
             pipeline=pipeline.model_copy(update={"minutes": None, "hours": None}),
         ),
-        watch=list(watch.values()),
-        radar=list(radar_points(stats, watch, ranks)),
+        watch=[
+            row.model_copy(update={"phase": phases.get(row.symbol)})
+            for row in watch.values()
+        ],
+        radar=[
+            row.model_copy(update={"phase": phases.get(row.symbol)})
+            for row in radar_points(stats, watch, ranks)
+        ],
         up=[
             Opportunity(
                 symbol=row["symbol"],
                 rank=row["rank"],
                 stats=stats.get(row["symbol"], Stats()),
                 multiple=multiples.get(row["symbol"]),
+                phase=phases.get(row["symbol"]),
             )
             for row in top
         ],
@@ -364,7 +376,7 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 @router.get("", response_model=DeskResponse)
 async def desk(db=Depends(get_db), redis=Depends(get_redis)):
-    key = "api:desk:v1"
+    key = "api:desk:v2"
     cached = await redis.get(key)
     if cached:
         return DeskResponse.model_validate_json(cached)

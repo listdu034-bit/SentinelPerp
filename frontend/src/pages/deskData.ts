@@ -1,3 +1,4 @@
+import type { PhaseRow } from '../signal/phase';
 import type { PipelineStatus } from '../signal/pipeline';
 import { tradeReasons } from '../signal/tradeReasons';
 
@@ -10,6 +11,7 @@ export interface Stats {
 }
 export interface Watch {
   symbol: string;
+  phase?: PhaseRow | null;
   band: 'lit' | 'watch';
   multiple: number;
   low30: number;
@@ -19,12 +21,14 @@ export interface Watch {
 }
 export interface Opportunity {
   symbol: string;
+  phase?: PhaseRow | null;
   rank: number;
   stats: Stats;
   multiple: number | null;
 }
 export interface RadarPoint {
   symbol: string;
+  phase?: PhaseRow | null;
   band: 'lit' | 'watch' | 'up' | 'other';
   score: number;
 }

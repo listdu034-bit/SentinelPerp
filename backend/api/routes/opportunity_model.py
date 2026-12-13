@@ -1,14 +1,21 @@
 """Backtest cards, the live window, and the hourly opportunity ranking."""
 
+import json
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from redis.exceptions import RedisError
 
 from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.features.hourly import align_hour
 from backend.library.consensus_signals import ConsensusSignalsResponse, read_signals
+from backend.opportunities.phase_read import (
+    PhaseHistory,
+    Phases,
+    read_history,
+    read_phases,
+)
 from backend.opportunities.ranking import (
     LookbackResponse,
     RankingResponse,
@@ -124,7 +131,7 @@ def _ranking_key(kind, hour, limit):
     return f"{RANKING_KEY}{kind}:{stamp}:{cap}"
 
 
-async def _ranking_get(redis, key):
+async def _ranking_get(redis, key, model=RankingResponse):
     try:
         value = await redis.get(key)
     except (RedisError, TimeoutError, AttributeError):
@@ -134,7 +141,7 @@ async def _ranking_get(redis, key):
     if isinstance(value, bytes):
         value = value.decode()
     try:
-        return RankingResponse.model_validate_json(value)
+        return model.model_validate_json(value)
     except ValueError:
         return None
 
@@ -250,4 +257,47 @@ async def top_warnings(db: DB, redis=Depends(get_redis)):
         pass
     payload = await read_top_warnings(db, datetime.now(timezone.utc))
     await _ranking_put(redis, key, payload, 300)
+    return payload
+
+
+@router.get("/phases", response_model=Phases)
+async def phases(db: DB, redis=Depends(get_redis)):
+    key = "api:opportunity-model:phases:v1"
+    cached = await _ranking_get(redis, key, Phases)
+    if cached is not None:
+        return cached
+    payload = await read_phases(db)
+    await _ranking_put(redis, key, payload, 600)
+    return payload
+
+
+async def _known_phase_symbol(request, db, redis, symbol):
+    runtime = getattr(request.app.state, "m2", None)
+    if runtime is not None and symbol in runtime.catalog:
+        return True
+    try:
+        cached = await redis.get("api:instruments")
+        if cached and any(row["symbol"] == symbol for row in json.loads(cached)):
+            return True
+    except (RedisError, TimeoutError, AttributeError, ValueError, KeyError, TypeError):
+        pass
+    return await db.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM candles WHERE symbol=$1 AND exchange='OKX')",
+        symbol,
+        timeout=4,
+    )
+
+
+@router.get("/phases/{symbol}", response_model=PhaseHistory)
+async def phase_history(
+    symbol: Symbol, request: Request, db: DB, redis=Depends(get_redis)
+):
+    key = f"api:opportunity-model:phases:v1:{symbol}"
+    cached = await _ranking_get(redis, key, PhaseHistory)
+    if cached is not None:
+        return cached
+    payload = await read_history(db, symbol)
+    if not payload.rows and not await _known_phase_symbol(request, db, redis, symbol):
+        raise HTTPException(404, "未知合约。")
+    await _ranking_put(redis, key, payload, 600)
     return payload
