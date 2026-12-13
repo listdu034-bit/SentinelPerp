@@ -107,6 +107,11 @@ async def test_states_persist_unchanged_legacy_fields_and_audit_evidence():
             }
             # Normal full minutes retain the legacy CVD meaning with no override.
             expected_values["cvd_status"] = None
+            expected_values.update(
+                top_position_ls_ratio=None,
+                top_position_ls_status="MISSING",
+                top_position_ls_time=None,
+            )
             assert actual.model_dump(exclude=FIELDS) == expected_values
             want = "VALID" if state in ("BID_ZERO", "ASK_ZERO", "EXHAUSTED") else state
             assert actual.obi_10bps_status == want
