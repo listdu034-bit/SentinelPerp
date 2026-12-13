@@ -37,7 +37,9 @@ def test_basis_refactor_exactly_matches_prechange_live_output(basis):
     exec(compile(source, "c23722e:calculator.py", "exec"), namespace)
     sources = dict(candles=[], basis=basis)
     actual = calculate_features("BTC-USDT-SWAP", M, sources, 1)
-    assert actual == namespace["calculate_features"]("BTC-USDT-SWAP", M, sources, 1)
+    legacy = namespace["calculate_features"]("BTC-USDT-SWAP", M, sources, 1)
+    assert actual.top_position_ls_status == "MISSING"
+    assert actual.model_copy(update={"top_position_ls_status": None}) == legacy
     assert actual.model_dump(include=set(basis_features(basis))) == basis_features(
         basis
     )

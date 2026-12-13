@@ -307,7 +307,7 @@ ALTER TABLE IF EXISTS market_features_1m
     ADD COLUMN IF NOT EXISTS book_time TIMESTAMPTZ;
 COMMIT;
 
--- One raw table for both account-count endpoints; no feature columns.
+-- Raw observations for the account-count and top-trader position endpoints.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 CREATE TABLE IF NOT EXISTS long_short_ratios (
