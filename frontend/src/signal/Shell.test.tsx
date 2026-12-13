@@ -19,7 +19,7 @@ it('orders the primary links and supports keyboard navigation in the system menu
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities', '/opportunity-model', '/account',
+    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities', '/opportunity-model', '/account',
   ]);
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   const trigger = within(nav).getByRole('button', {name:'系统'});
@@ -67,7 +67,7 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library',
+    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library',
     '/opportunities', '/opportunity-model', '/account', '/status', '/quality', '/settings',
   ]);
   for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
