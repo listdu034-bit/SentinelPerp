@@ -4,12 +4,17 @@
 
 ## 接口与原始值
 
-使用[OKX官方文档](https://www.okx.com/docs-v5/en/)的两个账户比接口：
+[OKX Rubik](https://www.okx.com/docs-v5/en/) 的三个指标使用以下界面名称。端点均以 `/api/v5/rubik/stat/contracts/` 开头。
 
-- `/api/v5/rubik/stat/contracts/long-short-account-ratio-contract` → all_accounts。
-- 同路径加`-top-trader` → top_accounts。
+| 界面名称 | OKX 端点 | 计算方式 | 字段 |
+| --- | --- | --- | --- |
+| 散户多空比（人数） | `long-short-account-ratio-contract` | 全部账户的做多人数 ÷ 做空人数 | `account_ls_*`、`ls_end`、`ls_chg24`、`top_warning.ls` |
+| 大户多空比（人数） | `long-short-account-ratio-contract-top-trader` | 大户的做多人数 ÷ 做空人数 | `top_account_ls_*`、`top_ls_end`、`tls_chg24` |
+| 大户持仓比（金额） | `long-short-position-ratio-contract-top-trader` | 大户的多单金额 ÷ 空单金额 | `top_warning.tp`（仅见顶红灯） |
 
-大户是按仓位价值排序前5%的交易者，但**这里的ratio是账户数量比，不是仓位价值比**。period=5m，响应data每行为[ts毫秒字符串,ratio字符串]。limit默认100、最大100；文档“最新1440条”不是一页1440条。两metric均实测limit=1/5/100/101分别返回1/5/100/100行，101被服务器截到100。此次不增加深分页，不验证更多period或更深历史。
+分钟采集使用表中的前两个接口，原始指标键分别为 `all_accounts` 和 `top_accounts`。
+
+「大户多空比（人数）」的大户指按仓位价值排序前 5% 的交易者。period=5m，响应data每行为[ts毫秒字符串,ratio字符串]。limit默认100、最大100；文档“最新1440条”不是一页1440条。两metric均实测limit=1/5/100/101分别返回1/5/100/100行，101被服务器截到100。此次不增加深分页，不验证更多period或更深历史。
 
 ## 时间戳、可用时间与修订
 
@@ -156,7 +161,7 @@ scripts/migrate_long_short_features.sql单事务、lock_timeout=2s，仅加六�
 
 ## 迟发布桶补采（2026-11-18，代码待 CI 验证）
 
-任务书生产证据：完整 final 行没有缺行，但账户比/大户账户比的 STALE 行增加。
+任务书生产证据：完整 final 行没有缺行，但「散户多空比（人数）」和「大户多空比（人数）」的 STALE 行增加。
 AAVE 的 04:15 桶在 04:16:02 尚未发布，到下一轮 04:21:02 才取得，导致
 04:20 分钟收盘时只知道 04:10 桶，年龄 660 秒。该证据由任务书提供，本次没有
 生产查询或 OKX 请求，不把本地编写的测试当作实盘结果。

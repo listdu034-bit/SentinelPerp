@@ -66,8 +66,8 @@ export function PhaseCompare({ digest, phone }: { digest: CaseDigest; phone: boo
     { label: '基差 均值', phone: false, render: phase => shown(digest, `${phase}.basis_avg`) },
     { label: '盘口失衡 10bps', phone: false, render: phase => shown(digest, `${phase}.obi_avg`) },
     { label: '爆仓 多 / 空', phone: true, render: phase => `${shown(digest, `${phase}.liq_long`)} / ${shown(digest, `${phase}.liq_short`)}` },
-    { label: '散户多空比 期末', phone: false, render: phase => shown(digest, `${phase}.ls_end`) },
-    { label: '大户多空比 期末', phone: false, render: phase => shown(digest, `${phase}.top_ls_end`) },
+    { label: '散户多空比（人数） 期末', phone: false, render: phase => shown(digest, `${phase}.ls_end`) },
+    { label: '大户多空比（人数） 期末', phone: false, render: phase => shown(digest, `${phase}.top_ls_end`) },
   ];
   const visible = phone ? rows.filter(row => row.phone) : rows;
   return <>

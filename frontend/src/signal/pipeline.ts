@@ -6,8 +6,8 @@ export const pipelineSources = [
   {key:'funding',name:'资金费率',column:'funding_status',valid:['VALID']},
   {key:'basis',name:'基差',column:'basis_status',valid:['VALID']},
   {key:'liq',name:'清算',column:'liq_status',valid:['OBSERVED','NONE_OBSERVED']},
-  {key:'als',name:'全体多空比',column:'account_ls_status',valid:['VALID']},
-  {key:'tls',name:'大户多空比',column:'top_account_ls_status',valid:['VALID']},
+  {key:'als',name:'散户多空比（人数）',column:'account_ls_status',valid:['VALID']},
+  {key:'tls',name:'大户多空比（人数）',column:'top_account_ls_status',valid:['VALID']},
 ] as const;
 export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','NOT_COLLECTED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
 export type SourceKey=typeof pipelineSources[number]['key'];

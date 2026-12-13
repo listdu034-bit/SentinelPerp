@@ -26,8 +26,8 @@ const SHORT: Record<string, string> = {
   liq_short_share24: '空头爆仓',
   liq24_over_vol: '爆仓 / 成交',
   excess24: '相对 BTC',
-  ls_chg24: '多空比 24h',
-  tls_chg24: '大户多空比 24h',
+  ls_chg24: '散户多空比（人数） 24h',
+  tls_chg24: '大户多空比（人数） 24h',
   range24: '24h 振幅',
   dist_low72: '离 3 天低点',
   log_vol24: '24h 成交',
@@ -97,8 +97,8 @@ const CLAUSE_NAME: Record<string, string> = {
   liq_short_share24: '空头爆仓占比',
   liq24_over_vol: '爆仓 / 成交',
   excess24: '相对 BTC',
-  ls_chg24: '多空比 24h',
-  tls_chg24: '大户多空比 24h',
+  ls_chg24: '散户多空比（人数） 24h',
+  tls_chg24: '大户多空比（人数） 24h',
   range24: '24h 振幅',
   dist_low72: '离 3 天低点',
   log_vol24: '24h 成交',
@@ -227,8 +227,8 @@ export function reasonText(feature: string, value: number | null): string {
     case 'liq_short_share24': return `空头爆仓占 ${plainPercent(value, 0)}`;
     case 'liq24_over_vol': return `爆仓 / 成交 ${plainPercent(value, 2)}`;
     case 'excess24': return `${value < 0 ? '跑输' : '跑赢'} BTC ${plainPercent(Math.abs(value), 0)}`;
-    case 'ls_chg24': return `多空比 24h ${percent(value, 0)}`;
-    case 'tls_chg24': return `大户多空比 24h ${percent(value, 0)}`;
+    case 'ls_chg24': return `散户多空比（人数） 24h ${percent(value, 0)}`;
+    case 'tls_chg24': return `大户多空比（人数） 24h ${percent(value, 0)}`;
     case 'range24': return `24h 振幅 ${plainPercent(value, 0)}`;
     case 'dist_low72': return `离 3 天低点 ${percent(value, 0)}`;
     case 'log_vol24': return volumeText(value);

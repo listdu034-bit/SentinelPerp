@@ -41,7 +41,7 @@ function ruleExplanation(input: Record<string, unknown> | undefined) {
     Object.assign(row.input.series,{first_price:'—',last_price:'—',oi_change:'—',summed_delta:'—',delta_hours_missing:snapshot.series.length});
     Object.assign(row.input.quality.sources,{top_account_ls:{non_valid:3,statuses:{STALE:3}}});
     row.input.quality.non_valid_minutes=snapshot.quality.non_valid_minutes;
-    row.result.data_gaps=['资金费率 7 日百分位历史不足；窗口持仓有 1 分钟 STALE，大户多空比有 3 分钟 STALE。'];
+    row.result.data_gaps=['资金费率 7 日百分位历史不足；窗口持仓有 1 分钟 STALE，大户多空比（人数）有 3 分钟 STALE。'];
   }
   row.result.paragraphs = aztec ? ['价格变化 +2.22%、持仓 +14.47%，24h 四象限为中性。多头拥挤规则的前两个条件成立，但资金费率历史不足，结论为数据不足。', '主动成交背离规则未触发；本解读不改变规则结论。'] : row.result.paragraphs.map(p => p.replaceAll('BLUR', symbol.replace('-USDT-SWAP', '')));
   demoExplanations.set(row.id, row);

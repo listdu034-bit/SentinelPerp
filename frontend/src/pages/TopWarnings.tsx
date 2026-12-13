@@ -140,6 +140,7 @@ export default function TopWarnings({ containerRef, phone, onKind }: {
       <div className="op-controls"><KindSegment kind="top" onChange={onKind} /></div>
     </header>
     <p className="op-muted">只是提醒，不会自动下单。历史 47 次里，之后 7 天下跌的多，但约三分之一先又涨了 30% 以上。</p>
+    <p className="op-muted">散户多空比（人数）= 全部账户里做多人数 ÷ 做空人数；大户持仓比（金额）= 持仓最大的账户里多单金额 ÷ 空单金额。</p>
     {query.isPending && <p className="sg-panel op-loading" role="status">读取见顶红灯…</p>}
     {query.isError && <div className="sg-panel op-error" role="alert">
       <p>见顶红灯数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
@@ -152,15 +153,15 @@ export default function TopWarnings({ containerRef, phone, onKind }: {
             <header><b><Coin symbol={row.symbol} /></b><span className="op-mover tw-light"><i aria-hidden="true" />红灯 · {row.first ? '首次' : '持续'}</span></header>
             <p className="op-muted">亮灯日 {row.date}</p>
             <p>已从 30 天低点涨 <Change value={row.rise} /></p>
-            <p>散户多空比 {ratio(row.ls_min)} → {ratio(row.ls)}（×{row.ls_multiple.toFixed(1)}）</p>
-            <p>大户仓位比 {ratio(row.tp_max)} → {ratio(row.tp)}（{signedPct(-row.tp_drop)}）</p>
+            <p>散户多空比（人数） {ratio(row.ls_min)} → {ratio(row.ls)}（×{row.ls_multiple.toFixed(1)}）</p>
+            <p>大户持仓比（金额） {ratio(row.tp_max)} → {ratio(row.tp)}（{signedPct(-row.tp_drop)}）</p>
             <p>亮灯后 <Change value={row.since} /></p>
           </article>,
         )}</div> : <p className="sg-panel op-empty">最近 3 天没有红灯</p>}
       </section>
       <section>
         <h2>拉升中观察</h2>
-        {data.watch.length ? <Rows phone={phone} headings={['涨幅', '散户条件', '大户条件']} rows={data.watch.map(row => ({
+        {data.watch.length ? <Rows phone={phone} headings={['涨幅', '散户多空比（人数）', '大户持仓比（金额）']} rows={data.watch.map(row => ({
           key: row.symbol, symbol: row.symbol, cells: [<Change value={row.rise} />,
             <ConditionValue condition={row.retail} operator="≥" />, <ConditionValue condition={row.top} operator="≤" />],
         }))} /> : <p className="sg-panel op-empty">现在没有处于拉升中的币</p>}
