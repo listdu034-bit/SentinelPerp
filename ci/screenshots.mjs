@@ -909,6 +909,7 @@ try {
         await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
         await page.waitForURL(origin + '/desk');
         const desk = page.locator('.desk-page');
+        await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
         await desk.getByText('+1.62%', { exact: true }).waitFor();
         const candles = desk.getByRole('img', { name: '价格 K 线' });
         await candles.waitFor();
@@ -918,7 +919,27 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const opportunity = desk.getByRole('region', { name: '机会 · 上涨前 8' });
+        if (await opportunity.getByRole('button').evaluateAll(buttons => buttons.some(button => {
+          const style = getComputedStyle(button);
+          return style.borderTopWidth !== '0px' || style.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+            Number(style.fontWeight) < 700 || button.getBoundingClientRect().height < 44;
+        }))) throw new Error('Desk opportunity coin controls should be plain bold text buttons');
+        if (width === 1440) {
+          const aligned = await desk.locator('.desk-log-list li').evaluateAll(rows => rows.every(row =>
+            [...row.children].every((cell, index) => Math.abs(
+              cell.getBoundingClientRect().left - rows[0].children[index].getBoundingClientRect().left,
+            ) < 1)));
+          if (!aligned) throw new Error('Desk decision log columns do not align');
+        }
         if (width === 390) {
+          const tableFits = await opportunity.locator('.desk-table-scroll').evaluate(box => {
+            const right = box.getBoundingClientRect().right;
+            const cells = [...box.querySelectorAll('th, td')];
+            return box.scrollWidth <= box.clientWidth && cells.every(cell =>
+              cell.getBoundingClientRect().right <= right + 1 && cell.scrollWidth <= cell.clientWidth);
+          });
+          if (!tableFits) throw new Error('Desk opportunity table should fit all columns on a 390px phone');
           const order = await desk.locator('section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));

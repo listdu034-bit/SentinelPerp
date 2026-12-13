@@ -29,7 +29,7 @@ function DeskHeader({ data, status }: { data?: DeskData; status?: string }) {
         stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
         <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 4v3M12 17v3M4 12h3M17 12h3" />
       </svg></div>
-      <div><h1>SENTINEL/PERP <em>// 交易台</em></h1>
+      <div><h1>交易台</h1>
         <small>OKX 永续 · {data?.header.contracts ?? '—'} 个合约 · 每分钟特征 · 北京 {beijing(data?.header.latest_final_minute ?? null)}</small>
       </div>
     </div>
