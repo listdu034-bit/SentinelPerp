@@ -53,6 +53,7 @@ import {
   type SymbolResponse,
 } from '../signal/opportunities';
 import TopWarnings from './TopWarnings';
+import Phases from './Phases';
 import ConsensusSignals, { KindSegment, type OpportunityKind, type PriceChartProps } from './ConsensusSignals';
 import '../signal/tokens.css';
 import '../signal/signal.css';
@@ -436,6 +437,9 @@ export default function Opportunities() {
     setParams(next, { replace: true });
   };
   const onKind = (next: OpportunityKind) => change({ kind: next === 'up' ? null : next, hour: null, symbol: null, signal: null });
+  if (params.get('kind') === 'phase') {
+    return <Phases containerRef={containerRef} phone={tier === 'phone'} onKind={onKind} />;
+  }
   if (params.get('kind') === 'top') {
     return <TopWarnings containerRef={containerRef} phone={tier === 'phone'} onKind={onKind} />;
   }
@@ -567,7 +571,7 @@ function RankingTab({ containerRef, tier, params, setParams, onKind }: {
     <header className="op-heading">
       <div><h1>机会</h1><p className="op-lead">{headline(kind)}</p></div>
       <div className="op-controls">
-        <KindSegment kind={kind} onChange={next => (next === 'consensus' || next === 'top' ? onKind(next) : setQuery({ kind: next }))} />
+        <KindSegment kind={kind} onChange={next => (next === 'consensus' || next === 'top' || next === 'phase' ? onKind(next) : setQuery({ kind: next }))} />
         <div className="op-step">
           <button type="button" aria-label="上一小时" disabled={!scored?.prev_hour} onClick={() => scored?.prev_hour && setQuery({ hour: scored.prev_hour })}>‹</button>
           <span>{phone ? `${stepLabel} · ${nextLabel}` : stepLabel}</span>

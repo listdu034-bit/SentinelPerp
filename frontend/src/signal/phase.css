@@ -1,0 +1,39 @@
+[data-phase="quiet"] { --phase-color: #b6b4b0; }
+[data-phase="range"] { --phase-color: #918780; }
+[data-phase="launch"] { --phase-color: #ffa149; }
+[data-phase="rally"] { --phase-color: #ff7a2f; }
+[data-phase="pullback"] { --phase-color: #e9b75a; }
+[data-phase="decline"] { --phase-color: #80afff; }
+[data-phase="insufficient"] { --phase-color: #887d86; }
+
+.phase-chip { display: inline-block; color: var(--phase-color); background: color-mix(in srgb, var(--phase-color) 12%, transparent); border: 1px solid color-mix(in srgb, var(--phase-color) 42%, transparent); padding: 2px 7px; border-radius: 5px; font-size: 11px; white-space: nowrap; }
+button.phase-chip { cursor: pointer; font-family: inherit; min-height: 32px; }
+.phase-legend [aria-pressed="true"] { outline: 1px solid currentColor; outline-offset: 2px; }
+.phase-details p { margin: 6px 0; }
+.phase-details small { color: var(--sg-text-2, #bfb2a7); display: block; line-height: 1.5; margin: 4px 0; }
+.phase-legend { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.phase-distribution, .phase-history { padding: 12px; }
+.phase-bar { display: flex; gap: 2px; height: 8px; margin-bottom: 12px; overflow: hidden; border-radius: 4px; }
+.phase-bar span, .phase-strip li { background: var(--phase-color); }
+.phase-bar span { flex-basis: 0; }
+.phase-table { overflow-x: auto; }
+.phase-table table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.phase-table th, .phase-table td { padding: 8px; border-bottom: 1px solid var(--sg-line); text-align: right; }
+.phase-table :is(th, td):first-child, .phase-table td[colspan] { text-align: left; }
+.phase-table tbody tr:has(.phase-coin) { cursor: pointer; }
+.phase-sort, .phase-coin { border: 0; background: transparent; color: inherit; font: inherit; padding: 2px 0; cursor: pointer; }
+.phase-coin { font-weight: 700; }
+.phase-cards { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.phase-card { width: 100%; min-width: 0; box-sizing: border-box; padding: 12px; }
+.phase-card header, .phase-dates { display: flex; justify-content: space-between; align-items: center; }
+.phase-card dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.phase-card dt, .phase-dates { color: var(--sg-text-2); font-size: 12px; }
+.phase-card dd { margin: 0; }
+.phase-history { margin: 12px 0; }
+.phase-history h2 { font-size: 15px; margin: 0 0 8px; }
+.phase-strip { display: grid; grid-template-columns: repeat(90, minmax(0, 1fr)); gap: 1px; padding: 0; margin: 8px 0; list-style: none; }
+.phase-strip li { height: 18px; border-radius: 2px; }
+
+@media (max-width: 600px) {
+  .phase-strip { grid-template-columns: repeat(30, minmax(0, 1fr)); }
+}

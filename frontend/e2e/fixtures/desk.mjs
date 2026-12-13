@@ -1,3 +1,5 @@
+import { phaseBySymbol } from './phase.mjs';
+
 const symbol = coin => `${coin}-USDT-SWAP`;
 export const deskTime = '2026-12-13T06:30:00Z';
 const stamp = offset => new Date(Date.parse(deskTime) + offset).toISOString();
@@ -49,13 +51,16 @@ const log = [
   sig_trade_ret: status === 'skipped' || status === 'failed' ? ret : null,
 }));
 
+const withPhase = row => ({ ...row, phase: phaseBySymbol.get(row.symbol) ?? null });
+
 export const deskFixture = {
   header: { contracts: 287, latest_final_minute: stamp(-60_000), bot_enabled: true, pipeline: {
     time: deskTime, latest_final_minute: stamp(-60_000), expected_symbols: 287,
     window_rows: 287 * 60, window: { minutes: 60 }, collector: { heartbeat_age_seconds: 5 },
     sources: {}, degraded: false,
   } },
-  watch, up, up_hour: '2026-12-13T05:00:00Z', radar: [...radar, ...radarOthers],
+  watch: watch.map(withPhase), up: up.map(withPhase), up_hour: '2026-12-13T05:00:00Z',
+  radar: [...radar, ...radarOthers].map(withPhase),
   backtest: { rate: .12, base: .021 },
   bot: { signals: { n: 6, avg_ret: .0162 }, total_pnl: -11.99, ordered: 3, skipped: 3, failed: 1 },
   log,

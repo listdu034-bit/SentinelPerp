@@ -253,14 +253,40 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 
 涨跌幅和回落比例用小数表示。详见 [见顶红灯](TOP_WARNING.md)。
 
+## GET `/api/opportunity-model/phases`
+
+Requires a Bearer session. Cached in Redis for 600 seconds. Returns `bar_open`
+(the latest stored Beijing daily bar), `run` (latest attempt with its bar, start,
+finish and status), `counts` (including `insufficient`), and `rows` ordered by symbol.
+Before the first run, the bar and run are null and the rows are empty.
+
+Each row has `symbol`, `bar_open`, `status`, `phase` and its joint numbers.
+Phases are `quiet`, `range`, `launch`, `rally`, `pullback` and `decline`.
+Rows with insufficient observations have a null phase. Multiples (`price_x`,
+`vol_x`, `vshrink`) and fractions (`drawdown`, `range30`, `oi30`,
+`oi_vs_launch`, `oi_vs_peak`, `fund_1d`, `fund_14d`) are numeric.
+`oi_usd` is in USD. `ls` and `tp` are account and top-trader position
+ratios, and the `_pre` fields refer to the bar before launch. Cycle details
+include `base`, `launch_bar`, `day_in_cycle`, `peak_bar`, `peak_close`,
+`days_since_peak` and `doubled`. Missing or inapplicable numbers are null.
+Daily bars open at 16:00 UTC. Realized funding is summed over the half-open
+daily interval. The scheduler attempts collection at 16:25, 16:55 and 17:40 UTC.
+
+## GET `/api/opportunity-model/phases/{symbol}`
+
+Requires a Bearer session. Cached in Redis for 600 seconds per symbol. Returns
+`symbol` and up to 90 stored `rows`, newest first, with the same row schema as
+the list endpoint. Known contracts without phase history return empty rows.
+Unknown contracts return 404.
+
 ## 交易台
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/desk` | Bearer session | 30 s (`api:desk:v1`) |
+| GET | `/api/desk` | Bearer session | 30 s (`api:desk:v2`) |
 | GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
 
-`GET /api/desk` returns `header` (contract count, latest final minute, bot setting and pipeline health inputs), `watch`, `radar`, `up`, `up_hour`, `backtest`, `bot`, `log`, `coins` and `curve`. The latest stats come from the newest final row per symbol in the five-minute lookback. Ratios, funding and OI with a source status other than `VALID` are null. Funding and returns are decimal fractions and OI and demo PnL are in USD and USDT respectively. Timestamps are timezone-aware and the desk displays them in Beijing time.
+`GET /api/desk` returns `header` (contract count, latest final minute, bot setting and pipeline health inputs), `watch`, `radar`, `up`, `up_hour`, `backtest`, `bot`, `log`, `coins` and `curve`. The latest stats come from the newest final row per symbol in the five-minute lookback. Ratios, funding and OI with a source status other than `VALID` are null. Funding and returns are decimal fractions and OI and demo PnL are in USD and USDT respectively. Timestamps are timezone-aware and the desk displays them in Beijing time. Desk `watch`, `up` and `radar` items include a nullable `phase` row from the latest phase bar, matched by symbol.
 
 `bot.signals` reuses the bot trade summary for all recorded signals settled against real market data. `curve` starts at zero and sums those signal returns in signal order. Per-coin results and the log use real-market replay for filled orders and signal settlement for skipped or failed orders. The log has at most 20 records.
 

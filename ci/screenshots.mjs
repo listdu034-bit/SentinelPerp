@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -835,6 +836,10 @@ try {
           const symbol = decodeURIComponent(path.split('/').pop());
           return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour'), url.searchParams.get('future_hours')));
         }
+        if (path === '/api/opportunity-model/phases') return reply(phasesFixture);
+        if (path.startsWith('/api/opportunity-model/phases/')) {
+          return reply(phaseHistoryFixture(decodeURIComponent(path.split('/').at(-1))));
+        }
         if (path === '/api/opportunity-model/top-warnings') {
           return reply(evidence.stage === 'opportunities-top-empty'
             ? { ...topWarningBody, lit: [], watch: [], history: [] } : topWarningBody);
@@ -990,6 +995,21 @@ try {
         const screenshot = `${screenshotDir}/market-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'market', width, actual: new URL(page.url()).pathname, screenshot });
+        if (width === 1440 || width === 390) {
+          evidence.stage = 'market-phase';
+          await page.goto(origin + '/markets/BICO-USDT-SWAP', { waitUntil: 'domcontentloaded' });
+          const cells = page.locator('.phase-strip li');
+          await cells.last().waitFor();
+          if (await cells.count() !== 90 || !(await cells.last().getAttribute('title'))?.includes('死寂')) {
+            throw new Error('Market phase strip requires 90 labelled days');
+          }
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Market phase overflow');
+          const phaseShot = `${screenshotDir}/market-phase-${width}.png`;
+          await paint(page);
+          await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'market', width, scenario: 'phase', screenshot: phaseShot });
+        }
+        evidence.stage = 'market-reference';
         await page.goto(origin + '/markets/BTC-USDT-SWAP?scenario=reference', {waitUntil:'domcontentloaded'});
         await page.getByText('参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）',{exact:true}).waitFor();
         await paint(page);
@@ -1285,6 +1305,22 @@ try {
         }
         await page.clock.setFixedTime(new Date(profile.now));
         if (width === 1440 || width === 390) {
+          evidence.stage = 'opportunities-phase';
+          await page.goto(origin + '/opportunities?kind=phase', { waitUntil: 'domcontentloaded' });
+          await page.getByRole('button', { name: '数据不足 1', exact: true }).waitFor();
+          const layout = width === 390 ? '.phase-card' : '.phase-table';
+          if (await page.locator(layout).count() !== (width === 390 ? 14 : 1)) throw new Error('Unexpected phase layout');
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
+          await page.getByRole('button', { name: '拉升中 3', exact: true }).click();
+          await page.getByRole('button', { name: 'EDEN', exact: true }).click();
+          await page.getByText(/起爆第 3 天/).waitFor();
+          if (await page.getByRole('button', { name: 'AT', exact: true }).count()) throw new Error('Phase filter did not hide other phases');
+          await page.getByRole('button', { name: '全部 14', exact: true }).click();
+          const phaseShot = `${screenshotDir}/opportunities-phase-${width}.png`;
+          await paint(page);
+          await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'opportunities', width, scenario: 'phase', screenshot: phaseShot });
+
           for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '最近 3 天没有红灯']]) {
             evidence.stage = `opportunities-${scenario}`;
             await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });

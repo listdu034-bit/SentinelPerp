@@ -31,6 +31,8 @@ from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
+from backend.opportunities.phase import SCHEDULE as PHASE_SCHEDULE
+from backend.opportunities.phase_job import run_daily as run_phase
 from backend.opportunities.top_warning import SCHEDULE as TOP_WARNING_SCHEDULE
 from backend.opportunities.top_warning import from_ms
 from backend.opportunities.top_warning_job import LOCK as TOP_WARNING_LOCK
@@ -776,6 +778,21 @@ class M2Runtime:
         finally:
             self.running.discard(task)
 
+    async def phase_tick(self):
+        if self.stopping:
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        try:
+            async with self.pool.acquire() as db:
+                await run_phase(
+                    db, self._top_warning_catalog, self.settings.okx_rest_url
+                )
+        except Exception:
+            log.exception("phase_tick failed")
+        finally:
+            self.running.discard(task)
+
     async def opportunity_score_tick(self):
         # At :13, T is the previous hour: floor(now) - 1h. Hourly at :12 has
         # rewritten that hour. The hour that contains now is still open.
@@ -937,6 +954,18 @@ class M2Runtime:
                     minute=minute,
                     second=0,
                     id=f"top_warning_{hour}{minute:02d}",
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
+            for hour, minute in PHASE_SCHEDULE:
+                self.scheduler.add_job(
+                    self.phase_tick,
+                    "cron",
+                    hour=hour,
+                    minute=minute,
+                    second=0,
+                    id=f"phase_{hour}{minute:02d}",
                     max_instances=1,
                     coalesce=True,
                     misfire_grace_time=30,
