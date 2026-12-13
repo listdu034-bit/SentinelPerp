@@ -39,3 +39,13 @@ button.phase-chip { cursor: pointer; font-family: inherit; min-height: 32px; }
 @media (max-width: 600px) {
   .phase-strip { grid-template-columns: repeat(30, minmax(0, 1fr)); }
 }
+
+.cycle-library { display: grid; gap: 10px; min-width: 0; }
+.cycle-summary { margin: 0; font-weight: 700; }
+.cycle-library header .op-muted { margin: 6px 0 10px; }
+.cycle-table :is(th, td):last-child { width: 28%; }
+.phase-strip.cycle-strip { display: flex; gap: 0; min-width: 0; }
+.cycle-strip li { flex: 1 1 0; min-width: 0; height: 9px; border-radius: 0; }
+.cycle-card-strip { padding: 0 10px; }
+.cycle-details { line-height: 1.6; }
+.cycle-details strong { margin-right: 6px; }

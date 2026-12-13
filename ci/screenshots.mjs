@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
+import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -837,8 +837,10 @@ try {
           return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour'), url.searchParams.get('future_hours')));
         }
         if (path === '/api/opportunity-model/phases') return reply(phasesFixture);
+        if (path === '/api/opportunity-model/cycles') return reply(cyclesFixture(url.searchParams));
         if (path.startsWith('/api/opportunity-model/phases/')) {
-          return reply(phaseHistoryFixture(decodeURIComponent(path.split('/').at(-1))));
+          const symbol = path.split('/').at(-1);
+          return reply(url.searchParams.get('days') === '400' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
         }
         if (path === '/api/opportunity-model/top-warnings') {
           return reply(evidence.stage === 'opportunities-top-empty'
@@ -1343,6 +1345,38 @@ try {
           await paint(page);
           await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario: 'phase', screenshot: phaseShot });
+
+          evidence.stage = 'opportunities-cycles';
+          await page.getByRole('button', { name: '周期库', exact: true }).click();
+          const library = page.getByRole('region', { name: '周期库' });
+          await library.getByText(/最近 .*3 个周期，翻倍 1 个，中位 5 天见顶，最高中位 1.85×/).waitFor();
+          const coin = name => library.getByRole('button', { name, exact: true });
+          await library.getByText(/当天见顶/).waitFor();
+          await coin('AT').click();
+          for (const line of [
+            /30 天振幅 38% · 成交缩到 4 成 · OI 30 天 −22%/,
+            /成交 26× · OI \+93% · 散户 1.9→0.6/,
+            /5 天见顶 · 3.1× 基准 · OI 比起爆前 \+204%/,
+            /离最高点 −32% · OI 比最高点 −24%/,
+          ]) await library.locator('.cycle-details').getByText(line).waitFor();
+          await library.getByRole('link', { name: '查看合约' }).waitFor();
+          await library.locator('.cycle-strip [data-phase="launch"]').last().waitFor();
+          if (await library.getByRole('table').count() !== (phone ? 0 : 1)) throw new Error('Incorrect cycle layout');
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Cycle library horizontal overflow');
+          const cyclesShot = `${screenshotDir}/opportunities-cycles-${width}.png`;
+          await paint(page);
+          await page.screenshot({ path: cyclesShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'opportunities', width, scenario: 'cycles', screenshot: cyclesShot });
+          for (const [filter, visible, hidden] of [
+            ['进行中', 'EDEN', 'AT'], ['已结束', 'UMA', 'EDEN'], ['只看翻倍', 'AT', 'UMA'],
+          ]) {
+            await library.getByRole('button', { name: filter, exact: true }).click();
+            await coin(visible).waitFor();
+            if (await coin(hidden).count()) throw new Error(`Cycle filter failed: ${filter}`);
+          }
+          await page.getByRole('button', { name: '今天', exact: true }).click();
+          await page.getByRole('button', { name: '全部 16', exact: true }).waitFor();
+
 
           for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '最近 3 天没有红灯']]) {
             evidence.stage = `opportunities-${scenario}`;

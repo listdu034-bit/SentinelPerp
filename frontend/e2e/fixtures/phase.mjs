@@ -55,3 +55,55 @@ export function phaseHistoryFixture(symbol) {
     return phaseRow(symbol, phase, offset);
   }) };
 }
+
+const closedCycle = {
+  symbol: 'AT-USDT-SWAP', launch_bar: date(64), base: 1, peak_bar: date(59),
+  peak_close: 3.1, peak_x: 3.1, days_to_peak: 5, first_pullback_bar: date(57),
+  first_decline_bar: date(52), max_drawdown: -.62, end_bar: date(29),
+  end_reason: 'time', status: 'closed', doubled: true, days: 35,
+  dz_range30: .38, dz_vshrink: .4, dz_oi30: -.22, dz_ls: 1.9, dz_tp: .66, dz_fund14: -.005,
+  l_vol_x: 26, l_oi_vs_launch: .93, l_ls: .6, l_ls_pre: 1.9, l_tp: 1.4, l_tp_pre: .7, l_fund_1d: -.0005,
+  p_price_x: 3.1, p_oi_vs_launch: 2.04, p_vol_x: 19, p_ls: .34, p_tp: 1.48, p_fund_1d: -.0007,
+  d_drawdown: -.32, d_oi_vs_peak: -.24, d_ls: .58, d_tp: 1.22,
+};
+const cycleRows = [
+  { ...closedCycle, symbol: 'EDEN-USDT-SWAP', launch_bar: date(8), peak_bar: date(0),
+    peak_close: 1.85, peak_x: 1.85, days_to_peak: 8, max_drawdown: -.08, days: 9,
+    first_pullback_bar: null, first_decline_bar: null, end_bar: null, end_reason: null,
+    status: 'open', doubled: false, p_price_x: 1.85, d_drawdown: null,
+    d_oi_vs_peak: null, d_ls: null, d_tp: null },
+  { ...closedCycle, symbol: 'UMA-USDT-SWAP', launch_bar: date(45), peak_bar: date(45),
+    peak_close: 1.38, peak_x: 1.38, days_to_peak: 0, max_drawdown: -.19, days: 4,
+    first_pullback_bar: date(42), first_decline_bar: null, end_bar: date(41), end_reason: 'base',
+    doubled: false, p_price_x: 1.38, d_drawdown: null, d_oi_vs_peak: null, d_ls: null, d_tp: null },
+  closedCycle,
+];
+
+export function cyclesFixture(params) {
+  const rows = cycleRows.filter(row => (!params.has('status') || row.status === params.get('status')) &&
+    (!params.has('doubled') || String(row.doubled) === params.get('doubled')));
+  const median = key => {
+    const values = rows.map(row => row[key]).sort((a, b) => a - b);
+    const mid = Math.floor(values.length / 2);
+    return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+  };
+  return { rows, summary: {
+    count: rows.length, open: rows.filter(row => row.status === 'open').length,
+    doubled: rows.filter(row => row.doubled).length,
+    median_days_to_peak: median('days_to_peak'), median_peak_x: median('peak_x'),
+    history_from: date(399),
+  } };
+}
+
+export function cycleHistoryFixture(symbol) {
+  const cycle = cycleRows.find(row => row.symbol === symbol);
+  if (!cycle) return { symbol, rows: [] };
+  return { symbol, rows: Array.from({ length: 400 }, (_, offset) => {
+    const stamp = date(offset);
+    const phase = stamp < cycle.launch_bar ? 'quiet' : stamp === cycle.launch_bar ? 'launch' :
+      cycle.end_bar && stamp >= cycle.end_bar ? 'range' :
+      cycle.first_decline_bar && stamp >= cycle.first_decline_bar ? 'decline' :
+      cycle.first_pullback_bar && stamp >= cycle.first_pullback_bar ? 'pullback' : 'rally';
+    return phaseRow(symbol, phase, offset);
+  }) };
+}

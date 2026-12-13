@@ -10,6 +10,7 @@ from math import isfinite
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from backend.opportunities.phase import Candle, PhaseDay, evaluate
+from backend.opportunities.phase_cycles import rebuild_cycles
 from backend.opportunities.top_warning import (
     DAY,
     LISTING_DAYS,
@@ -47,17 +48,33 @@ def finite(value):
 
 
 class PhaseOKX(PublicOKX):
-    async def daily_candles(self, symbol, now):
-        rows = await self.get(
-            "/api/v5/market/history-candles", instId=symbol, bar="1D", limit="100"
-        )
-        return {
-            stamp: Candle(
-                positive(row[4]), positive(row[2]), positive(row[3]), finite(row[7])
+    async def daily_candles(self, symbol, now, *, start=None):
+        candles = {}
+        params = {"instId": symbol, "bar": "1D", "limit": "100"}
+        previous = None
+        while True:
+            rows = await self.get("/api/v5/market/history-candles", **params)
+            if not rows:
+                return candles
+            oldest = min(from_ms(row[0]) for row in rows)
+            if previous is not None and oldest >= previous:
+                raise ValueError("candle history cursor did not advance")
+            candles.update(
+                {
+                    stamp: Candle(
+                        positive(row[4]),
+                        positive(row[2]),
+                        positive(row[3]),
+                        finite(row[7]),
+                    )
+                    for row in rows
+                    if row[8] == "1" and (stamp := from_ms(row[0])) + DAY <= now
+                }
             )
-            for row in rows
-            if row[8] == "1" and (stamp := from_ms(row[0])) + DAY <= now
-        }
+            if start is None or oldest <= start:
+                return candles
+            previous = oldest
+            params["after"] = str(int(oldest.timestamp() * 1000))
 
     async def daily_metric(self, symbol, metric, start, end, now):
         values = {}
@@ -79,12 +96,12 @@ class PhaseOKX(PublicOKX):
             end = first - DAY
         return values
 
-    async def daily_funding(self, symbol, now):
+    async def daily_funding(self, symbol, now, *, history=False):
         cutoff = latest_bar(now) - 15 * DAY
         samples = {}
         params = {"instId": symbol, "limit": "100"}
         oldest = None
-        for _ in range(10):
+        for _ in range(40 if history else 10):
             rows = await self.get("/api/v5/public/funding-rate-history", **params)
             if not rows:
                 break
@@ -96,7 +113,7 @@ class PhaseOKX(PublicOKX):
                 raise ValueError("funding history cursor did not advance")
             samples.update(page)
             oldest = cursor
-            if oldest < cutoff:
+            if not history and oldest < cutoff:
                 break
             params["after"] = str(int(oldest.timestamp() * 1000))
         totals = defaultdict(float)
@@ -116,23 +133,50 @@ class PhaseOKX(PublicOKX):
         return {day: rate for day, rate in totals.items() if day not in incomplete}
 
 
-async def collect(client, catalog, bar_open, now):
+def eligible_catalog(catalog, bar_open):
+    return {
+        symbol: listed
+        for symbol, listed in sorted(catalog.items())
+        if symbol not in EXCLUDED and listed <= bar_open - LISTING_DAYS * DAY
+    }
+
+
+def evaluate_window(listed, start, bar_open, now, candles, metrics, funding):
+    bars = [
+        (stamp, candles.get(stamp))
+        for offset in reversed(range((bar_open - start).days + 1))
+        if (stamp := bar_open - offset * DAY) >= listed
+    ]
+    oi, retail, top = metrics
+    return evaluate(
+        bars, now=now, listed=listed, oi=oi, retail=retail, top=top, funding=funding
+    )
+
+
+def write_rows(symbol, days, now):
+    for day in days:
+        stamp, *values = astuple(day)
+        yield (stamp, symbol, *values, now)
+
+
+async def collect(client, catalog, bar_open, now, launches=None):
     rows, errors = [], []
     symbols = 0
-    start = bar_open - 99 * DAY
-    for symbol, listed in sorted(catalog.items()):
-        if symbol in EXCLUDED or listed > bar_open - LISTING_DAYS * DAY:
-            continue
+    default_start = bar_open - 99 * DAY
+    for symbol, listed in eligible_catalog(catalog, bar_open).items():
+        launch = (launches or {}).get(symbol)
+        start = min(default_start, launch - 60 * DAY) if launch else default_start
         symbols += 1
 
-        async def read(label, call, *args):
+        async def read(label, call, *args, **kwargs):
             try:
-                return await call(symbol, *args)
+                return await call(symbol, *args, **kwargs)
             except READ_ERRORS as exc:
                 errors.append(f"{symbol} {label} ({type(exc).__name__})")
                 return {}
 
-        candles = await read("candles", client.daily_candles, now)
+        candle_options = {"start": start} if start < default_start else {}
+        candles = await read("candles", client.daily_candles, now, **candle_options)
         oi, retail, top = [
             await read(metric, client.daily_metric, metric, start, bar_open, now)
             for metric in RUBIK
@@ -148,17 +192,10 @@ async def collect(client, catalog, bar_open, now):
             for stamp in expected
         ):
             errors.append(f"{symbol} missing daily inputs")
-        bars = [
-            (stamp, candles.get(stamp))
-            for offset in reversed(range(100))
-            if (stamp := bar_open - offset * DAY) >= listed
-        ]
-        days = evaluate(
-            bars, now=now, listed=listed, oi=oi, retail=retail, top=top, funding=funding
+        days = evaluate_window(
+            listed, start, bar_open, now, candles, (oi, retail, top), funding
         )
-        for day in days[-30:]:
-            stamp, *values = astuple(day)
-            rows.append((stamp, symbol, *values, now))
+        rows.extend(write_rows(symbol, days[-30:], now))
     return rows, symbols, errors
 
 
@@ -190,17 +227,25 @@ async def _run_locked(db, load_catalog, base_url, now):
         catalog = await load_catalog()
         if not catalog:
             raise ValueError("crypto catalog unavailable")
+        launches = dict(
+            await db.fetch(
+                "SELECT symbol, launch_bar FROM phase_days "
+                "WHERE bar_open=$1 AND launch_bar IS NOT NULL",
+                bar_open - 30 * DAY,
+            )
+        )
         async with ClientSession(
             timeout=ClientTimeout(total=10), trust_env=False
         ) as session:
             rows, symbols, errors = await collect(
-                PhaseOKX(session, base_url), catalog, bar_open, now
+                PhaseOKX(session, base_url), catalog, bar_open, now, launches
             )
         async with db.transaction():
             await db.executemany(UPSERT, rows)
             await db.execute(
                 "DELETE FROM phase_days WHERE bar_open < $1", bar_open - 400 * DAY
             )
+            await rebuild_cycles(db)
             await db.execute(
                 FINISH,
                 run_id,

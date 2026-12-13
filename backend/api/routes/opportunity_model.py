@@ -2,17 +2,19 @@
 
 import json
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from redis.exceptions import RedisError
 
 from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.features.hourly import align_hour
 from backend.library.consensus_signals import ConsensusSignalsResponse, read_signals
 from backend.opportunities.phase_read import (
+    Cycles,
     PhaseHistory,
     Phases,
+    read_cycles,
     read_history,
     read_phases,
 )
@@ -290,14 +292,35 @@ async def _known_phase_symbol(request, db, redis, symbol):
 
 @router.get("/phases/{symbol}", response_model=PhaseHistory)
 async def phase_history(
-    symbol: Symbol, request: Request, db: DB, redis=Depends(get_redis)
+    symbol: Symbol,
+    request: Request,
+    db: DB,
+    days: Annotated[int, Query(ge=30, le=400)] = 90,
+    redis=Depends(get_redis),
 ):
-    key = f"api:opportunity-model:phases:v1:{symbol}"
+    key = f"api:opportunity-model:phases:v2:{symbol}:{days}"
     cached = await _ranking_get(redis, key, PhaseHistory)
     if cached is not None:
         return cached
-    payload = await read_history(db, symbol)
+    payload = await read_history(db, symbol, days)
     if not payload.rows and not await _known_phase_symbol(request, db, redis, symbol):
         raise HTTPException(404, "未知合约。")
+    await _ranking_put(redis, key, payload, 600)
+    return payload
+
+
+@router.get("/cycles", response_model=Cycles)
+async def cycles(
+    db: DB,
+    status: Literal["open", "closed"] | None = None,
+    doubled: bool | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+    redis=Depends(get_redis),
+):
+    key = f"api:opportunity-model:cycles:v1:{status}:{doubled}:{limit}"
+    cached = await _ranking_get(redis, key, Cycles)
+    if cached is not None:
+        return cached
+    payload = await read_cycles(db, status, doubled, limit)
     await _ranking_put(redis, key, payload, 600)
     return payload

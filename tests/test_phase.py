@@ -169,3 +169,60 @@ async def test_locked_slot_does_not_start_run():
             return False
 
     await phase_job.run_daily(LockedDB(), None, None, now=at(100))
+
+
+async def test_history_candle_cursor_and_funding_cap():
+    def candle(index, confirmed="1"):
+        return [millis(at(index)), "1", "2", "1", "1", "0", "0", "4", confirmed]
+
+    client = FakeOKX([[candle(100, "0"), candle(99)], [candle(98), candle(97)]])
+    assert sorted(await client.daily_candles(SYMBOL, at(100), start=at(98))) == [
+        at(97),
+        at(98),
+        at(99),
+    ]
+    assert client.calls[0][1]["limit"] == "100"
+    assert client.calls[1][1]["after"] == str(millis(at(99)))
+
+    rows = [
+        [{"fundingTime": millis(at(100 - offset)), "realizedRate": "0"}]
+        for offset in range(40)
+    ]
+    client = FakeOKX(rows)
+    funding = await client.daily_funding(SYMBOL, at(100), history=True)
+    assert len(client.calls) == 40
+    assert client.calls[-1][1]["after"] == str(millis(at(62)))
+    assert funding[at(99)] == 0
+
+
+def test_cycle_derivation_and_snapshots():
+    from dataclasses import asdict
+
+    from backend.opportunities.phase_cycles import COLUMNS, derive_cycles
+
+    closes = [1] * 65 + [2, 1.7, 1.4, 1.1] + [1] * 30 + [1.5] * 31 + [1, 2]
+    rows = [asdict(row) for row in series(closes)]
+    cycles = [
+        dict(zip(COLUMNS, values, strict=True))
+        for values in derive_cycles(SYMBOL, rows)
+    ]
+    base, timed, opened = cycles
+    assert (base["end_reason"], base["end_bar"], base["days"]) == ("base", at(68), 3)
+    assert (base["first_pullback_bar"], base["first_decline_bar"]) == (at(66), at(67))
+    assert base["max_drawdown"] == pytest.approx(-0.3)
+    assert (base["peak_x"], base["days_to_peak"], base["doubled"]) == (2, 0, True)
+    assert base["dz_ls"] == 1.9
+    assert base["l_vol_x"] == 26
+    assert base["p_price_x"] == 2
+    assert base["d_drawdown"] == pytest.approx(-0.3)
+    assert (timed["end_reason"], timed["days"], timed["doubled"]) == ("time", 30, False)
+    assert timed["d_ls"] is None
+    assert (opened["status"], opened["end_bar"], opened["end_reason"]) == (
+        "open",
+        None,
+        None,
+    )
+    del rows[64]
+    [base, *_] = derive_cycles(SYMBOL, rows)
+    assert base[COLUMNS.index("dz_ls")] is None
+    assert len(list(derive_cycles(SYMBOL, rows[66:]))) == 2

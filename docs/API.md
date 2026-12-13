@@ -274,10 +274,29 @@ daily interval. The scheduler attempts collection at 16:25, 16:55 and 17:40 UTC.
 
 ## GET `/api/opportunity-model/phases/{symbol}`
 
-Requires a Bearer session. Cached in Redis for 600 seconds per symbol. Returns
-`symbol` and up to 90 stored `rows`, newest first, with the same row schema as
+Requires a Bearer session. Cached in Redis for 600 seconds per symbol and
+`days`. The `days` query parameter accepts 30–400 and defaults to 90.
+Returns `symbol` and up to `days` stored `rows`, newest first, with the same row schema as
 the list endpoint. Known contracts without phase history return empty rows.
 Unknown contracts return 404.
+
+## GET `/api/opportunity-model/cycles`
+
+Requires a Bearer session. Cached in Redis for 600 seconds per filter and
+limit. Optional filters are `status=open|closed` and `doubled=true|false`;
+`limit` accepts 1–1000 and defaults to 1000. Returns `rows` in descending
+launch order and `summary` over all matching cycles before the limit.
+
+Each row includes the symbol, launch and peak bars, base, peak close and
+multiple, days to peak (0 for a peak on launch day), first pullback and decline bars,
+maximum drawdown, end bar and reason (`base` or `time`), status, doubled flag,
+and days in cycle. Open cycles have null end fields. The `dz_`, `l_`, `p_`,
+and `d_` fields contain the day-before-launch, launch, peak, and first-decline
+snapshots. Missing or insufficient snapshots have null fields.
+
+The summary has `count`, `doubled`, `open`, `median_days_to_peak`,
+`median_peak_x`, and `history_from` (the oldest stored phase bar across all
+symbols). Medians are null for an empty result.
 
 ## 交易台
 

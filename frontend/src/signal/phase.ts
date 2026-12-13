@@ -47,10 +47,10 @@ export function phasePercent(value: number | null, digits = 0) {
   const units = Number((Math.abs(value) * 100).toFixed(digits));
   return `${units === 0 ? '' : value > 0 ? '+' : '−'}${units}%`;
 }
-function flow(before: number | null, now: number | null) {
+export function flow(before: number | null, now: number | null) {
   return before == null || now == null ? phaseNumber(now) : `${ratio(before)}→${ratio(now)}`;
 }
-function segment(value: number | null, render: (value: number) => string) {
+export function segment(value: number | null, render: (value: number) => string) {
   return value == null ? undefined : render(value);
 }
 
