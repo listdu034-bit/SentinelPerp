@@ -927,7 +927,7 @@ try {
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
         const watch = desk.getByRole('region', { name: '盯盘 · 拉升中' });
-        await watch.getByRole('button', { name: /AT.*亮灯.*高位回撤/ }).waitFor();
+        await watch.getByRole('button', { name: /AT.*亮灯.*跌回原价/ }).waitFor();
         await watch.getByRole('button', { name: /EDEN.*半亮.*拉升中/ }).waitFor();
         await watch.getByRole('button', { name: /RIVER.*拉升中/ }).waitFor();
         if (await watch.getByText('拉升', { exact: true }).count()) throw new Error('Desk watch rows repeat the rally chip');
@@ -1008,7 +1008,10 @@ try {
           await page.getByRole('heading', { name: '60 天阶段', exact: true }).waitFor();
           const cells = page.locator('.phase-strip li');
           await cells.last().waitFor();
-          if (await cells.count() !== 60 || !(await cells.last().getAttribute('title'))?.includes('未起爆')) {
+          const today = cells.last();
+          if (await cells.count() !== 60 || !(await today.getAttribute('title'))?.includes('未收盘') ||
+              await today.getAttribute('data-phase') !== 'range' ||
+              !(await today.evaluate(el => getComputedStyle(el).backgroundImage)).includes('repeating-linear-gradient')) {
             throw new Error('Market phase strip requires 60 labelled days');
           }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Market phase overflow');
@@ -1016,6 +1019,7 @@ try {
           await paint(page);
           await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'market', width, scenario: 'phase', screenshot: phaseShot });
+          await page.clock.setFixedTime(new Date(profile.now));
         }
         evidence.stage = 'market-reference';
         await page.goto(origin + '/markets/BTC-USDT-SWAP?scenario=reference', {waitUntil:'domcontentloaded'});
@@ -1315,17 +1319,21 @@ try {
         if (width === 1440 || width === 390) {
           evidence.stage = 'opportunities-phase';
           await page.goto(origin + '/opportunities?kind=phase', { waitUntil: 'domcontentloaded' });
-          await page.getByRole('button', { name: '数据不足 1', exact: true }).waitFor();
+          await page.getByRole('button', { name: '盘中未知 1', exact: true }).waitFor();
           const phone = width === 390;
           const names = page.locator(phone ? '.phase-card-heading strong' : '.phase-table .phase-coin');
           await names.last().waitFor();
-          const expected = ['DATA', 'SHELL', 'RIVER', 'EDEN', 'PIEVERSE', 'ZK', 'AT', 'WOO',
-            'ACT', 'BARD', 'BICO', 'PONS', 'TRUST', 'UB', 'UMA', 'XDP'];
+          const expected = ['SHELL', 'DATA', 'RIVER', 'EDEN', 'PIEVERSE', 'ZK', 'WOO',
+            'ACT', 'AT', 'BARD', 'BICO', 'PONS', 'TRUST', 'UB', 'UMA', 'XDP'];
           if ((await names.allTextContents()).join() !== expected.join()) throw new Error('Unexpected default phase order');
+          const ended = page.locator('.phase-chip-group').filter({ has: page.locator('[data-phase="ended"]') });
+          await ended.getByText('盘中', { exact: true }).waitFor();
+          await ended.getByText('昨日收盘：拉升中', { exact: true }).waitFor();
+          await page.getByText('盘中起爆', { exact: true }).waitFor();
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
           if (phone) {
             if (await page.locator('.phase-card dl').count()) throw new Error('Phone phases should omit the field grid');
-            await page.getByText(/起爆第 3 天/).waitFor();
+            await page.getByText(/盘中：离最高点 −57% · 已跌回起爆前价格/).waitFor();
             if (await page.getByRole('link', { name: '查看合约' }).count()) throw new Error('Collapsed phase card shows details');
           } else {
             const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
@@ -1337,9 +1345,9 @@ try {
           await page.getByRole('button', { name: '未起爆 6', exact: true }).click();
           await page.getByRole('button', { name: 'BICO', exact: true }).waitFor();
           if (await page.getByRole('button', { name: 'EDEN', exact: true }).count()) throw new Error('Pre-launch filter did not hide active cycles');
-          await page.getByRole('button', { name: '拉升中 3', exact: true }).click();
+          await page.getByRole('button', { name: '拉升中 4', exact: true }).click();
           await page.getByRole('button', { name: 'EDEN', exact: true }).click();
-          await page.getByText(/起爆第 3 天/).waitFor();
+          await page.getByText(/盘中：离最高点 0%/).first().waitFor();
           await page.getByText(/历史参考：过去 94 次拉升/).waitFor();
           await page.getByRole('link', { name: '查看合约' }).waitFor();
           if (await page.getByRole('button', { name: 'AT', exact: true }).count()) throw new Error('Phase filter did not hide other phases');
@@ -1350,13 +1358,13 @@ try {
           manifest.push({ page: 'opportunities', width, scenario: 'phase', screenshot: phaseShot });
 
           evidence.stage = 'opportunities-cycles';
-          await page.clock.setFixedTime(new Date('2026-12-13T17:00:00Z'));
           await page.getByRole('button', { name: '周期库', exact: true }).click();
           const library = page.getByRole('region', { name: '周期库' });
           await library.getByText(/最近 60 天：3 个周期，翻倍 1 个，中位 5 天见顶，最高中位 1.85×/).waitFor();
           const coin = name => library.getByRole('button', { name, exact: true });
           await library.getByText(/当天见顶/).waitFor();
-          await coin('AT').click();
+          await library.getByText('进行中 · 盘中跌回原价', { exact: true }).waitFor();
+          await coin('ACT').click();
           for (const line of [
             /成交 26× · OI \+93% · 散户 1.9→0.6/,
             /5 天见顶 · 3.1× 基准 · OI 比起爆前 \+204%/,
@@ -1378,7 +1386,7 @@ try {
           await page.screenshot({ path: cyclesShot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario: 'cycles', screenshot: cyclesShot });
           for (const [filter, visible, hidden] of [
-            ['进行中', 'EDEN', 'AT'], ['已结束', 'UMA', 'EDEN'], ['只看翻倍', 'AT', 'UMA'],
+            ['进行中', 'AT', 'ACT'], ['已结束', 'UMA', 'AT'], ['只看翻倍', 'ACT', 'UMA'],
           ]) {
             await library.getByRole('button', { name: filter, exact: true }).click();
             await coin(visible).waitFor();

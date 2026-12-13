@@ -221,6 +221,12 @@
   .desk-table th:nth-child(3), .desk-table th:nth-child(4) { width: 17%; }
   .desk-table th:nth-child(5) { width: 20%; }
   .desk-page .desk-table button { max-width: 100%; overflow-wrap: anywhere; }
+  .desk-table .phase-chip-group { display: grid; justify-items: start; }
+  .desk-table :is(.phase-chip, .phase-confirmed) {
+    box-sizing: border-box;
+    max-width: 100%;
+    white-space: normal;
+  }
   .desk-log-list { display: block; }
   .desk-log-list li { grid-template-columns: auto auto minmax(0, 1fr); gap: 4px 8px; padding: 8px 0; }
   .desk-log-reason { grid-column: 1 / 3; }

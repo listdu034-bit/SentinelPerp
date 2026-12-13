@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { authHttp } from '../auth';
 import { finalLag, healthWords, pipelineVerdict } from '../signal/pipeline';
 import { PhaseChip, PhaseDetails } from '../signal/PhaseView';
-import { phaseLabels } from '../signal/phase';
+import { livePhaseLabels, phaseLabels } from '../signal/phase';
 import DeskChart, { ReturnLine } from './DeskChart';
 import {
   beijing, coin, decision, interest, jointView, money, multiple, number, percent, price, settlement, tone,
@@ -109,7 +109,7 @@ function Radar({ data, symbol, pick }: { data: DeskData; symbol?: string; pick: 
           const { x, y } = point(dot);
           return <circle key={dot.symbol} cx={x} cy={y} r={dot.band === 'other' ? 2.2 : 5}
             fill={bands[dot.band].color} stroke={dot.symbol === symbol ? '#F2ECE6' : undefined}>
-            <title>{dot.symbol} · {bands[dot.band].label} · {phaseLabels[dot.phase?.phase ?? 'insufficient']}</title>
+            <title>{dot.symbol} · {bands[dot.band].label} · {dot.phase?.live ? livePhaseLabels[dot.phase.live.phase] : phaseLabels[dot.phase?.phase ?? 'insufficient']}</title>
           </circle>;
         })}
         <circle cx="200" cy="200" r="34" fill="#1D1410" stroke="#FF7A2F" strokeWidth="1.5" />

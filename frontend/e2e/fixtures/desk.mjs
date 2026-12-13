@@ -51,7 +51,10 @@ const log = [
   sig_trade_ret: status === 'skipped' || status === 'failed' ? ret : null,
 }));
 
-const withPhase = row => ({ ...row, phase: phaseBySymbol.get(row.symbol) ?? null });
+const withPhase = row => {
+  const phase = phaseBySymbol.get(row.symbol);
+  return { ...row, phase: phase ? { ...phase, live: { ...phase.live, at: stamp(-60_000) } } : null };
+};
 
 export const deskFixture = {
   header: { contracts: 287, latest_final_minute: stamp(-60_000), bot_enabled: true, pipeline: {

@@ -47,6 +47,8 @@ class PhaseDay:
     tp_pre: float | None = None
     fund_1d: float | None = None
     fund_14d: float | None = None
+    base_next: float | None = None
+    above: bool | None = None
 
 
 def ratio(value, denominator):
@@ -98,6 +100,9 @@ def evaluate(bars, *, now, listed, oi, retail, top, funding):
         above = i >= 30 and candle.close >= 1.3 * mean(
             item.close for item in candles[i - 30 : i]
         )
+        if i >= 30:
+            row.base_next = mean(item.close for item in candles[i - 29 : i + 1])
+            row.above = above
         if launch is None and above and not prior_above:
             launch = peak = i
             base = mean(item.close for item in candles[i - 30 : i])

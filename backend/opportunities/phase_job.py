@@ -24,11 +24,14 @@ log = logging.getLogger(__name__)
 RUBIK = ("open-interest-history", *METRICS)
 READ_ERRORS = (ClientError, TimeoutError, ValueError, TypeError, IndexError, KeyError)
 COLUMNS = ("bar_open", "symbol", *(field.name for field in fields(PhaseDay)[1:]))
+REPLACE_COLUMNS = tuple(
+    column for column in COLUMNS[2:] if column not in ("fund_1d", "fund_14d")
+)
 UPSERT = f"""
 INSERT INTO phase_days ({", ".join((*COLUMNS, "fetched_at"))})
 VALUES ({", ".join(f"${i}" for i in range(1, len(COLUMNS) + 2))})
 ON CONFLICT (bar_open, symbol) DO UPDATE SET
-{", ".join(f"{column}=EXCLUDED.{column}" for column in COLUMNS[2:-2])},
+{", ".join(f"{column}=EXCLUDED.{column}" for column in REPLACE_COLUMNS)},
 fund_1d=COALESCE(EXCLUDED.fund_1d, phase_days.fund_1d),
 fund_14d=COALESCE(EXCLUDED.fund_14d, phase_days.fund_14d),
 fetched_at=EXCLUDED.fetched_at

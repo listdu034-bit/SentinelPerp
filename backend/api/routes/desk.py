@@ -270,7 +270,7 @@ async def read_desk(db, redis, now):
     stats = await latest_stats(db, pipeline.latest_final_minute)
     warnings = await read_top_warnings(db, now, include_history=False)
     watch = warning_rows(warnings, stats)
-    phases = {row.symbol: row for row in await latest_phases(db)}
+    phases = {row.symbol: row for row in await latest_phases(db, now)}
     hour, ranks, backtest = await read_latest_up(db)
     top = ranks[:8]
     opportunity_prices = {
@@ -376,7 +376,7 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 @router.get("", response_model=DeskResponse)
 async def desk(db=Depends(get_db), redis=Depends(get_redis)):
-    key = "api:desk:v3"
+    key = "api:desk:v4"
     cached = await redis.get(key)
     if cached:
         return DeskResponse.model_validate_json(cached)
