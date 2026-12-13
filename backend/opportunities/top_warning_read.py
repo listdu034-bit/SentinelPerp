@@ -1,63 +1,44 @@
-"""Read-only view for the opportunity page's daily watch tab."""
+"""Read the published minute snapshot and signal events."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
 from backend.opportunities.top_warning import (
-    DAY,
     HISTORY_DAYS,
-    LIT_DAYS,
     RETAIL_FLOOR,
     RETAIL_MULTIPLE,
-    SCHEDULE,
     TOP_FRACTION,
-    latest_bar,
-    slot,
 )
+from backend.opportunities.top_warning_live import FRESHNESS
 
-STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
 BEIJING = ZoneInfo("Asia/Shanghai")
-RUN_SQL = """
-SELECT bar_open, status, finished_at FROM top_warning_runs
-WHERE bar_open <= $1
-ORDER BY bar_open DESC, id DESC LIMIT 1
+STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
+LIVE_SQL = """
+SELECT l.*, e.lit_at, e.price AS event_price
+FROM top_warning_live l
+LEFT JOIN top_warning_events e ON e.symbol = l.symbol AND e.cleared_at IS NULL
+WHERE l.updated_at >= $1 AND l.minute_at >= $1
+  AND l.state IN ('pump', 'half', 'lit')
+ORDER BY l.symbol
 """
-DAYS_SQL = """
-SELECT d.*, latest.price_close AS latest_price
-FROM top_warning_days d
-LEFT JOIN LATERAL (
-    SELECT price_close FROM market_features_1m
-    WHERE d.red AND symbol=d.symbol AND time < $3
-      AND time >= $3 - INTERVAL '2 days'
-      AND price_close > 0
-    ORDER BY time DESC LIMIT 1
-) latest ON d.red
-WHERE d.bar_open BETWEEN $1 AND $2 AND (d.red OR d.bar_open=$2)
-ORDER BY d.bar_open DESC, d.symbol
-"""
-# Feature rows are timestamped at the minute OPEN. The minute that ends at
-# 16:00 UTC (15:59 UTC) supplies the daily close.
 HISTORY_SQL = """
-SELECT d.symbol, d.bar_open, d.close,
+SELECT e.symbol, e.lit_at, e.cleared_at, e.price AS price,
        day1.price_close AS price_1d, day3.price_close AS price_3d,
        day7.price_close AS price_7d
-FROM top_warning_days d
+FROM top_warning_events e
 LEFT JOIN market_features_1m day1
-    ON day1.symbol=d.symbol
-    AND day1.time=d.bar_open + INTERVAL '48 hours' - INTERVAL '1 minute'
-    AND day1.time < $3
+    ON day1.symbol = e.symbol AND day1.time = e.lit_at + INTERVAL '24 hours'
+    AND day1.time < $2
 LEFT JOIN market_features_1m day3
-    ON day3.symbol=d.symbol
-    AND day3.time=d.bar_open + INTERVAL '96 hours' - INTERVAL '1 minute'
-    AND day3.time < $3
+    ON day3.symbol = e.symbol AND day3.time = e.lit_at + INTERVAL '72 hours'
+    AND day3.time < $2
 LEFT JOIN market_features_1m day7
-    ON day7.symbol=d.symbol
-    AND day7.time=d.bar_open + INTERVAL '192 hours' - INTERVAL '1 minute'
-    AND day7.time < $3
-WHERE d.bar_open BETWEEN $1 AND $2 AND d.red AND d.first
-ORDER BY d.bar_open DESC, d.symbol
+    ON day7.symbol = e.symbol AND day7.time = e.lit_at + INTERVAL '168 hours'
+    AND day7.time < $2
+WHERE e.lit_at BETWEEN $1 AND $2
+ORDER BY e.lit_at DESC, e.symbol
 """
 
 
@@ -74,6 +55,7 @@ class DayRow(BaseModel):
 
 
 class Lit(DayRow):
+    lit_at: datetime | None = None
     first: bool
     rise: float
     ls_min: float
@@ -92,6 +74,7 @@ class Condition(BaseModel):
 
 
 class Watch(DayRow):
+    state: str = "pump"
     ls_min: float | None = Field(default=None, exclude=True)
     tp_max: float | None = Field(default=None, exclude=True)
     rise: float
@@ -100,6 +83,8 @@ class Watch(DayRow):
 
 
 class History(DayRow):
+    lit_at: datetime | None = None
+    cleared_at: datetime | None = None
     change_1d: float | None
     change_3d: float | None
     change_7d: float | None
@@ -118,11 +103,11 @@ def change(price, close):
     return price / close - 1 if price is not None else None
 
 
-def day_row(row):
+def day_row(row, at):
     return dict(
         symbol=row["symbol"],
-        close=row["close"],
-        date=(row["bar_open"] + DAY).astimezone(BEIJING).date().isoformat(),
+        close=row["price"],
+        date=at.astimezone(BEIJING).date().isoformat(),
     )
 
 
@@ -131,7 +116,8 @@ def watch_row(row, rise):
     retail = max(RETAIL_FLOOR, RETAIL_MULTIPLE * ls_min) if ls_min is not None else None
     top = TOP_FRACTION * tp_max if tp_max is not None else None
     return Watch(
-        **day_row(row),
+        **day_row(row, row["minute_at"]),
+        state=row["state"],
         ls_min=ls_min,
         tp_max=tp_max,
         rise=rise,
@@ -157,46 +143,30 @@ def proximity(watch):
 
 
 async def read_top_warnings(db, now, *, include_history=True):
-    expected = latest_bar(now)
-    if now < slot(expected, *SCHEDULE[0]):
-        expected -= DAY
     minute = now.replace(second=0, microsecond=0)
+    next_at = minute.replace(second=45)
+    if next_at <= now:
+        next_at += timedelta(minutes=1)
     async with db.transaction(isolation="repeatable_read", readonly=True):
         await db.execute(STATEMENT_TIMEOUT_SQL)
-        latest = await db.fetchrow(RUN_SQL, expected)
-        bar = latest["bar_open"] if latest else None
-        status = latest["status"] if latest else "waiting"
-        finished = latest["finished_at"] if latest else None
-        if bar is not None and (
-            bar < expected or (status == "running" and now >= slot(bar, 18, 0))
-        ):
-            status = "stale"
-        next_at = slot(expected + DAY, *SCHEDULE[0])
-        if status != "ok":
-            next_at = next(
-                (
-                    time
-                    for hour, mins in SCHEDULE[1:]
-                    if (time := slot(expected, hour, mins)) > now
-                ),
-                next_at,
-            )
-        rows, history = [], []
-        if bar is not None:
-            rows = await db.fetch(DAYS_SQL, bar - (LIT_DAYS - 1) * DAY, bar, minute)
-            if include_history:
-                history = await db.fetch(
-                    HISTORY_SQL, bar - (HISTORY_DAYS - 1) * DAY, bar, minute
-                )
+        finished = await db.fetchval("SELECT max(updated_at) FROM top_warning_live")
+        rows = await db.fetch(LIVE_SQL, now - FRESHNESS)
+        history = (
+            await db.fetch(HISTORY_SQL, now - timedelta(days=HISTORY_DAYS), minute)
+            if include_history
+            else []
+        )
 
     lit, watch = [], []
     for row in rows:
-        rise = change(row["close"], row["low30"])
-        if row["red"]:
+        rise = change(row["price"], row["low30"])
+        if row["state"] == "lit":
+            lit_at = row["lit_at"]
             lit.append(
                 Lit(
-                    **day_row(row),
-                    first=row["first"],
+                    **day_row(row, lit_at),
+                    lit_at=lit_at,
+                    first=lit_at == row["updated_at"].replace(second=0, microsecond=0),
                     rise=rise,
                     ls_min=row["ls_min"],
                     ls=row["ls"],
@@ -204,23 +174,31 @@ async def read_top_warnings(db, now, *, include_history=True):
                     tp_max=row["tp_max"],
                     tp=row["tp"],
                     tp_drop=1 - row["tp"] / row["tp_max"],
-                    since=change(row["latest_price"], row["close"]),
+                    since=change(row["price"], row["event_price"]),
                 )
             )
         else:
             watch.append(watch_row(row, rise))
+    lit.sort(key=lambda row: row.lit_at, reverse=True)
     watch.sort(key=proximity, reverse=True)
+    status = (
+        "waiting"
+        if finished is None
+        else ("stale" if finished < now - FRESHNESS else "ok")
+    )
     return TopWarnings(
-        bar_open=bar,
-        bar_close=bar + DAY if bar else None,
+        bar_open=None,
+        bar_close=finished,
         run=Run(status=status, finished_at=finished, next_at=next_at),
         lit=lit,
         watch=watch,
         history=[
             History(
-                **day_row(row),
+                **day_row(row, row["lit_at"]),
+                lit_at=row["lit_at"],
+                cleared_at=row["cleared_at"],
                 **{
-                    f"change_{days}d": change(row[f"price_{days}d"], row["close"])
+                    f"change_{days}d": change(row[f"price_{days}d"], row["price"])
                     for days in (1, 3, 7)
                 },
             )

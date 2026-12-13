@@ -32,12 +32,8 @@ WHERE time >= $1::timestamptz - interval '5 minutes' AND time <= $1 AND is_final
 ORDER BY symbol, time DESC
 """
 OPPORTUNITY_LOWS_SQL = """
-SELECT symbol, min(low) AS low
-FROM candles_1h
-WHERE exchange = 'OKX' AND symbol = ANY($1::text[])
-    AND time >= $2::timestamptz - interval '30 days' AND time < $2
-GROUP BY symbol
-HAVING min(low) > 0
+SELECT symbol, low30 AS low FROM top_warning_live
+WHERE symbol = ANY($1::text[]) AND updated_at >= $2 AND low30 > 0
 """
 CHART_SQL = """
 SELECT time_bucket($2::interval, time) AS time,
@@ -219,11 +215,18 @@ def warning_rows(warnings, stats):
         if row.symbol in by_symbol:
             continue
         values = stats.get(row.symbol, Stats())
+        values = values.model_copy(
+            update={
+                "price": row.close,
+                "ls": row.ls if isinstance(row, Lit) else row.retail.current,
+                "tp": row.tp if isinstance(row, Lit) else row.top.current,
+            }
+        )
         low30 = row.close / (1 + row.rise)
         by_symbol[row.symbol] = WatchRow(
             symbol=row.symbol,
             band="lit" if isinstance(row, Lit) else "watch",
-            multiple=(values.price if values.price is not None else row.close) / low30,
+            multiple=row.close / low30,
             low30=low30,
             ls_min=row.ls_min,
             tp_max=row.tp_max,
@@ -282,12 +285,11 @@ async def read_desk(db, redis, now):
     }
     multiples = {symbol: row.multiple for symbol, row in watch.items()}
     if opportunity_prices:
-        # The warning job uses completed Beijing calendar days.
-        boundary = now.replace(hour=16, minute=0, second=0, microsecond=0)
-        if boundary > now:
-            boundary -= timedelta(days=1)
         lows = await db.fetch(
-            OPPORTUNITY_LOWS_SQL, list(opportunity_prices), boundary, timeout=4
+            OPPORTUNITY_LOWS_SQL,
+            list(opportunity_prices),
+            now - timedelta(minutes=5),
+            timeout=4,
         )
         multiples.update(
             (row["symbol"], opportunity_prices[row["symbol"]] / float(row["low"]))
@@ -376,7 +378,7 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 @router.get("", response_model=DeskResponse)
 async def desk(db=Depends(get_db), redis=Depends(get_redis)):
-    key = "api:desk:v4"
+    key = "api:desk:v5"
     cached = await redis.get(key)
     if cached:
         return DeskResponse.model_validate_json(cached)
@@ -389,7 +391,7 @@ async def desk(db=Depends(get_db), redis=Depends(get_redis)):
 async def chart(
     symbol: Symbol, bar: Bar = "1H", db=Depends(get_db), redis=Depends(get_redis)
 ):
-    key = f"api:desk:chart:v2:{symbol}:{bar}"
+    key = f"api:desk:chart:v3:{symbol}:{bar}"
     cached = await redis.get(key)
     if cached:
         return ChartResponse.model_validate_json(cached)

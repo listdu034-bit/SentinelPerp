@@ -14,6 +14,7 @@ from backend.features.hourly import (
     STATEMENT_TIMEOUT_SQL,
     UPSERT_SQL,
     VALUE_COLUMNS,
+    _value,
     align_hour,
     complete_window,
     plan_hours,
@@ -30,6 +31,8 @@ def test_feature_hourly_sql_matches_init_and_follows_ci_order():
     rollback = (ROOT / "scripts/rollback_feature_hourly.sql").read_text()
     ci = (ROOT / "ci/backend.sh").read_text()
     assert migration in init
+    no_daily = (ROOT / "scripts/migrate_no_daily.sql").read_text()
+    assert no_daily in init
     assert "PRIMARY KEY (hour, symbol)" in migration
     assert "idx_feature_hourly_symbol_hour" in migration
     assert "ON feature_hourly (symbol, hour)" in migration
@@ -40,7 +43,7 @@ def test_feature_hourly_sql_matches_init_and_follows_ci_order():
     assert rollback.count("DROP TABLE IF EXISTS") == 1
     assert "DROP TABLE IF EXISTS feature_hourly;" in rollback
     for name in ("hour", "symbol", *VALUE_COLUMNS, "computed_at"):
-        assert name in migration
+        assert name in migration + no_daily
     ordered = ci.split("local ordered=(", 1)[1].split(")", 1)[0].split()
     assert (
         ordered.index("migrate_feature_hourly")
@@ -100,11 +103,10 @@ def test_unchanged_rows_do_not_compare_computed_at():
     assignment, where = UPSERT_SQL.split("DO UPDATE SET", 1)[1].split("WHERE", 1)
     where = where.split("RETURNING", 1)[0]
     for name in VALUE_COLUMNS:
-        assert f"{name} = EXCLUDED.{name}" in assignment
-        assert (
-            where.count(f"feature_hourly.{name} IS DISTINCT FROM EXCLUDED.{name}") == 1
-        )
-        assert f"f.{name} IS DISTINCT FROM agg.{name}" in PLAN_SQL
+        effective = _value("feature_hourly", "EXCLUDED", name)
+        assert f"{name} = {effective}" in assignment
+        assert where.count(f"feature_hourly.{name} IS DISTINCT FROM {effective}") == 1
+        assert f"f.{name} IS DISTINCT FROM {_value('f', 'agg', name)}" in PLAN_SQL
     assert "computed_at = now()" in assignment
     assert "computed_at" not in where
     assert UPSERT_SQL.count("INSERT INTO") == 1

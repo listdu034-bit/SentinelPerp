@@ -97,8 +97,8 @@ def test_desk_http(monkeypatch):
         assert response.json()["bar"] == "4H"
         assert response.json()["buckets"] == []
         assert cache.ttls == {
-            "api:desk:v4": 30,
-            "api:desk:chart:v2:UNKNOWN-USDT-SWAP:4H": 60,
+            "api:desk:v5": 30,
+            "api:desk:chart:v3:UNKNOWN-USDT-SWAP:4H": 60,
         }
 
 
@@ -146,20 +146,10 @@ async def seed_market_signals(db):
     bar = latest_bar(NOW)
     await db.execute(
         """
-        INSERT INTO top_warning_runs (bar_open, started_at, status, backfill)
-        VALUES ($1, $2, 'ok', false)
+        INSERT INTO top_warning_live
+          (symbol, state, price, low30, ls, ls_min, tp, tp_max, minute_at, updated_at)
+        VALUES ($1, 'half', 24, 9, 1, 0.5, 0.8, 1.1, $2, $2)
         """,
-        bar,
-        NOW,
-    )
-    await db.execute(
-        """
-        INSERT INTO top_warning_days
-          (bar_open, symbol, close, low30, ls, ls_min, tp, tp_max, status, red,
-           first, fetched_at)
-        VALUES ($1, $2, 22, 9, 1, 0.5, 0.8, 1.1, 'ready', false, false, $3)
-        """,
-        bar,
         SYMBOL,
         NOW,
     )

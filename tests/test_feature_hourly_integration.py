@@ -45,6 +45,8 @@ FIELDS = (
     "top_account_ls_ratio",
     "account_ls_status",
     "top_account_ls_status",
+    "top_position_ls_ratio",
+    "top_position_ls_status",
     "is_final",
 )
 MINUTE_DDL = (
@@ -59,7 +61,9 @@ MINUTE_DDL = (
     "liq_count INTEGER, trade_status TEXT, oi_status TEXT, "
     "funding_status TEXT, basis_status TEXT, obi_10bps_status TEXT, "
     "account_ls_ratio DOUBLE PRECISION, top_account_ls_ratio DOUBLE PRECISION, "
-    "account_ls_status TEXT, top_account_ls_status TEXT, is_final BOOLEAN, "
+    "account_ls_status TEXT, top_account_ls_status TEXT, "
+    "top_position_ls_ratio DOUBLE PRECISION, top_position_ls_status TEXT, "
+    "is_final BOOLEAN, "
     "PRIMARY KEY (time, symbol))"
 )
 
@@ -92,6 +96,7 @@ async def database():
         migration = (ROOT / "scripts/migrate_feature_hourly.sql").read_text()
         await conn.execute(migration)
         await conn.execute(migration)
+        await conn.execute((ROOT / "scripts/migrate_no_daily.sql").read_text())
         yield conn
     finally:
         if not conn.is_closed():
@@ -173,6 +178,8 @@ async def test_partial_hour_keeps_nulls_order_and_reference_symbols():
                     account_ls_ratio=9,
                     account_ls_status="INVALID",
                     top_account_ls_ratio=4,
+                    top_position_ls_ratio=1.25,
+                    top_position_ls_status="VALID",
                     top_account_ls_status="VALID",
                 ),
                 minute(
@@ -192,6 +199,8 @@ async def test_partial_hour_keeps_nulls_order_and_reference_symbols():
                     account_ls_ratio=2.5,
                     account_ls_status="VALID",
                     top_account_ls_status="VALID",
+                    top_position_ls_ratio=5,
+                    top_position_ls_status="STALE",
                 ),
                 minute(
                     hour + timedelta(minutes=50),
@@ -275,6 +284,7 @@ async def test_partial_hour_keeps_nulls_order_and_reference_symbols():
             short_liq_usd=4,
             liq_count=3,
             account_ls_last=2.5,
+            top_position_ls_last=1.25,
             top_account_ls_last=4,
             minutes=5,
             final_minutes=3,
@@ -559,3 +569,242 @@ async def test_backfill_start_and_end_limit_the_write():
         )
         found = await conn.fetch("SELECT hour, close FROM feature_hourly ORDER BY hour")
         assert _hours(found) == [(datetime(2026, 11, 6, 1, tzinfo=UTC), 2)]
+
+
+async def test_top_position_seed_pages_by_open_hour_and_only_updates_nulls():
+    from backend.opportunities import seed_top_position as seed
+
+    cutoff = datetime(2026, 12, 13, 3, tzinfo=UTC)
+    hour = timedelta(hours=1)
+    early = cutoff - 102 * hour
+    fixed = early + hour
+    last = cutoff - hour
+
+    async with database() as db:
+        await db.executemany(
+            """
+            INSERT INTO feature_hourly
+              (hour, symbol, close, top_position_ls_last, long_liq_usd, short_liq_usd,
+               minutes, final_minutes, trade_minutes, oi_minutes, funding_minutes,
+               basis_minutes, obi_minutes, computed_at)
+            VALUES ($1, $2, 11, $3, 0, 0, 0, 0, 0, 0, 0, 0, 0, $4)
+            """,
+            [
+                (stamp, SOL, value, cutoff)
+                for stamp, value in (
+                    (early, None),
+                    (fixed, 6),
+                    (last, None),
+                    (cutoff, None),
+                )
+            ],
+        )
+
+        class OKX:
+            def __init__(self, race=False):
+                self.cursors = []
+                self.race = race
+
+            async def get(self, path, *, instId, period, limit, end):
+                assert path == seed.PATH
+                assert (instId, period, limit) == (SOL, "1H", "100")
+                self.cursors.append(int(end))
+                if len(self.cursors) == 1:
+                    if self.race:
+                        await db.execute(seed.UPDATE_SQL, SOL, last, 9)
+                    return [
+                        (str(int((cutoff - n * hour).timestamp() * 1000)), "1.5")
+                        for n in range(1, 101)
+                    ]
+                return [
+                    (str(int(stamp.timestamp() * 1000)), "2.5")
+                    for stamp in (fixed, early)
+                ]
+
+        dry = OKX()
+        assert await seed.seed(db, dry, cutoff, 12) == (2, 0)
+        assert dry.cursors == [
+            int(cutoff.timestamp() * 1000),
+            int((cutoff - 100 * hour).timestamp() * 1000) - 1,
+        ]
+        assert (
+            await db.fetchval(
+                "SELECT top_position_ls_last FROM feature_hourly WHERE hour=$1", early
+            )
+            is None
+        )
+        assert await seed.seed(db, OKX(race=True), cutoff, 12, apply=True) == (2, 1)
+        rows = await db.fetch(
+            "SELECT hour, top_position_ls_last, close, computed_at "
+            "FROM feature_hourly ORDER BY hour"
+        )
+        assert [tuple(row) for row in rows] == [
+            (early, 2.5, 11, cutoff),
+            (fixed, 6, 11, cutoff),
+            (last, 9, 11, cutoff),
+            (cutoff, None, 11, cutoff),
+        ]
+        await insert(db, [minute(last, price_close=12)])
+        await upsert_hours(db, last, cutoff)
+        assert (
+            await db.fetchval(
+                "SELECT top_position_ls_last FROM feature_hourly WHERE hour=$1", last
+            )
+            == 9
+        )
+
+
+async def test_live_top_warning_postgres_and_events():
+    import json
+
+    from backend.opportunities import top_warning_live as live
+    from backend.opportunities.top_warning_read import read_top_warnings
+
+    now = datetime(2026, 12, 20, 3, 33, 45, tzinfo=UTC)
+    base = now.replace(second=0)
+    minute_delta = timedelta(minutes=1)
+    async with database() as db:
+        await db.execute(
+            """
+            INSERT INTO feature_hourly
+              (hour, symbol, low, account_ls_last, top_position_ls_last,
+               long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes,
+               oi_minutes, funding_minutes, basis_minutes, obi_minutes)
+            SELECT hour, symbol, 1.5, 0.5, CASE WHEN symbol = $2 THEN 1 END,
+                   0, 0, 60, 60, 0, 0, 0, 0, 0
+            FROM generate_series($1::timestamptz - interval '210 hours',
+                                 $1 - interval '1 hour', interval '1 hour') AS hour
+            CROSS JOIN unnest(ARRAY[$2::text, $3::text]) AS symbol
+            """,
+            now.replace(minute=0, second=0),
+            SOL,
+            ETH,
+        )
+
+        old_hour = now.replace(minute=0, second=0) - timedelta(hours=3)
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.8 WHERE symbol=$1 AND hour=$2",
+            ETH,
+            old_hour,
+        )
+        await insert(db, [minute(old_hour, SOL, price_low=0.1)])
+
+        async def tick(offset, *, ls=1, tp=0.7, missing=False, both=False):
+            at = base + offset * minute_delta
+            async with db.transaction():
+                if not missing:
+                    await insert(
+                        db,
+                        [
+                            minute(
+                                at,
+                                symbol,
+                                price_low=1,
+                                price_close=2,
+                                account_ls_ratio=ls,
+                                account_ls_status="VALID",
+                                top_position_ls_ratio=tp,
+                                top_position_ls_status="VALID",
+                                is_final=False,
+                            )
+                            for symbol in ([SOL, ETH] if both else [SOL])
+                        ],
+                    )
+                await live.run(db, at.replace(second=45))
+
+        await tick(0, both=True)
+        lows = await db.fetch("SELECT symbol, low30 FROM top_warning_live")
+        assert {row["symbol"]: row["low30"] for row in lows} == {SOL: 1, ETH: 0.8}
+        payload = await read_top_warnings(db, now)
+        assert [(r.symbol, r.first, r.since) for r in payload.lit] == [(SOL, True, 0)]
+        assert [(r.symbol, r.state, r.top.needed) for r in payload.watch] == [
+            (ETH, "pump", None)
+        ]
+        assert payload.history[0].lit_at == base
+        assert payload.run.next_at == now + minute_delta
+
+        await tick(1, tp=0.8)
+        assert (
+            await db.fetchval("SELECT state FROM top_warning_live WHERE symbol=$1", SOL)
+            == "half"
+        )
+        await tick(2)
+        await tick(8, missing=True)
+        assert (
+            await db.fetchval("SELECT state FROM top_warning_live WHERE symbol=$1", SOL)
+            == "unknown"
+        )
+        for offset in range(9, 69):
+            await tick(offset, ls=0.9, tp=0.8)
+        assert await db.fetchval("SELECT cleared_at FROM top_warning_events") is None
+        await tick(69, ls=0.9, tp=0.8)
+        assert await db.fetchval("SELECT cleared_at FROM top_warning_events") == (
+            base + 69 * minute_delta
+        )
+        await tick(70)
+        assert await db.fetchval("SELECT count(*) FROM top_warning_events") == 2
+        await insert(db, [minute(base + timedelta(days=1), price_close=3)])
+        payload = await read_top_warnings(db, now + timedelta(days=1, minutes=2))
+        assert payload.run.status == "stale" and not payload.lit
+        assert payload.history[1].change_1d == 0.5
+        assert payload.history[1].cleared_at == base + 69 * minute_delta
+
+        await db.execute(
+            """
+            INSERT INTO feature_hourly
+              (hour, symbol, low, account_ls_last, top_position_ls_last,
+               long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes,
+               oi_minutes, funding_minutes, basis_minutes, obi_minutes)
+            SELECT hour, 'PERF' || n, 1, 0.5, 1, 0, 0, 60, 60, 0, 0, 0, 0, 0
+            FROM generate_series($1::timestamptz - interval '40 days',
+                                 $1 - interval '1 hour', interval '1 hour') AS hour
+            CROSS JOIN generate_series(1, 300) AS n
+            """,
+            now.replace(minute=0, second=0),
+        )
+        await db.execute(
+            """
+            INSERT INTO market_features_1m (time, symbol, price_low, price_close)
+            SELECT time, 'PERF' || n, 1, 2
+            FROM generate_series($1::timestamptz - interval '24 hours',
+                                 $1, interval '1 minute') AS time
+            CROSS JOIN generate_series(1, 300) AS n
+            """,
+            base,
+        )
+        await db.execute("ANALYZE feature_hourly")
+        await db.execute("ANALYZE market_features_1m")
+        artifacts = os.environ.get("CI_ARTIFACTS")
+        for name, sql, bounds in (
+            ("hourly", live.HISTORY_SQL, live.history_bounds(now)),
+            ("minutes", live.MINUTES_SQL, live.minute_bounds(now)),
+        ):
+            plan = json.loads(
+                await db.fetchval(
+                    "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, *bounds
+                )
+            )
+            if artifacts:
+                (Path(artifacts) / f"top-warning-{name}-explain.json").write_text(
+                    json.dumps(plan, indent=2) + "\n"
+                )
+            assert plan[0]["Execution Time"] < 750
+
+
+@pytest.mark.parametrize(
+    ("price", "ls", "tp", "ls_min", "tp_max", "state"),
+    [
+        (1.99, 1, 0.7, 0.5, 1, "none"),
+        (2, 0.99, 0.71, 0.4, 1, "pump"),
+        (2, 1, 0.71, 0.5, 1, "half"),
+        (2, 1, 0.7, 0.6, 1, "half"),
+        (2, 1, 0.7, 0.5, 1, "lit"),
+        (2, 1, 0.7, None, 1, "pump"),
+        (2, None, 0.7, 0.5, 1, "pump"),
+        (None, None, None, 0.5, 1, "unknown"),
+    ],
+)
+def test_top_warning_thresholds(price, ls, tp, ls_min, tp_max, state):
+    from backend.opportunities.top_warning_live import evaluate
+
+    assert evaluate(price, ls, tp, 1, ls_min, tp_max) == state

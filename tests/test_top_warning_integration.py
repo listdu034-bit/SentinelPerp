@@ -10,7 +10,6 @@ import pytest
 
 from backend.opportunities import top_warning_job as job
 from backend.opportunities.top_warning import DAY, Candle
-from backend.opportunities.top_warning_read import read_top_warnings
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Disposable database required"
@@ -76,7 +75,7 @@ async def test_migration_retry_upsert_and_read(monkeypatch):
         monkeypatch.setattr(job, "PublicOKX", OKX)
         await job.run_daily(db, catalog, "https://invalid.test", now=NOW)
         assert await db.fetchval("SELECT count(*) FROM top_warning_days") == 4
-        assert (await read_top_warnings(db, NOW)).run.status == "partial"
+        assert await db.fetchval("SELECT status FROM top_warning_runs") == "partial"
         available = True
         retry = NOW + timedelta(minutes=30)
         await job.run_daily(db, catalog, "https://invalid.test", now=retry)
@@ -86,47 +85,12 @@ async def test_migration_retry_upsert_and_read(monkeypatch):
         assert calls == [True] * 4
         assert await db.fetchval("SELECT count(*) FROM top_warning_days") == 4
         assert await db.fetchval("SELECT count(*) FROM top_warning_runs") == 2
-        await db.executemany(
-            "INSERT INTO market_features_1m VALUES ($1,$2,$3)",
-            [
-                (BAR - DAY - timedelta(minutes=1), SOL, 1.5),
-                (BAR - DAY, SOL, 99),
-                (retry - 2 * DAY, SOL, 1.75),
-                (BAR + DAY - timedelta(minutes=1), SOL, 2.5),
-                (retry, SOL, 99),
-                (BAR + 5 * DAY, SOL, 3),
-            ],
+        rows = await db.fetch(
+            "SELECT symbol, red, first FROM top_warning_days WHERE bar_open=$1 "
+            "ORDER BY symbol",
+            BAR,
         )
-        payload = await read_top_warnings(db, retry)
-        assert payload.run.status == "ok"
-        assert payload.run.next_at == NOW + DAY
-        assert payload.bar_close == BAR + DAY
-        assert [(row.symbol, row.first, row.since) for row in payload.lit] == [
-            (SOL, False, 0.25)
-        ]
-        assert payload.lit[0].date == "2026-12-13"
-        assert [(row.symbol, row.retail.met, row.top.met) for row in payload.watch] == [
-            (WOO, False, True)
-        ]
-        [history] = payload.history
-        assert (history.change_1d, history.change_3d, history.change_7d) == (
-            -0.25,
-            0.25,
-            None,
-        )
-        await db.execute(
-            "DELETE FROM market_features_1m WHERE symbol=$1 AND time=$2",
-            SOL,
-            BAR + DAY - timedelta(minutes=1),
-        )
-        assert (await read_top_warnings(db, retry)).lit[0].since == -0.125
-        await db.execute(
-            "DELETE FROM market_features_1m WHERE symbol=$1 AND time=$2",
-            SOL,
-            retry - 2 * DAY,
-        )
-        assert (await read_top_warnings(db, retry)).lit[0].since is None
-        assert (await read_top_warnings(db, retry + DAY)).run.status == "stale"
+        assert [tuple(row) for row in rows] == [(SOL, True, False), (WOO, False, False)]
     finally:
         await db.execute("ROLLBACK")
         await db.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
