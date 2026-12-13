@@ -33,10 +33,9 @@ from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase import SCHEDULE as PHASE_SCHEDULE
 from backend.opportunities.phase_job import run_daily as run_phase
-from backend.opportunities.top_warning import SCHEDULE as TOP_WARNING_SCHEDULE
 from backend.opportunities.top_warning import from_ms
-from backend.opportunities.top_warning_job import LOCK as TOP_WARNING_LOCK
-from backend.opportunities.top_warning_job import run_daily as run_top_warning
+from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
+from backend.opportunities.top_warning_live import run as run_top_warning
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
@@ -124,6 +123,7 @@ class M2Runtime:
                         "pipeline_hours": 420213,
                         "movers": 420214,
                         "hourly": HOURLY_LOCK,
+                        "top_warning": TOP_WARNING_LOCK,
                         "opportunity_score": OPPORTUNITY_SCORE_LOCK,
                     }[name]
                     if not await db.fetchval(
@@ -756,27 +756,13 @@ class M2Runtime:
         }
 
     async def top_warning_tick(self):
-        if self.stopping:
-            return
-        task = asyncio.current_task()
-        self.running.add(task)
+        async def write(db):
+            await run_top_warning(db, datetime.now(timezone.utc))
+
         try:
-            # The session lock spans public reads without holding a transaction open.
-            async with self.pool.acquire() as db:
-                if not await db.fetchval(
-                    "SELECT pg_try_advisory_lock($1)", TOP_WARNING_LOCK
-                ):
-                    return
-                try:
-                    await run_top_warning(
-                        db, self._top_warning_catalog, self.settings.okx_rest_url
-                    )
-                finally:
-                    await db.fetchval("SELECT pg_advisory_unlock($1)", TOP_WARNING_LOCK)
+            await self._job("top_warning", write, with_connection=True)
         except Exception:
             log.exception("top_warning_tick failed")
-        finally:
-            self.running.discard(task)
 
     async def phase_tick(self):
         if self.stopping:
@@ -914,6 +900,7 @@ class M2Runtime:
             for identifier, callback, minutes, second in [
                 ("features", self.feature_tick, 1, 10),
                 ("movers", self.mover_tick, 1, 40),
+                ("top_warning", self.top_warning_tick, 1, 45),
                 ("integrity", self.integrity_tick, 15, 10),
             ]:
                 self.scheduler.add_job(
@@ -946,18 +933,6 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
-            for hour, minute in TOP_WARNING_SCHEDULE:
-                self.scheduler.add_job(
-                    self.top_warning_tick,
-                    "cron",
-                    hour=hour,
-                    minute=minute,
-                    second=0,
-                    id=f"top_warning_{hour}{minute:02d}",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=30,
-                )
             for hour, minute in PHASE_SCHEDULE:
                 self.scheduler.add_job(
                     self.phase_tick,

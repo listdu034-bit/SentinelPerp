@@ -250,7 +250,7 @@ async def lookback(
 
 @router.get("/top-warnings", response_model=TopWarnings)
 async def top_warnings(db: DB, redis=Depends(get_redis)):
-    key = "api:opportunity-model:top-warnings:v1"
+    key = "api:opportunity-model:top-warnings:v2"
     try:
         value = await redis.get(key)
         if value:
@@ -258,7 +258,7 @@ async def top_warnings(db: DB, redis=Depends(get_redis)):
     except (RedisError, TimeoutError, AttributeError, ValueError):
         pass
     payload = await read_top_warnings(db, datetime.now(timezone.utc))
-    await _ranking_put(redis, key, payload, 300)
+    await _ranking_put(redis, key, payload, 30)
     return payload
 
 

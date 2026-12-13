@@ -8,10 +8,11 @@ check so that rerun does not write.
 """
 
 from contextlib import asynccontextmanager
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 HOUR = timedelta(hours=1)
 HOURLY_LOCK = 420215
+TOP_POSITION_START = datetime(2026, 12, 13, 3, 1, tzinfo=timezone.utc)
 LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '2s'"
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
 # Value columns compared on conflict. hour, symbol, and computed_at are not.
@@ -33,6 +34,7 @@ VALUE_COLUMNS = (
     "liq_count",
     "account_ls_last",
     "top_account_ls_last",
+    "top_position_ls_last",
     "minutes",
     "final_minutes",
     "trade_minutes",
@@ -67,6 +69,8 @@ _EXPRESSIONS = (
     "FILTER (WHERE account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL))[1]",
     "(array_agg(top_account_ls_ratio ORDER BY time DESC) FILTER (WHERE "
     "top_account_ls_status = 'VALID' AND top_account_ls_ratio IS NOT NULL))[1]",
+    "(array_agg(top_position_ls_ratio ORDER BY time DESC) FILTER (WHERE "
+    "top_position_ls_status = 'VALID' AND top_position_ls_ratio IS NOT NULL))[1]",
     "count(*)::integer",
     "(count(*) FILTER (WHERE is_final IS TRUE))::integer",
     "(count(*) FILTER (WHERE trade_status IN ('VALID', 'ZERO')))::integer",
@@ -89,9 +93,22 @@ def _aggregate_sql():
     )
 
 
+def _value(left, right, name):
+    incoming = f"{right}.{name}"
+    if name == "top_position_ls_last":
+        # Before collection, an hourly rewrite may overlap the one-off seed.
+        return (
+            f"CASE WHEN {left}.hour + INTERVAL '1 hour' <= "
+            f"TIMESTAMPTZ '{TOP_POSITION_START.isoformat()}' "
+            f"THEN coalesce({incoming}, {left}.{name}) ELSE {incoming} END"
+        )
+    return incoming
+
+
 def _distinct(left, right):
     return "\n        OR ".join(
-        f"{left}.{name} IS DISTINCT FROM {right}.{name}" for name in VALUE_COLUMNS
+        f"{left}.{name} IS DISTINCT FROM {_value(left, right, name)}"
+        for name in VALUE_COLUMNS
     )
 
 
@@ -99,7 +116,8 @@ def _upsert_sql():
     columns = ", ".join(("hour", "symbol", *VALUE_COLUMNS, "computed_at"))
     selected = ", ".join(("hour", "symbol", *VALUE_COLUMNS, "now()"))
     assignments = ",\n        ".join(
-        f"{name} = EXCLUDED.{name}" for name in VALUE_COLUMNS
+        f"{name} = {_value('feature_hourly', 'EXCLUDED', name)}"
+        for name in VALUE_COLUMNS
     )
     return (
         "WITH agg AS (\n"

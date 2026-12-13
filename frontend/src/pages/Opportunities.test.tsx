@@ -350,20 +350,20 @@ it('shows the no-model and no-hour states', async () => {
 });
 
 const topWarnings = {
-  bar_close: '2026-12-11T16:00:00Z',
-  run: { status: 'stale', next_at: '2026-12-12T16:15:00Z' },
+  bar_close: '2026-12-12T03:16:45Z',
+  run: { status: 'stale', next_at: '2026-12-12T03:17:45Z' },
   lit: [{
-    symbol: 'SOL-USDT-SWAP', date: '2026-12-12', first: true, rise: 3.12,
+    symbol: 'SOL-USDT-SWAP', date: '2026-12-12', lit_at: '2026-12-12T03:16:00Z', first: true, rise: 3.12,
     ls_min: 0.32, ls: 1.07, ls_multiple: 3.3, tp_max: 1.34, tp: 0.91,
     tp_drop: 0.32, since: -0.084, close: 3,
   }],
   watch: [{
-    symbol: 'WOO-USDT-SWAP', date: '2026-12-12', rise: 1.5, close: 1,
+    symbol: 'WOO-USDT-SWAP', date: '2026-12-12', state: 'half', rise: 1.5, close: 1,
     retail: { current: 0.99, needed: 1, met: false },
     top: { current: 0.7, needed: 0.7, met: true },
   }],
   history: [{
-    symbol: 'LINK-USDT-SWAP', date: '2026-12-08', close: 1,
+    symbol: 'LINK-USDT-SWAP', date: '2026-12-08', lit_at: '2026-12-08T01:42:00Z', cleared_at: null, close: 1,
     change_1d: 0.04, change_3d: -0.08, change_7d: null,
   }],
 };
@@ -374,8 +374,8 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
   mock.onGet('/opportunity-model/top-warnings').reply(200, topWarnings);
   fireEvent.click(await screen.findByRole('radio', { name: '见顶红灯' }));
   expect(await screen.findByText('红灯 · 首次')).toBeTruthy();
-  const last = screen.getByText('· 最近一次 12-12 00:00');
-  const next = screen.getByText('· 下次 12-13 00:15');
+  const last = screen.getByText('· 最近一次 12-12 11:16');
+  const next = screen.getByText('· 下次 12-12 11:17');
   expect(last.tagName).toBe('SPAN');
   expect(next.tagName).toBe('SPAN');
   expect(last.nextElementSibling).toBe(next);
@@ -388,6 +388,7 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
   expect(screen.getByText('大户持仓比（金额）')).toBeTruthy();
   expect(screen.getByLabelText('达标')).toBeTruthy();
   expect(screen.getByText('未到')).toBeTruthy();
+  expect(screen.getByText('半亮')).toBeTruthy();
   expect(screen.queryAllByRole('table')).toHaveLength(width === 390 ? 0 : 2);
 
   if (width === 390) {
@@ -396,15 +397,15 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
     expect(watchCoin.closest('header')?.querySelector('strong a')).toBe(watchCoin);
     const historyTitle = historyCoin.closest('header');
     expect(historyTitle?.querySelector('strong a')).toBe(historyCoin);
-    expect(historyTitle?.querySelector('time')?.textContent).toBe('2026-12-08');
+    expect(historyTitle?.querySelector('time')?.textContent).toBe('12-08 09:42');
     expect(screen.queryByText('币', { exact: true })).toBeNull();
-    expect(screen.queryByText('日期', { exact: true })).toBeNull();
+    expect(screen.queryByText('亮灯时间', { exact: true })).toBeNull();
   } else {
     for (const table of screen.getAllByRole('table')) {
       const columns = within(table).getAllByRole('columnheader');
       const cells = within(table).getAllByRole('cell');
       columns.forEach((column, index) => {
-        const numeric = !['币', '日期'].includes(column.textContent ?? '');
+        const numeric = !['币', '亮灯时间'].includes(column.textContent ?? '');
         expect(column.classList.contains('tw-num')).toBe(numeric);
         expect(cells[index].classList.contains('tw-num')).toBe(numeric);
       });
@@ -421,7 +422,7 @@ it('shows an error, retries, and renders the empty warning states', async () => 
   expect(screen.getByRole('status').textContent).toContain('读取见顶红灯');
   expect(await screen.findByRole('alert')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
-  expect(await screen.findByText('最近 3 天没有红灯')).toBeTruthy();
+  expect(await screen.findByText('当前没有红灯')).toBeTruthy();
   expect(screen.getByText('现在没有处于拉升中的币')).toBeTruthy();
   expect(mock.history.get.every(call => call.url === '/opportunity-model/top-warnings')).toBe(true);
 });

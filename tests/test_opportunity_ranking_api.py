@@ -506,7 +506,7 @@ def test_lookback_defaults_to_latest_minus_24h_and_keeps_pending():
     assert calls[0][2] == "up"
 
 
-def test_top_warnings_auth_and_five_minute_cache(monkeypatch):
+def test_top_warnings_auth_and_live_cache(monkeypatch):
     from unittest.mock import AsyncMock
 
     from backend.api.routes import opportunity_model
@@ -533,4 +533,4 @@ def test_top_warnings_auth_and_five_minute_cache(monkeypatch):
         assert response.status_code == 200
         assert response.json() == payload.model_dump(mode="json")
     read.assert_awaited_once()
-    assert redis.sets == [("api:opportunity-model:top-warnings:v1", 300)]
+    assert redis.sets == [("api:opportunity-model:top-warnings:v2", 30)]

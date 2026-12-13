@@ -288,21 +288,21 @@ const libraryCases = ['BLUR', 'AZTEC', 'DOGE'].map((name, index) => ({
     rise_minutes: 2030, fall_minutes: 1750,
   },
 }));
-const topWarningDay = { symbol: 'WOO-USDT-SWAP', date: '2026-12-12', close: 0.0829 };
+const topWarningDay = { symbol: 'WOO-USDT-SWAP', date: '2026-12-12', lit_at: '2026-12-12T03:16:00Z', close: 0.0829 };
 const topWarningBody = {
-  bar_open: '2026-12-10T16:00:00Z', bar_close: '2026-12-11T16:00:00Z',
-  run: { status: 'ok', finished_at: '2026-12-11T16:18:00Z', next_at: '2026-12-12T16:15:00Z' },
+  bar_open: null, bar_close: '2026-12-12T03:16:45Z',
+  run: { status: 'ok', finished_at: '2026-12-12T03:16:45Z', next_at: '2026-12-12T03:17:45Z' },
   lit: [
     { ...topWarningDay, first: true, rise: 3.12, ls_min: 0.32, ls: 1.07, ls_multiple: 3.3, tp_max: 1.34, tp: 0.91, tp_drop: 0.32, since: -0.084 },
-    { ...topWarningDay, symbol: 'LAB-USDT-SWAP', date: '2026-12-11', first: false, rise: 1.88, ls_min: 0.44, ls: 1.12, ls_multiple: 2.5, tp_max: 1.5, tp: 1.01, tp_drop: 0.327, since: 0.065 },
+    { ...topWarningDay, symbol: 'LAB-USDT-SWAP', date: '2026-12-11', lit_at: '2026-12-11T04:35:00Z', first: false, rise: 1.88, ls_min: 0.44, ls: 1.12, ls_multiple: 2.5, tp_max: 1.5, tp: 1.01, tp_drop: 0.327, since: 0.065 },
   ],
   watch: [
-    { ...topWarningDay, symbol: 'SOL-USDT-SWAP', rise: 1.52, retail: { current: 0.97, needed: 1, met: false }, top: { current: 0.62, needed: 0.7, met: true } },
-    { ...topWarningDay, symbol: 'LINK-USDT-SWAP', rise: 1.01, retail: { current: 1.2, needed: 1.08, met: true }, top: { current: 0.85, needed: 0.71, met: false } },
+    { ...topWarningDay, symbol: 'SOL-USDT-SWAP', state: 'half', rise: 1.52, retail: { current: 0.97, needed: 1, met: false }, top: { current: 0.62, needed: 0.7, met: true } },
+    { ...topWarningDay, symbol: 'LINK-USDT-SWAP', state: 'half', rise: 1.01, retail: { current: 1.2, needed: 1.08, met: true }, top: { current: 0.85, needed: 0.71, met: false } },
   ],
   history: [
     { ...topWarningDay, change_1d: null, change_3d: null, change_7d: null },
-    { ...topWarningDay, symbol: 'LAB-USDT-SWAP', date: '2026-12-02', change_1d: 0.19, change_3d: -0.21, change_7d: -0.38 },
+    { ...topWarningDay, symbol: 'LAB-USDT-SWAP', date: '2026-12-02', lit_at: '2026-12-02T08:42:00Z', change_1d: 0.19, change_3d: -0.21, change_7d: -0.38 },
   ],
 };
 
@@ -1397,7 +1397,7 @@ try {
 
 
           await page.clock.setFixedTime(new Date(profile.now));
-          for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '最近 3 天没有红灯']]) {
+          for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '当前没有红灯']]) {
             evidence.stage = `opportunities-${scenario}`;
             await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });
             await page.getByText(ready, { exact: true }).waitFor();
