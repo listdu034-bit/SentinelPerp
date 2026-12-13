@@ -206,7 +206,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
             assert (
                 await c.get(cycles_path, params={"status": "open", "doubled": "true"})
             ).json() == payload
-            assert set(cache.ttls.values()) == {600}
+            assert set(cache.ttls.values()) == {60}
     finally:
         await db.execute(f'DROP SCHEMA "{schema}" CASCADE')
         await db.close()
