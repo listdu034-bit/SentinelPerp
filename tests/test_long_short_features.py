@@ -16,6 +16,9 @@ FIELDS = {
     "top_account_ls_status",
     "account_ls_time",
     "top_account_ls_time",
+    "top_position_ls_ratio",
+    "top_position_ls_status",
+    "top_position_ls_time",
 }
 
 
@@ -39,7 +42,11 @@ def sources():
 
 @pytest.mark.parametrize(
     "metric,prefix",
-    [("all_accounts", "account_ls"), ("top_accounts", "top_account_ls")],
+    [
+        ("all_accounts", "account_ls"),
+        ("top_accounts", "top_account_ls"),
+        ("top_positions", "top_position_ls"),
+    ],
 )
 @pytest.mark.parametrize("age,status", [(600, "VALID"), (601, "STALE")])
 def test_freshness_boundaries_and_independent_metrics(metric, prefix, age, status):
@@ -61,9 +68,20 @@ def test_missing_and_old_schema_api_defaults():
     result = calculate_features("BTC-USDT-SWAP", M, sources(), 1)
     assert result.account_ls_status == result.top_account_ls_status == "MISSING"
     assert result.account_ls_time is result.top_account_ls_time is None
+    assert result.top_position_ls_status == "MISSING"
+    assert result.top_position_ls_ratio is result.top_position_ls_time is None
     old = result.model_dump(exclude=FIELDS)
     historical = MarketFeature1Min(**old)
     assert all(getattr(historical, f) is None for f in FIELDS)
+
+
+def test_position_ratio_is_not_collected_in_candles_only_mode():
+    data = sources()
+    data["candles_only"] = True
+    data["long_short"] = {"top_positions": dict(time=M, ratio="1.25")}
+    result = calculate_features("BTC-USDT-SWAP", M, data, 1)
+    assert result.top_position_ls_status == "NOT_COLLECTED"
+    assert result.top_position_ls_ratio is result.top_position_ls_time is None
 
 
 def test_delayed_observation_invalidation_range_and_normal_noop():

@@ -17,7 +17,7 @@ CASE WHEN EXISTS(SELECT 1 FROM collection_modes cm WHERE cm.symbol=f.symbol
  AND cm.valid_from<=f.time AND (cm.valid_to IS NULL OR f.time<cm.valid_to))
  THEN 'NOT_COLLECTED' ELSE trade_status END AS trade_status,liq_status,
        book_status,oi_status,funding_status,basis_status,
-       account_ls_status,top_account_ls_status
+       account_ls_status,top_account_ls_status,top_position_ls_status
 FROM market_features_1m f
 WHERE symbol=$1 AND time>$2 AND time<=$3 ORDER BY time
 """
@@ -31,7 +31,15 @@ SOURCES = {
     "liq": {"OBSERVED", "NONE_OBSERVED"},
     **{
         s: {"VALID"}
-        for s in ("book", "oi", "funding", "basis", "account_ls", "top_account_ls")
+        for s in (
+            "book",
+            "oi",
+            "funding",
+            "basis",
+            "account_ls",
+            "top_account_ls",
+            "top_position_ls",
+        )
     },
 }
 

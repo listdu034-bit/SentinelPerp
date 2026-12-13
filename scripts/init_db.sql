@@ -313,7 +313,7 @@ SET LOCAL lock_timeout = '2s';
 CREATE TABLE IF NOT EXISTS long_short_ratios (
     time TIMESTAMPTZ NOT NULL,
     symbol TEXT NOT NULL,
-    metric TEXT NOT NULL CHECK (metric IN ('all_accounts','top_accounts')),
+    metric TEXT NOT NULL CHECK (metric IN ('all_accounts','top_accounts','top_positions')),
     period TEXT NOT NULL CHECK (period='5m'),
     ratio NUMERIC NOT NULL CHECK (ratio > 0 AND ratio NOT IN ('NaN'::numeric,'Infinity'::numeric)),
     receipt_timestamp TIMESTAMPTZ NOT NULL,
@@ -334,7 +334,10 @@ ALTER TABLE IF EXISTS market_features_1m
     ADD COLUMN IF NOT EXISTS account_ls_status TEXT,
     ADD COLUMN IF NOT EXISTS top_account_ls_status TEXT,
     ADD COLUMN IF NOT EXISTS account_ls_time TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS top_account_ls_time TIMESTAMPTZ;
+    ADD COLUMN IF NOT EXISTS top_account_ls_time TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS top_position_ls_ratio DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS top_position_ls_status TEXT,
+    ADD COLUMN IF NOT EXISTS top_position_ls_time TIMESTAMPTZ;
 COMMIT;
 -- Additive migration; run before enabling the collector. No existing table rewrite.
 BEGIN;

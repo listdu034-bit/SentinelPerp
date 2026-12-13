@@ -39,7 +39,7 @@ export function SourcePanel({data,phone}:{data:PipelineStatus;phone:boolean}){
           })}</div>
         </div>;
       })}
-      {phone&&<button className="sg-button st-expand" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{expanded?'收起其余来源':'展开其余 5 个来源'}</button>}
+      {phone&&<button className="sg-button st-expand" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{expanded?'收起其余来源':`展开其余 ${pipelineSources.length-4} 个来源`}</button>}
     </>}
   </StatusPanel>;
 }

@@ -89,6 +89,9 @@ async def test_valid_sets_null_statuses_and_exact_60_minute_grid():
     assert all(n == 1 for n in values["minutes"][-1].non_valid.values())
     assert values["sources"]["trade"] == {"VALID": 1, "ZERO": 1, "NULL": 1}
     assert values["sources"]["liq"] == {"OBSERVED": 1, "NONE_OBSERVED": 1, "NULL": 1}
+    assert values["sources"]["tps"] == {"VALID": 2, "NULL": 1}
+    assert values["minutes"][-1].non_valid["tps"] == 1
+    assert "('tps',top_position_ls_status)" in pipeline.WINDOW_SQL.replace(" ", "")
     assert "coalesce(status,'NULL')" in pipeline.WINDOW_SQL
     assert "CROSS JOIN LATERAL" in pipeline.WINDOW_SQL
     assert pipeline.WINDOW_SQL.count("FROM market_features_1m") == 1

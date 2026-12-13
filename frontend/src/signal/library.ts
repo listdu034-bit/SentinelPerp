@@ -9,6 +9,7 @@ export const emptyPoints: Points = { bottom_at: null, top_at: null, end_bottom_a
 export const sourceNames: Record<string, string> = {
   trade_status: '成交', book_status: '盘口', oi_status: '持仓', funding_status: '资金费率',
   liq_status: '清算', account_ls_status: '散户多空比（人数）', top_account_ls_status: '大户多空比（人数）',
+  top_position_ls_status: '大户持仓比（金额）',
   cvd_status: 'CVD', basis_status: '基差', obi_10bps_status: '近档盘口',
 };
 export const healthy = new Set(['VALID', 'ZERO', 'OBSERVED', 'NONE_OBSERVED', 'NOT_COLLECTED', 'INCOMPLETE_DAY']);

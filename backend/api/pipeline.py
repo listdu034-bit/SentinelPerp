@@ -36,6 +36,7 @@ SOURCES = {
     "liq": ("liq_status", {"OBSERVED", "NONE_OBSERVED"}),
     "als": ("account_ls_status", {"VALID"}),
     "tls": ("top_account_ls_status", {"VALID"}),
+    "tps": ("top_position_ls_status", {"VALID"}),
 }
 RECENT_SQL = """
 SELECT max(time) AS latest_minute,

@@ -1,7 +1,8 @@
-"""One independent, bounded owner for OKX account counts (not position value)."""
+"""Bounded collector for OKX account and top-trader position ratios."""
 
 import asyncio
-from collections import Counter
+from collections import Counter, deque
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from math import ceil
 from time import monotonic, time
@@ -18,7 +19,7 @@ log = structlog.get_logger(__name__)
 PERIOD_SECONDS = 300
 FIRST_LIMIT = 12  # One hour on an empty installation.
 MAX_LIMIT = 100  # Official per-request cap; ~8h20m of five-minute samples.
-REQUEST_INTERVAL = 0.21  # ~4.76/s globally; each instrument only has two calls/round.
+REQUEST_INTERVAL = 0.21  # ~4.76/s globally.
 CONCURRENCY = 4
 # Probe first publication at ts+8..40s (2026-11-07); allow extra margin.
 POLL_OFFSET_SECONDS = 60
@@ -26,27 +27,54 @@ LATE_START_TOLERANCE_SECONDS = 5  # Ignore normal wake-up jitter.
 CATCHUP_DELAY_SECONDS = 90
 CATCHUP_STOP_MARGIN_SECONDS = 20
 BASE_PATH = "/api/v5/rubik/stat/contracts/long-short-account-ratio-contract"
-ENDPOINTS = {"all_accounts": BASE_PATH, "top_accounts": BASE_PATH + "-top-trader"}
+ENDPOINTS = {
+    "all_accounts": BASE_PATH,
+    "top_accounts": BASE_PATH + "-top-trader",
+    "top_positions": (
+        "/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader"
+    ),
+}
+
+_request_symbol = ContextVar("long_short_request_symbol", default=None)
 
 
 class LongShortPacer:
     """Anchor at the HTTP caller, with no task-hop grants or catch-up credits.
 
-    OKX documents 5/2s per IP + Instrument ID. Both metrics share this pacer;
-    at most four calls/instrument/round (two main, two catch-up) stay below
-    five even if the end of the main pass meets the start of catch-up.
+    OKX allows 5 requests per 2s per IP + instrument. Each round has at most
+    three main and three catch-up calls per instrument. Metric-major ordering
+    spaces main requests and full catch-up requests about 60s apart with 289
+    symbols, outside the same 2s window. The per-instrument limit also covers
+    sparse retries, small universes and late rounds.
     """
 
     def __init__(self):
         self.lock = asyncio.Lock()
         self.next_request = 0.0
+        self.recent_requests = deque()
         self.counts = Counter(requests=0, failures=0, rate_limits=0)
 
     async def acquire(self, priority=0):
         async with self.lock:
-            while self.next_request > monotonic():
-                await asyncio.sleep(self.next_request - monotonic())
-            self.next_request = monotonic() + REQUEST_INTERVAL
+            symbol = _request_symbol.get()
+            while True:
+                now = monotonic()
+                while self.recent_requests and self.recent_requests[0][0] + 2 <= now:
+                    self.recent_requests.popleft()
+                matching = [
+                    stamp
+                    for stamp, instrument in self.recent_requests
+                    if instrument == symbol
+                ]
+                due = self.next_request
+                if len(matching) >= 5:
+                    due = max(due, matching[0] + 2)
+                if due <= now:
+                    break
+                await asyncio.sleep(due - now)
+            if symbol is not None:
+                self.recent_requests.append((now, symbol))
+            self.next_request = now + REQUEST_INTERVAL
             self.counts["requests"] += 1
 
     def backoff(self, seconds=2):
@@ -282,6 +310,7 @@ class LongShortCollector:
                 self.counts["requests"] += 1
                 if catchup:
                     self.counts["catchup_requests"] += 1
+                token = _request_symbol.set(symbol)
                 try:
                     data = await self.rest.get(
                         ENDPOINTS[metric]
@@ -311,6 +340,8 @@ class LongShortCollector:
                     ):
                         missing.add((symbol, metric))
                     return  # Never retry 429/50011, or retry a catch-up attempt.
+                finally:
+                    _request_symbol.reset(token)
                 rows, reasons = parse_rows(
                     data, symbol, metric, datetime.now(timezone.utc)
                 )
@@ -342,7 +373,7 @@ class LongShortCollector:
                     for _ in range(min(CONCURRENCY, work.qsize())):
                         tasks.create_task(worker())
 
-            pairs = [(symbol, metric) for symbol in symbols for metric in ENDPOINTS]
+            pairs = [(symbol, metric) for metric in ENDPOINTS for symbol in symbols]
             events = []
             await fetch_pass(pairs, events)
             # Commit the main pass immediately; catch-up uses the same batched path.
@@ -355,9 +386,7 @@ class LongShortCollector:
                     # Cancellation prevents a pacer waiter sending after the cutoff.
                     async with asyncio.timeout(stop - monotonic()):
                         await asyncio.sleep(max(0, catchup_at - monotonic()))
-                        catchup_pairs = list(
-                            dict.fromkeys(pair for pair in pairs if pair in missing)
-                        )
+                        catchup_pairs = [pair for pair in pairs if pair in missing]
                         await fetch_pass(catchup_pairs, events, catchup=True)
                 except TimeoutError:
                     pass  # Remaining pairs carry into catchup_still_missing.

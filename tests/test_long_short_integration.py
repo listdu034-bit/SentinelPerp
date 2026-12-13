@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-async def test_migration_both_metrics_conflict_and_restart_recovery():
+async def test_migration_all_metrics_conflict_and_restart_recovery():
     db = TimescaleClient(
         Settings(
             _env_file=None,
@@ -63,19 +63,19 @@ async def test_migration_both_metrics_conflict_and_restart_recovery():
         )
         owner = LongShortCollector(db, rest, lambda: {symbol})
         await owner.round()
-        assert owner.status()["rows"] == 14
+        assert owner.status()["rows"] == 21
         # Same owner suppresses equal values without another INSERT.
         await owner.round()
-        assert owner.status()["rows"] == 14 and owner.status()["duplicates"] == 14
+        assert owner.status()["rows"] == 21 and owner.status()["duplicates"] == 21
         rest.get.side_effect = lambda path: [[str(int(stamp.timestamp() * 1000)), "9"]]
         await owner.round()
-        assert owner.status()["rows"] == 16
+        assert owner.status()["rows"] == 24
         # A return to the prior value is another observation, not a duplicate.
         rest.get.side_effect = lambda path: [
             [str(int(stamp.timestamp() * 1000)), "1.1234567890123456789"]
         ]
         await owner.round()
-        assert owner.status()["rows"] == 18
+        assert owner.status()["rows"] == 27
         versions = await db.pool.fetch(
             "SELECT ratio,receipt_timestamp FROM long_short_ratios "
             "WHERE symbol=$1 AND time=$2 AND metric='all_accounts' "
@@ -106,14 +106,23 @@ async def test_migration_both_metrics_conflict_and_restart_recovery():
         # Restart does not load ratios: equal points with a fresh receipt are kept.
         restarted = LongShortCollector(db, rest, lambda: {symbol})
         await restarted.round()
-        assert restarted.status()["rows"] == 2 and not restarted.status()["duplicates"]
+        assert restarted.status()["rows"] == 3 and not restarted.status()["duplicates"]
         assert (
             await db.pool.fetchval(
                 "SELECT count(*) FROM long_short_ratios WHERE symbol=$1 AND time=$2",
                 symbol,
                 stamp,
             )
-            == 8
+            == 12
+        )
+        assert (
+            await db.pool.fetchval(
+                "SELECT count(*) FROM long_short_ratios WHERE symbol=$1 "
+                "AND time=$2 AND metric='top_positions'",
+                symbol,
+                stamp,
+            )
+            == 4
         )
         assert all("limit=" in c for c in calls)
         assert (
@@ -128,7 +137,7 @@ async def test_migration_both_metrics_conflict_and_restart_recovery():
                 symbol,
                 old,
             )
-            == 2
+            == 3
         )
     finally:
         await db.pool.execute("DELETE FROM long_short_ratios WHERE symbol=$1", symbol)

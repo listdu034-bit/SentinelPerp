@@ -32,7 +32,7 @@ export interface ExplanationRow {
 }
 export const ruleNames: Record<string, string> = { quadrant: '价格 × 持仓 四象限', crowded_longs: '多头拥挤', flow_divergence: '主动买卖背离' };
 export const quadrantNames: Record<string, string> = { 'P+O+': '新多入场', 'P+O-': '空头回补', 'P-O+': '新空入场', 'P-O-': '多头离场', neutral: '中性' };
-export const sourceNames: Record<string, string> = { trade: '成交', liq: '清算', book: '盘口', oi: '持仓', funding: '资金费率', basis: '基差', account_ls: '散户多空比（人数）', top_account_ls: '大户多空比（人数）' };
+export const sourceNames: Record<string, string> = { trade: '成交', liq: '清算', book: '盘口', oi: '持仓', funding: '资金费率', basis: '基差', account_ls: '散户多空比（人数）', top_account_ls: '大户多空比（人数）', top_position_ls: '大户持仓比（金额）' };
 export const reason = (status: string | null) => status === 'NOT_COLLECTED' ? '未采集（参考币不采集成交）' : status === 'INSUFFICIENT_HISTORY' ? '历史不足' : status === 'ZERO' ? '无成交' : status === null || status === 'NULL' ? '未评估' : status.startsWith('ENDPOINT_') ? status.slice(9) : status;
 export const signed = (value: number) => `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(2)}%`;
 export function usd(value: number) {

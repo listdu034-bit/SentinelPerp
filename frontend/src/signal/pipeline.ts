@@ -8,6 +8,7 @@ export const pipelineSources = [
   {key:'liq',name:'清算',column:'liq_status',valid:['OBSERVED','NONE_OBSERVED']},
   {key:'als',name:'散户多空比（人数）',column:'account_ls_status',valid:['VALID']},
   {key:'tls',name:'大户多空比（人数）',column:'top_account_ls_status',valid:['VALID']},
+  {key:'tps',name:'大户持仓比（金额）',column:'top_position_ls_status',valid:['VALID']},
 ] as const;
 export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','NOT_COLLECTED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
 export type SourceKey=typeof pipelineSources[number]['key'];
@@ -117,7 +118,7 @@ export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level
     if(stream!=='liquidation'&&finiteNumber(stamp)&&(Date.parse(data.time)/1000-stamp)>120)warn.push(`${stream} 数据流超过 120 秒未更新`);
   }
   if(data.degraded)warn.push('部分统计超时');
-  return {level:bad.length?'bad':warn.length?'warn':'ok',reasons:[...bad,...warn].length?[...bad,...warn]:['最近 60 分钟 9 个来源全部有效 · 行数齐全']};
+  return {level:bad.length?'bad':warn.length?'warn':'ok',reasons:[...bad,...warn].length?[...bad,...warn]:[`最近 60 分钟 ${pipelineSources.length} 个来源全部有效 · 行数齐全`]};
 }
 
 export function storageRowCount(value:number|null|undefined) {
