@@ -533,4 +533,4 @@ def test_top_warnings_auth_and_live_cache(monkeypatch):
         assert response.status_code == 200
         assert response.json() == payload.model_dump(mode="json")
     read.assert_awaited_once()
-    assert redis.sets == [("api:opportunity-model:top-warnings:v2", 30)]
+    assert redis.sets == [("api:opportunity-model:top-warnings:v3", 30)]

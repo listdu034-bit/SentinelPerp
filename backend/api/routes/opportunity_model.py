@@ -250,7 +250,7 @@ async def lookback(
 
 @router.get("/top-warnings", response_model=TopWarnings)
 async def top_warnings(db: DB, redis=Depends(get_redis)):
-    key = "api:opportunity-model:top-warnings:v2"
+    key = "api:opportunity-model:top-warnings:v3"
     try:
         value = await redis.get(key)
         if value:

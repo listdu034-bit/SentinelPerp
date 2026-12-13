@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from backend.opportunities.top_warning import (
     HISTORY_DAYS,
@@ -75,8 +75,10 @@ class Condition(BaseModel):
 
 class Watch(DayRow):
     state: str = "pump"
-    ls_min: float | None = Field(default=None, exclude=True)
-    tp_max: float | None = Field(default=None, exclude=True)
+    ls: float | None = None
+    tp: float | None = None
+    ls_min: float | None = None
+    tp_max: float | None = None
     rise: float
     retail: Condition
     top: Condition
@@ -118,6 +120,8 @@ def watch_row(row, rise):
     return Watch(
         **day_row(row, row["minute_at"]),
         state=row["state"],
+        ls=ls,
+        tp=tp,
         ls_min=ls_min,
         tp_max=tp_max,
         rise=rise,

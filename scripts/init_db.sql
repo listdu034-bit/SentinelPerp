@@ -1017,3 +1017,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_top_warning_events_open
     ON top_warning_events (symbol) WHERE cleared_at IS NULL;
 
 COMMIT;
+
+-- Fresh installs create library_case_minutes from market_features_1m.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+
+ALTER TABLE IF EXISTS library_case_minutes
+    ADD COLUMN IF NOT EXISTS top_position_ls_ratio DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS top_position_ls_status TEXT,
+    ADD COLUMN IF NOT EXISTS top_position_ls_time TIMESTAMPTZ;
+COMMIT;

@@ -227,6 +227,31 @@ async def test_stored_schema_parity_and_migration_roundtrip(db):
         assert {name: stored.get(name) for name in source} == source
         assert stored["case_id"] == "uuid"
 
+    # Simulate an existing library snapshot table from before the ratio deploy.
+    ratio_columns = {
+        "top_position_ls_ratio": "double precision",
+        "top_position_ls_status": "text",
+        "top_position_ls_time": "timestamp with time zone",
+    }
+    await db.execute((SCRIPTS / "rollback_case_minutes_top_position.sql").read_text())
+    assert ratio_columns.keys().isdisjoint(await shape("library_case_minutes"))
+    migration = (SCRIPTS / "migrate_case_minutes_top_position.sql").read_text()
+    await db.execute(migration)
+    await db.execute(migration)
+    source = await shape("market_features_1m")
+    stored = await shape("library_case_minutes")
+    assert {name: stored.get(name) for name in source} == source
+    assert {name: stored[name] for name in ratio_columns} == ratio_columns
+    assert (
+        await db.fetchval(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_schema=current_schema() AND table_name='library_case_minutes' "
+            "AND column_name=ANY($1::text[]) AND is_nullable='YES'",
+            list(ratio_columns),
+        )
+        == 3
+    )
+
     # Digests, analyses, and mover_events.case_id all reference library_cases.
     # Drop that dependency before the library. The column rollback is not
     # idempotent once the tables are gone, so it runs once; the drops run twice.
