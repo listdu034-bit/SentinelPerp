@@ -571,7 +571,7 @@ async def test_backfill_start_and_end_limit_the_write():
         assert _hours(found) == [(datetime(2026, 11, 6, 1, tzinfo=UTC), 2)]
 
 
-async def test_top_position_seed_pages_by_open_hour_and_only_updates_nulls():
+async def test_top_position_seed_pages_by_open_hour_and_only_updates_nulls(caplog):
     from backend.opportunities import seed_top_position as seed
 
     cutoff = datetime(2026, 12, 13, 3, tzinfo=UTC)
@@ -597,7 +597,8 @@ async def test_top_position_seed_pages_by_open_hour_and_only_updates_nulls():
                     (last, None),
                     (cutoff, None),
                 )
-            ],
+            ]
+            + [(early, "DELISTED-USDT-SWAP", None, cutoff)],
         )
 
         class OKX:
@@ -607,6 +608,8 @@ async def test_top_position_seed_pages_by_open_hour_and_only_updates_nulls():
 
             async def get(self, path, *, instId, period, limit, end):
                 assert path == seed.PATH
+                if instId == "DELISTED-USDT-SWAP":
+                    raise ValueError("OKX code 51001")
                 assert (instId, period, limit) == (SOL, "1H", "100")
                 self.cursors.append(int(end))
                 if len(self.cursors) == 1:
@@ -622,21 +625,27 @@ async def test_top_position_seed_pages_by_open_hour_and_only_updates_nulls():
                 ]
 
         dry = OKX()
-        assert await seed.seed(db, dry, cutoff, 12) == (2, 0)
+        assert await seed.seed(db, dry, cutoff, 12) == seed.SeedResult(1, 1, 2, 0)
         assert dry.cursors == [
             int(cutoff.timestamp() * 1000),
             int((cutoff - 100 * hour).timestamp() * 1000) - 1,
         ]
         assert (
             await db.fetchval(
-                "SELECT top_position_ls_last FROM feature_hourly WHERE hour=$1", early
+                "SELECT top_position_ls_last FROM feature_hourly "
+                "WHERE hour=$1 AND symbol=$2",
+                early,
+                SOL,
             )
             is None
         )
-        assert await seed.seed(db, OKX(race=True), cutoff, 12, apply=True) == (2, 1)
+        assert await seed.seed(
+            db, OKX(race=True), cutoff, 12, apply=True
+        ) == seed.SeedResult(1, 1, 2, 1)
         rows = await db.fetch(
             "SELECT hour, top_position_ls_last, close, computed_at "
-            "FROM feature_hourly ORDER BY hour"
+            "FROM feature_hourly WHERE symbol=$1 ORDER BY hour",
+            SOL,
         )
         assert [tuple(row) for row in rows] == [
             (early, 2.5, 11, cutoff),
@@ -644,6 +653,14 @@ async def test_top_position_seed_pages_by_open_hour_and_only_updates_nulls():
             (last, 9, 11, cutoff),
             (cutoff, None, 11, cutoff),
         ]
+        assert "DELISTED-USDT-SWAP: ValueError: OKX code 51001" in caplog.text
+        assert (
+            await db.fetchval(
+                "SELECT top_position_ls_last FROM feature_hourly WHERE symbol=$1",
+                "DELISTED-USDT-SWAP",
+            )
+            is None
+        )
         await insert(db, [minute(last, price_close=12)])
         await upsert_hours(db, last, cutoff)
         assert (
@@ -720,6 +737,13 @@ async def test_live_top_warning_postgres_and_events():
         assert [(r.symbol, r.state, r.top.needed) for r in payload.watch] == [
             (ETH, "pump", None)
         ]
+        watch = payload.model_dump(mode="json")["watch"][0]
+        assert {key: watch[key] for key in ("ls", "tp", "ls_min", "tp_max")} == {
+            "ls": 1,
+            "tp": 0.7,
+            "ls_min": 0.5,
+            "tp_max": None,
+        }
         assert payload.history[0].lit_at == base
         assert payload.run.next_at == now + minute_delta
 

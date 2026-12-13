@@ -16,7 +16,7 @@ from httpx import ASGITransport, AsyncClient
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import CACHE_KEY
-from backend.api.routes import desk
+from backend.api.routes import desk, opportunity_model
 from backend.api.schemas import PipelineStatusResponse
 from backend.opportunities.phase_read import LIVE_MINUTE_SQL
 from backend.opportunities.top_warning import latest_bar
@@ -148,7 +148,7 @@ async def seed_market_signals(db):
         """
         INSERT INTO top_warning_live
           (symbol, state, price, low30, ls, ls_min, tp, tp_max, minute_at, updated_at)
-        VALUES ($1, 'half', 24, 9, 1, 0.5, 0.8, 1.1, $2, $2)
+        VALUES ($1, 'pump', 24, 9, 0.327, 0.226, 1.427, 1.5, $2, $2)
         """,
         SYMBOL,
         NOW,
@@ -267,7 +267,7 @@ async def test_desk_queries(monkeypatch):
         data = await desk.read_desk(db, cache, NOW)
         assert data.header.contracts == 290
         assert data.watch[0].multiple == pytest.approx(24 / 9)
-        assert data.watch[0].ls_min == 0.5
+        assert data.watch[0].ls_min == 0.226
         assert data.up[0].symbol == "DESKFIXTURE1-USDT-SWAP"
         assert data.watch[0].phase.phase == "rally"
         assert data.up[0].phase.phase == "range"
@@ -286,14 +286,32 @@ async def test_desk_queries(monkeypatch):
                 return NOW
 
         monkeypatch.setattr(desk, "datetime", FixedTime)
+        monkeypatch.setattr(opportunity_model, "datetime", FixedTime)
         app = FastAPI()
         app.include_router(desk.router, prefix="/api")
+        app.include_router(opportunity_model.router, prefix="/api")
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[get_redis] = lambda: cache
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             response = await client.get("/api/desk")
+            warnings = await client.get("/api/opportunity-model/top-warnings")
+            assert warnings.status_code == 200
+            [watch] = warnings.json()["watch"]
+            assert watch["state"] == "pump"
+            assert {key: watch[key] for key in ("ls", "tp", "ls_min", "tp_max")} == {
+                "ls": 0.327,
+                "tp": 1.427,
+                "ls_min": 0.226,
+                "tp_max": 1.5,
+            }
+            assert watch["retail"] == {"current": 0.327, "needed": 1.0, "met": False}
+            assert watch["top"] == {
+                "current": 1.427,
+                "needed": pytest.approx(1.05),
+                "met": False,
+            }
         assert response.status_code == 200
         assert response.json()["watch"][0]["phase"]["live"] == {
             "phase": "ended",
