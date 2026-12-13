@@ -19,7 +19,6 @@ from backend.api.pipeline import CACHE_KEY
 from backend.api.routes import desk, opportunity_model
 from backend.api.schemas import PipelineStatusResponse
 from backend.opportunities.phase_read import LIVE_MINUTE_SQL
-from backend.opportunities.top_warning import latest_bar
 
 START = datetime(2026, 12, 13, 2, tzinfo=timezone.utc)
 NOW = START + timedelta(hours=3)
@@ -97,7 +96,7 @@ def test_desk_http(monkeypatch):
         assert response.json()["bar"] == "4H"
         assert response.json()["buckets"] == []
         assert cache.ttls == {
-            "api:desk:v5": 30,
+            "api:desk:v6": 30,
             "api:desk:chart:v3:UNKNOWN-USDT-SWAP:4H": 60,
         }
 
@@ -143,7 +142,7 @@ async def seed_features(db):
 
 
 async def seed_market_signals(db):
-    bar = latest_bar(NOW)
+    bar = NOW - timedelta(hours=1)
     await db.execute(
         """
         INSERT INTO top_warning_live
@@ -155,8 +154,8 @@ async def seed_market_signals(db):
     )
     await db.execute(
         """
-        INSERT INTO phase_days
-          (bar_open, symbol, status, phase, fetched_at, launch_bar, base,
+        INSERT INTO phase_hours
+          (hour, symbol, status, phase, fetched_at, launch_bar, base,
            peak_close, base_next, above)
         VALUES ($1, $2, 'ready', 'rally', $3, $1, 23, 56, 23, true),
                ($1, 'DESKFIXTURE1-USDT-SWAP', 'ready', 'range', $3,

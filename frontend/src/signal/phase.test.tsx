@@ -47,6 +47,6 @@ it('shows the intraday close and keeps the confirmed phase as secondary text', (
   render(<PhaseChip value={row} />);
   expect(screen.getByText('跌回原价').getAttribute('data-phase')).toBe('ended');
   expect(screen.getByText('盘中').className).toBe('phase-intraday');
-  expect(screen.getByText('昨日收盘：拉升中')).toBeTruthy();
-  expect(phaseLine(row)).toBe('盘中：离最高点 −57% · 已跌回起爆前价格 · 昨日收盘：拉升中');
+  expect(screen.getByText('最近小时收盘：拉升中')).toBeTruthy();
+  expect(phaseLine(row)).toBe('盘中：离最高点 −57% · 已跌回起爆前价格 · 最近小时收盘：拉升中');
 });

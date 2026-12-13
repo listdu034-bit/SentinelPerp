@@ -33,9 +33,11 @@ export interface PhaseRow {
   price_x: number | null;
   launch_bar: string | null;
   day_in_cycle: number | null;
+  hour_in_cycle?: number | null;
   peak_bar: string | null;
   peak_close: number | null;
   days_since_peak: number | null;
+  hours_since_peak?: number | null;
   drawdown: number | null;
   doubled: boolean | null;
   vol_x: number | null;
@@ -72,7 +74,12 @@ export function segment(value: number | null, render: (value: number) => string)
   return value == null ? undefined : render(value);
 }
 
-export const confirmedPhase = (row: PhaseRow) => `昨日收盘：${phaseLabels[row.phase ?? 'insufficient']}`;
+export function phaseDuration(hours: number | null | undefined, days: number | null = null) {
+  if (hours != null && hours < 24) return phaseNumber(hours, ' 小时');
+  return phaseNumber(days ?? (hours == null ? null : Math.floor(hours / 24)), ' 天');
+}
+
+export const confirmedPhase = (row: PhaseRow) => `最近小时收盘：${phaseLabels[row.phase ?? 'insufficient']}`;
 
 export function phaseLine(row: PhaseRow) {
   if (row.live) {
@@ -93,13 +100,13 @@ export function phaseLine(row: PhaseRow) {
   ].filter(Boolean).join(' · ');
   const early = row.phase === 'launch' || row.phase === 'rally';
   const inputs = early ? [
-    segment(row.day_in_cycle, value => `起爆第 ${value} 天`),
+    segment(row.day_in_cycle, value => `起爆第 ${phaseDuration(row.hour_in_cycle, value)}`),
     segment(row.price_x, value => `价格 ${ratio(value)}× 基准`),
     segment(row.vol_x, value => `成交 ${ratio(value)}×`),
     segment(row.oi_vs_launch, value => `OI 比起爆前 ${phasePercent(value)}`),
   ] : [
     segment(row.drawdown, value => `离最高点 ${phasePercent(value)}`),
-    segment(row.days_since_peak, value => `最高点 ${value} 天前`),
+    segment(row.days_since_peak, value => `最高点 ${phaseDuration(row.hours_since_peak, value)}前`),
     segment(row.oi_vs_peak, value => `OI 比最高点 ${phasePercent(value)}`),
   ];
   return [...inputs,

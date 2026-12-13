@@ -1,23 +1,16 @@
-"""Run the daily phase writer and read APIs against disposable CI Postgres."""
+"""Run the legacy daily phase writer against disposable CI Postgres."""
 
 import os
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
 import asyncpg
 import pytest
-from fastapi import Depends, FastAPI
-from httpx import ASGITransport, AsyncClient
 
-from backend.api.auth import current_user
-from backend.api.dependencies import get_db, get_redis
-from backend.api.routes import opportunity_model
 from backend.opportunities import phase_job
 from backend.opportunities.phase import Candle
 from backend.opportunities.phase_cycles import rebuild_cycles
 from backend.opportunities.top_warning import DAY
-from tests.test_desk import MemoryCache
 from tests.test_phase import START, SYMBOL, at
 
 pytestmark = pytest.mark.skipif(
@@ -27,7 +20,7 @@ BAR, NOW = at(99), at(100)
 YOUNG = "YOUNG-USDT-SWAP"
 
 
-async def test_phase_migration_job_and_http(monkeypatch):
+async def test_daily_phase_migration_and_retry(monkeypatch):
     schema = "phase_" + uuid4().hex
     db = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
     try:
@@ -66,23 +59,6 @@ async def test_phase_migration_job_and_http(monkeypatch):
         ).read_text()
         await db.execute(live_migration)
         await db.execute(live_migration)
-        await db.execute("CREATE TABLE candles(symbol TEXT, exchange TEXT)")
-        await db.execute(
-            "CREATE TABLE market_features_1m (time timestamptz, symbol text, "
-            "price_close double precision, is_final boolean)"
-        )
-        now = datetime.now(timezone.utc)
-        await db.execute(
-            """INSERT INTO market_features_1m VALUES
-               ($1::timestamptz - interval '6 minutes', $2, 2, true),
-               ($1::timestamptz - interval '3 minutes', $2, 1.3, false),
-               ($1::timestamptz - interval '2 minutes', $2, 1.05, false),
-               ($1, $2, NULL, false),
-               ($1::timestamptz + interval '1 hour', $2, 4, false)""",
-            now,
-            SYMBOL,
-        )
-        await db.execute("INSERT INTO candles VALUES ($1, 'OKX')", YOUNG)
         await db.execute(
             """INSERT INTO phase_days (symbol, bar_open, status, fetched_at)
                VALUES ($1,$2,'insufficient',$3)""",
@@ -126,103 +102,11 @@ async def test_phase_migration_job_and_http(monkeypatch):
         assert await db.fetchval("SELECT count(*) FROM phase_days") == 30
         assert await db.fetchval("SELECT count(*) FROM phase_runs") == 2
 
-        app = FastAPI()
-        app.include_router(
-            opportunity_model.router,
-            prefix="/api",
-            dependencies=[Depends(current_user)],
+        assert (
+            await db.fetchval("SELECT status FROM phase_runs ORDER BY id DESC LIMIT 1")
+            == "ok"
         )
-        cache = MemoryCache()
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_redis] = lambda: cache
-        path = "/api/opportunity-model/phases"
-        cycles_path = "/api/opportunity-model/cycles"
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as c:
-            assert (await c.get(path)).status_code == 401
-            assert (await c.get(cycles_path)).status_code == 401
-            assert (await c.get(f"{path}/{SYMBOL}")).status_code == 401
-            app.dependency_overrides[current_user] = lambda: {"username": "operator"}
-            response = await c.get(path)
-            assert response.status_code == 200
-            latest = response.json()
-            assert latest["counts"]["ended"] == 1
-            assert latest["confirmed_counts"]["launch"] == 1
-            assert latest["run"]["status"] == "ok"
-            [row] = latest["rows"]
-            assert row["phase"] == "launch" and row["doubled"] is True
-            assert row["base_next"] == pytest.approx(31 / 30)
-            assert row["above"] is True
-            assert row["live"] == {
-                "phase": "ended",
-                "price": 1.05,
-                "drawdown": pytest.approx(-0.475),
-                "x": 1.05,
-                "changed": True,
-                "at": (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z"),
-            }
-            history = await c.get(f"{path}/{SYMBOL}")
-            assert history.status_code == 200
-            assert len(history.json()["rows"]) == 30
-            assert history.json()["rows"][0] == row
-            assert history.json()["rows"][-1]["fund_14d"] == 0
-            assert (await c.get(f"{path}/{YOUNG}")).json() == {
-                "symbol": YOUNG,
-                "rows": [],
-            }
-            assert (await c.get(f"{path}/UNKNOWN-USDT-SWAP")).status_code == 404
-            assert list(cache.ttls.values()) == [60, 60, 60]
-            for invalid in (29, 61):
-                assert (
-                    await c.get(f"{path}/{SYMBOL}", params={"days": invalid})
-                ).status_code == 422
-            for valid in (30, 60):
-                response = await c.get(f"{path}/{SYMBOL}", params={"days": valid})
-                assert response.status_code == 200
-                assert response.json() == history.json()
-            for _ in range(2):
-                await rebuild_cycles(db, [SYMBOL])
-                assert await db.fetchval("SELECT count(*) FROM phase_cycles") == 1
-            payload = (await c.get(cycles_path)).json()
-            [cycle] = payload["rows"]
-            assert (cycle["status"], cycle["doubled"], cycle["peak_x"]) == (
-                "open",
-                True,
-                2,
-            )
-            assert cycle["l_ls"] == 100
-            assert cycle["live"] == row["live"]
-            assert all(not field.startswith("dz_") for field in cycle)
-            assert payload["summary"] == {
-                "count": 1,
-                "doubled": 1,
-                "open": 1,
-                "median_days_to_peak": 0.0,
-                "median_peak_x": 2.0,
-                "history_from": at(70).isoformat().replace("+00:00", "Z"),
-            }
-            for params in ({"status": "closed"}, {"doubled": "false"}):
-                filtered = (await c.get(cycles_path, params=params)).json()
-                assert filtered["rows"] == [] and filtered["summary"]["count"] == 0
-            assert (await c.get(cycles_path, params={"limit": 1001})).status_code == 422
-            assert (
-                await c.get(cycles_path, params={"status": "open", "doubled": "true"})
-            ).json() == payload
-            assert set(cache.ttls.values()) == {60}
-
-            await db.execute("DELETE FROM market_features_1m WHERE NOT is_final")
-            cache.values.clear()
-            stale = (await c.get(path)).json()
-            assert stale["counts"]["unknown"] == 1
-            assert stale["rows"][0]["live"] == {
-                "phase": "unknown",
-                "price": None,
-                "drawdown": None,
-                "x": None,
-                "changed": False,
-                "at": None,
-            }
+        assert await db.fetchval("SELECT count(*) FROM phase_cycles") == 1
     finally:
         await db.execute(f'DROP SCHEMA "{schema}" CASCADE')
         await db.close()

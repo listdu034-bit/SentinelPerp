@@ -1009,7 +1009,7 @@ try {
           const cells = page.locator('.phase-strip li');
           await cells.last().waitFor();
           const today = cells.last();
-          if (await cells.count() !== 60 || !(await today.getAttribute('title'))?.includes('未收盘') ||
+          if (await cells.count() !== 60 || !(await today.getAttribute('title'))?.includes('实时') ||
               await today.getAttribute('data-phase') !== 'range' ||
               !(await today.evaluate(el => getComputedStyle(el).backgroundImage)).includes('repeating-linear-gradient')) {
             throw new Error('Market phase strip requires 60 labelled days');
@@ -1328,7 +1328,7 @@ try {
           if ((await names.allTextContents()).join() !== expected.join()) throw new Error('Unexpected default phase order');
           const ended = page.locator('.phase-chip-group').filter({ has: page.locator('[data-phase="ended"]') });
           await ended.getByText('盘中', { exact: true }).waitFor();
-          await ended.getByText('昨日收盘：拉升中', { exact: true }).waitFor();
+          await ended.getByText('最近小时收盘：拉升中', { exact: true }).waitFor();
           await page.getByText('盘中起爆', { exact: true }).waitFor();
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
           if (phone) {
@@ -1362,7 +1362,7 @@ try {
           const library = page.getByRole('region', { name: '周期库' });
           await library.getByText(/最近 60 天：3 个周期，翻倍 1 个，中位 5 天见顶，最高中位 1.85×/).waitFor();
           const coin = name => library.getByRole('button', { name, exact: true });
-          await library.getByText(/当天见顶/).waitFor();
+          await library.getByText(/9 小时见顶/).waitFor();
           await library.getByText('进行中 · 盘中跌回原价', { exact: true }).waitFor();
           await coin('ACT').click();
           for (const line of [

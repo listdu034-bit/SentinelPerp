@@ -279,9 +279,7 @@ async def test_scheduler_job_registration_and_shutdown():
         "consensus_daily",
         "consensus_backtest",
         "top_warning",
-        "phase_1625",
-        "phase_1655",
-        "phase_1740",
+        "phase_hourly",
     }
     source = (
         Path(__file__).parents[1].joinpath("backend/features/runtime.py").read_text()
@@ -330,13 +328,11 @@ async def test_scheduler_job_registration_and_shutdown():
     assert "hour='2'" in str(backtest.trigger)
     assert "minute='50'" in str(backtest.trigger)
     assert "second='0'" in str(backtest.trigger)
-    for hour, minute in ((16, 25), (16, 55), (17, 40)):
-        phase = jobs[f"phase_{hour}{minute:02d}"]
-        assert phase.max_instances == 1 and phase.coalesce
-        assert phase.misfire_grace_time == 30
-        assert f"hour='{hour}'" in str(phase.trigger)
-        assert f"minute='{minute}'" in str(phase.trigger)
-        assert "second='0'" in str(phase.trigger)
+    phase = jobs["phase_hourly"]
+    assert phase.max_instances == 1 and phase.coalesce
+    assert phase.misfire_grace_time == 30
+    assert "minute='14'" in str(phase.trigger)
+    assert "second='10'" in str(phase.trigger)
     assert '"opportunity_score": OPPORTUNITY_SCORE_LOCK' in source
     await runtime.close()
 

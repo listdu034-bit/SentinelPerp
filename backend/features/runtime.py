@@ -31,9 +31,8 @@ from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
-from backend.opportunities.phase import SCHEDULE as PHASE_SCHEDULE
-from backend.opportunities.phase_job import run_daily as run_phase
-from backend.opportunities.top_warning import from_ms
+from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
+from backend.opportunities.phase_hourly import run as run_phase
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.opportunities.top_warning_live import run as run_top_warning
 from backend.storage.collection_floors import CollectionFloors
@@ -124,6 +123,7 @@ class M2Runtime:
                         "movers": 420214,
                         "hourly": HOURLY_LOCK,
                         "top_warning": TOP_WARNING_LOCK,
+                        "phase_hourly": PHASE_HOURLY_LOCK,
                         "opportunity_score": OPPORTUNITY_SCORE_LOCK,
                     }[name]
                     if not await db.fetchval(
@@ -746,15 +746,6 @@ class M2Runtime:
             monotonic() - began,
         )
 
-    async def _top_warning_catalog(self):
-        catalog = await self.instruments()
-        return {
-            market["id"]: from_ms(stamp)
-            for market in self.discovery.exchange.markets.values()
-            if market["id"] in catalog
-            and (stamp := (market.get("info") or {}).get("listTime"))
-        }
-
     async def top_warning_tick(self):
         async def write(db):
             await run_top_warning(db, datetime.now(timezone.utc))
@@ -765,19 +756,19 @@ class M2Runtime:
             log.exception("top_warning_tick failed")
 
     async def phase_tick(self):
-        if self.stopping:
-            return
-        task = asyncio.current_task()
-        self.running.add(task)
-        try:
-            async with self.pool.acquire() as db:
-                await run_phase(
-                    db, self._top_warning_catalog, self.settings.okx_rest_url
+        async def write(db):
+            summary = await run_phase(db, datetime.now(timezone.utc))
+            if summary is not None:
+                log.info(
+                    "phase_hourly symbols=%(symbols)d rows=%(rows_written)d "
+                    "cycles=%(cycles)d duration_seconds=%(seconds).3f",
+                    summary,
                 )
+
+        try:
+            await self._job("phase_hourly", write, with_connection=True)
         except Exception:
-            log.exception("phase_tick failed")
-        finally:
-            self.running.discard(task)
+            log.exception("phase_hourly failed")
 
     async def opportunity_score_tick(self):
         # At :13, T is the previous hour: floor(now) - 1h. Hourly at :12 has
@@ -933,18 +924,16 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
-            for hour, minute in PHASE_SCHEDULE:
-                self.scheduler.add_job(
-                    self.phase_tick,
-                    "cron",
-                    hour=hour,
-                    minute=minute,
-                    second=0,
-                    id=f"phase_{hour}{minute:02d}",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=30,
-                )
+            self.scheduler.add_job(
+                self.phase_tick,
+                "cron",
+                minute=14,
+                second=10,
+                id="phase_hourly",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
             self.scheduler.add_job(
                 self.demo_trade_tick,
                 "interval",
