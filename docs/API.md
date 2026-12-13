@@ -261,29 +261,51 @@ finish and status), `counts` (including `insufficient`), and `rows` ordered by s
 Before the first run, the bar and run are null and the rows are empty.
 
 Each row has `symbol`, `bar_open`, `status`, `phase` and its joint numbers.
-Phases are `quiet`, `range`, `launch`, `rally`, `pullback` and `decline`.
+Phases are `range` (未起爆), `launch`, `rally`, `pullback` and `decline`.
 Rows with insufficient observations have a null phase. Multiples (`price_x`,
-`vol_x`, `vshrink`) and fractions (`drawdown`, `range30`, `oi30`,
-`oi_vs_launch`, `oi_vs_peak`, `fund_1d`, `fund_14d`) are numeric.
+`vol_x`) and fractions (`drawdown`, `oi_vs_launch`, `oi_vs_peak`,
+`fund_1d`, `fund_14d`) are numeric. The legacy fields `range30`, `vshrink`,
+and `oi30` are null.
 `oi_usd` is in USD. `ls` and `tp` are account and top-trader position
 ratios, and the `_pre` fields refer to the bar before launch. Cycle details
 include `base`, `launch_bar`, `day_in_cycle`, `peak_bar`, `peak_close`,
 `days_since_peak` and `doubled`. Missing or inapplicable numbers are null.
 Daily bars open at 16:00 UTC. Realized funding is summed over the half-open
 daily interval. The scheduler attempts collection at 16:25, 16:55 and 17:40 UTC.
+History accumulates through the daily job, which keeps the latest 60 daily bars.
 
 ## GET `/api/opportunity-model/phases/{symbol}`
 
-Requires a Bearer session. Cached in Redis for 600 seconds per symbol. Returns
-`symbol` and up to 90 stored `rows`, newest first, with the same row schema as
+Requires a Bearer session. Cached in Redis for 600 seconds per symbol and
+`days`. The `days` query parameter accepts 30–60 and defaults to 60.
+Returns `symbol` and up to `days` stored `rows`, newest first, with the same row schema as
 the list endpoint. Known contracts without phase history return empty rows.
 Unknown contracts return 404.
+
+## GET `/api/opportunity-model/cycles`
+
+Requires a Bearer session. Cached in Redis for 600 seconds per filter and
+limit. Optional filters are `status=open|closed` and `doubled=true|false`;
+`limit` accepts 1–1000 and defaults to 1000. Returns `rows` in descending
+launch order and `summary` over all matching cycles before the limit.
+
+Each row includes the symbol, launch and peak bars, base, peak close and
+multiple, days to peak (0 for a peak on launch day), first pullback and decline bars,
+maximum drawdown, end bar and reason (`base` or `time`), status, doubled flag,
+and days in cycle. Open cycles have null end fields. Cycles are derived from
+retained phase history and leave the library when their launch bar expires.
+The `l_`, `p_`, and `d_` fields contain the launch, peak, and first-decline
+snapshots. Missing or insufficient snapshots have null fields.
+
+The summary has `count`, `doubled`, `open`, `median_days_to_peak`,
+`median_peak_x`, and `history_from` (the oldest stored phase bar across all
+symbols). Medians are null for an empty result.
 
 ## 交易台
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/desk` | Bearer session | 30 s (`api:desk:v2`) |
+| GET | `/api/desk` | Bearer session | 30 s (`api:desk:v3`) |
 | GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
 
 `GET /api/desk` returns `header` (contract count, latest final minute, bot setting and pipeline health inputs), `watch`, `radar`, `up`, `up_hour`, `backtest`, `bot`, `log`, `coins` and `curve`. The latest stats come from the newest final row per symbol in the five-minute lookback. Ratios, funding and OI with a source status other than `VALID` are null. Funding and returns are decimal fractions and OI and demo PnL are in USD and USDT respectively. Timestamps are timezone-aware and the desk displays them in Beijing time. Desk `watch`, `up` and `radar` items include a nullable `phase` row from the latest phase bar, matched by symbol.

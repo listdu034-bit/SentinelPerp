@@ -16,8 +16,7 @@ export function phaseRow(symbol, phase, offset = 0, timing = {}) {
     days_since_peak: cycle ? sincePeak : null,
     drawdown: cycle ? sincePeak ? multiple / 2.1 - 1 : 0 : null,
     doubled: cycle ? phase !== 'launch' : null, vol_x: cycle ? 26 : null,
-    range30: cycle || !phase ? null : phase === 'quiet' ? .38 : .61,
-    vshrink: cycle || !phase ? null : .4, oi30: cycle || !phase ? null : -.22,
+    range30: null, vshrink: null, oi30: null,
     oi_usd: phase ? 1_930_000 : null, oi_vs_launch: cycle ? .93 : null,
     oi_vs_peak: cycle ? sincePeak ? -.4 : 0 : null, ls: phase ? cycle ? .6 : 1.9 : null,
     ls_pre: cycle ? 1.9 : null, tp: phase ? cycle ? 1.4 : .66 : null,
@@ -27,14 +26,14 @@ export function phaseRow(symbol, phase, offset = 0, timing = {}) {
 
 const fromCoin = (coin, phase, timing) => phaseRow(`${coin}-USDT-SWAP`, phase, 0, timing);
 const rows = [
-  fromCoin('BICO', 'quiet'), fromCoin('UMA', 'range'), fromCoin('DATA', 'launch'),
+  fromCoin('BICO', 'range'), fromCoin('UMA', 'range'), fromCoin('DATA', 'launch'),
   fromCoin('EDEN', 'rally'), fromCoin('AT', 'pullback', { dayInCycle: 6, sincePeak: 3 }),
   fromCoin('ACT', 'decline', { dayInCycle: 7, sincePeak: 4 }),
   fromCoin('ZK', 'pullback'), fromCoin('WOO', 'decline'),
   fromCoin('XDP', null), fromCoin('RIVER', 'rally', { dayInCycle: 2 }),
   fromCoin('PIEVERSE', 'rally', { dayInCycle: 6 }),
-  fromCoin('TRUST', 'range'), fromCoin('PONS', 'quiet'), fromCoin('BARD', 'range'),
-  fromCoin('SHELL', 'launch'), fromCoin('UB', 'quiet'),
+  fromCoin('TRUST', 'range'), fromCoin('PONS', 'range'), fromCoin('BARD', 'range'),
+  fromCoin('SHELL', 'launch'), fromCoin('UB', 'range'),
 ];
 export const phaseBySymbol = new Map(rows.map(row => [row.symbol, row]));
 export const phasesFixture = {
@@ -43,15 +42,66 @@ export const phasesFixture = {
     bar_open: date(0), status: 'ok', started_at: '2026-12-13T16:25:00Z',
     finished_at: '2026-12-13T16:34:00Z',
   },
-  counts: Object.fromEntries(['quiet', 'range', 'launch', 'rally', 'pullback', 'decline', 'insufficient']
+  counts: Object.fromEntries(['range', 'launch', 'rally', 'pullback', 'decline', 'insufficient']
     .map(key => [key, rows.filter(row => (row.phase ?? 'insufficient') === key).length])),
   rows,
 };
 export function phaseHistoryFixture(symbol) {
-  return { symbol, rows: symbol !== 'BICO-USDT-SWAP' ? [] : Array.from({ length: 90 }, (_, offset) => {
-    const phase = offset < 29 ? 'quiet' : offset < 44 ? 'range' : offset < 49 ? 'decline' :
-      offset < 55 ? 'pullback' : offset < 64 ? 'rally' : offset === 64 ? 'launch' :
-      offset < 81 ? 'quiet' : null;
+  return { symbol, rows: symbol !== 'BICO-USDT-SWAP' ? [] : Array.from({ length: 60 }, (_, offset) => {
+    const phase = offset < 22 ? 'range' : offset < 27 ? 'decline' :
+      offset < 31 ? 'pullback' : offset < 40 ? 'rally' : offset === 40 ? 'launch' :
+      offset < 51 ? 'range' : null;
+    return phaseRow(symbol, phase, offset);
+  }) };
+}
+
+const closedCycle = {
+  symbol: 'AT-USDT-SWAP', launch_bar: date(54), base: 1, peak_bar: date(49),
+  peak_close: 3.1, peak_x: 3.1, days_to_peak: 5, first_pullback_bar: date(47),
+  first_decline_bar: date(42), max_drawdown: -.62, end_bar: date(19),
+  end_reason: 'time', status: 'closed', doubled: true, days: 35,
+  l_vol_x: 26, l_oi_vs_launch: .93, l_ls: .6, l_ls_pre: 1.9, l_tp: 1.4, l_tp_pre: .7, l_fund_1d: -.0005,
+  p_price_x: 3.1, p_oi_vs_launch: 2.04, p_vol_x: 19, p_ls: .34, p_tp: 1.48, p_fund_1d: -.0007,
+  d_drawdown: -.32, d_oi_vs_peak: -.24, d_ls: .58, d_tp: 1.22,
+};
+const cycleRows = [
+  { ...closedCycle, symbol: 'EDEN-USDT-SWAP', launch_bar: date(8), peak_bar: date(0),
+    peak_close: 1.85, peak_x: 1.85, days_to_peak: 8, max_drawdown: -.08, days: 9,
+    first_pullback_bar: null, first_decline_bar: null, end_bar: null, end_reason: null,
+    status: 'open', doubled: false, p_price_x: 1.85, d_drawdown: null,
+    d_oi_vs_peak: null, d_ls: null, d_tp: null },
+  { ...closedCycle, symbol: 'UMA-USDT-SWAP', launch_bar: date(13), peak_bar: date(13),
+    peak_close: 1.38, peak_x: 1.38, days_to_peak: 0, max_drawdown: -.19, days: 4,
+    first_pullback_bar: date(10), first_decline_bar: null, end_bar: date(9), end_reason: 'base',
+    doubled: false, p_price_x: 1.38, d_drawdown: null, d_oi_vs_peak: null, d_ls: null, d_tp: null },
+  closedCycle,
+];
+
+export function cyclesFixture(params) {
+  const rows = cycleRows.filter(row => (!params.has('status') || row.status === params.get('status')) &&
+    (!params.has('doubled') || String(row.doubled) === params.get('doubled')));
+  const median = key => {
+    const values = rows.map(row => row[key]).sort((a, b) => a - b);
+    const mid = Math.floor(values.length / 2);
+    return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+  };
+  return { rows, summary: {
+    count: rows.length, open: rows.filter(row => row.status === 'open').length,
+    doubled: rows.filter(row => row.doubled).length,
+    median_days_to_peak: median('days_to_peak'), median_peak_x: median('peak_x'),
+    history_from: date(59),
+  } };
+}
+
+export function cycleHistoryFixture(symbol) {
+  const cycle = cycleRows.find(row => row.symbol === symbol);
+  if (!cycle) return { symbol, rows: [] };
+  return { symbol, rows: Array.from({ length: 60 }, (_, offset) => {
+    const stamp = date(offset);
+    const phase = stamp < cycle.launch_bar ? 'range' : stamp === cycle.launch_bar ? 'launch' :
+      cycle.end_bar && stamp >= cycle.end_bar ? 'range' :
+      cycle.first_decline_bar && stamp >= cycle.first_decline_bar ? 'decline' :
+      cycle.first_pullback_bar && stamp >= cycle.first_pullback_bar ? 'pullback' : 'rally';
     return phaseRow(symbol, phase, offset);
   }) };
 }

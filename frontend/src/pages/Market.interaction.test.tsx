@@ -100,16 +100,16 @@ it('explains candles-only collection when trades and open interest are both unco
   expect(screen.queryByText('参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）')).toBeNull();
 });
 
-it('shows a dated 90-day phase strip and a text legend on the phone', async () => {
+it('shows a dated 60-day phase strip and a text legend on the phone', async () => {
   fixture.width = 390;
   const symbol = 'BICO-USDT-SWAP';
   mock.onGet(`/opportunity-model/phases/${symbol}`).reply(200, {
-    symbol, rows: [{ symbol, bar_open: '2026-11-12T16:00:00Z', phase: 'quiet' }],
+    symbol, rows: [{ symbol, bar_open: '2026-11-12T16:00:00Z', phase: 'range' }],
   });
   page(symbol);
-  const region = within(screen.getByRole('region', { name: '90 天阶段' }));
-  const latest = await region.findByTitle('2026-11-13 · 死寂');
-  expect(latest.getAttribute('data-phase')).toBe('quiet');
-  expect(region.getAllByRole('listitem')).toHaveLength(90);
+  const region = within(screen.getByRole('region', { name: '60 天阶段' }));
+  const latest = await region.findByTitle('2026-11-13 · 未起爆');
+  expect(latest.getAttribute('data-phase')).toBe('range');
+  expect(region.getAllByRole('listitem')).toHaveLength(60);
   expect(region.getByText('数据不足', { exact: true })).toBeTruthy();
 });

@@ -49,28 +49,30 @@ def test_transitions(tail, expected):
     assert rows[60].phase == "range"
 
 
-def test_quiet_and_missing_input():
+def test_range_without_oi_and_missing_input():
     bars = [(at(i), Candle(1, 1.2, 0.82, 10 if i < 51 else 4)) for i in range(61)]
     metrics = dict.fromkeys((stamp for stamp, _ in bars), 1.0)
     result = evaluate(
         bars,
         now=at(61),
         listed=START,
-        oi=metrics,
+        oi={},
         retail=metrics,
         top=metrics,
         funding={},
     )
     [row] = result
-    assert row.phase == "quiet"
-    assert row.range30 == pytest.approx(0.38)
-    assert row.vshrink == 0.4
+    assert row.phase == "range"
+    assert (row.range30, row.vshrink, row.oi30) == (None, None, None)
+    for metric in ("retail", "top"):
+        missing = series([1] * 61, overrides={metric: {}})[-1]
+        assert missing.status == "insufficient"
     bars[-2] = (at(59), None)
     [row] = evaluate(
         bars,
         now=at(61),
         listed=START,
-        oi=metrics,
+        oi={},
         retail=metrics,
         top=metrics,
         funding={},
@@ -169,3 +171,50 @@ async def test_locked_slot_does_not_start_run():
             return False
 
     await phase_job.run_daily(LockedDB(), None, None, now=at(100))
+
+
+async def test_history_candle_cursor():
+    def candle(index, confirmed="1"):
+        return [millis(at(index)), "1", "2", "1", "1", "0", "0", "4", confirmed]
+
+    client = FakeOKX([[candle(100, "0"), candle(99)], [candle(98), candle(97)]])
+    assert sorted(await client.daily_candles(SYMBOL, at(100), start=at(98))) == [
+        at(97),
+        at(98),
+        at(99),
+    ]
+    assert client.calls[0][1]["limit"] == "100"
+    assert client.calls[1][1]["after"] == str(millis(at(99)))
+
+
+def test_cycle_derivation_and_snapshots():
+    from dataclasses import asdict
+
+    from backend.opportunities.phase_cycles import COLUMNS, derive_cycles
+
+    closes = [1] * 65 + [2, 1.7, 1.4, 1.1] + [1] * 30 + [1.5] * 31 + [1, 2]
+    rows = [asdict(row) for row in series(closes)]
+    cycles = [
+        dict(zip(COLUMNS, values, strict=True))
+        for values in derive_cycles(SYMBOL, rows)
+    ]
+    base, timed, opened = cycles
+    assert (base["end_reason"], base["end_bar"], base["days"]) == ("base", at(68), 3)
+    assert (base["first_pullback_bar"], base["first_decline_bar"]) == (at(66), at(67))
+    assert base["max_drawdown"] == pytest.approx(-0.3)
+    assert (base["peak_x"], base["days_to_peak"], base["doubled"]) == (2, 0, True)
+    assert base["l_vol_x"] == 26
+    assert base["p_price_x"] == 2
+    assert base["d_drawdown"] == pytest.approx(-0.3)
+    assert (timed["end_reason"], timed["days"], timed["doubled"]) == ("time", 30, False)
+    assert timed["d_ls"] is None
+    assert (opened["status"], opened["end_bar"], opened["end_reason"]) == (
+        "open",
+        None,
+        None,
+    )
+    rows[65]["status"] = "insufficient"
+    [base, *_] = derive_cycles(SYMBOL, rows)
+    assert base[COLUMNS.index("l_ls")] is None
+    assert base[COLUMNS.index("p_ls")] is None
+    assert len(list(derive_cycles(SYMBOL, rows[66:]))) == 2

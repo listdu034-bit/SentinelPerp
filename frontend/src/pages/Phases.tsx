@@ -5,6 +5,7 @@ import { m2Http } from '../m2';
 import { contractBase } from '../signal/opportunities';
 import { PhaseChip, PhaseDetails } from '../signal/PhaseView';
 import { phaseHistoryNote, phaseKeys, phaseLabels, phaseLine, phaseNumber, phasePercent, phaseTime, type PhaseKey, type PhaseRow } from '../signal/phase';
+import CycleLibrary from './CycleLibrary';
 import { KindSegment, type OpportunityKind } from './ConsensusSignals';
 
 const runLabels = { running: '计算中', ok: '已更新', partial: '部分数据缺失', failed: '计算失败' };
@@ -16,7 +17,7 @@ interface Response {
 }
 
 const phaseOf = (row: PhaseRow) => row.phase ?? 'insufficient';
-const phaseOrder: PhaseKey[] = ['launch', 'rally', 'pullback', 'decline', 'quiet', 'range', 'insufficient'];
+const phaseOrder: PhaseKey[] = ['launch', 'rally', 'pullback', 'decline', 'range', 'insufficient'];
 
 function phaseAge(row: PhaseRow) {
   switch (row.phase) {
@@ -31,10 +32,8 @@ function phaseAge(row: PhaseRow) {
   }
 }
 
-const isQuiet = (row: PhaseRow) => row.phase === 'quiet' || row.phase === 'range';
-const oiChange = (row: PhaseRow) => row.oi30 ?? (
-  row.phase === 'pullback' || row.phase === 'decline' ? row.oi_vs_peak : row.oi_vs_launch
-);
+const oiChange = (row: PhaseRow) =>
+  row.phase === 'pullback' || row.phase === 'decline' ? row.oi_vs_peak : row.oi_vs_launch;
 type SortValue = string | number | null;
 
 const columns: { label: string; value: (row: PhaseRow) => SortValue; text?: (row: PhaseRow) => ReactNode }[] = [
@@ -42,10 +41,8 @@ const columns: { label: string; value: (row: PhaseRow) => SortValue; text?: (row
   { label: '阶段', value: row => phaseOrder.indexOf(phaseOf(row)) },
   { label: '周期 / 离峰', value: row => row.day_in_cycle, text: row => `${phaseNumber(row.day_in_cycle, ' 天')} / ${phaseNumber(row.days_since_peak, ' 天')}` },
   { label: '价格', value: row => row.price_x, text: row => phaseNumber(row.price_x, '×') },
-  { label: '回撤', value: row => row.drawdown, text: row => isQuiet(row) && row.range30 != null
-    ? <span className="op-muted">振幅 {Math.round(row.range30 * 100)}%</span> : phasePercent(row.drawdown) },
-  { label: '成交', value: row => row.vol_x, text: row => isQuiet(row) && row.vshrink != null
-    ? <span className="op-muted">缩到 {phaseNumber(row.vshrink * 10)} 成</span> : phaseNumber(row.vol_x, '×') },
+  { label: '回撤', value: row => row.drawdown, text: row => phasePercent(row.drawdown) },
+  { label: '成交', value: row => row.vol_x, text: row => phaseNumber(row.vol_x, '×') },
   { label: 'OI 变化', value: oiChange, text: row => phasePercent(oiChange(row)) },
   { label: '散户', value: row => row.ls, text: row => phaseNumber(row.ls) },
   { label: '大户', value: row => row.tp, text: row => phaseNumber(row.tp) },
@@ -64,11 +61,13 @@ export default function Phases({ containerRef, phone, onKind }: {
   phone: boolean;
   onKind: (kind: OpportunityKind) => void;
 }) {
+  const [view, setView] = useState<'today' | 'cycles'>('today');
   const [filter, setFilter] = useState<PhaseKey | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sort, setSort] = useState({ column: 1, descending: false });
   const query = useQuery({
     queryKey: ['phases'],
+    enabled: view === 'today',
     queryFn: async ({ signal }) => (await m2Http.get<Response>('/opportunity-model/phases', { signal })).data,
     refetchInterval: 600_000,
   });
@@ -86,9 +85,14 @@ export default function Phases({ containerRef, phone, onKind }: {
   const run = data?.run;
   return <div ref={containerRef} className={`sg op-page phase-page${phone ? ' op-phone' : ''}`}>
     <header className="op-heading">
-      <div><h1>机会</h1><p className="op-lead">北京日线 · {run ? `${runLabels[run.status]} · ${phaseTime.format(new Date(run.finished_at ?? run.started_at))}` : '等待计算'}</p></div>
+      <div><h1>机会</h1><p className="op-lead">北京日线 · {run ? `${runLabels[run.status]} · ${phaseTime.format(new Date(run.finished_at ?? run.started_at))}` : view === 'today' ? '等待计算' : '周期库'}</p></div>
       <div className="op-controls"><KindSegment kind="phase" onChange={onKind} /></div>
     </header>
+    <div className="phase-legend" role="group" aria-label="阶段视图">
+      <button className="sg-button" type="button" aria-pressed={view === 'today'} onClick={() => setView('today')}>今天</button>
+      <button className="sg-button" type="button" aria-pressed={view === 'cycles'} onClick={() => setView('cycles')}>周期库</button>
+    </div>
+    {view === 'cycles' ? <CycleLibrary phone={phone} /> : <>
     {query.isPending && <p className="sg-panel op-loading" role="status">读取阶段…</p>}
     {query.isError && <div className="sg-panel op-error" role="alert">
       <p>阶段数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
@@ -140,6 +144,7 @@ export default function Phases({ containerRef, phone, onKind }: {
             {expanded === row.symbol && <tr><td colSpan={columns.length}>{details(row)}</td></tr>}
           </Fragment>)}</tbody>
         </table></div>}
+    </>}
     </>}
   </div>;
 }

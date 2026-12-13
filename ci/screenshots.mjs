@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
+import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -837,8 +837,10 @@ try {
           return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour'), url.searchParams.get('future_hours')));
         }
         if (path === '/api/opportunity-model/phases') return reply(phasesFixture);
+        if (path === '/api/opportunity-model/cycles') return reply(cyclesFixture(url.searchParams));
         if (path.startsWith('/api/opportunity-model/phases/')) {
-          return reply(phaseHistoryFixture(decodeURIComponent(path.split('/').at(-1))));
+          const symbol = path.split('/').at(-1);
+          return reply(url.searchParams.get('days') === '60' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
         }
         if (path === '/api/opportunity-model/top-warnings') {
           return reply(evidence.stage === 'opportunities-top-empty'
@@ -1003,10 +1005,11 @@ try {
         if (width === 1440 || width === 390) {
           evidence.stage = 'market-phase';
           await page.goto(origin + '/markets/BICO-USDT-SWAP', { waitUntil: 'domcontentloaded' });
+          await page.getByRole('heading', { name: '60 天阶段', exact: true }).waitFor();
           const cells = page.locator('.phase-strip li');
           await cells.last().waitFor();
-          if (await cells.count() !== 90 || !(await cells.last().getAttribute('title'))?.includes('死寂')) {
-            throw new Error('Market phase strip requires 90 labelled days');
+          if (await cells.count() !== 60 || !(await cells.last().getAttribute('title'))?.includes('未起爆')) {
+            throw new Error('Market phase strip requires 60 labelled days');
           }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Market phase overflow');
           const phaseShot = `${screenshotDir}/market-phase-${width}.png`;
@@ -1317,7 +1320,7 @@ try {
           const names = page.locator(phone ? '.phase-card-heading strong' : '.phase-table .phase-coin');
           await names.last().waitFor();
           const expected = ['DATA', 'SHELL', 'RIVER', 'EDEN', 'PIEVERSE', 'ZK', 'AT', 'WOO',
-            'ACT', 'BICO', 'PONS', 'UB', 'BARD', 'TRUST', 'UMA', 'XDP'];
+            'ACT', 'BARD', 'BICO', 'PONS', 'TRUST', 'UB', 'UMA', 'XDP'];
           if ((await names.allTextContents()).join() !== expected.join()) throw new Error('Unexpected default phase order');
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
           if (phone) {
@@ -1325,13 +1328,15 @@ try {
             await page.getByText(/起爆第 3 天/).waitFor();
             if (await page.getByRole('link', { name: '查看合约' }).count()) throw new Error('Collapsed phase card shows details');
           } else {
-            const quiet = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
-            const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'UMA', exact: true }) });
-            await quiet.getByText('振幅 38%', { exact: true }).waitFor();
-            await range.getByText('振幅 61%', { exact: true }).waitFor();
-            await quiet.getByText('缩到 4 成', { exact: true }).waitFor();
-            await range.getByText('缩到 4 成', { exact: true }).waitFor();
+            const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
+            await range.getByText('未起爆', { exact: true }).waitFor();
+            for (const index of [4, 5]) {
+              if (await range.getByRole('cell').nth(index).innerText() !== '—') throw new Error('Unexpected pre-launch drawdown or volume');
+            }
           }
+          await page.getByRole('button', { name: '未起爆 6', exact: true }).click();
+          await page.getByRole('button', { name: 'BICO', exact: true }).waitFor();
+          if (await page.getByRole('button', { name: 'EDEN', exact: true }).count()) throw new Error('Pre-launch filter did not hide active cycles');
           await page.getByRole('button', { name: '拉升中 3', exact: true }).click();
           await page.getByRole('button', { name: 'EDEN', exact: true }).click();
           await page.getByText(/起爆第 3 天/).waitFor();
@@ -1344,6 +1349,46 @@ try {
           await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'opportunities', width, scenario: 'phase', screenshot: phaseShot });
 
+          evidence.stage = 'opportunities-cycles';
+          await page.clock.setFixedTime(new Date('2026-12-13T17:00:00Z'));
+          await page.getByRole('button', { name: '周期库', exact: true }).click();
+          const library = page.getByRole('region', { name: '周期库' });
+          await library.getByText(/最近 60 天：3 个周期，翻倍 1 个，中位 5 天见顶，最高中位 1.85×/).waitFor();
+          const coin = name => library.getByRole('button', { name, exact: true });
+          await library.getByText(/当天见顶/).waitFor();
+          await coin('AT').click();
+          for (const line of [
+            /成交 26× · OI \+93% · 散户 1.9→0.6/,
+            /5 天见顶 · 3.1× 基准 · OI 比起爆前 \+204%/,
+            /离最高点 −32% · OI 比最高点 −24%/,
+          ]) await library.locator('.cycle-details').getByText(line).waitFor();
+          await library.getByRole('link', { name: '查看合约' }).waitFor();
+          if (await library.locator('.cycle-details p').count() !== 3) throw new Error('Expected launch, peak and decline snapshots');
+          const strips = library.locator('.cycle-strip');
+          await strips.nth(2).waitFor();
+          if (await strips.count() !== 3) throw new Error('Expected three cycle strips');
+          if (await strips.nth(1).locator('li').count() !== 44 ||
+              await strips.nth(2).locator('li').count() !== 51) {
+            throw new Error('Cycle strips must clamp to the retained daily history');
+          }
+          if (await library.getByRole('table').count() !== (phone ? 0 : 1)) throw new Error('Incorrect cycle layout');
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Cycle library horizontal overflow');
+          const cyclesShot = `${screenshotDir}/opportunities-cycles-${width}.png`;
+          await paint(page);
+          await page.screenshot({ path: cyclesShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'opportunities', width, scenario: 'cycles', screenshot: cyclesShot });
+          for (const [filter, visible, hidden] of [
+            ['进行中', 'EDEN', 'AT'], ['已结束', 'UMA', 'EDEN'], ['只看翻倍', 'AT', 'UMA'],
+          ]) {
+            await library.getByRole('button', { name: filter, exact: true }).click();
+            await coin(visible).waitFor();
+            if (await coin(hidden).count()) throw new Error(`Cycle filter failed: ${filter}`);
+          }
+          await page.getByRole('button', { name: '今天', exact: true }).click();
+          await page.getByRole('button', { name: '全部 16', exact: true }).waitFor();
+
+
+          await page.clock.setFixedTime(new Date(profile.now));
           for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '最近 3 天没有红灯']]) {
             evidence.stage = `opportunities-${scenario}`;
             await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });

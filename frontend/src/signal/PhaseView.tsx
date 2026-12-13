@@ -16,7 +16,34 @@ export function PhaseDetails({ row }: { row: PhaseRow }) {
   </div>;
 }
 
-const dayMs = 86_400_000;
+export const dayMs = 86_400_000;
+
+export function PhaseLegend() {
+  return <div className="phase-legend" aria-label="阶段图例">{phaseKeys.map(key =>
+    <span className="phase-chip" key={key} data-phase={key}>{phaseLabels[key]}</span>,
+  )}</div>;
+}
+
+export function PhaseStripCells({ rows, start, end, mini = false }: {
+  rows: PhaseRow[];
+  start: number;
+  end: number;
+  mini?: boolean;
+}) {
+  const byDay = new Map(rows.map(row => [Date.parse(row.bar_open), row]));
+  const length = Math.max(0, Math.round((end - start) / dayMs) + 1);
+  return <ol className={mini ? 'phase-strip cycle-strip' : 'phase-strip'} aria-label="阶段走势">
+    {Array.from({ length }, (_, index) => {
+      const stamp = start + index * dayMs;
+      const row = byDay.get(stamp);
+      const key: PhaseKey = row?.phase ?? 'insufficient';
+      const detail = row?.phase ? phaseLine(row) : '';
+      const parts = key === 'range' ? [detail] : [phaseLabels[key], detail];
+      const label = [phaseDay.format(stamp), ...parts].filter(Boolean).join(' · ');
+      return <li key={stamp} data-phase={key} title={label} aria-label={label}><span className="sg-sr-only">{label}</span></li>;
+    })}
+  </ol>;
+}
 
 export function PhaseStrip({ symbol }: { symbol: string }) {
   const query = useQuery({
@@ -34,26 +61,16 @@ export function PhaseStrip({ symbol }: { symbol: string }) {
     },
   });
   const rows = query.data?.rows ?? [];
-  const byDay = new Map(rows.map(row => [Date.parse(row.bar_open), row]));
   const last = Date.parse(rows[0]?.bar_open ?? '');
   const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
-  return <section className="sg-panel phase-history" aria-label="90 天阶段">
-    <h2>90 天阶段</h2>
+  return <section className="sg-panel phase-history" aria-label="60 天阶段">
+    <h2>60 天阶段</h2>
     {query.isLoading ? <p role="status">读取阶段历史…</p> :
       query.isError && status !== 404 ? <p role="alert">阶段历史暂时不可用 <button className="sg-button" onClick={() => void query.refetch()}>重试</button></p> :
       rows.length === 0 ? <p>暂无阶段历史</p> : <>
-        <div className="phase-dates"><time>{phaseDay.format(last - 89 * dayMs)}</time><time>{phaseDay.format(last)}</time></div>
-        <ol className="phase-strip">{Array.from({ length: 90 }, (_, index) => {
-          const stamp = last - (89 - index) * dayMs;
-          const row = byDay.get(stamp);
-          const key: PhaseKey = row?.phase ?? 'insufficient';
-          const detail = row?.phase ? phaseLine(row) : '';
-          const label = [phaseDay.format(stamp), phaseLabels[key], detail].filter(Boolean).join(' · ');
-          return <li key={stamp} data-phase={key} title={label} aria-label={label}><span className="sg-sr-only">{label}</span></li>;
-        })}</ol>
-        <div className="phase-legend" aria-label="阶段图例">{phaseKeys.map(key =>
-          <span className="phase-chip" key={key} data-phase={key}>{phaseLabels[key]}</span>,
-        )}</div>
+        <div className="phase-dates"><time>{phaseDay.format(last - 59 * dayMs)}</time><time>{phaseDay.format(last)}</time></div>
+        <PhaseStripCells rows={rows} start={last - 59 * dayMs} end={last} />
+        <PhaseLegend />
       </>}
   </section>;
 }
