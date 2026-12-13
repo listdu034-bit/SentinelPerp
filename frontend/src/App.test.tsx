@@ -305,14 +305,14 @@ it('places mobile navigation and account in a drawer and closes it after navigat
 }, 30000);
 
 
-it('puts the screener first in the market group and uses its header title', async () => {
+it('puts the desk first in the market group and preserves the screener header', async () => {
   featureMock.onGet('/features/cross-section').reply(200, []);
   const client = renderRoute('/screener');
   try {
     await screen.findByRole('heading', { name: '市场截面', level: 1 });
     expect(screen.getAllByRole('heading', {name:'市场截面',level:1})).toHaveLength(1);
     const links = within(screen.getByRole('navigation', {name:'主导航'})).getAllByRole('link');
-    expect(links.slice(0,4).map(link => link.getAttribute('href'))).toEqual(['/screener','/rankings','/movers','/markets/BTC-USDT-SWAP']);
+    expect(links.slice(0,5).map(link => link.getAttribute('href'))).toEqual(['/desk','/screener','/rankings','/movers','/markets/BTC-USDT-SWAP']);
   } finally { client.clear(); }
 }, 30000);
 

@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from "./auth";
 import { errorMessage } from "./api";
 import Login from "./pages/Login";
 import Shell, { MissingPage, ShellSkeleton } from "./signal/Shell";
+const Desk = lazy(() => import("./pages/Desk"));
 const Screener = lazy(() => import("./pages/Screener"));
 const FeatureAnalysis = lazy(() => import("./pages/FeatureAnalysis"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -39,7 +40,8 @@ function AuthenticatedApp() {
   return <Shell username={user.username} loggingOut={loggingOut} logoutError={logoutError} onLogout={signOut}>
           <Suspense fallback={<ShellSkeleton />}>
             <Routes>
-              <Route path="/" element={<Navigate to="/status" replace />} />
+              <Route path="/" element={<Navigate to="/desk" replace />} />
+              <Route path="/desk" element={<Desk />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/account" element={<Account />} />
               <Route path="/status" element={<Status />} />

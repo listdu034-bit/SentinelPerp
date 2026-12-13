@@ -1,3 +1,4 @@
+import { tradeReasons } from '../signal/tradeReasons';
 import { useEffect, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
@@ -77,11 +78,6 @@ const fillColumns: Column<ExchangeFill>[] = [
 ];
 
 
-const tradeReasons: Record<string, string> = {
-  tp: '止盈', sl: '止损', time: '到期', manual: '手动', liquidation: '强平', unknown: '未知',
-  full: '仓位已满', daily_stop: '当日止损', already_open: '已有持仓',
-  min_size: '数量太小', no_instrument: '合约不可交易',
-};
 const tradeStatuses = { open: '持仓中', closed: '已平仓', pending: '待确认', failed: '失败', skipped: '未下单' };
 
 function tradeSigned(value: number | null, percent = false) {
