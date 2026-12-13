@@ -1,0 +1,9 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_trade_bot.sql:17: NOTICE:  relation "trade_bot_settings" already exists, skipping
+CREATE TABLE
+psql:CREATE TABLE
+/task-scripts/migrate_trade_bot.sql:50: NOTICE:  relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_trade_bot.sql:53: CREATE INDEX
+NOTICE:  relation "idx_trade_bot_trades_active" already exists, skipping
+COMMIT
