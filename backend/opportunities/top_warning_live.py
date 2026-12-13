@@ -57,7 +57,8 @@ INSERT INTO top_warning_live AS live
     (symbol, state, price, ls, tp, low30, ls_min, tp_max,
      minute_at, updated_at, unlit_since)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
-        CASE WHEN $2 IN ('none', 'pump', 'half') THEN date_trunc('minute', $10) END)
+        CASE WHEN $2 IN ('none', 'pump', 'half')
+             THEN date_trunc('minute', $10::timestamptz) END)
 ON CONFLICT (symbol) DO UPDATE
 SET state=EXCLUDED.state, price=EXCLUDED.price, ls=EXCLUDED.ls, tp=EXCLUDED.tp,
     low30=EXCLUDED.low30, ls_min=EXCLUDED.ls_min, tp_max=EXCLUDED.tp_max,
