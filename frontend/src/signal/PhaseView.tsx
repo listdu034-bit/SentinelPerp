@@ -47,7 +47,8 @@ export function PhaseStrip({ symbol }: { symbol: string }) {
           const stamp = last - (89 - index) * dayMs;
           const row = byDay.get(stamp);
           const key: PhaseKey = row?.phase ?? 'insufficient';
-          const label = `${phaseDay.format(stamp)} · ${phaseLabels[key]}${row?.phase ? ` · ${phaseLine(row)}` : ''}`;
+          const detail = row?.phase ? phaseLine(row) : '';
+          const label = [phaseDay.format(stamp), phaseLabels[key], detail].filter(Boolean).join(' · ');
           return <li key={stamp} data-phase={key} title={label} aria-label={label}><span className="sg-sr-only">{label}</span></li>;
         })}</ol>
         <div className="phase-legend" aria-label="阶段图例">{phaseKeys.map(key =>

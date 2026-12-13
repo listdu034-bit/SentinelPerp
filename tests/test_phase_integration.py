@@ -64,7 +64,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
                 return {at(i): 100 for i in range(100)}
 
             async def daily_funding(self, symbol, now):
-                return {at(i): 0 for i in range(100)}
+                return {at(i): 0 for i in range(85 if available else 0, 100)}
 
         async def catalog():
             return {SYMBOL: START - 200 * DAY, YOUNG: NOW}
@@ -108,6 +108,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
             assert history.status_code == 200
             assert len(history.json()["rows"]) == 30
             assert history.json()["rows"][0] == row
+            assert history.json()["rows"][-1]["fund_14d"] == 0
             assert (await c.get(f"{path}/{YOUNG}")).json() == {
                 "symbol": YOUNG,
                 "rows": [],
