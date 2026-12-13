@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { m2Http } from '../m2';
 import { contractBase } from '../signal/opportunities';
 import { PhaseChip, PhaseDetails } from '../signal/PhaseView';
-import { phaseHistoryNote, phaseKeys, phaseLabels, phaseLine, phaseNumber, phasePercent, phaseTime, type PhaseKey, type PhaseRow } from '../signal/phase';
+import { livePhaseKeys, livePhaseLabels, phaseHistoryNote, phaseLine, phaseNumber, phasePercent, phaseTime, type LivePhaseKey, type PhaseRow } from '../signal/phase';
 import CycleLibrary from './CycleLibrary';
 import { KindSegment, type OpportunityKind } from './ConsensusSignals';
 
@@ -12,15 +12,15 @@ const runLabels = { running: '计算中', ok: '已更新', partial: '部分数�
 interface Response {
   bar_open: string | null;
   run: { status: keyof typeof runLabels; finished_at: string | null; started_at: string } | null;
-  counts: Record<PhaseKey, number>;
+  counts: Record<LivePhaseKey, number>;
   rows: PhaseRow[];
 }
 
-const phaseOf = (row: PhaseRow) => row.phase ?? 'insufficient';
-const phaseOrder: PhaseKey[] = ['launch', 'rally', 'pullback', 'decline', 'range', 'insufficient'];
+const phaseOf = (row: PhaseRow) => row.live?.phase ?? 'unknown';
+const phaseOrder: LivePhaseKey[] = ['launch', 'rally', 'pullback', 'decline', 'ended', 'range', 'unknown'];
 
 function phaseAge(row: PhaseRow) {
-  switch (row.phase) {
+  switch (phaseOf(row)) {
     case 'launch':
     case 'rally':
       return row.day_in_cycle;
@@ -40,8 +40,8 @@ const columns: { label: string; value: (row: PhaseRow) => SortValue; text?: (row
   { label: '币', value: row => row.symbol },
   { label: '阶段', value: row => phaseOrder.indexOf(phaseOf(row)) },
   { label: '周期 / 离峰', value: row => row.day_in_cycle, text: row => `${phaseNumber(row.day_in_cycle, ' 天')} / ${phaseNumber(row.days_since_peak, ' 天')}` },
-  { label: '价格', value: row => row.price_x, text: row => phaseNumber(row.price_x, '×') },
-  { label: '回撤', value: row => row.drawdown, text: row => phasePercent(row.drawdown) },
+  { label: '价格', value: row => row.live?.x ?? null, text: row => phaseNumber(row.live?.x ?? null, '×') },
+  { label: '回撤', value: row => row.live?.drawdown ?? null, text: row => phasePercent(row.live?.drawdown ?? null) },
   { label: '成交', value: row => row.vol_x, text: row => phaseNumber(row.vol_x, '×') },
   { label: 'OI 变化', value: oiChange, text: row => phasePercent(oiChange(row)) },
   { label: '散户', value: row => row.ls, text: row => phaseNumber(row.ls) },
@@ -62,19 +62,20 @@ export default function Phases({ containerRef, phone, onKind }: {
   onKind: (kind: OpportunityKind) => void;
 }) {
   const [view, setView] = useState<'today' | 'cycles'>('today');
-  const [filter, setFilter] = useState<PhaseKey | null>(null);
+  const [filter, setFilter] = useState<LivePhaseKey | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sort, setSort] = useState({ column: 1, descending: false });
   const query = useQuery({
     queryKey: ['phases'],
     enabled: view === 'today',
     queryFn: async ({ signal }) => (await m2Http.get<Response>('/opportunity-model/phases', { signal })).data,
-    refetchInterval: 600_000,
+    refetchInterval: 60_000,
   });
   const data = query.data;
   const rows = (data?.rows ?? []).filter(row => !filter || phaseOf(row) === filter).sort((a, b) =>
     compare(columns[sort.column].value(a), columns[sort.column].value(b), sort.descending) ||
-    (sort.column === 1 ? compare(phaseAge(a), phaseAge(b), false) : 0) ||
+    (sort.column === 1 ? Number(Boolean(b.live?.changed)) - Number(Boolean(a.live?.changed)) ||
+      compare(phaseAge(a), phaseAge(b), false) : 0) ||
     a.symbol.localeCompare(b.symbol),
   );
   const toggleRow = (symbol: string) => setExpanded(current => current === symbol ? null : symbol);
@@ -99,13 +100,13 @@ export default function Phases({ containerRef, phone, onKind }: {
     </div>}
     {data && <>
       <section className="sg-panel phase-distribution" aria-label="阶段分布">
-        <div className="phase-bar" aria-hidden="true">{phaseKeys.map(key => data.counts[key] > 0 &&
+        <div className="phase-bar" aria-hidden="true">{livePhaseKeys.map(key => data.counts[key] > 0 &&
           <span key={key} data-phase={key} style={{ flexGrow: data.counts[key] }} />,
         )}</div>
         <div className="phase-legend">
           <button className="sg-button" type="button" aria-pressed={filter === null} onClick={() => setFilter(null)}>全部 {total}</button>
-          {phaseKeys.map(key => <button key={key} type="button" className="phase-chip" data-phase={key}
-            aria-pressed={filter === key} onClick={() => setFilter(filter === key ? null : key)}>{phaseLabels[key]} {data.counts[key]}</button>)}
+          {livePhaseKeys.map(key => <button key={key} type="button" className="phase-chip" data-phase={key}
+            aria-pressed={filter === key} onClick={() => setFilter(filter === key ? null : key)}>{livePhaseLabels[key]} {data.counts[key]}</button>)}
         </div>
       </section>
       {rows.length === 0 ? <p className="sg-panel op-empty">{total ? '该阶段暂无合约' : '暂无阶段数据'}</p> : phone ?

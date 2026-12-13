@@ -38,3 +38,15 @@ it.each([
   if (phase && phase !== 'range') expect(phaseHistoryNote(phase)).toMatch(/^历史参考：/);
   else expect(phaseHistoryNote(phase)).toBeNull();
 });
+
+it('shows the intraday close and keeps the confirmed phase as secondary text', () => {
+  const row: PhaseRow = {
+    ...base, phase: 'rally',
+    live: { phase: 'ended', price: .9, drawdown: -.57, x: .9, changed: true, at: base.bar_open },
+  };
+  render(<PhaseChip value={row} />);
+  expect(screen.getByText('跌回原价').getAttribute('data-phase')).toBe('ended');
+  expect(screen.getByText('盘中').className).toBe('phase-intraday');
+  expect(screen.getByText('昨日收盘：拉升中')).toBeTruthy();
+  expect(phaseLine(row)).toBe('盘中：离最高点 −57% · 已跌回起爆前价格 · 昨日收盘：拉升中');
+});

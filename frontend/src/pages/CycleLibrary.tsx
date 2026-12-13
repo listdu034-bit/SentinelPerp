@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { m2Http } from '../m2';
 import { contractBase } from '../signal/opportunities';
 import { dayMs, PhaseLegend, PhaseStripCells } from '../signal/PhaseView';
-import { flow, phaseDay, phaseNumber, phasePercent, segment, type PhaseRow } from '../signal/phase';
+import { flow, livePhaseLabels, phaseDay, phaseNumber, phasePercent, segment, type LivePhase, type PhaseRow } from '../signal/phase';
 
 interface Cycle {
   symbol: string;
@@ -15,6 +15,7 @@ interface Cycle {
   end_bar: string | null;
   end_reason: 'base' | 'time' | null;
   status: 'open' | 'closed';
+  live?: LivePhase | null;
   doubled: boolean;
   days: number;
   l_vol_x: number | null;
@@ -113,7 +114,7 @@ export default function CycleLibrary({ phone }: { phone: boolean }) {
     queryFn: async ({ signal }) => (await m2Http.get<Response>('/opportunity-model/cycles', {
       params: filters[filter], signal,
     })).data,
-    staleTime: 600_000,
+    refetchInterval: 60_000,
   });
   const summary = query.data?.summary;
   const historyDays = summary?.history_from
@@ -169,6 +170,11 @@ export default function CycleLibrary({ phone }: { phone: boolean }) {
 }
 
 function CycleStatus({ row }: { row: Cycle }) {
+  if (row.status === 'open' && row.live) {
+    const phase = row.live.phase;
+    const label = livePhaseLabels[phase];
+    return <span className="phase-chip" data-phase={phase}>进行中 · {phase === 'launch' || phase === 'unknown' ? label : `盘中${label}`}</span>;
+  }
   const label = row.status === 'open' ? `进行中 第 ${row.days} 天`
     : `已结束：${row.end_reason === 'base' ? '回到基准' : '见顶后 30 天'}`;
   return <span className="phase-chip" data-phase={row.status === 'open' ? 'rally' : 'range'}>{label}</span>;

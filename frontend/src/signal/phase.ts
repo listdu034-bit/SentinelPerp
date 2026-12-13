@@ -6,6 +6,23 @@ export const phaseLabels = {
 export type PhaseKey = keyof typeof phaseLabels;
 export type Phase = Exclude<PhaseKey, 'insufficient'>;
 
+export const livePhaseLabels = {
+  range: phaseLabels.range, launch: '盘中起爆', rally: phaseLabels.rally,
+  pullback: phaseLabels.pullback, decline: phaseLabels.decline,
+  ended: '跌回原价', unknown: '盘中未知',
+} as const;
+export type LivePhaseKey = keyof typeof livePhaseLabels;
+export const livePhaseKeys = Object.keys(livePhaseLabels) as LivePhaseKey[];
+
+export interface LivePhase {
+  phase: LivePhaseKey;
+  price: number | null;
+  drawdown: number | null;
+  x: number | null;
+  changed: boolean;
+  at: string | null;
+}
+
 export interface PhaseRow {
   symbol: string;
   bar_open: string;
@@ -34,6 +51,7 @@ export interface PhaseRow {
   tp_pre: number | null;
   fund_1d: number | null;
   fund_14d: number | null;
+  live?: LivePhase | null;
 }
 
 export const phaseKeys = Object.keys(phaseLabels) as PhaseKey[];
@@ -54,7 +72,18 @@ export function segment(value: number | null, render: (value: number) => string)
   return value == null ? undefined : render(value);
 }
 
+export const confirmedPhase = (row: PhaseRow) => `昨日收盘：${phaseLabels[row.phase ?? 'insufficient']}`;
+
 export function phaseLine(row: PhaseRow) {
+  if (row.live) {
+    const { phase, drawdown, x } = row.live;
+    const numbers = [
+      segment(drawdown, value => `离最高点 ${phasePercent(value)}`),
+      phase !== 'ended' && segment(x, value => `价格 ${ratio(value)}× 基准`),
+    ];
+    const status = phase === 'ended' ? '已跌回起爆前价格' : livePhaseLabels[phase];
+    return [`盘中：${[...numbers, status].filter(Boolean).join(' · ')}`, confirmedPhase(row)].join(' · ');
+  }
   if (!row.phase) return phaseLabels.insufficient;
   if (row.phase === 'range') return [
     phaseLabels.range,

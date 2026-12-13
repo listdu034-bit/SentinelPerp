@@ -1,6 +1,7 @@
 """Run the daily phase writer and read APIs against disposable CI Postgres."""
 
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -60,7 +61,24 @@ async def test_phase_migration_job_and_http(monkeypatch):
             ("ready", "range", None, None, None),
         ]
         await db.execute("DELETE FROM phase_days WHERE symbol LIKE 'LEGACY-%'")
+        live_migration = (
+            Path(__file__).parents[1] / "scripts/migrate_phase_live.sql"
+        ).read_text()
+        await db.execute(live_migration)
+        await db.execute(live_migration)
         await db.execute("CREATE TABLE candles(symbol TEXT, exchange TEXT)")
+        await db.execute(
+            "CREATE TABLE market_features_1m (time timestamptz, symbol text, "
+            "price_close double precision, is_final boolean)"
+        )
+        now = datetime.now(timezone.utc)
+        await db.execute(
+            """INSERT INTO market_features_1m VALUES
+               ($1, $3, 1.05, true), ($2, $3, 4, false)""",
+            now - timedelta(minutes=1),
+            now,
+            SYMBOL,
+        )
         await db.execute("INSERT INTO candles VALUES ($1, 'OKX')", YOUNG)
         await db.execute(
             """INSERT INTO phase_days (symbol, bar_open, status, fetched_at)
@@ -126,10 +144,21 @@ async def test_phase_migration_job_and_http(monkeypatch):
             response = await c.get(path)
             assert response.status_code == 200
             latest = response.json()
-            assert latest["counts"]["launch"] == 1
+            assert latest["counts"]["ended"] == 1
+            assert latest["confirmed_counts"]["launch"] == 1
             assert latest["run"]["status"] == "ok"
             [row] = latest["rows"]
             assert row["phase"] == "launch" and row["doubled"] is True
+            assert row["base_next"] == pytest.approx(31 / 30)
+            assert row["above"] is True
+            assert row["live"] == {
+                "phase": "ended",
+                "price": 1.05,
+                "drawdown": pytest.approx(-0.475),
+                "x": 1.05,
+                "changed": True,
+                "at": (now - timedelta(minutes=1)).isoformat().replace("+00:00", "Z"),
+            }
             history = await c.get(f"{path}/{SYMBOL}")
             assert history.status_code == 200
             assert len(history.json()["rows"]) == 30
@@ -140,7 +169,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
                 "rows": [],
             }
             assert (await c.get(f"{path}/UNKNOWN-USDT-SWAP")).status_code == 404
-            assert list(cache.ttls.values()) == [600, 600, 600]
+            assert list(cache.ttls.values()) == [60, 60, 60]
             for invalid in (29, 61):
                 assert (
                     await c.get(f"{path}/{SYMBOL}", params={"days": invalid})
@@ -160,6 +189,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
                 2,
             )
             assert cycle["l_ls"] == 100
+            assert cycle["live"] == row["live"]
             assert all(not field.startswith("dz_") for field in cycle)
             assert payload["summary"] == {
                 "count": 1,
@@ -218,7 +248,11 @@ async def test_daily_preserves_long_cycle_after_launch_expires(monkeypatch):
     try:
         await db.execute(f'CREATE SCHEMA "{schema}"')
         await db.execute(f'SET search_path TO "{schema}"')
-        for migration in ("migrate_phase.sql", "migrate_phase_cycles.sql"):
+        for migration in (
+            "migrate_phase.sql",
+            "migrate_phase_cycles.sql",
+            "migrate_phase_live.sql",
+        ):
             await db.execute(
                 (Path(__file__).parents[1] / "scripts" / migration).read_text()
             )
@@ -277,7 +311,11 @@ async def test_full_cycle_rebuild_batches_symbols():
         await db.execute(f'CREATE SCHEMA "{schema}"')
         await db.execute(f'SET search_path TO "{schema}"')
         scripts = Path(__file__).parents[1] / "scripts"
-        for migration in ("migrate_phase.sql", "migrate_phase_cycles.sql"):
+        for migration in (
+            "migrate_phase.sql",
+            "migrate_phase_cycles.sql",
+            "migrate_phase_live.sql",
+        ):
             await db.execute((scripts / migration).read_text())
         await db.execute(
             """INSERT INTO phase_days (symbol, bar_open, fetched_at, status, phase,

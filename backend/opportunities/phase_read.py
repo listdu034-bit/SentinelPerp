@@ -1,16 +1,22 @@
 """Models and queries for the daily phase views."""
 
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal, get_args
 
 from pydantic import BaseModel
 
 from backend.opportunities.phase import Phase
+from backend.opportunities.phase_live import Live, evaluate_live
 
 LATEST_SQL = """
-SELECT * FROM phase_days WHERE bar_open=(SELECT max(bar_open) FROM phase_days)
-ORDER BY symbol
+SELECT DISTINCT ON (symbol) * FROM phase_days ORDER BY symbol, bar_open DESC
+"""
+LIVE_MINUTE_SQL = """
+SELECT DISTINCT ON (symbol) symbol, price_close, time
+FROM market_features_1m
+WHERE time >= $1::timestamptz - interval '5 minutes' AND time <= $1 AND is_final
+ORDER BY symbol, time DESC
 """
 
 
@@ -42,6 +48,9 @@ class PhaseRow(BaseModel):
     tp_pre: float | None
     fund_1d: float | None
     fund_14d: float | None
+    base_next: float | None = None
+    above: bool | None = None
+    live: Live | None = None
 
 
 class PhaseRun(BaseModel):
@@ -55,6 +64,7 @@ class Phases(BaseModel):
     bar_open: datetime | None
     run: PhaseRun | None
     counts: dict[str, int]
+    confirmed_counts: dict[str, int]
     rows: list[PhaseRow]
 
 
@@ -63,23 +73,41 @@ class PhaseHistory(BaseModel):
     rows: list[PhaseRow]
 
 
-async def latest_phases(db):
-    return [PhaseRow(**dict(row)) for row in await db.fetch(LATEST_SQL, timeout=4)]
+async def attach_live(db, rows, now):
+    if not rows:
+        return
+    minutes = {
+        row["symbol"]: (row["price_close"], row["time"])
+        for row in await db.fetch(LIVE_MINUTE_SQL, now, timeout=4)
+    }
+    for row in rows:
+        row.live = evaluate_live(row, *minutes.get(row.symbol, (None, None)), now)
+
+
+async def latest_phases(db, now):
+    rows = [PhaseRow(**dict(row)) for row in await db.fetch(LATEST_SQL, timeout=4)]
+    await attach_live(db, rows, now)
+    return rows
 
 
 async def read_phases(db):
+    now = datetime.now(timezone.utc)
     async with db.transaction(isolation="repeatable_read", readonly=True):
-        rows = await latest_phases(db)
+        rows = await latest_phases(db, now)
         run = await db.fetchrow(
             """SELECT bar_open, status, started_at, finished_at FROM phase_runs
                ORDER BY bar_open DESC, id DESC LIMIT 1""",
             timeout=4,
         )
-    counts = Counter(row.phase or "insufficient" for row in rows)
+    confirmed = Counter(row.phase or "insufficient" for row in rows)
+    live = Counter(row.live.phase for row in rows)
     return Phases(
-        bar_open=rows[0].bar_open if rows else None,
+        bar_open=max((row.bar_open for row in rows), default=None),
         run=PhaseRun(**dict(run)) if run else None,
-        counts={phase: counts[phase] for phase in (*get_args(Phase), "insufficient")},
+        counts={phase: live[phase] for phase in (*get_args(Phase), "ended", "unknown")},
+        confirmed_counts={
+            phase: confirmed[phase] for phase in (*get_args(Phase), "insufficient")
+        },
         rows=rows,
     )
 
@@ -91,7 +119,9 @@ async def read_history(db, symbol, days=60):
         days,
         timeout=4,
     )
-    return PhaseHistory(symbol=symbol, rows=[PhaseRow(**dict(row)) for row in rows])
+    days = [PhaseRow(**dict(row)) for row in rows]
+    await attach_live(db, days[:1], datetime.now(timezone.utc))
+    return PhaseHistory(symbol=symbol, rows=days)
 
 
 class CycleRow(BaseModel):
@@ -127,6 +157,7 @@ class CycleRow(BaseModel):
     d_oi_vs_peak: float | None
     d_ls: float | None
     d_tp: float | None
+    live: Live | None = None
 
 
 class CycleSummary(BaseModel):
@@ -174,7 +205,21 @@ async def read_cycles(db, status, doubled, limit):
             doubled,
             timeout=4,
         )
+        cycles = [CycleRow(**dict(row)) for row in rows]
+        if any(cycle.status == "open" for cycle in cycles):
+            phases = {
+                row.symbol: row
+                for row in await latest_phases(db, datetime.now(timezone.utc))
+            }
+            for cycle in cycles:
+                if cycle.status == "open":
+                    row = phases.get(cycle.symbol)
+                    cycle.live = (
+                        row.live
+                        if row and row.launch_bar == cycle.launch_bar
+                        else Live()
+                    )
     return Cycles(
-        rows=[CycleRow(**dict(row)) for row in rows],
+        rows=cycles,
         summary=CycleSummary(**dict(summary)),
     )

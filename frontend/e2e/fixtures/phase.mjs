@@ -1,5 +1,6 @@
 const day = 86_400_000;
-const end = Date.parse('2026-12-12T16:00:00Z');
+const end = Date.parse('2026-11-07T16:00:00Z');
+const minute = '2026-11-09T11:59:00Z';
 const date = offset => new Date(end - offset * day).toISOString();
 
 export function phaseRow(symbol, phase, offset = 0, timing = {}) {
@@ -27,22 +28,33 @@ export function phaseRow(symbol, phase, offset = 0, timing = {}) {
 const fromCoin = (coin, phase, timing) => phaseRow(`${coin}-USDT-SWAP`, phase, 0, timing);
 const rows = [
   fromCoin('BICO', 'range'), fromCoin('UMA', 'range'), fromCoin('DATA', 'launch'),
-  fromCoin('EDEN', 'rally'), fromCoin('AT', 'pullback', { dayInCycle: 6, sincePeak: 3 }),
+  fromCoin('EDEN', 'rally'), fromCoin('AT', 'rally', { dayInCycle: 6, sincePeak: 3 }),
   fromCoin('ACT', 'decline', { dayInCycle: 7, sincePeak: 4 }),
   fromCoin('ZK', 'pullback'), fromCoin('WOO', 'decline'),
   fromCoin('XDP', null), fromCoin('RIVER', 'rally', { dayInCycle: 2 }),
   fromCoin('PIEVERSE', 'rally', { dayInCycle: 6 }),
   fromCoin('TRUST', 'range'), fromCoin('PONS', 'range'), fromCoin('BARD', 'range'),
-  fromCoin('SHELL', 'launch'), fromCoin('UB', 'range'),
-];
+  fromCoin('SHELL', 'range'), fromCoin('UB', 'range'),
+].map(row => {
+  const phase = row.symbol === 'AT-USDT-SWAP' ? 'ended' :
+    row.symbol === 'SHELL-USDT-SWAP' ? 'launch' : row.phase === 'launch' ? 'rally' : row.phase ?? 'unknown';
+  const x = phase === 'ended' ? .903 : phase === 'launch' ? 1.35 : row.price_x ?? 1.1;
+  return { ...row, live: {
+    phase, price: phase === 'unknown' ? null : x, drawdown: phase === 'ended' ? -.57 : row.drawdown,
+    x: phase === 'unknown' ? null : x, changed: phase !== 'unknown' && phase !== row.phase,
+    at: phase === 'unknown' ? null : minute,
+  } };
+});
 export const phaseBySymbol = new Map(rows.map(row => [row.symbol, row]));
 export const phasesFixture = {
   bar_open: date(0),
   run: {
-    bar_open: date(0), status: 'ok', started_at: '2026-12-13T16:25:00Z',
-    finished_at: '2026-12-13T16:34:00Z',
+    bar_open: date(0), status: 'ok', started_at: '2026-11-08T16:25:00Z',
+    finished_at: '2026-11-08T16:34:00Z',
   },
-  counts: Object.fromEntries(['range', 'launch', 'rally', 'pullback', 'decline', 'insufficient']
+  counts: Object.fromEntries(['range', 'launch', 'rally', 'pullback', 'decline', 'ended', 'unknown']
+    .map(key => [key, rows.filter(row => row.live.phase === key).length])),
+  confirmed_counts: Object.fromEntries(['range', 'launch', 'rally', 'pullback', 'decline', 'insufficient']
     .map(key => [key, rows.filter(row => (row.phase ?? 'insufficient') === key).length])),
   rows,
 };
@@ -51,12 +63,12 @@ export function phaseHistoryFixture(symbol) {
     const phase = offset < 22 ? 'range' : offset < 27 ? 'decline' :
       offset < 31 ? 'pullback' : offset < 40 ? 'rally' : offset === 40 ? 'launch' :
       offset < 51 ? 'range' : null;
-    return phaseRow(symbol, phase, offset);
+    return offset === 0 ? phaseBySymbol.get(symbol) : phaseRow(symbol, phase, offset);
   }) };
 }
 
 const closedCycle = {
-  symbol: 'AT-USDT-SWAP', launch_bar: date(54), base: 1, peak_bar: date(49),
+  symbol: 'ACT-USDT-SWAP', launch_bar: date(54), base: 1, peak_bar: date(49),
   peak_close: 3.1, peak_x: 3.1, days_to_peak: 5, first_pullback_bar: date(47),
   first_decline_bar: date(42), max_drawdown: -.62, end_bar: date(19),
   end_reason: 'time', status: 'closed', doubled: true, days: 35,
@@ -65,10 +77,10 @@ const closedCycle = {
   d_drawdown: -.32, d_oi_vs_peak: -.24, d_ls: .58, d_tp: 1.22,
 };
 const cycleRows = [
-  { ...closedCycle, symbol: 'EDEN-USDT-SWAP', launch_bar: date(8), peak_bar: date(0),
-    peak_close: 1.85, peak_x: 1.85, days_to_peak: 8, max_drawdown: -.08, days: 9,
+  { ...closedCycle, symbol: 'AT-USDT-SWAP', launch_bar: date(5), peak_bar: date(0),
+    peak_close: 1.85, peak_x: 1.85, days_to_peak: 5, max_drawdown: -.08, days: 6,
     first_pullback_bar: null, first_decline_bar: null, end_bar: null, end_reason: null,
-    status: 'open', doubled: false, p_price_x: 1.85, d_drawdown: null,
+    status: 'open', live: phaseBySymbol.get('AT-USDT-SWAP').live, doubled: false, p_price_x: 1.85, d_drawdown: null,
     d_oi_vs_peak: null, d_ls: null, d_tp: null },
   { ...closedCycle, symbol: 'UMA-USDT-SWAP', launch_bar: date(13), peak_bar: date(13),
     peak_close: 1.38, peak_x: 1.38, days_to_peak: 0, max_drawdown: -.19, days: 4,

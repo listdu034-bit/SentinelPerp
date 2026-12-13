@@ -48,3 +48,12 @@ button.phase-chip { cursor: pointer; font-family: inherit; min-height: 32px; }
 .cycle-card-strip { padding: 0 10px; }
 .cycle-details { line-height: 1.6; }
 .cycle-details strong { margin-right: 6px; }
+
+[data-phase="ended"] { --phase-color: #9aafc3; }
+[data-phase="unknown"] { --phase-color: #887d86; }
+.phase-chip-group { display: inline-grid; justify-items: end; gap: 2px; }
+.phase-intraday { margin-inline-start: 5px; font-size: 10px; }
+.phase-confirmed { color: var(--sg-text-2, #bfb2a7); font-size: 11px; white-space: nowrap; }
+.phase-strip li[data-live] {
+  background-image: repeating-linear-gradient(135deg, transparent 0 2px, #0008 2px 4px);
+}

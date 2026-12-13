@@ -218,3 +218,14 @@ def test_cycle_derivation_and_snapshots():
     assert base[COLUMNS.index("l_ls")] is None
     assert base[COLUMNS.index("p_ls")] is None
     assert len(list(derive_cycles(SYMBOL, rows[66:]))) == 2
+
+
+def test_next_base_and_above_preserve_confirmed_phases():
+    rows = series([1] * 65 + [1.3, 2, 1.1])
+    assert (rows[29].base_next, rows[29].above) == (None, None)
+    assert (rows[30].base_next, rows[30].above) == (1, False)
+    assert [row.phase for row in rows[-3:]] == ["launch", "rally", "range"]
+    assert [row.above for row in rows[-3:]] == [True, True, False]
+    assert [row.base_next for row in rows[-3:]] == pytest.approx(
+        [30.3 / 30, 31.3 / 30, 31.4 / 30]
+    )

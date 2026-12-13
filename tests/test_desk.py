@@ -11,12 +11,14 @@ import asyncpg
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import CACHE_KEY
 from backend.api.routes import desk
 from backend.api.schemas import PipelineStatusResponse
+from backend.opportunities.phase_read import LIVE_MINUTE_SQL
 from backend.opportunities.top_warning import latest_bar
 
 START = datetime(2026, 12, 13, 2, tzinfo=timezone.utc)
@@ -95,7 +97,7 @@ def test_desk_http(monkeypatch):
         assert response.json()["bar"] == "4H"
         assert response.json()["buckets"] == []
         assert cache.ttls == {
-            "api:desk:v3": 30,
+            "api:desk:v4": 30,
             "api:desk:chart:v2:UNKNOWN-USDT-SWAP:4H": 60,
         }
 
@@ -163,9 +165,12 @@ async def seed_market_signals(db):
     )
     await db.execute(
         """
-        INSERT INTO phase_days (bar_open, symbol, status, phase, fetched_at)
-        VALUES ($1, $2, 'ready', 'rally', $3),
-               ($1, 'DESKFIXTURE1-USDT-SWAP', 'ready', 'range', $3)
+        INSERT INTO phase_days
+          (bar_open, symbol, status, phase, fetched_at, launch_bar, base,
+           peak_close, base_next, above)
+        VALUES ($1, $2, 'ready', 'rally', $3, $1, 23, 56, 23, true),
+               ($1, 'DESKFIXTURE1-USDT-SWAP', 'ready', 'range', $3,
+                NULL, NULL, NULL, 7, false)
         """,
         bar,
         SYMBOL,
@@ -252,7 +257,7 @@ async def seed_trades(db):
 @pytest.mark.skipif(
     not os.getenv("TEST_M2_DATABASE_URL"), reason="CI Timescale required"
 )
-async def test_desk_queries():
+async def test_desk_queries(monkeypatch):
     db = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"])
     tx = db.transaction(isolation="repeatable_read")
     await tx.start()
@@ -279,6 +284,35 @@ async def test_desk_queries():
         assert next(row for row in data.radar if row.symbol == SYMBOL).phase.phase == (
             "rally"
         )
+        assert data.watch[0].phase.live.phase == "ended"
+        assert data.up[0].phase.live.phase == "launch"
+        assert next(row for row in data.radar if row.symbol == SYMBOL).phase.live == (
+            data.watch[0].phase.live
+        )
+
+        class FixedTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return NOW
+
+        monkeypatch.setattr(desk, "datetime", FixedTime)
+        app = FastAPI()
+        app.include_router(desk.router, prefix="/api")
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_redis] = lambda: cache
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get("/api/desk")
+        assert response.status_code == 200
+        assert response.json()["watch"][0]["phase"]["live"] == {
+            "phase": "ended",
+            "price": 24,
+            "drawdown": pytest.approx(24 / 56 - 1),
+            "x": pytest.approx(24 / 23),
+            "changed": True,
+            "at": latest.isoformat().replace("+00:00", "Z"),
+        }
         assert data.backtest.rate == 0.12
         assert {row.band for row in data.radar} == {"watch", "up", "other"}
         assert data.bot.signals.n == 3
@@ -294,6 +328,7 @@ async def test_desk_queries():
         stats = await desk.latest_stats(db, latest)
         assert stats[SYMBOL].price == 24
         assert stats[SYMBOL].ls is None
+        assert not await db.fetch(LIVE_MINUTE_SQL, NOW + timedelta(minutes=5))
         chart = await desk.read_chart(db, SYMBOL, "1H", NOW, 18)
         assert chart.watch_line == 18
         assert [row.close for row in chart.buckets] == [13, None, 24]
@@ -323,6 +358,7 @@ async def test_desk_queries():
             plans = {}
             for name, sql, args in (
                 ("latest_minute", desk.MINUTE_STATS_SQL, (latest,)),
+                ("phase_live_minute", LIVE_MINUTE_SQL, (NOW,)),
                 (
                     "chart_1h",
                     desk.CHART_SQL,

@@ -923,6 +923,8 @@ CREATE TABLE IF NOT EXISTS phase_days (
     fund_14d DOUBLE PRECISION,
     fetched_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (bar_open, symbol),
+    base_next DOUBLE PRECISION,
+    above BOOLEAN,
     CHECK ((status = 'ready') = (phase IS NOT NULL))
 );
 
