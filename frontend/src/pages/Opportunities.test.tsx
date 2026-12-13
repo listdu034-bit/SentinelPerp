@@ -381,9 +381,11 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
   expect(last.nextElementSibling).toBe(next);
   expect(next.parentElement?.classList.contains('tw-lead')).toBe(true);
   expect(screen.getByText('数据未更新')).toBeTruthy();
-  expect(screen.getByText('散户多空比 0.32 → 1.07（×3.3）')).toBeTruthy();
+  expect(screen.getByText('散户多空比（人数） 0.32 → 1.07（×3.3）')).toBeTruthy();
   expect(screen.getByText('−8.4%', { exact: false })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'SOL' }).getAttribute('href')).toBe('/markets/SOL-USDT-SWAP');
+  expect(screen.getByText('散户多空比（人数）= 全部账户里做多人数 ÷ 做空人数；大户持仓比（金额）= 持仓最大的账户里多单金额 ÷ 空单金额。')).toBeTruthy();
+  expect(screen.getByText('大户持仓比（金额）')).toBeTruthy();
   expect(screen.getByLabelText('达标')).toBeTruthy();
   expect(screen.getByText('未到')).toBeTruthy();
   expect(screen.queryAllByRole('table')).toHaveLength(width === 390 ? 0 : 2);

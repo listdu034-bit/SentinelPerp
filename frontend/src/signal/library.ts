@@ -8,7 +8,8 @@ export const markerNames = { bottom_at: '起涨底部', top_at: '顶部', end_bo
 export const emptyPoints: Points = { bottom_at: null, top_at: null, end_bottom_at: null };
 export const sourceNames: Record<string, string> = {
   trade_status: '成交', book_status: '盘口', oi_status: '持仓', funding_status: '资金费率',
-  liq_status: '清算', account_ls_status: '账户多空比', top_account_ls_status: '大户多空比',
+  liq_status: '清算', account_ls_status: '散户多空比（人数）', top_account_ls_status: '大户多空比（人数）',
+  top_position_ls_status: '大户持仓比（金额）',
   cvd_status: 'CVD', basis_status: '基差', obi_10bps_status: '近档盘口',
 };
 export const healthy = new Set(['VALID', 'ZERO', 'OBSERVED', 'NONE_OBSERVED', 'NOT_COLLECTED', 'INCOMPLETE_DAY']);
@@ -248,7 +249,7 @@ const phaseNames: Record<string, string> = { pre: '起涨前', rise: '上涨', f
 const shortLabels: Record<string, string> = {
   price: '价格', oi: '持仓量', funding_avg: '资金费', funding_max: '资金费最高', funding_min: '资金费最低',
   delta: '主动买卖差', vol_per_hour: '每小时成交额', vol_ratio: '相对起涨前成交', basis_avg: '基差', basis_min: '基差最低',
-  obi_avg: '盘口失衡', liq_long: '爆仓多', liq_short: '爆仓空', ls_end: '散户多空比', top_ls_end: '大户多空比',
+  obi_avg: '盘口失衡', liq_long: '爆仓多', liq_short: '爆仓空', ls_end: '散户多空比（人数）', top_ls_end: '大户多空比（人数）',
   excess_vs_btc: '相对 BTC', quality: '数据质量',
 };
 

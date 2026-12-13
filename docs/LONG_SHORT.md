@@ -1,15 +1,20 @@
-# 多空账户比：采集与原始存储
+# 多空比：采集与原始存储
 
 采集已于main 5512582部署。以下采集与实盘记录保留历史证据；分钟特征已实现、已部署（d93a8da；API/Features为7305f9b；生产观测（2026-11-10，架构审查）），见末节。没有修改WS、book或repair的行为。新增owner只在collector生命周期内启动/取消，LONG_SHORT_ENABLED默认true，生产取值由用户决定。
 
 ## 接口与原始值
 
-使用[OKX官方文档](https://www.okx.com/docs-v5/en/)的两个账户比接口：
+[OKX Rubik](https://www.okx.com/docs-v5/en/) 的三个指标使用以下界面名称。端点均以 `/api/v5/rubik/stat/contracts/` 开头。
 
-- `/api/v5/rubik/stat/contracts/long-short-account-ratio-contract` → all_accounts。
-- 同路径加`-top-trader` → top_accounts。
+| 界面名称 | OKX 端点 | 计算方式 | 字段 |
+| --- | --- | --- | --- |
+| 散户多空比（人数） | `long-short-account-ratio-contract` | 全部账户的做多人数 ÷ 做空人数 | `account_ls_*`、`ls_end`、`ls_chg24`、`top_warning.ls` |
+| 大户多空比（人数） | `long-short-account-ratio-contract-top-trader` | 大户的做多人数 ÷ 做空人数 | `top_account_ls_*`、`top_ls_end`、`tls_chg24` |
+| 大户持仓比（金额） | `long-short-position-ratio-contract-top-trader` | 大户的多单金额 ÷ 空单金额 | `top_position_ls_*`、`top_warning.tp` |
 
-大户是按仓位价值排序前5%的交易者，但**这里的ratio是账户数量比，不是仓位价值比**。period=5m，响应data每行为[ts毫秒字符串,ratio字符串]。limit默认100、最大100；文档“最新1440条”不是一页1440条。两metric均实测limit=1/5/100/101分别返回1/5/100/100行，101被服务器截到100。此次不增加深分页，不验证更多period或更深历史。
+分钟采集使用表中的三个接口，原始指标键依次为 `all_accounts`、`top_accounts`、`top_positions`。2026-12-13 的探针确认大户持仓比返回相同的 5 分钟槽、按新到旧排列的 `[ts, ratio]`，约 3 分钟内发布，支持相同的 begin/end/limit 参数。
+
+「大户多空比（人数）」的大户指按仓位价值排序前 5% 的交易者。period=5m，响应data每行为[ts毫秒字符串,ratio字符串]。limit默认100、最大100；文档“最新1440条”不是一页1440条。两metric均实测limit=1/5/100/101分别返回1/5/100/100行，101被服务器截到100。此次不增加深分页，不验证更多period或更深历史。
 
 ## 时间戳、可用时间与修订
 
@@ -23,7 +28,7 @@ receipt是网络观测时间，整轮批量提交会更晚；严格数据库可�
 
 ## 表与写入
 
-long_short_ratios：time TIMESTAMPTZ、symbol TEXT、metric TEXT、period TEXT、ratio NUMERIC、receipt_timestamp TIMESTAMPTZ。PK(time,symbol,metric,period,receipt_timestamp)，metric只允许all_accounts/top_accounts，period当前固定5m，NUMERIC保留响应的十进制值而非float重算。应用与SQL拒绝非有限或不大于0的ratio，不钳值；逐行计ratio/shape/timestamp/future_ts原因，空响应计empty，HTTP/OKX错误保留代码。
+long_short_ratios：time TIMESTAMPTZ、symbol TEXT、metric TEXT、period TEXT、ratio NUMERIC、receipt_timestamp TIMESTAMPTZ。PK(time,symbol,metric,period,receipt_timestamp)，metric只允许all_accounts/top_accounts/top_positions，period当前固定5m，NUMERIC保留响应的十进制值而非float重算。应用与SQL拒绝非有限或不大于0的ratio，不钳值；逐行计ratio/shape/timestamp/future_ts原因，空响应计empty，HTTP/OKX错误保留代码。
 
 Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time DESC)恢复水位索引。主采与可选补采各自结束后，将与近期槽内存缓存末值不同的有效点用UNNEST数组一次INSERT、一个事务写入；全部同值时不发空INSERT。ON CONFLICT DO NOTHING只去重完全相同的五列主键，同槽新receipt下的改值形成新版本。缓存按(time,symbol,metric,period)保存最近取回槽的最后已提交ratio，并在成功提交后才更新，失败不提前抑制重试；无再查询比值。重启缓存为空，以新receipt重复写入同值是无害的新观测，不增加数据库查询。直接通过数据库事务，不经Redis latest、不进live writer队列，也不更新其他来源；仅超过5分钟的迟提交走下文既有feature失效路径，正常提交不产生失效。
 
@@ -31,13 +36,13 @@ Timescale hypertable按1天chunk、保留7天，另建(symbol,metric,period,time
 
 启动先立即恢复一轮，其后对齐每个五分钟UTC边界后60秒。探针四个新槽首次看到为ts+7.882至39.454秒，60秒给额外余量；该时刻并不意味着槽已最终定稿，只是采一个当时可见原值。这是15秒轮询下的上界观测，不是固定发布SLA；仍可能有更慢或缺失。轮次若因请求或存储延迟拖过下个到期点，结束后立即启动最新已到期槽；不会先睡到未来槽，也不逐槽补跑过期轮次。HTTP 仍经原 pacer，不补发限速积分。
 
-独立LongShortPacer约4.76/s全局，4个在途worker；每instrument主采两次、候选补采至多两次，合计不超过四次调用，低于官方5请求/2秒/IP+Instrument ID。锁内按实际调用前monotonic重设下一时刻，不发补偿突发；50011/429沿现有RestClient触发本pacer共享2秒退避，这些限流失败本轮不重试；transport/HTTP 5xx/empty和迟发布候选允许下文有界补采一次。实盘探针在首个限流/IP信号立即退出，不运行产品退避后的后续请求。
+独立LongShortPacer约4.76/s全局，4个在途worker；主采、补采均按指标分组，每组按合约排序。289 个合约 × 3 个指标 × 0.21 秒 = 182.07 秒预算，从槽 +60 秒起约在 +242 秒完成，距补采请求截止（槽 +280 秒）约有 38 秒。全组相邻指标对同一合约相隔约 289 × 0.21 = 60.69 秒。每合约每轮主采至多 3 次、补采至多 3 次。共享 pacer 对任意合约的滚动 2 秒窗口限制为 5 次，覆盖候选稀疏及迟启动。补采仍受截止时间约束，约 38 秒可发约 180 个请求，无法在本轮补齐全市场缺失。锁内按实际调用前monotonic重设下一时刻，不发补偿突发；50011/429沿现有RestClient触发本pacer共享2秒退避，这些限流失败本轮不重试；transport/HTTP 5xx/empty和迟发布候选允许下文有界补采一次。实盘探针在首个限流/IP信号立即退出，不运行产品退避后的后续请求。
 
 多空比是实时来源，读取水位、请求和最终 INSERT 均不调用 database.wait_for_background；小批量写入使用独立 pool 事务。真正的 completeness 修复和 mark/index 历史任务仍保留既有后台闸门。状态通过既有collector:status的long_short块提供：rounds、实际插入版本rows、duplicates（缓存同值跳过及主键重复）、requests、failures、failures_by_reason、last_round_seconds、rate_limits。failures是请求/坏行原因事件的总数，不是唯一symbol数；缺失symbol/metric和原因在实盘报告逐轮列出。
 
-空库首次取12个点，标签跨度55分钟（约一小时），289合约两metric最多6936行。重启按索引读已落库水位，正常轮次用内存水位：limit=min(100,max(2,ceil((now-last)/300)+2))，通常3至4个点重叠去重，约1734至2312个接收行；每轮至少有新槽的578个点，旧槽改值还会新增版本；基于已有实盘响应的量估算见下文。新/重新活跃的symbol单独读取水位，停用的symbol清理内存状态。
+空库首次取12个点，标签跨度55分钟（约一小时），289合约三个指标最多10404行。重启按索引读已落库水位，正常轮次用内存水位：limit=min(100,max(2,ceil((now-last)/300)+2))，通常3至4个点重叠去重，约2601至3468个接收行；当新槽齐全时每轮有867个新槽观测，旧槽改值还会新增版本；基于已有实盘响应的量估算见下文。新/重新活跃的symbol单独读取水位，停用的symbol清理内存状态。
 
-上限100点标签跨度8小时15分，在API返回完整连续记录时，可自行填回约8小时的停机缺口；最大接收57800行/轮。更久、API没有提供的点或历史空洞不能声称全覆盖；空库不另做八小时全量backfill。水位只在批量事务提交后更新，提交失败下轮仍按原水位恢复。不单独维护缺口审计；保留取回时已见到的改值版本，不恢复未观测到的中间修订。
+上限100点标签跨度8小时15分，在API返回完整连续记录时，可自行填回约8小时的停机缺口；主采最多接收86700行/轮。更久、API没有提供的点或历史空洞不能声称全覆盖；空库不另做八小时全量backfill。水位只在批量事务提交后更新，提交失败下轮仍按原水位恢复。不单独维护缺口审计；保留取回时已见到的改值版本，不恢复未观测到的中间修订。
 
 ## 验证与部署
 
@@ -106,17 +111,17 @@ LIMIT 1;
 Review1完整pytest：453 passed，零跳过，201.09秒。新增单测覆盖同值跳过、改值/改回各留版本、重启重插、缓存淘汰和提交失败不更新缓存；真实DB测试覆盖同槽多版本、receipt截止边界、重启同值新receipt插入及原功能。ruff check、format --check（104个文件）和git diff --check通过。一次性DB/Redis已down -v，项目ps和卷列表为空。证据在data/long-short/review1/；没有生产操作、实盘或提交。
 
 
-## 分钟特征（已实现、已部署，d93a8da）
+## 分钟特征
 
-新增六个nullable列：account_ls_ratio、top_account_ls_ratio（double precision），account_ls_status、top_account_ls_status（VALID/STALE/MISSING文本），account_ls_time、top_account_ls_time（timestamptz，保存来源槽ts）。历史状态NULL表示尚未评估，不是MISSING；此次不做历史回填。共用MarketFeature1Min响应模型，已有feature API自动暴露，旧行缺列或NULL可反序列化。没有前端、basis或mark/index变更。
+三个指标分别写入 `account_ls_*`、`top_account_ls_*`、`top_position_ls_*`。每组有 nullable 的 ratio（double precision）、status（文本）和 time（timestamptz，来源槽 ts）。状态为 VALID、STALE、MISSING 或 NOT_COLLECTED（仅采集 K 线时）。历史行新增列保留 NULL，无回填。状态页和分析来源使用「大户持仓比（金额）」。
 
-在原repeatable-read事务内多一条查询，同时处理两metric：
+在原repeatable-read事务内多一条查询，同时处理三个指标：
 
 ```sql
 SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp
 FROM long_short_ratios
 WHERE symbol=$1 AND period='5m'
-  AND metric IN ('all_accounts','top_accounts')
+  AND metric IN ('all_accounts','top_accounts','top_positions')
   AND time <= $2 AND time > $3 AND receipt_timestamp <= $2
 ORDER BY metric,time DESC,receipt_timestamp DESC;
 -- $2=close C，$3=C-30分钟；先最大来源ts，再最大已知receipt。
@@ -124,7 +129,7 @@ ORDER BY metric,time DESC,receipt_timestamp DESC;
 
 新槽即使ts<=C，若首次receipt>C也不能用；旧槽receipt>C的修订同样不影响C。没有候选为MISSING（值/时间NULL）；候选C−ts>600秒为STALE（值NULL、时间保留）；恰好600秒VALID。ACCOUNT_LS_MAX_AGE_SECONDS=600，依据用户提供生产测量：最新已知槽的年龄约60–485秒，另留115秒余量。旧slot超过30分钟不再查询，区分MISSING与STALE有明确边界，不无限前填。
 
-coverage、quality、source_flags、age_seconds及原有全部数值公式保持原样；五分钟账户比不参与五个分钟来源的分母、位或最大年龄。原业务每次10条来源/写入查询变为11条，另有原readiness缓存查询；新增仅一条，两metric共用现有idx_long_short_latest，未加索引或额外查询。
+coverage、quality、source_flags、age_seconds及原有全部数值公式保持原样；五分钟账户比不参与五个分钟来源的分母、位或最大年龄。原业务每次10条来源/写入查询变为11条，另有原readiness缓存查询；新增仅一条，三个指标共用现有idx_long_short_latest，未加索引或额外查询。
 
 ### 定稿与迟提交修订
 
@@ -134,7 +139,11 @@ coverage、quality、source_flags、age_seconds及原有全部数值公式保持
 
 失效标记与原始观测原子提交，失败时两者均回滚、比值缓存不提前更新。既有runtime会消费这些持久化失效范围，包含已经final的行，仍按receipt<=C重新计算；收盘后收到的修订不会泄漏到C。迟到提交即使跨过C+6分钟，也会驱动最终行修正，处理完成后与相同已提交观测的新算一致。final不是禁止修订，失效队列未处理前可暂时保留旧值；不再因无期限反压导致永久偏离重算结果。
 
-### 迁移、连续聚合与旧API
+### 大户持仓比迁移
+
+`migrate_top_position_ratio.sql` 在一个事务内替换原始表 CHECK 并添加三个 nullable 特征列。原始表的 CHECK 会验证现有行，新增特征列无默认值及回填。两张表的 DDL 都需要 ACCESS EXCLUSIVE 锁，`SET LOCAL lock_timeout = '2s'` 限制每次获取锁的等待时间，验证扫描时间另计。超时会使事务失败并回滚。回退先锁住原始表，再删除 `top_positions`、恢复原 CHECK 并删除特征列。
+
+### 原账户比迁移、连续聚合与旧API
 
 scripts/migrate_long_short_features.sql单事务、lock_timeout=2s，仅加六个nullable列，无默认值、无历史更新/验证扫描，重复执行安全；rollback_long_short_features.sql同样幂等删六列，保留原始观测与其他特征。fresh install仍init_db.sql→migrate_m2.sql；前者补现有M2元数据、后者定义完整新表。
 
@@ -156,7 +165,7 @@ scripts/migrate_long_short_features.sql单事务、lock_timeout=2s，仅加六�
 
 ## 迟发布桶补采（2026-11-18，代码待 CI 验证）
 
-任务书生产证据：完整 final 行没有缺行，但账户比/大户账户比的 STALE 行增加。
+任务书生产证据：完整 final 行没有缺行，但「散户多空比（人数）」和「大户多空比（人数）」的 STALE 行增加。
 AAVE 的 04:15 桶在 04:16:02 尚未发布，到下一轮 04:21:02 才取得，导致
 04:20 分钟收盘时只知道 04:10 桶，年龄 660 秒。该证据由任务书提供，本次没有
 生产查询或 OKX 请求，不把本地编写的测试当作实盘结果。

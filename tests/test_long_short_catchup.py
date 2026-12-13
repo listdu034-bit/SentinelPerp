@@ -69,8 +69,11 @@ def payload(stamp):
 
 
 def pair(path):
-    metric = "top_accounts" if "-top-trader?" in path else "all_accounts"
-    return parse_qs(urlsplit(path).query)["instId"][0], metric
+    url = urlsplit(path)
+    metric = next(
+        metric for metric, endpoint in ENDPOINTS.items() if url.path == endpoint
+    )
+    return parse_qs(url.query)["instId"][0], metric
 
 
 class HTTPError(Exception):
@@ -100,8 +103,12 @@ async def test_late_bucket_real_receipt_second_batch_and_log(clock, monkeypatch)
 
     owner = LongShortCollector(db, make_rest(respond), lambda: {BTC})
     await owner.round()
-    assert calls == {(BTC, "all_accounts"): 2, (BTC, "top_accounts"): 1}
-    assert db.insert_calls == 2 and len(db.rows) == 3
+    assert calls == {
+        (BTC, "all_accounts"): 2,
+        (BTC, "top_accounts"): 1,
+        (BTC, "top_positions"): 1,
+    }
+    assert db.insert_calls == 2 and len(db.rows) == 4
     receipt = next(k[-1] for k in db.rows if k[0] == BASE and k[2] == "all_accounts")
     assert receipt == BASE + timedelta(seconds=150)
     status = owner.status()
@@ -115,7 +122,7 @@ async def test_up_to_date_pairs_issue_no_catchup_and_do_not_wait(clock):
     rest = make_rest(lambda path: payload(BASE))
     owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
     await owner.round()
-    assert rest.get.await_count == 2 and clock.sleeps == []
+    assert rest.get.await_count == 3 and clock.sleeps == []
     assert owner.status()["catchup_requests"] == 0
     assert owner.status()["catchup_recovered"] == 0
     assert owner.status()["catchup_still_missing"] == 0
@@ -136,7 +143,11 @@ async def test_transport_5xx_and_empty_main_pass_are_retried_once(clock, failure
 
     owner = LongShortCollector(MemoryDB(), make_rest(respond), lambda: {BTC})
     await owner.round()
-    assert calls == {(BTC, "all_accounts"): 2, (BTC, "top_accounts"): 1}
+    assert calls == {
+        (BTC, "all_accounts"): 2,
+        (BTC, "top_accounts"): 1,
+        (BTC, "top_positions"): 1,
+    }
     assert owner.status()["catchup_recovered"] == 1
     assert owner.status()["failures"] == 1
 
@@ -149,7 +160,7 @@ async def test_rate_limit_and_non_retryable_errors_are_never_refetched(clock, fa
     rest = make_rest(respond)
     owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
     await owner.round()
-    assert rest.get.await_count == 2
+    assert rest.get.await_count == 3
     assert owner.status()["catchup_requests"] == 0 and clock.sleeps == []
 
 
@@ -157,18 +168,18 @@ async def test_one_attempt_per_missing_pair_and_still_missing_counts(clock):
     rest = make_rest(lambda path: [])
     owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
     await owner.round()
-    assert rest.get.await_count == 4
+    assert rest.get.await_count == 6
     assert Counter(pair(call.args[0]) for call in rest.get.call_args_list) == {
         (BTC, metric): 2 for metric in ENDPOINTS
     }
-    assert owner.status()["catchup_requests"] == 2
+    assert owner.status()["catchup_requests"] == 3
     assert owner.status()["catchup_recovered"] == 0
-    assert owner.status()["catchup_still_missing"] == 2
+    assert owner.status()["catchup_still_missing"] == 3
     await owner.round()
-    assert rest.get.await_count == 8
-    assert owner.status()["catchup_requests"] == 4
+    assert rest.get.await_count == 12
+    assert owner.status()["catchup_requests"] == 6
     assert owner.status()["catchup_recovered"] == 0
-    assert owner.status()["catchup_still_missing"] == 4
+    assert owner.status()["catchup_still_missing"] == 6
 
 
 async def test_main_overrun_stops_catchup_without_new_requests(clock):
@@ -179,8 +190,8 @@ async def test_main_overrun_stops_catchup_without_new_requests(clock):
     rest = make_rest(respond)
     owner = LongShortCollector(MemoryDB(), rest, lambda: {BTC})
     await owner.round()
-    assert rest.get.await_count == 2 and owner.status()["catchup_requests"] == 0
-    assert owner.status()["catchup_still_missing"] == 2
+    assert rest.get.await_count == 3 and owner.status()["catchup_requests"] == 0
+    assert owner.status()["catchup_still_missing"] == 3
 
 
 async def test_no_sleep_when_main_pass_finishes_after_earliest_start(clock):
@@ -196,7 +207,7 @@ async def test_no_sleep_when_main_pass_finishes_after_earliest_start(clock):
     owner = LongShortCollector(MemoryDB(), make_rest(respond), lambda: {BTC})
     await owner.round()
     assert clock.sleeps == pytest.approx([0], abs=1e-6, rel=0)
-    assert owner.status()["catchup_requests"] == 2
+    assert owner.status()["catchup_requests"] == 3
 
 
 async def test_stops_issuing_requests_at_next_slot_minus_twenty_seconds(clock):
@@ -215,9 +226,9 @@ async def test_stops_issuing_requests_at_next_slot_minus_twenty_seconds(clock):
         MemoryDB(), make_rest(respond), lambda: {BTC, "ETH-USDT-SWAP"}
     )
     await owner.round()
-    assert len(starts) == 5 and all(start < 280 for start in starts)
+    assert len(starts) == 7 and all(start < 280 for start in starts)
     assert owner.status()["catchup_requests"] == 1
-    assert owner.status()["catchup_still_missing"] == 3
+    assert owner.status()["catchup_still_missing"] == 5
 
 
 async def test_same_pacer_honors_main_pass_429_cooldown_for_other_pairs(clock):
@@ -240,10 +251,14 @@ async def test_same_pacer_honors_main_pass_429_cooldown_for_other_pairs(clock):
     owner = LongShortCollector(MemoryDB(), client, lambda: {BTC})
     try:
         await owner.round()
-        assert calls[(BTC, "top_accounts")] == 1
-        assert starts[-1][1] >= starts[-2][1] + 2
+        assert calls == {
+            (BTC, "all_accounts"): 2,
+            (BTC, "top_accounts"): 1,
+            (BTC, "top_positions"): 2,
+        }
+        assert starts[2][1] >= starts[1][1] + 2
         assert owner.status()["rate_limits"] == 1
-        assert owner.status()["catchup_recovered"] == 1
+        assert owner.status()["catchup_recovered"] == 2
     finally:
         await client.close()
 
@@ -256,7 +271,7 @@ async def test_deadline_cancels_pacer_wait_before_an_http_send(monkeypatch):
     async def acquire(priority):
         nonlocal attempts
         attempts += 1
-        if attempts > 2:
+        if attempts > len(ENDPOINTS):
             await asyncio.Event().wait()
 
     pacer = SimpleNamespace(acquire=acquire, counts=Counter(), backoff=Mock())
@@ -275,7 +290,7 @@ async def test_deadline_cancels_pacer_wait_before_an_http_send(monkeypatch):
     try:
         value.started = asyncio.get_running_loop().time()
         await owner.round()
-        assert attempts == 3 and reads == 2
+        assert attempts == 4 and reads == 3
         assert owner.status()["catchup_still_missing"] == 1
     finally:
         await client.close()
@@ -297,11 +312,13 @@ async def test_paused_background_still_fetches_and_catches_up_all_289_symbols(cl
     # Main blocks on the permanently held gate; bound that regression in CI.
     async with asyncio.timeout(3):
         await owner.round()
-    assert len(calls) == 578 and set(calls.values()) == {2}
-    assert db.insert_calls == 2 and len(db.rows) == 1156
+    assert len(calls) == 867 and set(calls.values()) == {2}
+    plan = [(symbol, metric) for metric in ENDPOINTS for symbol in sorted(symbols)]
+    assert [pair(call.args[0]) for call in owner.rest.get.call_args_list] == plan * 2
+    assert db.insert_calls == 2 and len(db.rows) == 1734
     assert not db.gate.is_set() and db.background_status["paused"]
-    assert owner.status()["catchup_requests"] == 578
-    assert owner.status()["catchup_recovered"] == 578
+    assert owner.status()["catchup_requests"] == 867
+    assert owner.status()["catchup_recovered"] == 867
     assert owner.status()["catchup_still_missing"] == 0
 
 
@@ -345,11 +362,11 @@ async def test_overrun_replays_1335_to_1340_without_skipping(monkeypatch):
     assert statuses[1]["round_seconds"] == pytest.approx(80, abs=1e-6, rel=0)
     assert statuses[1]["overrun"] is False
     assert statuses[1]["slots_started_late"] == 1
-    assert statuses[1]["catchup_recovered"] == 2
+    assert statuses[1]["catchup_recovered"] == 3
     assert any(k[0] == base + timedelta(minutes=5) for k in db.rows)
 
 
-@pytest.mark.parametrize("offset,catchup_calls", [(200, 2), (279, 1), (280, 0)])
+@pytest.mark.parametrize("offset,catchup_calls", [(200, 3), (279, 1), (280, 0)])
 async def test_late_start_keeps_slot_relative_catchup_and_cutoff(
     monkeypatch, offset, catchup_calls
 ):
@@ -375,7 +392,7 @@ async def test_late_start_keeps_slot_relative_catchup_and_cutoff(
     assert owner.status()["slot"] == BASE.isoformat()
     assert owner.status()["start_delay_seconds"] == offset - 60
     assert owner.status()["slots_started_late"] == 1
-    assert owner.status()["catchup_still_missing"] == 2 - catchup_calls
+    assert owner.status()["catchup_still_missing"] == 3 - catchup_calls
 
 
 async def test_early_wake_rechecks_due_time_without_repeating_slot(monkeypatch):
@@ -468,3 +485,34 @@ async def test_late_start_counter_tolerates_jitter_but_keeps_raw_delay(
     assert long_short.LATE_START_TOLERANCE_SECONDS == 5
     assert status["start_delay_seconds"] == pytest.approx(delay)
     assert status["slots_started_late"] == count
+
+
+def test_main_pass_pacing_budget_leaves_time_for_catchup():
+    assert long_short.REQUEST_INTERVAL == 0.21
+    main_seconds = 289 * len(ENDPOINTS) * long_short.REQUEST_INTERVAL
+    assert main_seconds == pytest.approx(182.07)
+    assert long_short.POLL_OFFSET_SECONDS + main_seconds < (
+        long_short.PERIOD_SECONDS - long_short.CATCHUP_STOP_MARGIN_SECONDS
+    )
+
+
+async def test_pacer_caps_rolling_window_on_late_small_round(clock):
+    clock.offset = 200
+    client = RestClient("https://invalid.local", LongShortPacer())
+    starts = []
+
+    async def read(address):
+        starts.append(clock.offset)
+        stamp = BASE if len(starts) > 3 else BASE - timedelta(minutes=5)
+        return json.dumps({"code": "0", "data": payload(stamp)})
+
+    client.http.read = read
+    owner = LongShortCollector(MemoryDB(), client, lambda: {BTC})
+    try:
+        await owner.round()
+        assert len(starts) == 6
+        assert starts[4] - starts[0] == pytest.approx(0.84)
+        assert starts[5] - starts[0] >= 2 - 1e-6
+        assert owner.status()["catchup_recovered"] == 3
+    finally:
+        await client.close()

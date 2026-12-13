@@ -159,7 +159,7 @@ class LongShortRatio(BaseModel):
     model_config = ConfigDict(extra="forbid")
     time: AwareDatetime
     symbol: str = Field(pattern=r"^[A-Z0-9]+-USDT-SWAP$")
-    metric: Literal["all_accounts", "top_accounts"]
+    metric: Literal["all_accounts", "top_accounts", "top_positions"]
     period: Literal["5m"] = "5m"
     ratio: Positive
     receipt_timestamp: AwareDatetime

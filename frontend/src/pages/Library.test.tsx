@@ -415,7 +415,7 @@ it('draws phase shading and the three strips only when hourly rows are passed', 
 it('shows phase metrics, the BTC line and the rule that fired', () => {
   const view = render(<PhaseCompare digest={sampleDigest} phone={false}/>);
   const table = screen.getByRole('table', { name: '阶段对比' });
-  expect(within(table).getByRole('rowheader', { name: '大户多空比 期末' })).toBeTruthy();
+  expect(within(table).getByRole('rowheader', { name: '大户多空比（人数） 期末' })).toBeTruthy();
   expect(table.textContent).toContain('+28.80%');
   expect(table.textContent).toContain('BTC -6.10%');
   const volume = within(table).getByRole('row', { name: /每小时成交额/ });
@@ -465,7 +465,7 @@ it('turns the phase table into five-row cards on a phone', () => {
   render(<PhaseCompare digest={sampleDigest} phone/>);
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.queryByText('基差 均值')).toBeNull();
-  expect(screen.queryByText('大户多空比 期末')).toBeNull();
+  expect(screen.queryByText('大户多空比（人数） 期末')).toBeNull();
   const rise = screen.getByRole('article', { name: '上涨' });
   expect(rise.textContent).toContain('+28.80%');
   expect(rise.textContent).toContain('BTC -6.10%');

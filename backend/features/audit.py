@@ -160,7 +160,7 @@ SOURCES = {
         "long_short_ratios",
         "long_short",
         "time <= $3 AND time > $2 AND receipt_timestamp <= $3 "
-        "AND period='5m' AND metric IN ('all_accounts','top_accounts')",
+        "AND period='5m' AND metric IN ('all_accounts','top_accounts','top_positions')",
     ),
     "mark_index": ("mark_index_candles", "minute", "time=$2"),
     "quality_logs": ("quality_logs", "minute", "time < $3 AND severity='error'"),
@@ -203,7 +203,7 @@ DEPENDENCIES = {
     },
     "long_short": {
         prefix + suffix
-        for prefix in ("account_ls", "top_account_ls")
+        for prefix in ("account_ls", "top_account_ls", "top_position_ls")
         for suffix in ("_ratio", "_status", "_time")
     },
     "mark_index": {"mark_close", "index_close", "basis_mark_index_bps", "basis_status"},

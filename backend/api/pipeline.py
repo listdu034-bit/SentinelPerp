@@ -36,6 +36,7 @@ SOURCES = {
     "liq": ("liq_status", {"OBSERVED", "NONE_OBSERVED"}),
     "als": ("account_ls_status", {"VALID"}),
     "tls": ("top_account_ls_status", {"VALID"}),
+    "tps": ("top_position_ls_status", {"VALID"}),
 }
 RECENT_SQL = """
 SELECT max(time) AS latest_minute,
@@ -46,7 +47,7 @@ FROM market_features_1m WHERE time >= $1 AND time <= $2
 
 
 def distribution_sql(per_minute):
-    """One bounded raw scan, reused for symbols and the nine-status unpivot."""
+    """One bounded raw scan, reused for symbols and the source-status unpivot."""
     columns = ",".join(column for column, _ in SOURCES.values())
     values = ",".join(f"('{key}',{column})" for key, (column, _) in SOURCES.items())
     time = "time," if per_minute else ""

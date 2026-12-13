@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { sourceNames as analysisSourceNames } from '../analysis';
+import { sourceNames as librarySourceNames } from './library';
 import fixture from '../../e2e/fixtures/pipeline.json';
 import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, referenceBaseNames, sourceNonValid, statusPresentation, storageRowCount, type PipelineStatus } from './pipeline';
 const NOW=Date.parse(fixture.time);
@@ -57,7 +59,16 @@ it('labels and colours all statuses without merging zero with missing',()=>{
     ['VALID','有效','good'],['OBSERVED','有清算','good'],['NONE_OBSERVED','未见清算','zero'],['STALE','过期','degraded'],['PARTIAL','不全','degraded'],['MISSING','缺失','bad'],['INVALID','无效','bad'],['UNKNOWN','无K线','bad'],['NULL','未评估','null'],['FUTURE_STATUS','FUTURE_STATUS','bad'],
   ])expect(statusPresentation(status)).toEqual({label,className});
   expect(statusPresentation('ZERO','trade').label).toBe('无成交');expect(statusPresentation('ZERO','obi').label).toBe('零失衡');expect(statusPresentation('ZERO','book').label).toBe('零值');
-  expect(pipelineSources).toHaveLength(9);
+  expect(pipelineSources).toHaveLength(10);
+});
+it('labels and counts the top trader position ratio source',()=>{
+  const label='大户持仓比（金额）';
+  expect(pipelineSources.find(source=>source.key==='tps')).toEqual({
+    key:'tps',name:label,column:'top_position_ls_status',valid:['VALID'],
+  });
+  expect(analysisSourceNames.top_position_ls).toBe(label);
+  expect(librarySourceNames.top_position_ls_status).toBe(label);
+  expect(sourceNonValid('tps',{VALID:1,STALE:1,NULL:1})).toBe(2);
 });
 it('uses 5% strip and 1% heatmap boundaries, without treating null as zero',()=>{
   expect(healthCell(0,289)).toBe('clean');expect(healthCell(14,289)).toBe('warn');expect(healthCell(15,289)).toBe('bad');

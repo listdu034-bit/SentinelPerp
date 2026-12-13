@@ -39,6 +39,7 @@ def minute(time=T, **changes):
             basis_status="VALID",
             account_ls_status="VALID",
             top_account_ls_status="VALID",
+            top_position_ls_status="VALID",
         )
         | changes
     )

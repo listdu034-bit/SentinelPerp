@@ -102,9 +102,11 @@ long_unwind  if oi_delta < 0 and price_change_pct < 0
 
 2026-11-07已完成20分53秒连续观测：4个新槽的24个品种/metric记录首次出现晚于ts 7.882至39.454秒，同ts累计219次改值。完整证据与全合约实盘数据见[LONG_SHORT.md](LONG_SHORT.md)。连续观测发现ts对应时间槽内反复改值且可能在ts+300秒后修订，因此不能把ts称为“该值已知的时刻”，也不能将首次写入值称为最终5分钟bar。表保留真实ts和实际receipt_timestamp；相对近期槽缓存末值改变时新增版本，同值跳过；重启缓存空时新receipt同值重插无害，不加比值查询。恢复补回的历史值只有补回时才被本系统看到。
 
-**已实现、已部署（d93a8da）：** account_ls_ratio/top_account_ls_ratio、account_ls_status/top_account_ls_status、account_ls_time/top_account_ls_time。每metric在同一repeatable-read事务中，取period=5m、ts<=close、ts>close−30分钟、receipt_timestamp<=close的候选，先取最大ts，再取该槽最大receipt；两个metric共一条DISTINCT ON查询。receipt晚于close的首次值或修订一律排除。source time字段保存槽ts，不保存receipt。
+**已实现、已部署（d93a8da）：** account_ls_ratio/top_account_ls_ratio、account_ls_status/top_account_ls_status、account_ls_time/top_account_ls_time。每metric在同一repeatable-read事务中，取period=5m、ts<=close、ts>close−30分钟、receipt_timestamp<=close的候选，先取最大ts，再取该槽最大receipt；三个指标共一条DISTINCT ON查询。receipt晚于close的首次值或修订一律排除。source time字段保存槽ts，不保存receipt。
 
-来源年龄close−ts<=600秒为VALID；>600秒为STALE、值NULL但保留ts；30分钟内没有已知候选为MISSING、值与时间均NULL。600秒来自生产已知槽年龄约60–485秒，留出发布与轮询余量。历史NULL状态为未评估，不做回填；原有coverage/quality/source_flags/age_seconds仍只计五个分钟来源，完全不变。精确定稿界限、迁移/旧API回退及验证见[LONG_SHORT.md](LONG_SHORT.md)。无basis、mark/index或前端变更。
+来源年龄close−ts<=600秒为VALID；>600秒为STALE、值NULL但保留ts；30分钟内没有已知候选为MISSING、值与时间均NULL。600秒来自生产已知槽年龄约60–485秒，留出发布与轮询余量。历史NULL状态为未评估，不做回填；原有coverage/quality/source_flags/age_seconds仍只计五个分钟来源，完全不变。精确定稿界限、迁移/旧API回退及验证见[LONG_SHORT.md](LONG_SHORT.md)。
+
+大户持仓比（金额）来自 `top_positions`。分钟行新增 `top_position_ls_ratio`（double precision）、`top_position_ls_status`（text）和 `top_position_ls_time`（timestamptz）。沿用上述 as-of 和时效规则。仅采集 K 线时为 NOT_COLLECTED，值与时间均为 NULL。历史行新增列保留 NULL。
 
 ### Funding / Basis
 

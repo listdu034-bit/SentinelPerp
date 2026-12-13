@@ -42,9 +42,12 @@ def fixed_round_slot(monkeypatch):
     monkeypatch.setattr(long_short, "time", lambda: STAMP.timestamp() + 60)
 
 
-def test_models_defaults_raw_decimal_and_both_endpoints():
+def test_models_defaults_raw_decimal_and_all_endpoints():
     assert Settings(_env_file=None).long_short_enabled
     assert ENDPOINTS["top_accounts"].endswith("account-ratio-contract-top-trader")
+    assert ENDPOINTS["top_positions"] == (
+        "/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader"
+    )
     for metric in ENDPOINTS:
         rows, reasons = parse_rows(
             [[TS, "2.12345678901234567890123456789"]], BTC, metric, STAMP
@@ -53,7 +56,7 @@ def test_models_defaults_raw_decimal_and_both_endpoints():
             "2.12345678901234567890123456789"
         )
         assert rows[0].time == rows[0].receipt_timestamp == STAMP
-        assert rows[0].period == "5m"
+        assert (rows[0].metric, rows[0].period) == (metric, "5m")
     with pytest.raises(ValidationError):
         LongShortRatio(
             time=STAMP,
@@ -141,19 +144,19 @@ def make_rest(callback):
     )
 
 
-async def test_round_both_metrics_one_batch_idempotency_and_status():
+async def test_round_all_metrics_one_batch_idempotency_and_status():
     db = MemoryDB()
     rest = make_rest(lambda path: [[TS, "1.5"]])
     owner = LongShortCollector(db, rest, lambda: {BTC})
     await owner.round()
     await owner.round()
-    assert len(db.rows) == 2 and db.insert_calls == 1
+    assert len(db.rows) == 3 and db.insert_calls == 1
     assert {
         parse_qs(urlsplit(c.args[0]).query)["limit"][0]
-        for c in rest.get.call_args_list[:2]
+        for c in rest.get.call_args_list[:3]
     } == {"12"}
     status = owner.status()
-    assert status["rows"] == 2 and status["duplicates"] == 2 and status["requests"] == 4
+    assert status["rows"] == 3 and status["duplicates"] == 3 and status["requests"] == 6
     assert (
         status["failures"] == status["rate_limits"] == 0
         and status["last_round_seconds"] >= 0
@@ -168,8 +171,8 @@ async def test_live_source_ignores_trade_background_pressure():
     owner = LongShortCollector(db, rest, lambda: {BTC})
     async with asyncio.timeout(1):
         await owner.round()
-    assert rest.get.await_count == 2 and db.insert_calls == 1
-    assert len(db.rows) == 2 and not db.gate.is_set()
+    assert rest.get.await_count == 3 and db.insert_calls == 1
+    assert len(db.rows) == 3 and not db.gate.is_set()
 
 
 async def test_failure_no_immediate_retry_and_unknown_shape_owner_survives():
@@ -177,16 +180,16 @@ async def test_failure_no_immediate_retry_and_unknown_shape_owner_survives():
     rest = make_rest(lambda path: (_ for _ in ()).throw(OkxError("50011")))
     owner = LongShortCollector(db, rest, lambda: {BTC})
     await owner.round()
-    assert rest.get.await_count == 2 and owner.status()["failures_by_reason"] == {
-        "okx_50011": 2
+    assert rest.get.await_count == 3 and owner.status()["failures_by_reason"] == {
+        "okx_50011": 3
     }
     rest.get.side_effect = lambda path: {"unknown": "shape"}
     await owner.round()
-    assert rest.get.await_count == 4
-    assert owner.status()["failures_by_reason"]["shape"] == 2
+    assert rest.get.await_count == 6
+    assert owner.status()["failures_by_reason"]["shape"] == 3
     rest.get.side_effect = lambda path: [[TS, "1"]]
     await owner.round()
-    assert owner.status()["rows"] == 2
+    assert owner.status()["rows"] == 3
 
 
 async def test_restart_recovers_gap_with_persisted_watermark_and_bounded_cost(
@@ -276,15 +279,15 @@ async def test_live_pressure_cannot_pause_the_final_batch():
 
     def response(path):
         calls.append(path)
-        if len(calls) == 2:
+        if len(calls) == 3:
             db.gate.clear()
         return [[TS, "1"]]
 
     rest = make_rest(response)
     async with asyncio.timeout(1):
         await LongShortCollector(db, rest, lambda: {BTC}).round()
-    assert len(calls) == 2 and db.insert_calls == 1
-    assert len(db.rows) == 2 and not db.gate.is_set()
+    assert len(calls) == 3 and db.insert_calls == 1
+    assert len(db.rows) == 3 and not db.gate.is_set()
 
 
 async def test_changed_unchanged_restart_and_cache_pruning():

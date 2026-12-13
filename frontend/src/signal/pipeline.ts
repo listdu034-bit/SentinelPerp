@@ -6,13 +6,14 @@ export const pipelineSources = [
   {key:'funding',name:'资金费率',column:'funding_status',valid:['VALID']},
   {key:'basis',name:'基差',column:'basis_status',valid:['VALID']},
   {key:'liq',name:'清算',column:'liq_status',valid:['OBSERVED','NONE_OBSERVED']},
-  {key:'als',name:'全体多空比',column:'account_ls_status',valid:['VALID']},
-  {key:'tls',name:'大户多空比',column:'top_account_ls_status',valid:['VALID']},
+  {key:'als',name:'散户多空比（人数）',column:'account_ls_status',valid:['VALID']},
+  {key:'tls',name:'大户多空比（人数）',column:'top_account_ls_status',valid:['VALID']},
+  {key:'tps',name:'大户持仓比（金额）',column:'top_position_ls_status',valid:['VALID']},
 ] as const;
 export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','NOT_COLLECTED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
 export type SourceKey=typeof pipelineSources[number]['key'];
-export interface PipelineMinute {time:string;rows:number;non_valid:Record<SourceKey,number>}
-export interface PipelineHour {hour:string;rows:number|null;expected_rows:number|null;provisional:number|null;non_valid:Record<SourceKey,number>|null}
+export interface PipelineMinute {time:string;rows:number;non_valid:Partial<Record<SourceKey,number>>}
+export interface PipelineHour {hour:string;rows:number|null;expected_rows:number|null;provisional:number|null;non_valid:Partial<Record<SourceKey,number>>|null}
 export interface CollectorLoop {
   process_cpu_percent:number|null;
   lag_p95_seconds:number|null;
@@ -53,7 +54,7 @@ export interface PipelineCollector {
 export interface PipelineStatus {
   time:string;expected_symbols:number|null;latest_minute:string|null;latest_final_minute:string|null;provisional_rows:number|null;
   window:{start:string;end:string;minutes:number}|null;window_rows:number|null;window_final_rows:number|null;quality_avg:number|null;
-  sources:Record<SourceKey,Record<string,number>>|null;minutes:PipelineMinute[]|null;hours:PipelineHour[]|null;collector:PipelineCollector|null;degraded:boolean;
+  sources:Partial<Record<SourceKey,Record<string,number>>>|null;minutes:PipelineMinute[]|null;hours:PipelineHour[]|null;collector:PipelineCollector|null;degraded:boolean;
 }
 export type HealthLevel='ok'|'warn'|'bad';
 export const healthWords={ok:'正常',warn:'注意',bad:'异常'};
@@ -117,7 +118,7 @@ export function pipelineVerdict(data:PipelineStatus|undefined,now:number):{level
     if(stream!=='liquidation'&&finiteNumber(stamp)&&(Date.parse(data.time)/1000-stamp)>120)warn.push(`${stream} 数据流超过 120 秒未更新`);
   }
   if(data.degraded)warn.push('部分统计超时');
-  return {level:bad.length?'bad':warn.length?'warn':'ok',reasons:[...bad,...warn].length?[...bad,...warn]:['最近 60 分钟 9 个来源全部有效 · 行数齐全']};
+  return {level:bad.length?'bad':warn.length?'warn':'ok',reasons:[...bad,...warn].length?[...bad,...warn]:[`最近 60 分钟 ${pipelineSources.length} 个来源全部有效 · 行数齐全`]};
 }
 
 export function storageRowCount(value:number|null|undefined) {

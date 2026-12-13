@@ -295,6 +295,7 @@ def calculate_features(symbol, minute, sources, contract_size):
     for metric, prefix in (
         ("all_accounts", "account_ls"),
         ("top_accounts", "top_account_ls"),
+        ("top_positions", "top_position_ls"),
     ):
         observation = sources.get("long_short", {}).get(metric)
         status, stamp = source_status(observation, end, ACCOUNT_LS_MAX_AGE_SECONDS)
@@ -318,6 +319,7 @@ def calculate_features(symbol, minute, sources, contract_size):
             "obi_10bps_status",
             "account_ls_status",
             "top_account_ls_status",
+            "top_position_ls_status",
             "liq_status",
         ):
             values[name] = "NOT_COLLECTED"
@@ -355,8 +357,10 @@ def calculate_features(symbol, minute, sources, contract_size):
             "liquidation_long_short_ratio",
             "account_ls_ratio",
             "top_account_ls_ratio",
+            "top_position_ls_ratio",
             "account_ls_time",
             "top_account_ls_time",
+            "top_position_ls_time",
             "mark_close",
             "index_close",
             "basis_mark_index_bps",
@@ -518,7 +522,7 @@ async def _read_collected_sources(db, sources, symbol, minute, end):
     observations = await db.fetch(
         "SELECT DISTINCT ON (metric) metric,time,ratio,receipt_timestamp "
         "FROM long_short_ratios WHERE symbol=$1 AND period='5m' "
-        "AND metric IN ('all_accounts','top_accounts') "
+        "AND metric IN ('all_accounts','top_accounts','top_positions') "
         "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
         "ORDER BY metric,time DESC,receipt_timestamp DESC",
         symbol,

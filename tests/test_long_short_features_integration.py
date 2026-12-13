@@ -133,6 +133,24 @@ async def test_asof_migration_caggs_and_old_api_rollback():
         await db.execute((ROOT / "scripts/migrate_mark_index_candles.sql").read_text())
         await db.execute((ROOT / "scripts/migrate_basis_feature.sql").read_text())
         await db.execute((ROOT / "scripts/migrate_obi_10bps_feature.sql").read_text())
+        position_upgrade = (ROOT / "scripts/migrate_top_position_ratio.sql").read_text()
+        async with writer.transaction():
+            await writer.execute("LOCK TABLE market_features_1m IN ACCESS SHARE MODE")
+            with pytest.raises(asyncpg.LockNotAvailableError):
+                await db.execute(position_upgrade)
+            await db.execute("ROLLBACK")
+        constraint = await db.fetchval(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid='long_short_ratios'::regclass "
+            "AND conname='long_short_ratios_metric_check'"
+        )
+        assert "top_positions" not in constraint
+        await db.execute(position_upgrade)
+        await db.execute(position_upgrade)
+        legacy = await db.fetchrow("SELECT * FROM market_features_1m WHERE time=$1", m)
+        assert legacy["top_position_ls_ratio"] is None
+        assert legacy["top_position_ls_status"] is None
+        assert legacy["top_position_ls_time"] is None
         pool = await asyncpg.create_pool(url, database=name, min_size=1, max_size=3)
         calc = MarketFeatureCalculator(pool)
         symbol = "SQL-USDT-SWAP"
@@ -175,6 +193,17 @@ async def test_asof_migration_caggs_and_old_api_rollback():
         r = await calc.calculate(symbol, m, 1)
         assert r.account_ls_status == "MISSING" and r.account_ls_time is None
         assert r.account_ls_ratio is None
+        with pytest.raises(asyncpg.CheckViolationError):
+            await point(slot, c, 1, "unknown")
+        await point(slot, c, 1.75, "top_positions")
+        await calc.calculate(symbol, m, 1)
+        position = await db.fetchrow(
+            "SELECT top_position_ls_ratio,top_position_ls_status,top_position_ls_time "
+            "FROM market_features_1m WHERE symbol=$1 AND time=$2",
+            symbol,
+            m,
+        )
+        assert tuple(position) == (1.75, "VALID", slot)
         aggs = await db.fetch(
             "SELECT view_name FROM timescaledb_information.continuous_aggregates "
             "WHERE hypertable_name='market_features_1m' ORDER BY 1"
@@ -201,6 +230,23 @@ async def test_asof_migration_caggs_and_old_api_rollback():
         # only to run today's calculator inside this compatibility fixture.
         assert await db.fetchval("SELECT count(*) FROM collection_modes") == 0
         await db.execute("ALTER TABLE market_features_1m DROP COLUMN cvd_status")
+        position_rollback = (
+            ROOT / "scripts/rollback_top_position_ratio.sql"
+        ).read_text()
+        await db.execute(position_rollback)
+        await db.execute(position_rollback)
+        assert not await db.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM long_short_ratios "
+            "WHERE metric='top_positions')"
+        )
+        with pytest.raises(asyncpg.CheckViolationError):
+            await point(slot, c, 1, "top_positions")
+        assert (
+            await db.fetchval(
+                "SELECT count(*) FROM long_short_ratios WHERE metric='all_accounts'"
+            )
+            == 1
+        )
         await db.execute(rollback)
         await db.execute(rollback)
         restored = await db.fetchrow(
@@ -336,7 +382,7 @@ async def test_delayed_commit_revises_final_through_runtime_and_is_atomic():
 
 async def test_catchup_receipt_only_repairs_minutes_that_can_know_it(monkeypatch):
     from test_long_short import make_rest
-    from test_long_short_catchup import VirtualClock, install_clock
+    from test_long_short_catchup import VirtualClock, install_clock, pair
 
     from backend.collector import long_short
     from backend.collector.long_short import LongShortCollector
@@ -364,7 +410,7 @@ async def test_catchup_receipt_only_repairs_minutes_that_can_know_it(monkeypatch
     calls = {}
 
     def respond(path):
-        metric = "top_accounts" if "-top-trader?" in path else "all_accounts"
+        _, metric = pair(path)
         calls[metric] = calls.get(metric, 0) + 1
         stamp = slot - timedelta(minutes=10) if calls[metric] == 1 else slot
         return [[str(int(stamp.timestamp() * 1000)), "2.5"]]
@@ -386,7 +432,7 @@ async def test_catchup_receipt_only_repairs_minutes_that_can_know_it(monkeypatch
             symbol,
             slot,
         )
-        assert len(receipts) == 2
+        assert len(receipts) == 3
         assert all(
             row["receipt_timestamp"] == slot + timedelta(seconds=150)
             for row in receipts
@@ -398,7 +444,11 @@ async def test_catchup_receipt_only_repairs_minutes_that_can_know_it(monkeypatch
         assert late.account_ls_status == late.top_account_ls_status == "VALID"
         assert late.account_ls_time == late.top_account_ls_time == slot
         assert late.account_ls_ratio == late.top_account_ls_ratio == 2.5
-        assert owner.status()["catchup_recovered"] == 2
+        assert early.top_position_ls_status == "STALE"
+        assert late.top_position_ls_status == "VALID"
+        assert late.top_position_ls_time == slot
+        assert late.top_position_ls_ratio == 2.5
+        assert owner.status()["catchup_recovered"] == 3
     finally:
         for table in (
             "long_short_ratios",
