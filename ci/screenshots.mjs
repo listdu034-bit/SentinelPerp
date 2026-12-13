@@ -804,7 +804,7 @@ try {
           return reply(deskFixture);
         }
         if (path.startsWith('/api/desk/chart/')) return reply(
-          deskChartFixture(path.split('/').at(-1), params.get('bar')),
+          deskChartFixture(path.split('/').at(-1), url.searchParams.get('bar')),
         );
         if (path === '/api/v1/status/pipeline') {
           const referer = new URL(request.headers().referer || origin);
