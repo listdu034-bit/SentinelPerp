@@ -252,3 +252,18 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 - `history` 为最近 60 根日线的首次红灯；含 `symbol`、`date`、`close`、`change_1d`、`change_3d`、`change_7d`。到期前或缺对应分钟价时，收益为 null。
 
 涨跌幅和回落比例用小数表示。详见 [见顶红灯](TOP_WARNING.md)。
+
+## 交易台
+
+| Method | Path | Authentication | Redis TTL |
+| --- | --- | --- | --- |
+| GET | `/api/desk` | Bearer session | 30 s (`api:desk:v1`) |
+| GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
+
+`GET /api/desk` returns `header` (contract count, latest final minute, bot setting and pipeline health inputs), `watch`, `radar`, `up`, `up_hour`, `backtest`, `bot`, `log`, `coins` and `curve`. The latest stats come from the newest final row per symbol in the five-minute lookback. Ratios, funding and OI with a source status other than `VALID` are null. Funding and returns are decimal fractions and OI and demo PnL are in USD and USDT respectively. Timestamps are timezone-aware and the desk displays them in Beijing time.
+
+`bot.signals` reuses the bot trade summary for all recorded signals settled against real market data. `curve` starts at zero and sums those signal returns in signal order. Per-coin results and the log use real-market replay for filled orders and signal settlement for skipped or failed orders. The log has at most 20 records.
+
+The chart accepts `1H`, `4H`, and `1D`. Invalid intervals or symbol formats return 422. A valid symbol without data returns empty buckets and markers. The response has `symbol`, `bar`, `buckets`, `watch_line` and `markers`. Buckets use UTC-aligned intervals and contain up to 56 slots with prices aggregated from final minutes. Missing buckets and strip values are null. The watch line uses twice the 30-day low from the warning snapshot. Markers show demo entries and real-market replay exits. The exit marker includes `real_kind` (`tp`, `sl`, or `time`).
+
+Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/desk-query-plans.json` on the `ci-results` branch.

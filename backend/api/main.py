@@ -28,6 +28,7 @@ from backend.api.routes import (
     candles,
     collection,
     consensus,
+    desk,
     exchange,
     funding,
     health,
@@ -237,6 +238,9 @@ def create_app(settings=None):
         prefix="/api",
         tags=["Opportunity model"],
         dependencies=[Depends(current_user)],
+    )
+    app.include_router(
+        desk.router, prefix="/api", tags=["Desk"], dependencies=[Depends(current_user)]
     )
     app.include_router(websocket.router)
     add_pagination(app)

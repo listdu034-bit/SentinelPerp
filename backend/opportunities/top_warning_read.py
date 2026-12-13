@@ -3,7 +3,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.opportunities.top_warning import (
     DAY,
@@ -92,6 +92,8 @@ class Condition(BaseModel):
 
 
 class Watch(DayRow):
+    ls_min: float | None = Field(default=None, exclude=True)
+    tp_max: float | None = Field(default=None, exclude=True)
     rise: float
     retail: Condition
     top: Condition
@@ -130,6 +132,8 @@ def watch_row(row, rise):
     top = TOP_FRACTION * tp_max if tp_max is not None else None
     return Watch(
         **day_row(row),
+        ls_min=ls_min,
+        tp_max=tp_max,
         rise=rise,
         retail=Condition(
             current=ls,
@@ -152,7 +156,7 @@ def proximity(watch):
     return min(1, retail.current / retail.needed) + min(1, top.needed / top.current)
 
 
-async def read_top_warnings(db, now):
+async def read_top_warnings(db, now, *, include_history=True):
     expected = latest_bar(now)
     if now < slot(expected, *SCHEDULE[0]):
         expected -= DAY
@@ -180,9 +184,10 @@ async def read_top_warnings(db, now):
         rows, history = [], []
         if bar is not None:
             rows = await db.fetch(DAYS_SQL, bar - (LIT_DAYS - 1) * DAY, bar, minute)
-            history = await db.fetch(
-                HISTORY_SQL, bar - (HISTORY_DAYS - 1) * DAY, bar, minute
-            )
+            if include_history:
+                history = await db.fetch(
+                    HISTORY_SQL, bar - (HISTORY_DAYS - 1) * DAY, bar, minute
+                )
 
     lit, watch = [], []
     for row in rows:

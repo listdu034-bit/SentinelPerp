@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
@@ -699,6 +700,7 @@ try {
             unexpectedRequest('Fixture /users/me received no expected Bearer session');
             return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
           }
+          if (evidence.stage.startsWith('desk')) return reply({ ...profile.user, expires_at: Date.parse(deskTime) / 1000 + 3600 });
           if (evidence.stage.startsWith('analysis')) return reply({ ...profile.user, expires_at: Date.parse(analysisBlur.time) / 1000 + 3600 });
           if (evidence.stage.startsWith('quality')) return reply({ ...profile.user, expires_at: Date.parse(qualityFixture.time) / 1000 + 3600 });
           return reply(evidence.stage.startsWith('status')
@@ -797,6 +799,13 @@ try {
           return reply({ items, total: items.length, page: 1, size: 500, pages: 1 });
         }
         if (path === '/api/v1/market') return reply(profile.market);
+        if (path === '/api/desk') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(deskFixture);
+        }
+        if (path.startsWith('/api/desk/chart/')) return reply(
+          deskChartFixture(path.split('/').at(-1), params.get('bar')),
+        );
         if (path === '/api/v1/status/pipeline') {
           const referer = new URL(request.headers().referer || origin);
           if (referer.pathname === '/quality') return reply(qualityPipeline);
@@ -894,9 +903,54 @@ try {
       ]);
       if (authResponse.status() !== 200) throw new Error(`Fixture authentication returned ${authResponse.status()}`);
       await page.waitForURL(origin + '/status');
-      await page.goto(origin + screenerPath, { waitUntil: 'domcontentloaded' });
+      if (width === 1440 || width === 390) {
+        evidence.stage = 'desk';
+        await page.clock.setFixedTime(new Date(deskTime));
+        await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
+        await page.waitForURL(origin + '/desk');
+        const desk = page.locator('.desk-page');
+        await desk.getByText('+1.62%', { exact: true }).waitFor();
+        const candles = desk.getByRole('img', { name: '价格 K 线' });
+        await candles.waitFor();
+        if (await candles.locator('title').filter({ hasText: /模拟盘开仓/ }).count() !== 1 ||
+            await candles.locator('title').filter({ hasText: /真实行情平仓 · 止盈/ }).count() !== 1) {
+          throw new Error('Desk chart markers should distinguish demo entry and real-market exit');
+        }
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        if (width === 390) {
+          const order = await desk.locator('section').evaluateAll(elements =>
+            [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+              .map(element => element.getAttribute('aria-label')));
+          if (order.join('|') !== '选中|盯盘 · 拉升中|雷达 · 全市场扫描|走势图|机会 · 上涨前 8|决策日志 · 模拟盘机器人|盈亏 · 按币') {
+            throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
+          }
+          if (await desk.locator('button').evaluateAll(elements =>
+            elements.some(element => element.offsetHeight < 44 || element.offsetWidth < 44))) {
+            throw new Error('Desk touch targets must be at least 44px');
+          }
+        }
+        const deskShot = `${screenshotDir}/desk-${width}.png`;
+        await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'desk', width, screenshot: deskShot });
+        const selected = desk.getByRole('region', { name: '选中', exact: true });
+        for (const [region, name] of [
+          ['盯盘 · 拉升中', 'EDEN'], ['雷达 · 全市场扫描', 'DATA'], ['机会 · 上涨前 8', 'BARD'],
+        ]) {
+          await desk.getByRole('region', { name: region }).getByRole('button', { name: new RegExp(name) }).click();
+          await selected.getByText(name, { exact: false }).first().waitFor();
+        }
+        await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/BARD-USDT-SWAP?bar=4H')),
+          desk.getByRole('button', { name: '4H' }).click(),
+        ]);
+        evidence.stage = 'desk-error';
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await desk.getByRole('alert').first().waitFor();
+        await page.clock.setFixedTime(new Date(profile.now));
+      }
       evidence.stage = 'screener';
-      // All audited branches use /screener; / is a redirect to /status.
+      await page.goto(origin + screenerPath, { waitUntil: 'domcontentloaded' });
       // Wait for the actual page + fixture row, not a title-only shell marker.
       await page.waitForFunction(() => document.querySelector('.sg-page') || location.pathname === '/login');
       if (new URL(page.url()).pathname === '/login') throw new Error('Fixture session was cleared before screener rendering');

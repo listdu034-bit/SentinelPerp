@@ -22,6 +22,7 @@ from backend.opportunities.report import (
     _get,
     _int,
     _mapping,
+    _precision_from,
     _time,
 )
 
@@ -720,3 +721,22 @@ async def read_lookback(db, *, kind, hour, now):
         movers=listed,
         counts=_counts(listed),
     )
+
+
+LATEST_RANKS_SQL = """
+SELECT symbol, rank, score FROM opportunity_predictions
+WHERE model_version = $1 AND hour = $2 AND rank IS NOT NULL
+ORDER BY rank
+"""
+
+
+async def read_latest_up(db):
+    """Latest scores and backtest precision without the ranking page's histories."""
+    async with _Read(db) as read:
+        model = await _active(read, "up")
+        if model is None:
+            return None, [], _precision_from(None).top10
+        version = model["version"]
+        hour = await _latest(read, version)
+        rows = await read.many(LATEST_RANKS_SQL, version, hour) if hour else []
+    return hour, rows, _precision_from(model["metrics"]).top10

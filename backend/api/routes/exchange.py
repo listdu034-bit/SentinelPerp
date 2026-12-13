@@ -408,8 +408,22 @@ async def stop_bot(adapter: BotConnection, db: DB):
 async def bot_trades(
     adapter: BotConnection, db: DB, limit: Annotated[int, Query(ge=1, le=500)] = 100
 ):
+    return await read_bot_trades(db, limit)
+
+
+BOT_SIGNAL_JOIN = """LEFT JOIN consensus_signals s
+    ON s.condition_id = t.condition_id AND s.symbol = t.symbol
+    AND s.hour = t.signal_hour"""
+
+
+async def read_bot_trades(db, limit, *, newest=False):
+    order = (
+        "coalesce(t.closed_at, t.opened_at, t.created_at)"
+        if newest
+        else "t.signal_hour"
+    )
     rows = await db.fetch(
-        """SELECT t.id, t.signal_hour, t.symbol, t.condition_id, t.side, t.status,
+        f"""SELECT t.id, t.signal_hour, t.symbol, t.condition_id, t.side, t.status,
                   t.skip_reason,
                   t.size, t.ct_val, t.ref_px, t.entry_px, t.tp_px, t.sl_px, t.opened_at,
                   t.exit_px, t.closed_at, t.exit_reason, t.pnl_usdt, t.fee_usdt,
@@ -422,11 +436,9 @@ async def bot_trades(
                   t.pnl_usdt / nullif(t.size * t.ct_val * t.ref_px, 0) AS return_pct
            FROM trade_bot_trades t
            LEFT JOIN consensus_conditions c ON c.id = t.condition_id
-           LEFT JOIN consensus_signals s
-               ON s.condition_id = t.condition_id AND s.symbol = t.symbol
-               AND s.hour = t.signal_hour
+           {BOT_SIGNAL_JOIN}
            WHERE t.exchange = 'okx' AND t.env = 'demo'
-           ORDER BY t.signal_hour DESC, t.id DESC LIMIT $1""",
+           ORDER BY {order} DESC, t.id DESC LIMIT $1""",
         limit,
     )
     summary = await db.fetchrow(
@@ -439,7 +451,7 @@ async def bot_trades(
             FROM trade_bot_trades WHERE {SLOT} AND status = 'closed'"""
     )
     comparisons = await db.fetch(
-        """SELECT comparison, count(kind) AS n,
+        f"""SELECT comparison, count(kind) AS n,
                   avg(ret) FILTER (WHERE kind IS NOT NULL) AS avg_ret,
                   count(*) FILTER (WHERE kind = 'tp') AS tp,
                   count(*) FILTER (WHERE kind = 'sl') AS sl,
@@ -448,9 +460,7 @@ async def bot_trades(
            LEFT JOIN (
                SELECT result.*
                FROM trade_bot_trades t
-               LEFT JOIN consensus_signals s
-                   ON s.condition_id = t.condition_id AND s.symbol = t.symbol
-                   AND s.hour = t.signal_hour
+               {BOT_SIGNAL_JOIN}
                CROSS JOIN LATERAL (VALUES ('real', t.real_kind, t.real_ret),
                                           ('signals', s.trade_kind, s.trade_ret))
                    AS result(source, kind, ret)
