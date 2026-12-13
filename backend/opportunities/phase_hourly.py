@@ -25,6 +25,8 @@ BASE_HOURS = 30 * 24
 RETAIN_HOURS = 60 * 24
 REWRITE_HOURS = 48
 VOLUME_HOURS = 24
+FUNDING_WINDOW = 14 * 24 * HOUR
+FUNDING_MIN_VALUES = 7 * 24
 BATCH_SIZE = 20
 FIELDS = tuple(field.name for field in fields(PhaseDay))
 VALUES = attrgetter(*FIELDS[1:])
@@ -35,7 +37,8 @@ SELECT DISTINCT symbol FROM feature_hourly WHERE hour >= $1 AND hour < $2
 ORDER BY symbol
 """
 FEATURES_SQL = """
-SELECT symbol, hour, close, volume_usd, oi_usd, account_ls_last, top_position_ls_last
+SELECT symbol, hour, close, volume_usd, oi_usd, account_ls_last, top_position_ls_last,
+       funding_last, funding_avg
 FROM feature_hourly
 WHERE symbol=ANY($1::text[]) AND hour >= $2 AND hour < $3
 ORDER BY symbol, hour
@@ -85,6 +88,8 @@ def evaluate(
     prices = deque()
     volumes = deque(maxlen=volume_hours)
     total = correction = 0.0
+    funding = deque()
+    funding_sum = 0.0
     prior_above = False
     previous = launch = peak = None
     base = peak_close = typical_volume = None
@@ -100,12 +105,28 @@ def evaluate(
             prior_above = False
             previous = None
 
+        # Funding coverage depends on elapsed hours, independently of price gaps.
+        cutoff = stamp - FUNDING_WINDOW
+        while funding and funding[0][0] <= cutoff:
+            funding_sum -= funding.popleft()[1]
+        average = feature["funding_avg"]
+        if average is not None and isfinite(average):
+            funding.append((stamp, average))
+            funding_sum += average
+        current = feature["funding_last"]
+        if current is not None and not isfinite(current):
+            current = None
+        mean_funding = (
+            funding_sum / len(funding) if len(funding) >= FUNDING_MIN_VALUES else None
+        )
         row = PhaseDay(
             stamp,
             close=price,
             oi_usd=feature["oi_usd"],
             ls=feature["account_ls_last"],
             tp=feature["top_position_ls_last"],
+            fund_1d=current,
+            fund_14d=mean_funding,
         )
         if price is None or not isfinite(price) or price <= 0:
             prices.clear()
@@ -155,6 +176,7 @@ def evaluate(
                         field: checkpoint["hour" if field == "bar_open" else field]
                         for field in FIELDS
                     }
+                    | {"fund_1d": current, "fund_14d": mean_funding}
                 )
         elif base_now is not None:
             if not launch and above and not prior_above:

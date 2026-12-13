@@ -156,10 +156,10 @@ async def seed_market_signals(db):
         """
         INSERT INTO phase_hours
           (hour, symbol, status, phase, fetched_at, launch_bar, base,
-           peak_close, base_next, above)
-        VALUES ($1, $2, 'ready', 'rally', $3, $1, 23, 56, 23, true),
+           peak_close, base_next, above, fund_1d, fund_14d)
+        VALUES ($1, $2, 'ready', 'rally', $3, $1, 23, 56, 23, true, .0001, .0002),
                ($1, 'DESKFIXTURE1-USDT-SWAP', 'ready', 'range', $3,
-                NULL, NULL, NULL, 7, false)
+                NULL, NULL, NULL, 7, false, NULL, NULL)
         """,
         bar,
         SYMBOL,
@@ -312,6 +312,8 @@ async def test_desk_queries(monkeypatch):
                 "met": False,
             }
         assert response.status_code == 200
+        assert response.json()["watch"][0]["phase"]["fund_1d"] == 0.0001
+        assert response.json()["watch"][0]["phase"]["fund_14d"] == 0.0002
         assert response.json()["watch"][0]["phase"]["live"] == {
             "phase": "ended",
             "price": 25,

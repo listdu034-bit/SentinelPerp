@@ -23,7 +23,7 @@ export function phaseRow(symbol, phase, offset = 0, timing = {}) {
     oi_usd: phase ? 1_930_000 : null, oi_vs_launch: cycle ? .93 : null,
     oi_vs_peak: cycle ? sincePeak ? -.4 : 0 : null, ls: phase ? cycle ? .6 : 1.9 : null,
     ls_pre: cycle ? 1.9 : null, tp: phase ? cycle ? 1.4 : .66 : null,
-    tp_pre: cycle ? .7 : null, fund_1d: phase ? -.0005 : null, fund_14d: phase ? -.0049 : null,
+    tp_pre: cycle ? .7 : null, fund_1d: phase ? -.00005 : null, fund_14d: phase ? -.000035 : null,
   };
 }
 
@@ -74,8 +74,8 @@ const closedCycle = {
   peak_close: 3.1, peak_x: 3.1, days_to_peak: 5, hours_to_peak: 120, first_pullback_bar: date(47),
   first_decline_bar: date(42), max_drawdown: -.62, end_bar: date(19),
   end_reason: 'time', status: 'closed', doubled: true, days: 35, hours: 35 * 24,
-  l_vol_x: 26, l_oi_vs_launch: .93, l_ls: .6, l_ls_pre: 1.9, l_tp: 1.4, l_tp_pre: .7, l_fund_1d: -.0005,
-  p_price_x: 3.1, p_oi_vs_launch: 2.04, p_vol_x: 19, p_ls: .34, p_tp: 1.48, p_fund_1d: -.0007,
+  l_vol_x: 26, l_oi_vs_launch: .93, l_ls: .6, l_ls_pre: 1.9, l_tp: 1.4, l_tp_pre: .7, l_fund_1d: -.00005,
+  p_price_x: 3.1, p_oi_vs_launch: 2.04, p_vol_x: 19, p_ls: .34, p_tp: 1.48, p_fund_1d: -.00007,
   d_drawdown: -.32, d_oi_vs_peak: -.24, d_ls: .58, d_tp: 1.22,
 };
 const cycleRows = [

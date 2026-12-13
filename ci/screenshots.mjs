@@ -1330,6 +1330,7 @@ try {
           await ended.getByText('盘中', { exact: true }).waitFor();
           await ended.getByText('最近小时收盘：拉升中', { exact: true }).waitFor();
           await page.getByText('盘中起爆', { exact: true }).waitFor();
+          if (!phone) await page.getByRole('button', { name: '资金费 14 天均' }).waitFor();
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
           if (phone) {
             if (await page.locator('.phase-card dl').count()) throw new Error('Phone phases should omit the field grid');
@@ -1367,7 +1368,7 @@ try {
           await coin('ACT').click();
           for (const line of [
             /成交 26× · OI \+93% · 散户 1.9→0.6/,
-            /5 天见顶 · 3.1× 基准 · OI 比起爆前 \+204%/,
+            /5 天见顶 · 3.1× 基准 · OI 比起爆前 \+204%.*每期资金费 −0.007%/,
             /离最高点 −32% · OI 比最高点 −24%/,
           ]) await library.locator('.cycle-details').getByText(line).waitFor();
           await library.getByRole('link', { name: '查看合约' }).waitFor();

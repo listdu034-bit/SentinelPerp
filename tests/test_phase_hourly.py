@@ -59,7 +59,8 @@ async def db():
         await db.close()
 
 
-def hourly_series(closes, **kwargs):
+def hourly_series(closes, *, funding=None, **kwargs):
+    funding = funding or {}
     rows = (
         {
             "hour": START + offset * HOUR,
@@ -68,6 +69,8 @@ def hourly_series(closes, **kwargs):
             "oi_usd": 100 + 10 * offset,
             "account_ls_last": 1.9 if offset < 65 else 0.6,
             "top_position_ls_last": 0.7 if offset < 65 else 1.4,
+            "funding_last": funding.get(offset, (None, None))[0],
+            "funding_avg": funding.get(offset, (None, None))[1],
         }
         for offset, close in enumerate(closes)
     )
@@ -125,18 +128,40 @@ def test_hourly_edges_and_gap_with_real_windows():
     assert decimal[-1].phase == "launch"
 
 
+def test_funding_uses_hourly_rate_and_time_bounded_mean():
+    funding = dict.fromkeys(range(167), (0.0003, -0.0002))
+    funding[167] = (-0.00005, None)
+    funding[168] = (None, 0.0)
+    closes = [1] * 337
+    closes[167] = None
+    rows = hourly_series(closes, funding=funding)
+    assert rows[166].fund_1d == 0.0003
+    assert rows[166].fund_14d is None
+    assert rows[167].fund_1d == -0.00005
+    assert rows[167].fund_14d is None
+    assert rows[168].fund_1d is None
+    assert rows[168].fund_14d == pytest.approx(167 * -0.0002 / 168)
+    assert rows[335].fund_14d == pytest.approx(rows[168].fund_14d)
+    assert rows[336].fund_14d is None
+
+
 async def fill(db, symbols):
     await db.execute(
         """
         INSERT INTO feature_hourly
           (hour, symbol, close, volume_usd, oi_usd, account_ls_last,
+           funding_last, funding_avg,
            top_position_ls_last, long_liq_usd, short_liq_usd, minutes,
            final_minutes, trade_minutes, oi_minutes, funding_minutes,
            basis_minutes, obi_minutes)
         SELECT $1::timestamptz + i * interval '1 hour', symbol,
                CASE WHEN i >= 1438 THEN 2.0 WHEN i >= 1429 THEN 1.5 ELSE 1 END,
                CASE WHEN i >= 1429 THEN 30 ELSE 10 END,
-               100 + i, .6, 1.4, 0, 0, 60, 60, 0, 0, 0, 0, 0
+               100 + i, .6,
+               CASE WHEN i >= 1438 THEN .0003 WHEN i % 4 <> 0 THEN .0001 END,
+               CASE WHEN i % 4 <> 0 THEN .0002 END,
+               1.4, 0, 0, 60, 60, 0, 0, CASE WHEN i % 4 <> 0 THEN 60 ELSE 0 END,
+               0, 0
         FROM generate_series(0, 1439) i CROSS JOIN unnest($2::text[]) AS symbol
         """,
         START,
@@ -205,6 +230,8 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert latest["live"]["price"] == 1.05
         assert latest["live"]["phase"] == "ended"
         assert latest["base_next"] is not None
+        assert latest["fund_1d"] == 0.0003
+        assert latest["fund_14d"] == pytest.approx(0.0002)
 
         path = f"{root}/phases/{SYMBOL}"
         history = (await c.get(path)).json()["rows"]
@@ -224,6 +251,8 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert cycle["peak_bar"] == "2026-12-13T01:00:00Z"
         assert cycle["hours_to_peak"] == 9
         assert cycle["l_vol_x"] == 3
+        assert cycle["l_fund_1d"] == 0.0001
+        assert cycle["p_fund_1d"] == 0.0003
         assert cycle["live"] == latest["live"]
         assert cycles["summary"]["median_days_to_peak"] == 9 / 24
         assert (await c.get(root + "/cycles", params={"status": "closed"})).json()[

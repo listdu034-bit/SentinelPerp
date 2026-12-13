@@ -46,7 +46,7 @@ const columns: { label: string; value: (row: PhaseRow) => SortValue; text?: (row
   { label: 'OI 变化', value: oiChange, text: row => phasePercent(oiChange(row)) },
   { label: '散户', value: row => row.ls, text: row => phaseNumber(row.ls) },
   { label: '大户', value: row => row.tp, text: row => phaseNumber(row.tp) },
-  { label: '资金费 14 天', value: row => row.fund_14d, text: row => phasePercent(row.fund_14d, 4) },
+  { label: '资金费 14 天均', value: row => row.fund_14d, text: row => <span title="近 14 天每期资金费率的均值">{phasePercent(row.fund_14d, 4)}</span> },
 ];
 
 function compare(a: SortValue, b: SortValue, descending: boolean) {

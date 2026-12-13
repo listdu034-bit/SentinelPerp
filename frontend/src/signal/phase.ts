@@ -81,6 +81,9 @@ export function phaseDuration(hours: number | null | undefined, days: number | n
 
 export const confirmedPhase = (row: PhaseRow) => `最近小时收盘：${phaseLabels[row.phase ?? 'insufficient']}`;
 
+export const periodFunding = (value: number) => `每期资金费 ${phasePercent(value, 4)}`;
+const meanFunding = (value: number) => `资金费 14 天均（每期） ${phasePercent(value, 4)}`;
+
 export function phaseLine(row: PhaseRow) {
   if (row.live) {
     const { phase, drawdown, x } = row.live;
@@ -89,14 +92,19 @@ export function phaseLine(row: PhaseRow) {
       phase !== 'ended' && segment(x, value => `价格 ${ratio(value)}× 基准`),
     ];
     const status = phase === 'ended' ? '已跌回起爆前价格' : livePhaseLabels[phase];
-    return [`盘中：${[...numbers, status].filter(Boolean).join(' · ')}`, confirmedPhase(row)].join(' · ');
+    return [
+      `盘中：${[...numbers, status].filter(Boolean).join(' · ')}`,
+      confirmedPhase(row),
+      segment(row.fund_1d, periodFunding),
+      segment(row.fund_14d, meanFunding),
+    ].filter(Boolean).join(' · ');
   }
   if (!row.phase) return phaseLabels.insufficient;
   if (row.phase === 'range') return [
     phaseLabels.range,
     segment(row.ls, value => `散户 ${ratio(value)}`),
     segment(row.tp, value => `大户 ${ratio(value)}`),
-    segment(row.fund_14d, value => `资金费 14 天 ${phasePercent(value, 4)}`),
+    segment(row.fund_14d, meanFunding),
   ].filter(Boolean).join(' · ');
   const early = row.phase === 'launch' || row.phase === 'rally';
   const inputs = early ? [
@@ -112,7 +120,7 @@ export function phaseLine(row: PhaseRow) {
   return [...inputs,
     segment(row.ls, () => `散户 ${flow(early ? row.ls_pre : null, row.ls)}`),
     segment(row.tp, () => `大户 ${flow(early ? row.tp_pre : null, row.tp)}`),
-    early && segment(row.fund_1d, value => `资金费 ${phasePercent(value, 4)}/天`),
+    early && segment(row.fund_1d, periodFunding),
     early && row.doubled && '已翻倍',
   ].filter(Boolean).join(' · ');
 }

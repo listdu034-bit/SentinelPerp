@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { m2Http } from '../m2';
 import { contractBase } from '../signal/opportunities';
 import { beijingDayStart, dayMs, hourMs, PhaseLegend, PhaseStripCells } from '../signal/PhaseView';
-import { flow, livePhaseLabels, phaseDuration, phaseTime, phaseNumber, phasePercent, segment, type LivePhase, type PhaseRow } from '../signal/phase';
+import { flow, livePhaseLabels, periodFunding, phaseDuration, phaseTime, phaseNumber, phasePercent, segment, type LivePhase, type PhaseRow } from '../signal/phase';
 
 interface Cycle {
   symbol: string;
@@ -31,6 +31,7 @@ interface Cycle {
   p_oi_vs_launch: number | null;
   p_ls: number | null;
   p_tp: number | null;
+  p_fund_1d: number | null;
   d_drawdown: number | null;
   d_oi_vs_peak: number | null;
   d_ls: number | null;
@@ -89,12 +90,12 @@ function CycleDetails({ row }: { row: Cycle }) {
       segment(row.l_oi_vs_launch, value => `OI ${phasePercent(value)}`),
       segment(row.l_ls, value => `散户 ${flow(row.l_ls_pre, value)}`),
       segment(row.l_tp, value => `大户 ${flow(row.l_tp_pre, value)}`),
-      segment(row.l_fund_1d, value => `资金费 ${phasePercent(value, 4)}`),
+      segment(row.l_fund_1d, periodFunding),
     ],
     见顶: [
       peakTiming(row.hours_to_peak, row.days_to_peak), segment(row.p_price_x, value => `${phaseNumber(value, '×')} 基准`),
       segment(row.p_oi_vs_launch, value => `OI 比起爆前 ${phasePercent(value)}`),
-      segment(row.p_ls, retail), segment(row.p_tp, top),
+      segment(row.p_ls, retail), segment(row.p_tp, top), segment(row.p_fund_1d, periodFunding),
     ],
     下跌: [
       segment(row.d_drawdown, value => `离最高点 ${phasePercent(value)}`),
