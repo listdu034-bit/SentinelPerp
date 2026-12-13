@@ -1,0 +1,11 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_consensus.sql:23: NOTICE:  relation "consensus_runs" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_consensus.sql:27: NOTICE:  relation "idx_consensus_runs_one_current" already exists, skipping
+psql:/task-scripts/migrate_consensus.sql:31: NOTICE:  relation "idx_consensus_runs_active" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_consensus.sql:52: CREATE TABLE
+NOTICE:  relation "consensus_conditions" already exists, skipping
+COMMIT
