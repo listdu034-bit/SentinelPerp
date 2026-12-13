@@ -251,10 +251,14 @@ async def test_same_pacer_honors_main_pass_429_cooldown_for_other_pairs(clock):
     owner = LongShortCollector(MemoryDB(), client, lambda: {BTC})
     try:
         await owner.round()
-        assert calls[(BTC, "top_accounts")] == 1
+        assert calls == {
+            (BTC, "all_accounts"): 2,
+            (BTC, "top_accounts"): 1,
+            (BTC, "top_positions"): 2,
+        }
         assert starts[2][1] >= starts[1][1] + 2
         assert owner.status()["rate_limits"] == 1
-        assert owner.status()["catchup_recovered"] == 1
+        assert owner.status()["catchup_recovered"] == 2
     finally:
         await client.close()
 
