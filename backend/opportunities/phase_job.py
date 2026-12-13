@@ -96,12 +96,12 @@ class PhaseOKX(PublicOKX):
             end = first - DAY
         return values
 
-    async def daily_funding(self, symbol, now, *, history=False):
+    async def daily_funding(self, symbol, now):
         cutoff = latest_bar(now) - 15 * DAY
         samples = {}
         params = {"instId": symbol, "limit": "100"}
         oldest = None
-        for _ in range(40 if history else 10):
+        for _ in range(10):
             rows = await self.get("/api/v5/public/funding-rate-history", **params)
             if not rows:
                 break
@@ -113,7 +113,7 @@ class PhaseOKX(PublicOKX):
                 raise ValueError("funding history cursor did not advance")
             samples.update(page)
             oldest = cursor
-            if not history and oldest < cutoff:
+            if oldest < cutoff:
                 break
             params["after"] = str(int(oldest.timestamp() * 1000))
         totals = defaultdict(float)
@@ -242,8 +242,9 @@ async def _run_locked(db, load_catalog, base_url, now):
             )
         async with db.transaction():
             await db.executemany(UPSERT, rows)
+            # The latest completed bar is the first of the 60 retained bars.
             await db.execute(
-                "DELETE FROM phase_days WHERE bar_open < $1", bar_open - 400 * DAY
+                "DELETE FROM phase_days WHERE bar_open < $1", bar_open - 59 * DAY
             )
             await rebuild_cycles(db)
             await db.execute(

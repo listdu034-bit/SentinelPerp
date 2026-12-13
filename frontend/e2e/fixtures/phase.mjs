@@ -48,18 +48,18 @@ export const phasesFixture = {
   rows,
 };
 export function phaseHistoryFixture(symbol) {
-  return { symbol, rows: symbol !== 'BICO-USDT-SWAP' ? [] : Array.from({ length: 90 }, (_, offset) => {
-    const phase = offset < 29 ? 'quiet' : offset < 44 ? 'range' : offset < 49 ? 'decline' :
-      offset < 55 ? 'pullback' : offset < 64 ? 'rally' : offset === 64 ? 'launch' :
-      offset < 81 ? 'quiet' : null;
+  return { symbol, rows: symbol !== 'BICO-USDT-SWAP' ? [] : Array.from({ length: 60 }, (_, offset) => {
+    const phase = offset < 15 ? 'quiet' : offset < 22 ? 'range' : offset < 27 ? 'decline' :
+      offset < 31 ? 'pullback' : offset < 40 ? 'rally' : offset === 40 ? 'launch' :
+      offset < 51 ? 'quiet' : null;
     return phaseRow(symbol, phase, offset);
   }) };
 }
 
 const closedCycle = {
-  symbol: 'AT-USDT-SWAP', launch_bar: date(64), base: 1, peak_bar: date(59),
-  peak_close: 3.1, peak_x: 3.1, days_to_peak: 5, first_pullback_bar: date(57),
-  first_decline_bar: date(52), max_drawdown: -.62, end_bar: date(29),
+  symbol: 'AT-USDT-SWAP', launch_bar: date(54), base: 1, peak_bar: date(49),
+  peak_close: 3.1, peak_x: 3.1, days_to_peak: 5, first_pullback_bar: date(47),
+  first_decline_bar: date(42), max_drawdown: -.62, end_bar: date(19),
   end_reason: 'time', status: 'closed', doubled: true, days: 35,
   dz_range30: .38, dz_vshrink: .4, dz_oi30: -.22, dz_ls: 1.9, dz_tp: .66, dz_fund14: -.005,
   l_vol_x: 26, l_oi_vs_launch: .93, l_ls: .6, l_ls_pre: 1.9, l_tp: 1.4, l_tp_pre: .7, l_fund_1d: -.0005,
@@ -72,9 +72,9 @@ const cycleRows = [
     first_pullback_bar: null, first_decline_bar: null, end_bar: null, end_reason: null,
     status: 'open', doubled: false, p_price_x: 1.85, d_drawdown: null,
     d_oi_vs_peak: null, d_ls: null, d_tp: null },
-  { ...closedCycle, symbol: 'UMA-USDT-SWAP', launch_bar: date(45), peak_bar: date(45),
+  { ...closedCycle, symbol: 'UMA-USDT-SWAP', launch_bar: date(13), peak_bar: date(13),
     peak_close: 1.38, peak_x: 1.38, days_to_peak: 0, max_drawdown: -.19, days: 4,
-    first_pullback_bar: date(42), first_decline_bar: null, end_bar: date(41), end_reason: 'base',
+    first_pullback_bar: date(10), first_decline_bar: null, end_bar: date(9), end_reason: 'base',
     doubled: false, p_price_x: 1.38, d_drawdown: null, d_oi_vs_peak: null, d_ls: null, d_tp: null },
   closedCycle,
 ];
@@ -91,14 +91,14 @@ export function cyclesFixture(params) {
     count: rows.length, open: rows.filter(row => row.status === 'open').length,
     doubled: rows.filter(row => row.doubled).length,
     median_days_to_peak: median('days_to_peak'), median_peak_x: median('peak_x'),
-    history_from: date(399),
+    history_from: date(59),
   } };
 }
 
 export function cycleHistoryFixture(symbol) {
   const cycle = cycleRows.find(row => row.symbol === symbol);
   if (!cycle) return { symbol, rows: [] };
-  return { symbol, rows: Array.from({ length: 400 }, (_, offset) => {
+  return { symbol, rows: Array.from({ length: 60 }, (_, offset) => {
     const stamp = date(offset);
     const phase = stamp < cycle.launch_bar ? 'quiet' : stamp === cycle.launch_bar ? 'launch' :
       cycle.end_bar && stamp >= cycle.end_bar ? 'range' :

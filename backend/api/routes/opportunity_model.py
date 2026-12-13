@@ -295,7 +295,7 @@ async def phase_history(
     symbol: Symbol,
     request: Request,
     db: DB,
-    days: Annotated[int, Query(ge=30, le=400)] = 90,
+    days: Annotated[int, Query(ge=30, le=60)] = 60,
     redis=Depends(get_redis),
 ):
     key = f"api:opportunity-model:phases:v2:{symbol}:{days}"

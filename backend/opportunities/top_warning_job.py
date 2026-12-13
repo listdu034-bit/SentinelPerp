@@ -53,14 +53,12 @@ class PublicOKX:
         self.session = session
         self.base_url = base_url.rstrip("/")
         self.next_request = 0.0
-        self.requests = 0
 
     async def get(self, path, **params):
         loop = asyncio.get_running_loop()
         for delay in (2, 4, 8):
             await asyncio.sleep(max(0, self.next_request - loop.time()))
             self.next_request = loop.time() + 0.25
-            self.requests += 1
             async with self.session.get(
                 self.base_url + path, params=params, allow_redirects=False
             ) as response:

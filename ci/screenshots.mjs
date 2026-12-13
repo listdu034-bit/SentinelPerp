@@ -840,7 +840,7 @@ try {
         if (path === '/api/opportunity-model/cycles') return reply(cyclesFixture(url.searchParams));
         if (path.startsWith('/api/opportunity-model/phases/')) {
           const symbol = path.split('/').at(-1);
-          return reply(url.searchParams.get('days') === '400' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
+          return reply(url.searchParams.get('days') === '60' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
         }
         if (path === '/api/opportunity-model/top-warnings') {
           return reply(evidence.stage === 'opportunities-top-empty'
@@ -1005,10 +1005,11 @@ try {
         if (width === 1440 || width === 390) {
           evidence.stage = 'market-phase';
           await page.goto(origin + '/markets/BICO-USDT-SWAP', { waitUntil: 'domcontentloaded' });
+          await page.getByRole('heading', { name: '60 天阶段', exact: true }).waitFor();
           const cells = page.locator('.phase-strip li');
           await cells.last().waitFor();
-          if (await cells.count() !== 90 || !(await cells.last().getAttribute('title'))?.includes('死寂')) {
-            throw new Error('Market phase strip requires 90 labelled days');
+          if (await cells.count() !== 60 || !(await cells.last().getAttribute('title'))?.includes('死寂')) {
+            throw new Error('Market phase strip requires 60 labelled days');
           }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Market phase overflow');
           const phaseShot = `${screenshotDir}/market-phase-${width}.png`;
@@ -1347,9 +1348,10 @@ try {
           manifest.push({ page: 'opportunities', width, scenario: 'phase', screenshot: phaseShot });
 
           evidence.stage = 'opportunities-cycles';
+          await page.clock.setFixedTime(new Date('2026-12-13T17:00:00Z'));
           await page.getByRole('button', { name: '周期库', exact: true }).click();
           const library = page.getByRole('region', { name: '周期库' });
-          await library.getByText(/最近 .*3 个周期，翻倍 1 个，中位 5 天见顶，最高中位 1.85×/).waitFor();
+          await library.getByText(/最近 60 天：3 个周期，翻倍 1 个，中位 5 天见顶，最高中位 1.85×/).waitFor();
           const coin = name => library.getByRole('button', { name, exact: true });
           await library.getByText(/当天见顶/).waitFor();
           await coin('AT').click();
@@ -1360,7 +1362,13 @@ try {
             /离最高点 −32% · OI 比最高点 −24%/,
           ]) await library.locator('.cycle-details').getByText(line).waitFor();
           await library.getByRole('link', { name: '查看合约' }).waitFor();
-          await library.locator('.cycle-strip [data-phase="launch"]').last().waitFor();
+          const strips = library.locator('.cycle-strip');
+          await strips.nth(2).waitFor();
+          if (await strips.count() !== 3) throw new Error('Expected three cycle strips');
+          if (await strips.nth(1).locator('li').count() !== 44 ||
+              await strips.nth(2).locator('li').count() !== 51) {
+            throw new Error('Cycle strips must clamp to the retained daily history');
+          }
           if (await library.getByRole('table').count() !== (phone ? 0 : 1)) throw new Error('Incorrect cycle layout');
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Cycle library horizontal overflow');
           const cyclesShot = `${screenshotDir}/opportunities-cycles-${width}.png`;
@@ -1378,6 +1386,7 @@ try {
           await page.getByRole('button', { name: '全部 16', exact: true }).waitFor();
 
 
+          await page.clock.setFixedTime(new Date(profile.now));
           for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '最近 3 天没有红灯']]) {
             evidence.stage = `opportunities-${scenario}`;
             await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });

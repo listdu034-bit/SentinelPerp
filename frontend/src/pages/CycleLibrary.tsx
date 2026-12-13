@@ -61,17 +61,24 @@ const peakTiming = (days: number) => days === 0 ? '当天见顶' : `${days} 天�
 function CycleStrip({ cycle }: { cycle: Cycle }) {
   const { symbol } = cycle;
   const query = useQuery({
-    queryKey: ['phase-history', symbol, 400],
+    queryKey: ['phase-history', symbol, 60],
     queryFn: async ({ signal }) => (await m2Http.get<{ rows: PhaseRow[] }>(
-      `/opportunity-model/phases/${encodeURIComponent(symbol)}`, { params: { days: 400 }, signal },
+      `/opportunity-model/phases/${encodeURIComponent(symbol)}`, { params: { days: 60 }, signal },
     )).data,
     staleTime: 600_000,
   });
   if (query.isPending) return <span role="status">读取走势…</span>;
   if (query.isError) return <span>走势暂时不可用</span>;
+  const rows = query.data.rows;
+  if (!rows.length) return <span>暂无走势</span>;
   const launch = Date.parse(cycle.launch_bar);
-  const end = cycle.end_bar ? Date.parse(cycle.end_bar) + 10 * dayMs : launch + (cycle.days - 1) * dayMs;
-  return <PhaseStripCells rows={query.data.rows} start={launch - 30 * dayMs} end={end} mini />;
+  const lastCycleBar = cycle.end_bar
+    ? Date.parse(cycle.end_bar) + 10 * dayMs
+    : launch + (cycle.days - 1) * dayMs;
+  const start = Math.max(launch - 30 * dayMs, Date.parse(rows[rows.length - 1].bar_open));
+  const end = Math.min(lastCycleBar, Date.parse(rows[0].bar_open));
+  if (start > end) return <span>暂无走势</span>;
+  return <PhaseStripCells rows={rows} start={start} end={end} mini />;
 }
 
 function CycleDetails({ row }: { row: Cycle }) {
@@ -123,7 +130,7 @@ export default function CycleLibrary({ phone }: { phone: boolean }) {
   });
   const summary = query.data?.summary;
   const historyDays = summary?.history_from
-    ? Math.max(1, Math.floor((Date.now() - Date.parse(summary.history_from)) / dayMs))
+    ? Math.min(60, Math.max(1, Math.floor((Date.now() - Date.parse(summary.history_from)) / dayMs)))
     : 0;
   return <section className="cycle-library" aria-label="周期库">
     <header className="sg-panel phase-distribution">

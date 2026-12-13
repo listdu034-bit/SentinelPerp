@@ -271,11 +271,12 @@ include `base`, `launch_bar`, `day_in_cycle`, `peak_bar`, `peak_close`,
 `days_since_peak` and `doubled`. Missing or inapplicable numbers are null.
 Daily bars open at 16:00 UTC. Realized funding is summed over the half-open
 daily interval. The scheduler attempts collection at 16:25, 16:55 and 17:40 UTC.
+History accumulates through the daily job, which keeps the latest 60 daily bars.
 
 ## GET `/api/opportunity-model/phases/{symbol}`
 
 Requires a Bearer session. Cached in Redis for 600 seconds per symbol and
-`days`. The `days` query parameter accepts 30–400 and defaults to 90.
+`days`. The `days` query parameter accepts 30–60 and defaults to 60.
 Returns `symbol` and up to `days` stored `rows`, newest first, with the same row schema as
 the list endpoint. Known contracts without phase history return empty rows.
 Unknown contracts return 404.
@@ -290,7 +291,8 @@ launch order and `summary` over all matching cycles before the limit.
 Each row includes the symbol, launch and peak bars, base, peak close and
 multiple, days to peak (0 for a peak on launch day), first pullback and decline bars,
 maximum drawdown, end bar and reason (`base` or `time`), status, doubled flag,
-and days in cycle. Open cycles have null end fields. The `dz_`, `l_`, `p_`,
+and days in cycle. Open cycles have null end fields. Cycles are derived from
+retained phase history and leave the library when their launch bar expires. The `dz_`, `l_`, `p_`,
 and `d_` fields contain the day-before-launch, launch, peak, and first-decline
 snapshots. Missing or insufficient snapshots have null fields.
 

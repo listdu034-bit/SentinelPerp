@@ -171,7 +171,7 @@ async def test_locked_slot_does_not_start_run():
     await phase_job.run_daily(LockedDB(), None, None, now=at(100))
 
 
-async def test_history_candle_cursor_and_funding_cap():
+async def test_history_candle_cursor():
     def candle(index, confirmed="1"):
         return [millis(at(index)), "1", "2", "1", "1", "0", "0", "4", confirmed]
 
@@ -183,16 +183,6 @@ async def test_history_candle_cursor_and_funding_cap():
     ]
     assert client.calls[0][1]["limit"] == "100"
     assert client.calls[1][1]["after"] == str(millis(at(99)))
-
-    rows = [
-        [{"fundingTime": millis(at(100 - offset)), "realizedRate": "0"}]
-        for offset in range(40)
-    ]
-    client = FakeOKX(rows)
-    funding = await client.daily_funding(SYMBOL, at(100), history=True)
-    assert len(client.calls) == 40
-    assert client.calls[-1][1]["after"] == str(millis(at(62)))
-    assert funding[at(99)] == 0
 
 
 def test_cycle_derivation_and_snapshots():

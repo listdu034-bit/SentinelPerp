@@ -84,7 +84,7 @@ async def read_phases(db):
     )
 
 
-async def read_history(db, symbol, days=90):
+async def read_history(db, symbol, days=60):
     rows = await db.fetch(
         "SELECT * FROM phase_days WHERE symbol=$1 ORDER BY bar_open DESC LIMIT $2",
         symbol,

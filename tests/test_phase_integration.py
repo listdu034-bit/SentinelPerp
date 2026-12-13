@@ -1,7 +1,6 @@
 """Run the daily phase writer and read APIs against disposable CI Postgres."""
 
 import os
-from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
 from backend.api.routes import opportunity_model
-from backend.opportunities import phase_backfill, phase_job
+from backend.opportunities import phase_job
 from backend.opportunities.phase import Candle
 from backend.opportunities.phase_cycles import rebuild_cycles
 from backend.opportunities.top_warning import DAY
@@ -49,7 +48,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
             """INSERT INTO phase_days (symbol, bar_open, status, fetched_at)
                VALUES ($1,$2,'insufficient',$3)""",
             SYMBOL,
-            BAR - 401 * DAY,
+            BAR - 60 * DAY,
             NOW,
         )
         calls = []
@@ -124,13 +123,14 @@ async def test_phase_migration_job_and_http(monkeypatch):
             }
             assert (await c.get(f"{path}/UNKNOWN-USDT-SWAP")).status_code == 404
             assert list(cache.ttls.values()) == [600, 600, 600]
-            for invalid in (29, 401):
+            for invalid in (29, 61):
                 assert (
                     await c.get(f"{path}/{SYMBOL}", params={"days": invalid})
                 ).status_code == 422
-            assert (
-                await c.get(f"{path}/{SYMBOL}", params={"days": 400})
-            ).json() == history.json()
+            for valid in (30, 60):
+                response = await c.get(f"{path}/{SYMBOL}", params={"days": valid})
+                assert response.status_code == 200
+                assert response.json() == history.json()
             for _ in range(2):
                 await rebuild_cycles(db, [SYMBOL])
                 assert await db.fetchval("SELECT count(*) FROM phase_cycles") == 1
@@ -163,16 +163,14 @@ async def test_phase_migration_job_and_http(monkeypatch):
         await db.close()
 
 
-async def test_backfill_then_daily_preserves_long_cycle(monkeypatch, capsys):
+async def test_daily_preserves_long_cycle_after_launch_expires(monkeypatch):
     schema = "phase_" + uuid4().hex
     db = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
-    backfill_bar, daily_bar = at(159), at(160)
+    daily_bar = at(160)
     start_requests = []
     closes = [1] * 70 + [1.4 + i / 50 for i in range(91)]
 
     class OKX:
-        requests = 0
-
         def __init__(self, session=None, url=None):
             pass
 
@@ -192,9 +190,7 @@ async def test_backfill_then_daily_preserves_long_cycle(monkeypatch, capsys):
         async def daily_metric(self, symbol, metric, start, end, now):
             return {at(i): 1 for i in range(len(closes)) if start <= at(i) <= end}
 
-        async def daily_funding(self, symbol, now, *, history=False):
-            if history:
-                return {}
+        async def daily_funding(self, symbol, now):
             return {daily_bar: 0}
 
     async def catalog():
@@ -207,33 +203,13 @@ async def test_backfill_then_daily_preserves_long_cycle(monkeypatch, capsys):
             await db.execute(
                 (Path(__file__).parents[1] / "scripts" / migration).read_text()
             )
-        client = OKX()
-        for minutes in (15, 115):
-            with pytest.raises(ValueError, match="16:15 and 17:55"):
-                await phase_backfill.backfill(
-                    db,
-                    client,
-                    catalog,
-                    now=at(160) + timedelta(minutes=minutes),
-                )
-        options = {"now": at(160) + timedelta(hours=2), "days": 95}
-        assert await phase_backfill.backfill(db, client, catalog, **options) == 0
-        assert await db.fetchval("SELECT count(*) FROM phase_days") == 0
-        assert await db.fetchval("SELECT count(*) FROM phase_cycles") == 0
-        assert "rows_written=0" in capsys.readouterr().out
-        for _ in range(2):
-            assert (
-                await phase_backfill.backfill(
-                    db, client, catalog, apply=True, **options
-                )
-                == 0
-            )
-            assert await db.fetchval("SELECT count(*) FROM phase_days") == 96
-            assert await db.fetchval("SELECT count(*) FROM phase_cycles") == 1
-        assert await db.fetchval("SELECT launch_bar FROM phase_cycles") == at(70)
-        assert await db.fetchval("SELECT days FROM phase_cycles") == 90
-        assert await db.fetchval("SELECT max(bar_open) FROM phase_days") == backfill_bar
-        assert await db.fetchval("SELECT count(fund_1d) FROM phase_days") == 0
+        # Simulate the stored anchor at day -30. The launch has already expired.
+        await db.executemany(
+            """INSERT INTO phase_days
+               (bar_open, symbol, status, phase, launch_bar, day_in_cycle, fetched_at)
+               VALUES ($1, $2, 'ready', 'rally', $3, $4, $5)""",
+            [(at(i), SYMBOL, at(70), i - 69, at(i + 1)) for i in range(100, 131)],
+        )
 
         monkeypatch.setattr(phase_job, "PhaseOKX", OKX)
         await phase_job.run_daily(db, catalog, "https://invalid.test", now=at(161))
@@ -243,7 +219,9 @@ async def test_backfill_then_daily_preserves_long_cycle(monkeypatch, capsys):
             daily_bar,
         )
         assert tuple(row) == (at(70), 91)
-        assert await db.fetchval("SELECT days FROM phase_cycles") == 91
+        assert await db.fetchval("SELECT min(bar_open) FROM phase_days") == at(101)
+        assert await db.fetchval("SELECT count(*) FROM phase_days") == 60
+        assert await db.fetchval("SELECT count(*) FROM phase_cycles") == 0
         assert await db.fetchval("SELECT status FROM phase_runs") == "ok"
     finally:
         await db.execute(f'DROP SCHEMA "{schema}" CASCADE')

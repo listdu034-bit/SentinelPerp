@@ -62,13 +62,13 @@ export function PhaseStrip({ symbol }: { symbol: string }) {
   const rows = query.data?.rows ?? [];
   const last = Date.parse(rows[0]?.bar_open ?? '');
   const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
-  return <section className="sg-panel phase-history" aria-label="90 天阶段">
-    <h2>90 天阶段</h2>
+  return <section className="sg-panel phase-history" aria-label="60 天阶段">
+    <h2>60 天阶段</h2>
     {query.isLoading ? <p role="status">读取阶段历史…</p> :
       query.isError && status !== 404 ? <p role="alert">阶段历史暂时不可用 <button className="sg-button" onClick={() => void query.refetch()}>重试</button></p> :
       rows.length === 0 ? <p>暂无阶段历史</p> : <>
-        <div className="phase-dates"><time>{phaseDay.format(last - 89 * dayMs)}</time><time>{phaseDay.format(last)}</time></div>
-        <PhaseStripCells rows={rows} start={last - 89 * dayMs} end={last} />
+        <div className="phase-dates"><time>{phaseDay.format(last - 59 * dayMs)}</time><time>{phaseDay.format(last)}</time></div>
+        <PhaseStripCells rows={rows} start={last - 59 * dayMs} end={last} />
         <PhaseLegend />
       </>}
   </section>;
