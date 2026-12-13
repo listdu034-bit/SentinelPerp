@@ -8,7 +8,7 @@ from collections import deque
 from dataclasses import fields
 from datetime import datetime, timezone
 from itertools import batched, groupby
-from math import isfinite
+from math import fsum, isclose, isfinite
 from operator import attrgetter
 from statistics import median
 from time import perf_counter
@@ -84,7 +84,7 @@ def evaluate(
     """Walk a contiguous series. Older rows provide the rolling base warmup."""
     prices = deque()
     volumes = deque(maxlen=volume_hours)
-    total = 0.0
+    total = correction = 0.0
     prior_above = False
     previous = launch = peak = None
     base = peak_close = typical_volume = None
@@ -95,7 +95,7 @@ def evaluate(
         if previous is None or stamp != previous["hour"] + HOUR:
             prices.clear()
             volumes.clear()
-            total = 0.0
+            total = correction = 0.0
             launch = None
             prior_above = False
             previous = None
@@ -110,7 +110,7 @@ def evaluate(
         if price is None or not isfinite(price) or price <= 0:
             prices.clear()
             volumes.clear()
-            total = 0.0
+            total = correction = 0.0
             launch = None
             prior_above = False
             previous = None
@@ -119,12 +119,23 @@ def evaluate(
             continue
 
         base_now = total / base_hours if len(prices) == base_hours else None
-        above = base_now is not None and price >= 1.3 * base_now
+        removed = 0.0
+        above = False
         if base_now is not None:
-            total -= prices.popleft()
-            row.above = above
+            threshold = 1.3 * base_now
+            if isclose(price, threshold, rel_tol=1e-12) or (
+                price >= threshold and not launch and not prior_above
+            ):
+                # Preserve exact threshold behavior and the launch baseline.
+                base_now = fsum(prices) / base_hours
+            above = row.above = price >= 1.3 * base_now
+            removed = prices.popleft()
         prices.append(price)
-        total += price
+        # Compensate for rounding as prices enter and leave the rolling window.
+        adjustment = (price - removed) - correction
+        updated = total + adjustment
+        correction = (updated - total) - adjustment
+        total = updated
         if len(prices) == base_hours:
             row.base_next = total / base_hours
 

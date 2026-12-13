@@ -121,6 +121,8 @@ def test_hourly_edges_and_gap_with_real_windows():
     timed = hourly_series([1] * 720 + [2] * 721)
     assert timed[-2].phase == "rally"
     assert timed[-1].phase == "range"
+    decimal = hourly_series([0.1] * 720 + [1.3 * 0.1])
+    assert decimal[-1].phase == "launch"
 
 
 async def fill(db, symbols):

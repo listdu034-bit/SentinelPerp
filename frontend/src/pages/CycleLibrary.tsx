@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { m2Http } from '../m2';
 import { contractBase } from '../signal/opportunities';
-import { dayMs, hourMs, PhaseLegend, PhaseStripCells } from '../signal/PhaseView';
+import { beijingDayStart, dayMs, hourMs, PhaseLegend, PhaseStripCells } from '../signal/PhaseView';
 import { flow, livePhaseLabels, phaseDuration, phaseTime, phaseNumber, phasePercent, segment, type LivePhase, type PhaseRow } from '../signal/phase';
 
 interface Cycle {
@@ -122,7 +122,7 @@ export default function CycleLibrary({ phone }: { phone: boolean }) {
   });
   const summary = query.data?.summary;
   const historyDays = summary?.history_from
-    ? Math.min(60, Math.max(1, Math.floor((Date.now() - Date.parse(summary.history_from)) / dayMs)))
+    ? Math.min(60, Math.max(1, (beijingDayStart(Date.now()) - beijingDayStart(Date.parse(summary.history_from))) / dayMs + 1))
     : 0;
   return <section className="cycle-library" aria-label="周期库">
     <header className="sg-panel phase-distribution">

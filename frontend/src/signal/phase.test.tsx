@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { PhaseChip } from './PhaseView';
+import { PhaseChip, PhaseStripCells } from './PhaseView';
 import { phaseHistoryNote, phaseLabels, phaseLine, type PhaseRow } from './phase';
 
 afterEach(cleanup);
@@ -49,4 +49,20 @@ it('shows the intraday close and keeps the confirmed phase as secondary text', (
   expect(screen.getByText('盘中').className).toBe('phase-intraday');
   expect(screen.getByText('最近小时收盘：拉升中')).toBeTruthy();
   expect(phaseLine(row)).toBe('盘中：离最高点 −57% · 已跌回起爆前价格 · 最近小时收盘：拉升中');
+});
+
+it('uses the last Beijing hour for history and shows live only in today’s cell', () => {
+  const day = Date.parse('2026-12-12T16:00:00Z');
+  const today = Date.parse('2026-12-13T16:00:00Z');
+  const last: PhaseRow = {
+    ...base, bar_open: '2026-12-13T15:00:00Z', phase: 'rally',
+    live: { phase: 'ended', price: .9, drawdown: -.57, x: .9, changed: true, at: '2026-12-13T16:03:00Z' },
+  };
+  const first: PhaseRow = { ...base, phase: 'range' };
+  render(<PhaseStripCells rows={[last, first]} start={day} end={today} today={today} />);
+  const [historical, current] = screen.getAllByRole('listitem');
+  expect(historical.dataset.phase).toBe('rally');
+  expect(historical.title).not.toContain('已跌回起爆前价格');
+  expect(current.dataset.phase).toBe('ended');
+  expect(current.title).toContain('已跌回起爆前价格');
 });
