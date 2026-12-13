@@ -15,7 +15,8 @@ SELECT DISTINCT ON (symbol) * FROM phase_days ORDER BY symbol, bar_open DESC
 LIVE_MINUTE_SQL = """
 SELECT DISTINCT ON (symbol) symbol, price_close, time
 FROM market_features_1m
-WHERE time >= $1::timestamptz - interval '5 minutes' AND time <= $1 AND is_final
+WHERE time >= $1::timestamptz - interval '5 minutes' AND time <= $1
+    AND price_close IS NOT NULL
 ORDER BY symbol, time DESC
 """
 

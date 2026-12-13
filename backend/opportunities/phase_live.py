@@ -1,4 +1,4 @@
-"""Project the confirmed phase using one final minute close."""
+"""Project the confirmed phase using the latest available minute close."""
 
 from datetime import datetime, timedelta
 from math import isfinite

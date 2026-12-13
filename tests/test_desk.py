@@ -119,7 +119,7 @@ async def seed_features(db):
               1.2, 'VALID', 0.9, 'VALID', 300, 'VALID', 1,1,0,0,true),
           ($3, $5, 23, 25, 21, 24,
               4, 'STALE', 0.8, 'VALID', 400, 'VALID', 1,1,0,0,true),
-          ($4, $5, 999, 999, 999, 999,
+          ($4, $5, 25, 25, 25, 25,
               10, 'VALID', 10, 'VALID', 999, 'VALID', 1,1,0,0,false)
         """,
         START,
@@ -307,11 +307,11 @@ async def test_desk_queries(monkeypatch):
         assert response.status_code == 200
         assert response.json()["watch"][0]["phase"]["live"] == {
             "phase": "ended",
-            "price": 24,
-            "drawdown": pytest.approx(24 / 56 - 1),
-            "x": pytest.approx(24 / 23),
+            "price": 25,
+            "drawdown": pytest.approx(25 / 56 - 1),
+            "x": pytest.approx(25 / 23),
             "changed": True,
-            "at": latest.isoformat().replace("+00:00", "Z"),
+            "at": NOW.isoformat().replace("+00:00", "Z"),
         }
         assert data.backtest.rate == 0.12
         assert {row.band for row in data.radar} == {"watch", "up", "other"}
@@ -328,7 +328,7 @@ async def test_desk_queries(monkeypatch):
         stats = await desk.latest_stats(db, latest)
         assert stats[SYMBOL].price == 24
         assert stats[SYMBOL].ls is None
-        assert not await db.fetch(LIVE_MINUTE_SQL, NOW + timedelta(minutes=5))
+        assert not await db.fetch(LIVE_MINUTE_SQL, NOW + timedelta(minutes=6))
         chart = await desk.read_chart(db, SYMBOL, "1H", NOW, 18)
         assert chart.watch_line == 18
         assert [row.close for row in chart.buckets] == [13, None, 24]

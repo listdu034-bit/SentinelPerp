@@ -74,8 +74,11 @@ async def test_phase_migration_job_and_http(monkeypatch):
         now = datetime.now(timezone.utc)
         await db.execute(
             """INSERT INTO market_features_1m VALUES
-               ($1, $3, 1.05, true), ($2, $3, 4, false)""",
-            now - timedelta(minutes=1),
+               ($1::timestamptz - interval '6 minutes', $2, 2, true),
+               ($1::timestamptz - interval '3 minutes', $2, 1.3, false),
+               ($1::timestamptz - interval '2 minutes', $2, 1.05, false),
+               ($1, $2, NULL, false),
+               ($1::timestamptz + interval '1 hour', $2, 4, false)""",
             now,
             SYMBOL,
         )
@@ -157,7 +160,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
                 "drawdown": pytest.approx(-0.475),
                 "x": 1.05,
                 "changed": True,
-                "at": (now - timedelta(minutes=1)).isoformat().replace("+00:00", "Z"),
+                "at": (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z"),
             }
             history = await c.get(f"{path}/{SYMBOL}")
             assert history.status_code == 200
@@ -207,6 +210,19 @@ async def test_phase_migration_job_and_http(monkeypatch):
                 await c.get(cycles_path, params={"status": "open", "doubled": "true"})
             ).json() == payload
             assert set(cache.ttls.values()) == {60}
+
+            await db.execute("DELETE FROM market_features_1m WHERE NOT is_final")
+            cache.values.clear()
+            stale = (await c.get(path)).json()
+            assert stale["counts"]["unknown"] == 1
+            assert stale["rows"][0]["live"] == {
+                "phase": "unknown",
+                "price": None,
+                "drawdown": None,
+                "x": None,
+                "changed": False,
+                "at": None,
+            }
     finally:
         await db.execute(f'DROP SCHEMA "{schema}" CASCADE')
         await db.close()
