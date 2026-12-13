@@ -1,0 +1,30 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.16.12, asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 1753 items / 10 deselected / 1743 selected
+
+tests/test_analysis_explain_view.py ....                                 [  0%]
+tests/test_analysis_explanations.py ..............................       [  1%]
+tests/test_analysis_rules.py ....................................        [  4%]
+tests/test_analysis_rules_api.py ........                                [  4%]
+tests/test_analysis_snapshot.py .......                                  [  4%]
+tests/test_api.py .................................                      [  6%]
+tests/test_api_integration.py ..                                         [  6%]
+tests/test_api_logging.py .                                              [  6%]
+tests/test_api_slow_request.py ...                                       [  7%]
+tests/test_auth.py ..........................................            [  9%]
+tests/test_auth_startup.py .                                             [  9%]
+tests/test_backfill_basis_obi.py FFFF..                                  [  9%]
+tests/test_backfill_basis_obi_integration.py .....                       [ 10%]
+tests/test_backfill_feature_hourly.py .....                              [ 10%]
+tests/test_basis_feature.py ...........                                  [ 11%]
+tests/test_basis_feature_integration.py ......                           [ 11%]
+tests/test_basis_migration.py .                                          [ 11%]
+tests/test_book_band_depth.py .........................                  [ 12%]
+tests/test_book_band_migration.py .                                      [ 13%]
+tests/test_book_diagnostics.py .........                                 [ 13%]
+tests/test_book_hedge.py .................                               [ 14%]
+tests/test_book_hedge_busy.py 
