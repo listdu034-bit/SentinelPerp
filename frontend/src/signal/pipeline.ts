@@ -12,8 +12,8 @@ export const pipelineSources = [
 ] as const;
 export const statusOrder=['VALID','OBSERVED','ZERO','NONE_OBSERVED','NOT_COLLECTED','STALE','PARTIAL','MISSING','INVALID','UNKNOWN','NULL'];
 export type SourceKey=typeof pipelineSources[number]['key'];
-export interface PipelineMinute {time:string;rows:number;non_valid:Record<SourceKey,number>}
-export interface PipelineHour {hour:string;rows:number|null;expected_rows:number|null;provisional:number|null;non_valid:Record<SourceKey,number>|null}
+export interface PipelineMinute {time:string;rows:number;non_valid:Partial<Record<SourceKey,number>>}
+export interface PipelineHour {hour:string;rows:number|null;expected_rows:number|null;provisional:number|null;non_valid:Partial<Record<SourceKey,number>>|null}
 export interface CollectorLoop {
   process_cpu_percent:number|null;
   lag_p95_seconds:number|null;
@@ -54,7 +54,7 @@ export interface PipelineCollector {
 export interface PipelineStatus {
   time:string;expected_symbols:number|null;latest_minute:string|null;latest_final_minute:string|null;provisional_rows:number|null;
   window:{start:string;end:string;minutes:number}|null;window_rows:number|null;window_final_rows:number|null;quality_avg:number|null;
-  sources:Record<SourceKey,Record<string,number>>|null;minutes:PipelineMinute[]|null;hours:PipelineHour[]|null;collector:PipelineCollector|null;degraded:boolean;
+  sources:Partial<Record<SourceKey,Record<string,number>>>|null;minutes:PipelineMinute[]|null;hours:PipelineHour[]|null;collector:PipelineCollector|null;degraded:boolean;
 }
 export type HealthLevel='ok'|'warn'|'bad';
 export const healthWords={ok:'正常',warn:'注意',bad:'异常'};

@@ -78,10 +78,12 @@ it('shows the missing collector warning instead of zero counters',async()=>{
   const panel=screen.getByRole('region',{name:'采集器'});
   expect(within(panel).getByText('采集器无心跳')).toBeTruthy();expect(panel.querySelectorAll('dd')).toHaveLength(0);
 });
-it('expands the remaining five phone sources and uses details for collector and storage',async()=>{
+it('expands the remaining phone sources and uses details for collector and storage',async()=>{
   const view=await show(390);
   expect(view.container.querySelectorAll('.st-kpi')).toHaveLength(4);expect(view.container.querySelectorAll('.st-source-row')).toHaveLength(4);
   fireEvent.click(screen.getByRole('button',{name:'展开其余 6 个来源'}));expect(view.container.querySelectorAll('.st-source-row')).toHaveLength(10);
+  const position=view.container.querySelector('[data-source=tps]')!;
+  expect(within(position as HTMLElement).getByText('大户持仓比（金额）')).toBeTruthy();
   const details=view.container.querySelectorAll('details');expect(details).toHaveLength(2);
   expect(details[0].querySelector('summary')!.textContent).toContain('采集器');expect(details[1].querySelector('summary')!.textContent).toContain('存储');
   expect(view.container.querySelector('.st-heat-cell')!.textContent).toBe('');
