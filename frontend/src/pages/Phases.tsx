@@ -17,7 +17,7 @@ interface Response {
 }
 
 const phaseOf = (row: PhaseRow) => row.phase ?? 'insufficient';
-const phaseOrder: PhaseKey[] = ['launch', 'rally', 'pullback', 'decline', 'quiet', 'range', 'insufficient'];
+const phaseOrder: PhaseKey[] = ['launch', 'rally', 'pullback', 'decline', 'range', 'insufficient'];
 
 function phaseAge(row: PhaseRow) {
   switch (row.phase) {
@@ -32,10 +32,8 @@ function phaseAge(row: PhaseRow) {
   }
 }
 
-const isQuiet = (row: PhaseRow) => row.phase === 'quiet' || row.phase === 'range';
-const oiChange = (row: PhaseRow) => row.oi30 ?? (
-  row.phase === 'pullback' || row.phase === 'decline' ? row.oi_vs_peak : row.oi_vs_launch
-);
+const oiChange = (row: PhaseRow) =>
+  row.phase === 'pullback' || row.phase === 'decline' ? row.oi_vs_peak : row.oi_vs_launch;
 type SortValue = string | number | null;
 
 const columns: { label: string; value: (row: PhaseRow) => SortValue; text?: (row: PhaseRow) => ReactNode }[] = [
@@ -43,10 +41,8 @@ const columns: { label: string; value: (row: PhaseRow) => SortValue; text?: (row
   { label: '阶段', value: row => phaseOrder.indexOf(phaseOf(row)) },
   { label: '周期 / 离峰', value: row => row.day_in_cycle, text: row => `${phaseNumber(row.day_in_cycle, ' 天')} / ${phaseNumber(row.days_since_peak, ' 天')}` },
   { label: '价格', value: row => row.price_x, text: row => phaseNumber(row.price_x, '×') },
-  { label: '回撤', value: row => row.drawdown, text: row => isQuiet(row) && row.range30 != null
-    ? <span className="op-muted">振幅 {Math.round(row.range30 * 100)}%</span> : phasePercent(row.drawdown) },
-  { label: '成交', value: row => row.vol_x, text: row => isQuiet(row) && row.vshrink != null
-    ? <span className="op-muted">缩到 {phaseNumber(row.vshrink * 10)} 成</span> : phaseNumber(row.vol_x, '×') },
+  { label: '回撤', value: row => row.drawdown, text: row => phasePercent(row.drawdown) },
+  { label: '成交', value: row => row.vol_x, text: row => phaseNumber(row.vol_x, '×') },
   { label: 'OI 变化', value: oiChange, text: row => phasePercent(oiChange(row)) },
   { label: '散户', value: row => row.ls, text: row => phaseNumber(row.ls) },
   { label: '大户', value: row => row.tp, text: row => phaseNumber(row.tp) },

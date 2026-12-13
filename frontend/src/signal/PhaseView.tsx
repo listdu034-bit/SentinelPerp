@@ -38,7 +38,8 @@ export function PhaseStripCells({ rows, start, end, mini = false }: {
       const row = byDay.get(stamp);
       const key: PhaseKey = row?.phase ?? 'insufficient';
       const detail = row?.phase ? phaseLine(row) : '';
-      const label = [phaseDay.format(stamp), phaseLabels[key], detail].filter(Boolean).join(' · ');
+      const parts = key === 'range' ? [detail] : [phaseLabels[key], detail];
+      const label = [phaseDay.format(stamp), ...parts].filter(Boolean).join(' · ');
       return <li key={stamp} data-phase={key} title={label} aria-label={label}><span className="sg-sr-only">{label}</span></li>;
     })}
   </ol>;

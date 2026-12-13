@@ -1008,7 +1008,7 @@ try {
           await page.getByRole('heading', { name: '60 天阶段', exact: true }).waitFor();
           const cells = page.locator('.phase-strip li');
           await cells.last().waitFor();
-          if (await cells.count() !== 60 || !(await cells.last().getAttribute('title'))?.includes('死寂')) {
+          if (await cells.count() !== 60 || !(await cells.last().getAttribute('title'))?.includes('未起爆')) {
             throw new Error('Market phase strip requires 60 labelled days');
           }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Market phase overflow');
@@ -1320,7 +1320,7 @@ try {
           const names = page.locator(phone ? '.phase-card-heading strong' : '.phase-table .phase-coin');
           await names.last().waitFor();
           const expected = ['DATA', 'SHELL', 'RIVER', 'EDEN', 'PIEVERSE', 'ZK', 'AT', 'WOO',
-            'ACT', 'BICO', 'PONS', 'UB', 'BARD', 'TRUST', 'UMA', 'XDP'];
+            'ACT', 'BARD', 'BICO', 'PONS', 'TRUST', 'UB', 'UMA', 'XDP'];
           if ((await names.allTextContents()).join() !== expected.join()) throw new Error('Unexpected default phase order');
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
           if (phone) {
@@ -1328,13 +1328,15 @@ try {
             await page.getByText(/起爆第 3 天/).waitFor();
             if (await page.getByRole('link', { name: '查看合约' }).count()) throw new Error('Collapsed phase card shows details');
           } else {
-            const quiet = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
-            const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'UMA', exact: true }) });
-            await quiet.getByText('振幅 38%', { exact: true }).waitFor();
-            await range.getByText('振幅 61%', { exact: true }).waitFor();
-            await quiet.getByText('缩到 4 成', { exact: true }).waitFor();
-            await range.getByText('缩到 4 成', { exact: true }).waitFor();
+            const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
+            await range.getByText('未起爆', { exact: true }).waitFor();
+            for (const index of [4, 5]) {
+              if (await range.getByRole('cell').nth(index).innerText() !== '—') throw new Error('Unexpected pre-launch drawdown or volume');
+            }
           }
+          await page.getByRole('button', { name: '未起爆 6', exact: true }).click();
+          await page.getByRole('button', { name: 'BICO', exact: true }).waitFor();
+          if (await page.getByRole('button', { name: 'EDEN', exact: true }).count()) throw new Error('Pre-launch filter did not hide active cycles');
           await page.getByRole('button', { name: '拉升中 3', exact: true }).click();
           await page.getByRole('button', { name: 'EDEN', exact: true }).click();
           await page.getByText(/起爆第 3 天/).waitFor();
@@ -1356,12 +1358,12 @@ try {
           await library.getByText(/当天见顶/).waitFor();
           await coin('AT').click();
           for (const line of [
-            /30 天振幅 38% · 成交缩到 4 成 · OI 30 天 −22%/,
             /成交 26× · OI \+93% · 散户 1.9→0.6/,
             /5 天见顶 · 3.1× 基准 · OI 比起爆前 \+204%/,
             /离最高点 −32% · OI 比最高点 −24%/,
           ]) await library.locator('.cycle-details').getByText(line).waitFor();
           await library.getByRole('link', { name: '查看合约' }).waitFor();
+          if (await library.locator('.cycle-details p').count() !== 3) throw new Error('Expected launch, peak and decline snapshots');
           const strips = library.locator('.cycle-strip');
           await strips.nth(2).waitFor();
           if (await strips.count() !== 3) throw new Error('Expected three cycle strips');

@@ -1,6 +1,16 @@
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 
+-- Insufficient rows have no phase under the existing readiness constraint.
+UPDATE phase_days
+SET range30=NULL, vshrink=NULL, oi30=NULL
+WHERE status='insufficient'
+  AND (range30 IS NOT NULL OR vshrink IS NOT NULL OR oi30 IS NOT NULL);
+
+UPDATE phase_days
+SET phase='range', range30=NULL, vshrink=NULL, oi30=NULL
+WHERE phase='quiet' OR range30 IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS phase_cycles (
     symbol TEXT NOT NULL,
     launch_bar TIMESTAMPTZ NOT NULL,
@@ -17,12 +27,6 @@ CREATE TABLE IF NOT EXISTS phase_cycles (
     status TEXT NOT NULL,
     doubled BOOLEAN NOT NULL,
     days INTEGER NOT NULL,
-    dz_range30 DOUBLE PRECISION,
-    dz_vshrink DOUBLE PRECISION,
-    dz_oi30 DOUBLE PRECISION,
-    dz_ls DOUBLE PRECISION,
-    dz_tp DOUBLE PRECISION,
-    dz_fund14 DOUBLE PRECISION,
     l_vol_x DOUBLE PRECISION,
     l_oi_vs_launch DOUBLE PRECISION,
     l_ls DOUBLE PRECISION,

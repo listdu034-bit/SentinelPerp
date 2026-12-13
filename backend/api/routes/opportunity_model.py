@@ -264,7 +264,7 @@ async def top_warnings(db: DB, redis=Depends(get_redis)):
 
 @router.get("/phases", response_model=Phases)
 async def phases(db: DB, redis=Depends(get_redis)):
-    key = "api:opportunity-model:phases:v1"
+    key = "api:opportunity-model:phases:v2"
     cached = await _ranking_get(redis, key, Phases)
     if cached is not None:
         return cached
@@ -298,7 +298,7 @@ async def phase_history(
     days: Annotated[int, Query(ge=30, le=60)] = 60,
     redis=Depends(get_redis),
 ):
-    key = f"api:opportunity-model:phases:v2:{symbol}:{days}"
+    key = f"api:opportunity-model:phases:v3:{symbol}:{days}"
     cached = await _ranking_get(redis, key, PhaseHistory)
     if cached is not None:
         return cached
@@ -317,7 +317,7 @@ async def cycles(
     limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
     redis=Depends(get_redis),
 ):
-    key = f"api:opportunity-model:cycles:v1:{status}:{doubled}:{limit}"
+    key = f"api:opportunity-model:cycles:v2:{status}:{doubled}:{limit}"
     cached = await _ranking_get(redis, key, Cycles)
     if cached is not None:
         return cached

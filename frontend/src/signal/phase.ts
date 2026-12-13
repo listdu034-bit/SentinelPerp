@@ -1,5 +1,5 @@
 export const phaseLabels = {
-  quiet: '死寂', range: '震荡', launch: '起爆', rally: '拉升中',
+  range: '未起爆', launch: '起爆', rally: '拉升中',
   pullback: '高位回撤', decline: '下跌', insufficient: '数据不足',
 } as const;
 
@@ -56,16 +56,17 @@ export function segment(value: number | null, render: (value: number) => string)
 
 export function phaseLine(row: PhaseRow) {
   if (!row.phase) return phaseLabels.insufficient;
-  const quiet = row.phase === 'quiet' || row.phase === 'range';
+  if (row.phase === 'range') return [
+    phaseLabels.range,
+    segment(row.ls, value => `散户 ${ratio(value)}`),
+    segment(row.tp, value => `大户 ${ratio(value)}`),
+    segment(row.fund_14d, value => `资金费 14 天 ${phasePercent(value, 4)}`),
+  ].filter(Boolean).join(' · ');
   const early = row.phase === 'launch' || row.phase === 'rally';
-  const inputs = quiet ? [
-    segment(row.range30, value => `30 天振幅 ${Math.round(value * 100)}%`),
-    segment(row.vshrink, value => `成交缩到前期 ${ratio(value * 10)} 成`),
-    segment(row.oi30, value => `OI 30 天 ${phasePercent(value)}`),
-  ] : early ? [
+  const inputs = early ? [
     segment(row.day_in_cycle, value => `起爆第 ${value} 天`),
     segment(row.price_x, value => `价格 ${ratio(value)}× 基准`),
-    segment(row.vol_x, value => `成交 ${ratio(value)}× 死寂期`),
+    segment(row.vol_x, value => `成交 ${ratio(value)}×`),
     segment(row.oi_vs_launch, value => `OI 比起爆前 ${phasePercent(value)}`),
   ] : [
     segment(row.drawdown, value => `离最高点 ${phasePercent(value)}`),
@@ -82,9 +83,6 @@ export function phaseLine(row: PhaseRow) {
 
 export function phaseHistoryNote(phase: Phase | null) {
   switch (phase) {
-    case 'quiet':
-    case 'range':
-      return '历史参考：死寂期没有共同样子，不能用来预测会不会被拉（18 个月研究，12-13）';
     case 'launch':
     case 'rally':
       return '历史参考：过去 94 次拉升，起爆后中位 12 天见顶，见顶时 OI 中位是起爆前 3 倍';

@@ -110,12 +110,6 @@ class CycleRow(BaseModel):
     status: Literal["open", "closed"]
     doubled: bool
     days: int
-    dz_range30: float | None
-    dz_vshrink: float | None
-    dz_oi30: float | None
-    dz_ls: float | None
-    dz_tp: float | None
-    dz_fund14: float | None
     l_vol_x: float | None
     l_oi_vs_launch: float | None
     l_ls: float | None

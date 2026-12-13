@@ -49,28 +49,30 @@ def test_transitions(tail, expected):
     assert rows[60].phase == "range"
 
 
-def test_quiet_and_missing_input():
+def test_range_without_oi_and_missing_input():
     bars = [(at(i), Candle(1, 1.2, 0.82, 10 if i < 51 else 4)) for i in range(61)]
     metrics = dict.fromkeys((stamp for stamp, _ in bars), 1.0)
     result = evaluate(
         bars,
         now=at(61),
         listed=START,
-        oi=metrics,
+        oi={},
         retail=metrics,
         top=metrics,
         funding={},
     )
     [row] = result
-    assert row.phase == "quiet"
-    assert row.range30 == pytest.approx(0.38)
-    assert row.vshrink == 0.4
+    assert row.phase == "range"
+    assert (row.range30, row.vshrink, row.oi30) == (None, None, None)
+    for metric in ("retail", "top"):
+        missing = series([1] * 61, overrides={metric: {}})[-1]
+        assert missing.status == "insufficient"
     bars[-2] = (at(59), None)
     [row] = evaluate(
         bars,
         now=at(61),
         listed=START,
-        oi=metrics,
+        oi={},
         retail=metrics,
         top=metrics,
         funding={},
@@ -201,7 +203,6 @@ def test_cycle_derivation_and_snapshots():
     assert (base["first_pullback_bar"], base["first_decline_bar"]) == (at(66), at(67))
     assert base["max_drawdown"] == pytest.approx(-0.3)
     assert (base["peak_x"], base["days_to_peak"], base["doubled"]) == (2, 0, True)
-    assert base["dz_ls"] == 1.9
     assert base["l_vol_x"] == 26
     assert base["p_price_x"] == 2
     assert base["d_drawdown"] == pytest.approx(-0.3)
@@ -212,7 +213,8 @@ def test_cycle_derivation_and_snapshots():
         None,
         None,
     )
-    del rows[64]
+    rows[65]["status"] = "insufficient"
     [base, *_] = derive_cycles(SYMBOL, rows)
-    assert base[COLUMNS.index("dz_ls")] is None
+    assert base[COLUMNS.index("l_ls")] is None
+    assert base[COLUMNS.index("p_ls")] is None
     assert len(list(derive_cycles(SYMBOL, rows[66:]))) == 2

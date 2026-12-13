@@ -8,7 +8,7 @@ from typing import Literal
 from backend.opportunities.top_warning import DAY, LISTING_DAYS
 
 SCHEDULE = ((16, 25), (16, 55), (17, 40))
-Phase = Literal["quiet", "range", "launch", "rally", "pullback", "decline"]
+Phase = Literal["range", "launch", "rally", "pullback", "decline"]
 
 
 @dataclass(frozen=True)
@@ -111,18 +111,7 @@ def evaluate(bars, *, now, listed, oi, retail, top, funding):
         if i < 60:
             continue
         if launch is None:
-            recent = candles[i - 29 : i + 1]
-            row.range30 = (
-                max(item.high for item in recent) - min(item.low for item in recent)
-            ) / mean(item.close for item in recent)
-            row.vshrink = ratio(
-                median(item.volume for item in candles[i - 9 : i + 1]),
-                median(item.volume for item in candles[i - 59 : i - 29]),
-            )
-            row.oi30 = change(row.oi_usd, oi.get(stamps[i - 29]))
-            if row.vshrink is None or row.oi30 is None:
-                continue
-            phase = "quiet" if row.range30 < 0.5 and row.vshrink < 0.7 else "range"
+            phase = "range"
         else:
             row.base = base
             row.price_x = candle.close / base

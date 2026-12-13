@@ -40,8 +40,26 @@ async def test_phase_migration_job_and_http(monkeypatch):
         cycles_migration = (
             Path(__file__).parents[1] / "scripts/migrate_phase_cycles.sql"
         ).read_text()
+        await db.execute(
+            """INSERT INTO phase_days
+               (symbol, bar_open, fetched_at, status, phase, range30, vshrink, oi30)
+               VALUES ('LEGACY-READY', $1, $2, 'ready', 'quiet', .38, .4, -.22),
+                      ('LEGACY-GAP', $1, $2, 'insufficient', NULL, .38, .4, NULL)
+            """,
+            BAR,
+            NOW,
+        )
         await db.execute(cycles_migration)
         await db.execute(cycles_migration)
+        normalized = await db.fetch(
+            "SELECT status, phase, range30, vshrink, oi30 "
+            "FROM phase_days ORDER BY symbol"
+        )
+        assert [tuple(row) for row in normalized] == [
+            ("insufficient", None, None, None, None),
+            ("ready", "range", None, None, None),
+        ]
+        await db.execute("DELETE FROM phase_days WHERE symbol LIKE 'LEGACY-%'")
         await db.execute("CREATE TABLE candles(symbol TEXT, exchange TEXT)")
         await db.execute("INSERT INTO candles VALUES ($1, 'OKX')", YOUNG)
         await db.execute(
@@ -79,7 +97,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
         await phase_job.run_daily(db, catalog, "https://invalid.test", now=NOW)
         assert await db.fetchval("SELECT count(*) FROM phase_days") == 30
         assert await db.fetchval("SELECT status FROM phase_runs") == "partial"
-        assert await db.fetchval("SELECT count(phase) FROM phase_days") == 0
+        assert await db.fetchval("SELECT count(phase) FROM phase_days") == 29
         available = True
         await phase_job.run_daily(db, catalog, "https://invalid.test", now=NOW)
         await phase_job.run_daily(db, catalog, "https://invalid.test", now=NOW)
@@ -142,6 +160,7 @@ async def test_phase_migration_job_and_http(monkeypatch):
                 2,
             )
             assert cycle["l_ls"] == 100
+            assert all(not field.startswith("dz_") for field in cycle)
             assert payload["summary"] == {
                 "count": 1,
                 "doubled": 1,

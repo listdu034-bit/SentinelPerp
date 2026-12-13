@@ -17,12 +17,6 @@ interface Cycle {
   status: 'open' | 'closed';
   doubled: boolean;
   days: number;
-  dz_range30: number | null;
-  dz_vshrink: number | null;
-  dz_oi30: number | null;
-  dz_ls: number | null;
-  dz_tp: number | null;
-  dz_fund14: number | null;
   l_vol_x: number | null;
   l_oi_vs_launch: number | null;
   l_ls: number | null;
@@ -85,13 +79,6 @@ function CycleDetails({ row }: { row: Cycle }) {
   const retail = (value: number) => `散户 ${phaseNumber(value)}`;
   const top = (value: number) => `大户 ${phaseNumber(value)}`;
   const snapshots = {
-    死寂: [
-      segment(row.dz_range30, value => `30 天振幅 ${Math.round(value * 100)}%`),
-      segment(row.dz_vshrink, value => `成交缩到 ${phaseNumber(value * 10)} 成`),
-      segment(row.dz_oi30, value => `OI 30 天 ${phasePercent(value)}`),
-      segment(row.dz_ls, retail), segment(row.dz_tp, top),
-      segment(row.dz_fund14, value => `资金费 14 天 ${phasePercent(value, 4)}`),
-    ],
     起爆: [
       segment(row.l_vol_x, value => `成交 ${phaseNumber(value, '×')}`),
       segment(row.l_oi_vs_launch, value => `OI ${phasePercent(value)}`),

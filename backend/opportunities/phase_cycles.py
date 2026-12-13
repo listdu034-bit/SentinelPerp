@@ -5,7 +5,6 @@ from itertools import batched, groupby
 from backend.opportunities.top_warning import DAY
 
 SNAPSHOTS = (
-    ("dz", ("range30", "vshrink", "oi30", "ls", "tp", "fund_14d")),
     ("l", ("vol_x", "oi_vs_launch", "ls", "ls_pre", "tp", "tp_pre", "fund_1d")),
     ("p", ("price_x", "oi_vs_launch", "vol_x", "ls", "tp", "fund_1d")),
     ("d", ("drawdown", "oi_vs_peak", "ls", "tp")),
@@ -26,11 +25,7 @@ COLUMNS = (
     "status",
     "doubled",
     "days",
-    *(
-        f"{prefix}_{'fund14' if column == 'fund_14d' else column}"
-        for prefix, columns in SNAPSHOTS
-        for column in columns
-    ),
+    *(f"{prefix}_{column}" for prefix, columns in SNAPSHOTS for column in columns),
 )
 INSERT = f"""
 INSERT INTO phase_cycles ({", ".join(COLUMNS)})
@@ -78,7 +73,6 @@ def derive_cycles(symbol, rows):
             last["day_in_cycle"],
         )
         snapshots = (
-            by_bar.get(launch - DAY),
             launch_row,
             by_bar.get(peak_bar),
             decline,

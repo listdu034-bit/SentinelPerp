@@ -376,7 +376,7 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 @router.get("", response_model=DeskResponse)
 async def desk(db=Depends(get_db), redis=Depends(get_redis)):
-    key = "api:desk:v2"
+    key = "api:desk:v3"
     cached = await redis.get(key)
     if cached:
         return DeskResponse.model_validate_json(cached)
