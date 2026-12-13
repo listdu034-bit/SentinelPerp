@@ -24,11 +24,13 @@ button.phase-chip { cursor: pointer; font-family: inherit; min-height: 32px; }
 .phase-sort, .phase-coin { border: 0; background: transparent; color: inherit; font: inherit; padding: 2px 0; cursor: pointer; }
 .phase-coin { font-weight: 700; }
 .phase-cards { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.phase-card { width: 100%; min-width: 0; box-sizing: border-box; padding: 12px; }
-.phase-card header, .phase-dates { display: flex; justify-content: space-between; align-items: center; }
-.phase-card dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.phase-card dt, .phase-dates { color: var(--sg-text-2); font-size: 12px; }
-.phase-card dd { margin: 0; }
+.phase-card { width: 100%; min-width: 0; box-sizing: border-box; }
+.phase-card-toggle { display: grid; gap: 4px; width: 100%; padding: 8px 10px; border: 0; border-radius: inherit; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.phase-card-heading, .phase-dates { display: flex; justify-content: space-between; align-items: center; }
+.phase-card-summary, .phase-dates, .phase-card-extra small { color: var(--sg-text-2); font-size: 12px; }
+.phase-card-summary { line-height: 1.45; overflow-wrap: anywhere; }
+.phase-card-extra { display: grid; gap: 4px; margin: 0 10px; padding: 6px 0 8px; border-top: 1px solid var(--sg-line); }
+.phase-card-extra a { justify-self: start; }
 .phase-history { margin: 12px 0; }
 .phase-history h2 { font-size: 15px; margin: 0 0 8px; }
 .phase-strip { display: grid; grid-template-columns: repeat(90, minmax(0, 1fr)); gap: 1px; padding: 0; margin: 8px 0; list-style: none; }

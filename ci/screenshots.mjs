@@ -924,6 +924,11 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const watch = desk.getByRole('region', { name: '盯盘 · 拉升中' });
+        await watch.getByRole('button', { name: /AT.*亮灯.*高位回撤/ }).waitFor();
+        await watch.getByRole('button', { name: /EDEN.*半亮.*拉升中/ }).waitFor();
+        await watch.getByRole('button', { name: /RIVER.*拉升中/ }).waitFor();
+        if (await watch.getByText('拉升', { exact: true }).count()) throw new Error('Desk watch rows repeat the rally chip');
         const opportunity = desk.getByRole('region', { name: '机会 · 上涨前 8' });
         if (await opportunity.getByRole('button').evaluateAll(buttons => buttons.some(button => {
           const style = getComputedStyle(button);
@@ -1308,14 +1313,32 @@ try {
           evidence.stage = 'opportunities-phase';
           await page.goto(origin + '/opportunities?kind=phase', { waitUntil: 'domcontentloaded' });
           await page.getByRole('button', { name: '数据不足 1', exact: true }).waitFor();
-          const layout = width === 390 ? '.phase-card' : '.phase-table';
-          if (await page.locator(layout).count() !== (width === 390 ? 14 : 1)) throw new Error('Unexpected phase layout');
+          const phone = width === 390;
+          const names = page.locator(phone ? '.phase-card-heading strong' : '.phase-table .phase-coin');
+          await names.last().waitFor();
+          const expected = ['DATA', 'SHELL', 'RIVER', 'EDEN', 'PIEVERSE', 'ZK', 'AT', 'WOO',
+            'ACT', 'BICO', 'PONS', 'UB', 'BARD', 'TRUST', 'UMA', 'XDP'];
+          if ((await names.allTextContents()).join() !== expected.join()) throw new Error('Unexpected default phase order');
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
+          if (phone) {
+            if (await page.locator('.phase-card dl').count()) throw new Error('Phone phases should omit the field grid');
+            await page.getByText(/起爆第 3 天/).waitFor();
+            if (await page.getByRole('link', { name: '查看合约' }).count()) throw new Error('Collapsed phase card shows details');
+          } else {
+            const quiet = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
+            const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'UMA', exact: true }) });
+            await quiet.getByText('振幅 38%', { exact: true }).waitFor();
+            await range.getByText('振幅 61%', { exact: true }).waitFor();
+            await quiet.getByText('缩到 4 成', { exact: true }).waitFor();
+            await range.getByText('缩到 4 成', { exact: true }).waitFor();
+          }
           await page.getByRole('button', { name: '拉升中 3', exact: true }).click();
           await page.getByRole('button', { name: 'EDEN', exact: true }).click();
           await page.getByText(/起爆第 3 天/).waitFor();
+          await page.getByText(/历史参考：过去 94 次拉升/).waitFor();
+          await page.getByRole('link', { name: '查看合约' }).waitFor();
           if (await page.getByRole('button', { name: 'AT', exact: true }).count()) throw new Error('Phase filter did not hide other phases');
-          await page.getByRole('button', { name: '全部 14', exact: true }).click();
+          await page.getByRole('button', { name: '全部 16', exact: true }).click();
           const phaseShot = `${screenshotDir}/opportunities-phase-${width}.png`;
           await paint(page);
           await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });

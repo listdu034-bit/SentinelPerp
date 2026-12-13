@@ -2,10 +2,10 @@ const day = 86_400_000;
 const end = Date.parse('2026-12-12T16:00:00Z');
 const date = offset => new Date(end - offset * day).toISOString();
 
-export function phaseRow(symbol, phase, offset = 0) {
+export function phaseRow(symbol, phase, offset = 0, timing = {}) {
   const cycle = ['launch', 'rally', 'pullback', 'decline'].includes(phase);
-  const dayInCycle = phase === 'launch' ? 1 : phase === 'rally' ? 3 : phase === 'pullback' ? 4 : 5;
-  const sincePeak = phase === 'decline' ? 2 : phase === 'pullback' ? 1 : 0;
+  const dayInCycle = timing.dayInCycle ?? (phase === 'launch' ? 1 : phase === 'rally' ? 3 : phase === 'pullback' ? 4 : 5);
+  const sincePeak = timing.sincePeak ?? (phase === 'decline' ? 2 : phase === 'pullback' ? 1 : 0);
   const multiple = phase === 'launch' ? 1.4 : phase === 'rally' ? 2.1 : phase === 'pullback' ? 1.7 : 1.3;
   return {
     symbol, bar_open: date(offset), status: phase ? 'ready' : 'insufficient', phase,
@@ -25,11 +25,14 @@ export function phaseRow(symbol, phase, offset = 0) {
   };
 }
 
-const fromCoin = (coin, phase) => phaseRow(`${coin}-USDT-SWAP`, phase);
+const fromCoin = (coin, phase, timing) => phaseRow(`${coin}-USDT-SWAP`, phase, 0, timing);
 const rows = [
   fromCoin('BICO', 'quiet'), fromCoin('UMA', 'range'), fromCoin('DATA', 'launch'),
-  fromCoin('EDEN', 'rally'), fromCoin('AT', 'pullback'), fromCoin('ACT', 'decline'),
-  fromCoin('XDP', null), fromCoin('RIVER', 'rally'), fromCoin('PIEVERSE', 'rally'),
+  fromCoin('EDEN', 'rally'), fromCoin('AT', 'pullback', { dayInCycle: 6, sincePeak: 3 }),
+  fromCoin('ACT', 'decline', { dayInCycle: 7, sincePeak: 4 }),
+  fromCoin('ZK', 'pullback'), fromCoin('WOO', 'decline'),
+  fromCoin('XDP', null), fromCoin('RIVER', 'rally', { dayInCycle: 2 }),
+  fromCoin('PIEVERSE', 'rally', { dayInCycle: 6 }),
   fromCoin('TRUST', 'range'), fromCoin('PONS', 'quiet'), fromCoin('BARD', 'range'),
   fromCoin('SHELL', 'launch'), fromCoin('UB', 'quiet'),
 ];

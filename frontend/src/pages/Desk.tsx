@@ -68,7 +68,8 @@ function WatchList({ rows, symbol, pick }: { rows: Watch[]; symbol?: string; pic
     return <button className="desk-watch-row" key={row.symbol} aria-pressed={symbol === row.symbol} onClick={() => pick(row.symbol)}>
       <span className="desk-watch-coin"><b className="desk-initial">{coin(row.symbol).slice(0, 2)}</b>
         <strong>{coin(row.symbol)}</strong><span className="desk-accent">{multiple(row.multiple)}</span>
-        <span className={`desk-stage ${row.band === 'lit' ? 'desk-down' : ''}`}>{info.stageShort}</span><PhaseChip value={row.phase} />
+        {info.stageShort !== '拉升' && <span className={`desk-stage ${row.band === 'lit' ? 'desk-down' : ''}`}>{info.stageShort}</span>}
+        <PhaseChip value={row.phase} />
       </span>
       <span className="desk-meters">
         <Meter label="散户转多" progress={info.retailProgress} />
