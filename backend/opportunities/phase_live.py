@@ -31,7 +31,7 @@ def evaluate_live(row, price, at, now):
     ):
         return Live()
 
-    if row is None or row.phase is None:
+    if row is None or (row.phase is None and row.base_next is None):
         return Live(price=price, at=at)
 
     if row.launch_bar is not None:

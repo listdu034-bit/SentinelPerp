@@ -1,6 +1,6 @@
 """Rebuild the cycle library from persisted daily observations."""
 
-from itertools import batched, groupby
+from itertools import batched, groupby, pairwise
 
 from backend.opportunities.top_warning import DAY
 
@@ -33,7 +33,8 @@ VALUES ({", ".join(f"${i}" for i in range(1, len(COLUMNS) + 1))})
 """
 
 
-def derive_cycles(symbol, rows, *, step=DAY):
+def derive_cycles(symbol, rows, *, step=DAY, allow_gaps=False):
+    successors = {a["bar_open"]: b for a, b in pairwise(rows)} if allow_gaps else {}
     by_bar = {row["bar_open"]: row for row in rows}
     cycles = {}
     for row in rows:
@@ -49,7 +50,11 @@ def derive_cycles(symbol, rows, *, step=DAY):
         peak_bar, peak_close = last["peak_bar"], last["peak_close"]
         pullback = next((row for row in members if row["phase"] == "pullback"), None)
         decline = next((row for row in members if row["phase"] == "decline"), None)
-        end = by_bar.get(last["bar_open"] + step)
+        end = (
+            successors.get(last["bar_open"])
+            if allow_gaps
+            else by_bar.get(last["bar_open"] + step)
+        )
         # A missing candle cannot establish how the cycle ended.
         end_bar = end["bar_open"] if end and end["close"] is not None else None
         end_reason = (
