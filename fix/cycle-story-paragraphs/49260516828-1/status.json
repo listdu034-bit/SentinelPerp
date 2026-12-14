@@ -1,0 +1,266 @@
+{
+  "commit_sha": "158682e5270a1e4be08fe30dcb26be7836dcfdf5",
+  "ref": "refs/heads/fix/cycle-story-paragraphs",
+  "branch": "fix/cycle-story-paragraphs",
+  "repository": "listdu034-bit/SentinelPerp",
+  "run_id": "49260516828",
+  "attempt": "1",
+  "run_url": "https://github.com/listdu034-bit/SentinelPerp/actions/runs/49260516828/attempts/1",
+  "collected_utc": "2026-12-14T10:04:30.349381+00:00",
+  "jobs": {
+    "backend": {
+      "result": "cancelled",
+      "steps": {
+        "checkout": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "python": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "prepare": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "select": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "dependencies": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "trade_ingest_benchmark": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "start": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "initialize": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "old_api": {
+          "outcome": "cancelled",
+          "conclusion": "cancelled"
+        },
+        "full": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "heavy": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "migrations": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "ruff_check": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "ruff_format": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "diff": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "cleanup": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "summary": {
+          "outcome": "failure",
+          "conclusion": "failure"
+        },
+        "upload": {
+          "outcome": "success",
+          "conclusion": "success"
+        }
+      },
+      "step_outputs_available": true,
+      "artifact_present": true,
+      "files": [
+        {
+          "path": "cleanup.log",
+          "source_bytes": 77,
+          "bytes": 77,
+          "tail_only": false
+        },
+        {
+          "path": "environment-reads.json",
+          "source_bytes": 7890,
+          "bytes": 7890,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-db-49260516828-1.log",
+          "source_bytes": 17522,
+          "bytes": 17522,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-redis-49260516828-1.log",
+          "source_bytes": 932,
+          "bytes": 932,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-selection.json",
+          "source_bytes": 1176,
+          "bytes": 1176,
+          "tail_only": false
+        },
+        {
+          "path": "heavy-selectors.txt",
+          "source_bytes": 897,
+          "bytes": 897,
+          "tail_only": false
+        },
+        {
+          "path": "initialize.log",
+          "source_bytes": 59581,
+          "bytes": 59581,
+          "tail_only": false
+        },
+        {
+          "path": "ls-migration-introduction.txt",
+          "source_bytes": 41,
+          "bytes": 41,
+          "tail_only": false
+        },
+        {
+          "path": "old-api-build.log",
+          "source_bytes": 31843,
+          "bytes": 31843,
+          "tail_only": false
+        },
+        {
+          "path": "pip.log",
+          "source_bytes": 39904,
+          "bytes": 39904,
+          "tail_only": false
+        },
+        {
+          "path": "resources.txt",
+          "source_bytes": 180,
+          "bytes": 180,
+          "tail_only": false
+        },
+        {
+          "path": "select.log",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        },
+        {
+          "path": "start.log",
+          "source_bytes": 36074,
+          "bytes": 36074,
+          "tail_only": false
+        },
+        {
+          "path": "summary.md",
+          "source_bytes": 1406,
+          "bytes": 1406,
+          "tail_only": false
+        },
+        {
+          "path": "timings.log",
+          "source_bytes": 363,
+          "bytes": 363,
+          "tail_only": false
+        },
+        {
+          "path": "trade-ingest-benchmark.json",
+          "source_bytes": 724,
+          "bytes": 724,
+          "tail_only": false
+        }
+      ]
+    },
+    "frontend": {
+      "result": "cancelled",
+      "steps": {
+        "checkout": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "node": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "python": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "dependencies": {
+          "outcome": "success",
+          "conclusion": "success"
+        },
+        "vitest": {
+          "outcome": "cancelled",
+          "conclusion": "cancelled"
+        },
+        "build": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "browser": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "screenshots": {
+          "outcome": "skipped",
+          "conclusion": "skipped"
+        },
+        "summary": {
+          "outcome": "failure",
+          "conclusion": "failure"
+        },
+        "upload": {
+          "outcome": "success",
+          "conclusion": "success"
+        }
+      },
+      "step_outputs_available": true,
+      "artifact_present": true,
+      "files": [
+        {
+          "path": "npm-ci.log",
+          "source_bytes": 464,
+          "bytes": 464,
+          "tail_only": false
+        },
+        {
+          "path": "vitest.log",
+          "source_bytes": 214707,
+          "bytes": 214707,
+          "tail_only": false
+        },
+        {
+          "path": "vitest.xml",
+          "source_bytes": 0,
+          "bytes": 0,
+          "tail_only": false
+        }
+      ]
+    }
+  },
+  "artifact_downloads": {
+    "backend": {
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    "frontend": {
+      "outcome": "success",
+      "conclusion": "success"
+    }
+  }
+}
