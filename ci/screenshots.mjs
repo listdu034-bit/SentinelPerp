@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalCycles, directionalDetail } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
@@ -740,6 +740,7 @@ try {
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
         }
         if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: directionalCycles.length });
+        if (path === '/api/library/cycles/stats') return reply(directionalStats);
         if (path === '/api/library/cycles/1') return reply(directionalDetail);
         if (path === '/api/library/bounds') return reply(libraryBounds);
         if (path === '/api/library/preview') return reply(libraryPreview);
@@ -1225,12 +1226,27 @@ try {
           if (scenario === 'list' && await page.locator(ready).count() !== directionalCycles.length) {
             throw new Error('Unexpected directional cycle count');
           }
+          if (scenario === 'list') {
+            await page.getByRole('heading', { name: '全部已完成周期' }).waitFor();
+            const byRise = await page.getByRole('table', { name: '按涨幅' }).boundingBox();
+            const byType = await page.getByRole('table', { name: '按类型' }).boundingBox();
+            if (width === 390 && byType.y < byRise.y + byRise.height) {
+              throw new Error('Cycle statistics tables should stack on phone');
+            }
+            if (width === 1440 && (byType.x <= byRise.x || (await page.locator(ready).first().boundingBox()).y >= 900)) {
+              throw new Error('Cycle statistics should sit side by side above the list');
+            }
+            if (!await page.locator(ready).first().getByText('轧空型', { exact: true }).getAttribute('title')) {
+              throw new Error('Cycle type rule is missing');
+            }
+          }
           if (scenario === 'list' && width === 390) {
             const card = page.locator(ready).first();
             await card.getByText('BICO', { exact: true }).waitFor();
             if ((await card.boundingBox()).height > 85) throw new Error('Directional cycle phone card is too tall');
           }
           if (scenario === 'detail') {
+            await page.locator('.cycle-document-title').getByText('轧空型', { exact: true }).waitFor();
             const price = page.locator('.cycle-chart-price .cycle-chart-plot');
             const volume = page.locator('.cycle-chart-plot').nth(1);
             if ((await price.boundingBox()).height <= 2 * (await volume.boundingBox()).height) {

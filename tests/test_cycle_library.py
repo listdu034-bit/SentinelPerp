@@ -2,6 +2,7 @@
 
 import json
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -127,6 +128,159 @@ async def test_cycle_minute_column_parity(db):
         *(column["attname"] for column in source),
         "cycle_id",
     ]
+
+
+async def test_stats_route_sets_readonly_timeout():
+    calls = []
+
+    @asynccontextmanager
+    async def transaction(*, readonly):
+        calls.append(readonly)
+        yield
+
+    async def execute(sql):
+        calls.append(sql)
+
+    async def fetchval(sql):
+        assert "percentile_cont(0.5)" in sql
+        return '{"total":0}'
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: SimpleNamespace(
+        transaction=transaction, execute=execute, fetchval=fetchval
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/library/cycles/stats")
+    assert response.status_code == 200 and response.json() == {"total": 0}
+    assert calls == [True, "SET LOCAL statement_timeout = '5s'"]
+
+
+async def test_cycle_stats_and_type_filter(db):
+    now = datetime.now(timezone.utc)
+    squeeze = {
+        "retail_start": 1.4,
+        "retail_end": 0.9,
+        "short_liq_usd": 20,
+        "long_liq_usd": 10,
+        "oi_change_pct": 25,
+    }
+    new_money = {
+        "retail_start": 1,
+        "retail_end": None,
+        "short_liq_usd": 12,
+        "long_liq_usd": 4,
+        "oi_change_pct": 20,
+    }
+    other = {**squeeze, "short_liq_usd": 10, "oi_change_pct": 19}
+    records = [
+        ("C-LOW", "up", "complete", now, 0.4, 30, 12, 24, "round_trip", other),
+        ("C-SQ", "up", "complete", now, 0.5, 40, 24, 48, "settled", squeeze),
+        ("C-NEW", "up", "complete", now, 1, 50, 36, 72, "round_trip", new_money),
+        ("C-NULL", "up", "complete", now, 1.2, 60, 48, 96, "settled", None),
+        ("OPEN-OLD", "up", "open", now - 4 * DAY, None, None, None, None, None, None),
+        ("OPEN-NEW", "up", "open", now - DAY, None, None, None, None, None, None),
+        ("STALE", "up", "abandoned", now, None, None, None, None, "stale", None),
+        ("DOWN", "down", "complete", now, 0.8, 80, 80, 80, "stale", squeeze),
+    ]
+    await db.executemany(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, end_at, end_reason, move_pct,
+            fall_pct, hours_up, hours_down, profile, sources)
+           VALUES ($1,$2,'multi',$3,$4::timestamptz - interval '1 day',100,
+                   $4,$4,150,CASE WHEN $3='open' THEN NULL ELSE $4 END,
+                   $9,$5,$6,$7,$8,$10::jsonb,ARRAY['detector'])""",
+        [(*row[:-1], json.dumps({"rise": row[-1]})) for row in records],
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = lambda: db
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        url = "/api/library/cycles"
+        data = (await client.get(url)).json()
+        assert data["total"] == 4
+        assert {row["symbol"]: row["type"] for row in data["cycles"]} == {
+            "C-LOW": "other",
+            "C-SQ": "squeeze",
+            "C-NEW": "new_money",
+            "C-NULL": "other",
+        }
+        assert (await client.get(url, params={"type": "no"})).status_code == 422
+        filtered = (
+            await client.get(
+                url,
+                params={
+                    "type": "other",
+                    "limit": 1,
+                    "offset": 1,
+                },
+            )
+        ).json()
+        assert filtered["total"] == 2 and len(filtered["cycles"]) == 1
+        assert filtered["cycles"][0]["symbol"] == "C-LOW"
+        assert (
+            await client.get(
+                url,
+                params={
+                    "type": "other",
+                    "symbol": "NEW",
+                },
+            )
+        ).json()["total"] == 0
+        response = await client.get(f"{url}/stats")
+        assert response.status_code == 200
+        stats = response.json()
+        assert datetime.fromisoformat(stats.pop("as_of")) >= now
+        assert stats == {
+            "total": 4,
+            "median_rise_pct": 75,
+            "median_fall_pct": 45,
+            "median_hours_up": 30,
+            "median_hours_down": 60,
+            "round_trip_pct": 50,
+            "by_rise": [
+                {
+                    "bucket": "<50",
+                    "count": 1,
+                    "median_fall_pct": 30,
+                    "median_hours_down": 24,
+                },
+                {
+                    "bucket": "50–100",
+                    "count": 1,
+                    "median_fall_pct": 40,
+                    "median_hours_down": 48,
+                },
+                {
+                    "bucket": ">=100",
+                    "count": 2,
+                    "median_fall_pct": 55,
+                    "median_hours_down": 84,
+                },
+            ],
+            "by_type": [
+                {
+                    "type": kind,
+                    "count": count,
+                    "median_rise_pct": rise,
+                    "median_fall_pct": fall,
+                    "median_hours_down": hours,
+                    "round_trip_pct": trip,
+                }
+                for kind, count, rise, fall, hours, trip in (
+                    ("squeeze", 1, 50, 40, 48, 0),
+                    ("new_money", 1, 100, 50, 72, 100),
+                    ("other", 2, 80, 45, 60, 50),
+                )
+            ],
+            "open": {"total": 2, "topped_over_72h": 1},
+            "stale": 1,
+        }
 
 
 async def write_hours(db, symbol, rows):
@@ -292,6 +446,7 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db, monkeypatch, c
         assert (await client.get(url, params={"symbol": "OPEN"})).json()["total"] == 0
         cycle_id = data["cycles"][0]["id"]
         detail = (await client.get(f"{url}/{cycle_id}")).json()
+        assert detail["type"] == "other"
         assert detail["profile"]["fall"]["long_liq_usd"] == 0
         assert cycle_id == legacy_cycle_id
         expected = "\n\n".join(
