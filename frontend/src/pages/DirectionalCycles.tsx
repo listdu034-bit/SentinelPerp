@@ -14,11 +14,19 @@ const cyclePath = (id: number) => `/library/cycles/${id}`;
 const analysis = (row: Cycle) => row.analysis_status === 'completed' || row.has_legacy ? '有'
   : row.analysis_status === 'failed' ? '失败' : '生成中';
 
-const riseLabels = { '<50': '<50%', '50–100': '50–<100%', '>=100': '≥100%' };
+const riseLabels = { '<50': '<50%', '50–100': '50–100%', '>=100': '≥100%' };
 
 export function CycleTypeTag({ type }: { type: CycleType }) {
   const { label, rule } = cycleTypes[type];
   return <span className="cycle-type-tag" title={rule}>{label}</span>;
+}
+
+function StatsHeader({ columns }: { columns: (readonly [full: string, short?: string])[] }) {
+  return <thead><tr>{columns.map(([full, short]) =>
+    <th key={full} scope="col" title={short ? full : undefined} aria-label={short ? full : undefined}>
+      {short ? <><span className="cycle-stat-label-full">{full}</span>
+        <span className="cycle-stat-label-short">{short}</span></> : full}
+    </th>)}</tr></thead>;
 }
 
 function Stats({ data }: { data: CycleStats }) {
@@ -40,7 +48,7 @@ function Stats({ data }: { data: CycleStats }) {
       <div className="sg-panel lib-table">
         <table>
           <caption>按涨幅</caption>
-          <thead><tr>{['涨幅', '个数', '跌幅中位数', '下跌用时'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+          <StatsHeader columns={[['涨幅'], ['个数'], ['跌幅中位数', '跌幅'], ['下跌用时', '用时']]} />
           <tbody>{data.by_rise.map(row => <tr key={row.bucket}>
             <th scope="row">{riseLabels[row.bucket]}</th><td>{number(row.count)}</td>
             <td>{percent(row.median_fall_pct)}</td><td>{duration(row.median_hours_down)}</td>
@@ -50,7 +58,10 @@ function Stats({ data }: { data: CycleStats }) {
       <div className="sg-panel lib-table">
         <table>
           <caption>按类型</caption>
-          <thead><tr>{['类型', '个数', '涨幅中位数', '跌幅中位数', '下跌用时', '跌回起涨价'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+          <StatsHeader columns={[
+            ['类型'], ['个数'], ['涨幅中位数', '涨幅'], ['跌幅中位数', '跌幅'],
+            ['下跌用时', '用时'], ['跌回起涨价', '跌回'],
+          ]} />
           <tbody>{data.by_type.map(row => <tr key={row.type}>
             <th scope="row">{cycleTypes[row.type].label}</th><td>{number(row.count)}</td>
             <td>{percent(row.median_rise_pct)}</td><td>{percent(row.median_fall_pct)}</td>
@@ -60,7 +71,8 @@ function Stats({ data }: { data: CycleStats }) {
       </div>
     </div>
     <p className="cycle-tracking">
-      <Link to="/movers">还在跟踪 {number(data.open.total)} 个（其中 {number(data.open.topped_over_72h)} 个见顶超过 3 天还没跌够），未计入上面统计。</Link>
+      <Link to="/movers">还在跟踪 {number(data.open.total)} 个</Link>
+      <span>（其中 {number(data.open.topped_over_72h)} 个见顶超过 3 天还没跌够），未计入上面统计。</span>
       {data.stale > 0 && ` ${number(data.stale)} 个见顶 30 天未回落已放弃。`}
     </p>
   </section>;

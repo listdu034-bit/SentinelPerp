@@ -1228,8 +1228,27 @@ try {
           }
           if (scenario === 'list') {
             await page.getByRole('heading', { name: '全部已完成周期' }).waitFor();
-            const byRise = await page.getByRole('table', { name: '按涨幅' }).boundingBox();
-            const byType = await page.getByRole('table', { name: '按类型' }).boundingBox();
+            const riseTable = page.getByRole('table', { name: '按涨幅' });
+            const typeTable = page.getByRole('table', { name: '按类型' });
+            const byRise = await riseTable.boundingBox();
+            const byType = await typeTable.boundingBox();
+            for (const [table, phoneLabels] of [
+              [riseTable, ['涨幅', '个数', '跌幅', '用时']],
+              [typeTable, ['类型', '个数', '涨幅', '跌幅', '用时', '跌回']],
+            ]) {
+              const caption = await table.locator('caption').boundingBox();
+              const header = await table.locator('thead').boundingBox();
+              if (caption.y >= header.y) throw new Error('Cycle statistics caption should appear above rows');
+              if (width === 390) {
+                const headers = await table.locator('thead th').allInnerTexts();
+                if (headers.map(text => text.trim()).join('/') !== phoneLabels.join('/')) {
+                  throw new Error('Cycle statistics should use abbreviated phone headers');
+                }
+                const fits = await table.evaluate(element => element.parentElement.scrollWidth <= element.parentElement.clientWidth
+                  && [...element.querySelectorAll('th, td')].every(cell => getComputedStyle(cell).whiteSpace === 'nowrap'));
+                if (!fits) throw new Error('Cycle statistics should fit without wrapping at 390px');
+              }
+            }
             if (width === 390 && byType.y < byRise.y + byRise.height) {
               throw new Error('Cycle statistics tables should stack on phone');
             }

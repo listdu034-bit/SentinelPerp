@@ -19,7 +19,7 @@ const cycle: Cycle = {
 const stats: CycleStats = {
   total: 5, median_rise_pct: 92, median_fall_pct: 47,
   median_hours_up: 31, median_hours_down: 52, round_trip_pct: 40,
-  by_rise: [{ bucket: '>=100', count: 2, median_fall_pct: 55, median_hours_down: 52 }],
+  by_rise: [{ bucket: '50–100', count: 2, median_fall_pct: 55, median_hours_down: 52 }],
   by_type: [{ type: 'squeeze', count: 3, median_rise_pct: 92,
     median_fall_pct: 47, median_hours_down: 52, round_trip_pct: 33.3 }],
   open: { total: 4, topped_over_72h: 2 }, stale: 1,
@@ -64,9 +64,12 @@ it('renders global stats and tags, and resets paging when the type changes', asy
   mount('/library?symbol=BICO&page=2', <DirectionalCycles />);
   const section = await screen.findByRole('region', { name: '全部已完成周期' });
   expect(within(section).getByText('40%')).toBeTruthy();
-  expect(within(section).getByRole('table', { name: '按涨幅' })).toBeTruthy();
-  expect(within(section).getByRole('table', { name: '按类型' })).toBeTruthy();
-  expect(within(section).getByRole('link', { name: /还在跟踪 4 个/ }).getAttribute('href')).toBe('/movers');
+  const byRise = within(section).getByRole('table', { name: '按涨幅' });
+  const byType = within(section).getByRole('table', { name: '按类型' });
+  expect(within(byRise).getByRole('rowheader', { name: '50–100%' })).toBeTruthy();
+  expect(within(byType).getByRole('columnheader', { name: '跌回起涨价' }).title).toBe('跌回起涨价');
+  expect(within(section).getByRole('link', { name: '还在跟踪 4 个', exact: true }).getAttribute('href')).toBe('/movers');
+  expect(within(section).getByText('（其中 2 个见顶超过 3 天还没跌够），未计入上面统计。').closest('a')).toBeNull();
   expect(within(section).getByText(/1 个见顶 30 天未回落已放弃/)).toBeTruthy();
   const table = await screen.findByRole('table', { name: '已完成周期' });
   expect(within(table).getByText('轧空型').title).toBe('拉升时散户多空比下降，且空头爆仓多于多头。');
