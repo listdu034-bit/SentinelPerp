@@ -32,21 +32,22 @@ def minutes(**latest):
 
 
 @pytest.mark.parametrize(
-    "change,history,expected",
+    "change,history,expected_sl60",
     [
-        ({}, HISTORY, True),
-        ({"price_close": 119.99}, HISTORY, False),
-        ({"volume_usd": 29.99}, HISTORY, False),
-        ({"short_liq_usd": 1, "long_liq_usd": 60}, HISTORY, False),
-        ({"price_close": None}, HISTORY, False),
-        ({"short_liq_usd": None}, HISTORY, True),
-        ({}, {"hourly_volume": None, "low24": 100}, False),
-        ({"price_high": None}, HISTORY, False),
+        ({}, HISTORY, 120),
+        ({"price_close": 119.99}, HISTORY, None),
+        ({"volume_usd": 29.99}, HISTORY, None),
+        ({"short_liq_usd": 1, "long_liq_usd": 60}, HISTORY, None),
+        ({"price_close": None}, HISTORY, None),
+        ({"short_liq_usd": None}, HISTORY, 118),
+        ({}, {"hourly_volume": None, "low24": 100}, None),
+        ({"price_high": None}, HISTORY, None),
     ],
 )
-def test_climax_thresholds(change, history, expected):
+def test_climax_thresholds(change, history, expected_sl60):
     episode, signal = evaluate(minutes(**change), history, None, None)
-    assert (episode == Episode(AT, AT, 120, 125)) is expected
+    expected = None if expected_sl60 is None else Episode(AT, AT, expected_sl60, 125)
+    assert episode == expected
     assert signal is None
 
 
