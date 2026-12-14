@@ -17,7 +17,7 @@ from backend.api.routes.library_cycles import router
 from backend.features.hourly import HOUR
 from backend.library import cycles_backfill
 from backend.library.cases import MINUTE, feature_columns
-from backend.library.cycle_analysis import run_one
+from backend.library.cycle_analysis import run_pending
 from backend.library.cycle_detector import DAY, detect
 from backend.library.cycle_profiles import segments
 from backend.library.cycles import run
@@ -232,16 +232,16 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
     async def wrong_phase_count(*args):
         return {"overview": overview, "phases": sections[:-1]}
 
-    assert await run_one(db, settings, wrong_phase_count)
+    assert await run_pending(db, settings, wrong_phase_count)
     row = await db.fetchrow("SELECT status, attempts, text FROM library_cycle_analyses")
     assert dict(row) == {"status": "pending", "attempts": 1, "text": None}
-    assert not await run_one(db, settings, wrong_phase_count)
+    assert not await run_pending(db, settings, wrong_phase_count)
     await db.execute("UPDATE library_cycle_analyses SET next_at=now()")
 
     async def wrong_phase_order(*args):
         return {"overview": overview, "phases": sections[::-1]}
 
-    assert await run_one(db, settings, wrong_phase_order)
+    assert await run_pending(db, settings, wrong_phase_order)
     assert await db.fetchval("SELECT attempts FROM library_cycle_analyses") == 2
     await db.execute("UPDATE library_cycle_analyses SET next_at=now()")
 
@@ -266,7 +266,7 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         assert phases["起爆"]["funding_bps"] == 1
         return {"overview": overview, "phases": sections}
 
-    assert await run_one(db, settings, fake)
+    assert await run_pending(db, settings, fake)
     assert (
         await db.fetchval("SELECT prompt_version FROM library_cycle_analyses")
         == "cycle-v3"
@@ -321,6 +321,41 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
     await db.execute("UPDATE library_cycle_analyses SET attempts=1")
     await db.execute(requeue)
     assert await db.fetchval("SELECT attempts FROM library_cycle_analyses") == 1
+
+
+async def test_analysis_tick_drains_sequentially_until_time_budget(db):
+    symbols = ("COIN-A", "COIN-B", "COIN-C", "COIN-D")
+    for symbol in symbols:
+        await write_hours(db, symbol, pump() + [bar(31, 100)])
+    await backfill(db, NOW, apply=True)
+    config = SimpleNamespace(provider="deepseek", model="fixture")
+    settings = SimpleNamespace(ai_config=lambda: config, ai_timeout_seconds=1)
+    elapsed = 0
+    generated = []
+
+    async def fake(model, payload, timeout):
+        nonlocal elapsed
+        generated.append(json.loads(payload)["header"]["symbol"])
+        elapsed += 15
+        return {
+            "overview": "周期概述。",
+            "phases": [
+                {"phase": label, "text": "阶段正文。"}
+                for label in ("蓄势", "起爆", "拉升", "见顶", "下跌")
+            ],
+        }
+
+    assert await run_pending(db, settings, fake, clock=lambda: elapsed) == 3
+    assert elapsed == 45 and generated == list(symbols[:3])
+    assert (
+        await db.fetchval(
+            "SELECT count(*) FROM library_cycle_analyses WHERE status='pending'"
+        )
+        == 1
+    )
+    assert await run_pending(db, settings, fake, clock=lambda: elapsed) == 1
+    assert generated == list(symbols)
+    assert await run_pending(db, settings, fake, clock=lambda: elapsed) == 0
 
 
 async def test_hourly_completion_enqueues_once(db):

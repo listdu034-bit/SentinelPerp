@@ -27,7 +27,7 @@ from backend.features.invalidation import (
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
 from backend.library.consensus_service import ConsensusService
-from backend.library.cycle_analysis import run_one as run_cycle_analysis
+from backend.library.cycle_analysis import run_pending as run_cycle_analysis
 from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
