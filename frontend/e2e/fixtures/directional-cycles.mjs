@@ -1,49 +1,59 @@
-const time = hour => new Date(Date.UTC(2026, 11, 4, hour)).toISOString();
-const names = ['pre', 'rise1', 'rise2', 'top', 'after', 'fall'];
-const samples = [-8, 0, 5, 10, 11, 12, 20];
-export const directionalCycles = ['BLUR', 'DOGE', 'SOL', 'RIVER', 'AZTEC', 'ETH'].map((symbol, i) => ({
-  id: i + 1, symbol: `${symbol}-USDT-SWAP`, direction: i % 3 === 1 ? 'down' : 'up',
-  kind: i % 2 ? 'fast' : 'multi', status: i % 2 ? 'open' : 'closed',
-  start_at: time(-i * 24), trigger_at: time(3 - i * 24), extreme_at: time(11 - i * 24),
-  end_at: i % 2 ? null : time(20 - i * 24), end_reason: i % 2 ? null : i === 2 ? 'stale' : 'retrace',
-  move_pct: i % 3 === 1 ? -31.8 : 36.2 + i * 8.5, sources: [i % 2 ? 'legacy' : 'detector'],
-  peers_6h: i % 2 ? 3 : 20 - i, market_wide: i % 2 === 0,
-  btc_move_pct: i % 2 ? -0.84 : 8.41, eth_move_pct: i % 2 ? null : 7.21,
+const hour = 3600000;
+const origin = Date.parse('2026-11-04T12:00:00Z');
+const stamp = h => new Date(origin + h * hour).toISOString();
+const start = 168;
+const trigger = 182;
+const top = 240;
+const low = 384;
+
+export const directionalCycles = ['BICO', 'BLUR', 'SOL', 'RIVER', 'AZTEC', 'ETH'].map((symbol, i) => ({
+  id: i + 1, symbol: `${symbol}-USDT-SWAP`, status: 'complete',
+  start_at: stamp(start - i * 170), top_at: stamp(top - i * 170), low_at: stamp(low - i * 170),
+  rise_pct: 116 - 11 * i, fall_pct: 60 - 5 * i, hours_up: 72, hours_down: 144,
+  analysis_status: i % 2 ? 'pending' : 'completed',
 }));
-const profile = Object.fromEntries(names.map((name, i) => [name, {
-  snapshot_minutes: i === 5 ? 0 : 240, hourly_minutes: i === 5 ? 360 : 0,
-  price_change_pct: 2.56 + i * 4.2, volume_per_minute: 13440 * (1 + i), volume_x_pre: 1 + i,
-  buy_sell_ratio: i === 5 ? null : 1.03 + i * .09, oi_change_pct: 7.5 * i,
-  funding_bps: -1.3 + i * .9, basis_bps: 4.8, retail_ls_mean: 1.39 - i * .1,
-  retail_ls_last: 1.44 - i * .11, top_account_ls_mean: 1.2 + i * .09, top_position_ls_mean: 1.16 + i * .15,
-  obi_10bps_mean: .12 - i * .03, long_liq_per_minute: 500 * i, short_liq_per_minute: 2400 * i,
-  btc_price_change_pct: 1.12 * i, eth_price_change_pct: 1.30 * i,
-}]));
+
+const windows = { pre: [0, start], launch: [start, trigger], rise: [trigger, top - 1],
+  top: [top - 1, top + 1], fall: [top + 1, low] };
+const phases = Object.keys(windows);
+const levels = [[0, .113], [start, .113], [trigger, .149], [top, .24408], [low, .097632], [low + 24, .103]];
+function priceAt(t) {
+  const next = levels.findIndex(([time]) => time >= t);
+  if (next <= 0) return levels[0][1];
+  const [lo, initial] = levels[next - 1], [hi, target] = levels[next];
+  return initial + (target - initial) * (t - lo) / (hi - lo);
+}
 export const directionalDetail = {
-  ...directionalCycles[0], profile,
-  segments: Object.fromEntries(names.map((name, i) => [name, [time(i === 5 ? 11 : samples[i]), time(samples[i + 1])]])),
-  hourly: Array.from({ length: 29 }, (_, i) => {
-    const step = Math.max(0, i - 8);
-    const gain = Math.max(0, Math.min(step, 24 - step));
-    return {
-      hour: time(i - 8), close: .110 + gain * .004 + .002 * Math.sin(i),
-      volume_usd: 421000 + gain * 220000 + 200000 * Math.cos(i * 1.6),
-      oi_usd: 1800000 + gain * 240000, funding_avg: -.00024 + step * .000025,
-      account_ls_last: 1.42 - gain * .05, top_position_ls_last: 1.05 + gain * .04,
-      long_liq_usd: i > 20 ? 60000 * (1 + Math.sin(i * 1.4)) : 1000,
-      short_liq_usd: gain > 5 ? 21000 * (1 + Math.sin(i * 2.3)) : 3000,
-    };
-  }),
-};
-export const directionalSummary = {
-  cycles: 124,
-  segments: Object.fromEntries(names.map((name, i) => [name, {
-    medians: profile[name],
-    vs_pre: i ? {
-      price_change_pct: { higher_share: i < 4 ? .61 + i * .08 : .18, n: 121 },
-      volume_per_minute: { higher_share: .86, n: 124 },
-      buy_sell_ratio: { higher_share: .75, n: 15 },
-      retail_ls_mean: { higher_share: i === 3 ? .22 : .49, n: 120 },
-    } : undefined,
+  ...directionalCycles[0],
+  segments: Object.fromEntries(phases.map(phase => [phase, windows[phase].map(stamp)])),
+  profile: Object.fromEntries(phases.map((phase, index) => [phase, {
+    hours: windows[phase][1] - windows[phase][0], price_change_pct: [0, 31.9, 61.8, -2, -58.9][index],
+    volume_per_hour: [82000, 510000, 790000, 1210000, 320000][index],
+    volume_x_pre: [1, 6.22, 9.63, 14.76, 3.9][index], oi_change_pct: [12, 25, 47, -10, -57][index],
+    funding_bps: [-.6, .9, 4.1, 7.4, -.9][index], basis_bps: [3.9, 8.5, 12.2, -1.2, -9.9][index],
+    retail_start: [.91, .97, 1.12, 1.45, 1.31][index], retail_end: [.97, 1.12, 1.45, 1.31, .86][index],
+    top_ls_start: [1.12, 1.27, 1.55, 1.24, 1.02][index], top_ls_end: [1.27, 1.55, 1.24, 1.02, .98][index],
+    long_liq_usd: [1250, 2500, 8000, 21000, 95000][index], short_liq_usd: [1650, 26000, 48500, 16000, 8000][index],
+    buy_sell_ratio: [1.01, 1.52, 1.18, .91, .79][index], obi: [.02, .12, .11, -.04, -.15][index],
   }])),
+  hourly: Array.from({ length: low + 25 }, (_, i) => {
+    const close = priceAt(i) + Math.sin(i * .84) * .004;
+    const open = priceAt(Math.max(0, i - 1)) + Math.sin((i - 1) * .84) * .004;
+    const pulse = Math.exp(-Math.abs(i - top) / 18);
+    return { hour: stamp(i), open, close, high: Math.max(open, close) + .0028, low: Math.min(open, close) - .002,
+      volume_usd: 80000 + 950000 * pulse * (.3 + .7 * Math.abs(Math.sin(i * .33))),
+      oi_usd: 7.5e6 + 8e6 * Math.exp(-Math.abs(i - top) / 70) + 380000 * Math.sin(i * .19),
+      funding_bps: -.6 + 8 * pulse + Math.sin(i * .22), account_ls_last: .91 + .54 * pulse + .04 * Math.sin(i * .22),
+      top_position_ls_last: 1.11 + .51 * Math.exp(-Math.abs(i - trigger) / 36) + .04 * Math.cos(i * .19),
+      long_liq_usd: i > top && i % 7 === 0 ? 18000 * Math.exp(-(i - top) / 55) : 0,
+      short_liq_usd: i < top && i % 4 === 0 ? 13500 * pulse : 0 };
+  }),
+  analysis_text: [
+    '蓄势阶段，价格横盘，OI 增加 12%，大户持仓比从 1.12 升到 1.27。散户多空比从 0.91 到 0.97，仍低于 1。同期成交额为每小时 82,000 USD，资金费率平均为 −0.6 bps。',
+    '起爆阶段，每小时成交额增至 510,000 USD，为蓄势的 6.22 倍。主动买卖比达到 1.52，空头强平 26,000 USD。成交扩大、买盘占优和空头强平同时出现。',
+    '拉升阶段，价格再涨 61.8%，OI 增长 47%，资金费率平均为 4.1 bps。散户多空比从 1.12 升到 1.45，大户持仓比从 1.55 降至 1.24，两个群体的多空方向开始分化。',
+    '见顶时，每小时成交额达到 1,210,000 USD，主动买卖比降至 0.91，OI 下滑 10%。平均资金费率升至 7.4 bps，而基差已转为 −1.2 bps。',
+    '下跌阶段，OI 回落 57%，多头强平累计 95,000 USD，空头强平为 8,000 USD。散户多空比从 1.31 降至 0.86，大户持仓比从 1.02 降到 0.98。主动买卖比降至 0.79，卖方成交占优。',
+  ].join('\n\n'),
+  analysis_error: null, legacy_analysis: null,
 };

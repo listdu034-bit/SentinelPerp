@@ -9,7 +9,6 @@ from backend.features.hourly import HOUR
 from backend.opportunities.phase_hourly import BASE_HOURS, BASE_MIN_CLOSES
 
 DAY = 24 * HOUR
-DIRECTIONS = ("up", "down")
 
 
 def price(value):
@@ -46,6 +45,8 @@ class Cycle:
     end_reason: str | None = None
     evaluated_at: datetime | None = None
     id: int | None = None
+    low_at: datetime | None = None
+    low_price: float | None = None
 
     @property
     def kind(self):
@@ -53,39 +54,71 @@ class Cycle:
 
     @property
     def status(self):
-        return "closed" if self.end_at is not None else "open"
+        if self.end_reason in ("stale", "unverified"):
+            return "abandoned"
+        return "complete" if self.end_at is not None else "open"
 
     @property
     def move_pct(self):
         return self.extreme_price / self.start_price - 1
 
-    def observe(self, row, sign, extreme):
-        stamp, close = row["hour"], row["close"]
-        self.evaluated_at = stamp
-        if price(extreme) and sign * extreme > sign * self.extreme_price:
-            self.extreme_at, self.extreme_price = stamp, extreme
+    @property
+    def fall_pct(self):
+        if self.low_price is None:
+            return None
+        return 100 * (1 - self.low_price / self.extreme_price)
 
-        retrace = self.start_price + 0.1 * (self.extreme_price - self.start_price)
-        if price(close) and sign * close <= sign * retrace:
-            self.end_reason = "retrace"
-        elif stamp - self.extreme_at >= 7 * DAY:
-            self.end_reason = "stale"
-        if self.end_reason:
-            self.end_at = stamp
+    @property
+    def hours_up(self):
+        return (self.extreme_at - self.start_at) / HOUR
+
+    @property
+    def hours_down(self):
+        return None if self.low_at is None else (self.low_at - self.extreme_at) / HOUR
+
+    def observe(self, row):
+        stamp, close, high = row["hour"], row["close"], row["high"]
+        self.evaluated_at = stamp
+        deadline = self.extreme_at + 30 * DAY
+        halfway = (self.start_price + self.extreme_price) / 2
+        if stamp > deadline and (self.low_price is None or self.low_price > halfway):
+            self.end_reason, self.end_at = "stale", deadline
+            return
+        if price(high) and high > self.extreme_price:
+            self.extreme_at, self.extreme_price = stamp, high
+            self.low_at = self.low_price = None
+        if stamp <= self.extreme_at:
+            return
+
+        self.observe_low(row)
+        halfway = (self.start_price + self.extreme_price) / 2
+        if price(close) and close <= self.start_price:
+            self.end_reason, self.end_at = "round_trip", stamp
+        elif self.low_price is not None and self.low_price <= halfway:
+            if stamp - self.low_at >= 3 * DAY:
+                self.end_reason, self.end_at = "settled", self.low_at
+        elif stamp - self.extreme_at >= 30 * DAY:
+            self.end_reason, self.end_at = "stale", stamp
+
+    def observe_low(self, row):
+        low = row["low"] if price(row["low"]) else row["close"]
+        if price(low) and (self.low_price is None or low < self.low_price):
+            self.low_at, self.low_price = row["hour"], low
 
 
 def detect(symbol, rows, *, start=None, existing=(), complete_from=None):
     """Yield new cycles and updated open cycles in chronological event order."""
     closes, recent = deque(), deque()
-    anchors = {key: deque() for key in ("low", "high")}
+    anchors = deque()
     total = 0.0
-    prior_base = dict.fromkeys(DIRECTIONS)
-    prior_daily = dict.fromkeys(DIRECTIONS)
-    active = {cycle.direction: cycle for cycle in existing if cycle.end_at is None}
-    closed = {direction: deque() for direction in DIRECTIONS}
-    for cycle in existing:
-        if cycle.end_at is not None:
-            closed[cycle.direction].append(cycle)
+    prior_base = prior_daily = None
+    cycle = next(
+        (item for item in existing if item.direction == "up" and item.end_at is None),
+        None,
+    )
+    ended = deque(
+        item for item in existing if item.direction == "up" and item.end_at is not None
+    )
 
     for row in rows:
         stamp, close = row["hour"], row["close"]
@@ -101,86 +134,68 @@ def detect(symbol, rows, *, start=None, existing=(), complete_from=None):
             and (complete_from is None or stamp >= complete_from)
             else None
         )
-        if (
-            valid
-            and base is not None
-            and any(
-                isclose(close, factor * base, rel_tol=1e-12) for factor in (1.3, 0.7)
-            )
-        ):
+        if valid and base is not None and isclose(close, 1.3 * base, rel_tol=1e-12):
             base = fsum(value for _, value in closes) / len(closes)
+        while anchors and anchors[0]["hour"] < stamp - DAY:
+            anchors.popleft()
+        anchor = anchors[0] if anchors else None
+        base_trigger = daily_trigger = False
+        if valid and base is not None:
+            above = close >= 1.3 * base
+            base_trigger = above and prior_base is False
+            prior_base = above
+        if valid and anchor is not None:
+            above = close >= 1.2 * anchor["low"]
+            daily_trigger = above and prior_daily is False
+            prior_daily = above
+        elif valid:
+            prior_daily = None
+
+        while ended and (ended[0].evaluated_at or ended[0].end_at) < stamp:
+            ended.popleft()
         in_range = start is None or stamp >= start
-
-        for direction, sign, origin, extreme, base_factor, daily_factor in (
-            ("up", 1, "low", "high", 1.3, 1.2),
-            ("down", -1, "high", "low", 0.7, 0.8),
-        ):
-            candidates = anchors[origin]
-            while candidates and candidates[0]["hour"] < stamp - DAY:
-                candidates.popleft()
-            anchor = candidates[0] if candidates else None
-            base_trigger = daily_trigger = False
-            if valid and base is not None:
-                above = sign * close >= sign * base_factor * base
-                base_trigger = above and prior_base[direction] is False
-                prior_base[direction] = above
-            if valid:
-                if anchor is not None:
-                    above = sign * close >= sign * daily_factor * anchor[origin]
-                    daily_trigger = above and prior_daily[direction] is False
-                    prior_daily[direction] = above
-                else:
-                    prior_daily[direction] = None
-            if not in_range:
-                continue
-
-            ended = closed[direction]
-            while ended and ended[0].end_at < stamp:
-                ended.popleft()
-            if ended and ended[0].trigger_at <= stamp:
-                continue
-
-            cycle = active.get(direction)
+        already_processed = ended and ended[0].trigger_at <= stamp
+        if in_range and not already_processed:
             if cycle is None and anchor is not None and (base_trigger or daily_trigger):
                 cycle = Cycle(
                     symbol,
-                    direction,
+                    "up",
                     anchor["hour"],
-                    anchor[origin],
+                    anchor["low"],
                     stamp,
                     anchor["hour"],
-                    anchor[origin],
+                    anchor["low"],
                     base,
                 )
                 for bar in recent:
-                    value = bar[extreme]
+                    value = bar["high"]
                     if (
                         bar["hour"] >= cycle.start_at
                         and price(value)
-                        and sign * value > sign * cycle.extreme_price
+                        and value > cycle.extreme_price
                     ):
                         cycle.extreme_at, cycle.extreme_price = bar["hour"], value
-                active[direction] = cycle
+                for bar in recent:
+                    if bar["hour"] > cycle.extreme_at:
+                        cycle.observe_low(bar)
 
-            if cycle is None or (
-                cycle.evaluated_at is not None and stamp <= cycle.evaluated_at
+            if cycle is not None and (
+                cycle.evaluated_at is None or stamp > cycle.evaluated_at
             ):
-                continue
-            cycle.observe(row, sign, row[extreme])
-            if cycle.end_at is not None:
-                yield active.pop(direction)
+                cycle.observe(row)
+                if cycle.end_at is not None:
+                    yield cycle
+                    cycle = None
 
         if valid:
             total += close
             closes.append((stamp, close))
         recent.append(row)
-        for key, sign in (("low", 1), ("high", -1)):
-            value = row[key]
-            if not price(value):
-                continue
-            candidates = anchors[key]
-            while candidates and sign * candidates[-1][key] > sign * value:
-                candidates.pop()
-            candidates.append(row)
+        low = row["low"]
+        if price(low):
+            while anchors and anchors[-1]["low"] > low:
+                anchors.pop()
+            anchors.append(row)
 
-    yield from active.values()
+    if cycle is not None:
+        yield cycle

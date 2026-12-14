@@ -283,6 +283,7 @@ async def test_scheduler_job_registration_and_shutdown(legacy):
         "top_watch",
         "phase_hourly",
         "cycle_library",
+        "cycle_analysis",
     }
     if legacy:
         expected.update(

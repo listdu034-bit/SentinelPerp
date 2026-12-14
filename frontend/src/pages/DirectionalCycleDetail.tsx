@@ -1,84 +1,85 @@
-import { Fragment, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
+import { m2Http } from '../m2';
 import CycleChart from '../signal/CycleChart';
-import { duration, groups, percent, segmentLabels, segmentNames, value, type CycleDetail } from '../signal/cycles';
-import { useContainerWidth } from '../signal/layout';
+import { coin, duration, number, percent, phases, type CycleDetail, type Phase } from '../signal/directionalCycles';
 import { libraryGet } from '../signal/library';
-import { cycleTime, DirectionBadge, endLabel, kindLabel, MarketFlag, statusLabel } from './DirectionalCycles';
+import { localMinute } from '../signal/data';
+import '../signal/tokens.css';
+import '../signal/signal.css';
+import '../signal/library.css';
+import '../signal/directionalCycles.css';
 
-export function CycleProfile({ cycle, names }: { cycle: CycleDetail; names: string[] }) {
-  const { containerRef, width } = useContainerWidth();
-  const phone = width !== null && width < 700;
-  const [selection, setSelection] = useState<string>();
-  const selected = selection && names.includes(selection) ? selection : names[3];
-  const visibleNames = phone ? [names[0], selected] : names;
-  return <div ref={containerRef} className={`sg-panel cycle-panel${phone ? ' cycle-profile-phone' : ''}`}>
-    <h2>分段指标</h2>
-    {phone && <div className="cycle-segment-picker" role="group" aria-label="对比分段">
-      {names.slice(1).map(name => <button type="button" key={name} className="sg-button"
-        aria-pressed={selected === name} onClick={() => setSelection(name)}>{segmentLabels[name]}</button>)}
-    </div>}
-    <div className="lib-table cycle-matrix"><table aria-label="分段指标">
-      <thead><tr><th scope="col">指标</th>{visibleNames.map(name => <th scope="col" key={name}>
-        <strong>{segmentLabels[name]}</strong>
-        {cycle.segments[name]?.map((time, i) => <small key={i}>{cycleTime(time)}</small>)}
-      </th>)}</tr></thead>
-      <tbody>
-        <tr><th scope="row">数据覆盖</th>{visibleNames.map(name => {
-          const profile = cycle.profile?.[name];
-          return <td key={name}><small>快照 {profile?.snapshot_minutes ?? '—'} 分钟</small><small>小时 {profile?.hourly_minutes ?? '—'} 分钟</small></td>;
-        })}</tr>
-        {groups.map(group => <Fragment key={group.label}>
-          <tr className="cycle-group"><th colSpan={visibleNames.length + 1}>{group.label}</th></tr>
-          {group.metrics.map(([key, label, format]) => <tr key={key}><th scope="row">{label}</th>
-            {visibleNames.map(name => {
-              const profile = cycle.profile?.[name];
-              return <td key={name}>
-                <span className="sg-number">{value(profile?.[key], format)}</span>
-                {key === 'buy_sell_ratio' && profile?.snapshot_minutes === 0 && !!profile.hourly_minutes && <small>仅分钟快照</small>}
-              </td>;
-            })}
-          </tr>)}
-        </Fragment>)}
-      </tbody>
-    </table></div>
-  </div>;
+const phaseNames = Object.keys(phases) as Phase[];
+const columns = [
+  '阶段', '用时 (h)', '价格变化', '成交额 (USD/h)', '成交额 / 蓄势', 'OI 变化',
+  '资金费 (bps)', '基差 (bps)', '散户多空比', '大户持仓比', '多头强平 (USD)', '空头强平 (USD)', '买卖比', 'OBI',
+];
+
+export function CycleProfile({ cycle }: { cycle: CycleDetail }) {
+  return <section className="sg-panel cycle-panel">
+    <h2>阶段数据</h2>
+    <div className="lib-table cycle-matrix" tabIndex={0}>
+      <table aria-label="阶段数据">
+        <thead><tr>{columns.map(label => <th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{phaseNames.map(phase => {
+          const row = cycle.profile?.[phase];
+          const values = [
+            number(row?.hours), percent(row?.price_change_pct), number(row?.volume_per_hour, 0),
+            number(row?.volume_x_pre), percent(row?.oi_change_pct), number(row?.funding_bps),
+            number(row?.basis_bps), `${number(row?.retail_start)} → ${number(row?.retail_end)}`,
+            `${number(row?.top_ls_start)} → ${number(row?.top_ls_end)}`,
+            number(row?.long_liq_usd, 0), number(row?.short_liq_usd, 0),
+            number(row?.buy_sell_ratio), number(row?.obi),
+          ];
+          return <tr key={phase}><th scope="row">{phases[phase]}</th>
+            {values.map((value, index) => <td key={columns[index + 1]}>{value}</td>)}
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+  </section>;
 }
 
 export default function DirectionalCycleDetail() {
   const { id } = useParams();
+  const path = `/cycles/${encodeURIComponent(id ?? '')}`;
+  const key = ['library', 'cycle-document', id];
+  const client = useQueryClient();
   const query = useQuery({
-    queryKey: ['library', 'cycles', id],
-    queryFn: ({ signal }) => libraryGet<CycleDetail>(`/cycles/${encodeURIComponent(id ?? '')}`, signal),
+    queryKey: key,
+    queryFn: ({ signal }) => libraryGet<CycleDetail>(path, signal),
+    refetchInterval: state => ['pending', 'running'].includes(state.state.data?.analysis_status ?? '') ? 5000 : false,
+  });
+  const regenerate = useMutation({
+    mutationFn: () => m2Http.post(`/library${path}/analysis`),
+    onSuccess: () => client.invalidateQueries({ queryKey: key }),
   });
   const cycle = query.data;
-  const names = cycle ? segmentNames(cycle.direction) : [];
-  const timeline = cycle ? [
-    ['起点', cycle.start_at], ['触发', cycle.trigger_at], ['极值', cycle.extreme_at], ['结束', cycle.end_at],
-  ] : [];
+  const busy = cycle?.analysis_status === 'pending' || cycle?.analysis_status === 'running';
   return <div className="sg lib-page directional-cycles">
-    <Link to="/library">‹ 返回周期库</Link>
-    {query.isPending ? <p role="status">读取周期…</p> : query.isError || !cycle ? <p role="alert">周期详情暂时不可用</p> : <>
-      <header className="sg-panel cycle-panel">
-        <div className="cycle-detail-heading">
-          <h2><Link to={`/markets/${encodeURIComponent(cycle.symbol)}`}>{cycle.symbol}</Link></h2>
-          <DirectionBadge direction={cycle.direction} />
-          <strong className={`sg-number cycle-${cycle.direction}`}>{value(cycle.move_pct, percent)}</strong>
-          <span className="sg-tag">{kindLabel(cycle.kind)}</span><span className="sg-tag">{statusLabel(cycle.status)}</span>
-          {cycle.market_wide && <MarketFlag />}
-        </div>
-        <p className="cycle-detail-context">
-          <span>同期周期 {cycle.peers_6h}</span><span>BTC {value(cycle.btc_move_pct, percent)}</span>
-          <span>ETH {value(cycle.eth_move_pct, percent)}</span>{cycle.end_reason && <span>{endLabel(cycle)}</span>}
-        </p>
-        <ol className="cycle-timeline" aria-label="周期时间线">{timeline.map(([label, time], index) =>
-          <li key={label}><strong>{label}</strong><span className="sg-number">{cycleTime(time)}</span>
-            {index > 0 && time && <small>间隔 {duration(timeline[index - 1][1], time)}</small>}
-          </li>)}</ol>
-      </header>
-      <CycleChart key={cycle.id} cycle={cycle} names={names} />
-      <CycleProfile key={cycle.id} cycle={cycle} names={names} />
-    </>}
+    <Link className="cycle-back" to="/library">← 特征库</Link>
+    {query.isPending ? <p role="status">读取周期…</p> : query.isError || !cycle ?
+      <p role="alert">周期详情暂时无法读取。</p> : <>
+        <header className="cycle-document-heading">
+          <h1>{coin(cycle.symbol)}：涨 {percent(cycle.rise_pct, 0)} → 跌 {percent(cycle.fall_pct, 0)}，{duration(cycle.hours_up + cycle.hours_down)}</h1>
+          <dl>{[['起涨', cycle.start_at], ['见顶', cycle.top_at], ['跌完', cycle.low_at]].map(([label, time]) =>
+            <div key={label}><dt>{label}</dt><dd><time dateTime={time}>{localMinute(time)}</time></dd></div>
+          )}</dl>
+        </header>
+        <CycleChart cycle={cycle} />
+        <CycleProfile cycle={cycle} />
+        <section className="sg-panel cycle-panel cycle-story">
+          <header><h2>AI 分析</h2><button className="sg-button" type="button" disabled={busy || regenerate.isPending}
+            onClick={() => regenerate.mutate()}>{cycle.analysis_status === 'failed' ? '重试' : '重新生成'}</button></header>
+          {regenerate.isError && <p role="alert">暂时无法提交，请重试。</p>}
+          {busy && <p role="status">生成中</p>}
+          {cycle.analysis_status === 'failed' && <p role="alert">{cycle.analysis_error || '生成失败，请重试。'}</p>}
+          {cycle.analysis_text ? <p>{cycle.analysis_text}</p> : cycle.legacy_analysis ?
+            <><h3>旧版分析</h3><p>{cycle.legacy_analysis.summary}</p>
+              {Object.entries(cycle.legacy_analysis.phases ?? {}).map(([phase, story]) => <p key={phase}>{story}</p>)}</>
+            : !busy && cycle.analysis_status !== 'failed' && <p>生成中</p>}
+        </section>
+      </>}
   </div>;
 }

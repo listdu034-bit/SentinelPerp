@@ -1,122 +1,129 @@
-import { useState } from 'react';
-import { bps, segmentLabels, usd, value, type CycleDetail, type Hour } from './cycles';
+import { useMemo, useState, type PointerEvent } from 'react';
 import { localMinute } from './data';
+import { number, phases, type CycleDetail, type Hour, type Phase } from './directionalCycles';
 
-type Series = { key: keyof Omit<Hour, 'hour'>; label: string; color: string };
-const accent = 'var(--sg-accent)';
-const up = 'var(--sg-up)';
-const down = 'var(--sg-down)';
-const panels: { title: string; series: Series[]; format?: (n: number) => string; bars?: boolean }[] = [
-  { title: '价格', series: [{ key: 'close', label: '价格', color: accent }],
-    format: n => n.toLocaleString(undefined, { maximumSignificantDigits: 5 }) },
-  { title: '成交额', series: [{ key: 'volume_usd', label: '成交额', color: accent }], format: usd },
-  { title: 'OI', series: [{ key: 'oi_usd', label: 'OI', color: accent }], format: usd },
-  { title: '资金费', series: [{ key: 'funding_avg', label: '资金费', color: accent }], format: bps },
-  { title: '多空比', series: [
-    { key: 'account_ls_last', label: '散户多空比', color: accent },
-    { key: 'top_position_ls_last', label: '大户持仓比', color: 'var(--sg-warn)' },
+type Metric = Exclude<keyof Hour, 'hour'>;
+type Trace = [Metric, string, string];
+const up = '#34b798';
+const down = '#ef7a78';
+const cyan = '#59a8ee';
+const violet = '#aa91ee';
+const panels: { title: string; traces: Trace[]; bars?: boolean }[] = [
+  { title: '价格', traces: [['close', '收盘价', cyan]] },
+  { title: '成交额 (USD)', traces: [['volume_usd', '成交额 (USD)', cyan]], bars: true },
+  { title: 'OI (USD)', traces: [['oi_usd', 'OI (USD)', cyan]] },
+  { title: '资金费 (bps)', traces: [['funding_bps', '资金费 (bps)', violet]] },
+  { title: '散户多空比 / 大户持仓比', traces: [
+    ['account_ls_last', '散户多空比', cyan], ['top_position_ls_last', '大户持仓比', violet],
   ] },
-  { title: '强平', series: [
-    { key: 'long_liq_usd', label: '多头强平', color: down },
-    { key: 'short_liq_usd', label: '空头强平', color: up },
-  ], format: usd, bars: true },
+  { title: '多 / 空强平 (USD)', traces: [
+    ['long_liq_usd', '多头强平 (USD)', down], ['short_liq_usd', '空头强平 (USD)', up],
+  ], bars: true },
 ];
-
+const colors: Record<Phase, string> = {
+  pre: '#8393aa', launch: '#e4bd70', rise: up, top: violet, fall: down,
+};
 const plotWidth = 1000;
 const hourMs = 3600000;
-const reading = (hour: Hour, key: Series['key']) => {
-  const n = hour[key];
-  return n == null ? null : key === 'funding_avg' ? n * 10000 : n;
-};
+const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 });
 
-export default function CycleChart({ cycle, names }: { cycle: CycleDetail; names: string[] }) {
-  const [active, setActive] = useState<number>();
-  const hours = cycle.hourly;
-  if (!hours.length) return <section className="sg-panel cycle-panel"><h2>小时走势</h2><p>暂无小时数据</p></section>;
-  const first = Date.parse(cycle.segments.pre[0]);
-  const last = Math.max(Date.parse(cycle.segments[names[5]][1]), Date.parse(hours[hours.length - 1].hour), first + hourMs);
-  const x = (time: number) => plotWidth * (time - first) / (last - first);
-  const times = hours.map(hour => Date.parse(hour.hour));
-  const selected = active === undefined ? undefined : hours[active];
-
-  return <section className="sg-panel cycle-panel cycle-chart">
-    <div className="cycle-chart-head"><h2>小时走势</h2><span className="sg-muted">本地时间</span></div>
-    <div className="cycle-chart-grid" tabIndex={0} aria-label="小时走势，使用左右方向键查看各小时数据"
-      onFocus={() => setActive(current => current ?? 0)}
-      onBlur={() => setActive(undefined)}
-      onKeyDown={event => {
-        if (event.key === 'Escape') { setActive(undefined); return; }
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-        event.preventDefault();
-        const step = event.key === 'ArrowLeft' ? -1 : 1;
-        setActive(current => Math.max(0, Math.min(hours.length - 1, (current ?? 0) + step)));
-      }}
-      onPointerLeave={event => { if (event.pointerType === 'mouse') setActive(undefined); }}>
-      {panels.map(({ title, series, format, bars }, panelIndex) => {
-        const plotHeight = panelIndex === 0 ? 136 : 68;
-        const readings = series.map(({ key }, i) => hours.map(hour => {
-          const n = reading(hour, key);
-          return n != null && bars && i === 1 ? -n : n;
-        }));
-        const points = readings.flat().filter((n): n is number => n != null);
-        const bound = bars ? Math.max(1, ...points.map(Math.abs)) : 0;
-        const min = bars ? -bound : points.length ? Math.min(...points) : 0;
-        const max = bars ? bound : points.length ? Math.max(...points) : 0;
-        const y = (n: number) => max === min ? plotHeight / 2 : 4 + (max - n) / (max - min) * (plotHeight - 8);
-        return <div className={`cycle-chart-panel${panelIndex === 0 ? ' cycle-chart-price' : ''}`} key={title}>
-          <div className="cycle-chart-label"><strong>{title}</strong>
-            {series.length > 1 && <div className="cycle-chart-legend">{series.map(line =>
-              <span key={line.key}><i style={{ background: line.color }} />{line.label}</span>)}</div>}
-          </div>
-          <div className="cycle-chart-plot" onPointerMove={event => {
-            const box = event.currentTarget.getBoundingClientRect();
-            const time = first + (event.clientX - box.left) / box.width * (last - first);
-            setActive(times.reduce((nearest, candidate, i) =>
-              Math.abs(candidate - time) < Math.abs(times[nearest] - time) ? i : nearest, 0));
-          }}>
-            {panelIndex === 0 && <div className="cycle-bands" aria-label="周期阶段">
-              {names.map((name, i) => {
-                const [lo, hi] = cycle.segments[name].map(Date.parse);
-                if (lo >= hi) return null;
-                const tail = i === names.length - 1;
-                const labelAt = tail ? Math.min(hi, Math.max(lo, Date.parse(cycle.segments.after[1]))) : lo;
-                return <span key={name} className={`cycle-band cycle-band-${i % 2}${tail ? ' cycle-band-tail' : ''}`}
-                  style={{ left: `${x(lo) / 10}%`, width: `${(x(hi) - x(lo)) / 10}%` }}>
-                  {name !== 'after' && labelAt < hi && <b style={{ left: `${(labelAt - lo) / (hi - lo) * 100}%` }}>{segmentLabels[name]}</b>}
-                </span>;
+export default function CycleChart({ cycle }: { cycle: CycleDetail }) {
+  const [active, setActive] = useState<number | null>(null);
+  const start = Date.parse(cycle.segments.pre[0]) - hourMs / 2;
+  const end = Date.parse(cycle.low_at) + 24.5 * hourMs;
+  const hours = useMemo(() => cycle.hourly.map(row => ({ row, time: Date.parse(row.hour) })), [cycle.hourly]);
+  const x = (time: number) => (time - start) / (end - start) * plotWidth;
+  const marks = [['起涨', cycle.start_at], ['见顶', cycle.top_at], ['跌完', cycle.low_at]];
+  const selected = active == null ? null : hours[active];
+  function selectHour(event: PointerEvent<SVGSVGElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const target = start + (event.clientX - rect.left) / rect.width * (end - start);
+    let nearest = 0;
+    hours.forEach(({ time }, i) => {
+      if (Math.abs(time - target) < Math.abs(hours[nearest].time - target)) nearest = i;
+    });
+    setActive(nearest);
+  }
+  if (!hours.length) return <p>没有可用的小时行情。</p>;
+  return <section className="sg-panel cycle-panel cycle-chart" aria-label="周期行情">
+    <div className="cycle-chart-legend">
+      {(Object.keys(phases) as Phase[]).map(phase =>
+        <span key={phase}><i style={{ background: colors[phase] }} />{phases[phase]}</span>)}
+    </div>
+    <div className="cycle-chart-panels" onPointerLeave={() => setActive(null)}>
+      {panels.map(({ title, traces, bars }, index) => {
+        const height = index === 0 ? 260 : 84;
+        const metrics = index === 0 ? ['high', 'low'] as const : traces.map(([metric]) => metric);
+        const values = hours.flatMap(({ row }) => metrics.flatMap(metric => row[metric] ?? []));
+        let min = bars || !values.length ? 0 : Infinity;
+        let max = bars || !values.length ? 0 : -Infinity;
+        for (const value of values) { min = Math.min(min, value); max = Math.max(max, value); }
+        const y = (value: number) => height - 7 - (value - min) / (max - min || 1) * (height - 18);
+        const offset = x(start + hourMs) * .32;
+        const line = (metric: Metric, shift: number) => {
+          let gap = true;
+          return hours.map(({ row, time }, i) => {
+            const value = row[metric];
+            if (value == null) { gap = true; return ''; }
+            const reset = gap || time - (hours[i - 1]?.time ?? time) > hourMs;
+            gap = false;
+            const point = `${x(time) + shift},${y(value)}`;
+            return bars ? `M${x(time) + shift},${y(0)}V${y(value)}` : `${reset ? 'M' : 'L'}${point}`;
+          }).join(' ');
+        };
+        return <div className={`cycle-chart-panel${index === 0 ? ' cycle-chart-price' : ''}`} key={title}>
+          <div className="cycle-chart-title">{title}<span>{compact.format(max)} / {compact.format(min)}</span></div>
+          <div className="cycle-chart-plot">
+            <svg viewBox={`0 0 ${plotWidth} ${height}`} preserveAspectRatio="none"
+              style={{ height }} role="img" aria-label={title}
+              onPointerMove={selectHour} onPointerDown={selectHour}>
+              {(Object.keys(phases) as Phase[]).map(phase => {
+                const [lo, hi] = cycle.segments[phase].map(Date.parse);
+                return <rect key={phase} x={x(lo)} y={0} width={Math.max(0, x(hi) - x(lo))}
+                  height={height} fill={colors[phase]} opacity={.09} />;
               })}
-            </div>}
-            <svg viewBox={`0 0 ${plotWidth} ${plotHeight}`} preserveAspectRatio="none" aria-hidden="true">
-              {[4, plotHeight / 2, plotHeight - 4].map(level => <line key={level} x2={plotWidth} y1={level} y2={level} className="cycle-chart-gridline" />)}
-              {series.map(({ key, color }, i) => {
-                const samples = readings[i];
-                if (bars) {
-                  const width = Math.min(10, x(first + hourMs) * .8);
-                  return <g key={key} fill={color}>{samples.map((n, index) => n == null ? null :
-                    <rect key={index} x={x(times[index]) - width / 2} width={width}
-                      y={Math.min(y(0), y(n))} height={Math.abs(y(0) - y(n))} />)}</g>;
-                }
-                const path = samples.map((n, index) => n == null ? '' :
-                  `${samples[index - 1] == null || times[index] - times[index - 1] > hourMs ? 'M' : 'L'}${x(times[index])},${y(n)}`).join(' ');
-                return <g key={key} stroke={color} fill={color}>
-                  <path d={path} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-                  {samples.map((n, index) => n != null && samples[index - 1] == null && samples[index + 1] == null
-                    ? <line key={index} x1={x(times[index])} x2={x(times[index])} y1={y(n) - 1} y2={y(n) + 1} strokeWidth="3" vectorEffect="non-scaling-stroke" /> : null)}
+              {[.25, .5, .75].map(ratio => <line key={ratio} x2={plotWidth} y1={height * ratio}
+                y2={height * ratio} stroke="var(--sg-line-2)" />)}
+              {index === 0 ? hours.map(({ row, time }) => {
+                const { open, high, low, close } = row;
+                if (open == null || high == null || low == null || close == null) return null;
+                const color = close >= open ? up : down;
+                const center = x(time);
+                return <g key={time} fill={color} stroke={color}>
+                  <line x1={center} x2={center} y1={y(high)} y2={y(low)} vectorEffect="non-scaling-stroke" />
+                  <rect x={center - offset} width={offset * 2} y={Math.min(y(open), y(close))}
+                    height={Math.max(1, Math.abs(y(close) - y(open)))} stroke="none" />
                 </g>;
-              })}
-              {active !== undefined && <line className="cycle-crosshair" x1={x(times[active])} x2={x(times[active])} y2={plotHeight} />}
+              }) : traces.map(([metric, , color], i) => <path key={metric}
+                d={line(metric, bars && traces.length > 1 ? offset * (i ? 1 : -1) : 0)}
+                fill="none" stroke={color} strokeWidth={bars ? Math.max(1, offset * .55) : 1.5} />)}
+              {marks.map(([label, time]) => <line key={label} x1={x(Date.parse(time))} x2={x(Date.parse(time))}
+                y2={height} stroke="#a1aebc" strokeDasharray="3 4" />)}
+              {selected && <line className="cycle-crosshair" x1={x(selected.time)} x2={x(selected.time)}
+                y2={height} stroke="#dbe4ef" vectorEffect="non-scaling-stroke" />}
             </svg>
-            {!points.length && <span className="cycle-no-data">暂无数据</span>}
+            {index === 0 && (Object.keys(phases) as Phase[]).map(phase => {
+              const [lo, hi] = cycle.segments[phase].map(Date.parse);
+              const center = x((lo + hi) / 2) / 10;
+              return hi - lo >= 24 * hourMs && <span className="cycle-band-label" key={phase}
+                style={{ left: `${center}%`, color: colors[phase] }}>{phases[phase]}</span>;
+            })}
+            {index === 0 && marks.map(([label, time], i) => <span className="cycle-mark" key={label}
+              style={{ left: `${x(Date.parse(time)) / 10}%`, top: 6 + i * 17 }}>{label}</span>)}
           </div>
-          <div className="cycle-chart-scale sg-number"><span>{value(points.length ? max : null, format)}</span><span>{value(points.length ? min : null, format)}</span></div>
         </div>;
       })}
-      <div className="cycle-chart-panel cycle-time-axis"><span /><div>{[first, (first + last) / 2, last].map(time =>
-        <span key={time}>{localMinute(new Date(time).toISOString()).slice(5)}</span>)}</div></div>
-      {selected && <div role="tooltip" className="cycle-chart-tip">
-        <strong>{localMinute(selected.hour)}</strong>
-        <dl>{panels.flatMap(({ series, format }) => series.map(({ key, label }) =>
-          <div key={key}><dt>{label}</dt><dd>{value(reading(selected, key), format)}</dd></div>))}</dl>
+      <div className="cycle-chart-axis">{[start, (start + end) / 2, end].map(time =>
+        <time key={time}>{localMinute(new Date(time).toISOString()).slice(0, 10)}</time>)}</div>
+      {selected && <div role="tooltip" className="cycle-chart-tooltip"
+        style={x(selected.time) > 500 ? { left: 10 } : { right: 10 }}>
+        <strong>{localMinute(selected.row.hour)}</strong>
+        <dl>{([
+          ['open', '开盘价', cyan], ['high', '最高价', cyan], ['low', '最低价', cyan],
+          ...panels.flatMap(panel => panel.traces),
+        ] as Trace[]).map(([metric, label]) =>
+          <div key={metric}><dt>{label}</dt><dd>{number(selected.row[metric],
+            ['open', 'high', 'low', 'close'].includes(metric) ? 8 : 3)}</dd></div>)}</dl>
       </div>}
     </div>
   </section>;

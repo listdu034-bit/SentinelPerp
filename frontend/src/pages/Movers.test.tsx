@@ -26,17 +26,17 @@ const windowEnd = '2026-12-05T06:00:00Z';
 const spark: [string, number][] = [[windowStart, 1], [peak, 1.38], [last, 1.28]];
 const soon = new Date(Date.now() + 5.5 * day).toISOString();
 const fresh = {
-  id: 1, symbol: 'O-USDT-SWAP', status: 'falling' as const, opened_at: opened, low_at: lowAt, low_price: 1,
+  id: 1, cycle_id: 10, cycle_state: 'falling', symbol: 'O-USDT-SWAP', status: 'falling' as const, opened_at: opened, low_at: lowAt, low_price: 1,
   peak_at: peak, rise: 0.38, hours_to_peak: 19, drawdown_now: 0.07, giveback: 0.35, back_at: null,
   last_at: last, case_id: null, spark, window_start: windowStart, window_end: windowEnd,
   data_expires_at: new Date(Date.now() + 59 * day).toISOString(), saveable: true,
 };
 const saved = {
-  ...fresh, id: 2, symbol: 'MEME-USDT-SWAP', status: 'rising' as const, case_id: 'case-1',
+  ...fresh, id: 2, cycle_id: 20, cycle_state: 'complete', symbol: 'MEME-USDT-SWAP', status: 'rising' as const, case_id: 'case-1',
   data_expires_at: soon, saveable: true,
 };
 const expired = {
-  ...fresh, id: 3, symbol: 'H-USDT-SWAP', status: 'ended' as const, case_id: null,
+  ...fresh, id: 3, cycle_id: null, cycle_state: null, symbol: 'H-USDT-SWAP', status: 'ended' as const, case_id: null,
   data_expires_at: new Date(Date.now() - day).toISOString(), saveable: false,
 };
 const summary = {
@@ -72,18 +72,18 @@ it('renders the desktop list, tiles, expiry, and the library link', async () => 
   expect(screen.getByText('75% 在 60 时内到顶')).toBeTruthy();
   expect(screen.getByText('67/74')).toBeTruthy();
   expect(screen.getByText('已结束事件 · 37 个回到起点')).toBeTruthy();
-  const cycleLink = (element: HTMLElement) => within(element).getByRole('link', { name: '查看周期' }).getAttribute('href');
-  expect(cycleLink(row)).toBe('/library?symbol=O&direction=up');
+  const cycleLink = (element: HTMLElement) => within(element).getByRole('link', { name: '已入库' }).getAttribute('href');
+  expect(within(row).getByText('下跌中')).toBeTruthy();
   const savedRow = screen.getByRole('row', { name: /^MEME\s*-USDT-SWAP/ });
-  expect(cycleLink(savedRow)).toBe('/library?symbol=MEME&direction=up');
+  expect(cycleLink(savedRow)).toBe('/library/cycles/20');
   const days = Math.ceil((Date.parse(soon) - Date.now()) / day);
   expect(within(savedRow).getByText(`${days} 天`).className).toContain('is-warn');
   const old = screen.getByRole('row', { name: /^H\s*-USDT-SWAP/ });
-  expect(cycleLink(old)).toBe('/library?symbol=H&direction=up');
+  expect(within(old).queryByRole('link', { name: '已入库' })).toBeNull();
   const detail = screen.getByRole('region', { name: '异动详情' });
   expect(within(detail).getByRole('link', { name: '在特征分析里打开' }).getAttribute('href')).toBe(analysisURL('O-USDT-SWAP', last));
   fireEvent.click(savedRow);
-  expect(cycleLink(screen.getByRole('region', { name: '异动详情' }))).toBe('/library?symbol=MEME&direction=up');
+  expect(cycleLink(screen.getByRole('region', { name: '异动详情' }))).toBe('/library/cycles/20');
 });
 
 it('changes the list query from the status, day, and uncased filters', async () => {
@@ -112,7 +112,7 @@ it('opens a linked event on the 60 day window', async () => {
   expect(lastParams('/movers/summary')).toEqual({ days: 60 });
   const detail = screen.getByRole('region', { name: '异动详情' });
   expect(within(detail).getByRole('heading', { name: /MEME-USDT-SWAP/ })).toBeTruthy();
-  expect(within(detail).getByRole('link', { name: '查看周期' }).getAttribute('href')).toBe('/library?symbol=MEME&direction=up');
+  expect(within(detail).getByRole('link', { name: '已入库' }).getAttribute('href')).toBe('/library/cycles/20');
 });
 
 it('ignores a day count outside 7, 30, and 60 and falls back when the event is absent', async () => {

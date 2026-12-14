@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalCycles, directionalDetail, directionalSummary } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalCycles, directionalDetail } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
@@ -721,7 +721,7 @@ try {
           return reply(source.filter(row => !collectionModes.reference_symbols.includes(row.symbol)));
         }
         if (path === '/api/movers') return reply([{
-          id: 1, symbol: 'BLUR-USDT-SWAP', status: 'falling',
+          id: 1, symbol: 'BLUR-USDT-SWAP', status: 'falling', cycle_id: 1, cycle_state: 'complete',
           opened_at: libraryTime(200), low_at: libraryPoints.bottom_at, low_price: .113,
           peak_at: libraryPoints.top_at, rise: 1.16, hours_to_peak: 34,
           drawdown_now: .21, giveback: .45, back_at: null, last_at: libraryEnd,
@@ -739,8 +739,7 @@ try {
             ? reply({ id: 1 })
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
         }
-        if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: 113 });
-        if (path === '/api/library/cycles/summary') return reply(directionalSummary);
+        if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: directionalCycles.length });
         if (path === '/api/library/cycles/1') return reply(directionalDetail);
         if (path === '/api/library/bounds') return reply(libraryBounds);
         if (path === '/api/library/preview') return reply(libraryPreview);
@@ -1218,7 +1217,6 @@ try {
         for (const [scenario, path, ready] of [
           ['list', '/library', width === 390 ? '.cycle-card' : '.cycle-table-wrap tbody tr'],
           ['detail', '/library/cycles/1', '.cycle-chart-plot svg'],
-          ['common', '/library?tab=common', '[data-comparison=higher]'],
         ]) {
           evidence.stage = `directional-cycles-${scenario}`;
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
@@ -1229,36 +1227,19 @@ try {
           }
           if (scenario === 'list' && width === 390) {
             const card = page.locator(ready).first();
-            await card.getByText('BTC +8.41%', { exact: true }).waitFor();
-            if ((await card.boundingBox()).height > 105) throw new Error('Directional cycle phone card is too tall');
-          }
-          if (scenario === 'common') {
-            const table = page.getByRole('table', { name: '共同点' });
-            await table.getByText('↑ 86% 高于前段 · n=124').first().waitFor();
-            await table.getByRole('cell', { name: '+19.36% ↓ 82% 低于前段 · n=121' }).waitFor();
-            await page.getByText('每分钟成交额：上涨一段→回撤 都高于前段（86%，n=124）').waitFor();
-            const inks = await table.locator('[data-comparison]:not([data-comparison=small]) .sg-number')
-              .evaluateAll(nodes => [...new Set(nodes.map(node => getComputedStyle(node).color))]);
-            if (inks.length !== 1) throw new Error('Comparison values must use the same ink');
+            await card.getByText('BICO', { exact: true }).waitFor();
+            if ((await card.boundingBox()).height > 85) throw new Error('Directional cycle phone card is too tall');
           }
           if (scenario === 'detail') {
             const price = page.locator('.cycle-chart-price .cycle-chart-plot');
             const volume = page.locator('.cycle-chart-plot').nth(1);
-            if ((await price.boundingBox()).height !== 2 * (await volume.boundingBox()).height) {
-              throw new Error('Price panel must be twice the height of the other panels');
+            if ((await price.boundingBox()).height <= 2 * (await volume.boundingBox()).height) {
+              throw new Error('Price panel must be the tallest');
             }
-            await price.getByText('回撤', { exact: true }).waitFor();
-            if (width === 390) {
-              const picker = page.getByRole('group', { name: '对比分段' });
-              const table = page.getByRole('table', { name: '分段指标' });
-              await picker.getByRole('button', { name: '顶部', pressed: true }).waitFor();
-              for (const label of ['上涨一段', '上涨二段', '极值后一小时', '回撤', '顶部']) {
-                await picker.getByRole('button', { name: label }).click();
-                await table.getByRole('columnheader', { name: new RegExp(label) }).waitFor();
-                if (await table.locator('thead th').count() !== 3) throw new Error('Expected two visible segments on phone');
-              }
-              await table.getByText('$1,500', { exact: true }).waitFor();
-            }
+            await price.getByText('见顶', { exact: true }).waitFor();
+            const phaseTable = page.getByRole('table', { name: '阶段数据' });
+            if (await phaseTable.locator('tbody tr').count() !== 5) throw new Error('Expected five phase rows');
+            await page.getByRole('heading', { name: 'AI 分析' }).waitFor();
             const plot = page.locator(ready).first();
             await plot.hover({ position: { x: Math.floor((await plot.boundingBox()).width * .65), y: 24 } });
             await page.getByRole('tooltip').getByText('大户持仓比').waitFor();
@@ -1284,15 +1265,11 @@ try {
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
           await page.waitForURL(origin + target);
         }
-        const tabs = page.getByRole('navigation', { name: '特征库视图' });
-        await tabs.getByRole('link', { name: '周期' }).waitFor();
-        if (await tabs.getByRole('link').count() !== 2) throw new Error('Expected two library tabs');
-
         evidence.stage = 'movers';
         await page.goto(origin + '/movers', { waitUntil: 'domcontentloaded' });
-        const cycleLink = page.getByRole('region', { name: '异动详情' }).getByRole('link', { name: '查看周期' });
+        const cycleLink = page.getByRole('region', { name: '异动详情' }).getByRole('link', { name: '已入库' });
         await cycleLink.waitFor();
-        if (await cycleLink.getAttribute('href') !== '/library?symbol=BLUR&direction=up') throw new Error('Incorrect mover cycle link');
+        if (await cycleLink.getAttribute('href') !== '/library/cycles/1') throw new Error('Incorrect mover cycle link');
         await paint(page);
         const moversShot = `${screenshotDir}/movers-${width}.png`;
         await page.screenshot({ path: moversShot, fullPage: true, animations: 'disabled' });
