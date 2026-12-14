@@ -48,24 +48,45 @@ it('shows the completed-cycle columns and searches by coin', async () => {
   await waitFor(() => expect(mock.history.get.at(-1)?.params).toEqual({ symbol: 'SOL', limit: 50, offset: 0 }));
 });
 
-it('renders the five phases, legacy narrative and the regenerate action', async () => {
-  const detail: CycleDetail = {
-    ...cycle, analysis_status: 'failed', analysis_text: null, analysis_error: '生成失败',
-    legacy_analysis: { summary: '旧版复盘正文' }, profile: null, hourly: [],
-    segments: { pre: [cycle.start_at, cycle.start_at], launch: [cycle.start_at, cycle.top_at],
-      rise: [cycle.start_at, cycle.top_at], top: [cycle.top_at, cycle.top_at], fall: [cycle.top_at, cycle.low_at] },
-  };
-  mock.onGet('/library/cycles/1').reply(200, detail);
-  mock.onPost('/library/cycles/1/analysis').reply(202);
-  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/cycles/1']}>
+const detail: CycleDetail = {
+  ...cycle, analysis_text: null, analysis_error: null, legacy_analysis: null,
+  profile: null, hourly: [],
+  segments: { pre: [cycle.start_at, cycle.start_at], launch: [cycle.start_at, cycle.top_at],
+    rise: [cycle.start_at, cycle.top_at], top: [cycle.top_at, cycle.top_at], fall: [cycle.top_at, cycle.low_at] },
+};
+
+function mountDetail() {
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/cycles/1']}>
     <Routes><Route path="/library/cycles/:id" element={<DirectionalCycleDetail />} /></Routes>
   </MemoryRouter></QueryClientProvider>);
+}
+
+it('renders the five phases, legacy narrative and the regenerate action', async () => {
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail, analysis_status: 'failed', analysis_error: '生成失败',
+    legacy_analysis: { summary: '旧版复盘正文' },
+  });
+  mock.onPost('/library/cycles/1/analysis').reply(202);
+  mountDetail();
   await screen.findByRole('heading', { name: 'BICO：涨 116% → 跌 60%，9 天' });
   const table = screen.getByRole('table', { name: '阶段数据' });
   for (const name of Object.values(phases)) expect(within(table).getByRole('rowheader', { name })).toBeTruthy();
   expect(screen.getByText('旧版复盘正文')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   await waitFor(() => expect(mock.history.post).toHaveLength(1));
+});
+
+it.each([false, true])('renders stored story paragraphs (structured: %s)', async structured => {
+  const labels = Object.values(phases);
+  const intro = 'BICO 先涨 116%，再跌 60%。';
+  const paragraphs = structured ? [intro, ...labels.map(label => `${label}：阶段正文。`)] : [intro];
+  mock.onGet('/library/cycles/1').reply(200, { ...detail, analysis_text: paragraphs.join('\n\n') });
+  const { container } = mountDetail();
+  await screen.findByText(intro);
+  const rendered = Array.from(container.querySelectorAll('.cycle-story p'));
+  expect(rendered.map(node => node.textContent)).toEqual(paragraphs);
+  expect(rendered.map(node => node.querySelector('strong')?.textContent).filter(Boolean))
+    .toEqual(structured ? labels.map(label => `${label}：`) : []);
 });
 
 const caseId = '6b56bc33-ca47-4d63-8123-1261d851dab5';

@@ -41,6 +41,14 @@ export function CycleProfile({ cycle }: { cycle: CycleDetail }) {
   </section>;
 }
 
+function StoryParagraphs({ story }: { story: string }) {
+  return story.trim().split(/\r?\n[ \t]*\r?\n\s*/).map((paragraph, index) => {
+    const label = phaseNames.map(phase => `${phases[phase]}：`)
+      .find(prefix => index > 0 && paragraph.startsWith(prefix));
+    return <p key={index}>{label ? <><strong>{label}</strong>{paragraph.slice(label.length)}</> : paragraph}</p>;
+  });
+}
+
 export default function DirectionalCycleDetail() {
   const { id } = useParams();
   const path = `/cycles/${encodeURIComponent(id ?? '')}`;
@@ -75,7 +83,7 @@ export default function DirectionalCycleDetail() {
           {regenerate.isError && <p role="alert">暂时无法提交，请重试。</p>}
           {busy && <p role="status">生成中</p>}
           {cycle.analysis_status === 'failed' && <p role="alert">{cycle.analysis_error || '生成失败，请重试。'}</p>}
-          {cycle.analysis_text ? <p>{cycle.analysis_text}</p> : cycle.legacy_analysis ?
+          {cycle.analysis_text ? <StoryParagraphs story={cycle.analysis_text} /> : cycle.legacy_analysis ?
             <><h3>旧版分析</h3><p>{cycle.legacy_analysis.summary}</p>
               {Object.entries(cycle.legacy_analysis.phases ?? {}).map(([phase, story]) => <p key={phase}>{story}</p>)}</>
             : !busy && cycle.analysis_status !== 'failed' && <p>生成中</p>}

@@ -17,7 +17,7 @@ from backend.api.routes.library_cycles import router
 from backend.features.hourly import HOUR
 from backend.library import cycles_backfill
 from backend.library.cases import MINUTE, feature_columns
-from backend.library.cycle_analysis import run_one
+from backend.library.cycle_analysis import run_pending
 from backend.library.cycle_detector import DAY, detect
 from backend.library.cycle_profiles import segments
 from backend.library.cycles import run
@@ -225,12 +225,24 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
     config = SimpleNamespace(provider="deepseek", model="fixture")
     settings = SimpleNamespace(ai_config=lambda: config, ai_timeout_seconds=1)
 
-    async def failing(*args):
-        raise ValueError("fixture failure")
+    labels = ("蓄势", "起爆", "拉升", "见顶", "下跌")
+    overview = "CYCLE1 从 11 月 5 日到 6 日先涨 50%，再跌约 33%。"
+    sections = [{"phase": label, "text": f"{label}阶段数据。"} for label in labels]
 
-    assert await run_one(db, settings, failing)
-    assert await db.fetchval("SELECT attempts FROM library_cycle_analyses") == 1
-    assert not await run_one(db, settings, failing)
+    async def wrong_phase_count(*args):
+        return {"overview": overview, "phases": sections[:-1]}
+
+    assert await run_pending(db, settings, wrong_phase_count)
+    row = await db.fetchrow("SELECT status, attempts, text FROM library_cycle_analyses")
+    assert dict(row) == {"status": "pending", "attempts": 1, "text": None}
+    assert not await run_pending(db, settings, wrong_phase_count)
+    await db.execute("UPDATE library_cycle_analyses SET next_at=now()")
+
+    async def wrong_phase_order(*args):
+        return {"overview": overview, "phases": sections[::-1]}
+
+    assert await run_pending(db, settings, wrong_phase_order)
+    assert await db.fetchval("SELECT attempts FROM library_cycle_analyses") == 2
     await db.execute("UPDATE library_cycle_analyses SET next_at=now()")
 
     async def fake(model, payload, timeout):
@@ -252,12 +264,12 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         phases = document["phases"]
         assert phases["起爆"]["buy_sell_ratio"] == 2
         assert phases["起爆"]["funding_bps"] == 1
-        return "起爆阶段主动买卖比为2，资金费率为1 bps。"
+        return {"overview": overview, "phases": sections}
 
-    assert await run_one(db, settings, fake)
+    assert await run_pending(db, settings, fake)
     assert (
         await db.fetchval("SELECT prompt_version FROM library_cycle_analyses")
-        == "cycle-v2"
+        == "cycle-v3"
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -275,7 +287,10 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         detail = (await client.get(f"{url}/{cycle_id}")).json()
         assert detail["profile"]["fall"]["long_liq_usd"] == 0
         assert cycle_id == legacy_cycle_id
-        assert detail["analysis_text"].startswith("起爆")
+        expected = "\n\n".join(
+            [overview, *(f"{label}：{label}阶段数据。" for label in labels)]
+        )
+        assert detail["analysis_text"] == expected
         assert detail["legacy_analysis"]["summary"] == "旧版复盘"
         assert detail["hourly"][0]["hour"].startswith("2026-11-03")
         assert any(hour["open"] == 150 for hour in detail["hourly"])
@@ -283,6 +298,64 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         open_id = await db.fetchval("SELECT id FROM library_cycles WHERE status='open'")
         assert (await client.get(f"{url}/{open_id}")).status_code == 404
         assert (await client.post(f"{url}/{open_id}/analysis")).status_code == 404
+
+    await db.execute(
+        """UPDATE library_cycle_analyses
+           SET prompt_version='cycle-v2', status='failed', attempts=3,
+               next_at=now()+interval '1 day', error='旧错误'"""
+    )
+    requeue = (SCRIPTS / "requeue_cycle_stories_v3.sql").read_text()
+    await db.execute(requeue)
+    row = await db.fetchrow(
+        """SELECT status, attempts, text, error, prompt_version, next_at <= now() AS due
+           FROM library_cycle_analyses"""
+    )
+    assert dict(row) == {
+        "status": "pending",
+        "attempts": 0,
+        "text": expected,
+        "error": None,
+        "prompt_version": "cycle-v3",
+        "due": True,
+    }
+    await db.execute("UPDATE library_cycle_analyses SET attempts=1")
+    await db.execute(requeue)
+    assert await db.fetchval("SELECT attempts FROM library_cycle_analyses") == 1
+
+
+async def test_analysis_tick_drains_sequentially_until_time_budget(db):
+    symbols = ("COIN-A", "COIN-B", "COIN-C", "COIN-D")
+    for symbol in symbols:
+        await write_hours(db, symbol, pump() + [bar(31, 100)])
+    await backfill(db, NOW, apply=True)
+    config = SimpleNamespace(provider="deepseek", model="fixture")
+    settings = SimpleNamespace(ai_config=lambda: config, ai_timeout_seconds=1)
+    elapsed = 0
+    generated = []
+
+    async def fake(model, payload, timeout):
+        nonlocal elapsed
+        generated.append(json.loads(payload)["header"]["symbol"])
+        elapsed += 15
+        return {
+            "overview": "周期概述。",
+            "phases": [
+                {"phase": label, "text": "阶段正文。"}
+                for label in ("蓄势", "起爆", "拉升", "见顶", "下跌")
+            ],
+        }
+
+    assert await run_pending(db, settings, fake, clock=lambda: elapsed) == 3
+    assert elapsed == 45 and generated == list(symbols[:3])
+    assert (
+        await db.fetchval(
+            "SELECT count(*) FROM library_cycle_analyses WHERE status='pending'"
+        )
+        == 1
+    )
+    assert await run_pending(db, settings, fake, clock=lambda: elapsed) == 1
+    assert generated == list(symbols)
+    assert await run_pending(db, settings, fake, clock=lambda: elapsed) == 0
 
 
 async def test_hourly_completion_enqueues_once(db):
