@@ -30,12 +30,11 @@ export default function DirectionalCycles() {
     setParams(symbol ? { symbol, page: String(next) } : { page: String(next) });
   }
   return <div className="sg lib-page directional-cycles">
-    <header className="cycle-page-heading">
-      <h1>特征库</h1>
+    <div className="cycle-page-search">
       <input className="sg-button" type="search" aria-label="搜索币种" placeholder="搜索币种"
         value={symbol} maxLength={100}
         onChange={event => setParams(event.target.value ? { symbol: event.target.value } : {}, { replace: true })} />
-    </header>
+    </div>
     {query.isPending && <p role="status">读取周期…</p>}
     {query.isError && <p role="alert">周期暂时无法读取。</p>}
     {query.isSuccess && !rows.length && <p>没有符合条件的周期。</p>}
