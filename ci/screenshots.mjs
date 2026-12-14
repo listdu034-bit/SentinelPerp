@@ -818,6 +818,7 @@ try {
         }
         if (path === '/api/exchanges/okx/bot' && request.method() === 'GET') return reply(botStatus);
         if (path === '/api/exchanges/okx/bot/trades' && request.method() === 'GET') return reply(botHistory);
+        const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
           const row = rows.find(row => row.symbol === rolling[1]);
           const result = row ? {...row,time:url.searchParams.get('start')||row.time} : null;
