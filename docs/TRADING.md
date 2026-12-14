@@ -1,5 +1,7 @@
 # OKX demo automatic trading
 
+The demo bot paused on 2026-12-14 because case consensus, its signal source, retired. The enable endpoint returns HTTP 409 and the account page still shows trade history. The pause also suspends scheduled reconciliation, timed closes, and real-price replay. Existing exchange-side brackets remain in place. Set `LEGACY_LIBRARY_ENABLED=true` to restore the backend bot schedule and enable API. The following sections describe the legacy bot and the current manual trading flow.
+
 Automatic trading starts disabled. Apply `scripts/migrate_trade_bot.sql` and then `scripts/migrate_demo_real_compare.sql` to an existing database before starting the updated API. Fresh installations receive the tables from `scripts/init_db.sql`.
 
 Save an OKX demo API key with read and trade permissions under **设置 › 交易所 › OKX › 模拟盘**. Enable the consensus conditions you want to trade, then confirm **自动交易** in the demo settings. The settings default to 10% of available USDT per order, five open or pending bot trades and a daily loss limit of 3% of account equity.

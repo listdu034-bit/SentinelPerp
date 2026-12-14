@@ -41,7 +41,7 @@ beforeEach(() => {
   mock = new MockAdapter(authHttp);
   mock.onGet(EXCHANGES_ENDPOINT).reply(200, exchangeList(savedKey));
   mock.onGet(`${botPath}/trades`).reply(200, {
-    trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0,
+    paused: true, trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0,
       real: emptyOutcome, signals: emptyOutcome },
   });
   mock.onGet(`${manualPath}/settings`).reply(200, {
@@ -88,6 +88,16 @@ it('renders the demo balance and all three read-only tables', async () => {
   expect(positions.getByText('+2.00%').className).toBe('sg-up');
   expect(within(screen.getByRole('table', { name: '挂单' })).getByText('待成交')).toBeTruthy();
   expect(within(screen.getByRole('table', { name: '近 7 天成交' })).getByText('-0.25 USDT')).toBeTruthy();
+  expect(screen.getByRole('region', { name: '自动交易记录' })).toBeTruthy();
+});
+
+it('shows the paused bot switch alongside demo trade history', async () => {
+  mock.onGet(endpoint).reply(200, account);
+  show();
+  expect(await screen.findByText('已暂停：等待新的信号来源')).toBeTruthy();
+  const toggle = await screen.findByRole('switch', { name: '自动交易' }) as HTMLButtonElement;
+  expect(toggle.disabled).toBe(true);
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('region', { name: '自动交易记录' })).toBeTruthy();
 });
 

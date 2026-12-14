@@ -431,6 +431,15 @@ def test_bot_http_status_update_stop_and_history(api):
     assert status.json()["enabled"] is False
     assert status.json()["open_count"] == 1
     assert status.json()["non_bot_positions"] == []
+    assert status.json()["paused"] is True
+    rejected = client.put(f"{ROOT}/bot", json={"enabled": True})
+    assert rejected.status_code == 409
+    assert rejected.json() == {"detail": "模拟盘机器人已暂停：等待新的信号来源"}
+    assert db.stored is None
+    history = client.get(f"{ROOT}/bot/trades", params={"limit": 5})
+    assert history.status_code == 200
+    assert history.json()["paused"] is True
+    client.app.state.settings.legacy_library_enabled = True
     changed = client.put(
         f"{ROOT}/bot",
         json={"enabled": True, "pct": 0.15, "max_positions": 4, "daily_loss_pct": 0.04},

@@ -77,7 +77,6 @@ const statusTone: Record<Status, string> = {
   rising: 'up', falling: 'warn', back: 'down', ended: 'neutral',
 };
 const dayChoices: Days[] = [7, 30, 60];
-const windowCopy = '从起涨前 12 小时开始；回到起点后再加 12 小时结束（不超过最新已定稿分钟，最长 14 天）。在下一页还能改。';
 
 const closes = (spark: [string, number][]) => spark.filter((point): point is [string, number] => Number.isFinite(point?.[1]));
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
@@ -94,15 +93,9 @@ const remainingDays = (expires: string, now = Date.now()) => {
   const end = Date.parse(expires);
   return Number.isFinite(end) ? Math.ceil((end - now) / DAY_MS) : null;
 };
-const isExpired = (expires: string, now = Date.now()) => {
-  const end = Date.parse(expires);
-  return Number.isFinite(end) && now >= end;
-};
-const libraryHref = (event: Mover) => '/library/cases/new?' + new URLSearchParams({
-  symbol: event.symbol,
-  start: event.window_start,
-  end: event.window_end,
-  mover: String(event.id),
+const libraryHref = (event: Mover) => '/library?' + new URLSearchParams({
+  symbol: event.symbol.split('-')[0],
+  direction: 'up',
 });
 const nearestIndex = (points: [string, number][], time: string) => {
   const target = Date.parse(time);
@@ -131,13 +124,9 @@ function Remain({ event }: { event: Mover }) {
   return <span className={days !== null && days <= 7 ? 'mv-remain is-warn' : 'mv-remain'}>{text}</span>;
 }
 
-function SaveControl({ event, primary = false }: { event: Mover; primary?: boolean }) {
-  if (event.case_id) return <span className="mv-saved">已入库</span>;
-  const past = isExpired(event.data_expires_at);
-  const label = past ? '数据已过期' : '加入特征库';
+function CycleLink({ event, primary = false }: { event: Mover; primary?: boolean }) {
   const className = primary ? 'sg-button mv-primary' : 'sg-button';
-  if (past || !event.saveable) return <button type="button" className={className} disabled onClick={stop}>{label}</button>;
-  return <Link className={className} to={libraryHref(event)} onClick={stop}>{label}</Link>;
+  return <Link className={className} to={libraryHref(event)} onClick={stop}>查看周期</Link>;
 }
 
 function Sparkline({ event, width = 150 }: { event: Mover; width?: number }) {
@@ -229,10 +218,7 @@ function Detail({ event }: { event: Mover }) {
         <dt>数据剩余</dt><dd><Remain event={event} /></dd>
       </dl>
       <div className="mv-window">
-        <span>加入特征库时带入</span>
-        <b className="sg-number">{localMinute(event.window_start)} → {localMinute(event.window_end)}</b>
-        <p>{windowCopy}</p>
-        <SaveControl event={event} primary />
+        <CycleLink event={event} primary />
         {event.last_at && <Link className="mv-analysis" to={analysisURL(event.symbol, event.last_at)}>在特征分析里打开</Link>}
       </div>
     </aside>
@@ -264,7 +250,7 @@ function EventTable({ events, selectedId, onSelect }: { events: Mover[]; selecte
     { id: 'giveback', header: '回吐', cell: ({ row }) => share(row.original.giveback) },
     { id: 'spark', header: '走势（起涨前 12 时 → 现在）', cell: ({ row }) => <Sparkline event={row.original} /> },
     { id: 'remain', header: '数据剩余', cell: ({ row }) => <Remain event={row.original} /> },
-    { id: 'action', header: () => <span className="mv-sr">操作</span>, cell: ({ row }) => <SaveControl event={row.original} /> },
+    { id: 'action', header: () => <span className="mv-sr">操作</span>, cell: ({ row }) => <CycleLink event={row.original} /> },
   ], []);
   const table = useReactTable({ data: events, columns, getCoreRowModel: getCoreRowModel(), autoResetPageIndex: false });
   const numeric = new Set(['rise', 'hours', 'drawdown', 'giveback', 'remain', 'action']);
@@ -279,7 +265,7 @@ function Cards({ events, selectedId, onSelect }: { events: Mover[]; selectedId: 
     <div className="mv-card-name"><ContractName symbol={event.symbol} /><div className="mv-card-meta"><StatusMark status={event.status} /><span>{localMinute(event.low_at)}</span></div></div>
     <div className="mv-card-values"><span className="mv-rise">{percent(event.rise)}</span><small>回吐 {share(event.giveback)} · {(remainingDays(event.data_expires_at) ?? 1) > 0 ? <>剩 <Remain event={event} /></> : <Remain event={event} />}</small></div>
     <Sparkline event={event} width={200} />
-    <SaveControl event={event} />
+    <CycleLink event={event} />
   </li>)}</ol>;
 }
 

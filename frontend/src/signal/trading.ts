@@ -5,6 +5,7 @@ import { exchangePath, type ExchangePosition } from './exchanges';
 export const botPath = `${exchangePath('okx')}/bot`;
 export const botParams = { env: 'demo' };
 export const botQuery = ['okx-demo-bot'] as const;
+export const botPausedMessage = '已暂停：等待新的信号来源';
 export const tradesQuery = ['okx-demo-trades'] as const;
 
 export interface BotSettings {
@@ -15,6 +16,7 @@ export interface BotSettings {
 }
 
 export interface BotStatus extends BotSettings {
+  paused: boolean;
   stopped_reason: 'manual' | 'daily_stop' | null;
   last_run: string | null;
   open_count: number;
@@ -62,6 +64,7 @@ export interface OutcomeSummary {
 }
 
 export interface BotHistory {
+  paused: boolean;
   trades: BotTrade[];
   summary: {
     n: number;

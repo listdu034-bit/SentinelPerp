@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useSearchParams } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import MockAdapter from 'axios-mock-adapter';
 import { m2Http } from '../m2';
 import type { ConsensusSignal, ConsensusSignalsResponse } from '../signal/consensusSignals';
 import { actualChip, liveText, summaryText, thresholdText } from '../signal/consensusSignals';
-import Opportunities from './Opportunities';
+import { PriceChart } from './Opportunities';
+import ConsensusSignals from './ConsensusSignals';
 
 const fixture = vi.hoisted(() => ({ width: 1200 }));
 vi.mock('../signal/layout', () => ({
@@ -47,6 +48,22 @@ function body(changes: Partial<ConsensusSignalsResponse> = {}): ConsensusSignals
   };
 }
 
+function LegacyView() {
+  const [params, setParams] = useSearchParams();
+  function change(patch: Record<string, string | null>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  }
+  return <ConsensusSignals tier={fixture.width < 800 ? 'phone' : 'desktop'}
+    hourParam={params.get('hour')} signalParam={params.get('signal')} Chart={PriceChart}
+    onKind={kind => change({ kind })} onHour={hour => change({ hour, signal: null })}
+    onSignal={signal => change({ signal })} />;
+}
+
 function Probe() {
   const location = useLocation();
   return <div data-testid="url">{location.pathname}{location.search}</div>;
@@ -66,7 +83,7 @@ function mount(data: ConsensusSignalsResponse, entry = '/opportunities?kind=cons
     ],
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Opportunities /><Probe /></MemoryRouter></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><LegacyView /><Probe /></MemoryRouter></QueryClientProvider>);
 }
 
 it('formats the actual value next to the threshold', () => {
@@ -156,7 +173,6 @@ it('says when nothing fired', async () => {
 it('steps hours with the endpoint neighbours and keeps the tab in the url', async () => {
   mount(body());
   await screen.findByRole('region', { name: '共识信号' });
-  expect(screen.getByRole('radio', { name: '共识信号' }).getAttribute('aria-checked')).toBe('true');
   expect((screen.getByRole('button', { name: '下一小时' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '上一小时' }));
   await waitFor(() => expect(screen.getByTestId('url').textContent).toContain('hour=2026-12-07T13%3A00%3A00Z'));

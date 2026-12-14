@@ -1,5 +1,7 @@
 # Consensus conditions
 
+Retired on 2026-12-14. The opportunity tab, automatic extraction and backtests, startup recovery, and hourly scans are paused. Read APIs and historical data remain available until the step 3b backup and cleanup. Set `LEGACY_LIBRARY_ENABLED=true` to restore the backend schedule and scans. The sections below document the legacy behavior.
+
 ## Extraction
 
 In `consensus-v6`, the long anchor is the first hourly close after the

@@ -13,7 +13,7 @@ import {
   envLabel, exchangeAccountQuery, exchangePath, useExchangeContracts, useExchanges,
   type ExchangeAccount, type ExchangeFill, type ExchangeOrder, type ExchangePosition,
 } from '../signal/exchanges';
-import { signedAmount, useBotHistory, type BotTrade, type OutcomeSummary, type TradeOutcome } from '../signal/trading';
+import { botPausedMessage, signedAmount, useBotHistory, type BotTrade, type OutcomeSummary, type TradeOutcome } from '../signal/trading';
 import '../signal/signal.css';
 import '../signal/account.css';
 
@@ -160,6 +160,10 @@ function DemoTradeHistory({ cards }: { cards: boolean }) {
   return <div className="account-trades">
     <AccountRows title="自动交易记录" empty="暂无自动交易记录"
       rows={trades.filter(trade => trade.status !== 'skipped')} columns={tradeColumns} cards={cards}>
+      {data.paused && <div className="account-trade-stats">
+        <p>{botPausedMessage}</p>
+        <button type="button" className="sg-button" role="switch" aria-label="自动交易" aria-checked={false} disabled>已暂停</button>
+      </div>}
       <div className="account-trade-comparison">
         <dl className="account-trade-stats">
           <div><dt>模拟盘</dt><dd>{summary.n} 笔</dd></div>

@@ -4,6 +4,7 @@ import json
 from collections import defaultdict
 from statistics import median
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
@@ -238,6 +239,16 @@ async def cycle_summary(
     )
     cache(response)
     return {"cycles": len(rows), "segments": summarize(rows)}
+
+
+@router.get("/by-case/{case_id}")
+async def cycle_by_case(case_id: UUID, db: DB):
+    cycle_id = await db.fetchval(
+        "SELECT cycle_id FROM library_cycle_legacy_cases WHERE case_id=$1", case_id
+    )
+    if cycle_id is None:
+        raise HTTPException(404, "Cycle not found")
+    return {"id": cycle_id}
 
 
 @router.get("/{cycle_id}")

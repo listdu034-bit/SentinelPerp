@@ -49,6 +49,7 @@ async def test_okx_failure_leaves_hourly_scoring_committed(monkeypatch, caplog):
     run_id = UUID(int=123)
     phases = []
     runtime = runtime_module.M2Runtime.__new__(runtime_module.M2Runtime)
+    runtime.settings = SimpleNamespace(legacy_library_enabled=True)
     runtime.stopping = False
     runtime.running = set()
     db = object()

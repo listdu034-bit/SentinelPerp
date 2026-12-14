@@ -2,6 +2,10 @@
 
 周期特征库从 `feature_hourly` 自动提取上涨和下跌周期。API 的 M2 调度器在每小时第 16 分运行 `backend/library/cycles.py`。检测器按时序读取实际存在的小时，基线为过去 30×24 小时至少 600 个有效收盘价的均值。
 
+## 旧案例链接
+
+自 2026-12-14 起，`/library/cases`、`/library/cases/new` 和 `/library/new` 跳转至 `/library`。旧案例详情链接 `/library/cases/:id` 和 `/library/:uuid` 通过 `GET /api/library/cycles/by-case/{case_id}` 查找已关联的周期。接口返回 `{"id": <周期 ID>}` 时打开周期详情，返回 404 时打开周期列表。异动页的「查看周期」按币种筛选上涨周期。
+
 ## 双向规则
 
 | 方向 | 触发条件（由未达到跨至达到任一阈值） | 起点与极值 |

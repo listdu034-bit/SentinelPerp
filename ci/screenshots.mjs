@@ -46,7 +46,7 @@ const okxAccount = {
 };
 const emptyOkxSlot = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
 const botStatus = {
-  enabled: true, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
+  paused: true, enabled: true, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
   stopped_reason: null, last_run: profile.now, open_count: 1, today_pnl: 67.50,
   non_bot_positions: [okxAccount.positions[0]],
 };
@@ -56,6 +56,7 @@ const botTrade = {
   pnl_usdt: null, return_pct: null, ev: 0.026, tp_rate: 0.44, skip_reason: null, error: null,
 };
 const botHistory = {
+  paused: true,
   summary: { n: 3, win_rate: 1 / 3, avg_return: -0.015, total_pnl: -45, tp: 1, sl: 1, time: 1,
     real: { n: 2, tp: 0, sl: 1, time: 1, avg_ret: -0.0195 },
     signals: { n: 3, tp: 1, sl: 1, time: 1, avg_ret: 0.02 } },
@@ -719,6 +720,25 @@ try {
           const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
           return reply(source.filter(row => !collectionModes.reference_symbols.includes(row.symbol)));
         }
+        if (path === '/api/movers') return reply([{
+          id: 1, symbol: 'BLUR-USDT-SWAP', status: 'falling',
+          opened_at: libraryTime(200), low_at: libraryPoints.bottom_at, low_price: .113,
+          peak_at: libraryPoints.top_at, rise: 1.16, hours_to_peak: 34,
+          drawdown_now: .21, giveback: .45, back_at: null, last_at: libraryEnd,
+          case_id: libraryCases[0].id, spark: [[libraryPoints.bottom_at, .113], [libraryPoints.top_at, .24495], [libraryEnd, .14345]],
+          window_start: libraryTime(0), window_end: libraryEnd,
+          data_expires_at: new Date(accountTime + 12 * 86400000).toISOString(), saveable: false,
+        }]);
+        if (path === '/api/movers/summary') return reply({
+          days: 30, count: 1, per_day_mean: 1 / 30, per_day_median: 0, per_day_max: 1,
+          median_rise: 1.16, median_hours_to_peak: 34, peak_within_60h: 1,
+          ended: 0, giveback_half: 0, ended_back: 0,
+        });
+        if (path.startsWith('/api/library/cycles/by-case/')) {
+          return path.endsWith(`/${libraryCases[0].id}`)
+            ? reply({ id: 1 })
+            : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
+        }
         if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: 113 });
         if (path === '/api/library/cycles/summary') return reply(directionalSummary);
         if (path === '/api/library/cycles/1') return reply(directionalDetail);
@@ -1252,86 +1272,31 @@ try {
           await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'directional-cycles', width, scenario, screenshot });
         }
-        const scenarios = [
-          ['empty', '/library/cases', '.lib-empty'],
-          ['list', '/library/cases', width === 390 ? '.lib-card' : '.lib-table tbody tr'],
-          ['new', `/library/new?symbol=${librarySymbol}&end=${encodeURIComponent(libraryEnd)}`],
-          ['detail', `/library/${libraryCases[0].id}`],
-        ];
-        for (const [scenario, path, ready] of scenarios) {
-          evidence.stage = `library-${scenario}`;
+        evidence.stage = 'library-redirects';
+        for (const [path, target] of [
+          ['/library/cases', '/library'],
+          ['/library/cases/new', '/library'],
+          ['/library/new?symbol=BLUR', '/library'],
+          [`/library/cases/${libraryCases[0].id}`, '/library/cycles/1'],
+          [`/library/${libraryCases[0].id}`, '/library/cycles/1'],
+          [`/library/${libraryCases[1].id}`, '/library'],
+        ]) {
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
-          if (ready) await page.locator(ready).first().waitFor();
-          await paint(page);
-          if (!ready) await waitForLibraryChart(page, scenario, width);
-          if (scenario === 'list' && await page.locator(ready).count() !== 3) throw new Error('Expected three library cases');
-          if (scenario === 'list') {
-            const crowded = await page.evaluate(() => [...document.querySelectorAll('.lib-table th, .lib-table td')]
-              .filter(cell => cell.scrollWidth > cell.clientWidth + 1)
-              .map(cell => (cell.textContent || '').replace(/\s+/g, ' ').trim()));
-            if (crowded.length) throw new Error(`Library list cell overflow: ${crowded.join(' | ')}`);
-          }
-          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Library horizontal overflow');
-          const screenshot = `${screenshotDir}/library-${scenario}-${width}.png`;
-          await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-          manifest.push({ page: 'library', width, scenario, screenshot });
+          await page.waitForURL(origin + target);
         }
-        evidence.stage = 'library-consensus';
-        await page.goto(origin + '/library/cases?tab=consensus', { waitUntil: 'domcontentloaded' });
-        await page.locator('.cc-card').nth(3).waitFor();
+        const tabs = page.getByRole('navigation', { name: '特征库视图' });
+        await tabs.getByRole('link', { name: '周期' }).waitFor();
+        if (await tabs.getByRole('link').count() !== 2) throw new Error('Expected two library tabs');
+
+        evidence.stage = 'movers';
+        await page.goto(origin + '/movers', { waitUntil: 'domcontentloaded' });
+        const cycleLink = page.getByRole('region', { name: '异动详情' }).getByRole('link', { name: '查看周期' });
+        await cycleLink.waitFor();
+        if (await cycleLink.getAttribute('href') !== '/library?symbol=BLUR&direction=up') throw new Error('Incorrect mover cycle link');
         await paint(page);
-        if (await page.locator('.cc-card').count() !== 4) throw new Error('Expected four consensus cards');
-        for (const verdict of ['可交易', '优势不显著', '前后不一致']) {
-          if (await page.locator('.cc-card').filter({ hasText: verdict }).count() < 1) throw new Error(`Missing verdict ${verdict}`);
-        }
-        if (await page.getByText('前后两段结论不一致', { exact: true }).count() !== 1) throw new Error('Missing unstable line');
-        if (await page.getByText('手写示例').count()) throw new Error('Info strip should use the task copy');
-        await page.getByText('新增 5 个案例后会在每天 10:40（北京时间）自动重新提取', { exact: true }).waitFor();
-        const agreement = page.locator('.cc-agreement');
-        await agreement.getByText('案例共识一览', { exact: true }).click();
-        await agreement.locator('section').nth(6).waitFor();
-        if (await agreement.locator('section').count() !== 7) throw new Error('Expected all seven agreement stages');
-        const emptyStages = agreement.getByText('没有明显共识', { exact: true });
-        if (await emptyStages.count() !== 1 || !await emptyStages.isVisible()) throw new Error('Expected one visible empty agreement stage');
-        await agreement.getByText('持仓 6h · 偏高 · 80% 案例', { exact: true }).waitFor();
-        if (width === 1440) {
-          const rows = await agreement.locator('.cc-stages > section').evaluateAll(nodes =>
-            new Set(nodes.map(node => node.getBoundingClientRect().top)).size);
-          if (rows !== 1) throw new Error('Desktop consensus stages should fit in one row');
-        }
-        await page.getByRole('heading', { name: /^启动·找做多/ }).waitFor();
-        await page.getByText('持仓 6h 全市场前 10%', { exact: true }).waitFor();
-        const candidate = page.getByRole('article', { name: '价仓同升' });
-        await candidate.locator('.cc-support').filter({ hasText: '共识 65 / 88 个案例（74%）' }).waitFor();
-        await candidate.getByText('过滤后保留 41% 的触发，覆盖 38 / 88 个案例', { exact: true }).waitFor();
-        await page.getByRole('article', { name: '放量启动' })
-          .getByText('没有找到能区分真假启动的条件', { exact: true }).waitFor();
-        await page.getByText('检验段已用 3 次').waitFor();
-        await candidate.getByText('更多检验', { exact: true }).click();
-        await candidate.getByRole('table', { name: '每周检验' }).waitFor();
-        await candidate.getByText('统计模型对照', { exact: true }).waitFor();
-        for (const label of ['提取段', '检验段']) {
-          if (await page.locator('.cc-split-stats').getByText(label, { exact: true }).count() !== 4) {
-            throw new Error(`Missing ${label} score segments`);
-          }
-        }
-        await page.getByText('3 个案例缺少数据', { exact: true }).waitFor();
-        await paint(page);
-        if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate library heading');
-        if (width === 390) await page.locator('.lib-page.cc-narrow').waitFor();
-        else if (await page.locator('.lib-page.cc-narrow').count()) throw new Error('Desktop consensus should not use the phone layout');
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus horizontal overflow');
-        if (width === 390) {
-          const short = await page.locator('.cc-switch, .cc-extract').evaluateAll(nodes => nodes.some(node => parseFloat(getComputedStyle(node).minHeight) < 44));
-          if (short || await page.locator('.cc-switch').count() !== 4) throw new Error('Phone consensus controls are under 44px');
-        }
-        if (width === 1440) {
-          const height = await page.locator('.cc-extract').evaluate(node => parseFloat(getComputedStyle(node).minHeight));
-          if (height !== 34) throw new Error(`Desktop extract min-height ${height}`);
-        }
-        const consensusShot = `${screenshotDir}/library-consensus-${width}.png`;
-        await page.screenshot({ path: consensusShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'library', width, scenario: 'consensus', screenshot: consensusShot });
+        const moversShot = `${screenshotDir}/movers-${width}.png`;
+        await page.screenshot({ path: moversShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'movers', width, scenario: 'cycles-link', screenshot: moversShot });
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));
@@ -1493,50 +1458,11 @@ try {
           }
         }
 
-        evidence.stage = 'opportunities-consensus';
+        evidence.stage = 'opportunities-legacy-tab';
         await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
-        await page.getByText('已启用 2 / 4 条条件', { exact: false }).waitFor();
-        await page.locator('.cs-side').filter({ hasText: /^启动·找做多$/ }).first().waitFor();
-        await page.getByText('持仓 6h 前 4%（全市场前 10%）', { exact: true }).first().waitFor();
-        await page.getByText('未启用条件的触发（1）', { exact: true }).click();
-        await paint(page);
-        if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate consensus signals heading');
-        if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on consensus signals');
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus signals horizontal overflow');
-        if (await page.getByText('未启用条件的触发（1）').count() !== 1) throw new Error('Disabled consensus section missing');
-        if (await page.getByText('回补', { exact: true }).count() < 1) throw new Error('Backfill tag missing');
-        if (await page.getByText('新', { exact: true }).count() < 1) throw new Error('New episode badge missing');
-        if (await page.getByText('5 小时', { exact: true }).count() < 1) throw new Error('Five hour streak missing');
-        if (await page.getByText('止损 −5.3%', { exact: true }).count() < 1) throw new Error('Filled trade missing');
-        if (width === 390) {
-          if (await page.locator('.cs-table').count() !== 0) throw new Error('Phone consensus signals should use cards');
-          if (await page.locator('.cs-cards:not(.is-muted) .cs-card').count() !== 4) throw new Error('Phone consensus signals should show four enabled cards');
-          const four = page.locator('.cs-cards:not(.is-muted) .cs-card').filter({ hasText: /FOUR/ });
-          if (await four.locator('.op-chip').count() !== 4) throw new Error('FOUR consensus card should show four chips');
-          const clipped = await four.evaluate(card => {
-            const box = card.getBoundingClientRect();
-            return [...card.querySelectorAll('.op-chip')].some(chip => {
-              const rect = chip.getBoundingClientRect();
-              const row = chip.parentElement.getBoundingClientRect();
-              const inside = (outer, eps) => rect.left >= outer.left - eps && rect.right <= outer.right + eps && rect.top >= outer.top - eps && rect.bottom <= outer.bottom + eps;
-              return rect.width === 0 || rect.height === 0 || !inside(box, 0.5) || !inside(row, 0.5);
-            });
-          });
-          if (clipped) throw new Error('FOUR consensus card chips are clipped');
-          const short = await page.locator('.op-segment button, .op-step button, .cs-card-head').evaluateAll(nodes => nodes.some(node => node.getBoundingClientRect().height < 44));
-          if (short) throw new Error('Phone consensus signal controls are under 44px');
-        } else if (await page.locator('.cs-table').count() < 1) throw new Error('Desktop consensus signals should show the table');
-        if (width === 390) await page.locator('.cs-cards:not(.is-muted) .cs-card-head').first().click();
-        if (width === 390 || width === 1440) {
-          const chart = page.getByRole('img', { name: /标准交易 48 小时/ });
-          await chart.locator('[data-part="future"]').waitFor();
-          await chart.getByText('止盈 +10%', { exact: true }).waitFor();
-        }
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Consensus detail horizontal overflow');
-        const signalShot = `${screenshotDir}/opportunities-consensus-${width}.png`;
-        await page.screenshot({ path: signalShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'opportunities', width, scenario: 'consensus', screenshot: signalShot });
+        const models = page.getByRole('radiogroup', { name: '模型' });
+        await models.getByRole('radio', { name: '上涨', checked: true }).waitFor();
+        if (await models.getByRole('radio').count() !== 4) throw new Error('Expected four opportunity tabs');
         if (width === 1440) {
           await page.clock.setFixedTime(new Date(profile.now));
           evidence.stage = 'opportunities-move';
@@ -1563,6 +1489,8 @@ try {
         await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
         await page.getByText('24,872.36', { exact: true }).waitFor();
         await page.getByText('持仓中', { exact: true }).waitFor();
+        await page.getByText('已暂停：等待新的信号来源', { exact: true }).waitFor();
+        if (!await page.getByRole('switch', { name: '自动交易' }).isDisabled()) throw new Error('Demo bot switch must be disabled');
         await page.getByText('模拟盘价格异常', { exact: true }).waitFor();
         await page.getByText('止损 −5.3%', { exact: true }).waitFor();
         await page.getByText('全部信号·真实行情', { exact: true }).waitFor();
@@ -1642,7 +1570,7 @@ try {
       if (width === 1440 || width === 390) {
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
         await exchanges.getByRole('region', { name: 'OKX' }).getByText(/未绑定 IP/).waitFor();
-        await exchanges.getByRole('switch', { name: '自动交易', checked: true }).waitFor();
+        await exchanges.getByRole('switch', { name: '自动交易', checked: false }).waitFor();
         const liveSlot = exchanges.getByRole('region', { name: '实盘' });
         await liveSlot.getByText('••••8d3b', { exact: true }).waitFor();
         await liveSlot.getByText('交易权限仅用于你确认的手动操作', { exact: true }).waitFor();

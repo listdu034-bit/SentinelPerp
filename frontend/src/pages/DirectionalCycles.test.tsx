@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -164,14 +164,20 @@ it('groups equally strong adjacent segments and lists differing segments in one 
   expect(usd(100000000)).toBe('$1亿');
 });
 
+const caseId = '6b56bc33-ca47-4d63-8123-1261d851dab5';
 it.each([
-  ['/library/new?symbol=BLUR#top', '/library/cases/new?symbol=BLUR#top'],
-  ['/library/6b56bc33-ca47-4d63-8123-1261d851dab5', '/library/cases/6b56bc33-ca47-4d63-8123-1261d851dab5'],
-])('redirects %s to %s', (old, next) => {
-  render(<MemoryRouter initialEntries={[old]}><Routes>
-    <Route path="/library/new" element={<LegacyCaseRedirect />} />
-    <Route path="/library/:id" element={<LegacyCaseRedirect />} />
-    <Route path="/library/cases/:id" element={<Location />} />
-  </Routes></MemoryRouter>);
-  expect(screen.getByLabelText('位置').textContent).toBe(next);
+  [`/library/cases/${caseId}`, 200, '/library/cycles/1'],
+  [`/library/${caseId}`, 200, '/library/cycles/1'],
+  [`/library/${caseId}`, 404, '/library'],
+])('redirects %s with lookup status %i to %s', async (old, status, next) => {
+  mock.onGet(`/library/cycles/by-case/${caseId}`).reply(status, status === 200 ? { id: 1 } : {});
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[old]}>
+    <Routes>
+      <Route path="/library/:id" element={<LegacyCaseRedirect />} />
+      <Route path="/library/cases/:id" element={<LegacyCaseRedirect />} />
+      <Route path="/library/cycles/:id" element={<Location />} />
+      <Route path="/library" element={<Location />} />
+    </Routes>
+  </MemoryRouter></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByLabelText('位置').textContent).toBe(next));
 });

@@ -357,6 +357,7 @@ async def bot_status(
         reason = None
     return {
         **(dict(stored) if stored else BotSettings().model_dump()),
+        "paused": not request.app.state.settings.legacy_library_enabled,
         "stopped_reason": reason,
         "last_run": stored["last_run"] if stored else None,
         "open_count": sum(trade["status"] == "open" for trade in active),
@@ -366,7 +367,13 @@ async def bot_status(
 
 
 @router.put("/{exchange}/bot")
-async def save_bot_settings(adapter: BotConnection, db: DB, settings: BotSettings):
+async def save_bot_settings(
+    adapter: BotConnection, db: DB, settings: BotSettings, request: Request
+):
+    if settings.enabled and not request.app.state.settings.legacy_library_enabled:
+        return JSONResponse(
+            {"detail": "模拟盘机器人已暂停：等待新的信号来源"}, status_code=409
+        )
     async with db.transaction():
         await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LOCK)
         row = await db.fetchrow(
@@ -406,9 +413,15 @@ async def stop_bot(adapter: BotConnection, db: DB):
 
 @router.get("/{exchange}/bot/trades")
 async def bot_trades(
-    adapter: BotConnection, db: DB, limit: Annotated[int, Query(ge=1, le=500)] = 100
+    adapter: BotConnection,
+    db: DB,
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ):
-    return await read_bot_trades(db, limit)
+    return {
+        **await read_bot_trades(db, limit),
+        "paused": not request.app.state.settings.legacy_library_enabled,
+    }
 
 
 BOT_SIGNAL_JOIN = """LEFT JOIN consensus_signals s
