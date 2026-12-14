@@ -33,7 +33,7 @@ VALUES ({", ".join(f"${i}" for i in range(1, len(COLUMNS) + 1))})
 """
 
 
-def derive_cycles(symbol, rows):
+def derive_cycles(symbol, rows, *, step=DAY):
     by_bar = {row["bar_open"]: row for row in rows}
     cycles = {}
     for row in rows:
@@ -49,7 +49,7 @@ def derive_cycles(symbol, rows):
         peak_bar, peak_close = last["peak_bar"], last["peak_close"]
         pullback = next((row for row in members if row["phase"] == "pullback"), None)
         decline = next((row for row in members if row["phase"] == "decline"), None)
-        end = by_bar.get(last["bar_open"] + DAY)
+        end = by_bar.get(last["bar_open"] + step)
         # A missing candle cannot establish how the cycle ended.
         end_bar = end["bar_open"] if end and end["close"] is not None else None
         end_reason = (
@@ -62,7 +62,7 @@ def derive_cycles(symbol, rows):
             peak_bar,
             peak_close,
             peak_close / base,
-            (peak_bar - launch).days,
+            (peak_bar - launch) // step,
             pullback["bar_open"] if pullback else None,
             decline["bar_open"] if decline else None,
             min(row["drawdown"] for row in members),

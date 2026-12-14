@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { PhaseChip } from './PhaseView';
+import { PhaseChip, PhaseStripCells } from './PhaseView';
 import { phaseHistoryNote, phaseLabels, phaseLine, type PhaseRow } from './phase';
 
 afterEach(cleanup);
@@ -24,9 +24,9 @@ const rally = {
 const decline = { drawdown: -.53, days_since_peak: 1, oi_vs_peak: -.4, ls: .35, tp: 1.22 };
 
 it.each([
-  ['range', range, '未起爆 · 散户 1.9 · 大户 0.66 · 资金费 14 天 −0.5%'],
-  ['launch', { ...rally, doubled: false }, '起爆第 3 天 · 价格 2.1× 基准 · 成交 26× · OI 比起爆前 +93% · 散户 1.9→0.6 · 大户 0.7→1.4 · 资金费 −0.05%/天'],
-  ['rally', rally, '起爆第 3 天 · 价格 2.1× 基准 · 成交 26× · OI 比起爆前 +93% · 散户 1.9→0.6 · 大户 0.7→1.4 · 资金费 −0.05%/天 · 已翻倍'],
+  ['range', range, '未起爆 · 散户 1.9 · 大户 0.66 · 资金费 14 天均（每期） −0.5%'],
+  ['launch', { ...rally, doubled: false }, '起爆第 3 天 · 价格 2.1× 基准 · 成交 26× · OI 比起爆前 +93% · 散户 1.9→0.6 · 大户 0.7→1.4 · 每期资金费 −0.05%'],
+  ['rally', rally, '起爆第 3 天 · 价格 2.1× 基准 · 成交 26× · OI 比起爆前 +93% · 散户 1.9→0.6 · 大户 0.7→1.4 · 每期资金费 −0.05% · 已翻倍'],
   ['pullback', decline, '离最高点 −53% · 最高点 1 天前 · OI 比最高点 −40% · 散户 0.35 · 大户 1.22'],
   ['decline', decline, '离最高点 −53% · 最高点 1 天前 · OI 比最高点 −40% · 散户 0.35 · 大户 1.22'],
   [null, {}, '数据不足'],
@@ -47,6 +47,22 @@ it('shows the intraday close and keeps the confirmed phase as secondary text', (
   render(<PhaseChip value={row} />);
   expect(screen.getByText('跌回原价').getAttribute('data-phase')).toBe('ended');
   expect(screen.getByText('盘中').className).toBe('phase-intraday');
-  expect(screen.getByText('昨日收盘：拉升中')).toBeTruthy();
-  expect(phaseLine(row)).toBe('盘中：离最高点 −57% · 已跌回起爆前价格 · 昨日收盘：拉升中');
+  expect(screen.getByText('最近小时收盘：拉升中')).toBeTruthy();
+  expect(phaseLine(row)).toBe('盘中：离最高点 −57% · 已跌回起爆前价格 · 最近小时收盘：拉升中');
+});
+
+it('uses the last Beijing hour for history and shows live only in today’s cell', () => {
+  const day = Date.parse('2026-12-12T16:00:00Z');
+  const today = Date.parse('2026-12-13T16:00:00Z');
+  const last: PhaseRow = {
+    ...base, bar_open: '2026-12-13T15:00:00Z', phase: 'rally',
+    live: { phase: 'ended', price: .9, drawdown: -.57, x: .9, changed: true, at: '2026-12-13T16:03:00Z' },
+  };
+  const first: PhaseRow = { ...base, phase: 'range' };
+  render(<PhaseStripCells rows={[last, first]} start={day} end={today} today={today} />);
+  const [historical, current] = screen.getAllByRole('listitem');
+  expect(historical.dataset.phase).toBe('rally');
+  expect(historical.title).not.toContain('已跌回起爆前价格');
+  expect(current.dataset.phase).toBe('ended');
+  expect(current.title).toContain('已跌回起爆前价格');
 });

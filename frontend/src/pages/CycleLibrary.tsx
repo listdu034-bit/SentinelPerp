@@ -3,14 +3,15 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { m2Http } from '../m2';
 import { contractBase } from '../signal/opportunities';
-import { dayMs, PhaseLegend, PhaseStripCells } from '../signal/PhaseView';
-import { flow, livePhaseLabels, phaseDay, phaseNumber, phasePercent, segment, type LivePhase, type PhaseRow } from '../signal/phase';
+import { beijingDayStart, dayMs, hourMs, PhaseLegend, PhaseStripCells } from '../signal/PhaseView';
+import { flow, livePhaseLabels, periodFunding, phaseDuration, phaseTime, phaseNumber, phasePercent, segment, type LivePhase, type PhaseRow } from '../signal/phase';
 
 interface Cycle {
   symbol: string;
   launch_bar: string;
   peak_x: number;
   days_to_peak: number;
+  hours_to_peak?: number | null;
   max_drawdown: number;
   end_bar: string | null;
   end_reason: 'base' | 'time' | null;
@@ -18,6 +19,7 @@ interface Cycle {
   live?: LivePhase | null;
   doubled: boolean;
   days: number;
+  hours?: number | null;
   l_vol_x: number | null;
   l_oi_vs_launch: number | null;
   l_ls: number | null;
@@ -29,6 +31,7 @@ interface Cycle {
   p_oi_vs_launch: number | null;
   p_ls: number | null;
   p_tp: number | null;
+  p_fund_1d: number | null;
   d_drawdown: number | null;
   d_oi_vs_peak: number | null;
   d_ls: number | null;
@@ -50,8 +53,10 @@ const filters = {
   全部: {}, 进行中: { status: 'open' }, 已结束: { status: 'closed' }, 只看翻倍: { doubled: true },
 } as const;
 const filterNames = Object.keys(filters) as (keyof typeof filters)[];
-const columns = ['币', '起爆日', '最高', '几天见顶', '最大回撤', '状态', '阶段走势'];
-const peakTiming = (days: number) => days === 0 ? '当天见顶' : `${days} 天见顶`;
+const columns = ['币', '起爆时间', '最高', '见顶用时', '最大回撤', '状态', '阶段走势'];
+const peakTiming = (hours: number | null | undefined, days: number | null) =>
+  hours === 0 ? '起爆小时见顶' : hours == null && days === 0 ? '当天见顶' :
+    `${phaseDuration(hours, days)}见顶`;
 
 function CycleStrip({ cycle }: { cycle: Cycle }) {
   const { symbol } = cycle;
@@ -69,7 +74,7 @@ function CycleStrip({ cycle }: { cycle: Cycle }) {
   const launch = Date.parse(cycle.launch_bar);
   const lastCycleBar = cycle.end_bar
     ? Date.parse(cycle.end_bar) + 10 * dayMs
-    : launch + (cycle.days - 1) * dayMs;
+    : launch + (cycle.hours == null ? (cycle.days - 1) * dayMs : (cycle.hours - 1) * hourMs);
   const start = Math.max(launch - 30 * dayMs, Date.parse(rows[rows.length - 1].bar_open));
   const end = Math.min(lastCycleBar, Date.parse(rows[0].bar_open));
   if (start > end) return <span>暂无走势</span>;
@@ -85,12 +90,12 @@ function CycleDetails({ row }: { row: Cycle }) {
       segment(row.l_oi_vs_launch, value => `OI ${phasePercent(value)}`),
       segment(row.l_ls, value => `散户 ${flow(row.l_ls_pre, value)}`),
       segment(row.l_tp, value => `大户 ${flow(row.l_tp_pre, value)}`),
-      segment(row.l_fund_1d, value => `资金费 ${phasePercent(value, 4)}`),
+      segment(row.l_fund_1d, periodFunding),
     ],
     见顶: [
-      peakTiming(row.days_to_peak), segment(row.p_price_x, value => `${phaseNumber(value, '×')} 基准`),
+      peakTiming(row.hours_to_peak, row.days_to_peak), segment(row.p_price_x, value => `${phaseNumber(value, '×')} 基准`),
       segment(row.p_oi_vs_launch, value => `OI 比起爆前 ${phasePercent(value)}`),
-      segment(row.p_ls, retail), segment(row.p_tp, top),
+      segment(row.p_ls, retail), segment(row.p_tp, top), segment(row.p_fund_1d, periodFunding),
     ],
     下跌: [
       segment(row.d_drawdown, value => `离最高点 ${phasePercent(value)}`),
@@ -118,7 +123,7 @@ export default function CycleLibrary({ phone }: { phone: boolean }) {
   });
   const summary = query.data?.summary;
   const historyDays = summary?.history_from
-    ? Math.min(60, Math.max(1, Math.floor((Date.now() - Date.parse(summary.history_from)) / dayMs)))
+    ? Math.min(60, Math.max(1, (beijingDayStart(Date.now()) - beijingDayStart(Date.parse(summary.history_from))) / dayMs + 1))
     : 0;
   return <section className="cycle-library" aria-label="周期库">
     <header className="sg-panel phase-distribution">
@@ -141,7 +146,7 @@ export default function CycleLibrary({ phone }: { phone: boolean }) {
               <button className="phase-card-toggle" type="button" aria-label={contractBase(row.symbol)}
                 aria-expanded={expanded === key} onClick={() => setExpanded(expanded === key ? null : key)}>
                 <span className="phase-card-heading"><strong>{contractBase(row.symbol)}</strong><CycleStatus row={row} /></span>
-                <span className="phase-card-summary">{phaseDay.format(Date.parse(row.launch_bar))} · <CyclePeak row={row} /> · {peakTiming(row.days_to_peak)} · 回撤 {phasePercent(row.max_drawdown)}</span>
+                <span className="phase-card-summary">{phaseTime.format(Date.parse(row.launch_bar))} · <CyclePeak row={row} /> · {peakTiming(row.hours_to_peak, row.days_to_peak)} · 回撤 {phasePercent(row.max_drawdown)}</span>
               </button>
               <div className="cycle-card-strip"><CycleStrip cycle={row} /></div>
               {expanded === key && <div className="phase-card-extra"><CycleDetails row={row} /></div>}
@@ -156,8 +161,8 @@ export default function CycleLibrary({ phone }: { phone: boolean }) {
               <tr onClick={toggle}>
                 <td><button type="button" className="phase-coin" aria-expanded={expanded === key}
                   onClick={event => { event.stopPropagation(); toggle(); }}>{contractBase(row.symbol)}</button></td>
-                <td>{phaseDay.format(Date.parse(row.launch_bar))}</td>
-                <td><CyclePeak row={row} /></td><td>{peakTiming(row.days_to_peak)}</td>
+                <td>{phaseTime.format(Date.parse(row.launch_bar))}</td>
+                <td><CyclePeak row={row} /></td><td>{peakTiming(row.hours_to_peak, row.days_to_peak)}</td>
                 <td>{phasePercent(row.max_drawdown)}</td><td><CycleStatus row={row} /></td>
                 <td><CycleStrip cycle={row} /></td>
               </tr>
@@ -175,7 +180,7 @@ function CycleStatus({ row }: { row: Cycle }) {
     const label = livePhaseLabels[phase];
     return <span className="phase-chip" data-phase={phase}>进行中 · {phase === 'launch' || phase === 'unknown' ? label : `盘中${label}`}</span>;
   }
-  const label = row.status === 'open' ? `进行中 第 ${row.days} 天`
+  const label = row.status === 'open' ? `进行中 第 ${phaseDuration(row.hours, row.days)}`
     : `已结束：${row.end_reason === 'base' ? '回到基准' : '见顶后 30 天'}`;
   return <span className="phase-chip" data-phase={row.status === 'open' ? 'rally' : 'range'}>{label}</span>;
 }

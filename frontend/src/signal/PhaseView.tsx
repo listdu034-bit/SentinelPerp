@@ -26,6 +26,8 @@ export function PhaseDetails({ row }: { row: PhaseRow }) {
 }
 
 export const dayMs = 86_400_000;
+export const hourMs = 3_600_000;
+export const beijingDayStart = (stamp: number) => Date.parse(`${phaseDay.format(stamp)}T00:00:00+08:00`);
 
 export function PhaseLegend() {
   return <div className="phase-legend" aria-label="阶段图例">{phaseKeys.map(key =>
@@ -40,7 +42,15 @@ export function PhaseStripCells({ rows, start, end, mini = false, today }: {
   mini?: boolean;
   today?: number;
 }) {
-  const byDay = new Map(rows.map(row => [Date.parse(row.bar_open), row]));
+  const byDay = new Map<number, PhaseRow>();
+  for (const row of rows) {
+    const time = Date.parse(row.bar_open);
+    const day = beijingDayStart(time);
+    const previous = byDay.get(day);
+    if (!previous || Date.parse(previous.bar_open) < time) byDay.set(day, row);
+  }
+  start = beijingDayStart(start);
+  end = beijingDayStart(end);
   const length = Math.max(0, Math.round((end - start) / dayMs) + 1);
   return <ol className={mini ? 'phase-strip cycle-strip' : 'phase-strip'} aria-label="阶段走势">
     {Array.from({ length }, (_, index) => {
@@ -48,12 +58,12 @@ export function PhaseStripCells({ rows, start, end, mini = false, today }: {
       if (stamp === today) {
         const row = rows[0];
         const key = row?.live?.phase ?? 'unknown';
-        const label = [phaseDay.format(stamp), '未收盘', row?.live ? phaseLine(row) : livePhaseLabels[key]].join(' · ');
+        const label = [phaseDay.format(stamp), '实时', row?.live ? phaseLine(row) : livePhaseLabels[key]].join(' · ');
         return <li key={stamp} data-phase={key} data-live title={label} aria-label={label}><span className="sg-sr-only">{label}</span></li>;
       }
       const row = byDay.get(stamp);
       const key: PhaseKey = row?.phase ?? 'insufficient';
-      const detail = row?.phase ? phaseLine(row) : '';
+      const detail = row?.phase ? phaseLine({ ...row, live: null }) : '';
       const parts = key === 'range' ? [detail] : [phaseLabels[key], detail];
       const label = [phaseDay.format(stamp), ...parts].filter(Boolean).join(' · ');
       return <li key={stamp} data-phase={key} title={label} aria-label={label}><span className="sg-sr-only">{label}</span></li>;
@@ -78,7 +88,7 @@ export function PhaseStrip({ symbol }: { symbol: string }) {
     },
   });
   const rows = query.data?.rows ?? [];
-  const today = Date.parse(`${phaseDay.format(Date.now())}T00:00:00+08:00`);
+  const today = beijingDayStart(Date.now());
   const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
   return <section className="sg-panel phase-history" aria-label="60 天阶段">
     <h2>60 天阶段</h2>

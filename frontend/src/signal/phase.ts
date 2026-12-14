@@ -33,9 +33,11 @@ export interface PhaseRow {
   price_x: number | null;
   launch_bar: string | null;
   day_in_cycle: number | null;
+  hour_in_cycle?: number | null;
   peak_bar: string | null;
   peak_close: number | null;
   days_since_peak: number | null;
+  hours_since_peak?: number | null;
   drawdown: number | null;
   doubled: boolean | null;
   vol_x: number | null;
@@ -72,7 +74,15 @@ export function segment(value: number | null, render: (value: number) => string)
   return value == null ? undefined : render(value);
 }
 
-export const confirmedPhase = (row: PhaseRow) => `昨日收盘：${phaseLabels[row.phase ?? 'insufficient']}`;
+export function phaseDuration(hours: number | null | undefined, days: number | null = null) {
+  if (hours != null && hours < 24) return phaseNumber(hours, ' 小时');
+  return phaseNumber(days ?? (hours == null ? null : Math.floor(hours / 24)), ' 天');
+}
+
+export const confirmedPhase = (row: PhaseRow) => `最近小时收盘：${phaseLabels[row.phase ?? 'insufficient']}`;
+
+export const periodFunding = (value: number) => `每期资金费 ${phasePercent(value, 4)}`;
+const meanFunding = (value: number) => `资金费 14 天均（每期） ${phasePercent(value, 4)}`;
 
 export function phaseLine(row: PhaseRow) {
   if (row.live) {
@@ -82,30 +92,35 @@ export function phaseLine(row: PhaseRow) {
       phase !== 'ended' && segment(x, value => `价格 ${ratio(value)}× 基准`),
     ];
     const status = phase === 'ended' ? '已跌回起爆前价格' : livePhaseLabels[phase];
-    return [`盘中：${[...numbers, status].filter(Boolean).join(' · ')}`, confirmedPhase(row)].join(' · ');
+    return [
+      `盘中：${[...numbers, status].filter(Boolean).join(' · ')}`,
+      confirmedPhase(row),
+      segment(row.fund_1d, periodFunding),
+      segment(row.fund_14d, meanFunding),
+    ].filter(Boolean).join(' · ');
   }
   if (!row.phase) return phaseLabels.insufficient;
   if (row.phase === 'range') return [
     phaseLabels.range,
     segment(row.ls, value => `散户 ${ratio(value)}`),
     segment(row.tp, value => `大户 ${ratio(value)}`),
-    segment(row.fund_14d, value => `资金费 14 天 ${phasePercent(value, 4)}`),
+    segment(row.fund_14d, meanFunding),
   ].filter(Boolean).join(' · ');
   const early = row.phase === 'launch' || row.phase === 'rally';
   const inputs = early ? [
-    segment(row.day_in_cycle, value => `起爆第 ${value} 天`),
+    segment(row.day_in_cycle, value => `起爆第 ${phaseDuration(row.hour_in_cycle, value)}`),
     segment(row.price_x, value => `价格 ${ratio(value)}× 基准`),
     segment(row.vol_x, value => `成交 ${ratio(value)}×`),
     segment(row.oi_vs_launch, value => `OI 比起爆前 ${phasePercent(value)}`),
   ] : [
     segment(row.drawdown, value => `离最高点 ${phasePercent(value)}`),
-    segment(row.days_since_peak, value => `最高点 ${value} 天前`),
+    segment(row.days_since_peak, value => `最高点 ${phaseDuration(row.hours_since_peak, value)}前`),
     segment(row.oi_vs_peak, value => `OI 比最高点 ${phasePercent(value)}`),
   ];
   return [...inputs,
     segment(row.ls, () => `散户 ${flow(early ? row.ls_pre : null, row.ls)}`),
     segment(row.tp, () => `大户 ${flow(early ? row.tp_pre : null, row.tp)}`),
-    early && segment(row.fund_1d, value => `资金费 ${phasePercent(value, 4)}/天`),
+    early && segment(row.fund_1d, periodFunding),
     early && row.doubled && '已翻倍',
   ].filter(Boolean).join(' · ');
 }

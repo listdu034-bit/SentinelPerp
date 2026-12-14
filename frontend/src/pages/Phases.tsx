@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { m2Http } from '../m2';
 import { contractBase } from '../signal/opportunities';
 import { PhaseChip, PhaseDetails } from '../signal/PhaseView';
-import { livePhaseKeys, livePhaseLabels, phaseHistoryNote, phaseLine, phaseNumber, phasePercent, phaseTime, type LivePhaseKey, type PhaseRow } from '../signal/phase';
+import { livePhaseKeys, livePhaseLabels, phaseDuration, phaseHistoryNote, phaseLine, phaseNumber, phasePercent, phaseTime, type LivePhaseKey, type PhaseRow } from '../signal/phase';
 import CycleLibrary from './CycleLibrary';
 import { KindSegment, type OpportunityKind } from './ConsensusSignals';
 
@@ -23,10 +23,10 @@ function phaseAge(row: PhaseRow) {
   switch (phaseOf(row)) {
     case 'launch':
     case 'rally':
-      return row.day_in_cycle;
+      return row.hour_in_cycle ?? (row.day_in_cycle == null ? null : row.day_in_cycle * 24);
     case 'pullback':
     case 'decline':
-      return row.days_since_peak;
+      return row.hours_since_peak ?? (row.days_since_peak == null ? null : row.days_since_peak * 24);
     default:
       return null;
   }
@@ -39,14 +39,14 @@ type SortValue = string | number | null;
 const columns: { label: string; value: (row: PhaseRow) => SortValue; text?: (row: PhaseRow) => ReactNode }[] = [
   { label: '币', value: row => row.symbol },
   { label: '阶段', value: row => phaseOrder.indexOf(phaseOf(row)) },
-  { label: '周期 / 离峰', value: row => row.day_in_cycle, text: row => `${phaseNumber(row.day_in_cycle, ' 天')} / ${phaseNumber(row.days_since_peak, ' 天')}` },
+  { label: '周期 / 离峰', value: row => row.hour_in_cycle ?? row.day_in_cycle, text: row => `${phaseDuration(row.hour_in_cycle, row.day_in_cycle)} / ${phaseDuration(row.hours_since_peak, row.days_since_peak)}` },
   { label: '价格', value: row => row.live?.x ?? null, text: row => phaseNumber(row.live?.x ?? null, '×') },
   { label: '回撤', value: row => row.live?.drawdown ?? null, text: row => phasePercent(row.live?.drawdown ?? null) },
   { label: '成交', value: row => row.vol_x, text: row => phaseNumber(row.vol_x, '×') },
   { label: 'OI 变化', value: oiChange, text: row => phasePercent(oiChange(row)) },
   { label: '散户', value: row => row.ls, text: row => phaseNumber(row.ls) },
   { label: '大户', value: row => row.tp, text: row => phaseNumber(row.tp) },
-  { label: '资金费 14 天', value: row => row.fund_14d, text: row => phasePercent(row.fund_14d, 4) },
+  { label: '资金费 14 天均', value: row => row.fund_14d, text: row => <span title="近 14 天每期资金费率的均值">{phasePercent(row.fund_14d, 4)}</span> },
 ];
 
 function compare(a: SortValue, b: SortValue, descending: boolean) {
@@ -86,7 +86,7 @@ export default function Phases({ containerRef, phone, onKind }: {
   const run = data?.run;
   return <div ref={containerRef} className={`sg op-page phase-page${phone ? ' op-phone' : ''}`}>
     <header className="op-heading">
-      <div><h1>机会</h1><p className="op-lead">北京日线 · {run ? `${runLabels[run.status]} · ${phaseTime.format(new Date(run.finished_at ?? run.started_at))}` : view === 'today' ? '等待计算' : '周期库'}</p></div>
+      <div><h1>机会</h1><p className="op-lead">小时收盘 · 分钟更新 · {run ? `${runLabels[run.status]} · ${phaseTime.format(new Date(run.finished_at ?? run.started_at))}` : view === 'today' ? '等待计算' : '周期库'}</p></div>
       <div className="op-controls"><KindSegment kind="phase" onChange={onKind} /></div>
     </header>
     <div className="phase-legend" role="group" aria-label="阶段视图">
