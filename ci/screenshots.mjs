@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalCycles, directionalDetail } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
@@ -740,6 +740,7 @@ try {
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
         }
         if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: directionalCycles.length });
+        if (path === '/api/library/cycles/stats') return reply(directionalStats);
         if (path === '/api/library/cycles/1') return reply(directionalDetail);
         if (path === '/api/library/bounds') return reply(libraryBounds);
         if (path === '/api/library/preview') return reply(libraryPreview);
@@ -1225,12 +1226,46 @@ try {
           if (scenario === 'list' && await page.locator(ready).count() !== directionalCycles.length) {
             throw new Error('Unexpected directional cycle count');
           }
+          if (scenario === 'list') {
+            await page.getByRole('heading', { name: '全部已完成周期' }).waitFor();
+            const riseTable = page.getByRole('table', { name: '按涨幅' });
+            const typeTable = page.getByRole('table', { name: '按类型' });
+            const byRise = await riseTable.boundingBox();
+            const byType = await typeTable.boundingBox();
+            for (const [table, phoneLabels] of [
+              [riseTable, ['涨幅', '个数', '跌幅', '用时']],
+              [typeTable, ['类型', '个数', '涨幅', '跌幅', '用时', '跌回']],
+            ]) {
+              const caption = await table.locator('caption').boundingBox();
+              const header = await table.locator('thead').boundingBox();
+              if (caption.y >= header.y) throw new Error('Cycle statistics caption should appear above rows');
+              if (width === 390) {
+                const headers = await table.locator('thead th').allInnerTexts();
+                if (headers.map(text => text.trim()).join('/') !== phoneLabels.join('/')) {
+                  throw new Error('Cycle statistics should use abbreviated phone headers');
+                }
+                const fits = await table.evaluate(element => element.parentElement.scrollWidth <= element.parentElement.clientWidth
+                  && [...element.querySelectorAll('th, td')].every(cell => getComputedStyle(cell).whiteSpace === 'nowrap'));
+                if (!fits) throw new Error('Cycle statistics should fit without wrapping at 390px');
+              }
+            }
+            if (width === 390 && byType.y < byRise.y + byRise.height) {
+              throw new Error('Cycle statistics tables should stack on phone');
+            }
+            if (width === 1440 && (byType.x <= byRise.x || (await page.locator(ready).first().boundingBox()).y >= 900)) {
+              throw new Error('Cycle statistics should sit side by side above the list');
+            }
+            if (!await page.locator(ready).first().getByText('轧空型', { exact: true }).getAttribute('title')) {
+              throw new Error('Cycle type rule is missing');
+            }
+          }
           if (scenario === 'list' && width === 390) {
             const card = page.locator(ready).first();
             await card.getByText('BICO', { exact: true }).waitFor();
             if ((await card.boundingBox()).height > 85) throw new Error('Directional cycle phone card is too tall');
           }
           if (scenario === 'detail') {
+            await page.locator('.cycle-document-title').getByText('轧空型', { exact: true }).waitFor();
             const price = page.locator('.cycle-chart-price .cycle-chart-plot');
             const volume = page.locator('.cycle-chart-plot').nth(1);
             if ((await price.boundingBox()).height <= 2 * (await volume.boundingBox()).height) {

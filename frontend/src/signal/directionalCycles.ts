@@ -1,9 +1,41 @@
 export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed' | null;
 
+export const cycleTypes = {
+  squeeze: { label: '轧空型', rule: '拉升时散户多空比下降，且空头爆仓多于多头。' },
+  new_money: { label: '新资金型', rule: '拉升时持仓量增加至少 20%，且未满足轧空型条件。' },
+  other: { label: '其他', rule: '拉升数据未满足轧空型或新资金型条件，或数据缺失。' },
+} as const;
+export type CycleType = keyof typeof cycleTypes;
+
+interface FallStats {
+  count: number;
+  median_fall_pct: number | null;
+  median_hours_down: number | null;
+}
+
+export interface CycleStats {
+  total: number;
+  median_rise_pct: number | null;
+  median_fall_pct: number | null;
+  median_hours_up: number | null;
+  median_hours_down: number | null;
+  round_trip_pct: number | null;
+  by_rise: (FallStats & { bucket: '<50' | '50–100' | '>=100' })[];
+  by_type: (FallStats & {
+    type: CycleType;
+    median_rise_pct: number | null;
+    round_trip_pct: number | null;
+  })[];
+  open: { total: number; topped_over_72h: number };
+  stale: number;
+  as_of: string;
+}
+
 export interface Cycle {
   id: number;
   symbol: string;
   status: 'complete';
+  type: CycleType;
   start_at: string;
   top_at: string;
   low_at: string;
@@ -48,7 +80,8 @@ export const number = (value: number | null | undefined, digits = 2) =>
   value == null ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: digits });
 export const percent = (value: number | null | undefined, digits = 1) =>
   value == null ? '—' : `${number(value, digits)}%`;
-export function duration(hours: number) {
+export function duration(hours: number | null) {
+  if (hours == null) return '—';
   const whole = Math.round(hours);
   const days = Math.floor(whole / 24);
   const rest = whole % 24;

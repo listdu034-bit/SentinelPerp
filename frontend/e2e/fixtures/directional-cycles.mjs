@@ -11,7 +11,24 @@ export const directionalCycles = ['BICO', 'BLUR', 'SOL', 'RIVER', 'AZTEC', 'ETH'
   start_at: stamp(start - i * 170), top_at: stamp(top - i * 170), low_at: stamp(low - i * 170),
   rise_pct: 116 - 11 * i, fall_pct: 60 - 5 * i, hours_up: 72, hours_down: 144,
   analysis_status: i % 2 ? 'pending' : 'completed',
+  type: ['squeeze', 'new_money', 'other'][i % 3],
 }));
+
+export const directionalStats = {
+  total: 6, median_rise_pct: 88.5, median_fall_pct: 47.5,
+  median_hours_up: 72, median_hours_down: 144, round_trip_pct: 50,
+  by_rise: [
+    { bucket: '<50', count: 0, median_fall_pct: null, median_hours_down: null },
+    { bucket: '50–100', count: 4, median_fall_pct: 42.5, median_hours_down: 144 },
+    { bucket: '>=100', count: 2, median_fall_pct: 57.5, median_hours_down: 144 },
+  ],
+  by_type: [
+    { type: 'squeeze', count: 2, median_rise_pct: 99.5, median_fall_pct: 52.5, median_hours_down: 144, round_trip_pct: 50 },
+    { type: 'new_money', count: 2, median_rise_pct: 88.5, median_fall_pct: 47.5, median_hours_down: 144, round_trip_pct: 50 },
+    { type: 'other', count: 2, median_rise_pct: 77.5, median_fall_pct: 42.5, median_hours_down: 144, round_trip_pct: 50 },
+  ],
+  open: { total: 3, topped_over_72h: 1 }, stale: 2, as_of: stamp(low),
+};
 
 const windows = { pre: [0, start], launch: [start, trigger], rise: [trigger, top - 1],
   top: [top - 1, top + 1], fall: [top + 1, low] };

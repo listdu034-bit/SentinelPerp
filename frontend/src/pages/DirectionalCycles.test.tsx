@@ -6,20 +6,31 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LegacyCaseRedirect } from '../App';
 import { m2Http } from '../m2';
-import { phases, type Cycle, type CycleDetail } from '../signal/directionalCycles';
+import { phases, type Cycle, type CycleDetail, type CycleStats } from '../signal/directionalCycles';
 import DirectionalCycles from './DirectionalCycles';
 import DirectionalCycleDetail from './DirectionalCycleDetail';
 
 const cycle: Cycle = {
-  id: 1, symbol: 'BICO-USDT-SWAP', status: 'complete',
+  id: 1, symbol: 'BICO-USDT-SWAP', status: 'complete', type: 'squeeze',
   start_at: '2026-12-04T00:00:00Z', top_at: '2026-12-05T00:00:00Z',
   low_at: '2026-12-13T00:00:00Z', rise_pct: 116, fall_pct: 60,
   hours_up: 24, hours_down: 192, analysis_status: 'completed',
 };
+const stats: CycleStats = {
+  total: 5, median_rise_pct: 92, median_fall_pct: 47,
+  median_hours_up: 31, median_hours_down: 52, round_trip_pct: 40,
+  by_rise: [{ bucket: '50–100', count: 2, median_fall_pct: 55, median_hours_down: 52 }],
+  by_type: [{ type: 'squeeze', count: 3, median_rise_pct: 92,
+    median_fall_pct: 47, median_hours_down: 52, round_trip_pct: 33.3 }],
+  open: { total: 4, topped_over_72h: 2 }, stale: 1,
+  as_of: '2026-12-13T00:00:00Z',
+};
+
 let mock: MockAdapter;
 let client: QueryClient;
 beforeEach(() => {
   mock = new MockAdapter(m2Http);
+  mock.onGet('/library/cycles/stats').reply(200, stats);
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 });
 afterEach(() => { cleanup(); client.clear(); mock.restore(); });
@@ -43,9 +54,34 @@ it('shows the completed-cycle columns and searches by coin', async () => {
   expect(within(table).getByText('116%')).toBeTruthy();
   expect(within(table).getByText('60%')).toBeTruthy();
   expect(screen.queryByText('共同点')).toBeNull();
-  expect(mock.history.get[0].params).toEqual({ symbol: 'BICO', limit: 50, offset: 50 });
+  expect(mock.history.get.find(request => request.url === '/library/cycles')?.params).toEqual({ symbol: 'BICO', limit: 50, offset: 50 });
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'SOL' } });
   await waitFor(() => expect(mock.history.get.at(-1)?.params).toEqual({ symbol: 'SOL', limit: 50, offset: 0 }));
+});
+
+it('renders global stats and tags, and resets paging when the type changes', async () => {
+  mock.onGet('/library/cycles').reply(200, { cycles: [cycle], total: 120 });
+  mount('/library?symbol=BICO&page=2', <DirectionalCycles />);
+  const section = await screen.findByRole('region', { name: '全部已完成周期' });
+  expect(within(section).getByText('40%')).toBeTruthy();
+  const byRise = within(section).getByRole('table', { name: '按涨幅' });
+  const byType = within(section).getByRole('table', { name: '按类型' });
+  expect(within(byRise).getByRole('rowheader', { name: '50–100%' })).toBeTruthy();
+  expect(within(byType).getByRole('columnheader', { name: '跌回起涨价' }).title).toBe('跌回起涨价');
+  expect(within(section).getByRole('link', { name: '还在跟踪 4 个' }).getAttribute('href')).toBe('/movers');
+  expect(within(section).getByText('（其中 2 个见顶超过 3 天还没跌够），未计入上面统计。').closest('a')).toBeNull();
+  expect(within(section).getByText(/1 个见顶 30 天未回落已放弃/)).toBeTruthy();
+  const table = await screen.findByRole('table', { name: '已完成周期' });
+  expect(within(table).getByText('轧空型').title).toBe('拉升时散户多空比下降，且空头爆仓多于多头。');
+  fireEvent.change(screen.getByRole('combobox', { name: '周期类型' }), { target: { value: 'squeeze' } });
+  await waitFor(() => {
+    expect(mock.history.get.filter(request => request.url === '/library/cycles').at(-1)?.params)
+      .toEqual({ symbol: 'BICO', type: 'squeeze', limit: 50, offset: 0 });
+    expect(screen.getByLabelText('位置').textContent).toBe('/library?symbol=BICO&type=squeeze');
+  });
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'SOL' } });
+  await waitFor(() => expect(screen.getByLabelText('位置').textContent).toBe('/library?symbol=SOL&type=squeeze'));
+  expect(mock.history.get.filter(request => request.url === '/library/cycles/stats')).toHaveLength(1);
 });
 
 const detail: CycleDetail = {
@@ -69,6 +105,7 @@ it('renders the five phases, legacy narrative and the regenerate action', async 
   mock.onPost('/library/cycles/1/analysis').reply(202);
   mountDetail();
   await screen.findByRole('heading', { name: 'BICO：涨 116% → 跌 60%，9 天' });
+  expect(screen.getByText('轧空型').title).toContain('散户多空比下降');
   const table = screen.getByRole('table', { name: '阶段数据' });
   for (const name of Object.values(phases)) expect(within(table).getByRole('rowheader', { name })).toBeTruthy();
   expect(screen.getByText('旧版复盘正文')).toBeTruthy();

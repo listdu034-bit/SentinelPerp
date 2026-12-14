@@ -1,7 +1,7 @@
 """Read complete pump-to-dump documents."""
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -9,9 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from backend.api.dependencies import get_db
 from backend.library.cycle_detector import DAY
 from backend.library.cycle_profiles import first_hour, segments
+from backend.library.cycle_types import CYCLE_TYPE_SQL
 
 router = APIRouter(prefix="/library/cycles")
 DB = Annotated[object, Depends(get_db)]
+CycleType = Literal["squeeze", "new_money", "other"]
 COMPLETE = "c.direction='up' AND c.status='complete'"
 COLUMNS = """
 c.id, c.symbol, c.status, c.start_at, c.start_price, c.trigger_at, c.top_at,
@@ -34,6 +36,69 @@ WHERE symbol=$1 AND hour BETWEEN $2 AND $3 ORDER BY hour
 """
 
 
+ROUND_TRIP_PCT = """
+100.0 * count(*) FILTER (WHERE end_reason='round_trip') / nullif(count(*), 0)
+"""
+STATS = f"""
+WITH completed AS (
+    SELECT rise_pct, fall_pct, hours_up, hours_down, end_reason,
+           {CYCLE_TYPE_SQL} AS type
+    FROM library_cycles c WHERE {COMPLETE}
+), overall AS (
+    SELECT count(*) AS total,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_up) AS median_hours_up,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
+                   AS median_hours_down,
+           {ROUND_TRIP_PCT} AS round_trip_pct
+    FROM completed
+), rise_groups AS (
+    SELECT bucket, rank, summary.*
+    FROM (VALUES ('<50', 1, NULL::float8, 50::float8),
+                 ('50–100', 2, 50, 100),
+                 ('>=100', 3, 100, NULL)) AS b(bucket, rank, lo, hi)
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS count,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
+                   AS median_hours_down
+        FROM completed WHERE rise_pct IS NOT NULL
+          AND (lo IS NULL OR rise_pct >= lo) AND (hi IS NULL OR rise_pct < hi)
+    ) summary
+), type_groups AS (
+    SELECT t.type, rank, summary.*
+    FROM (VALUES ('squeeze', 1), ('new_money', 2), ('other', 3)) AS t(type, rank)
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS count,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
+                   AS median_hours_down,
+               {ROUND_TRIP_PCT} AS round_trip_pct
+        FROM completed c WHERE c.type=t.type
+    ) summary
+), tracking AS (
+    SELECT count(*) FILTER (WHERE status='open') AS total,
+           count(*) FILTER (
+               WHERE status='open' AND top_at < now() - interval '72 hours'
+           ) AS topped_over_72h,
+           count(*) FILTER (WHERE end_reason='stale') AS stale
+    FROM library_cycles WHERE direction='up'
+)
+SELECT to_jsonb(overall) || jsonb_build_object(
+    'by_rise', (SELECT jsonb_agg(to_jsonb(g) - 'rank' ORDER BY rank)
+                FROM rise_groups g),
+    'by_type', (SELECT jsonb_agg(to_jsonb(g) - 'rank' ORDER BY rank)
+                FROM type_groups g),
+    'open', to_jsonb(tracking) - 'stale',
+    'stale', tracking.stale,
+    'as_of', now()
+)
+FROM overall CROSS JOIN tracking
+"""
+
+
 def decode(value):
     return json.loads(value) if isinstance(value, str) else value
 
@@ -44,15 +109,19 @@ async def list_cycles(
     symbol: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    cycle_type: Annotated[CycleType | None, Query(alias="type")] = None,
 ):
     rows = await db.fetch(
-        f"""WITH filtered AS (
-                SELECT c.* FROM library_cycles c WHERE {COMPLETE}
+        f"""WITH classified AS (
+                SELECT c.*, {CYCLE_TYPE_SQL} AS type
+                FROM library_cycles c WHERE {COMPLETE}
                 AND ($1::text IS NULL OR position(upper($1) in upper(c.symbol)) > 0)
+            ), filtered AS (
+                SELECT * FROM classified WHERE ($4::text IS NULL OR type=$4)
             ), page AS (
                 SELECT * FROM filtered ORDER BY top_at DESC, id DESC LIMIT $2 OFFSET $3
             )
-            SELECT {COLUMNS}, a.status AS analysis_status,
+            SELECT {COLUMNS}, c.type, a.status AS analysis_status,
                    old.result IS NOT NULL AS has_legacy, totals.total
             FROM (SELECT count(*) AS total FROM filtered) totals
             LEFT JOIN page c ON true
@@ -62,6 +131,7 @@ async def list_cycles(
         symbol,
         limit,
         offset,
+        cycle_type,
     )
     return {
         "cycles": [
@@ -73,6 +143,13 @@ async def list_cycles(
         "offset": offset,
         "total": rows[0]["total"],
     }
+
+
+@router.get("/stats")
+async def cycle_stats(db: DB):
+    async with db.transaction(readonly=True):
+        await db.execute("SET LOCAL statement_timeout = '5s'")
+        return decode(await db.fetchval(STATS))
 
 
 @router.get("/by-case/{case_id}")
@@ -90,7 +167,8 @@ async def cycle_by_case(case_id: UUID, db: DB):
 @router.get("/{cycle_id}")
 async def cycle_detail(cycle_id: int, db: DB):
     row = await db.fetchrow(
-        f"""SELECT {COLUMNS}, c.profile, a.status AS analysis_status,
+        f"""SELECT {COLUMNS}, {CYCLE_TYPE_SQL} AS type, c.profile,
+                   a.status AS analysis_status,
                    a.text AS analysis_text, a.error AS analysis_error,
                    old.result AS legacy_analysis
             FROM library_cycles c LEFT JOIN library_cycle_analyses a ON a.cycle_id=c.id

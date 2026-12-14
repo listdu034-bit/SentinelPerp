@@ -40,3 +40,27 @@
   .directional-cycles .cycle-card > span + span { color: var(--sg-text-2); font-size: .75rem; }
   .cycle-panel { padding: 10px; }
 }
+.cycle-page-search, .cycle-document-title { display: flex; align-items: center; gap: 8px; }
+.cycle-document-title { flex-wrap: wrap; }
+.cycle-type-tag { display: inline-block; width: fit-content; padding: 1px 6px; border: 1px solid var(--sg-line-2); border-radius: 4px; background: var(--sg-surface); font-size: .72rem; color: var(--sg-text-2); white-space: nowrap; }
+.cycle-stats { display: grid; gap: 9px; min-width: 0; }
+.cycle-stats-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.cycle-stats-tiles > div { padding: 7px 10px; }
+.cycle-stats-tiles dt, .cycle-stats-tiles dd span { color: var(--sg-text-2); font-size: .75rem; }
+.cycle-stats-tiles dd { margin: 2px 0 0; }
+.cycle-stats-tiles dd strong { font-size: 1rem; font-variant-numeric: tabular-nums; }
+.cycle-stats-tables { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
+.cycle-stats-tables caption { caption-side: top; padding: 6px 8px 2px; text-align: left; color: var(--sg-text-2); font-size: .75rem; font-weight: 650; }
+.cycle-stats-tables .lib-table th, .cycle-stats-tables .lib-table td { padding: 4px 8px; font-size: .75rem; white-space: nowrap; }
+.cycle-stats-tables .lib-table tbody tr:last-child > * { border-bottom: 0; }
+.cycle-stat-label-short { display: none; }
+.cycle-tracking { font-size: .75rem; color: var(--sg-text-2); }
+.directional-cycles .cycle-tracking a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 640px) {
+  .cycle-stats-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cycle-stats-tables { grid-template-columns: minmax(0, 1fr); }
+  .cycle-stats-tables .lib-table th, .cycle-stats-tables .lib-table td { padding: 4px 5px; }
+  .cycle-stat-label-full { display: none; }
+  .cycle-stat-label-short { display: inline; }
+  .cycle-page-search input.sg-button { flex: 1; min-width: 0; }
+}

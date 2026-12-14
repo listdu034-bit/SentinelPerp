@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { m2Http } from '../m2';
 import CycleChart from '../signal/CycleChart';
+import { CycleTypeTag } from './DirectionalCycles';
 import { coin, duration, number, percent, phases, type CycleDetail, type Phase } from '../signal/directionalCycles';
 import { libraryGet } from '../signal/library';
 import { localMinute } from '../signal/data';
@@ -70,7 +71,9 @@ export default function DirectionalCycleDetail() {
     {query.isPending ? <p role="status">读取周期…</p> : query.isError || !cycle ?
       <p role="alert">周期详情暂时无法读取。</p> : <>
         <header className="cycle-document-heading">
-          <h1>{coin(cycle.symbol)}：涨 {percent(cycle.rise_pct, 0)} → 跌 {percent(cycle.fall_pct, 0)}，{duration(cycle.hours_up + cycle.hours_down)}</h1>
+          <div className="cycle-document-title"><h1>{coin(cycle.symbol)}：涨 {percent(cycle.rise_pct, 0)} → 跌 {percent(cycle.fall_pct, 0)}，{duration(cycle.hours_up + cycle.hours_down)}</h1>
+            <CycleTypeTag type={cycle.type} />
+          </div>
           <dl>{[['起涨', cycle.start_at], ['见顶', cycle.top_at], ['跌完', cycle.low_at]].map(([label, time]) =>
             <div key={label}><dt>{label}</dt><dd><time dateTime={time}>{localMinute(time)}</time></dd></div>
           )}</dl>
