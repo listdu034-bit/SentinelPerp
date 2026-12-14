@@ -1,0 +1,63 @@
+{
+  "job": {
+    "symbols": 289,
+    "cycles": 130,
+    "copy_statements": 1,
+    "seconds": 5.010712808999983,
+    "wall_seconds_including_commit": 5.014534760999936
+  },
+  "backfill_apply": {
+    "batches": 6,
+    "seconds": 35.02466207900005,
+    "seconds_per_cycle": 0.26736383266412256,
+    "end_to_end_seconds": 36.757584080000015,
+    "end_to_end_seconds_per_cycle": 0.2805922448854963,
+    "minutes_copied": {
+      "cycle_symbol_rows": 384470,
+      "shared_reference_rows": 6030,
+      "total_rows": 390500
+    }
+  },
+  "fixture": {
+    "hourly_rows": 256936,
+    "minute_rows": 429132,
+    "hours_in_outage": 43,
+    "null_long_liq_share": 0.9901568748077515
+  },
+  "backfill_dry_run": {
+    "mode": "dry-run",
+    "total": 131,
+    "counts": [
+      {
+        "direction": "down",
+        "kind": "fast",
+        "status": "open",
+        "count": 65
+      },
+      {
+        "direction": "up",
+        "kind": "fast",
+        "status": "closed",
+        "count": 1
+      },
+      {
+        "direction": "up",
+        "kind": "fast",
+        "status": "open",
+        "count": 64
+      },
+      {
+        "direction": "up",
+        "kind": "multi",
+        "status": "open",
+        "count": 1
+      }
+    ],
+    "minutes_to_copy": {
+      "cycle_symbol_rows": 384470,
+      "shared_reference_rows": 6030,
+      "total_rows": 390500
+    }
+  },
+  "dry_run_wrote_rows": false
+}
