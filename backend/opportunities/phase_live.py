@@ -52,9 +52,7 @@ def evaluate_live(row, price, at, now):
         base = row.base_next
         drawdown = None
         phase = (
-            "launch"
-            if base and price >= 1.3 * base and row.above is not True
-            else "range"
+            "launch" if base and price >= 1.3 * base and row.above is False else "range"
         )
     return Live(
         phase=phase,

@@ -22,6 +22,7 @@ RANGE = PhaseDay(NOW, phase="range", base_next=1, above=False)
         (RALLY, 2.2, 1, "rally", 0, False),
         (RANGE, 1.3, 5, "launch", None, True),
         (replace(RANGE, above=True), 1.3, 1, "range", None, False),
+        (replace(RANGE, above=None), 1.3, 1, "range", None, False),
         (RANGE, 1.29, 1, "range", None, False),
         (RALLY, 1.25, 6, "unknown", None, False),
         (RALLY, None, 1, "unknown", None, False),

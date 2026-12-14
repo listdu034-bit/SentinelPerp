@@ -134,6 +134,22 @@ def test_hourly_edges_and_gap_with_real_windows():
     assert decimal[-1].phase == "launch"
 
 
+def test_first_ready_hour_above_threshold_is_not_a_launch():
+    closes = [1.0] * 600 + [1.4, None, 1.5, 1.1, 1.5]
+    rows = hourly_series(closes, missing={601})
+    assert rows[599].phase is None and rows[599].above is None
+    assert [(row.phase, row.above) for row in rows[600:]] == [
+        ("range", True),
+        ("range", True),
+        ("range", False),
+        ("launch", True),
+    ]
+    [cycle] = job.hourly_cycles(SYMBOL, rows)
+    assert dict(zip(job.CYCLE_COLUMNS, cycle, strict=True))["launch_bar"] == (
+        START + 604 * HOUR
+    )
+
+
 def test_60_day_series_with_outage_still_launches_and_closes():
     closes = [1.0] * 1440
     closes[750:753] = [1.3, 2, None]
@@ -167,8 +183,8 @@ def test_60_day_series_with_outage_still_launches_and_closes():
 
 
 def test_price_window_expires_during_outage_while_active_cycle_survives():
-    closes = [1] * 600 + [2, None] + [1.8] * 124
-    missing = set(range(602, 726))
+    closes = [1] * 601 + [2, None] + [1.8] * 124
+    missing = set(range(603, 727))
     [last_before_gap, missing_close] = hourly_series(closes, missing=missing)[-2:]
     assert last_before_gap.phase == "launch"
     assert missing_close.phase is None

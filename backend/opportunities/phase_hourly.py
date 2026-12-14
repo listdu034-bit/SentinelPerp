@@ -169,13 +169,13 @@ def evaluate(
             if base_now is not None:
                 threshold = 1.3 * base_now
                 if isclose(price, threshold, rel_tol=1e-12) or (
-                    price >= threshold and launch is None and not prior_above
+                    price >= threshold and launch is None and prior_above is False
                 ):
                     # Preserve exact threshold behavior and the launch baseline.
                     base_now = fsum(value for _, value in prices) / len(prices)
                 above = price >= 1.3 * base_now
 
-            if launch is None and above and not prior_above:
+            if launch is None and above and prior_above is False:
                 launch = peak = stamp
                 base, peak_close, peak_oi = base_now, price, row.oi_usd
                 pre_oi = previous["oi_usd"]
