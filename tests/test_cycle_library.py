@@ -176,7 +176,8 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
     await db.execute(
         """INSERT INTO library_cases
            (id,symbol,window_start,window_end,bottom_at,top_at,end_bottom_at,title)
-           VALUES ($1,$2,$3,$4,$3 + interval '1 hour',$4 - interval '2 hours',
+           VALUES ($1,$2,$3::timestamptz,$4::timestamptz,
+                   $3 + interval '1 hour',$4 - interval '2 hours',
                    $4 - interval '1 hour','旧版')""",
         case_id,
         SYMBOL,
