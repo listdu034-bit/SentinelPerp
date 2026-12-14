@@ -1,4 +1,3 @@
-import { directionalCycles, directionalDetail, directionalSummary } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 // CI-only: deterministic HTTP/WebSocket fixtures, no real backend or OKX.
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
@@ -8,6 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
+import { directionalCycles, directionalDetail, directionalSummary } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;

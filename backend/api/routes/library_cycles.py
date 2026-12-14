@@ -121,7 +121,12 @@ async def list_cycles(
         )
         cycles.append(cycle)
     cache(response)
-    return {"cycles": cycles, "limit": limit, "offset": offset, "total": rows[0]["total"]}
+    return {
+        "cycles": cycles,
+        "limit": limit,
+        "offset": offset,
+        "total": rows[0]["total"],
+    }
 
 
 def compare(values, key, left, right, sign):
@@ -196,7 +201,9 @@ def summarize(rows):
                 {
                     "vs_pre": {
                         key: {
-                            "higher_share": sum(values) / len(values) if values else None,
+                            "higher_share": sum(values) / len(values)
+                            if values
+                            else None,
                             "n": len(values),
                         }
                         for key, values in vs_pre[name].items()
@@ -236,7 +243,8 @@ async def cycle_summary(
 @router.get("/{cycle_id}")
 async def cycle_detail(cycle_id: int, db: DB, response: Response):
     row = await db.fetchrow(
-        f"{PEERS} SELECT c.*, {REFERENCE_MOVES} FROM classified c WHERE c.id=$1",
+        f"""{PEERS} SELECT {COLUMNS}, copied_through, peers_6h, market_wide,
+            {REFERENCE_MOVES} FROM classified c WHERE c.id=$1""",
         cycle_id,
     )
     if row is None:
