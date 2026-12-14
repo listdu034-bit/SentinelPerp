@@ -141,9 +141,9 @@ function Detail({ v6, item, hour, Chart, phone }: { v6: boolean; item: Consensus
   </aside>;
 }
 
-export type OpportunityKind = 'up' | 'move' | 'consensus' | 'top' | 'phase';
+export type OpportunityKind = 'up' | 'move' | 'top' | 'phase';
 
-export function KindSegment({ kind, onChange }: { kind: OpportunityKind; onChange: (kind: OpportunityKind) => void }) {
+export function KindSegment({ kind, onChange }: { kind: OpportunityKind | 'consensus'; onChange: (kind: OpportunityKind) => void }) {
   const options: Array<[OpportunityKind, string]> = [['up', '上涨'], ['move', '大波动'], ['top', '见顶红灯'], ['phase', '阶段']];
   return <div className="op-segment" role="radiogroup" aria-label="模型">
     {options.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={kind === value} onClick={() => onChange(value)}>{label}</button>)}
