@@ -98,12 +98,24 @@
 
 **先定清单和规范，再定存储时间；当前策略待清单和规范落实后复核。** 新表必须有理由，优先给现有表补字段。Instruments版本持久化仍待实现；多空账户比单表已实现、已部署（5512582），是新增原始表的明确例外。
 
-- **已实现（现状）：** 八张原始表（七张市场表加 quality_logs）保留 7 天、按 1 天分块；P0 汇总独立从明细计算并保留 60 天；`market_features_1m` 保留 60 天；迁移后唯一特征聚合是截面使用的状态感知 `market_features_status_1h`，无 retention policy。目前没有超过 60 天的特征归档；未来归档必须包含各来源有效分钟计数，且只对有效行计算数值（见 `docs/FEATURE_AGGREGATES.md`）。K 线和 P0 汇总仍保留 60 天（`scripts/init_db.sql`、`scripts/migrate_m2.sql`）。
+| 层 | 当前保留策略 |
+| --- | --- |
+| 原始行情及质量日志 | 7 天，包括成交、K 线、资金费、OI、盘口、强平、标记价/指数价、多空比及标记价/指数价 K 线等 |
+| P0 行情汇总 | 60 天，包括 `candles_5m`、`candles_1h`、`candles_1d` 等独立从明细计算的汇总 |
+| `market_features_1m` | 60 天。先写 provisional，分钟时间戳满 6 分钟后可标记 final |
+| `market_features_status_1h` | 截面用的状态感知小时汇总，无自动过期策略 |
+| `feature_hourly` | 永久小时特征归档。M2 每小时 12 分 10 秒 UTC 写入，供小时信号及周期检测使用 |
+| 周期特征库 | 周期、分段画像、自身分钟快照及 BTC/ETH 共享分钟均无自动过期策略。见 [周期特征库](CYCLE_LIBRARY.md) |
+
+旧的 `market_features_5m`、`market_features_1h`、`market_features_1d` 已于 2026-11-18 退役。保留的 K 线汇总继续服务行情 API。阶段与见顶信号由小时和分钟数据驱动，旧日线计算已退出调度。
+
 - **已实现：** 后台按缺口回填最近 7 天已确认 1m K 线，持续修复 K 线和成交缺口，不是回填 60 天。K 线聚合自动刷新最近 6 天，最早一天回填不保证自动进入聚合。trade_repaired_minutes 为修复元数据，不是市场数据源。
 - **已实现：** Mark/Index 每分钟两次批量 REST（mark-price?instType=SWAP、index-tickers?quoteCcy=USDT），不增加 WS 频道。
-- **已实现（相关运行栈）：** Python 3.12、LangChain 1.x、Ant Design；分析任务 asyncio，定时计算 APScheduler，Claude 协议经 httpx。历史容量、工期与示例不构成当前验收保证，部署入口见 [README](../README.md)。
+- **已实现（相关运行栈）：** Python 3.12、LangChain 1.x、React Signal Terminal；分析任务 asyncio，定时计算 APScheduler，Claude 协议经 httpx。历史容量、工期与示例不构成当前验收保证，部署入口见 [README](../README.md)。
 
-## 目录
+> 下列分级、样例和路线图保留早期设计口径。实际运行与保留策略以上文和 [README](../README.md) 为准。
+
+## 历史设计目录
 
 - [OKX 采集清单与清洗规范](#okx-采集清单与清洗规范)
 - [数据优先级定义](#数据优先级定义)

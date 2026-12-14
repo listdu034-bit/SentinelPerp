@@ -1,5 +1,7 @@
 # 数据质量 · Signal Terminal
 
+> 以下为界面与缓存的历次交付记录。文中 CI 和部署状态对应当时的记录。
+
 `/quality` prioritizes integrity checks and pending recomputation; collector events
 are context, paired with the status pipeline's 24-hour final non-valid row counts.
 The page owns its h1; no Ant Design components or charts remain on this page.

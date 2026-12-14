@@ -1,5 +1,7 @@
 # 成交修复覆盖范围与大分钟（2026-11-06）
 
+> 以下为成交修复的历史实验记录。文中 CI 和部署状态对应当时的记录。
+
 本工作树未部署、未提交；未访问 `/root/SentinelPerp`、生产 Compose 项目或生产数据库。
 先读 `WRITER_OVERLOAD.md` 和 `CVD_ROLLUP.md`。无全链路突发负载，无新虚拟环境或
 缓存；复用 baseline-2026-11-04/.venv。所有 Python 测试、测量和 Docker 命令以
