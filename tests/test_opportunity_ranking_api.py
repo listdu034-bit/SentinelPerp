@@ -534,3 +534,56 @@ def test_top_warnings_auth_and_live_cache(monkeypatch):
         assert response.json() == payload.model_dump(mode="json")
     read.assert_awaited_once()
     assert redis.sets == [("api:opportunity-model:top-warnings:v3", 30)]
+
+
+def test_top_watch_http_contract_and_cache():
+    class DB:
+        reads = 0
+
+        async def fetch(self, sql, start, now):
+            self.reads += 1
+            assert "ORDER BY signal_at DESC" in sql
+            assert now - start == timedelta(days=30)
+            return [
+                dict(
+                    id=1,
+                    symbol=SOL,
+                    signal_at=now - timedelta(days=1),
+                    price=120,
+                    climax_at=now - timedelta(days=1, minutes=5),
+                    rise=1.2,
+                    vol_x=30,
+                    sl60=120,
+                    ll60=20,
+                    buy5=5,
+                    sell5=10,
+                    obi5=-0.2,
+                    long5=10,
+                    short5=5,
+                    high_since_start=125,
+                    resolved_at=now,
+                    result="win",
+                    ret_24h=-0.1,
+                    max_up=0.02,
+                    max_down=-0.12,
+                ),
+            ]
+
+    db, redis = DB(), FakeRedis()
+    client = _client(db, redis)
+    url = "/api/opportunity-model/top-watch"
+    response = client.get(url)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["signals"][0]["symbol"] == SOL
+    assert body["tally"] == {
+        "n": 1,
+        "resolved": 1,
+        "win": 1,
+        "lose": 0,
+        "neither": 0,
+        "mean_short_return_24h": 0.1,
+    }
+    assert redis.sets == [("api:opportunity-model:top-watch:v1", 60)]
+    assert client.get(url).json() == body
+    assert db.reads == 1

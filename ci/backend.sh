@@ -62,7 +62,7 @@ bootstrap() {
     migrate_drop_legacy_opportunities migrate_consensus
     migrate_consensus_signals migrate_consensus_bracket migrate_trade_bot
     migrate_demo_real_compare migrate_demo_trigger_recheck migrate_manual_trade
-    migrate_top_warning migrate_top_position_ratio migrate_phase migrate_phase_cycles migrate_phase_live
+    migrate_top_warning migrate_top_watch migrate_top_position_ratio migrate_phase migrate_phase_cycles migrate_phase_live
     migrate_no_daily migrate_case_minutes_top_position
     migrate_phase_hours
   )
@@ -130,6 +130,7 @@ suite() {
   export BASIS_MIGRATION_REPORT="$directory/reports/basis-migration.json"
   export LS_FEATURE_REPORT="$directory/reports/long-short-feature.json"
   export FUNDING_TIMING_REPORT="$directory/reports/funding-timing.json"
+  export TOP_WATCH_REPORT="$directory/reports/top-watch.json"
   # Each test supplies its own old/new probe mode and private probe DSN.
   unset PROBE_MODE PROBE_DSN
   local selectors=(tests) deselections=() heavy=() item

@@ -35,6 +35,7 @@ from backend.opportunities.report import (
     read_models,
 )
 from backend.opportunities.top_warning_read import TopWarnings, read_top_warnings
+from backend.opportunities.top_watch_read import TopWatch, read_top_watch
 
 router = APIRouter(prefix="/opportunity-model")
 DB = Annotated[object, Depends(get_db)]
@@ -259,6 +260,17 @@ async def top_warnings(db: DB, redis=Depends(get_redis)):
         pass
     payload = await read_top_warnings(db, datetime.now(timezone.utc))
     await _ranking_put(redis, key, payload, 30)
+    return payload
+
+
+@router.get("/top-watch", response_model=TopWatch)
+async def top_watch(db: DB, redis=Depends(get_redis)):
+    key = "api:opportunity-model:top-watch:v1"
+    cached = await _ranking_get(redis, key, TopWatch)
+    if cached is not None:
+        return cached
+    payload = await read_top_watch(db, datetime.now(timezone.utc))
+    await _ranking_put(redis, key, payload, 60)
     return payload
 
 
