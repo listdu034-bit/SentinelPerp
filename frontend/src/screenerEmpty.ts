@@ -52,7 +52,6 @@ export function screenerEmpty(
         base: referenceBase(symbol),
         links: [
           { to: `/markets/${encodeURIComponent(symbol)}`, label: '查看行情' },
-          { to: `/feature-analysis?${new URLSearchParams({ symbol })}`, label: '特征分析' },
         ],
       })),
       clear: false,

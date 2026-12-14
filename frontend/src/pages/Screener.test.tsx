@@ -288,7 +288,6 @@ it('explains a reference search, a missed search, and restores the first page on
   expect(title.classList.contains('sg-empty-title')).toBe(true);
   expect(title.closest('.sg-empty')?.classList.contains('sg-panel')).toBe(false);
   expect(screen.getByRole('link',{name:'查看行情'}).getAttribute('href')).toBe('/markets/BTC-USDT-SWAP');
-  expect(screen.getByRole('link',{name:'特征分析'}).getAttribute('href')).toBe('/feature-analysis?symbol=BTC-USDT-SWAP');
   fireEvent.change(screen.getByLabelText('搜索合约'),{target:{value:'zzz'}});
   expect(screen.getByText('没有匹配「zzz」的合约')).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'清除搜索'}));

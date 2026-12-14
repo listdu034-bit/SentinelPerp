@@ -244,7 +244,6 @@ function oppLookback(old) {
     counts: { total: 41, best_le_10: 11, best_11_30: 14, worse_or_never: 16 },
   };
 }
-const [analysisBlur, analysisAztec, analysisExplanation] = await Promise.all([load('analysis-blur'), load('analysis-aztec'), load('analysis-explanation')]);
 const librarySymbol = 'BLUR-USDT-SWAP';
 const libraryEnd = '2026-11-19T07:45:00Z';
 const librarySize = 3 * 1440;
@@ -704,7 +703,6 @@ try {
             return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
           }
           if (evidence.stage.startsWith('desk')) return reply({ ...profile.user, expires_at: Date.parse(deskTime) / 1000 + 3600 });
-          if (evidence.stage.startsWith('analysis')) return reply({ ...profile.user, expires_at: Date.parse(analysisBlur.time) / 1000 + 3600 });
           if (evidence.stage.startsWith('quality')) return reply({ ...profile.user, expires_at: Date.parse(qualityFixture.time) / 1000 + 3600 });
           return reply(evidence.stage.startsWith('status')
             ? { ...profile.user, expires_at: Date.parse(pipelineFixture.time) / 1000 + 3600 }
@@ -820,16 +818,6 @@ try {
         }
         if (path === '/api/exchanges/okx/bot' && request.method() === 'GET') return reply(botStatus);
         if (path === '/api/exchanges/okx/bot/trades' && request.method() === 'GET') return reply(botHistory);
-        if (path === '/api/analysis/rules') return reply(url.searchParams.get('symbol') === 'AZTEC-USDT-SWAP' ? analysisAztec : analysisBlur);
-        if (path === '/api/analysis/explanations') {
-          const {input: _input, ...row} = analysisExplanation;
-          return reply(request.method() === 'POST' ? row : [row]);
-        }
-        if (path.startsWith('/api/analysis/explanations/')) {
-          const {input: _input, ...row} = analysisExplanation;
-          return reply(url.searchParams.get('include_input') === 'true' ? analysisExplanation : row);
-        }
-        const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
           const row = rows.find(row => row.symbol === rolling[1]);
           const result = row ? {...row,time:url.searchParams.get('start')||row.time} : null;
@@ -1207,39 +1195,6 @@ try {
       }
 
       if (width === 1440 || width === 390) {
-        evidence.stage = 'analysis-blur';
-        await page.clock.setFixedTime(new Date('2026-11-19T07:48:00Z'));
-        await page.goto(origin + '/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', {waitUntil:'domcontentloaded'});
-        await page.getByRole('heading',{name:'特征分析',exact:true}).waitFor();
-        await page.locator('.an-rule-flow_divergence .an-hit').waitFor();
-        for (const name of ['运行规则', '生成 AI 解读']) {
-          const button = page.getByRole('button', {name, exact:true});
-          await button.hover();
-          const primary = await button.evaluate(element => {
-            const style = getComputedStyle(element);
-            return {disabled:element.disabled,background:style.backgroundColor.replace(/\s/g,''),color:style.color.replace(/\s/g,''),weight:style.fontWeight,opacity:style.opacity};
-          });
-          if (primary.disabled || primary.background !== 'rgb(122,162,255)' || primary.color !== 'rgb(10,12,16)' || primary.weight !== '600' || primary.opacity !== '1') throw new Error(`Analysis primary button ${name}: ${JSON.stringify(primary)}`);
-        }
-        if (await page.getByRole('heading',{level:1}).count() !== 1) throw new Error('Duplicate analysis page heading');
-        if (await page.locator('.an-condition>span:nth-child(3)').evaluateAll(elements=>elements.some(element=>getComputedStyle(element).whiteSpace!=='nowrap'))) throw new Error('Analysis thresholds may wrap');
-        await page.getByRole('button',{name:'生成 AI 解读',exact:true}).click();
-        await page.locator('.an-cached').waitFor();
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Analysis horizontal overflow');
-        const screenshot = `${screenshotDir}/analysis-blur-completed-${width}.png`;
-        await page.screenshot({path:screenshot,fullPage:true,animations:'disabled'});
-        manifest.push({page:'analysis',width,scenario:'blur-completed',screenshot});
-        evidence.stage = 'analysis-aztec';
-        await page.goto(origin + '/feature-analysis?symbol=AZTEC-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', {waitUntil:'domcontentloaded'});
-        await page.locator('.an-rule-crowded_longs .an-warn').waitFor();
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Analysis AZTEC horizontal overflow');
-        const insufficientScreenshot = `${screenshotDir}/analysis-aztec-insufficient-${width}.png`;
-        await page.screenshot({path:insufficientScreenshot,fullPage:true,animations:'disabled'});
-        manifest.push({page:'analysis',width,scenario:'aztec-insufficient',screenshot:insufficientScreenshot});
-      }
-      if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));
         for (const [scenario, path, ready] of [
           ['list', '/library', width === 390 ? '.cycle-card' : '.cycle-table-wrap tbody tr'],
@@ -1313,6 +1268,14 @@ try {
           const screenshot = `${screenshotDir}/directional-cycles-${scenario}-${width}.png`;
           await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'directional-cycles', width, scenario, screenshot });
+        }
+        evidence.stage = 'legacy-analysis-redirects';
+        for (const [path, target] of [
+          ['/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', '/markets/BLUR-USDT-SWAP'],
+          ['/feature-analysis?symbol=..%2Faccount', '/markets/BTC-USDT-SWAP'],
+        ]) {
+          await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+          await page.waitForURL(origin + target);
         }
         evidence.stage = 'library-redirects';
         for (const [path, target] of [

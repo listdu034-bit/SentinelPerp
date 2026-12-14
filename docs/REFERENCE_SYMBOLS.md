@@ -98,7 +98,7 @@ NOT_COLLECTED 目标并保留恢复 full 后 INCOMPLETE_DAY。
 - 前端 marketCells / MarketMinutes / MarketCards：中性“未采集”；CVD 日不完整单独
   解释。marketChart：参考分钟质量条中性、无成交柱。screener / Value / Inspector：
   未采集窗口不出数字、不告警。pipeline / StatusPanels：中性显示、排除 non-valid。
-- analysis.ts / AnalysisContext / AnalysisRules：分析上下文翻译未采集原因，并中性列出未采集分钟数。Market 合约头下有参考币说明；Screener、
+- Market 合约头下有参考币说明；Screener、
   Rankings 从模式 API 生成参考币说明；Status 的“采集范围”提供确认对话框及回执。
 
 ## 部署、验证、回退（仅说明，未执行）
@@ -241,8 +241,6 @@ LEFT JOIN 分钟：不使用逐行相关 EXISTS，不增加往返，仍只扫描
 - `frontend/src/pages/Status.test.tsx`
 - `frontend/src/pages/Status.tsx`
 - `frontend/src/screener.ts`
-- `frontend/src/signal/AnalysisContext.tsx`
-- `frontend/src/signal/AnalysisRules.tsx`
 - `frontend/src/signal/CollectionModes.test.tsx`
 - `frontend/src/signal/CollectionModes.tsx`
 - `frontend/src/signal/LibraryChart.tsx`

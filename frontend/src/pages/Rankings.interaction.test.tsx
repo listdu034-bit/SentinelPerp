@@ -66,7 +66,7 @@ it.each([[1200,'wide'],[1199,'medium'],[700,'medium'],[699,'phone']] as const)('
 });
 it('switches one phone board at a time with tabs and keyboard navigation',async()=>{
   await show(390);
-  expect(screen.queryByRole('button',{name:'分析'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'合约'})).toBeNull();
   const tabs=screen.getByRole('tablist',{name:'榜单'});
   fireEvent.click(within(tabs).getByRole('tab',{name:'跌幅'}));
   const loss=screen.getByRole('tabpanel',{name:'跌幅'});
@@ -88,7 +88,7 @@ it.each(['15m','72h'])('links %s to rule analysis at the cross-section T without
   incomplete=false;await show();fireEvent.click(screen.getByRole('radio',{name:window}));
   await waitFor(()=>expect(mock.history.get.at(-1)?.params.windows).toBe(`${window},24h`));
   const gain=screen.getByRole('region',{name:'涨幅榜'});
-  expect(within(gain).getByRole('link',{name:'分析'}).getAttribute('href')).toBe('/feature-analysis?symbol=BTC-USDT-SWAP&time=2026-11-16T10%3A42%3A00Z');
+  expect(within(gain).getByRole('link',{name:'合约'}).getAttribute('href')).toBe('/markets/BTC-USDT-SWAP');
   expect(screen.queryByRole('link',{name:'查看分析'})).toBeNull();
   expect(mock.history.post).toHaveLength(0);
   expect(mock.history.get.some(request=>request.url==='/analysis')).toBe(false);

@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { isAxiosError } from 'axios';
 import { demoMode } from '../m2';
-import { analysisURL } from '../analysis';
 import { errorMessage } from '../api';
 import { useCrossSection, metrics, type FocusWindow } from '../screener';
 import ContractName from '../components/ContractName';
@@ -26,7 +25,7 @@ export default function Rankings() {
   const boards=rankingBoards(query.data??[],window),stamp=query.data?.[0]?.time;
   const notFound=query.isError&&isAxiosError(query.error)&&query.error.response?.status===404;
   const money=metrics(window).find(metric=>metric.id==='volume')!.format;
-  const analysis=(symbol:string)=><div className="rk-actions">{stamp&&<Link className="rk-analysis" to={analysisURL(symbol,stamp)}>分析</Link>}</div>;
+  const marketLink=(symbol:string)=><div className="rk-actions"><Link className="rk-market" to={`/markets/${encodeURIComponent(symbol)}`}>合约</Link></div>;
   const panel=(board:RankingBoard)=><section key={board.id} className="sg-panel rk-board" aria-label={`${board.title}榜`} role={phone?'tabpanel':undefined} id={`rk-panel-${board.id}`} aria-labelledby={phone?`rk-tab-${board.id}`:undefined} tabIndex={phone?0:undefined}>
     <div className="rk-board-heading"><h2>{board.title}<span>{window} · {board.unit}</span></h2><span className={board.excluded?'rk-excluded':''}>{board.excluded?`${board.excluded} 个状态不全未参与`:`参与 ${board.participants}/${board.total}`}</span></div>
     {board.top.length?<ol>{board.top.map((item,index)=>{
@@ -39,7 +38,7 @@ export default function Rankings() {
         <div className="rk-values sg-number"><strong className={board.tone?`sg-${board.tone}`:''}>{board.id==='liq'?money(item.value):board.primary.format(item.value)}</strong>
           <small>{board.id==='liq'?<><span className="sg-down">多 {money(item.long!)}</span><span> · </span><span className="sg-up">空 {money(item.short!)}</span></>:<><span>{board.secondary==='volume'?'成交额':'价格'}</span> <span>{secondaryText(item,board.secondaryMetric!)}</span></>}</small>
         </div>
-        {!phone&&analysis(item.row.symbol)}
+        {!phone&&marketLink(item.row.symbol)}
       </li>;
     })}</ol>:<p className="rk-empty">{board.empty}</p>}
   </section>;
@@ -52,7 +51,7 @@ export default function Rankings() {
         if(next!==undefined){event.preventDefault();setActive(boards[next].id);tabs.current[next]?.focus();tabs.current[next]?.scrollIntoView?.({block:'nearest',inline:'nearest'});}
       }}>{board.title}</button>)}</div>}
       <div className="rk-grid">{(phone?boards.filter(board=>board.id===active):boards).map(panel)}</div>
-      <p className="rk-footnote">只有该窗口状态为有效的合约参与排名；不全、过期、缺失等状态不计为 0，按榜单分别计数。清算条：<span className="sg-down">多头</span> / <span className="sg-up">空头</span>。点击合约进入合约详情；“分析”打开该分钟的规则结论，不自动调用 AI。</p>
+      <p className="rk-footnote">只有该窗口状态为有效的合约参与排名；不全、过期、缺失等状态不计为 0，按榜单分别计数。清算条：<span className="sg-down">多头</span> / <span className="sg-up">空头</span>。点击合约进入合约详情。</p>
     </>}
   </div></Tooltip.Provider>;
 }

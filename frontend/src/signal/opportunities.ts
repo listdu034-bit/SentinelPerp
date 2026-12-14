@@ -207,7 +207,7 @@ export function headline(kind: ModelKind): string {
 }
 
 export function noteCopy(kind: ModelKind, down20: number | null | undefined): string {
-  const sentence = `排名靠前 = 接下来 24 小时更可能大动，略偏向先涨；前 3 名里跌过 20% 的也有 ${rateText(down20)}。当作重点观察名单，结合合约详情和特征分析自己判断。`;
+  const sentence = `排名靠前 = 接下来 24 小时更可能大动，略偏向先涨；前 3 名里跌过 20% 的也有 ${rateText(down20)}。当作重点观察名单，结合合约详情自己判断。`;
   return kind === 'move' ? `${sentence}全市场齐涨齐跌时不准。` : sentence;
 }
 

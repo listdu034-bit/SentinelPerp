@@ -28,7 +28,6 @@ it('names every reference symbol the term matches, with or without the swap suff
   });
   expect(one?.groups[0].links).toEqual([
     { to: '/markets/BTC-USDT-SWAP', label: '查看行情' },
-    { to: '/feature-analysis?symbol=BTC-USDT-SWAP', label: '特征分析' },
   ]);
   const both = screenerEmpty([row], [], 't', ['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'SOL-USDT-SWAP']);
   expect(both?.title).toBe('BTC、ETH、SOL 是参考币，不参与截面排名');

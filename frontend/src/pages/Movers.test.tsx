@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import MockAdapter from 'axios-mock-adapter';
-import { analysisURL } from '../analysis';
 import { m2Http } from '../m2';
 import { percent } from '../signal/library';
 import type { CycleMatch } from '../signal/directionalCycles';
@@ -84,7 +83,7 @@ it('renders the desktop list, tiles, expiry, and the library link', async () => 
   const old = screen.getByRole('row', { name: /^H\s*-USDT-SWAP/ });
   expect(within(old).queryByRole('link', { name: '已入库' })).toBeNull();
   const detail = screen.getByRole('region', { name: '异动详情' });
-  expect(within(detail).getByRole('link', { name: '在特征分析里打开' }).getAttribute('href')).toBe(analysisURL('O-USDT-SWAP', last));
+  expect(within(detail).getByRole('link', { name: '打开合约' }).getAttribute('href')).toBe('/markets/O-USDT-SWAP');
   fireEvent.click(savedRow);
   expect(cycleLink(screen.getByRole('region', { name: '异动详情' }))).toBe('/library/cycles/20');
 });
