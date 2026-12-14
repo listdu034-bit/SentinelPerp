@@ -1,3 +1,4 @@
+import { directionalCycles, directionalDetail, directionalSummary } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 // CI-only: deterministic HTTP/WebSocket fixtures, no real backend or OKX.
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
@@ -718,6 +719,9 @@ try {
           const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
           return reply(source.filter(row => !collectionModes.reference_symbols.includes(row.symbol)));
         }
+        if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: 113 });
+        if (path === '/api/library/cycles/summary') return reply(directionalSummary);
+        if (path === '/api/library/cycles/1') return reply(directionalDetail);
         if (path === '/api/library/bounds') return reply(libraryBounds);
         if (path === '/api/library/preview') return reply(libraryPreview);
         if (path === '/api/library/cases') return reply(evidence.stage === 'library-empty' ? { cases: [], skipped_no_fall: 0 } : { cases: libraryCases, skipped_no_fall: 2 });
@@ -1191,9 +1195,35 @@ try {
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));
+        for (const [scenario, path, ready] of [
+          ['list', '/library', width === 390 ? '.cycle-card' : '.cycle-table-wrap tbody tr'],
+          ['detail', '/library/cycles/1', '.cycle-chart-plot svg'],
+          ['common', '/library?tab=common', '[data-comparison=higher]'],
+        ]) {
+          evidence.stage = `directional-cycles-${scenario}`;
+          await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+          await page.locator(ready).first().waitFor();
+          await paint(page);
+          if (scenario === 'list' && await page.locator(ready).count() !== directionalCycles.length) {
+            throw new Error('Unexpected directional cycle count');
+          }
+          if (scenario === 'detail') {
+            const plot = page.locator(ready).first();
+            await plot.hover({ position: { x: Math.floor((await plot.boundingBox()).width * .65), y: 24 } });
+            await page.getByRole('tooltip').getByText('大户持仓比').waitFor();
+            if (await page.locator('.cycle-crosshair').count() !== 6) throw new Error('Directional crosshair is out of sync');
+            await page.mouse.move(0, 0);
+          }
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+            throw new Error('Directional cycle page horizontal overflow');
+          }
+          const screenshot = `${screenshotDir}/directional-cycles-${scenario}-${width}.png`;
+          await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'directional-cycles', width, scenario, screenshot });
+        }
         const scenarios = [
-          ['empty', '/library', '.lib-empty'],
-          ['list', '/library', width === 390 ? '.lib-card' : '.lib-table tbody tr'],
+          ['empty', '/library/cases', '.lib-empty'],
+          ['list', '/library/cases', width === 390 ? '.lib-card' : '.lib-table tbody tr'],
           ['new', `/library/new?symbol=${librarySymbol}&end=${encodeURIComponent(libraryEnd)}`],
           ['detail', `/library/${libraryCases[0].id}`],
         ];
@@ -1216,7 +1246,7 @@ try {
           manifest.push({ page: 'library', width, scenario, screenshot });
         }
         evidence.stage = 'library-consensus';
-        await page.goto(origin + '/library?tab=consensus', { waitUntil: 'domcontentloaded' });
+        await page.goto(origin + '/library/cases?tab=consensus', { waitUntil: 'domcontentloaded' });
         await page.locator('.cc-card').nth(3).waitFor();
         await paint(page);
         if (await page.locator('.cc-card').count() !== 4) throw new Error('Expected four consensus cards');

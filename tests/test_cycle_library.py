@@ -18,7 +18,7 @@ from backend.features.hourly import HOUR
 from backend.library import cycles_backfill
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import DAY, detect
-from backend.library.cycle_profiles import BTC, ETH, segments
+from backend.library.cycle_profiles import BTC, ETH, METRICS, segments
 from backend.library.cycles import finish_snapshot, run
 from backend.library.cycles_backfill import backfill
 
@@ -214,6 +214,90 @@ async def test_cycle_link_append_and_http(db):
         assert report["segments"]["pre"]["medians"]["minutes"] == 1
         assert (await client.get(f"{url}/99999")).status_code == 404
         assert (await client.post(url)).status_code == 405
+
+
+async def test_market_context_and_matching_summary(db):
+    start = START
+    trigger = start + 2 * HOUR
+    extreme = start + 3 * HOUR
+    profiles = [
+        json.dumps(
+            {
+                name: dict.fromkeys(METRICS)
+                | {"funding_bps": funding if name == "top" else 1}
+                for name in ("pre", "rise1", "rise2", "top", "after", "fall")
+            }
+        )
+        for funding in (2, 1, None)
+    ]
+    peers = [
+        ("CENTER", "up", trigger, extreme + HOUR, profiles[0]),
+        ("LEFT", "up", trigger - 6 * HOUR, None, profiles[1]),
+        ("OUTSIDE", "up", trigger - 6 * HOUR - MINUTE, None, profiles[2]),
+        ("OPPOSITE", "down", trigger, None, None),
+        *((f"RIGHT{i}", "up", trigger + 6 * HOUR, None, None) for i in range(9)),
+    ]
+    await db.executemany(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, trigger_at, extreme_at,
+            end_at, profile, sources)
+           VALUES ($1,$2,'fast',CASE WHEN $4::timestamptz IS NULL THEN 'open'
+                   ELSE 'closed' END,$6,$3,$7,$4,$5,ARRAY['detector'])""",
+        [(*row, start, extreme) for row in peers],
+    )
+    await write_hours(db, BTC, [bar(0, 100), bar(3, 120)])
+    await write_hours(db, ETH, [bar(0, 100), bar(3, 90)])
+    await db.execute(
+        """INSERT INTO library_reference_minutes
+           (symbol,time,price_close,is_final,quality,coverage,age_seconds,source_flags)
+           VALUES ($1,$2,110,true,1,1,0,0)""",
+        BTC,
+        extreme,
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = lambda: db
+    url = "/api/library/cycles"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        page = (await client.get(url, params={"market": "market_wide"})).json()
+        assert page["total"] == 1
+        [center] = page["cycles"]
+        assert center["symbol"] == "CENTER"
+        assert center["peers_6h"] == 10 and center["market_wide"] is True
+        assert center["btc_move_pct"] == pytest.approx(10)
+        assert center["eth_move_pct"] == pytest.approx(-10)
+        detail = (await client.get(f"{url}/{center['id']}")).json()
+        for key in ("peers_6h", "market_wide", "btc_move_pct", "eth_move_pct"):
+            assert detail[key] == center[key]
+
+        page = (
+            await client.get(
+                url, params={"market": "independent", "symbol": "right", "limit": 1}
+            )
+        ).json()
+        assert page["total"] == 9
+        [right] = page["cycles"]
+        assert right["symbol"] == "RIGHT8"
+        assert right["peers_6h"] == 9 and right["market_wide"] is False
+        empty = (await client.get(url, params={"offset": 500})).json()
+        assert empty["cycles"] == [] and empty["total"] == len(peers)
+
+        summary = (await client.get(f"{url}/summary")).json()
+        assert summary["cycles"] == 3
+        assert "vs_pre" not in summary["segments"]["pre"]
+        comparisons = summary["segments"]["top"]["vs_pre"]
+        assert comparisons["funding_bps"] == {"higher_share": 0.5, "n": 2}
+        assert comparisons["basis_bps"] == {"higher_share": None, "n": 0}
+        closed = await client.get(
+            f"{url}/summary", params={"status": "closed", "market": "market_wide"}
+        )
+        assert closed.json()["cycles"] == 1
+        independent = await client.get(
+            f"{url}/summary", params={"status": "closed", "market": "independent"}
+        )
+        assert independent.json()["cycles"] == 0
 
 
 async def fixture_hours(db):

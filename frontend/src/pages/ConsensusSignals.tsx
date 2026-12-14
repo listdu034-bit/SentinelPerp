@@ -136,7 +136,7 @@ function Detail({ v6, item, hour, Chart, phone }: { v6: boolean; item: Consensus
       <div><span>历史</span><strong>{historyText(item)}</strong><small>{item.history.n} 次</small></div>
       <div><span>实测</span><strong>{liveText(item)}</strong></div>
     </section>
-    {item.cases.length > 0 && <p className="cs-cases"><span className="op-muted">支持案例</span>{item.cases.map(found => <Link key={found.id} to={`/library/${found.id}`}>{found.symbol.replace('-USDT-SWAP', '')}</Link>)}</p>}
+    {item.cases.length > 0 && <p className="cs-cases"><span className="op-muted">支持案例</span>{item.cases.map(found => <Link key={found.id} to={`/library/cases/${found.id}`}>{found.symbol.replace('-USDT-SWAP', '')}</Link>)}</p>}
     {item.trade && <p>{outcomeText(item)}</p>}
   </aside>;
 }
@@ -184,9 +184,9 @@ export default function ConsensusSignals({ tier, hourParam, signalParam, onKind,
   } else if (data) {
     const noConditions = data.condition_count === 0;
     const lead = noConditions
-      ? <p className="sg-panel op-empty">还没有共识条件 <Link to="/library?tab=consensus">去 特征库 → 共识条件</Link></p>
+      ? <p className="sg-panel op-empty">还没有共识条件 <Link to="/library/cases?tab=consensus">去 特征库 → 共识条件</Link></p>
       : data.enabled_count === 0
-        ? <p className="sg-panel op-empty">还没有启用的共识条件，到 特征库 → 共识条件 里启用 <Link to="/library?tab=consensus">去启用</Link></p>
+        ? <p className="sg-panel op-empty">还没有启用的共识条件，到 特征库 → 共识条件 里启用 <Link to="/library/cases?tab=consensus">去启用</Link></p>
         : enabled.length === 0 ? <p className="sg-panel op-empty">这一小时没有合约满足已启用的条件</p> : null;
     const disabledBlock = disabled.length > 0 && <details className="cs-disabled">
       <summary>未启用条件的触发（{disabled.length}）</summary>

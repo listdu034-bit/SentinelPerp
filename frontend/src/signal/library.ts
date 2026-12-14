@@ -183,7 +183,7 @@ export function priceAxisFormat(points: ClosePoint[]) {
   return { type: 'price' as const, precision, minMove: Number(`1e-${precision}`) };
 }
 export const windowLink = (symbol: string, end?: string) =>
-  '/library/new?' + new URLSearchParams(end ? { symbol, end } : { symbol });
+  '/library/cases/new?' + new URLSearchParams(end ? { symbol, end } : { symbol });
 
 export function suggestedPoints(preview: Preview): Points {
   return { ...preview.suggested_markers };

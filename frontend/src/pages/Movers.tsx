@@ -98,7 +98,7 @@ const isExpired = (expires: string, now = Date.now()) => {
   const end = Date.parse(expires);
   return Number.isFinite(end) && now >= end;
 };
-const libraryHref = (event: Mover) => '/library/new?' + new URLSearchParams({
+const libraryHref = (event: Mover) => '/library/cases/new?' + new URLSearchParams({
   symbol: event.symbol,
   start: event.window_start,
   end: event.window_end,
