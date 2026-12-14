@@ -75,13 +75,10 @@ use `candles_5m`, `candles_1h`, `candles_1d`. Raw retention is 7 days; aggregate
 retention is 60 days. Continuous aggregates follow the existing refresh policy,
 so the current unfinished or not-yet-refreshed bucket may be absent.
 
-Feature storage is separate: `market_features_1m` retains 60 days. After the
-retirement migration, the only feature aggregate is the status-aware
-`market_features_status_1h` used by cross-section sums, with no retention policy.
-The status-blind `market_features_5m` / `_1h` / `_1d` are retired; no API reads
-them. There is currently no feature archive beyond 60 days. Any future archive
-must include per-source valid-minute counts and aggregate values only from valid
-rows. See [feature aggregate retirement](FEATURE_AGGREGATES.md).
+分钟特征表 `market_features_1m` 保留 60 天。状态感知的
+`market_features_status_1h` 为截面提供小时汇总，`feature_hourly` 为信号和周期提供
+永久小时归档。旧的 `market_features_5m`、`market_features_1h`、
+`market_features_1d` 已退役。参见 [数据架构](DATA_ARCHITECTURE.md)。
 
 Status is cached for 30 seconds and reports exact retained row counts/latest
 timestamps, Redis keys/memory, hypertable sizes including chunks, DB connection
@@ -243,63 +240,22 @@ query or fragment; production provider connections should use HTTPS.
 
 Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and timezone-aware range filters above. It returns the UTC sampled minute, `mark_price`, nullable `index_price`, native `mark_timestamp`/nullable `index_timestamp`, and `receipt_timestamp`. There is one row per exchange/symbol/minute, retained seven days. It uses two bulk REST calls per minute, not additional WebSocket channels.
 
-## GET `/api/opportunity-model/top-warnings`
+## 阶段、见顶信号与周期特征库
 
-需要登录，Redis 缓存 5 分钟。返回 `bar_open`、`bar_close`（带时区的时间，首轮前为 null）及 `run`（`status`、`finished_at`、`next_at`）。状态为 `waiting`、`running`、`ok`、`partial`、`failed` 或 `stale`。下一时间为已安排的重试或下一次每日计算。
+以下为需要 Bearer 会话的 GET 接口。
 
-- `lit` 为最近 3 根日线的红灯，按日期倒序；含 `symbol`、北京时间收盘 `date`、`first`、`close`、涨幅 `rise`、`ls_min`、`ls`、`ls_multiple`、`tp_max`、`tp`、回落比例 `tp_drop`，以及从亮灯收盘至最近两天内最新已收盘分钟特征价的涨跌 `since`，没有价格时为 null。
-- `watch` 为最新日线满足拉升但未亮灯的合约；含 `symbol`、`date`、`close`、`rise`、`retail` 和 `top`。每个条件包含 `current`、`needed`、`met`，缺比值时用 null。
-- `history` 为最近 60 根日线的首次红灯；含 `symbol`、`date`、`close`、`change_1d`、`change_3d`、`change_7d`。到期前或缺对应分钟价时，收益为 null。
+| 路径 | 返回与限制 |
+| --- | --- |
+| `/api/opportunity-model/top-warnings` | 滚动红灯 `lit`、观察 `watch`、事件 `history` 与 `run`。`bar_open` 为 null，`bar_close` 为最近写入时间。状态为 `waiting`、`ok` 或 `stale`，缓存 30 秒 |
+| `/api/opportunity-model/top-watch` | 近 30 天模拟信号与评分汇总，缓存 60 秒 |
+| `/api/opportunity-model/phases` | 最新可用的小时行、`bar_open`、`run`、分钟阶段计数 `counts` 与确认阶段计数 `confirmed_counts`，缓存 60 秒 |
+| `/api/opportunity-model/phases/{symbol}` | 小时阶段历史，`days` 为 30–60、默认 60。按北京时间日期界定起点，最新行附分钟估计，未知合约返回 404，缓存 60 秒 |
+| `/api/opportunity-model/cycles` | 阶段起爆周期及筛选后的全量摘要，支持 `status=open\|closed`、`doubled`、`limit=1–1000`（默认 1000），缓存 60 秒 |
+| `/api/library/cycles` | 永久双向周期列表及画像摘要，支持 `direction`、`kind`、`status`、`limit`、`offset` |
+| `/api/library/cycles/summary` | 周期画像分段统计，支持 `direction`、`kind` |
+| `/api/library/cycles/{cycle_id}` | 周期完整画像、时间段与小时序列，未找到返回 404 |
 
-涨跌幅和回落比例用小数表示。详见 [见顶红灯](TOP_WARNING.md)。
-
-## GET `/api/opportunity-model/phases`
-
-Requires a Bearer session. Cached in Redis for 600 seconds. Returns `bar_open`
-(the latest stored Beijing daily bar), `run` (latest attempt with its bar, start,
-finish and status), `counts` (including `insufficient`), and `rows` ordered by symbol.
-Before the first run, the bar and run are null and the rows are empty.
-
-Each row has `symbol`, `bar_open`, `status`, `phase` and its joint numbers.
-Phases are `range` (未起爆), `launch`, `rally`, `pullback` and `decline`.
-Rows with insufficient observations have a null phase. Multiples (`price_x`,
-`vol_x`) and fractions (`drawdown`, `oi_vs_launch`, `oi_vs_peak`,
-`fund_1d`, `fund_14d`) are numeric. The legacy fields `range30`, `vshrink`,
-and `oi30` are null.
-`oi_usd` is in USD. `ls` and `tp` are account and top-trader position
-ratios, and the `_pre` fields refer to the bar before launch. Cycle details
-include `base`, `launch_bar`, `day_in_cycle`, `peak_bar`, `peak_close`,
-`days_since_peak` and `doubled`. Missing or inapplicable numbers are null.
-Daily bars open at 16:00 UTC. Realized funding is summed over the half-open
-daily interval. The scheduler attempts collection at 16:25, 16:55 and 17:40 UTC.
-History accumulates through the daily job, which keeps the latest 60 daily bars.
-
-## GET `/api/opportunity-model/phases/{symbol}`
-
-Requires a Bearer session. Cached in Redis for 600 seconds per symbol and
-`days`. The `days` query parameter accepts 30–60 and defaults to 60.
-Returns `symbol` and up to `days` stored `rows`, newest first, with the same row schema as
-the list endpoint. Known contracts without phase history return empty rows.
-Unknown contracts return 404.
-
-## GET `/api/opportunity-model/cycles`
-
-Requires a Bearer session. Cached in Redis for 600 seconds per filter and
-limit. Optional filters are `status=open|closed` and `doubled=true|false`;
-`limit` accepts 1–1000 and defaults to 1000. Returns `rows` in descending
-launch order and `summary` over all matching cycles before the limit.
-
-Each row includes the symbol, launch and peak bars, base, peak close and
-multiple, days to peak (0 for a peak on launch day), first pullback and decline bars,
-maximum drawdown, end bar and reason (`base` or `time`), status, doubled flag,
-and days in cycle. Open cycles have null end fields. Cycles are derived from
-retained phase history and leave the library when their launch bar expires.
-The `l_`, `p_`, and `d_` fields contain the launch, peak, and first-decline
-snapshots. Missing or insufficient snapshots have null fields.
-
-The summary has `count`, `doubled`, `open`, `median_days_to_peak`,
-`median_peak_x`, and `history_from` (the oldest stored phase bar across all
-symbols). Medians are null for an empty result.
+规则和字段见 [阶段](PHASES.md)、[见顶红灯](TOP_WARNING.md)、[见顶观察](TOP_WATCH.md) 和 [周期特征库](CYCLE_LIBRARY.md)。
 
 ## 交易台
 
