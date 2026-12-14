@@ -1,0 +1,17 @@
+file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:821
+        if (rolling) {
+        ^
+
+ReferenceError: rolling is not defined
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:821:9
+    at RouteHandler._handleInternal (/home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/client/network.js:695:7)
+    at RouteHandler._handleImpl (/home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/client/network.js:662:25)
+    at /home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/client/network.js:656:55
+    at AsyncLocalStorage.run (node:internal/async_local_storage/async_hooks:91:14)
+    at Zone.run (/home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/server/utils/zones.js:42:36)
+    at NodeZone.run (/home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/server/utils/nodePlatform.js:57:23)
+    at RouteHandler.handle (/home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/client/network.js:656:34)
+    at BrowserContext._onRoute (/home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/client/browserContext.js:207:42)
+    at Proxy.<anonymous> (/home/runner/work/SentinelPerp/SentinelPerp/.ci-tmp/heavy-tests-browser/node_modules/playwright-core/lib/client/browserContext.js:83:51)
+
+Node.js v22.23.5
