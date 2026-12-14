@@ -234,12 +234,30 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
 
     async def fake(model, payload, timeout):
         assert model is config and timeout == 1
-        phases = json.loads(payload)
+        document = json.loads(payload)
+        header = document["header"]
+        assert header["symbol"] == SYMBOL
+        for key, hour, value in (("start", 1, 100), ("top", 30, 150), ("low", 31, 100)):
+            assert header[f"{key}_at"] == (START + hour * HOUR).isoformat()
+            assert header[f"{key}_price"] == value
+        assert header["rise_pct"] == 50
+        assert header["fall_pct"] == pytest.approx(100 / 3)
+        assert (header["hours_up"], header["hours_down"]) == (29, 1)
+        assert set(header["phase_ranges"]) == {"蓄势", "起爆", "拉升", "见顶", "下跌"}
+        assert header["phase_ranges"]["起爆"] == {
+            "start_at": header["start_at"],
+            "end_at": (START + 25 * HOUR).isoformat(),
+        }
+        phases = document["phases"]
         assert phases["起爆"]["buy_sell_ratio"] == 2
         assert phases["起爆"]["funding_bps"] == 1
         return "起爆阶段主动买卖比为2，资金费率为1 bps。"
 
     assert await run_one(db, settings, fake)
+    assert (
+        await db.fetchval("SELECT prompt_version FROM library_cycle_analyses")
+        == "cycle-v2"
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
