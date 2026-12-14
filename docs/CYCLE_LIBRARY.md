@@ -50,6 +50,7 @@ WITH first_match AS (
     FROM library_cycles c
     JOIN library_cycle_matches m ON m.cycle_id = c.id AND m.hour > c.top_at
     WHERE c.status = 'complete' AND c.direction = 'up'
+      AND m.similar_median_fall_pct IS NOT NULL
     ORDER BY c.id, m.hour
 ), errors AS (
     SELECT abs(f.actual_fall_pct - f.similar_median_fall_pct) AS fall_error,

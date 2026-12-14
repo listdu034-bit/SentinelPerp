@@ -659,7 +659,9 @@ def test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id():
 
 
 async def test_open_cycle_matching_job_at_ci_scale(db):
-    now = START + 744 * HOUR + 16 * MINUTE
+    current_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    start = current_hour - 744 * HOUR
+    now = current_hour + 16 * MINUTE
     await db.execute(
         """INSERT INTO feature_hourly
            (symbol,hour,close,high,low,volume_usd,oi_usd,account_ls_last,
@@ -673,7 +675,7 @@ async def test_open_cycle_matching_job_at_ci_scale(db):
                SELECT CASE WHEN i < 720 THEN 100 WHEN i <= 742 THEN 125 + i - 720
                    ELSE 136 END AS price
            ) p""",
-        START,
+        start,
     )
     await db.execute(
         """INSERT INTO market_features_1m
@@ -684,7 +686,7 @@ async def test_open_cycle_matching_job_at_ci_scale(db):
                   100 + i/100.0, 350+i, 100000+130*i, 1.2-i/10000.0, 20, 10,
                   TRUE,1,1,0,0
            FROM generate_series(1,80) coin CROSS JOIN generate_series(0,2159) i""",
-        START,
+        start,
     )
     await db.execute(
         """INSERT INTO library_cycles
@@ -699,7 +701,7 @@ async def test_open_cycle_matching_job_at_ci_scale(db):
                       'retail_start',1.2,'retail_end',1.2-i/1000.0,
                       'short_liq_usd',40+i,'long_liq_usd',30)), ARRAY['detector']
            FROM generate_series(1,172) i""",
-        START - 10 * DAY,
+        start - 10 * DAY,
     )
     result = await publish(db, now)
     added = result["open_profile_seconds"] + result["match_seconds"]
@@ -723,7 +725,7 @@ async def test_open_cycle_matching_job_at_ci_scale(db):
     )
     assert json.loads(stored["profile"])["fall"]["hours"] >= 0
     assert len(json.loads(stored["matches"])) == 3
-    assert stored["hour"] == START + 743 * HOUR
+    assert stored["hour"] == start + 743 * HOUR
     assert (await publish(db, now))["open_profiles"] == 0
     assert await db.fetchval("SELECT count(*) FROM library_cycle_matches") == 80
 
@@ -743,6 +745,15 @@ async def test_open_cycle_matching_job_at_ci_scale(db):
         assert data["matches"][0]["symbol"].startswith("CLOSED-")
         assert data["similar_median_hours_down"] > 0
         assert data["bucket"]["open_topped_over_72h"] == 0
+        await db.execute(
+            """UPDATE library_cycles
+               SET extreme_at=extreme_at-interval '4 days',
+                   start_at=start_at-interval '4 days',
+                   trigger_at=trigger_at-interval '4 days'
+               WHERE symbol='OPEN-2'"""
+        )
+        updated = (await client.get(f"{url}/{stored['id']}/match")).json()
+        assert updated["bucket"]["open_topped_over_72h"] == 1
         assert (await client.get(f"{url}/0/match")).status_code == 404
         assert (
             await client.get(f"{url}/{data['matches'][0]['id']}/match")

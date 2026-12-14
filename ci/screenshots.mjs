@@ -720,18 +720,26 @@ try {
           const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
           return reply(source.filter(row => !collectionModes.reference_symbols.includes(row.symbol)));
         }
-        if (path === '/api/movers') return reply([{
-          id: 1, symbol: 'BLUR-USDT-SWAP',
-          status: evidence.stage === 'movers-match' ? 'rising' : 'falling',
-          cycle_id: evidence.stage === 'movers-match' ? 8 : 1,
-          cycle_state: evidence.stage === 'movers-match' ? 'rising' : 'complete',
-          opened_at: libraryTime(200), low_at: libraryPoints.bottom_at, low_price: .113,
-          peak_at: libraryPoints.top_at, rise: 1.16, hours_to_peak: 34,
-          drawdown_now: .21, giveback: .45, back_at: null, last_at: libraryEnd,
-          case_id: libraryCases[0].id, spark: [[libraryPoints.bottom_at, .113], [libraryPoints.top_at, .24495], [libraryEnd, .14345]],
-          window_start: libraryTime(0), window_end: libraryEnd,
-          data_expires_at: new Date(accountTime + 12 * 86400000).toISOString(), saveable: false,
-        }]);
+        if (path === '/api/movers') {
+          const rising = evidence.stage === 'movers-match';
+          const last = rising
+            ? new Date(Date.parse(libraryPoints.top_at) + 3600000).toISOString()
+            : libraryEnd;
+          return reply([{
+            id: 1, symbol: 'BLUR-USDT-SWAP',
+            status: rising ? 'rising' : 'falling',
+            cycle_id: rising ? 8 : 1,
+            cycle_state: rising ? 'rising' : 'complete',
+            opened_at: libraryTime(200), low_at: libraryPoints.bottom_at, low_price: .113,
+            peak_at: libraryPoints.top_at, rise: rising ? .68 : 1.16, hours_to_peak: 34,
+            drawdown_now: rising ? .031 : .21, giveback: rising ? .08 : .45,
+            back_at: null, last_at: last, case_id: rising ? null : libraryCases[0].id,
+            spark: [[libraryPoints.bottom_at, .113], [libraryPoints.top_at, rising ? .18984 : .24495],
+              [last, rising ? .18395 : .14345]],
+            window_start: libraryTime(0), window_end: libraryEnd,
+            data_expires_at: new Date(accountTime + 12 * 86400000).toISOString(), saveable: false,
+          }]);
+        }
         if (path === '/api/movers/summary') return reply({
           days: 30, count: 1, per_day_mean: 1 / 30, per_day_median: 0, per_day_max: 1,
           median_rise: 1.16, median_hours_to_peak: 34, peak_within_60h: 1,
@@ -746,9 +754,12 @@ try {
         if (path === '/api/library/cycles/stats') return reply(directionalStats);
         if (path === '/api/library/cycles/8/match') {
           const features = { volume_x_pre: 4.8, oi_change_pct: 21, retail_change: -.13, liquidation_log_ratio: Math.log(2.7) };
+          const top = new Date(libraryPoints.top_at);
+          top.setUTCMinutes(0, 0, 0);
           return reply({
-            hour: libraryEnd,
-            current: { ...directionalCycles[0], id: 8, symbol: 'BLUR-USDT-SWAP', rise_pct: 68, fall_pct: 3.1, features },
+            hour: new Date(top.getTime() + 3600000).toISOString(),
+            current: { ...directionalCycles[0], id: 8, symbol: 'BLUR-USDT-SWAP',
+              top_at: top.toISOString(), rise_pct: 68, fall_pct: 3.1, hours_up: 34, features },
             matches: [directionalCycles[0], directionalCycles[2], directionalCycles[3]].map((cycle, i) => ({
               ...cycle, features: { ...features, volume_x_pre: 4.6 + i * .4 }, distance: .05 + i * .03,
             })),
