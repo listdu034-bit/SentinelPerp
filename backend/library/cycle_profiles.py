@@ -1,183 +1,128 @@
-"""Cycle segment boundaries and aggregates over permanent snapshots and hourly tails."""
+"""Aggregate the five phases over stored minutes and the permanent hourly series."""
 
 from backend.features.hourly import HOUR
-from backend.library.cases import MINUTE
 from backend.library.cycle_detector import DAY
 
-BTC = "BTC-USDT-SWAP"
-ETH = "ETH-USDT-SWAP"
-REFERENCES = (BTC, ETH)
-MEANS = {
-    "volume_per_minute": "volume_usd",
-    "funding_bps": "funding_rate * 10000",
-    "retail_ls_mean": "account_ls_ratio",
-    "top_account_ls_mean": "top_account_ls_ratio",
-    "top_position_ls_mean": "top_position_ls_ratio",
-    "obi_10bps_mean": "obi_10bps",
-    "long_liq_per_minute": "coalesce(long_liq_usd, 0)",
-    "short_liq_per_minute": "coalesce(short_liq_usd, 0)",
-    "basis_bps": "basis_mark_index_bps",
-}
+REFERENCES = ("BTC-USDT-SWAP", "ETH-USDT-SWAP")
 
 
-def _edge(column, order):
+def segments(cycle, first_hour=None):
+    start, top, low = (cycle[key] for key in ("start_at", "top_at", "low_at"))
+    pre = (
+        max(start - 7 * DAY, min(start, first_hour)) if first_hour else start - 7 * DAY
+    )
+    trigger = cycle["trigger_at"]
+    turn = max(start, top - HOUR)
+    after = min(low, top + HOUR)
+    return {
+        "pre": (pre, start),
+        "launch": (start, trigger),
+        "rise": (trigger, max(trigger, turn)),
+        "top": (turn, after),
+        "fall": (after, low),
+    }
+
+
+def edge(column, order):
     return (
         f"(array_agg({column} ORDER BY time {order}) "
         f"FILTER (WHERE {column} IS NOT NULL))[1]"
     )
 
 
-# Each sample carries its weight for rates and means. Hourly bars contribute
-# their minute counts, whereas each stored minute contributes one observation.
-HOUR_MEANS = {
-    "volume_per_minute": "volume_usd / nullif(minutes, 0)",
-    "funding_bps": "funding_avg * 10000",
-    "retail_ls_mean": "account_ls_last",
-    "top_account_ls_mean": "top_account_ls_last",
-    "top_position_ls_mean": "top_position_ls_last",
-    "obi_10bps_mean": "obi_10bps_avg",
-    "long_liq_per_minute": "long_liq_usd / nullif(minutes, 0)",
-    "short_liq_per_minute": "short_liq_usd / nullif(minutes, 0)",
-    "basis_bps": "basis_avg",
-}
+def change(column):
+    return f"({edge(column, 'DESC')} / nullif({edge(column, 'ASC')}, 0) - 1) * 100"
 
 
-def _weighted_mean(key):
+def average(column, weight):
     return (
-        f"sum({key} * weight) / "
-        f"nullif(sum(weight) FILTER (WHERE {key} IS NOT NULL), 0) AS {key}"
+        f"sum({column} * {weight}) / "
+        f"nullif(sum({weight}) FILTER (WHERE {column} IS NOT NULL), 0)"
     )
 
 
-def _change(column):
-    return f"({_edge(column, 'DESC')} / nullif({_edge(column, 'ASC')}, 0) - 1) * 100"
-
-
-def _snapshot_select(own_source, own_filter):
-    means = ", ".join(f"{expr} AS {key}" for key, expr in MEANS.items())
+def profile_query(source, scope):
     return f"""
-        SELECT time, price_close, oi_usd, account_ls_ratio AS retail_ls_last,
-               buy_volume_usd, sell_volume_usd, 1 AS weight, true AS snapshot, {means}
-        FROM {own_source}
-        WHERE {own_filter} AND symbol=$2 AND time >= $3 AND time <= $4
+    WITH snapshots AS MATERIALIZED (
+        SELECT time, price_close AS close, volume_usd, oi_usd,
+               funding_rate * 10000 AS funding, basis_mark_index_bps AS basis,
+               account_ls_ratio AS retail, top_position_ls_ratio AS top_ls,
+               long_liq_usd, short_liq_usd, buy_volume_usd AS buy,
+               sell_volume_usd AS sell, obi_10bps AS obi,
+               1 AS minutes, 1 AS funding_minutes, 1 AS basis_minutes, 1 AS obi_minutes
+        FROM {source} WHERE {scope} AND symbol=$2 AND time >= $3 AND time <= $4
+    ), own AS MATERIALIZED (
+        SELECT * FROM snapshots
+        UNION ALL
+        SELECT hour, close, volume_usd, oi_usd, funding_avg * 10000, basis_avg,
+               account_ls_last, top_position_ls_last, long_liq_usd, short_liq_usd,
+               (trade_volume_usd + delta_usd) / 2,
+               (trade_volume_usd - delta_usd) / 2,
+               obi_10bps_avg, minutes, funding_minutes, basis_minutes, obi_minutes
+        FROM feature_hourly h WHERE symbol=$2 AND hour BETWEEN $3 AND $4
+          AND NOT EXISTS (SELECT FROM snapshots s
+              WHERE s.time >= h.hour AND s.time < h.hour + interval '1 hour'
+                AND s.time < $4)
+    )
+    SELECT s.name, measures.*, edges.*
+    FROM unnest($5::text[], $6::timestamptz[], $7::timestamptz[]) s(name, lo, hi)
+    CROSS JOIN LATERAL (
+        SELECT sum(volume_usd) * 60 / nullif(sum(minutes)
+                   FILTER (WHERE volume_usd IS NOT NULL), 0) AS volume_per_hour,
+               {average("funding", "funding_minutes")} AS funding_bps,
+               {average("basis", "basis_minutes")} AS basis_bps,
+               {average("obi", "obi_minutes")} AS obi,
+               coalesce(sum(long_liq_usd), 0) AS long_liq_usd,
+               coalesce(sum(short_liq_usd), 0) AS short_liq_usd,
+               sum(buy) / nullif(sum(sell), 0) AS buy_sell_ratio
+        FROM own WHERE time >= s.lo
+            AND (time < s.hi OR (s.name='fall' AND time=s.hi))
+    ) measures
+    CROSS JOIN LATERAL (
+        SELECT {change("close")} AS price_change_pct,
+               {change("oi_usd")} AS oi_change_pct,
+               {edge("retail", "ASC")} AS retail_start,
+               {edge("retail", "DESC")} AS retail_end,
+               {edge("top_ls", "ASC")} AS top_ls_start,
+               {edge("top_ls", "DESC")} AS top_ls_end
+        FROM own WHERE time BETWEEN s.lo AND s.hi
+    ) edges
     """
 
 
-def _profile_sql(own_source, own_filter):
-    # A straddling or unfinished hourly bucket cannot be combined with exact
-    # snapshot minutes without counting some of the same observations twice.
-    hourly_means = ", ".join(f"{expr} AS {key}" for key, expr in HOUR_MEANS.items())
-    return f"""
-    WITH own AS MATERIALIZED (
-        {_snapshot_select(own_source, own_filter)}
-        UNION ALL
-        SELECT hour, close, oi_usd, account_ls_last,
-               NULL::float8, NULL::float8, minutes, false, {hourly_means}
-        FROM feature_hourly
-        WHERE symbol=$2 AND hour > $4 AND hour <= $5::timestamptz - interval '1 hour'
-    ), refs AS MATERIALIZED (
-        SELECT symbol, time, price_close FROM library_reference_minutes
-        WHERE symbol=ANY($9::text[]) AND time >= $3 AND time <= $4
-        UNION ALL
-        SELECT symbol, hour, close FROM feature_hourly
-        WHERE symbol=ANY($9::text[]) AND hour > $4
-          AND hour <= $5::timestamptz - interval '1 hour'
+STORED_PROFILE = profile_query("library_cycle_minutes", "cycle_id=$1")
+REFERENCE_PROFILE = profile_query("library_reference_minutes", "$1::bigint IS NOT NULL")
+
+
+async def first_hour(db, cycle):
+    return await db.fetchval(
+        "SELECT min(hour) FROM feature_hourly WHERE symbol=$1 "
+        "AND hour >= $2 AND hour <= $3",
+        cycle["symbol"],
+        cycle["start_at"] - 7 * DAY,
+        cycle["start_at"],
     )
-    SELECT s.name, own_metrics.*, btc.change AS btc_price_change_pct,
-           eth.change AS eth_price_change_pct
-    FROM unnest($6::text[], $7::timestamptz[], $8::timestamptz[]) AS s(name, lo, hi)
-    CROSS JOIN LATERAL (
-        SELECT coalesce(sum(weight), 0) AS minutes,
-               coalesce(sum(weight) FILTER (WHERE snapshot), 0) AS snapshot_minutes,
-               coalesce(sum(weight) FILTER (WHERE NOT snapshot), 0) AS hourly_minutes,
-               {_change("price_close")} AS price_change_pct,
-               {_change("oi_usd")} AS oi_change_pct,
-               sum(buy_volume_usd) / nullif(sum(sell_volume_usd), 0) AS buy_sell_ratio,
-               {_edge("retail_ls_last", "DESC")} AS retail_ls_last,
-               {", ".join(_weighted_mean(key) for key in MEANS)}
-        FROM own
-        WHERE time >= s.lo AND time < s.hi
-    ) own_metrics
-    CROSS JOIN LATERAL (
-        SELECT {_change("price_close")} AS change FROM refs
-        WHERE symbol='{BTC}' AND time >= s.lo AND time < s.hi
-    ) btc
-    CROSS JOIN LATERAL (
-        SELECT {_change("price_close")} AS change FROM refs
-        WHERE symbol='{ETH}' AND time >= s.lo AND time < s.hi
-    ) eth
-    """
 
 
-STORED_PROFILE = _profile_sql("library_cycle_minutes", "cycle_id=$1")
-STORED_REFERENCE_PROFILE = _profile_sql(
-    "library_reference_minutes", "$1::bigint IS NOT NULL"
-)
-
-
-def segments(cycle, through):
-    start, extreme = cycle["start_at"], cycle["extreme_at"]
-    end = min(cycle["end_at"] or through, through) + MINUTE
-    turn = max(start, extreme - HOUR)
-    mid = min(turn, start + (extreme - start) // 2)
-    if extreme - start <= 2 * HOUR:
-        mid = turn
-    first, second, pivot, tail = (
-        ("rise1", "rise2", "top", "fall")
-        if cycle["direction"] == "up"
-        else ("drop1", "drop2", "bottom", "rebound")
-    )
-    return {
-        "pre": (start - DAY, start),
-        first: (start, mid),
-        second: (mid, turn),
-        pivot: (turn, extreme),
-        "after": (extreme, min(extreme + HOUR, end)),
-        tail: (extreme, end),
-    }
-
-
-def ratio(numerator, denominator):
-    return numerator / denominator if numerator is not None and denominator else None
-
-
-async def profile(db, cycle, through, snapshot_end):
-    bounds = segments(cycle, through)
+async def profile(db, cycle):
+    bounds = segments(cycle, await first_hour(db, cycle))
     starts, ends = zip(*bounds.values(), strict=True)
-    query = (
-        STORED_REFERENCE_PROFILE if cycle["symbol"] in REFERENCES else STORED_PROFILE
-    )
+    query = REFERENCE_PROFILE if cycle["symbol"] in REFERENCES else STORED_PROFILE
     rows = await db.fetch(
         query,
         cycle["id"],
         cycle["symbol"],
-        bounds["pre"][0],
-        snapshot_end,
-        through + MINUTE,
+        min(starts),
+        max(ends),
         list(bounds),
         starts,
         ends,
-        REFERENCES,
     )
     result = {row["name"]: dict(row) for row in rows}
-    if not any(metrics["minutes"] for metrics in result.values()):
-        return None
-    pre = result["pre"]["volume_per_minute"]
-    for metrics in result.values():
+    pre = result["pre"]["volume_per_hour"]
+    for name, metrics in result.items():
         metrics.pop("name")
-        metrics["volume_x_pre"] = ratio(metrics["volume_per_minute"], pre)
-        metrics["buy_sell_ratio_source"] = "snapshot_minutes"
+        metrics["hours"] = (bounds[name][1] - bounds[name][0]) / HOUR
+        volume = metrics["volume_per_hour"]
+        metrics["volume_x_pre"] = volume / pre if volume is not None and pre else None
     return result
-
-
-METRICS = (
-    "minutes",
-    "price_change_pct",
-    "oi_change_pct",
-    "buy_sell_ratio",
-    "retail_ls_last",
-    *MEANS,
-    "btc_price_change_pct",
-    "eth_price_change_pct",
-    "volume_x_pre",
-)

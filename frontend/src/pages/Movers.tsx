@@ -28,6 +28,8 @@ function eventChoice(value: string | null) {
 }
 
 interface Mover {
+  cycle_id?: number | null;
+  cycle_state?: "rising" | "falling" | "complete" | null;
   id: number;
   symbol: string;
   status: Status;
@@ -93,10 +95,6 @@ const remainingDays = (expires: string, now = Date.now()) => {
   const end = Date.parse(expires);
   return Number.isFinite(end) ? Math.ceil((end - now) / DAY_MS) : null;
 };
-const libraryHref = (event: Mover) => '/library?' + new URLSearchParams({
-  symbol: event.symbol.split('-')[0],
-  direction: 'up',
-});
 const nearestIndex = (points: [string, number][], time: string) => {
   const target = Date.parse(time);
   if (!Number.isFinite(target) || !points.length) return -1;
@@ -124,9 +122,14 @@ function Remain({ event }: { event: Mover }) {
   return <span className={days !== null && days <= 7 ? 'mv-remain is-warn' : 'mv-remain'}>{text}</span>;
 }
 
-function CycleLink({ event, primary = false }: { event: Mover; primary?: boolean }) {
-  const className = primary ? 'sg-button mv-primary' : 'sg-button';
-  return <Link className={className} to={libraryHref(event)} onClick={stop}>查看周期</Link>;
+function CycleLink({ event }: { event: Mover }) {
+  if (event.cycle_state === 'complete' && event.cycle_id != null) {
+    return <Link className="sg-tag" to={`/library/cycles/${event.cycle_id}`} onClick={stop}>已入库</Link>;
+  }
+  if (event.cycle_state === 'rising' || event.cycle_state === 'falling') {
+    return <span className="sg-tag">{event.cycle_state === 'rising' ? '上涨中' : '下跌中'}</span>;
+  }
+  return null;
 }
 
 function Sparkline({ event, width = 150 }: { event: Mover; width?: number }) {
@@ -218,7 +221,7 @@ function Detail({ event }: { event: Mover }) {
         <dt>数据剩余</dt><dd><Remain event={event} /></dd>
       </dl>
       <div className="mv-window">
-        <CycleLink event={event} primary />
+        <CycleLink event={event} />
         {event.last_at && <Link className="mv-analysis" to={analysisURL(event.symbol, event.last_at)}>在特征分析里打开</Link>}
       </div>
     </aside>

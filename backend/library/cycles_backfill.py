@@ -13,7 +13,7 @@ import asyncpg
 
 from backend.features.hourly import floor_hour
 from backend.library.cases import MINUTE, feature_columns
-from backend.library.cycle_detector import DAY, detect, price
+from backend.library.cycle_detector import DAY, detect
 from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycles import (
     HOURS_SQL,
@@ -23,7 +23,6 @@ from backend.library.cycles import (
     coverage,
     final_minute,
     finish_snapshot,
-    link,
     merged_windows,
     minute_columns,
     save,
@@ -75,101 +74,50 @@ def detector_values(cycle):
     }
 
 
-def adopt_start(record, stamp, value):
-    if stamp < record["start_at"]:
-        record.update(start_at=stamp, start_price=value)
-    start, extreme = record["start_price"], record["extreme_price"]
-    record["move_pct"] = (
-        extreme / start - 1 if price(start) and price(extreme) else None
-    )
-    record["kind"] = (
-        "fast" if record["extreme_at"] - record["start_at"] <= DAY else "multi"
-    )
-
-
 async def plan(db, end):
-    stored = [dict(row) for row in await db.fetch("SELECT * FROM library_cycles")]
-    exact = {
-        (row["symbol"], row["direction"], row["trigger_at"]): row
-        for row in stored
-        if "detector" in row["sources"]
-    }
-    open_cycles = {
-        (row["symbol"], row["direction"]): row
-        for row in stored
-        if row["status"] == "open"
-    }
-    matched = set()
-    detected_up = defaultdict(list)
+    stored = await db.fetch(
+        "SELECT * FROM library_cycles WHERE direction='up' AND 'detector'=ANY(sources)"
+    )
+    exact = {(row["symbol"], row["trigger_at"]): row for row in stored}
+    open_by_symbol = {row["symbol"]: row for row in stored if row["status"] == "open"}
+    used = set()
+    candidates = defaultdict(list)
     plans = []
-    async for cycle in history(db, end):
+    detected = [cycle async for cycle in history(db, end)]
+    replayed_triggers = {(cycle.symbol, cycle.trigger_at) for cycle in detected}
+    for cycle in detected:
         record = detector_values(cycle)
-        prior = exact.get((cycle.symbol, cycle.direction, cycle.trigger_at))
+        prior = exact.get((cycle.symbol, cycle.trigger_at))
         if prior is None:
-            running = open_cycles.get((cycle.symbol, cycle.direction))
+            running = open_by_symbol.get(cycle.symbol)
             if (
                 running is not None
-                and running["id"] not in matched
-                and (
-                    cycle.end_at is None
-                    or cycle.trigger_at <= running["trigger_at"] <= cycle.end_at
-                )
+                and running["id"] not in used
+                and (cycle.trigger_at <= running["trigger_at"] <= cycle.evaluated_at)
+                and (cycle.symbol, running["trigger_at"]) not in replayed_triggers
             ):
                 prior = running
         if prior is not None:
             cycle.id = prior["id"]
-            matched.add(cycle.id)
-            if "legacy" in prior["sources"]:
-                adopt_start(record, prior["start_at"], prior["start_price"])
+            used.add(cycle.id)
         entry = (record, cycle, [])
         plans.append(entry)
-        if cycle.direction == "up":
-            detected_up[cycle.symbol].append((cycle.start_at, entry))
+        if cycle.status == "complete":
+            candidates[cycle.symbol].append(entry)
 
-    by_id = {cycle.id: entry for entry in plans if (cycle := entry[1]).id is not None}
-    for row in stored:
-        if row["id"] in matched:
-            continue
-        entry = (row, None, [])
-        plans.append(entry)
-        by_id[row["id"]] = entry
-        if "detector" in row["sources"] and row["direction"] == "up":
-            detected_up[row["symbol"]].append((row["start_at"], entry))
-
-    saved_legacy = {
-        row["case_id"]: row["cycle_id"]
-        for row in await db.fetch(
-            "SELECT case_id, cycle_id FROM library_cycle_legacy_cases"
-        )
-    }
     for case in await db.fetch(LEGACY_SQL):
-        entry = by_id.get(saved_legacy.get(case["id"]))
-        if entry is None:
-            candidates = [
-                (abs(stamp - case["bottom_at"]), record["trigger_at"], candidate)
-                for stamp, candidate in detected_up[case["symbol"]]
-                if abs(stamp - case["bottom_at"]) <= DAY
-                for record in (candidate[0],)
-            ]
-            if candidates:
-                entry = min(candidates, key=lambda item: item[:2])[2]
-            else:
-                record = {
-                    "symbol": case["symbol"],
-                    "direction": "up",
-                    "status": "closed",
-                    "start_at": case["bottom_at"],
-                    "start_price": case["start_price"],
-                    "trigger_at": case["top_at"],
-                    "extreme_at": case["top_at"],
-                    "extreme_price": case["extreme_price"],
-                    "end_at": case["end_bottom_at"],
-                }
-                entry = (record, None, [])
-                plans.append(entry)
-        record, _, cases = entry
-        adopt_start(record, case["bottom_at"], case["start_price"])
-        cases.append(case["id"])
+        nearby = [
+            entry
+            for entry in candidates[case["symbol"]]
+            if abs(entry[0]["start_at"] - case["bottom_at"]) <= DAY
+            and entry[0]["start_at"] <= case["top_at"] <= entry[0]["end_at"]
+        ]
+        if nearby:
+            entry = min(
+                nearby,
+                key=lambda entry: abs(entry[0]["start_at"] - case["bottom_at"]),
+            )
+            entry[2].append(case["id"])
     return sorted(plans, key=lambda entry: (entry[0]["trigger_at"], entry[0]["symbol"]))
 
 
@@ -202,7 +150,7 @@ async def save_entry(db, record, cycle, cases, prior):
         await db.execute(
             "INSERT INTO library_cycle_legacy_cases (case_id, cycle_id) "
             "VALUES ($1, $2) "
-            "ON CONFLICT (case_id) DO NOTHING",
+            "ON CONFLICT (case_id) DO UPDATE SET cycle_id=EXCLUDED.cycle_id",
             case_id,
             row["id"],
         )
@@ -378,7 +326,7 @@ def unchanged(prior, record, cycle, cases, through):
 
 async def apply_batch(db, entries, through, columns, old_columns, reference_coverage):
     own_count = reference_count = 0
-    pending, to_link, reference_windows = [], [], []
+    pending, reference_windows = [], []
     for record, cycle, cases in entries:
         prior = await existing_entry(db, record, cycle, cases)
         if prior is not None and prior["copied_through"] is not None:
@@ -396,13 +344,9 @@ async def apply_batch(db, entries, through, columns, old_columns, reference_cove
         linked_cases = {row["case_id"] for row in known_cases}
         new_cases = [case_id for case_id in cases if case_id not in linked_cases]
         if unchanged(prior, record, cycle, new_cases, through):
-            if cycle is not None:
-                to_link.append(prior)
             continue
         if prior is not None and cycle is not None:
             cycle.id = prior["id"]
-            if "legacy" in prior["sources"]:
-                adopt_start(record, prior["start_at"], prior["start_price"])
         saved = await save_entry(db, record, cycle, new_cases, prior)
         previous_start = prior["start_at"] - DAY if prior is not None else None
         windows = snapshot_windows(saved, through, previous_start=previous_start)
@@ -416,8 +360,6 @@ async def apply_batch(db, entries, through, columns, old_columns, reference_cove
             )
             own_count += own
         pending.append((saved, cases if windows else new_cases, previous_start))
-        if cycle is not None:
-            to_link.append(saved)
 
     # Shared reference intervals are copied once across all committed batches.
     # Read bounded chunks rather than materializing an entire retention window.
@@ -433,7 +375,6 @@ async def apply_batch(db, entries, through, columns, old_columns, reference_cove
             own_count += own
             reference_count += refs
         await finish_snapshot(db, saved, through, previous_start=previous_start)
-    await link(db, to_link)
     return (
         own_count,
         reference_count,
@@ -498,6 +439,12 @@ async def backfill(db, now, *, apply=False, batch_size=BATCH_SIZE):
     result = {
         "mode": "apply" if apply else "dry-run",
         "total": sum(counts.values()),
+        "counts_by_status": {
+            status: sum(
+                count for (_, _, state), count in counts.items() if state == status
+            )
+            for status in ("open", "complete", "abandoned")
+        },
         "counts": [
             {"direction": direction, "kind": kind, "status": status, "count": count}
             for (direction, kind, status), count in sorted(counts.items())
@@ -508,6 +455,17 @@ async def backfill(db, now, *, apply=False, batch_size=BATCH_SIZE):
         result.update(minutes_copied=minutes, apply_timing=timing)
     else:
         result["minutes_to_copy"] = minutes
+        complete = result["counts_by_status"]["complete"]
+        result["analysis_estimate"] = {
+            "maximum_new_jobs": complete,
+            "input_tokens_assumed_per_job": 3000,
+            "output_tokens_assumed_per_job": 1000,
+            "estimated_usd": round(
+                complete * (3000 * 0.30 + 1000 * 0.60) / 1_000_000, 4
+            ),
+            "assumed_usd_per_million_input_tokens": 0.30,
+            "assumed_usd_per_million_output_tokens": 0.60,
+        }
     return result
 
 

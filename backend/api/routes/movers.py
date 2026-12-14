@@ -18,7 +18,8 @@ COLUMNS = (
     "e.id, e.symbol, e.opened_at, e.last_trigger_at, e.max_change_24h, "
     "e.low_at, e.low_price, e.peak_at, e.peak_price, e.back_at, "
     "e.last_at, e.last_price, e.status, e.ended_at, e.spark, e.case_id, "
-    "e.trough_price, latest.latest_final"
+    "e.trough_price, latest.latest_final, cycle.id AS cycle_id, "
+    "cycle.state AS cycle_state"
 )
 JOINS = (
     "FROM mover_events e "
@@ -26,6 +27,14 @@ JOINS = (
     "SELECT max(time) AS latest_final FROM market_features_1m f "
     "WHERE f.symbol=e.symbol AND f.is_final IS TRUE"
     ") latest ON TRUE "
+    "LEFT JOIN LATERAL ("
+    "SELECT c.id, CASE WHEN c.status='complete' THEN 'complete' "
+    "WHEN c.low_at IS NOT NULL THEN 'falling' ELSE 'rising' END AS state "
+    "FROM library_cycles c WHERE c.direction='up' AND c.symbol=e.symbol "
+    "AND c.status IN ('open','complete') AND e.opened_at >= c.start_at "
+    "AND e.opened_at < c.top_at + interval '1 hour' "
+    "ORDER BY c.start_at DESC, c.id DESC LIMIT 1"
+    ") cycle ON TRUE "
 )
 LIST_SQL = (
     f"SELECT {COLUMNS} {JOINS}"

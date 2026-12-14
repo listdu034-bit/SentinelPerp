@@ -27,6 +27,7 @@ from backend.features.invalidation import (
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
 from backend.library.consensus_service import ConsensusService
+from backend.library.cycle_analysis import run_one as run_cycle_analysis
 from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
@@ -799,6 +800,17 @@ class M2Runtime:
         except Exception:
             log.exception("cycle_library failed")
 
+    async def cycle_analysis_tick(self):
+        if self.stopping:
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        try:
+            async with self.pool.acquire() as db:
+                await run_cycle_analysis(db, self.settings)
+        finally:
+            self.running.discard(task)
+
     async def opportunity_score_tick(self):
         # At :13, T is the previous hour: floor(now) - 1h. Hourly at :12 has
         # rewritten that hour. The hour that contains now is still open.
@@ -927,6 +939,7 @@ class M2Runtime:
             for identifier, callback, minutes, second in [
                 ("features", self.feature_tick, 1, 10),
                 ("movers", self.mover_tick, 1, 40),
+                ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
                 ("top_warning", self.top_warning_tick, 1, 45),
                 ("top_watch", self.top_watch_tick, 1, 50),
                 ("integrity", self.integrity_tick, 15, 10),

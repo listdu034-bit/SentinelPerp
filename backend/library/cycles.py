@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from itertools import batched, chain, groupby
 from time import perf_counter
 
-from backend.features.hourly import HOUR, floor_hour
+from backend.features.hourly import CYCLE_HISTORY_SQL, HOUR, floor_hour
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
@@ -15,7 +15,15 @@ from backend.library.cycle_profiles import REFERENCES, profile
 LOCK = 420223
 SNAPSHOT_TAIL = 48 * HOUR
 FIELDS = tuple(field.name for field in fields(Cycle) if field.name != "id")
-VALUE_COLUMNS = (*FIELDS, "kind", "status", "move_pct")
+VALUE_COLUMNS = (
+    *FIELDS,
+    "kind",
+    "status",
+    "move_pct",
+    "fall_pct",
+    "hours_up",
+    "hours_down",
+)
 NAMES = ", ".join(VALUE_COLUMNS)
 BINDINGS = ", ".join(f"${index}" for index in range(1, len(VALUE_COLUMNS) + 1))
 UPDATE = ", ".join(f"{col}=EXCLUDED.{col}" for col in VALUE_COLUMNS)
@@ -35,15 +43,6 @@ HOURS_SQL = """
 SELECT symbol, hour, close, high, low FROM feature_hourly
 WHERE symbol=ANY($1::text[]) AND hour >= $2 AND hour < $3
 ORDER BY symbol, hour
-"""
-LINK_SQL = """
-SELECT id FROM library_cycles
-WHERE symbol=$1 AND direction<>$2 AND linked_cycle_id IS NULL
-  AND 'detector' = ANY(sources)
-  AND start_at <= coalesce($5, 'infinity'::timestamptz)
-  AND (end_at IS NULL OR end_at >= $3)
-  AND (trigger_at, id) < ($4, $6)
-ORDER BY trigger_at DESC, id DESC LIMIT 1
 """
 
 
@@ -199,33 +198,6 @@ async def save(db, cycle):
     return await db.fetchrow(UPSERT, *values)
 
 
-async def link(db, cycles):
-    for cycle in sorted(cycles, key=lambda row: (row["trigger_at"], row["id"])):
-        if (
-            await db.fetchval(
-                "SELECT linked_cycle_id FROM library_cycles WHERE id=$1", cycle["id"]
-            )
-            is not None
-        ):
-            continue
-        other = await db.fetchval(
-            LINK_SQL,
-            cycle["symbol"],
-            cycle["direction"],
-            cycle["start_at"],
-            cycle["trigger_at"],
-            cycle["end_at"],
-            cycle["id"],
-        )
-        if other is not None:
-            await db.execute(
-                "UPDATE library_cycles SET linked_cycle_id=CASE WHEN id=$1 THEN $2 "
-                "ELSE $1 END, updated_at=now() WHERE id IN ($1, $2)",
-                cycle["id"],
-                other,
-            )
-
-
 async def finish_snapshot(db, cycle, through, *, previous_start=None):
     start, end, snapshot_end = coverage(cycle, through)
     own_reference = cycle["symbol"] in REFERENCES
@@ -262,7 +234,15 @@ async def finish_snapshot(db, cycle, through, *, previous_start=None):
             cycle["id"],
             cycle["symbol"],
         )
-    metrics = await profile(db, cycle, end, snapshot_end)
+    metrics = None
+    if cycle["status"] == "complete":
+        await db.execute(
+            CYCLE_HISTORY_SQL,
+            cycle["start_at"] - 7 * DAY,
+            cycle["start_at"],
+            cycle["symbol"],
+        )
+        metrics = await profile(db, cycle)
     payload = json.dumps(metrics, allow_nan=False) if metrics is not None else None
     await db.execute(
         """UPDATE library_cycles SET profile=$2, minutes_missing=$3, copied_through=$4,
@@ -276,6 +256,12 @@ async def finish_snapshot(db, cycle, through, *, previous_start=None):
         end,
         snapshot_end,
     )
+    if cycle["status"] == "complete":
+        await db.execute(
+            "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
+            "ON CONFLICT (cycle_id) DO NOTHING",
+            cycle["id"],
+        )
 
 
 async def minute_columns(db):
@@ -296,8 +282,9 @@ async def run(db, now):
         end,
     )
     stored = await db.fetch(
-        "SELECT * FROM library_cycles WHERE status='open' OR "
-        "(end_at >= $1 AND 'detector' = ANY(sources)) ORDER BY trigger_at, id",
+        "SELECT * FROM library_cycles WHERE direction='up' AND "
+        "(status='open' OR (coalesce(evaluated_at,end_at) >= $1 "
+        "AND end_reason <> 'unverified')) ORDER BY trigger_at, id",
         start,
     )
     existing = {}
@@ -309,7 +296,16 @@ async def run(db, now):
         if row["status"] == "open":
             pending[row["id"]] = row
 
-    new = []
+    start = min(
+        [
+            start,
+            *(
+                row["evaluated_at"] + HOUR
+                for row in pending.values()
+                if row["evaluated_at"] is not None
+            ),
+        ]
+    )
     read_start = start - BASE_HOURS * HOUR - 7 * DAY
     complete_from = read_start + BASE_HOURS * HOUR
     for batch in batched(sorted({row["symbol"] for row in names}), 30):
@@ -340,10 +336,7 @@ async def run(db, now):
                     continue
                 saved = await save(db, cycle)
                 pending[saved["id"]] = saved
-                if cycle.id is None:
-                    new.append(saved)
 
-    await link(db, new)
     columns = await minute_columns(db)
     copy_statements = await append_snapshots(db, pending.values(), columns, through)
     for cycle in pending.values():

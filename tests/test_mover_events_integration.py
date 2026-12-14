@@ -54,6 +54,8 @@ async def test_migration_engine_unique_open_and_case_link():
             "migrate_case_library.sql",
             "migrate_mover_events.sql",
             "migrate_mover_cases.sql",
+            "migrate_cycle_library.sql",
+            "migrate_complete_cycles.sql",
         ):
             text = sql(name)
             await conn.execute(text)

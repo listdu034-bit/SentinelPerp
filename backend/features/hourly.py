@@ -159,6 +159,20 @@ UPSERT_SQL = _upsert_sql()
 PLAN_SQL = _plan_sql()
 
 
+# Fill only missing history so surviving permanent bars keep their original data.
+_CYCLE_HISTORY_AGGREGATE = AGGREGATE_SQL.replace(
+    "time_bucket('1 hour', time)", "date_trunc('hour', time, 'UTC')"
+).replace(
+    "WHERE time >= $1 AND time < $2",
+    "WHERE time >= $1 AND time < $2 AND symbol=$3 AND is_final IS TRUE",
+)
+CYCLE_HISTORY_SQL = f"""
+INSERT INTO feature_hourly (hour, symbol, {", ".join(VALUE_COLUMNS)})
+{_CYCLE_HISTORY_AGGREGATE}
+ON CONFLICT (hour, symbol) DO NOTHING
+"""
+
+
 def floor_hour(value):
     if value is None or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("timestamp must be timezone-aware")

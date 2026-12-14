@@ -83,6 +83,8 @@ def present(row, now):
         "last_price": last,
         "ended_at": row["ended_at"],
         "case_id": row["case_id"],
+        "cycle_id": row.get("cycle_id"),
+        "cycle_state": row.get("cycle_state"),
         "spark": spark,
         "window_start": start,
         "window_end": end,
