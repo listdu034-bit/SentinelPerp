@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { libraryGet } from '../signal/library';
 import { localMinute } from '../signal/data';
-import { coin, cycleTypes, duration, number, percent, type Cycle, type CycleStats, type CycleType } from '../signal/directionalCycles';
+import { coin, cycleTypes, duration, number, percent, riseBucketLabels, type Cycle, type CycleStats, type CycleType } from '../signal/directionalCycles';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 import '../signal/library.css';
@@ -13,8 +13,6 @@ const headers = ['币种', '类型', '涨幅', '跌幅', '上涨用时', '下跌
 const cyclePath = (id: number) => `/library/cycles/${id}`;
 const analysis = (row: Cycle) => row.analysis_status === 'completed' || row.has_legacy ? '有'
   : row.analysis_status === 'failed' ? '失败' : '生成中';
-
-const riseLabels = { '<50': '<50%', '50–100': '50–100%', '>=100': '≥100%' };
 
 export function CycleTypeTag({ type }: { type: CycleType }) {
   const { label, rule } = cycleTypes[type];
@@ -50,7 +48,7 @@ function Stats({ data }: { data: CycleStats }) {
           <caption>按涨幅</caption>
           <StatsHeader columns={[['涨幅'], ['个数'], ['跌幅中位数', '跌幅'], ['下跌用时', '用时']]} />
           <tbody>{data.by_rise.map(row => <tr key={row.bucket}>
-            <th scope="row">{riseLabels[row.bucket]}</th><td>{number(row.count)}</td>
+            <th scope="row">{riseBucketLabels[row.bucket]}</th><td>{number(row.count)}</td>
             <td>{percent(row.median_fall_pct)}</td><td>{duration(row.median_hours_down)}</td>
           </tr>)}</tbody>
         </table>

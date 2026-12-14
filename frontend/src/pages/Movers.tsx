@@ -7,7 +7,9 @@ import { errorMessage } from '../api';
 import ContractName from '../components/ContractName';
 import { demoMode, m2Http } from '../m2';
 import { localMinute } from '../signal/data';
-import { percent } from '../signal/library';
+import { libraryGet, percent } from '../signal/library';
+import { coin, duration, number, percent as cyclePercent, riseBucketLabels, type CycleMatch, type MatchCycle } from '../signal/directionalCycles';
+import { CycleTypeTag } from './DirectionalCycles';
 import { useContainerWidth } from '../signal/layout';
 import '../signal/tokens.css';
 import '../signal/signal.css';
@@ -154,7 +156,7 @@ function Sparkline({ event, width = 150 }: { event: Mover; width?: number }) {
 
 function Chart({ event }: { event: Mover }) {
   const spark = closes(event.spark);
-  const times = [event.window_start, event.window_end, event.low_at, event.opened_at, event.peak_at, event.back_at ?? '', ...spark.map(point => point[0])]
+  const times = [event.low_at, event.opened_at, event.peak_at, event.back_at ?? '', ...spark.map(point => point[0])]
     .map(time => Date.parse(time)).filter(Number.isFinite);
   if (!spark.length || times.length < 2) return <p className="mv-muted">还没有每小时收盘。</p>;
   const t0 = Math.min(...times);
@@ -173,7 +175,6 @@ function Chart({ event }: { event: Mover }) {
     return left + ratio * (right - left);
   };
   const y = (value: number) => top + (1 - (value - min) / vSpan) * (bottom - top);
-  const shade = x(event.window_start);
   const name = event.symbol.replace(/-USDT-SWAP$/, '');
   const closeAt = (time: string) => spark[Math.max(0, nearestIndex(spark, time))][1];
   const markers = [
@@ -183,7 +184,6 @@ function Chart({ event }: { event: Mover }) {
     ...(event.back_at ? [{ time: event.back_at, label: '回到起点', color: 'var(--sg-down)', at: low, below: true }] : []),
   ];
   return <svg className="mv-chart" viewBox="0 0 860 250" role="img" aria-label={`${name} 异动走势：起涨低点、顶部、回到起点`}>
-    <rect x={shade} y={top} width={Math.max(0, x(event.window_end) - shade)} height={bottom - top} fill="var(--sg-accent)" opacity="0.07" />
     {[0, .25, .5, .75, 1].map(step => {
       const tick = min + vSpan * step;
       return <g key={step}>
@@ -201,13 +201,69 @@ function Chart({ event }: { event: Mover }) {
   </svg>;
 }
 
+const matchColumns = [
+  '币种', '见顶时间', '涨幅', '上涨用时', '成交额倍数', 'OI 变化',
+  '散户多空比变化', '爆仓比（空/多）', '后来跌幅', '下跌用时',
+];
+
+function MatchRow({ cycle, current = false }: { cycle: MatchCycle; current?: boolean }) {
+  const { volume_x_pre, oi_change_pct, retail_change, liquidation_log_ratio } = cycle.features;
+  const ratio = liquidation_log_ratio == null ? null : Math.exp(liquidation_log_ratio);
+  return <tr>
+    <th scope="row">{current ? `当前 · ${coin(cycle.symbol)}` :
+      <Link to={`/library/cycles/${cycle.id}`}>{coin(cycle.symbol)}</Link>}</th>
+    <td>{localMinute(cycle.top_at)}</td>
+    <td className="mv-up">{cyclePercent(cycle.rise_pct)}</td>
+    <td>{duration(cycle.hours_up)}</td>
+    <td>{volume_x_pre == null ? '—' : `${number(volume_x_pre)}×`}</td>
+    <td>{cyclePercent(oi_change_pct)}</td>
+    <td>{cyclePercent(retail_change == null ? null : retail_change * 100)}</td>
+    <td title="（空头强平额 + 1）/（多头强平额 + 1）">{number(ratio)}</td>
+    <td className="mv-down">{cyclePercent(cycle.fall_pct)}</td>
+    <td>{duration(current ? null : cycle.hours_down)}</td>
+  </tr>;
+}
+
+function CycleComparison({ cycleId }: { cycleId: number }) {
+  const query = useQuery({
+    queryKey: ['library', 'cycles', cycleId, 'match'],
+    queryFn: ({ signal }) => libraryGet<CycleMatch>(`/cycles/${cycleId}/match`, signal),
+    retry: false,
+  });
+  const data = query.data;
+  return <section className="mv-comparison" aria-labelledby="mv-comparison-title">
+    <h3 id="mv-comparison-title">相似历史周期</h3>
+    {query.isPending ? <p role="status">正在读取对比…</p> : !data ?
+      <p>还没有足够数据对比</p> : <>
+        <div className="mv-comparison-heading">
+          <CycleTypeTag type={data.current.type} />
+          <span>目前涨 <strong className="mv-up">{cyclePercent(data.current.rise_pct)}</strong>，已从顶部回落 <strong className="mv-down">{cyclePercent(data.current.fall_pct)}</strong>。</span>
+          <span>依据：每小时更新，最近 {localMinute(data.hour).slice(-5)}。</span>
+        </div>
+        {data.matches.length > 0 ? <div className="mv-scroll" tabIndex={0}>
+          <table className="mv-comparison-table" aria-label="相似历史周期对比">
+            <thead><tr>{matchColumns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+            <tbody><MatchRow cycle={data.current} current />
+              {data.matches.map(cycle => <MatchRow key={cycle.id} cycle={cycle} />)}
+            </tbody>
+          </table>
+        </div> : <p>还没有足够数据对比</p>}
+        <p>{data.matches.length > 0 &&
+          `${data.matches.length} 个相似周期后来跌幅中位数 ${cyclePercent(data.similar_median_fall_pct)}，下跌用时中位数 ${duration(data.similar_median_hours_down)}；`}
+          同涨幅段（{riseBucketLabels[data.bucket.label]}）已完成 {number(data.bucket.count, 0)} 个，跌幅中位数 {cyclePercent(data.bucket.median_fall_pct)}；另有 {number(data.bucket.open_topped_over_72h, 0)} 个见顶超过 3 天仍未完成下跌。
+        </p>
+        <p className="mv-comparison-note">历史相似不代表会重演，仅供参考，不构成交易建议。</p>
+      </>}
+  </section>;
+}
+
 function Detail({ event }: { event: Mover }) {
   return <section className="sg-panel mv-detail" aria-label="异动详情">
     <div>
       <header>
         <h2 aria-label={event.symbol}><ContractName symbol={event.symbol} /></h2>
         <StatusMark status={event.status} />
-        <p>每小时收盘 · 蓝色底纹 = 将带入特征库的时间范围</p>
+        <p>每小时收盘</p>
       </header>
       <Chart event={event} />
     </div>
@@ -225,6 +281,8 @@ function Detail({ event }: { event: Mover }) {
         {event.last_at && <Link className="mv-analysis" to={analysisURL(event.symbol, event.last_at)}>在特征分析里打开</Link>}
       </div>
     </aside>
+    {event.cycle_id != null && (event.cycle_state === 'rising' || event.cycle_state === 'falling') &&
+      <CycleComparison cycleId={event.cycle_id} />}
   </section>;
 }
 

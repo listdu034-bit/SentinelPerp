@@ -34,3 +34,38 @@ python -m backend.library.cycles_backfill --apply
 `GET /library/cycles` 的每条记录和周期详情都返回 `type`。列表可用 `?type=squeeze` 等值与币种搜索组合，分页总数按两项共同筛选。
 
 `GET /library/cycles/stats` 以全部完整上涨周期为样本，返回涨跌幅和用时的中位数、跌回起涨价的比例，以及按涨幅（低于 50%、50% 至不足 100%、100% 以上）和类型的分组。比例单位为百分比，无样本时的中位数和比例为 `null`。响应还包含正在跟踪、其中见顶超过 72 小时、已放弃的周期数及统计时间。统计查询为只读，设有 5 秒语句超时。
+
+## 异动中的历史匹配
+
+小时任务在开放上涨周期的见顶时间距资料水位七天以内、且小时评估前进时更新五阶段画像。开放周期的下跌阶段统计到最新已评估的小时。最近三个已收盘小时内创新高的周期在异动页显示「上涨中」。
+
+匹配以全部已完成上涨周期的六项特征分布计算百分位，然后对至少四个共有特征取均方根距离。每次更新保存最多三个最近的周期，排除与当前周期时间重叠的同币种周期。`GET /library/cycles/{cycle_id}/match` 返回开放周期最近一次保存的匹配和同涨幅段统计。
+
+部署时应用 `scripts/migrate_cycle_matches.sql`。以下只读查询取最终见顶后第一条已保存的比较，统计绝对误差中位数和实际跌幅落在预测值 ±10 个百分点内的比例。预测下跌用时通过当时保存的匹配 ID 还原。
+
+```sql
+WITH first_match AS (
+    SELECT DISTINCT ON (c.id) m.*, c.fall_pct AS actual_fall_pct,
+           c.hours_down AS actual_hours_down
+    FROM library_cycles c
+    JOIN library_cycle_matches m ON m.cycle_id = c.id AND m.hour > c.top_at
+    WHERE c.status = 'complete' AND c.direction = 'up'
+      AND m.similar_median_fall_pct IS NOT NULL
+    ORDER BY c.id, m.hour
+), errors AS (
+    SELECT abs(f.actual_fall_pct - f.similar_median_fall_pct) AS fall_error,
+           abs(f.actual_hours_down - predicted.hours_down) AS hours_error
+    FROM first_match f
+    CROSS JOIN LATERAL (
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY c.hours_down) AS hours_down
+        FROM jsonb_to_recordset(f.matches) AS m(id bigint)
+        JOIN library_cycles c ON c.id = m.id
+    ) predicted
+)
+SELECT count(fall_error) AS comparable_cycles,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_error) AS median_fall_error_points,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_error) AS median_hours_error,
+       100.0 * count(*) FILTER (WHERE fall_error <= 10)
+           / nullif(count(fall_error), 0) AS within_10_points_pct
+FROM errors;
+```

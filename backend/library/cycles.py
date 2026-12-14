@@ -10,6 +10,7 @@ from backend.features.hourly import CYCLE_HISTORY_SQL, HOUR, floor_hour
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
+from backend.library.cycle_matches import record_matches
 from backend.library.cycle_profiles import REFERENCES, profile
 
 LOCK = 420223
@@ -198,7 +199,9 @@ async def save(db, cycle):
     return await db.fetchrow(UPSERT, *values)
 
 
-async def finish_snapshot(db, cycle, through, *, previous_start=None):
+async def finish_snapshot(
+    db, cycle, through, *, previous_start=None, open_profile=False
+):
     start, end, snapshot_end = coverage(cycle, through)
     own_reference = cycle["symbol"] in REFERENCES
     cursor = cycle["snapshot_through"]
@@ -234,7 +237,7 @@ async def finish_snapshot(db, cycle, through, *, previous_start=None):
             cycle["id"],
             cycle["symbol"],
         )
-    metrics = None
+    payload = cycle["profile"] if cycle["status"] == "open" else None
     if cycle["status"] == "complete":
         await db.execute(
             CYCLE_HISTORY_SQL,
@@ -242,8 +245,10 @@ async def finish_snapshot(db, cycle, through, *, previous_start=None):
             cycle["start_at"],
             cycle["symbol"],
         )
-        metrics = await profile(db, cycle)
-    payload = json.dumps(metrics, allow_nan=False) if metrics is not None else None
+    profile_seconds = 0.0
+    if open_profile or cycle["status"] == "complete":
+        began = perf_counter()
+        payload = json.dumps(await profile(db, cycle), allow_nan=False)
     await db.execute(
         """UPDATE library_cycles SET profile=$2, minutes_missing=$3, copied_through=$4,
            snapshot_through=$5, updated_at=now()
@@ -256,12 +261,15 @@ async def finish_snapshot(db, cycle, through, *, previous_start=None):
         end,
         snapshot_end,
     )
+    if open_profile:
+        profile_seconds = perf_counter() - began
     if cycle["status"] == "complete":
         await db.execute(
             "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
             "ON CONFLICT (cycle_id) DO NOTHING",
             cycle["id"],
         )
+    return profile_seconds
 
 
 async def minute_columns(db):
@@ -289,6 +297,7 @@ async def run(db, now):
     )
     existing = {}
     pending = {}
+    changed = set()
     for row in stored:
         existing.setdefault(row["symbol"], []).append(
             Cycle(**{key: row[key] for key in (*FIELDS, "id")})
@@ -336,14 +345,30 @@ async def run(db, now):
                     continue
                 saved = await save(db, cycle)
                 pending[saved["id"]] = saved
+                changed.add(saved["id"])
 
     columns = await minute_columns(db)
     copy_statements = await append_snapshots(db, pending.values(), columns, through)
+    open_ids = []
+    open_profile_seconds = 0.0
     for cycle in pending.values():
-        await finish_snapshot(db, cycle, through)
+        open_profile = (
+            cycle["id"] in changed
+            and cycle["status"] == "open"
+            and cycle["top_at"] >= through - 7 * DAY
+        )
+        seconds = await finish_snapshot(db, cycle, through, open_profile=open_profile)
+        if open_profile:
+            open_ids.append(cycle["id"])
+            open_profile_seconds += seconds
+    matching_began = perf_counter()
+    await record_matches(db, open_ids, end - HOUR)
     return {
         "symbols": len(names),
         "cycles": len(pending),
         "copy_statements": copy_statements,
+        "open_profiles": len(open_ids),
+        "open_profile_seconds": open_profile_seconds,
+        "match_seconds": perf_counter() - matching_began,
         "seconds": perf_counter() - began,
     }

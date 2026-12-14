@@ -21,6 +21,7 @@ from backend.library import cycle_analysis, cycles_backfill
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_analysis import run_pending
 from backend.library.cycle_detector import DAY, detect
+from backend.library.cycle_matches import nearest, percentile, prepare
 from backend.library.cycle_profiles import segments
 from backend.library.cycles import run
 from backend.library.cycles_backfill import backfill
@@ -92,6 +93,21 @@ def test_phase_bounds():
     }
 
 
+def test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low():
+    start, top = START, START + 5 * HOUR
+    cycle = {
+        "status": "open",
+        "start_at": start,
+        "trigger_at": start + HOUR,
+        "top_at": top,
+        "low_at": None,
+        "evaluated_at": top,
+    }
+    assert segments(cycle)["fall"] == (top, top)
+    cycle.update(low_at=top + HOUR, evaluated_at=top + 9 * HOUR)
+    assert segments(cycle)["fall"] == (top + HOUR, top + 9 * HOUR)
+
+
 @pytest.fixture
 async def db():
     dsn = os.getenv("TEST_M2_DATABASE_URL")
@@ -113,6 +129,7 @@ async def db():
         await conn.execute((SCRIPTS / "migrate_cycle_library.sql").read_text())
         for _ in range(2):
             await conn.execute((SCRIPTS / "migrate_complete_cycles.sql").read_text())
+        await conn.execute((SCRIPTS / "migrate_cycle_matches.sql").read_text())
         yield conn
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
@@ -591,3 +608,153 @@ async def test_backfill_resumes_after_failed_batch(db, monkeypatch):
         await db.fetchval("SELECT id FROM library_cycles WHERE symbol='COIN-A'")
         == committed["id"]
     )
+
+
+def test_percentile_ranks_use_midpoints_for_ties():
+    assert percentile(20, [10, 20, 20, 30]) == 0.5
+    assert percentile(15, [10, 20, 20, 30]) == 0.25
+    assert percentile(9, [10, 20]) == 0
+    assert percentile(45, [10, 20]) == 1
+    assert percentile(None, [10]) is None
+    assert percentile(10, []) is None
+
+
+def test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id():
+    rise = {
+        "volume_x_pre": 2,
+        "oi_change_pct": 20,
+        "retail_start": 1,
+        "retail_end": 0.9,
+        "short_liq_usd": 30,
+        "long_liq_usd": 10,
+    }
+    cycle = {
+        "symbol": SYMBOL,
+        "start_at": START,
+        "end_at": START + DAY,
+        "evaluated_at": START + DAY,
+        "rise_pct": 50,
+        "hours_up": 4,
+        "profile": {"rise": rise},
+    }
+    completed = [
+        {**cycle, "id": 8, "symbol": "ANOTHER"},
+        {**cycle, "id": 9},
+        {**cycle, "id": 2, "start_at": START - 4 * DAY, "end_at": START - DAY},
+        {
+            **cycle,
+            "id": 5,
+            "symbol": "ANOTHER",
+            "profile": {"rise": {"volume_x_pre": 2}},
+        },
+        {**cycle, "id": 4, "symbol": "THIRD", "rise_pct": 65},
+        {**cycle, "id": 6, "symbol": "FOURTH", "rise_pct": 80},
+    ]
+    candidates, distributions = prepare(completed)
+    matches = nearest(cycle, candidates, distributions)
+    assert [match["id"] for match in matches] == [2, 8, 4]
+    assert [match["distance"] for match in matches[:2]] == [0, 0]
+    assert matches[2]["distance"] > 0
+    assert nearest({**cycle, "profile": None}, candidates, distributions) == []
+
+
+async def test_open_cycle_matching_job_at_ci_scale(db):
+    current_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    start = current_hour - 744 * HOUR
+    now = current_hour + 16 * MINUTE
+    await db.execute(
+        """INSERT INTO feature_hourly
+           (symbol,hour,close,high,low,volume_usd,oi_usd,account_ls_last,
+            long_liq_usd,short_liq_usd,minutes,final_minutes,trade_minutes,
+            oi_minutes,funding_minutes,basis_minutes,obi_minutes)
+           SELECT 'OPEN-' || coin, $1::timestamptz + i * interval '1 hour',
+                  price, price, price, 20000 + i, 100000 + 300*i, 1.4 - i/4000.0,
+                  100, 200, 60,60,60,60,0,0,0
+           FROM generate_series(1,80) coin CROSS JOIN generate_series(0,743) i
+           CROSS JOIN LATERAL (
+               SELECT CASE WHEN i < 720 THEN 100 WHEN i <= 742 THEN 125 + i - 720
+                   ELSE 136 END AS price
+           ) p""",
+        start,
+    )
+    await db.execute(
+        """INSERT INTO market_features_1m
+           (symbol,time,price_close,volume_usd,oi_usd,account_ls_ratio,short_liq_usd,
+            long_liq_usd,is_final,quality,coverage,age_seconds,source_flags)
+           SELECT 'OPEN-' || coin,
+                  $1::timestamptz + interval '672 hours' + i * interval '2 minutes',
+                  100 + i/100.0, 350+i, 100000+130*i, 1.2-i/10000.0, 20, 10,
+                  TRUE,1,1,0,0
+           FROM generate_series(1,80) coin CROSS JOIN generate_series(0,2159) i""",
+        start,
+    )
+    await db.execute(
+        """INSERT INTO library_cycles
+           (symbol,direction,kind,status,start_at,start_price,trigger_at,extreme_at,
+            extreme_price,low_at,end_at,end_reason,move_pct,fall_pct,hours_up,hours_down,
+            profile,sources)
+           SELECT 'CLOSED-' || i,'up','multi','complete',$1::timestamptz,100,
+                  $1,$1 + interval '1 day',150,$1 + interval '2 days',
+                  $1 + interval '2 days','settled',(.25+i/400.0),20+i/8.0,24+i/8.0,
+                  20+i/4.0,jsonb_build_object('rise', jsonb_build_object(
+                      'volume_x_pre',1+i/90.0,'oi_change_pct',i/4.0,
+                      'retail_start',1.2,'retail_end',1.2-i/1000.0,
+                      'short_liq_usd',40+i,'long_liq_usd',30)), ARRAY['detector']
+           FROM generate_series(1,172) i""",
+        start - 10 * DAY,
+    )
+    result = await publish(db, now)
+    added = result["open_profile_seconds"] + result["match_seconds"]
+    if path := os.getenv("CI_ARTIFACTS"):
+        report = {
+            **result,
+            "added_seconds": added,
+            "complete_reference_cycles": 172,
+            "minute_rows": 80 * 2160,
+        }
+        (Path(path) / "cycle-library-match-job.json").write_text(
+            json.dumps(report, indent=2) + "\n"
+        )
+    assert result["open_profiles"] == 80
+    assert added <= 15
+    assert await db.fetchval("SELECT count(*) FROM library_cycle_matches") == 80
+    assert await db.fetchval("SELECT count(*) FROM library_cycle_analyses") == 0
+    stored = await db.fetchrow(
+        """SELECT c.id,c.profile,m.hour,m.matches FROM library_cycles c
+           JOIN library_cycle_matches m ON m.cycle_id=c.id WHERE c.symbol='OPEN-1'"""
+    )
+    assert json.loads(stored["profile"])["fall"]["hours"] >= 0
+    assert len(json.loads(stored["matches"])) == 3
+    assert stored["hour"] == start + 743 * HOUR
+    assert (await publish(db, now))["open_profiles"] == 0
+    assert await db.fetchval("SELECT count(*) FROM library_cycle_matches") == 80
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = lambda: db
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        url = "/api/library/cycles"
+        response = await client.get(f"{url}/{stored['id']}/match")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["current"]["symbol"] == "OPEN-1"
+        assert data["current"]["features"]["volume_x_pre"] is not None
+        assert len(data["matches"]) == 3
+        assert data["matches"][0]["symbol"].startswith("CLOSED-")
+        assert data["similar_median_hours_down"] > 0
+        assert data["bucket"]["open_topped_over_72h"] == 0
+        await db.execute(
+            """UPDATE library_cycles
+               SET extreme_at=extreme_at-interval '4 days',
+                   start_at=start_at-interval '4 days',
+                   trigger_at=trigger_at-interval '4 days'
+               WHERE symbol='OPEN-2'"""
+        )
+        updated = (await client.get(f"{url}/{stored['id']}/match")).json()
+        assert updated["bucket"]["open_topped_over_72h"] == 1
+        assert (await client.get(f"{url}/0/match")).status_code == 404
+        assert (
+            await client.get(f"{url}/{data['matches'][0]['id']}/match")
+        ).status_code == 404

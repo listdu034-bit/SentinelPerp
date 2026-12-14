@@ -126,8 +126,9 @@ async def test_migration_engine_unique_open_and_case_link():
         cycle_id = await conn.fetchval(
             """INSERT INTO library_cycles
                (symbol, direction, kind, status, start_at, start_price, trigger_at,
-                extreme_at, extreme_price, sources)
-               VALUES ($1,'up','fast','open',$2,80,$3,$4,170,ARRAY['detector'])
+                extreme_at, extreme_price, evaluated_at, sources)
+               VALUES ($1,'up','fast','open',$2,80,$3,$4,170,
+                       $4::timestamptz + interval '3 hours',ARRAY['detector'])
                RETURNING id""",
             SOL,
             trigger - MINUTE,
@@ -139,6 +140,12 @@ async def test_migration_engine_unique_open_and_case_link():
             "UPDATE library_cycles SET low_at=$2, low_price=100 WHERE id=$1",
             cycle_id,
             later + MINUTE,
+        )
+        assert (await list_movers(conn, days=30))[0]["cycle_state"] == "rising"
+        await conn.execute(
+            """UPDATE library_cycles SET evaluated_at=top_at + interval '4 hours'
+               WHERE id=$1""",
+            cycle_id,
         )
         assert (await list_movers(conn, days=30))[0]["cycle_state"] == "falling"
         await conn.execute(
