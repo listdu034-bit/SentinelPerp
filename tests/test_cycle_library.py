@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import asyncpg
@@ -15,7 +16,7 @@ from fastapi import FastAPI
 from backend.api.dependencies import get_db
 from backend.api.routes.library_cycles import router
 from backend.features.hourly import HOUR
-from backend.library import cycles_backfill
+from backend.library import cycle_analysis, cycles_backfill
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_analysis import run_pending
 from backend.library.cycle_detector import DAY, detect
@@ -155,7 +156,7 @@ async def publish(db, now):
         return await run(db, now)
 
 
-async def test_reconcile_dry_run_documents_and_analysis_queue(db):
+async def test_reconcile_dry_run_documents_and_analysis_queue(db, monkeypatch, capsys):
     await db.execute((SCRIPTS / "rollback_complete_cycles.sql").read_text())
     legacy_cycle_id = await db.fetchval(
         """INSERT INTO library_cycles
@@ -245,9 +246,12 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
     assert await db.fetchval("SELECT attempts FROM library_cycle_analyses") == 2
     await db.execute("UPDATE library_cycle_analyses SET next_at=now()")
 
-    async def fake(model, payload, timeout):
-        assert model is config and timeout == 1
-        document = json.loads(payload)
+    async def fake(model, prompt, inputs, timeout, *, deepseek):
+        assert model is config and timeout == 1 and deepseek
+        system, human = prompt.format_messages(**inputs)
+        assert "每段第一句先解释发生了什么" in system.content
+        assert "最多4个" in system.content
+        document = json.loads(human.content)
         header = document["header"]
         assert header["symbol"] == SYMBOL
         for key, hour, value in (("start", 1, 100), ("top", 30, 150), ("low", 31, 100)):
@@ -264,12 +268,15 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         phases = document["phases"]
         assert phases["起爆"]["buy_sell_ratio"] == 2
         assert phases["起爆"]["funding_bps"] == 1
-        return {"overview": overview, "phases": sections}
+        return json.dumps(
+            {"overview": overview, "phases": sections}, ensure_ascii=False
+        )
 
-    assert await run_pending(db, settings, fake)
+    monkeypatch.setattr(cycle_analysis, "json_mode_text", fake)
+    assert await run_pending(db, settings) == 1
     assert (
         await db.fetchval("SELECT prompt_version FROM library_cycle_analyses")
-        == "cycle-v3"
+        == "cycle-v4"
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -299,13 +306,30 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         assert (await client.get(f"{url}/{open_id}")).status_code == 404
         assert (await client.post(f"{url}/{open_id}/analysis")).status_code == 404
 
+    connection = SimpleNamespace(
+        transaction=db.transaction,
+        execute=db.execute,
+        fetchval=db.fetchval,
+        close=AsyncMock(),
+    )
+    connect = AsyncMock(return_value=connection)
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://fixture")
+
+    async def requeue(count):
+        await cycle_analysis.main(["--requeue-older"])
+        connect.assert_awaited_with("postgresql://fixture")
+        assert json.loads(capsys.readouterr().out) == {
+            "prompt_version": "cycle-v4",
+            "requeued_stories": count,
+        }
+
     await db.execute(
         """UPDATE library_cycle_analyses
-           SET prompt_version='cycle-v2', status='failed', attempts=3,
+           SET prompt_version='cycle-v3', status='completed', attempts=3,
                next_at=now()+interval '1 day', error='旧错误'"""
     )
-    requeue = (SCRIPTS / "requeue_cycle_stories_v3.sql").read_text()
-    await db.execute(requeue)
+    await requeue(1)
     row = await db.fetchrow(
         """SELECT status, attempts, text, error, prompt_version, next_at <= now() AS due
            FROM library_cycle_analyses"""
@@ -319,8 +343,22 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         "due": True,
     }
     await db.execute("UPDATE library_cycle_analyses SET attempts=1")
-    await db.execute(requeue)
+    await requeue(0)
     assert await db.fetchval("SELECT attempts FROM library_cycle_analyses") == 1
+
+    for status, version in (
+        ("completed", "cycle-v4"),
+        ("completed", "cycle-v10"),
+        ("failed", "cycle-v2"),
+    ):
+        await db.execute(
+            "UPDATE library_cycle_analyses SET status=$1, prompt_version=$2",
+            status,
+            version,
+        )
+        await requeue(0)
+        assert await db.fetchval("SELECT status FROM library_cycle_analyses") == status
+    assert connection.close.await_count == 5
 
 
 async def test_analysis_tick_drains_sequentially_until_time_budget(db):
