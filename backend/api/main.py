@@ -34,6 +34,7 @@ from backend.api.routes import (
     health,
     instruments,
     library,
+    library_cycles,
     liquidations,
     m2,
     mark_index,
@@ -214,6 +215,12 @@ def create_app(settings=None):
     )
     app.include_router(
         m2.router, prefix="/api", tags=["M2"], dependencies=[Depends(current_user)]
+    )
+    app.include_router(
+        library_cycles.router,
+        prefix="/api",
+        tags=["Cycle library"],
+        dependencies=[Depends(current_user)],
     )
     app.include_router(
         library.router,

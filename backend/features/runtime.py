@@ -27,6 +27,8 @@ from backend.features.invalidation import (
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
 from backend.library.consensus_service import ConsensusService
+from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
+from backend.library.cycles import run as run_cycle_library
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
@@ -127,6 +129,7 @@ class M2Runtime:
                         "top_warning": TOP_WARNING_LOCK,
                         "top_watch": TOP_WATCH_LOCK,
                         "phase_hourly": PHASE_HOURLY_LOCK,
+                        "cycle_library": CYCLE_LIBRARY_LOCK,
                         "opportunity_score": OPPORTUNITY_SCORE_LOCK,
                     }[name]
                     if not await db.fetchval(
@@ -782,6 +785,20 @@ class M2Runtime:
         except Exception:
             log.exception("phase_hourly failed")
 
+    async def cycle_library_tick(self):
+        async def write(db):
+            summary = await run_cycle_library(db, datetime.now(timezone.utc))
+            log.info(
+                "cycle_library symbols=%(symbols)d cycles=%(cycles)d "
+                "duration_seconds=%(seconds).3f",
+                summary,
+            )
+
+        try:
+            await self._job("cycle_library", write, with_connection=True)
+        except Exception:
+            log.exception("cycle_library failed")
+
     async def opportunity_score_tick(self):
         # At :13, T is the previous hour: floor(now) - 1h. Hourly at :12 has
         # rewritten that hour. The hour that contains now is still open.
@@ -943,6 +960,15 @@ class M2Runtime:
                 minute=14,
                 second=10,
                 id="phase_hourly",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
+            self.scheduler.add_job(
+                self.cycle_library_tick,
+                "cron",
+                minute=16,
+                id="cycle_library",
                 max_instances=1,
                 coalesce=True,
                 misfire_grace_time=30,

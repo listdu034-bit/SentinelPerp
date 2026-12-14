@@ -281,6 +281,7 @@ async def test_scheduler_job_registration_and_shutdown():
         "top_warning",
         "top_watch",
         "phase_hourly",
+        "cycle_library",
     }
     source = (
         Path(__file__).parents[1].joinpath("backend/features/runtime.py").read_text()
@@ -337,6 +338,7 @@ async def test_scheduler_job_registration_and_shutdown():
     assert phase.misfire_grace_time == 30
     assert "minute='14'" in str(phase.trigger)
     assert "second='10'" in str(phase.trigger)
+    assert "minute='16'" in str(jobs["cycle_library"].trigger)
     assert '"opportunity_score": OPPORTUNITY_SCORE_LOCK' in source
     await runtime.close()
 

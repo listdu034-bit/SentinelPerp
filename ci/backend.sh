@@ -64,7 +64,7 @@ bootstrap() {
     migrate_demo_real_compare migrate_demo_trigger_recheck migrate_manual_trade
     migrate_top_warning migrate_top_watch migrate_top_position_ratio migrate_phase migrate_phase_cycles migrate_phase_live
     migrate_no_daily migrate_case_minutes_top_position
-    migrate_phase_hours
+    migrate_phase_hours migrate_cycle_library
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
