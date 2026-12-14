@@ -9,6 +9,7 @@ import MockAdapter from 'axios-mock-adapter';
 import { analysisURL } from '../analysis';
 import { m2Http } from '../m2';
 import { percent } from '../signal/library';
+import type { CycleMatch } from '../signal/directionalCycles';
 import Movers from './Movers';
 
 const fixture = vi.hoisted(() => ({ width: 1440 }));
@@ -48,10 +49,12 @@ const summary = {
 let mock: MockAdapter;
 afterEach(() => { cleanup(); fixture.width = 1440; mock?.restore(); });
 
-function mount(entry = '/movers') {
+function mount(entry = '/movers', match?: CycleMatch) {
   mock = new MockAdapter(m2Http);
   mock.onGet('/movers/summary').reply(config => [200, { ...summary, days: Number(config.params?.days) }]);
   mock.onGet('/movers').reply(200, [fresh, saved, expired]);
+  if (match) mock.onGet('/library/cycles/10/match').reply(200, match);
+  else mock.onGet('/library/cycles/10/match').reply(404);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Movers /></MemoryRouter></QueryClientProvider>);
   return view;
@@ -84,6 +87,32 @@ it('renders the desktop list, tiles, expiry, and the library link', async () => 
   expect(within(detail).getByRole('link', { name: '在特征分析里打开' }).getAttribute('href')).toBe(analysisURL('O-USDT-SWAP', last));
   fireEvent.click(savedRow);
   expect(cycleLink(screen.getByRole('region', { name: '异动详情' }))).toBe('/library/cycles/20');
+});
+
+it('shows the open cycle, three historical matches, and their outcomes', async () => {
+  const current = {
+    id: 10, symbol: fresh.symbol, top_at: peak, rise_pct: 63, fall_pct: 8,
+    hours_up: 18, hours_down: null, type: 'squeeze' as const,
+    features: { volume_x_pre: 6.2, oi_change_pct: 21, retail_change: -.1, liquidation_log_ratio: Math.log(2) },
+  };
+  mount('/movers', {
+    hour: last, current,
+    matches: ['SOL', 'ETH', 'BICO'].map((coin, i) => ({
+      ...current, id: i + 21, symbol: `${coin}-USDT-SWAP`, fall_pct: 50 + i, hours_down: 48,
+    })),
+    similar_median_fall_pct: 51, similar_median_hours_down: 48,
+    bucket: { label: '50–100', count: 19, median_fall_pct: 42, open_topped_over_72h: 3 },
+  });
+  const table = await screen.findByRole('table', { name: '相似历史周期对比' });
+  expect(within(table).getAllByRole('row')).toHaveLength(5);
+  expect(within(table).getByRole('rowheader', { name: '当前 · O' })).toBeTruthy();
+  expect(within(table).getByRole('link', { name: 'SOL' }).getAttribute('href')).toBe('/library/cycles/21');
+  expect(screen.getByText(/3 个见顶超过 3 天仍未完成下跌/)).toBeTruthy();
+});
+
+it('shows the empty comparison state before a match exists', async () => {
+  mount();
+  expect(await screen.findByText('还没有足够数据对比')).toBeTruthy();
 });
 
 it('changes the list query from the status, day, and uncased filters', async () => {

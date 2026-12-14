@@ -791,6 +791,7 @@ class M2Runtime:
             summary = await run_cycle_library(db, datetime.now(timezone.utc))
             log.info(
                 "cycle_library symbols=%(symbols)d cycles=%(cycles)d "
+                "open_profiles=%(open_profiles)d match_seconds=%(match_seconds).3f "
                 "duration_seconds=%(seconds).3f",
                 summary,
             )

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from backend.api.dependencies import get_db
 from backend.library.cycle_detector import DAY
+from backend.library.cycle_matches import RISE_BUCKETS, latest_match
 from backend.library.cycle_profiles import first_hour, segments
 from backend.library.cycle_types import CYCLE_TYPE_SQL
 
@@ -39,6 +40,11 @@ WHERE symbol=$1 AND hour BETWEEN $2 AND $3 ORDER BY hour
 ROUND_TRIP_PCT = """
 100.0 * count(*) FILTER (WHERE end_reason='round_trip') / nullif(count(*), 0)
 """
+BUCKET_VALUES = ", ".join(
+    f"('{label}', {rank}, {lo if lo is not None else 'NULL'}::float8, "
+    f"{hi if hi is not None else 'NULL'}::float8)"
+    for rank, (label, lo, hi) in enumerate(RISE_BUCKETS)
+)
 STATS = f"""
 WITH completed AS (
     SELECT rise_pct, fall_pct, hours_up, hours_down, end_reason,
@@ -55,9 +61,7 @@ WITH completed AS (
     FROM completed
 ), rise_groups AS (
     SELECT bucket, rank, summary.*
-    FROM (VALUES ('<50', 1, NULL::float8, 50::float8),
-                 ('50–100', 2, 50, 100),
-                 ('>=100', 3, 100, NULL)) AS b(bucket, rank, lo, hi)
+    FROM (VALUES {BUCKET_VALUES}) AS b(bucket, rank, lo, hi)
     CROSS JOIN LATERAL (
         SELECT count(*) AS count,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
@@ -162,6 +166,15 @@ async def cycle_by_case(case_id: UUID, db: DB):
     if cycle_id is None:
         raise HTTPException(404, "Cycle not found")
     return {"id": cycle_id}
+
+
+@router.get("/{cycle_id}/match")
+async def cycle_match(cycle_id: int, db: DB):
+    async with db.transaction(isolation="repeatable_read", readonly=True):
+        comparison = await latest_match(db, cycle_id)
+    if comparison is None:
+        raise HTTPException(404, "Cycle match not found")
+    return comparison
 
 
 @router.get("/{cycle_id}")

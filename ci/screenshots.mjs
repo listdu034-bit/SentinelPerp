@@ -721,7 +721,10 @@ try {
           return reply(source.filter(row => !collectionModes.reference_symbols.includes(row.symbol)));
         }
         if (path === '/api/movers') return reply([{
-          id: 1, symbol: 'BLUR-USDT-SWAP', status: 'falling', cycle_id: 1, cycle_state: 'complete',
+          id: 1, symbol: 'BLUR-USDT-SWAP',
+          status: evidence.stage === 'movers-match' ? 'rising' : 'falling',
+          cycle_id: evidence.stage === 'movers-match' ? 8 : 1,
+          cycle_state: evidence.stage === 'movers-match' ? 'rising' : 'complete',
           opened_at: libraryTime(200), low_at: libraryPoints.bottom_at, low_price: .113,
           peak_at: libraryPoints.top_at, rise: 1.16, hours_to_peak: 34,
           drawdown_now: .21, giveback: .45, back_at: null, last_at: libraryEnd,
@@ -741,6 +744,18 @@ try {
         }
         if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: directionalCycles.length });
         if (path === '/api/library/cycles/stats') return reply(directionalStats);
+        if (path === '/api/library/cycles/8/match') {
+          const features = { volume_x_pre: 4.8, oi_change_pct: 21, retail_change: -.13, liquidation_log_ratio: Math.log(2.7) };
+          return reply({
+            hour: libraryEnd,
+            current: { ...directionalCycles[0], id: 8, symbol: 'BLUR-USDT-SWAP', rise_pct: 68, fall_pct: 3.1, features },
+            matches: [directionalCycles[0], directionalCycles[2], directionalCycles[3]].map((cycle, i) => ({
+              ...cycle, features: { ...features, volume_x_pre: 4.6 + i * .4 }, distance: .05 + i * .03,
+            })),
+            similar_median_fall_pct: 50, similar_median_hours_down: 144,
+            bucket: { label: '50–100', count: 59, median_fall_pct: 42.6, open_topped_over_72h: 6 },
+          });
+        }
         if (path === '/api/library/cycles/1') return reply(directionalDetail);
         if (path === '/api/library/bounds') return reply(libraryBounds);
         if (path === '/api/library/preview') return reply(libraryPreview);
@@ -1309,6 +1324,21 @@ try {
         const moversShot = `${screenshotDir}/movers-${width}.png`;
         await page.screenshot({ path: moversShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'movers', width, scenario: 'cycles-link', screenshot: moversShot });
+        evidence.stage = 'movers-match';
+        await page.goto(origin + '/movers?event=1', { waitUntil: 'domcontentloaded' });
+        const comparison = page.getByRole('table', { name: '相似历史周期对比' });
+        await comparison.waitFor();
+        if (await comparison.locator('tbody tr').count() !== 4) throw new Error('Expected current cycle and three matches');
+        if (await comparison.getByRole('link', { name: 'BICO' }).getAttribute('href') !== '/library/cycles/1') {
+          throw new Error('Expected the comparison to link to a completed cycle');
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error('Mover comparison horizontal overflow');
+        }
+        await paint(page);
+        const matchShot = `${screenshotDir}/movers-match-${width}.png`;
+        await page.screenshot({ path: matchShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'movers', width, scenario: 'cycle-comparison', screenshot: matchShot });
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));

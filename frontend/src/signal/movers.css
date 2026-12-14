@@ -64,3 +64,12 @@
 .mv-phone .mv-detail { grid-template-columns:minmax(0,1fr); }
 .mv-phone .mv-detail aside { border-left:0; padding-left:0; border-top:1px solid var(--sg-line); padding-top:14px; }
 .mv-phone .sg-button { min-height:40px; }
+.mv-comparison { grid-column:1 / -1; min-width:0; border-top:1px solid var(--sg-line); padding-top:14px; display:grid; gap:8px; }
+.mv-comparison h3, .mv-comparison p { margin:0; }
+.mv-comparison h3 { color:var(--sg-text); font-size:.95rem; }
+.mv-comparison-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.mv-comparison-heading > span:last-child, .mv-comparison-note { color:var(--sg-text-3); font-size:.75rem; }
+.mv-comparison-table { width:100%; border-collapse:collapse; white-space:nowrap; font-size:.75rem; font-variant-numeric:tabular-nums; }
+.mv-comparison-table th, .mv-comparison-table td { padding:5px 8px; text-align:left; border-bottom:1px solid var(--sg-line); }
+.mv-comparison-table thead th { color:var(--sg-text-2); font-weight:500; }
+.mv-comparison-table tbody th a { color:var(--sg-accent); }

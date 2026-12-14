@@ -8,6 +8,8 @@ REFERENCES = ("BTC-USDT-SWAP", "ETH-USDT-SWAP")
 
 def segments(cycle, first_hour=None):
     start, top, low = (cycle[key] for key in ("start_at", "top_at", "low_at"))
+    if cycle.get("status") == "open":
+        low = max(top, cycle["evaluated_at"] or top)
     pre = (
         max(start - 7 * DAY, min(start, first_hour)) if first_hour else start - 7 * DAY
     )
@@ -51,6 +53,9 @@ def profile_query(source, scope):
                sell_volume_usd AS sell, obi_10bps AS obi,
                1 AS minutes, 1 AS funding_minutes, 1 AS basis_minutes, 1 AS obi_minutes
         FROM {source} WHERE {scope} AND symbol=$2 AND time >= $3 AND time <= $4
+    ), snapshot_hours AS (
+        SELECT DISTINCT date_trunc('hour', time, 'UTC') AS hour
+        FROM snapshots WHERE time < $4
     ), own AS MATERIALIZED (
         SELECT * FROM snapshots
         UNION ALL
@@ -60,9 +65,7 @@ def profile_query(source, scope):
                (trade_volume_usd - delta_usd) / 2,
                obi_10bps_avg, minutes, funding_minutes, basis_minutes, obi_minutes
         FROM feature_hourly h WHERE symbol=$2 AND hour BETWEEN $3 AND $4
-          AND NOT EXISTS (SELECT FROM snapshots s
-              WHERE s.time >= h.hour AND s.time < h.hour + interval '1 hour'
-                AND s.time < $4)
+          AND NOT EXISTS (SELECT FROM snapshot_hours s WHERE s.hour=h.hour)
     )
     SELECT s.name, measures.*, edges.*
     FROM unnest($5::text[], $6::timestamptz[], $7::timestamptz[]) s(name, lo, hi)

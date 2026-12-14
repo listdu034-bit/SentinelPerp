@@ -88,3 +88,36 @@ export function duration(hours: number | null) {
   return days ? `${days} 天${rest ? ` ${rest} 小时` : ''}` : `${rest} 小时`;
 }
 export const coin = (symbol: string) => symbol.split('-')[0];
+
+export interface MatchCycle {
+  id: number;
+  symbol: string;
+  top_at: string;
+  type: CycleType;
+  rise_pct: number | null;
+  fall_pct: number | null;
+  hours_up: number | null;
+  hours_down: number | null;
+  features: {
+    volume_x_pre: number | null;
+    oi_change_pct: number | null;
+    retail_change: number | null;
+    liquidation_log_ratio: number | null;
+  };
+}
+
+export interface CycleMatch {
+  hour: string;
+  current: MatchCycle;
+  matches: MatchCycle[];
+  similar_median_fall_pct: number | null;
+  similar_median_hours_down: number | null;
+  bucket: {
+    label: '<50' | '50–100' | '>=100';
+    count: number;
+    median_fall_pct: number | null;
+    open_topped_over_72h: number;
+  };
+}
+
+export const riseBucketLabels = { '<50': '<50%', '50–100': '50–100%', '>=100': '≥100%' } as const;
