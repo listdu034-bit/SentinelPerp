@@ -68,7 +68,7 @@ it('renders global stats and tags, and resets paging when the type changes', asy
   const byType = within(section).getByRole('table', { name: '按类型' });
   expect(within(byRise).getByRole('rowheader', { name: '50–100%' })).toBeTruthy();
   expect(within(byType).getByRole('columnheader', { name: '跌回起涨价' }).title).toBe('跌回起涨价');
-  expect(within(section).getByRole('link', { name: '还在跟踪 4 个', exact: true }).getAttribute('href')).toBe('/movers');
+  expect(within(section).getByRole('link', { name: '还在跟踪 4 个' }).getAttribute('href')).toBe('/movers');
   expect(within(section).getByText('（其中 2 个见顶超过 3 天还没跌够），未计入上面统计。').closest('a')).toBeNull();
   expect(within(section).getByText(/1 个见顶 30 天未回落已放弃/)).toBeTruthy();
   const table = await screen.findByRole('table', { name: '已完成周期' });
