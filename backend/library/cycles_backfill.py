@@ -7,6 +7,7 @@ import os
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from itertools import batched, groupby
+from time import perf_counter
 
 import asyncpg
 
@@ -17,15 +18,19 @@ from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycles import (
     HOURS_SQL,
     LOCK,
-    copy_references,
+    copy_minutes,
+    copy_reference_windows,
     coverage,
     final_minute,
+    finish_snapshot,
     link,
     merged_windows,
     minute_columns,
     save,
-    snapshot,
+    snapshot_windows,
 )
+
+BATCH_SIZE = 25
 
 LEGACY_SQL = """
 SELECT c.id, c.symbol, c.bottom_at, c.top_at, c.end_bottom_at,
@@ -165,7 +170,7 @@ async def plan(db, end):
         record, _, cases = entry
         adopt_start(record, case["bottom_at"], case["start_price"])
         cases.append(case["id"])
-    return plans
+    return sorted(plans, key=lambda entry: (entry[0]["trigger_at"], entry[0]["symbol"]))
 
 
 async def legacy_columns(db):
@@ -176,12 +181,12 @@ async def legacy_columns(db):
     return ", ".join(col["ident"] for col in market if col["attname"] in legacy)
 
 
-async def save_entry(db, record, cycle, cases):
+async def save_entry(db, record, cycle, cases, prior):
     if cycle is not None:
         # Persist the detector's measurements, then apply the imported start.
         row = await save(db, cycle)
-    elif "id" in record:
-        row = record
+    elif prior is not None:
+        row = prior
     else:
         cols = tuple(record)
         binds = ", ".join(f"${i}" for i in range(1, len(cols) + 1))
@@ -260,7 +265,7 @@ async def estimate(db, plans, through):
     own = reference = 0
     windows, legacy = [], []
     for record, cycle, cases in plans:
-        start, end, snapshot_end = coverage(record, through)
+        start, _, snapshot_end = coverage(record, through)
         if record["symbol"] not in REFERENCES:
             own += await db.fetchval(
                 OWN_COUNT,
@@ -270,8 +275,8 @@ async def estimate(db, plans, through):
                 cases,
                 cycle.id if cycle is not None else record.get("id"),
             )
-        windows.append((start, end))
-        legacy.extend((case_id, start, end) for case_id in cases)
+        windows.append((start, snapshot_end))
+        legacy.extend((case_id, start, snapshot_end) for case_id in cases)
     for start, end in merged_windows(windows):
         reference += await db.fetchval(REFERENCE_COUNT, REFERENCES, start, end)
     if legacy:
@@ -286,9 +291,10 @@ async def estimate(db, plans, through):
 
 
 async def copy_legacy(db, saved, columns, cases, through):
-    start, end, snapshot_end = coverage(saved, through)
+    start, _, snapshot_end = coverage(saved, through)
+    own = "INSERT 0 0"
     if saved["symbol"] not in REFERENCES:
-        await db.execute(
+        own = await db.execute(
             f"INSERT INTO library_cycle_minutes (cycle_id, {columns}) "
             f"SELECT $1, {columns} FROM library_case_minutes "
             "WHERE case_id=ANY($2::uuid[]) AND symbol=$3 "
@@ -299,7 +305,7 @@ async def copy_legacy(db, saved, columns, cases, through):
             start,
             snapshot_end,
         )
-    await db.execute(
+    references = await db.execute(
         f"INSERT INTO library_reference_minutes ({columns}) "
         f"SELECT {columns} FROM library_case_minutes "
         "WHERE case_id=ANY($1::uuid[]) AND symbol=ANY($2::text[]) "
@@ -307,61 +313,202 @@ async def copy_legacy(db, saved, columns, cases, through):
         cases,
         REFERENCES,
         start,
-        end,
+        snapshot_end,
+    )
+    return int(own.rsplit(" ", 1)[1]), int(references.rsplit(" ", 1)[1])
+
+
+def uncovered_windows(windows, covered):
+    pending = []
+    for start, end in merged_windows(windows):
+        for left, right in covered:
+            if right < start:
+                continue
+            if left > end:
+                break
+            if start < left:
+                pending.append((start, left - MINUTE))
+            start = max(start, right + MINUTE)
+            if start > end:
+                break
+        if start <= end:
+            pending.append((start, end))
+    return pending
+
+
+async def existing_entry(db, record, cycle, cases):
+    stored_id = cycle.id if cycle is not None else record.get("id")
+    if stored_id is not None:
+        return await db.fetchrow("SELECT * FROM library_cycles WHERE id=$1", stored_id)
+    if cycle is not None:
+        return await db.fetchrow(
+            """SELECT * FROM library_cycles WHERE symbol=$1 AND direction=$2
+               AND 'detector'=ANY(sources)
+               AND (trigger_at=$3 OR ($4 AND status='open'))
+               ORDER BY (trigger_at=$3) DESC LIMIT 1""",
+            cycle.symbol,
+            cycle.direction,
+            cycle.trigger_at,
+            cycle.end_at is None,
+        )
+    return await db.fetchrow(
+        """SELECT c.* FROM library_cycles c JOIN library_cycle_legacy_cases l
+           ON l.cycle_id=c.id WHERE l.case_id=ANY($1::uuid[]) LIMIT 1""",
+        cases,
     )
 
 
-async def apply_plan(db, plans, through):
+def unchanged(prior, record, cycle, cases, through):
+    if prior is None or prior["snapshot_through"] is None:
+        return False
+    start, end, snapshot_end = coverage(record, through)
+    return (
+        prior["start_at"] - DAY == start
+        and prior["copied_through"] == end
+        and prior["snapshot_through"] == snapshot_end
+        and all(
+            prior[key] == value
+            for key, value in record.items()
+            if key in ("trigger_at", "extreme_at", "extreme_price", "status")
+        )
+        and not cases
+        and (cycle is None or prior["evaluated_at"] == cycle.evaluated_at)
+    )
+
+
+async def apply_batch(db, entries, through, columns, old_columns, reference_coverage):
+    own_count = reference_count = 0
+    pending, to_link, reference_windows = [], [], []
+    for record, cycle, cases in entries:
+        prior = await existing_entry(db, record, cycle, cases)
+        if prior is not None and prior["copied_through"] is not None:
+            # Do not overwrite a cycle advanced by the hourly job between batches.
+            if prior["copied_through"] > through:
+                continue
+        known_cases = (
+            await db.fetch(
+                "SELECT case_id FROM library_cycle_legacy_cases WHERE cycle_id=$1",
+                prior["id"],
+            )
+            if cases and prior is not None
+            else ()
+        )
+        linked_cases = {row["case_id"] for row in known_cases}
+        new_cases = [case_id for case_id in cases if case_id not in linked_cases]
+        if unchanged(prior, record, cycle, new_cases, through):
+            if cycle is not None:
+                to_link.append(prior)
+            continue
+        if prior is not None and cycle is not None:
+            cycle.id = prior["id"]
+            if "legacy" in prior["sources"]:
+                adopt_start(record, prior["start_at"], prior["start_price"])
+        saved = await save_entry(db, record, cycle, new_cases, prior)
+        previous_start = prior["start_at"] - DAY if prior is not None else None
+        windows = snapshot_windows(saved, through, previous_start=previous_start)
+        reference_windows.extend(windows)
+        if saved["symbol"] not in REFERENCES:
+            own, _ = await copy_minutes(
+                db,
+                [(saved["id"], saved["symbol"], lo, hi) for lo, hi in windows],
+                columns,
+                references=False,
+            )
+            own_count += own
+        pending.append((saved, cases if windows else new_cases, previous_start))
+        if cycle is not None:
+            to_link.append(saved)
+
+    # Shared reference intervals are copied once across all committed batches.
+    # Read bounded chunks rather than materializing an entire retention window.
+    copied, _ = await copy_reference_windows(
+        db,
+        uncovered_windows(reference_windows, reference_coverage),
+        columns,
+    )
+    reference_count += copied
+    for saved, cases, previous_start in pending:
+        if cases:
+            own, refs = await copy_legacy(db, saved, old_columns, cases, through)
+            own_count += own
+            reference_count += refs
+        await finish_snapshot(db, saved, through, previous_start=previous_start)
+    await link(db, to_link)
+    return (
+        own_count,
+        reference_count,
+        merged_windows([*reference_coverage, *reference_windows]),
+    )
+
+
+async def apply_plan(db, plans, through, *, batch_size):
+    began = perf_counter()
     columns = await minute_columns(db)
     old_columns = await legacy_columns(db)
-    entries = []
-    for record, cycle, cases in plans:
-        saved = await save_entry(db, record, cycle, cases)
-        entries.append((saved, cycle, cases))
-    await copy_references(
-        db, (entry[0] for entry in entries), columns, through, full=True
-    )
-    for saved, cycle, cases in entries:
-        if cases:
-            await copy_legacy(db, saved, old_columns, cases, through)
-        await snapshot(
-            db,
-            saved,
-            columns,
-            through,
-            full=True,
-            refresh=saved["status"] == "open"
-            or saved["profile"] is None
-            or bool(cases),
+    reference_coverage = [
+        (row["start_at"] - DAY, row["snapshot_through"])
+        for row in await db.fetch(
+            "SELECT start_at, snapshot_through FROM library_cycles "
+            "WHERE snapshot_through IS NOT NULL"
         )
-    await link(db, [saved for saved, cycle, _ in entries if cycle is not None])
+    ]
+    reference_coverage = merged_windows(reference_coverage)
+    own = refs = batches = 0
+    for batch in batched(plans, batch_size):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            new_own, new_refs, covered = await apply_batch(
+                db,
+                batch,
+                through,
+                columns,
+                old_columns,
+                reference_coverage,
+            )
+        own += new_own
+        refs += new_refs
+        reference_coverage = covered
+        batches += 1
+    seconds = perf_counter() - began
+    return (
+        {
+            "cycle_symbol_rows": own,
+            "shared_reference_rows": refs,
+            "total_rows": own + refs,
+        },
+        {
+            "batches": batches,
+            "seconds": seconds,
+            "seconds_per_cycle": seconds / len(plans) if plans else 0,
+        },
+    )
 
 
-async def backfill(db, now, *, apply=False):
-    """Use a read-only transaction for plans and the job lock for writes."""
-    async with db.transaction(isolation="repeatable_read", readonly=not apply):
-        if apply and not await db.fetchval(
-            "SELECT pg_try_advisory_xact_lock($1)", LOCK
-        ):
-            raise RuntimeError("Cycle library job is already running")
-        through = final_minute(now)
+async def backfill(db, now, *, apply=False, batch_size=BATCH_SIZE):
+    """Plan read-only; write and release the scheduler lock after each batch."""
+    through = final_minute(now)
+    async with db.transaction(isolation="repeatable_read", readonly=True):
         plans = await plan(db, floor_hour(through + MINUTE))
         counts = Counter(
             (record["direction"], record["kind"], record["status"])
             for record, _, _ in plans
         )
-        minutes = await estimate(db, plans, through)
-        if apply:
-            await apply_plan(db, plans, through)
-    return {
+        if not apply:
+            minutes = await estimate(db, plans, through)
+    result = {
         "mode": "apply" if apply else "dry-run",
         "total": sum(counts.values()),
         "counts": [
             {"direction": direction, "kind": kind, "status": status, "count": count}
             for (direction, kind, status), count in sorted(counts.items())
         ],
-        "minutes_to_copy": minutes,
     }
+    if apply:
+        minutes, timing = await apply_plan(db, plans, through, batch_size=batch_size)
+        result.update(minutes_copied=minutes, apply_timing=timing)
+    else:
+        result["minutes_to_copy"] = minutes
+    return result
 
 
 async def main():

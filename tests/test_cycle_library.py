@@ -15,10 +15,11 @@ from fastapi import FastAPI
 from backend.api.dependencies import get_db
 from backend.api.routes.library_cycles import router
 from backend.features.hourly import HOUR
+from backend.library import cycles_backfill
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import DAY, detect
 from backend.library.cycle_profiles import BTC, ETH, segments
-from backend.library.cycles import run
+from backend.library.cycles import finish_snapshot, run
 from backend.library.cycles_backfill import backfill
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -112,6 +113,7 @@ async def db():
                 f"CREATE TABLE {table} (LIKE public.{table} "
                 "INCLUDING DEFAULTS INCLUDING INDEXES)"
             )
+        await conn.execute("CREATE INDEX ON market_features_1m (symbol, time DESC)")
         await conn.execute((SCRIPTS / "migrate_case_library.sql").read_text())
         for _ in range(2):
             await conn.execute((SCRIPTS / "migrate_cycle_library.sql").read_text())
@@ -226,7 +228,8 @@ async def fixture_hours(db):
                                       $2::timestamptz - interval '1 hour',
                                       interval '1 hour') AS h(hour)
            CROSS JOIN LATERAL (
-               SELECT CASE WHEN hour >= $2::timestamptz - interval '3 hours' AND i <= 36
+               SELECT CASE WHEN hour >= $2::timestamptz - interval '3 hours'
+                                AND i <= 130
                            THEN CASE WHEN i % 2 = 1 THEN 135 ELSE 65 END
                            ELSE 100 END AS px
            ) p
@@ -238,20 +241,24 @@ async def fixture_hours(db):
     )
 
 
-async def fixture_minutes(db):
+async def fixture_minutes(db, *, first=0, last=3316, latest_final=3310):
     await db.execute(
         """INSERT INTO market_features_1m
            (symbol,time,price_close,is_final,quality,coverage,age_seconds,source_flags,
             long_liq_usd, short_liq_usd, volume_usd, oi_usd, funding_rate)
            SELECT symbol, $1::timestamptz + m * interval '1 minute', 100 + m / 1000.0,
-                  m <= 3310, 1, 1, 0, 0,
+                  m <= $5, 1, 1, 0, 0,
                   CASE WHEN m % 101 = 0 THEN 100 END,
                   CASE WHEN m % 103 = 0 THEN 200 END, 200, 300 + m, 0.0001
-           FROM generate_series(0, 3316) m
+           FROM generate_series($3::integer, $4::integer) m
            CROSS JOIN unnest($2::text[]) AS names(symbol)
-           WHERE m % 27 <> 0""",
+           WHERE m % 27 <> 0 ORDER BY m, symbol
+           ON CONFLICT (time, symbol) DO UPDATE SET is_final=EXCLUDED.is_final""",
         END - 55 * HOUR,
-        [*(f"CYCLE{i}-USDT-SWAP" for i in range(1, 37)), BTC, ETH],
+        [*(f"CYCLE{i}-USDT-SWAP" for i in range(1, 131)), BTC, ETH],
+        first,
+        last,
+        latest_final,
     )
 
 
@@ -286,7 +293,7 @@ async def test_289_symbol_job_and_backfill(db):
     standalone = await legacy_case(db, "EXPIRED-USDT-SWAP", START - 80 * DAY)
 
     dry = await backfill(db, NOW)
-    assert dry["mode"] == "dry-run" and dry["total"] == 37
+    assert dry["mode"] == "dry-run" and dry["total"] == 131
     for table in (
         "library_cycles",
         "library_cycle_minutes",
@@ -296,10 +303,24 @@ async def test_289_symbol_job_and_backfill(db):
         assert await db.fetchval(f"SELECT count(*) FROM {table}") == 0
 
     began = perf_counter()
-    stats = await publish(db, NOW)
+    applied = await backfill(db, NOW, apply=True)
+    apply_elapsed = perf_counter() - began
+    assert applied["counts"] == dry["counts"]
+    assert applied["minutes_copied"] == dry["minutes_to_copy"]
+    assert applied["apply_timing"]["batches"] == 6
+
+    await fixture_minutes(db, first=3311, last=3376, latest_final=3370)
+    began = perf_counter()
+    stats = await publish(db, NOW + HOUR)
     elapsed = perf_counter() - began
     evidence = {
         "job": {**stats, "wall_seconds_including_commit": elapsed},
+        "backfill_apply": {
+            **applied["apply_timing"],
+            "end_to_end_seconds": apply_elapsed,
+            "end_to_end_seconds_per_cycle": apply_elapsed / applied["total"],
+            "minutes_copied": applied["minutes_copied"],
+        },
         "fixture": {
             "hourly_rows": await db.fetchval("SELECT count(*) FROM feature_hourly"),
             "minute_rows": await db.fetchval("SELECT count(*) FROM market_features_1m"),
@@ -316,22 +337,23 @@ async def test_289_symbol_job_and_backfill(db):
         (Path(path) / "cycle-library-job-and-dry-run.json").write_text(
             json.dumps(evidence, indent=2) + "\n"
         )
-    assert stats["symbols"] == 289 and stats["cycles"] == 36
-    assert elapsed < 10, evidence
+    assert stats["symbols"] == 289 and stats["cycles"] == 130
+    assert stats["copy_statements"] == 1
+    assert elapsed < 30, evidence
     assert (
         await db.fetchval(
             "SELECT count(*) FROM library_cycles WHERE profile IS NOT NULL"
         )
-        == 36
+        == 131
     )
-
-    applied = await backfill(db, NOW, apply=True)
-    assert applied["counts"] == dry["counts"]
+    assert await db.fetchval("SELECT max(time) FROM library_cycle_minutes") == (
+        NOW + HOUR - 6 * MINUTE
+    )
     rows = await db.fetch(
         "SELECT id, symbol, sources, start_at, legacy_case_ids "
         "FROM library_cycles ORDER BY id"
     )
-    assert len(rows) == 37
+    assert len(rows) == 131
     for case_id, symbol in ((merged, SYMBOL), (standalone, "EXPIRED-USDT-SWAP")):
         row = next(row for row in rows if row["symbol"] == symbol)
         assert row["legacy_case_ids"] == [
@@ -353,17 +375,9 @@ async def test_289_symbol_job_and_backfill(db):
         )
         == 1
     )
-    for table, metric in (
-        ("library_cycle_minutes", "cycle_symbol_rows"),
-        ("library_reference_minutes", "shared_reference_rows"),
-    ):
-        assert (
-            await db.fetchval(f"SELECT count(*) FROM {table}")
-            == dry["minutes_to_copy"][metric]
-        )
-    repeated = await backfill(db, NOW, apply=True)
+    repeated = await backfill(db, NOW + HOUR, apply=True)
     assert repeated["counts"] == applied["counts"]
-    assert repeated["minutes_to_copy"]["total_rows"] == 0
+    assert repeated["minutes_copied"]["total_rows"] == 0
     assert await db.fetchval("SELECT count(*) FROM library_cycles") == len(rows)
 
 
@@ -374,7 +388,7 @@ async def test_expired_detection_keeps_cycle_without_profile(db):
     assert cycle["profile"] is None and cycle["minutes_missing"] is True
 
 
-async def test_bounded_snapshot_keeps_full_live_tail_and_shared_references(db):
+async def test_bounded_snapshot_uses_hourly_tail_and_shared_references(db):
     # The cycle holds its high for six days without retracing.
     rows = [*(bar(i, 100) for i in range(32)), bar(32, 130)]
     rows += [bar(i, 125) for i in range(33, 32 + 6 * 24)]
@@ -391,17 +405,34 @@ async def test_bounded_snapshot_keeps_full_live_tail_and_shared_references(db):
             BTC,
             stamp,
         )
+    await db.execute(
+        "UPDATE market_features_1m SET buy_volume_usd=30, sell_volume_usd=10 "
+        "WHERE symbol=$1",
+        SYMBOL,
+    )
     now = rows[-1]["hour"] + HOUR + 16 * MINUTE
     report = await backfill(db, now, apply=True)
-    assert report["minutes_to_copy"] == {
+    assert report["minutes_copied"] == {
         "cycle_symbol_rows": 2,
-        "shared_reference_rows": 3,
-        "total_rows": 5,
+        "shared_reference_rows": 2,
+        "total_rows": 4,
     }
     assert await db.fetchval("SELECT max(time) FROM library_cycle_minutes") == cap
-    assert await db.fetchval("SELECT max(time) FROM library_reference_minutes") == tail
-    cycle = await db.fetchrow("SELECT id, profile FROM library_cycles")
-    assert json.loads(cycle["profile"])["fall"]["minutes"] == 3
+    assert await db.fetchval("SELECT max(time) FROM library_reference_minutes") == cap
+    cycle = await db.fetchrow("SELECT * FROM library_cycles")
+    fall = json.loads(cycle["profile"])["fall"]
+    assert fall["snapshot_minutes"] == 2
+    assert fall["hourly_minutes"] == 95 * 60
+    assert fall["minutes"] == 2 + 95 * 60
+    assert fall["buy_sell_ratio_source"] == "snapshot_minutes"
+    assert fall["buy_sell_ratio"] == 3
+    assert fall["price_change_pct"] == 25
+
+    # Reprofiling still works with no permission to read the market minute table.
+    await db.execute("ALTER TABLE market_features_1m RENAME TO hidden_market_minutes")
+    await finish_snapshot(db, cycle, now - 6 * MINUTE)
+    assert await db.fetchval("SELECT profile FROM library_cycles") == cycle["profile"]
+    await db.execute("ALTER TABLE hidden_market_minutes RENAME TO market_features_1m")
 
     # A later high extends the bounded snapshot into the previously skipped tail.
     await write_hours(db, SYMBOL, [bar(32 + 6 * 24, 150)])
@@ -441,7 +472,7 @@ async def test_full_backfill_reuses_open_cycle_first_seen_by_hourly_job(db):
 async def test_reference_symbol_cycles_use_shared_minutes_for_their_own_symbol(db):
     await legacy_case(db, BTC, START)
     result = await backfill(db, NOW, apply=True)
-    assert result["minutes_to_copy"] == {
+    assert result["minutes_copied"] == {
         "cycle_symbol_rows": 0,
         "shared_reference_rows": 1,
         "total_rows": 1,
@@ -452,3 +483,33 @@ async def test_reference_symbol_cycles_use_shared_minutes_for_their_own_symbol(d
     assert cycle["minutes_missing"] is False
     assert json.loads(cycle["profile"])["rise1"]["minutes"] == 0
     assert json.loads(cycle["profile"])["top"]["minutes"] == 1
+
+
+async def test_backfill_resumes_after_failed_batch(db, monkeypatch):
+    for symbol in ("OLD-A", "OLD-B", "OLD-C"):
+        await legacy_case(db, symbol, START)
+    apply_batch = cycles_backfill.apply_batch
+    attempts = 0
+
+    async def fail_second(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        result = await apply_batch(*args, **kwargs)
+        if attempts == 2:
+            raise RuntimeError("injected batch failure")
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cycles_backfill, "apply_batch", fail_second)
+        with pytest.raises(RuntimeError, match="injected batch failure"):
+            await backfill(db, NOW, apply=True, batch_size=1)
+    [committed] = await db.fetch("SELECT id, symbol FROM library_cycles")
+    assert committed["symbol"] == "OLD-A"
+    assert await db.fetchval("SELECT count(*) FROM library_cycle_minutes") == 1
+    resumed = await backfill(db, NOW, apply=True, batch_size=1)
+    assert resumed["total"] == 3
+    assert resumed["minutes_copied"]["cycle_symbol_rows"] == 2
+    assert (
+        await db.fetchval("SELECT id FROM library_cycles WHERE symbol='OLD-A'")
+        == committed["id"]
+    )
