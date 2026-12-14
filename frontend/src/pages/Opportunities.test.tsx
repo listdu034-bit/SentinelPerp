@@ -368,10 +368,16 @@ const topWarnings = {
   }],
 };
 
+const emptyTopWatch = {
+  signals: [],
+  tally: { n: 0, resolved: 0, win: 0, lose: 0, neither: 0, mean_short_return_24h: null },
+};
+
 it.each([1200, 390])('renders the top warning tab at %i px', async width => {
   fixture.width = width;
   mount();
   mock.onGet('/opportunity-model/top-warnings').reply(200, topWarnings);
+  mock.onGet('/opportunity-model/top-watch').reply(200, emptyTopWatch);
   fireEvent.click(await screen.findByRole('radio', { name: '见顶红灯' }));
   expect(await screen.findByText('红灯 · 首次')).toBeTruthy();
   const last = screen.getByText('· 最近一次 12-12 11:16');
@@ -415,14 +421,16 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
 
 it('shows an error, retries, and renders the empty warning states', async () => {
   mount('ok', '/opportunities?kind=top');
+  mock.onGet('/opportunity-model/top-watch').reply(200, emptyTopWatch);
   mock.onGet('/opportunity-model/top-warnings').replyOnce(503);
   mock.onGet('/opportunity-model/top-warnings').reply(200, {
     ...topWarnings, lit: [], watch: [], history: [],
   });
-  expect(screen.getByRole('status').textContent).toContain('读取见顶红灯');
+  expect(screen.getByText('读取见顶红灯…')).toBeTruthy();
   expect(await screen.findByRole('alert')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   expect(await screen.findByText('当前没有红灯')).toBeTruthy();
   expect(screen.getByText('现在没有处于拉升中的币')).toBeTruthy();
-  expect(mock.history.get.every(call => call.url === '/opportunity-model/top-warnings')).toBe(true);
+  expect(await screen.findByText('近 30 天没有见顶观察信号')).toBeTruthy();
+  expect(mock.history.get.filter(call => call.url === '/opportunity-model/top-warnings')).toHaveLength(2);
 });

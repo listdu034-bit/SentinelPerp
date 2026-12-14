@@ -35,6 +35,8 @@ from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
 from backend.opportunities.phase_hourly import run as run_phase
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.opportunities.top_warning_live import run as run_top_warning
+from backend.opportunities.top_watch import LOCK as TOP_WATCH_LOCK
+from backend.opportunities.top_watch import run as run_top_watch
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
@@ -123,6 +125,7 @@ class M2Runtime:
                         "movers": 420214,
                         "hourly": HOURLY_LOCK,
                         "top_warning": TOP_WARNING_LOCK,
+                        "top_watch": TOP_WATCH_LOCK,
                         "phase_hourly": PHASE_HOURLY_LOCK,
                         "opportunity_score": OPPORTUNITY_SCORE_LOCK,
                     }[name]
@@ -755,6 +758,15 @@ class M2Runtime:
         except Exception:
             log.exception("top_warning_tick failed")
 
+    async def top_watch_tick(self):
+        async def write(db):
+            await run_top_watch(db, datetime.now(timezone.utc))
+
+        try:
+            await self._job("top_watch", write, with_connection=True)
+        except Exception:
+            log.exception("top_watch_tick failed")
+
     async def phase_tick(self):
         async def write(db):
             summary = await run_phase(db, datetime.now(timezone.utc))
@@ -892,6 +904,7 @@ class M2Runtime:
                 ("features", self.feature_tick, 1, 10),
                 ("movers", self.mover_tick, 1, 40),
                 ("top_warning", self.top_warning_tick, 1, 45),
+                ("top_watch", self.top_watch_tick, 1, 50),
                 ("integrity", self.integrity_tick, 15, 10),
             ]:
                 self.scheduler.add_job(

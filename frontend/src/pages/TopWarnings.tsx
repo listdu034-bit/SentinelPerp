@@ -54,6 +54,29 @@ interface Response {
   history: History[];
 }
 
+interface PaperSignal {
+  id: number;
+  symbol: string;
+  signal_at: string;
+  price: number;
+  rise: number;
+  vol_x: number;
+  result: 'win' | 'lose' | 'neither' | null;
+  ret_24h: number | null;
+}
+
+interface TopWatchResponse {
+  signals: PaperSignal[];
+  tally: {
+    n: number;
+    resolved: number;
+    win: number;
+    lose: number;
+    neither: number;
+    mean_short_return_24h: number | null;
+  };
+}
+
 const statusText = {
   waiting: '等待计算',
   running: '计算中',
@@ -94,29 +117,61 @@ function ConditionValue({ condition, operator }: { condition: Condition; operato
     <span aria-label={condition.met ? '达标' : '未达标'}>{condition.met ? '✓' : '—'}</span></>;
 }
 
-function Rows({ headings, rows, phone, showDate = false }: {
+function Rows({ headings, rows, phone, dateHeading }: {
   headings: string[];
   rows: { key: string; symbol: string; date?: string; at?: string | null; cells: ReactNode[] }[];
   phone: boolean;
-  showDate?: boolean;
+  dateHeading?: string;
 }) {
   if (phone) return <div className="tw-cards">{rows.map(({ key, symbol, date, at, cells }) =>
     <article className="sg-panel tw-card" key={key}>
-      <header><strong><Coin symbol={symbol} /></strong>{date && <time className="op-muted" dateTime={at ?? date}>{at ? stamp(at) : date}</time>}</header>
+      <header><strong><Coin symbol={symbol} /></strong>{(at || date) && <time className="op-muted" dateTime={at ?? date}>{at ? stamp(at) : date}</time>}</header>
       <dl>{cells.map((cell, i) =>
         <div key={headings[i]}><dt>{headings[i]}</dt><dd>{cell}</dd></div>,
       )}</dl>
     </article>,
   )}</div>;
   return <div className="sg-panel tw-table"><table>
-    <thead><tr>{showDate && <th scope="col">亮灯时间</th>}<th scope="col">币</th>
+    <thead><tr>{dateHeading && <th scope="col">{dateHeading}</th>}<th scope="col">币</th>
       {headings.map(title => <th scope="col" className="tw-num" key={title}>{title}</th>)}
     </tr></thead>
     <tbody>{rows.map(({ key, symbol, date, at, cells }) => <tr key={key}>
-      {showDate && <td>{at ? stamp(at) : date}</td>}<td><Coin symbol={symbol} /></td>
+      {dateHeading && <td>{at ? stamp(at) : date}</td>}<td><Coin symbol={symbol} /></td>
       {cells.map((cell, i) => <td className="tw-num" key={headings[i]}>{cell}</td>)}
     </tr>)}</tbody>
   </table></div>;
+}
+
+const paperResult = { win: '胜', lose: '负', neither: '未触及' };
+
+function TopWatch({ phone }: { phone: boolean }) {
+  const query = useQuery({
+    queryKey: ['top-watch'],
+    queryFn: async ({ signal }) => (await m2Http.get<TopWatchResponse>('/opportunity-model/top-watch', { signal })).data,
+    refetchInterval: 60_000,
+  });
+  const data = query.data;
+  return <section aria-labelledby="top-watch-title">
+    <h2 id="top-watch-title">见顶观察（试运行，只记录不下单）</h2>
+    <p className="op-muted">放量拉升并出现空头集中爆仓后，若一小时内卖盘占优、多头爆仓反超，且价格从高点回落至少 3%，就记录信号。</p>
+    {query.isPending && <p className="sg-panel op-loading" role="status">读取见顶观察…</p>}
+    {query.isError && <div className="sg-panel op-error" role="alert">
+      <p>见顶观察数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
+    </div>}
+    {data && <>
+      <p className="op-muted">近 30 天 {data.tally.n} 条 · 已结算 {data.tally.resolved} 条 · 胜 {data.tally.win} / 负 {data.tally.lose} / 未触及 {data.tally.neither} · 平均 24 小时做空收益 <Change value={data.tally.mean_short_return_24h} /></p>
+      {data.signals.length ? <Rows phone={phone} dateHeading="时间"
+        headings={['信号价', '离 24h 低点', '成交放大', '结果', '24 小时做空收益']}
+        rows={data.signals.map(row => ({
+          key: String(row.id), symbol: row.symbol, at: row.signal_at,
+          cells: [
+            price.format(row.price), <Change value={row.rise - 1} />, `×${row.vol_x.toFixed(1)}`,
+            row.result == null ? '等待 24 小时' : paperResult[row.result],
+            <Change value={row.ret_24h == null ? null : -row.ret_24h} />,
+          ],
+        }))} /> : <p className="sg-panel op-empty">近 30 天没有见顶观察信号</p>}
+    </>}
+  </section>;
 }
 
 export default function TopWarnings({ containerRef, phone, onKind }: {
@@ -172,11 +227,12 @@ export default function TopWarnings({ containerRef, phone, onKind }: {
       </section>
       <section>
         <h2>过去 60 天亮过的灯</h2>
-        {data.history.length ? <Rows phone={phone} showDate headings={['亮灯价', '1 天后', '3 天后', '7 天后']} rows={data.history.map(row => ({
+        {data.history.length ? <Rows phone={phone} dateHeading="亮灯时间" headings={['亮灯价', '1 天后', '3 天后', '7 天后']} rows={data.history.map(row => ({
           key: `${row.symbol}-${row.lit_at ?? row.date}`, symbol: row.symbol, date: row.date, at: row.lit_at, cells: [price.format(row.close),
             ...[row.change_1d, row.change_3d, row.change_7d].map(value => <Change value={value} missing="未到" />)],
         }))} /> : <p className="sg-panel op-empty">过去 60 天没有亮灯记录</p>}
       </section>
     </>}
+    <TopWatch phone={phone} />
   </div>;
 }

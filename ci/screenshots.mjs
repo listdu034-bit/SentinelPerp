@@ -842,6 +842,19 @@ try {
           const symbol = path.split('/').at(-1);
           return reply(url.searchParams.get('days') === '60' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
         }
+        if (path === '/api/opportunity-model/top-watch') {
+          const empty = evidence.stage === 'opportunities-top-empty';
+          return reply({
+            signals: empty ? [] : [
+              { id: 2, symbol: 'SOL-USDT-SWAP', signal_at: '2026-11-09T11:42:00Z',
+                price: 96.52, rise: 1.34, vol_x: 38.2, result: null, ret_24h: null },
+              { id: 1, symbol: 'LINK-USDT-SWAP', signal_at: '2026-11-08T08:22:00Z',
+                price: 18.24, rise: 1.23, vol_x: 31.5, result: 'win', ret_24h: -0.115 },
+            ],
+            tally: { n: empty ? 0 : 2, resolved: empty ? 0 : 1, win: empty ? 0 : 1,
+              lose: 0, neither: 0, mean_short_return_24h: empty ? null : 0.115 },
+          });
+        }
         if (path === '/api/opportunity-model/top-warnings') {
           return reply(evidence.stage === 'opportunities-top-empty'
             ? { ...topWarningBody, lit: [], watch: [], history: [] } : topWarningBody);
@@ -1402,11 +1415,13 @@ try {
             evidence.stage = `opportunities-${scenario}`;
             await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });
             await page.getByText(ready, { exact: true }).waitFor();
+            const paper = page.getByRole('region', { name: '见顶观察（试运行，只记录不下单）' });
+            await paper.getByText(scenario === 'top' ? '等待 24 小时' : '近 30 天没有见顶观察信号', { exact: true }).waitFor();
             await paint(page);
             if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Top warnings horizontal overflow');
             if (scenario === 'top') {
               const count = await page.locator('.tw-table').count();
-              if (count !== (width === 390 ? 0 : 2)) throw new Error('Unexpected top warnings table layout');
+              if (count !== (width === 390 ? 0 : 3)) throw new Error('Unexpected top warnings table layout');
               await page.getByText('≥1.00', { exact: false }).waitFor();
             } else {
               await page.getByText('现在没有处于拉升中的币', { exact: true }).waitFor();
