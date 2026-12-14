@@ -1215,7 +1215,7 @@ try {
           if (scenario === 'common') {
             const table = page.getByRole('table', { name: '共同点' });
             await table.getByText('↑ 86% 高于前段 · n=124').first().waitFor();
-            await table.getByText('↓ 82% 低于前段 · n=121').waitFor();
+            await table.getByRole('cell', { name: '+19.36% ↓ 82% 低于前段 · n=121' }).waitFor();
             await page.getByText('每分钟成交额：上涨一段→回撤 都高于前段（86%，n=124）').waitFor();
             const inks = await table.locator('[data-comparison]:not([data-comparison=small]) .sg-number')
               .evaluateAll(nodes => [...new Set(nodes.map(node => getComputedStyle(node).color))]);
