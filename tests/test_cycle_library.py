@@ -436,3 +436,19 @@ async def test_full_backfill_reuses_open_cycle_first_seen_by_hourly_job(db):
     )
     assert replayed["id"] == prior["id"]
     assert replayed["trigger_at"] == rows[25]["hour"]
+
+
+async def test_reference_symbol_cycles_use_shared_minutes_for_their_own_symbol(db):
+    await legacy_case(db, BTC, START)
+    result = await backfill(db, NOW, apply=True)
+    assert result["minutes_to_copy"] == {
+        "cycle_symbol_rows": 0,
+        "shared_reference_rows": 1,
+        "total_rows": 1,
+    }
+    assert await db.fetchval("SELECT count(*) FROM library_cycle_minutes") == 0
+    assert await db.fetchval("SELECT count(*) FROM library_reference_minutes") == 1
+    cycle = await db.fetchrow("SELECT profile, minutes_missing FROM library_cycles")
+    assert cycle["minutes_missing"] is False
+    assert json.loads(cycle["profile"])["rise1"]["minutes"] == 0
+    assert json.loads(cycle["profile"])["top"]["minutes"] == 1

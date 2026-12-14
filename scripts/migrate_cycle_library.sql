@@ -47,7 +47,8 @@ BEGIN
         CREATE TABLE IF NOT EXISTS library_cycle_minutes (
             LIKE market_features_1m,
             cycle_id BIGINT NOT NULL REFERENCES library_cycles(id) ON DELETE CASCADE,
-            PRIMARY KEY (cycle_id, symbol, time)
+            PRIMARY KEY (cycle_id, symbol, time),
+            CHECK (symbol NOT IN ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'))
         );
         CREATE TABLE IF NOT EXISTS library_reference_minutes (
             LIKE market_features_1m,

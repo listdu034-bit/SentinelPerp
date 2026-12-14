@@ -13,10 +13,10 @@ import asyncpg
 from backend.features.hourly import floor_hour
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import DAY, detect, price
+from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycles import (
     HOURS_SQL,
     LOCK,
-    REFERENCES,
     copy_references,
     coverage,
     final_minute,
@@ -261,14 +261,15 @@ async def estimate(db, plans, through):
     windows, legacy = [], []
     for record, cycle, cases in plans:
         start, end, snapshot_end = coverage(record, through)
-        own += await db.fetchval(
-            OWN_COUNT,
-            record["symbol"],
-            start,
-            snapshot_end,
-            cases,
-            cycle.id if cycle is not None else record.get("id"),
-        )
+        if record["symbol"] not in REFERENCES:
+            own += await db.fetchval(
+                OWN_COUNT,
+                record["symbol"],
+                start,
+                snapshot_end,
+                cases,
+                cycle.id if cycle is not None else record.get("id"),
+            )
         windows.append((start, end))
         legacy.extend((case_id, start, end) for case_id in cases)
     for start, end in merged_windows(windows):
@@ -286,17 +287,18 @@ async def estimate(db, plans, through):
 
 async def copy_legacy(db, saved, columns, cases, through):
     start, end, snapshot_end = coverage(saved, through)
-    await db.execute(
-        f"INSERT INTO library_cycle_minutes (cycle_id, {columns}) "
-        f"SELECT $1, {columns} FROM library_case_minutes "
-        "WHERE case_id=ANY($2::uuid[]) AND symbol=$3 "
-        "AND time BETWEEN $4 AND $5 AND is_final IS TRUE ON CONFLICT DO NOTHING",
-        saved["id"],
-        cases,
-        saved["symbol"],
-        start,
-        snapshot_end,
-    )
+    if saved["symbol"] not in REFERENCES:
+        await db.execute(
+            f"INSERT INTO library_cycle_minutes (cycle_id, {columns}) "
+            f"SELECT $1, {columns} FROM library_case_minutes "
+            "WHERE case_id=ANY($2::uuid[]) AND symbol=$3 "
+            "AND time BETWEEN $4 AND $5 AND is_final IS TRUE ON CONFLICT DO NOTHING",
+            saved["id"],
+            cases,
+            saved["symbol"],
+            start,
+            snapshot_end,
+        )
     await db.execute(
         f"INSERT INTO library_reference_minutes ({columns}) "
         f"SELECT {columns} FROM library_case_minutes "

@@ -6,6 +6,7 @@ from backend.library.cycle_detector import DAY
 
 BTC = "BTC-USDT-SWAP"
 ETH = "ETH-USDT-SWAP"
+REFERENCES = (BTC, ETH)
 MEANS = {
     "volume_per_minute": "volume_usd",
     "funding_bps": "funding_rate * 10000",
@@ -66,6 +67,12 @@ STORED_PROFILE = _minute_profile(
     "library_cycle_minutes",
     "library_reference_minutes",
     "cycle_id=$1",
+    "TRUE",
+)
+STORED_REFERENCE_PROFILE = _minute_profile(
+    "library_reference_minutes",
+    "library_reference_minutes",
+    "$1::bigint IS NOT NULL",
     "TRUE",
 )
 HOURLY_PROFILE = f"""
@@ -156,9 +163,12 @@ async def profile(db, cycle, through):
     args = (cycle["symbol"], list(bounds), starts, ends)
     result = _by_segment(await db.fetch(LIVE_PROFILE, cycle["id"], *args))
     if "legacy" in cycle["sources"]:
-        _add_fallback(
-            result, _by_segment(await db.fetch(STORED_PROFILE, cycle["id"], *args))
+        stored = (
+            STORED_REFERENCE_PROFILE
+            if cycle["symbol"] in REFERENCES
+            else STORED_PROFILE
         )
+        _add_fallback(result, _by_segment(await db.fetch(stored, cycle["id"], *args)))
         _add_fallback(result, _by_segment(await db.fetch(HOURLY_PROFILE, *args)))
     if not any(metrics["minutes"] for metrics in result.values()):
         return None

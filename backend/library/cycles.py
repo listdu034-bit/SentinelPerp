@@ -9,12 +9,11 @@ from time import perf_counter
 from backend.features.hourly import HOUR, floor_hour
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
-from backend.library.cycle_profiles import BTC, ETH, profile
+from backend.library.cycle_profiles import REFERENCES, profile
 
 LOCK = 420223
 FINAL_DELAY = timedelta(minutes=6)
 SNAPSHOT_TAIL = 48 * HOUR
-REFERENCES = (BTC, ETH)
 FIELDS = tuple(field.name for field in fields(Cycle) if field.name != "id")
 VALUE_COLUMNS = (*FIELDS, "kind", "status", "move_pct")
 NAMES = ", ".join(VALUE_COLUMNS)
@@ -129,7 +128,8 @@ async def snapshot(db, cycle, columns, through, *, full=False, refresh=True):
     copy_start = start
     if not full and cycle["snapshot_through"] is not None:
         copy_start = max(start, cycle["snapshot_through"] + MINUTE)
-    if copy_start <= snapshot_end:
+    own_reference = cycle["symbol"] in REFERENCES
+    if not own_reference and copy_start <= snapshot_end:
         await db.execute(
             f"INSERT INTO library_cycle_minutes (cycle_id, {columns}) "
             f"SELECT $1, {columns} FROM market_features_1m "
@@ -147,12 +147,21 @@ async def snapshot(db, cycle, columns, through, *, full=False, refresh=True):
         start,
         snapshot_end,
     )
-    has_minutes = await db.fetchval(
-        "SELECT EXISTS(SELECT FROM library_cycle_minutes "
-        "WHERE cycle_id=$1 AND symbol=$2)",
-        cycle["id"],
-        cycle["symbol"],
-    )
+    if own_reference:
+        has_minutes = await db.fetchval(
+            "SELECT EXISTS(SELECT FROM library_reference_minutes "
+            "WHERE symbol=$1 AND time BETWEEN $2 AND $3)",
+            cycle["symbol"],
+            start,
+            snapshot_end,
+        )
+    else:
+        has_minutes = await db.fetchval(
+            "SELECT EXISTS(SELECT FROM library_cycle_minutes "
+            "WHERE cycle_id=$1 AND symbol=$2)",
+            cycle["id"],
+            cycle["symbol"],
+        )
     metrics = await profile(db, cycle, end) if refresh else None
     # A closed profile can outlive its source retention. Preserve it on retry.
     payload = (
