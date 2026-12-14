@@ -22,9 +22,11 @@ from backend.opportunities.phase import PhaseDay, change, ratio
 log = logging.getLogger(__name__)
 LOCK = 420221
 BASE_HOURS = 30 * 24
+BASE_MIN_CLOSES = 600
 RETAIN_HOURS = 60 * 24
 REWRITE_HOURS = 48
-VOLUME_HOURS = 24
+VOLUME_WINDOW = 24 * HOUR
+VOLUME_MIN_VALUES = 18
 FUNDING_WINDOW = 14 * 24 * HOUR
 FUNDING_MIN_VALUES = 7 * 24
 BATCH_SIZE = 20
@@ -44,23 +46,29 @@ WHERE symbol=ANY($1::text[]) AND hour >= $2 AND hour < $3
 ORDER BY symbol, hour
 """
 CHECKPOINTS_SQL = """
-SELECT DISTINCT ON (p.symbol) p.*, before.oi_usd AS pre_oi,
-       peak.oi_usd AS peak_oi, v.typical_volume
-FROM phase_hours p
-LEFT JOIN feature_hourly before
-    ON before.symbol=p.symbol AND before.hour=p.launch_bar - interval '1 hour'
+SELECT p.*, before.oi_usd AS pre_oi, peak.oi_usd AS peak_oi, v.typical_volume
+FROM unnest($1::text[]) AS symbols(symbol)
+CROSS JOIN LATERAL (
+    SELECT * FROM phase_hours
+    WHERE symbol=symbols.symbol AND hour <= $2
+      AND close > 0 AND close < 'Infinity'
+      AND (status = 'ready' OR launch_bar IS NOT NULL)
+    ORDER BY hour DESC LIMIT 1
+) p
+LEFT JOIN LATERAL (
+    SELECT oi_usd FROM feature_hourly
+    WHERE symbol=p.symbol AND hour < p.launch_bar AND close > 0 AND close < 'Infinity'
+    ORDER BY hour DESC LIMIT 1
+) before ON p.launch_bar IS NOT NULL
 LEFT JOIN feature_hourly peak ON peak.symbol=p.symbol AND peak.hour=p.peak_bar
 LEFT JOIN LATERAL (
-    SELECT CASE WHEN count(volume_usd) = 24
+    SELECT CASE WHEN count(*) >= 18
                 THEN percentile_cont(0.5) WITHIN GROUP (ORDER BY volume_usd)
            END AS typical_volume
     FROM feature_hourly
     WHERE symbol=p.symbol AND hour >= p.launch_bar - interval '24 hours'
-      AND hour < p.launch_bar
+      AND hour < p.launch_bar AND volume_usd >= 0 AND volume_usd < 'Infinity'
 ) v ON p.launch_bar IS NOT NULL
-WHERE p.symbol=ANY($1::text[])
-  AND p.hour IN ($2::timestamptz, $2::timestamptz - interval '1 hour')
-ORDER BY p.symbol, p.hour DESC
 """
 STAGE_SQL = "CREATE TEMP TABLE phase_hour_stage (LIKE phase_hours) ON COMMIT DROP"
 UPSERT_SQL = f"""
@@ -82,32 +90,52 @@ ON CONFLICT (singleton) DO UPDATE SET hour=EXCLUDED.hour,
 
 
 def evaluate(
-    rows, *, start, checkpoint=None, base_hours=BASE_HOURS, volume_hours=VOLUME_HOURS
+    rows, *, start, checkpoint=None, base_hours=BASE_HOURS, min_closes=BASE_MIN_CLOSES
 ):
-    """Walk a contiguous series. Older rows provide the rolling base warmup."""
-    prices = deque()
-    volumes = deque(maxlen=volume_hours)
-    total = correction = 0.0
-    funding = deque()
-    funding_sum = 0.0
-    prior_above = False
+    """Walk available hourly observations while expiring inputs by timestamp."""
+    base_window = base_hours * HOUR
+    prices, volumes, funding = deque(), deque(), deque()
+    total = correction = funding_sum = 0.0
+    prior_above = None
     previous = launch = peak = None
     base = peak_close = typical_volume = None
     pre_oi = pre_ls = pre_tp = peak_oi = None
 
+    def update_total(delta):
+        nonlocal total, correction
+        # Compensate as prices enter and leave the rolling window.
+        adjustment = delta - correction
+        updated = total + adjustment
+        correction = (updated - total) - adjustment
+        total = updated
+
     for feature in rows:
         stamp, price = feature["hour"], feature["close"]
-        if previous is None or stamp != previous["hour"] + HOUR:
-            prices.clear()
-            volumes.clear()
-            total = correction = 0.0
-            launch = None
-            prior_above = False
-            previous = None
+        valid = price is not None and isfinite(price) and price > 0
+        if checkpoint and stamp >= checkpoint["hour"]:
+            # The persisted boundary can carry a cycle that predates this walk.
+            anchor = checkpoint
+            checkpoint = None
+            launch, peak = anchor["launch_bar"], anchor["peak_bar"]
+            base, peak_close = anchor["base"], anchor["peak_close"]
+            pre_oi, peak_oi = anchor["pre_oi"], anchor["peak_oi"]
+            pre_ls, pre_tp = anchor["ls_pre"], anchor["tp_pre"]
+            typical_volume = anchor["typical_volume"]
+            prior_above = anchor["above"]
+        else:
+            anchor = None
 
-        # Funding coverage depends on elapsed hours, independently of price gaps.
-        cutoff = stamp - FUNDING_WINDOW
-        while funding and funding[0][0] <= cutoff:
+        cutoff = stamp - base_window
+        while prices and prices[0][0] < cutoff:
+            update_total(-prices.popleft()[1])
+        base_now = total / len(prices) if len(prices) >= min_closes else None
+        volume_cutoff = stamp - VOLUME_WINDOW
+        while volumes and volumes[0][0] < volume_cutoff:
+            volumes.popleft()
+
+        # Funding has its own coverage rule, independent of missing closes.
+        funding_cutoff = stamp - FUNDING_WINDOW
+        while funding and funding[0][0] <= funding_cutoff:
             funding_sum -= funding.popleft()[1]
         average = feature["funding_avg"]
         if average is not None and isfinite(average):
@@ -121,129 +149,113 @@ def evaluate(
         )
         row = PhaseDay(
             stamp,
-            close=price,
+            close=price if valid else None,
             oi_usd=feature["oi_usd"],
             ls=feature["account_ls_last"],
             tp=feature["top_position_ls_last"],
             fund_1d=current,
             fund_14d=mean_funding,
         )
-        if price is None or not isfinite(price) or price <= 0:
-            prices.clear()
-            volumes.clear()
-            total = correction = 0.0
-            launch = None
-            prior_above = False
-            previous = None
-            if stamp >= start:
-                yield row
-            continue
+        if anchor and stamp == anchor["hour"]:
+            row = PhaseDay(
+                **{
+                    field: anchor["hour" if field == "bar_open" else field]
+                    for field in FIELDS
+                }
+                | {"fund_1d": current, "fund_14d": mean_funding}
+            )
+        elif valid:
+            above = None
+            if base_now is not None:
+                threshold = 1.3 * base_now
+                if isclose(price, threshold, rel_tol=1e-12) or (
+                    price >= threshold and launch is None and not prior_above
+                ):
+                    # Preserve exact threshold behavior and the launch baseline.
+                    base_now = fsum(value for _, value in prices) / len(prices)
+                above = price >= 1.3 * base_now
 
-        base_now = total / base_hours if len(prices) == base_hours else None
-        removed = 0.0
-        above = False
-        if base_now is not None:
-            threshold = 1.3 * base_now
-            if isclose(price, threshold, rel_tol=1e-12) or (
-                price >= threshold and not launch and not prior_above
-            ):
-                # Preserve exact threshold behavior and the launch baseline.
-                base_now = fsum(prices) / base_hours
-            above = row.above = price >= 1.3 * base_now
-            removed = prices.popleft()
-        prices.append(price)
-        # Compensate for rounding as prices enter and leave the rolling window.
-        adjustment = (price - removed) - correction
-        updated = total + adjustment
-        correction = (updated - total) - adjustment
-        total = updated
-        if len(prices) == base_hours:
-            row.base_next = total / base_hours
-
-        if checkpoint and stamp == checkpoint["hour"]:
-            # An already-published boundary row carries cycles across repeated
-            # runs and across the moving history window.
-            launch = checkpoint["launch_bar"]
-            peak = checkpoint["peak_bar"]
-            base, peak_close = checkpoint["base"], checkpoint["peak_close"]
-            pre_oi, peak_oi = checkpoint["pre_oi"], checkpoint["peak_oi"]
-            pre_ls, pre_tp = checkpoint["ls_pre"], checkpoint["tp_pre"]
-            typical_volume = checkpoint["typical_volume"]
-            above = checkpoint["above"] is True
-            if stamp >= start:
-                yield PhaseDay(
-                    **{
-                        field: checkpoint["hour" if field == "bar_open" else field]
-                        for field in FIELDS
-                    }
-                    | {"fund_1d": current, "fund_14d": mean_funding}
-                )
-        elif base_now is not None:
-            if not launch and above and not prior_above:
+            if launch is None and above and not prior_above:
                 launch = peak = stamp
-                base, peak_close = base_now, price
-                peak_oi = row.oi_usd
+                base, peak_close, peak_oi = base_now, price, row.oi_usd
                 pre_oi = previous["oi_usd"]
                 pre_ls, pre_tp = (
                     previous["account_ls_last"],
                     previous["top_position_ls_last"],
                 )
                 typical_volume = (
-                    median(volumes)
-                    if len(volumes) == volume_hours and None not in volumes
+                    median(value for _, value in volumes)
+                    if len(volumes) >= VOLUME_MIN_VALUES
                     else None
                 )
-            if launch and price > peak_close:
+            prior_above = above
+            if launch is not None and price > peak_close:
                 peak, peak_close, peak_oi = stamp, price, row.oi_usd
-            if launch and (price <= 1.1 * base or stamp - peak >= base_hours * HOUR):
+            if launch is not None and (
+                price <= 1.1 * base or stamp - peak >= base_window
+            ):
                 launch = None
-            row.status = "ready"
-            row.phase = "range"
-            if launch:
-                row.base = base
-                row.price_x = ratio(price, base)
-                row.launch_bar = launch
-                row.day_in_cycle = (stamp - launch) // HOUR + 1
-                row.peak_bar = peak
-                row.peak_close = peak_close
-                row.days_since_peak = (stamp - peak) // HOUR
-                row.drawdown = change(price, peak_close)
-                row.doubled = peak_close >= 2 * base
-                row.vol_x = ratio(feature["volume_usd"], typical_volume)
-                row.oi_vs_launch = change(row.oi_usd, pre_oi)
-                row.oi_vs_peak = change(row.oi_usd, peak_oi)
-                row.ls_pre, row.tp_pre = pre_ls, pre_tp
-                if stamp == launch:
-                    row.phase = "launch"
-                elif price > 0.85 * peak_close:
-                    row.phase = "rally"
-                elif price > 0.7 * peak_close:
-                    row.phase = "pullback"
-                else:
-                    row.phase = "decline"
-            if stamp >= start:
-                yield row
-        elif stamp >= start:
-            yield row
 
-        prior_above = above
-        previous = feature
-        volumes.append(feature["volume_usd"])
+            if base_now is not None:
+                row.status = "ready"
+                row.phase = "range"
+                if launch is not None:
+                    if stamp == launch:
+                        row.phase = "launch"
+                    elif price > 0.85 * peak_close:
+                        row.phase = "rally"
+                    elif price > 0.7 * peak_close:
+                        row.phase = "pullback"
+                    else:
+                        row.phase = "decline"
+
+        if launch is not None and not (anchor and stamp == anchor["hour"]):
+            row.base = base
+            row.price_x = ratio(row.close, base)
+            row.launch_bar = launch
+            row.day_in_cycle = (stamp - launch) // HOUR + 1
+            row.peak_bar = peak
+            row.peak_close = peak_close
+            row.days_since_peak = (stamp - peak) // HOUR
+            row.drawdown = change(row.close, peak_close)
+            row.doubled = peak_close >= 2 * base
+            row.vol_x = ratio(feature["volume_usd"], typical_volume)
+            row.oi_vs_launch = change(row.oi_usd, pre_oi)
+            row.oi_vs_peak = change(row.oi_usd, peak_oi)
+            row.ls_pre, row.tp_pre = pre_ls, pre_tp
+
+        # The next hour's base includes this hour and expires the oldest one.
+        if prices and prices[0][0] == cutoff:
+            update_total(-prices.popleft()[1])
+        if valid:
+            prices.append((stamp, price))
+            update_total(price)
+            previous = feature
+        row.base_next = total / len(prices) if len(prices) >= min_closes else None
+        row.above = prior_above
+        volume = feature["volume_usd"]
+        if volume is not None and isfinite(volume) and volume >= 0:
+            volumes.append((stamp, volume))
+        if stamp >= start:
+            yield row
 
 
 def hourly_cycles(symbol, rows):
-    # The daily derivation also recognizes gap and end boundaries. Only active
-    # members and their direct successor are needed by it.
+    # Only valid cycle members and their next available close are needed.
     selected = []
     previous_active = False
     for row in rows:
+        if row.close is None:
+            continue
         active = row.launch_bar is not None
         if active or previous_active:
             selected.append(
                 dict(zip(FIELDS, (row.bar_open, *VALUES(row)), strict=True))
             )
         previous_active = active
-    for cycle in phase_cycles.derive_cycles(symbol, selected, step=HOUR):
+    for cycle in phase_cycles.derive_cycles(
+        symbol, selected, step=HOUR, allow_gaps=True
+    ):
         peak_hours, hours = cycle[6], cycle[14]
         yield (
             *cycle[:6],

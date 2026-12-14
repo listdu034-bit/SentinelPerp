@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from random import Random
 from time import perf_counter
 from uuid import uuid4
 
@@ -59,7 +60,7 @@ async def db():
         await db.close()
 
 
-def hourly_series(closes, *, funding=None, **kwargs):
+def hourly_series(closes, *, funding=None, missing=(), **kwargs):
     funding = funding or {}
     rows = (
         {
@@ -73,6 +74,7 @@ def hourly_series(closes, *, funding=None, **kwargs):
             "funding_avg": funding.get(offset, (None, None))[1],
         }
         for offset, close in enumerate(closes)
+        if offset not in missing
     )
     return list(job.evaluate(rows, start=START, **kwargs))
 
@@ -88,7 +90,7 @@ def hourly_series(closes, *, funding=None, **kwargs):
 )
 def test_hourly_transition_parity(tail):
     closes = [1] * 65 + tail
-    hours = hourly_series(closes, base_hours=30, volume_hours=24)
+    hours = hourly_series(closes, base_hours=30, min_closes=30)
     days = series(closes)
     assert [row.phase for row in hours[60:]] == [row.phase for row in days[60:]]
     for hour, day in zip(hours[65:], days[65:], strict=True):
@@ -109,7 +111,9 @@ def test_hourly_transition_parity(tail):
 
 def test_hourly_edges_and_gap_with_real_windows():
     rows = hourly_series([1] * 720 + [1.3, 2, 1.7, 1.4, 1.1, None, 2])
-    assert rows[719].status == "insufficient"
+    assert rows[599].status == "insufficient"
+    assert rows[599].base_next == 1
+    assert rows[600].phase == "range"
     assert rows[719].base_next == 1
     assert [row.phase for row in rows[720:]] == [
         "launch",
@@ -118,14 +122,66 @@ def test_hourly_edges_and_gap_with_real_windows():
         "decline",
         "range",
         None,
-        None,
+        "launch",
     ]
+    assert rows[725].above is False
+    assert rows[725].base_next is not None
     assert rows[721].peak_bar == START + 721 * HOUR
     timed = hourly_series([1] * 720 + [2] * 721)
     assert timed[-2].phase == "rally"
     assert timed[-1].phase == "range"
     decimal = hourly_series([0.1] * 720 + [1.3 * 0.1])
     assert decimal[-1].phase == "launch"
+
+
+def test_60_day_series_with_outage_still_launches_and_closes():
+    closes = [1.0] * 1440
+    closes[750:753] = [1.3, 2, None]
+    closes[753:760] = [1.7] * 7
+    closes[760:763] = [None, None, 1.1]
+    missing = set(range(180, 225))
+    missing.update(Random(42).sample(range(300, 700), 24))
+    missing.update((726, 728, 730, 732, 734, 749, 754, 761))
+    rows = {
+        int((row.bar_open - START) / HOUR): row
+        for row in hourly_series(closes, missing=missing)
+    }
+    assert rows[600].phase is None
+    assert rows[748].phase == "range"
+    assert rows[748].base_next == 1
+    assert rows[750].phase == "launch"
+    assert rows[750].vol_x == 1  # Exactly 18 available volume samples.
+    assert rows[752].phase is None and rows[752].above is True
+    assert rows[752].launch_bar == rows[750].bar_open
+    assert rows[755].phase == "pullback"
+    assert rows[755].day_in_cycle == 6
+    [cycle] = job.hourly_cycles(SYMBOL, rows.values())
+    cycle = dict(zip(job.CYCLE_COLUMNS, cycle, strict=True))
+    assert cycle["launch_bar"] == rows[750].bar_open
+    assert cycle["peak_bar"] == rows[751].bar_open
+    assert cycle["end_bar"] == rows[762].bar_open
+    assert cycle["end_reason"] == "base"
+
+    rows = hourly_series(closes[:751], missing=missing | {748})
+    assert rows[-1].phase == "launch" and rows[-1].vol_x is None
+
+
+def test_price_window_expires_during_outage_while_active_cycle_survives():
+    closes = [1] * 600 + [2, None] + [1.8] * 124
+    missing = set(range(602, 726))
+    [last_before_gap, missing_close] = hourly_series(closes, missing=missing)[-2:]
+    assert last_before_gap.phase == "launch"
+    assert missing_close.phase is None
+    assert missing_close.launch_bar == last_before_gap.bar_open
+
+    closes.append(1.7)
+    rows = hourly_series(closes, missing=missing)
+    after_gap = rows[-1]
+    assert after_gap.status == "insufficient"
+    assert after_gap.base_next is None
+    assert after_gap.launch_bar == last_before_gap.bar_open
+    assert after_gap.peak_bar == last_before_gap.bar_open
+    assert len(list(job.hourly_cycles(SYMBOL, rows))) == 1
 
 
 def test_funding_uses_hourly_rate_and_time_bounded_mean():
@@ -145,7 +201,7 @@ def test_funding_uses_hourly_rate_and_time_bounded_mean():
     assert rows[336].fund_14d is None
 
 
-async def fill(db, symbols):
+async def fill(db, symbols, *, start=START, hours=1440, outage=(0, 0), scattered=False):
     await db.execute(
         """
         INSERT INTO feature_hourly
@@ -155,17 +211,23 @@ async def fill(db, symbols):
            final_minutes, trade_minutes, oi_minutes, funding_minutes,
            basis_minutes, obi_minutes)
         SELECT $1::timestamptz + i * interval '1 hour', symbol,
-               CASE WHEN i >= 1438 THEN 2.0 WHEN i >= 1429 THEN 1.5 ELSE 1 END,
-               CASE WHEN i >= 1429 THEN 30 ELSE 10 END,
+               CASE WHEN i >= $3 - 2 THEN 2.0 WHEN i >= $3 - 11 THEN 1.5 ELSE 1 END,
+               CASE WHEN i >= $3 - 11 THEN 30 ELSE 10 END,
                100 + i, .6,
-               CASE WHEN i >= 1438 THEN .0003 WHEN i % 4 <> 0 THEN .0001 END,
+               CASE WHEN i >= $3 - 2 THEN .0003 WHEN i % 4 <> 0 THEN .0001 END,
                CASE WHEN i % 4 <> 0 THEN .0002 END,
                1.4, 0, 0, 60, 60, 0, 0, CASE WHEN i % 4 <> 0 THEN 60 ELSE 0 END,
                0, 0
-        FROM generate_series(0, 1439) i CROSS JOIN unnest($2::text[]) AS symbol
+        FROM generate_series(0, $3::integer - 1) i
+        CROSS JOIN unnest($2::text[]) WITH ORDINALITY AS symbols(symbol, position)
+        WHERE (i < $4 OR i >= $5)
+          AND (NOT $6::boolean OR i >= $3 - 48 OR (i * 37 + position * 17) % 113 <> 0)
         """,
-        START,
+        start,
         symbols,
+        hours,
+        *outage,
+        scattered,
     )
     await db.execute("ANALYZE feature_hourly")
 
@@ -289,15 +351,17 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
 
 async def test_hourly_phase_runtime_289_by_60_days(db):
     symbols = [f"PERF{i}-USDT-SWAP" for i in range(289)]
-    await fill(db, symbols)
-    assert await db.fetchval("SELECT count(*) FROM feature_hourly") == 289 * 60 * 24
+    await fill(db, symbols, outage=(180, 225), scattered=True)
+    input_rows = await db.fetchval("SELECT count(*) FROM feature_hourly")
+    assert input_rows < 289 * (60 * 24 - 45)
     began = perf_counter()
     result = await publish(db)
     elapsed = perf_counter() - began
     report = {
         "input_symbols": 289,
         "input_hours": 60 * 24,
-        "input_rows": 289 * 60 * 24,
+        "input_rows": input_rows,
+        "outage_hours": 45,
         "wall_seconds_including_commit": elapsed,
         **result,
     }
@@ -309,3 +373,48 @@ async def test_hourly_phase_runtime_289_by_60_days(db):
     assert result["rows_written"] == 289 * 48
     assert result["cycles"] == 289
     assert elapsed < 30, report
+
+
+async def test_production_shaped_full_fill_with_outage(db):
+    start = datetime(2026, 11, 5, 6, tzinfo=timezone.utc)
+    gap_start = datetime(2026, 11, 12, 9, tzinfo=timezone.utc)
+    gap_end = datetime(2026, 11, 14, 4, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 14, 23, tzinfo=timezone.utc)
+    symbols = [f"PROD{i}-USDT-SWAP" for i in range(291)]
+    await fill(
+        db,
+        symbols,
+        start=start,
+        hours=(end - start) // HOUR,
+        outage=((gap_start - start) // HOUR, (gap_end - start) // HOUR),
+        scattered=True,
+    )
+    result = await publish(db, full=True, now=end)
+    counts = dict(
+        await db.fetch(
+            "SELECT coalesce(phase, 'insufficient'), count(*) "
+            "FROM phase_hours GROUP BY 1"
+        )
+    )
+    latest_ready = await db.fetchval(
+        "SELECT count(*) FROM phase_hours WHERE hour=$1 AND status='ready'", end - HOUR
+    )
+    report = {
+        "start_utc": start.isoformat(),
+        "end_utc_exclusive": end.isoformat(),
+        "outage_start_utc": gap_start.isoformat(),
+        "outage_end_utc_exclusive": gap_end.isoformat(),
+        "phase_counts": counts,
+        "ready_rows": result["rows_written"] - counts["insufficient"],
+        "latest_ready_symbols": latest_ready,
+        **result,
+    }
+    if artifacts := os.getenv("CI_ARTIFACTS"):
+        (Path(artifacts) / "phase-hourly-production-shape.json").write_text(
+            json.dumps(report, indent=2) + "\n"
+        )
+    assert result["rows_written"] == sum(counts.values())
+    assert latest_ready == result["cycles"] == counts["launch"] == 291
+    assert (
+        await db.fetchval("SELECT min(launch_bar) FROM phase_cycles") == end - 11 * HOUR
+    )

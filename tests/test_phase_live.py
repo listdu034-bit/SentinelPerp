@@ -15,6 +15,7 @@ RANGE = PhaseDay(NOW, phase="range", base_next=1, above=False)
     ("row", "price", "age", "phase", "drawdown", "changed"),
     [
         (RALLY, 1.41, 1, "pullback", -0.295, True),
+        (replace(RALLY, phase=None, base_next=1), 1.41, 1, "pullback", -0.295, True),
         (RALLY, 1.7, 1, "pullback", -0.15, True),
         (RALLY, 1.4, 1, "decline", -0.3, True),
         (RALLY, 1.1, 1, "ended", -0.45, True),
