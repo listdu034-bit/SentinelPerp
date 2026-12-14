@@ -1,0 +1,49 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Index Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Scan Direction": "Backward",
+      "Index Name": "_hyper_32_25_chunk_market_features_1m_time_idx",
+      "Relation Name": "_hyper_32_25_chunk",
+      "Alias": "_hyper_32_25_chunk",
+      "Startup Cost": 0.29,
+      "Total Cost": 710.36,
+      "Plan Rows": 18207,
+      "Plan Width": 88,
+      "Actual Startup Time": 0.016,
+      "Actual Total Time": 2.672,
+      "Actual Rows": 18207,
+      "Actual Loops": 1,
+      "Index Cond": "((\"time\" >= '2026-12-09 11:11:00+00'::timestamp with time zone) AND (\"time\" <= '2026-12-09 12:15:00+00'::timestamp with time zone))",
+      "Rows Removed by Index Recheck": 0,
+      "Shared Hit Blocks": 482,
+      "Shared Read Blocks": 0,
+      "Shared Dirtied Blocks": 0,
+      "Shared Written Blocks": 0,
+      "Local Hit Blocks": 0,
+      "Local Read Blocks": 0,
+      "Local Dirtied Blocks": 0,
+      "Local Written Blocks": 0,
+      "Temp Read Blocks": 0,
+      "Temp Written Blocks": 0
+    },
+    "Planning": {
+      "Shared Hit Blocks": 17,
+      "Shared Read Blocks": 0,
+      "Shared Dirtied Blocks": 0,
+      "Shared Written Blocks": 0,
+      "Local Hit Blocks": 0,
+      "Local Read Blocks": 0,
+      "Local Dirtied Blocks": 0,
+      "Local Written Blocks": 0,
+      "Temp Read Blocks": 0,
+      "Temp Written Blocks": 0
+    },
+    "Planning Time": 0.244,
+    "Triggers": [
+    ],
+    "Execution Time": 3.315
+  }
+]
