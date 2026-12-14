@@ -1207,7 +1207,38 @@ try {
           if (scenario === 'list' && await page.locator(ready).count() !== directionalCycles.length) {
             throw new Error('Unexpected directional cycle count');
           }
+          if (scenario === 'list' && width === 390) {
+            const card = page.locator(ready).first();
+            await card.getByText('BTC +8.41%', { exact: true }).waitFor();
+            if ((await card.boundingBox()).height > 105) throw new Error('Directional cycle phone card is too tall');
+          }
+          if (scenario === 'common') {
+            const table = page.getByRole('table', { name: '共同点' });
+            await table.getByText('↑ 86% 高于前段 · n=124').first().waitFor();
+            await table.getByText('↓ 82% 低于前段 · n=121').waitFor();
+            await page.getByText('每分钟成交额：上涨一段→回撤 都高于前段（86%，n=124）').waitFor();
+            const inks = await table.locator('[data-comparison]:not([data-comparison=small]) .sg-number')
+              .evaluateAll(nodes => [...new Set(nodes.map(node => getComputedStyle(node).color))]);
+            if (inks.length !== 1) throw new Error('Comparison values must use the same ink');
+          }
           if (scenario === 'detail') {
+            const price = page.locator('.cycle-chart-price .cycle-chart-plot');
+            const volume = page.locator('.cycle-chart-plot').nth(1);
+            if ((await price.boundingBox()).height !== 2 * (await volume.boundingBox()).height) {
+              throw new Error('Price panel must be twice the height of the other panels');
+            }
+            await price.getByText('回撤', { exact: true }).waitFor();
+            if (width === 390) {
+              const picker = page.getByRole('group', { name: '对比分段' });
+              const table = page.getByRole('table', { name: '分段指标' });
+              await picker.getByRole('button', { name: '顶部', pressed: true }).waitFor();
+              for (const label of ['上涨一段', '上涨二段', '极值后一小时', '回撤', '顶部']) {
+                await picker.getByRole('button', { name: label }).click();
+                await table.getByRole('columnheader', { name: new RegExp(label) }).waitFor();
+                if (await table.locator('thead th').count() !== 3) throw new Error('Expected two visible segments on phone');
+              }
+              await table.getByText('$1,500', { exact: true }).waitFor();
+            }
             const plot = page.locator(ready).first();
             await plot.hover({ position: { x: Math.floor((await plot.boundingBox()).width * .65), y: 24 } });
             await page.getByRole('tooltip').getByText('大户持仓比').waitFor();

@@ -36,8 +36,15 @@ const decimal = (n: number) => n.toFixed(2);
 const signed = (n: number, unit: string) => `${n > 0 ? '+' : ''}${decimal(n)}${unit}`;
 export const percent = (n: number) => signed(n, '%');
 export const bps = (n: number) => signed(n, ' bps');
-export const usd = (n: number) => n >= 1e8 ? `$${decimal(n / 1e8)}亿` :
-  n >= 1e4 ? `$${decimal(n / 1e4)}万` : `$${decimal(n)}`;
+const wholeDollars = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const compactDollars = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+export const usd = (n: number) => {
+  const amount = Math.abs(n);
+  const prefix = n < 0 ? '−$' : '$';
+  if (amount >= 1e8) return `${prefix}${compactDollars.format(amount / 1e8)}亿`;
+  if (amount >= 1e4) return `${prefix}${compactDollars.format(amount / 1e4)}万`;
+  return prefix + wholeDollars.format(amount);
+};
 export const value = (n: number | null | undefined, format = decimal) =>
   n == null ? '—' : format(n);
 export const duration = (from: string | null, to: string | null) =>
@@ -81,15 +88,40 @@ export function comparisonTone(comparison?: Comparison) {
 }
 
 export const share = (n: number) => `${Math.round(n * 100)}%`;
+export function comparisonSide(higher: number) {
+  return higher < .5
+    ? { arrow: '↓', label: '低于前段', majority: 1 - higher }
+    : { arrow: '↑', label: '高于前段', majority: higher };
+}
+
 export function findings(summary: CycleSummary, segments: string[]) {
-  return segments.flatMap(name => groups.slice(0, 4).flatMap(({ metrics }) => metrics.flatMap(([key, label]) => {
-    const comparison = summary.segments[name]?.vs_pre?.[key];
-    const tone = comparisonTone(comparison);
-    if (!comparison || comparison.higher_share == null || (tone !== 'higher' && tone !== 'lower')) return [];
-    const higher = comparison.higher_share;
-    return [{
-      strength: Math.abs(higher - .5),
-      text: `${segmentLabels[name]}：${label}${tone === 'higher' ? '高于前段' : '未高于前段'}（${share(tone === 'higher' ? higher : 1 - higher)}，n=${comparison.n}）`,
-    }];
-  }))).sort((a, b) => b.strength - a.strength).slice(0, 8);
+  return groups.slice(0, 4).flatMap(({ metrics }) => metrics.flatMap(([key, label]) => {
+    const phrases = new Map<string, number[]>();
+    let strength = 0;
+    segments.forEach((name, index) => {
+      const comparison = summary.segments[name]?.vs_pre?.[key];
+      const tone = comparisonTone(comparison);
+      if (!comparison || comparison.higher_share == null || (tone !== 'higher' && tone !== 'lower')) return;
+      const side = comparisonSide(comparison.higher_share);
+      strength = Math.max(strength, side.majority - .5);
+      const phrase = `${side.label}（${share(side.majority)}，n=${comparison.n}）`;
+      const matches = phrases.get(phrase) ?? [];
+      matches.push(index);
+      phrases.set(phrase, matches);
+    });
+    if (!phrases.size) return [];
+    const parts = Array.from(phrases, ([phrase, matches]) => {
+      const ranges: number[][] = [];
+      matches.forEach(index => {
+        const last = ranges.at(-1);
+        if (last && last[1] === index - 1) last[1] = index;
+        else ranges.push([index, index]);
+      });
+      const labels = ranges.map(([from, to]) => from === to
+        ? segmentLabels[segments[from]]
+        : `${segmentLabels[segments[from]]}→${segmentLabels[segments[to]]}`);
+      return `${labels.join('、')} ${matches.length > 1 ? '都' : ''}${phrase}`;
+    });
+    return [{ strength, text: `${label}：${parts.join('；')}` }];
+  })).sort((a, b) => b.strength - a.strength).slice(0, 8);
 }

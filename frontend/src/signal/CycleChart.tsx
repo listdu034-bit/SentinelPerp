@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { bps, usd, value, type CycleDetail, type Hour } from './cycles';
+import { bps, segmentLabels, usd, value, type CycleDetail, type Hour } from './cycles';
 import { localMinute } from './data';
 
 type Series = { key: keyof Omit<Hour, 'hour'>; label: string; color: string };
@@ -19,11 +19,10 @@ const panels: { title: string; series: Series[]; format?: (n: number) => string;
   { title: '强平', series: [
     { key: 'long_liq_usd', label: '多头强平', color: down },
     { key: 'short_liq_usd', label: '空头强平', color: up },
-  ], format: n => n < 0 ? `−${usd(-n)}` : usd(n), bars: true },
+  ], format: usd, bars: true },
 ];
 
 const plotWidth = 1000;
-const plotHeight = 68;
 const hourMs = 3600000;
 const reading = (hour: Hour, key: Series['key']) => {
   const n = hour[key];
@@ -54,6 +53,7 @@ export default function CycleChart({ cycle, names }: { cycle: CycleDetail; names
       }}
       onPointerLeave={event => { if (event.pointerType === 'mouse') setActive(undefined); }}>
       {panels.map(({ title, series, format, bars }, panelIndex) => {
+        const plotHeight = panelIndex === 0 ? 136 : 68;
         const readings = series.map(({ key }, i) => hours.map(hour => {
           const n = reading(hour, key);
           return n != null && bars && i === 1 ? -n : n;
@@ -63,7 +63,7 @@ export default function CycleChart({ cycle, names }: { cycle: CycleDetail; names
         const min = bars ? -bound : points.length ? Math.min(...points) : 0;
         const max = bars ? bound : points.length ? Math.max(...points) : 0;
         const y = (n: number) => max === min ? plotHeight / 2 : 4 + (max - n) / (max - min) * (plotHeight - 8);
-        return <div className="cycle-chart-panel" key={title}>
+        return <div className={`cycle-chart-panel${panelIndex === 0 ? ' cycle-chart-price' : ''}`} key={title}>
           <div className="cycle-chart-label"><strong>{title}</strong>
             {series.length > 1 && <div className="cycle-chart-legend">{series.map(line =>
               <span key={line.key}><i style={{ background: line.color }} />{line.label}</span>)}</div>}
@@ -78,8 +78,12 @@ export default function CycleChart({ cycle, names }: { cycle: CycleDetail; names
               {names.map((name, i) => {
                 const [lo, hi] = cycle.segments[name].map(Date.parse);
                 if (lo >= hi) return null;
-                return <span key={name} className={`cycle-band cycle-band-${i % 2}${i === 5 ? ' cycle-band-tail' : ''}`}
-                  style={{ left: `${x(lo) / 10}%`, width: `${(x(hi) - x(lo)) / 10}%` }}><b>{name}</b></span>;
+                const tail = i === names.length - 1;
+                const labelAt = tail ? Math.min(hi, Math.max(lo, Date.parse(cycle.segments.after[1]))) : lo;
+                return <span key={name} className={`cycle-band cycle-band-${i % 2}${tail ? ' cycle-band-tail' : ''}`}
+                  style={{ left: `${x(lo) / 10}%`, width: `${(x(hi) - x(lo)) / 10}%` }}>
+                  {name !== 'after' && labelAt < hi && <b style={{ left: `${(labelAt - lo) / (hi - lo) * 100}%` }}>{segmentLabels[name]}</b>}
+                </span>;
               })}
             </div>}
             <svg viewBox={`0 0 ${plotWidth} ${plotHeight}`} preserveAspectRatio="none" aria-hidden="true">

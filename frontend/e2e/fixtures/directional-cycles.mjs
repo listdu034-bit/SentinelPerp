@@ -16,7 +16,7 @@ const profile = Object.fromEntries(names.map((name, i) => [name, {
   buy_sell_ratio: i === 5 ? null : 1.03 + i * .09, oi_change_pct: 7.5 * i,
   funding_bps: -1.3 + i * .9, basis_bps: 4.8, retail_ls_mean: 1.39 - i * .1,
   retail_ls_last: 1.44 - i * .11, top_account_ls_mean: 1.2 + i * .09, top_position_ls_mean: 1.16 + i * .15,
-  obi_10bps_mean: .12 - i * .03, long_liq_per_minute: 1500 * i, short_liq_per_minute: 2400 * i,
+  obi_10bps_mean: .12 - i * .03, long_liq_per_minute: 500 * i, short_liq_per_minute: 2400 * i,
   btc_price_change_pct: 1.12 * i, eth_price_change_pct: 1.30 * i,
 }]));
 export const directionalDetail = {

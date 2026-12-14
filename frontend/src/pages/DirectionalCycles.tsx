@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Fragment, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import ContractName from '../components/ContractName';
-import { comparisonTone, duration, findings, groups, percent, segmentLabels, segmentNames, share, value, type Cycle, type CycleSummary } from '../signal/cycles';
+import { comparisonSide, comparisonTone, duration, findings, groups, percent, segmentLabels, segmentNames, share, value, type Cycle, type CycleSummary } from '../signal/cycles';
 import { localMinute } from '../signal/data';
 import { useContainerWidth } from '../signal/layout';
 import { libraryGet } from '../signal/library';
@@ -45,8 +45,21 @@ function CycleRows({ rows, phone }: { rows: Cycle[]; phone: boolean }) {
   const symbol = (row: Cycle) => <Link to={cyclePath(row.id)} aria-label={row.symbol} onClick={event => event.stopPropagation()}><ContractName symbol={row.symbol} /></Link>;
   if (phone) return <div className="cycle-cards">{rows.map(row =>
     <article className="sg-panel cycle-card" key={row.id}>
-      <h2>{symbol(row)}</h2>
-      <dl>{fields.map(([label, render]) => <div key={label}><dt>{label}</dt><dd>{render(row)}</dd></div>)}</dl>
+      <div className="cycle-card-heading">
+        <h2>{symbol(row)}</h2><DirectionBadge direction={row.direction} />
+        <strong className={`sg-number cycle-${row.direction}`}>{value(row.move_pct, percent)}</strong>
+        {row.sources.includes('legacy') && <span className="sg-tag cycle-card-legacy">旧案例</span>}
+      </div>
+      <div className="cycle-card-line">
+        <span>{kindLabel(row.kind)}</span><span>{statusLabel(row.status)}</span>
+        <span>起点 {cycleTime(row.start_at)}</span>
+      </div>
+      <div className="cycle-card-line">
+        <span>{duration(row.start_at, row.extreme_at)}</span>
+        {row.end_reason && <span>{endLabel(row)}</span>}
+        <span className="cycle-peers">同期 {row.peers_6h}{row.market_wide && <MarketFlag />}</span>
+        <span>BTC {value(row.btc_move_pct, percent)}</span>
+      </div>
     </article>)}</div>;
   return <div className="sg-panel lib-table cycle-table-wrap"><table aria-label="周期">
     <thead><tr><th scope="col">币种</th>{fields.map(([label]) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
@@ -73,9 +86,13 @@ function CommonPatterns({ report, direction }: { report: CycleSummary; direction
           {names.map(name => {
             const segment = report.segments[name];
             const comparison = segment?.vs_pre?.[key];
+            const higher = comparison?.higher_share;
+            const side = higher == null ? null : comparisonSide(higher);
             return <td key={name} data-comparison={comparisonTone(comparison)}>
               <span className="sg-number">{value(segment?.medians[key], format)}</span>
-              {comparison && <small>高于前段 {value(comparison.higher_share, share)} · n={comparison.n}</small>}
+              {comparison && <small>{side
+                ? `${side.arrow} ${share(side.majority)} ${side.label}`
+                : '— 高于前段'} · n={comparison.n}</small>}
             </td>;
           })}
         </tr>)}

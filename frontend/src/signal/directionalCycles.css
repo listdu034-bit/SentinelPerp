@@ -24,19 +24,32 @@
 .cycle-pagination { justify-content:flex-end; color:var(--sg-text-2); }
 .cycle-pagination button:disabled { opacity:.45; cursor:default; }
 .cycle-cards { display:grid; gap:10px; }
-.cycle-card { padding:12px; }
-.cycle-card h2 { font-size:16px; padding-bottom:8px; border-bottom:1px solid var(--sg-line); }
-.cycle-card dl { margin:8px 0 0; display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; }
-.cycle-card dt { color:var(--sg-text-2); font-size:11px; }
-.cycle-card dd { margin:0; }
+.cycle-card { min-width:0; padding:9px 10px; display:grid; gap:4px; }
+.cycle-card h2 { font-size:15px; }
+.cycle-card-heading,.cycle-card-line { display:flex; align-items:center; flex-wrap:wrap; gap:2px 6px; }
+.cycle-card-line { color:var(--sg-text-2); font-size:11px; }
+.cycle-card-line > span { white-space:nowrap; }
+.cycle-card-line > span + span::before { content:'·'; margin-right:6px; color:var(--sg-text-3); }
+.cycle-card .cycle-peers { display:inline-flex; flex-wrap:nowrap; gap:3px; }
+.cycle-card .sg-tag { font-size:10px; padding-inline:4px; }
+.cycle-card-legacy { margin-inline-start:auto; }
 .cycle-findings ul { margin:0; padding-inline-start:18px; display:grid; gap:4px; }
 .cycle-matrix table { min-width:770px; }
 .cycle-matrix th { white-space:normal; }
 .cycle-matrix th:first-child { position:sticky; left:0; background:var(--sg-surface); }
 .cycle-matrix small { display:block; color:var(--sg-text-2); white-space:nowrap; }
 .cycle-matrix .cycle-group th { background:var(--sg-raised); font-weight:700; }
-.cycle-matrix [data-comparison=higher] { background:color-mix(in srgb, var(--sg-up) 14%, var(--sg-surface)); color:var(--sg-up); }
-.cycle-matrix [data-comparison=lower] { background:color-mix(in srgb, var(--sg-down) 14%, var(--sg-surface)); color:var(--sg-down); }
+.cycle-matrix :is([data-comparison=higher], [data-comparison=lower]) {
+  background:color-mix(in srgb, var(--sg-accent) 8%, var(--sg-surface));
+  box-shadow:inset 2px 0 var(--sg-accent);
+}
+.cycle-profile-phone { min-width:0; }
+.cycle-profile-phone .cycle-matrix table { min-width:0; table-layout:fixed; }
+.cycle-profile-phone .cycle-matrix :is(th, td) { padding:7px 5px; }
+.cycle-profile-phone .cycle-matrix small { white-space:normal; }
+.cycle-segment-picker { display:flex; gap:5px; overflow-x:auto; padding-bottom:6px; }
+.cycle-segment-picker button { flex:none; white-space:nowrap; min-height:32px; font-size:11px; padding-inline:6px; }
+.cycle-segment-picker button[aria-pressed=true] { color:var(--sg-text); border-color:var(--sg-accent); background:var(--sg-selected); }
 .cycle-matrix [data-comparison=small], .cycle-matrix [data-comparison=small] small { color:var(--sg-text-3); }
 .cycle-detail-heading h2 { font-size:19px; }
 .cycle-detail-context { color:var(--sg-text-2); }
@@ -50,6 +63,7 @@
 .cycle-chart-legend { display:grid; font-size:11px; color:var(--sg-text-2); }
 .cycle-chart-legend i { display:inline-block; width:8px; height:3px; margin-right:4px; vertical-align:middle; }
 .cycle-chart-plot { position:relative; height:68px; }
+.cycle-chart-price .cycle-chart-plot { height:136px; }
 .cycle-chart-plot svg { display:block; width:100%; height:100%; position:relative; }
 .cycle-chart-gridline { stroke:var(--sg-line); vector-effect:non-scaling-stroke; }
 .cycle-crosshair { stroke:var(--sg-text-2); stroke-dasharray:3 3; vector-effect:non-scaling-stroke; }
@@ -58,7 +72,7 @@
 .cycle-band { position:absolute; height:100%; background:color-mix(in srgb, var(--sg-accent) 8%, transparent); border-left:1px solid var(--sg-line-2); }
 .cycle-band-1 { background:color-mix(in srgb, var(--sg-warn) 12%, transparent); }
 .cycle-band-tail { top:17px; height:calc(100% - 17px); }
-.cycle-band b { position:relative; z-index:1; padding:0 2px; font-size:10px; color:var(--sg-text-2); }
+.cycle-band b { position:absolute; top:1px; white-space:nowrap; z-index:1; padding:0 2px; font-size:10px; color:var(--sg-text-2); }
 .cycle-no-data { position:absolute; inset:0; display:grid; place-items:center; color:var(--sg-text-2); pointer-events:none; }
 .cycle-time-axis { border:0; }
 .cycle-time-axis div { display:flex; justify-content:space-between; font-size:10px; white-space:nowrap; gap:2px; color:var(--sg-text-2); }
@@ -73,4 +87,5 @@
   .cycle-chart-panel { grid-template-columns:54px minmax(0,1fr) 45px; gap:4px; }
   .cycle-chart-legend,.cycle-chart-scale,.cycle-time-axis div,.cycle-band b { font-size:9px; }
   .cycle-chart-tip { font-size:11px; }
+  .cycle-band b { writing-mode:vertical-rl; padding:1px 0; }
 }
