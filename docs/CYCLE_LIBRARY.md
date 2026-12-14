@@ -15,7 +15,9 @@
 
 - `pre` 为起点前 24 小时。上涨用 `rise1`、`rise2`、`top`，下跌用 `drop1`、`drop2`、`bottom`。极值前最后最多一小时为顶或底，其余按起点与极值的中点分段，短周期的第一段可为空。
 - `after` 是极值后最多一小时。`fall` 或 `rebound` 是从极值到周期结束或当前数据截止的尾段，包含 `after`。
-- 分段保存覆盖分钟数、价格及 OI 变化、买卖额比、每分钟成交额及相对 `pre` 的倍数、资金费、散户及大户多空比、OBI、长短方向强平额、基差及 BTC/ETH 价格变化。没有有效分母或观测时保留空值。旧案例在分钟数据不足时可从已存快照及小时归档补画像。
+- 分段保存覆盖分钟数、价格及 OI 变化、买卖额比、每分钟成交额及相对 `pre` 的倍数、资金费、散户及大户多空比、OBI、长短方向强平额、基差及 BTC/ETH 价格变化。没有有效分母或观测时保留空值。
+- 画像在快照窗口内从 `library_cycle_minutes` 读取周期合约的分钟数据，从 `library_reference_minutes` 读取 BTC/ETH 分钟数据。BTC/ETH 自身周期的分钟也从共享表读取。对超出快照的长尾段，使用 `feature_hourly` 中完整且与快照不重叠的小时桶。
+- 每段的 `snapshot_minutes` 和 `hourly_minutes` 分别记录两种来源覆盖的分钟数，`minutes` 是两者之和。小时归档没有买卖额明细，`buy_sell_ratio` 仅使用快照分钟，`buy_sell_ratio_source` 为 `snapshot_minutes`。
 
 ## 永久存储与回填
 
@@ -23,17 +25,19 @@
 | --- | --- |
 | `library_cycles` | 双向周期、来源、状态、画像及快照水位 |
 | `library_cycle_minutes` | 从起点前 24 小时起的自身 final 分钟快照，最多复制至极值后 48 小时，受结束和数据水位限制 |
-| `library_reference_minutes` | BTC/ETH 的 final 分钟按合约与时间共享去重，参考窗口可延续至周期结束或当前水位。BTC/ETH 自身的周期也使用共享表 |
+| `library_reference_minutes` | BTC/ETH 的 final 分钟按合约与时间共享去重，按周期快照窗口复制。BTC/ETH 自身的周期也使用共享表 |
 | `library_cycle_legacy_cases` | 周期与旧案例的关联 |
 
-这些表无自动过期策略。48 小时上限作用于自身分钟快照的尾段，画像可覆盖更长的周期。先应用 `scripts/migrate_cycle_library.sql`，并确认小时归档具备所需历史。用已配置数据库连接的应用环境执行回填，默认输出计划和估算，经核对后加 `--apply`：
+这些表无自动过期策略。分钟快照的尾段最多延伸至极值后 48 小时，画像可通过小时归档覆盖更长的周期。小时任务按各周期已复制的快照水位追加 final 分钟，常规增量在最近约 2 小时内按合约批量复制。新周期、漏跑或极值推远快照上限时，按需补复制较早的分钟。复制后从库内快照和小时归档重算画像。
+
+先应用 `scripts/migrate_cycle_library.sql`，并确认小时归档具备所需历史。用已配置数据库连接的应用环境执行回填，默认输出计划和估算，经核对后加 `--apply`：
 
 ```sh
 python -m backend.library.cycles_backfill
 python -m backend.library.cycles_backfill --apply
 ```
 
-回填扫描小时历史并匹配或采纳旧案例。分钟源已经过期时可能只有周期和可用画像，接口用 `minutes_missing` 标识缺失。
+回填扫描小时历史并匹配或采纳旧案例。应用时只读取所需快照窗口内的原始分钟，先复制快照，再从库内快照和小时归档计算画像。每批最多处理 25 个周期，单独持有小时任务共用的事务锁，批次提交后释放。如果中断，重新运行同一条 `--apply` 命令即可继续，已提交的批次会保留，周期和快照不会重复插入。接口用 `minutes_missing` 标识周期合约的分钟快照缺失。
 
 ## API 与后续
 

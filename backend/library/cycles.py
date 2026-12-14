@@ -2,17 +2,17 @@
 
 import json
 from dataclasses import fields
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from itertools import batched, chain, groupby
 from time import perf_counter
 
 from backend.features.hourly import HOUR, floor_hour
+from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
 from backend.library.cycle_profiles import REFERENCES, profile
 
 LOCK = 420223
-FINAL_DELAY = timedelta(minutes=6)
 SNAPSHOT_TAIL = 48 * HOUR
 FIELDS = tuple(field.name for field in fields(Cycle) if field.name != "id")
 VALUE_COLUMNS = (*FIELDS, "kind", "status", "move_pct")
@@ -48,7 +48,7 @@ ORDER BY trigger_at DESC, id DESC LIMIT 1
 
 
 def final_minute(now):
-    return (now - FINAL_DELAY).replace(second=0, microsecond=0)
+    return (now - FEATURE_FINAL_DELAY).replace(second=0, microsecond=0)
 
 
 def coverage(cycle, through):
@@ -70,23 +70,126 @@ def merged_windows(windows):
     return merged
 
 
-async def copy_references(db, cycles, columns, through, *, full=False):
+# Ordinary appends share one time-major scan per two-hour slice. The
+# materialized source prevents the planner from doing a heap read per cycle.
+COPY_BATCH_WINDOW = 2 * HOUR
+
+
+def snapshot_windows(cycle, through, *, previous_start=None):
+    start, _, end = coverage(cycle, through)
+    if start > end:
+        return []
+    cursor = cycle["snapshot_through"]
+    if cursor is None:
+        return [(start, end)]
     windows = []
-    for cycle in cycles:
-        start, end, _ = coverage(cycle, through)
-        if not full and cycle["copied_through"] is not None:
-            start = max(start, cycle["copied_through"] + MINUTE)
-        windows.append((start, end))
-    for start, end in merged_windows(windows):
-        await db.execute(
-            f"INSERT INTO library_reference_minutes ({columns}) "
-            f"SELECT {columns} FROM market_features_1m "
-            "WHERE symbol=ANY($1::text[]) AND time >= $2 AND time <= $3 "
-            "AND is_final IS TRUE ON CONFLICT DO NOTHING",
-            REFERENCES,
-            start,
-            end,
+    if previous_start is not None and start < previous_start:
+        windows.append((start, min(end, previous_start - MINUTE)))
+    if end > cursor:
+        windows.append((max(start, cursor + MINUTE), end))
+    return merged_windows(windows)
+
+
+def _project_columns(columns, alias):
+    return ", ".join(f"{alias}.{column}" for column in columns)
+
+
+async def copy_minutes(db, windows, columns, *, time_major=False, references=True):
+    """Copy both destinations from one market read and return inserted counts."""
+    if not windows:
+        return (0, 0)
+    ids, symbols, starts, ends = zip(*windows, strict=True)
+    target_symbols = sorted(set(symbols).union(REFERENCES if references else ()))
+    names = ", ".join(columns)
+    selected = _project_columns(columns, "m")
+    # The live append path should use the time index even when the batch
+    # contains a small number of symbols. Backfills can use the symbol index.
+    predicate = (
+        "array_position($7::text[], m.symbol) IS NOT NULL"
+        if time_major
+        else "m.symbol=ANY($7::text[])"
+    )
+    row = await db.fetchrow(
+        f"""
+        WITH windows AS MATERIALIZED (
+            SELECT * FROM unnest($1::bigint[], $2::text[],
+                                 $3::timestamptz[], $4::timestamptz[])
+            AS w(id, symbol, lo, hi)
+        ), source AS MATERIALIZED (
+            SELECT {selected}
+            FROM market_features_1m m
+            WHERE m.time BETWEEN $5 AND $6 AND m.is_final IS TRUE AND {predicate}
+        ), own AS (
+            INSERT INTO library_cycle_minutes (cycle_id, {names})
+            SELECT w.id, {selected}
+            FROM source m JOIN windows w ON w.symbol=m.symbol
+                AND m.time BETWEEN w.lo AND w.hi
+            WHERE w.id IS NOT NULL AND NOT (m.symbol=ANY($8::text[]))
+            ON CONFLICT DO NOTHING RETURNING 1
+        ), refs AS (
+            INSERT INTO library_reference_minutes ({names})
+            SELECT {selected} FROM source m
+            WHERE $9::bool AND m.symbol=ANY($8::text[])
+              AND EXISTS (SELECT FROM windows w WHERE m.time BETWEEN w.lo AND w.hi)
+            ON CONFLICT DO NOTHING RETURNING 1
         )
+        SELECT (SELECT count(*) FROM own) AS own, (SELECT count(*) FROM refs) AS refs
+        """,
+        ids,
+        symbols,
+        starts,
+        ends,
+        min(starts),
+        max(ends),
+        target_symbols,
+        REFERENCES,
+        references,
+    )
+    return row["own"], row["refs"]
+
+
+async def copy_reference_windows(db, windows, columns):
+    rows = statements = 0
+    for start, end in merged_windows(windows):
+        while start <= end:
+            stop = min(end, start + DAY - MINUTE)
+            _, copied = await copy_minutes(
+                db, [(None, REFERENCES[0], start, stop)], columns
+            )
+            rows += copied
+            statements += 1
+            start = stop + MINUTE
+    return rows, statements
+
+
+async def append_snapshots(db, cycles, columns, through):
+    now_start = through - COPY_BATCH_WINDOW + MINUTE
+    recent, historical_refs = [], []
+    statements = 0
+    for cycle in cycles:
+        for start, end in snapshot_windows(cycle, through):
+            # New cycles, missed jobs, and an expanding extreme can need
+            # older minutes. Read that prefix once, separately from the hot scan.
+            if start < now_start:
+                stop = min(end, now_start - MINUTE)
+                historical_refs.append((start, stop))
+                if cycle["symbol"] not in REFERENCES:
+                    await copy_minutes(
+                        db,
+                        [(cycle["id"], cycle["symbol"], start, stop)],
+                        columns,
+                        references=False,
+                    )
+                    statements += 1
+            if end >= now_start:
+                recent.append(
+                    (cycle["id"], cycle["symbol"], max(start, now_start), end)
+                )
+    _, ref_statements = await copy_reference_windows(db, historical_refs, columns)
+    if recent:
+        await copy_minutes(db, recent, columns, time_major=True)
+        statements += 1
+    return statements + ref_statements
 
 
 async def save(db, cycle):
@@ -123,30 +226,27 @@ async def link(db, cycles):
             )
 
 
-async def snapshot(db, cycle, columns, through, *, full=False, refresh=True):
+async def finish_snapshot(db, cycle, through, *, previous_start=None):
     start, end, snapshot_end = coverage(cycle, through)
-    copy_start = start
-    if not full and cycle["snapshot_through"] is not None:
-        copy_start = max(start, cycle["snapshot_through"] + MINUTE)
     own_reference = cycle["symbol"] in REFERENCES
-    if not own_reference and copy_start <= snapshot_end:
-        await db.execute(
-            f"INSERT INTO library_cycle_minutes (cycle_id, {columns}) "
-            f"SELECT $1, {columns} FROM market_features_1m "
-            "WHERE symbol=$2 AND time >= $3 AND time <= $4 "
-            "AND is_final IS TRUE ON CONFLICT DO NOTHING",
-            cycle["id"],
-            cycle["symbol"],
-            copy_start,
-            snapshot_end,
-        )
-    await db.execute(
-        "DELETE FROM library_cycle_minutes WHERE cycle_id=$1 "
-        "AND (time < $2 OR time > $3)",
-        cycle["id"],
-        start,
-        snapshot_end,
-    )
+    cursor = cycle["snapshot_through"]
+    if not own_reference and cursor is not None:
+        if snapshot_end < cursor:
+            await db.execute(
+                "DELETE FROM library_cycle_minutes WHERE cycle_id=$1 AND symbol=$2 "
+                "AND time > $3",
+                cycle["id"],
+                cycle["symbol"],
+                snapshot_end,
+            )
+        if previous_start is not None and start > previous_start:
+            await db.execute(
+                "DELETE FROM library_cycle_minutes WHERE cycle_id=$1 AND symbol=$2 "
+                "AND time < $3",
+                cycle["id"],
+                cycle["symbol"],
+                start,
+            )
     if own_reference:
         has_minutes = await db.fetchval(
             "SELECT EXISTS(SELECT FROM library_reference_minutes "
@@ -162,13 +262,8 @@ async def snapshot(db, cycle, columns, through, *, full=False, refresh=True):
             cycle["id"],
             cycle["symbol"],
         )
-    metrics = await profile(db, cycle, end) if refresh else None
-    # A closed profile can outlive its source retention. Preserve it on retry.
-    payload = (
-        json.dumps(metrics, allow_nan=False)
-        if metrics is not None
-        else cycle["profile"]
-    )
+    metrics = await profile(db, cycle, end, snapshot_end)
+    payload = json.dumps(metrics, allow_nan=False) if metrics is not None else None
     await db.execute(
         """UPDATE library_cycles SET profile=$2, minutes_missing=$3, copied_through=$4,
            snapshot_through=$5, updated_at=now()
@@ -184,9 +279,9 @@ async def snapshot(db, cycle, columns, through, *, full=False, refresh=True):
 
 
 async def minute_columns(db):
-    return ", ".join(
+    return [
         column["ident"] for column in await feature_columns(db, "market_features_1m")
-    )
+    ]
 
 
 async def run(db, now):
@@ -250,11 +345,12 @@ async def run(db, now):
 
     await link(db, new)
     columns = await minute_columns(db)
-    await copy_references(db, pending.values(), columns, through)
+    copy_statements = await append_snapshots(db, pending.values(), columns, through)
     for cycle in pending.values():
-        await snapshot(db, cycle, columns, through)
+        await finish_snapshot(db, cycle, through)
     return {
         "symbols": len(names),
         "cycles": len(pending),
+        "copy_statements": copy_statements,
         "seconds": perf_counter() - began,
     }
