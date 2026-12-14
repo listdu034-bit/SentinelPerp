@@ -19,4 +19,4 @@ python -m backend.library.cycles_backfill --apply
 
 每个完整周期在 `library_cycle_analyses` 排队。独立任务每分钟触发一次，持锁逐条生成，直到队列暂空或已运行约 45 秒。已开始的请求沿用 DeepSeek 超时设置，失败后退避重试。排队和生成期间会显示已完成的旧版分析，直到新分析生成。文档上的「重新生成」和「重试」使用同一队列。
 
-部署 `cycle-v3` 后，在应用数据库执行 `psql -v ON_ERROR_STOP=1 -f scripts/requeue_cycle_stories_v3.sql`。脚本将低于 v3 的完整周期分析重新排队并输出数量，可重复执行。旧正文在替换完成前仍可阅读。
+部署新版提示词后，在应用环境执行 `python -m backend.library.cycle_analysis --requeue-older`。命令使用 `DATABASE_URL`，只将按更早版本生成的已完成周期分析重新排队，并输出版本和数量。重复执行可安全跳过已排队的分析。旧正文在替换完成前仍可阅读。
