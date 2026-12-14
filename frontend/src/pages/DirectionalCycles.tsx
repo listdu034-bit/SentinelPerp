@@ -154,7 +154,6 @@ export default function DirectionalCycles() {
     <nav className="cc-tabs" aria-label="特征库视图">
       <Link className="cc-tab" aria-current={!summary ? 'page' : undefined} to={tabPath(false)}>周期</Link>
       <Link className="cc-tab" aria-current={summary ? 'page' : undefined} to={tabPath(true)}>共同点</Link>
-      <Link className="cc-tab" to="/library/cases">旧案例</Link>
     </nav>
     <div className="sg-panel cycle-filters" role="group" aria-label="周期筛选">
       {filters.map(({ key, label, options }) => <label key={key}>{label}

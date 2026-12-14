@@ -212,6 +212,16 @@ async def test_cycle_link_append_and_http(db):
         report = response.json()
         assert report["segments"]["pre"]["medians"]["long_liq_per_minute"] == 0
         assert report["segments"]["pre"]["medians"]["minutes"] == 1
+        case_id = uuid4()
+        await db.execute(
+            "INSERT INTO library_cycle_legacy_cases (case_id, cycle_id) VALUES ($1, $2)",
+            case_id,
+            up["id"],
+        )
+        response = await client.get(f"{url}/by-case/{case_id}")
+        assert response.status_code == 200
+        assert response.json() == {"id": up["id"]}
+        assert (await client.get(f"{url}/by-case/{uuid4()}")).status_code == 404
         assert (await client.get(f"{url}/99999")).status_code == 404
         assert (await client.post(url)).status_code == 405
 

@@ -3,7 +3,7 @@ import { Popconfirm } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
-import { botParams, botPath, botQuery, signedAmount, useBotStatus } from '../signal/trading';
+import { botParams, botPausedMessage, botPath, botQuery, signedAmount, useBotStatus } from '../signal/trading';
 
 export default function DemoBotSettings({ configured }: { configured: boolean }) {
   const status = useBotStatus();
@@ -41,6 +41,7 @@ export default function DemoBotSettings({ configured }: { configured: boolean })
     <h5>自动交易</h5>
     {status.isPending && <p role="status">正在读取自动交易设置…</p>}
     {(error || status.error) && <p className="sg-inline-error" role="alert">{error || errorMessage(status.error)}</p>}
+    {data?.paused && <p>{botPausedMessage}</p>}
     {data && <>
       <form className="exchange-key-form" ref={form} onSubmit={event => {
         event.preventDefault();
@@ -59,14 +60,14 @@ export default function DemoBotSettings({ configured }: { configured: boolean })
         </div>
         <div className="exchange-bot-actions">
           <Popconfirm title="将按已启用的共识条件在模拟盘自动下单"
-            okText="确认开启" cancelText="取消" onConfirm={() => save(true, 'toggle')} disabled={data.enabled || busy || !configured}>
+            okText="确认开启" cancelText="取消" onConfirm={() => save(true, 'toggle')} disabled={data.paused || data.enabled || busy || !configured}>
             <button className="sg-button" type="button" role="switch" aria-label="自动交易"
-              aria-checked={data.enabled} disabled={busy || (!configured && !data.enabled)}
+              aria-checked={data.enabled && !data.paused} disabled={data.paused || busy || (!configured && !data.enabled)}
               onClick={() => { if (data.enabled) void save(false, 'toggle'); }}>
-              {data.enabled ? '已开启' : '已关闭'}
+              {data.paused ? '已暂停' : data.enabled ? '已开启' : '已关闭'}
             </button>
           </Popconfirm>
-          <button className="sg-button" type="submit" disabled={busy}>保存参数</button>
+          <button className="sg-button" type="submit" disabled={data.paused || busy}>保存参数</button>
           <button className="sg-button exchange-bot-stop" type="button" disabled={busy}
             onClick={() => void save(false, 'stop')}>全部停止</button>
         </div>

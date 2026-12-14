@@ -54,7 +54,7 @@ import {
 } from '../signal/opportunities';
 import TopWarnings from './TopWarnings';
 import Phases from './Phases';
-import ConsensusSignals, { KindSegment, type OpportunityKind, type PriceChartProps } from './ConsensusSignals';
+import { KindSegment, type OpportunityKind, type PriceChartProps } from './ConsensusSignals';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 import '../signal/opportunities.css';
@@ -443,20 +443,7 @@ export default function Opportunities() {
   if (params.get('kind') === 'top') {
     return <TopWarnings containerRef={containerRef} phone={tier === 'phone'} onKind={onKind} />;
   }
-  if (params.get('kind') !== 'consensus') {
-    return <RankingTab containerRef={containerRef} tier={tier} params={params} setParams={setParams} onKind={onKind} />;
-  }
-  return <div ref={containerRef} className="op-consensus-root">
-    <ConsensusSignals
-      tier={tier}
-      hourParam={params.get('hour')}
-      signalParam={params.get('signal')}
-      Chart={PriceChart}
-      onKind={onKind}
-      onHour={hour => change({ hour, signal: null })}
-      onSignal={key => change({ signal: key })}
-    />
-  </div>;
+  return <RankingTab containerRef={containerRef} tier={tier} params={params} setParams={setParams} onKind={onKind} />;
 }
 
 function RankingTab({ containerRef, tier, params, setParams, onKind }: {
@@ -571,7 +558,7 @@ function RankingTab({ containerRef, tier, params, setParams, onKind }: {
     <header className="op-heading">
       <div><h1>机会</h1><p className="op-lead">{headline(kind)}</p></div>
       <div className="op-controls">
-        <KindSegment kind={kind} onChange={next => (next === 'consensus' || next === 'top' || next === 'phase' ? onKind(next) : setQuery({ kind: next }))} />
+        <KindSegment kind={kind} onChange={next => (next === 'top' || next === 'phase' ? onKind(next) : setQuery({ kind: next }))} />
         <div className="op-step">
           <button type="button" aria-label="上一小时" disabled={!scored?.prev_hour} onClick={() => scored?.prev_hour && setQuery({ hour: scored.prev_hour })}>‹</button>
           <span>{phone ? `${stepLabel} · ${nextLabel}` : stepLabel}</span>

@@ -807,7 +807,9 @@ class M2Runtime:
 
         async def write(db):
             nonlocal summary
-            summary = await score_hour(db)
+            summary = await score_hour(
+                db, scan_consensus=self.settings.legacy_library_enabled
+            )
 
         try:
             await self._job("opportunity_score", write, with_connection=True)
@@ -828,7 +830,11 @@ class M2Runtime:
             summary["cpu_seconds"],
         )
         run_id = summary.get("scan_run_id")
-        if run_id is not None and not self.stopping:
+        if (
+            self.settings.legacy_library_enabled
+            and run_id is not None
+            and not self.stopping
+        ):
             await self.demo_trade_tick(hour=summary["hour"], run_id=run_id)
 
     async def demo_trade_tick(self, *, hour=None, run_id=None):
@@ -910,10 +916,11 @@ class M2Runtime:
     def start(self):
         self.analysis.start()
         self.explanations.start()
-        self.case_analyses.start()
-        # The loop is running: lifespan and the scheduler test both call start
-        # from a coroutine. A crashed pending row must not 409 the next boot.
-        self.consensus_recovery = asyncio.create_task(self.consensus.recover())
+        if self.settings.legacy_library_enabled:
+            self.case_analyses.start()
+            # The loop is running: lifespan and the scheduler test both call start
+            # from a coroutine. A crashed pending row must not 409 the next boot.
+            self.consensus_recovery = asyncio.create_task(self.consensus.recover())
         if self.settings.m2_scheduler_enabled:
             # Movers runs at second 40, after the feature tick at second 10
             # has rewritten finality. The other jobs stay at second 10.
@@ -973,15 +980,16 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
-            self.scheduler.add_job(
-                self.demo_trade_tick,
-                "interval",
-                minutes=5,
-                id="demo_trade_bot",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=30,
-            )
+            if self.settings.legacy_library_enabled:
+                self.scheduler.add_job(
+                    self.demo_trade_tick,
+                    "interval",
+                    minutes=5,
+                    id="demo_trade_bot",
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
             now = datetime.now(timezone.utc)
             first_warm = now.replace(second=40, microsecond=0)
             if first_warm <= now:
@@ -997,39 +1005,40 @@ class M2Runtime:
                 misfire_grace_time=30,
                 next_run_time=first_warm,
             )
-            if self.settings.mover_cases_enabled:
+            if self.settings.legacy_library_enabled:
+                if self.settings.mover_cases_enabled:
+                    self.scheduler.add_job(
+                        self.mover_cases_tick,
+                        "cron",
+                        minute="*/2",
+                        second=50,
+                        id="mover_cases",
+                        max_instances=1,
+                        coalesce=True,
+                        misfire_grace_time=30,
+                    )
                 self.scheduler.add_job(
-                    self.mover_cases_tick,
+                    self.consensus_daily,
                     "cron",
-                    minute="*/2",
-                    second=50,
-                    id="mover_cases",
+                    hour=2,
+                    minute=40,
+                    second=0,
+                    id="consensus_daily",
                     max_instances=1,
                     coalesce=True,
-                    misfire_grace_time=30,
+                    misfire_grace_time=3600,
                 )
-            self.scheduler.add_job(
-                self.consensus_daily,
-                "cron",
-                hour=2,
-                minute=40,
-                second=0,
-                id="consensus_daily",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=3600,
-            )
-            self.scheduler.add_job(
-                self.consensus_backtest,
-                "cron",
-                hour=2,
-                minute=50,
-                second=0,
-                id="consensus_backtest",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=3600,
-            )
+                self.scheduler.add_job(
+                    self.consensus_backtest,
+                    "cron",
+                    hour=2,
+                    minute=50,
+                    second=0,
+                    id="consensus_backtest",
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=3600,
+                )
             self.scheduler.start()
 
     async def close(self):

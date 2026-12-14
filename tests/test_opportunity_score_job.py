@@ -5,6 +5,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -330,7 +331,10 @@ async def _tick():
     found, handler, logger = _messages("backend.features.runtime")
     original = runtime_module.score_hour
 
-    async def score(db, now=None):
+    runtime.settings = SimpleNamespace(legacy_library_enabled=False)
+
+    async def score(db, *, scan_consensus):
+        assert scan_consensus is False
         return {
             "skipped": False,
             "hour": HOUR,

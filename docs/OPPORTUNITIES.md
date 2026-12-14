@@ -11,15 +11,14 @@
 
 分数在每个整点过后的 :13:30 UTC 写入上一小时。结果在 25 小时后回填。分档是 1–3、4–10、11–30、31+。模型由 `scripts/fit_opportunity_models.py` 做走步回测后写入 `opportunity_models`，每种 `kind` 同时只有一个激活版本。页面上的「12 个月检验」是 2026-12-07 写下的固定说明，不是实时查询。
 
-读接口在 `/api/opportunity-model`：`/ranking`、`/symbols/{symbol}`、`/lookback`。回测页是 `/opportunity-model`。案例库和相似案例搜索仍在特征分析里，不再产生机会列表。
+读接口在 `/api/opportunity-model`：`/ranking`、`/symbols/{symbol}`、`/lookback`。回测页是 `/opportunity-model`。案例共识已于 2026-12-14 退出机会页，旧链接 `?kind=consensus` 默认显示上涨排名。
 
-## 机会页标签
+## 机会页四个标签
 
 | 标签 | 用途 |
 | --- | --- |
 | 上涨 | 查看 `up` 模型排名和理由 |
 | 大波动 | 查看 `move` 模型排名和理由 |
-| 共识信号 | 查看 [案例共识条件](CONSENSUS.md) 产生的信号 |
 | 见顶红灯 | 查看 [滚动红灯](TOP_WARNING.md) 与 [见顶观察](TOP_WATCH.md) 的事后评分 |
 | 阶段 | 查看 [小时阶段、分钟估计和起爆周期](PHASES.md) |
 

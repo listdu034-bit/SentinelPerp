@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { m2Http } from "./m2";
 import { Suspense, lazy, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
@@ -15,9 +17,6 @@ const Movers = lazy(() => import("./pages/Movers"));
 const Market = lazy(() => import("./pages/Market"));
 const DirectionalCycles = lazy(() => import("./pages/DirectionalCycles"));
 const DirectionalCycleDetail = lazy(() => import("./pages/DirectionalCycleDetail"));
-const LibraryList = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryList })));
-const LibraryNew = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryNew })));
-const LibraryDetail = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryDetail })));
 const Quality = lazy(() => import("./pages/Quality"));
 const OpportunityModel = lazy(() => import("./pages/OpportunityModel"));
 const Opportunities = lazy(() => import("./pages/Opportunities"));
@@ -58,10 +57,10 @@ function AuthenticatedApp() {
               <Route path="/feature-analysis" element={<FeatureAnalysis />} />
               <Route path="/library" element={<DirectionalCycles />} />
               <Route path="/library/cycles/:id" element={<DirectionalCycleDetail />} />
-              <Route path="/library/cases" element={<LibraryList />} />
-              <Route path="/library/cases/new" element={<LibraryNew />} />
-              <Route path="/library/cases/:id" element={<LibraryDetail />} />
-              <Route path="/library/new" element={<LegacyCaseRedirect />} />
+              <Route path="/library/cases" element={<Navigate to="/library" replace />} />
+              <Route path="/library/cases/new" element={<Navigate to="/library" replace />} />
+              <Route path="/library/cases/:id" element={<LegacyCaseRedirect />} />
+              <Route path="/library/new" element={<Navigate to="/library" replace />} />
               <Route path="/library/:id" element={<LegacyCaseRedirect />} />
               <Route path="/opportunities" element={<Opportunities />} />
               <Route path="/opportunity-model" element={<OpportunityModel />} />
@@ -78,7 +77,15 @@ function AuthenticatedApp() {
 }
 
 export function LegacyCaseRedirect() {
-  const { id = "new" } = useParams();
-  const { search, hash } = useLocation();
-  return <Navigate to={{ pathname: `/library/cases/${encodeURIComponent(id)}`, search, hash }} replace />;
+  const { id } = useParams();
+  const valid = !!id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+  const lookup = useQuery({
+    queryKey: ["library-cycle-by-case", id],
+    queryFn: async ({ signal }) =>
+      (await m2Http.get<{ id: number }>(`/library/cycles/by-case/${id}`, { signal })).data,
+    enabled: valid,
+    retry: false,
+  });
+  if (valid && lookup.isPending) return <p role="status">读取关联周期…</p>;
+  return <Navigate to={lookup.data ? `/library/cycles/${lookup.data.id}` : "/library"} replace />;
 }

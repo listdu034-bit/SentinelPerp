@@ -349,7 +349,7 @@ async def _scan(db, plan, frame, hour):
         return None
 
 
-async def run(db, now=None):
+async def run(db, now=None, *, scan_consensus=True):
     """Score T, scan consensus conditions, and fill due outcomes.
 
     ``now`` defaults to the current time. The feature frame is built once
@@ -359,14 +359,14 @@ async def run(db, now=None):
     await db.execute(LOCK_TIMEOUT_SQL)
     await db.execute(STATEMENT_TIMEOUT_SQL)
     stored = await db.fetch(MODELS_SQL)
-    plan = await _plan_scan(db)
+    plan = await _plan_scan(db) if scan_consensus else None
     if not stored:
         log.info("opportunity_score skipped=no_model")
-    if plan is None:
+    if plan is None and scan_consensus:
         log.info("consensus_scan skipped=no_conditions")
-        if not stored:
-            await fill_trades(db, now)
-            return {"skipped": True}
+    if plan is None and not stored:
+        await fill_trades(db, now)
+        return {"skipped": True}
     models = [model_from_row(row) for row in stored]
     hour = floor_hour(now) - timedelta(hours=1)
     start = hour - HISTORY

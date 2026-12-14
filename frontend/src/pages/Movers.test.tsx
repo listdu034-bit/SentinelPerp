@@ -72,25 +72,18 @@ it('renders the desktop list, tiles, expiry, and the library link', async () => 
   expect(screen.getByText('75% 在 60 时内到顶')).toBeTruthy();
   expect(screen.getByText('67/74')).toBeTruthy();
   expect(screen.getByText('已结束事件 · 37 个回到起点')).toBeTruthy();
-  const link = within(row).getByRole('link', { name: '加入特征库' });
-  const href = new URL(link.getAttribute('href')!, 'http://local');
-  expect(href.pathname).toBe('/library/cases/new');
-  expect(href.searchParams.get('symbol')).toBe('O-USDT-SWAP');
-  expect(href.searchParams.get('start')).toBe(windowStart);
-  expect(href.searchParams.get('end')).toBe(windowEnd);
-  expect(href.searchParams.get('mover')).toBe('1');
+  const cycleLink = (element: HTMLElement) => within(element).getByRole('link', { name: '查看周期' }).getAttribute('href');
+  expect(cycleLink(row)).toBe('/library?symbol=O&direction=up');
   const savedRow = screen.getByRole('row', { name: /^MEME\s*-USDT-SWAP/ });
-  expect(within(savedRow).getByText('已入库')).toBeTruthy();
-  expect(within(savedRow).queryByRole('link', { name: '加入特征库' })).toBeNull();
+  expect(cycleLink(savedRow)).toBe('/library?symbol=MEME&direction=up');
   const days = Math.ceil((Date.parse(soon) - Date.now()) / day);
   expect(within(savedRow).getByText(`${days} 天`).className).toContain('is-warn');
   const old = screen.getByRole('row', { name: /^H\s*-USDT-SWAP/ });
-  expect((within(old).getByRole('button', { name: '数据已过期' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(cycleLink(old)).toBe('/library?symbol=H&direction=up');
   const detail = screen.getByRole('region', { name: '异动详情' });
   expect(within(detail).getByRole('link', { name: '在特征分析里打开' }).getAttribute('href')).toBe(analysisURL('O-USDT-SWAP', last));
   fireEvent.click(savedRow);
-  expect(within(screen.getByRole('region', { name: '异动详情' })).getByText('已入库')).toBeTruthy();
-  expect(within(screen.getByRole('region', { name: '异动详情' })).queryByRole('link', { name: '加入特征库' })).toBeNull();
+  expect(cycleLink(screen.getByRole('region', { name: '异动详情' }))).toBe('/library?symbol=MEME&direction=up');
 });
 
 it('changes the list query from the status, day, and uncased filters', async () => {
@@ -119,7 +112,7 @@ it('opens a linked event on the 60 day window', async () => {
   expect(lastParams('/movers/summary')).toEqual({ days: 60 });
   const detail = screen.getByRole('region', { name: '异动详情' });
   expect(within(detail).getByRole('heading', { name: /MEME-USDT-SWAP/ })).toBeTruthy();
-  expect(within(detail).getByText('已入库')).toBeTruthy();
+  expect(within(detail).getByRole('link', { name: '查看周期' }).getAttribute('href')).toBe('/library?symbol=MEME&direction=up');
 });
 
 it('ignores a day count outside 7, 30, and 60 and falls back when the event is absent', async () => {
