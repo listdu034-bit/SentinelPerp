@@ -751,7 +751,7 @@ async def test_trigger_backfill_limits_queries_and_continues_after_okx_error(db)
 
 
 async def test_comparison_summary_includes_skipped_signals_outside_page(db):
-    from backend.api.routes.exchange import bot_trades
+    from backend.api.routes.exchange import read_bot_trades
 
     run_id, condition_id = await seed_run(db)
     await db.execute(
@@ -777,7 +777,7 @@ async def test_comparison_summary_includes_skipped_signals_outside_page(db):
         HOUR,
         condition_id,
     )
-    result = await bot_trades(None, db, limit=1)
+    result = await read_bot_trades(db, limit=1)
     (row,) = result["trades"]
     assert row["sig_trade_kind"] == "tp"
     assert row["sig_trade_ret"] == pytest.approx(0.099)
