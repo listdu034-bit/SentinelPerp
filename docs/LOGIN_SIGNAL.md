@@ -1,5 +1,7 @@
 # Signal Terminal 登录页（2026-11-18，代码待 CI 验证）
 
+> 以下为登录页的原交付记录。文中 CI 和部署状态对应当时的记录。
+
 按已确认的 design-login/gen.py 与 login-1440.png 实现原生表单：360px 居中
 面板、Signal token、SENTINEL/PERP 字标、字段标签、密码显示切换、错误条和
 提交中转圈。≤480px 面板距左右各 16px，内边距 24/20/20，控件高 44px；

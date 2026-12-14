@@ -1,7 +1,7 @@
 # M2 后端 API 与运行指南
 
-M2 在 M1 FastAPI 应用内提供特征计算、异步市场分析、案例库、容器管理和每小时机会排名。
-接口前缀为 `/api`，M1 的 `/api/v1` 保持可用。需设置 `API_DOCS_ENABLED=true`（默认关闭）才能访问文档。交互文档：`/docs`；完整机器可读契约：`/openapi.json`。
+FastAPI 的 M2 模块提供特征计算、异步市场分析、案例库、周期库、容器管理与机会信号。
+接口前缀为 `/api`，基础行情接口前缀为 `/api/v1`。需设置 `API_DOCS_ENABLED=true`（默认关闭）才能访问文档。交互文档：`/docs`；完整机器可读契约：`/openapi.json`。
 时间均须带时区，开始时间包含、结束时间不包含；推荐使用 UTC `Z`。
 
 ## 安装与迁移
@@ -15,7 +15,7 @@ docker compose up -d
 
 数据库镜像在 TimescaleDB 2.17.2 / PostgreSQL 15 上编译固定版本 pgvector 0.8.0。
 Python pgvector 包不包含服务器扩展，必须使用此镜像或在数据库服务器安装相同扩展。
-**已有 M1 数据卷不会自动执行初始化脚本**。升级时先备份数据库、构建镜像，
+**已有数据卷不会自动执行初始化脚本**。升级时先备份数据库、构建镜像，
 重建数据库容器以载入扩展文件，再执行迁移（不要删除数据卷）：
 
 ```bash
@@ -30,10 +30,27 @@ docker compose up -d api backend
 迁移按事务执行，可重复运行；应用不自动迁移。`market_features_1m` 保留 60 天。
 全新库不再创建旧的 `market_features_5m`、`market_features_1h`、`market_features_1d`；
 已有库需执行 `migrate_drop_feature_aggregates.sql` 才会删除它们和刷新任务。
-唯一特征聚合为截面使用的状态感知 `market_features_status_1h`，无 retention policy；
-它不是完整的长期特征归档，目前没有超过 60 天的特征归档。未来归档必须记录各
-来源的有效分钟计数，且仅对有效行计算数值。部署、验证和手动回滚见
-[特征聚合退役](FEATURE_AGGREGATES.md)。本次仅部署迁移，无代码重启。
+截面小时汇总使用 `market_features_status_1h`。永久小时归档 `feature_hourly`
+向阶段、见顶信号与周期库提供输入。旧聚合的历史迁移记录见
+[特征聚合退役](FEATURE_AGGREGATES.md)。
+
+## 阶段、见顶信号与周期特征库
+
+以下为需要 Bearer 会话的 GET 接口。
+
+| 路径 | 返回与限制 |
+| --- | --- |
+| `/api/opportunity-model/top-warnings` | 滚动红灯 `lit`、观察 `watch`、事件 `history` 与 `run`。`bar_open` 为 null，`bar_close` 为最近写入时间。状态为 `waiting`、`ok` 或 `stale`，缓存 30 秒 |
+| `/api/opportunity-model/top-watch` | 近 30 天模拟信号与评分汇总，缓存 60 秒 |
+| `/api/opportunity-model/phases` | 最新可用的小时行、`bar_open`、`run`、分钟阶段计数 `counts` 与确认阶段计数 `confirmed_counts`，缓存 60 秒 |
+| `/api/opportunity-model/phases/{symbol}` | 小时阶段历史，`days` 为 30–60、默认 60。按北京时间日期界定起点，最新行附分钟估计，未知合约返回 404，缓存 60 秒 |
+| `/api/opportunity-model/cycles` | 阶段起爆周期及筛选后的全量摘要，支持 `status=open\|closed`、`doubled`、`limit=1–1000`（默认 1000），缓存 60 秒 |
+| `/api/library/cycles` | 永久双向周期列表及画像摘要，支持 `direction`、`kind`、`status`、`limit`、`offset` |
+| `/api/library/cycles/summary` | 周期画像分段统计，支持 `direction`、`kind` |
+| `/api/library/cycles/{cycle_id}` | 周期完整画像、时间段与小时序列，未找到返回 404 |
+
+规则和字段见 [阶段](PHASES.md)、[见顶红灯](TOP_WARNING.md)、[见顶观察](TOP_WATCH.md) 和 [周期特征库](CYCLE_LIBRARY.md)。
+
 
 ## 撤销 oi_direction：部署与回退
 

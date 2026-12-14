@@ -32,7 +32,7 @@ collector优先nextFundingTime而非fundingTime，故模型与文档的“下次
 
 2026-11-07 06:47 UTC，只有3个SELECT请求，无COPY、写操作、OKX请求。SQL及原始输出在gitignored的data/source-status/。数据查询均以当前时间向前最多2小时为界；形状查询仅查元数据。
 
-1. market_features_1m：未压缩，1个chunk；当时依赖的连续聚合为market_features_5m/1h/1d，均未压缩（历史观测；现已由退役方案取代，迁移后仅保留状态感知market_features_status_1h，见FEATURE_AGGREGATES.md）。
+1. market_features_1m：未压缩，1个chunk；当时依赖的连续聚合为market_features_5m/1h/1d，均未压缩（历史观测；现已由退役方案取代，截面现使用状态感知 market_features_status_1h，永久小时归档见 [数据架构](DATA_ARCHITECTURE.md)）。
 2. 最近一小时内每5分钟取已闭合且至少6分钟前的所有合约分钟，共3179个as-of样本，OI/funding全部有候选。OI年龄p50/p90/p99/max=1.57/13.7006/14.34866/14.445秒；funding=42.734/55.031/58.26422/59.029秒。
 3. OI采用60秒（高于观测最大值约4倍），funding采用120秒（覆盖约两个正常分钟发布间隔）。这是基于本小时的保守阈值，不代表交易所永久保证。原查询5分钟/9小时回看已足以辨别STALE和MISSING，不加长、不加新查询；按原(symbol,time DESC)索引LIMIT 2。只在原成交聚合上增加sum(quantity)，输入行扫描范围不变，新增成本是同一行集的NUMERIC累加及8列写入。
 

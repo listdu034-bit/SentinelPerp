@@ -2,8 +2,7 @@
 
 采用用户指定的轻量方案：**python-jose[cryptography] 3.5.0** 签发/验证 JWT，
 **Passlib 1.7.4** 使用 PBKDF2-SHA256 哈希和校验密码。
-前端采用 **@ant-design/pro-components 2.8.10** 的 LoginForm、ProFormText、ProLayout，
-以及 **@ant-design/pro-layout 7.22.7**。传递依赖 path-to-regexp 覆盖为 8.4+ 安全修复版。
+登录页使用 Signal Terminal 原生 React 表单，受保护路由由 React Router 和认证上下文管理。
 没有新增用户数据库、注册入口或自制加密算法。
 
 ## 配置
@@ -47,7 +46,7 @@ Docker Compose 已使用 `env_file: .env`，本地从仓库根目录运行 uvico
 
 JWT 使用固定 HS256 算法并验证 issuer、audience、subject、expiry、jti。
 Redis 使用带 TTL 的有效会话表；退出、Redis 数据丢失或会话键淘汰后，相应旧 JWT 无法继续访问。
-Redis 正常重启且保留会话数据时，未过期的令牌仍然有效；重启本身不会撤销令牌。
+Compose 中 Redis 禁用 RDB 和 AOF 持久化，重启后需重新登录。
 Redis 不可用时认证失败关闭，不降级为匿名访问。每个来源登录限速 5 次/分钟（当前限速器按 API 进程计数）。
 令牌存储在当前标签页 sessionStorage；刷新后通过 `/users/me` 恢复，关闭标签页结束本地会话。
 退出必须服务端成功才清除本地会话，失败会显示重试提示。
@@ -69,14 +68,14 @@ npm run build
 参考：[FastAPI OAuth2/JWT](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/)、
 [python-jose](https://github.com/mpdavis/python-jose)、
 [Passlib](https://passlib.readthedocs.io/)、
-[ProComponents LoginForm](https://procomponents.ant.design/components/login-form/)。
+[Signal Terminal 登录页](LOGIN_SIGNAL.md)。
 
 可选真实服务测试：后端设置 `TEST_DATABASE_URL` 和 `TEST_REDIS_URL` 后运行
 `tests/test_api_integration.py`；前端还需设置 `CONSOLE_TEST_URL`、
 `CONSOLE_TEST_USERNAME` 和 `CONSOLE_TEST_PASSWORD`，再执行 `npm run test:integration`。
 这些变量必须指向隔离的测试服务。
 
-依赖审计：新增 ProLayout 传递依赖的高危公告已通过覆盖 path-to-regexp 8.4+ 修复。
+历史依赖审计：早期 ProLayout 传递依赖的高危公告已通过覆盖 path-to-regexp 8.4+ 修复。
 原有 React Router 6 仍有两项中危审计记录，修复需迁移至 7.18+；当前仍使用 v6。
 应用没有 SSR hydration，登录回跳仅接受本应用内且不含反斜杠的相对路径。
 
