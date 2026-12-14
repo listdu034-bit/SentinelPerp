@@ -2,13 +2,13 @@
 
 import json
 from dataclasses import fields
-from datetime import timedelta
-from itertools import batched, groupby
+from datetime import datetime, timedelta, timezone
+from itertools import batched, chain, groupby
 from time import perf_counter
 
 from backend.features.hourly import HOUR, floor_hour
 from backend.library.cases import MINUTE, feature_columns
-from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect
+from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
 from backend.library.cycle_profiles import BTC, ETH, profile
 
 LOCK = 420223
@@ -206,13 +206,30 @@ async def run(db, now):
             pending[row["id"]] = row
 
     new = []
+    read_start = start - BASE_HOURS * HOUR - 7 * DAY
+    complete_from = read_start + BASE_HOURS * HOUR
     for batch in batched(sorted({row["symbol"] for row in names}), 30):
-        data = await db.fetch(
-            HOURS_SQL, batch, start - BASE_HOURS * HOUR - 7 * DAY, end
-        )
-        for symbol, rows in groupby(data, key=lambda row: row["symbol"]):
+        data = await db.fetch(HOURS_SQL, batch, read_start, end)
+        for symbol, group in groupby(data, key=lambda row: row["symbol"]):
+            rows = list(group)
+            complete = complete_from
+            # A long outage can put the previous ready observation outside the
+            # warm-up. Read older history only for symbols missing a comparator.
+            if not ready_before(rows, start, complete_from):
+                older = await db.fetch(
+                    HOURS_SQL,
+                    [symbol],
+                    datetime.min.replace(tzinfo=timezone.utc),
+                    read_start,
+                )
+                rows = chain(older, rows)
+                complete = None
             for cycle in detect(
-                symbol, rows, start=start, existing=existing.get(symbol, ())
+                symbol,
+                rows,
+                start=start,
+                existing=existing.get(symbol, ()),
+                complete_from=complete,
             ):
                 prior = pending.get(cycle.id)
                 if prior is not None and prior["evaluated_at"] == cycle.evaluated_at:

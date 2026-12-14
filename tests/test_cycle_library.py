@@ -408,3 +408,31 @@ async def test_bounded_snapshot_keeps_full_live_tail_and_shared_references(db):
     await publish(db, now + HOUR)
     assert await db.fetchval("SELECT max(time) FROM library_cycle_minutes") == tail
     assert await db.fetchval("SELECT count(*) FROM library_reference_minutes") == 3
+
+    await db.execute(
+        "UPDATE feature_hourly SET high=125, close=125 WHERE hour=$1",
+        bar(32 + 6 * 24, 0)["hour"],
+    )
+    await backfill(db, now + HOUR, apply=True)
+    assert await db.fetchval("SELECT max(time) FROM library_cycle_minutes") == cap
+    assert await db.fetchval("SELECT count(*) FROM library_reference_minutes") == 3
+
+
+async def test_full_backfill_reuses_open_cycle_first_seen_by_hourly_job(db):
+    rows = [bar(i, 100) for i in range(25)]
+    rows += [bar(25, 130), bar(26, 140)]
+    rows += [bar(i, 110) for i in range(27, 80)]
+    rows += [bar(i, 135) for i in range(80, 83)]
+    await write_hours(db, SYMBOL, rows)
+    now = bar(83, 0)["hour"] + 16 * MINUTE
+    await publish(db, now)
+    prior = await db.fetchrow(
+        "SELECT id, trigger_at FROM library_cycles WHERE direction='up'"
+    )
+    assert prior["trigger_at"] == rows[80]["hour"]
+    await backfill(db, now, apply=True)
+    [replayed] = await db.fetch(
+        "SELECT id, trigger_at FROM library_cycles WHERE direction='up'"
+    )
+    assert replayed["id"] == prior["id"]
+    assert replayed["trigger_at"] == rows[25]["hour"]

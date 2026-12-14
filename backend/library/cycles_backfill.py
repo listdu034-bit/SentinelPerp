@@ -89,16 +89,33 @@ async def plan(db, end):
         for row in stored
         if "detector" in row["sources"]
     }
+    open_cycles = {
+        (row["symbol"], row["direction"]): row
+        for row in stored
+        if row["status"] == "open"
+    }
     matched = set()
     detected_up = defaultdict(list)
     plans = []
     async for cycle in history(db, end):
         record = detector_values(cycle)
         prior = exact.get((cycle.symbol, cycle.direction, cycle.trigger_at))
+        if prior is None:
+            running = open_cycles.get((cycle.symbol, cycle.direction))
+            if (
+                running is not None
+                and running["id"] not in matched
+                and (
+                    cycle.end_at is None
+                    or cycle.trigger_at <= running["trigger_at"] <= cycle.end_at
+                )
+            ):
+                prior = running
         if prior is not None:
             cycle.id = prior["id"]
             matched.add(cycle.id)
-            adopt_start(record, prior["start_at"], prior["start_price"])
+            if "legacy" in prior["sources"]:
+                adopt_start(record, prior["start_at"], prior["start_price"])
         entry = (record, cycle, [])
         plans.append(entry)
         if cycle.direction == "up":

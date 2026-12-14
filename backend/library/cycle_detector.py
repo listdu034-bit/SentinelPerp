@@ -16,6 +16,22 @@ def price(value):
     return value is not None and value > 0 and isfinite(value)
 
 
+def ready_before(rows, start, complete_from):
+    """Check whether the prefetched history contains a complete ready comparator."""
+    closes = deque()
+    for row in rows:
+        stamp = row["hour"]
+        if stamp >= start:
+            break
+        while closes and closes[0] < stamp - BASE_HOURS * HOUR:
+            closes.popleft()
+        if price(row["close"]):
+            if stamp >= complete_from and len(closes) >= BASE_MIN_CLOSES:
+                return True
+            closes.append(stamp)
+    return False
+
+
 @dataclass
 class Cycle:
     symbol: str
@@ -58,7 +74,7 @@ class Cycle:
             self.end_at = stamp
 
 
-def detect(symbol, rows, *, start=None, existing=()):
+def detect(symbol, rows, *, start=None, existing=(), complete_from=None):
     """Yield new cycles and updated open cycles in chronological event order."""
     closes, recent = deque(), deque()
     anchors = {key: deque() for key in ("low", "high")}
@@ -79,7 +95,12 @@ def detect(symbol, rows, *, start=None, existing=()):
             recent.popleft()
 
         valid = price(close)
-        base = total / len(closes) if len(closes) >= BASE_MIN_CLOSES else None
+        base = (
+            total / len(closes)
+            if len(closes) >= BASE_MIN_CLOSES
+            and (complete_from is None or stamp >= complete_from)
+            else None
+        )
         if (
             valid
             and base is not None

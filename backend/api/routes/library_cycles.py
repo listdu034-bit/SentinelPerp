@@ -80,8 +80,9 @@ async def list_cycles(
 
 
 def compare(values, key, left, right, sign):
+    comparisons = values[key]
     if left is not None and right is not None:
-        values[key].append(sign * left > sign * right)
+        comparisons.append(sign * left > sign * right)
 
 
 def summarize(rows):
