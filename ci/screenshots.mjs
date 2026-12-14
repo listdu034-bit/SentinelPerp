@@ -56,6 +56,7 @@ const botTrade = {
   pnl_usdt: null, return_pct: null, ev: 0.026, tp_rate: 0.44, skip_reason: null, error: null,
 };
 const botHistory = {
+  paused: true,
   summary: { n: 3, win_rate: 1 / 3, avg_return: -0.015, total_pnl: -45, tp: 1, sl: 1, time: 1,
     real: { n: 2, tp: 0, sl: 1, time: 1, avg_ret: -0.0195 },
     signals: { n: 3, tp: 1, sl: 1, time: 1, avg_ret: 0.02 } },

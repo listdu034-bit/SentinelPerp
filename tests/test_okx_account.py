@@ -436,6 +436,7 @@ def test_bot_http_status_update_stop_and_history(api):
     assert rejected.status_code == 409
     assert rejected.json() == {"detail": "模拟盘机器人已暂停：等待新的信号来源"}
     assert db.stored is None
+    assert client.get(f"{ROOT}/bot/trades").json()["paused"] is True
     client.app.state.settings.legacy_library_enabled = True
     changed = client.put(
         f"{ROOT}/bot",

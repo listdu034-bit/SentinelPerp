@@ -64,6 +64,7 @@ export interface OutcomeSummary {
 }
 
 export interface BotHistory {
+  paused: boolean;
   trades: BotTrade[];
   summary: {
     n: number;

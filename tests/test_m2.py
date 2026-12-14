@@ -266,7 +266,9 @@ async def test_search_filters_model_representation_container_and_threshold():
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_scheduler_job_registration_and_shutdown(legacy):
     runtime = M2Runtime(
-        Pool(Connection()), None, Settings(_env_file=None, legacy_library_enabled=legacy)
+        Pool(Connection()),
+        None,
+        Settings(_env_file=None, legacy_library_enabled=legacy),
     )
     runtime.start()
     jobs = {job.id: job for job in runtime.scheduler.get_jobs()}

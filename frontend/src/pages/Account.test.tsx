@@ -40,9 +40,8 @@ let client: QueryClient;
 beforeEach(() => {
   mock = new MockAdapter(authHttp);
   mock.onGet(EXCHANGES_ENDPOINT).reply(200, exchangeList(savedKey));
-  mock.onGet(botPath).reply(200, { paused: true, enabled: true });
   mock.onGet(`${botPath}/trades`).reply(200, {
-    trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0,
+    paused: true, trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0,
       real: emptyOutcome, signals: emptyOutcome },
   });
   mock.onGet(`${manualPath}/settings`).reply(200, {

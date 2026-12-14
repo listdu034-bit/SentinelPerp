@@ -413,9 +413,15 @@ async def stop_bot(adapter: BotConnection, db: DB):
 
 @router.get("/{exchange}/bot/trades")
 async def bot_trades(
-    adapter: BotConnection, db: DB, limit: Annotated[int, Query(ge=1, le=500)] = 100
+    adapter: BotConnection,
+    db: DB,
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ):
-    return await read_bot_trades(db, limit)
+    return {
+        **await read_bot_trades(db, limit),
+        "paused": not request.app.state.settings.legacy_library_enabled,
+    }
 
 
 BOT_SIGNAL_JOIN = """LEFT JOIN consensus_signals s

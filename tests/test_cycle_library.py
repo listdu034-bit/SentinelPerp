@@ -214,7 +214,8 @@ async def test_cycle_link_append_and_http(db):
         assert report["segments"]["pre"]["medians"]["minutes"] == 1
         case_id = uuid4()
         await db.execute(
-            "INSERT INTO library_cycle_legacy_cases (case_id, cycle_id) VALUES ($1, $2)",
+            "INSERT INTO library_cycle_legacy_cases (case_id, cycle_id) "
+            "VALUES ($1, $2)",
             case_id,
             up["id"],
         )
