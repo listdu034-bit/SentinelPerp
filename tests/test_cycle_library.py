@@ -51,6 +51,7 @@ def pump():
         ([(31, 125), (102, 124), (103, 129)], "open", 30, 102, None),
         ([(31, 125), (102, 160), (103, 130)], "open", 102, 103, None),
         ([(31, 126), (750, 135)], "abandoned", 30, 31, 750),
+        ([(31, 126), (751, 100)], "abandoned", 30, 31, 750),
     ],
 )
 def test_cycle_end_rule(tail, status, top, low, end):
@@ -155,6 +156,42 @@ async def publish(db, now):
 
 
 async def test_reconcile_dry_run_documents_and_analysis_queue(db):
+    await db.execute((SCRIPTS / "rollback_complete_cycles.sql").read_text())
+    legacy_cycle_id = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, end_at, end_reason, sources)
+           VALUES ($1,'up','multi','closed',$2,100,$3,$4,130,$5,'stale',
+                   ARRAY['detector'])
+           RETURNING id""",
+        SYMBOL,
+        START + HOUR,
+        START + 25 * HOUR,
+        START + 25 * HOUR,
+        START + 29 * HOUR,
+    )
+    await db.execute((SCRIPTS / "migrate_complete_cycles.sql").read_text())
+    assert await db.fetchval("SELECT end_reason FROM library_cycles") == "unverified"
+    case_id = uuid4()
+    await db.execute(
+        """INSERT INTO library_cases
+           (id,symbol,window_start,window_end,bottom_at,top_at,end_bottom_at,title)
+           VALUES ($1,$2,$3,$4,$3 + interval '1 hour',$4 - interval '2 hours',
+                   $4 - interval '1 hour','旧版')""",
+        case_id,
+        SYMBOL,
+        START,
+        START + 32 * HOUR,
+    )
+    await db.execute(
+        """INSERT INTO library_case_analyses
+           (id, case_id, fingerprint, prompt_version, provider, model,
+            status, input, result)
+           VALUES ($1,$2,'fixture','case-v2','deepseek','fixture','completed',
+                   '{}','{"summary":"旧版复盘"}')""",
+        uuid4(),
+        case_id,
+    )
     await write_hours(db, SYMBOL, pump() + [bar(31, 100)])
     await write_hours(db, "OPEN-USDT-SWAP", pump())
     await write_hours(db, "OLD-USDT-SWAP", pump() + [bar(31, 126), bar(750, 135)])
@@ -169,7 +206,8 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
     dry = await backfill(db, NOW)
     assert dry["counts_by_status"] == {"open": 1, "complete": 1, "abandoned": 1}
     assert dry["analysis_estimate"]["maximum_new_jobs"] == 1
-    assert await db.fetchval("SELECT count(*) FROM library_cycles") == 0
+    assert await db.fetchval("SELECT count(*) FROM library_cycles") == 1
+    assert await db.fetchval("SELECT end_reason FROM library_cycles") == "unverified"
     if path := os.getenv("CI_ARTIFACTS"):
         (Path(path) / "cycle-library-job-and-dry-run.json").write_text(
             json.dumps(dry, indent=2) + "\n"
@@ -209,11 +247,17 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db):
         data = (await client.get(url)).json()
         assert data["total"] == 1 and data["cycles"][0]["symbol"] == SYMBOL
         assert data["cycles"][0]["analysis_status"] == "completed"
+        assert data["cycles"][0]["has_legacy"] is True
+        assert (await client.get(f"{url}/by-case/{case_id}")).json() == {
+            "id": legacy_cycle_id
+        }
         assert (await client.get(url, params={"symbol": "OPEN"})).json()["total"] == 0
         cycle_id = data["cycles"][0]["id"]
         detail = (await client.get(f"{url}/{cycle_id}")).json()
         assert detail["profile"]["fall"]["long_liq_usd"] == 0
+        assert cycle_id == legacy_cycle_id
         assert detail["analysis_text"].startswith("起爆")
+        assert detail["legacy_analysis"]["summary"] == "旧版复盘"
         assert detail["hourly"][0]["hour"].startswith("2026-11-03")
         assert any(hour["open"] == 150 for hour in detail["hourly"])
         assert (await client.post(f"{url}/{cycle_id}/analysis")).status_code == 202

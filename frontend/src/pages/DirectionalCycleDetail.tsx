@@ -57,7 +57,7 @@ export default function DirectionalCycleDetail() {
   });
   const cycle = query.data;
   const busy = cycle?.analysis_status === 'pending' || cycle?.analysis_status === 'running';
-  return <main className="sg lib-page directional-cycles">
+  return <div className="sg lib-page directional-cycles">
     <Link className="cycle-back" to="/library">← 特征库</Link>
     {query.isPending ? <p role="status">读取周期…</p> : query.isError || !cycle ?
       <p role="alert">周期详情暂时无法读取。</p> : <>
@@ -81,5 +81,5 @@ export default function DirectionalCycleDetail() {
             : !busy && cycle.analysis_status !== 'failed' && <p>生成中</p>}
         </section>
       </>}
-  </main>;
+  </div>;
 }

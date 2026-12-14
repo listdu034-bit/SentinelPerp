@@ -79,6 +79,11 @@ class Cycle:
     def observe(self, row):
         stamp, close, high = row["hour"], row["close"], row["high"]
         self.evaluated_at = stamp
+        deadline = self.extreme_at + 30 * DAY
+        halfway = (self.start_price + self.extreme_price) / 2
+        if stamp > deadline and (self.low_price is None or self.low_price > halfway):
+            self.end_reason, self.end_at = "stale", deadline
+            return
         if price(high) and high > self.extreme_price:
             self.extreme_at, self.extreme_price = stamp, high
             self.low_at = self.low_price = None

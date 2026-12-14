@@ -122,6 +122,31 @@ async def test_migration_engine_unique_open_and_case_link():
         detail = await get_mover(stored["id"], conn)
         assert detail["window_end"] <= detail["window_start"] + timedelta(days=14)
         assert detail["data_expires_at"] == detail["window_start"] + timedelta(days=60)
+        assert detail["cycle_state"] is None
+        cycle_id = await conn.fetchval(
+            """INSERT INTO library_cycles
+               (symbol, direction, kind, status, start_at, start_price, trigger_at,
+                extreme_at, extreme_price, sources)
+               VALUES ($1,'up','fast','open',$2,80,$3,$4,170,ARRAY['detector'])
+               RETURNING id""",
+            SOL,
+            trigger - MINUTE,
+            trigger,
+            later,
+        )
+        assert (await get_mover(stored["id"], conn))["cycle_state"] == "rising"
+        await conn.execute(
+            "UPDATE library_cycles SET low_at=$2, low_price=100 WHERE id=$1",
+            cycle_id,
+            later + MINUTE,
+        )
+        assert (await list_movers(conn, days=30))[0]["cycle_state"] == "falling"
+        await conn.execute(
+            "UPDATE library_cycles SET status='complete', end_at=low_at WHERE id=$1",
+            cycle_id,
+        )
+        detail = await get_mover(stored["id"], conn)
+        assert (detail["cycle_id"], detail["cycle_state"]) == (cycle_id, "complete")
         summary = await mover_summary(conn, days=30)
         assert summary["count"] == 1
         try:

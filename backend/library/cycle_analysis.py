@@ -7,6 +7,20 @@ from langchain_core.prompts import ChatPromptTemplate
 
 from backend.analysis.service import json_mode_text
 
+PHASE_LABELS = {
+    "pre": "蓄势",
+    "launch": "起爆",
+    "rise": "拉升",
+    "top": "见顶",
+    "fall": "下跌",
+}
+DISPLAY_DIGITS = {
+    "price_change_pct": 1,
+    "oi_change_pct": 1,
+    "volume_per_hour": 0,
+    "long_liq_usd": 0,
+    "short_liq_usd": 0,
+}
 LOCK = 420224
 PROMPT_VERSION = "cycle-v1"
 PROMPT = ChatPromptTemplate.from_messages(
@@ -59,17 +73,16 @@ async def run_one(db, settings, provider=generate):
             phases = row["profile"]
             if isinstance(phases, str):
                 phases = json.loads(phases)
-            labels = dict(
-                zip(
-                    ("pre", "launch", "rise", "top", "fall"),
-                    ("蓄势", "起爆", "拉升", "见顶", "下跌"),
-                    strict=True,
-                )
-            )
-            payload = json.dumps(
-                {labels[key]: value for key, value in phases.items()},
-                ensure_ascii=False,
-            )
+            display = {
+                PHASE_LABELS[phase]: {
+                    metric: round(value, DISPLAY_DIGITS.get(metric, 2))
+                    if value is not None
+                    else None
+                    for metric, value in metrics.items()
+                }
+                for phase, metrics in phases.items()
+            }
+            payload = json.dumps(display, ensure_ascii=False)
             async with asyncio.timeout(settings.ai_timeout_seconds):
                 story = await provider(config, payload, settings.ai_timeout_seconds)
             if not isinstance(story, str) or not story.strip():

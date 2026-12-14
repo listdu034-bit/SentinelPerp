@@ -29,7 +29,7 @@ export default function DirectionalCycles() {
   function changePage(next: number) {
     setParams(symbol ? { symbol, page: String(next) } : { page: String(next) });
   }
-  return <main className="sg lib-page directional-cycles">
+  return <div className="sg lib-page directional-cycles">
     <header className="cycle-page-heading">
       <h1>特征库</h1>
       <input className="sg-button" type="search" aria-label="搜索币种" placeholder="搜索币种"
@@ -67,5 +67,5 @@ export default function DirectionalCycles() {
         <span>{page + 1} / {Math.max(1, Math.ceil(query.data.total / limit))}</span>
         <button className="sg-button" disabled={(page + 1) * limit >= query.data.total} onClick={() => changePage(page + 1)}>下一页</button>
       </nav>}
-  </main>;
+  </div>;
 }

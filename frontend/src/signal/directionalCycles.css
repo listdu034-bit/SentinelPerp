@@ -9,14 +9,14 @@
 .cycle-table-wrap tbody a, .cycle-back { color: var(--sg-text); font-weight: 650; }
 .cycle-gain { color: #34b798; }
 .cycle-loss { color: #ef7a78; }
-.cycle-cards { display: none; }
-.cycle-pagination { display: flex; justify-content: center; align-items: center; gap: 12px; }
+.directional-cycles .cycle-cards { display: none; }
+.directional-cycles .cycle-pagination { display: flex; justify-content: center; align-items: center; gap: 12px; }
 .cycle-document-heading dl { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-bottom: 0; }
 .cycle-document-heading dl div { display: flex; gap: 7px; }
 .cycle-document-heading dd, .cycle-chart-tooltip dd { margin: 0; }
 .cycle-panel { padding: 14px; min-width: 0; }
 .cycle-matrix { overflow-x: auto; margin-top: 10px; }
-.cycle-matrix th:first-child { position: sticky; left: 0; background: var(--sg-panel, #151b24); }
+.cycle-matrix th:first-child { position: sticky; left: 0; background: var(--sg-surface); }
 .cycle-chart-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 8px; }
 .cycle-chart-legend span { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; }
 .cycle-chart-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
@@ -24,16 +24,17 @@
 .cycle-chart-title, .cycle-chart-axis { display: flex; justify-content: space-between; gap: 8px; font-size: .75rem; }
 .cycle-chart-title { margin-top: 9px; }
 .cycle-chart-plot svg { display: block; width: 100%; touch-action: pan-y; }
-.cycle-mark { position: absolute; padding: 1px 3px; transform: translateX(-50%); white-space: nowrap; font-size: .7rem; pointer-events: none; }
+.cycle-mark, .cycle-band-label { position: absolute; padding: 1px 3px; transform: translateX(-50%); white-space: nowrap; font-size: .7rem; pointer-events: none; }
+.cycle-band-label { bottom: 3px; }
 .cycle-chart-tooltip { position: absolute; top: 36px; pointer-events: none; background: #1a2431; color: #fff; padding: 10px; border-radius: 6px; font-size: .75rem; z-index: 2; }
 .cycle-chart-tooltip dl { margin: 5px 0 0; }
 .cycle-chart-tooltip dl div { display: flex; justify-content: space-between; gap: 12px; }
 .cycle-story p { max-width: 72ch; line-height: 1.75; white-space: pre-wrap; }
 @media (max-width: 640px) {
   .cycle-table-wrap { display: none; }
-  .cycle-cards { display: grid; gap: 8px; }
-  .cycle-card { display: grid; gap: 5px; padding: 10px; color: inherit; text-decoration: none; min-width: 0; }
-  .cycle-card > span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
-  .cycle-card > span + span { font-size: .75rem; }
+  .directional-cycles .cycle-cards { display: grid; gap: 8px; }
+  .directional-cycles .cycle-card { display: grid; gap: 5px; padding: 10px; color: inherit; text-decoration: none; min-width: 0; }
+  .directional-cycles .cycle-card > span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+  .directional-cycles .cycle-card > span + span { font-size: .75rem; }
   .cycle-panel { padding: 10px; }
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type PointerEvent } from 'react';
 import { localMinute } from './data';
 import { number, phases, type CycleDetail, type Hour, type Phase } from './directionalCycles';
 
@@ -35,6 +35,15 @@ export default function CycleChart({ cycle }: { cycle: CycleDetail }) {
   const x = (time: number) => (time - start) / (end - start) * plotWidth;
   const marks = [['起涨', cycle.start_at], ['见顶', cycle.top_at], ['跌完', cycle.low_at]];
   const selected = active == null ? null : hours[active];
+  function selectHour(event: PointerEvent<SVGSVGElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const target = start + (event.clientX - rect.left) / rect.width * (end - start);
+    let nearest = 0;
+    hours.forEach(({ time }, i) => {
+      if (Math.abs(time - target) < Math.abs(hours[nearest].time - target)) nearest = i;
+    });
+    setActive(nearest);
+  }
   if (!hours.length) return <p>没有可用的小时行情。</p>;
   return <section className="sg-panel cycle-panel cycle-chart" aria-label="周期行情">
     <div className="cycle-chart-legend">
@@ -67,15 +76,7 @@ export default function CycleChart({ cycle }: { cycle: CycleDetail }) {
           <div className="cycle-chart-plot">
             <svg viewBox={`0 0 ${plotWidth} ${height}`} preserveAspectRatio="none"
               style={{ height }} role="img" aria-label={title}
-              onPointerMove={event => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                const target = start + (event.clientX - rect.left) / rect.width * (end - start);
-                let nearest = 0;
-                hours.forEach(({ time }, i) => {
-                  if (Math.abs(time - target) < Math.abs(hours[nearest].time - target)) nearest = i;
-                });
-                setActive(nearest);
-              }}>
+              onPointerMove={selectHour} onPointerDown={selectHour}>
               {(Object.keys(phases) as Phase[]).map(phase => {
                 const [lo, hi] = cycle.segments[phase].map(Date.parse);
                 return <rect key={phase} x={x(lo)} y={0} width={Math.max(0, x(hi) - x(lo))}
@@ -101,6 +102,12 @@ export default function CycleChart({ cycle }: { cycle: CycleDetail }) {
               {selected && <line className="cycle-crosshair" x1={x(selected.time)} x2={x(selected.time)}
                 y2={height} stroke="#dbe4ef" vectorEffect="non-scaling-stroke" />}
             </svg>
+            {index === 0 && (Object.keys(phases) as Phase[]).map(phase => {
+              const [lo, hi] = cycle.segments[phase].map(Date.parse);
+              const center = x((lo + hi) / 2) / 10;
+              return hi - lo >= 24 * hourMs && <span className="cycle-band-label" key={phase}
+                style={{ left: `${center}%`, color: colors[phase] }}>{phases[phase]}</span>;
+            })}
             {index === 0 && marks.map(([label, time], i) => <span className="cycle-mark" key={label}
               style={{ left: `${x(Date.parse(time)) / 10}%`, top: 6 + i * 17 }}>{label}</span>)}
           </div>
@@ -111,8 +118,12 @@ export default function CycleChart({ cycle }: { cycle: CycleDetail }) {
       {selected && <div role="tooltip" className="cycle-chart-tooltip"
         style={x(selected.time) > 500 ? { left: 10 } : { right: 10 }}>
         <strong>{localMinute(selected.row.hour)}</strong>
-        <dl>{panels.flatMap(panel => panel.traces).map(([metric, label]) =>
-          <div key={metric}><dt>{label}</dt><dd>{number(selected.row[metric], metric === 'close' ? 8 : 3)}</dd></div>)}</dl>
+        <dl>{([
+          ['open', '开盘价', cyan], ['high', '最高价', cyan], ['low', '最低价', cyan],
+          ...panels.flatMap(panel => panel.traces),
+        ] as Trace[]).map(([metric, label]) =>
+          <div key={metric}><dt>{label}</dt><dd>{number(selected.row[metric],
+            ['open', 'high', 'low', 'close'].includes(metric) ? 8 : 3)}</dd></div>)}</dl>
       </div>}
     </div>
   </section>;
