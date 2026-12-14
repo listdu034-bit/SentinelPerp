@@ -38,7 +38,7 @@ function SourceBadge({ item }: { item: LibraryCase }) {
 }
 
 function SymbolLink({ item }: { item: LibraryCase }) {
-  return <Link className="lib-symbol" to={`/library/${item.id}`} aria-label={item.symbol} title={item.symbol}><ContractName symbol={item.symbol}/></Link>;
+  return <Link className="lib-symbol" to={`/library/cases/${item.id}`} aria-label={item.symbol} title={item.symbol}><ContractName symbol={item.symbol}/></Link>;
 }
 
 function CaseName({ item, heading = false }: { item: LibraryCase; heading?: boolean }) {
@@ -149,7 +149,7 @@ export function CaseList({ cases, skippedNoFall = 0 }: { cases: LibraryCase[]; s
     {cases.length === 0 ? <section className="sg-panel lib-empty">
       <h2>还没有保存的案例</h2>
       <p>一个山寨币从底部到顶部再回落到底部的完整周期，保存后永久保留，不受 60 天数据保留影响。</p>
-      <Link className="sg-button lib-primary" to="/library/new">新建案例</Link>
+      <Link className="sg-button lib-primary" to="/library/cases/new">新建案例</Link>
     </section> : shown.length === 0 ? <p className="lib-muted">没有符合筛选的案例</p> : !phone ? <div className="lib-table sg-panel"><table aria-label="案例">
       <thead><tr>{headers.map(column => <th key={column.label} scope="col" className={column.className}>{column.label}</th>)}</tr></thead>
       <tbody>{shown.map(row => <tr key={row.item.id}>
@@ -218,7 +218,7 @@ export function LibraryList() {
       </button>
     </div>
     {consensusTab ? <ConsensusPanel data={consensus.data} pending={consensus.isPending} failed={consensus.isError} error={consensus.error}/> : <>
-      {cases.length > 0 && <div className="lib-actions"><Link className="sg-button lib-primary" to="/library/new">新建案例</Link></div>}
+      {cases.length > 0 && <div className="lib-actions"><Link className="sg-button lib-primary" to="/library/cases/new">新建案例</Link></div>}
       {query.isPending ? <p role="status">读取案例…</p> : query.isError
         ? <p role="alert">{errorMessage(query.error)}</p> : <CaseList cases={cases} skippedNoFall={query.data?.skipped_no_fall ?? 0}/>}
     </>}
@@ -339,11 +339,11 @@ export function LibraryNew() {
     })).data,
     onSuccess: item => {
       void client.invalidateQueries({ queryKey: ['library', 'cases'] });
-      navigate(`/library/${item.id}`);
+      navigate(`/library/cases/${item.id}`);
     },
   });
   return <div className="sg lib-page">
-    <div className="lib-actions"><Link to="/library">返回特征库</Link><h2>新建案例</h2></div>
+    <div className="lib-actions"><Link to="/library/cases">返回特征库</Link><h2>新建案例</h2></div>
     <fieldset className="lib-grid" disabled={save.isPending}>
       <section className="sg-panel lib-fields" aria-label="案例设置">
         <label>合约<input placeholder="如 BLUR 或 BLUR-USDT-SWAP" value={draftSymbol} onChange={event => setSymbol(event.target.value.toUpperCase())}/></label>
@@ -426,7 +426,7 @@ function Detail({ item, series, phone }: { item: LibraryCase; series: Series; ph
     mutationFn: () => m2Http.delete('/library' + path),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['library', 'cases'] });
-      navigate('/library');
+      navigate('/library/cases');
     },
   });
   const keep = useMutation({
@@ -444,7 +444,7 @@ function Detail({ item, series, phone }: { item: LibraryCase; series: Series; ph
   const summary = item.summary;
   return <>
     <header className="sg-panel lib-card">
-      <Link className="lib-back" to="/library">返回特征库</Link>
+      <Link className="lib-back" to="/library/cases">返回特征库</Link>
       <div className="lib-detail-title">
         <h2>{item.title}</h2>
         <div className="lib-actions lib-detail-actions">

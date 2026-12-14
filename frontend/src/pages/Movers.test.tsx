@@ -74,7 +74,7 @@ it('renders the desktop list, tiles, expiry, and the library link', async () => 
   expect(screen.getByText('已结束事件 · 37 个回到起点')).toBeTruthy();
   const link = within(row).getByRole('link', { name: '加入特征库' });
   const href = new URL(link.getAttribute('href')!, 'http://local');
-  expect(href.pathname).toBe('/library/new');
+  expect(href.pathname).toBe('/library/cases/new');
   expect(href.searchParams.get('symbol')).toBe('O-USDT-SWAP');
   expect(href.searchParams.get('start')).toBe(windowStart);
   expect(href.searchParams.get('end')).toBe(windowEnd);

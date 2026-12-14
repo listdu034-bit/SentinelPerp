@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from backend.api.dependencies import get_db
 from backend.library.cycle_detector import DAY
-from backend.library.cycle_profiles import METRICS, segments
+from backend.library.cycle_profiles import BTC, ETH, METRICS, segments
 
 router = APIRouter(prefix="/library/cycles")
 DB = Annotated[object, Depends(get_db)]
@@ -21,9 +21,41 @@ id, symbol, direction, kind, status, start_at, start_price, trigger_at,
 extreme_at, extreme_price, end_at, end_reason, base30, move_pct, sources,
 legacy_case_ids, linked_cycle_id, profile, minutes_missing, created_at, updated_at
 """
-FILTER = """
-WHERE ($1::text IS NULL OR direction=$1) AND ($2::text IS NULL OR kind=$2)
+Market = Literal["all", "independent", "market_wide"]
+PEERS = """
+WITH counted AS (
+    SELECT *, count(*) OVER (
+        PARTITION BY direction ORDER BY trigger_at
+        RANGE BETWEEN interval '6 hours' PRECEDING AND interval '6 hours' FOLLOWING
+    ) - 1 AS peers_6h
+    FROM library_cycles
+), classified AS (
+    SELECT *, peers_6h >= 10 AS market_wide FROM counted
+)
 """
+FILTER = """
+WHERE ($1::text IS NULL OR direction=$1)
+  AND ($2::text IS NULL OR kind=$2)
+  AND ($3::text IS NULL OR status=$3)
+  AND ($4::text = 'all' OR market_wide = ($4 = 'market_wide'))
+  AND ($5::text IS NULL OR position(upper($5) in upper(symbol)) > 0)
+"""
+
+
+def reference_price(symbol, point):
+    return f"""coalesce(
+        (SELECT price_close FROM library_reference_minutes
+         WHERE symbol='{symbol}' AND time=c.{point}),
+        (SELECT close FROM feature_hourly
+         WHERE symbol='{symbol}' AND hour=date_trunc('hour', c.{point}))
+    )"""
+
+
+REFERENCE_MOVES = ", ".join(
+    f"({reference_price(symbol, 'extreme_at')} / "
+    f"nullif({reference_price(symbol, 'start_at')}, 0) - 1) * 100 AS {name}_move_pct"
+    for name, symbol in (("btc", BTC), ("eth", ETH))
+)
 SERIES = """
 SELECT hour, close, volume_usd, oi_usd, funding_avg, funding_last,
        account_ls_last, top_position_ls_last, long_liq_usd, short_liq_usd, liq_count
@@ -46,22 +78,35 @@ async def list_cycles(
     direction: Direction | None = None,
     kind: Kind | None = None,
     status: Status | None = None,
+    market: Market = "all",
+    symbol: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     rows = await db.fetch(
-        f"SELECT {COLUMNS} FROM library_cycles {FILTER}"
-        "AND ($3::text IS NULL OR status=$3) "
-        "ORDER BY trigger_at DESC, id DESC LIMIT $4 OFFSET $5",
+        f"""{PEERS}, filtered AS (
+            SELECT {COLUMNS}, peers_6h, market_wide FROM classified {FILTER}
+        ), page AS (
+            SELECT * FROM filtered ORDER BY trigger_at DESC, id DESC LIMIT $6 OFFSET $7
+        )
+        SELECT c.*, totals.total, {REFERENCE_MOVES}
+        FROM (SELECT count(*) AS total FROM filtered) totals
+        LEFT JOIN page c ON true
+        ORDER BY c.trigger_at DESC, c.id DESC""",
         direction,
         kind,
         status,
+        market,
+        symbol,
         limit,
         offset,
     )
     cycles = []
     for row in rows:
+        if row["id"] is None:
+            continue
         cycle = dict(row)
+        cycle.pop("total")
         profile = decode(cycle.pop("profile"))
         cycle["profile_summary"] = (
             {
@@ -76,7 +121,12 @@ async def list_cycles(
         )
         cycles.append(cycle)
     cache(response)
-    return {"cycles": cycles, "limit": limit, "offset": offset}
+    return {
+        "cycles": cycles,
+        "limit": limit,
+        "offset": offset,
+        "total": rows[0]["total"],
+    }
 
 
 def compare(values, key, left, right, sign):
@@ -87,6 +137,7 @@ def compare(values, key, left, right, sign):
 
 def summarize(rows):
     metrics = defaultdict(lambda: defaultdict(list))
+    vs_pre = defaultdict(lambda: defaultdict(list))
     checks = defaultdict(lambda: defaultdict(list))
     for row in rows:
         profile = decode(row["profile"])
@@ -100,6 +151,8 @@ def summarize(rows):
                 collection = metrics[name][key]
                 if values[key] is not None:
                     collection.append(values[key])
+                if name != "pre":
+                    compare(vs_pre[name], key, values[key], profile["pre"][key], 1)
         for key in ("retail_ls_mean", "funding_bps"):
             compare(
                 checks[pivot],
@@ -144,6 +197,21 @@ def summarize(rows):
                 }
                 for key, values in checks[name].items()
             },
+            **(
+                {
+                    "vs_pre": {
+                        key: {
+                            "higher_share": sum(values) / len(values)
+                            if values
+                            else None,
+                            "n": len(values),
+                        }
+                        for key, values in vs_pre[name].items()
+                    }
+                }
+                if name != "pre"
+                else {}
+            ),
         }
         for name, measures in metrics.items()
     }
@@ -155,12 +223,18 @@ async def cycle_summary(
     response: Response,
     direction: Direction | None = None,
     kind: Kind | None = None,
+    status: Status | None = None,
+    market: Market = "all",
+    symbol: Annotated[str | None, Query(max_length=100)] = None,
 ):
     rows = await db.fetch(
-        f"SELECT direction, profile FROM library_cycles {FILTER}"
+        f"{PEERS} SELECT direction, profile FROM classified {FILTER}"
         "AND profile IS NOT NULL",
         direction,
         kind,
+        status,
+        market,
+        symbol,
     )
     cache(response)
     return {"cycles": len(rows), "segments": summarize(rows)}
@@ -169,7 +243,9 @@ async def cycle_summary(
 @router.get("/{cycle_id}")
 async def cycle_detail(cycle_id: int, db: DB, response: Response):
     row = await db.fetchrow(
-        f"SELECT {COLUMNS}, copied_through FROM library_cycles WHERE id=$1", cycle_id
+        f"""{PEERS} SELECT {COLUMNS}, copied_through, peers_6h, market_wide,
+            {REFERENCE_MOVES} FROM classified c WHERE c.id=$1""",
+        cycle_id,
     )
     if row is None:
         raise HTTPException(404, "Cycle not found")

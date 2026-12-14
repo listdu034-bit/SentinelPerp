@@ -139,7 +139,7 @@ it('keeps disabled hits in a collapsed section', async () => {
 it('says when no conditions exist', async () => {
   mount(body({ condition_count: 0, enabled_count: 0, signals: [] }));
   expect(await screen.findByText(/还没有共识条件/)).toBeTruthy();
-  expect(screen.getByRole('link', { name: /共识条件/ }).getAttribute('href')).toBe('/library?tab=consensus');
+  expect(screen.getByRole('link', { name: /共识条件/ }).getAttribute('href')).toBe('/library/cases?tab=consensus');
 });
 
 it('asks to enable conditions but still shows disabled hits', async () => {
@@ -166,7 +166,7 @@ it('steps hours with the endpoint neighbours and keeps the tab in the url', asyn
 it('opens the detail panel with chart request, clauses, rates, and case links', async () => {
   mount(body());
   const detail = await screen.findByRole('complementary', { name: /AAA-USDT-SWAP 详情/ });
-  expect(within(detail).getByRole('link', { name: 'OLD' }).getAttribute('href')).toBe('/library/case-1');
+  expect(within(detail).getByRole('link', { name: 'OLD' }).getAttribute('href')).toBe('/library/cases/case-1');
   expect(within(detail).getByText('40 次')).toBeTruthy();
   const longChart = await within(detail).findByRole('img', { name: /标准交易 48 小时/ });
   const takeProfit = within(longChart).getByText('止盈 +10%');

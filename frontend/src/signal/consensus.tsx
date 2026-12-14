@@ -318,7 +318,7 @@ function ConditionCard({ item, v6, base, pending, toggle }: {
         </p>}
       </div> : <p className="cc-hint">{filter.message}</p>)}
       {!!item.support.cases.length && <div className="cc-cases">{item.support.cases.map(row =>
-        <Link className="cc-case" key={row.id} to={`/library/${row.id}`}>{row.symbol.split('-')[0]}</Link>)}</div>}
+        <Link className="cc-case" key={row.id} to={`/library/cases/${row.id}`}>{row.symbol.split('-')[0]}</Link>)}</div>}
     </div>
     <div className="cc-stats">
       {stats?.train && stats.holdout ? <SplitStats stats={stats} train={stats.train} holdout={stats.holdout}/>

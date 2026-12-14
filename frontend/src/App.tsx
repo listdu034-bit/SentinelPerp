@@ -1,5 +1,5 @@
 import { Suspense, lazy, useState } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import { errorMessage } from "./api";
 import Login from "./pages/Login";
@@ -13,6 +13,8 @@ const Status = lazy(() => import("./pages/Status"));
 const Rankings = lazy(() => import("./pages/Rankings"));
 const Movers = lazy(() => import("./pages/Movers"));
 const Market = lazy(() => import("./pages/Market"));
+const DirectionalCycles = lazy(() => import("./pages/DirectionalCycles"));
+const DirectionalCycleDetail = lazy(() => import("./pages/DirectionalCycleDetail"));
 const LibraryList = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryList })));
 const LibraryNew = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryNew })));
 const LibraryDetail = lazy(() => import("./pages/Library").then(module => ({ default: module.LibraryDetail })));
@@ -54,9 +56,13 @@ function AuthenticatedApp() {
               />
               <Route path="/markets/:symbol" element={<Market />} />
               <Route path="/feature-analysis" element={<FeatureAnalysis />} />
-              <Route path="/library" element={<LibraryList />} />
-              <Route path="/library/new" element={<LibraryNew />} />
-              <Route path="/library/:id" element={<LibraryDetail />} />
+              <Route path="/library" element={<DirectionalCycles />} />
+              <Route path="/library/cycles/:id" element={<DirectionalCycleDetail />} />
+              <Route path="/library/cases" element={<LibraryList />} />
+              <Route path="/library/cases/new" element={<LibraryNew />} />
+              <Route path="/library/cases/:id" element={<LibraryDetail />} />
+              <Route path="/library/new" element={<LegacyCaseRedirect />} />
+              <Route path="/library/:id" element={<LegacyCaseRedirect />} />
               <Route path="/opportunities" element={<Opportunities />} />
               <Route path="/opportunity-model" element={<OpportunityModel />} />
               <Route path="/quality" element={<Quality />} />
@@ -69,4 +75,10 @@ function AuthenticatedApp() {
             </Routes>
           </Suspense>
   </Shell>;
+}
+
+export function LegacyCaseRedirect() {
+  const { id = "new" } = useParams();
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: `/library/cases/${encodeURIComponent(id)}`, search, hash }} replace />;
 }

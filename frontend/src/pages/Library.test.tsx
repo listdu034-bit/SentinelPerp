@@ -188,7 +188,7 @@ it('shows the empty-state explanation and creation link', () => {
   expect(screen.getByRole('heading', { level: 2, name: '还没有保存的案例' })).toBeTruthy();
   expect(readFileSync(resolve(__dirname, '../signal/library.css'), 'utf8')).toMatch(/\.lib-empty h2 \{ margin:0; font:600 14px\/1\.2 var\(--sg-font\); color:var\(--sg-text\); \}/);
   expect(screen.getByText(/不受 60 天数据保留影响/)).toBeTruthy();
-  expect(screen.getByRole('link', { name: '新建案例' }).getAttribute('href')).toBe('/library/new');
+  expect(screen.getByRole('link', { name: '新建案例' }).getAttribute('href')).toBe('/library/cases/new');
 });
 
 it('reuses mapped list data while the cases reference remains the same', () => {
@@ -197,7 +197,7 @@ it('reuses mapped list data while the cases reference remains the same', () => {
   const view = render(<MemoryRouter><CaseList cases={cases}/></MemoryRouter>);
   view.rerender(<MemoryRouter><CaseList cases={cases}/></MemoryRouter>);
   expect(summary).toHaveBeenCalledTimes(1);
-  expect(within(screen.getByRole('table')).getByRole('link', { name: 'BLUR-USDT-SWAP' }).getAttribute('href')).toBe('/library/case-1');
+  expect(within(screen.getByRole('table')).getByRole('link', { name: 'BLUR-USDT-SWAP' }).getAttribute('href')).toBe('/library/cases/case-1');
 });
 
 it('renders case cards instead of a table at a 390 px content width', () => {
@@ -246,7 +246,7 @@ it('reads start from the query and sends mover_event_id when the case is saved',
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/library/new?symbol=${symbol}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&mover=7`]}><LibraryNew /></MemoryRouter></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/library/cases/new?symbol=${symbol}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&mover=7`]}><LibraryNew /></MemoryRouter></QueryClientProvider>);
     expect((screen.getByLabelText('开始（UTC）') as HTMLInputElement).value).toBe('2026-11-21T00:00');
     await waitFor(() => expect((screen.getByRole('button', { name: '保存到特征库' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: '保存到特征库' }));
@@ -331,7 +331,7 @@ function renderCase(view: CaseAnalysisView = completedView(), caseItem: LibraryC
   });
   mock.onPost('/library/cases/case-1/analysis').reply(202, { status: 'pending' });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const rendered = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/case-1']}><Routes><Route path="/library/:id" element={<LibraryDetail/>}/></Routes></MemoryRouter></QueryClientProvider>);
+  const rendered = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/cases/case-1']}><Routes><Route path="/library/cases/:id" element={<LibraryDetail/>}/></Routes></MemoryRouter></QueryClientProvider>);
   return { mock, client, ...rendered };
 }
 
@@ -573,7 +573,7 @@ it('shows the judgement on a phone card', () => {
 });
 
 it('hides cases the source filter excludes', () => {
-  render(<MemoryRouter initialEntries={['/library?source=mover']}><CaseList cases={[item]}/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/library/cases?source=mover']}><CaseList cases={[item]}/></MemoryRouter>);
   expect(screen.getByText('没有符合筛选的案例')).toBeTruthy();
   expect(screen.queryByRole('heading', { name: '还没有保存的案例' })).toBeNull();
   expect(screen.getByRole('radio', { name: '异动自动 0' }).getAttribute('aria-checked')).toBe('true');
@@ -598,7 +598,7 @@ it('filters mover cases from the URL and confirms keeping or deleting one', asyn
     return <div data-testid="search">{location.search}</div>;
   }
   try {
-    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library?source=mover&review=pending']}><Routes><Route path="/library" element={<><LibraryList/><Search/></>}/></Routes></MemoryRouter></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/cases?source=mover&review=pending']}><Routes><Route path="/library/cases" element={<><LibraryList/><Search/></>}/></Routes></MemoryRouter></QueryClientProvider>);
     const table = await screen.findByRole('table', { name: '案例' });
     expect(within(table).getByText('RIVER')).toBeTruthy();
     expect(within(table).queryByText('BLUR')).toBeNull();
@@ -793,7 +793,7 @@ function mountLibrary(path: string, consensusBody: unknown, cases: LibraryCase[]
     return <div data-testid="search">{location.search}</div>;
   }
   const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path="/library" element={<><LibraryList/><Search/></>}/>
+    <Route path="/library/cases" element={<><LibraryList/><Search/></>}/>
   </Routes></MemoryRouter></QueryClientProvider>);
   return { mock, client, view };
 }
@@ -809,8 +809,8 @@ it('keeps case filters when switching tabs and hides a consensus error on the ca
     return <div data-testid="search">{location.search}</div>;
   }
   try {
-    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library?source=mover&review=pending']}><Routes>
-      <Route path="/library" element={<><LibraryList/><Search/></>}/>
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/cases?source=mover&review=pending']}><Routes>
+      <Route path="/library/cases" element={<><LibraryList/><Search/></>}/>
     </Routes></MemoryRouter></QueryClientProvider>);
     expect(await screen.findByRole('table', { name: '案例' })).toBeTruthy();
     await waitFor(() => expect(mock.history.get.some(row => String(row.url).includes('/library/consensus'))).toBe(true));
@@ -843,7 +843,7 @@ it('renders standard trade stats and verdicts', async () => {
     per_day: 8.3, tp_rate: 0.25, sl_rate: 0.45, time_rate: 0.3,
     first: { ev: -0.0025 }, second: { ev: 0.0064 },
   };
-  const { mock, client } = mountLibrary('/library?tab=consensus', {
+  const { mock, client } = mountLibrary('/library/cases?tab=consensus', {
     ...consensusReady, run: { ...consensusRun, prompt_version: 'consensus-v5' },
     conditions: [
       { ...shortCondition, verdict: '可交易', unstable: false, stats },
@@ -878,7 +878,7 @@ it('renders standard trade stats and verdicts', async () => {
 });
 
 it('renders condition cards and patches the enable switch', async () => {
-  const { mock, client } = mountLibrary('/library?tab=consensus', consensusReady);
+  const { mock, client } = mountLibrary('/library/cases?tab=consensus', consensusReady);
   mock.onPatch('/library/consensus/conditions/cc000000-0000-4000-8000-000000000001').reply(200, { ...longCondition, enabled: false });
   try {
     const pile = await screen.findByRole('article', { name: '持仓悄悄堆积' });
@@ -890,7 +890,7 @@ it('renders condition cards and patches the enable switch', async () => {
     expect(within(pile).getByText('2.7×')).toBeTruthy();
     expect(within(pile).getByText(/184 个案例中/).textContent).toContain('7');
     expect(pile.querySelector('.cc-counts')?.textContent).toBe('出现 275 次 · 157 个币 · 之后 24 小时');
-    expect(within(pile).getByRole('link', { name: 'BLUR' }).getAttribute('href')).toBe('/library/case-1');
+    expect(within(pile).getByRole('link', { name: 'BLUR' }).getAttribute('href')).toBe('/library/cases/case-1');
     expect(screen.getByText('2 个案例缺少数据')).toBeTruthy();
     expect(screen.getByText('12-08 15:40', { exact: false })).toBeTruthy();
     expect(screen.getByText(/DeepSeek consensus-v2/)).toBeTruthy();
@@ -931,7 +931,7 @@ it('marks a backtest that appeared fewer than 30 times', async () => {
     name: '样本偏少',
     stats: { n: 24, symbols: 20, up20: 0.1, down20: 0.2 },
   };
-  const { mock, client } = mountLibrary('/library?tab=consensus', {
+  const { mock, client } = mountLibrary('/library/cases?tab=consensus', {
     ...consensusReady,
     conditions: [low],
     failure: null,
@@ -958,7 +958,7 @@ it('polls a running extraction every 5 seconds and then stops', async () => {
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library?tab=consensus']}><LibraryList/></MemoryRouter></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/library/cases?tab=consensus']}><LibraryList/></MemoryRouter></QueryClientProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     expect(polls).toBe(1);
     expect((screen.getByRole('button', { name: '提取中…' }) as HTMLButtonElement).disabled).toBe(true);
@@ -977,7 +977,7 @@ it('polls a running extraction every 5 seconds and then stops', async () => {
 });
 
 it('explains an empty consensus tab and shows how many cases are still needed', async () => {
-  const { mock, client } = mountLibrary('/library?tab=consensus', idleConsensus, []);
+  const { mock, client } = mountLibrary('/library/cases?tab=consensus', idleConsensus, []);
   const message = '特征库只有 3 个案例，至少需要 10 个有数据的案例才能提取。';
   mock.onPost('/library/consensus/runs').reply(422, { error: { message } });
   try {
@@ -995,7 +995,7 @@ it('explains an empty consensus tab and shows how many cases are still needed', 
 
 it('uses the phone layout under 700px and keeps the controls at least 44px', async () => {
   fixture.width = 390;
-  const { mock, client } = mountLibrary('/library?tab=consensus', { ...consensusReady, failure: null });
+  const { mock, client } = mountLibrary('/library/cases?tab=consensus', { ...consensusReady, failure: null });
   try {
     expect(await screen.findByRole('switch', { name: '启用 持仓悄悄堆积' })).toBeTruthy();
     expect(document.querySelector('.lib-page')?.className).toContain('cc-narrow');
@@ -1011,7 +1011,7 @@ it('uses the phone layout under 700px and keeps the controls at least 44px', asy
 });
 
 it('polls after an extraction request times out and hides the transport error', async () => {
-  const { mock, client } = mountLibrary('/library?tab=consensus', idleConsensus, []);
+  const { mock, client } = mountLibrary('/library/cases?tab=consensus', idleConsensus, []);
   mock.onPost('/library/consensus/runs').timeoutOnce();
   try {
     const button = await screen.findByRole('button', { name: '开始提取' });
