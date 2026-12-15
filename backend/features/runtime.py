@@ -32,6 +32,8 @@ from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
+from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
+from backend.opportunities.cycle_watch import run as run_cycle_watch
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
@@ -90,6 +92,7 @@ class M2Runtime:
         self.liquidation_backlog = {}
         self.mover_failures = 0
         self.mover_case_attempts = {}
+        self._cycle_watch_state = {}
 
     async def instruments(self):
         async with self.catalog_lock:
@@ -129,6 +132,7 @@ class M2Runtime:
                         "hourly": HOURLY_LOCK,
                         "top_warning": TOP_WARNING_LOCK,
                         "top_watch": TOP_WATCH_LOCK,
+                        "cycle_watch": CYCLE_WATCH_LOCK,
                         "phase_hourly": PHASE_HOURLY_LOCK,
                         "cycle_library": CYCLE_LIBRARY_LOCK,
                         "opportunity_score": OPPORTUNITY_SCORE_LOCK,
@@ -771,6 +775,17 @@ class M2Runtime:
         except Exception:
             log.exception("top_watch_tick failed")
 
+    async def cycle_watch_tick(self):
+        async def write(db):
+            await run_cycle_watch(
+                db, datetime.now(timezone.utc), state=self._cycle_watch_state
+            )
+
+        try:
+            await self._job("cycle_watch", write, with_connection=True)
+        except Exception:
+            log.exception("cycle_watch_tick failed")
+
     async def phase_tick(self):
         async def write(db):
             summary = await run_phase(db, datetime.now(timezone.utc))
@@ -943,6 +958,7 @@ class M2Runtime:
                 ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
                 ("top_warning", self.top_warning_tick, 1, 45),
                 ("top_watch", self.top_watch_tick, 1, 50),
+                ("cycle_watch", self.cycle_watch_tick, 1, 52),
                 ("integrity", self.integrity_tick, 15, 10),
             ]:
                 self.scheduler.add_job(

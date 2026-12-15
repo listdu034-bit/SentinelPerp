@@ -10,6 +10,7 @@ from redis.exceptions import RedisError
 from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.features.hourly import align_hour
 from backend.library.consensus_signals import ConsensusSignalsResponse, read_signals
+from backend.opportunities.cycle_watch_read import CycleWatch, read_cycle_watch
 from backend.opportunities.phase_read import (
     Cycles,
     PhaseHistory,
@@ -270,6 +271,17 @@ async def top_watch(db: DB, redis=Depends(get_redis)):
     if cached is not None:
         return cached
     payload = await read_top_watch(db, datetime.now(timezone.utc))
+    await _ranking_put(redis, key, payload, 60)
+    return payload
+
+
+@router.get("/cycle-watch", response_model=CycleWatch)
+async def cycle_watch(db: DB, redis=Depends(get_redis)):
+    key = "api:opportunity-model:cycle-watch:v1"
+    cached = await _ranking_get(redis, key, CycleWatch)
+    if cached is not None:
+        return cached
+    payload = await read_cycle_watch(db, datetime.now(timezone.utc))
     await _ranking_put(redis, key, payload, 60)
     return payload
 
