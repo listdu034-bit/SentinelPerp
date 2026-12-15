@@ -139,7 +139,7 @@ def test_desk_http(monkeypatch):
         assert response.json()["buckets"] == []
         assert response.json()["phase_portrait"] is None
         assert cache.ttls == {
-            "api:desk:v7": 30,
+            "api:desk:v8": 30,
             "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
         }
 
@@ -147,39 +147,70 @@ def test_desk_http(monkeypatch):
 def test_star_color_priority():
     assert (
         desk.star_color_band(
-            is_squeeze=True, is_lit=True, has_top_watch_24h=True, live_phase="rally"
-        )
-        == "squeeze"
-    )
-    assert (
-        desk.star_color_band(
-            is_squeeze=False, is_lit=True, has_top_watch_24h=True, live_phase="launch"
+            is_lit=True,
+            is_pump_squeeze=True,
+            is_fall_squeeze=True,
+            has_top_watch_24h=True,
+            live_phase="rally",
         )
         == "lit"
     )
     assert (
         desk.star_color_band(
-            is_squeeze=False, is_lit=False, has_top_watch_24h=True, live_phase="rally"
+            is_lit=False,
+            is_pump_squeeze=True,
+            is_fall_squeeze=True,
+            has_top_watch_24h=True,
+            live_phase="launch",
+        )
+        == "squeeze"
+    )
+    assert (
+        desk.star_color_band(
+            is_lit=False,
+            is_pump_squeeze=False,
+            is_fall_squeeze=True,
+            has_top_watch_24h=True,
+            live_phase="rally",
+        )
+        == "squeeze_fall"
+    )
+    assert (
+        desk.star_color_band(
+            is_lit=False,
+            is_pump_squeeze=False,
+            is_fall_squeeze=False,
+            has_top_watch_24h=True,
+            live_phase="rally",
         )
         == "top_watch"
     )
     assert (
         desk.star_color_band(
-            is_squeeze=False, is_lit=False, has_top_watch_24h=False, live_phase="launch"
+            is_lit=False,
+            is_pump_squeeze=False,
+            is_fall_squeeze=False,
+            has_top_watch_24h=False,
+            live_phase="launch",
         )
         == "rally"
     )
     assert (
         desk.star_color_band(
-            is_squeeze=False, is_lit=False, has_top_watch_24h=False, live_phase="rally"
+            is_lit=False,
+            is_pump_squeeze=False,
+            is_fall_squeeze=False,
+            has_top_watch_24h=False,
+            live_phase="rally",
         )
         == "rally"
     )
     for phase in ("range", "pullback", "decline", "ended", "unknown"):
         assert (
             desk.star_color_band(
-                is_squeeze=False,
                 is_lit=False,
+                is_pump_squeeze=False,
+                is_fall_squeeze=False,
                 has_top_watch_24h=False,
                 live_phase=phase,
             )
@@ -207,6 +238,7 @@ def test_choose_default_symbol():
         id=1,
         symbol="SQA-USDT-SWAP",
         cycle_id=10,
+        kind="pump",
         on_at=NOW,
         funding_bps=-12.0,
         retail_ls=1.1,
@@ -216,35 +248,70 @@ def test_choose_default_symbol():
         id=2,
         symbol="SQB-USDT-SWAP",
         cycle_id=11,
+        kind="pump",
         on_at=NOW,
         funding_bps=-45.0,
         retail_ls=1.3,
         basis_bps=-15.0,
     )
+    sq_fall = ActiveSqueeze(
+        id=3,
+        symbol="FALL-USDT-SWAP",
+        cycle_id=12,
+        kind="fall",
+        on_at=NOW,
+        funding_bps=-60.0,
+        retail_ls=1.4,
+        basis_bps=-20.0,
+    )
     ranks = [{"symbol": "UP1-USDT-SWAP", "rank": 1}]
     stars = [desk.StarCoin(symbol="STAR-USDT-SWAP")]
     assert (
         desk.choose_default_symbol(
-            lit=[lit_item], active_squeeze=[sq_a, sq_b], ranks=ranks, stars=stars
+            lit=[lit_item],
+            pump_squeeze=[sq_a, sq_b],
+            fall_squeeze=[sq_fall],
+            ranks=ranks,
+            stars=stars,
         )
         == "LIT-USDT-SWAP"
     )
     assert (
         desk.choose_default_symbol(
-            lit=[], active_squeeze=[sq_a, sq_b], ranks=ranks, stars=stars
+            lit=[],
+            pump_squeeze=[sq_a, sq_b],
+            fall_squeeze=[sq_fall],
+            ranks=ranks,
+            stars=stars,
         )
         == "SQB-USDT-SWAP"
     )
     assert (
-        desk.choose_default_symbol(lit=[], active_squeeze=[], ranks=ranks, stars=stars)
+        desk.choose_default_symbol(
+            lit=[],
+            pump_squeeze=[],
+            fall_squeeze=[sq_fall],
+            ranks=ranks,
+            stars=stars,
+        )
+        == "FALL-USDT-SWAP"
+    )
+    assert (
+        desk.choose_default_symbol(
+            lit=[], pump_squeeze=[], fall_squeeze=[], ranks=ranks, stars=stars
+        )
         == "UP1-USDT-SWAP"
     )
     assert (
-        desk.choose_default_symbol(lit=[], active_squeeze=[], ranks=[], stars=stars)
+        desk.choose_default_symbol(
+            lit=[], pump_squeeze=[], fall_squeeze=[], ranks=[], stars=stars
+        )
         == "STAR-USDT-SWAP"
     )
     assert (
-        desk.choose_default_symbol(lit=[], active_squeeze=[], ranks=[], stars=[])
+        desk.choose_default_symbol(
+            lit=[], pump_squeeze=[], fall_squeeze=[], ranks=[], stars=[]
+        )
         is None
     )
 
@@ -552,7 +619,8 @@ async def seed_market_signals(db, cycle_id):
         INSERT INTO top_warning_live
           (symbol, state, price, low30, ls, ls_min, tp, tp_max, minute_at, updated_at)
         VALUES ($1, 'pump', 24, 9, 0.327, 0.226, 1.427, 1.5, $2, $2),
-               ($3, 'lit', 5.5, 2.0, 1.4, 0.4, 0.7, 1.5, $2, $2)
+               ($3, 'lit', 5.5, 2.0, 1.4, 0.4, 0.7, 1.5, $2, $2),
+               ('DESKFIXTURE2-USDT-SWAP', 'past_top', 10, 4, 1.5, 0.4, 0.7, 1.5, $2, $2)
         """,
         SYMBOL,
         NOW,
@@ -606,11 +674,13 @@ async def seed_market_signals(db, cycle_id):
     await db.execute(
         """
         INSERT INTO cycle_watch_squeeze
-          (cycle_id, symbol, on_at, off_at, funding_bps_on, retail_ls_on,
+          (cycle_id, kind, symbol, on_at, off_at, funding_bps_on, retail_ls_on,
            basis_bps_on, funding_bps_last, retail_ls_last, basis_bps_last, updated_at)
         VALUES
-          ($1, $2, $3, NULL, -41.0, 1.37, -10.0, -41.0, 1.37, -10.0, $4),
-          ($1 + 1000, $5, $6, $7, -25.0, 1.1, -5.0, -3.0, 1.0, -1.0, $4)
+          ($1, 'pump', $2, $3, NULL, -41.0, 1.37, -10.0, -41.0, 1.37, -10.0, $4),
+          ($1 + 1000, 'pump', $5, $6, $7, -25.0, 1.1, -5.0, -3.0, 1.0, -1.0, $4),
+          ($1 + 1001, 'fall', 'DESKFIXTURE2-USDT-SWAP', $3, NULL, -50.0, 1.4, -12.0,
+           -55.0, 1.5, -14.0, $4)
         """,
         cycle_id,
         SYMBOL,
@@ -692,6 +762,7 @@ async def test_desk_queries(monkeypatch):
         assert data.header.contracts == 290
         assert data.header.open_up_cycles >= 1
         assert data.header.squeeze_count == 1
+        assert data.header.fall_squeeze_count == 1
         assert data.header.lit_count == 1
         assert data.header.top_watch_24h_count == 1
         # Even though DB enabled=true, bot_paused=True forces bot_enabled=False.
@@ -702,16 +773,22 @@ async def test_desk_queries(monkeypatch):
         stars = {row.symbol: row for row in data.stars}
         sym_star = stars[SYMBOL]
         assert sym_star.color_band == "squeeze"
+        assert sym_star.squeeze_kind == "pump"
         assert sym_star.live_phase == "ended"
         assert sym_star.squeeze_funding_bps == pytest.approx(-41.0)
+        assert sym_star.pump_funding_bps == pytest.approx(-15.0)
         assert sym_star.change_24h == pytest.approx(1.0)
         assert sym_star.cycle_rise == pytest.approx(1.0)
+        assert sym_star.drawdown_from_high == pytest.approx(0.0)
         # cur_oi_coins = 480 / 24 = 20, start_oi_coins = 120 / 12 = 10 => 2.0x
         assert sym_star.oi_coins_multiple == pytest.approx(2.0)
         assert sym_star.vol_x == pytest.approx(3.0)
         assert sym_star.top_watch_at is not None
         assert stars[LIT_SYMBOL].color_band == "lit"
         assert stars[LIT_SYMBOL].is_lit is True
+        assert stars["DESKFIXTURE2-USDT-SWAP"].color_band == "squeeze_fall"
+        assert stars["DESKFIXTURE2-USDT-SWAP"].squeeze_kind == "fall"
+        assert stars["DESKFIXTURE2-USDT-SWAP"].is_past_top is True
         assert stars["DESKFIXTURE1-USDT-SWAP"].live_phase == "launch"
         assert stars["DESKFIXTURE1-USDT-SWAP"].color_band == "rally"
 
@@ -725,6 +802,7 @@ async def test_desk_queries(monkeypatch):
             "top_watch",
             "squeeze_on",
             "squeeze_off",
+            "fall_on",
             "rocket",
             "rocket_blocked",
             "liq_burst",
@@ -733,9 +811,9 @@ async def test_desk_queries(monkeypatch):
             (item.time for item in data.feed), reverse=True
         )
 
-        # Heat uses squeeze symbols; only [now-32m, now-3m] final rows counted (1600).
+        # Heat orders pump squeezes first then fall squeezes (deduped).
         assert data.heat_mode == "squeeze"
-        assert [row.symbol for row in data.heat] == [SYMBOL]
+        assert [row.symbol for row in data.heat] == [SYMBOL, "DESKFIXTURE2-USDT-SWAP"]
         assert len(data.heat[0].cells) == 30
         assert data.heat[0].cells[-1] == pytest.approx(1600.0)
         assert data.heat[0].total == pytest.approx(1600.0)

@@ -460,8 +460,11 @@ it('renders active squeeze_danger and rocket_fade paper observer sections', asyn
   mock.onGet('/opportunity-model/top-watch').reply(200, emptyTopWatch);
   mock.onGet('/opportunity-model/cycle-watch').reply(200, {
     active_squeeze: [{
-      id: 1, symbol: 'BICO-USDT-SWAP', cycle_id: 99, on_at: '2026-12-15T10:16:52Z',
+      id: 1, symbol: 'BICO-USDT-SWAP', cycle_id: 99, kind: 'pump', on_at: '2026-12-15T10:16:52Z',
       funding_bps: -12.4, retail_ls: 0.72, basis_bps: -18.5,
+    }, {
+      id: 2, symbol: 'EDEN-USDT-SWAP', cycle_id: 102, kind: 'fall', on_at: '2026-12-15T12:16:52Z',
+      funding_bps: -42.0, retail_ls: 1.45, basis_bps: -22.0,
     }],
     rockets: [{
       id: 10, cycle_id: 100, symbol: 'SOL-USDT-SWAP', anchor_at: '2026-12-12T10:00:00Z',
@@ -489,11 +492,12 @@ it('renders active squeeze_danger and rocket_fade paper observer sections', asyn
     },
   });
   expect(await screen.findByRole('heading', { name: '逼空中 · 禁空' })).toBeTruthy();
-  expect(screen.getByText('上涨周期中资金费平均低于 −0.05%，空头拥挤，历史上见顶后还会再冲高，不要做空。')).toBeTruthy();
+  expect(screen.getByText(/标记「空头拥挤 · 禁追空」/)).toBeTruthy();
   expect(screen.getByRole('heading', { name: '火箭回落（纸面）' })).toBeTruthy();
   expect(screen.getByText('只记录不下单，2027-02 前不做结论')).toBeTruthy();
   expect(await screen.findByText('-0.124%')).toBeTruthy();
   expect(screen.getByText('-0.185%')).toBeTruthy();
+  expect(screen.getByText('空头拥挤 · 禁追空')).toBeTruthy();
   expect(screen.getByText('已结算')).toBeTruthy();
   expect(screen.getByText('禁空')).toBeTruthy();
   expect(screen.getByText(/止损20%\/72小时 平均/)).toBeTruthy();

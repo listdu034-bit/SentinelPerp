@@ -20,8 +20,16 @@ DAY = timedelta(days=1)
 EXCLUDED_SYMBOLS = ("BTC-USDT-SWAP", "ETH-USDT-SWAP")
 HOURLY_PUBLISH_DELAY = HOUR + 13 * MINUTE
 
-# A. squeeze_danger (defensive tag)
+# A. squeeze_danger (defensive tag) — rule v2 from 2026-12-15:
+# Mutually exclusive by current phase:
+# - 'pump' (pre-registered): near high (<= 3h since running-high hour OR
+#   price >= 0.85 * running_high), avg funding over [start_at, high_hour] < -5 bps.
+# - 'fall' (descriptive, not pre-registered): past high, avg funding over
+#   (high_hour, latest_pub] with >= 1 closed hour < -5 bps.
+SQUEEZE_RULE_VERSION = "v2"
 SQUEEZE_FUNDING_BPS_THRESHOLD = -5.0
+SQUEEZE_NEAR_HIGH_HOURS = 3
+SQUEEZE_NEAR_HIGH_FRACTION = 0.85
 
 # B. rocket_fade (paper short signal)
 ROCKET_CANDIDATE_LOOKBACK = 8 * DAY
@@ -90,18 +98,19 @@ ORDER BY symbol, hour
 """
 
 ACTIVE_SQUEEZE_SQL = """
-SELECT id, cycle_id, symbol, on_at, funding_bps_last, retail_ls_last, basis_bps_last
+SELECT id, cycle_id, kind, symbol, on_at,
+       funding_bps_last, retail_ls_last, basis_bps_last
 FROM cycle_watch_squeeze
 WHERE off_at IS NULL
 """
 
 INSERT_SQUEEZE_SQL = """
 INSERT INTO cycle_watch_squeeze (
-    cycle_id, symbol, on_at, funding_bps_on, retail_ls_on, basis_bps_on,
+    cycle_id, kind, symbol, on_at, funding_bps_on, retail_ls_on, basis_bps_on,
     funding_bps_last, retail_ls_last, basis_bps_last, updated_at
 )
-VALUES ($1,$2,$3,$4,$5,$6,$4,$5,$6,$3)
-ON CONFLICT (cycle_id, on_at) DO NOTHING
+VALUES ($1,$2,$3,$4,$5,$6,$7,$5,$6,$7,$4)
+ON CONFLICT (cycle_id, kind, on_at) DO NOTHING
 """
 
 UPDATE_SQUEEZE_SQL = """
@@ -268,6 +277,62 @@ def coin_oi_change_pct(bars):
 
 def is_squeeze_danger(funding_bps):
     return finite(funding_bps) and float(funding_bps) < SQUEEZE_FUNDING_BPS_THRESHOLD
+
+
+def evaluate_squeeze_phase(hourly_bars, start_at, latest_pub):
+    """Evaluate mutually exclusive 'pump' vs 'fall' squeeze state (rule v2)."""
+    window = sorted(
+        (bar for bar in hourly_bars if start_at <= bar["hour"] <= latest_pub),
+        key=lambda row: row["hour"],
+    )
+    running_high = None
+    high_hour = None
+    for bar in window:
+        high = bar.get("high")
+        if positive(high) and (running_high is None or float(high) > running_high):
+            running_high = float(high)
+            high_hour = bar["hour"]
+    if running_high is None or high_hour is None:
+        return {
+            "near_high": True,
+            "active_kind": None,
+            "pump_funding_bps": None,
+            "fall_funding_bps": None,
+            "retail_ls": None,
+            "basis_bps": None,
+            "high_hour": None,
+            "running_high": None,
+        }
+    cur_price = latest_finite(window, "close")
+    near_by_time = (latest_pub - high_hour) <= SQUEEZE_NEAR_HIGH_HOURS * HOUR
+    near_by_price = (
+        positive(cur_price)
+        and float(cur_price) >= SQUEEZE_NEAR_HIGH_FRACTION * running_high
+    )
+    near_high = near_by_time or near_by_price
+    pump_bars = [bar for bar in window if bar["hour"] <= high_hour]
+    fall_bars = [bar for bar in window if bar["hour"] > high_hour]
+    pump_funding_bps = weighted_funding_bps(pump_bars)
+    fall_funding_bps = weighted_funding_bps(fall_bars) if fall_bars else None
+    metric_bars = pump_bars if near_high else (fall_bars or window)
+    retail_ls = latest_finite(metric_bars, "account_ls_last")
+    basis_bps = latest_finite(metric_bars, "basis_avg")
+    if near_high:
+        active_kind = "pump" if is_squeeze_danger(pump_funding_bps) else None
+    elif fall_bars and is_squeeze_danger(fall_funding_bps):
+        active_kind = "fall"
+    else:
+        active_kind = None
+    return {
+        "near_high": near_high,
+        "active_kind": active_kind,
+        "pump_funding_bps": pump_funding_bps,
+        "fall_funding_bps": fall_funding_bps,
+        "retail_ls": retail_ls,
+        "basis_bps": basis_bps,
+        "high_hour": high_hour,
+        "running_high": running_high,
+    }
 
 
 def find_primary_anchor(hourly_bars, start_at, trigger_at, *, max_close=None):
@@ -610,10 +675,10 @@ async def _scan_hourly(db, now, latest_pub):
         ROCKET_CANDIDATES_SQL, excluded, now - ROCKET_CANDIDATE_LOOKBACK
     )
     active_rows = await db.fetch(ACTIVE_SQUEEZE_SQL)
-    active_by_cycle = {row["cycle_id"]: row for row in active_rows}
+    active_by_key = {(row["cycle_id"], row["kind"]): row for row in active_rows}
     open_ids = {row["id"] for row in open_cycles}
 
-    for cycle_id, active in active_by_cycle.items():
+    for (cycle_id, _kind), active in active_by_key.items():
         if cycle_id not in open_ids:
             await db.execute(CLOSE_SQUEEZE_SQL, active["id"], now, None, None, None)
 
@@ -629,44 +694,49 @@ async def _scan_hourly(db, now, latest_pub):
             bars_by_symbol[row["symbol"]].append(row)
 
     for cycle in open_cycles:
-        window = [
-            bar
-            for bar in bars_by_symbol.get(cycle["symbol"], ())
-            if cycle["start_at"] <= bar["hour"] <= latest_pub
-        ]
-        funding_bps = weighted_funding_bps(window)
-        retail_ls = latest_finite(window, "account_ls_last")
-        basis_bps = latest_finite(window, "basis_avg")
-        active = active_by_cycle.get(cycle["id"])
-        if is_squeeze_danger(funding_bps):
-            if active is None:
+        result = evaluate_squeeze_phase(
+            bars_by_symbol.get(cycle["symbol"], ()), cycle["start_at"], latest_pub
+        )
+        active_kind = result["active_kind"]
+        retail_ls = result["retail_ls"]
+        basis_bps = result["basis_bps"]
+        funding_by_kind = {
+            "pump": result["pump_funding_bps"],
+            "fall": result["fall_funding_bps"],
+        }
+        for kind in ("pump", "fall"):
+            active = active_by_key.get((cycle["id"], kind))
+            funding_bps = funding_by_kind[kind]
+            if active_kind == kind and funding_bps is not None:
+                if active is None:
+                    await db.execute(
+                        INSERT_SQUEEZE_SQL,
+                        cycle["id"],
+                        kind,
+                        cycle["symbol"],
+                        now,
+                        funding_bps,
+                        retail_ls,
+                        basis_bps,
+                    )
+                else:
+                    await db.execute(
+                        UPDATE_SQUEEZE_SQL,
+                        active["id"],
+                        funding_bps,
+                        retail_ls,
+                        basis_bps,
+                        now,
+                    )
+            elif active is not None:
                 await db.execute(
-                    INSERT_SQUEEZE_SQL,
-                    cycle["id"],
-                    cycle["symbol"],
-                    now,
-                    funding_bps,
-                    retail_ls,
-                    basis_bps,
-                )
-            else:
-                await db.execute(
-                    UPDATE_SQUEEZE_SQL,
+                    CLOSE_SQUEEZE_SQL,
                     active["id"],
+                    now,
                     funding_bps,
                     retail_ls,
                     basis_bps,
-                    now,
                 )
-        elif active is not None:
-            await db.execute(
-                CLOSE_SQUEEZE_SQL,
-                active["id"],
-                now,
-                funding_bps,
-                retail_ls,
-                basis_bps,
-            )
 
     max_close = latest_pub + HOUR
     for cycle in candidates:

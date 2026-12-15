@@ -11,10 +11,12 @@ from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.api.pipeline import pipeline_status
 from backend.api.schemas import PipelineStatusResponse
 from backend.features.hourly import floor_hour
-from backend.opportunities.cycle_watch_read import read_cycle_watch
+from backend.opportunities.cycle_watch import latest_published_hour
+from backend.opportunities.cycle_watch_read import SqueezeKind, read_cycle_watch
 from backend.opportunities.phase_live import LivePhase
 from backend.opportunities.phase_read import latest_phases
 from backend.opportunities.ranking import read_latest_up
+from backend.opportunities.top_warning_live import FRESHNESS as WARNING_FRESHNESS
 from backend.opportunities.top_warning_read import Lit, read_top_warnings
 from backend.opportunities.top_watch_read import read_top_watch
 
@@ -22,13 +24,15 @@ router = APIRouter(prefix="/desk")
 Bar = Literal["1H", "4H", "1D"]
 STEPS = {"1H": timedelta(hours=1), "4H": timedelta(hours=4), "1D": timedelta(days=1)}
 BAR_BUCKETS = {"1H": 36, "4H": 36, "1D": 36}
-StarColor = Literal["squeeze", "lit", "top_watch", "rally", "other"]
+StarColor = Literal["lit", "squeeze", "squeeze_fall", "top_watch", "rally", "other"]
 FeedKind = Literal[
     "lit",
     "cleared",
     "top_watch",
     "squeeze_on",
     "squeeze_off",
+    "fall_on",
+    "fall_off",
     "rocket",
     "rocket_blocked",
     "liq_burst",
@@ -87,7 +91,9 @@ OPEN_CYCLES_SQL = """
 SELECT c.id, c.symbol, c.start_at, c.start_price, c.trigger_at, c.top_at,
        c.top_price, c.rise_pct,
        CASE WHEN fh.close > 0 AND fh.oi_usd IS NOT NULL
-            THEN fh.oi_usd / fh.close END AS start_oi_coins
+            THEN fh.oi_usd / fh.close END AS start_oi_coins,
+       fstats.pump_funding_bps,
+       fstats.fall_funding_bps
 FROM library_cycles c
 LEFT JOIN LATERAL (
     SELECT close, oi_usd FROM feature_hourly
@@ -98,11 +104,39 @@ LEFT JOIN LATERAL (
     ORDER BY hour ASC
     LIMIT 1
 ) fh ON true
+LEFT JOIN LATERAL (
+    SELECT
+        sum(funding_avg * 10000.0 * funding_minutes)
+            FILTER (WHERE hour <= c.top_at AND funding_avg IS NOT NULL
+                    AND funding_minutes > 0)
+        / nullif(
+            sum(funding_minutes)
+                FILTER (WHERE hour <= c.top_at AND funding_avg IS NOT NULL
+                        AND funding_minutes > 0), 0
+        ) AS pump_funding_bps,
+        sum(funding_avg * 10000.0 * funding_minutes)
+            FILTER (WHERE hour > c.top_at AND funding_avg IS NOT NULL
+                    AND funding_minutes > 0)
+        / nullif(
+            sum(funding_minutes)
+                FILTER (WHERE hour > c.top_at AND funding_avg IS NOT NULL
+                        AND funding_minutes > 0), 0
+        ) AS fall_funding_bps
+    FROM feature_hourly
+    WHERE symbol = c.symbol
+      AND hour >= greatest(c.start_at, $1::timestamptz - interval '30 days')
+      AND hour <= $1::timestamptz
+) fstats ON true
 WHERE c.status = 'open' AND c.direction = 'up'
 """
 
+PAST_TOP_SQL = """
+SELECT symbol FROM top_warning_live
+WHERE updated_at >= $1 AND minute_at >= $1 AND state = 'past_top'
+"""
+
 SQUEEZE_EVENTS_SQL = """
-SELECT id, symbol, cycle_id, on_at, off_at,
+SELECT id, symbol, cycle_id, kind, on_at, off_at,
        funding_bps_on, retail_ls_on, basis_bps_on,
        funding_bps_last, retail_ls_last, basis_bps_last
 FROM cycle_watch_squeeze
@@ -238,6 +272,7 @@ class Header(BaseModel):
     latest_final_minute: datetime | None
     open_up_cycles: int
     squeeze_count: int
+    fall_squeeze_count: int = 0
     lit_count: int
     top_watch_24h_count: int
     bot_enabled: bool
@@ -254,15 +289,20 @@ class StarCoin(BaseModel):
     price: float | None = None
     change_24h: float | None = None
     cycle_rise: float | None = None
+    drawdown_from_high: float | None = None
     oi_coins_multiple: float | None = None
     ls: float | None = None
     tp: float | None = None
     funding: float | None = None
     oi: float | None = None
     oi_coins: float | None = None
+    squeeze_kind: SqueezeKind | None = None
     squeeze_funding_bps: float | None = None
+    pump_funding_bps: float | None = None
+    fall_funding_bps: float | None = None
     top_watch_at: datetime | None = None
     is_lit: bool = False
+    is_past_top: bool = False
     has_open_cycle: bool = False
 
 
@@ -380,13 +420,20 @@ def _fmt_usd(amount: float) -> str:
 
 
 def star_color_band(
-    *, is_squeeze: bool, is_lit: bool, has_top_watch_24h: bool, live_phase: str
+    *,
+    is_lit: bool,
+    is_pump_squeeze: bool = False,
+    is_fall_squeeze: bool = False,
+    has_top_watch_24h: bool,
+    live_phase: str,
 ) -> StarColor:
-    """Resolve dot colour priority: squeeze > lit > top_watch > rally > other."""
-    if is_squeeze:
-        return "squeeze"
+    """Resolve dot priority: lit > pump > fall > top_watch > rally > other."""
     if is_lit:
         return "lit"
+    if is_pump_squeeze:
+        return "squeeze"
+    if is_fall_squeeze:
+        return "squeeze_fall"
     if has_top_watch_24h:
         return "top_watch"
     if live_phase in ("launch", "rally"):
@@ -397,15 +444,19 @@ def star_color_band(
 def choose_default_symbol(
     *,
     lit: list[Lit],
-    active_squeeze,
+    pump_squeeze,
+    fall_squeeze=(),
     ranks: list,
     stars: list[StarCoin],
 ) -> str | None:
-    """Default selection: first lit coin, else strongest squeeze, else top up coin."""
+    """Default selection: lit > strongest pump > strongest fall > top up > star."""
     if lit:
         return lit[0].symbol
-    if active_squeeze:
-        strongest = min(active_squeeze, key=lambda row: (row.funding_bps, -row.id))
+    if pump_squeeze:
+        strongest = min(pump_squeeze, key=lambda row: (row.funding_bps, -row.id))
+        return strongest.symbol
+    if fall_squeeze:
+        strongest = min(fall_squeeze, key=lambda row: (row.funding_bps, -row.id))
         return strongest.symbol
     if ranks:
         return ranks[0]["symbol"]
@@ -430,8 +481,10 @@ def _build_coin(
     phases: dict,
     hourly_ctx: dict[str, tuple[float | None, float | None]],
     open_cycles: dict[str, dict],
-    squeeze_by_sym: dict,
+    pump_squeeze_by_sym: dict,
+    fall_squeeze_by_sym: dict,
     lit_by_sym: dict[str, Lit],
+    past_top_syms: set[str],
     top_watch_latest_48h: dict[str, datetime],
     top_watch_24h_syms: set[str],
     rank_by_sym: dict[str, int],
@@ -472,23 +525,45 @@ def _build_coin(
 
     cycle = open_cycles.get(symbol)
     cycle_rise = None
+    drawdown_from_high = None
     oi_coins_multiple = None
+    pump_funding_bps = None
+    fall_funding_bps = None
     if cycle is not None:
         start_price = _finite(cycle["start_price"])
         if price is not None and start_price and start_price > 0:
             cycle_rise = price / start_price - 1.0
         elif cycle["rise_pct"] is not None:
             cycle_rise = _finite(cycle["rise_pct"] / 100.0)
+        top_price = _finite(cycle.get("top_price"))
+        if price is not None and top_price and top_price > 0:
+            drawdown_from_high = min(0.0, price / top_price - 1.0)
         start_oi = _finite(cycle["start_oi_coins"])
         if oi_coins is not None and start_oi and start_oi > 0:
             oi_coins_multiple = oi_coins / start_oi
+        pump_funding_bps = _finite(cycle.get("pump_funding_bps"))
+        fall_funding_bps = _finite(cycle.get("fall_funding_bps"))
 
-    squeeze = squeeze_by_sym.get(symbol)
-    is_squeeze = squeeze is not None
+    pump_sq = pump_squeeze_by_sym.get(symbol)
+    fall_sq = fall_squeeze_by_sym.get(symbol)
+    squeeze_kind: SqueezeKind | None = None
+    squeeze_funding_bps = None
+    if pump_sq is not None:
+        squeeze_kind = "pump"
+        squeeze_funding_bps = _finite(pump_sq.funding_bps)
+        if pump_funding_bps is None:
+            pump_funding_bps = squeeze_funding_bps
+    elif fall_sq is not None:
+        squeeze_kind = "fall"
+        squeeze_funding_bps = _finite(fall_sq.funding_bps)
+        if fall_funding_bps is None:
+            fall_funding_bps = squeeze_funding_bps
+
     is_lit = lit_row is not None
     color = star_color_band(
-        is_squeeze=is_squeeze,
         is_lit=is_lit,
+        is_pump_squeeze=pump_sq is not None,
+        is_fall_squeeze=fall_sq is not None,
         has_top_watch_24h=symbol in top_watch_24h_syms,
         live_phase=live_phase,
     )
@@ -501,15 +576,20 @@ def _build_coin(
         price=price,
         change_24h=change_24h,
         cycle_rise=cycle_rise,
+        drawdown_from_high=drawdown_from_high,
         oi_coins_multiple=oi_coins_multiple,
         ls=ls,
         tp=tp,
         funding=funding,
         oi=oi,
         oi_coins=oi_coins,
-        squeeze_funding_bps=_finite(squeeze.funding_bps) if squeeze else None,
+        squeeze_kind=squeeze_kind,
+        squeeze_funding_bps=squeeze_funding_bps,
+        pump_funding_bps=pump_funding_bps,
+        fall_funding_bps=fall_funding_bps,
         top_watch_at=top_watch_latest_48h.get(symbol),
         is_lit=is_lit,
+        is_past_top=(not is_lit) and (symbol in past_top_syms),
         has_open_cycle=cycle is not None,
     )
 
@@ -579,12 +659,15 @@ def _build_feed(
 
     for row in squeeze_events:
         sym = row["symbol"]
+        sq_kind = row.get("kind") or "pump"
+        is_fall = sq_kind == "fall"
         on_at = row["on_at"]
         off_at = row["off_at"]
         if on_at is not None and on_at >= since_7d:
             bps = row["funding_bps_last"] if off_at is None else row["funding_bps_on"]
             retail = row["retail_ls_last"] if off_at is None else row["retail_ls_on"]
-            parts = [f"资金费 {_fmt_bps_pct(bps)}"]
+            prefix = "高点后资金费" if is_fall else "资金费"
+            parts = [f"{prefix} {_fmt_bps_pct(bps)}"]
             if retail is not None:
                 parts.append(f"散户 {retail:.2f}")
             items.append(
@@ -592,19 +675,20 @@ def _build_feed(
                     id=f"sq-on:{row['id']}",
                     time=on_at,
                     symbol=sym,
-                    kind="squeeze_on",
+                    kind="fall_on" if is_fall else "squeeze_on",
                     fact=" · ".join(parts),
                 )
             )
         if off_at is not None and off_at >= since_7d:
             bps = row["funding_bps_last"]
+            prefix = "高点后资金费" if is_fall else "资金费"
             items.append(
                 FeedItem(
                     id=f"sq-off:{row['id']}",
                     time=off_at,
                     symbol=sym,
-                    kind="squeeze_off",
-                    fact=f"解除 · 资金费 {_fmt_bps_pct(bps)}",
+                    kind="fall_off" if is_fall else "squeeze_off",
+                    fact=f"解除 · {prefix} {_fmt_bps_pct(bps)}",
                 )
             )
 
@@ -699,6 +783,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
 
     since_7d = now - timedelta(days=7)
     end_hour = floor_hour(now)
+    latest_pub = latest_published_hour(now)
     heat_end = (now - timedelta(minutes=3)).replace(second=0, microsecond=0)
     heat_start = heat_end - timedelta(minutes=29)
     burst_start = now - timedelta(minutes=63)
@@ -713,15 +798,23 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         hourly_rows = await db.fetch(
             HOURLY_CONTEXT_SQL, end_hour - timedelta(days=7), end_hour, timeout=4
         )
-        open_cycle_rows = await db.fetch(OPEN_CYCLES_SQL, timeout=4)
+        open_cycle_rows = await db.fetch(OPEN_CYCLES_SQL, latest_pub, timeout=4)
+        past_top_rows = await db.fetch(PAST_TOP_SQL, now - WARNING_FRESHNESS, timeout=4)
         squeeze_events = await db.fetch(SQUEEZE_EVENTS_SQL, since_7d, timeout=4)
         warning_events = await db.fetch(WARNING_EVENTS_SQL, since_7d, timeout=4)
         enabled = await db.fetchval(BOT_ENABLED_SQL, timeout=4)
 
-        sorted_squeeze = sorted(
-            cycle_watch.active_squeeze, key=lambda row: (row.funding_bps, -row.id)
+        pump_squeeze = sorted(
+            (row for row in cycle_watch.active_squeeze if row.kind == "pump"),
+            key=lambda row: (row.funding_bps, -row.id),
         )
-        squeeze_syms = [row.symbol for row in sorted_squeeze]
+        fall_squeeze = sorted(
+            (row for row in cycle_watch.active_squeeze if row.kind == "fall"),
+            key=lambda row: (row.funding_bps, -row.id),
+        )
+        squeeze_syms = list(
+            dict.fromkeys(row.symbol for row in (*pump_squeeze, *fall_squeeze))
+        )
         if squeeze_syms:
             heat_mode: Literal["squeeze", "top_liq"] = "squeeze"
             heat_syms = squeeze_syms[:16]
@@ -744,7 +837,9 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         for row in hourly_rows
     }
     open_cycles = {row["symbol"]: dict(row) for row in open_cycle_rows}
-    squeeze_by_sym = {row.symbol: row for row in sorted_squeeze}
+    past_top_syms = {row["symbol"] for row in past_top_rows}
+    pump_squeeze_by_sym = {row.symbol: row for row in pump_squeeze}
+    fall_squeeze_by_sym = {row.symbol: row for row in fall_squeeze}
     lit_by_sym = {row.symbol: row for row in warnings.lit}
     rank_by_sym = {row["symbol"]: int(row["rank"]) for row in ranks}
 
@@ -765,8 +860,10 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         phases=phases,
         hourly_ctx=hourly_ctx,
         open_cycles=open_cycles,
-        squeeze_by_sym=squeeze_by_sym,
+        pump_squeeze_by_sym=pump_squeeze_by_sym,
+        fall_squeeze_by_sym=fall_squeeze_by_sym,
         lit_by_sym=lit_by_sym,
+        past_top_syms=past_top_syms,
         top_watch_latest_48h=top_watch_latest_48h,
         top_watch_24h_syms=top_watch_24h_syms,
         rank_by_sym=rank_by_sym,
@@ -785,14 +882,16 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
     extra_syms = (
         {item.symbol for item in feed}
         | {row.symbol for row in heat}
-        | set(squeeze_by_sym)
+        | set(pump_squeeze_by_sym)
+        | set(fall_squeeze_by_sym)
         | set(lit_by_sym)
     ) - set(stats)
     extra_coins = {sym: _build_coin(sym, **coin_kwargs) for sym in sorted(extra_syms)}
 
     default_symbol = choose_default_symbol(
         lit=warnings.lit,
-        active_squeeze=sorted_squeeze,
+        pump_squeeze=pump_squeeze,
+        fall_squeeze=fall_squeeze,
         ranks=ranks,
         stars=stars,
     )
@@ -804,7 +903,8 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
             contracts=len(stats),
             latest_final_minute=pipeline.latest_final_minute,
             open_up_cycles=len(open_cycles),
-            squeeze_count=len(sorted_squeeze),
+            squeeze_count=len(pump_squeeze),
+            fall_squeeze_count=len(fall_squeeze),
             lit_count=len(warnings.lit),
             top_watch_24h_count=top_watch_24h_count,
             bot_enabled=bool(enabled) and not bot_paused,
@@ -921,7 +1021,7 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 @router.get("", response_model=DeskResponse)
 async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
-    key = "api:desk:v7"
+    key = "api:desk:v8"
     cached = await redis.get(key)
     if cached:
         return DeskResponse.model_validate_json(cached)

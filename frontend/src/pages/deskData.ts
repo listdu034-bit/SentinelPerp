@@ -1,13 +1,16 @@
 import type { LivePhaseKey } from '../signal/phase';
 import type { PipelineStatus } from '../signal/pipeline';
 
-export type StarColor = 'squeeze' | 'lit' | 'top_watch' | 'rally' | 'other';
+export type SqueezeKind = 'pump' | 'fall';
+export type StarColor = 'lit' | 'squeeze' | 'squeeze_fall' | 'top_watch' | 'rally' | 'other';
 export type FeedKind =
   | 'lit'
   | 'cleared'
   | 'top_watch'
   | 'squeeze_on'
   | 'squeeze_off'
+  | 'fall_on'
+  | 'fall_off'
   | 'rocket'
   | 'rocket_blocked'
   | 'liq_burst';
@@ -18,6 +21,7 @@ export interface DeskHeaderData {
   latest_final_minute: string | null;
   open_up_cycles: number;
   squeeze_count: number;
+  fall_squeeze_count?: number;
   lit_count: number;
   top_watch_24h_count: number;
   bot_enabled: boolean;
@@ -34,15 +38,20 @@ export interface StarCoin {
   price: number | null;
   change_24h: number | null;
   cycle_rise: number | null;
+  drawdown_from_high?: number | null;
   oi_coins_multiple: number | null;
   ls: number | null;
   tp: number | null;
   funding: number | null;
   oi: number | null;
   oi_coins: number | null;
+  squeeze_kind?: SqueezeKind | null;
   squeeze_funding_bps: number | null;
+  pump_funding_bps?: number | null;
+  fall_funding_bps?: number | null;
   top_watch_at: string | null;
   is_lit: boolean;
+  is_past_top?: boolean;
   has_open_cycle: boolean;
 }
 
@@ -138,16 +147,18 @@ export interface ChartData {
 }
 
 export const starColorHex: Record<StarColor, string> = {
-  squeeze: '#FF3B6B',
   lit: '#FFB020',
+  squeeze: '#FF3B6B',
+  squeeze_fall: '#FF8A3D',
   top_watch: '#FFD23F',
   rally: '#39FF88',
   other: '#2EE6D6',
 };
 
 export const starColorLabel: Record<StarColor, string> = {
-  squeeze: '逼空中',
   lit: '红灯亮',
+  squeeze: '逼空中',
+  squeeze_fall: '空头拥挤',
   top_watch: '见顶观察',
   rally: '拉升中',
   other: '其他合约',
@@ -177,6 +188,8 @@ export const feedKindMeta: Record<FeedKind, { label: string; color: string }> = 
   top_watch: { label: '见顶观察', color: '#FFD23F' },
   squeeze_on: { label: '逼空中', color: '#FF3B6B' },
   squeeze_off: { label: '逼空解', color: '#6E8399' },
+  fall_on: { label: '空头拥挤', color: '#FFB020' },
+  fall_off: { label: '拥挤解', color: '#6E8399' },
   rocket: { label: '火箭回落', color: '#39FF88' },
   rocket_blocked: { label: '已拦截·逼空中', color: '#FF3B6B' },
   liq_burst: { label: '爆仓', color: '#2EE6D6' },
@@ -309,11 +322,12 @@ export interface StarLayoutPoint {
 }
 
 const bandPriority: Record<StarColor, number> = {
-  squeeze: 0,
-  lit: 1,
-  top_watch: 2,
-  rally: 3,
-  other: 4,
+  lit: 0,
+  squeeze: 1,
+  squeeze_fall: 2,
+  top_watch: 3,
+  rally: 4,
+  other: 5,
 };
 
 export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {

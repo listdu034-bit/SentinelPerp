@@ -81,6 +81,7 @@ interface ActiveSqueeze {
   id: number;
   symbol: string;
   cycle_id: number;
+  kind?: 'pump' | 'fall';
   on_at: string;
   funding_bps: number;
   retail_ls: number | null;
@@ -247,6 +248,12 @@ function rocketStatusLabel(row: RocketSignal) {
   return <><span className="sg-tag sg-tag-warning">禁空</span> {base}</>;
 }
 
+function squeezeKindChip(kind: 'pump' | 'fall' = 'pump') {
+  return kind === 'fall'
+    ? <span className="sg-tag">空头拥挤 · 禁追空</span>
+    : <span className="sg-tag sg-tag-warning">逼空中 · 禁空</span>;
+}
+
 function CycleWatch({ phone }: { phone: boolean }) {
   const query = useQuery({
     queryKey: ['cycle-watch'],
@@ -257,16 +264,16 @@ function CycleWatch({ phone }: { phone: boolean }) {
   return <>
     <section aria-labelledby="squeeze-danger-title">
       <h2 id="squeeze-danger-title">逼空中 · 禁空</h2>
-      <p className="op-muted">上涨周期中资金费平均低于 −0.05%，空头拥挤，历史上见顶后还会再冲高，不要做空。</p>
+      <p className="op-muted">高点附近拉升期资金费平均低于 −0.05% 标记「逼空中 · 禁空」；过顶回落后高点后资金费平均低于 −0.05% 标记「空头拥挤 · 禁追空」（描述性标签，谨慎追空）。</p>
       {query.isPending && <p className="sg-panel op-loading" role="status">读取逼空观察…</p>}
       {query.isError && <div className="sg-panel op-error" role="alert">
         <p>逼空观察数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
       </div>}
       {data && (data.active_squeeze.length ? <Rows phone={phone} dateHeading="开始时间"
-        headings={['资金费', '散户多空比', '基差']}
+        headings={['阶段', '资金费', '散户多空比', '基差']}
         rows={data.active_squeeze.map(row => ({
           key: String(row.id), symbol: row.symbol, at: row.on_at,
-          cells: [bpsPct(row.funding_bps), ratio(row.retail_ls), bpsPct(row.basis_bps)],
+          cells: [squeezeKindChip(row.kind), bpsPct(row.funding_bps), ratio(row.retail_ls), bpsPct(row.basis_bps)],
         }))} /> : <p className="sg-panel op-empty">当前没有逼空中合约</p>)}
     </section>
     <section aria-labelledby="rocket-fade-title">

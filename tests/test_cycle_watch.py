@@ -342,6 +342,8 @@ async def db():
         await conn.execute((SCRIPTS / "migrate_complete_cycles.sql").read_text())
         for _ in range(2):
             await conn.execute((SCRIPTS / "migrate_cycle_watch.sql").read_text())
+        for _ in range(2):
+            await conn.execute((SCRIPTS / "migrate_cycle_watch_kind.sql").read_text())
         yield conn
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
@@ -420,17 +422,17 @@ async def test_squeeze_on_off_re_on_idempotent_and_cycle_end_closes(db):
     assert rows[0]["cycle_id"] == alt_id and rows[0]["off_at"] is None
     assert rows[0]["funding_bps_on"] == pytest.approx(-8.0)
 
-    # Funding turns strongly positive at hour 1 -> weighted average > -5 -> turns off.
+    # Funding turns strongly positive on a new high at hour 1 -> pump avg > -5 -> off.
     await _insert_hourly(
         db,
         "ALT-USDT-SWAP",
-        [_hbar(base, 1, 145, 135, funding_avg=0.0010, account_ls_last=0.9)],
+        [_hbar(base, 1, 155, 150, funding_avg=0.0010, account_ls_last=0.9)],
     )
     t_off = base + 2 * HOUR + 13 * MINUTE
     await cw.run(db, t_off)
     await cw.run(db, t_off + MINUTE)
     rows = await db.fetch("SELECT * FROM cycle_watch_squeeze ORDER BY id")
-    assert len(rows) == 1 and rows[0]["off_at"] == t_off
+    assert len(rows) == 1 and rows[0]["kind"] == "pump" and rows[0]["off_at"] == t_off
 
     # Funding plunges again at hour 2 -> re-activation creates a NEW row.
     await _insert_hourly(
@@ -442,6 +444,7 @@ async def test_squeeze_on_off_re_on_idempotent_and_cycle_end_closes(db):
     await cw.run(db, t_reon)
     rows = await db.fetch("SELECT * FROM cycle_watch_squeeze ORDER BY id")
     assert len(rows) == 2 and rows[0]["off_at"] == t_off and rows[1]["off_at"] is None
+    assert rows[1]["kind"] == "pump"
 
     # Cycle ends -> active squeeze turns off automatically.
     await db.execute(
@@ -455,6 +458,82 @@ async def test_squeeze_on_off_re_on_idempotent_and_cycle_end_closes(db):
     await cw.run(db, t_end)
     rows = await db.fetch("SELECT * FROM cycle_watch_squeeze ORDER BY id")
     assert len(rows) == 2 and rows[1]["off_at"] == t_end
+
+
+async def test_squeeze_pump_fall_mutually_exclusive_and_migration_roundtrip(db):
+    now_hr = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    base = now_hr - 2 * DAY
+    cid = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('EDEN2-USDT-SWAP','up','fast','open',$1,10,$2,$2,100,10,
+                   ARRAY['detector'])
+           RETURNING id""",
+        base,
+        base + HOUR,
+    )
+    # Near high (hour 0 high=100, pump funding -8 bps) -> kind='pump' active.
+    await _insert_hourly(
+        db,
+        "EDEN2-USDT-SWAP",
+        [_hbar(base, 0, 100, 95, funding_avg=-0.0008, account_ls_last=0.5)],
+    )
+    t0 = base + HOUR + 13 * MINUTE
+    await cw.run(db, t0)
+    active = await db.fetch(
+        "SELECT kind, funding_bps_last FROM cycle_watch_squeeze WHERE off_at IS NULL"
+    )
+    assert [(r["kind"], round(r["funding_bps_last"], 1)) for r in active] == [
+        ("pump", -8.0)
+    ]
+
+    # Past high: 4 hours after high_hour and price 60 (< 0.85 * 100), after-high funding
+    # -40 bps -> 'pump' closes and 'fall' opens!
+    await _insert_hourly(
+        db,
+        "EDEN2-USDT-SWAP",
+        [
+            _hbar(base, 1, 90, 82, funding_avg=-0.0020, account_ls_last=0.9),
+            _hbar(base, 2, 82, 75, funding_avg=-0.0040, account_ls_last=1.1),
+            _hbar(base, 3, 76, 68, funding_avg=-0.0050, account_ls_last=1.3),
+            _hbar(base, 4, 68, 60, funding_avg=-0.0050, account_ls_last=1.5),
+        ],
+    )
+    t4 = base + 5 * HOUR + 13 * MINUTE
+    await cw.run(db, t4)
+    active = await db.fetch(
+        "SELECT kind, funding_bps_last FROM cycle_watch_squeeze WHERE off_at IS NULL"
+    )
+    assert [(r["kind"], round(r["funding_bps_last"], 1)) for r in active] == [
+        ("fall", -40.0)
+    ]
+    pump_off = await db.fetchval(
+        "SELECT off_at FROM cycle_watch_squeeze WHERE cycle_id=$1 AND kind='pump'",
+        cid,
+    )
+    assert pump_off == t4
+
+    # New high at hour 5 (high=110) re-enters near-high -> closes 'fall', opens 'pump'.
+    await _insert_hourly(
+        db,
+        "EDEN2-USDT-SWAP",
+        [_hbar(base, 5, 110, 108, funding_avg=-0.0020, account_ls_last=1.0)],
+    )
+    t5 = base + 6 * HOUR + 13 * MINUTE
+    await cw.run(db, t5)
+    active = await db.fetch("SELECT kind FROM cycle_watch_squeeze WHERE off_at IS NULL")
+    assert [r["kind"] for r in active] == ["pump"]
+    fall_off = await db.fetchval(
+        "SELECT off_at FROM cycle_watch_squeeze WHERE cycle_id=$1 AND kind='fall'",
+        cid,
+    )
+    assert fall_off == t5
+
+    # Verify rollback_cycle_watch_kind + remigrate idempotence on live rows.
+    await db.execute((SCRIPTS / "rollback_cycle_watch_kind.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_cycle_watch_kind.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_cycle_watch_kind.sql").read_text())
 
 
 async def test_rocket_live_only_fill_score_and_http_contract(db):

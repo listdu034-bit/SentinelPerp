@@ -7,6 +7,7 @@ from backend.features.hourly import HOUR, floor_hour
 from backend.opportunities.top_warning import (
     LOW_DAYS,
     MIN_VALUES,
+    NEAR_HIGH_FRACTION,
     PUMP_MULTIPLE,
     RATIO_DAYS,
     RETAIL_FLOOR,
@@ -16,48 +17,96 @@ from backend.opportunities.top_warning import (
 
 LOCK = 420220
 FRESHNESS = timedelta(minutes=5)
+# Rule v2 from 2026-12-15: track low30_at and high_since_low (max high for
+# time >= low30_at) so coins already down >30% from their post-low high become
+# 'past_top' instead of lighting the red light.
 HISTORY_SQL = """
-SELECT symbol,
-    min(low) FILTER (WHERE low > 0 AND low < 'Infinity') AS low30,
-    CASE WHEN count(*) FILTER (
-             WHERE hour >= $3 AND account_ls_last > 0 AND account_ls_last < 'Infinity'
-         ) >= $4 THEN min(account_ls_last) FILTER (
-             WHERE hour >= $3 AND account_ls_last > 0 AND account_ls_last < 'Infinity'
-         ) END AS ls_min,
-    CASE WHEN count(*) FILTER (
-             WHERE hour >= $3 AND top_position_ls_last > 0
-                 AND top_position_ls_last < 'Infinity'
-         ) >= $4 THEN max(top_position_ls_last) FILTER (
-             WHERE hour >= $3 AND top_position_ls_last > 0
-                 AND top_position_ls_last < 'Infinity'
-         ) END AS tp_max
-FROM feature_hourly
-WHERE hour >= $1 AND hour < $2
-GROUP BY symbol
+WITH base AS MATERIALIZED (
+    SELECT symbol, hour, low,
+           coalesce(high, close) AS high_val,
+           account_ls_last, top_position_ls_last
+    FROM feature_hourly
+    WHERE hour >= $1 AND hour < $2
+), lows AS (
+    SELECT DISTINCT ON (symbol)
+           symbol, low AS low30, hour AS low30_at
+    FROM base
+    WHERE low > 0 AND low < 'Infinity'
+    ORDER BY symbol, low ASC, hour DESC
+), stats AS (
+    SELECT b.symbol,
+        max(b.high_val) FILTER (
+            WHERE b.hour >= l.low30_at
+              AND b.high_val > 0 AND b.high_val < 'Infinity'
+        ) AS high_since_low,
+        CASE WHEN count(*) FILTER (
+                 WHERE b.hour >= $3 AND b.account_ls_last > 0
+                   AND b.account_ls_last < 'Infinity'
+             ) >= $4 THEN min(b.account_ls_last) FILTER (
+                 WHERE b.hour >= $3 AND b.account_ls_last > 0
+                   AND b.account_ls_last < 'Infinity'
+             ) END AS ls_min,
+        CASE WHEN count(*) FILTER (
+                 WHERE b.hour >= $3 AND b.top_position_ls_last > 0
+                   AND b.top_position_ls_last < 'Infinity'
+             ) >= $4 THEN max(b.top_position_ls_last) FILTER (
+                 WHERE b.hour >= $3 AND b.top_position_ls_last > 0
+                   AND b.top_position_ls_last < 'Infinity'
+             ) END AS tp_max
+    FROM base b
+    LEFT JOIN lows l ON l.symbol = b.symbol
+    GROUP BY b.symbol
+)
+SELECT s.symbol, l.low30, l.low30_at, s.high_since_low, s.ls_min, s.tp_max
+FROM stats s
+LEFT JOIN lows l ON l.symbol = s.symbol
 """
 MINUTES_SQL = """
-WITH lows AS (
-    SELECT symbol, min(price_low) AS low
+WITH win AS MATERIALIZED (
+    SELECT symbol, time, price_low,
+           coalesce(price_high, price_close) AS high_val,
+           price_close,
+           CASE WHEN account_ls_status = 'VALID' THEN account_ls_ratio END AS ls,
+           CASE WHEN top_position_ls_status = 'VALID'
+                THEN top_position_ls_ratio END AS tp
     FROM market_features_1m
-    WHERE time >= $1 AND time <= $3 AND price_low > 0 AND price_low < 'Infinity'
-    GROUP BY symbol
+    WHERE time >= $1 AND time <= $3
+), min_lows AS (
+    SELECT DISTINCT ON (symbol)
+           symbol, price_low AS low, time AS low_at
+    FROM win
+    WHERE price_low > 0 AND price_low < 'Infinity'
+    ORDER BY symbol, price_low ASC, time DESC
+), min_highs AS (
+    SELECT w.symbol,
+           max(w.high_val) FILTER (
+               WHERE w.high_val > 0 AND w.high_val < 'Infinity'
+           ) AS high_all,
+           max(w.high_val) FILTER (
+               WHERE ml.low_at IS NOT NULL AND w.time >= ml.low_at
+                 AND w.high_val > 0 AND w.high_val < 'Infinity'
+           ) AS high_since_min_low
+    FROM win w
+    LEFT JOIN min_lows ml ON ml.symbol = w.symbol
+    GROUP BY w.symbol
 ), latest AS (
-    SELECT DISTINCT ON (symbol) symbol, time, price_close,
-        CASE WHEN account_ls_status = 'VALID' THEN account_ls_ratio END AS ls,
-        CASE WHEN top_position_ls_status = 'VALID' THEN top_position_ls_ratio END AS tp
-    FROM market_features_1m
-    WHERE time >= $2 AND time <= $3
+    SELECT DISTINCT ON (symbol) symbol, time, price_close, ls, tp
+    FROM win
+    WHERE time >= $2
     ORDER BY symbol, time DESC
 )
-SELECT symbol, low, time, price_close, ls, tp
-FROM lows FULL JOIN latest USING (symbol)
+SELECT symbol, ml.low, ml.low_at, mh.high_all, mh.high_since_min_low,
+       lt.time, lt.price_close, lt.ls, lt.tp
+FROM min_lows ml
+FULL JOIN min_highs mh USING (symbol)
+FULL JOIN latest lt USING (symbol)
 """
 UPSERT_SQL = """
 INSERT INTO top_warning_live AS live
     (symbol, state, price, ls, tp, low30, ls_min, tp_max,
      minute_at, updated_at, unlit_since)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
-        CASE WHEN $2 IN ('none', 'pump', 'half')
+        CASE WHEN $2 IN ('none', 'pump', 'half', 'past_top')
              THEN date_trunc('minute', $10::timestamptz) END)
 ON CONFLICT (symbol) DO UPDATE
 SET state=EXCLUDED.state, price=EXCLUDED.price, ls=EXCLUDED.ls, tp=EXCLUDED.tp,
@@ -90,9 +139,37 @@ def usable(value):
     return value if value is not None and isfinite(value) and value > 0 else None
 
 
-def evaluate(price, ls, tp, low30, ls_min, tp_max):
+def resolve_low_and_high(history, minute, price):
+    """Combine 30d hourly and 2h minute overlap into (low30, high_since_low)."""
+    h_low = usable(history.get("low30"))
+    m_low = usable(minute.get("low"))
+    if h_low is None and m_low is None:
+        return None, None
+    if m_low is not None and (h_low is None or m_low <= h_low):
+        low30 = m_low
+        candidates = (usable(minute.get("high_since_min_low")), price)
+    else:
+        low30 = h_low
+        candidates = (
+            usable(history.get("high_since_low")),
+            usable(minute.get("high_all")),
+            price,
+        )
+    valid = [value for value in candidates if value is not None]
+    return low30, (max(valid) if valid else None)
+
+
+def evaluate(price, ls, tp, low30, ls_min, tp_max, high_since_low=None):
     if price is None or low30 is None:
         return "unknown"
+    # Rule v2 from 2026-12-15: a coin that pumped (>= 2x low30) and fell below
+    # 0.70 * high_since_low is 'past_top' (even if it crashed back below 2x).
+    if (
+        high_since_low is not None
+        and high_since_low >= PUMP_MULTIPLE * low30
+        and price < NEAR_HIGH_FRACTION * high_since_low
+    ):
+        return "past_top"
     if price < PUMP_MULTIPLE * low30:
         return "none"
     if None in (ls, tp, ls_min, tp_max):
@@ -116,16 +193,32 @@ def history_bounds(now):
 
 def minute_bounds(now):
     # Include the previous hour while its rollup is pending. Overlap is safe
-    # because both sources contribute only their minimum price.
+    # because resolve_low_and_high compares low30 across both sources.
     return floor_hour(now) - 2 * HOUR, now - FRESHNESS, now
+
+
+_HISTORY_CACHE = None
+
+
+def reset_history_cache():
+    global _HISTORY_CACHE
+    _HISTORY_CACHE = None
+
+
+async def _fetch_hourly(db, now):
+    global _HISTORY_CACHE
+    bounds = history_bounds(now)
+    if _HISTORY_CACHE is not None and _HISTORY_CACHE[0] == bounds:
+        return _HISTORY_CACHE[1]
+    hourly = {row["symbol"]: dict(row) for row in await db.fetch(HISTORY_SQL, *bounds)}
+    _HISTORY_CACHE = (bounds, hourly)
+    return hourly
 
 
 async def run(db, now):
     """Publish the snapshot and update events in the scheduler's locked transaction."""
     await db.execute("SET LOCAL statement_timeout = '8s'")
-    hourly = {
-        row["symbol"]: row for row in await db.fetch(HISTORY_SQL, *history_bounds(now))
-    }
+    hourly = await _fetch_hourly(db, now)
     minutes = {
         row["symbol"]: row for row in await db.fetch(MINUTES_SQL, *minute_bounds(now))
     }
@@ -134,10 +227,11 @@ async def run(db, now):
         history = hourly.get(symbol, {})
         minute = minutes.get(symbol, {})
         price, ls, tp = (usable(minute.get(key)) for key in ("price_close", "ls", "tp"))
-        lows = (history.get("low30"), minute.get("low"))
-        low30 = min((low for low in lows if low is not None), default=None)
+        low30, high_since_low = resolve_low_and_high(history, minute, price)
         ls_min, tp_max = history.get("ls_min"), history.get("tp_max")
-        state = evaluate(price, ls, tp, low30, ls_min, tp_max)
+        state = evaluate(
+            price, ls, tp, low30, ls_min, tp_max, high_since_low=high_since_low
+        )
         rows.append(
             (
                 symbol,

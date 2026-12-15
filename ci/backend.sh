@@ -63,8 +63,9 @@ bootstrap() {
     migrate_consensus_signals migrate_consensus_bracket migrate_trade_bot
     migrate_demo_real_compare migrate_demo_trigger_recheck migrate_manual_trade
     migrate_top_warning migrate_top_watch migrate_top_position_ratio migrate_phase migrate_phase_cycles migrate_phase_live
-    migrate_no_daily migrate_case_minutes_top_position
+    migrate_no_daily migrate_top_warning_past_top migrate_case_minutes_top_position
     migrate_phase_hours migrate_cycle_library migrate_complete_cycles migrate_cycle_matches
+    migrate_cycle_watch migrate_cycle_watch_kind
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
