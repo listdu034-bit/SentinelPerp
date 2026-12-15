@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authHttp } from '../auth';
 import { livePhaseLabels } from '../signal/phase';
-import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
+import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
 import {
   beijing, beijingClock, botChipState, bpsPercent, buildTickerItems, coin, feedKindMeta,
   feedTime, fundingPercent, heatCellColor, lagClock, layoutStars, multiple, number, price,
   resolveCoin, signedPercent, starColorHex, starColorLabel, starRings, utcClock,
-  type Bar, type DeskData, type FeedItem, type HeatRow, type PaperResults, type StarCoin,
+  type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type PaperResults, type StarCoin,
 } from './deskData';
 import './desk.css';
 
@@ -35,11 +35,8 @@ function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
     <div className="dn-brand">
       <div className="dn-logo" aria-hidden="true">SP</div>
       <div>
-        <h1 className="dn-title">
-          SENTINEL<span className="dn-slash">/</span>PERP{' '}
-          <span className="dn-sub-tag">// 交易台</span>
-        </h1>
-        <div className="dn-subtitle">单币筹码 · 逼空 → 见顶 → 出货 · 只记录不下单</div>
+        <h1 className="dn-title">交易台</h1>
+        <div className="dn-subtitle">LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · 只记录不下单</div>
       </div>
     </div>
     <div className="dn-counters">
@@ -98,12 +95,50 @@ function LiveTicker({ feed, reducedMotion }: { feed: FeedItem[]; reducedMotion: 
   </div>;
 }
 
+function SelectedSparkline({
+  buckets, change24h, bar, symbol,
+}: {
+  buckets?: Bucket[];
+  change24h: number | null;
+  bar: Bar;
+  symbol: string;
+}) {
+  if (!buckets?.length) return null;
+  const slice = bar === '1H' ? buckets.slice(-24) : buckets;
+  const closes = slice.map(item => item.close);
+  const known = closes.filter((value): value is number => value != null);
+  if (known.length < 2) return null;
+  const lo = Math.min(...known);
+  const hi = Math.max(...known);
+  const w = 260;
+  const h = 60;
+  const step = w / Math.max(1, closes.length - 1);
+  const path = linePath(closes, index => index * step, 6, h - 6);
+  const stroke = (change24h ?? 0) < 0 ? '#FF3B6B' : '#39FF88';
+  const label = bar === '1H' ? '◆ 24h 价格走势' : `◆ 走势概览 · ${bar}`;
+  return <div className="dn-spark-box">
+    <div className="dn-panel-head">
+      <span>{label}</span>
+      <span className={(change24h ?? 0) < 0 ? 'dn-down' : 'dn-up'}>{signedPercent(change24h)}</span>
+    </div>
+    <svg className="dn-spark-svg" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img"
+      aria-label={`${coin(symbol)} 迷你价格走势`}>
+      <path d={path} fill="none" stroke={stroke} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
+    </svg>
+    <div className="dn-spark-range">
+      <span>低 {price(lo)}</span>
+      <span>高 {price(hi)}</span>
+    </div>
+  </div>;
+}
+
 function SelectedPanel({
-  selected, paper, bar, status,
+  selected, paper, bar, buckets, status,
 }: {
   selected?: StarCoin;
   paper?: PaperResults;
   bar: Bar;
+  buckets?: Bucket[];
   status?: string;
 }) {
   const heroTone = selected?.change_24h == null || selected.change_24h === 0
@@ -196,6 +231,7 @@ function SelectedPanel({
           <div className="dn-paper-note">2027-02 前不做结论 · 对照为随机做空</div>
         </div>
       )}
+      <SelectedSparkline buckets={buckets} change24h={selected.change_24h} bar={bar} symbol={selected.symbol} />
     </>}
   </section>;
 }
@@ -428,7 +464,7 @@ export default function Desk() {
     <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div className="dn-grid">
-      <SelectedPanel selected={selected} paper={data?.paper} bar={bar} status={status} />
+      <SelectedPanel selected={selected} paper={data?.paper} bar={bar} buckets={chartQuery.data?.buckets} status={status} />
       <StarMapPanel data={data} symbol={symbol} pick={setSelection} status={status} />
       <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />

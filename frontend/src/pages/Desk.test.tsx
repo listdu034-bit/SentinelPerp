@@ -133,7 +133,9 @@ it('renders all six neon panels, header counters, paper results, and honest copy
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
-  expect(screen.getByRole('heading', { level: 1, name: /交易台/ })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 1, name: '交易台' })).toBeTruthy();
+  expect(screen.queryByText(/SENTINEL/)).toBeNull();
+  expect(screen.getByText('LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · 只记录不下单')).toBeTruthy();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
   expect(screen.getByText('71')).toBeTruthy();
   expect(within(selected).getByText('资金费（最新）')).toBeTruthy();
@@ -143,6 +145,7 @@ it('renders all six neon panels, header counters, paper results, and honest copy
   expect(within(selected).getByText(/火箭回落（近 60 天）/)).toBeTruthy();
   expect(within(selected).getByText('被逼空拦下 3')).toBeTruthy();
   expect(within(selected).getByText('2027-02 前不做结论 · 对照为随机做空')).toBeTruthy();
+  await within(selected).findByRole('img', { name: 'EDEN 迷你价格走势' });
 
   const heat = screen.getByRole('region', { name: '爆仓热力' });
   expect(within(heat).getByText('−3m')).toBeTruthy();
@@ -202,6 +205,8 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
 
   const css = readFileSync(new NodeURL('./desk.css', import.meta.url), 'utf8');
   expect(css).toContain('prefers-reduced-motion: reduce');
+  expect(css).toMatch(/\.dn-tape\s*\{[^}]*flex-wrap:\s*nowrap/);
+  expect(css).not.toMatch(/\.desk-neon \.dn-tape\s*\{[^}]*flex-wrap:\s*wrap/);
   expect(css).toContain('.dn-selected { grid-column: auto; order: 1; }');
   expect(css).toContain('.dn-feed { grid-column: auto; order: 2; }');
   expect(css).toContain('.dn-starmap { grid-column: auto; order: 3; }');

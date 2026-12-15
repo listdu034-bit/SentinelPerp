@@ -71,7 +71,7 @@ describe('desk neon data helpers', () => {
       .toEqual({ label: '自动交易 关', active: false });
   });
 
-  it('lays out stars deterministically and caps labels at 16 unless selected', () => {
+  it('lays out stars deterministically, caps labels at 16, and prevents label overlaps', () => {
     const stars: StarCoin[] = [
       ...Array.from({ length: 20 }, (_, i) => makeCoin({
         symbol: `HOT${i}-USDT-SWAP`, color_band: i < 10 ? 'squeeze' : 'rally',
@@ -86,8 +86,20 @@ describe('desk neon data helpers', () => {
     expect(dustDist).toBeGreaterThanOrEqual(218);
     expect(dustDist).toBeLessThanOrEqual(242);
     const labelled = active.filter(pt => pt.showLabel);
-    expect(labelled.length).toBe(17); // 16 top + selected 19th
+    expect(labelled.length).toBeGreaterThan(0);
+    expect(labelled.length).toBeLessThanOrEqual(16);
     expect(labelled.some(pt => pt.coin.symbol === 'HOT19-USDT-SWAP')).toBe(true);
+    for (let i = 0; i < labelled.length; i++) {
+      const a = labelled[i];
+      const wa = Math.max(24, a.coin.symbol.replace(/-USDT-SWAP$/, '').length * 7.2 + 6);
+      for (let j = i + 1; j < labelled.length; j++) {
+        const b = labelled[j];
+        const wb = Math.max(24, b.coin.symbol.replace(/-USDT-SWAP$/, '').length * 7.2 + 6);
+        const horizOverlap = !(a.tx + wa + 5 <= b.tx || b.tx + wb + 5 <= a.tx);
+        const vertOverlap = Math.abs(a.ty - b.ty) < 13;
+        expect(horizOverlap && vertOverlap).toBe(false);
+      }
+    }
   });
 
   it('resolves arbitrary extra_coins symbols and builds ticker items from feed', () => {

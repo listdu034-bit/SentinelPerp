@@ -325,28 +325,53 @@ export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
     return a.coin.symbol.localeCompare(b.coin.symbol);
   });
 
-  // Label up to 16 coloured dots (always including the selected coin if coloured).
-  const labelled: StarLayoutPoint[] = [];
+  // Label up to 16 coloured dots (prioritizing the selected coin if coloured).
+  const candidates: StarLayoutPoint[] = [];
+  if (selectedSymbol) {
+    const chosen = active.find(pt => pt.coin.symbol === selectedSymbol);
+    if (chosen) candidates.push(chosen);
+  }
   for (const pt of active) {
-    if (labelled.length < 16 || pt.coin.symbol === selectedSymbol) {
-      pt.showLabel = true;
-      labelled.push(pt);
-    }
+    if (candidates.length >= 16) break;
+    if (pt.coin.symbol !== selectedSymbol) candidates.push(pt);
   }
 
-  // Deterministic label nudging to reduce overlap and keep inside viewBox [12, 508].
-  const placed: { x: number; y: number }[] = [];
-  for (const pt of labelled) {
-    let lx = pt.x > 430 ? pt.x - pt.r - 42 : pt.x + pt.r + 5;
-    let ly = pt.y - 4;
-    for (let step = 0; step < 5; step++) {
-      const clash = placed.some(other => Math.abs(other.x - lx) < 42 && Math.abs(other.y - ly) < 12);
-      if (!clash) break;
-      ly += step % 2 === 0 ? 13 : -24;
+  // Place labels without overlaps: try preferred side, opposite side, and vertical nudges;
+  // hide the label if no collision-free slot exists (pill row below still lists it).
+  const placed: { x: number; y: number; w: number }[] = [];
+  const overlaps = (x: number, y: number, w: number) => {
+    if (x < 6 || x + w > 514 || y < 16 || y > 508) return true;
+    // Avoid covering the center marker at (260, 260).
+    if (x < 270 && x + w > 250 && y > 250 && y - 12 < 270) return true;
+    return placed.some(
+      other => !(x + w + 5 <= other.x || other.x + other.w + 5 <= x || y + 13 <= other.y || other.y + 13 <= y),
+    );
+  };
+
+  for (const pt of candidates) {
+    const labelText = coin(pt.coin.symbol);
+    const w = Math.max(24, labelText.length * 7.2 + 6);
+    const rightX = pt.x + pt.r + 5;
+    const leftX = pt.x - pt.r - 5 - w;
+    const centerX = pt.x - w / 2;
+    const primaryX = pt.x > 360 ? leftX : rightX;
+    const altX = pt.x > 360 ? rightX : leftX;
+    const offsets = [0, -13, 13, -26, 26];
+    const tries: [number, number][] = [
+      ...offsets.map((dy): [number, number] => [primaryX, pt.y + 3 + dy]),
+      ...offsets.map((dy): [number, number] => [altX, pt.y + 3 + dy]),
+      [centerX, pt.y - pt.r - 5],
+      [centerX, pt.y + pt.r + 14],
+    ];
+    const found = tries.find(([cx, cy]) => !overlaps(cx, cy, w));
+    if (found) {
+      pt.tx = found[0];
+      pt.ty = found[1];
+      pt.showLabel = true;
+      placed.push({ x: found[0], y: found[1], w });
+    } else {
+      pt.showLabel = false;
     }
-    pt.tx = Math.max(8, Math.min(460, lx));
-    pt.ty = Math.max(16, Math.min(508, ly));
-    placed.push({ x: pt.tx, y: pt.ty });
   }
 
   return { dust, active };

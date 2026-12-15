@@ -991,12 +991,16 @@ try {
         await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
         await page.waitForURL(origin + '/desk');
         const desk = page.locator('.desk-page.desk-neon');
-        await desk.getByRole('heading', { name: /交易台/, level: 1 }).waitFor();
+        await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
         await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const tickerBox = await desk.locator('.dn-ticker').boundingBox();
+        if (!tickerBox || tickerBox.height >= 40) {
+          throw new Error(`Desk LIVE ticker must be a single line (< 40px), got ${tickerBox?.height}`);
+        }
         if (width === 390) {
           const order = await desk.locator('section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
