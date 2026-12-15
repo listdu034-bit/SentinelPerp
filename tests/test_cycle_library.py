@@ -22,8 +22,8 @@ from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_analysis import run_pending
 from backend.library.cycle_detector import DAY, detect
 from backend.library.cycle_matches import features, nearest, percentile, prepare
-from backend.library.cycle_profiles import pump_window, segments
-from backend.library.cycles import run
+from backend.library.cycle_profiles import profile, pump_window, segments
+from backend.library.cycles import LOCK, run
 from backend.library.cycles_backfill import backfill
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -93,7 +93,7 @@ def test_phase_bounds():
         "fall": (START + 6 * HOUR, START + 9 * HOUR),
     }
     assert tuple(bounds) == ("pre", "launch", "rise", "top", "fall")
-    assert pump_window(cycle, bounds) == (START, START + 6 * HOUR)
+    assert pump_window(cycle) == (START, START + 6 * HOUR)
 
 
 def test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low():
@@ -107,7 +107,7 @@ def test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low():
         "evaluated_at": top,
     }
     assert segments(cycle)["fall"] == (top, top)
-    assert pump_window(cycle) == (start, top)
+    assert pump_window(cycle) == (start, top + HOUR)
     cycle.update(low_at=top + HOUR, evaluated_at=top + 9 * HOUR)
     assert segments(cycle)["fall"] == (top + HOUR, top + 9 * HOUR)
     assert pump_window(cycle) == (start, top + HOUR)
@@ -123,7 +123,41 @@ def test_pump_window_covers_zero_length_rise():
     bounds = segments(cycle)
     assert tuple(bounds) == ("pre", "launch", "rise", "top", "fall")
     assert bounds["rise"] == (START + 2 * HOUR, START + 2 * HOUR)
-    assert pump_window(cycle, bounds) == (START, START + 3 * HOUR)
+    assert pump_window(cycle) == (START, START + 3 * HOUR)
+
+
+def test_pump_window_when_start_equals_top():
+    cycle = {
+        "status": "open",
+        "start_at": START,
+        "trigger_at": START,
+        "top_at": START,
+        "low_at": None,
+        "evaluated_at": START,
+    }
+    assert pump_window(cycle) == (START, START + HOUR)
+
+
+async def test_cycle_pump_refresh_write_batch_locks():
+    calls = []
+
+    @asynccontextmanager
+    async def transaction():
+        calls.append("begin")
+        yield
+        calls.append("commit")
+
+    async def execute(sql, *args):
+        calls.append((sql, args))
+        return "UPDATE 1"
+
+    fake_db = SimpleNamespace(transaction=transaction, execute=execute)
+    updated = await cycle_pump_refresh.write_batch(fake_db, [(7, '{"pump":{}}')])
+    assert updated == 1
+    assert calls[0] == "begin"
+    assert calls[1] == ("SELECT pg_advisory_xact_lock($1)", (LOCK,))
+    assert calls[2][1] == (7, '{"pump":{}}')
+    assert calls[-1] == "commit"
 
 
 @pytest.fixture
@@ -830,8 +864,8 @@ def _fast_pump_series():
     return [
         *base,
         (24, 100, 100, 95, 1000, 10000, 1.5, 0, 0),
-        (25, 130, 150, 100, 5000, 14000, 0.9, 500, 5000),
-        (26, 90, 120, 90, 2000, 11000, 1.1, 3000, 100),
+        (25, 130, 150, 100, 5000, 14300, 0.9, 500, 5000),
+        (26, 90, 120, 90, 2000, 11000, 2.0, 3000, 100),
     ]
 
 
@@ -840,11 +874,11 @@ def _short_rise_series():
     return [
         *base,
         (24, 100, 100, 95, 1000, 10000, 1.0, 0, 0),
-        (25, 130, 130, 100, 4000, 13000, 1.2, 400, 200),
-        (26, 140, 140, 125, 4000, 13500, 1.25, 300, 200),
-        (27, 155, 160, 135, 6000, 16000, 1.35, 500, 300),
-        (28, 130, 145, 125, 3000, 15000, 1.3, 800, 100),
-        (29, 90, 120, 90, 2000, 11000, 1.1, 2000, 100),
+        (25, 130, 130, 100, 4000, 15600, 1.2, 400, 200),
+        (26, 140, 140, 125, 4000, 17500, 1.25, 300, 200),
+        (27, 150, 160, 135, 6000, 22500, 1.35, 500, 300),
+        (28, 130, 145, 125, 3000, 10400, 1.3, 800, 100),
+        (29, 90, 120, 90, 2000, 9000, 1.1, 2000, 100),
     ]
 
 
@@ -888,7 +922,7 @@ async def test_pump_window_for_zero_and_short_rise_cycles(db, monkeypatch):
         assert fast["profile"]["pump"]["volume_x_pre"] == pytest.approx(3.0)
         assert fast["profile"]["pump"]["oi_change_pct"] == pytest.approx(10.0)
         assert fast["profile"]["pump"]["retail_start"] == pytest.approx(1.5)
-        assert fast["profile"]["pump"]["retail_end"] == pytest.approx(1.1)
+        assert fast["profile"]["pump"]["retail_end"] == pytest.approx(0.9)
         assert fast["profile"]["pump"]["short_liq_usd"] == pytest.approx(5000.0)
         assert fast["profile"]["pump"]["long_liq_usd"] == pytest.approx(500.0)
 
@@ -900,7 +934,7 @@ async def test_pump_window_for_zero_and_short_rise_cycles(db, monkeypatch):
         assert short["profile"]["pump"]["volume_x_pre"] == pytest.approx(3.75)
         assert short["profile"]["pump"]["oi_change_pct"] == pytest.approx(50.0)
         assert short["profile"]["pump"]["retail_start"] == pytest.approx(1.0)
-        assert short["profile"]["pump"]["retail_end"] == pytest.approx(1.3)
+        assert short["profile"]["pump"]["retail_end"] == pytest.approx(1.35)
         assert short["profile"]["pump"]["short_liq_usd"] == pytest.approx(700.0)
         assert short["profile"]["pump"]["long_liq_usd"] == pytest.approx(1200.0)
 
@@ -946,7 +980,7 @@ async def test_cycle_pump_refresh_dry_run_apply_and_resume(db, monkeypatch, caps
         [
             *open_base,
             (24, 100, 100, 95, 1000, 10000, 1.0, 0, 0),
-            (25, 130, 150, 100, 5000, 14000, 1.2, 200, 100),
+            (25, 130, 150, 100, 5000, 18200, 1.2, 200, 100),
         ],
     )
     await write_rich_hours(
@@ -1036,6 +1070,14 @@ async def test_cycle_pump_refresh_dry_run_apply_and_resume(db, monkeypatch, caps
         "AND jsonb_typeof(profile->'pump') = 'object'"
     )
     assert await db.fetchval(active_pump_count) == 4
+    open_profile = json.loads(
+        await db.fetchval(
+            "SELECT profile FROM library_cycles WHERE symbol='OPEN-PUMP-USDT-SWAP'"
+        )
+    )
+    assert open_profile["pump"]["hours"] == 2
+    assert open_profile["pump"]["volume_x_pre"] == pytest.approx(3.0)
+    assert open_profile["pump"]["oi_change_pct"] == pytest.approx(40.0)
     abandoned_profile = await db.fetchval(
         "SELECT profile FROM library_cycles WHERE status='abandoned'"
     )
@@ -1082,3 +1124,112 @@ async def test_cycle_pump_refresh_dry_run_apply_and_resume(db, monkeypatch, caps
     )
     assert json.loads(capsys.readouterr().out)["mode"] == "apply"
     assert connection.close.await_count == 2
+
+
+async def test_pump_start_equals_top_and_mixed_minute_hourly_oi(db):
+    current_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    origin = current_hour - 2 * DAY
+
+    # Part 1: start_at == top_at open cycle with minutes in [T, T+1h) and at T+1h.
+    await write_rich_hours(
+        db,
+        "SPIKE-USDT-SWAP",
+        origin,
+        [(i, 100, 100, 100, 1000, 10000, 1.4, 0, 0) for i in range(3)],
+    )
+    t0 = origin + 3 * HOUR
+    spike = await db.fetchrow(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, evaluated_at, sources)
+           VALUES ($1,'up','fast','open',$2,100,$2,$2,150,$2,ARRAY['detector'])
+           RETURNING *""",
+        "SPIKE-USDT-SWAP",
+        t0,
+    )
+    await db.executemany(
+        """INSERT INTO library_cycle_minutes
+           (cycle_id, symbol, time, price_close, volume_usd, oi, oi_usd,
+            account_ls_ratio, long_liq_usd, short_liq_usd,
+            is_final, quality, coverage, age_seconds, source_flags)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,TRUE,1,1,0,0)""",
+        [
+            (spike["id"], "SPIKE-USDT-SWAP", t0, 100, 100, 1, 10000, 1.4, 0, 0),
+            (
+                spike["id"],
+                "SPIKE-USDT-SWAP",
+                t0 + 59 * MINUTE,
+                150,
+                500,
+                1.4,
+                21000,
+                0.8,
+                100,
+                5000,
+            ),
+            (
+                spike["id"],
+                "SPIKE-USDT-SWAP",
+                t0 + HOUR,
+                90,
+                9000,
+                0.5,
+                4500,
+                2.0,
+                99999,
+                0,
+            ),
+        ],
+    )
+    spike_profile = await profile(db, spike)
+    assert spike_profile["pump"]["hours"] == 1
+    assert spike_profile["pump"]["price_change_pct"] == pytest.approx(50.0)
+    assert spike_profile["pump"]["oi_change_pct"] == pytest.approx(40.0)
+    assert spike_profile["pump"]["retail_start"] == pytest.approx(1.4)
+    assert spike_profile["pump"]["retail_end"] == pytest.approx(0.8)
+    assert spike_profile["pump"]["short_liq_usd"] == pytest.approx(5000.0)
+    assert spike_profile["pump"]["long_liq_usd"] == pytest.approx(100.0)
+
+    # Part 2: mixed hourly and minute rows with contract_size != 1.
+    await write_rich_hours(
+        db,
+        "MIXED-OI-USDT-SWAP",
+        origin,
+        [
+            (0, 100, 100, 100, 1000, 100000, 1.0, 0, 0),
+            (1, 100, 100, 100, 1000, 100000, 1.0, 0, 0),
+            (2, 100, 100, 95, 1000, 100000, 1.0, 0, 0),
+            (3, 120, 120, 100, 3000, 132000, 1.1, 0, 0),
+            (5, 100, 110, 95, 2000, 90000, 1.2, 0, 0),
+        ],
+    )
+    mixed = await db.fetchrow(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, end_at, end_reason, sources)
+           VALUES ($1,'up','fast','complete',$2,95,$3,$4,150,$5,$5,
+                   'round_trip',ARRAY['detector'])
+           RETURNING *""",
+        "MIXED-OI-USDT-SWAP",
+        origin + 2 * HOUR,
+        origin + 3 * HOUR,
+        origin + 4 * HOUR,
+        origin + 5 * HOUR,
+    )
+    await db.execute(
+        """INSERT INTO library_cycle_minutes
+           (cycle_id, symbol, time, price_close, volume_usd, oi, oi_usd,
+            account_ls_ratio, long_liq_usd, short_liq_usd,
+            is_final, quality, coverage, age_seconds, source_flags)
+           VALUES ($1,$2,$3,150,4000,12,180000,1.15,100,300,TRUE,1,1,0,0)""",
+        mixed["id"],
+        "MIXED-OI-USDT-SWAP",
+        origin + 4 * HOUR + 30 * MINUTE,
+    )
+    mixed_profile = await profile(db, mixed)
+    assert mixed_profile["pump"]["hours"] == 3
+    assert mixed_profile["pump"]["oi_change_pct"] == pytest.approx(20.0)
+    assert mixed_profile["launch"]["oi_change_pct"] == pytest.approx(10.0)
+    assert mixed_profile["top"]["oi_change_pct"] == pytest.approx(
+        (900 / 1100 - 1) * 100
+    )
