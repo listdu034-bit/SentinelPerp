@@ -6,6 +6,8 @@
 
 阶段表按蓄势、起爆、拉升、见顶、下跌排列。蓄势最多覆盖起涨前七天。阶段数据使用永久分钟快照和小时归档，强平缺失按零计算。小时归档根据有效的主动成交总额和净额计算买卖比。价格图包括跌完后的 24 小时。
 
+除展示用的五个阶段外，`library_cycles.profile` 在同一次查询里额外计算整段拉升汇总 `pump`，窗口为起涨小时到见顶段结束（`start_at` 至 `min(low, top_at + 1h)`，覆盖包含最高价的小时；开放周期沿用当前 `top_at` / `evaluated_at`，不引入前视）。引入 `pump` 是因为短脉冲行情在触发后 1–2 小时内见顶时，展示用的 `rise` 段会塌缩为零长度或仅 1–2 小时，导致 OI、散户多空比、强平额与量比失真，使快速拉升被误归为 `other` 并向匹配池注入假零点。`pump` 仅用于类型判定和历史匹配；五阶段表格、页面布局与 AI 复盘提示词（`cycle-v4`）保持不变，且 AI 复盘跳过 `pump`。
+
 ## 迁移与回放
 
 在已经应用 `scripts/migrate_cycle_library.sql` 的数据库执行 `scripts/migrate_complete_cycles.sql`。迁移会把旧规则生成的周期标记为待回放的 `abandoned`，保留旧周期及旧案例关联。回放先产出三种状态的计数、分钟快照估算和 AI 成本估算，再按确认后的计划应用：
@@ -21,9 +23,18 @@ python -m backend.library.cycles_backfill --apply
 
 部署新版提示词后，在应用环境执行 `python -m backend.library.cycle_analysis --requeue-older`。命令使用 `DATABASE_URL`，只将按更早版本生成的已完成周期分析重新排队，并输出版本和数量。重复执行可安全跳过已排队的分析。旧正文在替换完成前仍可阅读。
 
+上线 `pump` 窗口后，可用以下命令为存量周期补算 `profile.pump`（范围限定为 `direction='up' AND status IN ('complete','open')`，跳过 `abandoned`）：
+
+```sh
+python -m backend.library.cycle_pump_refresh
+python -m backend.library.cycle_pump_refresh --apply --batch 25
+```
+
+默认只做只读预演（dry-run），连接设置 60 秒 `statement_timeout` 与只读事务模式，不写入任何数据，输出扫描总数、缺少 `pump` 的数量，以及按 `CYCLE_TYPE_SQL` 计算的旧类型到新类型迁移计数。加 `--apply` 后按 `--batch` 分批提交，每批一个事务，仅更新 `library_cycles.profile` 与 `updated_at`，不改动 `library_cycle_analyses`。已包含 `pump` 的周期会自动跳过，中断后可直接重跑续算。
+
 ## 类型与统计
 
-类型由完整上涨周期的拉升段决定，按以下顺序匹配：
+类型由完整上涨周期的整段拉升窗口 `profile.pump` 决定，按以下顺序匹配：
 
 | 类型 | 规则 |
 | --- | --- |
@@ -37,9 +48,9 @@ python -m backend.library.cycles_backfill --apply
 
 ## 异动中的历史匹配
 
-小时任务在开放上涨周期的见顶时间距资料水位七天以内、且小时评估前进时更新五阶段画像。开放周期的下跌阶段统计到最新已评估的小时。最近三个已收盘小时内创新高的周期在异动页显示「上涨中」。
+小时任务在开放上涨周期的见顶时间距资料水位七天以内、且小时评估前进时更新五阶段画像及 `pump` 汇总。开放周期的下跌阶段统计到最新已评估的小时，`pump` 结束边界不晚于最新已评估小时。最近三个已收盘小时内创新高的周期在异动页显示「上涨中」。
 
-匹配以全部已完成上涨周期的六项特征分布计算百分位，然后对至少四个共有特征取均方根距离。每次更新保存最多三个最近的周期，排除与当前周期时间重叠的同币种周期。`GET /library/cycles/{cycle_id}/match` 返回开放周期最近一次保存的匹配和同涨幅段统计。
+匹配以全部已完成上涨周期的六项特征（量比、OI 变化、散户多空比变化、强平对数比均取自 `profile.pump`）分布计算百分位，然后对至少四个共有特征取均方根距离。每次更新保存最多三个最近的周期，排除与当前周期时间重叠的同币种周期。`GET /library/cycles/{cycle_id}/match` 返回开放周期最近一次保存的匹配和同涨幅段统计。
 
 部署时应用 `scripts/migrate_cycle_matches.sql`。以下只读查询取最终见顶后第一条已保存的比较，统计绝对误差中位数和实际跌幅落在预测值 ±10 个百分点内的比例。预测下跌用时通过当时保存的匹配 ID 还原。
 

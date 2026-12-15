@@ -17,12 +17,12 @@ from fastapi import FastAPI
 from backend.api.dependencies import get_db
 from backend.api.routes.library_cycles import router
 from backend.features.hourly import HOUR
-from backend.library import cycle_analysis, cycles_backfill
+from backend.library import cycle_analysis, cycle_pump_refresh, cycles_backfill
 from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_analysis import run_pending
 from backend.library.cycle_detector import DAY, detect
-from backend.library.cycle_matches import nearest, percentile, prepare
-from backend.library.cycle_profiles import segments
+from backend.library.cycle_matches import features, nearest, percentile, prepare
+from backend.library.cycle_profiles import pump_window, segments
 from backend.library.cycles import run
 from backend.library.cycles_backfill import backfill
 
@@ -84,13 +84,16 @@ def test_phase_bounds():
         "top_at": START + 5 * HOUR,
         "low_at": START + 9 * HOUR,
     }
-    assert segments(cycle, START - 4 * DAY) == {
+    bounds = segments(cycle, START - 4 * DAY)
+    assert bounds == {
         "pre": (START - 4 * DAY, START),
         "launch": (START, START + 2 * HOUR),
         "rise": (START + 2 * HOUR, START + 4 * HOUR),
         "top": (START + 4 * HOUR, START + 6 * HOUR),
         "fall": (START + 6 * HOUR, START + 9 * HOUR),
     }
+    assert tuple(bounds) == ("pre", "launch", "rise", "top", "fall")
+    assert pump_window(cycle, bounds) == (START, START + 6 * HOUR)
 
 
 def test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low():
@@ -104,8 +107,23 @@ def test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low():
         "evaluated_at": top,
     }
     assert segments(cycle)["fall"] == (top, top)
+    assert pump_window(cycle) == (start, top)
     cycle.update(low_at=top + HOUR, evaluated_at=top + 9 * HOUR)
     assert segments(cycle)["fall"] == (top + HOUR, top + 9 * HOUR)
+    assert pump_window(cycle) == (start, top + HOUR)
+
+
+def test_pump_window_covers_zero_length_rise():
+    cycle = {
+        "start_at": START,
+        "trigger_at": START + 2 * HOUR,
+        "top_at": START + 2 * HOUR,
+        "low_at": START + 3 * HOUR,
+    }
+    bounds = segments(cycle)
+    assert tuple(bounds) == ("pre", "launch", "rise", "top", "fall")
+    assert bounds["rise"] == (START + 2 * HOUR, START + 2 * HOUR)
+    assert pump_window(cycle, bounds) == (START, START + 3 * HOUR)
 
 
 @pytest.fixture
@@ -210,7 +228,7 @@ async def test_cycle_stats_and_type_filter(db):
            VALUES ($1,$2,'multi',$3,$4::timestamptz - interval '1 day',100,
                    $4,$4,150,CASE WHEN $3='open' THEN NULL ELSE $4 END,
                    $9,$5,$6,$7,$8,$10::jsonb,ARRAY['detector'])""",
-        [(*row[:-1], json.dumps({"rise": row[-1]})) for row in records],
+        [(*row[:-1], json.dumps({"pump": row[-1]})) for row in records],
     )
     app = FastAPI()
     app.include_router(router, prefix="/api")
@@ -437,6 +455,8 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db, monkeypatch, c
             "end_at": (START + 25 * HOUR).isoformat(),
         }
         phases = document["phases"]
+        assert set(phases) == set(labels)
+        assert "pump" not in human.content
         assert phases["起爆"]["buy_sell_ratio"] == 2
         assert phases["起爆"]["funding_bps"] == 1
         return json.dumps(
@@ -464,6 +484,8 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db, monkeypatch, c
         cycle_id = data["cycles"][0]["id"]
         detail = (await client.get(f"{url}/{cycle_id}")).json()
         assert detail["type"] == "other"
+        assert set(detail["segments"]) == {"pre", "launch", "rise", "top", "fall"}
+        assert "pump" in detail["profile"]
         assert detail["profile"]["fall"]["long_liq_usd"] == 0
         assert cycle_id == legacy_cycle_id
         expected = "\n\n".join(
@@ -619,8 +641,40 @@ def test_percentile_ranks_use_midpoints_for_ties():
     assert percentile(10, []) is None
 
 
+def test_features_reads_pump_instead_of_rise():
+    cycle = {
+        "rise_pct": 55,
+        "hours_up": 3,
+        "profile": {
+            "rise": {
+                "volume_x_pre": None,
+                "oi_change_pct": 0,
+                "retail_start": 1.0,
+                "retail_end": 1.0,
+                "short_liq_usd": 0,
+                "long_liq_usd": 0,
+            },
+            "pump": {
+                "volume_x_pre": 4.5,
+                "oi_change_pct": 32.0,
+                "retail_start": 1.2,
+                "retail_end": 0.9,
+                "short_liq_usd": 99,
+                "long_liq_usd": 9,
+            },
+        },
+    }
+    vector = features(cycle)
+    assert vector["rise_pct"] == 55
+    assert vector["hours_up"] == 3
+    assert vector["volume_x_pre"] == 4.5
+    assert vector["oi_change_pct"] == 32.0
+    assert vector["retail_change"] == pytest.approx(0.9 / 1.2 - 1)
+    assert vector["liquidation_log_ratio"] == pytest.approx(2.302585092994046)
+
+
 def test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id():
-    rise = {
+    pump_metrics = {
         "volume_x_pre": 2,
         "oi_change_pct": 20,
         "retail_start": 1,
@@ -635,7 +689,7 @@ def test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id():
         "evaluated_at": START + DAY,
         "rise_pct": 50,
         "hours_up": 4,
-        "profile": {"rise": rise},
+        "profile": {"pump": pump_metrics},
     }
     completed = [
         {**cycle, "id": 8, "symbol": "ANOTHER"},
@@ -645,7 +699,7 @@ def test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id():
             **cycle,
             "id": 5,
             "symbol": "ANOTHER",
-            "profile": {"rise": {"volume_x_pre": 2}},
+            "profile": {"pump": {"volume_x_pre": 2}},
         },
         {**cycle, "id": 4, "symbol": "THIRD", "rise_pct": 65},
         {**cycle, "id": 6, "symbol": "FOURTH", "rise_pct": 80},
@@ -696,7 +750,7 @@ async def test_open_cycle_matching_job_at_ci_scale(db):
            SELECT 'CLOSED-' || i,'up','multi','complete',$1::timestamptz,100,
                   $1,$1 + interval '1 day',150,$1 + interval '2 days',
                   $1 + interval '2 days','settled',(.25+i/400.0),20+i/8.0,24+i/8.0,
-                  20+i/4.0,jsonb_build_object('rise', jsonb_build_object(
+                  20+i/4.0,jsonb_build_object('pump', jsonb_build_object(
                       'volume_x_pre',1+i/90.0,'oi_change_pct',i/4.0,
                       'retail_start',1.2,'retail_end',1.2-i/1000.0,
                       'short_liq_usd',40+i,'long_liq_usd',30)), ARRAY['detector']
@@ -758,3 +812,274 @@ async def test_open_cycle_matching_job_at_ci_scale(db):
         assert (
             await client.get(f"{url}/{data['matches'][0]['id']}/match")
         ).status_code == 404
+
+
+async def write_rich_hours(db, symbol, origin, rows):
+    await db.executemany(
+        """INSERT INTO feature_hourly
+           (symbol, hour, close, high, low, volume_usd, oi_usd, account_ls_last,
+            long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes,
+            oi_minutes, funding_minutes, basis_minutes, obi_minutes)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,60,60,60,60,0,0,0)""",
+        [(symbol, origin + offset * HOUR, *rest) for offset, *rest in rows],
+    )
+
+
+def _fast_pump_series():
+    base = [(i, 100, 100, 100, 1000, 10000, 1.5, 0, 0) for i in range(24)]
+    return [
+        *base,
+        (24, 100, 100, 95, 1000, 10000, 1.5, 0, 0),
+        (25, 130, 150, 100, 5000, 14000, 0.9, 500, 5000),
+        (26, 90, 120, 90, 2000, 11000, 1.1, 3000, 100),
+    ]
+
+
+def _short_rise_series():
+    base = [(i, 100, 100, 100, 1000, 10000, 1.0, 0, 0) for i in range(24)]
+    return [
+        *base,
+        (24, 100, 100, 95, 1000, 10000, 1.0, 0, 0),
+        (25, 130, 130, 100, 4000, 13000, 1.2, 400, 200),
+        (26, 140, 140, 125, 4000, 13500, 1.25, 300, 200),
+        (27, 155, 160, 135, 6000, 16000, 1.35, 500, 300),
+        (28, 130, 145, 125, 3000, 15000, 1.3, 800, 100),
+        (29, 90, 120, 90, 2000, 11000, 1.1, 2000, 100),
+    ]
+
+
+def _long_squeeze_series():
+    base = [(i, 100, 100, 100, 1000, 10000, 1.5, 0, 0) for i in range(24)]
+    return [
+        *base,
+        (24, 100, 100, 95, 1000, 10000, 1.5, 0, 0),
+        (25, 130, 130, 100, 4000, 11000, 1.4, 100, 2000),
+        (26, 140, 140, 125, 4000, 11500, 1.2, 100, 2000),
+        (27, 150, 150, 135, 4000, 11500, 1.1, 100, 2000),
+        (28, 160, 160, 145, 4000, 11500, 1.0, 100, 2000),
+        (29, 90, 120, 90, 2000, 10500, 1.05, 2000, 100),
+    ]
+
+
+async def test_pump_window_for_zero_and_short_rise_cycles(db, monkeypatch):
+    current_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    origin = current_hour - 5 * DAY
+    await write_rich_hours(db, "FAST-SQ-USDT-SWAP", origin, _fast_pump_series())
+    await write_rich_hours(db, "SHORT-NM-USDT-SWAP", origin, _short_rise_series())
+    await backfill(db, current_hour + 16 * MINUTE, apply=True)
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = lambda: db
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        listed = (await client.get("/api/library/cycles")).json()
+        by_symbol = {row["symbol"]: row for row in listed["cycles"]}
+        assert by_symbol["FAST-SQ-USDT-SWAP"]["type"] == "squeeze"
+        assert by_symbol["SHORT-NM-USDT-SWAP"]["type"] == "new_money"
+
+        fast_id = by_symbol["FAST-SQ-USDT-SWAP"]["id"]
+        fast = (await client.get(f"/api/library/cycles/{fast_id}")).json()
+        assert set(fast["segments"]) == {"pre", "launch", "rise", "top", "fall"}
+        assert fast["profile"]["rise"]["hours"] == 0
+        assert fast["profile"]["rise"]["volume_x_pre"] is None
+        assert fast["profile"]["pump"]["hours"] == 2
+        assert fast["profile"]["pump"]["volume_x_pre"] == pytest.approx(3.0)
+        assert fast["profile"]["pump"]["oi_change_pct"] == pytest.approx(10.0)
+        assert fast["profile"]["pump"]["retail_start"] == pytest.approx(1.5)
+        assert fast["profile"]["pump"]["retail_end"] == pytest.approx(1.1)
+        assert fast["profile"]["pump"]["short_liq_usd"] == pytest.approx(5000.0)
+        assert fast["profile"]["pump"]["long_liq_usd"] == pytest.approx(500.0)
+
+        short_id = by_symbol["SHORT-NM-USDT-SWAP"]["id"]
+        short = (await client.get(f"/api/library/cycles/{short_id}")).json()
+        assert short["profile"]["rise"]["hours"] == 1
+        assert short["profile"]["rise"]["oi_change_pct"] < 20
+        assert short["profile"]["pump"]["hours"] == 4
+        assert short["profile"]["pump"]["volume_x_pre"] == pytest.approx(3.75)
+        assert short["profile"]["pump"]["oi_change_pct"] == pytest.approx(50.0)
+        assert short["profile"]["pump"]["retail_start"] == pytest.approx(1.0)
+        assert short["profile"]["pump"]["retail_end"] == pytest.approx(1.3)
+        assert short["profile"]["pump"]["short_liq_usd"] == pytest.approx(700.0)
+        assert short["profile"]["pump"]["long_liq_usd"] == pytest.approx(1200.0)
+
+    labels = ("蓄势", "起爆", "拉升", "见顶", "下跌")
+    prompts = []
+
+    async def capture(model, prompt, inputs, timeout, *, deepseek):
+        _, human = prompt.format_messages(**inputs)
+        prompts.append(human.content)
+        document = json.loads(human.content)
+        assert set(document["phases"]) == set(labels)
+        assert set(document["header"]["phase_ranges"]) == set(labels)
+        assert "pump" not in human.content
+        return json.dumps(
+            {
+                "overview": "周期概述。",
+                "phases": [{"phase": label, "text": "阶段正文。"} for label in labels],
+            },
+            ensure_ascii=False,
+        )
+
+    config = SimpleNamespace(provider="deepseek", model="fixture")
+    settings = SimpleNamespace(ai_config=lambda: config, ai_timeout_seconds=1)
+    monkeypatch.setattr(cycle_analysis, "json_mode_text", capture)
+    assert await run_pending(db, settings) == 2
+    assert len(prompts) == 2
+
+
+async def test_cycle_pump_refresh_dry_run_apply_and_resume(db, monkeypatch, capsys):
+    current_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    origin = current_hour - 5 * DAY
+    open_origin = current_hour - 30 * HOUR
+    abandoned_origin = current_hour - 800 * HOUR
+
+    await write_rich_hours(db, "FAST-SQ-USDT-SWAP", origin, _fast_pump_series())
+    await write_rich_hours(db, "SHORT-NM-USDT-SWAP", origin, _short_rise_series())
+    await write_rich_hours(db, "LONG-SQ-USDT-SWAP", origin, _long_squeeze_series())
+    open_base = [(i, 100, 100, 100, 1000, 10000, 1.0, 0, 0) for i in range(24)]
+    await write_rich_hours(
+        db,
+        "OPEN-PUMP-USDT-SWAP",
+        open_origin,
+        [
+            *open_base,
+            (24, 100, 100, 95, 1000, 10000, 1.0, 0, 0),
+            (25, 130, 150, 100, 5000, 14000, 1.2, 200, 100),
+        ],
+    )
+    await write_rich_hours(
+        db,
+        "ABANDONED-USDT-SWAP",
+        abandoned_origin,
+        [
+            *((i, 100, 100, 100, 1000, 10000, 1.0, 0, 0) for i in range(25)),
+            (25, 130, 130, 130, 2000, 12000, 1.0, 0, 0),
+            (30, 150, 150, 150, 2000, 12000, 1.0, 0, 0),
+            (31, 126, 126, 126, 2000, 12000, 1.0, 0, 0),
+            (750, 135, 135, 135, 2000, 12000, 1.0, 0, 0),
+        ],
+    )
+    await backfill(db, current_hour + 16 * MINUTE, apply=True)
+
+    # Simulate pre-change profiles without `pump` and a completed story.
+    await db.execute(
+        "UPDATE library_cycles SET profile = profile - 'pump' WHERE profile IS NOT NULL"
+    )
+    await db.execute(
+        """UPDATE library_cycle_analyses
+           SET status='completed', prompt_version='cycle-v4', text='已有复盘。'"""
+    )
+    cycles_sql = (
+        "SELECT id, symbol, status, profile, updated_at "
+        "FROM library_cycles ORDER BY id"
+    )
+    analyses_sql = "SELECT * FROM library_cycle_analyses ORDER BY cycle_id"
+    before_cycles = await db.fetch(cycles_sql)
+    before_analyses = await db.fetch(analyses_sql)
+
+    dry = await cycle_pump_refresh.refresh(db, apply=False, batch_size=2)
+    assert dry == {
+        "mode": "dry-run",
+        "scanned": 4,
+        "missing_pump": 4,
+        "skipped": 0,
+        "updated": 0,
+        "batches": 0,
+        "type_transitions": {
+            "other->new_money": 2,
+            "other->squeeze": 1,
+            "squeeze->squeeze": 1,
+        },
+        "type_transitions_by_status": {
+            "complete": {
+                "other->new_money": 1,
+                "other->squeeze": 1,
+                "squeeze->squeeze": 1,
+            },
+            "open": {"other->new_money": 1},
+        },
+    }
+    assert await db.fetch(cycles_sql) == before_cycles
+    assert await db.fetch(analyses_sql) == before_analyses
+
+    real_write_batch = cycle_pump_refresh.write_batch
+    calls = 0
+
+    async def fail_second(conn, updates):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("injected refresh batch failure")
+        return await real_write_batch(conn, updates)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cycle_pump_refresh, "write_batch", fail_second)
+        with pytest.raises(RuntimeError, match="injected refresh batch failure"):
+            await cycle_pump_refresh.refresh(db, apply=True, batch_size=1)
+    pump_count = (
+        "SELECT count(*) FROM library_cycles "
+        "WHERE jsonb_typeof(profile->'pump') = 'object'"
+    )
+    assert await db.fetchval(pump_count) == 1
+
+    resumed = await cycle_pump_refresh.refresh(db, apply=True, batch_size=2)
+    assert resumed["mode"] == "apply"
+    assert resumed["scanned"] == 4
+    assert resumed["missing_pump"] == 3
+    assert resumed["skipped"] == 1
+    assert resumed["updated"] == 3
+    assert resumed["batches"] == 2
+    active_pump_count = (
+        "SELECT count(*) FROM library_cycles "
+        "WHERE status IN ('complete','open') "
+        "AND jsonb_typeof(profile->'pump') = 'object'"
+    )
+    assert await db.fetchval(active_pump_count) == 4
+    abandoned_profile = await db.fetchval(
+        "SELECT profile FROM library_cycles WHERE status='abandoned'"
+    )
+    assert abandoned_profile is None
+    assert await db.fetch(analyses_sql) == before_analyses
+
+    second = await cycle_pump_refresh.refresh(db, apply=True, batch_size=2)
+    assert second == {
+        "mode": "apply",
+        "scanned": 4,
+        "missing_pump": 0,
+        "skipped": 4,
+        "updated": 0,
+        "batches": 0,
+        "type_transitions": {},
+        "type_transitions_by_status": {},
+    }
+
+    connection = SimpleNamespace(
+        fetch=db.fetch,
+        fetchrow=db.fetchrow,
+        fetchval=db.fetchval,
+        execute=db.execute,
+        transaction=db.transaction,
+        close=AsyncMock(),
+    )
+    connect = AsyncMock(return_value=connection)
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://fixture")
+
+    await cycle_pump_refresh.main(["--batch", "10"])
+    connect.assert_awaited_with(
+        "postgresql://fixture",
+        server_settings={
+            "statement_timeout": "60s",
+            "default_transaction_read_only": "on",
+        },
+    )
+    assert json.loads(capsys.readouterr().out)["mode"] == "dry-run"
+
+    await cycle_pump_refresh.main(["--apply", "--batch", "10"])
+    connect.assert_awaited_with(
+        "postgresql://fixture", server_settings={"statement_timeout": "60s"}
+    )
+    assert json.loads(capsys.readouterr().out)["mode"] == "apply"
+    assert connection.close.await_count == 2
