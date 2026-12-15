@@ -1,0 +1,232 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import MockAdapter from 'axios-mock-adapter';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { authHttp } from '../auth';
+import Desk from './Desk';
+import type { ChartData, DeskData } from './deskData';
+
+const nowIso = '2026-12-15T14:35:12Z';
+
+const deskFixture: DeskData = {
+  header: {
+    contracts: 3,
+    latest_final_minute: '2026-12-15T14:32:31Z',
+    open_up_cycles: 71,
+    squeeze_count: 1,
+    lit_count: 1,
+    top_watch_24h_count: 2,
+    bot_enabled: false,
+    bot_paused: true,
+    pipeline: { time: nowIso, latest_final_minute: '2026-12-15T14:32:31Z' },
+  },
+  default_symbol: 'EDEN-USDT-SWAP',
+  stars: [
+    {
+      symbol: 'EDEN-USDT-SWAP', live_phase: 'pullback', color_band: 'lit', vol_x: 12.4, rank: 2,
+      price: 0.09524, change_24h: 0.42, cycle_rise: 1.85, oi_coins_multiple: 2.6,
+      ls: 1.08, tp: 0.88, funding: -0.0005, oi: 4_200_000, oi_coins: 44_099_118,
+      squeeze_funding_bps: null, top_watch_at: null, is_lit: true, has_open_cycle: true,
+    },
+    {
+      symbol: 'MEME-USDT-SWAP', live_phase: 'rally', color_band: 'squeeze', vol_x: 24.0, rank: null,
+      price: 0.00037, change_24h: 0.188, cycle_rise: 0.188, oi_coins_multiple: 2.04,
+      ls: 1.37, tp: 0.92, funding: -0.0025, oi: 1_500_000, oi_coins: 4_054_054_054,
+      squeeze_funding_bps: -41, top_watch_at: '2026-12-15T02:01:00Z', is_lit: false, has_open_cycle: true,
+    },
+    {
+      symbol: 'OTHER-USDT-SWAP', live_phase: 'ended', color_band: 'other', vol_x: null, rank: null,
+      price: 1.2, change_24h: -0.02, cycle_rise: null, oi_coins_multiple: null,
+      ls: 0.95, tp: 1.01, funding: 0.0001, oi: 500_000, oi_coins: 416_666,
+      squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+    },
+  ],
+  extra_coins: {
+    'EXTRA-USDT-SWAP': {
+      symbol: 'EXTRA-USDT-SWAP', live_phase: 'unknown', color_band: 'other', vol_x: null, rank: null,
+      price: 2.5, change_24h: -0.08, cycle_rise: null, oi_coins_multiple: null,
+      ls: 1.1, tp: 1.0, funding: 0.0001, oi: 100_000, oi_coins: 40_000,
+      squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+    },
+  },
+  feed: [
+    { id: 'f1', time: '2026-12-15T14:31:00Z', symbol: 'MEME-USDT-SWAP', kind: 'liq_burst', fact: '空单 $2.1k · 1 分钟内' },
+    { id: 'f2', time: '2026-12-15T13:30:00Z', symbol: 'MEME-USDT-SWAP', kind: 'squeeze_on', fact: '资金费 −0.41% · 散户 1.37' },
+    { id: 'f3', time: '2026-12-15T12:10:00Z', symbol: 'EXTRA-USDT-SWAP', kind: 'rocket_blocked', fact: '涨幅 +75% · 逼空中拦截' },
+    { id: 'f4', time: '2026-12-15T09:59:00Z', symbol: 'EDEN-USDT-SWAP', kind: 'lit', fact: '散户 0.20→1.08 · 大户 1.89→0.88' },
+  ],
+  heat_mode: 'squeeze',
+  heat_end: '2026-12-15T14:32:00Z',
+  heat: [
+    { symbol: 'MEME-USDT-SWAP', cells: Array.from({ length: 30 }, (_, i) => (i === 20 ? 2108 : 0)), total: 2108 },
+  ],
+  paper: {
+    top_watch: {
+      window_days: 30, n: 5, settled: 4, win: 3, lose: 1, neither: 0, mean_short_return_24h: 0.125,
+    },
+    rocket: {
+      window_days: 60, n: 2, settled: 1, blocked_n: 3,
+      mean_x1: 0.14, mean_x2: 0.09, mean_rand_x1: 0.01, mean_rand_x2: -0.02, win_share_x1: 1.0,
+    },
+  },
+};
+
+const makeChart = (symbol: string, bar: '1H' | '4H' | '1D' = '1H'): ChartData => ({
+  symbol,
+  bar,
+  watch_line: symbol === 'EDEN-USDT-SWAP' ? 0.06 : null,
+  buckets: [
+    { time: '2026-12-15T12:00:00Z', open: 10, high: 12, low: 9, close: 11, oi: 1100, oi_coins: 100, funding: -0.001 },
+    { time: '2026-12-15T13:00:00Z', open: 11, high: 14, low: 10, close: 13, oi: 2600, oi_coins: 200, funding: -0.0025 },
+  ],
+  phase_portrait: symbol === 'EXTRA-USDT-SWAP' ? null : {
+    cycle_id: 1,
+    status: 'open',
+    start_at: '2026-12-15T10:00:00Z',
+    trigger_at: '2026-12-15T11:00:00Z',
+    top_at: '2026-12-15T12:00:00Z',
+    points: [
+      { hour: '2026-12-15T10:00:00Z', close: 10, oi_coins: 100, segment: 'pre' },
+      { hour: '2026-12-15T11:00:00Z', close: 13, oi_coins: 180, segment: 'rise' },
+      { hour: '2026-12-15T13:00:00Z', close: 12, oi_coins: 190, segment: 'after_top' },
+    ],
+  },
+});
+
+let mock: MockAdapter;
+let reducedMotion = false;
+
+beforeEach(() => {
+  reducedMotion = false;
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('prefers-reduced-motion') ? reducedMotion : false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+  mock = new MockAdapter(authHttp);
+  mock.onGet('/api/desk').reply(200, deskFixture);
+  mock.onGet(/\/api\/desk\/chart\/.+/).reply(config => {
+    const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
+    const bar = (config.params?.bar ?? '1H') as '1H' | '4H' | '1D';
+    return [200, makeChart(sym, bar)];
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  mock.restore();
+});
+
+function renderDesk() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><Desk /></QueryClientProvider>);
+}
+
+it('renders all six neon panels, header counters, paper results, and honest copy', async () => {
+  renderDesk();
+  const selected = await screen.findByRole('region', { name: '选中' });
+  await within(selected).findByText('◆ 选中 · EDEN');
+
+  expect(screen.getByRole('heading', { level: 1, name: /交易台/ })).toBeTruthy();
+  expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
+  expect(screen.getByText('71')).toBeTruthy();
+  expect(within(selected).getByText('资金费（最新）')).toBeTruthy();
+  expect(screen.queryByText(/资金费（1h）/)).toBeNull();
+  expect(within(selected).getByText(/见顶观察（近 30 天）/)).toBeTruthy();
+  expect(within(selected).getByText(/\+12\.5%（不含费用）/)).toBeTruthy();
+  expect(within(selected).getByText(/火箭回落（近 60 天）/)).toBeTruthy();
+  expect(within(selected).getByText('被逼空拦下 3')).toBeTruthy();
+  expect(within(selected).getByText('2027-02 前不做结论 · 对照为随机做空')).toBeTruthy();
+
+  const heat = screen.getByRole('region', { name: '爆仓热力' });
+  expect(within(heat).getByText('−3m')).toBeTruthy();
+  expect(within(heat).queryByText('now')).toBeNull();
+
+  const phase = screen.getByRole('region', { name: '周期相位' });
+  await within(phase).findByText('高点后回落');
+
+  const chart = screen.getByRole('region', { name: '选中币图' });
+  await within(chart).findByRole('img', { name: '价格 K 线与持仓资金费' });
+});
+
+it('selects coins from 信号流 (including extra_coins), 星图 keyboard, and 爆仓热力', async () => {
+  renderDesk();
+  const selected = await screen.findByRole('region', { name: '选中' });
+  await within(selected).findByText('◆ 选中 · EDEN');
+
+  // Click MEME in 信号流 -> shows squeeze warning chip
+  const feed = screen.getByRole('region', { name: '信号流' });
+  fireEvent.click(within(feed).getAllByRole('button', { name: /MEME/ })[0]);
+  await within(selected).findByText('◆ 选中 · MEME');
+  expect(within(selected).getByText(/拉升期资金费平均 −0\.41%，空头拥挤，不要做空/)).toBeTruthy();
+
+  // Click arbitrary symbol EXTRA from 信号流 (only in extra_coins) -> resolves cleanly & shows empty phase state
+  fireEvent.click(within(feed).getByRole('button', { name: /EXTRA.*已拦截·逼空中/ }));
+  await within(selected).findByText('◆ 选中 · EXTRA');
+  const phase = screen.getByRole('region', { name: '周期相位' });
+  await within(phase).findByText('近 7 天暂无上涨周期相位数据');
+
+  // Keyboard Enter on star map SVG dot selects EDEN
+  const starmap = screen.getByRole('region', { name: '全市场星图' });
+  const edenStar = within(starmap).getByRole('button', { name: /^EDEN · / });
+  fireEvent.keyDown(edenStar, { key: 'Enter' });
+  await within(selected).findByText('◆ 选中 · EDEN');
+
+  // Click MEME row in 爆仓热力 selects MEME
+  const heat = screen.getByRole('region', { name: '爆仓热力' });
+  fireEvent.click(within(heat).getByRole('button', { name: /MEME/ }));
+  await within(selected).findByText('◆ 选中 · MEME');
+
+  // Switch chart bar to 4H
+  fireEvent.click(screen.getByRole('button', { name: '4H' }));
+  await waitFor(() => {
+    expect(mock.history.get.some(req => req.url === '/api/desk/chart/MEME-USDT-SWAP' && req.params?.bar === '4H')).toBe(true);
+  });
+});
+
+it('disables motion classes under prefers-reduced-motion and locks mobile phone order in CSS', async () => {
+  reducedMotion = true;
+  const view = renderDesk();
+  await screen.findByText('◆ 选中 · EDEN');
+  const root = view.container.querySelector('.desk-page.desk-neon');
+  expect(root?.className).toContain('is-reduced-motion');
+  // Duplicate aria-hidden ticker items are omitted when reduced-motion is enabled.
+  const ticker = screen.getByRole('region', { name: '实时信号滚动条' });
+  expect(ticker.querySelectorAll('.dn-tape-item')).toHaveLength(deskFixture.feed.length);
+
+  const css = readFileSync(new NodeURL('./desk.css', import.meta.url), 'utf8');
+  expect(css).toContain('prefers-reduced-motion: reduce');
+  expect(css).toContain('.dn-selected { grid-column: auto; order: 1; }');
+  expect(css).toContain('.dn-feed { grid-column: auto; order: 2; }');
+  expect(css).toContain('.dn-starmap { grid-column: auto; order: 3; }');
+  expect(css).toContain('.dn-chart { grid-column: auto; order: 4; }');
+  expect(css).toContain('.dn-heat { grid-column: auto; order: 5; }');
+  expect(css).toContain('.dn-phase { grid-column: auto; order: 6; }');
+  expect(css).toContain('min-height: 44px;');
+});
+
+it('shows role=alert on desk error and explicit empty states when lists are empty', async () => {
+  mock.onGet('/api/desk').reply(503, { detail: 'unavailable' });
+  renderDesk();
+  const alerts = await screen.findAllByRole('alert');
+  expect(alerts.some(el => el.textContent?.includes('交易台数据加载失败'))).toBe(true);
+
+  cleanup();
+  mock.onGet('/api/desk').reply(200, {
+    ...deskFixture,
+    feed: [],
+    heat: [],
+    heat_mode: 'top_liq',
+  });
+  renderDesk();
+  const feed = await screen.findByRole('region', { name: '信号流' });
+  await within(feed).findByText('近 7 天暂无信号记录');
+  const heat = screen.getByRole('region', { name: '爆仓热力' });
+  expect(within(heat).getByText('近 30 分钟全市场无爆仓记录')).toBeTruthy();
+});

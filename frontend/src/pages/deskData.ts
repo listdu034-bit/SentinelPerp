@@ -22,7 +22,7 @@ export interface DeskHeaderData {
   top_watch_24h_count: number;
   bot_enabled: boolean;
   bot_paused: boolean;
-  pipeline: PipelineStatus;
+  pipeline?: Partial<PipelineStatus>;
 }
 
 export interface StarCoin {
