@@ -1,11 +1,10 @@
-"""Desk HTTP contracts and persisted reads on the hosted TimescaleDB fixture."""
+"""Desk HTTP contracts, observer helpers, and persisted TimescaleDB reads."""
 
 import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -18,11 +17,16 @@ from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import CACHE_KEY
 from backend.api.routes import desk, opportunity_model
 from backend.api.schemas import PipelineStatusResponse
+from backend.opportunities.cycle_watch_read import ActiveSqueeze, RocketSignal
 from backend.opportunities.phase_read import LIVE_MINUTE_SQL
+from backend.opportunities.top_warning_read import Lit
+from backend.opportunities.top_watch_read import Signal as TopWatchSignal
 
 START = datetime(2026, 12, 13, 2, tzinfo=timezone.utc)
 NOW = START + timedelta(hours=3)
 SYMBOL = "DESKTEST-USDT-SWAP"
+LIT_SYMBOL = "DESKLIT-USDT-SWAP"
+CLOSED_SQ_SYMBOL = "DESKCLOSED-USDT-SWAP"
 
 
 class MemoryCache:
@@ -38,33 +42,64 @@ class MemoryCache:
         self.ttls[key] = ex
 
 
+def _empty_desk_response(
+    now: datetime, *, bot_paused: bool = True
+) -> desk.DeskResponse:
+    return desk.DeskResponse(
+        header=desk.Header(
+            contracts=0,
+            latest_final_minute=None,
+            open_up_cycles=0,
+            squeeze_count=0,
+            lit_count=0,
+            top_watch_24h_count=0,
+            bot_enabled=False,
+            bot_paused=bot_paused,
+            pipeline=PipelineStatusResponse(time=now),
+        ),
+        default_symbol=None,
+        stars=[],
+        extra_coins={},
+        feed=[],
+        heat_mode="top_liq",
+        heat_end=now - timedelta(minutes=3),
+        heat=[],
+        paper=desk.PaperResults(
+            top_watch=desk.TopWatchPaper(
+                window_days=30,
+                n=0,
+                settled=0,
+                win=0,
+                lose=0,
+                neither=0,
+                mean_short_return_24h=None,
+            ),
+            rocket=desk.RocketPaper(
+                window_days=60,
+                n=0,
+                settled=0,
+                blocked_n=0,
+                mean_x1=None,
+                mean_x2=None,
+                mean_rand_x1=None,
+                mean_rand_x2=None,
+                win_share_x1=None,
+            ),
+        ),
+    )
+
+
 def test_desk_http(monkeypatch):
     app = FastAPI()
     app.include_router(desk.router, prefix="/api", dependencies=[Depends(current_user)])
     cache = MemoryCache()
     app.dependency_overrides[get_db] = lambda: None
     app.dependency_overrides[get_redis] = lambda: cache
+    seen_paused = []
 
-    async def snapshot(db, redis, now):
-        return desk.DeskResponse(
-            header=desk.Header(
-                contracts=0,
-                latest_final_minute=None,
-                bot_enabled=False,
-                pipeline=PipelineStatusResponse(time=now),
-            ),
-            watch=[],
-            radar=[],
-            up=[],
-            up_hour=None,
-            backtest=desk.PrecisionSlice(),
-            bot=desk.BotSummary(
-                total_pnl=0, real=zero, signals=zero, ordered=0, skipped=0, failed=0
-            ),
-            log=[],
-            coins=[],
-            curve=[],
-        )
+    async def snapshot(db, redis, now, *, bot_paused=True):
+        seen_paused.append(bot_paused)
+        return _empty_desk_response(now, bot_paused=bot_paused)
 
     async def warnings(db, now, *, include_history):
         assert not include_history
@@ -72,10 +107,13 @@ def test_desk_http(monkeypatch):
 
     async def chart(db, symbol, bar, now, watch_line):
         return desk.ChartResponse(
-            symbol=symbol, bar=bar, buckets=[], watch_line=watch_line, markers=[]
+            symbol=symbol,
+            bar=bar,
+            buckets=[],
+            watch_line=watch_line,
+            phase_portrait=None,
         )
 
-    zero = desk.Outcomes(n=0, avg_ret=None, tp=0, sl=0, time=0)
     monkeypatch.setattr(desk, "read_desk", snapshot)
     monkeypatch.setattr(desk, "read_top_warnings", warnings)
     monkeypatch.setattr(desk, "read_chart", chart)
@@ -87,45 +125,362 @@ def test_desk_http(monkeypatch):
         app.dependency_overrides[current_user] = lambda: {"username": "operator"}
         response = client.get("/api/desk")
         assert response.status_code == 200
-        assert response.json()["bot"]["signals"]["n"] == 0
-        assert response.json()["radar"] == []
-        assert client.get("/api/desk").json() == response.json()
+        body = response.json()
+        assert body["header"]["bot_paused"] is True
+        assert body["header"]["bot_enabled"] is False
+        assert body["stars"] == []
+        assert body["feed"] == []
+        assert client.get("/api/desk").json() == body
+        assert seen_paused == [True]
         assert client.get(path, params={"bar": "1m"}).status_code == 422
         response = client.get(path, params={"bar": "4H"})
         assert response.status_code == 200
         assert response.json()["bar"] == "4H"
         assert response.json()["buckets"] == []
+        assert response.json()["phase_portrait"] is None
         assert cache.ttls == {
-            "api:desk:v6": 30,
-            "api:desk:chart:v3:UNKNOWN-USDT-SWAP:4H": 60,
+            "api:desk:v7": 30,
+            "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
         }
 
 
+def test_star_color_priority():
+    assert (
+        desk.star_color_band(
+            is_squeeze=True, is_lit=True, has_top_watch_24h=True, live_phase="rally"
+        )
+        == "squeeze"
+    )
+    assert (
+        desk.star_color_band(
+            is_squeeze=False, is_lit=True, has_top_watch_24h=True, live_phase="launch"
+        )
+        == "lit"
+    )
+    assert (
+        desk.star_color_band(
+            is_squeeze=False, is_lit=False, has_top_watch_24h=True, live_phase="rally"
+        )
+        == "top_watch"
+    )
+    assert (
+        desk.star_color_band(
+            is_squeeze=False, is_lit=False, has_top_watch_24h=False, live_phase="launch"
+        )
+        == "rally"
+    )
+    assert (
+        desk.star_color_band(
+            is_squeeze=False, is_lit=False, has_top_watch_24h=False, live_phase="rally"
+        )
+        == "rally"
+    )
+    for phase in ("range", "pullback", "decline", "ended", "unknown"):
+        assert (
+            desk.star_color_band(
+                is_squeeze=False,
+                is_lit=False,
+                has_top_watch_24h=False,
+                live_phase=phase,
+            )
+            == "other"
+        )
+
+
+def test_choose_default_symbol():
+    lit_item = Lit(
+        symbol="LIT-USDT-SWAP",
+        date="2026-12-13",
+        close=1.0,
+        lit_at=NOW,
+        first=True,
+        rise=1.2,
+        ls_min=0.3,
+        ls=1.1,
+        ls_multiple=3.6,
+        tp_max=1.6,
+        tp=1.0,
+        tp_drop=0.375,
+        since=0.0,
+    )
+    sq_a = ActiveSqueeze(
+        id=1,
+        symbol="SQA-USDT-SWAP",
+        cycle_id=10,
+        on_at=NOW,
+        funding_bps=-12.0,
+        retail_ls=1.1,
+        basis_bps=-5.0,
+    )
+    sq_b = ActiveSqueeze(
+        id=2,
+        symbol="SQB-USDT-SWAP",
+        cycle_id=11,
+        on_at=NOW,
+        funding_bps=-45.0,
+        retail_ls=1.3,
+        basis_bps=-15.0,
+    )
+    ranks = [{"symbol": "UP1-USDT-SWAP", "rank": 1}]
+    stars = [desk.StarCoin(symbol="STAR-USDT-SWAP")]
+    assert (
+        desk.choose_default_symbol(
+            lit=[lit_item], active_squeeze=[sq_a, sq_b], ranks=ranks, stars=stars
+        )
+        == "LIT-USDT-SWAP"
+    )
+    assert (
+        desk.choose_default_symbol(
+            lit=[], active_squeeze=[sq_a, sq_b], ranks=ranks, stars=stars
+        )
+        == "SQB-USDT-SWAP"
+    )
+    assert (
+        desk.choose_default_symbol(lit=[], active_squeeze=[], ranks=ranks, stars=stars)
+        == "UP1-USDT-SWAP"
+    )
+    assert (
+        desk.choose_default_symbol(lit=[], active_squeeze=[], ranks=[], stars=stars)
+        == "STAR-USDT-SWAP"
+    )
+    assert (
+        desk.choose_default_symbol(lit=[], active_squeeze=[], ranks=[], stars=[])
+        is None
+    )
+
+
+def test_build_feed_ordering_kinds_and_short_sign():
+    warning_events = [
+        {
+            "symbol": "A-USDT-SWAP",
+            "lit_at": NOW - timedelta(hours=4),
+            "cleared_at": NOW - timedelta(hours=3),
+            "price": 1.0,
+            "ls": 1.2,
+            "tp": 0.9,
+            "ls_min": 0.4,
+            "tp_max": 1.5,
+        }
+    ]
+    tw_signals = [
+        TopWatchSignal(
+            id=1,
+            symbol="B-USDT-SWAP",
+            signal_at=NOW - timedelta(hours=2),
+            price=1.0,
+            climax_at=NOW - timedelta(hours=2, minutes=10),
+            rise=0.8,
+            vol_x=15.0,
+            sl60=2000,
+            ll60=100,
+            buy5=100,
+            sell5=200,
+            obi5=-0.1,
+            long5=10,
+            short5=20,
+            high_since_start=1.1,
+            resolved_at=NOW - timedelta(hours=1),
+            result="win",
+            ret_24h=-0.12,
+            max_up=0.02,
+            max_down=-0.15,
+        ),
+        TopWatchSignal(
+            id=2,
+            symbol="OLD-USDT-SWAP",
+            signal_at=NOW - timedelta(days=8),
+            price=1.0,
+            climax_at=NOW - timedelta(days=8),
+            rise=0.5,
+            vol_x=10.0,
+            sl60=1000,
+            ll60=100,
+            buy5=100,
+            sell5=100,
+            obi5=0.0,
+            long5=0,
+            short5=0,
+            high_since_start=1.0,
+            resolved_at=None,
+            result=None,
+            ret_24h=None,
+            max_up=None,
+            max_down=None,
+        ),
+    ]
+    squeeze_events = [
+        {
+            "id": 7,
+            "symbol": "C-USDT-SWAP",
+            "cycle_id": 70,
+            "on_at": NOW - timedelta(hours=5),
+            "off_at": NOW - timedelta(minutes=30),
+            "funding_bps_on": -35.0,
+            "retail_ls_on": 1.4,
+            "basis_bps_on": -12.0,
+            "funding_bps_last": -2.0,
+            "retail_ls_last": 1.1,
+            "basis_bps_last": -1.0,
+        }
+    ]
+    rockets = [
+        RocketSignal(
+            id=10,
+            cycle_id=100,
+            symbol="D-USDT-SWAP",
+            anchor_at=NOW - timedelta(minutes=20),
+            fill_at=None,
+            price=None,
+            rise_pct=65.0,
+            hours_up=12.0,
+            funding_bps=-10.0,
+            retail_ls=1.2,
+            oi_change_pct=30.0,
+            blocked=True,
+            status="pending",
+            x1_ret=None,
+            x1_exit_at=None,
+            x1_reason=None,
+            x1_censored=False,
+            x2_ret=None,
+            x2_censored=False,
+            max_up_72h=None,
+            max_down_72h=None,
+            rand_x1_ret=None,
+            rand_x2_ret=None,
+            rand_forced=None,
+            scored_at=None,
+        ),
+        RocketSignal(
+            id=11,
+            cycle_id=101,
+            symbol="E-USDT-SWAP",
+            anchor_at=NOW - timedelta(days=3),
+            fill_at=NOW - timedelta(days=3),
+            price=2.0,
+            rise_pct=88.0,
+            hours_up=10.0,
+            funding_bps=1.0,
+            retail_ls=0.9,
+            oi_change_pct=25.0,
+            blocked=False,
+            status="scored",
+            x1_ret=0.145,
+            x1_exit_at=NOW - timedelta(minutes=15),
+            x1_reason="time",
+            x1_censored=False,
+            x2_ret=0.11,
+            x2_censored=False,
+            max_up_72h=0.05,
+            max_down_72h=-0.2,
+            rand_x1_ret=0.02,
+            rand_x2_ret=0.01,
+            rand_forced=0,
+            scored_at=NOW - timedelta(minutes=15),
+        ),
+    ]
+    liq_bursts = [
+        {
+            "time": NOW - timedelta(minutes=5),
+            "symbol": "C-USDT-SWAP",
+            "short_liq": 2100.0,
+            "long_liq": 100.0,
+        }
+    ]
+    feed = desk._build_feed(
+        now=NOW,
+        warning_events=warning_events,
+        top_watch_signals=tw_signals,
+        squeeze_events=squeeze_events,
+        rockets=rockets,
+        liq_bursts=liq_bursts,
+    )
+    assert [item.time for item in feed] == sorted(
+        (item.time for item in feed), reverse=True
+    )
+    kinds = {item.kind for item in feed}
+    assert kinds == {
+        "liq_burst",
+        "rocket",
+        "rocket_blocked",
+        "squeeze_off",
+        "squeeze_on",
+        "top_watch",
+        "cleared",
+        "lit",
+    }
+    assert all(item.symbol != "OLD-USDT-SWAP" for item in feed)
+    tw_row = next(item for item in feed if item.kind == "top_watch")
+    assert "+12.0%" in tw_row.fact
+    rk_blocked = next(item for item in feed if item.kind == "rocket_blocked")
+    assert "拦截" in rk_blocked.fact
+
+
+def test_build_heat_rows_bounds():
+    start = NOW - timedelta(minutes=32)
+    rows = [
+        {"symbol": "A-USDT-SWAP", "time": start - timedelta(minutes=1), "total_liq": 9},
+        {"symbol": "A-USDT-SWAP", "time": start, "total_liq": 500.0},
+        {
+            "symbol": "A-USDT-SWAP",
+            "time": start + timedelta(minutes=29),
+            "total_liq": 250,
+        },
+        {
+            "symbol": "A-USDT-SWAP",
+            "time": start + timedelta(minutes=30),
+            "total_liq": 999,
+        },
+    ]
+    result = desk._build_heat_rows(["A-USDT-SWAP", "B-USDT-SWAP"], rows, start)
+    assert len(result) == 2
+    assert len(result[0].cells) == 30
+    assert result[0].cells[0] == 500.0
+    assert result[0].cells[29] == 250.0
+    assert result[0].total == pytest.approx(750.0)
+    assert result[1].total == 0.0
+
+
 async def seed_features(db):
+    heat_end = (NOW - timedelta(minutes=3)).replace(second=0, microsecond=0)
     await db.execute(
         """
         INSERT INTO market_features_1m
           (time, symbol, price_open, price_high, price_low, price_close,
            account_ls_ratio, account_ls_status, top_position_ls_ratio,
-           top_position_ls_status, oi_usd, oi_status, coverage, quality,
-           age_seconds, source_flags, is_final)
+           top_position_ls_status, funding_rate, funding_status,
+           oi_usd, oi_status, short_liq_usd, long_liq_usd,
+           coverage, quality, age_seconds, source_flags, is_final)
         VALUES
           ($1, $5, 10, 13, 8, 12,
-              0.9, 'VALID', 1.1, 'VALID', 100, 'VALID', 1,1,0,0,true),
+              0.9, 'VALID', 1.1, 'VALID', -0.001, 'VALID',
+              100, 'VALID', 0, 0, 1,1,0,0,true),
           ($1::timestamptz + interval '59 minutes', $5, 12, 14, 11, 13,
-              4, 'STALE', 1.4, 'VALID', 200, 'VALID', 1,1,0,0,true),
+              4, 'STALE', 1.4, 'VALID', -0.002, 'VALID',
+              200, 'VALID', 0, 0, 1,1,0,0,true),
           ($2, $5, 20, 24, 19, 23,
-              1.2, 'VALID', 0.9, 'VALID', 300, 'VALID', 1,1,0,0,true),
+              1.2, 'VALID', 0.9, 'VALID', -0.003, 'VALID',
+              300, 'VALID', 0, 0, 1,1,0,0,true),
+          ($6, $5, 22, 24, 21, 23.5,
+              1.25, 'VALID', 0.85, 'VALID', -0.0025, 'VALID',
+              350, 'VALID', 1500, 100, 1,1,0,0,true),
           ($3, $5, 23, 25, 21, 24,
-              4, 'STALE', 0.8, 'VALID', 400, 'VALID', 1,1,0,0,true),
+              4, 'STALE', 0.8, 'VALID', -0.0025, 'VALID',
+              480, 'VALID', 9999, 0, 1,1,0,0,true),
           ($4, $5, 25, 25, 25, 25,
-              10, 'VALID', 10, 'VALID', 999, 'VALID', 1,1,0,0,false)
+              10, 'VALID', 10, 'VALID', 0.001, 'VALID',
+              999, 'VALID', 9999, 0, 1,1,0,0,false),
+          ($3, $7, 5, 6, 4.8, 5.5,
+              1.4, 'VALID', 0.7, 'VALID', 0.0001, 'VALID',
+              550, 'VALID', 0, 0, 1,1,0,0,true)
         """,
         START,
         START + timedelta(hours=2),
         NOW - timedelta(minutes=1),
         NOW,
         SYMBOL,
+        heat_end,
+        LIT_SYMBOL,
     )
     await db.execute(
         """
@@ -135,22 +490,86 @@ async def seed_features(db):
         SELECT stamp, 'DESKFIXTURE' || n || '-USDT-SWAP', 10, 1, 1, 0, 0, true
         FROM generate_series($1::timestamptz - interval '6 hours', $1,
                              interval '1 minute') AS stamp
-        CROSS JOIN generate_series(1, 289) AS n
+        CROSS JOIN generate_series(1, 288) AS n
         """,
         NOW - timedelta(minutes=1),
     )
 
 
-async def seed_market_signals(db):
+async def seed_hourly_and_cycles(db):
+    end_hour = NOW.replace(minute=0, second=0, microsecond=0)
+    # 24h prior price = 12 (cur 24 => +100%), 7d median vol = 100, latest = 300.
+    rows = [
+        (end_hour - timedelta(hours=48), SYMBOL, 10, 10, 11, 9, 100.0, 100.0, -0.0005),
+        (end_hour - timedelta(hours=24), SYMBOL, 11, 12, 13, 11, 100.0, 120.0, -0.0004),
+        (START, SYMBOL, 10, 12, 13, 10, 100.0, 120.0, -0.0010),
+        (START + timedelta(hours=1), SYMBOL, 12, 20, 21, 12, 200.0, 300.0, -0.0020),
+        (START + timedelta(hours=2), SYMBOL, 20, 23, 24, 19, 300.0, 460.0, -0.0025),
+    ]
+    for hr, sym, op, cl, hi, lo, vol, oi, fund in rows:
+        await db.execute(
+            """
+            INSERT INTO feature_hourly
+              (hour, symbol, open, close, high, low, volume_usd, oi_usd,
+               funding_avg, long_liq_usd, short_liq_usd, minutes, final_minutes,
+               trade_minutes, oi_minutes, funding_minutes, basis_minutes, obi_minutes)
+            VALUES (
+                $1, $2, $3, $4, $5, $6, $7, $8, $9,
+                0, 0, 60, 60, 60, 60, 60, 60, 60
+            )
+            """,
+            hr,
+            sym,
+            op,
+            cl,
+            hi,
+            lo,
+            vol,
+            oi,
+            fund,
+        )
+    cycle_id = await db.fetchval(
+        """
+        INSERT INTO library_cycles
+          (symbol, direction, kind, status, start_at, start_price,
+           trigger_at, extreme_at, extreme_price, move_pct, sources)
+        VALUES ($1, 'up', 'fast', 'open', $2, 12.0, $3, $4, 24.0, 1.0,
+                ARRAY['detector'])
+        RETURNING id
+        """,
+        SYMBOL,
+        START,
+        START + timedelta(hours=1),
+        START + timedelta(hours=1),
+    )
+    return cycle_id
+
+
+async def seed_market_signals(db, cycle_id):
     bar = NOW - timedelta(hours=1)
     await db.execute(
         """
         INSERT INTO top_warning_live
           (symbol, state, price, low30, ls, ls_min, tp, tp_max, minute_at, updated_at)
-        VALUES ($1, 'pump', 24, 9, 0.327, 0.226, 1.427, 1.5, $2, $2)
+        VALUES ($1, 'pump', 24, 9, 0.327, 0.226, 1.427, 1.5, $2, $2),
+               ($3, 'lit', 5.5, 2.0, 1.4, 0.4, 0.7, 1.5, $2, $2)
         """,
         SYMBOL,
         NOW,
+        LIT_SYMBOL,
+    )
+    await db.execute(
+        """
+        INSERT INTO top_warning_events
+          (symbol, lit_at, cleared_at, price, ls, tp, low30, ls_min, tp_max)
+        VALUES ($1, $2, NULL, 5.5, 1.4, 0.7, 2.0, 0.4, 1.5),
+               ($3, $4, $5, 10.0, 1.2, 0.8, 4.0, 0.5, 1.4)
+        """,
+        LIT_SYMBOL,
+        NOW - timedelta(minutes=25),
+        "DESKCLEARED-USDT-SWAP",
+        NOW - timedelta(hours=4),
+        NOW - timedelta(hours=3),
     )
     await db.execute(
         """
@@ -184,63 +603,69 @@ async def seed_market_signals(db):
         """,
         START,
     )
-
-
-async def seed_trades(db):
-    run, condition = uuid4(), uuid4()
     await db.execute(
-        "INSERT INTO consensus_runs (id, status, trigger) "
-        "VALUES ($1, 'completed', 'manual')",
-        run,
+        """
+        INSERT INTO cycle_watch_squeeze
+          (cycle_id, symbol, on_at, off_at, funding_bps_on, retail_ls_on,
+           basis_bps_on, funding_bps_last, retail_ls_last, basis_bps_last, updated_at)
+        VALUES
+          ($1, $2, $3, NULL, -41.0, 1.37, -10.0, -41.0, 1.37, -10.0, $4),
+          ($1 + 1000, $5, $6, $7, -25.0, 1.1, -5.0, -3.0, 1.0, -1.0, $4)
+        """,
+        cycle_id,
+        SYMBOL,
+        NOW - timedelta(hours=1),
+        NOW,
+        CLOSED_SQ_SYMBOL,
+        NOW - timedelta(hours=6),
+        NOW - timedelta(hours=2),
     )
     await db.execute(
         """
-        INSERT INTO consensus_conditions
-          (id, run_id, ordinal, name, side, clauses, rationale)
-        VALUES ($1, $2, 1, 'Desk fixture', 'long', '[]', 'Desk fixture')
+        INSERT INTO cycle_watch_rocket
+          (cycle_id, symbol, anchor_at, fill_at, price, start_at, start_price,
+           running_high, high_hour, rise_pct, hours_up, base30, funding_bps,
+           retail_ls, oi_change_pct, blocked, status, x1_ret, x1_reason,
+           x2_ret, rand_x1_ret, rand_x2_ret, scored_at)
+        VALUES
+          ($1, $2, $3, NULL, NULL, $4, 12.0, 24.0, $5, 100.0, 12.0, 10.0, -41.0,
+           1.37, 40.0, true, 'pending', NULL, NULL, NULL, NULL, NULL, NULL),
+          ($1 + 2000, 'DESKROCKET-USDT-SWAP', $6, $6, 2.0, $6, 1.0, 2.0, $6,
+           80.0, 14.0, 1.0, 2.0, 0.9, 30.0, false, 'scored', 0.14, 'time',
+           0.11, 0.02, 0.01, $7)
         """,
-        condition,
-        run,
+        cycle_id,
+        SYMBOL,
+        NOW - timedelta(minutes=20),
+        START,
+        START + timedelta(hours=1),
+        NOW - timedelta(days=4),
+        NOW - timedelta(minutes=15),
     )
-    for n, (status, ret) in enumerate(
-        [("skipped", 0.1), ("failed", -0.05), ("closed", 0.02)]
-    ):
-        hour = START + timedelta(minutes=n)
-        await db.execute(
-            """
-            INSERT INTO consensus_signals
-              (hour, symbol, condition_id, run_id, side, enabled, actual, episode_start,
-               streak_hours, trade_kind, trade_ret)
-            VALUES ($1, $2, $3, $4, 'long', true, '{}', true, 1, 'time', $5)
-            """,
-            hour,
-            SYMBOL,
-            condition,
-            run,
-            ret,
-        )
-        await db.execute(
-            """
-            INSERT INTO trade_bot_trades
-              (exchange, env, signal_hour, symbol, condition_id, side, cl_ord_id,
-               status, entry_px, opened_at, real_kind, real_at, real_px, real_ret,
-               pnl_usdt)
-            VALUES ('okx', 'demo', $1, $2, $3, 'long', $4, $5,
-               CASE WHEN $5 = 'closed' THEN 22 END,
-               CASE WHEN $5 = 'closed' THEN $6::timestamptz END,
-               CASE WHEN $5 = 'closed' THEN 'sl' END,
-               CASE WHEN $5 = 'closed' THEN $6::timestamptz + interval '1 minute' END,
-               CASE WHEN $5 = 'closed' THEN 21 END,
-               CASE WHEN $5 = 'closed' THEN -.04 END,
-               CASE WHEN $5 = 'closed' THEN -11.99 END)
-            """,
-            hour,
-            SYMBOL,
-            condition,
-            uuid4().hex,
-            status,
-            START + timedelta(hours=2),
-        )
+    await db.execute(
+        """
+        INSERT INTO top_watch_signals
+          (symbol, signal_at, price, climax_at, rise, vol_x, sl60, ll60,
+           buy5, sell5, obi5, long5, short5, high_since_start,
+           resolved_at, result, ret_24h, max_up, max_down)
+        VALUES
+          ($1, $2, 24.0, $2, 0.9, 25.0, 5000, 100, 100, 200, -0.2, 10, 50, 25.0,
+           NULL, NULL, NULL, NULL, NULL),
+          ('DESKTW-USDT-SWAP', $3, 10.0, $3, 0.6, 12.0, 3000, 100, 100, 200, -0.1,
+           10, 20, 10.5, $4, 'win', -0.15, 0.02, -0.20)
+        """,
+        SYMBOL,
+        NOW - timedelta(hours=2),
+        NOW - timedelta(days=2),
+        NOW - timedelta(days=1),
+    )
+    await db.execute(
+        """
+        INSERT INTO trade_bot_settings (exchange, env, enabled)
+        VALUES ('okx', 'demo', true)
+        ON CONFLICT (exchange, env) DO UPDATE SET enabled = EXCLUDED.enabled
+        """
+    )
 
 
 @pytest.mark.skipif(
@@ -252,8 +677,8 @@ async def test_desk_queries(monkeypatch):
     await tx.start()
     try:
         await seed_features(db)
-        await seed_trades(db)
-        await seed_market_signals(db)
+        cycle_id = await seed_hourly_and_cycles(db)
+        await seed_market_signals(db, cycle_id)
         cache = MemoryCache()
         latest = NOW - timedelta(minutes=1)
         await cache.set(
@@ -263,21 +688,69 @@ async def test_desk_queries(monkeypatch):
             ).model_dump_json(),
             ex=30,
         )
-        data = await desk.read_desk(db, cache, NOW)
+        data = await desk.read_desk(db, cache, NOW, bot_paused=True)
         assert data.header.contracts == 290
-        assert data.watch[0].multiple == pytest.approx(24 / 9)
-        assert data.watch[0].ls_min == 0.226
-        assert data.up[0].symbol == "DESKFIXTURE1-USDT-SWAP"
-        assert data.watch[0].phase.phase == "rally"
-        assert data.up[0].phase.phase == "range"
-        assert next(row for row in data.radar if row.symbol == SYMBOL).phase.phase == (
-            "rally"
+        assert data.header.open_up_cycles >= 1
+        assert data.header.squeeze_count == 1
+        assert data.header.lit_count == 1
+        assert data.header.top_watch_24h_count == 1
+        # Even though DB enabled=true, bot_paused=True forces bot_enabled=False.
+        assert data.header.bot_paused is True
+        assert data.header.bot_enabled is False
+        assert data.default_symbol == LIT_SYMBOL
+
+        stars = {row.symbol: row for row in data.stars}
+        sym_star = stars[SYMBOL]
+        assert sym_star.color_band == "squeeze"
+        assert sym_star.live_phase == "ended"
+        assert sym_star.squeeze_funding_bps == pytest.approx(-41.0)
+        assert sym_star.change_24h == pytest.approx(1.0)
+        assert sym_star.cycle_rise == pytest.approx(1.0)
+        # cur_oi_coins = 480 / 24 = 20, start_oi_coins = 120 / 12 = 10 => 2.0x
+        assert sym_star.oi_coins_multiple == pytest.approx(2.0)
+        assert sym_star.vol_x == pytest.approx(3.0)
+        assert sym_star.top_watch_at is not None
+        assert stars[LIT_SYMBOL].color_band == "lit"
+        assert stars[LIT_SYMBOL].is_lit is True
+        assert stars["DESKFIXTURE1-USDT-SWAP"].live_phase == "launch"
+        assert stars["DESKFIXTURE1-USDT-SWAP"].color_band == "rally"
+
+        # Arbitrary feed symbol not in stats is present in extra_coins for selection.
+        assert CLOSED_SQ_SYMBOL in data.extra_coins
+
+        feed_kinds = {item.kind for item in data.feed}
+        assert {
+            "lit",
+            "cleared",
+            "top_watch",
+            "squeeze_on",
+            "squeeze_off",
+            "rocket",
+            "rocket_blocked",
+            "liq_burst",
+        } <= feed_kinds
+        assert [item.time for item in data.feed] == sorted(
+            (item.time for item in data.feed), reverse=True
         )
-        assert data.watch[0].phase.live.phase == "ended"
-        assert data.up[0].phase.live.phase == "launch"
-        assert next(row for row in data.radar if row.symbol == SYMBOL).phase.live == (
-            data.watch[0].phase.live
-        )
+
+        # Heat uses squeeze symbols; only [now-32m, now-3m] final rows counted (1600).
+        assert data.heat_mode == "squeeze"
+        assert [row.symbol for row in data.heat] == [SYMBOL]
+        assert len(data.heat[0].cells) == 30
+        assert data.heat[0].cells[-1] == pytest.approx(1600.0)
+        assert data.heat[0].total == pytest.approx(1600.0)
+
+        # Paper results: top_watch short return NOT double-negated (-(-0.15) == +0.15).
+        assert data.paper.top_watch.window_days == 30
+        assert data.paper.top_watch.n == 2
+        assert data.paper.top_watch.settled == 1
+        assert data.paper.top_watch.win == 1
+        assert data.paper.top_watch.mean_short_return_24h == pytest.approx(0.15)
+        assert data.paper.rocket.window_days == 60
+        assert data.paper.rocket.n == 1
+        assert data.paper.rocket.settled == 1
+        assert data.paper.rocket.blocked_n == 1
+        assert data.paper.rocket.mean_x1 == pytest.approx(0.14)
 
         class FixedTime(datetime):
             @classmethod
@@ -297,86 +770,85 @@ async def test_desk_queries(monkeypatch):
             response = await client.get("/api/desk")
             warnings = await client.get("/api/opportunity-model/top-warnings")
             assert warnings.status_code == 200
-            [watch] = warnings.json()["watch"]
-            assert watch["state"] == "pump"
-            assert {key: watch[key] for key in ("ls", "tp", "ls_min", "tp_max")} == {
-                "ls": 0.327,
-                "tp": 1.427,
-                "ls_min": 0.226,
-                "tp_max": 1.5,
-            }
-            assert watch["retail"] == {"current": 0.327, "needed": 1.0, "met": False}
-            assert watch["top"] == {
-                "current": 1.427,
-                "needed": pytest.approx(1.05),
-                "met": False,
-            }
-        assert response.status_code == 200
-        assert response.json()["watch"][0]["phase"]["fund_1d"] == 0.0001
-        assert response.json()["watch"][0]["phase"]["fund_14d"] == 0.0002
-        assert response.json()["watch"][0]["phase"]["live"] == {
-            "phase": "ended",
-            "price": 25,
-            "drawdown": pytest.approx(25 / 56 - 1),
-            "x": pytest.approx(25 / 23),
-            "changed": True,
-            "at": NOW.isoformat().replace("+00:00", "Z"),
-        }
-        assert data.backtest.rate == 0.12
-        assert {row.band for row in data.radar} == {"watch", "up", "other"}
-        assert data.bot.signals.n == 3
-        assert data.bot.signals.avg_ret == pytest.approx(0.07 / 3)
-        assert data.bot.total_pnl == -11.99
-        assert data.curve == pytest.approx([0, 0.1, 0.05, 0.07])
-        assert data.coins[0].real_ret == pytest.approx(0.01)
-        log = {row.status: row for row in data.log}
-        assert log["failed"].sig_trade_ret == -0.05
-        assert log["skipped"].sig_trade_ret == 0.1
-        assert log["closed"].real_ret == -0.04
+            assert response.status_code == 200
+            assert response.json()["default_symbol"] == LIT_SYMBOL
 
-        stats = await desk.latest_stats(db, latest)
-        assert stats[SYMBOL].price == 24
-        assert stats[SYMBOL].ls is None
+        stats_map = await desk.latest_stats(db, latest)
+        assert stats_map[SYMBOL].price == 24
+        assert stats_map[SYMBOL].ls is None
         assert not await db.fetch(LIVE_MINUTE_SQL, NOW + timedelta(minutes=6))
+
         chart = await desk.read_chart(db, SYMBOL, "1H", NOW, 18)
         assert chart.watch_line == 18
         assert [row.close for row in chart.buckets] == [13, None, 24]
-        assert [row.ls for row in chart.buckets] == [0.9, None, 1.2]
-        # Final rows before 03:01 UTC carry OI just like later rows.
-        assert chart.buckets[0].time == START
-        assert [row.oi for row in chart.buckets] == [200, None, 400]
+        assert [row.oi for row in chart.buckets] == [200, None, 480]
+        assert chart.buckets[0].oi_coins == pytest.approx(200 / 13)
+        assert chart.buckets[0].funding == pytest.approx(-0.0015)
+        assert chart.buckets[-1].oi_coins == pytest.approx(480 / 24)
         assert (chart.buckets[0].open, chart.buckets[0].high, chart.buckets[0].low) == (
             10,
             14,
             8,
         )
-        assert [(m.kind, m.price, m.real_kind) for m in chart.markers] == [
-            ("entry", 22, None),
-            ("exit", 21, "sl"),
+        assert chart.phase_portrait is not None
+        assert chart.phase_portrait.status == "open"
+        assert [pt.segment for pt in chart.phase_portrait.points] == [
+            "pre",
+            "rise",
+            "after_top",
         ]
-        for bar in ("4H", "1D"):
-            coarse = await desk.read_chart(db, SYMBOL, bar, NOW, None)
-            assert len(coarse.buckets) <= 2
-            assert coarse.buckets[-1].close == 24
+
+        coarse_4h = await desk.read_chart(db, SYMBOL, "4H", NOW, None)
+        assert len(coarse_4h.buckets) <= 2
+        assert coarse_4h.buckets[-1].close == 24
+
+        daily = await desk.read_chart(db, SYMBOL, "1D", NOW, None)
+        assert daily.buckets
+        assert daily.buckets[-1].close == 23
+        assert daily.buckets[-1].oi_coins == pytest.approx(460 / 23)
+
         empty = await desk.read_chart(db, "UNKNOWN-USDT-SWAP", "1H", NOW, None)
         assert not empty.buckets
+        assert empty.phase_portrait is None
+
+        # When no active squeeze exists, heat falls back to top_liq single-CTE query.
+        await db.execute(
+            "UPDATE cycle_watch_squeeze SET off_at = $1 WHERE off_at IS NULL",
+            NOW - timedelta(minutes=1),
+        )
+        fallback = await desk.read_desk(db, cache, NOW, bot_paused=False)
+        assert fallback.header.bot_paused is False
+        assert fallback.header.bot_enabled is True
+        assert fallback.heat_mode == "top_liq"
+        assert [row.symbol for row in fallback.heat] == [SYMBOL]
+        assert fallback.heat[0].total == pytest.approx(1600.0)
 
         artifacts = os.environ.get("CI_ARTIFACTS")
         if artifacts:
             await db.execute("ANALYZE market_features_1m")
+            await db.execute("ANALYZE feature_hourly")
+            heat_end = (NOW - timedelta(minutes=3)).replace(second=0, microsecond=0)
+            heat_start = heat_end - timedelta(minutes=29)
+            end_hour = NOW.replace(minute=0, second=0, microsecond=0)
             plans = {}
             for name, sql, args in (
                 ("latest_minute", desk.MINUTE_STATS_SQL, (latest,)),
                 ("phase_live_minute", LIVE_MINUTE_SQL, (NOW,)),
                 (
+                    "hourly_context",
+                    desk.HOURLY_CONTEXT_SQL,
+                    (end_hour - timedelta(days=7), end_hour),
+                ),
+                ("liq_heat_top16", desk.LIQ_HEAT_TOP16_SQL, (heat_start, heat_end)),
+                (
                     "chart_1h",
-                    desk.CHART_SQL,
-                    (SYMBOL, desk.STEPS["1H"], NOW - timedelta(hours=55), NOW),
+                    desk.CHART_MINUTE_SQL,
+                    (SYMBOL, desk.STEPS["1H"], NOW - timedelta(hours=36), NOW),
                 ),
                 (
                     "chart_1d",
-                    desk.CHART_SQL,
-                    (SYMBOL, desk.STEPS["1D"], NOW - timedelta(days=55), NOW),
+                    desk.CHART_DAILY_SQL,
+                    (SYMBOL, NOW - timedelta(days=36), NOW),
                 ),
             ):
                 plan = await db.fetchval(
