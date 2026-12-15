@@ -25,10 +25,8 @@ def segments(cycle, first_hour=None):
     }
 
 
-def pump_window(cycle, bounds=None):
-    if bounds is None:
-        bounds = segments(cycle)
-    return (cycle["start_at"], bounds["top"][1])
+def pump_window(cycle):
+    return (cycle["start_at"], cycle["top_at"] + HOUR)
 
 
 def edge(column, order):
@@ -52,7 +50,8 @@ def average(column, weight):
 def profile_query(source, scope):
     return f"""
     WITH snapshots AS MATERIALIZED (
-        SELECT time, price_close AS close, volume_usd, oi_usd,
+        SELECT time, price_close AS close, volume_usd,
+               oi_usd / nullif(price_close, 0) AS oi_coins,
                funding_rate * 10000 AS funding, basis_mark_index_bps AS basis,
                account_ls_ratio AS retail, top_position_ls_ratio AS top_ls,
                long_liq_usd, short_liq_usd, buy_volume_usd AS buy,
@@ -65,7 +64,8 @@ def profile_query(source, scope):
     ), own AS MATERIALIZED (
         SELECT * FROM snapshots
         UNION ALL
-        SELECT hour, close, volume_usd, oi_usd, funding_avg * 10000, basis_avg,
+        SELECT hour, close, volume_usd, oi_usd / nullif(close, 0),
+               funding_avg * 10000, basis_avg,
                account_ls_last, top_position_ls_last, long_liq_usd, short_liq_usd,
                (trade_volume_usd + delta_usd) / 2,
                (trade_volume_usd - delta_usd) / 2,
@@ -89,12 +89,13 @@ def profile_query(source, scope):
     ) measures
     CROSS JOIN LATERAL (
         SELECT {change("close")} AS price_change_pct,
-               {change("oi_usd")} AS oi_change_pct,
+               {change("oi_coins")} AS oi_change_pct,
                {edge("retail", "ASC")} AS retail_start,
                {edge("retail", "DESC")} AS retail_end,
                {edge("top_ls", "ASC")} AS top_ls_start,
                {edge("top_ls", "DESC")} AS top_ls_end
-        FROM own WHERE time BETWEEN s.lo AND s.hi
+        FROM own WHERE time >= s.lo
+            AND (time < s.hi OR (s.name <> 'pump' AND time=s.hi))
     ) edges
     """
 
@@ -115,7 +116,7 @@ async def first_hour(db, cycle):
 
 async def profile(db, cycle):
     bounds = segments(cycle, await first_hour(db, cycle))
-    windows = {**bounds, "pump": pump_window(cycle, bounds)}
+    windows = {**bounds, "pump": pump_window(cycle)}
     starts, ends = zip(*windows.values(), strict=True)
     query = REFERENCE_PROFILE if cycle["symbol"] in REFERENCES else STORED_PROFILE
     rows = await db.fetch(

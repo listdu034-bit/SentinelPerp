@@ -11,6 +11,7 @@ import asyncpg
 
 from backend.library.cycle_profiles import profile
 from backend.library.cycle_types import CYCLE_TYPE_SQL
+from backend.library.cycles import LOCK
 
 BATCH_SIZE = 25
 STATEMENT_TIMEOUT = "60s"
@@ -59,6 +60,7 @@ def encode_existing(raw):
 async def write_batch(db, updates):
     updated = 0
     async with db.transaction():
+        await db.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
         for cycle_id, payload in updates:
             status = await db.execute(UPDATE_SQL, cycle_id, payload)
             updated += int(status.rsplit(" ", 1)[1])
