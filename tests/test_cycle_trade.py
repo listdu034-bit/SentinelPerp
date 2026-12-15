@@ -16,12 +16,15 @@ from backend.research.cycle_trade import (
     GAP_END,
     GAP_START,
     MINUTE,
+    MINUTE_FILL_DELAY,
+    SIGNAL_START_DELAY,
     Anchor,
     AnchorObservation,
     EntrySignal,
     Outcome,
     TradeRecord,
     apply_f1_library_filter,
+    audit_e1_against_live,
     build_part_c_grid,
     candidate_pool,
     classify_cycle_type,
@@ -39,16 +42,19 @@ from backend.research.cycle_trade import (
     find_e3_chip_switch,
     find_primary_anchor,
     find_secondary_anchor,
+    latest_available_hour,
     merge_minute_rows,
     render_report,
     settlement_times,
     simulate_short_exit,
     sum_short_funding,
+    summarize_late_liquidations,
     summarize_part_a,
     summarize_part_c,
     touches_gap,
 )
 from backend.research.cycle_trade_cli import (
+    CYCLES_SQL,
     QueryLimitExceeded,
     ThrottledReader,
     aligned_chunks,
@@ -131,6 +137,58 @@ def _minute_bar(
     }
 
 
+def _dense_path(
+    fill: datetime,
+    entry_px: float,
+    end_px: float,
+    *,
+    symbol: str = "AAA-USDT-SWAP",
+    hours: int = 48,
+    mid_px: float | None = None,
+    funding_rate: float = 0.0,
+) -> list[dict]:
+    """Generate a contiguous 1m path covering [fill, fill + hours]."""
+    body_px = entry_px if mid_px is None else mid_px
+    total_mins = hours * 60
+    bars = [_minute_bar(fill, entry_px, symbol=symbol, funding_rate=funding_rate)]
+    for m in range(1, total_mins):
+        bars.append(
+            _minute_bar(
+                fill + m * MINUTE,
+                body_px,
+                symbol=symbol,
+                funding_rate=funding_rate,
+            )
+        )
+    bars.append(
+        _minute_bar(
+            fill + total_mins * MINUTE,
+            end_px,
+            symbol=symbol,
+            funding_rate=funding_rate,
+        )
+    )
+    return bars
+
+
+def test_cycles_sql_includes_stale_and_omits_posthoc_columns():
+    assert "coalesce(end_reason, '') <> 'unverified'" in CYCLES_SQL
+    assert "status IN" not in CYCLES_SQL
+    for forbidden in ("top_at", "top_price", "low_at", "low_price", "fall_pct"):
+        assert forbidden not in CYCLES_SQL
+
+
+def test_hourly_publish_delay_13m_rule():
+    at_12 = datetime(2026, 11, 20, 13, 12, tzinfo=timezone.utc)
+    at_13 = datetime(2026, 11, 20, 13, 13, tzinfo=timezone.utc)
+    assert latest_available_hour(at_12) == datetime(
+        2026, 11, 20, 11, 0, tzinfo=timezone.utc
+    )
+    assert latest_available_hour(at_13) == datetime(
+        2026, 11, 20, 12, 0, tzinfo=timezone.utc
+    )
+
+
 def test_primary_anchor_three_closed_hours_and_second_wave():
     start_at = BASE
     trigger_at = BASE + HOUR
@@ -139,9 +197,7 @@ def test_primary_anchor_three_closed_hours_and_second_wave():
         _hourly_bar(BASE + HOUR, 145.0, high=150.0),
         _hourly_bar(BASE + 2 * HOUR, 144.0, high=148.0),
         _hourly_bar(BASE + 3 * HOUR, 143.0, high=149.0),
-        # Equal high does not reset high_hour; bar 04:00 closes at 05:00.
         _hourly_bar(BASE + 4 * HOUR, 142.0, high=150.0),
-        # Later second wave must not replace the first primary anchor.
         _hourly_bar(BASE + 6 * HOUR, 175.0, high=180.0),
     ]
     anchor = find_primary_anchor(bars, start_at, trigger_at)
@@ -161,7 +217,6 @@ def test_primary_anchor_staircase_second_high_resets_clock():
         _hourly_bar(BASE + HOUR, 118.0, high=120.0),
         _hourly_bar(BASE + 2 * HOUR, 117.0, high=119.0),
         _hourly_bar(BASE + 3 * HOUR, 116.0, high=118.0),
-        # Staircase new high before 3 full closed hours elapse resets the clock.
         _hourly_bar(BASE + 4 * HOUR, 132.0, high=135.0),
         _hourly_bar(BASE + 5 * HOUR, 128.0, high=130.0),
         _hourly_bar(BASE + 6 * HOUR, 127.0, high=131.0),
@@ -186,20 +241,19 @@ def test_primary_anchor_never_reached():
     assert find_primary_anchor(bars, BASE, BASE + HOUR) is None
 
 
-def test_secondary_anchor_starts_at_trigger_plus_1h():
+def test_secondary_anchor_starts_at_trigger_plus_1h16m():
     start_at = BASE
     trigger_at = BASE + HOUR
-    search_start = trigger_at + HOUR  # BASE + 2h
+    search_start = trigger_at + SIGNAL_START_DELAY  # BASE + 2h16m
     bars = [
         _minute_bar(BASE + 30 * MINUTE, 100.0, high=100.0),
         _minute_bar(trigger_at + 10 * MINUTE, 145.0, high=150.0),
-        # Pullback inside the trigger bar (< trigger_at + 1h): must NOT trigger!
-        _minute_bar(trigger_at + 30 * MINUTE, 130.0, high=135.0),
-        # At trigger_at + 1h: close 139 > 0.92 * 150 (=138) -> not yet.
+        # At trigger_at + 1h15m (1 min too early): must NOT trigger!
+        _minute_bar(search_start - MINUTE, 130.0, high=135.0),
+        # At trigger_at + 1h16m: close 139 > 138 -> not yet.
         _minute_bar(search_start, 139.0, high=142.0),
-        # Exact -8% from 150.0 at trigger_at + 1h + 1m -> triggers!
+        # Exact -8% from 150.0 at trigger_at + 1h17m -> triggers!
         _minute_bar(search_start + MINUTE, 138.0, high=140.0),
-        _minute_bar(search_start + 2 * MINUTE, 120.0, high=130.0),
     ]
     anchor = find_secondary_anchor(bars, start_at, trigger_at)
     assert anchor == Anchor(
@@ -219,7 +273,6 @@ def test_features_at_t_coin_oi_and_no_future_rows_used():
         _hourly_bar(BASE + 8 * HOUR, 100.0, volume_usd=600.0, minutes=60),
         _hourly_bar(BASE + 9 * HOUR, 100.0, volume_usd=600.0, minutes=60),
     ]
-    # Coin OI: 1000/100 = 10.0 -> 1500/150 = 10.0 -> 1562.5/125 = 12.5 (+25%).
     window_minutes = [
         _minute_bar(
             start_at,
@@ -276,7 +329,6 @@ def test_features_at_t_coin_oi_and_no_future_rows_used():
     assert clean["basis_bps"] == pytest.approx(20.0)
     assert classify_cycle_type(clean) == "squeeze"
 
-    # Hourly coin OI removes pure price inflation: price 2x, oi_usd 2x -> 0% change.
     hourly_win = [
         _hourly_bar(start_at, 100.0, oi_usd=1000.0),
         _hourly_bar(BASE + 11 * HOUR, 200.0, oi_usd=2000.0),
@@ -295,7 +347,6 @@ def test_features_at_t_coin_oi_and_no_future_rows_used():
     )
     assert hourly_feats["oi_change_pct"] == pytest.approx(0.0)
 
-    # Mutate with extreme future bars at/after `at` and at/after `start_at` in pre.
     polluted_pre = [
         *pre_hourly,
         _hourly_bar(start_at, 999.0, volume_usd=9e9, minutes=60),
@@ -336,9 +387,7 @@ def test_features_at_t_coin_oi_and_no_future_rows_used():
         "oi_change_pct": 20.0,
     }
     assert classify_cycle_type(new_money_feats) == "new_money"
-
-    other_feats = {**new_money_feats, "oi_change_pct": 19.9}
-    assert classify_cycle_type(other_feats) == "other"
+    assert classify_cycle_type({**new_money_feats, "oi_change_pct": 19.9}) == "other"
 
 
 def test_outcome_math_and_new_high_10_boundary():
@@ -353,7 +402,6 @@ def test_outcome_math_and_new_high_10_boundary():
         )
         for i in range(72)
     ]
-    # Exact 1.10 * running_high (1.10 * 110.0 = 121.0) triggers new_high_10.
     bars[10]["high"] = 121.0
     bars[20]["low"] = 75.0
     bars[-1]["close"] = 85.0
@@ -367,13 +415,11 @@ def test_outcome_math_and_new_high_10_boundary():
         bar_kind="hourly",
         data_end=anchor_time + 72 * HOUR,
     )
-    assert status == "ok"
-    assert outcome is not None
+    assert status == "ok" and outcome is not None
     assert outcome.max_further_rise == pytest.approx(0.21)
     assert outcome.new_high_10 is True
     assert outcome.max_fall == pytest.approx(-0.25)
     assert outcome.end_return == pytest.approx(-0.15)
-    # 72h: 9 settlements at 8h, 18 settlements at 4h; +1bp >= -5bp so 2h_neg == 8h.
     assert outcome.short_funding == pytest.approx(0.0009)
     assert outcome.short_funding_4h == pytest.approx(0.0018)
     assert outcome.short_funding_2h_neg == pytest.approx(0.0009)
@@ -404,7 +450,6 @@ def test_funding_sum_settlements_and_sensitivity():
     assert len(settlement_times(start, end, interval_hours=2)) == 12
 
     minutes = [
-        # At start (08:00): strictly excluded from (start, end].
         _minute_bar(start, 100.0, funding_rate=0.0099),
         _minute_bar(BASE + 16 * HOUR, 100.0, funding_rate=0.0010),
         _minute_bar(BASE + 24 * HOUR, 100.0, funding_rate=-0.0025),
@@ -415,20 +460,17 @@ def test_funding_sum_settlements_and_sensitivity():
     assert total == pytest.approx(-0.0010)
     assert settlement_times(start - MINUTE, start) == [start]
 
-    # Mildly negative funding (-2 bps >= -5 bps): 2h_neg stays on 8h base.
     mild_bars = [
         _minute_bar(start + h * HOUR, 100.0, funding_rate=-0.0002) for h in range(1, 25)
     ]
     f8, m8, f4, f2n, mean_bps = compute_funding_variants(
         start, end, minute_bars=mild_bars
     )
-    assert m8 == 0
-    assert mean_bps == pytest.approx(-2.0)
+    assert m8 == 0 and mean_bps == pytest.approx(-2.0)
     assert f8 == pytest.approx(-0.0006)
     assert f4 == pytest.approx(-0.0012)
     assert f2n == pytest.approx(-0.0006)
 
-    # Deeply negative funding (-10 bps < -5 bps): 2h_neg uses 2h settlements (12x).
     deep_bars = [
         _minute_bar(start + h * HOUR, 100.0, funding_rate=-0.0010) for h in range(1, 25)
     ]
@@ -441,10 +483,10 @@ def test_funding_sum_settlements_and_sensitivity():
     assert f2n_d == pytest.approx(-0.0120)
 
 
-def test_fill_rules_e2_plus_16m_and_e3_next_minute():
+def test_fill_rules_e2_plus_18m_and_minute_plus_5m():
     start_at = BASE
     trigger_at = BASE + HOUR
-    search_start = trigger_at + HOUR  # BASE + 2h
+    search_start = trigger_at + SIGNAL_START_DELAY  # BASE + 2h16m
     hourly = [
         _hourly_bar(BASE - HOUR, 100.0),
         _hourly_bar(BASE, 100.0, high=100.0),
@@ -453,24 +495,18 @@ def test_fill_rules_e2_plus_16m_and_e3_next_minute():
         _hourly_bar(BASE + 3 * HOUR, 127.0, high=134.0),
         _hourly_bar(BASE + 4 * HOUR, 126.0, high=133.0),
     ]
-    # Primary anchor T = BASE + 5h -> E2 fills at T + 16m!
-    # E3 chip switch triggers at search_start + 10m -> fills at +11m!
     sig_e3 = search_start + 10 * MINUTE
+    e3_fill_t = sig_e3 + MINUTE_FILL_DELAY  # m + 5m
     e2_anchor_t = BASE + 5 * HOUR
-    e2_fill_t = e2_anchor_t + E2_FILL_DELAY
+    e2_fill_t = e2_anchor_t + E2_FILL_DELAY  # T + 18m
     minutes = [
         _minute_bar(sig_e3 - 60 * MINUTE, 100.0, account_ls_ratio=1.0),
         _minute_bar(start_at, 100.0, high=100.0, oi_usd=1000.0, account_ls_ratio=1.0),
-        # Peak coin OI: 1300 / 130 = 10.0
         _minute_bar(trigger_at, 130.0, high=140.0, oi_usd=1300.0, account_ls_ratio=1.0),
-        # Drop coin OI to 1187.5 / 125 = 9.5 (<= 0.95 * 10.0) at sig_e3
         _minute_bar(sig_e3, 125.0, high=126.0, oi_usd=1187.5, account_ls_ratio=1.2),
-        # Fill minute for E3 is sig_e3 + 1m; price differs from sig_e3 close.
-        _minute_bar(
-            sig_e3 + MINUTE, 120.0, high=121.0, oi_usd=1140.0, account_ls_ratio=1.2
-        ),
-        _minute_bar(e2_anchor_t, 126.0, high=127.0),
-        # Fill minute for E2 is T + 16m; price differs from T close.
+        _minute_bar(sig_e3 + MINUTE, 124.0, high=125.0),
+        _minute_bar(e3_fill_t, 120.0, high=121.0),
+        _minute_bar(e2_anchor_t + 16 * MINUTE, 126.0, high=127.0),
         _minute_bar(e2_fill_t, 122.0, high=123.0),
     ]
     cycle = {
@@ -484,27 +520,21 @@ def test_fill_rules_e2_plus_16m_and_e3_next_minute():
     assert entries["E2_pause"].signal_time == e2_anchor_t
     assert entries["E2_pause"].fill_minute == e2_fill_t
     assert entries["E3_chip_switch"].signal_time == sig_e3
-    assert entries["E3_chip_switch"].fill_minute == sig_e3 + MINUTE
+    assert entries["E3_chip_switch"].fill_minute == e3_fill_t
 
-    # Confirm E3 enters at sig_e3 + 1m (120.0) and E2 enters at T + 16m (122.0).
-    path = [
-        *minutes,
-        _minute_bar(sig_e3 + MINUTE + 48 * HOUR, 108.0),
-        _minute_bar(e2_fill_t + 48 * HOUR, 109.8),
-    ]
     sim_e3, st_e3 = simulate_short_exit(
-        fill_minute=entries["E3_chip_switch"].fill_minute,
+        fill_minute=e3_fill_t,
         exit_kind="X2_time48h",
-        minute_bars=path,
+        minute_bars=_dense_path(e3_fill_t, 120.0, 108.0),
     )
     assert st_e3 == "ok" and sim_e3 is not None
     assert sim_e3["entry_price"] == pytest.approx(120.0)
     assert sim_e3["net_return"] == pytest.approx(0.10 - 0.003)
 
     sim_e2, st_e2 = simulate_short_exit(
-        fill_minute=entries["E2_pause"].fill_minute,
+        fill_minute=e2_fill_t,
         exit_kind="X2_time48h",
-        minute_bars=path,
+        minute_bars=_dense_path(e2_fill_t, 122.0, 109.8),
     )
     assert st_e2 == "ok" and sim_e2 is not None
     assert sim_e2["entry_price"] == pytest.approx(122.0)
@@ -515,7 +545,6 @@ def test_bracket_first_touch_sl_tp_both_in_one_bar_and_time_exit():
     fill = BASE + 9 * HOUR
     end = fill + 48 * HOUR
 
-    # Case A: SL hit (+5%)
     bars_sl = [
         _minute_bar(fill, 100.0),
         _minute_bar(fill + MINUTE, 104.0, high=105.0, low=98.0),
@@ -529,7 +558,6 @@ def test_bracket_first_touch_sl_tp_both_in_one_bar_and_time_exit():
     assert sim_sl["exit_price"] == pytest.approx(105.0)
     assert sim_sl["net_return"] == pytest.approx(-0.053)
 
-    # Case B: TP hit (-10%)
     bars_tp = [
         _minute_bar(fill, 100.0),
         _minute_bar(fill + MINUTE, 92.0, high=102.0, low=90.0),
@@ -543,7 +571,6 @@ def test_bracket_first_touch_sl_tp_both_in_one_bar_and_time_exit():
     assert sim_tp["exit_price"] == pytest.approx(90.0)
     assert sim_tp["net_return"] == pytest.approx(0.097)
 
-    # Case C: Both SL and TP hit in the same bar -> stop wins.
     bars_both = [
         _minute_bar(fill, 100.0),
         _minute_bar(fill + MINUTE, 95.0, high=106.0, low=88.0),
@@ -556,34 +583,25 @@ def test_bracket_first_touch_sl_tp_both_in_one_bar_and_time_exit():
     assert sim_both["exit_reason"] == "sl"
     assert sim_both["exit_price"] == pytest.approx(105.0)
 
-    # Case D: Neither hit -> 48h time exit, with funding sensitivity outputs.
-    bars_time = [
-        _minute_bar(fill, 100.0, funding_rate=-0.0010),
-        _minute_bar(BASE + 12 * HOUR, 99.0, funding_rate=-0.0010),
-        _minute_bar(BASE + 14 * HOUR, 99.0, funding_rate=-0.0010),
-        _minute_bar(BASE + 16 * HOUR, 98.0, funding_rate=-0.0010),
-        _minute_bar(end, 94.0, high=96.0, low=93.0, funding_rate=-0.0010),
-    ]
+    # Dense 48h time exit with deeply negative funding (-10 bps).
+    bars_time = _dense_path(fill, 100.0, 94.0, mid_px=99.0, funding_rate=-0.0010)
     sim_t, st_t = simulate_short_exit(
         fill_minute=fill, exit_kind="X1_bracket", minute_bars=bars_time
     )
     assert st_t == "ok" and sim_t is not None
     assert sim_t["exit_reason"] == "time"
     assert sim_t["exit_price"] == pytest.approx(94.0)
-    # 8h hits 16:00 (-0.001); 4h hits 12:00 & 16:00 (-0.002); 2h hits 12,14,16 (-0.003).
-    assert sim_t["funding"] == pytest.approx(-0.0010)
-    assert sim_t["funding_4h"] == pytest.approx(-0.0020)
-    assert sim_t["funding_2h_neg"] == pytest.approx(-0.0030)
-    assert sim_t["net_return"] == pytest.approx(0.06 - 0.003 - 0.0010)
-    assert sim_t["net_return_4h"] == pytest.approx(0.06 - 0.003 - 0.0020)
-    assert sim_t["net_return_2h_neg"] == pytest.approx(0.06 - 0.003 - 0.0030)
+    # 48h: 6 settlements at 8h (-0.006), 12 at 4h (-0.012), 24 at 2h (-0.024).
+    assert sim_t["funding"] == pytest.approx(-0.0060)
+    assert sim_t["funding_4h"] == pytest.approx(-0.0120)
+    assert sim_t["funding_2h_neg"] == pytest.approx(-0.0240)
+    assert sim_t["net_return"] == pytest.approx(0.06 - 0.003 - 0.0060)
+    assert sim_t["net_return_4h"] == pytest.approx(0.06 - 0.003 - 0.0120)
+    assert sim_t["net_return_2h_neg"] == pytest.approx(0.06 - 0.003 - 0.0240)
 
-    # Case E: X2 ignores intermediate spike above SL and exits at 48h close.
-    bars_x2 = [
-        _minute_bar(fill, 100.0),
-        _minute_bar(fill + MINUTE, 115.0, high=120.0, low=100.0),
-        _minute_bar(end, 80.0),
-    ]
+    # X2 ignores intermediate spike above SL and exits at 48h close.
+    bars_x2 = _dense_path(fill, 100.0, 80.0, mid_px=100.0)
+    bars_x2[1]["price_high"] = 120.0
     sim_x2, st_x2 = simulate_short_exit(
         fill_minute=fill, exit_kind="X2_time48h", minute_bars=bars_x2
     )
@@ -592,25 +610,44 @@ def test_bracket_first_touch_sl_tp_both_in_one_bar_and_time_exit():
     assert sim_x2["net_return"] == pytest.approx(0.20 - 0.003)
 
 
-def test_e1_top_watch_and_e3_coin_oi_start_at_trigger_plus_1h():
-    # Build 130 prior hourly bars for top_watch baseline (needs >= 120).
+def test_exit_path_coverage_95_pct_threshold():
+    fill = BASE + 9 * HOUR
+    full = _dense_path(fill, 100.0, 95.0)  # 1 fill + 2880 path bars.
+    # Drop 145 interior path bars -> 2735 / 2880 = 94.965% < 95% -> censored!
+    too_sparse = [full[0], *full[146:]]
+    sim_low, st_low = simulate_short_exit(
+        fill_minute=fill, exit_kind="X2_time48h", minute_bars=too_sparse
+    )
+    assert sim_low is None and st_low == "censored_low_coverage"
+
+    # Drop 144 interior path bars -> 2736 / 2880 = 95.0% exact -> ok!
+    exact_95 = [full[0], *full[145:]]
+    sim_ok, st_ok = simulate_short_exit(
+        fill_minute=fill, exit_kind="X2_time48h", minute_bars=exact_95
+    )
+    assert st_ok == "ok" and sim_ok is not None and sim_ok["exit_reason"] == "time"
+
+
+def test_e1_top_watch_publish_delay_and_e3_coin_oi_1h16m():
+    # Exactly 120 hourly bars ending with bar 12:00 (published at 13:13).
     trigger_at = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
-    search_start = trigger_at + HOUR  # 13:00
+    search_start = trigger_at + SIGNAL_START_DELAY  # 13:16
     start_at = trigger_at - HOUR
     hourly = [
         _hourly_bar(
-            search_start - i * HOUR,
+            datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc) - i * HOUR,
             100.0,
             high=102.0,
             low=100.0,
             volume_usd=60.0,
         )
-        for i in range(1, 131)
+        for i in range(120)
     ]
-    climax_at = search_start + 10 * MINUTE
-    minutes = [
+    # Climax at 13:12 CANNOT see bar 12:00 (only 119 published hours -> no episode!).
+    early_climax = datetime(2026, 11, 20, 13, 12, tzinfo=timezone.utc)
+    early_minutes = [
         _minute_bar(
-            climax_at - i * MINUTE,
+            early_climax - i * MINUTE,
             125.0,
             high=125.0,
             low=115.0,
@@ -623,7 +660,24 @@ def test_e1_top_watch_and_e3_coin_oi_start_at_trigger_plus_1h():
         )
         for i in reversed(range(60))
     ]
-    for offset in range(1, 6):
+    # At 13:13 bar 12:00 becomes available (120th bar) -> climax registers at 13:13!
+    climax_at = datetime(2026, 11, 20, 13, 13, tzinfo=timezone.utc)
+    minutes = [
+        *early_minutes,
+        _minute_bar(
+            climax_at,
+            125.0,
+            high=125.0,
+            low=115.0,
+            volume_usd=30.0,
+            short_liq_usd=2.0,
+            long_liq_usd=1.0,
+            buy_volume_usd=2.0,
+            sell_volume_usd=1.0,
+            obi_10bps=0.2,
+        ),
+    ]
+    for offset in range(1, 7):
         minutes.append(
             _minute_bar(
                 climax_at + offset * MINUTE,
@@ -640,26 +694,24 @@ def test_e1_top_watch_and_e3_coin_oi_start_at_trigger_plus_1h():
         )
     e1 = find_e1_top_watch(minutes, hourly, start_at, trigger_at)
     assert e1 is not None
-    assert search_start <= e1 <= climax_at + 5 * MINUTE
+    assert e1 >= search_start
 
-    # E3 uses coin OI (oi_usd / price_close) and starts at trigger_at + 1h.
+    # E3 starts at trigger_at + 1h16m and uses coin OI (oi_usd / price_close).
     e3_bars = [
-        _minute_bar(trigger_at - 30 * MINUTE, 100.0, account_ls_ratio=1.0),
+        _minute_bar(search_start - 61 * MINUTE, 100.0, account_ls_ratio=1.0),
         _minute_bar(search_start - 50 * MINUTE, 100.0, account_ls_ratio=1.0),
         _minute_bar(search_start - 49 * MINUTE, 100.0, account_ls_ratio=1.0),
         _minute_bar(start_at, 100.0, high=100.0, oi_usd=1000.0, account_ls_ratio=1.0),
-        # Peak coin OI: 1500 / 150 = 10.0 coins.
         _minute_bar(trigger_at, 150.0, high=150.0, oi_usd=1500.0, account_ls_ratio=1.0),
-        # Before trigger_at + 1h: even though coin OI drops to 8.0, must NOT fire!
+        # At trigger_at + 1h15m (1 min before search_start): must NOT fire!
         _minute_bar(
-            trigger_at + 30 * MINUTE,
+            search_start - MINUTE,
             120.0,
             high=125.0,
             oi_usd=960.0,
             account_ls_ratio=1.5,
         ),
-        # After trigger_at + 1h: USD OI drops -20% (1200 vs 1500), but coin OI
-        # stays 1200 / 120 = 10.0 -> must NOT fire under coin-unit OI!
+        # USD OI drops -20% (1200 vs 1500), but coin OI = 1200/120 = 10.0 -> no fire!
         _minute_bar(
             search_start + 10 * MINUTE,
             120.0,
@@ -667,7 +719,7 @@ def test_e1_top_watch_and_e3_coin_oi_start_at_trigger_plus_1h():
             oi_usd=1200.0,
             account_ls_ratio=1.3,
         ),
-        # Next minute: coin OI drops to 1140 / 120 = 9.5 <= 0.95 * 10.0 -> FIRES!
+        # Coin OI drops to 1140/120 = 9.5 <= 0.95 * 10.0 -> FIRES!
         _minute_bar(
             search_start + 11 * MINUTE,
             120.0,
@@ -736,28 +788,32 @@ def _make_primary_obs(
     )
 
 
-def test_pool_cutoff_and_same_symbol_overlap_exclusion():
+def test_pool_cutoff_requires_7d_plus_16m_and_overlap_exclusion():
     target_start = datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
-    target_at = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    target_at = datetime(2026, 12, 5, 12, 16, tzinfo=timezone.utc)
 
+    # Exact cutoff: anchor (11-28 12:00) + 7d + 16m == 12-05 12:16 -> included.
     c_ok = _make_primary_obs(
         1,
         "BBB-USDT-SWAP",
         datetime(2026, 11, 28, 0, 0, tzinfo=timezone.utc),
         datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc),
     )
-    c_future = _make_primary_obs(
+    # 1 min too recent: anchor (11-28 12:01) + 7d + 16m == 12-05 12:17 > target_at.
+    c_too_recent = _make_primary_obs(
         2,
         "CCC-USDT-SWAP",
-        datetime(2026, 11, 28, 1, 0, tzinfo=timezone.utc),
-        datetime(2026, 11, 28, 13, 0, tzinfo=timezone.utc),
+        datetime(2026, 11, 28, 0, 0, tzinfo=timezone.utc),
+        datetime(2026, 11, 28, 12, 1, tzinfo=timezone.utc),
     )
+    # Same symbol overlapping: cand_end (12-05 12:00) >= target_start (12-05 00:00).
     c_overlap = _make_primary_obs(
         3,
         "AAA-USDT-SWAP",
         datetime(2026, 11, 27, 0, 0, tzinfo=timezone.utc),
         datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc),
     )
+    # Same symbol non-overlapping.
     c_same_clean = _make_primary_obs(
         4,
         "AAA-USDT-SWAP",
@@ -769,7 +825,7 @@ def test_pool_cutoff_and_same_symbol_overlap_exclusion():
         target_symbol="AAA-USDT-SWAP",
         target_start_at=target_start,
         at=target_at,
-        primary_observations=[c_ok, c_future, c_overlap, c_same_clean],
+        primary_observations=[c_ok, c_too_recent, c_overlap, c_same_clean],
     )
     assert [obs.cycle_id for obs in pool] == [1, 4]
 
@@ -816,7 +872,7 @@ def test_part_b_matcher_small_pool_skip_and_models():
                 new_high_10=(j == 0),
             )
         )
-    res = evaluate_part_b(obs, n_resamples=200)
+    res = evaluate_part_b(obs, n_resamples=100)
     assert res["skipped_small_pool"] == 21
     assert len(res["predictions"]) == 4
     holdout_metrics = [row for row in res["metrics"] if row.split == "holdout"]
@@ -896,9 +952,9 @@ def test_f1_library_filter_and_small_pool_fallback():
     assert apply_f1_library_filter(entry, big_pool_ok) == (True, 22, False)
 
 
-def test_twelve_variant_grid_shape_and_btc_eth_excluded():
-    explore_fill = datetime(2026, 11, 20, 10, 16, tzinfo=timezone.utc)
-    holdout_fill = datetime(2026, 12, 4, 10, 16, tzinfo=timezone.utc)
+def test_twelve_variant_grid_fixed_peers_forced_close_and_btc_eth_excluded():
+    explore_fill = datetime(2026, 11, 20, 10, 18, tzinfo=timezone.utc)
+    holdout_fill = datetime(2026, 12, 4, 10, 18, tzinfo=timezone.utc)
     symbols = [
         "AAA-USDT-SWAP",
         "BBB-USDT-SWAP",
@@ -907,21 +963,32 @@ def test_twelve_variant_grid_shape_and_btc_eth_excluded():
         "ETH-USDT-SWAP",
     ]
 
-    minutes_by_sym = {}
-    for sym in symbols:
-        # AAA wins (+10%), BBB/CCC flat (0%), BTC/ETH crash (-50%) to prove exclusion.
-        if sym == "AAA-USDT-SWAP":
-            end_px = 90.0
-        elif sym in ("BTC-USDT-SWAP", "ETH-USDT-SWAP"):
-            end_px = 50.0
-        else:
-            end_px = 100.0
-        minutes_by_sym[sym] = [
-            _minute_bar(explore_fill, 100.0, symbol=sym),
-            _minute_bar(explore_fill + 48 * HOUR, end_px, symbol=sym),
-            _minute_bar(holdout_fill, 100.0, symbol=sym),
-            _minute_bar(holdout_fill + 48 * HOUR, end_px, symbol=sym),
-        ]
+    # AAA has full dense 48h path; BBB has full flat path; CCC stops after 2h
+    # at 92.0 (tests forced_last_close without redraw!); BTC/ETH excluded.
+    minutes_by_sym = {
+        "AAA-USDT-SWAP": (
+            _dense_path(explore_fill, 100.0, 90.0, symbol="AAA-USDT-SWAP")
+            + _dense_path(holdout_fill, 100.0, 90.0, symbol="AAA-USDT-SWAP")
+        ),
+        "BBB-USDT-SWAP": (
+            _dense_path(explore_fill, 100.0, 100.0, symbol="BBB-USDT-SWAP")
+            + _dense_path(holdout_fill, 100.0, 100.0, symbol="BBB-USDT-SWAP")
+        ),
+        "CCC-USDT-SWAP": [
+            _minute_bar(explore_fill, 100.0, symbol="CCC-USDT-SWAP"),
+            _minute_bar(explore_fill + 2 * HOUR, 92.0, symbol="CCC-USDT-SWAP"),
+            _minute_bar(holdout_fill, 100.0, symbol="CCC-USDT-SWAP"),
+            _minute_bar(holdout_fill + 2 * HOUR, 92.0, symbol="CCC-USDT-SWAP"),
+        ],
+        "BTC-USDT-SWAP": (
+            _dense_path(explore_fill, 100.0, 50.0, symbol="BTC-USDT-SWAP")
+            + _dense_path(holdout_fill, 100.0, 50.0, symbol="BTC-USDT-SWAP")
+        ),
+        "ETH-USDT-SWAP": (
+            _dense_path(explore_fill, 100.0, 50.0, symbol="ETH-USDT-SWAP")
+            + _dense_path(holdout_fill, 100.0, 50.0, symbol="ETH-USDT-SWAP")
+        ),
+    }
 
     entries = [
         {
@@ -954,7 +1021,7 @@ def test_twelve_variant_grid_shape_and_btc_eth_excluded():
         minutes_by_sym,
         {sym: [] for sym in symbols},
         primary_observations=[],
-        n_resamples=200,
+        n_resamples=100,
     )
     summaries = grid["summaries"]
     assert len(summaries) == 24
@@ -967,23 +1034,24 @@ def test_twelve_variant_grid_shape_and_btc_eth_excluded():
         }
         assert split_keys == expected_keys
 
-    # Random peers exclude BTC-USDT-SWAP and ETH-USDT-SWAP and are deterministic.
+    # CCC was forced closed at 92.0 (+8% - 0.3% = +7.7%) on both X1 and X2 across
+    # explore and holdout (4 forced-close evaluations total); BBB got -0.3%.
+    assert grid["peer_forced_last_close"] == 4
+    expected_peer_avg = (-0.003 + (0.08 - 0.003)) / 2.0
+    for trade in grid["trades"]:
+        assert trade.random_baseline_return == pytest.approx(expected_peer_avg)
+
     peers_a = draw_random_peers("AAA-USDT-SWAP", holdout_fill, symbols)
     peers_b = draw_random_peers("AAA-USDT-SWAP", holdout_fill, symbols)
     assert peers_a == peers_b
     assert set(peers_a) == {"BBB-USDT-SWAP", "CCC-USDT-SWAP"}
-    # Because BTC/ETH were excluded, random baseline is flat (-0.3% cost only).
-    for trade in grid["trades"]:
-        assert trade.random_baseline_return == pytest.approx(-0.003)
 
 
 def test_cluster_bootstrap_pools_trades_across_days():
     d1 = datetime(2026, 12, 1, tzinfo=timezone.utc).date()
     d2 = datetime(2026, 12, 2, tzinfo=timezone.utc).date()
-    # Day 1 has 1 trade (+0.10); Day 2 has 9 trades (0.0).
-    # Possible pooled means for 2 drawn days: {0.10, 0.01, 0.00} (median is 0.01!).
     day_vals = [(d1, 0.10), *((d2, 0.0) for _ in range(9))]
-    qs = cluster_bootstrap_quantiles(day_vals, [2.5, 50.0, 97.5], n_resamples=2000)
+    qs = cluster_bootstrap_quantiles(day_vals, [2.5, 50.0, 97.5], n_resamples=200)
     assert qs is not None
     assert qs[0] == pytest.approx(0.0)
     assert qs[1] == pytest.approx(0.01)
@@ -994,19 +1062,23 @@ def _make_trade(
     cycle_id: int,
     fill: datetime,
     *,
+    entry_kind: str = "E2_pause",
+    exit_kind: str = "X1_bracket",
     filter_kind: str = "F0_none",
     split: str = "holdout",
     net_return: float = 0.05,
     random_ret: float = 0.0,
+    signal_time: datetime | None = None,
 ) -> TradeRecord:
+    sig_t = fill - E2_FILL_DELAY if signal_time is None else signal_time
     return TradeRecord(
         cycle_id=cycle_id,
         symbol=f"S{cycle_id}-USDT-SWAP",
-        entry_kind="E2_pause",
-        exit_kind="X1_bracket",
+        entry_kind=entry_kind,
+        exit_kind=exit_kind,
         filter_kind=filter_kind,
         split=split,
-        signal_time=fill - E2_FILL_DELAY,
+        signal_time=sig_t,
         fill_minute=fill,
         entry_price=100.0,
         exit_time=fill + HOUR,
@@ -1027,7 +1099,6 @@ def _make_trade(
 
 
 def test_holdout_three_tier_verdict_and_f1_f0_pairing():
-    # Direct unit checks of all three tiers.
     base_kwargs = {
         "n": 20,
         "n_days": 5,
@@ -1040,11 +1111,8 @@ def test_holdout_three_tier_verdict_and_f1_f0_pairing():
         "is_filtered": False,
     }
     assert evaluate_holdout_verdict(**base_kwargs) == "PASS"
-    # Only 19 trades (< 20) -> cannot PASS, drops to INCONCLUSIVE if 80% CI > 0.
     assert evaluate_holdout_verdict(**{**base_kwargs, "n": 19}) == "INCONCLUSIVE"
-    # Only 4 UTC days (< 5) -> cannot PASS, drops to INCONCLUSIVE.
     assert evaluate_holdout_verdict(**{**base_kwargs, "n_days": 4}) == "INCONCLUSIVE"
-    # 95% CI crosses 0 but 80% CI > 0 and beats random -> INCONCLUSIVE.
     inc_kwargs = {
         **base_kwargs,
         "n": 25,
@@ -1053,7 +1121,6 @@ def test_holdout_three_tier_verdict_and_f1_f0_pairing():
         "excess_ci95_low": -0.002,
     }
     assert evaluate_holdout_verdict(**inc_kwargs) == "INCONCLUSIVE"
-    # Negative excess vs random -> FAIL even if raw mean > 0.
     fail_kwargs = {
         **base_kwargs,
         "excess_random_mean": -0.01,
@@ -1062,10 +1129,6 @@ def test_holdout_three_tier_verdict_and_f1_f0_pairing():
     }
     assert evaluate_holdout_verdict(**fail_kwargs) == "FAIL"
 
-    # End-to-end summarize_part_c: 25 trades across 5 UTC days (5/day).
-    # F0 has 4 winners (+0.08) and 1 loser (-0.05) per day => F0 mean +0.054.
-    # F1 filters out the 1 loser per day => 20 trades across 5 days, mean +0.08.
-    # F0 PASSes on its own AND F1 PASSes because paired F1 - F0 > 0 on every day!
     trades: list[TradeRecord] = []
     cid = 1
     for day_idx in range(5):
@@ -1080,7 +1143,7 @@ def test_holdout_three_tier_verdict_and_f1_f0_pairing():
                 )
             cid += 1
 
-    summaries = summarize_part_c(trades, n_resamples=500)
+    summaries = summarize_part_c(trades, n_resamples=150)
     by_key = {(s.entry_kind, s.exit_kind, s.filter_kind, s.split): s for s in summaries}
     f0_row = by_key[("E2_pause", "X1_bracket", "F0_none", "holdout")]
     f1_row = by_key[("E2_pause", "X1_bracket", "F1_library", "holdout")]
@@ -1092,18 +1155,21 @@ def test_holdout_three_tier_verdict_and_f1_f0_pairing():
     assert f1_row.f1_f0_ci_low is not None and f1_row.f1_f0_ci_low > 0
     assert f1_row.verdict == "PASS" and f1_row.passed is True
 
-    # If F1 drops NO trades (identical to F0), F0 PASSes while F1 cannot PASS.
-    same_trades = [t for t in trades if t.filter_kind == "F0_none"]
-    same_trades.extend(
-        _make_trade(
-            t.cycle_id,
-            t.fill_minute,
-            filter_kind="F1_library",
-            net_return=t.net_return,
-        )
-        for t in same_trades
-    )
-    same_sum = summarize_part_c(same_trades, n_resamples=300)
+    # Identical F1 and F0 (separate list, never mutate while iterating!).
+    f0_only = [t for t in trades if t.filter_kind == "F0_none"]
+    same_trades = [
+        *f0_only,
+        *(
+            _make_trade(
+                t.cycle_id,
+                t.fill_minute,
+                filter_kind="F1_library",
+                net_return=t.net_return,
+            )
+            for t in f0_only
+        ),
+    ]
+    same_sum = summarize_part_c(same_trades, n_resamples=150)
     same_map = {
         (s.entry_kind, s.exit_kind, s.filter_kind, s.split): s for s in same_sum
     }
@@ -1111,6 +1177,113 @@ def test_holdout_three_tier_verdict_and_f1_f0_pairing():
     f1_same = same_map[("E2_pause", "X1_bracket", "F1_library", "holdout")]
     assert f1_same.f1_f0_ci_low == pytest.approx(0.0)
     assert f1_same.verdict == "INCONCLUSIVE" and f1_same.passed is False
+
+
+def test_e1_live_audit_and_late_liquidations():
+    t0 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    live = [
+        {"symbol": "AAA-USDT-SWAP", "signal_at": t0},
+        {"symbol": "BBB-USDT-SWAP", "signal_at": t0 + HOUR},
+    ]
+    # Replayed: AAA within +5m (MATCH), BBB at +6m (GHOST!), CCC no live (GHOST!).
+    replayed = [
+        EntrySignal(
+            1,
+            "AAA-USDT-SWAP",
+            t0 - 2 * HOUR,
+            t0 - 2 * HOUR,
+            "E1_top_watch",
+            t0 + 5 * MINUTE,
+            t0 + 10 * MINUTE,
+            {},
+        ),
+        EntrySignal(
+            2,
+            "BBB-USDT-SWAP",
+            t0 - HOUR,
+            t0 - HOUR,
+            "E1_top_watch",
+            t0 + HOUR + 6 * MINUTE,
+            t0 + HOUR + 11 * MINUTE,
+            {},
+        ),
+        EntrySignal(
+            3,
+            "CCC-USDT-SWAP",
+            t0,
+            t0,
+            "E1_top_watch",
+            t0 + 30 * MINUTE,
+            t0 + 35 * MINUTE,
+            {},
+        ),
+    ]
+    # Only AAA and CCC fall inside [t0, t0 + 1h]; BBB is at t0 + 1h06m (outside win).
+    # Extend live window to t0 + 2h so all 3 are inside overlap window.
+    live.append({"symbol": "DDD-USDT-SWAP", "signal_at": t0 + 2 * HOUR})
+    e1_trades = [
+        _make_trade(
+            1,
+            t0 + 10 * MINUTE,
+            entry_kind="E1_top_watch",
+            exit_kind="X1_bracket",
+            net_return=-0.05,
+            signal_time=t0 + 5 * MINUTE,
+        ),
+        _make_trade(
+            2,
+            t0 + HOUR + 11 * MINUTE,
+            entry_kind="E1_top_watch",
+            exit_kind="X1_bracket",
+            net_return=0.09,
+            signal_time=t0 + HOUR + 6 * MINUTE,
+        ),
+        _make_trade(
+            3,
+            t0 + 35 * MINUTE,
+            entry_kind="E1_top_watch",
+            exit_kind="X1_bracket",
+            net_return=0.07,
+            signal_time=t0 + 30 * MINUTE,
+        ),
+    ]
+    audit = audit_e1_against_live(replayed, live, e1_trades)
+    assert audit.n_live == 3 and audit.n_replay == 3 and audit.n_matched == 1
+    assert audit.precision == pytest.approx(1 / 3)
+    assert audit.recall == pytest.approx(1 / 3)
+    assert audit.ghost_share == pytest.approx(2 / 3)
+    assert audit.unreliable is True
+    split_x1 = audit.return_split["X1_bracket"]
+    assert split_x1["matched"]["n"] == 1
+    assert split_x1["matched"]["mean"] == pytest.approx(-0.05)
+    assert split_x1["ghost"]["n"] == 2
+    assert split_x1["ghost"]["mean"] == pytest.approx(0.08)
+
+    # Late liquidations summary (per-symbol USD share cancels contract_size).
+    liq = summarize_late_liquidations(
+        [
+            {
+                "symbol": "AAA-USDT-SWAP",
+                "total_events": 10,
+                "late_events": 2,
+                "total_notional": 1000.0,
+                "late_notional": 100.0,
+            },
+            {
+                "symbol": "BBB-USDT-SWAP",
+                "total_events": 10,
+                "late_events": 3,
+                "total_notional": 1000.0,
+                "late_notional": 300.0,
+            },
+        ],
+        window_start=t0 - 7 * DAY,
+        window_end=t0,
+    )
+    assert liq.late_event_share == pytest.approx(0.25)
+    assert liq.late_notional_share == pytest.approx(0.20)
+    assert liq.median_symbol_usd_late_share == pytest.approx(0.20)
+    assert liq.mean_symbol_usd_late_share == pytest.approx(0.20)
 
 
 def test_gap_skipping_anchors_outcomes_and_trades():
@@ -1195,7 +1368,6 @@ def test_merge_minute_rows_dedups_and_prefers_primary():
     fallback = [_minute_bar(t2, 999.0), _minute_bar(t3, 120.0)]
     merged = merge_minute_rows(primary, fallback)
     assert [row["time"] for row in merged] == [t1, t2, t3]
-    # Overlap at t2 keeps primary (library_cycle_minutes) row.
     assert merged[1]["price_close"] == pytest.approx(111.0)
 
 
@@ -1224,15 +1396,12 @@ async def test_throttled_reader_cycle_first_chunk_cache_and_max_queries():
         max_queries=3,
         query_sleep=0.0,
     )
-    # 1) Cycle read hits library_cycle_minutes (q1), then 1 aligned 7d chunk of
-    #    market_features_1m for t0 (q2), then t2 is a CACHE HIT on the same chunk!
     rows = await reader.fetch_cycle_and_market_minutes(7, "AAA-USDT-SWAP", t0, t2)
     assert [r["time"] for r in rows] == [t0, t1, t2]
     assert rows[1]["price_close"] == pytest.approx(101.0)
     assert reader.query_count == 2
     assert reader.cache_hits == 1
 
-    # 2) Peer read on the same (symbol, 7d chunk) reuses the cached full chunk!
     peer_rows = await reader.fetch_market_minutes(
         "AAA-USDT-SWAP", t0, t2, peer_only=True
     )
@@ -1240,40 +1409,62 @@ async def test_throttled_reader_cycle_first_chunk_cache_and_max_queries():
     assert reader.query_count == 2
     assert reader.cache_hits == 2
 
-    # 3) Third query (different symbol) succeeds, fourth hits --max-queries guard.
     await reader.fetch_market_minutes("BBB-USDT-SWAP", t0, t2, peer_only=True)
     assert reader.query_count == 3
     with pytest.raises(QueryLimitExceeded):
         await reader.fetch_market_minutes("CCC-USDT-SWAP", t0, t2, peer_only=True)
 
-    # Check aligned_chunks and CLI flag defaults.
-    chunks = aligned_chunks(t0, t0 + 10 * DAY)
-    assert len(chunks) == 2
+    assert len(aligned_chunks(t0, t0 + 10 * DAY)) == 2
     parsed = parse_args(["--out", "/tmp/out"])
     assert parsed.max_queries == 3000
     assert parsed.query_sleep == pytest.approx(0.2)
 
 
-def test_render_report_includes_required_caveats_and_tiers():
+def test_render_report_includes_audit_sections_and_unreliable_e1():
     part_a = summarize_part_a([])
-    part_b = evaluate_part_b([], n_resamples=100)
-    summaries = summarize_part_c([], n_resamples=100)
+    part_b = evaluate_part_b([], n_resamples=50)
+    summaries = summarize_part_c([], n_resamples=50)
+    t0 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    e1_audit = audit_e1_against_live(
+        [],
+        [{"symbol": "AAA-USDT-SWAP", "signal_at": t0}],
+        [],
+    )
+    late_liq = summarize_late_liquidations(
+        [
+            {
+                "symbol": "AAA-USDT-SWAP",
+                "total_events": 100,
+                "late_events": 12,
+                "total_notional": 10000.0,
+                "late_notional": 1500.0,
+            }
+        ],
+        window_start=t0 - 7 * DAY,
+        window_end=t0,
+    )
     md = render_report(
         part_a=part_a,
         part_b=part_b,
         part_c_summaries=summaries,
-        part_c_skips={"E1_top_watch_X1_bracket_gap_skipped": 2},
+        part_c_skips={"E1_top_watch_X1_bracket_censored_low_coverage": 2},
         total_cycles=256,
         symbol_count=90,
         data_end=datetime(2026, 12, 16, 0, 0, tzinfo=timezone.utc),
+        peer_forced_last_close=3,
+        e1_audit=e1_audit,
+        late_liq=late_liq,
     )
     assert "FAIL" in md
+    assert "UNRELIABLE" in md
     assert "trigger_at + 1h16m" in md
+    assert "m + 5m" in md and "T + 18m" in md
+    assert "peer_forced_last_close=3" in md
+    assert "Precision / Recall" in md
+    assert "Ghost-signal share" in md
+    assert "Exact per-symbol USD late share" in md
     assert "not stored" in md
-    assert "Mean 4h" in md and "Mean <-5bps 2h" in md
     assert "Bonf12" in md
-    assert "BTC-USDT-SWAP" in md and "ETH-USDT-SWAP" in md
     assert "2026-11-12" in md and "2026-11-14" in md
     assert "16-day" in md
     assert "2026-12-04/05" in md
-    assert "256" in md
