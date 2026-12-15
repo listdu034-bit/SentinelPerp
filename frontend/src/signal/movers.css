@@ -36,6 +36,7 @@
 .mv-cards li { border-top:1px solid var(--sg-line); padding:12px 0; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; align-items:center; cursor:pointer; }
 .mv-cards li > :nth-child(4) { justify-self:end; }
 .mv-card-name { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.mv-symbol { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .mv-card-name .contract { font-family:var(--sg-mono); }
 .mv-card-meta { display:flex; align-items:center; gap:10px; color:var(--sg-text-3); font:400 11px/1 var(--sg-mono); }
 .mv-card-values { display:flex; flex-direction:column; align-items:flex-end; gap:6px; }

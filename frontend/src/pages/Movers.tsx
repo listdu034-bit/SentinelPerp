@@ -31,6 +31,7 @@ function eventChoice(value: string | null) {
 interface Mover {
   cycle_id?: number | null;
   cycle_state?: "rising" | "falling" | "complete" | null;
+  squeeze_danger?: boolean;
   id: number;
   symbol: string;
   status: Status;
@@ -121,6 +122,12 @@ function Remain({ event }: { event: Mover }) {
   const days = remainingDays(event.data_expires_at);
   const text = days === null ? '—' : days <= 0 ? '已过期' : `${days} 天`;
   return <span className={days !== null && days <= 7 ? 'mv-remain is-warn' : 'mv-remain'}>{text}</span>;
+}
+
+function SqueezeBadge({ event }: { event: Mover }) {
+  return event.squeeze_danger
+    ? <span className="sg-tag sg-tag-warning" title="上涨周期中资金费平均低于 −0.05%，空头拥挤，历史上见顶后还会再冲高，不要做空。">逼空中·禁空</span>
+    : null;
 }
 
 function CycleLink({ event }: { event: Mover }) {
@@ -261,6 +268,7 @@ function Detail({ event }: { event: Mover }) {
     <div>
       <header>
         <h2 aria-label={event.symbol}><ContractName symbol={event.symbol} /></h2>
+        <SqueezeBadge event={event} />
         <StatusMark status={event.status} />
         <p>每小时收盘</p>
       </header>
@@ -297,7 +305,7 @@ function Tiles({ summary }: { summary: Summary }) {
 
 function EventTable({ events, selectedId, onSelect }: { events: Mover[]; selectedId: number | null; onSelect: (id: number) => void }) {
   const columns = useMemo<ColumnDef<Mover>[]>(() => [
-    { id: 'symbol', header: '合约', cell: ({ row }) => <ContractName symbol={row.original.symbol} /> },
+    { id: 'symbol', header: '合约', cell: ({ row }) => <span className="mv-symbol"><ContractName symbol={row.original.symbol} /><SqueezeBadge event={row.original} /></span> },
     { id: 'status', header: '状态', cell: ({ row }) => <StatusMark status={row.original.status} /> },
     { id: 'start', header: '起涨（本地）', cell: ({ row }) => localMinute(row.original.low_at) },
     { id: 'rise', header: '最大涨幅', cell: ({ row }) => <span className="mv-rise">{percent(row.original.rise)}</span> },
@@ -322,7 +330,7 @@ function EventTable({ events, selectedId, onSelect }: { events: Mover[]; selecte
 
 function Cards({ events, selectedId, onSelect }: { events: Mover[]; selectedId: number | null; onSelect: (id: number) => void }) {
   return <ol className="mv-cards">{events.map(event => <li key={event.id} className={event.id === selectedId ? 'is-selected' : ''} onClick={() => onSelect(event.id)}>
-    <div className="mv-card-name"><ContractName symbol={event.symbol} /><div className="mv-card-meta"><StatusMark status={event.status} /><span>{localMinute(event.low_at)}</span></div></div>
+    <div className="mv-card-name"><span className="mv-symbol"><ContractName symbol={event.symbol} /><SqueezeBadge event={event} /></span><div className="mv-card-meta"><StatusMark status={event.status} /><span>{localMinute(event.low_at)}</span></div></div>
     <div className="mv-card-values"><span className="mv-rise">{percent(event.rise)}</span><small>回吐 {share(event.giveback)} · {(remainingDays(event.data_expires_at) ?? 1) > 0 ? <>剩 <Remain event={event} /></> : <Remain event={event} />}</small></div>
     <Sparkline event={event} width={200} />
     <CycleLink event={event} />
