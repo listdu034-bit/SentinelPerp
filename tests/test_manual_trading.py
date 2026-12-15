@@ -126,7 +126,7 @@ class Exchange:
                     "acctLv": "2",
                     "posMode": self.mode,
                     "perm": self.permissions,
-                    "ip": "162.35.36.135",
+                    "ip": "203.0.113.1",
                 },
             ],
             "/api/v5/account/positions": self.positions,
@@ -269,7 +269,7 @@ def manual_setup(tmp_path, monkeypatch):
     saved = SavedExchangeKeys(
         keys=KEYS,
         perm="read_only,trade",
-        ip="162.35.36.135",
+        ip="203.0.113.1",
         uid="456",
         saved_at=datetime.now(UTC),
     )

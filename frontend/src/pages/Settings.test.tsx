@@ -218,7 +218,7 @@ it('shows live key rejections, saves a masked key and keeps all bot controls out
     const endpoint = '/api/exchanges/okx/keys/live';
     for (const message of [
         '这个密钥带提现权限，不能保存。',
-        '实盘密钥必须绑定服务器 IP 162.35.36.135，请在 OKX 绑定后重试。',
+        '实盘密钥必须绑定服务器出口 IP，请在 OKX 绑定后重试。',
         '读不到这个密钥的权限，无法确认安全，未保存。',
     ]) {
         mock.onPut(endpoint).replyOnce(400, { error: { message } });

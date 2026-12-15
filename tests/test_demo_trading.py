@@ -220,7 +220,7 @@ async def test_demo_trader_cannot_use_a_saved_live_key(tmp_path, monkeypatch):
                 "passphrase": "fixture-pass",
             },
             perm="read_only",
-            ip="162.35.36.135",
+            ip="203.0.113.1",
             saved_at=datetime.now(UTC),
         ),
     )
