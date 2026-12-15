@@ -21,7 +21,7 @@ from typing import Any
 import asyncpg
 
 from backend.config.settings import get_settings
-from backend.features.hourly import HOUR, floor_hour
+from backend.features.hourly import HOUR
 from backend.research.cycle_trade import (
     DATA_START,
     DAY,
@@ -40,16 +40,19 @@ from backend.research.cycle_trade import (
     EntrySignal,
     TradeRecord,
     apply_f1_library_filter,
+    audit_e1_against_live,
     draw_random_peers,
     evaluate_cycle_anchors,
     evaluate_part_b,
     find_cycle_entries,
     find_primary_anchor,
+    latest_available_hour,
     merge_minute_rows,
     positive,
     render_report,
     simulate_short_exit,
     split_label,
+    summarize_late_liquidations,
     summarize_part_a,
     summarize_part_c,
 )
@@ -92,11 +95,9 @@ _PEER_FROM_FULL_IDX = tuple(
 )
 
 CYCLES_SQL = """
-SELECT id, symbol, direction, status, start_at, start_price, trigger_at,
-       top_at, top_price, low_at, low_price, end_at, end_reason,
-       evaluated_at, rise_pct, fall_pct, hours_up, hours_down
+SELECT id, symbol, start_at, start_price, trigger_at, end_at, evaluated_at
 FROM library_cycles
-WHERE direction = 'up' AND status IN ('complete', 'open')
+WHERE direction = 'up' AND coalesce(end_reason, '') <> 'unverified'
 ORDER BY trigger_at, id
 """
 
@@ -139,6 +140,29 @@ FROM feature_hourly
 WHERE hour = $1 AND close > 0
   AND symbol NOT IN ('BTC-USDT-SWAP', 'ETH-USDT-SWAP')
 ORDER BY symbol
+"""
+
+LIVE_TOP_WATCH_SQL = """
+SELECT symbol, signal_at
+FROM top_watch_signals
+ORDER BY signal_at, symbol
+"""
+
+LATE_LIQUIDATIONS_SQL = """
+SELECT symbol,
+       count(*)::bigint AS total_events,
+       count(*) FILTER (
+           WHERE receipt_timestamp - time > interval '5 minutes'
+       )::bigint AS late_events,
+       coalesce(sum(price * quantity), 0)::float8 AS total_notional,
+       coalesce(
+           sum(price * quantity)
+           FILTER (WHERE receipt_timestamp - time > interval '5 minutes'),
+           0
+       )::float8 AS late_notional
+FROM liquidations
+WHERE time >= $1 AND time < $2
+GROUP BY symbol
 """
 
 
@@ -564,6 +588,7 @@ async def run_research(
     reader.query_count += 1  # account for DATA_END_SQL
 
     cycles = [dict(row) for row in await reader.fetch(CYCLES_SQL)]
+    chosen_set: set[str] | None = None
     if symbols_limit is not None:
         chosen_symbols = sorted({row["symbol"] for row in cycles})[:symbols_limit]
         chosen_set = set(chosen_symbols)
@@ -572,6 +597,7 @@ async def run_research(
     symbol_count = len({row["symbol"] for row in cycles})
     observations: list[AnchorObservation] = []
     primary_observations: list[AnchorObservation] = []
+    all_e1_entries: list[EntrySignal] = []
     entry_sims: list[tuple[EntrySignal, dict[str, dict[str, Any]]]] = []
     part_c_skips: Counter = Counter()
 
@@ -588,13 +614,13 @@ async def run_research(
         hourly_bars = await reader.fetch_hourly(symbol, hourly_start, hourly_end)
 
         primary_preview = find_primary_anchor(hourly_bars, start_at, trigger_at)
-        min_start = min(start_at - HOUR, trigger_at - DAY - HOUR)
+        min_start = min(start_at - HOUR, trigger_at - DAY - 3 * HOUR)
         primary_end = (
             primary_preview.time + 7 * DAY
             if primary_preview is not None
-            else trigger_at + 14 * DAY + HOUR
+            else trigger_at + 14 * DAY + 2 * HOUR
         )
-        min_end = min(data_end, max(trigger_at + 14 * DAY + HOUR, primary_end))
+        min_end = min(data_end, max(trigger_at + 14 * DAY + 2 * HOUR, primary_end))
         minute_bars = await reader.fetch_cycle_and_market_minutes(
             cycle_id, symbol, min_start, min_end
         )
@@ -635,6 +661,8 @@ async def run_research(
             primary_obs=primary_obs,
         )
         part_c_skips.update(entry_skips)
+        if "E1_top_watch" in entries:
+            all_e1_entries.append(entries["E1_top_watch"])
 
         for entry_kind in ENTRY_KINDS:
             entry = entries.get(entry_kind)
@@ -672,12 +700,13 @@ async def run_research(
                 flush=True,
             )
 
-    # Pass 2: Aggregate Part A, Part B, and Part C (with cached random-short peers).
+    # Pass 2: Aggregate Part A, Part B, Part C (fixed 10 peers shared by X1/X2).
     part_a = summarize_part_a(observations)
     part_b = evaluate_part_b(primary_observations)
 
     active_by_hour: dict[datetime, list[str]] = {}
-    random_cache: dict[tuple[str, datetime, str], float | None] = {}
+    random_cache: dict[tuple[str, datetime], dict[str, float | None]] = {}
+    peer_forced_last_close = 0
 
     async def get_active_symbols(hour: datetime) -> list[str]:
         if hour not in active_by_hour:
@@ -692,56 +721,60 @@ async def run_research(
     async def random_short_baselines_for_fill(
         trade_symbol: str,
         fill_minute: datetime,
-        exit_kinds: list[str],
     ) -> dict[str, float | None]:
-        missing_exits = [
-            ek
-            for ek in exit_kinds
-            if (trade_symbol, fill_minute, ek) not in random_cache
-        ]
-        if missing_exits:
-            candidates = await get_active_symbols(floor_hour(fill_minute))
-            permuted = draw_random_peers(
-                trade_symbol,
-                fill_minute,
-                candidates,
-                count=len(candidates),
-                seed=SEED,
+        nonlocal peer_forced_last_close
+        key = (trade_symbol, fill_minute)
+        if key in random_cache:
+            return random_cache[key]
+
+        # Universe from latest published hourly bar (h + 1h + 13m <= fill_minute).
+        avail_hour = latest_available_hour(fill_minute)
+        candidates = await get_active_symbols(avail_hour)
+        permuted = draw_random_peers(
+            trade_symbol,
+            fill_minute,
+            candidates,
+            count=len(candidates),
+            seed=SEED,
+        )
+        end = min(data_end, fill_minute + HOLD_HOURS * HOUR)
+
+        # Draw a fixed set of 10 peers with a valid entry price at fill_minute.
+        # Never redraw on future 48h gaps; share the exact 10 peers across X1/X2.
+        selected_bars: list[list[dict[str, Any]]] = []
+        for peer in permuted:
+            if len(selected_bars) >= RANDOM_SHORT_PEERS:
+                break
+            bars = await reader.fetch_market_minutes(
+                peer, fill_minute, end, peer_only=True
             )
-            end = min(data_end, fill_minute + HOLD_HOURS * HOUR)
-            returns_by_exit: dict[str, list[float]] = {ek: [] for ek in missing_exits}
-            for peer in permuted:
-                if all(
-                    len(returns_by_exit[ek]) >= RANDOM_SHORT_PEERS
-                    for ek in missing_exits
-                ):
-                    break
-                bars = await reader.fetch_market_minutes(
-                    peer, fill_minute, end, peer_only=True
+            has_fill = any(
+                row["time"] == fill_minute and positive(row.get("price_close"))
+                for row in bars
+            )
+            if has_fill:
+                selected_bars.append(bars)
+
+        baselines: dict[str, float | None] = {}
+        for exit_kind in EXIT_KINDS:
+            peer_returns: list[float] = []
+            for bars in selected_bars:
+                sim, _ = simulate_short_exit(
+                    fill_minute=fill_minute,
+                    exit_kind=exit_kind,
+                    minute_bars=bars,
+                    data_end=data_end,
+                    allow_forced_last_close=True,
                 )
-                has_fill = any(
-                    row["time"] == fill_minute and positive(row.get("price_close"))
-                    for row in bars
-                )
-                if not has_fill:
-                    continue
-                for ek in missing_exits:
-                    if len(returns_by_exit[ek]) >= RANDOM_SHORT_PEERS:
-                        continue
-                    sim, _ = simulate_short_exit(
-                        fill_minute=fill_minute,
-                        exit_kind=ek,
-                        minute_bars=bars,
-                        data_end=data_end,
-                    )
-                    if sim is not None:
-                        returns_by_exit[ek].append(sim["net_return"])
-            for ek in missing_exits:
-                vals = returns_by_exit[ek]
-                random_cache[(trade_symbol, fill_minute, ek)] = (
-                    float(sum(vals) / len(vals)) if vals else None
-                )
-        return {ek: random_cache[(trade_symbol, fill_minute, ek)] for ek in exit_kinds}
+                if sim is not None:
+                    peer_returns.append(sim["net_return"])
+                    if sim.get("forced_last_close"):
+                        peer_forced_last_close += 1
+            baselines[exit_kind] = (
+                float(sum(peer_returns) / len(peer_returns)) if peer_returns else None
+            )
+        random_cache[key] = baselines
+        return baselines
 
     trades: list[TradeRecord] = []
     filtered_out: Counter = Counter()
@@ -756,7 +789,6 @@ async def run_research(
         rand_by_exit = await random_short_baselines_for_fill(
             entry.symbol,
             entry.fill_minute,
-            list(sims_for_entry.keys()),
         )
         for exit_kind, sim in sims_for_entry.items():
             rand_ret = rand_by_exit[exit_kind]
@@ -802,6 +834,19 @@ async def run_research(
                 flush=True,
             )
 
+    # Pass 3: Data revision audit (live top_watch_signals & last-7d late liquidations).
+    live_rows = [dict(row) for row in await reader.fetch(LIVE_TOP_WATCH_SQL)]
+    if chosen_set is not None:
+        live_rows = [row for row in live_rows if row["symbol"] in chosen_set]
+    e1_audit = audit_e1_against_live(all_e1_entries, live_rows, trades)
+
+    liq_start = data_end - 7 * DAY
+    raw_liq = await reader.fetch(LATE_LIQUIDATIONS_SQL, liq_start, data_end)
+    liq_rows = [dict(row) for row in raw_liq]
+    late_liq = summarize_late_liquidations(
+        liq_rows, window_start=liq_start, window_end=data_end
+    )
+
     part_c_summaries = summarize_part_c(
         trades,
         filtered_out_counts=filtered_out,
@@ -814,6 +859,9 @@ async def run_research(
         total_cycles=len(cycles),
         symbol_count=symbol_count,
         data_end=data_end,
+        peer_forced_last_close=peer_forced_last_close,
+        e1_audit=e1_audit,
+        late_liq=late_liq,
     )
     write_outputs(
         out_dir,
@@ -830,6 +878,8 @@ async def run_research(
         "trades": len(trades),
         "queries": reader.query_count,
         "cache_hits": reader.cache_hits,
+        "peer_forced_last_close": peer_forced_last_close,
+        "e1_unreliable": e1_audit.unreliable,
         "out_dir": str(out_dir),
     }
 
@@ -893,7 +943,9 @@ async def _async_main(args: argparse.Namespace) -> None:
     print(
         f"Done: cycles={summary['cycles']} symbols={summary['symbols']} "
         f"trades={summary['trades']} queries={summary['queries']} "
-        f"cache_hits={summary['cache_hits']} out={summary['out_dir']}"
+        f"cache_hits={summary['cache_hits']} "
+        f"peer_forced_last_close={summary['peer_forced_last_close']} "
+        f"out={summary['out_dir']}"
     )
 
 
