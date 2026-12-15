@@ -254,11 +254,8 @@ function CycleComparison({ cycleId }: { cycleId: number }) {
             </tbody>
           </table>
         </div> : <p>还没有足够数据对比</p>}
-        <p>{data.matches.length > 0 &&
-          `${data.matches.length} 个相似周期后来跌幅中位数 ${cyclePercent(data.similar_median_fall_pct)}，下跌用时中位数 ${duration(data.similar_median_hours_down)}；`}
-          同涨幅段（{riseBucketLabels[data.bucket.label]}）已完成 {number(data.bucket.count, 0)} 个，跌幅中位数 {cyclePercent(data.bucket.median_fall_pct)}；另有 {number(data.bucket.open_topped_over_72h, 0)} 个见顶超过 3 天仍未完成下跌。
-        </p>
-        <p className="mv-comparison-note">历史相似不代表会重演，仅供参考，不构成交易建议。</p>
+        <p>同涨幅段（{riseBucketLabels[data.bucket.label]}）已完成 {number(data.bucket.count, 0)} 个，跌幅中位数 {cyclePercent(data.bucket.median_fall_pct)}；另有 {number(data.bucket.open_topped_over_72h, 0)} 个见顶超过 3 天仍未完成下跌。</p>
+        <p className="mv-comparison-note">相似周期只作对照阅读。回测显示按相似周期估计跌幅不比按同涨幅段估计更准，所以不给相似周期的预测数。不构成交易建议。</p>
       </>}
   </section>;
 }

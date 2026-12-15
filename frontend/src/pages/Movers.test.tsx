@@ -106,7 +106,9 @@ it('shows the open cycle, three historical matches, and their outcomes', async (
   expect(within(table).getAllByRole('row')).toHaveLength(5);
   expect(within(table).getByRole('rowheader', { name: '当前 · O' })).toBeTruthy();
   expect(within(table).getByRole('link', { name: 'SOL' }).getAttribute('href')).toBe('/library/cycles/21');
-  expect(screen.getByText(/3 个见顶超过 3 天仍未完成下跌/)).toBeTruthy();
+  expect(screen.queryByText(/个相似周期后来跌幅中位数/)).toBeNull();
+  expect(screen.getByText('同涨幅段（50–100%）已完成 19 个，跌幅中位数 42%；另有 3 个见顶超过 3 天仍未完成下跌。')).toBeTruthy();
+  expect(screen.getByText('相似周期只作对照阅读。回测显示按相似周期估计跌幅不比按同涨幅段估计更准，所以不给相似周期的预测数。不构成交易建议。')).toBeTruthy();
 });
 
 it('shows the empty comparison state before a match exists', async () => {

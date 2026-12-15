@@ -123,6 +123,7 @@ export default function DirectionalCycles() {
         {Object.entries(cycleTypes).map(([key, item]) =>
           <option key={key} value={key}>{item.label}</option>)}
       </select>
+      <p className="cycle-tracking">类型只做描述：回测中按类型做空没有优势，不能用来判断方向。</p>
     </div>
     {query.isPending && <p role="status">读取周期…</p>}
     {query.isError && <p role="alert">周期暂时无法读取。</p>}
