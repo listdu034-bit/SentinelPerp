@@ -1,165 +1,387 @@
-import type { PhaseRow } from '../signal/phase';
+import type { LivePhaseKey } from '../signal/phase';
 import type { PipelineStatus } from '../signal/pipeline';
-import { tradeReasons } from '../signal/tradeReasons';
 
-export interface Stats {
+export type StarColor = 'squeeze' | 'lit' | 'top_watch' | 'rally' | 'other';
+export type FeedKind =
+  | 'lit'
+  | 'cleared'
+  | 'top_watch'
+  | 'squeeze_on'
+  | 'squeeze_off'
+  | 'rocket'
+  | 'rocket_blocked'
+  | 'liq_burst';
+export type PhaseSegment = 'pre' | 'rise' | 'after_top';
+
+export interface DeskHeaderData {
+  contracts: number;
+  latest_final_minute: string | null;
+  open_up_cycles: number;
+  squeeze_count: number;
+  lit_count: number;
+  top_watch_24h_count: number;
+  bot_enabled: boolean;
+  bot_paused: boolean;
+  pipeline: PipelineStatus;
+}
+
+export interface StarCoin {
+  symbol: string;
+  live_phase: LivePhaseKey;
+  color_band: StarColor;
+  vol_x: number | null;
+  rank: number | null;
   price: number | null;
+  change_24h: number | null;
+  cycle_rise: number | null;
+  oi_coins_multiple: number | null;
   ls: number | null;
   tp: number | null;
   funding: number | null;
   oi: number | null;
+  oi_coins: number | null;
+  squeeze_funding_bps: number | null;
+  top_watch_at: string | null;
+  is_lit: boolean;
+  has_open_cycle: boolean;
 }
-export interface Watch {
-  symbol: string;
-  phase?: PhaseRow | null;
-  band: 'lit' | 'watch';
-  multiple: number;
-  low30: number;
-  ls_min: number | null;
-  tp_max: number | null;
-  stats: Stats;
-}
-export interface Opportunity {
-  symbol: string;
-  phase?: PhaseRow | null;
-  rank: number;
-  stats: Stats;
-  multiple: number | null;
-}
-export interface RadarPoint {
-  symbol: string;
-  phase?: PhaseRow | null;
-  band: 'lit' | 'watch' | 'up' | 'other';
-  score: number;
-}
-export interface LogRow {
-  id: number;
+
+export interface FeedItem {
+  id: string;
   time: string;
   symbol: string;
-  side: string;
-  status: string;
-  reason: string;
-  exit_reason: string | null;
-  trigger_kind: string | null;
-  entry_px: number | null;
-  exit_px: number | null;
-  tp_px: number | null;
-  sl_px: number | null;
-  pnl_usdt: number | null;
-  real_kind: string | null;
-  real_ret: number | null;
-  sig_trade_kind: string | null;
-  sig_trade_ret: number | null;
+  kind: FeedKind;
+  fact: string;
 }
+
+export interface HeatRow {
+  symbol: string;
+  cells: number[];
+  total: number;
+}
+
+export interface TopWatchPaper {
+  window_days: number;
+  n: number;
+  settled: number;
+  win: number;
+  lose: number;
+  neither: number;
+  mean_short_return_24h: number | null;
+}
+
+export interface RocketPaper {
+  window_days: number;
+  n: number;
+  settled: number;
+  blocked_n: number;
+  mean_x1: number | null;
+  mean_x2: number | null;
+  mean_rand_x1: number | null;
+  mean_rand_x2: number | null;
+  win_share_x1: number | null;
+}
+
+export interface PaperResults {
+  top_watch: TopWatchPaper;
+  rocket: RocketPaper;
+}
+
 export interface DeskData {
-  header: { contracts: number; latest_final_minute: string | null; bot_enabled: boolean; pipeline: PipelineStatus };
-  watch: Watch[];
-  radar: RadarPoint[];
-  up: Opportunity[];
-  up_hour: string | null;
-  backtest: { rate: number | null; base: number | null };
-  bot: {
-    total_pnl: number;
-    signals: { n: number; avg_ret: number | null };
-    ordered: number;
-    skipped: number;
-    failed: number;
-  };
-  log: LogRow[];
-  coins: { symbol: string; real_ret: number }[];
-  curve: number[];
+  header: DeskHeaderData;
+  default_symbol: string | null;
+  stars: StarCoin[];
+  extra_coins?: Record<string, StarCoin>;
+  feed: FeedItem[];
+  heat_mode: 'squeeze' | 'top_liq';
+  heat_end: string;
+  heat: HeatRow[];
+  paper: PaperResults;
 }
+
 export const chartBars = ['1H', '4H', '1D'] as const;
 export type Bar = typeof chartBars[number];
+
 export interface Bucket {
   time: string;
   open: number | null;
   high: number | null;
   low: number | null;
   close: number | null;
-  ls: number | null;
-  tp: number | null;
   oi: number | null;
+  oi_coins: number | null;
+  funding: number | null;
 }
+
+export interface PhasePoint {
+  hour: string;
+  close: number;
+  oi_coins: number;
+  segment: PhaseSegment;
+}
+
+export interface PhasePortrait {
+  cycle_id: number;
+  status: 'open' | 'complete';
+  start_at: string;
+  trigger_at: string;
+  top_at: string;
+  points: PhasePoint[];
+}
+
 export interface ChartData {
+  symbol: string;
+  bar: Bar;
   buckets: Bucket[];
   watch_line: number | null;
-  markers: {
-    kind: 'entry' | 'exit';
-    time: string;
-    price: number;
-    side: string;
-    real_kind: 'tp' | 'sl' | 'time' | null;
-  }[];
+  phase_portrait: PhasePortrait | null;
 }
 
-const clock = new Intl.DateTimeFormat('sv-SE', {
+export const starColorHex: Record<StarColor, string> = {
+  squeeze: '#FF3B6B',
+  lit: '#FFB020',
+  top_watch: '#FFD23F',
+  rally: '#39FF88',
+  other: '#2EE6D6',
+};
+
+export const starColorLabel: Record<StarColor, string> = {
+  squeeze: '逼空中',
+  lit: '红灯亮',
+  top_watch: '见顶观察',
+  rally: '拉升中',
+  other: '其他合约',
+};
+
+export const starRingRadius: Record<LivePhaseKey, number> = {
+  range: 230,
+  ended: 230,
+  unknown: 230,
+  decline: 190,
+  launch: 145,
+  rally: 100,
+  pullback: 60,
+};
+
+export const starRings = [
+  { r: 230, label: '横盘' },
+  { r: 190, label: '下跌' },
+  { r: 145, label: '起爆' },
+  { r: 100, label: '拉升' },
+  { r: 60, label: '回调' },
+] as const;
+
+export const feedKindMeta: Record<FeedKind, { label: string; color: string }> = {
+  lit: { label: '红灯亮', color: '#FFB020' },
+  cleared: { label: '红灯熄', color: '#6E8399' },
+  top_watch: { label: '见顶观察', color: '#FFD23F' },
+  squeeze_on: { label: '逼空中', color: '#FF3B6B' },
+  squeeze_off: { label: '逼空解', color: '#6E8399' },
+  rocket: { label: '火箭回落', color: '#39FF88' },
+  rocket_blocked: { label: '已拦截·逼空中', color: '#FF3B6B' },
+  liq_burst: { label: '爆仓', color: '#2EE6D6' },
+};
+
+const bjClock = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
 });
-export const beijing = (time: string | null, withDay = false) => time == null ? '—' :
-  (withDay ? clock.format(new Date(time)) : clock.format(new Date(time)).slice(-5));
+const bjDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const utcTimeFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+
 export const coin = (symbol: string) => symbol.replace(/-USDT-SWAP$/, '');
-export const number = (value: number | null, digits = 2) => value == null ? '—' : value.toFixed(digits);
-export const price = (value: number | null) => value == null ? '—' :
-  value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 7 });
-export const money = (value: number | null) => value == null ? '—' :
-  `${value < 0 ? '−' : ''}$${Math.abs(value).toFixed(2)}`;
-export const percent = (value: number | null, digits = 2) => value == null ? '—' :
-  `${value < 0 ? '−' : value > 0 ? '+' : ''}${Math.abs(value * 100).toFixed(digits)}%`;
-export const interest = (value: number | null) => value == null ? '—' : `$${(value / 1e6).toFixed(1)}M`;
-export const multiple = (value: number | null) => value == null ? '—' : `${number(value)}×`;
-export const tone = (value: number | null) => value == null || value === 0 ? '' : value < 0 ? 'desk-down' : 'desk-up';
 
-export function jointView({ ls, tp, funding, oi }: Stats, watch?: Watch) {
-  const ratio = ls != null && watch?.ls_min ? ls / watch.ls_min : null;
-  const topRatio = tp != null && watch?.tp_max ? tp / watch.tp_max : null;
-  const drop = topRatio == null ? null : Math.max(0, 1 - topRatio);
-  const retailProgress = ls != null && ratio != null ? Math.min(1, ls, ratio / 2) : null;
-  const topProgress = drop == null ? null : Math.min(1, drop / .3);
-  const retailMet = ls != null && ls >= 1 && ratio != null && ratio >= 2;
-  const topMet = topRatio != null && topRatio <= .7;
-  const retail = ls == null ? '散户多空比 —' : ls < .7
-    ? `散户一边倒做空（1 人做多对 ${number(ls > 0 ? 1 / ls : null, 1)} 人做空）`
-    : `${ls < 1 ? '散户偏空' : '散户已经转成做多'}（${number(ls)}）`;
-  let top = tp == null ? '大户持仓比 —' :
-    `${tp >= 1.1 ? '大户的钱在做多' : tp >= .95 ? '大户多空差不多' : '大户的钱偏空'}（${number(tp)}）`;
-  if (drop != null && topRatio != null && topRatio <= .9) top += `，比 11 天高点少了 ${Math.round(drop * 100)}%`;
-  const fund = funding == null ? '费率 —' : Math.abs(funding) < .0001 ? '费率正常' :
-    funding > 0 ? `多头在付费率 ${(funding * 100).toFixed(3)}%` : '空头在付费率';
-  const stage = retailMet && topMet ? '两个条件都满足：见顶红灯亮' :
-    retailMet ? '散户已追多，等大户撤' : topMet ? '大户已在撤，散户还没追多' : '还在拉的阶段，没到见顶条件';
-  return {
-    retailProgress, topProgress,
-    stage, stageShort: retailMet && topMet ? '亮灯' : retailMet || topMet ? '半亮' : '拉升',
-    story: `${retail}，${top}，${fund}，OI ${interest(oi)}。`,
-    retailText: ratio == null ? '—' : `×${number(ratio)}${retailMet ? ' ✓' : ''}`,
-    topText: drop == null ? '—' : `−${Math.round(drop * 100)}%${topMet ? ' ✓' : ''}`,
+export const beijing = (time: string | null, withDay = false) =>
+  time == null ? '—' : (withDay ? bjClock.format(new Date(time)) : bjClock.format(new Date(time)).slice(-5));
+
+export function feedTime(time: string, nowMs: number): string {
+  const date = new Date(time);
+  const formatted = bjClock.format(date);
+  return bjDate.format(date) === bjDate.format(new Date(nowMs))
+    ? formatted.slice(-5)
+    : formatted.slice(0, 5);
+}
+
+export const utcClock = (nowMs: number) => `${utcTimeFmt.format(new Date(nowMs))} UTC`;
+
+export const beijingClock = (nowMs: number) => bjClock.format(new Date(nowMs)).slice(-5);
+
+export function lagClock(latestFinalMinute: string | null, nowMs: number): string {
+  if (latestFinalMinute == null) return '—';
+  const sec = Math.max(0, Math.floor((nowMs - Date.parse(latestFinalMinute)) / 1000));
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
+export const number = (value: number | null, digits = 2) =>
+  value == null ? '—' : value.toFixed(digits);
+
+export const price = (value: number | null) =>
+  value == null ? '—' : value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 7 });
+
+export const signedPercent = (value: number | null, digits = 1) =>
+  value == null
+    ? '—'
+    : `${value < 0 ? '−' : value > 0 ? '+' : ''}${Math.abs(value * 100).toFixed(digits)}%`;
+
+export const fundingPercent = (value: number | null, digits = 3) =>
+  value == null
+    ? '—'
+    : `${value < 0 ? '−' : value > 0 ? '+' : ''}${Math.abs(value * 100).toFixed(digits)}%`;
+
+export const bpsPercent = (bps: number | null, digits = 2) =>
+  bps == null
+    ? '—'
+    : `${bps < 0 ? '−' : bps > 0 ? '+' : ''}${Math.abs(bps / 100).toFixed(digits)}%`;
+
+export const multiple = (value: number | null, digits = 2) =>
+  value == null ? '—' : `×${value.toFixed(digits)}`;
+
+export const compactCoins = (value: number | null) => {
+  if (value == null) return '—';
+  const abs = Math.abs(value);
+  if (abs >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${(value / 1e3).toFixed(1)}k`;
+  return value.toFixed(abs >= 100 ? 0 : 1);
+};
+
+export function heatCellColor(usd: number): string {
+  if (usd <= 0) return '#0E1822';
+  const alpha = Math.min(1, 0.25 + Math.log10(usd + 1) / 3.5);
+  return `rgba(255,210,63,${alpha.toFixed(2)})`;
+}
+
+export function stableHash(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash = Math.imul(hash ^ input.charCodeAt(i), 16777619);
+  }
+  return hash >>> 0;
+}
+
+export interface StarLayoutPoint {
+  coin: StarCoin;
+  x: number;
+  y: number;
+  r: number;
+  glow: number;
+  color: string;
+  opacity: number;
+  tx: number;
+  ty: number;
+  showLabel: boolean;
+}
+
+const bandPriority: Record<StarColor, number> = {
+  squeeze: 0,
+  lit: 1,
+  top_watch: 2,
+  rally: 3,
+  other: 4,
+};
+
+export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
+  dust: StarLayoutPoint[];
+  active: StarLayoutPoint[];
+} {
+  const dust: StarLayoutPoint[] = [];
+  const active: StarLayoutPoint[] = [];
+
+  for (const item of stars) {
+    const h1 = stableHash(item.symbol);
+    const h2 = stableHash(`${item.symbol}#r`);
+    const angle = (h1 / 2 ** 32) * Math.PI * 2;
+    const jitter = ((h2 / 2 ** 32) * 2 - 1) * 12;
+    const baseRadius = starRingRadius[item.live_phase] ?? 230;
+    const radius = Math.max(24, Math.min(246, baseRadius + jitter));
+    const x = 260 + Math.cos(angle) * radius;
+    const y = 260 + Math.sin(angle) * radius;
+    const color = starColorHex[item.color_band];
+    const volFactor = item.vol_x != null && item.vol_x > 0 ? Math.log10(item.vol_x + 1) : 0.45;
+
+    if (item.color_band === 'other') {
+      const r = Math.min(2.4, Math.max(1.1, 1.1 + volFactor * 0.8));
+      const opacity = item.live_phase === 'unknown' ? 0.14 : 0.28;
+      dust.push({ coin: item, x, y, r, glow: 0, color, opacity, tx: x + 6, ty: y - 4, showLabel: false });
+    } else {
+      const r = Math.min(7.0, Math.max(3.5, 3.3 + volFactor * 2.1));
+      active.push({
+        coin: item, x, y, r, glow: r * 2.1, color, opacity: 1,
+        tx: x + r + 4, ty: y - 4, showLabel: false,
+      });
+    }
+  }
+
+  active.sort((a, b) => {
+    const pa = bandPriority[a.coin.color_band] - bandPriority[b.coin.color_band];
+    if (pa !== 0) return pa;
+    const va = (b.coin.vol_x ?? 0) - (a.coin.vol_x ?? 0);
+    if (va !== 0) return va;
+    return a.coin.symbol.localeCompare(b.coin.symbol);
+  });
+
+  // Label up to 16 coloured dots (always including the selected coin if coloured).
+  const labelled: StarLayoutPoint[] = [];
+  for (const pt of active) {
+    if (labelled.length < 16 || pt.coin.symbol === selectedSymbol) {
+      pt.showLabel = true;
+      labelled.push(pt);
+    }
+  }
+
+  // Deterministic label nudging to reduce overlap and keep inside viewBox [12, 508].
+  const placed: { x: number; y: number }[] = [];
+  for (const pt of labelled) {
+    let lx = pt.x > 430 ? pt.x - pt.r - 42 : pt.x + pt.r + 5;
+    let ly = pt.y - 4;
+    for (let step = 0; step < 5; step++) {
+      const clash = placed.some(other => Math.abs(other.x - lx) < 42 && Math.abs(other.y - ly) < 12);
+      if (!clash) break;
+      ly += step % 2 === 0 ? 13 : -24;
+    }
+    pt.tx = Math.max(8, Math.min(460, lx));
+    pt.ty = Math.max(16, Math.min(508, ly));
+    placed.push({ x: pt.tx, y: pt.ty });
+  }
+
+  return { dust, active };
+}
+
+export function resolveCoin(data: DeskData | undefined, selection: string | undefined): StarCoin | undefined {
+  if (!data) return undefined;
+  const find = (sym: string | null | undefined) => {
+    if (!sym) return undefined;
+    return data.stars.find(item => item.symbol === sym) ?? data.extra_coins?.[sym];
   };
+  return find(selection) ?? find(data.default_symbol) ?? data.stars[0];
 }
 
-export function decision(row: LogRow) {
-  if (row.status === 'closed') {
-    const kind = row.trigger_kind ?? row.exit_reason;
-    const move = row.entry_px != null && row.exit_px != null
-      ? (row.exit_px - row.entry_px) * (row.side === 'long' ? 1 : -1) : null;
-    const anomaly = move != null && ((row.trigger_kind === 'tp' && move < 0) ||
-      (row.trigger_kind === 'sl' && move > 0));
-    const reason = kind ? tradeReasons[kind] ?? '未知' : row.reason;
-    return { action: '平仓', reason: anomaly ? `模拟盘假价格触发${reason}` :
-      [reason, move != null ? `${price(row.entry_px)} → ${price(row.exit_px)}` : ''].filter(Boolean).join(' · ') };
-  }
-  if (row.status === 'skipped' || row.status === 'failed') {
-    const reason = row.reason === 'no_instrument' ? '模拟盘没有这个合约' : tradeReasons[row.reason];
-    return { action: row.status === 'skipped' ? '跳过' : '失败', reason: reason ??
-      (row.status === 'skipped' ? '未下单' : '下单失败') };
-  }
-  return { action: '开仓', reason: row.status === 'pending' ? '等待确认' :
-    `共识信号 · 止盈 ${price(row.tp_px)} / 止损 ${price(row.sl_px)}` };
+export interface TickerEntry {
+  id: string;
+  text: string;
+  color: string;
 }
 
-export function settlement(row: LogRow) {
-  const signal = row.status === 'skipped' || row.status === 'failed';
-  const kind = signal ? row.sig_trade_kind : row.real_kind;
-  const ret = signal ? row.sig_trade_ret : row.real_ret;
-  return { kind: kind ? tradeReasons[kind] ?? '未知' : null, ret };
+export function buildTickerItems(feed: FeedItem[]): TickerEntry[] {
+  return feed.slice(0, 12).map(item => {
+    const meta = feedKindMeta[item.kind];
+    return {
+      id: item.id,
+      text: `${coin(item.symbol)} ${meta.label} · ${item.fact}`,
+      color: meta.color,
+    };
+  });
+}
+
+export function botChipState(header: DeskHeaderData | undefined): { label: string; active: boolean } {
+  if (!header) return { label: '自动交易 —', active: false };
+  if (header.bot_paused) return { label: '自动交易 已暂停', active: false };
+  return header.bot_enabled
+    ? { label: '自动交易 开', active: true }
+    : { label: '自动交易 关', active: false };
 }
