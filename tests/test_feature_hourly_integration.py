@@ -97,6 +97,9 @@ async def database():
         await conn.execute(migration)
         await conn.execute(migration)
         await conn.execute((ROOT / "scripts/migrate_no_daily.sql").read_text())
+        past_top = (ROOT / "scripts/migrate_top_warning_past_top.sql").read_text()
+        await conn.execute(past_top)
+        await conn.execute(past_top)
         yield conn
     finally:
         if not conn.is_closed():
@@ -816,19 +819,193 @@ async def test_live_top_warning_postgres_and_events():
 
 
 @pytest.mark.parametrize(
-    ("price", "ls", "tp", "ls_min", "tp_max", "state"),
+    ("price", "ls", "tp", "ls_min", "tp_max", "high_since_low", "state"),
     [
-        (1.99, 1, 0.7, 0.5, 1, "none"),
-        (2, 0.99, 0.71, 0.4, 1, "pump"),
-        (2, 1, 0.71, 0.5, 1, "half"),
-        (2, 1, 0.7, 0.6, 1, "half"),
-        (2, 1, 0.7, 0.5, 1, "lit"),
-        (2, 1, 0.7, None, 1, "pump"),
-        (2, None, 0.7, 0.5, 1, "pump"),
-        (None, None, None, 0.5, 1, "unknown"),
+        (1.99, 1, 0.7, 0.5, 1, None, "none"),
+        (2, 0.99, 0.71, 0.4, 1, 2.2, "pump"),
+        (2, 1, 0.71, 0.5, 1, 2.2, "half"),
+        (2, 1, 0.7, 0.6, 1, 2.2, "half"),
+        (2, 1, 0.7, 0.5, 1, 2.2, "lit"),
+        # Rule v2 boundary: 0.70 * high passes, below 0.70 * high is past_top.
+        (2.1, 1, 0.7, 0.5, 1, 3.0, "lit"),
+        (2.09, 1, 0.7, 0.5, 1, 3.0, "past_top"),
+        # EDEN-like: 0.0824 / 0.0353 = 2.33x, 0.0824 / 0.2067 = 0.399 -> past_top.
+        (0.0824, 1.08, 0.86, 0.23, 1.55, 0.2067, "past_top"),
+        (2, 1, 0.7, None, 1, 2.2, "pump"),
+        (2, None, 0.7, 0.5, 1, 2.2, "pump"),
+        (None, None, None, 0.5, 1, None, "unknown"),
     ],
 )
-def test_top_warning_thresholds(price, ls, tp, ls_min, tp_max, state):
+def test_top_warning_thresholds(price, ls, tp, ls_min, tp_max, high_since_low, state):
     from backend.opportunities.top_warning_live import evaluate
 
-    assert evaluate(price, ls, tp, 1, ls_min, tp_max) == state
+    low30 = 0.0353 if price == 0.0824 else 1
+    assert (
+        evaluate(price, ls, tp, low30, ls_min, tp_max, high_since_low=high_since_low)
+        == state
+    )
+
+
+async def test_live_top_warning_v2_near_high_gate_low30_at_trap_and_unlit():
+    from backend.opportunities import top_warning_live as live
+
+    now = datetime(2026, 12, 20, 10, 0, 45, tzinfo=UTC)
+    base = now.replace(second=0)
+    hour0 = now.replace(minute=0, second=0)
+    eden = "EDEN-USDT-SWAP"
+    rebound = "REBOUND-USDT-SWAP"
+    spike = "SPIKE-USDT-SWAP"
+    async with database() as db:
+        # Seed 11d of valid ratios for all three symbols.
+        await db.execute(
+            """
+            INSERT INTO feature_hourly
+              (hour, symbol, low, high, close, account_ls_last, top_position_ls_last,
+               long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes,
+               oi_minutes, funding_minutes, basis_minutes, obi_minutes)
+            SELECT hour, symbol, 0.5, 0.5, 0.5, 0.23, 1.55,
+                   0, 0, 60, 60, 0, 0, 0, 0, 0
+            FROM generate_series($1::timestamptz - interval '210 hours',
+                                 $1 - interval '1 hour', interval '1 hour') AS hour
+            CROSS JOIN unnest(ARRAY[$2::text, $3::text, $4::text]) AS symbol
+            """,
+            hour0,
+            eden,
+            rebound,
+            spike,
+        )
+        # 1. EDEN-like: low30=0.0353 at -50h, high=0.2067 at -10h, now 0.0824 (-60%).
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.0353, high=0.04, close=0.04 "
+            "WHERE symbol=$1 AND hour=$2",
+            eden,
+            hour0 - timedelta(hours=50),
+        )
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.10, high=0.2067, close=0.18 "
+            "WHERE symbol=$1 AND hour=$2",
+            eden,
+            hour0 - timedelta(hours=10),
+        )
+        # 2. low30_at trap: fell from $1.00 (-60h) -> $0.10 (-20h) -> pumped to $0.25.
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.80, high=1.00, close=0.90 "
+            "WHERE symbol=$1 AND hour=$2",
+            rebound,
+            hour0 - timedelta(hours=60),
+        )
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.10, high=0.12, close=0.11 "
+            "WHERE symbol=$1 AND hour=$2",
+            rebound,
+            hour0 - timedelta(hours=20),
+        )
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.11, high=0.25, close=0.24 "
+            "WHERE symbol=$1 AND hour > $2",
+            rebound,
+            hour0 - timedelta(hours=20),
+        )
+        # 3. Fast minute spike: low=0.10 at -30m, minute price_high=0.40 at -15m,
+        #    then crashes to 0.25 (0.625 * 0.40 < 0.70) -> past_top.
+        await insert(
+            db,
+            [
+                minute(
+                    base - timedelta(minutes=30),
+                    spike,
+                    price_low=0.10,
+                    price_high=0.12,
+                    price_close=0.11,
+                ),
+                minute(
+                    base - timedelta(minutes=15),
+                    spike,
+                    price_low=0.20,
+                    price_high=0.40,
+                    price_close=0.38,
+                ),
+                minute(
+                    base,
+                    eden,
+                    price_low=0.08,
+                    price_high=0.085,
+                    price_close=0.0824,
+                    account_ls_ratio=1.08,
+                    account_ls_status="VALID",
+                    top_position_ls_ratio=0.86,
+                    top_position_ls_status="VALID",
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    rebound,
+                    price_low=0.24,
+                    price_high=0.25,
+                    price_close=0.25,
+                    account_ls_ratio=1.08,
+                    account_ls_status="VALID",
+                    top_position_ls_ratio=0.86,
+                    top_position_ls_status="VALID",
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    spike,
+                    price_low=0.24,
+                    price_high=0.26,
+                    price_close=0.25,
+                    account_ls_ratio=1.08,
+                    account_ls_status="VALID",
+                    top_position_ls_ratio=0.86,
+                    top_position_ls_status="VALID",
+                    is_final=False,
+                ),
+            ],
+        )
+        async with db.transaction():
+            await live.run(db, now)
+
+        states = {
+            r["symbol"]: r["state"]
+            for r in await db.fetch("SELECT symbol, state FROM top_warning_live")
+        }
+        assert states[eden] == "past_top"
+        assert states[rebound] == "lit"
+        assert states[spike] == "past_top"
+        events = await db.fetch("SELECT symbol, cleared_at FROM top_warning_events")
+        assert [(e["symbol"], e["cleared_at"]) for e in events] == [(rebound, None)]
+
+        # Active lit event (rebound) crashes into past_top -> sets unlit_since & clears
+        # after 60 minutes.
+        for offset in range(1, 62):
+            at = base + timedelta(minutes=offset)
+            async with db.transaction():
+                await insert(
+                    db,
+                    [
+                        minute(
+                            at,
+                            rebound,
+                            price_low=0.16,
+                            price_high=0.17,
+                            price_close=0.16,
+                            account_ls_ratio=1.2,
+                            account_ls_status="VALID",
+                            top_position_ls_ratio=0.8,
+                            top_position_ls_status="VALID",
+                            is_final=False,
+                        )
+                    ],
+                )
+                await live.run(db, at.replace(second=45))
+        assert (
+            await db.fetchval(
+                "SELECT state FROM top_warning_live WHERE symbol=$1", rebound
+            )
+            == "past_top"
+        )
+        cleared = await db.fetchval(
+            "SELECT cleared_at FROM top_warning_events WHERE symbol=$1", rebound
+        )
+        assert cleared == base + timedelta(minutes=61)

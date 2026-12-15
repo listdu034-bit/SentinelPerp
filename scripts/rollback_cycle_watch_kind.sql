@@ -1,13 +1,6 @@
--- Rollback rule v2 (2026-12-15): top_warning_live 'past_top' and squeeze kind.
+-- Rollback squeeze rule v2 (2026-12-15): drop kind from cycle_watch_squeeze.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
-
-UPDATE top_warning_live SET state = 'none' WHERE state = 'past_top';
-ALTER TABLE top_warning_live
-    DROP CONSTRAINT IF EXISTS top_warning_live_state_check;
-ALTER TABLE top_warning_live
-    ADD CONSTRAINT top_warning_live_state_check
-    CHECK (state IN ('unknown', 'none', 'pump', 'half', 'lit'));
 
 DELETE FROM cycle_watch_squeeze WHERE kind = 'fall';
 DROP INDEX IF EXISTS idx_cycle_watch_squeeze_symbol_active;

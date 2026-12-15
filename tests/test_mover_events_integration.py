@@ -57,6 +57,7 @@ async def test_migration_engine_unique_open_and_case_link():
             "migrate_cycle_library.sql",
             "migrate_complete_cycles.sql",
             "migrate_cycle_watch.sql",
+            "migrate_cycle_watch_kind.sql",
         ):
             text = sql(name)
             await conn.execute(text)
@@ -138,10 +139,22 @@ async def test_migration_engine_unique_open_and_case_link():
         )
         assert (await get_mover(stored["id"], conn))["cycle_state"] == "rising"
         assert (await get_mover(stored["id"], conn))["squeeze_danger"] is False
+        # kind='fall' must NOT trigger the /movers 逼空中·禁空 badge.
         await conn.execute(
             """INSERT INTO cycle_watch_squeeze
-               (cycle_id, symbol, on_at, funding_bps_on, funding_bps_last, updated_at)
-               VALUES ($1, $2, $3, -8.5, -9.2, $3)""",
+               (cycle_id, kind, symbol, on_at, funding_bps_on, funding_bps_last,
+                updated_at)
+               VALUES ($1, 'fall', $2, $3, -25.0, -30.0, $3)""",
+            cycle_id,
+            SOL,
+            later,
+        )
+        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is False
+        await conn.execute(
+            """INSERT INTO cycle_watch_squeeze
+               (cycle_id, kind, symbol, on_at, funding_bps_on, funding_bps_last,
+                updated_at)
+               VALUES ($1, 'pump', $2, $3, -8.5, -9.2, $3)""",
             cycle_id,
             SOL,
             later,

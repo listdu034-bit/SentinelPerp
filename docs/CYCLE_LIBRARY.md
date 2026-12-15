@@ -87,7 +87,7 @@ FROM errors;
 
 `backend/opportunities/cycle_watch.py` 运行两项纯纸面观察任务（绝不下单，不引用任何交易或模拟盘模块），由 M2 调度每分钟第 52 秒持事务咨询锁 `LOCK = 420225`（`SET LOCAL statement_timeout = '8s'`）执行。仅覆盖非 `unverified` 的上涨周期，排除 `BTC-USDT-SWAP` 与 `ETH-USDT-SWAP`。小时栏位 `h` 仅在 `h + 1h + 13m <= now` 时可用，避免任何前视偏差；当最新已发布小时与 `library_cycles` 水位未变化时跳过 `feature_hourly` 扫描，仅处理待成交与到期结算。
 
-部署前应用 `scripts/migrate_cycle_watch.sql` 与 `scripts/migrate_redlight_squeeze_v2.sql`（对应回滚脚本 `scripts/rollback_cycle_watch.sql`、`scripts/rollback_redlight_squeeze_v2.sql`），维护两张表：
+部署前应用 `scripts/migrate_cycle_watch.sql` 与 `scripts/migrate_cycle_watch_kind.sql`（对应回滚脚本 `scripts/rollback_cycle_watch.sql`、`scripts/rollback_cycle_watch_kind.sql`），维护两张表：
 
 1. **逼空中 · 禁空 / 空头拥挤 · 禁追空（`cycle_watch_squeeze`，rule v2，2026-12-15 起）**：
    - 范围：当前仍为 `open`（`end_at IS NULL`）的上涨周期，按当前相对阶段互斥拆分为 `kind = 'pump'` 与 `kind = 'fall'`（唯一键 `(cycle_id, kind, on_at)`，每 `(cycle_id, kind)` 最多一条活跃记录）：

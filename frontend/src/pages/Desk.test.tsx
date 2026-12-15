@@ -17,6 +17,7 @@ const deskFixture: DeskData = {
     latest_final_minute: '2026-12-15T14:32:31Z',
     open_up_cycles: 71,
     squeeze_count: 1,
+    fall_squeeze_count: 1,
     lit_count: 1,
     top_watch_24h_count: 2,
     bot_enabled: false,
@@ -33,9 +34,17 @@ const deskFixture: DeskData = {
     },
     {
       symbol: 'MEME-USDT-SWAP', live_phase: 'rally', color_band: 'squeeze', vol_x: 24.0, rank: null,
-      price: 0.00037, change_24h: 0.188, cycle_rise: 0.188, oi_coins_multiple: 2.04,
+      price: 0.00037, change_24h: 0.188, cycle_rise: 0.188, drawdown_from_high: -0.04, oi_coins_multiple: 2.04,
       ls: 1.37, tp: 0.92, funding: -0.0025, oi: 1_500_000, oi_coins: 4_054_054_054,
-      squeeze_funding_bps: -41, top_watch_at: '2026-12-15T02:01:00Z', is_lit: false, has_open_cycle: true,
+      squeeze_kind: 'pump', squeeze_funding_bps: -41, pump_funding_bps: -41, fall_funding_bps: null,
+      top_watch_at: '2026-12-15T02:01:00Z', is_lit: false, is_past_top: false, has_open_cycle: true,
+    },
+    {
+      symbol: 'FALL-USDT-SWAP', live_phase: 'decline', color_band: 'squeeze_fall', vol_x: 9.0, rank: null,
+      price: 0.0661, change_24h: -0.35, cycle_rise: 0.87, drawdown_from_high: -0.68, oi_coins_multiple: 1.8,
+      ls: 1.84, tp: 0.78, funding: -0.01, oi: 900_000, oi_coins: 13_615_733,
+      squeeze_kind: 'fall', squeeze_funding_bps: -52.5, pump_funding_bps: -3.2, fall_funding_bps: -52.5,
+      top_watch_at: null, is_lit: false, is_past_top: true, has_open_cycle: true,
     },
     {
       symbol: 'OTHER-USDT-SWAP', live_phase: 'ended', color_band: 'other', vol_x: null, rank: null,
@@ -55,6 +64,7 @@ const deskFixture: DeskData = {
   feed: [
     { id: 'f1', time: '2026-12-15T14:31:00Z', symbol: 'MEME-USDT-SWAP', kind: 'liq_burst', fact: '空单 $2.1k · 1 分钟内' },
     { id: 'f2', time: '2026-12-15T13:30:00Z', symbol: 'MEME-USDT-SWAP', kind: 'squeeze_on', fact: '资金费 −0.41% · 散户 1.37' },
+    { id: 'f2b', time: '2026-12-15T13:00:00Z', symbol: 'FALL-USDT-SWAP', kind: 'fall_on', fact: '高点后资金费 −0.53% · 散户 1.84' },
     { id: 'f3', time: '2026-12-15T12:10:00Z', symbol: 'EXTRA-USDT-SWAP', kind: 'rocket_blocked', fact: '涨幅 +75% · 逼空中拦截' },
     { id: 'f4', time: '2026-12-15T09:59:00Z', symbol: 'EDEN-USDT-SWAP', kind: 'lit', fact: '散户 0.20→1.08 · 大户 1.89→0.88' },
   ],
@@ -137,8 +147,11 @@ it('renders all six neon panels, header counters, paper results, and honest copy
   expect(screen.queryByText(/SENTINEL/)).toBeNull();
   expect(screen.getByText('LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · 只记录不下单')).toBeTruthy();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
+  expect(screen.getByText('空头拥挤')).toBeTruthy();
   expect(screen.getByText('71')).toBeTruthy();
   expect(within(selected).getByText('资金费（最新）')).toBeTruthy();
+  expect(within(selected).getByText('拉升期资金费平均')).toBeTruthy();
+  expect(within(selected).getByText('高点后资金费平均')).toBeTruthy();
   expect(screen.queryByText(/资金费（1h）/)).toBeNull();
   expect(within(selected).getByText(/见顶观察（近 30 天）/)).toBeTruthy();
   expect(within(selected).getByText(/\+12\.5%（不含费用）/)).toBeTruthy();
@@ -168,6 +181,15 @@ it('selects coins from 信号流 (including extra_coins), 星图 keyboard, and �
   fireEvent.click(within(feed).getAllByRole('button', { name: /MEME/ })[0]);
   await within(selected).findByText('◆ 选中 · MEME');
   expect(within(selected).getByText(/拉升期资金费平均 −0\.41%，空头拥挤，不要做空/)).toBeTruthy();
+
+  // Click FALL in 信号流 -> shows fall squeeze chip, 距高点 −68%, and 红灯 已过顶
+  fireEvent.click(within(feed).getByRole('button', { name: /FALL/ }));
+  await within(selected).findByText('◆ 选中 · FALL');
+  expect(within(selected).getByText(/空头拥挤 · 禁追空/)).toBeTruthy();
+  expect(within(selected).getByText(/高点后资金费平均 −0\.53%/)).toBeTruthy();
+  expect(within(selected).getByText(/距高点/)).toBeTruthy();
+  expect(within(selected).getByText('−68%')).toBeTruthy();
+  expect(within(selected).getByText('已过顶')).toBeTruthy();
 
   // Click arbitrary symbol EXTRA from 信号流 (only in extra_coins) -> resolves cleanly & shows empty phase state
   fireEvent.click(within(feed).getByRole('button', { name: /EXTRA.*已拦截·逼空中/ }));
