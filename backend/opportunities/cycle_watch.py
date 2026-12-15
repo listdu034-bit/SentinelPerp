@@ -312,10 +312,9 @@ def qualifies_rocket(base30, running_high, hours_up, rise_pct):
         return False
     if float(running_high) < BASE_PUMP_MULTIPLIER * float(base30):
         return False
-    return (
-        float(hours_up) <= ROCKET_MAX_HOURS_UP
-        or float(rise_pct) >= ROCKET_MIN_RISE_PCT
-    )
+    fast = float(hours_up) <= ROCKET_MAX_HOURS_UP
+    big = float(rise_pct) >= ROCKET_MIN_RISE_PCT
+    return fast or big
 
 
 def compute_anchor_features(hourly_bars, start_at, start_price, anchor, base30):

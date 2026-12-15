@@ -229,8 +229,8 @@ function TopWatch({ phone }: { phone: boolean }) {
   </section>;
 }
 
-function bps(value: number | null) {
-  return value == null ? '—' : value.toFixed(1);
+function bpsPct(value: number | null) {
+  return value == null ? '—' : `${(value / 100).toFixed(3)}%`;
 }
 
 function sharePct(value: number | null) {
@@ -238,11 +238,11 @@ function sharePct(value: number | null) {
 }
 
 function rocketStatusLabel(row: RocketSignal) {
-  const base = row.status === 'pending' ? '待成交'
-    : row.status === 'filled' ? '持仓中'
+  const base = row.status === 'pending' ? '等待成交'
+    : row.status === 'filled' ? '持有中'
     : row.status === 'no_fill' ? '未成交'
     : row.status === 'censored' ? '数据不足'
-    : row.x1_reason === 'sl' ? '止损' : '到期';
+    : '已结算';
   if (!row.blocked) return base;
   return <><span className="sg-tag sg-tag-warning">禁空</span> {base}</>;
 }
@@ -263,10 +263,10 @@ function CycleWatch({ phone }: { phone: boolean }) {
         <p>逼空观察数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
       </div>}
       {data && (data.active_squeeze.length ? <Rows phone={phone} dateHeading="开始时间"
-        headings={['资金费 (bps)', '散户多空比', '基差 (bps)']}
+        headings={['资金费', '散户多空比', '基差']}
         rows={data.active_squeeze.map(row => ({
           key: String(row.id), symbol: row.symbol, at: row.on_at,
-          cells: [bps(row.funding_bps), ratio(row.retail_ls), bps(row.basis_bps)],
+          cells: [bpsPct(row.funding_bps), ratio(row.retail_ls), bpsPct(row.basis_bps)],
         }))} /> : <p className="sg-panel op-empty">当前没有逼空中合约</p>)}
     </section>
     <section aria-labelledby="rocket-fade-title">
@@ -278,18 +278,18 @@ function CycleWatch({ phone }: { phone: boolean }) {
       </div>}
       {data && <>
         <p className="op-muted">
-          近 60 天有效信号 {data.tally.n} 条 · 已结算 {data.tally.scored} 条 · X1 均值 <Change value={data.tally.mean_x1} />（对照 <Change value={data.tally.mean_rand_x1} />，胜率 {sharePct(data.tally.win_share_x1)}）· X2 均值 <Change value={data.tally.mean_x2} />（对照 <Change value={data.tally.mean_rand_x2} />）
-          {data.blocked_tally.n > 0 && <> · 禁空拦截 {data.blocked_tally.n} 条（已结算 {data.blocked_tally.scored}，X1 <Change value={data.blocked_tally.mean_x1} /> / X2 <Change value={data.blocked_tally.mean_x2} />）</>}
+          近 60 天有效信号 {data.tally.n} 条 · 已结算 {data.tally.scored} 条 · 止损20%/72小时 平均 <Change value={data.tally.mean_x1} />（随机做空 <Change value={data.tally.mean_rand_x1} />），胜率 {sharePct(data.tally.win_share_x1)} · 持有48小时 平均 <Change value={data.tally.mean_x2} />（随机做空 <Change value={data.tally.mean_rand_x2} />）
+          {data.blocked_tally.n > 0 && <> · 禁空拦截 {data.blocked_tally.n} 条（已结算 {data.blocked_tally.scored}，止损20%/72小时 <Change value={data.blocked_tally.mean_x1} /> / 持有48小时 <Change value={data.blocked_tally.mean_x2} />）</>}
         </p>
-        {data.rockets.length ? <Rows phone={phone} dateHeading="锚点时间"
-          headings={['状态', '涨幅', '涨时', '资金费 (bps)', '成交价', 'X1 (72h/SL)', 'X2 (48h)', '对照 X1']}
+        {data.rockets.length ? <Rows phone={phone} dateHeading="确认时间"
+          headings={['状态', '涨幅', '拉升用时', '资金费', '纸面成交价', '止损20%/72小时', '持有48小时', '随机做空对照']}
           rows={data.rockets.map(row => ({
             key: String(row.id), symbol: row.symbol, at: row.anchor_at,
             cells: [
               rocketStatusLabel(row),
               <Change value={row.rise_pct / 100} />,
-              `${row.hours_up.toFixed(0)}h`,
-              bps(row.funding_bps),
+              `${row.hours_up.toFixed(0)} 小时`,
+              bpsPct(row.funding_bps),
               row.price == null ? '—' : price.format(row.price),
               <Change value={row.x1_ret} missing={row.x1_censored ? '缺数据' : '—'} />,
               <Change value={row.x2_ret} missing={row.x2_censored ? '缺数据' : '—'} />,

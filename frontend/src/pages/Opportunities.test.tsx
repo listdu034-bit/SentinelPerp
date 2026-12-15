@@ -492,8 +492,10 @@ it('renders active squeeze_danger and rocket_fade paper observer sections', asyn
   expect(screen.getByText('上涨周期中资金费平均低于 −0.05%，空头拥挤，历史上见顶后还会再冲高，不要做空。')).toBeTruthy();
   expect(screen.getByRole('heading', { name: '火箭回落（纸面）' })).toBeTruthy();
   expect(screen.getByText('只记录不下单，2027-02 前不做结论')).toBeTruthy();
-  expect(await screen.findByText('-12.4')).toBeTruthy();
-  expect(screen.getByText('到期')).toBeTruthy();
+  expect(await screen.findByText('-0.124%')).toBeTruthy();
+  expect(screen.getByText('-0.185%')).toBeTruthy();
+  expect(screen.getByText('已结算')).toBeTruthy();
   expect(screen.getByText('禁空')).toBeTruthy();
+  expect(screen.getByText(/止损20%\/72小时 平均/)).toBeTruthy();
   expect(screen.getByText(/禁空拦截 1 条/)).toBeTruthy();
 });

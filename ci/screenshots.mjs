@@ -1483,11 +1483,13 @@ try {
             await page.getByText(ready, { exact: true }).waitFor();
             const paper = page.getByRole('region', { name: '见顶观察（试运行，只记录不下单）' });
             await paper.getByText(scenario === 'top' ? '等待 24 小时' : '近 30 天没有见顶观察信号', { exact: true }).waitFor();
+            const rocket = page.getByRole('region', { name: '火箭回落（纸面）' });
+            await rocket.getByText(scenario === 'top' ? '已结算' : '近 60 天没有火箭回落信号', { exact: true }).waitFor();
             await paint(page);
             if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Top warnings horizontal overflow');
             if (scenario === 'top') {
               const count = await page.locator('.tw-table').count();
-              if (count !== (width === 390 ? 0 : 3)) throw new Error('Unexpected top warnings table layout');
+              if (count !== (width === 390 ? 0 : 5)) throw new Error('Unexpected top warnings table layout');
               await page.getByText('≥1.00', { exact: false }).waitFor();
             } else {
               await page.getByText('现在没有处于拉升中的币', { exact: true }).waitFor();
