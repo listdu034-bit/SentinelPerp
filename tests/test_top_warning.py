@@ -168,3 +168,63 @@ async def test_backfill_skips_prelisting_windows_but_reports_missing_candles(
     del candles[BAR - 30 * DAY]
     _, _, _, errors = await job.collect(client, {COIN: listed}, BAR, NOW, True, {})
     assert errors == [f"{COIN} missing confirmed candles"]
+
+
+async def test_live_history_cache_per_hour(monkeypatch):
+    from backend.opportunities import top_warning_live as live
+
+    monkeypatch.setattr(live, "_HISTORY_CACHE", None)
+    history_calls = 0
+    minute_calls = 0
+
+    class FakeDB:
+        async def execute(self, sql, *args):
+            return None
+
+        async def executemany(self, sql, rows):
+            return None
+
+        async def fetch(self, sql, *args):
+            nonlocal history_calls, minute_calls
+            if sql == live.HISTORY_SQL:
+                history_calls += 1
+                return [
+                    {
+                        "symbol": COIN,
+                        "low30": 1.0,
+                        "low30_at": BAR - DAY,
+                        "high_since_low": 2.2,
+                        "ls_min": 0.5,
+                        "tp_max": 1.0,
+                    }
+                ]
+            if sql == live.MINUTES_SQL:
+                minute_calls += 1
+                return [
+                    {
+                        "symbol": COIN,
+                        "low": 1.5,
+                        "low_at": args[2],
+                        "high_all": 2.1,
+                        "high_since_min_low": 2.1,
+                        "time": args[2],
+                        "price_close": 2.0,
+                        "ls": 1.0,
+                        "tp": 0.7,
+                    }
+                ]
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    db = FakeDB()
+    t1 = datetime(2026, 12, 15, 10, 5, 45, tzinfo=timezone.utc)
+    t2 = datetime(2026, 12, 15, 10, 42, 45, tzinfo=timezone.utc)
+    t3 = datetime(2026, 12, 15, 11, 0, 45, tzinfo=timezone.utc)
+
+    await live.run(db, t1)
+    await live.run(db, t2)
+    assert history_calls == 1
+    assert minute_calls == 2
+
+    await live.run(db, t3)
+    assert history_calls == 2
+    assert minute_calls == 3

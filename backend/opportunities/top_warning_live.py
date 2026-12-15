@@ -192,12 +192,23 @@ def minute_bounds(now):
     return floor_hour(now) - 2 * HOUR, now - FRESHNESS, now
 
 
+_HISTORY_CACHE = None
+
+
+async def _fetch_hourly(db, now):
+    global _HISTORY_CACHE
+    bounds = history_bounds(now)
+    if _HISTORY_CACHE is not None and _HISTORY_CACHE[0] == bounds:
+        return _HISTORY_CACHE[1]
+    hourly = {row["symbol"]: dict(row) for row in await db.fetch(HISTORY_SQL, *bounds)}
+    _HISTORY_CACHE = (bounds, hourly)
+    return hourly
+
+
 async def run(db, now):
     """Publish the snapshot and update events in the scheduler's locked transaction."""
     await db.execute("SET LOCAL statement_timeout = '8s'")
-    hourly = {
-        row["symbol"]: row for row in await db.fetch(HISTORY_SQL, *history_bounds(now))
-    }
+    hourly = await _fetch_hourly(db, now)
     minutes = {
         row["symbol"]: row for row in await db.fetch(MINUTES_SQL, *minute_bounds(now))
     }
