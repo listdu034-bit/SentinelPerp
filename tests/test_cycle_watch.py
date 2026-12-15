@@ -607,3 +607,78 @@ async def test_rocket_live_only_fill_score_and_http_contract(db):
         assert len(body["active_squeeze"]) == 1
         assert redis.sets == [("api:opportunity-model:cycle-watch:v1", 60)]
         assert (await client.get("/api/opportunity-model/cycle-watch")).json() == body
+
+
+async def test_scan_slot_forces_live_window_scan_with_unchanged_watermark(
+    db, monkeypatch
+):
+    now_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    anchor_hour = now_hour - DAY
+    start = anchor_hour - 5 * HOUR
+    cycle_id = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('SLOT-USDT-SWAP','up','fast','open',$1,100,$2,$2,160,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        start,
+        start + HOUR,
+    )
+    await _insert_hourly(
+        db,
+        "SLOT-USDT-SWAP",
+        [
+            _hbar(start, 0, 100, 100),
+            _hbar(start, 1, 160, 150),
+            _hbar(start, 2, 155, 145),
+            _hbar(start, 3, 150, 140),
+            _hbar(start, 4, 145, 138),
+        ],
+    )
+
+    real_scan = cw._scan_hourly
+    scans = []
+    fail_once = False
+
+    async def tracked_scan(conn, now, latest_pub):
+        scans.append(now)
+        if fail_once:
+            raise RuntimeError("injected hourly scan error")
+        return await real_scan(conn, now, latest_pub)
+
+    monkeypatch.setattr(cw, "_scan_hourly", tracked_scan)
+    state = {}
+
+    # :13 publishes the bar (slot 0); too early for live insert.
+    await cw.run(db, anchor_hour + 13 * MINUTE, state=state)
+    assert len(scans) == 1
+    assert state["scan_key"][2] == 0
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_rocket") == 0
+
+    # :14 stays in slot 0 with unchanged watermark -> skipped.
+    await cw.run(db, anchor_hour + 14 * MINUTE, state=state)
+    assert len(scans) == 1
+
+    # :17 enters slot 1 ([16,20)) with unchanged watermark -> forces scan & inserts.
+    await cw.run(db, anchor_hour + 17 * MINUTE, state=state)
+    assert len(scans) == 2
+    assert state["scan_key"][2] == 1
+    rows = await db.fetch("SELECT cycle_id, status FROM cycle_watch_rocket")
+    assert [(r["cycle_id"], r["status"]) for r in rows] == [(cycle_id, "pending")]
+
+    # :22 enters slot 2 ([20,25)) -> forces scan, idempotent (no duplicate).
+    await cw.run(db, anchor_hour + 22 * MINUTE, state=state)
+    assert len(scans) == 3
+    assert state["scan_key"][2] == 2
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_rocket") == 1
+
+    # Exception in _scan_hourly must NOT advance state["scan_key"].
+    fail_once = True
+    with pytest.raises(RuntimeError, match="injected hourly scan error"):
+        await cw.run(db, anchor_hour + 26 * MINUTE, state=state)
+    assert state["scan_key"][2] == 2
+    fail_once = False
+    await cw.run(db, anchor_hour + 27 * MINUTE, state=state)
+    assert len(scans) == 5
+    assert state["scan_key"][2] == 3

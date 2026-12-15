@@ -782,6 +782,20 @@ async def _score_matured(db, now):
         )
 
 
+def scan_slot(now):
+    """Minute-of-hour slot forcing at least one scan per live-insert subwindow."""
+    minute = now.astimezone(timezone.utc).minute
+    if minute < 16:
+        return 0
+    if minute < 20:
+        return 1
+    if minute < 25:
+        return 2
+    if minute < 30:
+        return 3
+    return 4
+
+
 async def run(db, now, *, state=None):
     """Run inside the scheduler's advisory-locked transaction."""
     await db.execute(STATEMENT_TIMEOUT_SQL)
@@ -790,7 +804,7 @@ async def run(db, now, *, state=None):
     scan_key = None
     if state is not None:
         watermark = await db.fetchval(CYCLE_WATERMARK_SQL, list(EXCLUDED_SYMBOLS))
-        scan_key = (latest_pub, watermark)
+        scan_key = (latest_pub, watermark, scan_slot(now))
         if state.get("scan_key") == scan_key:
             should_scan = False
     if should_scan:
