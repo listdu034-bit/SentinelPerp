@@ -125,7 +125,7 @@ const heat = Object.entries(heatMap).map(([name, sparse]) => {
 export const deskFixture = {
   header: {
     contracts: 289,
-    latest_final_minute: stamp(-161_000),
+    latest_final_minute: stamp(-480_000),
     open_up_cycles: 71,
     squeeze_count: squeezeSpecs.length,
     lit_count: 1,
@@ -134,7 +134,8 @@ export const deskFixture = {
     bot_paused: true,
     pipeline: {
       time: deskTime,
-      latest_final_minute: stamp(-161_000),
+      latest_minute: stamp(-161_000),
+      latest_final_minute: stamp(-480_000),
       expected_symbols: 289,
       window_rows: 289 * 60,
       window: { start: stamp(-3_600_000), end: deskTime, minutes: 60 },

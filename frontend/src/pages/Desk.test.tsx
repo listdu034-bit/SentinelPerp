@@ -235,3 +235,40 @@ it('shows role=alert on desk error and explicit empty states when lists are empt
   const heat = screen.getByRole('region', { name: '爆仓热力' });
   expect(within(heat).getByText('近 30 分钟全市场无爆仓记录')).toBeTruthy();
 });
+
+it('uses pipeline.latest_minute for 采集延迟 with tooltip and severity colours', async () => {
+  const now = Date.now();
+  const mountWithLag = (latestMinute: string | null, latestFinal: string | null) => {
+    cleanup();
+    mock.onGet('/api/desk').reply(200, {
+      ...deskFixture,
+      header: {
+        ...deskFixture.header,
+        latest_final_minute: latestFinal,
+        pipeline: { ...deskFixture.header.pipeline, latest_minute: latestMinute, latest_final_minute: latestFinal },
+      },
+    });
+    renderDesk();
+  };
+
+  // Normal <= 5m: uses latest_minute (2m) instead of latest_final_minute (9m).
+  mountWithLag(new Date(now - 120_000).toISOString(), new Date(now - 540_000).toISOString());
+  await screen.findByText('◆ 选中 · EDEN');
+  const counter = screen.getByText('采集延迟').closest('.dn-counter') as HTMLElement;
+  expect(counter.getAttribute('title')).toBe('最新分钟数据距现在的时间（正常 2–3 分钟）');
+  const normalValue = counter.querySelector('.dn-counter-value')!;
+  expect(normalValue.textContent).toMatch(/^2:0\d$/);
+  expect(normalValue.className).toBe('dn-counter-value');
+
+  // Amber 5-10m: falls back to latest_final_minute (7m) when latest_minute is null.
+  mountWithLag(null, new Date(now - 420_000).toISOString());
+  await screen.findByText('◆ 选中 · EDEN');
+  const amberValue = screen.getByText('采集延迟').closest('.dn-counter')!.querySelector('.dn-counter-value')!;
+  expect(amberValue.className).toContain('dn-counter-amber');
+
+  // Red > 10m.
+  mountWithLag(new Date(now - 720_000).toISOString(), new Date(now - 900_000).toISOString());
+  await screen.findByText('◆ 选中 · EDEN');
+  const redValue = screen.getByText('采集延迟').closest('.dn-counter')!.querySelector('.dn-counter-value')!;
+  expect(redValue.className).toContain('dn-counter-red');
+});
