@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import Shell from './Shell';
+import { LegacyFeatureAnalysisRedirect } from '../App';
 import { layoutForWidth } from './layout';
 vi.mock('../components/ConnectionStatus', () => ({ default: ({showClock}: {showClock:boolean}) => <span>{showClock ? 'clock' : 'short'}</span> }));
 let width = 1440;
@@ -19,7 +20,7 @@ it('orders the primary links and supports keyboard navigation in the system menu
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library', '/opportunities', '/opportunity-model', '/account',
+    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library', '/opportunities', '/opportunity-model', '/account',
   ]);
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   const trigger = within(nav).getByRole('button', {name:'系统'});
@@ -67,7 +68,7 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/feature-analysis', '/library',
+    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library',
     '/opportunities', '/opportunity-model', '/account', '/status', '/quality', '/settings',
   ]);
   for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
@@ -92,4 +93,26 @@ it('shows the desktop navigation at exactly 900px and contains no Ant Design she
 it.each([[1440,1392,'full'],[1600,1552,'inline'],[1920,1552,'inline']] as const)('uses the expected screener tier at viewport %s', (viewport,content,tier) => {
   expect(Math.min(viewport,1600)-48).toBe(content);
   expect(layoutForWidth(content)).toBe(tier);
+});
+
+function RedirectTarget() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  return <output>{location.pathname}{location.search} · {navigationType}</output>;
+}
+
+it.each([
+  ['?symbol=SOL-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', 'SOL-USDT-SWAP'],
+  ['?symbol=eth', 'ETH-USDT-SWAP'],
+  ['', 'BTC-USDT-SWAP'],
+  ['?symbol=..%2Faccount', 'BTC-USDT-SWAP'],
+  ['?symbol=ETH-USD-SWAP', 'BTC-USDT-SWAP'],
+])('redirects old analysis URLs (%s) to %s with replace', async (query, symbol) => {
+  render(<MemoryRouter initialEntries={[`/feature-analysis${query}`]}>
+    <Routes>
+      <Route path="/feature-analysis" element={<LegacyFeatureAnalysisRedirect />} />
+      <Route path="/markets/:symbol" element={<RedirectTarget />} />
+    </Routes>
+  </MemoryRouter>);
+  expect(await screen.findByText(`/markets/${symbol} · REPLACE`)).toBeTruthy();
 });

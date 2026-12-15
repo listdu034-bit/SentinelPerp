@@ -257,7 +257,6 @@ function DetailBody({ kind, row, query, phone }: { kind: ModelKind; row: Ranking
       {!phone && <p className="op-quote">{kind === 'up' ? `上涨 #${rank ?? '—'}` : `大波动 #${rank ?? '—'}`} · {otherKindLabel(kind)} #{other ?? '—'}</p>}
       <div className="op-detail-links">
         {symbol && <Link to={`/markets/${symbol}`}>合约详情</Link>}
-        {symbol && <Link to={`/feature-analysis?symbol=${encodeURIComponent(symbol)}`}>特征分析</Link>}
         <span className="op-quote">{otherKindLabel(kind)} #{other ?? '—'}</span>
       </div>
     </header>
@@ -283,8 +282,8 @@ function rowSelect(event: KeyboardEvent, select: () => void) {
   }
 }
 
-function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit, showAnalysis }: {
-  rows: RankingRow[]; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number; showAnalysis: boolean;
+function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit, showContract }: {
+  rows: RankingRow[]; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number; showContract: boolean;
 }) {
   const groups: { id: string; rows: RankingRow[] }[] = [];
   rows.forEach(row => {
@@ -294,17 +293,17 @@ function RankingTable({ rows, kind, bands, base, selected, onSelect, chipLimit, 
     else groups.push({ id, rows: [row] });
   });
   const other = otherKindLabel(kind);
-  const columns = showAnalysis ? 9 : 8;
+  const columns = showContract ? 9 : 8;
   return <div className="op-scroll"><table className="op-table">
     <thead><tr>
-      <th className="op-num op-col-rank">#</th><th className="op-col-symbol">合约</th><th className="op-num op-col-change">24h</th><th className="op-num op-col-amp">振幅</th><th className="op-why">主要理由</th><th className="op-spark">24h 走势</th><th className="op-ranks">近 24 时排名</th><th className="op-num op-col-other">{other}</th>{showAnalysis && <th className="op-col-link">分析</th>}
+      <th className="op-num op-col-rank">#</th><th className="op-col-symbol">合约</th><th className="op-num op-col-change">24h</th><th className="op-num op-col-amp">振幅</th><th className="op-why">主要理由</th><th className="op-spark">24h 走势</th><th className="op-ranks">近 24 时排名</th><th className="op-num op-col-other">{other}</th>{showContract && <th className="op-col-link">详情</th>}
     </tr></thead>
-    <tbody>{groups.map(group => <Group key={group.id} group={group} kind={kind} bands={bands} base={base} selected={selected} onSelect={onSelect} chipLimit={chipLimit} columns={columns} showAnalysis={showAnalysis} />)}</tbody>
+    <tbody>{groups.map(group => <Group key={group.id} group={group} kind={kind} bands={bands} base={base} selected={selected} onSelect={onSelect} chipLimit={chipLimit} columns={columns} showContract={showContract} />)}</tbody>
   </table></div>;
 }
 
-function Group({ group, kind, bands, base, selected, onSelect, chipLimit, columns, showAnalysis }: {
-  group: { id: string; rows: RankingRow[] }; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number; columns: number; showAnalysis: boolean;
+function Group({ group, kind, bands, base, selected, onSelect, chipLimit, columns, showContract }: {
+  group: { id: string; rows: RankingRow[] }; kind: ModelKind; bands: BandStats[]; base: BandStats | null; selected: string | null; onSelect: (symbol: string) => void; chipLimit: number; columns: number; showContract: boolean;
 }) {
   return <>
     <tr className="op-band"><th colSpan={columns}><span className="op-band-line"><span>{bandLabel(group.id)}</span><BandLine kind={kind} band={findBand(bands, group.id)} base={base} phone={false} /></span></th></tr>
@@ -321,7 +320,7 @@ function Group({ group, kind, bands, base, selected, onSelect, chipLimit, column
         <td className="op-spark"><Spark closes={row.closes} up={row.r24 == null ? null : row.r24 >= 0} width={96} height={26} /></td>
         <td className="op-ranks"><Heat ranks={row.rank_hist} /></td>
         <td className="op-muted op-num op-col-other">{row.other_rank == null ? '—' : `#${row.other_rank}`}</td>
-        {showAnalysis && <td className="op-col-link"><Link className="op-link" to={`/feature-analysis?symbol=${encodeURIComponent(row.symbol)}`} onClick={event => event.stopPropagation()}>分析</Link></td>}
+        {showContract && <td className="op-col-link"><Link className="op-link" to={`/markets/${encodeURIComponent(row.symbol)}`} onClick={event => event.stopPropagation()}>查看合约</Link></td>}
       </tr>;
     })}
   </>;
@@ -530,11 +529,11 @@ function RankingTab({ containerRef, tier, params, setParams, onKind }: {
       <Tiles kind={kind} ranking={scored} live={live.data} phone={phone} />
       <p className="op-note"><span className="op-tag">说明</span><span>{noteCopy(kind, findBand(scored.bands, '1-3')?.down20)}</span></p>
       {phone ? <>
-        <div className="sg-sr-only"><RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} showAnalysis /></div>
+        <div className="sg-sr-only"><RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} showContract /></div>
         <PhoneCards rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} showRest={showRest} onShowRest={() => setShowRest(true)} query={detail} />
       </> : <div className="op-split">
         <section className="op-table-card sg-panel" aria-label="机会排名">
-          <RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} showAnalysis={tier !== 'desktop'} />
+          <RankingTable rows={rows} kind={kind} bands={scored.bands} base={scored.base} selected={selected} onSelect={select} chipLimit={3} showContract={tier !== 'desktop'} />
           <div className="op-foot"><span>{limit === 'all' ? '显示全部排名' : '显示前 30 名'} · 共 {scored.ranked} 个币参与排名</span><button className="sg-button" type="button" onClick={() => setLimit(value => value === 'all' ? '30' : 'all')}>{limit === 'all' ? '只看前 30 名' : '显示全部排名'}</button></div>
         </section>
         {tier === 'desktop' && selected && <DetailBody kind={kind} row={selectedRow} query={detail} phone={false} />}

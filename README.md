@@ -1,6 +1,6 @@
 # SentinelPerp
 
-SentinelPerp 采集和研究 OKX 的加密货币 USDT 永续合约。合约从交易所动态发现，运营记录约有 289 个，实际数量随目录变化。现货暂未接入。控制台提供行情、异动、特征分析、机会观察及 OKX 账户交易功能。
+SentinelPerp 采集和研究 OKX 的加密货币 USDT 永续合约。合约从交易所动态发现，运营记录约有 289 个，实际数量随目录变化。现货暂未接入。控制台提供行情、异动、特征库、机会观察及 OKX 账户交易功能。
 
 ## 架构
 
@@ -51,9 +51,11 @@ OKX 公开行情（REST / WebSocket）
 | 分组 | 页面 |
 | --- | --- |
 | 市场 | 交易台 `/desk`（登录后默认首页）、截面 `/screener`、榜单 `/rankings`、异动 `/movers`、合约 `/markets/:symbol` |
-| 分析 | 特征分析 `/feature-analysis`、特征库 `/library`、机会 `/opportunities`、回测 `/opportunity-model` |
+| 分析 | 特征库 `/library`、机会 `/opportunities`、回测 `/opportunity-model` |
 | 交易 | 账户 `/account` |
 | 系统 | 系统状态 `/status`、数据质量 `/quality`、设置 `/settings` |
+
+旧的 `/feature-analysis?symbol=...` 书签会转到对应合约详情。
 
 机会页有上涨、大波动、见顶红灯和阶段四个标签。OKX 模拟盘机器人已暂停，等待新的信号来源。账户仍提供模拟盘历史和手动交易。交易默认关闭，实盘手动操作需显式确认。通过控制台设置录入 OKX API 凭据，仅授予所需权限，禁止提现权限。参见 [交易](docs/TRADING.md) 和 [账户接入](docs/EXCHANGE_ACCOUNTS.md)。
 

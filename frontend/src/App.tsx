@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { m2Http } from "./m2";
 import { Suspense, lazy, useState } from "react";
-import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import { errorMessage } from "./api";
 import Login from "./pages/Login";
 import Shell, { MissingPage, ShellSkeleton } from "./signal/Shell";
 const Desk = lazy(() => import("./pages/Desk"));
 const Screener = lazy(() => import("./pages/Screener"));
-const FeatureAnalysis = lazy(() => import("./pages/FeatureAnalysis"));
+import { resolveMarket } from "./signal/marketData";
 const Settings = lazy(() => import("./pages/Settings"));
 const Account = lazy(() => import("./pages/Account"));
 const Status = lazy(() => import("./pages/Status"));
@@ -54,7 +54,7 @@ function AuthenticatedApp() {
                 element={<Navigate to="/markets/BTC-USDT-SWAP" replace />}
               />
               <Route path="/markets/:symbol" element={<Market />} />
-              <Route path="/feature-analysis" element={<FeatureAnalysis />} />
+              <Route path="/feature-analysis" element={<LegacyFeatureAnalysisRedirect />} />
               <Route path="/library" element={<DirectionalCycles />} />
               <Route path="/library/cycles/:id" element={<DirectionalCycleDetail />} />
               <Route path="/library/cases" element={<Navigate to="/library" replace />} />
@@ -74,6 +74,12 @@ function AuthenticatedApp() {
             </Routes>
           </Suspense>
   </Shell>;
+}
+
+export function LegacyFeatureAnalysisRedirect() {
+  const [params] = useSearchParams();
+  const symbol = resolveMarket(params.get("symbol") ?? "") ?? "BTC-USDT-SWAP";
+  return <Navigate to={`/markets/${encodeURIComponent(symbol)}`} replace />;
 }
 
 export function LegacyCaseRedirect() {

@@ -120,7 +120,6 @@ function Detail({ v6, item, hour, Chart, phone }: { v6: boolean; item: Consensus
       {!phone && <h2>{item.symbol}</h2>}
       <div className="op-detail-links">
         <Link to={`/markets/${item.symbol}`}>合约详情</Link>
-        <Link to={`/feature-analysis?symbol=${encodeURIComponent(item.symbol)}`}>特征分析</Link>
         <span className="op-quote">{item.name} · {sideLabel(item.side, v6)}</span>
       </div>
     </header>

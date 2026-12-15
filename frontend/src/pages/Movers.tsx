@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
 import { Link, useSearchParams } from 'react-router-dom';
-import { analysisURL } from '../analysis';
 import { errorMessage } from '../api';
 import ContractName from '../components/ContractName';
 import { demoMode, m2Http } from '../m2';
@@ -278,7 +277,7 @@ function Detail({ event }: { event: Mover }) {
       </dl>
       <div className="mv-window">
         <CycleLink event={event} />
-        {event.last_at && <Link className="mv-analysis" to={analysisURL(event.symbol, event.last_at)}>在特征分析里打开</Link>}
+        <Link className="mv-market" to={`/markets/${encodeURIComponent(event.symbol)}`}>打开合约</Link>
       </div>
     </aside>
     {event.cycle_id != null && (event.cycle_state === 'rising' || event.cycle_state === 'falling') &&

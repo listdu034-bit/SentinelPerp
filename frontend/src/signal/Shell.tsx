@@ -15,7 +15,6 @@ const groups = [
     { path: '/markets/BTC-USDT-SWAP', label: '合约', title: '市场详情' },
   ] },
   { label: '分析', items: [
-    { path: '/feature-analysis', label: '特征分析', title: '特征分析' },
     { path: '/library', label: '特征库', title: '特征库' },
     { path: '/opportunities', label: '机会', title: '机会' },
     { path: '/opportunity-model', label: '回测', title: '机会模型 · 回测与实测' },

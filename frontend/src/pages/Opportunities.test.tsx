@@ -168,8 +168,8 @@ it('renders the up ranking, the emphasized band, the mover, and a pending lookba
   expect(within(ranking).getByRole('link', { name: /异动 \d{2}-\d{2}/ }).getAttribute('href')).toBe('/movers');
   expect(within(ranking).getAllByText('#15').length).toBeGreaterThan(0);
   expect(within(ranking).queryByText(/大波动 #/)).toBeNull();
-  expect(within(ranking).queryByRole('columnheader', { name: '分析' })).toBeNull();
-  expect(within(ranking).queryByRole('link', { name: '分析' })).toBeNull();
+  expect(within(ranking).queryByRole('columnheader', { name: '详情' })).toBeNull();
+  expect(within(ranking).queryByRole('link', { name: '查看合约' })).toBeNull();
   expect(ranking.querySelector('.op-spark svg')?.getAttribute('width')).toBe('96');
   expect(ranking.querySelector('.op-heat-caption')?.textContent).toBe('前30 3/24时');
   const symbol = ranking.querySelector('td.op-col-symbol') as HTMLElement;
@@ -222,20 +222,20 @@ it('fits the ranking table in the card at 1440', async () => {
   const ranking = await screen.findByRole('region', { name: '机会排名' });
   const scroll = ranking.querySelector('.op-scroll') as HTMLElement;
   expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth);
-  expect(within(ranking).queryByRole('link', { name: '分析' })).toBeNull();
+  expect(within(ranking).queryByRole('link', { name: '查看合约' })).toBeNull();
 });
 
 it('keeps the analysis link on tablet and phone', async () => {
   fixture.width = 900;
   mount();
   const ranking = await screen.findByRole('region', { name: '机会排名' });
-  expect(within(ranking).getAllByRole('link', { name: '分析' }).length).toBeGreaterThan(0);
+  expect(within(ranking).getAllByRole('link', { name: '查看合约' }).length).toBeGreaterThan(0);
   cleanup();
   mock.restore();
   fixture.width = 390;
   mount();
   expect(await screen.findByRole('button', { name: '显示第 13–30 名' })).toBeTruthy();
-  expect(screen.getAllByRole('link', { name: '分析' }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole('link', { name: '查看合约' }).length).toBeGreaterThan(0);
 });
 
 it('keeps the kind and the selected symbol in the url', async () => {
