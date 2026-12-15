@@ -25,14 +25,24 @@ from backend.opportunities.top_watch import evaluate as evaluate_top_watch
 MINUTE = timedelta(minutes=1)
 DAY = 24 * HOUR
 
-# Pre-registered constants (fixed before viewing results).
+# Pre-registered constants (fixed before viewing results; look-ahead audited).
 DATA_START = datetime(2026, 11, 5, 0, 0, tzinfo=timezone.utc)
 GAP_START = datetime(2026, 11, 12, 9, 35, tzinfo=timezone.utc)
 GAP_END = datetime(2026, 11, 14, 3, 36, tzinfo=timezone.utc)
 HOLDOUT_SPLIT = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
 
-SIGNAL_START_DELAY = HOUR
-E2_FILL_DELAY = 16 * MINUTE
+# Exact live-pipeline latency constants (aligned with runtime.py schedules):
+# - feature_hourly writes at :12:10 -> usable when h + 1h + 13m <= t
+# - cycles.run() starts at :16:00 -> cycle-dependent search starts trigger_at + 1h16m
+# - minute feature row m lands ~m + 2.6m -> minute signal fills at bar m + 5m close
+# - E2 fills at anchor close T + 18m (buffer past :16:00 cycles.run())
+# - candidate pool requires anchor + 7d + 16m <= t
+HOURLY_PUBLISH_DELAY = 13 * MINUTE
+PRIMARY_ANCHOR_START_DELAY = HOUR
+SIGNAL_START_DELAY = HOUR + 16 * MINUTE
+MINUTE_FILL_DELAY = 5 * MINUTE
+E2_FILL_DELAY = 18 * MINUTE
+POOL_PUBLISH_DELAY = 16 * MINUTE
 
 PRIMARY_PAUSE_HOURS = 3
 SECONDARY_PULLBACK_PCT = 0.08
@@ -54,10 +64,15 @@ HOLD_HOURS = 48
 SL_PCT = 0.05
 TP_PCT = 0.10
 ROUND_TRIP_COST = 0.003
+MIN_EXIT_COVERAGE = 0.95
 F1_NEIGHBORS = 3
 F1_SKIP_COUNT = 2
 RANDOM_SHORT_PEERS = 10
 EXCLUDED_PEER_SYMBOLS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
+
+E1_LIVE_MATCH_TOLERANCE = 5 * MINUTE
+E1_MIN_OVERLAP_RATE = 0.80
+LATE_LIQ_THRESHOLD = 5 * MINUTE
 
 BASE_FUNDING_INTERVAL_HOURS = 8
 SENS_FUNDING_4H_HOURS = 4
@@ -232,6 +247,35 @@ class VariantSummary:
     verdict: str
 
 
+@dataclass(frozen=True)
+class E1LiveAudit:
+    overlap_start: datetime | None
+    overlap_end: datetime | None
+    n_live: int
+    n_replay: int
+    n_matched: int
+    precision: float | None
+    recall: float | None
+    ghost_share: float | None
+    unreliable: bool
+    return_split: dict[str, dict[str, dict[str, float | int | None]]]
+
+
+@dataclass(frozen=True)
+class LateLiquidationSummary:
+    window_start: datetime | None
+    window_end: datetime | None
+    symbol_count: int
+    total_events: int
+    late_events: int
+    late_event_share: float | None
+    total_notional: float
+    late_notional: float
+    late_notional_share: float | None
+    median_symbol_usd_late_share: float | None
+    mean_symbol_usd_late_share: float | None
+
+
 def finite(value: Any) -> bool:
     return value is not None and isinstance(value, (int, float)) and isfinite(value)
 
@@ -250,6 +294,15 @@ def _gte(left: float, right: float) -> bool:
 
 def split_label(at: datetime, *, split_at: datetime = HOLDOUT_SPLIT) -> str:
     return "explore" if at < split_at else "holdout"
+
+
+def latest_available_hour(
+    at: datetime,
+    *,
+    publish_delay: timedelta = HOURLY_PUBLISH_DELAY,
+) -> datetime:
+    """Latest feature_hourly bar open ``h`` satisfying h + 1h + 13m <= at."""
+    return floor_hour(at - publish_delay) - HOUR
 
 
 def touches_gap(
@@ -313,13 +366,13 @@ def find_primary_anchor(
     """First hour close T >= trigger_at + 1h where high was >= 3 closed hours ago.
 
     Hourly bar ``h`` covers ``[h, h + 1h)`` and closes at ``T = h + 1h``.
-    Because ``trigger_at`` is the trigger bar's open time, the earliest close
-    at which the cycle trigger is known is ``trigger_at + 1h``.
+    Live ``cycles.run()`` publishes the cycle at ``T + 16m``; E2 fills at
+    ``T + 18m``.
     """
     running_high: float | None = None
     high_hour: datetime | None = None
     required = pause_hours * HOUR
-    earliest_close = trigger_at + SIGNAL_START_DELAY
+    earliest_close = trigger_at + PRIMARY_ANCHOR_START_DELAY
     for bar in sorted(hourly_bars, key=lambda row: row["hour"]):
         hour = bar["hour"]
         if hour < start_at:
@@ -356,7 +409,7 @@ def find_secondary_anchor(
     max_time: datetime | None = None,
     pullback_pct: float = SECONDARY_PULLBACK_PCT,
 ) -> Anchor | None:
-    """First minute >= trigger_at + 1h with close <= (1 - pullback_pct) * high."""
+    """First minute >= trigger_at + 1h16m with close <= (1 - pullback_pct) * high."""
     running_high: float | None = None
     high_time: datetime | None = None
     keep_ratio = 1.0 - pullback_pct
@@ -934,7 +987,7 @@ def evaluate_cycle_anchors(
             status_7d=p_st_7d,
         )
 
-    # Secondary anchor (-8% on minutes, searched from trigger_at + 1h)
+    # Secondary anchor (-8% on minutes, searched from trigger_at + 1h16m)
     secondary = find_secondary_anchor(minute_bars, start_at, trigger_at)
     if secondary is None:
         s_status = (
@@ -1143,8 +1196,9 @@ def candidate_pool(
     target_start_at: datetime,
     at: datetime,
     primary_observations: Sequence[AnchorObservation],
+    publish_delay: timedelta = POOL_PUBLISH_DELAY,
 ) -> list[AnchorObservation]:
-    """Pool at time t: primary anchor + 7d <= t, valid 7d outcome, no overlap."""
+    """Pool at time t: primary anchor + 7d + 16m <= t, valid 7d outcome, no overlap."""
     pool: list[AnchorObservation] = []
     for cand in primary_observations:
         if (
@@ -1156,7 +1210,7 @@ def candidate_pool(
         ):
             continue
         cand_end = cand.anchor.time + POOL_HORIZON
-        if cand_end > at:
+        if cand_end + publish_delay > at:
             continue
         if windows_overlap(
             target_symbol,
@@ -1353,7 +1407,7 @@ def evaluate_part_b(
             target_cycle_id=obs.cycle_id,
             target_symbol=obs.symbol,
             target_start_at=obs.start_at,
-            at=obs.anchor.time,
+            at=obs.anchor.time + POOL_PUBLISH_DELAY,
             primary_observations=eligible,
         )
         if len(pool) < min_pool:
@@ -1489,13 +1543,13 @@ def evaluate_part_b(
 def _top_watch_hourly_context(
     sorted_hours: Sequence[datetime],
     sorted_hourly_rows: Sequence[Mapping[str, Any]],
-    hour: datetime,
+    avail_end: datetime,
 ) -> tuple[float | None, float | None]:
-    """Match backend/opportunities/top_watch.py HOURLY_SQL for one symbol/hour."""
-    lo_vol = hour - 7 * DAY
-    lo_low = hour - DAY
+    """Match top_watch HOURLY_SQL using only published hours (< avail_end)."""
+    lo_vol = avail_end - 7 * DAY
+    lo_low = avail_end - DAY
     i_start = bisect_left(sorted_hours, lo_vol)
-    i_end = bisect_left(sorted_hours, hour)
+    i_end = bisect_left(sorted_hours, avail_end)
     vols: list[float] = []
     lows: list[float] = []
     for idx in range(i_start, i_end):
@@ -1520,7 +1574,7 @@ def find_e1_top_watch(
     *,
     search_window: timedelta = ENTRY_SEARCH_WINDOW,
 ) -> datetime | None:
-    """Replay top_watch.evaluate chronologically from trigger_at + 1h for 7 d."""
+    """Replay top_watch.evaluate from trigger_at + 1h16m using published hours."""
     search_start = trigger_at + SIGNAL_START_DELAY
     search_end = search_start + search_window
     warmup_start = min(start_at, search_start - DAY)
@@ -1532,12 +1586,12 @@ def find_e1_top_watch(
     low_win: deque[tuple[datetime, float]] = deque()
     episode: Episode | None = None
     last_signal: datetime | None = None
-    cached_hour: datetime | None = None
+    cached_avail_end: datetime | None = None
     cached_ctx: tuple[float | None, float | None] = (None, None)
 
     for row in sorted_minutes:
         stamp = row["time"]
-        if stamp < warmup_start - 2 * HOUR:
+        if stamp < warmup_start - 3 * HOUR:
             continue
         if stamp > search_end:
             break
@@ -1551,18 +1605,19 @@ def find_e1_top_watch(
         if positive(bar_low):
             low_win.append((stamp, float(bar_low)))
 
-        current_hour = floor_hour(stamp)
-        low_cutoff = current_hour - 2 * HOUR
+        # Only hourly bars satisfying h + 1h + 13m <= stamp are available.
+        avail_end = latest_available_hour(stamp) + HOUR
+        low_cutoff = avail_end - 2 * HOUR
         while low_win and low_win[0][0] < low_cutoff:
             low_win.popleft()
 
         if stamp < warmup_start:
             continue
 
-        if current_hour != cached_hour:
-            cached_hour = current_hour
+        if avail_end != cached_avail_end:
+            cached_avail_end = avail_end
             cached_ctx = _top_watch_hourly_context(
-                sorted_hours, sorted_hourly, current_hour
+                sorted_hours, sorted_hourly, avail_end
             )
         hourly_volume, hourly_low24 = cached_ctx
         minute_low = min((val for _, val in low_win), default=None)
@@ -1586,7 +1641,7 @@ def find_e3_chip_switch(
     *,
     search_window: timedelta = ENTRY_SEARCH_WINDOW,
 ) -> datetime | None:
-    """First minute in [trigger_at + 1h, +7d] meeting coin-OI E3 rules."""
+    """First minute in [trigger_at + 1h16m, +7d] meeting coin-OI E3 rules."""
     search_start = trigger_at + SIGNAL_START_DELAY
     search_end = search_start + search_window
     ls_by_time: dict[datetime, float] = {}
@@ -1660,19 +1715,19 @@ def find_cycle_entries(
     gap_start: datetime = GAP_START,
     gap_end: datetime = GAP_END,
 ) -> tuple[dict[str, EntrySignal], Counter]:
-    """Detect E1, E2, E3 first signals in [trigger_at + 1h, +7d] for a cycle."""
+    """Detect E1, E2, E3 first signals with live-aligned search and fill delays."""
     cycle_id = int(cycle["id"])
     symbol = str(cycle["symbol"])
     start_at = cycle["start_at"]
     start_price = cycle.get("start_price")
     trigger_at = cycle["trigger_at"]
-    search_start = trigger_at + SIGNAL_START_DELAY
-    search_end = search_start + ENTRY_SEARCH_WINDOW
+    e2_search_start = trigger_at + PRIMARY_ANCHOR_START_DELAY
+    e2_search_end = e2_search_start + ENTRY_SEARCH_WINDOW
 
     entries: dict[str, EntrySignal] = {}
     skips: Counter = Counter()
 
-    # E1: top_watch
+    # E1: top_watch (searched from trigger_at + 1h16m; fills at m + 5m close)
     e1_time = find_e1_top_watch(minute_bars, hourly_bars, start_at, trigger_at)
     if e1_time is not None:
         if touches_gap(start_at, e1_time, gap_start=gap_start, gap_end=gap_end):
@@ -1697,17 +1752,17 @@ def find_cycle_entries(
                 trigger_at=trigger_at,
                 entry_kind="E1_top_watch",
                 signal_time=e1_time,
-                fill_minute=e1_time + MINUTE,
+                fill_minute=e1_time + MINUTE_FILL_DELAY,
                 features_at_entry=feats,
             )
 
-    # E2: pause (primary anchor within [trigger_at + 1h, +7d]; fills at T + 16m)
+    # E2: pause (primary anchor T; fills at T + 18m close)
     anchor = (
         primary_obs.anchor
         if primary_obs is not None and primary_obs.anchor_kind == "primary"
         else find_primary_anchor(hourly_bars, start_at, trigger_at)
     )
-    if anchor is not None and search_start <= anchor.time <= search_end:
+    if anchor is not None and e2_search_start <= anchor.time <= e2_search_end:
         if touches_gap(start_at, anchor.time, gap_start=gap_start, gap_end=gap_end):
             skips["E2_pause_entry_gap"] += 1
         else:
@@ -1732,7 +1787,7 @@ def find_cycle_entries(
                     bar_kind="minute" if use_minutes else "hourly",
                     inclusive=False,
                 )
-            # Hourly cycle job finishes ~15m past T, so E2 fills at T + 16m.
+            # cycles.run() runs at :16; E2 fills at anchor close T + 18m.
             entries["E2_pause"] = EntrySignal(
                 cycle_id=cycle_id,
                 symbol=symbol,
@@ -1744,7 +1799,7 @@ def find_cycle_entries(
                 features_at_entry=feats,
             )
 
-    # E3: chip switch (coin-unit OI)
+    # E3: chip switch (searched from trigger_at + 1h16m; fills at m + 5m close)
     e3_time = find_e3_chip_switch(minute_bars, start_at, trigger_at)
     if e3_time is not None:
         if touches_gap(start_at, e3_time, gap_start=gap_start, gap_end=gap_end):
@@ -1769,11 +1824,23 @@ def find_cycle_entries(
                 trigger_at=trigger_at,
                 entry_kind="E3_chip_switch",
                 signal_time=e3_time,
-                fill_minute=e3_time + MINUTE,
+                fill_minute=e3_time + MINUTE_FILL_DELAY,
                 features_at_entry=feats,
             )
 
     return entries, skips
+
+
+def _valid_minute_count(bars: Sequence[Mapping[str, Any]]) -> int:
+    return len(
+        {
+            bar["time"]
+            for bar in bars
+            if positive(bar.get("price_high"))
+            and positive(bar.get("price_low"))
+            and positive(bar.get("price_close"))
+        }
+    )
 
 
 def simulate_short_exit(
@@ -1787,16 +1854,24 @@ def simulate_short_exit(
     sl_pct: float = SL_PCT,
     tp_pct: float = TP_PCT,
     round_trip_cost: float = ROUND_TRIP_COST,
+    min_coverage: float = MIN_EXIT_COVERAGE,
+    allow_forced_last_close: bool = False,
     gap_start: datetime = GAP_START,
     gap_end: datetime = GAP_END,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Simulate a short entered at close of fill_minute under X1 or X2."""
+    """Simulate a short entered at close of fill_minute under X1 or X2.
+
+    Enforces >= 95% minute coverage on the exit path (returning
+    ``censored_low_coverage`` otherwise), unless ``allow_forced_last_close`` is
+    set for fixed random peers, which close at the last available price instead
+    of dropping or redrawing.
+    """
     if exit_kind not in EXIT_KINDS:
         raise ValueError(f"Unsupported exit_kind: {exit_kind}")
     deadline = fill_minute + hold_hours * HOUR
     if touches_gap(fill_minute, deadline, gap_start=gap_start, gap_end=gap_end):
         return None, "gap_skipped"
-    if data_end is not None and deadline > data_end:
+    if not allow_forced_last_close and data_end is not None and deadline > data_end:
         return None, "censored"
 
     sorted_bars = sorted(minute_bars, key=lambda row: row["time"])
@@ -1809,6 +1884,7 @@ def simulate_short_exit(
     exit_reason: str | None = None
     exit_price: float | None = None
     exit_time: datetime | None = None
+    forced_last_close = False
 
     if exit_kind == "X1_bracket":
         sl_price = entry_price * (1.0 + sl_pct)
@@ -1828,7 +1904,21 @@ def simulate_short_exit(
                 exit_time = bar["time"]
                 break
 
+    if exit_reason in ("sl", "tp") and exit_time is not None:
+        expected_mins = max(1, int((exit_time - fill_minute).total_seconds() // 60))
+        covered_mins = _valid_minute_count(
+            [bar for bar in path if bar["time"] <= exit_time]
+        )
+        if not _gte(covered_mins / expected_mins, min_coverage):
+            if allow_forced_last_close:
+                exit_reason = None
+            else:
+                return None, "censored_low_coverage"
+
     if exit_reason is None:
+        expected_mins = hold_hours * 60
+        covered_mins = _valid_minute_count(path)
+        has_coverage = _gte(covered_mins / expected_mins, min_coverage)
         end_bar = None
         for bar in reversed(path):
             if bar["time"] < deadline - END_CLOSE_GRACE:
@@ -1836,11 +1926,28 @@ def simulate_short_exit(
             if positive(bar.get("price_close")):
                 end_bar = bar
                 break
-        if end_bar is None:
+
+        if end_bar is not None and has_coverage:
+            exit_reason = "time"
+            exit_price = float(end_bar["price_close"])
+            exit_time = end_bar["time"]
+        elif allow_forced_last_close:
+            last_bar = next(
+                (bar for bar in reversed(path) if positive(bar.get("price_close"))),
+                None,
+            )
+            forced_last_close = True
+            exit_reason = "forced_last_close"
+            if last_bar is not None:
+                exit_price = float(last_bar["price_close"])
+                exit_time = last_bar["time"]
+            else:
+                exit_price = entry_price
+                exit_time = fill_minute
+        elif end_bar is not None:
+            return None, "censored_low_coverage"
+        else:
             return None, "censored"
-        exit_reason = "time"
-        exit_price = float(end_bar["price_close"])
-        exit_time = end_bar["time"]
 
     gross_return = (entry_price - exit_price) / entry_price
     f_8h, missing_8h, f_4h, f_2h_neg, mean_bps = compute_funding_variants(
@@ -1858,6 +1965,7 @@ def simulate_short_exit(
             "exit_time": exit_time,
             "exit_price": exit_price,
             "exit_reason": exit_reason,
+            "forced_last_close": forced_last_close,
             "gross_return": gross_return,
             "cost": round_trip_cost,
             "funding": f_8h,
@@ -1918,6 +2026,174 @@ def draw_random_peers(
         rng.shuffle(others)
         return others
     return rng.sample(others, count)
+
+
+def audit_e1_against_live(
+    e1_entries: Sequence[EntrySignal],
+    live_signals: Sequence[Mapping[str, Any]],
+    e1_f0_trades: Sequence[TradeRecord],
+    *,
+    tolerance: timedelta = E1_LIVE_MATCH_TOLERANCE,
+    min_overlap: float = E1_MIN_OVERLAP_RATE,
+) -> E1LiveAudit:
+    """Compare replayed E1 signals with live top_watch_signals (+-5m, same symbol)."""
+    if not live_signals:
+        return E1LiveAudit(
+            overlap_start=None,
+            overlap_end=None,
+            n_live=0,
+            n_replay=0,
+            n_matched=0,
+            precision=None,
+            recall=None,
+            ghost_share=None,
+            unreliable=True,
+            return_split={},
+        )
+    overlap_start = min(row["signal_at"] for row in live_signals)
+    overlap_end = max(row["signal_at"] for row in live_signals)
+    live_in_win = [
+        row for row in live_signals if overlap_start <= row["signal_at"] <= overlap_end
+    ]
+    replay_in_win = [
+        entry
+        for entry in e1_entries
+        if entry.entry_kind == "E1_top_watch"
+        and overlap_start <= entry.signal_time <= overlap_end
+    ]
+
+    candidate_pairs: list[tuple[timedelta, int, int]] = []
+    for r_idx, entry in enumerate(replay_in_win):
+        for l_idx, live in enumerate(live_in_win):
+            if entry.symbol != live["symbol"]:
+                continue
+            delta = abs(entry.signal_time - live["signal_at"])
+            if delta <= tolerance:
+                candidate_pairs.append((delta, r_idx, l_idx))
+    candidate_pairs.sort(key=lambda item: (item[0], item[1], item[2]))
+
+    used_r: set[int] = set()
+    used_l: set[int] = set()
+    for _, r_idx, l_idx in candidate_pairs:
+        if r_idx in used_r or l_idx in used_l:
+            continue
+        used_r.add(r_idx)
+        used_l.add(l_idx)
+
+    matched_keys = {
+        (replay_in_win[idx].cycle_id, replay_in_win[idx].signal_time) for idx in used_r
+    }
+    n_live = len(live_in_win)
+    n_replay = len(replay_in_win)
+    n_matched = len(used_r)
+    precision = n_matched / n_replay if n_replay > 0 else None
+    recall = n_matched / n_live if n_live > 0 else None
+    ghost_share = (n_replay - n_matched) / n_replay if n_replay > 0 else None
+    unreliable = (
+        precision is None
+        or recall is None
+        or precision < min_overlap
+        or recall < min_overlap
+    )
+
+    return_split: dict[str, dict[str, dict[str, float | int | None]]] = {}
+    for exit_kind in EXIT_KINDS:
+        relevant = [
+            trade
+            for trade in e1_f0_trades
+            if trade.entry_kind == "E1_top_watch"
+            and trade.filter_kind == "F0_none"
+            and trade.exit_kind == exit_kind
+            and overlap_start <= trade.signal_time <= overlap_end
+        ]
+        matched_rets = [
+            t.net_return
+            for t in relevant
+            if (t.cycle_id, t.signal_time) in matched_keys
+        ]
+        ghost_rets = [
+            t.net_return
+            for t in relevant
+            if (t.cycle_id, t.signal_time) not in matched_keys
+        ]
+        exit_stats: dict[str, dict[str, float | int | None]] = {}
+        for label, rets in (("matched", matched_rets), ("ghost", ghost_rets)):
+            if rets:
+                exit_stats[label] = {
+                    "n": len(rets),
+                    "mean": float(sum(rets) / len(rets)),
+                    "median": float(median(rets)),
+                    "win_rate": float(sum(1 for r in rets if r > 0) / len(rets)),
+                }
+            else:
+                exit_stats[label] = {
+                    "n": 0,
+                    "mean": None,
+                    "median": None,
+                    "win_rate": None,
+                }
+        return_split[exit_kind] = exit_stats
+
+    return E1LiveAudit(
+        overlap_start=overlap_start,
+        overlap_end=overlap_end,
+        n_live=n_live,
+        n_replay=n_replay,
+        n_matched=n_matched,
+        precision=precision,
+        recall=recall,
+        ghost_share=ghost_share,
+        unreliable=unreliable,
+        return_split=return_split,
+    )
+
+
+def summarize_late_liquidations(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+) -> LateLiquidationSummary:
+    """Summarize raw liquidation rows arriving > 5 min late (per-symbol & total)."""
+    total_events = 0
+    late_events = 0
+    total_notional = 0.0
+    late_notional = 0.0
+    per_symbol_shares: list[float] = []
+
+    for row in rows:
+        t_ev = int(row.get("total_events") or 0)
+        l_ev = int(row.get("late_events") or 0)
+        t_not = float(row.get("total_notional") or 0.0)
+        l_not = float(row.get("late_notional") or 0.0)
+        total_events += t_ev
+        late_events += l_ev
+        total_notional += t_not
+        late_notional += l_not
+        if t_not > 0:
+            per_symbol_shares.append(l_not / t_not)
+
+    late_event_share = late_events / total_events if total_events > 0 else None
+    late_notional_share = late_notional / total_notional if total_notional > 0 else None
+    med_sym = float(median(per_symbol_shares)) if per_symbol_shares else None
+    mean_sym = (
+        float(sum(per_symbol_shares) / len(per_symbol_shares))
+        if per_symbol_shares
+        else None
+    )
+    return LateLiquidationSummary(
+        window_start=window_start,
+        window_end=window_end,
+        symbol_count=len(per_symbol_shares),
+        total_events=total_events,
+        late_events=late_events,
+        late_event_share=late_event_share,
+        total_notional=total_notional,
+        late_notional=late_notional,
+        late_notional_share=late_notional_share,
+        median_symbol_usd_late_share=med_sym,
+        mean_symbol_usd_late_share=mean_sym,
+    )
 
 
 def evaluate_holdout_verdict(
@@ -2210,6 +2486,7 @@ def build_part_c_grid(
     split_at: datetime = HOLDOUT_SPLIT,
     min_pool: int = POOL_MIN_SIZE,
     peer_count: int = RANDOM_SHORT_PEERS,
+    min_coverage: float = MIN_EXIT_COVERAGE,
     n_resamples: int = BOOTSTRAP_RESAMPLES,
     seed: int = SEED,
     gap_start: datetime = GAP_START,
@@ -2221,10 +2498,19 @@ def build_part_c_grid(
         sym: {row["time"] for row in rows if positive(row.get("price_close"))}
         for sym, rows in minute_bars_by_symbol.items()
     }
-    sim_cache: dict[tuple[str, datetime, str], tuple[dict[str, Any] | None, str]] = {}
+    sim_cache: dict[
+        tuple[str, datetime, str, bool], tuple[dict[str, Any] | None, str]
+    ] = {}
+    fixed_peers_cache: dict[tuple[str, datetime], list[str]] = {}
 
-    def sim_symbol(symbol: str, fill_minute: datetime, exit_kind: str):
-        key = (symbol, fill_minute, exit_kind)
+    def sim_symbol(
+        symbol: str,
+        fill_minute: datetime,
+        exit_kind: str,
+        *,
+        allow_forced: bool = False,
+    ):
+        key = (symbol, fill_minute, exit_kind, allow_forced)
         if key not in sim_cache:
             sim_cache[key] = simulate_short_exit(
                 fill_minute=fill_minute,
@@ -2232,6 +2518,8 @@ def build_part_c_grid(
                 minute_bars=minute_bars_by_symbol.get(symbol, ()),
                 hourly_bars=hourly_bars_by_symbol.get(symbol, ()),
                 data_end=data_end,
+                min_coverage=min_coverage,
+                allow_forced_last_close=allow_forced,
                 gap_start=gap_start,
                 gap_end=gap_end,
             )
@@ -2240,6 +2528,7 @@ def build_part_c_grid(
     trades: list[TradeRecord] = []
     filtered_out: Counter = Counter()
     skips: Counter = Counter()
+    peer_forced_last_close = 0
 
     for cycle_entries in entries_by_cycle:
         for entry_kind in ENTRY_KINDS:
@@ -2252,11 +2541,8 @@ def build_part_c_grid(
                 primary_observations,
                 min_pool=min_pool,
             )
-            for exit_kind in EXIT_KINDS:
-                sim, status = sim_symbol(entry.symbol, entry.fill_minute, exit_kind)
-                if sim is None:
-                    skips[f"{entry_kind}_{exit_kind}_{status}"] += 1
-                    continue
+            peer_key = (entry.symbol, entry.fill_minute)
+            if peer_key not in fixed_peers_cache:
                 eligible_peers = [
                     sym
                     for sym in all_symbols
@@ -2264,18 +2550,32 @@ def build_part_c_grid(
                     and sym not in EXCLUDED_PEER_SYMBOLS
                     and entry.fill_minute in symbol_minutes_index[sym]
                 ]
-                peers = draw_random_peers(
+                fixed_peers_cache[peer_key] = draw_random_peers(
                     entry.symbol,
                     entry.fill_minute,
                     eligible_peers,
                     count=peer_count,
                     seed=seed,
                 )
+            peers = fixed_peers_cache[peer_key]
+
+            for exit_kind in EXIT_KINDS:
+                sim, status = sim_symbol(
+                    entry.symbol, entry.fill_minute, exit_kind, allow_forced=False
+                )
+                if sim is None:
+                    skips[f"{entry_kind}_{exit_kind}_{status}"] += 1
+                    continue
+
                 peer_rets = []
                 for peer in peers:
-                    peer_sim, _ = sim_symbol(peer, entry.fill_minute, exit_kind)
+                    peer_sim, _ = sim_symbol(
+                        peer, entry.fill_minute, exit_kind, allow_forced=True
+                    )
                     if peer_sim is not None:
                         peer_rets.append(peer_sim["net_return"])
+                        if peer_sim.get("forced_last_close"):
+                            peer_forced_last_close += 1
                 rand_ret = float(sum(peer_rets) / len(peer_rets)) if peer_rets else None
 
                 for filter_kind in FILTER_KINDS:
@@ -2323,6 +2623,7 @@ def build_part_c_grid(
         "summaries": summaries,
         "skips": skips,
         "filtered_out": filtered_out,
+        "peer_forced_last_close": peer_forced_last_close,
     }
 
 
@@ -2357,11 +2658,25 @@ def render_report(
     symbol_count: int,
     data_start: datetime = DATA_START,
     data_end: datetime | None = None,
+    peer_forced_last_close: int = 0,
+    e1_audit: E1LiveAudit | None = None,
+    late_liq: LateLiquidationSummary | None = None,
 ) -> str:
     """Render the pre-registered Markdown research report."""
     holdout_variants = [v for v in part_c_summaries if v.split == "holdout"]
-    passing = [v for v in holdout_variants if v.verdict == "PASS"]
-    inconclusive = [v for v in holdout_variants if v.verdict == "INCONCLUSIVE"]
+    e1_unreliable = e1_audit is not None and e1_audit.unreliable
+    passing = [
+        v
+        for v in holdout_variants
+        if v.verdict == "PASS"
+        and not (e1_unreliable and v.entry_kind == "E1_top_watch")
+    ]
+    inconclusive = [
+        v
+        for v in holdout_variants
+        if v.verdict == "INCONCLUSIVE"
+        and not (e1_unreliable and v.entry_kind == "E1_top_watch")
+    ]
     end_str = data_end.isoformat() if data_end is not None else "latest available"
     holdout_days = (
         f"~{(data_end - HOLDOUT_SPLIT).total_seconds() / 86400:.1f}"
@@ -2375,7 +2690,8 @@ def render_report(
         "## Overview & Caveats",
         "",
         f"- **Cycles analyzed**: {total_cycles} up-cycles across {symbol_count} "
-        "symbols (`status IN ('complete','open')`).",
+        "symbols (`direction = 'up' AND coalesce(end_reason, '') <> 'unverified'`; "
+        "includes `complete`, `open`, and `stale`).",
         f"- **Data window**: {data_start.isoformat()} to {end_str}.",
         f"- **Known data gap**: {GAP_START.isoformat()} → {GAP_END.isoformat()} "
         "(~1.7 days). Any window touching this gap is skipped and counted.",
@@ -2385,12 +2701,13 @@ def render_report(
         "- **Market regime caveat**: The holdout window covers roughly 16 days "
         "and includes the sharp **2026-12-04/05 market drop**, so holdout short "
         "returns may reflect a single risk-off episode rather than persistent edge.",
-        "- **Signal timing & live observability**: `trigger_at` is the hourly bar "
-        "open time, so all signal searches (E1, E2, E3, secondary anchor) start "
-        "at `trigger_at + 1h`. E2 fills at anchor close `T + 16m` (matching live "
-        "`cycles.run()`); E1 and E3 fill at the next minute's close. If E1/E3 use "
-        "cycle-membership gating live, earliest observability is "
-        "**`trigger_at + 1h16m`**.",
+        "- **Look-ahead audited timing**: `trigger_at` is the hourly bar open time. "
+        "Cycle-dependent searches (E1, E3, secondary anchor) start at "
+        "**`trigger_at + 1h16m`**. Minute signals (E1, E3) fill at the close of "
+        "the bar starting at `m + 5m` (covering ~2.6m feature latency). E2 fills "
+        "at anchor close `T + 18m` (buffer past `:16` `cycles.run()`). Hourly bars "
+        "are usable only when `h + 1h + 13m <= t` (applied to E1 hourly context "
+        "and random-peer universe). Pool cutoff requires `anchor + 7d + 16m <= t`.",
         "- **Open interest units**: All OI metrics (features and E3 chip switch) "
         "use coin units (`oi_usd / price_close` on minute rows, `oi_usd / close` "
         "on hourly rows) to remove price-appreciation bias.",
@@ -2400,8 +2717,16 @@ def render_report(
         "`funding_time` records observation time). Base uses 8 h settlements "
         "(00:00/08:00/16:00 UTC); sensitivity columns report all-4 h settlements "
         "and 2 h settlements when mean funding over the hold is < −5 bps.",
-        "- **Random-short peers**: 10 altcoin peers per fill minute (excluding "
-        f"`BTC-USDT-SWAP` and `ETH-USDT-SWAP`), deterministic seed {SEED}.",
+        "- **Exit path coverage & random peers**: Own trade exits require >= 95% "
+        "valid minute coverage on the exit path (otherwise `censored_low_coverage`). "
+        "Random-short baseline draws a fixed set of 10 altcoin peers once per fill "
+        "minute (excluding `BTC-USDT-SWAP` and `ETH-USDT-SWAP`, shared by X1/X2, "
+        "no redraw on future gaps; interrupted peers close at last available price, "
+        f"counted: `peer_forced_last_close={peer_forced_last_close}`, seed {SEED}).",
+        "- **Data revision caveat**: Late OKX liquidations (3–8.5 h delayed) are "
+        "backfilled into historical `market_features_1m` rows, affecting E1 replay "
+        "and F1's `liquidation_log_ratio`. See the Data Revision & E1 Live Audit "
+        "section below.",
         "- **Holdout pass tiers (UTC-day cluster bootstrap, 2000 resamples)**: "
         f"`PASS` requires n >= {PASS_MIN_TRADES}, >= {PASS_MIN_DAYS} distinct "
         "UTC days, raw 95% CI lower > 0, paired excess vs random 95% CI lower "
@@ -2414,10 +2739,18 @@ def render_report(
         "",
     ]
 
+    if e1_unreliable:
+        lines.append(
+            "- **E1_top_watch marked UNRELIABLE**: overlap with live "
+            "`top_watch_signals` is below 80% (late-liquidation revision effect); "
+            "offline E1 results must not be used to enable live/demo trading."
+        )
+        lines.append("")
+
     if passing:
         lines.append(
-            f"**PASS ({len(passing)} / {len(holdout_variants)} holdout variants)** "
-            "met all pre-registered cluster-bootstrap criteria:"
+            f"**PASS ({len(passing)} / {len(holdout_variants)} reliable holdout "
+            "variants)** met all pre-registered cluster-bootstrap criteria:"
         )
         for v in passing:
             lines.append(
@@ -2430,9 +2763,9 @@ def render_report(
     elif inconclusive:
         lines.append(
             f"**INCONCLUSIVE ({len(inconclusive)} / {len(holdout_variants)} "
-            "holdout variants; 0 PASS)** — positive point estimate beating "
-            "random with 80% cluster CI > 0, but did not meet full 95% PASS "
-            "criteria (do not enable live/demo trading; extend sample window):"
+            "reliable holdout variants; 0 PASS)** — positive point estimate "
+            "beating random with 80% cluster CI > 0, but did not meet full 95% "
+            "PASS criteria (do not enable live/demo trading; extend sample window):"
         )
         for v in inconclusive:
             lines.append(
@@ -2444,7 +2777,7 @@ def render_report(
             )
     else:
         lines.append(
-            "**FAIL (no edge shown)** — zero of the 12 holdout variants reached "
+            "**FAIL (no edge shown)** — zero reliable holdout variants reached "
             "PASS or INCONCLUSIVE."
         )
 
@@ -2550,6 +2883,10 @@ def render_report(
         lines.append(f"- Skipped entries / exits: {skip_str or 'none'}")
     else:
         lines.append("- Skipped entries / exits: none")
+    lines.append(
+        "- Random-short peers forced closed at last available price: "
+        f"{peer_forced_last_close}"
+    )
     lines.append("")
 
     for split_name in SPLITS:
@@ -2592,6 +2929,13 @@ def render_report(
                 bonf_col = "PASS" if v.bonferroni_pass else "no"
             else:
                 bonf_col = "—"
+            verdict_col = v.verdict
+            if (
+                v.split == "holdout"
+                and e1_unreliable
+                and v.entry_kind == "E1_top_watch"
+            ):
+                verdict_col = f"{v.verdict} (UNRELIABLE)"
             lines.append(
                 f"| {v.entry_kind} | {v.exit_kind} | {v.filter_kind} | "
                 f"{v.n} ({v.n_days}) | {_fmt_pct(v.mean, signed=True)} | "
@@ -2600,8 +2944,74 @@ def render_report(
                 f"{_fmt_pct(v.median, signed=True)} | {_fmt_pct(v.win_rate)} | "
                 f"{_fmt_ci(v.ci_low, v.ci_high)} | {ex_col} | {f1_col} | "
                 f"{exits} | {v.small_pool_trades} | {v.filtered_out} | "
-                f"{bonf_col} | {v.verdict} |"
+                f"{bonf_col} | {verdict_col} |"
             )
         lines.append("")
+
+    # Data Revision & E1 Live Audit section
+    lines.extend(["## Data Revision & E1 Replay vs Live Audit", ""])
+    if e1_audit is not None:
+        win_str = (
+            f"{e1_audit.overlap_start.isoformat()} → {e1_audit.overlap_end.isoformat()}"
+            if e1_audit.overlap_start and e1_audit.overlap_end
+            else "no live signals"
+        )
+        status_label = "UNRELIABLE (< 80% overlap)" if e1_audit.unreliable else "OK"
+        lines.extend(
+            [
+                f"- **Live `top_watch_signals` overlap window**: {win_str}",
+                f"- **Counts (±5 min, same symbol)**: live={e1_audit.n_live}, "
+                f"replayed E1={e1_audit.n_replay}, matched={e1_audit.n_matched}",
+                f"- **Precision / Recall**: {_fmt_pct(e1_audit.precision)} / "
+                f"{_fmt_pct(e1_audit.recall)}",
+                "- **Ghost-signal share (replay without live)**: "
+                f"{_fmt_pct(e1_audit.ghost_share)}",
+                f"- **E1 Reliability**: **{status_label}**",
+                "",
+            ]
+        )
+        if e1_audit.return_split:
+            lines.append("### E1 Return Split: Live-Matched vs Ghost Signals (F0)")
+            lines.append("")
+            lines.append("| Exit | Group | n | Mean | Median | Win Rate |")
+            lines.append("|---|---|---:|---:|---:|---:|")
+            for exit_kind in EXIT_KINDS:
+                for group in ("matched", "ghost"):
+                    stats = e1_audit.return_split.get(exit_kind, {}).get(group, {})
+                    lines.append(
+                        f"| {exit_kind} | {group} | {stats.get('n', 0)} | "
+                        f"{_fmt_pct(stats.get('mean'), signed=True)} | "
+                        f"{_fmt_pct(stats.get('median'), signed=True)} | "
+                        f"{_fmt_pct(stats.get('win_rate'))} |"
+                    )
+            lines.append("")
+    else:
+        lines.append("- Live `top_watch_signals` audit: not supplied.")
+        lines.append("")
+
+    if late_liq is not None:
+        liq_win = (
+            f"{late_liq.window_start.isoformat()} → {late_liq.window_end.isoformat()}"
+            if late_liq.window_start and late_liq.window_end
+            else "last 7 days"
+        )
+        lines.extend(
+            [
+                "### Raw `liquidations` Late Arrival (> 5 min) — Last 7 Days",
+                "",
+                f"- **Window**: {liq_win} ({late_liq.symbol_count} symbols)",
+                "- **Late events (`receipt_timestamp - time > 5m`)**: "
+                f"{late_liq.late_events} / {late_liq.total_events} "
+                f"({_fmt_pct(late_liq.late_event_share)})",
+                "- **Exact per-symbol USD late share** (`contract_size` cancels "
+                "within symbol): median "
+                f"{_fmt_pct(late_liq.median_symbol_usd_late_share)}, "
+                f"mean {_fmt_pct(late_liq.mean_symbol_usd_late_share)}",
+                "- **Aggregate raw contract-notional (`price * quantity`) late "
+                f"share**: {_fmt_pct(late_liq.late_notional_share)} "
+                "(raw `liquidations` does not store `contract_size`).",
+                "",
+            ]
+        )
 
     return "\n".join(lines).rstrip() + "\n"
