@@ -1,0 +1,2171 @@
+"""Pre-registered offline research for cycle anchors, matching, and short replay.
+
+Pure logic only: all market series and cycle records are supplied by the caller.
+No database writes and no live trading changes.
+"""
+
+from bisect import bisect_left
+from collections import Counter, deque
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from math import isclose, isfinite, log, sqrt
+from random import Random
+from statistics import median
+from typing import Any
+
+import numpy as np
+
+from backend.features.hourly import HOUR, floor_hour
+from backend.library.cycle_matches import FEATURES as SIX_FEATURES
+from backend.library.cycle_matches import bucket_bounds, percentile
+from backend.opportunities.top_watch import Episode
+from backend.opportunities.top_watch import evaluate as evaluate_top_watch
+
+MINUTE = timedelta(minutes=1)
+DAY = 24 * HOUR
+
+# Pre-registered constants (fixed before viewing results).
+DATA_START = datetime(2026, 11, 5, 0, 0, tzinfo=timezone.utc)
+GAP_START = datetime(2026, 11, 12, 9, 35, tzinfo=timezone.utc)
+GAP_END = datetime(2026, 11, 14, 3, 36, tzinfo=timezone.utc)
+HOLDOUT_SPLIT = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+
+PRIMARY_PAUSE_HOURS = 3
+SECONDARY_PULLBACK_PCT = 0.08
+NEW_HIGH_THRESHOLD = 1.10
+HORIZONS_HOURS = (72, 168)
+POOL_HORIZON = 7 * DAY
+POOL_MIN_SIZE = 20
+MIN_SHARED_FEATURES = 4
+DISTANCE_EPS = 1e-6
+
+KNN_KS = (3, 5, 7, 10)
+EXTENDED_FEATURES = (*SIX_FEATURES, "funding_bps", "basis_bps")
+CYCLE_TYPES = ("squeeze", "new_money", "other")
+
+ENTRY_SEARCH_WINDOW = 7 * DAY
+E3_OI_RATIO = 0.95
+E3_LS_LOOKBACK = 60 * MINUTE
+HOLD_HOURS = 48
+SL_PCT = 0.05
+TP_PCT = 0.10
+ROUND_TRIP_COST = 0.003
+F1_NEIGHBORS = 3
+F1_SKIP_COUNT = 2
+RANDOM_SHORT_PEERS = 10
+
+SEED = 20261215
+BOOTSTRAP_RESAMPLES = 2000
+END_CLOSE_GRACE = 5 * MINUTE
+SETTLEMENT_HOURS = (0, 8, 16)
+
+ENTRY_KINDS = ("E1_top_watch", "E2_pause", "E3_chip_switch")
+EXIT_KINDS = ("X1_bracket", "X2_time48h")
+FILTER_KINDS = ("F0_none", "F1_library")
+SPLITS = ("explore", "holdout")
+
+
+@dataclass(frozen=True)
+class Anchor:
+    kind: str
+    time: datetime
+    price: float
+    running_high: float
+    high_hour: datetime
+
+
+@dataclass(frozen=True)
+class Outcome:
+    horizon_hours: int
+    max_further_rise: float
+    new_high_10: bool
+    max_fall: float
+    end_return: float
+    short_funding: float
+    missing_settlements: int = 0
+
+
+@dataclass(frozen=True)
+class AnchorObservation:
+    cycle_id: int
+    symbol: str
+    start_at: datetime
+    trigger_at: datetime
+    anchor_kind: str
+    anchor: Anchor | None
+    anchor_status: str
+    features: dict[str, float | None]
+    cycle_type: str | None
+    outcome_72h: Outcome | None
+    status_72h: str
+    outcome_7d: Outcome | None
+    status_7d: str
+
+
+@dataclass(frozen=True)
+class EntrySignal:
+    cycle_id: int
+    symbol: str
+    start_at: datetime
+    trigger_at: datetime
+    entry_kind: str
+    signal_time: datetime
+    fill_minute: datetime
+    features_at_entry: dict[str, float | None]
+
+
+@dataclass(frozen=True)
+class TradeRecord:
+    cycle_id: int
+    symbol: str
+    entry_kind: str
+    exit_kind: str
+    filter_kind: str
+    split: str
+    signal_time: datetime
+    fill_minute: datetime
+    entry_price: float
+    exit_time: datetime
+    exit_price: float
+    exit_reason: str
+    gross_return: float
+    cost: float
+    funding: float
+    net_return: float
+    pool_size: int
+    small_pool: bool
+    random_baseline_return: float | None = None
+
+
+@dataclass(frozen=True)
+class MatcherPrediction:
+    cycle_id: int
+    symbol: str
+    anchor_time: datetime
+    split: str
+    pool_size: int
+    actual_max_fall: float
+    actual_new_high_10: bool
+    baseline_max_fall: float
+    baseline_new_high_10: float
+    model_max_fall: dict[str, float | None]
+    model_new_high_10: dict[str, float | None]
+
+
+@dataclass(frozen=True)
+class MatcherMetricRow:
+    split: str
+    model: str
+    feature_set: str
+    n: int
+    mae: float | None
+    baseline_mae: float | None
+    mae_diff: float | None
+    mae_diff_ci_low: float | None
+    mae_diff_ci_high: float | None
+    brier: float | None
+    baseline_brier: float | None
+    brier_diff: float | None
+    brier_diff_ci_low: float | None
+    brier_diff_ci_high: float | None
+
+
+@dataclass(frozen=True)
+class VariantSummary:
+    entry_kind: str
+    exit_kind: str
+    filter_kind: str
+    split: str
+    n: int
+    mean: float | None
+    median: float | None
+    win_rate: float | None
+    ci_low: float | None
+    ci_high: float | None
+    share_sl: float | None
+    share_tp: float | None
+    share_time: float | None
+    baseline_f0_mean: float | None
+    baseline_random_mean: float | None
+    small_pool_trades: int
+    filtered_out: int
+    passed: bool
+    verdict: str
+
+
+def finite(value: Any) -> bool:
+    return value is not None and isinstance(value, (int, float)) and isfinite(value)
+
+
+def positive(value: Any) -> bool:
+    return finite(value) and value > 0
+
+
+def split_label(at: datetime, *, split_at: datetime = HOLDOUT_SPLIT) -> str:
+    return "explore" if at < split_at else "holdout"
+
+
+def touches_gap(
+    start: datetime,
+    end: datetime,
+    *,
+    gap_start: datetime = GAP_START,
+    gap_end: datetime = GAP_END,
+) -> bool:
+    if end < start:
+        return False
+    return start <= gap_end and end >= gap_start
+
+
+def windows_overlap(
+    symbol_a: str,
+    start_a: datetime,
+    end_a: datetime,
+    symbol_b: str,
+    start_b: datetime,
+    end_b: datetime,
+) -> bool:
+    return symbol_a == symbol_b and start_a <= end_b and start_b <= end_a
+
+
+def find_primary_anchor(
+    hourly_bars: Sequence[Mapping[str, Any]],
+    start_at: datetime,
+    trigger_at: datetime,
+    *,
+    max_close: datetime | None = None,
+    pause_hours: int = PRIMARY_PAUSE_HOURS,
+) -> Anchor | None:
+    """First hour close T > trigger_at where running high was >= 3 closed hours ago.
+
+    Hourly bar ``h`` covers ``[h, h + 1h)`` and closes at ``T = h + 1h``.
+    If the running high was set in bar ``high_hour``, then at bar ``h`` close ``T``
+    there are ``(h - high_hour)`` full closed hours after the peak bar closed.
+    """
+    running_high: float | None = None
+    high_hour: datetime | None = None
+    required = pause_hours * HOUR
+    for bar in sorted(hourly_bars, key=lambda row: row["hour"]):
+        hour = bar["hour"]
+        if hour < start_at:
+            continue
+        close_time = hour + HOUR
+        if max_close is not None and close_time > max_close:
+            break
+        high = bar.get("high")
+        if positive(high) and (running_high is None or high > running_high):
+            running_high = float(high)
+            high_hour = hour
+        if (
+            close_time > trigger_at
+            and running_high is not None
+            and high_hour is not None
+            and hour - high_hour >= required
+            and positive(bar.get("close"))
+        ):
+            return Anchor(
+                kind="primary",
+                time=close_time,
+                price=float(bar["close"]),
+                running_high=running_high,
+                high_hour=high_hour,
+            )
+    return None
+
+
+def _lte(left: float, right: float) -> bool:
+    return left <= right or isclose(left, right, rel_tol=1e-12)
+
+
+def _gte(left: float, right: float) -> bool:
+    return left >= right or isclose(left, right, rel_tol=1e-12)
+
+
+def find_secondary_anchor(
+    minute_bars: Sequence[Mapping[str, Any]],
+    start_at: datetime,
+    trigger_at: datetime,
+    *,
+    max_time: datetime | None = None,
+    pullback_pct: float = SECONDARY_PULLBACK_PCT,
+) -> Anchor | None:
+    """First minute after trigger_at with close <= (1 - pullback_pct) * high."""
+    running_high: float | None = None
+    high_time: datetime | None = None
+    keep_ratio = 1.0 - pullback_pct
+    for bar in sorted(minute_bars, key=lambda row: row["time"]):
+        stamp = bar["time"]
+        if stamp < start_at:
+            continue
+        if max_time is not None and stamp > max_time:
+            break
+        high = bar.get("price_high")
+        if positive(high) and (running_high is None or high > running_high):
+            running_high = float(high)
+            high_time = stamp
+        close = bar.get("price_close")
+        if (
+            stamp > trigger_at
+            and running_high is not None
+            and high_time is not None
+            and positive(close)
+            and _lte(float(close), running_high * keep_ratio)
+        ):
+            return Anchor(
+                kind="secondary",
+                time=stamp,
+                price=float(close),
+                running_high=running_high,
+                high_hour=floor_hour(high_time),
+            )
+    return None
+
+
+def _pre_volume_per_hour(
+    pre_hourly_bars: Sequence[Mapping[str, Any]],
+    start_at: datetime,
+) -> float | None:
+    lo = start_at - 7 * DAY
+    vol_sum = 0.0
+    minute_sum = 0.0
+    for bar in pre_hourly_bars:
+        hour = bar["hour"]
+        if not (lo <= hour < start_at):
+            continue
+        vol = bar.get("volume_usd")
+        mins = bar.get("minutes", 60)
+        if finite(vol) and positive(mins):
+            vol_sum += float(vol)
+            minute_sum += float(mins)
+    if minute_sum <= 0:
+        return None
+    return vol_sum * 60.0 / minute_sum
+
+
+def _weighted_average(pairs: Sequence[tuple[float, float]]) -> float | None:
+    num = 0.0
+    den = 0.0
+    for value, weight in pairs:
+        if finite(value) and positive(weight):
+            num += value * weight
+            den += weight
+    return num / den if den > 0 else None
+
+
+def compute_features_at(
+    *,
+    start_at: datetime,
+    start_price: float | None,
+    at: datetime,
+    running_high: float | None,
+    high_hour: datetime | None,
+    pre_hourly_bars: Sequence[Mapping[str, Any]],
+    window_bars: Sequence[Mapping[str, Any]],
+    bar_kind: str = "minute",
+    inclusive: bool = True,
+) -> dict[str, float | None]:
+    """Compute causal features over start_at .. at using strictly no rows after at."""
+    if bar_kind not in ("minute", "hourly"):
+        raise ValueError(f"Unsupported bar_kind: {bar_kind}")
+
+    time_key = "time" if bar_kind == "minute" else "hour"
+    filtered = []
+    for bar in sorted(window_bars, key=lambda row: row[time_key]):
+        stamp = bar[time_key]
+        if stamp < start_at:
+            continue
+        if bar_kind == "hourly":
+            # Hourly bar h closes at h + 1h; available at `at` iff h + 1h <= at.
+            if stamp + HOUR > at:
+                break
+        else:
+            if inclusive:
+                if stamp > at:
+                    break
+            else:
+                if stamp >= at:
+                    break
+        filtered.append(bar)
+
+    rise_pct = (
+        (float(running_high) / float(start_price) - 1.0) * 100.0
+        if positive(running_high) and positive(start_price)
+        else None
+    )
+    hours_up = (
+        (high_hour - start_at).total_seconds() / 3600.0
+        if high_hour is not None
+        else None
+    )
+
+    vol_sum = 0.0
+    vol_minutes = 0.0
+    oi_values: list[float] = []
+    retail_values: list[float] = []
+    short_liq = 0.0
+    long_liq = 0.0
+    funding_pairs: list[tuple[float, float]] = []
+    basis_pairs: list[tuple[float, float]] = []
+
+    retail_key = "account_ls_ratio" if bar_kind == "minute" else "account_ls_last"
+    funding_key = "funding_rate" if bar_kind == "minute" else "funding_avg"
+    basis_key = "basis_mark_index_bps" if bar_kind == "minute" else "basis_avg"
+
+    for bar in filtered:
+        mins = 1.0 if bar_kind == "minute" else bar.get("minutes", 60)
+        vol = bar.get("volume_usd")
+        if finite(vol) and positive(mins):
+            vol_sum += float(vol)
+            vol_minutes += float(mins)
+
+        oi = bar.get("oi_usd")
+        if positive(oi):
+            oi_values.append(float(oi))
+
+        retail = bar.get(retail_key)
+        if finite(retail):
+            retail_values.append(float(retail))
+
+        s_liq = bar.get("short_liq_usd")
+        if finite(s_liq) and s_liq >= 0:
+            short_liq += float(s_liq)
+        l_liq = bar.get("long_liq_usd")
+        if finite(l_liq) and l_liq >= 0:
+            long_liq += float(l_liq)
+
+        fund = bar.get(funding_key)
+        f_weight = 1.0 if bar_kind == "minute" else bar.get("funding_minutes", 60)
+        if finite(fund) and positive(f_weight):
+            funding_pairs.append((float(fund) * 10000.0, float(f_weight)))
+
+        basis = bar.get(basis_key)
+        b_weight = 1.0 if bar_kind == "minute" else bar.get("basis_minutes", 60)
+        if finite(basis) and positive(b_weight):
+            basis_pairs.append((float(basis), float(b_weight)))
+
+    pre_vph = _pre_volume_per_hour(pre_hourly_bars, start_at)
+    win_vph = vol_sum * 60.0 / vol_minutes if vol_minutes > 0 else None
+    volume_x_pre = (
+        win_vph / pre_vph if win_vph is not None and positive(pre_vph) else None
+    )
+
+    oi_change_pct = (
+        (oi_values[-1] / oi_values[0] - 1.0) * 100.0
+        if oi_values and oi_values[0] > 0
+        else None
+    )
+    retail_start = retail_values[0] if retail_values else None
+    retail_end = retail_values[-1] if retail_values else None
+    retail_change = (
+        retail_end / retail_start - 1.0
+        if retail_end is not None and retail_start is not None and retail_start > 0
+        else None
+    )
+    liq_log_ratio = (
+        log(short_liq + 1.0) - log(long_liq + 1.0)
+        if filtered and min(short_liq, long_liq) >= 0
+        else None
+    )
+
+    return {
+        "rise_pct": rise_pct if finite(rise_pct) else None,
+        "hours_up": hours_up if finite(hours_up) else None,
+        "volume_x_pre": volume_x_pre if finite(volume_x_pre) else None,
+        "oi_change_pct": oi_change_pct if finite(oi_change_pct) else None,
+        "retail_change": retail_change if finite(retail_change) else None,
+        "liquidation_log_ratio": liq_log_ratio if finite(liq_log_ratio) else None,
+        "funding_bps": _weighted_average(funding_pairs),
+        "basis_bps": _weighted_average(basis_pairs),
+        "retail_start": retail_start,
+        "retail_end": retail_end,
+        "short_liq_usd": short_liq if filtered else None,
+        "long_liq_usd": long_liq if filtered else None,
+    }
+
+
+def classify_cycle_type(feature_map: Mapping[str, float | None]) -> str:
+    """Apply CYCLE_TYPE_SQL thresholds to features computed at the anchor."""
+    retail_start = feature_map.get("retail_start")
+    retail_end = feature_map.get("retail_end")
+    short_liq = feature_map.get("short_liq_usd")
+    long_liq = feature_map.get("long_liq_usd")
+    oi_change = feature_map.get("oi_change_pct")
+    if (
+        finite(retail_start)
+        and finite(retail_end)
+        and retail_end < retail_start
+        and finite(short_liq)
+        and finite(long_liq)
+        and short_liq > long_liq
+    ):
+        return "squeeze"
+    if finite(oi_change) and oi_change >= 20.0:
+        return "new_money"
+    return "other"
+
+
+def settlement_times(start: datetime, end: datetime) -> list[datetime]:
+    """Return 00:00/08:00/16:00 UTC settlements strictly in (start, end]."""
+    start_utc = start.astimezone(timezone.utc)
+    end_utc = end.astimezone(timezone.utc)
+    if end_utc <= start_utc:
+        return []
+    day_start = start_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    first_hour = ((start_utc.hour // 8) + 1) * 8
+    cursor = day_start + timedelta(hours=first_hour)
+    out: list[datetime] = []
+    while cursor <= end_utc:
+        out.append(cursor)
+        cursor += 8 * HOUR
+    return out
+
+
+def sum_short_funding(
+    start: datetime,
+    end: datetime,
+    minute_bars: Sequence[Mapping[str, Any]] = (),
+    hourly_bars: Sequence[Mapping[str, Any]] = (),
+) -> tuple[float, int]:
+    """Sum funding_rate at 00:00/08:00/16:00 UTC settlements in (start, end].
+
+    Shorts receive positive funding and pay negative funding (8 h approximation).
+    """
+    settlements = settlement_times(start, end)
+    if not settlements:
+        return 0.0, 0
+
+    minute_funding: dict[datetime, float] = {}
+    for row in minute_bars:
+        rate = row.get("funding_rate")
+        if finite(rate):
+            minute_funding[row["time"]] = float(rate)
+
+    hourly_funding: dict[datetime, float] = {}
+    for row in hourly_bars:
+        rate = row.get("funding_last")
+        if not finite(rate):
+            rate = row.get("funding_avg")
+        if finite(rate):
+            hourly_funding[row["hour"]] = float(rate)
+
+    total = 0.0
+    missing = 0
+    for settle in settlements:
+        found: float | None = None
+        for offset in range(6):
+            probe = settle - offset * MINUTE
+            if probe in minute_funding:
+                found = minute_funding[probe]
+                break
+        if found is None:
+            for probe in (settle - HOUR, settle):
+                if probe in hourly_funding:
+                    found = hourly_funding[probe]
+                    break
+        if found is None:
+            missing += 1
+        else:
+            total += found
+    return total, missing
+
+
+def compute_outcome(
+    *,
+    anchor_time: datetime,
+    anchor_price: float,
+    running_high: float,
+    horizon_hours: int,
+    bars: Sequence[Mapping[str, Any]],
+    bar_kind: str = "minute",
+    inclusive_start: bool = True,
+    minute_bars_for_funding: Sequence[Mapping[str, Any]] | None = None,
+    hourly_bars_for_funding: Sequence[Mapping[str, Any]] = (),
+    data_end: datetime | None = None,
+    gap_start: datetime = GAP_START,
+    gap_end: datetime = GAP_END,
+) -> tuple[Outcome | None, str]:
+    """Compute fixed-horizon outcome after anchor price P at anchor_time."""
+    if not positive(anchor_price) or not positive(running_high):
+        return None, "invalid_anchor"
+    horizon_end = anchor_time + horizon_hours * HOUR
+    if touches_gap(anchor_time, horizon_end, gap_start=gap_start, gap_end=gap_end):
+        return None, "gap_skipped"
+    if data_end is not None and horizon_end > data_end:
+        return None, "censored"
+
+    if bar_kind == "hourly":
+        window = [
+            bar
+            for bar in sorted(bars, key=lambda row: row["hour"])
+            if anchor_time <= bar["hour"] < horizon_end
+        ]
+        expected_last = horizon_end - HOUR
+        highs = [float(b["high"]) for b in window if positive(b.get("high"))]
+        lows = [float(b["low"]) for b in window if positive(b.get("low"))]
+        close_candidates = [
+            float(b["close"])
+            for b in window
+            if b["hour"] == expected_last and positive(b.get("close"))
+        ]
+        end_close = close_candidates[-1] if close_candidates else None
+    elif bar_kind == "minute":
+        if inclusive_start:
+            window = [
+                bar
+                for bar in sorted(bars, key=lambda row: row["time"])
+                if anchor_time <= bar["time"] < horizon_end
+            ]
+            target_last = horizon_end - MINUTE
+        else:
+            window = [
+                bar
+                for bar in sorted(bars, key=lambda row: row["time"])
+                if anchor_time < bar["time"] <= horizon_end
+            ]
+            target_last = horizon_end
+        highs = [
+            float(b["price_high"]) for b in window if positive(b.get("price_high"))
+        ]
+        lows = [float(b["price_low"]) for b in window if positive(b.get("price_low"))]
+        end_close = None
+        for bar in reversed(window):
+            if bar["time"] < target_last - END_CLOSE_GRACE:
+                break
+            if bar["time"] <= target_last and positive(bar.get("price_close")):
+                end_close = float(bar["price_close"])
+                break
+    else:
+        raise ValueError(f"Unsupported bar_kind: {bar_kind}")
+
+    if not highs or not lows or end_close is None:
+        return None, "censored"
+
+    max_high = max(highs)
+    min_low = min(lows)
+    fund_minutes = (
+        bars
+        if (bar_kind == "minute" and minute_bars_for_funding is None)
+        else (minute_bars_for_funding or ())
+    )
+    fund_hours = (
+        bars
+        if (bar_kind == "hourly" and not hourly_bars_for_funding)
+        else hourly_bars_for_funding
+    )
+    funding, missing = sum_short_funding(
+        anchor_time,
+        horizon_end,
+        minute_bars=fund_minutes,
+        hourly_bars=fund_hours,
+    )
+    return (
+        Outcome(
+            horizon_hours=horizon_hours,
+            max_further_rise=max_high / anchor_price - 1.0,
+            new_high_10=_gte(max_high, NEW_HIGH_THRESHOLD * running_high),
+            max_fall=min_low / anchor_price - 1.0,
+            end_return=end_close / anchor_price - 1.0,
+            short_funding=funding,
+            missing_settlements=missing,
+        ),
+        "ok",
+    )
+
+
+def evaluate_cycle_anchors(
+    cycle: Mapping[str, Any],
+    hourly_bars: Sequence[Mapping[str, Any]],
+    minute_bars: Sequence[Mapping[str, Any]],
+    *,
+    data_end: datetime | None = None,
+    gap_start: datetime = GAP_START,
+    gap_end: datetime = GAP_END,
+) -> tuple[AnchorObservation, AnchorObservation]:
+    """Compute primary and secondary anchor observations for one cycle."""
+    cycle_id = int(cycle["id"])
+    symbol = str(cycle["symbol"])
+    start_at = cycle["start_at"]
+    start_price = cycle.get("start_price")
+    trigger_at = cycle["trigger_at"]
+
+    # Primary anchor (hourly)
+    primary = find_primary_anchor(hourly_bars, start_at, trigger_at)
+    if primary is None:
+        p_status = (
+            "gap_skipped"
+            if touches_gap(start_at, trigger_at, gap_start=gap_start, gap_end=gap_end)
+            else "never_reached"
+        )
+        primary_obs = AnchorObservation(
+            cycle_id=cycle_id,
+            symbol=symbol,
+            start_at=start_at,
+            trigger_at=trigger_at,
+            anchor_kind="primary",
+            anchor=None,
+            anchor_status=p_status,
+            features={},
+            cycle_type=None,
+            outcome_72h=None,
+            status_72h="no_anchor",
+            outcome_7d=None,
+            status_7d="no_anchor",
+        )
+    elif touches_gap(start_at, primary.time, gap_start=gap_start, gap_end=gap_end):
+        primary_obs = AnchorObservation(
+            cycle_id=cycle_id,
+            symbol=symbol,
+            start_at=start_at,
+            trigger_at=trigger_at,
+            anchor_kind="primary",
+            anchor=primary,
+            anchor_status="gap_skipped",
+            features={},
+            cycle_type=None,
+            outcome_72h=None,
+            status_72h="gap_skipped",
+            outcome_7d=None,
+            status_7d="gap_skipped",
+        )
+    else:
+        use_minutes = any(start_at <= row["time"] < primary.time for row in minute_bars)
+        p_features = compute_features_at(
+            start_at=start_at,
+            start_price=start_price,
+            at=primary.time,
+            running_high=primary.running_high,
+            high_hour=primary.high_hour,
+            pre_hourly_bars=hourly_bars,
+            window_bars=minute_bars if use_minutes else hourly_bars,
+            bar_kind="minute" if use_minutes else "hourly",
+            inclusive=False,
+        )
+        p_out_72h, p_st_72h = compute_outcome(
+            anchor_time=primary.time,
+            anchor_price=primary.price,
+            running_high=primary.running_high,
+            horizon_hours=72,
+            bars=hourly_bars,
+            bar_kind="hourly",
+            minute_bars_for_funding=minute_bars,
+            hourly_bars_for_funding=hourly_bars,
+            data_end=data_end,
+            gap_start=gap_start,
+            gap_end=gap_end,
+        )
+        p_out_7d, p_st_7d = compute_outcome(
+            anchor_time=primary.time,
+            anchor_price=primary.price,
+            running_high=primary.running_high,
+            horizon_hours=168,
+            bars=hourly_bars,
+            bar_kind="hourly",
+            minute_bars_for_funding=minute_bars,
+            hourly_bars_for_funding=hourly_bars,
+            data_end=data_end,
+            gap_start=gap_start,
+            gap_end=gap_end,
+        )
+        primary_obs = AnchorObservation(
+            cycle_id=cycle_id,
+            symbol=symbol,
+            start_at=start_at,
+            trigger_at=trigger_at,
+            anchor_kind="primary",
+            anchor=primary,
+            anchor_status="ok",
+            features=p_features,
+            cycle_type=classify_cycle_type(p_features),
+            outcome_72h=p_out_72h,
+            status_72h=p_st_72h,
+            outcome_7d=p_out_7d,
+            status_7d=p_st_7d,
+        )
+
+    # Secondary anchor (-8% on minutes)
+    secondary = find_secondary_anchor(minute_bars, start_at, trigger_at)
+    if secondary is None:
+        s_status = (
+            "gap_skipped"
+            if touches_gap(start_at, trigger_at, gap_start=gap_start, gap_end=gap_end)
+            else "never_reached"
+        )
+        secondary_obs = AnchorObservation(
+            cycle_id=cycle_id,
+            symbol=symbol,
+            start_at=start_at,
+            trigger_at=trigger_at,
+            anchor_kind="secondary",
+            anchor=None,
+            anchor_status=s_status,
+            features={},
+            cycle_type=None,
+            outcome_72h=None,
+            status_72h="no_anchor",
+            outcome_7d=None,
+            status_7d="no_anchor",
+        )
+    elif touches_gap(start_at, secondary.time, gap_start=gap_start, gap_end=gap_end):
+        secondary_obs = AnchorObservation(
+            cycle_id=cycle_id,
+            symbol=symbol,
+            start_at=start_at,
+            trigger_at=trigger_at,
+            anchor_kind="secondary",
+            anchor=secondary,
+            anchor_status="gap_skipped",
+            features={},
+            cycle_type=None,
+            outcome_72h=None,
+            status_72h="gap_skipped",
+            outcome_7d=None,
+            status_7d="gap_skipped",
+        )
+    else:
+        s_features = compute_features_at(
+            start_at=start_at,
+            start_price=start_price,
+            at=secondary.time,
+            running_high=secondary.running_high,
+            high_hour=secondary.high_hour,
+            pre_hourly_bars=hourly_bars,
+            window_bars=minute_bars,
+            bar_kind="minute",
+            inclusive=True,
+        )
+        s_out_72h, s_st_72h = compute_outcome(
+            anchor_time=secondary.time,
+            anchor_price=secondary.price,
+            running_high=secondary.running_high,
+            horizon_hours=72,
+            bars=minute_bars,
+            bar_kind="minute",
+            inclusive_start=False,
+            minute_bars_for_funding=minute_bars,
+            hourly_bars_for_funding=hourly_bars,
+            data_end=data_end,
+            gap_start=gap_start,
+            gap_end=gap_end,
+        )
+        s_out_7d, s_st_7d = compute_outcome(
+            anchor_time=secondary.time,
+            anchor_price=secondary.price,
+            running_high=secondary.running_high,
+            horizon_hours=168,
+            bars=minute_bars,
+            bar_kind="minute",
+            inclusive_start=False,
+            minute_bars_for_funding=minute_bars,
+            hourly_bars_for_funding=hourly_bars,
+            data_end=data_end,
+            gap_start=gap_start,
+            gap_end=gap_end,
+        )
+        secondary_obs = AnchorObservation(
+            cycle_id=cycle_id,
+            symbol=symbol,
+            start_at=start_at,
+            trigger_at=trigger_at,
+            anchor_kind="secondary",
+            anchor=secondary,
+            anchor_status="ok",
+            features=s_features,
+            cycle_type=classify_cycle_type(s_features),
+            outcome_72h=s_out_72h,
+            status_72h=s_st_72h,
+            outcome_7d=s_out_7d,
+            status_7d=s_st_7d,
+        )
+
+    return primary_obs, secondary_obs
+
+
+def _quantiles(values: Sequence[float]) -> tuple[float | None, ...]:
+    if not values:
+        return None, None, None
+    p25, p50, p75 = np.percentile(np.asarray(values, dtype=float), [25, 50, 75])
+    return float(p50), float(p25), float(p75)
+
+
+def summarize_part_a(
+    observations: Sequence[AnchorObservation],
+    *,
+    split_at: datetime = HOLDOUT_SPLIT,
+) -> dict[str, Any]:
+    """Aggregate Part A library stats overall, by split, by horizon, and by type."""
+    counts: dict[str, dict[str, int]] = {}
+    rows: list[dict[str, Any]] = []
+
+    for anchor_kind in ("primary", "secondary"):
+        subset = [obs for obs in observations if obs.anchor_kind == anchor_kind]
+        counts[anchor_kind] = {
+            "total": len(subset),
+            "reached": sum(obs.anchor_status == "ok" for obs in subset),
+            "never_reached": sum(
+                obs.anchor_status == "never_reached" for obs in subset
+            ),
+            "anchor_gap_skipped": sum(
+                obs.anchor_status == "gap_skipped" for obs in subset
+            ),
+            "n_72h": sum(obs.status_72h == "ok" for obs in subset),
+            "gap_skipped_72h": sum(obs.status_72h == "gap_skipped" for obs in subset),
+            "censored_72h": sum(obs.status_72h == "censored" for obs in subset),
+            "n_7d": sum(obs.status_7d == "ok" for obs in subset),
+            "gap_skipped_7d": sum(obs.status_7d == "gap_skipped" for obs in subset),
+            "censored_7d": sum(obs.status_7d == "censored" for obs in subset),
+        }
+        valid_anchors = [
+            obs for obs in subset if obs.anchor_status == "ok" and obs.anchor
+        ]
+        for split_name in ("all", "explore", "holdout"):
+            split_obs = (
+                valid_anchors
+                if split_name == "all"
+                else [
+                    obs
+                    for obs in valid_anchors
+                    if split_label(obs.anchor.time, split_at=split_at) == split_name
+                ]
+            )
+            for horizon_hours, field_name in ((72, "outcome_72h"), (168, "outcome_7d")):
+                with_outcome = [
+                    obs for obs in split_obs if getattr(obs, field_name) is not None
+                ]
+                for group in ("all", *CYCLE_TYPES):
+                    group_obs = (
+                        with_outcome
+                        if group == "all"
+                        else [obs for obs in with_outcome if obs.cycle_type == group]
+                    )
+                    outcomes = [getattr(obs, field_name) for obs in group_obs]
+                    mfr_med, mfr_p25, mfr_p75 = _quantiles(
+                        [o.max_further_rise for o in outcomes]
+                    )
+                    mf_med, mf_p25, mf_p75 = _quantiles([o.max_fall for o in outcomes])
+                    er_med, er_p25, er_p75 = _quantiles([o.end_return for o in outcomes])
+                    sf_med, sf_p25, sf_p75 = _quantiles(
+                        [o.short_funding for o in outcomes]
+                    )
+                    nh10_rate = (
+                        sum(1 for o in outcomes if o.new_high_10) / len(outcomes)
+                        if outcomes
+                        else None
+                    )
+                    rows.append(
+                        {
+                            "anchor_kind": anchor_kind,
+                            "split": split_name,
+                            "horizon_hours": horizon_hours,
+                            "cycle_type": group,
+                            "n": len(outcomes),
+                            "max_further_rise_median": mfr_med,
+                            "max_further_rise_p25": mfr_p25,
+                            "max_further_rise_p75": mfr_p75,
+                            "new_high_10_rate": nh10_rate,
+                            "max_fall_median": mf_med,
+                            "max_fall_p25": mf_p25,
+                            "max_fall_p75": mf_p75,
+                            "end_return_median": er_med,
+                            "end_return_p25": er_p25,
+                            "end_return_p75": er_p75,
+                            "short_funding_median": sf_med,
+                            "short_funding_p25": sf_p25,
+                            "short_funding_p75": sf_p75,
+                        }
+                    )
+    return {"counts": counts, "rows": rows}
+
+
+def candidate_pool(
+    *,
+    target_cycle_id: int,
+    target_symbol: str,
+    target_start_at: datetime,
+    at: datetime,
+    primary_observations: Sequence[AnchorObservation],
+) -> list[AnchorObservation]:
+    """Pool at time t: primary anchor + 7d <= t, valid 7d outcome, no overlap."""
+    pool: list[AnchorObservation] = []
+    for cand in primary_observations:
+        if (
+            cand.anchor_kind != "primary"
+            or cand.anchor_status != "ok"
+            or cand.anchor is None
+            or cand.outcome_7d is None
+            or cand.cycle_id == target_cycle_id
+        ):
+            continue
+        cand_end = cand.anchor.time + POOL_HORIZON
+        if cand_end > at:
+            continue
+        if windows_overlap(
+            target_symbol,
+            target_start_at,
+            at,
+            cand.symbol,
+            cand.start_at,
+            cand_end,
+        ):
+            continue
+        pool.append(cand)
+    return pool
+
+
+def _feature_distributions(
+    pool: Sequence[AnchorObservation],
+    feature_names: Sequence[str],
+) -> dict[str, list[float]]:
+    return {
+        name: sorted(
+            float(obs.features[name])
+            for obs in pool
+            if finite(obs.features.get(name))
+        )
+        for name in feature_names
+    }
+
+
+def _feature_ranks(
+    vector: Mapping[str, float | None],
+    distributions: Mapping[str, Sequence[float]],
+    feature_names: Sequence[str],
+) -> tuple[float | None, ...]:
+    return tuple(
+        percentile(vector.get(name), distributions[name]) for name in feature_names
+    )
+
+
+def rank_neighbors(
+    target_features: Mapping[str, float | None],
+    pool: Sequence[AnchorObservation],
+    feature_names: Sequence[str] = SIX_FEATURES,
+    *,
+    min_shared: int = MIN_SHARED_FEATURES,
+) -> list[tuple[float, AnchorObservation]]:
+    """Rank pool cycles by percentile-rank RMS distance (same formula as live)."""
+    distributions = _feature_distributions(pool, feature_names)
+    ref = _feature_ranks(target_features, distributions, feature_names)
+    ranked: list[tuple[float, int, AnchorObservation]] = []
+    for cand in pool:
+        coords = _feature_ranks(cand.features, distributions, feature_names)
+        shared = [
+            (a - b) ** 2
+            for a, b in zip(ref, coords, strict=True)
+            if a is not None and b is not None
+        ]
+        if len(shared) >= min_shared:
+            dist = sqrt(sum(shared) / len(shared))
+            ranked.append((dist, cand.cycle_id, cand))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [(dist, cand) for dist, _, cand in ranked]
+
+
+def _predict_from_neighbors(
+    neighbors: Sequence[tuple[float, AnchorObservation]],
+    *,
+    k: int,
+    weighted: bool = False,
+) -> tuple[float | None, float | None]:
+    chosen = neighbors[:k]
+    if not chosen:
+        return None, None
+    falls = [cand.outcome_7d.max_fall for _, cand in chosen]
+    nh10s = [1.0 if cand.outcome_7d.new_high_10 else 0.0 for _, cand in chosen]
+    if not weighted:
+        return float(median(falls)), float(sum(nh10s) / len(nh10s))
+    weights = [1.0 / (dist + DISTANCE_EPS) for dist, _ in chosen]
+    total_w = sum(weights)
+    pred_fall = sum(w * val for w, val in zip(weights, falls, strict=True)) / total_w
+    pred_nh10 = sum(w * val for w, val in zip(weights, nh10s, strict=True)) / total_w
+    return float(pred_fall), float(pred_nh10)
+
+
+def bootstrap_mean_ci(
+    values: Sequence[float],
+    *,
+    n_resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = SEED,
+) -> tuple[float, float] | None:
+    arr = np.asarray(values, dtype=float)
+    if arr.size == 0:
+        return None
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, arr.size, size=(n_resamples, arr.size))
+    means = arr[indices].mean(axis=1)
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def matcher_model_specs() -> list[tuple[str, str, int, bool]]:
+    specs: list[tuple[str, str, int, bool]] = []
+    for feat_label in ("six", "extended"):
+        for k in KNN_KS:
+            specs.append((f"{feat_label}_k{k}", feat_label, k, False))
+        specs.append((f"{feat_label}_k7_weighted", feat_label, 7, True))
+    return specs
+
+
+def evaluate_part_b(
+    primary_observations: Sequence[AnchorObservation],
+    *,
+    split_at: datetime = HOLDOUT_SPLIT,
+    min_pool: int = POOL_MIN_SIZE,
+    n_resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = SEED,
+) -> dict[str, Any]:
+    """Evaluate Part B causal kNN matcher vs rise-bucket baseline."""
+    eligible = [
+        obs
+        for obs in primary_observations
+        if obs.anchor_kind == "primary"
+        and obs.anchor_status == "ok"
+        and obs.anchor is not None
+        and obs.outcome_7d is not None
+    ]
+    eligible.sort(key=lambda obs: (obs.anchor.time, obs.cycle_id))
+
+    predictions: list[MatcherPrediction] = []
+    skipped_small_pool = 0
+    skipped_no_rise = 0
+    specs = matcher_model_specs()
+
+    for obs in eligible:
+        pool = candidate_pool(
+            target_cycle_id=obs.cycle_id,
+            target_symbol=obs.symbol,
+            target_start_at=obs.start_at,
+            at=obs.anchor.time,
+            primary_observations=eligible,
+        )
+        if len(pool) < min_pool:
+            skipped_small_pool += 1
+            continue
+        rise_pct = obs.features.get("rise_pct")
+        if not finite(rise_pct):
+            skipped_no_rise += 1
+            continue
+
+        bucket_label = bucket_bounds(float(rise_pct))[0]
+        bucket_pool = [
+            cand
+            for cand in pool
+            if finite(cand.features.get("rise_pct"))
+            and bucket_bounds(float(cand.features["rise_pct"]))[0] == bucket_label
+        ]
+        ref_pool = bucket_pool if bucket_pool else pool
+        base_fall = float(median(cand.outcome_7d.max_fall for cand in ref_pool))
+        base_nh10 = float(
+            sum(1.0 for cand in ref_pool if cand.outcome_7d.new_high_10) / len(ref_pool)
+        )
+
+        ranked_by_set = {
+            "six": rank_neighbors(obs.features, pool, SIX_FEATURES),
+            "extended": rank_neighbors(obs.features, pool, EXTENDED_FEATURES),
+        }
+        model_fall: dict[str, float | None] = {}
+        model_nh10: dict[str, float | None] = {}
+        for name, feat_label, k, weighted in specs:
+            pf, pn = _predict_from_neighbors(
+                ranked_by_set[feat_label], k=k, weighted=weighted
+            )
+            model_fall[name] = pf
+            model_nh10[name] = pn
+
+        predictions.append(
+            MatcherPrediction(
+                cycle_id=obs.cycle_id,
+                symbol=obs.symbol,
+                anchor_time=obs.anchor.time,
+                split=split_label(obs.anchor.time, split_at=split_at),
+                pool_size=len(pool),
+                actual_max_fall=obs.outcome_7d.max_fall,
+                actual_new_high_10=obs.outcome_7d.new_high_10,
+                baseline_max_fall=base_fall,
+                baseline_new_high_10=base_nh10,
+                model_max_fall=model_fall,
+                model_new_high_10=model_nh10,
+            )
+        )
+
+    metrics: list[MatcherMetricRow] = []
+    for split_name in ("all", *SPLITS):
+        subset = (
+            predictions
+            if split_name == "all"
+            else [p for p in predictions if p.split == split_name]
+        )
+        for name, feat_label, _k, _weighted in specs:
+            paired_fall = [
+                (
+                    abs(p.model_max_fall[name] - p.actual_max_fall),
+                    abs(p.baseline_max_fall - p.actual_max_fall),
+                )
+                for p in subset
+                if p.model_max_fall.get(name) is not None
+            ]
+            paired_nh10 = [
+                (
+                    (
+                        p.model_new_high_10[name]
+                        - (1.0 if p.actual_new_high_10 else 0.0)
+                    )
+                    ** 2,
+                    (p.baseline_new_high_10 - (1.0 if p.actual_new_high_10 else 0.0))
+                    ** 2,
+                )
+                for p in subset
+                if p.model_new_high_10.get(name) is not None
+            ]
+            if paired_fall:
+                m_ae = [pair[0] for pair in paired_fall]
+                b_ae = [pair[1] for pair in paired_fall]
+                diff_ae = [m - b for m, b in paired_fall]
+                mae = float(sum(m_ae) / len(m_ae))
+                base_mae = float(sum(b_ae) / len(b_ae))
+                mae_diff = float(sum(diff_ae) / len(diff_ae))
+                mae_ci = bootstrap_mean_ci(diff_ae, n_resamples=n_resamples, seed=seed)
+            else:
+                mae = base_mae = mae_diff = None
+                mae_ci = None
+
+            if paired_nh10:
+                m_bs = [pair[0] for pair in paired_nh10]
+                b_bs = [pair[1] for pair in paired_nh10]
+                diff_bs = [m - b for m, b in paired_nh10]
+                brier = float(sum(m_bs) / len(m_bs))
+                base_brier = float(sum(b_bs) / len(b_bs))
+                brier_diff = float(sum(diff_bs) / len(diff_bs))
+                brier_ci = bootstrap_mean_ci(
+                    diff_bs, n_resamples=n_resamples, seed=seed
+                )
+            else:
+                brier = base_brier = brier_diff = None
+                brier_ci = None
+
+            metrics.append(
+                MatcherMetricRow(
+                    split=split_name,
+                    model=name,
+                    feature_set=feat_label,
+                    n=len(paired_fall),
+                    mae=mae,
+                    baseline_mae=base_mae,
+                    mae_diff=mae_diff,
+                    mae_diff_ci_low=mae_ci[0] if mae_ci else None,
+                    mae_diff_ci_high=mae_ci[1] if mae_ci else None,
+                    brier=brier,
+                    baseline_brier=base_brier,
+                    brier_diff=brier_diff,
+                    brier_diff_ci_low=brier_ci[0] if brier_ci else None,
+                    brier_diff_ci_high=brier_ci[1] if brier_ci else None,
+                )
+            )
+
+    return {
+        "predictions": predictions,
+        "metrics": metrics,
+        "skipped_small_pool": skipped_small_pool,
+        "skipped_no_rise": skipped_no_rise,
+        "total_eligible": len(eligible),
+    }
+
+
+def _top_watch_hourly_context(
+    sorted_hours: Sequence[datetime],
+    sorted_hourly_rows: Sequence[Mapping[str, Any]],
+    hour: datetime,
+) -> tuple[float | None, float | None]:
+    """Match backend/opportunities/top_watch.py HOURLY_SQL for one symbol/hour."""
+    lo_vol = hour - 7 * DAY
+    lo_low = hour - DAY
+    i_start = bisect_left(sorted_hours, lo_vol)
+    i_end = bisect_left(sorted_hours, hour)
+    vols: list[float] = []
+    lows: list[float] = []
+    for idx in range(i_start, i_end):
+        row = sorted_hourly_rows[idx]
+        vol = row.get("volume_usd")
+        if finite(vol) and vol >= 0:
+            vols.append(float(vol))
+        if sorted_hours[idx] >= lo_low:
+            low = row.get("low")
+            if positive(low):
+                lows.append(float(low))
+    hourly_volume = float(median(vols)) if len(vols) >= 120 else None
+    low24 = min(lows) if lows else None
+    return hourly_volume, low24
+
+
+def find_e1_top_watch(
+    minute_bars: Sequence[Mapping[str, Any]],
+    hourly_bars: Sequence[Mapping[str, Any]],
+    start_at: datetime,
+    trigger_at: datetime,
+    *,
+    search_window: timedelta = ENTRY_SEARCH_WINDOW,
+) -> datetime | None:
+    """Replay top_watch.evaluate chronologically and return first signal in window."""
+    search_end = trigger_at + search_window
+    warmup_start = min(start_at, trigger_at - DAY)
+    sorted_hourly = sorted(hourly_bars, key=lambda row: row["hour"])
+    sorted_hours = [row["hour"] for row in sorted_hourly]
+    sorted_minutes = sorted(minute_bars, key=lambda row: row["time"])
+
+    win64: deque[Mapping[str, Any]] = deque()
+    low_win: deque[tuple[datetime, float]] = deque()
+    episode: Episode | None = None
+    last_signal: datetime | None = None
+    cached_hour: datetime | None = None
+    cached_ctx: tuple[float | None, float | None] = (None, None)
+
+    for row in sorted_minutes:
+        stamp = row["time"]
+        if stamp < warmup_start - 2 * HOUR:
+            continue
+        if stamp > search_end:
+            break
+
+        win64.append(row)
+        cutoff64 = stamp - 64 * MINUTE
+        while win64 and win64[0]["time"] < cutoff64:
+            win64.popleft()
+
+        bar_low = row.get("price_low")
+        if positive(bar_low):
+            low_win.append((stamp, float(bar_low)))
+
+        current_hour = floor_hour(stamp)
+        low_cutoff = current_hour - 2 * HOUR
+        while low_win and low_win[0][0] < low_cutoff:
+            low_win.popleft()
+
+        if stamp < warmup_start:
+            continue
+
+        if current_hour != cached_hour:
+            cached_hour = current_hour
+            cached_ctx = _top_watch_hourly_context(
+                sorted_hours, sorted_hourly, current_hour
+            )
+        hourly_volume, hourly_low24 = cached_ctx
+        minute_low = min((val for _, val in low_win), default=None)
+        low_candidates = [val for val in (hourly_low24, minute_low) if val is not None]
+        history = {
+            "hourly_volume": hourly_volume,
+            "low24": min(low_candidates) if low_candidates else None,
+        }
+        episode, signal = evaluate_top_watch(list(win64), history, episode, last_signal)
+        if signal is not None:
+            last_signal = stamp
+            if trigger_at <= stamp <= search_end:
+                return stamp
+    return None
+
+
+def find_e3_chip_switch(
+    minute_bars: Sequence[Mapping[str, Any]],
+    start_at: datetime,
+    trigger_at: datetime,
+    *,
+    search_window: timedelta = ENTRY_SEARCH_WINDOW,
+) -> datetime | None:
+    """First minute in [trigger_at, trigger_at + 7d] meeting all E3 rules."""
+    search_end = trigger_at + search_window
+    ls_by_time: dict[datetime, float] = {}
+    max_oi: float | None = None
+    running_high: float | None = None
+
+    for row in sorted(minute_bars, key=lambda item: item["time"]):
+        stamp = row["time"]
+        if stamp > search_end:
+            break
+        ls_val = row.get("account_ls_ratio")
+        if finite(ls_val):
+            ls_by_time[stamp] = float(ls_val)
+        if stamp < start_at:
+            continue
+
+        oi = row.get("oi_usd")
+        if positive(oi):
+            oi_f = float(oi)
+            if max_oi is None or oi_f > max_oi:
+                max_oi = oi_f
+        high = row.get("price_high")
+        if positive(high):
+            high_f = float(high)
+            if running_high is None or high_f > running_high:
+                running_high = high_f
+
+        if stamp < trigger_at:
+            continue
+        close = row.get("price_close")
+        ls_prev = ls_by_time.get(stamp - E3_LS_LOOKBACK)
+        if (
+            positive(oi)
+            and max_oi is not None
+            and _lte(float(oi), max_oi * E3_OI_RATIO)
+            and finite(ls_val)
+            and ls_prev is not None
+            and float(ls_val) > ls_prev
+            and positive(close)
+            and running_high is not None
+            and float(close) < running_high
+        ):
+            return stamp
+    return None
+
+
+def _running_high_minute_at(
+    minute_bars: Sequence[Mapping[str, Any]],
+    start_at: datetime,
+    at: datetime,
+) -> tuple[float | None, datetime | None]:
+    running_high: float | None = None
+    high_time: datetime | None = None
+    for row in sorted(minute_bars, key=lambda item: item["time"]):
+        stamp = row["time"]
+        if stamp < start_at:
+            continue
+        if stamp > at:
+            break
+        high = row.get("price_high")
+        if positive(high) and (running_high is None or float(high) > running_high):
+            running_high = float(high)
+            high_time = stamp
+    return running_high, (floor_hour(high_time) if high_time is not None else None)
+
+
+def find_cycle_entries(
+    cycle: Mapping[str, Any],
+    hourly_bars: Sequence[Mapping[str, Any]],
+    minute_bars: Sequence[Mapping[str, Any]],
+    primary_obs: AnchorObservation | None = None,
+    *,
+    gap_start: datetime = GAP_START,
+    gap_end: datetime = GAP_END,
+) -> tuple[dict[str, EntrySignal], Counter]:
+    """Detect E1, E2, E3 first signals in [trigger_at, trigger_at + 7d] for a cycle."""
+    cycle_id = int(cycle["id"])
+    symbol = str(cycle["symbol"])
+    start_at = cycle["start_at"]
+    start_price = cycle.get("start_price")
+    trigger_at = cycle["trigger_at"]
+    search_end = trigger_at + ENTRY_SEARCH_WINDOW
+
+    entries: dict[str, EntrySignal] = {}
+    skips: Counter = Counter()
+
+    # E1: top_watch
+    e1_time = find_e1_top_watch(minute_bars, hourly_bars, start_at, trigger_at)
+    if e1_time is not None:
+        if touches_gap(start_at, e1_time, gap_start=gap_start, gap_end=gap_end):
+            skips["E1_top_watch_entry_gap"] += 1
+        else:
+            r_high, h_hour = _running_high_minute_at(minute_bars, start_at, e1_time)
+            feats = compute_features_at(
+                start_at=start_at,
+                start_price=start_price,
+                at=e1_time,
+                running_high=r_high,
+                high_hour=h_hour,
+                pre_hourly_bars=hourly_bars,
+                window_bars=minute_bars,
+                bar_kind="minute",
+                inclusive=True,
+            )
+            entries["E1_top_watch"] = EntrySignal(
+                cycle_id=cycle_id,
+                symbol=symbol,
+                start_at=start_at,
+                trigger_at=trigger_at,
+                entry_kind="E1_top_watch",
+                signal_time=e1_time,
+                fill_minute=e1_time + MINUTE,
+                features_at_entry=feats,
+            )
+
+    # E2: pause (primary anchor within [trigger_at, trigger_at + 7d])
+    anchor = (
+        primary_obs.anchor
+        if primary_obs is not None and primary_obs.anchor_kind == "primary"
+        else find_primary_anchor(hourly_bars, start_at, trigger_at)
+    )
+    if anchor is not None and trigger_at <= anchor.time <= search_end:
+        if touches_gap(start_at, anchor.time, gap_start=gap_start, gap_end=gap_end):
+            skips["E2_pause_entry_gap"] += 1
+        else:
+            if (
+                primary_obs is not None
+                and primary_obs.anchor_status == "ok"
+                and primary_obs.features
+            ):
+                feats = primary_obs.features
+            else:
+                use_minutes = any(
+                    start_at <= row["time"] < anchor.time for row in minute_bars
+                )
+                feats = compute_features_at(
+                    start_at=start_at,
+                    start_price=start_price,
+                    at=anchor.time,
+                    running_high=anchor.running_high,
+                    high_hour=anchor.high_hour,
+                    pre_hourly_bars=hourly_bars,
+                    window_bars=minute_bars if use_minutes else hourly_bars,
+                    bar_kind="minute" if use_minutes else "hourly",
+                    inclusive=False,
+                )
+            # An hourly anchor at T fills at the close of the minute starting at T.
+            entries["E2_pause"] = EntrySignal(
+                cycle_id=cycle_id,
+                symbol=symbol,
+                start_at=start_at,
+                trigger_at=trigger_at,
+                entry_kind="E2_pause",
+                signal_time=anchor.time,
+                fill_minute=anchor.time,
+                features_at_entry=feats,
+            )
+
+    # E3: chip switch
+    e3_time = find_e3_chip_switch(minute_bars, start_at, trigger_at)
+    if e3_time is not None:
+        if touches_gap(start_at, e3_time, gap_start=gap_start, gap_end=gap_end):
+            skips["E3_chip_switch_entry_gap"] += 1
+        else:
+            r_high, h_hour = _running_high_minute_at(minute_bars, start_at, e3_time)
+            feats = compute_features_at(
+                start_at=start_at,
+                start_price=start_price,
+                at=e3_time,
+                running_high=r_high,
+                high_hour=h_hour,
+                pre_hourly_bars=hourly_bars,
+                window_bars=minute_bars,
+                bar_kind="minute",
+                inclusive=True,
+            )
+            entries["E3_chip_switch"] = EntrySignal(
+                cycle_id=cycle_id,
+                symbol=symbol,
+                start_at=start_at,
+                trigger_at=trigger_at,
+                entry_kind="E3_chip_switch",
+                signal_time=e3_time,
+                fill_minute=e3_time + MINUTE,
+                features_at_entry=feats,
+            )
+
+    return entries, skips
+
+
+def simulate_short_exit(
+    *,
+    fill_minute: datetime,
+    exit_kind: str,
+    minute_bars: Sequence[Mapping[str, Any]],
+    hourly_bars: Sequence[Mapping[str, Any]] = (),
+    data_end: datetime | None = None,
+    hold_hours: int = HOLD_HOURS,
+    sl_pct: float = SL_PCT,
+    tp_pct: float = TP_PCT,
+    round_trip_cost: float = ROUND_TRIP_COST,
+    gap_start: datetime = GAP_START,
+    gap_end: datetime = GAP_END,
+) -> tuple[dict[str, Any] | None, str]:
+    """Simulate a short entered at close of fill_minute under X1 or X2."""
+    if exit_kind not in EXIT_KINDS:
+        raise ValueError(f"Unsupported exit_kind: {exit_kind}")
+    deadline = fill_minute + hold_hours * HOUR
+    if touches_gap(fill_minute, deadline, gap_start=gap_start, gap_end=gap_end):
+        return None, "gap_skipped"
+    if data_end is not None and deadline > data_end:
+        return None, "censored"
+
+    sorted_bars = sorted(minute_bars, key=lambda row: row["time"])
+    fill_bar = next((row for row in sorted_bars if row["time"] == fill_minute), None)
+    if fill_bar is None or not positive(fill_bar.get("price_close")):
+        return None, "no_fill_price"
+    entry_price = float(fill_bar["price_close"])
+
+    path = [row for row in sorted_bars if fill_minute < row["time"] <= deadline]
+    exit_reason: str | None = None
+    exit_price: float | None = None
+    exit_time: datetime | None = None
+
+    if exit_kind == "X1_bracket":
+        sl_price = entry_price * (1.0 + sl_pct)
+        tp_price = entry_price * (1.0 - tp_pct)
+        for bar in path:
+            # Stop checked first: if one bar hits both SL and TP, count the stop.
+            high = bar.get("price_high")
+            if positive(high) and _gte(float(high), sl_price):
+                exit_reason = "sl"
+                exit_price = sl_price
+                exit_time = bar["time"]
+                break
+            low = bar.get("price_low")
+            if positive(low) and _lte(float(low), tp_price):
+                exit_reason = "tp"
+                exit_price = tp_price
+                exit_time = bar["time"]
+                break
+
+    if exit_reason is None:
+        end_bar = None
+        for bar in reversed(path):
+            if bar["time"] < deadline - END_CLOSE_GRACE:
+                break
+            if positive(bar.get("price_close")):
+                end_bar = bar
+                break
+        if end_bar is None:
+            return None, "censored"
+        exit_reason = "time"
+        exit_price = float(end_bar["price_close"])
+        exit_time = end_bar["time"]
+
+    gross_return = (entry_price - exit_price) / entry_price
+    funding, missing_settlements = sum_short_funding(
+        fill_minute,
+        exit_time,
+        minute_bars=sorted_bars,
+        hourly_bars=hourly_bars,
+    )
+    net_return = gross_return - round_trip_cost + funding
+    return (
+        {
+            "entry_price": entry_price,
+            "exit_time": exit_time,
+            "exit_price": exit_price,
+            "exit_reason": exit_reason,
+            "gross_return": gross_return,
+            "cost": round_trip_cost,
+            "funding": funding,
+            "net_return": net_return,
+            "missing_settlements": missing_settlements,
+        },
+        "ok",
+    )
+
+
+def apply_f1_library_filter(
+    entry: EntrySignal,
+    primary_observations: Sequence[AnchorObservation],
+    *,
+    min_pool: int = POOL_MIN_SIZE,
+    k: int = F1_NEIGHBORS,
+    skip_threshold: int = F1_SKIP_COUNT,
+) -> tuple[bool, int, bool]:
+    """Return (take_trade, pool_size, small_pool) for F1 library filter."""
+    pool = candidate_pool(
+        target_cycle_id=entry.cycle_id,
+        target_symbol=entry.symbol,
+        target_start_at=entry.start_at,
+        at=entry.signal_time,
+        primary_observations=primary_observations,
+    )
+    if len(pool) < min_pool:
+        return True, len(pool), True
+    neighbors = rank_neighbors(entry.features_at_entry, pool, SIX_FEATURES)[:k]
+    second_waves = sum(1 for _, cand in neighbors if cand.outcome_7d.new_high_10)
+    return second_waves < skip_threshold, len(pool), False
+
+
+def draw_random_peers(
+    trade_symbol: str,
+    fill_minute: datetime,
+    available_symbols: Sequence[str],
+    *,
+    count: int = RANDOM_SHORT_PEERS,
+    seed: int = SEED,
+) -> list[str]:
+    """Deterministically sample up to `count` other symbols for a fill_minute."""
+    others = sorted({sym for sym in available_symbols if sym != trade_symbol})
+    if not others:
+        return []
+    key = f"{seed}:{fill_minute.astimezone(timezone.utc).isoformat()}:{trade_symbol}"
+    rng = Random(key)
+    if len(others) <= count:
+        rng.shuffle(others)
+        return others
+    return rng.sample(others, count)
+
+
+def evaluate_pass_rule(
+    *,
+    mean_ret: float | None,
+    ci_low: float | None,
+    baseline_random: float | None,
+    baseline_f0: float | None,
+    is_filtered: bool,
+) -> bool:
+    """Holdout pass rule: mean > 0, CI lower bound > 0, beats both baselines."""
+    if mean_ret is None or ci_low is None or baseline_random is None:
+        return False
+    if not (mean_ret > 0.0 and ci_low > 0.0 and mean_ret > baseline_random):
+        return False
+    if is_filtered:
+        return baseline_f0 is not None and mean_ret > baseline_f0
+    return True
+
+
+def summarize_part_c(
+    trades: Sequence[TradeRecord],
+    *,
+    filtered_out_counts: Mapping[tuple[str, str, str], int] | None = None,
+    n_resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = SEED,
+) -> list[VariantSummary]:
+    """Build the complete 12-variant grid summary for explore and holdout splits."""
+    filtered_out_counts = filtered_out_counts or {}
+    grouped: dict[tuple[str, str, str, str], list[TradeRecord]] = {}
+    for trade in trades:
+        key = (trade.entry_kind, trade.exit_kind, trade.filter_kind, trade.split)
+        grouped.setdefault(key, []).append(trade)
+
+    f0_means: dict[tuple[str, str, str], float | None] = {}
+    for entry_kind in ENTRY_KINDS:
+        for exit_kind in EXIT_KINDS:
+            for split_name in SPLITS:
+                f0_trades = grouped.get(
+                    (entry_kind, exit_kind, "F0_none", split_name), []
+                )
+                f0_means[(entry_kind, exit_kind, split_name)] = (
+                    float(sum(t.net_return for t in f0_trades) / len(f0_trades))
+                    if f0_trades
+                    else None
+                )
+
+    summaries: list[VariantSummary] = []
+    for entry_kind in ENTRY_KINDS:
+        for exit_kind in EXIT_KINDS:
+            for filter_kind in FILTER_KINDS:
+                for split_name in SPLITS:
+                    subset = grouped.get(
+                        (entry_kind, exit_kind, filter_kind, split_name), []
+                    )
+                    n = len(subset)
+                    if n > 0:
+                        rets = [t.net_return for t in subset]
+                        mean_ret = float(sum(rets) / n)
+                        med_ret = float(median(rets))
+                        win_rate = float(sum(1 for r in rets if r > 0) / n)
+                        ci = bootstrap_mean_ci(rets, n_resamples=n_resamples, seed=seed)
+                        ci_low, ci_high = ci if ci else (None, None)
+                        share_sl = sum(t.exit_reason == "sl" for t in subset) / n
+                        share_tp = sum(t.exit_reason == "tp" for t in subset) / n
+                        share_time = sum(t.exit_reason == "time" for t in subset) / n
+                        rand_vals = [
+                            t.random_baseline_return
+                            for t in subset
+                            if t.random_baseline_return is not None
+                        ]
+                        rand_mean = (
+                            float(sum(rand_vals) / len(rand_vals))
+                            if rand_vals
+                            else None
+                        )
+                    else:
+                        mean_ret = med_ret = win_rate = None
+                        ci_low = ci_high = None
+                        share_sl = share_tp = share_time = None
+                        rand_mean = None
+
+                    f0_mean = f0_means[(entry_kind, exit_kind, split_name)]
+                    small_pool_n = sum(1 for t in subset if t.small_pool)
+                    filtered_n = filtered_out_counts.get(
+                        (entry_kind, exit_kind, split_name), 0
+                    )
+                    is_filtered = filter_kind == "F1_library"
+                    if split_name == "holdout":
+                        passed = evaluate_pass_rule(
+                            mean_ret=mean_ret,
+                            ci_low=ci_low,
+                            baseline_random=rand_mean,
+                            baseline_f0=f0_mean,
+                            is_filtered=is_filtered,
+                        )
+                        verdict = "PASS" if passed else "no edge shown"
+                    else:
+                        passed = False
+                        verdict = "explore only"
+
+                    summaries.append(
+                        VariantSummary(
+                            entry_kind=entry_kind,
+                            exit_kind=exit_kind,
+                            filter_kind=filter_kind,
+                            split=split_name,
+                            n=n,
+                            mean=mean_ret,
+                            median=med_ret,
+                            win_rate=win_rate,
+                            ci_low=ci_low,
+                            ci_high=ci_high,
+                            share_sl=share_sl,
+                            share_tp=share_tp,
+                            share_time=share_time,
+                            baseline_f0_mean=f0_mean,
+                            baseline_random_mean=rand_mean,
+                            small_pool_trades=small_pool_n,
+                            filtered_out=filtered_n if is_filtered else 0,
+                            passed=passed,
+                            verdict=verdict,
+                        )
+                    )
+    return summaries
+
+
+def build_part_c_grid(
+    entries_by_cycle: Sequence[Mapping[str, EntrySignal]],
+    minute_bars_by_symbol: Mapping[str, Sequence[Mapping[str, Any]]],
+    hourly_bars_by_symbol: Mapping[str, Sequence[Mapping[str, Any]]],
+    primary_observations: Sequence[AnchorObservation],
+    *,
+    data_end: datetime | None = None,
+    split_at: datetime = HOLDOUT_SPLIT,
+    min_pool: int = POOL_MIN_SIZE,
+    peer_count: int = RANDOM_SHORT_PEERS,
+    n_resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = SEED,
+    gap_start: datetime = GAP_START,
+    gap_end: datetime = GAP_END,
+) -> dict[str, Any]:
+    """Run all 12 Part C variants in memory on caller-supplied symbol series."""
+    all_symbols = sorted(minute_bars_by_symbol)
+    symbol_minutes_index: dict[str, set[datetime]] = {
+        sym: {row["time"] for row in rows if positive(row.get("price_close"))}
+        for sym, rows in minute_bars_by_symbol.items()
+    }
+    sim_cache: dict[tuple[str, datetime, str], tuple[dict[str, Any] | None, str]] = {}
+
+    def sim_symbol(symbol: str, fill_minute: datetime, exit_kind: str):
+        key = (symbol, fill_minute, exit_kind)
+        if key not in sim_cache:
+            sim_cache[key] = simulate_short_exit(
+                fill_minute=fill_minute,
+                exit_kind=exit_kind,
+                minute_bars=minute_bars_by_symbol.get(symbol, ()),
+                hourly_bars=hourly_bars_by_symbol.get(symbol, ()),
+                data_end=data_end,
+                gap_start=gap_start,
+                gap_end=gap_end,
+            )
+        return sim_cache[key]
+
+    trades: list[TradeRecord] = []
+    filtered_out: Counter = Counter()
+    skips: Counter = Counter()
+
+    for cycle_entries in entries_by_cycle:
+        for entry_kind in ENTRY_KINDS:
+            entry = cycle_entries.get(entry_kind)
+            if entry is None:
+                continue
+            split_name = split_label(entry.fill_minute, split_at=split_at)
+            take_f1, pool_size, small_pool = apply_f1_library_filter(
+                entry,
+                primary_observations,
+                min_pool=min_pool,
+            )
+            for exit_kind in EXIT_KINDS:
+                sim, status = sim_symbol(entry.symbol, entry.fill_minute, exit_kind)
+                if sim is None:
+                    skips[f"{entry_kind}_{exit_kind}_{status}"] += 1
+                    continue
+                eligible_peers = [
+                    sym
+                    for sym in all_symbols
+                    if sym != entry.symbol
+                    and entry.fill_minute in symbol_minutes_index[sym]
+                ]
+                peers = draw_random_peers(
+                    entry.symbol,
+                    entry.fill_minute,
+                    eligible_peers,
+                    count=peer_count,
+                    seed=seed,
+                )
+                peer_rets = []
+                for peer in peers:
+                    peer_sim, _ = sim_symbol(peer, entry.fill_minute, exit_kind)
+                    if peer_sim is not None:
+                        peer_rets.append(peer_sim["net_return"])
+                rand_ret = float(sum(peer_rets) / len(peer_rets)) if peer_rets else None
+
+                for filter_kind in FILTER_KINDS:
+                    if filter_kind == "F1_library" and not take_f1:
+                        filtered_out[(entry_kind, exit_kind, split_name)] += 1
+                        continue
+                    is_small_pool = small_pool if filter_kind == "F1_library" else False
+                    trades.append(
+                        TradeRecord(
+                            cycle_id=entry.cycle_id,
+                            symbol=entry.symbol,
+                            entry_kind=entry_kind,
+                            exit_kind=exit_kind,
+                            filter_kind=filter_kind,
+                            split=split_name,
+                            signal_time=entry.signal_time,
+                            fill_minute=entry.fill_minute,
+                            entry_price=sim["entry_price"],
+                            exit_time=sim["exit_time"],
+                            exit_price=sim["exit_price"],
+                            exit_reason=sim["exit_reason"],
+                            gross_return=sim["gross_return"],
+                            cost=sim["cost"],
+                            funding=sim["funding"],
+                            net_return=sim["net_return"],
+                            pool_size=pool_size,
+                            small_pool=is_small_pool,
+                            random_baseline_return=rand_ret,
+                        )
+                    )
+
+    summaries = summarize_part_c(
+        trades,
+        filtered_out_counts=filtered_out,
+        n_resamples=n_resamples,
+        seed=seed,
+    )
+    return {
+        "trades": trades,
+        "summaries": summaries,
+        "skips": skips,
+        "filtered_out": filtered_out,
+    }
+
+
+def _fmt_pct(value: float | None, *, signed: bool = False) -> str:
+    if value is None or not finite(value):
+        return "—"
+    prefix = "+" if signed and value > 0 else ""
+    return f"{prefix}{value * 100:.2f}%"
+
+
+def _fmt_num(value: float | None, digits: int = 4) -> str:
+    if value is None or not finite(value):
+        return "—"
+    return f"{value:.{digits}f}"
+
+
+def _fmt_ci(lo: float | None, hi: float | None, *, pct: bool = True) -> str:
+    if lo is None or hi is None:
+        return "—"
+    if pct:
+        return f"[{_fmt_pct(lo, signed=True)}, {_fmt_pct(hi, signed=True)}]"
+    return f"[{lo:+.4f}, {hi:+.4f}]"
+
+
+def render_report(
+    *,
+    part_a: Mapping[str, Any],
+    part_b: Mapping[str, Any],
+    part_c_summaries: Sequence[VariantSummary],
+    part_c_skips: Mapping[str, int],
+    total_cycles: int,
+    symbol_count: int,
+    data_start: datetime = DATA_START,
+    data_end: datetime | None = None,
+) -> str:
+    """Render the pre-registered Markdown research report."""
+    holdout_variants = [v for v in part_c_summaries if v.split == "holdout"]
+    passing = [v for v in holdout_variants if v.passed]
+    end_str = data_end.isoformat() if data_end is not None else "latest available"
+    holdout_days = (
+        f"~{(data_end - HOLDOUT_SPLIT).total_seconds() / 86400:.1f}"
+        if data_end is not None and data_end > HOLDOUT_SPLIT
+        else "~16"
+    )
+
+    lines: list[str] = [
+        "# Cycle Trade Research Report (Pre-Registered)",
+        "",
+        "## Overview & Caveats",
+        "",
+        f"- **Cycles analyzed**: {total_cycles} up-cycles across {symbol_count} "
+        "symbols (`status IN ('complete','open')`).",
+        f"- **Data window**: {data_start.isoformat()} to {end_str}.",
+        f"- **Known data gap**: {GAP_START.isoformat()} → {GAP_END.isoformat()} "
+        "(~1.7 days). Any window touching this gap is skipped and counted.",
+        f"- **Explore / Holdout split**: explore < {HOLDOUT_SPLIT.isoformat()}; "
+        f"holdout >= {HOLDOUT_SPLIT.isoformat()} (about 16-day holdout, "
+        f"observed {holdout_days} days).",
+        "- **Market regime caveat**: The holdout window covers roughly 16 days "
+        "and includes the sharp **2026-12-04/05 market drop**, so holdout short "
+        "returns may reflect a single risk-off episode rather than persistent edge.",
+        "- **Costs & funding**: 0.30% round-trip cost plus real `funding_rate` "
+        "summed at 00:00 / 08:00 / 16:00 UTC settlements while held (8 h "
+        "settlement approximation; shorts receive positive funding).",
+        "- **Pre-registered parameters**: primary anchor = 3 full closed hours "
+        "without new high; secondary anchor = −8% from running high; bracket = "
+        "SL +5% / TP −10% / 48 h (stop wins on same-bar tie); pool cutoff = "
+        "primary anchor + 7 d <= t (min pool 20); bootstrap = 2000 resamples, "
+        f"seed {SEED}.",
+        "",
+        "## Holdout Verdict",
+        "",
+    ]
+
+    if passing:
+        lines.append(
+            f"**{len(passing)} / {len(holdout_variants)} holdout variants passed** "
+            "all pre-registered criteria (mean > 0, 95% CI lower bound > 0, "
+            "and beats both baselines):"
+        )
+        for v in passing:
+            lines.append(
+                f"- `{v.entry_kind} / {v.exit_kind} / {v.filter_kind}`: "
+                f"n={v.n}, mean={_fmt_pct(v.mean, signed=True)}, "
+                f"CI={_fmt_ci(v.ci_low, v.ci_high)}, "
+                f"random={_fmt_pct(v.baseline_random_mean, signed=True)}"
+            )
+    else:
+        lines.append(
+            "**no edge shown** — zero of the 12 holdout variants satisfied "
+            "mean > 0, bootstrap 95% CI lower bound > 0, and beating both baselines."
+        )
+
+    lines.extend(["", "## Part A — Library Stats (Causal Anchors)", ""])
+    lines.append("### Anchor Coverage & Skip Counts")
+    lines.append("")
+    lines.append(
+        "| Anchor | Total | Reached | Never Reached | Anchor Gap Skip | "
+        "72h n | 72h Gap | 72h Censored | 7d n | 7d Gap | 7d Censored |"
+    )
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for kind in ("primary", "secondary"):
+        c = part_a["counts"][kind]
+        lines.append(
+            f"| {kind} | {c['total']} | {c['reached']} | {c['never_reached']} | "
+            f"{c['anchor_gap_skipped']} | {c['n_72h']} | {c['gap_skipped_72h']} | "
+            f"{c['censored_72h']} | {c['n_7d']} | {c['gap_skipped_7d']} | "
+            f"{c['censored_7d']} |"
+        )
+
+    for kind in ("primary", "secondary"):
+        for horizon in HORIZONS_HOURS:
+            label = "72 h" if horizon == 72 else "7 d"
+            lines.extend(["", f"### {kind.title()} Anchor — {label} Outcomes", ""])
+            lines.append(
+                "| Split | Type | n | Max Further Rise med (p25 / p75) | "
+                "new_high_10 | Max Fall med (p25 / p75) | "
+                "End Return med (p25 / p75) | Short Funding med (p25 / p75) |"
+            )
+            lines.append("|---|---|---:|---|---:|---|---|---|")
+            for row in part_a["rows"]:
+                if row["anchor_kind"] != kind or row["horizon_hours"] != horizon:
+                    continue
+                mfr = (
+                    f"{_fmt_pct(row['max_further_rise_median'], signed=True)} "
+                    f"({_fmt_pct(row['max_further_rise_p25'], signed=True)} / "
+                    f"{_fmt_pct(row['max_further_rise_p75'], signed=True)})"
+                )
+                mf = (
+                    f"{_fmt_pct(row['max_fall_median'], signed=True)} "
+                    f"({_fmt_pct(row['max_fall_p25'], signed=True)} / "
+                    f"{_fmt_pct(row['max_fall_p75'], signed=True)})"
+                )
+                er = (
+                    f"{_fmt_pct(row['end_return_median'], signed=True)} "
+                    f"({_fmt_pct(row['end_return_p25'], signed=True)} / "
+                    f"{_fmt_pct(row['end_return_p75'], signed=True)})"
+                )
+                sf = (
+                    f"{_fmt_pct(row['short_funding_median'], signed=True)} "
+                    f"({_fmt_pct(row['short_funding_p25'], signed=True)} / "
+                    f"{_fmt_pct(row['short_funding_p75'], signed=True)})"
+                )
+                lines.append(
+                    f"| {row['split']} | {row['cycle_type']} | {row['n']} | "
+                    f"{mfr} | {_fmt_pct(row['new_high_10_rate'])} | {mf} | "
+                    f"{er} | {sf} |"
+                )
+
+    lines.extend(
+        [
+            "",
+            "## Part B — Matcher Check (7 d Max Fall & new_high_10)",
+            "",
+            "- Eligible primary-anchor cycles with 7 d outcome: "
+            f"{part_b['total_eligible']}",
+            f"- Skipped due to pool < {POOL_MIN_SIZE}: "
+            f"{part_b['skipped_small_pool']}",
+            f"- Skipped due to missing rise_pct: {part_b['skipped_no_rise']}",
+            "- Negative diff = model has lower error than rise-bucket baseline.",
+            "",
+        ]
+    )
+    for split_name in ("explore", "holdout", "all"):
+        lines.extend([f"### Matcher Metrics — {split_name}", ""])
+        lines.append(
+            "| Model | n | MAE | Base MAE | MAE Diff (95% CI) | "
+            "Brier | Base Brier | Brier Diff (95% CI) |"
+        )
+        lines.append("|---|---:|---:|---:|---|---:|---:|---|")
+        for row in part_b["metrics"]:
+            if row.split != split_name:
+                continue
+            mae_d = (
+                f"{_fmt_num(row.mae_diff)} "
+                f"{_fmt_ci(row.mae_diff_ci_low, row.mae_diff_ci_high, pct=False)}"
+            )
+            bs_d = (
+                f"{_fmt_num(row.brier_diff)} "
+                f"{_fmt_ci(row.brier_diff_ci_low, row.brier_diff_ci_high, pct=False)}"
+            )
+            lines.append(
+                f"| {row.model} | {row.n} | {_fmt_num(row.mae)} | "
+                f"{_fmt_num(row.baseline_mae)} | {mae_d} | {_fmt_num(row.brier)} | "
+                f"{_fmt_num(row.baseline_brier)} | {bs_d} |"
+            )
+        lines.append("")
+
+    lines.extend(["## Part C — Short Trade Replay (12 Variants)", ""])
+    if part_c_skips:
+        skip_str = ", ".join(
+            f"{k}={v}" for k, v in sorted(part_c_skips.items()) if v > 0
+        )
+        lines.append(f"- Skipped entries / exits: {skip_str or 'none'}")
+    else:
+        lines.append("- Skipped entries / exits: none")
+    lines.append("")
+
+    for split_name in SPLITS:
+        lines.extend([f"### Short Replay — {split_name.title()}", ""])
+        lines.append(
+            "| Entry | Exit | Filter | n | Mean | Median | Win Rate | "
+            "95% CI (Mean) | SL / TP / Time | F0 Base | Rand Base | "
+            "Pool<20 | F1 Skip | Verdict |"
+        )
+        lines.append(
+            "|---|---|---|---:|---:|---:|---:|---|---|---:|---:|---:|---:|---|"
+        )
+        for v in part_c_summaries:
+            if v.split != split_name:
+                continue
+            exits = (
+                f"{_fmt_pct(v.share_sl)} / {_fmt_pct(v.share_tp)} / "
+                f"{_fmt_pct(v.share_time)}"
+                if v.n > 0
+                else "—"
+            )
+            f0_col = (
+                "self"
+                if v.filter_kind == "F0_none"
+                else _fmt_pct(v.baseline_f0_mean, signed=True)
+            )
+            lines.append(
+                f"| {v.entry_kind} | {v.exit_kind} | {v.filter_kind} | {v.n} | "
+                f"{_fmt_pct(v.mean, signed=True)} | "
+                f"{_fmt_pct(v.median, signed=True)} | "
+                f"{_fmt_pct(v.win_rate)} | {_fmt_ci(v.ci_low, v.ci_high)} | "
+                f"{exits} | {f0_col} | "
+                f"{_fmt_pct(v.baseline_random_mean, signed=True)} | "
+                f"{v.small_pool_trades} | {v.filtered_out} | {v.verdict} |"
+            )
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
