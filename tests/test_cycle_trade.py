@@ -1510,9 +1510,7 @@ async def test_lru_cache_cap_eviction_and_cache_size_invariance(tmp_path, capsys
         return [
             _minute_bar(fill_at, 100.0, symbol=sym, high=100.0, low=100.0),
             *(
-                _minute_bar(
-                    fill_at + k * MINUTE, 95.0, symbol=sym, high=96.0, low=94.0
-                )
+                _minute_bar(fill_at + k * MINUTE, 95.0, symbol=sym, high=96.0, low=94.0)
                 for k in range(1, 5)
             ),
             _minute_bar(fill_at + 5 * MINUTE, 84.0, symbol=sym, high=86.0, low=80.0),
@@ -1537,6 +1535,7 @@ async def test_lru_cache_cap_eviction_and_cache_size_invariance(tmp_path, capsys
             _hourly_bar(t0 + 5 * HOUR, 180.0, high=180.0),
         ],
     }
+
     def _pair_minutes(sym: str) -> list[dict]:
         return _exit_minutes(sym, fill_bbb) + _exit_minutes(sym, fill_aaa)
 
