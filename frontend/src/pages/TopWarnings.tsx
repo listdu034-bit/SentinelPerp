@@ -77,6 +77,61 @@ interface TopWatchResponse {
   };
 }
 
+interface ActiveSqueeze {
+  id: number;
+  symbol: string;
+  cycle_id: number;
+  on_at: string;
+  funding_bps: number;
+  retail_ls: number | null;
+  basis_bps: number | null;
+}
+
+interface RocketSignal {
+  id: number;
+  cycle_id: number;
+  symbol: string;
+  anchor_at: string;
+  fill_at: string | null;
+  price: number | null;
+  rise_pct: number;
+  hours_up: number;
+  funding_bps: number | null;
+  retail_ls: number | null;
+  oi_change_pct: number | null;
+  blocked: boolean;
+  status: 'pending' | 'filled' | 'no_fill' | 'scored' | 'censored';
+  x1_ret: number | null;
+  x1_exit_at: string | null;
+  x1_reason: 'sl' | 'time' | null;
+  x1_censored: boolean;
+  x2_ret: number | null;
+  x2_censored: boolean;
+  max_up_72h: number | null;
+  max_down_72h: number | null;
+  rand_x1_ret: number | null;
+  rand_x2_ret: number | null;
+  rand_forced: number | null;
+  scored_at: string | null;
+}
+
+interface RocketTally {
+  n: number;
+  scored: number;
+  mean_x1: number | null;
+  mean_x2: number | null;
+  mean_rand_x1: number | null;
+  mean_rand_x2: number | null;
+  win_share_x1: number | null;
+}
+
+interface CycleWatchResponse {
+  active_squeeze: ActiveSqueeze[];
+  rockets: RocketSignal[];
+  tally: RocketTally;
+  blocked_tally: RocketTally;
+}
+
 const statusText = {
   waiting: '等待计算',
   running: '计算中',
@@ -174,6 +229,78 @@ function TopWatch({ phone }: { phone: boolean }) {
   </section>;
 }
 
+function bpsPct(value: number | null) {
+  return value == null ? '—' : `${(value / 100).toFixed(3)}%`;
+}
+
+function sharePct(value: number | null) {
+  return value == null ? '—' : `${(value * 100).toFixed(0)}%`;
+}
+
+function rocketStatusLabel(row: RocketSignal) {
+  const base = row.status === 'pending' ? '等待成交'
+    : row.status === 'filled' ? '持有中'
+    : row.status === 'no_fill' ? '未成交'
+    : row.status === 'censored' ? '数据不足'
+    : '已结算';
+  if (!row.blocked) return base;
+  return <><span className="sg-tag sg-tag-warning">禁空</span> {base}</>;
+}
+
+function CycleWatch({ phone }: { phone: boolean }) {
+  const query = useQuery({
+    queryKey: ['cycle-watch'],
+    queryFn: async ({ signal }) => (await m2Http.get<CycleWatchResponse>('/opportunity-model/cycle-watch', { signal })).data,
+    refetchInterval: 60_000,
+  });
+  const data = query.data;
+  return <>
+    <section aria-labelledby="squeeze-danger-title">
+      <h2 id="squeeze-danger-title">逼空中 · 禁空</h2>
+      <p className="op-muted">上涨周期中资金费平均低于 −0.05%，空头拥挤，历史上见顶后还会再冲高，不要做空。</p>
+      {query.isPending && <p className="sg-panel op-loading" role="status">读取逼空观察…</p>}
+      {query.isError && <div className="sg-panel op-error" role="alert">
+        <p>逼空观察数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
+      </div>}
+      {data && (data.active_squeeze.length ? <Rows phone={phone} dateHeading="开始时间"
+        headings={['资金费', '散户多空比', '基差']}
+        rows={data.active_squeeze.map(row => ({
+          key: String(row.id), symbol: row.symbol, at: row.on_at,
+          cells: [bpsPct(row.funding_bps), ratio(row.retail_ls), bpsPct(row.basis_bps)],
+        }))} /> : <p className="sg-panel op-empty">当前没有逼空中合约</p>)}
+    </section>
+    <section aria-labelledby="rocket-fade-title">
+      <h2 id="rocket-fade-title">火箭回落（纸面）</h2>
+      <p className="op-muted">只记录不下单，2027-02 前不做结论</p>
+      {query.isPending && <p className="sg-panel op-loading" role="status">读取火箭回落…</p>}
+      {query.isError && <div className="sg-panel op-error" role="alert">
+        <p>火箭回落数据暂时不可用</p><button type="button" className="sg-button" onClick={() => void query.refetch()}>重试</button>
+      </div>}
+      {data && <>
+        <p className="op-muted">
+          近 60 天有效信号 {data.tally.n} 条 · 已结算 {data.tally.scored} 条 · 止损20%/72小时 平均 <Change value={data.tally.mean_x1} />（随机做空 <Change value={data.tally.mean_rand_x1} />），胜率 {sharePct(data.tally.win_share_x1)} · 持有48小时 平均 <Change value={data.tally.mean_x2} />（随机做空 <Change value={data.tally.mean_rand_x2} />）
+          {data.blocked_tally.n > 0 && <> · 禁空拦截 {data.blocked_tally.n} 条（已结算 {data.blocked_tally.scored}，止损20%/72小时 <Change value={data.blocked_tally.mean_x1} /> / 持有48小时 <Change value={data.blocked_tally.mean_x2} />）</>}
+        </p>
+        {data.rockets.length ? <Rows phone={phone} dateHeading="确认时间"
+          headings={['状态', '涨幅', '拉升用时', '资金费', '纸面成交价', '止损20%/72小时', '持有48小时', '随机做空对照']}
+          rows={data.rockets.map(row => ({
+            key: String(row.id), symbol: row.symbol, at: row.anchor_at,
+            cells: [
+              rocketStatusLabel(row),
+              <Change value={row.rise_pct / 100} />,
+              `${row.hours_up.toFixed(0)} 小时`,
+              bpsPct(row.funding_bps),
+              row.price == null ? '—' : price.format(row.price),
+              <Change value={row.x1_ret} missing={row.x1_censored ? '缺数据' : '—'} />,
+              <Change value={row.x2_ret} missing={row.x2_censored ? '缺数据' : '—'} />,
+              <Change value={row.rand_x1_ret} />,
+            ],
+          }))} /> : <p className="sg-panel op-empty">近 60 天没有火箭回落信号</p>}
+      </>}
+    </section>
+  </>;
+}
+
 export default function TopWarnings({ containerRef, phone, onKind }: {
   containerRef: (node: HTMLDivElement | null) => void;
   phone: boolean;
@@ -234,5 +361,6 @@ export default function TopWarnings({ containerRef, phone, onKind }: {
       </section>
     </>}
     <TopWatch phone={phone} />
+    <CycleWatch phone={phone} />
   </div>;
 }

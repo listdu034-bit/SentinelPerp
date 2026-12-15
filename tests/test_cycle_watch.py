@@ -1,0 +1,684 @@
+"""Unit and integration tests for squeeze_danger and rocket_fade paper observers."""
+
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from backend.api.dependencies import get_db, get_redis
+from backend.api.routes.opportunity_model import router
+from backend.opportunities import cycle_watch as cw
+from backend.opportunities.cycle_watch import (
+    DAY,
+    HOUR,
+    MINUTE,
+    compute_anchor_features,
+    find_primary_anchor,
+    in_live_insert_window,
+    is_squeeze_danger,
+    latest_published_hour,
+    qualifies_rocket,
+    resolve_fill,
+    score_path,
+    score_peers,
+    select_random_peers,
+)
+from backend.opportunities.cycle_watch_read import read_cycle_watch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+T0 = datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc)
+
+
+def _hbar(
+    origin,
+    offset,
+    high,
+    close,
+    *,
+    oi_usd=10000.0,
+    funding_avg=0.0001,
+    funding_minutes=60,
+    account_ls_last=1.1,
+    basis_avg=2.0,
+):
+    return {
+        "hour": origin + offset * HOUR,
+        "high": high,
+        "close": close,
+        "oi_usd": oi_usd,
+        "funding_avg": funding_avg,
+        "funding_minutes": funding_minutes,
+        "account_ls_last": account_ls_last,
+        "basis_avg": basis_avg,
+    }
+
+
+def _mbar(stamp, close, *, high=None, low=None, funding_rate=0.0):
+    return {
+        "time": stamp,
+        "price_close": close,
+        "price_high": close if high is None else high,
+        "price_low": close if low is None else low,
+        "funding_rate": funding_rate,
+    }
+
+
+def test_anchor_finder_parity_fast_slow_and_no_pause():
+    # Fast rocket: start=0, trigger=1, high at hour 1, 3 closed hours later at hour 4
+    # (bar close T = 5h).
+    fast = [
+        _hbar(T0, 0, 100, 100),
+        _hbar(T0, 1, 160, 150),
+        _hbar(T0, 2, 155, 145),
+        _hbar(T0, 3, 150, 140),
+        _hbar(T0, 4, 145, 138),
+    ]
+    anchor = find_primary_anchor(fast, T0, T0 + HOUR)
+    assert anchor is not None
+    assert anchor.time == T0 + 5 * HOUR
+    assert anchor.price == 138
+    assert anchor.running_high == 160
+    assert anchor.high_hour == T0 + HOUR
+
+    # Respects max_close: truncating before T=5h yields None.
+    assert find_primary_anchor(fast, T0, T0 + HOUR, max_close=T0 + 4 * HOUR) is None
+
+    # Slow grind: keeps making new highs until hour 6, pauses at hour 9 (close 10h).
+    slow = [
+        _hbar(T0, 0, 100, 100),
+        _hbar(T0, 1, 125, 125),
+        _hbar(T0, 3, 140, 138),
+        _hbar(T0, 6, 170, 165),
+        _hbar(T0, 7, 160, 155),
+        _hbar(T0, 8, 158, 152),
+        _hbar(T0, 9, 155, 150),
+    ]
+    slow_anchor = find_primary_anchor(slow, T0, T0 + HOUR)
+    assert slow_anchor is not None
+    assert slow_anchor.time == T0 + 10 * HOUR
+    assert slow_anchor.high_hour == T0 + 6 * HOUR
+    assert slow_anchor.running_high == 170
+
+    # No pause yet: only 2 hours since high.
+    no_pause = fast[:-1]
+    assert find_primary_anchor(no_pause, T0, T0 + HOUR) is None
+
+
+def test_publication_timing_and_live_insert_window():
+    # Bar h=09:00 is published only when 09:00 + 1h + 13m = 10:13 <= now.
+    assert latest_published_hour(T0 + 10 * HOUR + 12 * MINUTE) == T0 + 8 * HOUR
+    assert latest_published_hour(T0 + 10 * HOUR + 13 * MINUTE) == T0 + 9 * HOUR
+
+    anchor_at = T0 + 10 * HOUR
+    assert not in_live_insert_window(anchor_at, anchor_at + 15 * MINUTE)
+    assert in_live_insert_window(anchor_at, anchor_at + 16 * MINUTE)
+    assert in_live_insert_window(anchor_at, anchor_at + 30 * MINUTE)
+    assert not in_live_insert_window(anchor_at, anchor_at + 31 * MINUTE)
+
+
+def test_qualify_and_blocked_logic():
+    # base30 NULL never qualifies.
+    assert not qualifies_rocket(None, 200, 1, 80)
+    # Below 1.3 * base30 fails even with fast hours_up and huge rise_pct.
+    assert not qualifies_rocket(100, 129.9, 1, 80)
+    # Rocket speed (<= 3h) qualifies even with rise_pct < 50.
+    assert qualifies_rocket(100, 130, 3, 30)
+    # Large amplitude (>= 50%) qualifies even with hours_up > 3.
+    assert qualifies_rocket(100, 150, 12, 50)
+    # Slow and small rise fails.
+    assert not qualifies_rocket(100, 135, 4, 49.9)
+
+    assert is_squeeze_danger(-5.01)
+    assert not is_squeeze_danger(-5.0)
+    assert not is_squeeze_danger(None)
+
+
+def test_anchor_features_coin_oi_and_weighted_funding():
+    bars = [
+        _hbar(
+            T0,
+            0,
+            100,
+            100,
+            oi_usd=10000,
+            funding_avg=-0.001,
+            funding_minutes=60,
+            account_ls_last=1.2,
+            basis_avg=-10.0,
+        ),
+        _hbar(
+            T0,
+            1,
+            150,
+            150,
+            oi_usd=18000,
+            funding_avg=0.0002,
+            funding_minutes=30,
+            account_ls_last=0.75,
+            basis_avg=-14.5,
+        ),
+        _hbar(
+            T0,
+            4,
+            140,
+            140,
+            oi_usd=16800,
+            funding_avg=-0.0005,
+            funding_minutes=30,
+            account_ls_last=0.82,
+            basis_avg=-12.0,
+        ),
+    ]
+    anchor = find_primary_anchor(bars, T0, T0 + HOUR)
+    assert anchor is not None
+    feats = compute_anchor_features(bars, T0, 100.0, anchor, 100.0)
+    assert feats["rise_pct"] == pytest.approx(50.0)
+    assert feats["hours_up"] == pytest.approx(1.0)
+    # Coin OI: start = 10000/100 = 100, end = 16800/140 = 120 -> +20% (not +68% USD).
+    assert feats["oi_change_pct"] == pytest.approx(20.0)
+    # Weighted funding bps: (-10*60 + 2*30 + -5*30) / 120 = -690 / 120 = -5.75 bps.
+    assert feats["funding_bps"] == pytest.approx(-5.75)
+    assert feats["retail_ls"] == pytest.approx(0.82)
+    assert feats["basis_bps"] == pytest.approx(-12.0)
+
+
+def test_fill_rules_exact_pending_fallback_and_no_fill():
+    anchor = T0 + 10 * HOUR
+    bar17 = _mbar(anchor + 17 * MINUTE, 100.0)
+    bar20 = _mbar(anchor + 20 * MINUTE, 98.5)
+
+    # Exact bar T+17m fills immediately with fill_at = T+18m.
+    assert resolve_fill(anchor, anchor + 18 * MINUTE, [bar17, bar20]) == (
+        "filled",
+        anchor + 17 * MINUTE,
+        anchor + 18 * MINUTE,
+        100.0,
+    )
+    # Missing T+17m before T+30m stays pending even if T+20m exists.
+    assert resolve_fill(anchor, anchor + 25 * MINUTE, [bar20]) == (
+        "pending",
+        None,
+        None,
+        None,
+    )
+    # At T+30m falls back to first valid bar in [T+17m, T+30m].
+    assert resolve_fill(anchor, anchor + 30 * MINUTE, [bar20]) == (
+        "filled",
+        anchor + 20 * MINUTE,
+        anchor + 21 * MINUTE,
+        98.5,
+    )
+    # No valid bar by T+30m -> no_fill.
+    assert resolve_fill(anchor, anchor + 30 * MINUTE, []) == (
+        "no_fill",
+        None,
+        None,
+        None,
+    )
+
+
+def test_score_path_fill_bar_excluded_sl_funding_floor_and_coverage():
+    fill_bar = T0 + 7 * HOUR + 17 * MINUTE  # fill_at = 07:18 UTC
+    # 1) High spike on fill bar must NOT trigger SL; clean 72h time exit + funding.
+    rows = [_mbar(fill_bar, 100.0, high=150.0, low=95.0, funding_rate=0.001)]
+    for i in range(1, 72 * 60 + 1):
+        stamp = fill_bar + i * MINUTE
+        # Set funding rate at 07:57 (within [08:00-5m, 08:00]); leave later settles None
+        # except 16:00 exact.
+        if stamp == T0 + 7 * HOUR + 57 * MINUTE:
+            rate = 0.002
+        elif stamp == T0 + 16 * HOUR:
+            rate = -0.001
+        else:
+            rate = None
+        close = 90.0 if i <= 48 * 60 else 80.0
+        rows.append(_mbar(stamp, close, high=110.0, low=75.0, funding_rate=rate))
+
+    outcome = score_path(100.0, fill_bar, rows)
+    assert outcome["status"] == "scored"
+    assert outcome["x1_reason"] == "time"
+    assert not outcome["x1_censored"] and not outcome["x2_censored"]
+    # 9 settlements in 72h; 2 present (0.002, -0.001), 7 missing.
+    assert outcome["x1_funding"] == pytest.approx(0.001)
+    assert outcome["x1_funding_missing"] == 7
+    assert outcome["x1_ret"] == pytest.approx(0.20 - 0.003 + 0.001)
+    # 6 settlements in 48h; 2 present, 4 missing.
+    assert outcome["x2_funding"] == pytest.approx(0.001)
+    assert outcome["x2_funding_missing"] == 4
+    assert outcome["x2_ret"] == pytest.approx(0.10 - 0.003 + 0.001)
+    assert outcome["max_up_72h"] == pytest.approx(0.10)
+    assert outcome["max_down_72h"] == pytest.approx(-0.25)
+
+    # 2) SL hit at minute 120 with a huge data gap after hour 5:
+    # x1 stays SCORED because (fill_bar, stop_bar] has 100% coverage; x2 is censored!
+    sl_rows = [_mbar(fill_bar, 100.0)]
+    for i in range(1, 121):
+        sl_rows.append(
+            _mbar(
+                fill_bar + i * MINUTE,
+                115.0 if i < 120 else 121.0,
+                high=115.0 if i < 120 else 125.0,
+                low=99.0,
+                funding_rate=0.001,
+            )
+        )
+    sl_outcome = score_path(100.0, fill_bar, sl_rows)
+    assert sl_outcome["status"] == "scored"
+    assert sl_outcome["x1_reason"] == "sl"
+    assert not sl_outcome["x1_censored"]
+    assert sl_outcome["x1_exit_at"] == fill_bar + 121 * MINUTE
+    # 08:00 UTC is inside (07:18, 09:18] with rate 0.001.
+    assert sl_outcome["x1_ret"] == pytest.approx(-0.20 - 0.003 + 0.001)
+    assert sl_outcome["x2_censored"] is True
+    assert sl_outcome["x2_ret"] is None
+
+    # 3) Both exits censored -> status == "censored".
+    sparse = [_mbar(fill_bar, 100.0), _mbar(fill_bar + MINUTE, 101.0)]
+    censored = score_path(100.0, fill_bar, sparse)
+    assert censored["status"] == "censored"
+    assert censored["x1_censored"] and censored["x2_censored"]
+    assert censored["x1_ret"] is None and censored["x2_ret"] is None
+
+    # 4) x2 floor at -0.95 when coin triples by 48h.
+    floor_rows = [_mbar(fill_bar, 100.0)]
+    for i in range(1, 48 * 60 + 1):
+        floor_rows.append(_mbar(fill_bar + i * MINUTE, 300.0, high=310.0, low=100.0))
+    floored = score_path(100.0, fill_bar, floor_rows)
+    assert floored["x2_ret"] == pytest.approx(-0.95)
+
+
+def test_random_peers_deterministic_and_peer_scoring():
+    universe = [
+        "BTC-USDT-SWAP",
+        "ETH-USDT-SWAP",
+        "SIG-USDT-SWAP",
+        *[f"ALT{i:02d}-USDT-SWAP" for i in range(15)],
+    ]
+    a = select_random_peers(42, "SIG-USDT-SWAP", universe)
+    b = select_random_peers(42, "SIG-USDT-SWAP", list(reversed(universe)))
+    assert a == b and len(a) == 10
+    assert "BTC-USDT-SWAP" not in a and "ETH-USDT-SWAP" not in a
+    assert "SIG-USDT-SWAP" not in a
+
+    fill_bar = T0 + 17 * MINUTE
+    # Peer 1: full data, triples -> x1 SL (-0.203), x2 floored (-0.95).
+    p1 = [_mbar(fill_bar, 100.0)] + [
+        _mbar(fill_bar + i * MINUTE, 300.0, high=300.0, low=100.0)
+        for i in range(1, 72 * 60 + 1)
+    ]
+    # Peer 2: missing data after minute 5 -> forced close at last available (90.0).
+    p2 = [_mbar(fill_bar, 100.0), _mbar(fill_bar + 5 * MINUTE, 90.0)]
+    rand_x1, rand_x2, rand_forced = score_peers(
+        ["P1-USDT-SWAP", "P2-USDT-SWAP"],
+        fill_bar,
+        {"P1-USDT-SWAP": p1, "P2-USDT-SWAP": p2},
+    )
+    assert rand_forced == 1
+    assert rand_x1 == pytest.approx((-0.203 + (0.10 - 0.003)) / 2)
+    assert rand_x2 == pytest.approx((-0.95 + (0.10 - 0.003)) / 2)
+
+
+@pytest.fixture
+async def db():
+    dsn = os.getenv("TEST_M2_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Requires dedicated M2 test database")
+    conn = await asyncpg.connect(dsn)
+    schema = "cycle_watch_" + uuid4().hex
+    try:
+        await conn.execute(f"CREATE SCHEMA {schema}")
+        await conn.execute(f"SET search_path TO {schema}")
+        for table in ("market_features_1m", "feature_hourly"):
+            await conn.execute(
+                f"CREATE TABLE {table} (LIKE public.{table} "
+                "INCLUDING DEFAULTS INCLUDING INDEXES)"
+            )
+        await conn.execute((SCRIPTS / "migrate_cycle_library.sql").read_text())
+        await conn.execute((SCRIPTS / "migrate_complete_cycles.sql").read_text())
+        for _ in range(2):
+            await conn.execute((SCRIPTS / "migrate_cycle_watch.sql").read_text())
+        yield conn
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await conn.close()
+
+
+async def _insert_hourly(db, symbol, rows):
+    await db.executemany(
+        """INSERT INTO feature_hourly
+           (symbol, hour, high, low, close, oi_usd, funding_avg, funding_minutes,
+            account_ls_last, basis_avg, long_liq_usd, short_liq_usd,
+            minutes, final_minutes, trade_minutes, oi_minutes, basis_minutes,
+            obi_minutes)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,0,60,60,0,60,60,0)""",
+        [
+            (
+                symbol,
+                r["hour"],
+                r["high"],
+                r["close"],
+                r["close"],
+                r["oi_usd"],
+                r["funding_avg"],
+                r["funding_minutes"],
+                r["account_ls_last"],
+                r["basis_avg"],
+            )
+            for r in rows
+        ],
+    )
+
+
+async def test_squeeze_on_off_re_on_idempotent_and_cycle_end_closes(db):
+    base = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - DAY
+    # Open up-cycle on altcoin + BTC (BTC must be ignored).
+    alt_id = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('ALT-USDT-SWAP','up','fast','open',$1,100,$2,$2,150,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        base,
+        base + HOUR,
+    )
+    await db.execute(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('BTC-USDT-SWAP','up','fast','open',$1,100,$2,$2,150,100,
+                   ARRAY['detector'])""",
+        base,
+        base + HOUR,
+    )
+    await _insert_hourly(
+        db,
+        "ALT-USDT-SWAP",
+        [_hbar(base, 0, 150, 140, funding_avg=-0.0008, account_ls_last=0.7)],
+    )
+    await _insert_hourly(
+        db,
+        "BTC-USDT-SWAP",
+        [_hbar(base, 0, 150, 140, funding_avg=-0.0010, account_ls_last=0.7)],
+    )
+
+    # Before publication (base + 1h + 12m): bar 0 not usable -> no squeeze yet.
+    await cw.run(db, base + HOUR + 12 * MINUTE)
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_squeeze") == 0
+
+    # At publication (base + 1h + 13m): activates once; repeated run is idempotent.
+    t_on = base + HOUR + 13 * MINUTE
+    await cw.run(db, t_on)
+    await cw.run(db, t_on + MINUTE)
+    rows = await db.fetch("SELECT * FROM cycle_watch_squeeze ORDER BY id")
+    assert len(rows) == 1
+    assert rows[0]["cycle_id"] == alt_id and rows[0]["off_at"] is None
+    assert rows[0]["funding_bps_on"] == pytest.approx(-8.0)
+
+    # Funding turns strongly positive at hour 1 -> weighted average > -5 -> turns off.
+    await _insert_hourly(
+        db,
+        "ALT-USDT-SWAP",
+        [_hbar(base, 1, 145, 135, funding_avg=0.0010, account_ls_last=0.9)],
+    )
+    t_off = base + 2 * HOUR + 13 * MINUTE
+    await cw.run(db, t_off)
+    await cw.run(db, t_off + MINUTE)
+    rows = await db.fetch("SELECT * FROM cycle_watch_squeeze ORDER BY id")
+    assert len(rows) == 1 and rows[0]["off_at"] == t_off
+
+    # Funding plunges again at hour 2 -> re-activation creates a NEW row.
+    await _insert_hourly(
+        db,
+        "ALT-USDT-SWAP",
+        [_hbar(base, 2, 160, 155, funding_avg=-0.0030, account_ls_last=0.65)],
+    )
+    t_reon = base + 3 * HOUR + 13 * MINUTE
+    await cw.run(db, t_reon)
+    rows = await db.fetch("SELECT * FROM cycle_watch_squeeze ORDER BY id")
+    assert len(rows) == 2 and rows[0]["off_at"] == t_off and rows[1]["off_at"] is None
+
+    # Cycle ends -> active squeeze turns off automatically.
+    await db.execute(
+        """UPDATE library_cycles
+           SET status='complete', end_at=$2, end_reason='round_trip'
+           WHERE id=$1""",
+        alt_id,
+        base + 4 * HOUR,
+    )
+    t_end = base + 4 * HOUR + 16 * MINUTE
+    await cw.run(db, t_end)
+    rows = await db.fetch("SELECT * FROM cycle_watch_squeeze ORDER BY id")
+    assert len(rows) == 2 and rows[1]["off_at"] == t_end
+
+
+async def test_rocket_live_only_fill_score_and_http_contract(db):
+    now_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    anchor_hour = now_hour - timedelta(days=4)
+    start = anchor_hour - 5 * HOUR
+    # Signal 1: unblocked fast rocket (hours_up=1, rise=60%, funding=+1 bps).
+    c1 = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('ROK1-USDT-SWAP','up','fast','open',$1,100,$2,$2,160,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        start,
+        start + HOUR,
+    )
+    # Signal 2: blocked rocket (funding = -8 bps), must still be recorded & scored.
+    c2 = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('ROK2-USDT-SWAP','up','fast','open',$1,100,$2,$2,160,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        start,
+        start + HOUR,
+    )
+    # Signal 3: older missed anchor (anchor was 2h earlier -> outside T+30m live window)
+    c_old = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('OLD-USDT-SWAP','up','fast','open',$1,100,$2,$2,160,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        start - 2 * HOUR,
+        start - HOUR,
+    )
+    for sym, fund, origin in (
+        ("ROK1-USDT-SWAP", 0.0001, start),
+        ("ROK2-USDT-SWAP", -0.0008, start),
+        ("OLD-USDT-SWAP", 0.0001, start - 2 * HOUR),
+    ):
+        await _insert_hourly(
+            db,
+            sym,
+            [
+                _hbar(origin, 0, 100, 100, funding_avg=fund),
+                _hbar(origin, 1, 160, 150, funding_avg=fund),
+                _hbar(origin, 2, 155, 145, funding_avg=fund),
+                _hbar(origin, 3, 150, 140, funding_avg=fund),
+                _hbar(origin, 4, 145, 138, funding_avg=fund),
+            ],
+        )
+
+    # Before T+16m -> no rocket recorded yet.
+    await cw.run(db, anchor_hour + 15 * MINUTE)
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_rocket") == 0
+
+    # At T+16m -> ROK1 and ROK2 inserted as pending; OLD skipped (past T+30m).
+    state = {}
+    await cw.run(db, anchor_hour + 16 * MINUTE, state=state)
+    rows = await db.fetch("SELECT * FROM cycle_watch_rocket ORDER BY cycle_id")
+    assert [r["cycle_id"] for r in rows] == [c1, c2]
+    assert [r["blocked"] for r in rows] == [False, True]
+    assert [r["status"] for r in rows] == ["pending", "pending"]
+    assert c_old not in {r["cycle_id"] for r in rows}
+
+    # Insert fill bar (T+17m) and full 72h minute paths for signals + 2 peers.
+    fill_bar = anchor_hour + 17 * MINUTE
+    minute_rows = []
+    for sym, end_price in (
+        ("ROK1-USDT-SWAP", 80.0),
+        ("ROK2-USDT-SWAP", 130.0),
+        ("PEER1-USDT-SWAP", 95.0),
+        ("PEER2-USDT-SWAP", 105.0),
+    ):
+        minute_rows.append((sym, fill_bar, 100.0, 100.0, 100.0, 0.0))
+        for i in range(1, 72 * 60 + 1):
+            price = end_price if i >= 60 else 100.0
+            minute_rows.append((sym, fill_bar + i * MINUTE, price, price, price, 0.0))
+    await db.executemany(
+        """INSERT INTO market_features_1m
+           (symbol, time, price_high, price_low, price_close, funding_rate,
+            is_final, quality, coverage, age_seconds, source_flags)
+           VALUES ($1,$2,$3,$4,$5,$6,TRUE,1,1,0,0)""",
+        minute_rows,
+    )
+
+    # At T+18m -> fills pending rows and freezes peers (state skips hourly scan).
+    await cw.run(db, anchor_hour + 18 * MINUTE, state=state)
+    filled = await db.fetch("SELECT * FROM cycle_watch_rocket ORDER BY cycle_id")
+    assert all(r["status"] == "filled" for r in filled)
+    assert all(r["fill_bar_time"] == fill_bar for r in filled)
+    assert all(r["fill_at"] == fill_bar + MINUTE for r in filled)
+    assert "PEER1-USDT-SWAP" in filled[0]["rand_peers"]
+    assert "ROK1-USDT-SWAP" not in filled[0]["rand_peers"]
+
+    # Score once fill_at + 72h + 5m <= now; second run does not re-score.
+    score_at = fill_bar + MINUTE + 72 * HOUR + 5 * MINUTE
+    await cw.run(db, score_at)
+    scored = await db.fetch("SELECT * FROM cycle_watch_rocket ORDER BY cycle_id")
+    assert [r["status"] for r in scored] == ["scored", "scored"]
+    assert scored[0]["x1_reason"] == "time"
+    assert scored[0]["x1_ret"] == pytest.approx(0.20 - 0.003)
+    assert scored[1]["x1_reason"] == "sl"
+    assert scored[1]["x1_ret"] == pytest.approx(-0.20 - 0.003)
+    first_scored_at = scored[0]["scored_at"]
+    await cw.run(db, score_at + 10 * MINUTE)
+    again = await db.fetchval(
+        "SELECT scored_at FROM cycle_watch_rocket WHERE cycle_id=$1", c1
+    )
+    assert again == first_scored_at
+
+    # Verify read model + HTTP contract + Redis cache.
+    snapshot = await read_cycle_watch(db, score_at + 10 * MINUTE)
+    assert len(snapshot.active_squeeze) == 1
+    assert snapshot.active_squeeze[0].symbol == "ROK2-USDT-SWAP"
+    assert snapshot.tally.n == 1 and snapshot.tally.scored == 1
+    assert snapshot.tally.win_share_x1 == pytest.approx(1.0)
+    assert snapshot.blocked_tally.n == 1 and snapshot.blocked_tally.scored == 1
+    assert snapshot.blocked_tally.win_share_x1 == pytest.approx(0.0)
+
+    class FakeRedis:
+        def __init__(self):
+            self.store = {}
+            self.sets = []
+
+        async def get(self, key):
+            return self.store.get(key)
+
+        async def set(self, key, value, ex=None):
+            self.store[key] = value
+            self.sets.append((key, ex))
+
+    redis = FakeRedis()
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_redis] = lambda: redis
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/api/opportunity-model/cycle-watch")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["tally"]["n"] == 1
+        assert body["blocked_tally"]["n"] == 1
+        assert len(body["active_squeeze"]) == 1
+        assert redis.sets == [("api:opportunity-model:cycle-watch:v1", 60)]
+        assert (await client.get("/api/opportunity-model/cycle-watch")).json() == body
+
+
+async def test_scan_slot_forces_live_window_scan_with_unchanged_watermark(
+    db, monkeypatch
+):
+    now_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    anchor_hour = now_hour - DAY
+    start = anchor_hour - 5 * HOUR
+    cycle_id = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('SLOT-USDT-SWAP','up','fast','open',$1,100,$2,$2,160,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        start,
+        start + HOUR,
+    )
+    await _insert_hourly(
+        db,
+        "SLOT-USDT-SWAP",
+        [
+            _hbar(start, 0, 100, 100),
+            _hbar(start, 1, 160, 150),
+            _hbar(start, 2, 155, 145),
+            _hbar(start, 3, 150, 140),
+            _hbar(start, 4, 145, 138),
+        ],
+    )
+
+    real_scan = cw._scan_hourly
+    scans = []
+    fail_once = False
+
+    async def tracked_scan(conn, now, latest_pub):
+        scans.append(now)
+        if fail_once:
+            raise RuntimeError("injected hourly scan error")
+        return await real_scan(conn, now, latest_pub)
+
+    monkeypatch.setattr(cw, "_scan_hourly", tracked_scan)
+    state = {}
+
+    # :13 publishes the bar (slot 0); too early for live insert.
+    await cw.run(db, anchor_hour + 13 * MINUTE, state=state)
+    assert len(scans) == 1
+    assert state["scan_key"][2] == 0
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_rocket") == 0
+
+    # :14 stays in slot 0 with unchanged watermark -> skipped.
+    await cw.run(db, anchor_hour + 14 * MINUTE, state=state)
+    assert len(scans) == 1
+
+    # :17 enters slot 1 ([16,20)) with unchanged watermark -> forces scan & inserts.
+    await cw.run(db, anchor_hour + 17 * MINUTE, state=state)
+    assert len(scans) == 2
+    assert state["scan_key"][2] == 1
+    rows = await db.fetch("SELECT cycle_id, status FROM cycle_watch_rocket")
+    assert [(r["cycle_id"], r["status"]) for r in rows] == [(cycle_id, "pending")]
+
+    # :22 enters slot 2 ([20,25)) -> forces scan, idempotent (no duplicate).
+    await cw.run(db, anchor_hour + 22 * MINUTE, state=state)
+    assert len(scans) == 3
+    assert state["scan_key"][2] == 2
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_rocket") == 1
+
+    # Exception in _scan_hourly must NOT advance state["scan_key"].
+    fail_once = True
+    with pytest.raises(RuntimeError, match="injected hourly scan error"):
+        await cw.run(db, anchor_hour + 26 * MINUTE, state=state)
+    assert state["scan_key"][2] == 2
+    fail_once = False
+    await cw.run(db, anchor_hour + 27 * MINUTE, state=state)
+    assert len(scans) == 5
+    assert state["scan_key"][2] == 3

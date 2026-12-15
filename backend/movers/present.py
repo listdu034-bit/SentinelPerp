@@ -85,6 +85,7 @@ def present(row, now):
         "case_id": row["case_id"],
         "cycle_id": row.get("cycle_id"),
         "cycle_state": row.get("cycle_state"),
+        "squeeze_danger": bool(row.get("squeeze_danger")),
         "spark": spark,
         "window_start": start,
         "window_end": end,

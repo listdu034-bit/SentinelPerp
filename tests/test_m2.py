@@ -281,6 +281,7 @@ async def test_scheduler_job_registration_and_shutdown(legacy):
         "opportunity_score",
         "top_warning",
         "top_watch",
+        "cycle_watch",
         "phase_hourly",
         "cycle_library",
         "cycle_analysis",
@@ -309,6 +310,9 @@ async def test_scheduler_job_registration_and_shutdown(legacy):
     watch = jobs["top_watch"]
     assert watch.max_instances == 1 and watch.coalesce
     assert "second='50'" in str(watch.trigger)
+    cycle_watch = jobs["cycle_watch"]
+    assert cycle_watch.max_instances == 1 and cycle_watch.coalesce
+    assert "second='52'" in str(cycle_watch.trigger)
     hourly = jobs["hourly"]
     assert hourly.max_instances == 1 and hourly.coalesce
     assert hourly.misfire_grace_time == 30

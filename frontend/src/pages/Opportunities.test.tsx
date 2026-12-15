@@ -373,11 +373,25 @@ const emptyTopWatch = {
   tally: { n: 0, resolved: 0, win: 0, lose: 0, neither: 0, mean_short_return_24h: null },
 };
 
+const emptyCycleWatch = {
+  active_squeeze: [],
+  rockets: [],
+  tally: {
+    n: 0, scored: 0, mean_x1: null, mean_x2: null,
+    mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
+  },
+  blocked_tally: {
+    n: 0, scored: 0, mean_x1: null, mean_x2: null,
+    mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
+  },
+};
+
 it.each([1200, 390])('renders the top warning tab at %i px', async width => {
   fixture.width = width;
   mount();
   mock.onGet('/opportunity-model/top-warnings').reply(200, topWarnings);
   mock.onGet('/opportunity-model/top-watch').reply(200, emptyTopWatch);
+  mock.onGet('/opportunity-model/cycle-watch').reply(200, emptyCycleWatch);
   fireEvent.click(await screen.findByRole('radio', { name: '见顶红灯' }));
   expect(await screen.findByText('红灯 · 首次')).toBeTruthy();
   const last = screen.getByText('· 最近一次 12-12 11:16');
@@ -422,6 +436,7 @@ it.each([1200, 390])('renders the top warning tab at %i px', async width => {
 it('shows an error, retries, and renders the empty warning states', async () => {
   mount('ok', '/opportunities?kind=top');
   mock.onGet('/opportunity-model/top-watch').reply(200, emptyTopWatch);
+  mock.onGet('/opportunity-model/cycle-watch').reply(200, emptyCycleWatch);
   mock.onGet('/opportunity-model/top-warnings').replyOnce(503);
   mock.onGet('/opportunity-model/top-warnings').reply(200, {
     ...topWarnings, lit: [], watch: [], history: [],
@@ -432,5 +447,55 @@ it('shows an error, retries, and renders the empty warning states', async () => 
   expect(await screen.findByText('当前没有红灯')).toBeTruthy();
   expect(screen.getByText('现在没有处于拉升中的币')).toBeTruthy();
   expect(await screen.findByText('近 30 天没有见顶观察信号')).toBeTruthy();
+  expect(await screen.findByText('当前没有逼空中合约')).toBeTruthy();
+  expect(screen.getByText('近 60 天没有火箭回落信号')).toBeTruthy();
   expect(mock.history.get.filter(call => call.url === '/opportunity-model/top-warnings')).toHaveLength(2);
+});
+
+it('renders active squeeze_danger and rocket_fade paper observer sections', async () => {
+  mount('ok', '/opportunities?kind=top');
+  mock.onGet('/opportunity-model/top-warnings').reply(200, {
+    ...topWarnings, lit: [], watch: [], history: [],
+  });
+  mock.onGet('/opportunity-model/top-watch').reply(200, emptyTopWatch);
+  mock.onGet('/opportunity-model/cycle-watch').reply(200, {
+    active_squeeze: [{
+      id: 1, symbol: 'BICO-USDT-SWAP', cycle_id: 99, on_at: '2026-12-15T10:16:52Z',
+      funding_bps: -12.4, retail_ls: 0.72, basis_bps: -18.5,
+    }],
+    rockets: [{
+      id: 10, cycle_id: 100, symbol: 'SOL-USDT-SWAP', anchor_at: '2026-12-12T10:00:00Z',
+      fill_at: '2026-12-12T10:18:00Z', price: 120.5, rise_pct: 64.2, hours_up: 2,
+      funding_bps: 1.5, retail_ls: 1.2, oi_change_pct: 25.0, blocked: false,
+      status: 'scored', x1_ret: 0.145, x1_exit_at: '2026-12-15T10:18:00Z',
+      x1_reason: 'time', x1_censored: false, x2_ret: 0.11, x2_censored: false,
+      max_up_72h: 0.04, max_down_72h: -0.2, rand_x1_ret: 0.01, rand_x2_ret: 0.005,
+      rand_forced: 0, scored_at: '2026-12-15T10:25:00Z',
+    }, {
+      id: 11, cycle_id: 101, symbol: 'BICO-USDT-SWAP', anchor_at: '2026-12-13T10:00:00Z',
+      fill_at: '2026-12-13T10:18:00Z', price: 0.5, rise_pct: 80.0, hours_up: 1,
+      funding_bps: -9.5, retail_ls: 0.7, oi_change_pct: 30.0, blocked: true,
+      status: 'filled', x1_ret: null, x1_exit_at: null, x1_reason: null, x1_censored: false,
+      x2_ret: null, x2_censored: false, max_up_72h: null, max_down_72h: null,
+      rand_x1_ret: null, rand_x2_ret: null, rand_forced: null, scored_at: null,
+    }],
+    tally: {
+      n: 1, scored: 1, mean_x1: 0.145, mean_x2: 0.11,
+      mean_rand_x1: 0.01, mean_rand_x2: 0.005, win_share_x1: 1,
+    },
+    blocked_tally: {
+      n: 1, scored: 0, mean_x1: null, mean_x2: null,
+      mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
+    },
+  });
+  expect(await screen.findByRole('heading', { name: '逼空中 · 禁空' })).toBeTruthy();
+  expect(screen.getByText('上涨周期中资金费平均低于 −0.05%，空头拥挤，历史上见顶后还会再冲高，不要做空。')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '火箭回落（纸面）' })).toBeTruthy();
+  expect(screen.getByText('只记录不下单，2027-02 前不做结论')).toBeTruthy();
+  expect(await screen.findByText('-0.124%')).toBeTruthy();
+  expect(screen.getByText('-0.185%')).toBeTruthy();
+  expect(screen.getByText('已结算')).toBeTruthy();
+  expect(screen.getByText('禁空')).toBeTruthy();
+  expect(screen.getByText(/止损20%\/72小时 平均/)).toBeTruthy();
+  expect(screen.getByText(/禁空拦截 1 条/)).toBeTruthy();
 });
