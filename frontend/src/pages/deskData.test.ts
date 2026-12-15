@@ -1,57 +1,147 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { jointView, settlement, decision, type LogRow, type Stats, type Watch } from './deskData';
+import {
+  botChipState, bpsPercent, buildTickerItems, compactCoins, feedTime, fundingPercent,
+  heatCellColor, lagClock, layoutStars, price, resolveCoin, signedPercent, starRingRadius,
+  type DeskData, type FeedItem, type StarCoin,
+} from './deskData';
 import { linePath } from './DeskChart';
 
-const stats: Stats = { price: .15, ls: .55, tp: 1.2, funding: -.000038, oi: 4_200_000 };
-const watch: Watch = {
-  symbol: 'EDEN-USDT-SWAP', band: 'watch', multiple: 3, low30: .05, ls_min: .26, tp_max: 1.785, stats,
-};
-
-describe('desk signal interpretation', () => {
-  it.each([
-    [.69, .94, -.0001, '散户一边倒做空', '大户的钱偏空', '空头在付费率'],
-    [.7, .95, -.000099, '散户偏空', '大户多空差不多', '费率正常'],
-    [.99, 1.099, .000099, '散户偏空', '大户多空差不多', '费率正常'],
-    [1, 1.1, .0001, '散户已经转成做多', '大户的钱在做多', '多头在付费率 0.010%'],
-  ])('describes ratios %s / %s and funding %s', (ls, tp, funding, retail, top, fund) => {
-    const { story } = jointView({ ...stats, ls, tp, funding });
-    for (const text of [retail, top, fund, 'OI $4.2M']) expect(story).toContain(text);
-  });
-
-  it('uses both limits for retail progress and caps top progress at one', () => {
-    const result = jointView(stats, watch);
-    expect(result.retailProgress).toBeCloseTo(.55);
-    expect(result.topProgress).toBe(1);
-    expect(result.stageShort).toBe('半亮');
-    expect(result.stage).toBe('大户已在撤，散户还没追多');
-    expect(result.story).toContain('比 11 天高点少了 33%');
-    expect(result.topText).toContain('✓');
-    expect(jointView({ ...stats, ls: 1.2 }, { ...watch, ls_min: .8 }).retailProgress).toBeCloseTo(.75);
-    expect(jointView({ ...stats, ls: 1.2, tp: 1.8 }, watch).topProgress).toBe(0);
-    expect(jointView({ ...stats, ls: 1, tp: .7 }, { ...watch, ls_min: .5, tp_max: 1 }).stageShort).toBe('亮灯');
-    expect(jointView({ ...stats, tp: .9 }, { ...watch, tp_max: 1 }).story).toContain('少了 10%');
-  });
-
-  it('preserves invalid source gaps in the narrative, conditions and line', () => {
-    const result = jointView({ price: null, ls: null, tp: null, funding: null, oi: null }, watch);
-    expect(result.retailProgress).toBeNull();
-    expect(result.topProgress).toBeNull();
-    expect(result.story).toContain('费率 —，OI —');
-    expect(linePath([1, null, 2, 3], index => index * 10, 0, 20)).toBe('M0 20  M20 10 L30 0');
-  });
+const makeCoin = (overrides: Partial<StarCoin> = {}): StarCoin => ({
+  symbol: 'MEME-USDT-SWAP',
+  live_phase: 'rally',
+  color_band: 'squeeze',
+  vol_x: 4.5,
+  rank: null,
+  price: 0.00037,
+  change_24h: 0.188,
+  cycle_rise: 0.25,
+  oi_coins_multiple: 2.04,
+  ls: 1.37,
+  tp: 0.88,
+  funding: -0.0025,
+  oi: 1_200_000,
+  oi_coins: 3_243_243_243,
+  squeeze_funding_bps: -41,
+  top_watch_at: '2026-12-15T02:01:00Z',
+  is_lit: false,
+  has_open_cycle: true,
+  ...overrides,
 });
 
-const trade: LogRow = {
-  id: 1, time: '2026-12-13T05:01:00Z', symbol: 'EDEN-USDT-SWAP', side: 'long', status: 'closed',
-  reason: '', exit_reason: 'tp', trigger_kind: 'tp', entry_px: 10, exit_px: 9, tp_px: 11, sl_px: 9,
-  pnl_usdt: -11.99, real_kind: 'sl', real_ret: -.05, sig_trade_kind: 'tp', sig_trade_ret: .099,
-};
+describe('desk neon data helpers', () => {
+  it('maps all 7 live phases explicitly including ended to the outer ring', () => {
+    expect(starRingRadius.range).toBe(230);
+    expect(starRingRadius.ended).toBe(230);
+    expect(starRingRadius.unknown).toBe(230);
+    expect(starRingRadius.decline).toBe(190);
+    expect(starRingRadius.launch).toBe(145);
+    expect(starRingRadius.rally).toBe(100);
+    expect(starRingRadius.pullback).toBe(60);
+  });
 
-it('uses the replay for filled orders and signal settlements for failed or skipped orders', () => {
-  expect(decision(trade)).toEqual({ action: '平仓', reason: '模拟盘假价格触发止盈' });
-  expect(settlement(trade)).toEqual({ kind: '止损', ret: -.05 });
-  for (const status of ['failed', 'skipped']) {
-    expect(settlement({ ...trade, status })).toEqual({ kind: '止盈', ret: .099 });
-  }
+  it('formats funding, bps, returns, lag clock, heat cells, and coins', () => {
+    expect(bpsPercent(-41)).toBe('−0.41%');
+    expect(bpsPercent(0)).toBe('0.00%');
+    expect(fundingPercent(-0.0025, 3)).toBe('−0.250%');
+    expect(fundingPercent(0.0001, 3)).toBe('+0.010%');
+    expect(signedPercent(0.188, 1)).toBe('+18.8%');
+    expect(signedPercent(-0.042, 1)).toBe('−4.2%');
+    expect(compactCoins(5_660_000)).toBe('5.66M');
+    expect(compactCoins(12_400)).toBe('12.4k');
+    expect(price(0.06304056)).toBe('0.0630406');
+    expect(lagClock('2026-12-15T14:32:31Z', Date.parse('2026-12-15T14:35:12Z'))).toBe('2:41');
+    expect(lagClock(null, Date.parse('2026-12-15T14:35:12Z'))).toBe('—');
+    expect(heatCellColor(0)).toBe('#0E1822');
+    expect(heatCellColor(50)).toMatch(/^rgba\(255,210,63,0\.\d{2}\)$/);
+    expect(heatCellColor(2108)).toBe('rgba(255,210,63,1.00)');
+    expect(feedTime('2026-12-15T06:30:00Z', Date.parse('2026-12-15T10:00:00Z'))).toBe('14:30');
+    expect(feedTime('2026-12-14T06:30:00Z', Date.parse('2026-12-15T10:00:00Z'))).toBe('12-14');
+  });
+
+  it('shows paused state whenever bot_paused is true even if enabled is true', () => {
+    const base = {
+      contracts: 10, latest_final_minute: null, open_up_cycles: 0, squeeze_count: 0,
+      lit_count: 0, top_watch_24h_count: 0, pipeline: { time: '2026-12-15T00:00:00Z' },
+    };
+    expect(botChipState({ ...base, bot_enabled: true, bot_paused: true }))
+      .toEqual({ label: '自动交易 已暂停', active: false });
+    expect(botChipState({ ...base, bot_enabled: true, bot_paused: false }))
+      .toEqual({ label: '自动交易 开', active: true });
+    expect(botChipState({ ...base, bot_enabled: false, bot_paused: false }))
+      .toEqual({ label: '自动交易 关', active: false });
+  });
+
+  it('lays out stars deterministically, caps labels at 16, and prevents label overlaps', () => {
+    const stars: StarCoin[] = [
+      ...Array.from({ length: 20 }, (_, i) => makeCoin({
+        symbol: `HOT${i}-USDT-SWAP`, color_band: i < 10 ? 'squeeze' : 'rally',
+        live_phase: i < 10 ? 'rally' : 'launch', vol_x: 20 - i,
+      })),
+      makeCoin({ symbol: 'DUST-USDT-SWAP', color_band: 'other', live_phase: 'ended', vol_x: null }),
+    ];
+    const { dust, active } = layoutStars(stars, 'HOT19-USDT-SWAP');
+    expect(dust).toHaveLength(1);
+    expect(active).toHaveLength(20);
+    const dustDist = Math.hypot(dust[0].x - 260, dust[0].y - 260);
+    expect(dustDist).toBeGreaterThanOrEqual(218);
+    expect(dustDist).toBeLessThanOrEqual(242);
+    const labelled = active.filter(pt => pt.showLabel);
+    expect(labelled.length).toBeGreaterThan(0);
+    expect(labelled.length).toBeLessThanOrEqual(16);
+    expect(labelled.some(pt => pt.coin.symbol === 'HOT19-USDT-SWAP')).toBe(true);
+    for (let i = 0; i < labelled.length; i++) {
+      const a = labelled[i];
+      const wa = Math.max(24, a.coin.symbol.replace(/-USDT-SWAP$/, '').length * 7.2 + 6);
+      for (const dot of active) {
+        const nx = Math.max(a.tx, Math.min(dot.x, a.tx + wa));
+        const ny = Math.max(a.ty - 10, Math.min(dot.y, a.ty + 2));
+        expect(Math.hypot(dot.x - nx, dot.y - ny)).toBeGreaterThanOrEqual(dot.r + 5);
+      }
+      for (let j = i + 1; j < labelled.length; j++) {
+        const b = labelled[j];
+        const wb = Math.max(24, b.coin.symbol.replace(/-USDT-SWAP$/, '').length * 7.2 + 6);
+        const horizOverlap = !(a.tx + wa + 5 <= b.tx || b.tx + wb + 5 <= a.tx);
+        const vertOverlap = Math.abs(a.ty - b.ty) < 13;
+        expect(horizOverlap && vertOverlap).toBe(false);
+      }
+    }
+  });
+
+  it('resolves arbitrary extra_coins symbols and builds ticker items from feed', () => {
+    const extra = makeCoin({ symbol: 'OLD-USDT-SWAP', color_band: 'other', squeeze_funding_bps: null });
+    const data: DeskData = {
+      header: {
+        contracts: 1, latest_final_minute: null, open_up_cycles: 1, squeeze_count: 1,
+        lit_count: 0, top_watch_24h_count: 0, bot_enabled: false, bot_paused: true,
+        pipeline: { time: '2026-12-15T10:00:00Z' },
+      },
+      default_symbol: 'MEME-USDT-SWAP',
+      stars: [makeCoin()],
+      extra_coins: { 'OLD-USDT-SWAP': extra },
+      feed: Array.from({ length: 15 }, (_, i): FeedItem => ({
+        id: `f-${i}`, time: '2026-12-15T10:00:00Z', symbol: 'MEME-USDT-SWAP',
+        kind: i === 0 ? 'rocket_blocked' : 'squeeze_on', fact: `fact-${i}`,
+      })),
+      heat_mode: 'squeeze',
+      heat_end: '2026-12-15T09:57:00Z',
+      heat: [],
+      paper: {
+        top_watch: { window_days: 30, n: 0, settled: 0, win: 0, lose: 0, neither: 0, mean_short_return_24h: null },
+        rocket: {
+          window_days: 60, n: 0, settled: 0, blocked_n: 0,
+          mean_x1: null, mean_x2: null, mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
+        },
+      },
+    };
+    expect(resolveCoin(data, 'OLD-USDT-SWAP')?.symbol).toBe('OLD-USDT-SWAP');
+    expect(resolveCoin(data, undefined)?.symbol).toBe('MEME-USDT-SWAP');
+    const ticker = buildTickerItems(data.feed);
+    expect(ticker).toHaveLength(12);
+    expect(ticker[0].text).toContain('已拦截·逼空中');
+  });
+
+  it('preserves null gaps in linePath', () => {
+    expect(linePath([1, null, 2, 3], index => index * 10, 0, 20)).toBe('M0.0 20.0  M20.0 10.0 L30.0 0.0');
+  });
 });
