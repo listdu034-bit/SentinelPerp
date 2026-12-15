@@ -1,0 +1,16 @@
+unformatted: File would be reformatted
+    --> tests/test_cycle_trade.py:1513:29
+     |
+1512 |             *(
+     -                 _minute_bar(
+     -                     fill_at + k * MINUTE, 95.0, symbol=sym, high=96.0, low=94.0
+     -                 )
+1513 +                 _minute_bar(fill_at + k * MINUTE, 95.0, symbol=sym, high=96.0, low=94.0)
+1514 |                 for k in range(1, 5)
+--------------------------------------------------------------------------------
+1537 |     }
+1538 +
+1539 |     def _pair_minutes(sym: str) -> list[dict]:
+     |
+
+1 file would be reformatted, 349 files already formatted
