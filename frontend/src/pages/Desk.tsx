@@ -51,6 +51,10 @@ function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
         <div className="dn-counter-value dn-counter-red">{header?.squeeze_count ?? '—'}</div>
       </div>
       <div className="dn-counter">
+        <div className="dn-counter-label">空头拥挤</div>
+        <div className="dn-counter-value dn-counter-amber">{header?.fall_squeeze_count ?? '—'}</div>
+      </div>
+      <div className="dn-counter">
         <div className="dn-counter-label">红灯亮</div>
         <div className="dn-counter-value dn-counter-amber">{header?.lit_count ?? '—'}</div>
       </div>
@@ -155,6 +159,13 @@ function SelectedPanel({
   const tw = paper?.top_watch;
   const rk = paper?.rocket;
 
+  const showDrawdown = selected?.has_open_cycle
+    && selected.drawdown_from_high != null
+    && selected.drawdown_from_high <= -0.10;
+  const squeezeKind = selected?.squeeze_kind
+    ?? (selected?.squeeze_funding_bps != null ? 'pump' : null);
+  const redLightText = selected?.is_lit ? '亮' : selected?.is_past_top ? '已过顶' : '未亮';
+
   return <section className="dn-panel dn-selected" aria-label="选中">
     <div className="dn-panel-head">
       <h2>◆ 选中 · {selected ? coin(selected.symbol) : '—'}</h2>
@@ -168,18 +179,41 @@ function SelectedPanel({
       <div className={`dn-hero-price ${heroTone}`}>{price(selected.price)}</div>
       <div className="dn-hero-sub">
         {riseLabel} <span className={riseTone}>{signedPercent(riseValue)}</span>
+        {showDrawdown && (
+          <>
+            {' · '}距高点 <span className="dn-down">{signedPercent(selected.drawdown_from_high ?? null, 0)}</span>
+          </>
+        )}
         {' · '}持仓量（币）<span className="dn-cyan">{multiple(selected.oi_coins_multiple)}</span>
       </div>
-      {selected.squeeze_funding_bps != null && (
+      {squeezeKind === 'pump' && selected.squeeze_funding_bps != null && (
         <div className="dn-squeeze-chip">
           <strong>逼空中 · 禁空</strong>
           拉升期资金费平均 {bpsPercent(selected.squeeze_funding_bps)}，空头拥挤，不要做空
+        </div>
+      )}
+      {squeezeKind === 'fall' && selected.squeeze_funding_bps != null && (
+        <div className="dn-fall-chip">
+          <strong>空头拥挤 · 禁追空</strong>
+          高点后资金费平均 {bpsPercent(selected.squeeze_funding_bps)}，回落期空头拥挤，谨慎追空
         </div>
       )}
       <dl className="dn-metrics">
         <div>
           <dt>资金费（最新）</dt>
           <dd className={fundingTone}>{fundingPercent(selected.funding, 3)}</dd>
+        </div>
+        <div>
+          <dt>拉升期资金费平均</dt>
+          <dd className={(selected.pump_funding_bps ?? 0) < -5 ? 'dn-down' : ''}>
+            {bpsPercent(selected.pump_funding_bps ?? null, 2)}
+          </dd>
+        </div>
+        <div>
+          <dt>高点后资金费平均</dt>
+          <dd className={(selected.fall_funding_bps ?? 0) < -5 ? 'dn-amber' : ''}>
+            {bpsPercent(selected.fall_funding_bps ?? null, 2)}
+          </dd>
         </div>
         <div>
           <dt>散户多空比</dt>
@@ -198,7 +232,7 @@ function SelectedPanel({
         <div>
           <dt>红灯</dt>
           <dd className={selected.is_lit ? 'dn-amber' : 'dn-muted'}>
-            {selected.is_lit ? '亮' : '未亮'}
+            {redLightText}
           </dd>
         </div>
       </dl>
@@ -318,8 +352,9 @@ function StarMapPanel({
         </svg>
       </div>
       <div className="dn-legend">
-        <span><span style={{ color: starColorHex.squeeze }}>●</span> 逼空中</span>
         <span><span style={{ color: starColorHex.lit }}>●</span> 红灯亮</span>
+        <span><span style={{ color: starColorHex.squeeze }}>●</span> 逼空中</span>
+        <span><span style={{ color: starColorHex.squeeze_fall }}>●</span> 空头拥挤</span>
         <span><span style={{ color: starColorHex.top_watch }}>●</span> 见顶观察</span>
         <span><span style={{ color: starColorHex.rally }}>●</span> 拉升中</span>
         <span><span style={{ color: starColorHex.other }}>·</span> 其他合约</span>
