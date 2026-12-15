@@ -6,9 +6,9 @@ No database writes and no live trading changes.
 
 from bisect import bisect_left
 from collections import Counter, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from math import isclose, isfinite, log, sqrt
 from random import Random
 from statistics import median
@@ -30,6 +30,9 @@ DATA_START = datetime(2026, 11, 5, 0, 0, tzinfo=timezone.utc)
 GAP_START = datetime(2026, 11, 12, 9, 35, tzinfo=timezone.utc)
 GAP_END = datetime(2026, 11, 14, 3, 36, tzinfo=timezone.utc)
 HOLDOUT_SPLIT = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+
+SIGNAL_START_DELAY = HOUR
+E2_FILL_DELAY = 16 * MINUTE
 
 PRIMARY_PAUSE_HOURS = 3
 SECONDARY_PULLBACK_PCT = 0.08
@@ -54,11 +57,21 @@ ROUND_TRIP_COST = 0.003
 F1_NEIGHBORS = 3
 F1_SKIP_COUNT = 2
 RANDOM_SHORT_PEERS = 10
+EXCLUDED_PEER_SYMBOLS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
+
+BASE_FUNDING_INTERVAL_HOURS = 8
+SENS_FUNDING_4H_HOURS = 4
+SENS_FUNDING_2H_HOURS = 2
+HIGH_NEG_FUNDING_BPS = -5.0
+
+PASS_MIN_TRADES = 20
+PASS_MIN_DAYS = 5
+BONFERRONI_VARIANTS = 12
+BONFERRONI_ALPHA = 0.05 / BONFERRONI_VARIANTS
 
 SEED = 20261215
 BOOTSTRAP_RESAMPLES = 2000
 END_CLOSE_GRACE = 5 * MINUTE
-SETTLEMENT_HOURS = (0, 8, 16)
 
 ENTRY_KINDS = ("E1_top_watch", "E2_pause", "E3_chip_switch")
 EXIT_KINDS = ("X1_bracket", "X2_time48h")
@@ -84,6 +97,9 @@ class Outcome:
     end_return: float
     short_funding: float
     missing_settlements: int = 0
+    short_funding_4h: float = 0.0
+    short_funding_2h_neg: float = 0.0
+    mean_funding_bps: float | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +152,11 @@ class TradeRecord:
     pool_size: int
     small_pool: bool
     random_baseline_return: float | None = None
+    funding_4h: float = 0.0
+    net_return_4h: float | None = None
+    funding_2h_neg: float = 0.0
+    net_return_2h_neg: float | None = None
+    mean_funding_bps: float | None = None
 
 
 @dataclass(frozen=True)
@@ -178,11 +199,28 @@ class VariantSummary:
     filter_kind: str
     split: str
     n: int
+    n_days: int
     mean: float | None
+    mean_4h: float | None
+    mean_2h_neg: float | None
     median: float | None
     win_rate: float | None
     ci_low: float | None
     ci_high: float | None
+    ci80_low: float | None
+    ci80_high: float | None
+    excess_random_mean: float | None
+    excess_ci_low: float | None
+    excess_ci_high: float | None
+    excess_ci80_low: float | None
+    excess_ci80_high: float | None
+    f1_f0_mean: float | None
+    f1_f0_ci_low: float | None
+    f1_f0_ci_high: float | None
+    bonf_raw_ci_low: float | None
+    bonf_excess_ci_low: float | None
+    bonf_f1_f0_ci_low: float | None
+    bonferroni_pass: bool
     share_sl: float | None
     share_tp: float | None
     share_time: float | None
@@ -200,6 +238,14 @@ def finite(value: Any) -> bool:
 
 def positive(value: Any) -> bool:
     return finite(value) and value > 0
+
+
+def _lte(left: float, right: float) -> bool:
+    return left <= right or isclose(left, right, rel_tol=1e-12)
+
+
+def _gte(left: float, right: float) -> bool:
+    return left >= right or isclose(left, right, rel_tol=1e-12)
 
 
 def split_label(at: datetime, *, split_at: datetime = HOLDOUT_SPLIT) -> str:
@@ -229,6 +275,33 @@ def windows_overlap(
     return symbol_a == symbol_b and start_a <= end_b and start_b <= end_a
 
 
+def coin_oi(row: Mapping[str, Any], *, bar_kind: str = "minute") -> float | None:
+    """Open interest in coin units: oi_usd / price_close (minute) or oi_usd / close."""
+    oi_usd = row.get("oi_usd")
+    price = row.get("price_close") if bar_kind == "minute" else row.get("close")
+    if positive(oi_usd) and positive(price):
+        return float(oi_usd) / float(price)
+    return None
+
+
+def merge_minute_rows(
+    primary_rows: Sequence[Mapping[str, Any]],
+    fallback_rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Merge minute rows, deduplicated on (symbol, time) with primary priority."""
+    by_key: dict[tuple[str, datetime], dict[str, Any]] = {}
+    for row in fallback_rows:
+        key = (str(row.get("symbol", "")), row["time"])
+        by_key[key] = dict(row)
+    for row in primary_rows:
+        key = (str(row.get("symbol", "")), row["time"])
+        by_key[key] = dict(row)
+    return sorted(
+        by_key.values(),
+        key=lambda item: (item["time"], str(item.get("symbol", ""))),
+    )
+
+
 def find_primary_anchor(
     hourly_bars: Sequence[Mapping[str, Any]],
     start_at: datetime,
@@ -237,15 +310,16 @@ def find_primary_anchor(
     max_close: datetime | None = None,
     pause_hours: int = PRIMARY_PAUSE_HOURS,
 ) -> Anchor | None:
-    """First hour close T > trigger_at where running high was >= 3 closed hours ago.
+    """First hour close T >= trigger_at + 1h where high was >= 3 closed hours ago.
 
     Hourly bar ``h`` covers ``[h, h + 1h)`` and closes at ``T = h + 1h``.
-    If the running high was set in bar ``high_hour``, then at bar ``h`` close ``T``
-    there are ``(h - high_hour)`` full closed hours after the peak bar closed.
+    Because ``trigger_at`` is the trigger bar's open time, the earliest close
+    at which the cycle trigger is known is ``trigger_at + 1h``.
     """
     running_high: float | None = None
     high_hour: datetime | None = None
     required = pause_hours * HOUR
+    earliest_close = trigger_at + SIGNAL_START_DELAY
     for bar in sorted(hourly_bars, key=lambda row: row["hour"]):
         hour = bar["hour"]
         if hour < start_at:
@@ -258,7 +332,7 @@ def find_primary_anchor(
             running_high = float(high)
             high_hour = hour
         if (
-            close_time > trigger_at
+            close_time >= earliest_close
             and running_high is not None
             and high_hour is not None
             and hour - high_hour >= required
@@ -274,14 +348,6 @@ def find_primary_anchor(
     return None
 
 
-def _lte(left: float, right: float) -> bool:
-    return left <= right or isclose(left, right, rel_tol=1e-12)
-
-
-def _gte(left: float, right: float) -> bool:
-    return left >= right or isclose(left, right, rel_tol=1e-12)
-
-
 def find_secondary_anchor(
     minute_bars: Sequence[Mapping[str, Any]],
     start_at: datetime,
@@ -290,10 +356,11 @@ def find_secondary_anchor(
     max_time: datetime | None = None,
     pullback_pct: float = SECONDARY_PULLBACK_PCT,
 ) -> Anchor | None:
-    """First minute after trigger_at with close <= (1 - pullback_pct) * high."""
+    """First minute >= trigger_at + 1h with close <= (1 - pullback_pct) * high."""
     running_high: float | None = None
     high_time: datetime | None = None
     keep_ratio = 1.0 - pullback_pct
+    search_start = trigger_at + SIGNAL_START_DELAY
     for bar in sorted(minute_bars, key=lambda row: row["time"]):
         stamp = bar["time"]
         if stamp < start_at:
@@ -306,7 +373,7 @@ def find_secondary_anchor(
             high_time = stamp
         close = bar.get("price_close")
         if (
-            stamp > trigger_at
+            stamp >= search_start
             and running_high is not None
             and high_time is not None
             and positive(close)
@@ -365,7 +432,11 @@ def compute_features_at(
     bar_kind: str = "minute",
     inclusive: bool = True,
 ) -> dict[str, float | None]:
-    """Compute causal features over start_at .. at using strictly no rows after at."""
+    """Compute causal features over start_at .. at using strictly no rows after at.
+
+    OI change is computed in coin units (oi_usd / price_close for minute rows,
+    oi_usd / close for hourly rows) so price appreciation does not inflate OI.
+    """
     if bar_kind not in ("minute", "hourly"):
         raise ValueError(f"Unsupported bar_kind: {bar_kind}")
 
@@ -419,9 +490,9 @@ def compute_features_at(
             vol_sum += float(vol)
             vol_minutes += float(mins)
 
-        oi = bar.get("oi_usd")
-        if positive(oi):
-            oi_values.append(float(oi))
+        c_oi = coin_oi(bar, bar_kind=bar_kind)
+        if c_oi is not None:
+            oi_values.append(c_oi)
 
         retail = bar.get(retail_key)
         if finite(retail):
@@ -505,20 +576,58 @@ def classify_cycle_type(feature_map: Mapping[str, float | None]) -> str:
     return "other"
 
 
-def settlement_times(start: datetime, end: datetime) -> list[datetime]:
-    """Return 00:00/08:00/16:00 UTC settlements strictly in (start, end]."""
+def settlement_times(
+    start: datetime,
+    end: datetime,
+    *,
+    interval_hours: int = BASE_FUNDING_INTERVAL_HOURS,
+) -> list[datetime]:
+    """Return UTC settlements every interval_hours strictly in (start, end]."""
+    if interval_hours <= 0 or 24 % interval_hours != 0:
+        raise ValueError("interval_hours must divide 24")
     start_utc = start.astimezone(timezone.utc)
     end_utc = end.astimezone(timezone.utc)
     if end_utc <= start_utc:
         return []
     day_start = start_utc.replace(hour=0, minute=0, second=0, microsecond=0)
-    first_hour = ((start_utc.hour // 8) + 1) * 8
+    first_hour = ((start_utc.hour // interval_hours) + 1) * interval_hours
     cursor = day_start + timedelta(hours=first_hour)
     out: list[datetime] = []
+    step = interval_hours * HOUR
     while cursor <= end_utc:
         out.append(cursor)
-        cursor += 8 * HOUR
+        cursor += step
     return out
+
+
+def mean_funding_bps(
+    start: datetime,
+    end: datetime,
+    minute_bars: Sequence[Mapping[str, Any]] = (),
+    hourly_bars: Sequence[Mapping[str, Any]] = (),
+) -> float | None:
+    """Mean funding rate in bps over [start, end] (minutes, hourly fallback)."""
+    minute_rates = [
+        float(row["funding_rate"])
+        for row in minute_bars
+        if start <= row["time"] <= end and finite(row.get("funding_rate"))
+    ]
+    if minute_rates:
+        return float(sum(minute_rates) / len(minute_rates) * 10000.0)
+    lo_h = floor_hour(start)
+    hi_h = floor_hour(end)
+    hourly_rates = []
+    for row in hourly_bars:
+        if not (lo_h <= row["hour"] <= hi_h):
+            continue
+        rate = row.get("funding_avg")
+        if not finite(rate):
+            rate = row.get("funding_last")
+        if finite(rate):
+            hourly_rates.append(float(rate))
+    if hourly_rates:
+        return float(sum(hourly_rates) / len(hourly_rates) * 10000.0)
+    return None
 
 
 def sum_short_funding(
@@ -526,12 +635,14 @@ def sum_short_funding(
     end: datetime,
     minute_bars: Sequence[Mapping[str, Any]] = (),
     hourly_bars: Sequence[Mapping[str, Any]] = (),
+    *,
+    interval_hours: int = BASE_FUNDING_INTERVAL_HOURS,
 ) -> tuple[float, int]:
-    """Sum funding_rate at 00:00/08:00/16:00 UTC settlements in (start, end].
+    """Sum funding_rate at UTC settlements every interval_hours in (start, end].
 
-    Shorts receive positive funding and pay negative funding (8 h approximation).
+    Shorts receive positive funding and pay negative funding.
     """
-    settlements = settlement_times(start, end)
+    settlements = settlement_times(start, end, interval_hours=interval_hours)
     if not settlements:
         return 0.0, 0
 
@@ -568,6 +679,43 @@ def sum_short_funding(
         else:
             total += found
     return total, missing
+
+
+def compute_funding_variants(
+    start: datetime,
+    end: datetime,
+    minute_bars: Sequence[Mapping[str, Any]] = (),
+    hourly_bars: Sequence[Mapping[str, Any]] = (),
+) -> tuple[float, int, float, float, float | None]:
+    """Return (funding_8h, missing_8h, funding_4h, funding_2h_neg, mean_bps)."""
+    f_8h, missing_8h = sum_short_funding(
+        start,
+        end,
+        minute_bars=minute_bars,
+        hourly_bars=hourly_bars,
+        interval_hours=BASE_FUNDING_INTERVAL_HOURS,
+    )
+    f_4h, _ = sum_short_funding(
+        start,
+        end,
+        minute_bars=minute_bars,
+        hourly_bars=hourly_bars,
+        interval_hours=SENS_FUNDING_4H_HOURS,
+    )
+    mean_bps = mean_funding_bps(
+        start, end, minute_bars=minute_bars, hourly_bars=hourly_bars
+    )
+    if mean_bps is not None and mean_bps < HIGH_NEG_FUNDING_BPS:
+        f_2h_neg, _ = sum_short_funding(
+            start,
+            end,
+            minute_bars=minute_bars,
+            hourly_bars=hourly_bars,
+            interval_hours=SENS_FUNDING_2H_HOURS,
+        )
+    else:
+        f_2h_neg = f_8h
+    return f_8h, missing_8h, f_4h, f_2h_neg, mean_bps
 
 
 def compute_outcome(
@@ -653,7 +801,7 @@ def compute_outcome(
         if (bar_kind == "hourly" and not hourly_bars_for_funding)
         else hourly_bars_for_funding
     )
-    funding, missing = sum_short_funding(
+    f_8h, missing, f_4h, f_2h_neg, mean_bps = compute_funding_variants(
         anchor_time,
         horizon_end,
         minute_bars=fund_minutes,
@@ -666,8 +814,11 @@ def compute_outcome(
             new_high_10=_gte(max_high, NEW_HIGH_THRESHOLD * running_high),
             max_fall=min_low / anchor_price - 1.0,
             end_return=end_close / anchor_price - 1.0,
-            short_funding=funding,
+            short_funding=f_8h,
             missing_settlements=missing,
+            short_funding_4h=f_4h,
+            short_funding_2h_neg=f_2h_neg,
+            mean_funding_bps=mean_bps,
         ),
         "ok",
     )
@@ -783,7 +934,7 @@ def evaluate_cycle_anchors(
             status_7d=p_st_7d,
         )
 
-    # Secondary anchor (-8% on minutes)
+    # Secondary anchor (-8% on minutes, searched from trigger_at + 1h)
     secondary = find_secondary_anchor(minute_bars, start_at, trigger_at)
     if secondary is None:
         s_status = (
@@ -949,6 +1100,10 @@ def summarize_part_a(
                     sf_med, sf_p25, sf_p75 = _quantiles(
                         [o.short_funding for o in outcomes]
                     )
+                    sf4_med, _, _ = _quantiles([o.short_funding_4h for o in outcomes])
+                    sf2_med, _, _ = _quantiles(
+                        [o.short_funding_2h_neg for o in outcomes]
+                    )
                     nh10_rate = (
                         sum(1 for o in outcomes if o.new_high_10) / len(outcomes)
                         if outcomes
@@ -974,6 +1129,8 @@ def summarize_part_a(
                             "short_funding_median": sf_med,
                             "short_funding_p25": sf_p25,
                             "short_funding_p75": sf_p75,
+                            "short_funding_4h_median": sf4_med,
+                            "short_funding_2h_neg_median": sf2_med,
                         }
                     )
     return {"counts": counts, "rows": rows}
@@ -1095,6 +1252,67 @@ def bootstrap_mean_ci(
     means = arr[indices].mean(axis=1)
     lo, hi = np.percentile(means, [2.5, 97.5])
     return float(lo), float(hi)
+
+
+def cluster_bootstrap_quantiles(
+    day_values: Sequence[tuple[date, float]],
+    percentiles: Sequence[float],
+    *,
+    n_resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = SEED,
+) -> list[float] | None:
+    """UTC-day cluster bootstrap: resample whole days, then pool all trades."""
+    if not day_values:
+        return None
+    grouped: dict[date, list[float]] = {}
+    for day, val in day_values:
+        grouped.setdefault(day, []).append(float(val))
+    days = sorted(grouped)
+    sums = np.asarray([sum(grouped[d]) for d in days], dtype=float)
+    counts = np.asarray([len(grouped[d]) for d in days], dtype=float)
+    n_days = len(days)
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, n_days, size=(n_resamples, n_days))
+    pooled_means = sums[indices].sum(axis=1) / counts[indices].sum(axis=1)
+    qs = np.percentile(pooled_means, percentiles)
+    return [float(val) for val in qs]
+
+
+def paired_f1_f0_cluster_quantiles(
+    f0_day_values: Sequence[tuple[date, float]],
+    f1_day_values: Sequence[tuple[date, float]],
+    percentiles: Sequence[float],
+    *,
+    n_resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = SEED,
+) -> list[float] | None:
+    """Paired UTC-day cluster bootstrap of mean(F1) - mean(F0) over F0 days."""
+    if not f0_day_values or not f1_day_values:
+        return None
+    g0: dict[date, list[float]] = {}
+    for day, val in f0_day_values:
+        g0.setdefault(day, []).append(float(val))
+    g1: dict[date, list[float]] = {}
+    for day, val in f1_day_values:
+        g1.setdefault(day, []).append(float(val))
+    days = sorted(g0)
+    s0 = np.asarray([sum(g0[d]) for d in days], dtype=float)
+    c0 = np.asarray([len(g0[d]) for d in days], dtype=float)
+    s1 = np.asarray([sum(g1.get(d, ())) for d in days], dtype=float)
+    c1 = np.asarray([len(g1.get(d, ())) for d in days], dtype=float)
+    n_days = len(days)
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, n_days, size=(n_resamples, n_days))
+    c1_sum = c1[indices].sum(axis=1)
+    valid = c1_sum > 0
+    if not np.any(valid):
+        return None
+    valid_idx = indices[valid]
+    f1_means = s1[valid_idx].sum(axis=1) / c1_sum[valid]
+    f0_means = s0[valid_idx].sum(axis=1) / c0[valid_idx].sum(axis=1)
+    diffs = f1_means - f0_means
+    qs = np.percentile(diffs, percentiles)
+    return [float(val) for val in qs]
 
 
 def matcher_model_specs() -> list[tuple[str, str, int, bool]]:
@@ -1302,9 +1520,10 @@ def find_e1_top_watch(
     *,
     search_window: timedelta = ENTRY_SEARCH_WINDOW,
 ) -> datetime | None:
-    """Replay top_watch.evaluate chronologically and return first signal in window."""
-    search_end = trigger_at + search_window
-    warmup_start = min(start_at, trigger_at - DAY)
+    """Replay top_watch.evaluate chronologically from trigger_at + 1h for 7 d."""
+    search_start = trigger_at + SIGNAL_START_DELAY
+    search_end = search_start + search_window
+    warmup_start = min(start_at, search_start - DAY)
     sorted_hourly = sorted(hourly_bars, key=lambda row: row["hour"])
     sorted_hours = [row["hour"] for row in sorted_hourly]
     sorted_minutes = sorted(minute_bars, key=lambda row: row["time"])
@@ -1355,7 +1574,7 @@ def find_e1_top_watch(
         episode, signal = evaluate_top_watch(list(win64), history, episode, last_signal)
         if signal is not None:
             last_signal = stamp
-            if trigger_at <= stamp <= search_end:
+            if search_start <= stamp <= search_end:
                 return stamp
     return None
 
@@ -1367,10 +1586,11 @@ def find_e3_chip_switch(
     *,
     search_window: timedelta = ENTRY_SEARCH_WINDOW,
 ) -> datetime | None:
-    """First minute in [trigger_at, trigger_at + 7d] meeting all E3 rules."""
-    search_end = trigger_at + search_window
+    """First minute in [trigger_at + 1h, +7d] meeting coin-OI E3 rules."""
+    search_start = trigger_at + SIGNAL_START_DELAY
+    search_end = search_start + search_window
     ls_by_time: dict[datetime, float] = {}
-    max_oi: float | None = None
+    max_oi_coin: float | None = None
     running_high: float | None = None
 
     for row in sorted(minute_bars, key=lambda item: item["time"]):
@@ -1383,25 +1603,23 @@ def find_e3_chip_switch(
         if stamp < start_at:
             continue
 
-        oi = row.get("oi_usd")
-        if positive(oi):
-            oi_f = float(oi)
-            if max_oi is None or oi_f > max_oi:
-                max_oi = oi_f
+        c_oi = coin_oi(row, bar_kind="minute")
+        if c_oi is not None and (max_oi_coin is None or c_oi > max_oi_coin):
+            max_oi_coin = c_oi
         high = row.get("price_high")
         if positive(high):
             high_f = float(high)
             if running_high is None or high_f > running_high:
                 running_high = high_f
 
-        if stamp < trigger_at:
+        if stamp < search_start:
             continue
         close = row.get("price_close")
         ls_prev = ls_by_time.get(stamp - E3_LS_LOOKBACK)
         if (
-            positive(oi)
-            and max_oi is not None
-            and _lte(float(oi), max_oi * E3_OI_RATIO)
+            c_oi is not None
+            and max_oi_coin is not None
+            and _lte(c_oi, max_oi_coin * E3_OI_RATIO)
             and finite(ls_val)
             and ls_prev is not None
             and float(ls_val) > ls_prev
@@ -1442,13 +1660,14 @@ def find_cycle_entries(
     gap_start: datetime = GAP_START,
     gap_end: datetime = GAP_END,
 ) -> tuple[dict[str, EntrySignal], Counter]:
-    """Detect E1, E2, E3 first signals in [trigger_at, trigger_at + 7d] for a cycle."""
+    """Detect E1, E2, E3 first signals in [trigger_at + 1h, +7d] for a cycle."""
     cycle_id = int(cycle["id"])
     symbol = str(cycle["symbol"])
     start_at = cycle["start_at"]
     start_price = cycle.get("start_price")
     trigger_at = cycle["trigger_at"]
-    search_end = trigger_at + ENTRY_SEARCH_WINDOW
+    search_start = trigger_at + SIGNAL_START_DELAY
+    search_end = search_start + ENTRY_SEARCH_WINDOW
 
     entries: dict[str, EntrySignal] = {}
     skips: Counter = Counter()
@@ -1482,13 +1701,13 @@ def find_cycle_entries(
                 features_at_entry=feats,
             )
 
-    # E2: pause (primary anchor within [trigger_at, trigger_at + 7d])
+    # E2: pause (primary anchor within [trigger_at + 1h, +7d]; fills at T + 16m)
     anchor = (
         primary_obs.anchor
         if primary_obs is not None and primary_obs.anchor_kind == "primary"
         else find_primary_anchor(hourly_bars, start_at, trigger_at)
     )
-    if anchor is not None and trigger_at <= anchor.time <= search_end:
+    if anchor is not None and search_start <= anchor.time <= search_end:
         if touches_gap(start_at, anchor.time, gap_start=gap_start, gap_end=gap_end):
             skips["E2_pause_entry_gap"] += 1
         else:
@@ -1513,7 +1732,7 @@ def find_cycle_entries(
                     bar_kind="minute" if use_minutes else "hourly",
                     inclusive=False,
                 )
-            # An hourly anchor at T fills at the close of the minute starting at T.
+            # Hourly cycle job finishes ~15m past T, so E2 fills at T + 16m.
             entries["E2_pause"] = EntrySignal(
                 cycle_id=cycle_id,
                 symbol=symbol,
@@ -1521,11 +1740,11 @@ def find_cycle_entries(
                 trigger_at=trigger_at,
                 entry_kind="E2_pause",
                 signal_time=anchor.time,
-                fill_minute=anchor.time,
+                fill_minute=anchor.time + E2_FILL_DELAY,
                 features_at_entry=feats,
             )
 
-    # E3: chip switch
+    # E3: chip switch (coin-unit OI)
     e3_time = find_e3_chip_switch(minute_bars, start_at, trigger_at)
     if e3_time is not None:
         if touches_gap(start_at, e3_time, gap_start=gap_start, gap_end=gap_end):
@@ -1624,13 +1843,15 @@ def simulate_short_exit(
         exit_time = end_bar["time"]
 
     gross_return = (entry_price - exit_price) / entry_price
-    funding, missing_settlements = sum_short_funding(
+    f_8h, missing_8h, f_4h, f_2h_neg, mean_bps = compute_funding_variants(
         fill_minute,
         exit_time,
         minute_bars=sorted_bars,
         hourly_bars=hourly_bars,
     )
-    net_return = gross_return - round_trip_cost + funding
+    net_return = gross_return - round_trip_cost + f_8h
+    net_return_4h = gross_return - round_trip_cost + f_4h
+    net_return_2h_neg = gross_return - round_trip_cost + f_2h_neg
     return (
         {
             "entry_price": entry_price,
@@ -1639,9 +1860,14 @@ def simulate_short_exit(
             "exit_reason": exit_reason,
             "gross_return": gross_return,
             "cost": round_trip_cost,
-            "funding": funding,
+            "funding": f_8h,
             "net_return": net_return,
-            "missing_settlements": missing_settlements,
+            "funding_4h": f_4h,
+            "net_return_4h": net_return_4h,
+            "funding_2h_neg": f_2h_neg,
+            "net_return_2h_neg": net_return_2h_neg,
+            "mean_funding_bps": mean_bps,
+            "missing_settlements": missing_8h,
         },
         "ok",
     )
@@ -1677,9 +1903,13 @@ def draw_random_peers(
     *,
     count: int = RANDOM_SHORT_PEERS,
     seed: int = SEED,
+    excluded: Collection[str] = EXCLUDED_PEER_SYMBOLS,
 ) -> list[str]:
-    """Deterministically sample up to `count` other symbols for a fill_minute."""
-    others = sorted({sym for sym in available_symbols if sym != trade_symbol})
+    """Deterministically sample up to `count` other altcoin symbols."""
+    candidates = {
+        sym for sym in available_symbols if sym != trade_symbol and sym not in excluded
+    }
+    others = sorted(candidates)
     if not others:
         return []
     key = f"{seed}:{fill_minute.astimezone(timezone.utc).isoformat()}:{trade_symbol}"
@@ -1690,22 +1920,56 @@ def draw_random_peers(
     return rng.sample(others, count)
 
 
-def evaluate_pass_rule(
+def evaluate_holdout_verdict(
     *,
+    n: int,
+    n_days: int,
     mean_ret: float | None,
-    ci_low: float | None,
-    baseline_random: float | None,
-    baseline_f0: float | None,
+    raw_ci95_low: float | None,
+    raw_ci80_low: float | None,
+    excess_random_mean: float | None,
+    excess_ci95_low: float | None,
+    excess_ci80_low: float | None,
     is_filtered: bool,
-) -> bool:
-    """Holdout pass rule: mean > 0, CI lower bound > 0, beats both baselines."""
-    if mean_ret is None or ci_low is None or baseline_random is None:
-        return False
-    if not (mean_ret > 0.0 and ci_low > 0.0 and mean_ret > baseline_random):
-        return False
-    if is_filtered:
-        return baseline_f0 is not None and mean_ret > baseline_f0
-    return True
+    f1_f0_ci95_low: float | None = None,
+) -> str:
+    """Three-tier holdout verdict: PASS, INCONCLUSIVE, or FAIL.
+
+    PASS: n >= 20 over >= 5 distinct UTC days, raw 95% cluster CI > 0, paired
+    excess vs random 95% cluster CI > 0, and (for F1) paired F1-F0 95% CI > 0.
+    F0 can PASS independently.
+    INCONCLUSIVE: mean > 0, beats random on point estimate, and 80% cluster CI > 0.
+    FAIL: otherwise.
+    """
+    if mean_ret is None or excess_random_mean is None:
+        return "FAIL"
+    passes_base = (
+        n >= PASS_MIN_TRADES
+        and n_days >= PASS_MIN_DAYS
+        and mean_ret > 0.0
+        and raw_ci95_low is not None
+        and raw_ci95_low > 0.0
+        and excess_random_mean > 0.0
+        and excess_ci95_low is not None
+        and excess_ci95_low > 0.0
+    )
+    if passes_base:
+        if not is_filtered or (f1_f0_ci95_low is not None and f1_f0_ci95_low > 0.0):
+            return "PASS"
+    if (
+        mean_ret > 0.0
+        and excess_random_mean > 0.0
+        and raw_ci80_low is not None
+        and raw_ci80_low > 0.0
+        and excess_ci80_low is not None
+        and excess_ci80_low > 0.0
+    ):
+        return "INCONCLUSIVE"
+    return "FAIL"
+
+
+def _trade_utc_day(trade: TradeRecord) -> date:
+    return trade.fill_minute.astimezone(timezone.utc).date()
 
 
 def summarize_part_c(
@@ -1722,6 +1986,7 @@ def summarize_part_c(
         key = (trade.entry_kind, trade.exit_kind, trade.filter_kind, trade.split)
         grouped.setdefault(key, []).append(trade)
 
+    f0_groups: dict[tuple[str, str, str], list[TradeRecord]] = {}
     f0_means: dict[tuple[str, str, str], float | None] = {}
     for entry_kind in ENTRY_KINDS:
         for exit_kind in EXIT_KINDS:
@@ -1729,11 +1994,15 @@ def summarize_part_c(
                 f0_trades = grouped.get(
                     (entry_kind, exit_kind, "F0_none", split_name), []
                 )
+                f0_groups[(entry_kind, exit_kind, split_name)] = f0_trades
                 f0_means[(entry_kind, exit_kind, split_name)] = (
                     float(sum(t.net_return for t in f0_trades) / len(f0_trades))
                     if f0_trades
                     else None
                 )
+
+    bonf_pct_lo = 100.0 * (BONFERRONI_ALPHA / 2.0)
+    ci_percentiles = [bonf_pct_lo, 2.5, 10.0, 90.0, 97.5]
 
     summaries: list[VariantSummary] = []
     for entry_kind in ENTRY_KINDS:
@@ -1744,16 +2013,54 @@ def summarize_part_c(
                         (entry_kind, exit_kind, filter_kind, split_name), []
                     )
                     n = len(subset)
+                    n_days = len({_trade_utc_day(t) for t in subset})
+                    is_filtered = filter_kind == "F1_library"
+                    f0_trades = f0_groups[(entry_kind, exit_kind, split_name)]
+                    f0_mean = f0_means[(entry_kind, exit_kind, split_name)]
+
                     if n > 0:
                         rets = [t.net_return for t in subset]
+                        rets_4h = [
+                            t.net_return_4h
+                            if t.net_return_4h is not None
+                            else t.net_return
+                            for t in subset
+                        ]
+                        rets_2h = [
+                            t.net_return_2h_neg
+                            if t.net_return_2h_neg is not None
+                            else t.net_return
+                            for t in subset
+                        ]
                         mean_ret = float(sum(rets) / n)
+                        mean_4h = float(sum(rets_4h) / n)
+                        mean_2h_neg = float(sum(rets_2h) / n)
                         med_ret = float(median(rets))
                         win_rate = float(sum(1 for r in rets if r > 0) / n)
-                        ci = bootstrap_mean_ci(rets, n_resamples=n_resamples, seed=seed)
-                        ci_low, ci_high = ci if ci else (None, None)
                         share_sl = sum(t.exit_reason == "sl" for t in subset) / n
                         share_tp = sum(t.exit_reason == "tp" for t in subset) / n
                         share_time = sum(t.exit_reason == "time" for t in subset) / n
+
+                        raw_day_vals = [
+                            (_trade_utc_day(t), t.net_return) for t in subset
+                        ]
+                        raw_qs = cluster_bootstrap_quantiles(
+                            raw_day_vals,
+                            ci_percentiles,
+                            n_resamples=n_resamples,
+                            seed=seed,
+                        )
+                        if raw_qs:
+                            bonf_raw_lo, ci_low, ci80_low, ci80_high, ci_high = raw_qs
+                        else:
+                            bonf_raw_lo = ci_low = ci_high = None
+                            ci80_low = ci80_high = None
+
+                        paired_rand = [
+                            (_trade_utc_day(t), t.net_return - t.random_baseline_return)
+                            for t in subset
+                            if t.random_baseline_return is not None
+                        ]
                         rand_vals = [
                             t.random_baseline_return
                             for t in subset
@@ -1764,30 +2071,91 @@ def summarize_part_c(
                             if rand_vals
                             else None
                         )
+                        if paired_rand:
+                            excess_mean = float(
+                                sum(val for _, val in paired_rand) / len(paired_rand)
+                            )
+                            ex_qs = cluster_bootstrap_quantiles(
+                                paired_rand,
+                                ci_percentiles,
+                                n_resamples=n_resamples,
+                                seed=seed,
+                            )
+                            if ex_qs:
+                                b_ex, e95_lo, e80_lo, e80_hi, e95_hi = ex_qs
+                                bonf_ex_lo = b_ex
+                                ex_ci_lo, ex_ci_hi = e95_lo, e95_hi
+                                ex_ci80_lo, ex_ci80_hi = e80_lo, e80_hi
+                            else:
+                                bonf_ex_lo = ex_ci_lo = ex_ci_hi = None
+                                ex_ci80_lo = ex_ci80_hi = None
+                        else:
+                            excess_mean = None
+                            bonf_ex_lo = ex_ci_lo = ex_ci_hi = None
+                            ex_ci80_lo = ex_ci80_hi = None
                     else:
-                        mean_ret = med_ret = win_rate = None
-                        ci_low = ci_high = None
+                        mean_ret = mean_4h = mean_2h_neg = med_ret = win_rate = None
+                        ci_low = ci_high = ci80_low = ci80_high = None
+                        bonf_raw_lo = None
                         share_sl = share_tp = share_time = None
-                        rand_mean = None
+                        rand_mean = excess_mean = None
+                        bonf_ex_lo = ex_ci_lo = ex_ci_hi = None
+                        ex_ci80_lo = ex_ci80_hi = None
 
-                    f0_mean = f0_means[(entry_kind, exit_kind, split_name)]
+                    if is_filtered and subset and f0_trades and f0_mean is not None:
+                        f1_f0_mean = float(mean_ret - f0_mean)
+                        f0_dv = [(_trade_utc_day(t), t.net_return) for t in f0_trades]
+                        f1_dv = [(_trade_utc_day(t), t.net_return) for t in subset]
+                        f_qs = paired_f1_f0_cluster_quantiles(
+                            f0_dv,
+                            f1_dv,
+                            [bonf_pct_lo, 2.5, 97.5],
+                            n_resamples=n_resamples,
+                            seed=seed,
+                        )
+                        if f_qs:
+                            bonf_f1_lo, f1_ci_lo, f1_ci_hi = f_qs
+                        else:
+                            bonf_f1_lo = f1_ci_lo = f1_ci_hi = None
+                    else:
+                        f1_f0_mean = None
+                        bonf_f1_lo = f1_ci_lo = f1_ci_hi = None
+
                     small_pool_n = sum(1 for t in subset if t.small_pool)
                     filtered_n = filtered_out_counts.get(
                         (entry_kind, exit_kind, split_name), 0
                     )
-                    is_filtered = filter_kind == "F1_library"
+
                     if split_name == "holdout":
-                        passed = evaluate_pass_rule(
+                        verdict = evaluate_holdout_verdict(
+                            n=n,
+                            n_days=n_days,
                             mean_ret=mean_ret,
-                            ci_low=ci_low,
-                            baseline_random=rand_mean,
-                            baseline_f0=f0_mean,
+                            raw_ci95_low=ci_low,
+                            raw_ci80_low=ci80_low,
+                            excess_random_mean=excess_mean,
+                            excess_ci95_low=ex_ci_lo,
+                            excess_ci80_low=ex_ci80_lo,
                             is_filtered=is_filtered,
+                            f1_f0_ci95_low=f1_ci_lo,
                         )
-                        verdict = "PASS" if passed else "no edge shown"
+                        passed = verdict == "PASS"
+                        f1_bonf_ok = not is_filtered or (
+                            bonf_f1_lo is not None and bonf_f1_lo > 0.0
+                        )
+                        bonf_ok = (
+                            n >= PASS_MIN_TRADES
+                            and n_days >= PASS_MIN_DAYS
+                            and bonf_raw_lo is not None
+                            and bonf_raw_lo > 0.0
+                            and bonf_ex_lo is not None
+                            and bonf_ex_lo > 0.0
+                            and f1_bonf_ok
+                        )
                     else:
-                        passed = False
                         verdict = "explore only"
+                        passed = False
+                        bonf_ok = False
 
                     summaries.append(
                         VariantSummary(
@@ -1796,11 +2164,28 @@ def summarize_part_c(
                             filter_kind=filter_kind,
                             split=split_name,
                             n=n,
+                            n_days=n_days,
                             mean=mean_ret,
+                            mean_4h=mean_4h,
+                            mean_2h_neg=mean_2h_neg,
                             median=med_ret,
                             win_rate=win_rate,
                             ci_low=ci_low,
                             ci_high=ci_high,
+                            ci80_low=ci80_low,
+                            ci80_high=ci80_high,
+                            excess_random_mean=excess_mean,
+                            excess_ci_low=ex_ci_lo,
+                            excess_ci_high=ex_ci_hi,
+                            excess_ci80_low=ex_ci80_lo,
+                            excess_ci80_high=ex_ci80_hi,
+                            f1_f0_mean=f1_f0_mean,
+                            f1_f0_ci_low=f1_ci_lo,
+                            f1_f0_ci_high=f1_ci_hi,
+                            bonf_raw_ci_low=bonf_raw_lo,
+                            bonf_excess_ci_low=bonf_ex_lo,
+                            bonf_f1_f0_ci_low=bonf_f1_lo,
+                            bonferroni_pass=bonf_ok,
                             share_sl=share_sl,
                             share_tp=share_tp,
                             share_time=share_time,
@@ -1876,6 +2261,7 @@ def build_part_c_grid(
                     sym
                     for sym in all_symbols
                     if sym != entry.symbol
+                    and sym not in EXCLUDED_PEER_SYMBOLS
                     and entry.fill_minute in symbol_minutes_index[sym]
                 ]
                 peers = draw_random_peers(
@@ -1918,6 +2304,11 @@ def build_part_c_grid(
                             pool_size=pool_size,
                             small_pool=is_small_pool,
                             random_baseline_return=rand_ret,
+                            funding_4h=sim["funding_4h"],
+                            net_return_4h=sim["net_return_4h"],
+                            funding_2h_neg=sim["funding_2h_neg"],
+                            net_return_2h_neg=sim["net_return_2h_neg"],
+                            mean_funding_bps=sim["mean_funding_bps"],
                         )
                     )
 
@@ -1969,7 +2360,8 @@ def render_report(
 ) -> str:
     """Render the pre-registered Markdown research report."""
     holdout_variants = [v for v in part_c_summaries if v.split == "holdout"]
-    passing = [v for v in holdout_variants if v.passed]
+    passing = [v for v in holdout_variants if v.verdict == "PASS"]
+    inconclusive = [v for v in holdout_variants if v.verdict == "INCONCLUSIVE"]
     end_str = data_end.isoformat() if data_end is not None else "latest available"
     holdout_days = (
         f"~{(data_end - HOLDOUT_SPLIT).total_seconds() / 86400:.1f}"
@@ -1993,14 +2385,30 @@ def render_report(
         "- **Market regime caveat**: The holdout window covers roughly 16 days "
         "and includes the sharp **2026-12-04/05 market drop**, so holdout short "
         "returns may reflect a single risk-off episode rather than persistent edge.",
+        "- **Signal timing & live observability**: `trigger_at` is the hourly bar "
+        "open time, so all signal searches (E1, E2, E3, secondary anchor) start "
+        "at `trigger_at + 1h`. E2 fills at anchor close `T + 16m` (matching live "
+        "`cycles.run()`); E1 and E3 fill at the next minute's close. If E1/E3 use "
+        "cycle-membership gating live, earliest observability is "
+        "**`trigger_at + 1h16m`**.",
+        "- **Open interest units**: All OI metrics (features and E3 chip switch) "
+        "use coin units (`oi_usd / price_close` on minute rows, `oi_usd / close` "
+        "on hourly rows) to remove price-appreciation bias.",
         "- **Costs & funding**: 0.30% round-trip cost plus real `funding_rate` "
-        "summed at 00:00 / 08:00 / 16:00 UTC settlements while held (8 h "
-        "settlement approximation; shorts receive positive funding).",
-        "- **Pre-registered parameters**: primary anchor = 3 full closed hours "
-        "without new high; secondary anchor = −8% from running high; bracket = "
-        "SL +5% / TP −10% / 48 h (stop wins on same-bar tie); pool cutoff = "
-        "primary anchor + 7 d <= t (min pool 20); bootstrap = 2000 resamples, "
-        f"seed {SEED}.",
+        "(shorts receive positive funding). Real per-symbol settlement intervals "
+        "are **not stored** in history (`funding_rates` retains 7 days and "
+        "`funding_time` records observation time). Base uses 8 h settlements "
+        "(00:00/08:00/16:00 UTC); sensitivity columns report all-4 h settlements "
+        "and 2 h settlements when mean funding over the hold is < −5 bps.",
+        "- **Random-short peers**: 10 altcoin peers per fill minute (excluding "
+        f"`BTC-USDT-SWAP` and `ETH-USDT-SWAP`), deterministic seed {SEED}.",
+        "- **Holdout pass tiers (UTC-day cluster bootstrap, 2000 resamples)**: "
+        f"`PASS` requires n >= {PASS_MIN_TRADES}, >= {PASS_MIN_DAYS} distinct "
+        "UTC days, raw 95% CI lower > 0, paired excess vs random 95% CI lower "
+        "> 0, and (for F1) paired `F1 - F0` 95% CI lower > 0 (F0 can PASS on "
+        "its own). `INCONCLUSIVE` requires mean > 0, beats random on point "
+        "estimate, and 80% cluster CI lower > 0. Otherwise `FAIL`. Bonferroni "
+        "over 12 variants is shown as a reference column only.",
         "",
         "## Holdout Verdict",
         "",
@@ -2008,21 +2416,36 @@ def render_report(
 
     if passing:
         lines.append(
-            f"**{len(passing)} / {len(holdout_variants)} holdout variants passed** "
-            "all pre-registered criteria (mean > 0, 95% CI lower bound > 0, "
-            "and beats both baselines):"
+            f"**PASS ({len(passing)} / {len(holdout_variants)} holdout variants)** "
+            "met all pre-registered cluster-bootstrap criteria:"
         )
         for v in passing:
             lines.append(
                 f"- `{v.entry_kind} / {v.exit_kind} / {v.filter_kind}`: "
-                f"n={v.n}, mean={_fmt_pct(v.mean, signed=True)}, "
-                f"CI={_fmt_ci(v.ci_low, v.ci_high)}, "
-                f"random={_fmt_pct(v.baseline_random_mean, signed=True)}"
+                f"n={v.n} ({v.n_days}d), mean={_fmt_pct(v.mean, signed=True)}, "
+                f"95% CI={_fmt_ci(v.ci_low, v.ci_high)}, "
+                f"excess={_fmt_pct(v.excess_random_mean, signed=True)} "
+                f"{_fmt_ci(v.excess_ci_low, v.excess_ci_high)}"
+            )
+    elif inconclusive:
+        lines.append(
+            f"**INCONCLUSIVE ({len(inconclusive)} / {len(holdout_variants)} "
+            "holdout variants; 0 PASS)** — positive point estimate beating "
+            "random with 80% cluster CI > 0, but did not meet full 95% PASS "
+            "criteria (do not enable live/demo trading; extend sample window):"
+        )
+        for v in inconclusive:
+            lines.append(
+                f"- `{v.entry_kind} / {v.exit_kind} / {v.filter_kind}`: "
+                f"n={v.n} ({v.n_days}d), mean={_fmt_pct(v.mean, signed=True)}, "
+                f"80% CI={_fmt_ci(v.ci80_low, v.ci80_high)}, "
+                f"excess={_fmt_pct(v.excess_random_mean, signed=True)} "
+                f"{_fmt_ci(v.excess_ci80_low, v.excess_ci80_high)}"
             )
     else:
         lines.append(
-            "**no edge shown** — zero of the 12 holdout variants satisfied "
-            "mean > 0, bootstrap 95% CI lower bound > 0, and beating both baselines."
+            "**FAIL (no edge shown)** — zero of the 12 holdout variants reached "
+            "PASS or INCONCLUSIVE."
         )
 
     lines.extend(["", "## Part A — Library Stats (Causal Anchors)", ""])
@@ -2049,7 +2472,7 @@ def render_report(
             lines.append(
                 "| Split | Type | n | Max Further Rise med (p25 / p75) | "
                 "new_high_10 | Max Fall med (p25 / p75) | "
-                "End Return med (p25 / p75) | Short Funding med (p25 / p75) |"
+                "End Return med (p25 / p75) | Short Funding 8h (4h / <-5bps 2h) |"
             )
             lines.append("|---|---|---:|---|---:|---|---|---|")
             for row in part_a["rows"]:
@@ -2072,8 +2495,8 @@ def render_report(
                 )
                 sf = (
                     f"{_fmt_pct(row['short_funding_median'], signed=True)} "
-                    f"({_fmt_pct(row['short_funding_p25'], signed=True)} / "
-                    f"{_fmt_pct(row['short_funding_p75'], signed=True)})"
+                    f"({_fmt_pct(row['short_funding_4h_median'], signed=True)} / "
+                    f"{_fmt_pct(row['short_funding_2h_neg_median'], signed=True)})"
                 )
                 lines.append(
                     f"| {row['split']} | {row['cycle_type']} | {row['n']} | "
@@ -2132,12 +2555,14 @@ def render_report(
     for split_name in SPLITS:
         lines.extend([f"### Short Replay — {split_name.title()}", ""])
         lines.append(
-            "| Entry | Exit | Filter | n | Mean | Median | Win Rate | "
-            "95% CI (Mean) | SL / TP / Time | F0 Base | Rand Base | "
-            "Pool<20 | F1 Skip | Verdict |"
+            "| Entry | Exit | Filter | n (days) | Mean 8h | Mean 4h | "
+            "Mean <-5bps 2h | Median | Win | 95% Cluster CI | "
+            "Excess vs Rand (95% CI) | F1-F0 (95% CI) | SL/TP/Time | "
+            "Pool<20 | F1 Skip | Bonf12 | Verdict |"
         )
         lines.append(
-            "|---|---|---|---:|---:|---:|---:|---|---|---:|---:|---:|---:|---|"
+            "|---|---|---|---:|---:|---:|---:|---:|---:|---|---|---|---|"
+            "---:|---:|---|---|"
         )
         for v in part_c_summaries:
             if v.split != split_name:
@@ -2148,19 +2573,34 @@ def render_report(
                 if v.n > 0
                 else "—"
             )
-            f0_col = (
-                "self"
-                if v.filter_kind == "F0_none"
-                else _fmt_pct(v.baseline_f0_mean, signed=True)
+            ex_col = (
+                f"{_fmt_pct(v.excess_random_mean, signed=True)} "
+                f"{_fmt_ci(v.excess_ci_low, v.excess_ci_high)}"
+                if v.excess_random_mean is not None
+                else "—"
             )
+            if v.filter_kind == "F0_none":
+                f1_col = "self"
+            elif v.f1_f0_mean is not None:
+                f1_col = (
+                    f"{_fmt_pct(v.f1_f0_mean, signed=True)} "
+                    f"{_fmt_ci(v.f1_f0_ci_low, v.f1_f0_ci_high)}"
+                )
+            else:
+                f1_col = "—"
+            if v.split == "holdout":
+                bonf_col = "PASS" if v.bonferroni_pass else "no"
+            else:
+                bonf_col = "—"
             lines.append(
-                f"| {v.entry_kind} | {v.exit_kind} | {v.filter_kind} | {v.n} | "
-                f"{_fmt_pct(v.mean, signed=True)} | "
-                f"{_fmt_pct(v.median, signed=True)} | "
-                f"{_fmt_pct(v.win_rate)} | {_fmt_ci(v.ci_low, v.ci_high)} | "
-                f"{exits} | {f0_col} | "
-                f"{_fmt_pct(v.baseline_random_mean, signed=True)} | "
-                f"{v.small_pool_trades} | {v.filtered_out} | {v.verdict} |"
+                f"| {v.entry_kind} | {v.exit_kind} | {v.filter_kind} | "
+                f"{v.n} ({v.n_days}) | {_fmt_pct(v.mean, signed=True)} | "
+                f"{_fmt_pct(v.mean_4h, signed=True)} | "
+                f"{_fmt_pct(v.mean_2h_neg, signed=True)} | "
+                f"{_fmt_pct(v.median, signed=True)} | {_fmt_pct(v.win_rate)} | "
+                f"{_fmt_ci(v.ci_low, v.ci_high)} | {ex_col} | {f1_col} | "
+                f"{exits} | {v.small_pool_trades} | {v.filtered_out} | "
+                f"{bonf_col} | {v.verdict} |"
             )
         lines.append("")
 
