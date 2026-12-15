@@ -237,7 +237,7 @@ export const number = (value: number | null, digits = 2) =>
   value == null ? '—' : value.toFixed(digits);
 
 export const price = (value: number | null) =>
-  value == null ? '—' : value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 7 });
+  value == null ? '—' : value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 6 });
 
 export const signedPercent = (value: number | null, digits = 1) =>
   value == null
@@ -359,6 +359,12 @@ export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
     if (x < 6 || x + w > 514 || y < 16 || y > 508) return true;
     // Avoid covering the center marker at (260, 260).
     if (x < 270 && x + w > 250 && y > 250 && y - 12 < 270) return true;
+    // Avoid covering any coloured dot.
+    for (const dot of active) {
+      const nx = Math.max(x, Math.min(dot.x, x + w));
+      const ny = Math.max(y - 10, Math.min(dot.y, y + 2));
+      if (Math.hypot(dot.x - nx, dot.y - ny) < dot.r + 5) return true;
+    }
     return placed.some(
       other => !(x + w + 5 <= other.x || other.x + other.w + 5 <= x || y + 13 <= other.y || other.y + 13 <= y),
     );
@@ -367,8 +373,8 @@ export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
   for (const pt of candidates) {
     const labelText = coin(pt.coin.symbol);
     const w = Math.max(24, labelText.length * 7.2 + 6);
-    const rightX = pt.x + pt.r + 5;
-    const leftX = pt.x - pt.r - 5 - w;
+    const rightX = pt.x + pt.r + 6;
+    const leftX = pt.x - pt.r - 6 - w;
     const centerX = pt.x - w / 2;
     const primaryX = pt.x > 360 ? leftX : rightX;
     const altX = pt.x > 360 ? rightX : leftX;
@@ -376,8 +382,8 @@ export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
     const tries: [number, number][] = [
       ...offsets.map((dy): [number, number] => [primaryX, pt.y + 3 + dy]),
       ...offsets.map((dy): [number, number] => [altX, pt.y + 3 + dy]),
-      [centerX, pt.y - pt.r - 5],
-      [centerX, pt.y + pt.r + 14],
+      [centerX, pt.y - pt.r - 7],
+      [centerX, pt.y + pt.r + 16],
     ];
     const found = tries.find(([cx, cy]) => !overlaps(cx, cy, w));
     if (found) {

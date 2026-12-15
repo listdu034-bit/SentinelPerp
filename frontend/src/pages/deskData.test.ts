@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, buildTickerItems, compactCoins, feedTime, fundingPercent,
-  heatCellColor, lagClock, layoutStars, resolveCoin, signedPercent, starRingRadius,
+  heatCellColor, lagClock, layoutStars, price, resolveCoin, signedPercent, starRingRadius,
   type DeskData, type FeedItem, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
@@ -49,6 +49,7 @@ describe('desk neon data helpers', () => {
     expect(signedPercent(-0.042, 1)).toBe('−4.2%');
     expect(compactCoins(5_660_000)).toBe('5.66M');
     expect(compactCoins(12_400)).toBe('12.4k');
+    expect(price(0.06304056)).toBe('0.0630406');
     expect(lagClock('2026-12-15T14:32:31Z', Date.parse('2026-12-15T14:35:12Z'))).toBe('2:41');
     expect(lagClock(null, Date.parse('2026-12-15T14:35:12Z'))).toBe('—');
     expect(heatCellColor(0)).toBe('#0E1822');
@@ -92,6 +93,11 @@ describe('desk neon data helpers', () => {
     for (let i = 0; i < labelled.length; i++) {
       const a = labelled[i];
       const wa = Math.max(24, a.coin.symbol.replace(/-USDT-SWAP$/, '').length * 7.2 + 6);
+      for (const dot of active) {
+        const nx = Math.max(a.tx, Math.min(dot.x, a.tx + wa));
+        const ny = Math.max(a.ty - 10, Math.min(dot.y, a.ty + 2));
+        expect(Math.hypot(dot.x - nx, dot.y - ny)).toBeGreaterThanOrEqual(dot.r + 5);
+      }
       for (let j = i + 1; j < labelled.length; j++) {
         const b = labelled[j];
         const wb = Math.max(24, b.coin.symbol.replace(/-USDT-SWAP$/, '').length * 7.2 + 6);
