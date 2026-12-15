@@ -972,8 +972,7 @@ async def test_cycle_pump_refresh_dry_run_apply_and_resume(db, monkeypatch, caps
            SET status='completed', prompt_version='cycle-v4', text='已有复盘。'"""
     )
     cycles_sql = (
-        "SELECT id, symbol, status, profile, updated_at "
-        "FROM library_cycles ORDER BY id"
+        "SELECT id, symbol, status, profile, updated_at FROM library_cycles ORDER BY id"
     )
     analyses_sql = "SELECT * FROM library_cycle_analyses ORDER BY cycle_id"
     before_cycles = await db.fetch(cycles_sql)
