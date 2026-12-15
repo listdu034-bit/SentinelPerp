@@ -1,5 +1,7 @@
 # Consensus strategy backtest
 
+> **Retired (2026-12-14):** Case consensus and its strategy backtest retired on 2026-12-14 (see [TRADING.md](TRADING.md) and [CONSENSUS.md](CONSENSUS.md)). The notes below are kept for historical reference.
+
 The script reads historical features and the latest completed consensus run.
 It prints a Chinese Markdown report and writes two local CSV files.
 

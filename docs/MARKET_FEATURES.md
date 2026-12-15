@@ -160,16 +160,16 @@ age_seconds仍取所见来源的最大年龄（整秒、下限0；全缺失默�
 
 - **已实现：** 不做当前分钟持续增量计算。调度每分钟第 10 秒运行，初版目标分钟为 `now-2`（按分钟起点算约 2 分钟，实际距收线约 1 分 10 秒）；不能把“收线后约 2 分钟”理解为固定等待两分钟。迟到的新增基础数据使已存在的受影响分钟失效并重算，upsert 增加 `revision_count`。收线约 6 分钟后符合 `is_final` 条件（调度以 `now-7` 选取），对应分钟起点后约 7 分钟。`final` 表示已按规则完成计算，不代表以后绝不可能发现交易所数据错误或再次修订。预算和积压可能延后完成。
 - **已实现（收盘前分阶段采样，2026-11-07部署96d24da）；当前范围：** 分钟末盘口不等于分钟内全过程，短暂撤单再恢复看不到。用户只看分钟结果，当前不做分钟内统计；未来如有需要，可增加分钟内最大值、最小值或变化统计，不必保存全部增量。
-- **CVD失效拆分（本分支代码已实现，未验证、未部署）：** 迟到成交只将本分钟加入整行失效；
+- **CVD失效拆分（已实现，部署状态见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md)）：** 迟到成交只将本分钟加入整行失效；
   同UTC日的后续已存在分钟进入独立 `feature_cvd_invalidations` 队列。
   tick在既有全局feature作业锁内先执行集合SQL更新CVD，再处理整行重算；
   不改变其他来源horizon或历史失效积压。CVD仅在值变化时revision_count+1，is_final不动。
   ready_from之前用raw，之后用NUMERIC分钟汇总；先sum再float、乘合约大小。
   全行队列以first_minute CAS确认进度，并对当前最多60分钟前缀的重叠失效保留代际保护；
   远端尾部合并不再令已完成前缀丢失进度。依赖审计、竞态与部署/回退顺序见
-  [CVD_INVALIDATION.md](CVD_INVALIDATION.md)。本轮未运行任何测试或服务。
+  [CVD_INVALIDATION.md](CVD_INVALIDATION.md)。
 
-- **已实现（保留策略）：** 基础数据只保留 7 天，过期后无法仅凭基础明细重算特征，所以特征行正确性优先；`market_features_1m` 保留 60 天；截面汇总使用 `market_features_status_1h`，`feature_hourly` 提供永久小时归档，两者均无自动过期策略。原始表、行情汇总和特征的现行策略见 [数据架构](DATA_ARCHITECTURE.md)。
+- **已实现（保留策略）：** 基础数据只保留 7 天，过期后无法仅凭基础明细重算特征，所以特征行正确性优先；`market_features_1m` 保留 180 天；截面汇总使用 `market_features_status_1h`，`feature_hourly` 提供永久小时归档，两者均无自动过期策略。原始表、行情汇总和特征的现行策略见 [数据架构](DATA_ARCHITECTURE.md)。
 - **已实现（技术选型与范围）：** 当前使用 pandas 和 numpy，不迁移 Polars；当前慢在按合约、按分钟查询的模式，主要成本在 SQL 查询，不在计算库。按分钟批量查询优化**待实现**，无需为此迁移 Polars；OI 继续使用实时流；盘口默认改为分钟收盘前 REST 采样。合约数量由 OKX 目录动态决定，不写死；289 仅为 2026-11-05 的任务背景快照，不是容量或覆盖保证。
 
 验收目标（**待验收**）：收线后约 7 分钟内定稿，定稿特征行与基础数据核对一致，每分钟每个合约一行。5 秒延迟保留为监控参考，不作验收标准。
@@ -242,7 +242,7 @@ rolling 与 SQL 截面路径共用稀疏端点计算函数，并从 API Settings
 LOW_BASE 和其他非 VALID 状态一样不参与排序数值、统计和热力着色，排序置于有效值之后；
 compact 的不完整窗口及其 sibling 规则不变。案例表示未消费这些滚动深度字段。
 
-此修改尚未部署、测试留待 CI；**从部署时起生效**，会改变薄合约哪些变化值可判为 VALID。
+此规则已实现（1608c50a，部署状态见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md)），会改变薄合约哪些变化值可判为 VALID。
 这些都是按读计算指标，不改变已存分钟数据，不需要迁移或历史回填。
 
 生产观测（2026-11-15，289 合约、24 个整点的 1h 买侧变化）：10bps 单侧深度
@@ -271,11 +271,11 @@ ENDPOINT_MISSING，数值仍为NULL；不能把缺失视为有效0或provisional
 响应模型沿用Pydantic `extra="forbid"`；仅输出所选窗口字段。实现是确定性纯函数，
 处理一个品种24h输出时线性建立精确前缀和与端点缓存，再按分钟与窗口取差。
 
-跨品种截面第二步（状态感知小时汇总）代码已实现、轻量数据库验证通过，性能与全量待验证、未部署；滚动结果存储及完整案例分阶段待实现。
+跨品种截面第二步（状态感知小时汇总 `market_features_status_1h`）已实现，现行部署状态见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md)；滚动结果存储及完整案例分阶段待实现。
 
 ### 跨品种截面（按读计算，第一步）
 
-第一步已部署（12891a0）；第二步代码已实现、轻量数据库验证通过，性能与全量待验证、未部署。
+第一步已部署（12891a0）；第二步（`market_features_status_1h`）已实现，现行部署状态见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md)。
 `GET /api/features/cross-section?time=&windows=` 在同一输出分钟T，
 为读取范围内出现过的每个品种输出一行，按symbol排序；没有任何行则返回空列表。
 某品种在T缺行仍保留：端点为ENDPOINT_MISSING，若整个所选窗口没有有效组分钟则为MISSING；
@@ -365,8 +365,7 @@ rolling接口始终读原始分钟，不受此聚合滞后影响。
 | 72h和 | 约1.25M | 约2.6s（估计） |
 | funding 7d | 约2.9M | 约6s（估计） |
 
-上表记录第一步直接扫描分钟的历史成本，并非本次小时汇总性能实测。
-第二步24h/72h和已接入；funding分位仍不提供。当前美盘期间未跑289×80h测量，待21:00 UTC后执行：
+上表记录第一步直接扫描分钟的历史成本。第二步 `market_features_status_1h` 的 24h/72h 和已实现（部署状态见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md)）；funding 分位仍不提供。下表保留上线前的读取预算记录：
 
 | 第二步读取 | 行数预算/验证状态 | 耗时 |
 |---|---|---|
@@ -515,7 +514,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 | Squeeze | **待实现** | `backend/features/models.py:10` 无相关输出字段 |
 | 流动性评分 | **待实现** | `backend/features/models.py:10` 无 `liquidity_score` |
 | 滚动特征 | 60 分钟波动率**已实现**；第一步窗口和与端点变化**已实现、已部署（99eee86）**；OI加速度`oi_acceleration_24h`**已实现、已部署（2026-11-11，adcbc01）**；funding分位**已实现、已部署（2026-11-11，cab0955）**，其余研究指标**待实现** | `backend/features/calculator.py:159`；`backend/cases/representation.py:26-35` 当前为窗口均值 |
-| 跨品种截面 | 第一步已部署（12891a0）；第二步状态感知小时汇总及24h/72h组和代码已实现、轻量数据库验证通过，性能与全量待验证、未部署 | `backend/features/cross_section.py`；`backend/api/routes/m2.py` |
+| 跨品种截面 | 第一步已部署（12891a0）；第二步状态感知小时汇总（`market_features_status_1h`）及 24h/72h 组和已实现，现行部署状态见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md) | `backend/features/cross_section.py`；`backend/api/routes/m2.py` |
 | Funding分位 `funding_percentile_7d` | **已实现、已部署（2026-11-11，cab0955）**；2026-11-11用户批准，7天VALID有限分钟费率mid-rank、9072样本门槛，任意windows均输出；周期变更混合尺度的完整修复待实现 | `backend/features/rolling.py`；`backend/api/routes/m2.py` |
 | OI加速度 `oi_acceleration_24h` | **已实现、已部署（2026-11-11，adcbc01）**；2026-11-11用户批准，三个合约OI端点的12h对数变化差，单位为百分点，仅24h选项输出 | `backend/features/rolling.py:50`；`backend/features/rolling.py:130` |
 | 案例 PRE / TRIGGER / EVENT / POST | **待实现**；当前窗口快照与案例服务**已实现** | `backend/cases/representation.py:26`、`backend/cases/service.py:61` |
@@ -539,7 +538,7 @@ market_features_1m：每一分钟的市场结构是什么（基础已实现，�
 
 旧示例代码、Python 模型、SQL、API、前端组件和分阶段路线图已删除，历史版本保留于 git `cd2843a`。
 
-### 参考币成交语义（2026-11-22，已实现、未部署，待 CI）
+### 参考币成交语义（2026-11-22，已实现，部署状态见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md)）
 
 `NOT_COLLECTED` 表示历史参考区间内按设计不采集成交，不等于 MISSING/ZERO。
 成交相关字段为空，coverage 分母从 5 降为 4；参考分钟以及当日恢复 full 后的
