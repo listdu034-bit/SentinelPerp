@@ -251,6 +251,7 @@ class VariantSummary:
 class E1LiveAudit:
     overlap_start: datetime | None
     overlap_end: datetime | None
+    n_live_all_market: int
     n_live: int
     n_replay: int
     n_matched: int
@@ -269,9 +270,6 @@ class LateLiquidationSummary:
     total_events: int
     late_events: int
     late_event_share: float | None
-    total_notional: float
-    late_notional: float
-    late_notional_share: float | None
     median_symbol_usd_late_share: float | None
     mean_symbol_usd_late_share: float | None
 
@@ -2032,15 +2030,23 @@ def audit_e1_against_live(
     e1_entries: Sequence[EntrySignal],
     live_signals: Sequence[Mapping[str, Any]],
     e1_f0_trades: Sequence[TradeRecord],
+    cycles: Sequence[Mapping[str, Any]] | None = None,
     *,
     tolerance: timedelta = E1_LIVE_MATCH_TOLERANCE,
     min_overlap: float = E1_MIN_OVERLAP_RATE,
 ) -> E1LiveAudit:
-    """Compare replayed E1 signals with live top_watch_signals (+-5m, same symbol)."""
+    """Compare replayed E1 vs live top_watch_signals (+-5m, same cycle scope).
+
+    When ``cycles`` is supplied, each cycle contributes at most its FIRST live
+    signal inside ``[trigger_at + 1h16m, trigger_at + 1h16m + 7d]`` that also
+    falls within the live overlap window. The raw all-market live count is
+    retained only as ``n_live_all_market``.
+    """
     if not live_signals:
         return E1LiveAudit(
             overlap_start=None,
             overlap_end=None,
+            n_live_all_market=0,
             n_live=0,
             n_replay=0,
             n_matched=0,
@@ -2052,9 +2058,36 @@ def audit_e1_against_live(
         )
     overlap_start = min(row["signal_at"] for row in live_signals)
     overlap_end = max(row["signal_at"] for row in live_signals)
-    live_in_win = [
-        row for row in live_signals if overlap_start <= row["signal_at"] <= overlap_end
-    ]
+    live_all_in_win = sorted(
+        (
+            row
+            for row in live_signals
+            if overlap_start <= row["signal_at"] <= overlap_end
+        ),
+        key=lambda row: (row["signal_at"], row["symbol"]),
+    )
+    if cycles is not None:
+        live_by_sym: dict[str, list[Mapping[str, Any]]] = {}
+        for row in live_all_in_win:
+            live_by_sym.setdefault(str(row["symbol"]), []).append(row)
+        live_in_scope: list[Mapping[str, Any]] = []
+        for cycle in cycles:
+            sym = str(cycle["symbol"])
+            win_start = cycle["trigger_at"] + SIGNAL_START_DELAY
+            win_end = win_start + ENTRY_SEARCH_WINDOW
+            first_live = next(
+                (
+                    row
+                    for row in live_by_sym.get(sym, ())
+                    if win_start <= row["signal_at"] <= win_end
+                ),
+                None,
+            )
+            if first_live is not None:
+                live_in_scope.append(first_live)
+    else:
+        live_in_scope = live_all_in_win
+
     replay_in_win = [
         entry
         for entry in e1_entries
@@ -2064,7 +2097,7 @@ def audit_e1_against_live(
 
     candidate_pairs: list[tuple[timedelta, int, int]] = []
     for r_idx, entry in enumerate(replay_in_win):
-        for l_idx, live in enumerate(live_in_win):
+        for l_idx, live in enumerate(live_in_scope):
             if entry.symbol != live["symbol"]:
                 continue
             delta = abs(entry.signal_time - live["signal_at"])
@@ -2083,7 +2116,7 @@ def audit_e1_against_live(
     matched_keys = {
         (replay_in_win[idx].cycle_id, replay_in_win[idx].signal_time) for idx in used_r
     }
-    n_live = len(live_in_win)
+    n_live = len(live_in_scope)
     n_replay = len(replay_in_win)
     n_matched = len(used_r)
     precision = n_matched / n_replay if n_replay > 0 else None
@@ -2137,6 +2170,7 @@ def audit_e1_against_live(
     return E1LiveAudit(
         overlap_start=overlap_start,
         overlap_end=overlap_end,
+        n_live_all_market=len(live_all_in_win),
         n_live=n_live,
         n_replay=n_replay,
         n_matched=n_matched,
@@ -2154,11 +2188,13 @@ def summarize_late_liquidations(
     window_start: datetime | None = None,
     window_end: datetime | None = None,
 ) -> LateLiquidationSummary:
-    """Summarize raw liquidation rows arriving > 5 min late (per-symbol & total)."""
+    """Summarize raw liquidation rows arriving > 5 min late (events & per-symbol USD).
+
+    Per-symbol USD late share cancels ``contract_size`` identically within each
+    symbol; cross-symbol contract-notional sums are intentionally omitted.
+    """
     total_events = 0
     late_events = 0
-    total_notional = 0.0
-    late_notional = 0.0
     per_symbol_shares: list[float] = []
 
     for row in rows:
@@ -2168,13 +2204,10 @@ def summarize_late_liquidations(
         l_not = float(row.get("late_notional") or 0.0)
         total_events += t_ev
         late_events += l_ev
-        total_notional += t_not
-        late_notional += l_not
         if t_not > 0:
             per_symbol_shares.append(l_not / t_not)
 
     late_event_share = late_events / total_events if total_events > 0 else None
-    late_notional_share = late_notional / total_notional if total_notional > 0 else None
     med_sym = float(median(per_symbol_shares)) if per_symbol_shares else None
     mean_sym = (
         float(sum(per_symbol_shares) / len(per_symbol_shares))
@@ -2188,9 +2221,6 @@ def summarize_late_liquidations(
         total_events=total_events,
         late_events=late_events,
         late_event_share=late_event_share,
-        total_notional=total_notional,
-        late_notional=late_notional,
-        late_notional_share=late_notional_share,
         median_symbol_usd_late_share=med_sym,
         mean_symbol_usd_late_share=mean_sym,
     )
@@ -2960,8 +2990,10 @@ def render_report(
         lines.extend(
             [
                 f"- **Live `top_watch_signals` overlap window**: {win_str}",
-                f"- **Counts (±5 min, same symbol)**: live={e1_audit.n_live}, "
-                f"replayed E1={e1_audit.n_replay}, matched={e1_audit.n_matched}",
+                "- **Counts (±5 min, same symbol, cycle-scoped)**: "
+                f"live (in-cycle first)={e1_audit.n_live}, "
+                f"replayed E1={e1_audit.n_replay}, matched={e1_audit.n_matched} "
+                f"(auxiliary all-market live={e1_audit.n_live_all_market})",
                 f"- **Precision / Recall**: {_fmt_pct(e1_audit.precision)} / "
                 f"{_fmt_pct(e1_audit.recall)}",
                 "- **Ghost-signal share (replay without live)**: "
@@ -3007,9 +3039,6 @@ def render_report(
                 "within symbol): median "
                 f"{_fmt_pct(late_liq.median_symbol_usd_late_share)}, "
                 f"mean {_fmt_pct(late_liq.mean_symbol_usd_late_share)}",
-                "- **Aggregate raw contract-notional (`price * quantity`) late "
-                f"share**: {_fmt_pct(late_liq.late_notional_share)} "
-                "(raw `liquidations` does not store `contract_size`).",
                 "",
             ]
         )

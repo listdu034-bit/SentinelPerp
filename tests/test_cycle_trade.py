@@ -1181,11 +1181,24 @@ def test_holdout_three_tier_verdict_and_f1_f0_pairing():
 
 def test_e1_live_audit_and_late_liquidations():
     t0 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
-    live = [
-        {"symbol": "AAA-USDT-SWAP", "signal_at": t0},
-        {"symbol": "BBB-USDT-SWAP", "signal_at": t0 + HOUR},
+    cycles = [
+        {"id": 1, "symbol": "AAA-USDT-SWAP", "trigger_at": t0 - 2 * HOUR},
+        {"id": 2, "symbol": "BBB-USDT-SWAP", "trigger_at": t0 - HOUR},
+        {"id": 3, "symbol": "CCC-USDT-SWAP", "trigger_at": t0 - 2 * HOUR},
     ]
-    # Replayed: AAA within +5m (MATCH), BBB at +6m (GHOST!), CCC no live (GHOST!).
+    live = [
+        # Cycle 1: first live signal at t0 (in-scope), second live at t0 + 30m ignored.
+        {"symbol": "AAA-USDT-SWAP", "signal_at": t0},
+        {"symbol": "AAA-USDT-SWAP", "signal_at": t0 + 30 * MINUTE},
+        # Cycle 2: early live signal at trigger + 1h00m (before 1h16m) -> out of scope;
+        # first in-scope live signal is at t0 + 1h.
+        {"symbol": "BBB-USDT-SWAP", "signal_at": t0},
+        {"symbol": "BBB-USDT-SWAP", "signal_at": t0 + HOUR},
+        # Out-of-cycle all-market live signals (must NOT inflate cycle-scoped recall!).
+        {"symbol": "EXTRA1-USDT-SWAP", "signal_at": t0 + 20 * MINUTE},
+        {"symbol": "EXTRA2-USDT-SWAP", "signal_at": t0 + 2 * HOUR},
+    ]
+    # Replayed: AAA +5m (MATCH), BBB +6m (GHOST), CCC no live (GHOST).
     replayed = [
         EntrySignal(
             1,
@@ -1210,17 +1223,14 @@ def test_e1_live_audit_and_late_liquidations():
         EntrySignal(
             3,
             "CCC-USDT-SWAP",
-            t0,
-            t0,
+            t0 - 2 * HOUR,
+            t0 - 2 * HOUR,
             "E1_top_watch",
             t0 + 30 * MINUTE,
             t0 + 35 * MINUTE,
             {},
         ),
     ]
-    # Only AAA and CCC fall inside [t0, t0 + 1h]; BBB is at t0 + 1h06m (outside win).
-    # Extend live window to t0 + 2h so all 3 are inside overlap window.
-    live.append({"symbol": "DDD-USDT-SWAP", "signal_at": t0 + 2 * HOUR})
     e1_trades = [
         _make_trade(
             1,
@@ -1247,10 +1257,12 @@ def test_e1_live_audit_and_late_liquidations():
             signal_time=t0 + 30 * MINUTE,
         ),
     ]
-    audit = audit_e1_against_live(replayed, live, e1_trades)
-    assert audit.n_live == 3 and audit.n_replay == 3 and audit.n_matched == 1
+    audit = audit_e1_against_live(replayed, live, e1_trades, cycles=cycles)
+    # All-market raw live count = 6, but cycle-scoped first-signal count = 2 (AAA, BBB).
+    assert audit.n_live_all_market == 6
+    assert audit.n_live == 2 and audit.n_replay == 3 and audit.n_matched == 1
     assert audit.precision == pytest.approx(1 / 3)
-    assert audit.recall == pytest.approx(1 / 3)
+    assert audit.recall == pytest.approx(1 / 2)
     assert audit.ghost_share == pytest.approx(2 / 3)
     assert audit.unreliable is True
     split_x1 = audit.return_split["X1_bracket"]
@@ -1259,7 +1271,28 @@ def test_e1_live_audit_and_late_liquidations():
     assert split_x1["ghost"]["n"] == 2
     assert split_x1["ghost"]["mean"] == pytest.approx(0.08)
 
-    # Late liquidations summary (per-symbol USD share cancels contract_size).
+    # Perfect cycle-scoped overlap stays reliable even with many out-of-cycle live rows.
+    exact_replayed = [
+        replayed[0],
+        EntrySignal(
+            2,
+            "BBB-USDT-SWAP",
+            t0 - HOUR,
+            t0 - HOUR,
+            "E1_top_watch",
+            t0 + HOUR + 2 * MINUTE,
+            t0 + HOUR + 7 * MINUTE,
+            {},
+        ),
+    ]
+    exact_audit = audit_e1_against_live(exact_replayed, live, [], cycles=cycles)
+    assert exact_audit.n_live_all_market == 6
+    assert exact_audit.n_live == 2 and exact_audit.n_matched == 2
+    assert exact_audit.precision == pytest.approx(1.0)
+    assert exact_audit.recall == pytest.approx(1.0)
+    assert exact_audit.unreliable is False
+
+    # Late liquidations summary: events + per-symbol USD share (no cross-symbol sum).
     liq = summarize_late_liquidations(
         [
             {
@@ -1273,15 +1306,15 @@ def test_e1_live_audit_and_late_liquidations():
                 "symbol": "BBB-USDT-SWAP",
                 "total_events": 10,
                 "late_events": 3,
-                "total_notional": 1000.0,
-                "late_notional": 300.0,
+                "total_notional": 1_000_000.0,
+                "late_notional": 300_000.0,
             },
         ],
         window_start=t0 - 7 * DAY,
         window_end=t0,
     )
+    assert not hasattr(liq, "late_notional_share")
     assert liq.late_event_share == pytest.approx(0.25)
-    assert liq.late_notional_share == pytest.approx(0.20)
     assert liq.median_symbol_usd_late_share == pytest.approx(0.20)
     assert liq.mean_symbol_usd_late_share == pytest.approx(0.20)
 
@@ -1462,7 +1495,9 @@ def test_render_report_includes_audit_sections_and_unreliable_e1():
     assert "peer_forced_last_close=3" in md
     assert "Precision / Recall" in md
     assert "Ghost-signal share" in md
+    assert "auxiliary all-market live=" in md
     assert "Exact per-symbol USD late share" in md
+    assert "contract-notional" not in md
     assert "not stored" in md
     assert "Bonf12" in md
     assert "2026-11-12" in md and "2026-11-14" in md

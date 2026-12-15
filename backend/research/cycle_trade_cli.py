@@ -838,7 +838,7 @@ async def run_research(
     live_rows = [dict(row) for row in await reader.fetch(LIVE_TOP_WATCH_SQL)]
     if chosen_set is not None:
         live_rows = [row for row in live_rows if row["symbol"] in chosen_set]
-    e1_audit = audit_e1_against_live(all_e1_entries, live_rows, trades)
+    e1_audit = audit_e1_against_live(all_e1_entries, live_rows, trades, cycles=cycles)
 
     liq_start = data_end - 7 * DAY
     raw_liq = await reader.fetch(LATE_LIQUIDATIONS_SQL, liq_start, data_end)
