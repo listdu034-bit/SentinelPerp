@@ -5,8 +5,8 @@ import { livePhaseLabels } from '../signal/phase';
 import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
 import {
   beijing, beijingClock, botChipState, bpsPercent, buildTickerItems, coin, feedKindMeta,
-  feedTime, fundingPercent, heatCellColor, lagClock, layoutStars, multiple, number, price,
-  resolveCoin, signedPercent, starColorHex, starColorLabel, starRings, utcClock,
+  feedTime, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars, multiple,
+  number, price, resolveCoin, signedPercent, starColorHex, starColorLabel, starRings, utcClock,
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type PaperResults, type StarCoin,
 } from './deskData';
 import './desk.css';
@@ -31,6 +31,8 @@ function useReducedMotion() {
 function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
   const header = data?.header;
   const bot = botChipState(header);
+  const lagAt = lagSource(header);
+  const lagClass = lagTone(lagAt, nowMs);
   return <header className="dn-header">
     <div className="dn-brand">
       <div className="dn-logo" aria-hidden="true">SP</div>
@@ -56,9 +58,9 @@ function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
         <div className="dn-counter-label">见顶观察(24h)</div>
         <div className="dn-counter-value dn-counter-yellow">{header?.top_watch_24h_count ?? '—'}</div>
       </div>
-      <div className="dn-counter">
+      <div className="dn-counter" title="最新分钟数据距现在的时间（正常 2–3 分钟）">
         <div className="dn-counter-label">采集延迟</div>
-        <div className="dn-counter-value">{lagClock(header?.latest_final_minute ?? null, nowMs)}</div>
+        <div className={`dn-counter-value${lagClass ? ` ${lagClass}` : ''}`}>{lagClock(lagAt, nowMs)}</div>
       </div>
       <div className="dn-clock-box">
         <div className="dn-utc">{utcClock(nowMs)}</div>

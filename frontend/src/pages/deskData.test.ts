@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, buildTickerItems, compactCoins, feedTime, fundingPercent,
-  heatCellColor, lagClock, layoutStars, price, resolveCoin, signedPercent, starRingRadius,
-  type DeskData, type FeedItem, type StarCoin,
+  heatCellColor, lagClock, lagSource, lagTone, layoutStars, price, resolveCoin, signedPercent,
+  starRingRadius, type DeskData, type FeedItem, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
 
@@ -52,6 +52,21 @@ describe('desk neon data helpers', () => {
     expect(price(0.06304056)).toBe('0.0630406');
     expect(lagClock('2026-12-15T14:32:31Z', Date.parse('2026-12-15T14:35:12Z'))).toBe('2:41');
     expect(lagClock(null, Date.parse('2026-12-15T14:35:12Z'))).toBe('—');
+    const now = Date.parse('2026-12-15T14:35:00Z');
+    expect(lagTone('2026-12-15T14:30:00Z', now)).toBe('');
+    expect(lagTone('2026-12-15T14:29:59Z', now)).toBe('dn-counter-amber');
+    expect(lagTone('2026-12-15T14:25:00Z', now)).toBe('dn-counter-amber');
+    expect(lagTone('2026-12-15T14:24:59Z', now)).toBe('dn-counter-red');
+    expect(lagTone(null, now)).toBe('');
+    const baseHeader = {
+      contracts: 1, latest_final_minute: '2026-12-15T14:27:00Z', open_up_cycles: 0,
+      squeeze_count: 0, lit_count: 0, top_watch_24h_count: 0, bot_enabled: false, bot_paused: true,
+    };
+    expect(lagSource({ ...baseHeader, pipeline: { latest_minute: '2026-12-15T14:33:00Z' } }))
+      .toBe('2026-12-15T14:33:00Z');
+    expect(lagSource({ ...baseHeader, pipeline: { latest_minute: null } }))
+      .toBe('2026-12-15T14:27:00Z');
+    expect(lagSource(undefined)).toBeNull();
     expect(heatCellColor(0)).toBe('#0E1822');
     expect(heatCellColor(50)).toMatch(/^rgba\(255,210,63,0\.\d{2}\)$/);
     expect(heatCellColor(2108)).toBe('rgba(255,210,63,1.00)');

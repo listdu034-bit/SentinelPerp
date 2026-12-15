@@ -225,12 +225,27 @@ export const utcClock = (nowMs: number) => `${utcTimeFmt.format(new Date(nowMs))
 
 export const beijingClock = (nowMs: number) => bjParts(new Date(nowMs)).hm;
 
-export function lagClock(latestFinalMinute: string | null, nowMs: number): string {
-  if (latestFinalMinute == null) return '—';
-  const sec = Math.max(0, Math.floor((nowMs - Date.parse(latestFinalMinute)) / 1000));
+export function lagSource(header: DeskHeaderData | undefined): string | null {
+  return header?.pipeline?.latest_minute ?? header?.latest_final_minute ?? null;
+}
+
+export function lagClock(latestMinute: string | null, nowMs: number): string {
+  if (latestMinute == null) return '—';
+  const sec = Math.max(0, Math.floor((nowMs - Date.parse(latestMinute)) / 1000));
   const mins = Math.floor(sec / 60);
   const rem = sec % 60;
   return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
+export function lagTone(
+  latestMinute: string | null,
+  nowMs: number,
+): '' | 'dn-counter-amber' | 'dn-counter-red' {
+  if (latestMinute == null) return '';
+  const sec = Math.max(0, Math.floor((nowMs - Date.parse(latestMinute)) / 1000));
+  if (sec > 600) return 'dn-counter-red';
+  if (sec > 300) return 'dn-counter-amber';
+  return '';
 }
 
 export const number = (value: number | null, digits = 2) =>
