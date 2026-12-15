@@ -31,14 +31,14 @@ def finite(value):
 
 
 def features(cycle):
-    rise = (decode(cycle["profile"]) or {}).get("rise") or {}
-    start, end = rise.get("retail_start"), rise.get("retail_end")
-    short, long = rise.get("short_liq_usd"), rise.get("long_liq_usd")
+    pump = (decode(cycle["profile"]) or {}).get("pump") or {}
+    start, end = pump.get("retail_start"), pump.get("retail_end")
+    short, long = pump.get("short_liq_usd"), pump.get("long_liq_usd")
     values = (
         cycle["rise_pct"],
         cycle["hours_up"],
-        rise.get("volume_x_pre"),
-        rise.get("oi_change_pct"),
+        pump.get("volume_x_pre"),
+        pump.get("oi_change_pct"),
         end / start - 1 if end is not None and start and start > 0 else None,
         log(short + 1) - log(long + 1)
         if short is not None and long is not None and min(short, long) >= 0

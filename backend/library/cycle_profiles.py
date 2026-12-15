@@ -1,4 +1,4 @@
-"""Aggregate the five phases over stored minutes and the permanent hourly series."""
+"""Aggregate the five phases and whole-pump window over minutes and hourly series."""
 
 from backend.features.hourly import HOUR
 from backend.library.cycle_detector import DAY
@@ -23,6 +23,12 @@ def segments(cycle, first_hour=None):
         "top": (turn, after),
         "fall": (after, low),
     }
+
+
+def pump_window(cycle, bounds=None):
+    if bounds is None:
+        bounds = segments(cycle)
+    return (cycle["start_at"], bounds["top"][1])
 
 
 def edge(column, order):
@@ -109,7 +115,8 @@ async def first_hour(db, cycle):
 
 async def profile(db, cycle):
     bounds = segments(cycle, await first_hour(db, cycle))
-    starts, ends = zip(*bounds.values(), strict=True)
+    windows = {**bounds, "pump": pump_window(cycle, bounds)}
+    starts, ends = zip(*windows.values(), strict=True)
     query = REFERENCE_PROFILE if cycle["symbol"] in REFERENCES else STORED_PROFILE
     rows = await db.fetch(
         query,
@@ -117,7 +124,7 @@ async def profile(db, cycle):
         cycle["symbol"],
         min(starts),
         max(ends),
-        list(bounds),
+        list(windows),
         starts,
         ends,
     )
@@ -125,7 +132,7 @@ async def profile(db, cycle):
     pre = result["pre"]["volume_per_hour"]
     for name, metrics in result.items():
         metrics.pop("name")
-        metrics["hours"] = (bounds[name][1] - bounds[name][0]) / HOUR
+        metrics["hours"] = (windows[name][1] - windows[name][0]) / HOUR
         volume = metrics["volume_per_hour"]
         metrics["volume_x_pre"] = volume / pre if volume is not None and pre else None
     return result

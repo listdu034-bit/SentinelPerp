@@ -144,13 +144,14 @@ async def _process_one(db, config, provider, timeout):
         if isinstance(phases, str):
             phases = json.loads(phases)
         display = {
-            PHASE_LABELS[phase]: {
+            label: {
                 metric: round(value, DISPLAY_DIGITS.get(metric, 2))
                 if value is not None
                 else None
-                for metric, value in metrics.items()
+                for metric, value in phases[phase].items()
             }
-            for phase, metrics in phases.items()
+            for phase, label in PHASE_LABELS.items()
+            if phase in phases
         }
         bounds = segments(row, await first_hour(db, row))
         header = {
