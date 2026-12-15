@@ -1,0 +1,33 @@
+unformatted: File would be reformatted
+    --> backend/research/cycle_trade.py:946:57
+     |
+945  |                     mf_med, mf_p25, mf_p75 = _quantiles([o.max_fall for o in outcomes])
+     -                     er_med, er_p25, er_p75 = _quantiles([o.end_return for o in outcomes])
+946  +                     er_med, er_p25, er_p75 = _quantiles(
+947  +                         [o.end_return for o in outcomes]
+948  +                     )
+949  |                     sf_med, sf_p25, sf_p75 = _quantiles(
+--------------------------------------------------------------------------------
+1022 |         name: sorted(
+     -             float(obs.features[name])
+     -             for obs in pool
+     -             if finite(obs.features.get(name))
+1023 +             float(obs.features[name]) for obs in pool if finite(obs.features.get(name))
+1024 |         )
+--------------------------------------------------------------------------------
+1208 |                 (
+     -                     (
+     -                         p.model_new_high_10[name]
+     -                         - (1.0 if p.actual_new_high_10 else 0.0)
+     -                     )
+1209 +                     (p.model_new_high_10[name] - (1.0 if p.actual_new_high_10 else 0.0))
+1210 |                     ** 2,
+--------------------------------------------------------------------------------
+2090 |             f"{part_b['total_eligible']}",
+     -             f"- Skipped due to pool < {POOL_MIN_SIZE}: "
+     -             f"{part_b['skipped_small_pool']}",
+2091 +             f"- Skipped due to pool < {POOL_MIN_SIZE}: {part_b['skipped_small_pool']}",
+2092 |             f"- Skipped due to missing rise_pct: {part_b['skipped_no_rise']}",
+     |
+
+1 file would be reformatted, 349 files already formatted

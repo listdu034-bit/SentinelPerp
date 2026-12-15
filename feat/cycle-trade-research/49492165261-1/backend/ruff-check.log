@@ -1,0 +1,12 @@
+E501 Line too long (89 > 88)
+   --> backend/research/cycle_trade.py:946:89
+    |
+944 |                     )
+945 |                     mf_med, mf_p25, mf_p75 = _quantiles([o.max_fall for o in outcomes])
+946 |                     er_med, er_p25, er_p75 = _quantiles([o.end_return for o in outcomes])
+    |                                                                                         ^
+947 |                     sf_med, sf_p25, sf_p75 = _quantiles(
+948 |                         [o.short_funding for o in outcomes]
+    |
+
+Found 1 error.
