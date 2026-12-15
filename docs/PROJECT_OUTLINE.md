@@ -11,7 +11,7 @@
 文中的特征分析页面属于历史设计。当前网页入口见 [README](../README.md)，旧页面书签跳转到合约详情。
 
 当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
-原始行情和质量日志保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天；截面汇总使用 `market_features_status_1h`，`feature_hourly` 提供永久小时归档，两者均无自动过期策略。原始表、行情汇总和特征的现行策略见 [数据架构](DATA_ARCHITECTURE.md)。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+原始行情和质量日志保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 180 天；截面汇总使用 `market_features_status_1h`，`feature_hourly` 提供永久小时归档，两者均无自动过期策略。原始表、行情汇总和特征的现行策略见 [数据架构](DATA_ARCHITECTURE.md)。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`scripts/migrate_feature_retention_180d.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
 
 # SentinelPerp 项目开发大纲
 
@@ -33,7 +33,7 @@
 
 SentinelPerp 是一个面向加密货币永续合约市场的智能观测系统，通过采集、清洗、特征提取和智能分析，帮助交易者识别市场机会。
 
-2026-12-10 起加入 OKX 账户接入（只读，模拟盘）；下单与自动交易按 回测 → 模拟盘 → 实盘半自动 的顺序分步上线。
+2026-12-10 起加入 OKX 账户接入，现已支持模拟盘与实盘（实盘支持只读查询及逐笔确认的手动下单；自动交易机器人仅用于模拟盘，且已于 2026-12-14 随共识退役暂停）；详见 [交易](TRADING.md) 和 [账户接入](EXCHANGE_ACCOUNTS.md)。
 
 ### 核心价值
 
@@ -104,10 +104,10 @@ SentinelPerp 是一个面向加密货币永续合约市场的智能观测系统�
 │  │  汇总保留 60 天，补足第 8–60 天                          │  │
 │  └───────────────────────────────────────────────────────┘  │
 │  ┌───────────────────────────────────────────────────────┐  │
-│  │  L4: 市场特征表（60 天）                              │  │
-│  │  - market_features_1m（1 分钟聚合特征）              │  │
-│  │  - 7 大类特征 + 质量评分                             │  │
-│  │  保留期: 60 天完整 + 永久聚合（5m/1h）               │  │
+│  │  L4: 市场特征表与小时归档                              │  │
+│  │  - market_features_1m（1 分钟特征，现行保留 180 天）  │  │
+│  │  - feature_hourly（永久小时归档）                     │  │
+│  │  - 【已退役】原 5m/1h 永久连续聚合已下线              │  │
 │  └───────────────────────────────────────────────────────┘  │
 │  ┌───────────────────────────────────────────────────────┐  │
 │  │  L5: 特征案例库（永久）                               │  │
@@ -340,14 +340,10 @@ CI/CD:
 └─────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────┐
-│  L4: 市场特征表（60 天完整）                                  │
-│  - market_features_1m（1 分钟聚合）                          │
-│  - 7 大类特征 + 质量评分                                      │
-│  每日容量: 150 MB | 60天: **9 GB**                           │
-│                                                              │
-│  保留策略:                                                    │
-│  - 60 天完整保留                                             │
-│  - 【已取代的旧方案】超过 60 天聚合为 5m/1h（永久保留）      │
+│  L4: 市场特征表与永久小时归档                                │
+│  - market_features_1m（1 分钟聚合，现行保留 180 天）         │
+│  - feature_hourly（永久小时特征归档，无自动过期策略）        │
+│  - 【已退役】原 5m/1h 永久连续聚合已下线（见 FEATURE_AGGREGATES.md）│
 └─────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────┐
@@ -540,12 +536,11 @@ GROUP BY time_bucket('1 hour', time), symbol;
 
 #### 数据保留策略配置（方案 C）
 
-以下为历史示例，其中 L2 将 `market_features_1m` 设为 7 天的语句已废弃；该表实际为 60 天，以 `scripts/migrate_m2.sql` 为准，不要执行旧语句。
+以下为历史示例，请勿直接执行。`market_features_1m` 现行保留期为 180 天（以 `scripts/migrate_feature_retention_180d.sql` 为准），永久小时归档由 `feature_hourly` 提供。
 
 ```sql
--- L2: 7 天详细数据保留
+-- L2: 7 天详细数据保留（原对 market_features_1m 的 7 天语句已移除）
 SELECT add_retention_policy('candles', INTERVAL '7 days');
-SELECT add_retention_policy('market_features_1m', INTERVAL '7 days');
 SELECT add_retention_policy('liquidations', INTERVAL '7 days');
 SELECT add_retention_policy('open_interest', INTERVAL '7 days');
 SELECT add_retention_policy('funding_rates', INTERVAL '7 days');
@@ -564,15 +559,10 @@ SELECT add_retention_policy('oi_daily', INTERVAL '60 days');
 SELECT add_retention_policy('funding_daily', INTERVAL '60 days');
 SELECT add_retention_policy('liquidations_daily', INTERVAL '60 days');
 
--- L4: 市场特征表
--- 1 分钟特征保留 60 天
-SELECT add_retention_policy('market_features_1m', INTERVAL '60 days');
-
--- 【已取代的历史方案】5 分钟/1 小时特征永久保留（不设置保留策略）
--- 旧方案 market_features_5m, market_features_1h 无保留策略，现已退役。
--- 当前：market_features_1m 保留 60 天；唯一特征聚合
--- market_features_status_1h 感知来源状态，无 retention policy，用于截面。
--- 暂无超过 60 天的特征归档，未来须带有效分钟计数且仅聚合有效行。
+-- L4: 市场特征表与永久小时归档
+-- 现行：market_features_1m 保留 180 天（scripts/migrate_feature_retention_180d.sql）
+-- 截面聚合 market_features_status_1h 与永久小时归档 feature_hourly 均无自动过期策略。
+-- 【已退役】原 market_features_5m / market_features_1h / market_features_1d 已下线，
 -- 退役与回滚参见 docs/FEATURE_AGGREGATES.md。
 
 -- L5: 特征案例库永久保留（不设置保留策略）

@@ -49,7 +49,7 @@ Runtime rotates through at most 100 queue keys per tick and deletes keys whose
 feature row no longer exists, or whose symbol is absent from a nonempty current
 catalog and pending_since is older than 24 hours. Temporary absence preserves
 recent pending work; an empty catalog never triggers membership cleanup.
-Feature retention is 60 days, versus seven days for raw candles; physical feature
+Feature retention is 180 days, versus seven days for raw candles; physical feature
 existence governs cleanup, including delayed retention chunk removal. Existing
 normal feature rows are preserved. The feature_tick_summary log exposes
 basis_queue_size, basis_oldest_pending_since, basis_cleanup_deleted,

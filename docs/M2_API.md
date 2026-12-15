@@ -27,7 +27,7 @@ docker compose exec -T timescaledb sh -c \
 docker compose up -d api backend
 ```
 
-迁移按事务执行，可重复运行；应用不自动迁移。`market_features_1m` 保留 60 天。
+迁移按事务执行，可重复运行；应用不自动迁移。`market_features_1m` 保留 180 天（已有库需执行 `scripts/migrate_feature_retention_180d.sql`）。
 全新库不再创建旧的 `market_features_5m`、`market_features_1h`、`market_features_1d`；
 已有库需执行 `migrate_drop_feature_aggregates.sql` 才会删除它们和刷新任务。
 截面小时汇总使用 `market_features_status_1h`。永久小时归档 `feature_hourly`

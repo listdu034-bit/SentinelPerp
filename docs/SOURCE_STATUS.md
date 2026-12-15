@@ -118,11 +118,9 @@ API与calculator共用一个容器，使用短暂停机，不做两阶段发布�
 新增证明从96d24da真实schema加八列，写入全部状态后停止并关闭writer；保留三个连续聚合的实际物化结果，执行rollback脚本两次，验证八列全消失、其余SELECT *字段逐值不变、三个聚合仍可查询且保留quality结果。最后读取git中96d24da的真实MarketFeature1Min代码，以extra=forbid验证回滚后的SELECT *行成功。一次性DB/Redis已down -v，日志在data/source-status/review1/。无生产操作或提交。
 
 
-当前代码的特征保留约定：market_features_1m 保留 60 天；退役迁移后唯一的特征
-聚合是截面使用的 market_features_status_1h，无 retention policy。目前没有超过
-60 天的特征归档；未来归档必须记录各来源有效分钟计数，且仅对有效行计算数值。
+当前代码的特征保留约定：`market_features_1m` 保留 180 天（`scripts/migrate_feature_retention_180d.sql`）；截面使用状态感知的 `market_features_status_1h`，永久小时归档由 `feature_hourly` 提供，两者均无 retention policy。参见 [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md)。
 
-## NOT_COLLECTED（参考币，2026-11-22，待 CI / 未部署）
+## NOT_COLLECTED（参考币，2026-11-22，已实现，部署状态见 DATA_ARCHITECTURE.md）
 
 只适用于成交：按 collection_modes 的分钟历史判定，显示中性“未采集”，不进入
 非有效/故障/数据缺口计数。所有逐笔成交派生值为 NULL，不能作为有效零。

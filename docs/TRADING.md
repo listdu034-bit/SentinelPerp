@@ -22,7 +22,7 @@ Click **全部停止** to disable new orders. Orders already placed retain their
 
 ## OKX live account
 
-Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server IP `162.35.36.135`. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. Viewing balances, positions, open orders, recent fills, and tracked contract availability works with a read-only key. Individual contracts may still have restrictions at order time. Live and demo credentials are stored separately. The automatic trading bot and its history are available only in **模拟盘**.
+Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server's outbound IP. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. Viewing balances, positions, open orders, recent fills, and tracked contract availability works with a read-only key. Individual contracts may still have restrictions at order time. Live and demo credentials are stored separately. The automatic trading bot and its history are available only in **模拟盘**.
 
 ## Manual orders
 

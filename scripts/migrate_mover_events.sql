@@ -1,4 +1,4 @@
--- Permanent mover cycles. market_features_1m drops after 60 days; these rows stay.
+-- Permanent mover cycles. market_features_1m drops after 180 days; these rows stay.
 -- library_cases is created by migrate_case_library.sql, which CI runs first.
 -- init_db.sql runs before that migration, so it only repeats this DDL when
 -- library_cases is already present.

@@ -102,7 +102,7 @@
 | --- | --- |
 | 原始行情及质量日志 | 7 天，包括成交、K 线、资金费、OI、盘口、强平、标记价/指数价、多空比及标记价/指数价 K 线等 |
 | P0 行情汇总 | 60 天，包括 `candles_5m`、`candles_1h`、`candles_1d` 等独立从明细计算的汇总 |
-| `market_features_1m` | 60 天。先写 provisional，分钟时间戳满 6 分钟后可标记 final |
+| `market_features_1m` | 180 天（`scripts/migrate_feature_retention_180d.sql`）。先写 provisional，分钟时间戳满 6 分钟后可标记 final |
 | `market_features_status_1h` | 截面用的状态感知小时汇总，无自动过期策略 |
 | `feature_hourly` | 永久小时特征归档。M2 每小时 12 分 10 秒 UTC 写入，供小时信号及周期检测使用 |
 | 周期特征库 | 周期、分段画像、自身分钟快照及 BTC/ETH 共享分钟均无自动过期策略。见 [周期特征库](CYCLE_LIBRARY.md) |

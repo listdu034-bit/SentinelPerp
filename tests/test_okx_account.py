@@ -234,7 +234,7 @@ def test_key_store_shares_ai_cipher(tmp_path):
         keys={key: f" {value} " for key, value in KEYS.items()},
         perm="read,trade",
         uid="987654321",
-        ip="162.35.36.135",
+        ip="203.0.113.1",
         saved_at=NOW,
     )
     store.save("okx", "demo", record)
@@ -645,7 +645,7 @@ def test_account_mapping_cache_failure_and_delete(api, monkeypatch, env):
                 "acctLv": "2",
                 "posMode": "net_mode",
                 "perm": "read,trade",
-                "ip": "162.35.36.135" if env == "live" else "",
+                "ip": "203.0.113.1" if env == "live" else "",
                 "label": "fixture " + KEYS["passphrase"],
             }
         ],
@@ -803,11 +803,11 @@ async def test_fills_follows_after_cursor_and_caps_at_five_pages(monkeypatch):
     [
         (
             {"perm": "read_only", "ip": ""},
-            "实盘密钥必须绑定服务器 IP 162.35.36.135，请在 OKX 绑定后重试。",
+            "实盘密钥必须绑定服务器出口 IP，请在 OKX 绑定后重试。",
         ),
-        ({"ip": "162.35.36.135"}, "读不到这个密钥的权限，无法确认安全，未保存。"),
+        ({"ip": "203.0.113.1"}, "读不到这个密钥的权限，无法确认安全，未保存。"),
         (
-            {"perm": " ", "ip": "162.35.36.135"},
+            {"perm": " ", "ip": "203.0.113.1"},
             "读不到这个密钥的权限，无法确认安全，未保存。",
         ),
     ],
@@ -837,7 +837,7 @@ def test_contracts_and_account_caches_are_isolated_by_slot(api, monkeypatch):
         calls.append((env, path))
         assert request.method == "GET"
         if path == CONFIG:
-            data = [{"perm": "read_only", "ip": "162.35.36.135"}]
+            data = [{"perm": "read_only", "ip": "203.0.113.1"}]
         elif path == BALANCE:
             data = [{"totalEq": "15" if env == "demo" else "25"}]
         elif path == "/api/v5/account/instruments":

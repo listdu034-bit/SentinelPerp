@@ -78,7 +78,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
           {live && canTrade && <small className="sg-muted">交易权限仅用于你确认的手动操作</small>}
           {!canRead && !canTrade && '—'}
         </dd>
-        <dt>IP 绑定</dt><dd>{status.ip_bound ? '已绑定' : <span className="exchange-ip-warning">⚠ 未绑定 IP，建议在 {exchange.name} 绑定 162.35.36.135</span>}</dd>
+        <dt>IP 绑定</dt><dd>{status.ip_bound ? '已绑定' : <span className="exchange-ip-warning">⚠ 未绑定 IP，建议在 {exchange.name} 绑定服务器出口 IP</span>}</dd>
         <dt>保存时间</dt><dd>{status.saved_at ? <time dateTime={status.saved_at}>{new Date(status.saved_at).toLocaleString('zh-CN', { hour12: false })}</time> : '—'}</dd>
       </dl>
       <Popconfirm title={`删除${label}密钥？`} okText="确认删除" cancelText="取消" onConfirm={() => updateKeys('delete')} disabled={!!busy}>
@@ -86,8 +86,8 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
       </Popconfirm>
     </> : <form onSubmit={save} autoComplete="off" className="exchange-key-form">
       <p className="sg-muted">{live
-        ? '查看账户只需勾选"读取"；手动下单另需"交易"；不要勾选"提现"；必须绑定 IP 162.35.36.135'
-        : '只勾选"读取"和"交易"，不要勾选"提现"；绑定 IP 162.35.36.135'}</p>
+        ? '查看账户只需勾选"读取"；手动下单另需"交易"；不要勾选"提现"；必须绑定服务器出口 IP'
+        : '只勾选"读取"和"交易"，不要勾选"提现"；绑定服务器出口 IP'}</p>
       {exchange.fields.map(field => <label key={field.id}>
         {field.label}<input type="password" name={field.id} autoComplete="off" required maxLength={128} disabled={!!busy} />
       </label>)}

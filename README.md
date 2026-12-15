@@ -28,10 +28,10 @@ OKX 公开行情（REST / WebSocket）
 | --- | --- | --- |
 | 原始行情 | `trades`、`candles`、`orderbook_snapshots`、`long_short_ratios` 等 | 7 天 |
 | 原始行情汇总 | `candles_5m`、`candles_1h`、`candles_1d` 及其他 P0 汇总 | 60 天 |
-| 分钟特征 | `market_features_1m` | 60 天。先写 provisional，分钟时间戳满 6 分钟后可标记 final |
+| 分钟特征 | `market_features_1m` | 180 天。先写 provisional，分钟时间戳满 6 分钟后可标记 final |
 | 小时截面汇总 | `market_features_status_1h` | 无自动过期策略 |
 | 小时特征归档 | `feature_hourly` | 永久，无自动过期策略 |
-| 双向周期及快照 | `library_cycles`、分钟快照及引用表 | 永久，无自动过期策略 |
+| 上涨周期及快照 | `library_cycles`（仅上涨周期）、分钟快照及引用表 | 永久，无自动过期策略 |
 
 旧的 `market_features_5m`、`market_features_1h`、`market_features_1d` 特征连续聚合已于 2026-11-18 退役。K 线和其他 P0 行情汇总仍保留。参见 [数据架构](docs/DATA_ARCHITECTURE.md)。
 
@@ -40,7 +40,7 @@ OKX 公开行情（REST / WebSocket）
 - 阶段在每小时 14 分 10 秒计算，按需叠加最近 5 分钟的价格，并保存起爆周期。[阶段](docs/PHASES.md)
 - 见顶红灯在每分钟第 45 秒计算滚动条件并更新亮灯事件。[见顶红灯](docs/TOP_WARNING.md)
 - 见顶观察在每分钟第 50 秒记录模拟信号，满 24 小时后按路径评分，仅供观察。[见顶观察](docs/TOP_WATCH.md)
-- 周期特征库在每小时第 16 分保存上涨与下跌周期，可在特征库页面查看。[周期特征库](docs/CYCLE_LIBRARY.md)
+- 周期特征库在每小时第 16 分保存上涨周期（起涨→见顶→下跌），可在特征库页面查看。[周期特征库](docs/CYCLE_LIBRARY.md)
 - 小时机会模型按大幅波动概率排序。交易表现未超过同小时山寨币对照，排名用于观察清单。[机会](docs/OPPORTUNITIES.md)
 - 旧案例库和案例共识已于 2026-12-14 退役，历史数据与读取接口保留至第 3b 步。[旧案例库](docs/CASE_LIBRARY.md) · [共识](docs/CONSENSUS.md)
 
@@ -93,7 +93,7 @@ GitHub Actions 的重型测试对 `feat/**`、`fix/**` 与 `ci/**` 的推送触�
 - [ANALYSIS_RULES.md](docs/ANALYSIS_RULES.md) · 规则优先的解释与快照
 - [CASE_LIBRARY.md](docs/CASE_LIBRARY.md) · 旧案例库的快照和接口
 - [CONSENSUS.md](docs/CONSENSUS.md) · 案例共识条件
-- [CYCLE_LIBRARY.md](docs/CYCLE_LIBRARY.md) · 永久双向周期、分段画像和回填
+- [CYCLE_LIBRARY.md](docs/CYCLE_LIBRARY.md) · 永久上涨周期、分段画像和回填
 - [DEEPSEEK_PROVIDER.md](docs/DEEPSEEK_PROVIDER.md) · DeepSeek 提供商接入
 - [OPPORTUNITIES.md](docs/OPPORTUNITIES.md) · 机会标签、小时排名和对照口径
 - [PHASES.md](docs/PHASES.md) · 小时阶段、分钟叠加和起爆周期

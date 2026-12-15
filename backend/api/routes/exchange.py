@@ -164,7 +164,7 @@ async def save_keys(exchange: str, env: str, request: Request, response: Respons
             raise HTTPException(400, "读不到这个密钥的权限，无法确认安全，未保存。")
         if not config["ip"]:
             raise HTTPException(
-                400, "实盘密钥必须绑定服务器 IP 162.35.36.135，请在 OKX 绑定后重试。"
+                400, "实盘密钥必须绑定服务器出口 IP，请在 OKX 绑定后重试。"
             )
     record = SavedExchangeKeys(
         keys=keys,

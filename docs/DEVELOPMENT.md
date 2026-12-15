@@ -9,7 +9,7 @@
 ## 与实现的主要差异
 
 当前 Docker 后端使用 Python 3.12，依赖为 LangChain 1.x；前端使用 Ant Design，未使用 Tailwind 或 Shadcn。分析后台任务使用 asyncio（无 Celery），定时计算使用 APScheduler；Claude 协议通过 httpx 调用，未使用 Anthropic SDK。环境回退分析模型默认为 `gpt-4o-mini`，保存的 AI 配置可覆盖模型。
-原始行情和质量日志保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 60 天；截面汇总使用 `market_features_status_1h`，`feature_hourly` 提供永久小时归档，两者均无自动过期策略。原始表、行情汇总和特征的现行策略见 [数据架构](DATA_ARCHITECTURE.md)。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
+原始行情和质量日志保留 7 天，P0 汇总独立从明细计算并保留 60 天（第 8–60 天由汇总覆盖）；`market_features_1m` 保留 180 天；截面汇总使用 `market_features_status_1h`，`feature_hourly` 提供永久小时归档，两者均无自动过期策略。原始表、行情汇总和特征的现行策略见 [数据架构](DATA_ARCHITECTURE.md)。文中容量、时程与未实现方案均为历史规划，不是实测保证。依据为 `scripts/init_db.sql`、`scripts/migrate_m2.sql`、`scripts/migrate_feature_retention_180d.sql`、`requirements.txt`、`frontend/package.json` 和后端实现。
 
 当前仅采集已订阅的加密货币 USDT 永续合约，现货暂不采集，不设排期；股票或商品暂不采集。后台按数据库缺口回填最近 7 天的已确认 1m K 线，并持续自动修复 K 线和成交缺口；不是 60 天回填。Mark / Index 每分钟采样一次，总共两次 REST 请求：`GET /api/v5/public/mark-price?instType=SWAP` 和 `GET /api/v5/market/index-tickers?quoteCcy=USDT`，不增加 WebSocket 频道。原始数据共八张表（含 `mark_index_prices`），保留 7 天、按 1 天分块；`trade_repaired_minutes` 是修复并发控制元数据，不是新增市场数据源。
 
