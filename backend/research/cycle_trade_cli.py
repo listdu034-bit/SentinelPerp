@@ -2,7 +2,8 @@
 
 Usage:
     python -m backend.research.cycle_trade_cli \\
-        --out /root/research/cycle-trade-20261215 [--symbols-limit N]
+        --out /root/research/cycle-trade-20261215 \\
+        [--symbols-limit N] [--max-queries 3000]
 """
 
 import argparse
@@ -11,6 +12,7 @@ import csv
 import os
 import sys
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,8 +23,10 @@ import asyncpg
 from backend.config.settings import get_settings
 from backend.features.hourly import HOUR, floor_hour
 from backend.research.cycle_trade import (
+    DATA_START,
     DAY,
     ENTRY_KINDS,
+    EXCLUDED_PEER_SYMBOLS,
     EXIT_KINDS,
     EXTENDED_FEATURES,
     FILTER_KINDS,
@@ -41,6 +45,7 @@ from backend.research.cycle_trade import (
     evaluate_part_b,
     find_cycle_entries,
     find_primary_anchor,
+    merge_minute_rows,
     positive,
     render_report,
     simulate_short_exit,
@@ -50,7 +55,41 @@ from backend.research.cycle_trade import (
 )
 
 STATEMENT_TIMEOUT = "30s"
-MINUTE_CHUNK = 7 * DAY
+CHUNK_DAYS = 7
+MINUTE_CHUNK = CHUNK_DAYS * DAY
+DEFAULT_MAX_QUERIES = 3000
+DEFAULT_QUERY_SLEEP = 0.2
+
+FULL_MINUTE_COLUMNS = (
+    "symbol",
+    "time",
+    "price_close",
+    "price_high",
+    "price_low",
+    "volume_usd",
+    "oi_usd",
+    "account_ls_ratio",
+    "long_liq_usd",
+    "short_liq_usd",
+    "funding_rate",
+    "basis_mark_index_bps",
+    "buy_volume_usd",
+    "sell_volume_usd",
+    "obi_10bps",
+)
+PEER_MINUTE_COLUMNS = (
+    "symbol",
+    "time",
+    "price_close",
+    "price_high",
+    "price_low",
+    "funding_rate",
+)
+_FULL_COLS_SQL = ", ".join(FULL_MINUTE_COLUMNS)
+_PEER_COLS_SQL = ", ".join(PEER_MINUTE_COLUMNS)
+_PEER_FROM_FULL_IDX = tuple(
+    FULL_MINUTE_COLUMNS.index(col) for col in PEER_MINUTE_COLUMNS
+)
 
 CYCLES_SQL = """
 SELECT id, symbol, direction, status, start_at, start_price, trigger_at,
@@ -73,18 +112,22 @@ WHERE symbol = $1 AND hour BETWEEN $2 AND $3
 ORDER BY hour
 """
 
-MINUTES_SQL = """
-SELECT symbol, time, price_close, price_high, price_low,
-       volume_usd, oi_usd, account_ls_ratio,
-       long_liq_usd, short_liq_usd, funding_rate, basis_mark_index_bps,
-       buy_volume_usd, sell_volume_usd, obi_10bps
+CYCLE_MINUTES_SQL = f"""
+SELECT {_FULL_COLS_SQL}
+FROM library_cycle_minutes
+WHERE cycle_id = $1 AND symbol = $2 AND time BETWEEN $3 AND $4
+ORDER BY time
+"""
+
+MINUTES_SQL = f"""
+SELECT {_FULL_COLS_SQL}
 FROM market_features_1m
 WHERE symbol = $1 AND time BETWEEN $2 AND $3
 ORDER BY time
 """
 
-PEER_MINUTES_SQL = """
-SELECT time, price_close, price_high, price_low, funding_rate
+PEER_MINUTES_SQL = f"""
+SELECT {_PEER_COLS_SQL}
 FROM market_features_1m
 WHERE symbol = $1 AND time BETWEEN $2 AND $3
 ORDER BY time
@@ -94,8 +137,183 @@ ACTIVE_SYMBOLS_SQL = """
 SELECT symbol
 FROM feature_hourly
 WHERE hour = $1 AND close > 0
+  AND symbol NOT IN ('BTC-USDT-SWAP', 'ETH-USDT-SWAP')
 ORDER BY symbol
 """
+
+
+class QueryLimitExceeded(RuntimeError):
+    """Raised when the read-only study reaches --max-queries."""
+
+
+def chunk_index(stamp: datetime, *, origin: datetime = DATA_START) -> int:
+    delta_sec = (stamp.astimezone(timezone.utc) - origin).total_seconds()
+    return int(delta_sec // (CHUNK_DAYS * 86400))
+
+
+def aligned_chunks(
+    start: datetime,
+    end: datetime,
+    *,
+    origin: datetime = DATA_START,
+) -> list[tuple[int, datetime, datetime]]:
+    """Return aligned 7-day chunk (index, lo, hi) tuples covering [start, end]."""
+    if end < start:
+        return []
+    first_idx = chunk_index(start, origin=origin)
+    last_idx = chunk_index(end, origin=origin)
+    out: list[tuple[int, datetime, datetime]] = []
+    for idx in range(first_idx, last_idx + 1):
+        lo = origin + idx * MINUTE_CHUNK
+        hi = lo + MINUTE_CHUNK - MINUTE
+        out.append((idx, lo, hi))
+    return out
+
+
+class ThrottledReader:
+    """Bounded, throttled read-only DB wrapper with (symbol, 7-day chunk) cache."""
+
+    def __init__(
+        self,
+        db: Any,
+        *,
+        data_end: datetime,
+        max_queries: int = DEFAULT_MAX_QUERIES,
+        query_sleep: float = DEFAULT_QUERY_SLEEP,
+    ) -> None:
+        self.db = db
+        self.data_end = data_end
+        self.max_queries = max_queries
+        self.query_sleep = query_sleep
+        self.query_count = 0
+        self.cache_hits = 0
+        self._full_chunks: dict[tuple[str, int], list[tuple[Any, ...]]] = {}
+        self._peer_chunks: dict[tuple[str, int], list[tuple[Any, ...]]] = {}
+
+    async def _before_query(self) -> None:
+        if self.query_count >= self.max_queries:
+            raise QueryLimitExceeded(
+                f"Reached --max-queries limit ({self.max_queries}); stopping cleanly"
+            )
+        if self.query_count > 0 and self.query_sleep > 0:
+            await asyncio.sleep(self.query_sleep)
+        self.query_count += 1
+
+    async def fetch(self, sql: str, *args: Any) -> list[Any]:
+        await self._before_query()
+        return await self.db.fetch(sql, *args)
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        await self._before_query()
+        return await self.db.fetchval(sql, *args)
+
+    async def fetch_hourly(
+        self, symbol: str, start: datetime, end: datetime
+    ) -> list[dict[str, Any]]:
+        if end < start:
+            return []
+        rows = await self.fetch(HOURLY_SQL, symbol, start, end)
+        return [dict(row) for row in rows]
+
+    async def fetch_cycle_minutes(
+        self,
+        cycle_id: int,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        if end < start or symbol in EXCLUDED_PEER_SYMBOLS:
+            return []
+        rows = await self.fetch(CYCLE_MINUTES_SQL, cycle_id, symbol, start, end)
+        return [dict(row) for row in rows]
+
+    async def _load_market_chunk(
+        self,
+        symbol: str,
+        idx: int,
+        lo: datetime,
+        hi: datetime,
+        *,
+        peer_only: bool,
+    ) -> tuple[list[tuple[Any, ...]], Sequence[str]]:
+        key = (symbol, idx)
+        if key in self._full_chunks:
+            self.cache_hits += 1
+            if peer_only:
+                projected = [
+                    tuple(row[i] for i in _PEER_FROM_FULL_IDX)
+                    for row in self._full_chunks[key]
+                ]
+                return projected, PEER_MINUTE_COLUMNS
+            return self._full_chunks[key], FULL_MINUTE_COLUMNS
+
+        if peer_only and key in self._peer_chunks:
+            self.cache_hits += 1
+            return self._peer_chunks[key], PEER_MINUTE_COLUMNS
+
+        query_hi = min(hi, self.data_end)
+        if peer_only:
+            rows = await self.fetch(PEER_MINUTES_SQL, symbol, lo, query_hi)
+            packed = [tuple(row[c] for c in PEER_MINUTE_COLUMNS) for row in rows]
+            self._peer_chunks[key] = packed
+            return packed, PEER_MINUTE_COLUMNS
+
+        rows = await self.fetch(MINUTES_SQL, symbol, lo, query_hi)
+        packed = [tuple(row[c] for c in FULL_MINUTE_COLUMNS) for row in rows]
+        self._full_chunks[key] = packed
+        return packed, FULL_MINUTE_COLUMNS
+
+    async def fetch_market_minutes(
+        self,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+        *,
+        peer_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Fetch market_features_1m rows via the per-(symbol, 7d chunk) cache."""
+        if end < start:
+            return []
+        out: list[dict[str, Any]] = []
+        for idx, lo, hi in aligned_chunks(start, end):
+            packed, cols = await self._load_market_chunk(
+                symbol, idx, lo, hi, peer_only=peer_only
+            )
+            time_pos = cols.index("time")
+            for item in packed:
+                stamp = item[time_pos]
+                if start <= stamp <= end:
+                    out.append(dict(zip(cols, item, strict=True)))
+        return out
+
+    async def fetch_cycle_and_market_minutes(
+        self,
+        cycle_id: int,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        """Read library_cycle_minutes first, supplement missing ranges, dedup & sort."""
+        if end < start:
+            return []
+        cycle_rows = await self.fetch_cycle_minutes(cycle_id, symbol, start, end)
+        missing_ranges: list[tuple[datetime, datetime]] = []
+        if not cycle_rows:
+            missing_ranges.append((start, end))
+        else:
+            cov_lo = cycle_rows[0]["time"]
+            cov_hi = cycle_rows[-1]["time"]
+            if start < cov_lo:
+                missing_ranges.append((start, cov_lo - MINUTE))
+            if end > cov_hi:
+                missing_ranges.append((cov_hi + MINUTE, end))
+
+        market_rows: list[dict[str, Any]] = []
+        for lo, hi in missing_ranges:
+            market_rows.extend(
+                await self.fetch_market_minutes(symbol, lo, hi, peer_only=False)
+            )
+        return merge_minute_rows(cycle_rows, market_rows)
 
 
 def resolve_dsn() -> str:
@@ -103,39 +321,6 @@ def resolve_dsn() -> str:
     if env_dsn:
         return env_dsn
     return get_settings().database_url.get_secret_value()
-
-
-async def fetch_hourly(
-    db: asyncpg.Connection,
-    symbol: str,
-    start: datetime,
-    end: datetime,
-) -> list[dict[str, Any]]:
-    if end < start:
-        return []
-    rows = await db.fetch(HOURLY_SQL, symbol, start, end)
-    return [dict(row) for row in rows]
-
-
-async def fetch_minutes_chunked(
-    db: asyncpg.Connection,
-    symbol: str,
-    start: datetime,
-    end: datetime,
-    *,
-    sql: str = MINUTES_SQL,
-) -> list[dict[str, Any]]:
-    """Bounded per-symbol minute reads in <=7d chunks."""
-    if end < start:
-        return []
-    result: list[dict[str, Any]] = []
-    cursor = start
-    while cursor <= end:
-        stop = min(end, cursor + MINUTE_CHUNK - MINUTE)
-        rows = await db.fetch(sql, symbol, cursor, stop)
-        result.extend(dict(row) for row in rows)
-        cursor = stop + MINUTE
-    return result
 
 
 def _iso(value: datetime | None) -> str:
@@ -184,12 +369,16 @@ def write_outputs(
         "max_fall_72h",
         "end_return_72h",
         "short_funding_72h",
+        "short_funding_4h_72h",
+        "short_funding_2h_neg_72h",
         "status_7d",
         "max_further_rise_7d",
         "new_high_10_7d",
         "max_fall_7d",
         "end_return_7d",
         "short_funding_7d",
+        "short_funding_4h_7d",
+        "short_funding_2h_neg_7d",
     ]
     a_cycle_rows = []
     for obs in observations:
@@ -224,12 +413,16 @@ def write_outputs(
                 row[f"max_fall_{suffix}"] = ""
                 row[f"end_return_{suffix}"] = ""
                 row[f"short_funding_{suffix}"] = ""
+                row[f"short_funding_4h_{suffix}"] = ""
+                row[f"short_funding_2h_neg_{suffix}"] = ""
             else:
                 row[f"max_further_rise_{suffix}"] = out.max_further_rise
                 row[f"new_high_10_{suffix}"] = int(out.new_high_10)
                 row[f"max_fall_{suffix}"] = out.max_fall
                 row[f"end_return_{suffix}"] = out.end_return
                 row[f"short_funding_{suffix}"] = out.short_funding
+                row[f"short_funding_4h_{suffix}"] = out.short_funding_4h
+                row[f"short_funding_2h_neg_{suffix}"] = out.short_funding_2h_neg
         a_cycle_rows.append(row)
     _write_csv(out_dir / "part_a_cycles.csv", a_cycle_fields, a_cycle_rows)
 
@@ -317,6 +510,11 @@ def write_outputs(
         "cost",
         "funding",
         "net_return",
+        "funding_4h",
+        "net_return_4h",
+        "funding_2h_neg",
+        "net_return_2h_neg",
+        "mean_funding_bps",
         "pool_size",
         "small_pool",
         "random_baseline_return",
@@ -328,8 +526,14 @@ def write_outputs(
         raw["fill_minute"] = _iso(trade.fill_minute)
         raw["exit_time"] = _iso(trade.exit_time)
         raw["small_pool"] = int(trade.small_pool)
-        if trade.random_baseline_return is None:
-            raw["random_baseline_return"] = ""
+        for nullable in (
+            "random_baseline_return",
+            "net_return_4h",
+            "net_return_2h_neg",
+            "mean_funding_bps",
+        ):
+            if raw[nullable] is None:
+                raw[nullable] = ""
         c_trade_rows.append(raw)
     _write_csv(out_dir / "part_c_trades.csv", c_trade_fields, c_trade_rows)
 
@@ -339,6 +543,8 @@ async def run_research(
     out_dir: Path,
     *,
     symbols_limit: int | None = None,
+    max_queries: int = DEFAULT_MAX_QUERIES,
+    query_sleep: float = DEFAULT_QUERY_SLEEP,
 ) -> dict[str, Any]:
     """Execute the read-only study one cycle at a time and write outputs."""
     await db.execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
@@ -349,8 +555,15 @@ async def run_research(
         if max_hour is not None
         else datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     )
+    reader = ThrottledReader(
+        db,
+        data_end=data_end,
+        max_queries=max_queries,
+        query_sleep=query_sleep,
+    )
+    reader.query_count += 1  # account for DATA_END_SQL
 
-    cycles = [dict(row) for row in await db.fetch(CYCLES_SQL)]
+    cycles = [dict(row) for row in await reader.fetch(CYCLES_SQL)]
     if symbols_limit is not None:
         chosen_symbols = sorted({row["symbol"] for row in cycles})[:symbols_limit]
         chosen_set = set(chosen_symbols)
@@ -362,8 +575,9 @@ async def run_research(
     entry_sims: list[tuple[EntrySignal, dict[str, dict[str, Any]]]] = []
     part_c_skips: Counter = Counter()
 
-    # Pass 1: Process one cycle at a time with bounded per-symbol queries.
+    # Pass 1: Process one cycle at a time (library_cycle_minutes first + chunk cache).
     for index, cycle in enumerate(cycles, start=1):
+        cycle_id = int(cycle["id"])
         symbol = cycle["symbol"]
         start_at = cycle["start_at"]
         trigger_at = cycle["trigger_at"]
@@ -371,17 +585,19 @@ async def run_research(
 
         hourly_start = start_at - 7 * DAY
         hourly_end = min(data_end, max(trigger_at + 37 * DAY, end_hint + 7 * DAY))
-        hourly_bars = await fetch_hourly(db, symbol, hourly_start, hourly_end)
+        hourly_bars = await reader.fetch_hourly(symbol, hourly_start, hourly_end)
 
         primary_preview = find_primary_anchor(hourly_bars, start_at, trigger_at)
-        min_start = min(start_at - HOUR, trigger_at - DAY - 2 * HOUR)
+        min_start = min(start_at - HOUR, trigger_at - DAY - HOUR)
         primary_end = (
             primary_preview.time + 7 * DAY
             if primary_preview is not None
-            else trigger_at + 14 * DAY
+            else trigger_at + 14 * DAY + HOUR
         )
-        min_end = min(data_end, max(trigger_at + 14 * DAY, primary_end))
-        minute_bars = await fetch_minutes_chunked(db, symbol, min_start, min_end)
+        min_end = min(data_end, max(trigger_at + 14 * DAY + HOUR, primary_end))
+        minute_bars = await reader.fetch_cycle_and_market_minutes(
+            cycle_id, symbol, min_start, min_end
+        )
 
         primary_obs, secondary_obs = evaluate_cycle_anchors(
             cycle,
@@ -389,8 +605,6 @@ async def run_research(
             minute_bars,
             data_end=data_end,
         )
-        # If secondary anchor fell late enough that its 7d horizon exceeded min_end,
-        # load only the missing tail and re-evaluate secondary anchor cleanly.
         if (
             secondary_obs.anchor is not None
             and secondary_obs.anchor_status == "ok"
@@ -398,8 +612,10 @@ async def run_research(
             and min_end < data_end
         ):
             tail_end = min(data_end, secondary_obs.anchor.time + 7 * DAY)
-            tail = await fetch_minutes_chunked(db, symbol, min_end + MINUTE, tail_end)
-            minute_bars.extend(tail)
+            tail = await reader.fetch_market_minutes(
+                symbol, min_end + MINUTE, tail_end, peer_only=False
+            )
+            minute_bars = merge_minute_rows(minute_bars, tail)
             min_end = tail_end
             primary_obs, secondary_obs = evaluate_cycle_anchors(
                 cycle,
@@ -426,10 +642,10 @@ async def run_research(
                 continue
             needed_end = min(data_end, entry.fill_minute + HOLD_HOURS * HOUR)
             if needed_end > min_end:
-                tail = await fetch_minutes_chunked(
-                    db, symbol, min_end + MINUTE, needed_end
+                tail = await reader.fetch_market_minutes(
+                    symbol, min_end + MINUTE, needed_end, peer_only=False
                 )
-                minute_bars.extend(tail)
+                minute_bars = merge_minute_rows(minute_bars, tail)
                 min_end = needed_end
             sims_for_entry: dict[str, dict[str, Any]] = {}
             for exit_kind in EXIT_KINDS:
@@ -447,14 +663,16 @@ async def run_research(
             if sims_for_entry:
                 entry_sims.append((entry, sims_for_entry))
 
-        if index % 25 == 0 or index == len(cycles):
+        if index % 10 == 0 or index == len(cycles):
             print(
-                f"[cycle_trade] processed {index}/{len(cycles)} cycles",
+                f"[cycle_trade] pass1 {index}/{len(cycles)} cycles "
+                f"queries={reader.query_count}/{max_queries} "
+                f"cache_hits={reader.cache_hits}",
                 file=sys.stderr,
                 flush=True,
             )
 
-    # Pass 2: Aggregate Part A, Part B, and Part C (with bounded random-short peers).
+    # Pass 2: Aggregate Part A, Part B, and Part C (with cached random-short peers).
     part_a = summarize_part_a(observations)
     part_b = evaluate_part_b(primary_observations)
 
@@ -463,8 +681,12 @@ async def run_research(
 
     async def get_active_symbols(hour: datetime) -> list[str]:
         if hour not in active_by_hour:
-            rows = await db.fetch(ACTIVE_SYMBOLS_SQL, hour)
-            active_by_hour[hour] = [row["symbol"] for row in rows]
+            rows = await reader.fetch(ACTIVE_SYMBOLS_SQL, hour)
+            active_by_hour[hour] = [
+                row["symbol"]
+                for row in rows
+                if row["symbol"] not in EXCLUDED_PEER_SYMBOLS
+            ]
         return active_by_hour[hour]
 
     async def random_short_baselines_for_fill(
@@ -494,12 +716,8 @@ async def run_research(
                     for ek in missing_exits
                 ):
                     break
-                bars = await fetch_minutes_chunked(
-                    db,
-                    peer,
-                    fill_minute,
-                    end,
-                    sql=PEER_MINUTES_SQL,
+                bars = await reader.fetch_market_minutes(
+                    peer, fill_minute, end, peer_only=True
                 )
                 has_fill = any(
                     row["time"] == fill_minute and positive(row.get("price_close"))
@@ -528,7 +746,7 @@ async def run_research(
     trades: list[TradeRecord] = []
     filtered_out: Counter = Counter()
 
-    for entry, sims_for_entry in entry_sims:
+    for idx, (entry, sims_for_entry) in enumerate(entry_sims, start=1):
         split_name = split_label(entry.fill_minute, split_at=HOLDOUT_SPLIT)
         take_f1, pool_size, small_pool = apply_f1_library_filter(
             entry,
@@ -568,8 +786,21 @@ async def run_research(
                         pool_size=pool_size,
                         small_pool=is_small_pool,
                         random_baseline_return=rand_ret,
+                        funding_4h=sim["funding_4h"],
+                        net_return_4h=sim["net_return_4h"],
+                        funding_2h_neg=sim["funding_2h_neg"],
+                        net_return_2h_neg=sim["net_return_2h_neg"],
+                        mean_funding_bps=sim["mean_funding_bps"],
                     )
                 )
+        if idx % 25 == 0 or idx == len(entry_sims):
+            print(
+                f"[cycle_trade] pass2 {idx}/{len(entry_sims)} entries "
+                f"queries={reader.query_count}/{max_queries} "
+                f"cache_hits={reader.cache_hits}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     part_c_summaries = summarize_part_c(
         trades,
@@ -597,6 +828,8 @@ async def run_research(
         "cycles": len(cycles),
         "symbols": symbol_count,
         "trades": len(trades),
+        "queries": reader.query_count,
+        "cache_hits": reader.cache_hits,
         "out_dir": str(out_dir),
     }
 
@@ -615,9 +848,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional cap on distinct symbols processed (for fast smoke runs)",
     )
+    parser.add_argument(
+        "--max-queries",
+        type=int,
+        default=DEFAULT_MAX_QUERIES,
+        help="Hard cap on total DB queries before aborting cleanly (default: 3000)",
+    )
+    parser.add_argument(
+        "--query-sleep",
+        type=float,
+        default=DEFAULT_QUERY_SLEEP,
+        help="Seconds to sleep between DB queries (default: 0.2)",
+    )
     args = parser.parse_args(argv)
     if args.symbols_limit is not None and args.symbols_limit < 1:
         parser.error("--symbols-limit must be >= 1")
+    if args.max_queries < 1:
+        parser.error("--max-queries must be >= 1")
+    if args.query_sleep < 0:
+        parser.error("--query-sleep must be >= 0")
     return args
 
 
@@ -636,12 +885,15 @@ async def _async_main(args: argparse.Namespace) -> None:
             db,
             args.out,
             symbols_limit=args.symbols_limit,
+            max_queries=args.max_queries,
+            query_sleep=args.query_sleep,
         )
     finally:
         await db.close()
     print(
         f"Done: cycles={summary['cycles']} symbols={summary['symbols']} "
-        f"trades={summary['trades']} out={summary['out_dir']}"
+        f"trades={summary['trades']} queries={summary['queries']} "
+        f"cache_hits={summary['cache_hits']} out={summary['out_dir']}"
     )
 
 
