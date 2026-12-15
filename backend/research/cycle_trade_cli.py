@@ -3,17 +3,18 @@
 Usage:
     python -m backend.research.cycle_trade_cli \\
         --out /root/research/cycle-trade-20261215 \\
-        [--symbols-limit N] [--max-queries 3000]
+        [--symbols-limit N] [--max-queries 3000] [--max-cache-chunks 40]
 """
 
 import argparse
 import asyncio
 import csv
 import os
+import resource
 import sys
-from collections import Counter
-from collections.abc import Sequence
-from dataclasses import asdict
+from collections import Counter, OrderedDict
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,7 @@ CHUNK_DAYS = 7
 MINUTE_CHUNK = CHUNK_DAYS * DAY
 DEFAULT_MAX_QUERIES = 3000
 DEFAULT_QUERY_SLEEP = 0.2
+DEFAULT_MAX_CACHE_CHUNKS = 40
 
 FULL_MINUTE_COLUMNS = (
     "symbol",
@@ -88,11 +90,121 @@ PEER_MINUTE_COLUMNS = (
     "price_low",
     "funding_rate",
 )
+_FULL_MINUTE_COLUMN_SET = frozenset(FULL_MINUTE_COLUMNS)
+_PEER_MINUTE_COLUMN_SET = frozenset(PEER_MINUTE_COLUMNS)
 _FULL_COLS_SQL = ", ".join(FULL_MINUTE_COLUMNS)
 _PEER_COLS_SQL = ", ".join(PEER_MINUTE_COLUMNS)
-_PEER_FROM_FULL_IDX = tuple(
-    FULL_MINUTE_COLUMNS.index(col) for col in PEER_MINUTE_COLUMNS
-)
+
+
+@dataclass(slots=True, frozen=True)
+class MinuteRow(Mapping[str, Any]):
+    """Compact __slots__ representation of a full market/cycle minute row."""
+
+    symbol: str
+    time: datetime
+    price_close: float | None = None
+    price_high: float | None = None
+    price_low: float | None = None
+    volume_usd: float | None = None
+    oi_usd: float | None = None
+    account_ls_ratio: float | None = None
+    long_liq_usd: float | None = None
+    short_liq_usd: float | None = None
+    funding_rate: float | None = None
+    basis_mark_index_bps: float | None = None
+    buy_volume_usd: float | None = None
+    sell_volume_usd: float | None = None
+    obi_10bps: float | None = None
+
+    def __getitem__(self, key: str) -> Any:
+        if key not in _FULL_MINUTE_COLUMN_SET:
+            raise KeyError(key)
+        return getattr(self, key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key in _FULL_MINUTE_COLUMN_SET:
+            return getattr(self, key)
+        return default
+
+    def __contains__(self, key: object) -> bool:
+        return key in _FULL_MINUTE_COLUMN_SET
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(FULL_MINUTE_COLUMNS)
+
+    def __len__(self) -> int:
+        return len(FULL_MINUTE_COLUMNS)
+
+
+@dataclass(slots=True, frozen=True)
+class PeerMinuteRow(Mapping[str, Any]):
+    """Compact __slots__ representation of a 6-column peer minute row."""
+
+    symbol: str
+    time: datetime
+    price_close: float | None = None
+    price_high: float | None = None
+    price_low: float | None = None
+    funding_rate: float | None = None
+
+    def __getitem__(self, key: str) -> Any:
+        if key not in _PEER_MINUTE_COLUMN_SET:
+            raise KeyError(key)
+        return getattr(self, key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key in _PEER_MINUTE_COLUMN_SET:
+            return getattr(self, key)
+        return default
+
+    def __contains__(self, key: object) -> bool:
+        return key in _PEER_MINUTE_COLUMN_SET
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(PEER_MINUTE_COLUMNS)
+
+    def __len__(self) -> int:
+        return len(PEER_MINUTE_COLUMNS)
+
+
+def _pack_full_minute(row: Any) -> MinuteRow:
+    return MinuteRow(
+        sys.intern(str(row["symbol"])),
+        row["time"],
+        row["price_close"],
+        row["price_high"],
+        row["price_low"],
+        row["volume_usd"],
+        row["oi_usd"],
+        row["account_ls_ratio"],
+        row["long_liq_usd"],
+        row["short_liq_usd"],
+        row["funding_rate"],
+        row["basis_mark_index_bps"],
+        row["buy_volume_usd"],
+        row["sell_volume_usd"],
+        row["obi_10bps"],
+    )
+
+
+def _pack_peer_minute(row: Any) -> PeerMinuteRow:
+    return PeerMinuteRow(
+        sys.intern(str(row["symbol"])),
+        row["time"],
+        row["price_close"],
+        row["price_high"],
+        row["price_low"],
+        row["funding_rate"],
+    )
+
+
+def _max_rss_mb() -> float:
+    """Return process peak resident set size in MiB via resource.getrusage."""
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if sys.platform == "darwin":
+        return rss / (1024.0 * 1024.0)
+    return rss / 1024.0
+
 
 CYCLES_SQL = """
 SELECT id, symbol, start_at, start_price, trigger_at, end_at, evaluated_at
@@ -195,7 +307,7 @@ def aligned_chunks(
 
 
 class ThrottledReader:
-    """Bounded, throttled read-only DB wrapper with (symbol, 7-day chunk) cache."""
+    """Bounded, throttled read-only DB wrapper with LRU (symbol, 7d chunk) cache."""
 
     def __init__(
         self,
@@ -204,15 +316,44 @@ class ThrottledReader:
         data_end: datetime,
         max_queries: int = DEFAULT_MAX_QUERIES,
         query_sleep: float = DEFAULT_QUERY_SLEEP,
+        max_cache_chunks: int = DEFAULT_MAX_CACHE_CHUNKS,
     ) -> None:
         self.db = db
         self.data_end = data_end
         self.max_queries = max_queries
         self.query_sleep = query_sleep
+        self.max_cache_chunks = max_cache_chunks
         self.query_count = 0
         self.cache_hits = 0
-        self._full_chunks: dict[tuple[str, int], list[tuple[Any, ...]]] = {}
-        self._peer_chunks: dict[tuple[str, int], list[tuple[Any, ...]]] = {}
+        self.cache_evictions = 0
+        self.cache_refetches = 0
+        self._chunks: OrderedDict[
+            tuple[str, int], tuple[bool, list[MinuteRow] | list[PeerMinuteRow]]
+        ] = OrderedDict()
+        self._evicted_keys: set[tuple[str, int]] = set()
+
+    @property
+    def cache_size(self) -> int:
+        return len(self._chunks)
+
+    def _put_chunk(
+        self,
+        key: tuple[str, int],
+        *,
+        is_full: bool,
+        rows: list[MinuteRow] | list[PeerMinuteRow],
+    ) -> None:
+        if self.max_cache_chunks <= 0:
+            return
+        if key in self._chunks:
+            self._chunks[key] = (is_full, rows)
+            self._chunks.move_to_end(key)
+            return
+        while len(self._chunks) >= self.max_cache_chunks:
+            evicted_key, _ = self._chunks.popitem(last=False)
+            self.cache_evictions += 1
+            self._evicted_keys.add(evicted_key)
+        self._chunks[key] = (is_full, rows)
 
     async def _before_query(self) -> None:
         if self.query_count >= self.max_queries:
@@ -245,11 +386,11 @@ class ThrottledReader:
         symbol: str,
         start: datetime,
         end: datetime,
-    ) -> list[dict[str, Any]]:
+    ) -> list[MinuteRow]:
         if end < start or symbol in EXCLUDED_PEER_SYMBOLS:
             return []
         rows = await self.fetch(CYCLE_MINUTES_SQL, cycle_id, symbol, start, end)
-        return [dict(row) for row in rows]
+        return [_pack_full_minute(row) for row in rows]
 
     async def _load_market_chunk(
         self,
@@ -259,33 +400,31 @@ class ThrottledReader:
         hi: datetime,
         *,
         peer_only: bool,
-    ) -> tuple[list[tuple[Any, ...]], Sequence[str]]:
+    ) -> Sequence[MinuteRow | PeerMinuteRow]:
         key = (symbol, idx)
-        if key in self._full_chunks:
-            self.cache_hits += 1
-            if peer_only:
-                projected = [
-                    tuple(row[i] for i in _PEER_FROM_FULL_IDX)
-                    for row in self._full_chunks[key]
-                ]
-                return projected, PEER_MINUTE_COLUMNS
-            return self._full_chunks[key], FULL_MINUTE_COLUMNS
+        cached = self._chunks.get(key)
+        if cached is not None:
+            is_full, rows = cached
+            if is_full or peer_only:
+                self.cache_hits += 1
+                self._chunks.move_to_end(key)
+                return rows
 
-        if peer_only and key in self._peer_chunks:
-            self.cache_hits += 1
-            return self._peer_chunks[key], PEER_MINUTE_COLUMNS
+        if key in self._evicted_keys:
+            self.cache_refetches += 1
+            self._evicted_keys.discard(key)
 
         query_hi = min(hi, self.data_end)
         if peer_only:
-            rows = await self.fetch(PEER_MINUTES_SQL, symbol, lo, query_hi)
-            packed = [tuple(row[c] for c in PEER_MINUTE_COLUMNS) for row in rows]
-            self._peer_chunks[key] = packed
-            return packed, PEER_MINUTE_COLUMNS
+            raw = await self.fetch(PEER_MINUTES_SQL, symbol, lo, query_hi)
+            peer_packed = [_pack_peer_minute(row) for row in raw]
+            self._put_chunk(key, is_full=False, rows=peer_packed)
+            return peer_packed
 
-        rows = await self.fetch(MINUTES_SQL, symbol, lo, query_hi)
-        packed = [tuple(row[c] for c in FULL_MINUTE_COLUMNS) for row in rows]
-        self._full_chunks[key] = packed
-        return packed, FULL_MINUTE_COLUMNS
+        raw = await self.fetch(MINUTES_SQL, symbol, lo, query_hi)
+        full_packed = [_pack_full_minute(row) for row in raw]
+        self._put_chunk(key, is_full=True, rows=full_packed)
+        return full_packed
 
     async def fetch_market_minutes(
         self,
@@ -294,20 +433,18 @@ class ThrottledReader:
         end: datetime,
         *,
         peer_only: bool = False,
-    ) -> list[dict[str, Any]]:
-        """Fetch market_features_1m rows via the per-(symbol, 7d chunk) cache."""
+    ) -> list[MinuteRow | PeerMinuteRow]:
+        """Fetch market_features_1m rows via the LRU (symbol, 7d chunk) cache."""
         if end < start:
             return []
-        out: list[dict[str, Any]] = []
+        out: list[MinuteRow | PeerMinuteRow] = []
         for idx, lo, hi in aligned_chunks(start, end):
-            packed, cols = await self._load_market_chunk(
+            packed = await self._load_market_chunk(
                 symbol, idx, lo, hi, peer_only=peer_only
             )
-            time_pos = cols.index("time")
             for item in packed:
-                stamp = item[time_pos]
-                if start <= stamp <= end:
-                    out.append(dict(zip(cols, item, strict=True)))
+                if start <= item.time <= end:
+                    out.append(item)
         return out
 
     async def fetch_cycle_and_market_minutes(
@@ -316,7 +453,7 @@ class ThrottledReader:
         symbol: str,
         start: datetime,
         end: datetime,
-    ) -> list[dict[str, Any]]:
+    ) -> list[Mapping[str, Any]]:
         """Read library_cycle_minutes first, supplement missing ranges, dedup & sort."""
         if end < start:
             return []
@@ -325,14 +462,14 @@ class ThrottledReader:
         if not cycle_rows:
             missing_ranges.append((start, end))
         else:
-            cov_lo = cycle_rows[0]["time"]
-            cov_hi = cycle_rows[-1]["time"]
+            cov_lo = cycle_rows[0].time
+            cov_hi = cycle_rows[-1].time
             if start < cov_lo:
                 missing_ranges.append((start, cov_lo - MINUTE))
             if end > cov_hi:
                 missing_ranges.append((cov_hi + MINUTE, end))
 
-        market_rows: list[dict[str, Any]] = []
+        market_rows: list[MinuteRow | PeerMinuteRow] = []
         for lo, hi in missing_ranges:
             market_rows.extend(
                 await self.fetch_market_minutes(symbol, lo, hi, peer_only=False)
@@ -562,6 +699,108 @@ def write_outputs(
     _write_csv(out_dir / "part_c_trades.csv", c_trade_fields, c_trade_rows)
 
 
+async def _process_cycle(
+    reader: ThrottledReader,
+    cycle: Mapping[str, Any],
+    *,
+    data_end: datetime,
+) -> tuple[
+    AnchorObservation,
+    AnchorObservation,
+    EntrySignal | None,
+    list[tuple[EntrySignal, dict[str, dict[str, Any]]]],
+    Counter,
+]:
+    """Process one cycle and return only computed observations/entries/sims."""
+    cycle_id = int(cycle["id"])
+    symbol = cycle["symbol"]
+    start_at = cycle["start_at"]
+    trigger_at = cycle["trigger_at"]
+    end_hint = cycle.get("end_at") or cycle.get("evaluated_at") or data_end
+
+    hourly_start = start_at - 7 * DAY
+    hourly_end = min(data_end, max(trigger_at + 37 * DAY, end_hint + 7 * DAY))
+    hourly_bars = await reader.fetch_hourly(symbol, hourly_start, hourly_end)
+
+    primary_preview = find_primary_anchor(hourly_bars, start_at, trigger_at)
+    min_start = min(start_at - HOUR, trigger_at - DAY - 3 * HOUR)
+    primary_end = (
+        primary_preview.time + 7 * DAY
+        if primary_preview is not None
+        else trigger_at + 14 * DAY + 2 * HOUR
+    )
+    min_end = min(data_end, max(trigger_at + 14 * DAY + 2 * HOUR, primary_end))
+    minute_bars = await reader.fetch_cycle_and_market_minutes(
+        cycle_id, symbol, min_start, min_end
+    )
+
+    primary_obs, secondary_obs = evaluate_cycle_anchors(
+        cycle,
+        hourly_bars,
+        minute_bars,
+        data_end=data_end,
+    )
+    if (
+        secondary_obs.anchor is not None
+        and secondary_obs.anchor_status == "ok"
+        and secondary_obs.anchor.time + 7 * DAY > min_end
+        and min_end < data_end
+    ):
+        tail_end = min(data_end, secondary_obs.anchor.time + 7 * DAY)
+        tail = await reader.fetch_market_minutes(
+            symbol, min_end + MINUTE, tail_end, peer_only=False
+        )
+        minute_bars = merge_minute_rows(minute_bars, tail)
+        tail = []
+        min_end = tail_end
+        primary_obs, secondary_obs = evaluate_cycle_anchors(
+            cycle,
+            hourly_bars,
+            minute_bars,
+            data_end=data_end,
+        )
+
+    entries, entry_skips = find_cycle_entries(
+        cycle,
+        hourly_bars,
+        minute_bars,
+        primary_obs=primary_obs,
+    )
+    cycle_skips: Counter = Counter(entry_skips)
+    e1_entry = entries.get("E1_top_watch")
+    cycle_entry_sims: list[tuple[EntrySignal, dict[str, dict[str, Any]]]] = []
+
+    for entry_kind in ENTRY_KINDS:
+        entry = entries.get(entry_kind)
+        if entry is None:
+            continue
+        needed_end = min(data_end, entry.fill_minute + HOLD_HOURS * HOUR)
+        if needed_end > min_end:
+            tail = await reader.fetch_market_minutes(
+                symbol, min_end + MINUTE, needed_end, peer_only=False
+            )
+            minute_bars = merge_minute_rows(minute_bars, tail)
+            tail = []
+            min_end = needed_end
+        sims_for_entry: dict[str, dict[str, Any]] = {}
+        for exit_kind in EXIT_KINDS:
+            sim, status = simulate_short_exit(
+                fill_minute=entry.fill_minute,
+                exit_kind=exit_kind,
+                minute_bars=minute_bars,
+                hourly_bars=hourly_bars,
+                data_end=data_end,
+            )
+            if sim is None:
+                cycle_skips[f"{entry_kind}_{exit_kind}_{status}"] += 1
+            else:
+                sims_for_entry[exit_kind] = sim
+        if sims_for_entry:
+            cycle_entry_sims.append((entry, sims_for_entry))
+
+    return primary_obs, secondary_obs, e1_entry, cycle_entry_sims, cycle_skips
+
+
 async def run_research(
     db: asyncpg.Connection,
     out_dir: Path,
@@ -569,6 +808,7 @@ async def run_research(
     symbols_limit: int | None = None,
     max_queries: int = DEFAULT_MAX_QUERIES,
     query_sleep: float = DEFAULT_QUERY_SLEEP,
+    max_cache_chunks: int = DEFAULT_MAX_CACHE_CHUNKS,
 ) -> dict[str, Any]:
     """Execute the read-only study one cycle at a time and write outputs."""
     await db.execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
@@ -584,6 +824,7 @@ async def run_research(
         data_end=data_end,
         max_queries=max_queries,
         query_sleep=query_sleep,
+        max_cache_chunks=max_cache_chunks,
     )
     reader.query_count += 1  # account for DATA_END_SQL
 
@@ -601,101 +842,31 @@ async def run_research(
     entry_sims: list[tuple[EntrySignal, dict[str, dict[str, Any]]]] = []
     part_c_skips: Counter = Counter()
 
-    # Pass 1: Process one cycle at a time (library_cycle_minutes first + chunk cache).
+    # Pass 1: Process one cycle at a time; release minute/hourly rows each cycle.
     for index, cycle in enumerate(cycles, start=1):
-        cycle_id = int(cycle["id"])
-        symbol = cycle["symbol"]
-        start_at = cycle["start_at"]
-        trigger_at = cycle["trigger_at"]
-        end_hint = cycle.get("end_at") or cycle.get("evaluated_at") or data_end
-
-        hourly_start = start_at - 7 * DAY
-        hourly_end = min(data_end, max(trigger_at + 37 * DAY, end_hint + 7 * DAY))
-        hourly_bars = await reader.fetch_hourly(symbol, hourly_start, hourly_end)
-
-        primary_preview = find_primary_anchor(hourly_bars, start_at, trigger_at)
-        min_start = min(start_at - HOUR, trigger_at - DAY - 3 * HOUR)
-        primary_end = (
-            primary_preview.time + 7 * DAY
-            if primary_preview is not None
-            else trigger_at + 14 * DAY + 2 * HOUR
-        )
-        min_end = min(data_end, max(trigger_at + 14 * DAY + 2 * HOUR, primary_end))
-        minute_bars = await reader.fetch_cycle_and_market_minutes(
-            cycle_id, symbol, min_start, min_end
-        )
-
-        primary_obs, secondary_obs = evaluate_cycle_anchors(
-            cycle,
-            hourly_bars,
-            minute_bars,
-            data_end=data_end,
-        )
-        if (
-            secondary_obs.anchor is not None
-            and secondary_obs.anchor_status == "ok"
-            and secondary_obs.anchor.time + 7 * DAY > min_end
-            and min_end < data_end
-        ):
-            tail_end = min(data_end, secondary_obs.anchor.time + 7 * DAY)
-            tail = await reader.fetch_market_minutes(
-                symbol, min_end + MINUTE, tail_end, peer_only=False
-            )
-            minute_bars = merge_minute_rows(minute_bars, tail)
-            min_end = tail_end
-            primary_obs, secondary_obs = evaluate_cycle_anchors(
-                cycle,
-                hourly_bars,
-                minute_bars,
-                data_end=data_end,
-            )
-
+        (
+            primary_obs,
+            secondary_obs,
+            e1_entry,
+            cycle_entry_sims,
+            cycle_skips,
+        ) = await _process_cycle(reader, cycle, data_end=data_end)
         observations.append(primary_obs)
         observations.append(secondary_obs)
         primary_observations.append(primary_obs)
-
-        entries, entry_skips = find_cycle_entries(
-            cycle,
-            hourly_bars,
-            minute_bars,
-            primary_obs=primary_obs,
-        )
-        part_c_skips.update(entry_skips)
-        if "E1_top_watch" in entries:
-            all_e1_entries.append(entries["E1_top_watch"])
-
-        for entry_kind in ENTRY_KINDS:
-            entry = entries.get(entry_kind)
-            if entry is None:
-                continue
-            needed_end = min(data_end, entry.fill_minute + HOLD_HOURS * HOUR)
-            if needed_end > min_end:
-                tail = await reader.fetch_market_minutes(
-                    symbol, min_end + MINUTE, needed_end, peer_only=False
-                )
-                minute_bars = merge_minute_rows(minute_bars, tail)
-                min_end = needed_end
-            sims_for_entry: dict[str, dict[str, Any]] = {}
-            for exit_kind in EXIT_KINDS:
-                sim, status = simulate_short_exit(
-                    fill_minute=entry.fill_minute,
-                    exit_kind=exit_kind,
-                    minute_bars=minute_bars,
-                    hourly_bars=hourly_bars,
-                    data_end=data_end,
-                )
-                if sim is None:
-                    part_c_skips[f"{entry_kind}_{exit_kind}_{status}"] += 1
-                else:
-                    sims_for_entry[exit_kind] = sim
-            if sims_for_entry:
-                entry_sims.append((entry, sims_for_entry))
+        if e1_entry is not None:
+            all_e1_entries.append(e1_entry)
+        entry_sims.extend(cycle_entry_sims)
+        part_c_skips.update(cycle_skips)
 
         if index % 10 == 0 or index == len(cycles):
             print(
                 f"[cycle_trade] pass1 {index}/{len(cycles)} cycles "
                 f"queries={reader.query_count}/{max_queries} "
-                f"cache_hits={reader.cache_hits}",
+                f"cache={reader.cache_size}/{reader.max_cache_chunks} "
+                f"hits={reader.cache_hits} evict={reader.cache_evictions} "
+                f"refetch={reader.cache_refetches} "
+                f"maxrss={_max_rss_mb():.1f}MB",
                 file=sys.stderr,
                 flush=True,
             )
@@ -741,7 +912,7 @@ async def run_research(
 
         # Draw a fixed set of 10 peers with a valid entry price at fill_minute.
         # Never redraw on future 48h gaps; share the exact 10 peers across X1/X2.
-        selected_bars: list[list[dict[str, Any]]] = []
+        selected_bars: list[list[MinuteRow | PeerMinuteRow]] = []
         for peer in permuted:
             if len(selected_bars) >= RANDOM_SHORT_PEERS:
                 break
@@ -749,8 +920,7 @@ async def run_research(
                 peer, fill_minute, end, peer_only=True
             )
             has_fill = any(
-                row["time"] == fill_minute and positive(row.get("price_close"))
-                for row in bars
+                row.time == fill_minute and positive(row.price_close) for row in bars
             )
             if has_fill:
                 selected_bars.append(bars)
@@ -776,10 +946,16 @@ async def run_research(
         random_cache[key] = baselines
         return baselines
 
-    trades: list[TradeRecord] = []
+    trades_by_orig_idx: list[list[TradeRecord]] = [[] for _ in entry_sims]
     filtered_out: Counter = Counter()
 
-    for idx, (entry, sims_for_entry) in enumerate(entry_sims, start=1):
+    # Sort pass2 by fill_minute so peer chunks stay hot in LRU, while assembling
+    # trades in the original pass1 order for byte-identical outputs.
+    ordered_entries = sorted(
+        enumerate(entry_sims),
+        key=lambda item: (item[1][0].fill_minute, item[1][0].symbol, item[0]),
+    )
+    for idx, (orig_idx, (entry, sims_for_entry)) in enumerate(ordered_entries, start=1):
         split_name = split_label(entry.fill_minute, split_at=HOLDOUT_SPLIT)
         take_f1, pool_size, small_pool = apply_f1_library_filter(
             entry,
@@ -790,6 +966,7 @@ async def run_research(
             entry.symbol,
             entry.fill_minute,
         )
+        entry_trades = trades_by_orig_idx[orig_idx]
         for exit_kind, sim in sims_for_entry.items():
             rand_ret = rand_by_exit[exit_kind]
             for filter_kind in FILTER_KINDS:
@@ -797,7 +974,7 @@ async def run_research(
                     filtered_out[(entry.entry_kind, exit_kind, split_name)] += 1
                     continue
                 is_small_pool = small_pool if filter_kind == "F1_library" else False
-                trades.append(
+                entry_trades.append(
                     TradeRecord(
                         cycle_id=entry.cycle_id,
                         symbol=entry.symbol,
@@ -825,14 +1002,21 @@ async def run_research(
                         mean_funding_bps=sim["mean_funding_bps"],
                     )
                 )
-        if idx % 25 == 0 or idx == len(entry_sims):
+        if idx % 25 == 0 or idx == len(ordered_entries):
             print(
-                f"[cycle_trade] pass2 {idx}/{len(entry_sims)} entries "
+                f"[cycle_trade] pass2 {idx}/{len(ordered_entries)} entries "
                 f"queries={reader.query_count}/{max_queries} "
-                f"cache_hits={reader.cache_hits}",
+                f"cache={reader.cache_size}/{reader.max_cache_chunks} "
+                f"hits={reader.cache_hits} evict={reader.cache_evictions} "
+                f"refetch={reader.cache_refetches} "
+                f"maxrss={_max_rss_mb():.1f}MB",
                 file=sys.stderr,
                 flush=True,
             )
+
+    trades: list[TradeRecord] = [
+        trade for bucket in trades_by_orig_idx for trade in bucket
+    ]
 
     # Pass 3: Data revision audit (live top_watch_signals & last-7d late liquidations).
     live_rows = [dict(row) for row in await reader.fetch(LIVE_TOP_WATCH_SQL)]
@@ -878,6 +1062,8 @@ async def run_research(
         "trades": len(trades),
         "queries": reader.query_count,
         "cache_hits": reader.cache_hits,
+        "cache_evictions": reader.cache_evictions,
+        "cache_refetches": reader.cache_refetches,
         "peer_forced_last_close": peer_forced_last_close,
         "e1_unreliable": e1_audit.unreliable,
         "out_dir": str(out_dir),
@@ -910,6 +1096,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_QUERY_SLEEP,
         help="Seconds to sleep between DB queries (default: 0.2)",
     )
+    parser.add_argument(
+        "--max-cache-chunks",
+        type=int,
+        default=DEFAULT_MAX_CACHE_CHUNKS,
+        help="LRU cap on cached (symbol, 7-day) minute chunks (default: 40)",
+    )
     args = parser.parse_args(argv)
     if args.symbols_limit is not None and args.symbols_limit < 1:
         parser.error("--symbols-limit must be >= 1")
@@ -917,6 +1109,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--max-queries must be >= 1")
     if args.query_sleep < 0:
         parser.error("--query-sleep must be >= 0")
+    if args.max_cache_chunks < 1:
+        parser.error("--max-cache-chunks must be >= 1")
     return args
 
 
@@ -937,6 +1131,7 @@ async def _async_main(args: argparse.Namespace) -> None:
             symbols_limit=args.symbols_limit,
             max_queries=args.max_queries,
             query_sleep=args.query_sleep,
+            max_cache_chunks=args.max_cache_chunks,
         )
     finally:
         await db.close()
@@ -944,6 +1139,8 @@ async def _async_main(args: argparse.Namespace) -> None:
         f"Done: cycles={summary['cycles']} symbols={summary['symbols']} "
         f"trades={summary['trades']} queries={summary['queries']} "
         f"cache_hits={summary['cache_hits']} "
+        f"evictions={summary['cache_evictions']} "
+        f"refetches={summary['cache_refetches']} "
         f"peer_forced_last_close={summary['peer_forced_last_close']} "
         f"out={summary['out_dir']}"
     )

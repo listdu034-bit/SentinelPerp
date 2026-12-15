@@ -1,5 +1,6 @@
 """Clock-free synthetic unit tests for backend.research.cycle_trade and CLI."""
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from itertools import product
 from math import log
@@ -55,10 +56,13 @@ from backend.research.cycle_trade import (
 )
 from backend.research.cycle_trade_cli import (
     CYCLES_SQL,
+    MinuteRow,
+    PeerMinuteRow,
     QueryLimitExceeded,
     ThrottledReader,
     aligned_chunks,
     parse_args,
+    run_research,
 )
 
 BASE = datetime(2026, 11, 16, 0, 0, tzinfo=timezone.utc)
@@ -1432,6 +1436,9 @@ async def test_throttled_reader_cycle_first_chunk_cache_and_max_queries():
     rows = await reader.fetch_cycle_and_market_minutes(7, "AAA-USDT-SWAP", t0, t2)
     assert [r["time"] for r in rows] == [t0, t1, t2]
     assert rows[1]["price_close"] == pytest.approx(101.0)
+    assert isinstance(rows[0], MinuteRow)
+    assert isinstance(rows[0], Mapping)
+    assert not hasattr(rows[0], "__dict__")
     assert reader.query_count == 2
     assert reader.cache_hits == 1
 
@@ -1442,7 +1449,11 @@ async def test_throttled_reader_cycle_first_chunk_cache_and_max_queries():
     assert reader.query_count == 2
     assert reader.cache_hits == 2
 
-    await reader.fetch_market_minutes("BBB-USDT-SWAP", t0, t2, peer_only=True)
+    bbb_rows = await reader.fetch_market_minutes(
+        "BBB-USDT-SWAP", t0, t2, peer_only=True
+    )
+    assert isinstance(bbb_rows[0], PeerMinuteRow)
+    assert not hasattr(bbb_rows[0], "__dict__")
     assert reader.query_count == 3
     with pytest.raises(QueryLimitExceeded):
         await reader.fetch_market_minutes("CCC-USDT-SWAP", t0, t2, peer_only=True)
@@ -1451,6 +1462,197 @@ async def test_throttled_reader_cycle_first_chunk_cache_and_max_queries():
     parsed = parse_args(["--out", "/tmp/out"])
     assert parsed.max_queries == 3000
     assert parsed.query_sleep == pytest.approx(0.2)
+    assert parsed.max_cache_chunks == 40
+
+
+async def test_lru_cache_cap_eviction_and_cache_size_invariance(tmp_path, capsys):
+    t0 = datetime(2026, 11, 16, 0, 0, tzinfo=timezone.utc)
+
+    # Part 1: Direct LRU cap, eviction order, and refetch accounting.
+    class ChunkDB:
+        async def fetch(self, sql: str, *args):
+            sym = args[0]
+            return [_minute_bar(t0, 100.0, symbol=sym)]
+
+    lru = ThrottledReader(
+        ChunkDB(),
+        data_end=t0 + 10 * DAY,
+        max_queries=50,
+        query_sleep=0.0,
+        max_cache_chunks=2,
+    )
+    await lru.fetch_market_minutes("AAA-USDT-SWAP", t0, t0, peer_only=True)
+    await lru.fetch_market_minutes("BBB-USDT-SWAP", t0, t0, peer_only=True)
+    assert lru.cache_size == 2 and lru.cache_evictions == 0
+    # Touch AAA so BBB becomes the least recently used entry.
+    await lru.fetch_market_minutes("AAA-USDT-SWAP", t0, t0, peer_only=True)
+    assert lru.cache_hits == 1 and lru.query_count == 2
+    # Loading CCC evicts BBB (not AAA), preserving the hard cap of 2.
+    await lru.fetch_market_minutes("CCC-USDT-SWAP", t0, t0, peer_only=True)
+    assert lru.cache_size == 2 and lru.cache_evictions == 1
+    assert lru.cache_refetches == 0
+    # AAA is still cached; BBB was evicted and must be re-fetched and counted.
+    await lru.fetch_market_minutes("AAA-USDT-SWAP", t0, t0, peer_only=True)
+    assert lru.cache_hits == 2 and lru.query_count == 3
+    await lru.fetch_market_minutes("BBB-USDT-SWAP", t0, t0, peer_only=True)
+    assert lru.cache_size == 2
+    assert lru.cache_evictions == 2
+    assert lru.cache_refetches == 1
+    assert lru.query_count == 4
+
+    # Part 2: End-to-end run_research produces byte-identical outputs regardless
+    # of --max-cache-chunks, sorts pass2 by fill_minute, and logs cache + maxrss.
+    fill_bbb = t0 + 6 * HOUR + 18 * MINUTE
+    fill_aaa = t0 + 8 * HOUR + 18 * MINUTE
+    data_end_hour = t0 + 10 * DAY
+
+    def _exit_minutes(sym: str, fill_at: datetime) -> list[dict]:
+        return [
+            _minute_bar(fill_at, 100.0, symbol=sym, high=100.0, low=100.0),
+            *(
+                _minute_bar(
+                    fill_at + k * MINUTE, 95.0, symbol=sym, high=96.0, low=94.0
+                )
+                for k in range(1, 5)
+            ),
+            _minute_bar(fill_at + 5 * MINUTE, 84.0, symbol=sym, high=86.0, low=80.0),
+        ]
+
+    hourly_by_sym = {
+        "AAA-USDT-SWAP": [
+            _hourly_bar(t0, 100.0, high=100.0),
+            _hourly_bar(t0 + HOUR, 120.0, high=120.0),
+            _hourly_bar(t0 + 2 * HOUR, 140.0, high=140.0),
+            _hourly_bar(t0 + 3 * HOUR, 160.0, high=160.0),
+            _hourly_bar(t0 + 4 * HOUR, 195.0, high=200.0),
+            _hourly_bar(t0 + 5 * HOUR, 180.0, high=180.0),
+            _hourly_bar(t0 + 6 * HOUR, 180.0, high=180.0),
+            _hourly_bar(t0 + 7 * HOUR, 180.0, high=180.0),
+        ],
+        "BBB-USDT-SWAP": [
+            _hourly_bar(t0 + HOUR, 100.0, high=100.0),
+            _hourly_bar(t0 + 2 * HOUR, 195.0, high=200.0),
+            _hourly_bar(t0 + 3 * HOUR, 180.0, high=180.0),
+            _hourly_bar(t0 + 4 * HOUR, 180.0, high=180.0),
+            _hourly_bar(t0 + 5 * HOUR, 180.0, high=180.0),
+        ],
+    }
+    def _pair_minutes(sym: str) -> list[dict]:
+        return _exit_minutes(sym, fill_bbb) + _exit_minutes(sym, fill_aaa)
+
+    minutes_by_sym = {
+        sym: _pair_minutes(sym)
+        for sym in (
+            "AAA-USDT-SWAP",
+            "BBB-USDT-SWAP",
+            "PEER1-USDT-SWAP",
+            "PEER2-USDT-SWAP",
+        )
+    }
+    cycles_rows = [
+        {
+            "id": 1,
+            "symbol": "AAA-USDT-SWAP",
+            "start_at": t0,
+            "start_price": 100.0,
+            "trigger_at": t0 + HOUR,
+            "end_at": t0 + 2 * DAY,
+            "evaluated_at": t0 + 2 * DAY,
+        },
+        {
+            "id": 2,
+            "symbol": "BBB-USDT-SWAP",
+            "start_at": t0 + HOUR,
+            "start_price": 100.0,
+            "trigger_at": t0 + 2 * HOUR,
+            "end_at": t0 + 2 * DAY,
+            "evaluated_at": t0 + 2 * DAY,
+        },
+    ]
+    active_syms = [
+        {"symbol": "AAA-USDT-SWAP"},
+        {"symbol": "BBB-USDT-SWAP"},
+        {"symbol": "PEER1-USDT-SWAP"},
+        {"symbol": "PEER2-USDT-SWAP"},
+    ]
+
+    class FakeResearchDB:
+        def __init__(self) -> None:
+            self.active_hours: list[datetime] = []
+
+        async def execute(self, sql: str, *args) -> None:
+            return None
+
+        async def fetchval(self, sql: str, *args):
+            if "max(hour)" in sql:
+                return data_end_hour
+            return None
+
+        async def fetch(self, sql: str, *args):
+            if "FROM library_cycles" in sql:
+                return cycles_rows
+            if "FROM feature_hourly" in sql and "WHERE hour = $1" in sql:
+                self.active_hours.append(args[0])
+                return active_syms
+            if "FROM feature_hourly" in sql:
+                sym, lo, hi = args
+                return [r for r in hourly_by_sym.get(sym, []) if lo <= r["hour"] <= hi]
+            if "FROM library_cycle_minutes" in sql:
+                return []
+            if "FROM market_features_1m" in sql:
+                sym, lo, hi = args
+                return [r for r in minutes_by_sym.get(sym, []) if lo <= r["time"] <= hi]
+            if "FROM top_watch_signals" in sql:
+                return []
+            if "FROM liquidations" in sql:
+                return []
+            return []
+
+    db_small = FakeResearchDB()
+    db_large = FakeResearchDB()
+    out_small = tmp_path / "cache_1"
+    out_large = tmp_path / "cache_40"
+
+    sum_small = await run_research(
+        db_small,
+        out_small,
+        max_queries=500,
+        query_sleep=0.0,
+        max_cache_chunks=1,
+    )
+    err_small = capsys.readouterr().err
+    sum_large = await run_research(
+        db_large,
+        out_large,
+        max_queries=500,
+        query_sleep=0.0,
+        max_cache_chunks=40,
+    )
+    capsys.readouterr()
+
+    assert sum_small["trades"] == 4
+    assert sum_small["trades"] == sum_large["trades"]
+    assert sum_small["peer_forced_last_close"] == sum_large["peer_forced_last_close"]
+    assert sum_small["cache_evictions"] > 0
+    assert sum_small["cache_refetches"] > 0
+    assert sum_large["cache_evictions"] == 0
+    assert sum_large["cache_refetches"] == 0
+
+    # Pass 2 processes BBB (fill_bbb = t0+6h18m -> avail t0+5h) before AAA (t0+7h).
+    assert db_small.active_hours == [t0 + 5 * HOUR, t0 + 7 * HOUR]
+    assert db_large.active_hours == [t0 + 5 * HOUR, t0 + 7 * HOUR]
+
+    # Progress lines report cache usage, evictions, refetches, and maxrss.
+    assert "pass1" in err_small and "pass2" in err_small
+    assert "cache=" in err_small and "evict=" in err_small
+    assert "refetch=" in err_small and "maxrss=" in err_small
+
+    # Every generated artifact must be byte-identical regardless of cache cap.
+    small_files = sorted(p.name for p in out_small.iterdir())
+    large_files = sorted(p.name for p in out_large.iterdir())
+    assert small_files == large_files and len(small_files) > 0
+    for name in small_files:
+        assert (out_small / name).read_bytes() == (out_large / name).read_bytes()
 
 
 def test_render_report_includes_audit_sections_and_unreliable_e1():

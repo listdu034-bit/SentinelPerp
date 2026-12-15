@@ -338,15 +338,15 @@ def coin_oi(row: Mapping[str, Any], *, bar_kind: str = "minute") -> float | None
 def merge_minute_rows(
     primary_rows: Sequence[Mapping[str, Any]],
     fallback_rows: Sequence[Mapping[str, Any]],
-) -> list[dict[str, Any]]:
+) -> list[Mapping[str, Any]]:
     """Merge minute rows, deduplicated on (symbol, time) with primary priority."""
-    by_key: dict[tuple[str, datetime], dict[str, Any]] = {}
+    by_key: dict[tuple[str, datetime], Mapping[str, Any]] = {}
     for row in fallback_rows:
         key = (str(row.get("symbol", "")), row["time"])
-        by_key[key] = dict(row)
+        by_key[key] = row
     for row in primary_rows:
         key = (str(row.get("symbol", "")), row["time"])
-        by_key[key] = dict(row)
+        by_key[key] = row
     return sorted(
         by_key.values(),
         key=lambda item: (item["time"], str(item.get("symbol", ""))),
