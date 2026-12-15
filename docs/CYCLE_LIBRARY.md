@@ -87,12 +87,13 @@ FROM errors;
 
 `backend/opportunities/cycle_watch.py` 运行两项纯纸面观察任务（绝不下单，不引用任何交易或模拟盘模块），由 M2 调度每分钟第 52 秒持事务咨询锁 `LOCK = 420225`（`SET LOCAL statement_timeout = '8s'`）执行。仅覆盖非 `unverified` 的上涨周期，排除 `BTC-USDT-SWAP` 与 `ETH-USDT-SWAP`。小时栏位 `h` 仅在 `h + 1h + 13m <= now` 时可用，避免任何前视偏差；当最新已发布小时与 `library_cycles` 水位未变化时跳过 `feature_hourly` 扫描，仅处理待成交与到期结算。
 
-部署前应用 `scripts/migrate_cycle_watch.sql`（回滚脚本 `scripts/rollback_cycle_watch.sql`），新建两张表：
+部署前应用 `scripts/migrate_cycle_watch.sql` 与 `scripts/migrate_redlight_squeeze_v2.sql`（对应回滚脚本 `scripts/rollback_cycle_watch.sql`、`scripts/rollback_redlight_squeeze_v2.sql`），维护两张表：
 
-1. **逼空中 · 禁空（`cycle_watch_squeeze`）**：
-   - 范围：当前仍为 `open`（`end_at IS NULL`）的上涨周期。
-   - 触发条件：`start_at` 起至最新已发布小时按 `funding_minutes` 加权的资金费均值 `pump_funding_bps < -5`（即低于 −0.05%）；同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。
-   - 状态机：每个 `(cycle_id, on_at)` 一行，活跃期间 `off_at IS NULL`；后续条件不满足或周期结束/放弃时写入 `off_at`；再次满足则新开一行。活跃标记在「见顶红灯」页展示，并在 `/movers` 对应行显示「逼空中·禁空」徽章。
+1. **逼空中 · 禁空 / 空头拥挤 · 禁追空（`cycle_watch_squeeze`，rule v2，2026-12-15 起）**：
+   - 范围：当前仍为 `open`（`end_at IS NULL`）的上涨周期，按当前相对阶段互斥拆分为 `kind = 'pump'` 与 `kind = 'fall'`（唯一键 `(cycle_id, kind, on_at)`，每 `(cycle_id, kind)` 最多一条活跃记录）：
+   - **高点附近**（距运行高点小时 `<= 3h` 或最新已发布小时收盘价 `>= 0.85 × running_high`，运行高点取 `start_at` 以来已发布小时 `high`）：仅评估预登记的 `kind = 'pump'`（`[start_at, high_hour]` 按 `funding_minutes` 加权资金费均值 `< -5 bps` → 「逼空中 · 禁空」），并关闭同周期任何活跃 `fall` 记录。
+   - **过顶回落**（距高点 `> 3h` 且收盘价 `< 0.85 × running_high`）：关闭活跃 `pump` 记录，并评估描述性标签 `kind = 'fall'`（严格在 `(high_hour, latest_pub]` 且至少 1 根已收盘小时的加权资金费均值 `< -5 bps` → 「空头拥挤 · 禁追空」，未经过预登记回测，仅提示谨慎追空）。
+   - 同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。条件不满足或周期结束/放弃时写入 `off_at`。活跃标记在「见顶红灯」页与 `/desk` 交易台展示；`/movers` 仅对 `kind = 'pump'` 显示「逼空中·禁空」徽章。部署后首轮扫描按新规则重算当前活跃行，不回补历史。
 
 2. **火箭回落（纸面，`cycle_watch_rocket`）**：
    - 仅实时写入：候选为近 8 天内触发、尚无记录的上涨周期；主锚点 `T = h + 1h` 沿用连续 3 个已收盘小时未创新高且 `T >= trigger_at + 1h` 的定义。仅当 `T + 16m <= now <= T + 30m` 时写入，部署或停机遗漏的锚点不回补。

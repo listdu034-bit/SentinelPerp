@@ -900,8 +900,10 @@ try {
             mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null };
           return reply({
             active_squeeze: empty ? [] : [
-              { id: 1, symbol: 'BICO-USDT-SWAP', cycle_id: 11, on_at: '2026-11-09T10:16:52Z',
+              { id: 1, symbol: 'BICO-USDT-SWAP', cycle_id: 11, kind: 'pump', on_at: '2026-11-09T10:16:52Z',
                 funding_bps: -12.4, retail_ls: 0.72, basis_bps: -18.5 },
+              { id: 2, symbol: 'EDEN-USDT-SWAP', cycle_id: 13, kind: 'fall', on_at: '2026-11-09T12:16:52Z',
+                funding_bps: -42.0, retail_ls: 1.45, basis_bps: -22.0 },
             ],
             rockets: empty ? [] : [
               { id: 1, cycle_id: 12, symbol: 'SOL-USDT-SWAP', anchor_at: '2026-11-08T10:00:00Z',
