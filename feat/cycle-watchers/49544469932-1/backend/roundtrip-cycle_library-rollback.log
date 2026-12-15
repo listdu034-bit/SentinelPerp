@@ -1,0 +1,8 @@
+BEGIN
+DROP TABLE
+DROP TABLE
+DROP TABLE
+psql:/task-scripts/rollback_cycle_library.sql:5: ERROR:  cannot drop table library_cycles because other objects depend on it
+DETAIL:  constraint cycle_watch_squeeze_cycle_id_fkey on table cycle_watch_squeeze depends on table library_cycles
+constraint cycle_watch_rocket_cycle_id_fkey on table cycle_watch_rocket depends on table library_cycles
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.
