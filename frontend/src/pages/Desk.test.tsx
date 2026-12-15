@@ -147,7 +147,7 @@ it('renders all six neon panels, header counters, paper results, and honest copy
   expect(screen.queryByText(/SENTINEL/)).toBeNull();
   expect(screen.getByText('LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · 只记录不下单')).toBeTruthy();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
-  expect(screen.getByText('空头拥挤')).toBeTruthy();
+  expect(within(screen.getByRole('banner')).getByText('空头拥挤')).toBeTruthy();
   expect(screen.getByText('71')).toBeTruthy();
   expect(within(selected).getByText('资金费（最新）')).toBeTruthy();
   expect(within(selected).getByText('拉升期资金费平均')).toBeTruthy();

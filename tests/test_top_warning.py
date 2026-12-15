@@ -170,10 +170,10 @@ async def test_backfill_skips_prelisting_windows_but_reports_missing_candles(
     assert errors == [f"{COIN} missing confirmed candles"]
 
 
-async def test_live_history_cache_per_hour(monkeypatch):
+async def test_live_history_cache_per_hour():
     from backend.opportunities import top_warning_live as live
 
-    monkeypatch.setattr(live, "_HISTORY_CACHE", None)
+    live.reset_history_cache()
     history_calls = 0
     minute_calls = 0
 
@@ -228,3 +228,4 @@ async def test_live_history_cache_per_hour(monkeypatch):
     await live.run(db, t3)
     assert history_calls == 2
     assert minute_calls == 3
+    live.reset_history_cache()

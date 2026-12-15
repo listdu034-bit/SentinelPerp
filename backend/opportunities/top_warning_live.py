@@ -162,11 +162,16 @@ def resolve_low_and_high(history, minute, price):
 def evaluate(price, ls, tp, low30, ls_min, tp_max, high_since_low=None):
     if price is None or low30 is None:
         return "unknown"
+    # Rule v2 from 2026-12-15: a coin that pumped (>= 2x low30) and fell below
+    # 0.70 * high_since_low is 'past_top' (even if it crashed back below 2x).
+    if (
+        high_since_low is not None
+        and high_since_low >= PUMP_MULTIPLE * low30
+        and price < NEAR_HIGH_FRACTION * high_since_low
+    ):
+        return "past_top"
     if price < PUMP_MULTIPLE * low30:
         return "none"
-    # Rule v2 from 2026-12-15: red light only when price >= 0.70 * high_since_low.
-    if high_since_low is not None and price < NEAR_HIGH_FRACTION * high_since_low:
-        return "past_top"
     if None in (ls, tp, ls_min, tp_max):
         return "pump"
     retail = ls >= max(RETAIL_FLOOR, RETAIL_MULTIPLE * ls_min)
@@ -193,6 +198,11 @@ def minute_bounds(now):
 
 
 _HISTORY_CACHE = None
+
+
+def reset_history_cache():
+    global _HISTORY_CACHE
+    _HISTORY_CACHE = None
 
 
 async def _fetch_hourly(db, now):

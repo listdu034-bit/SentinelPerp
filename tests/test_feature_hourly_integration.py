@@ -100,8 +100,14 @@ async def database():
         past_top = (ROOT / "scripts/migrate_top_warning_past_top.sql").read_text()
         await conn.execute(past_top)
         await conn.execute(past_top)
+        from backend.opportunities import top_warning_live as live
+
+        live.reset_history_cache()
         yield conn
     finally:
+        from backend.opportunities import top_warning_live as live
+
+        live.reset_history_cache()
         if not conn.is_closed():
             if conn.is_in_transaction():
                 await conn.execute("ROLLBACK")
@@ -829,6 +835,10 @@ async def test_live_top_warning_postgres_and_events():
         # Rule v2 boundary: 0.70 * high passes, below 0.70 * high is past_top.
         (2.1, 1, 0.7, 0.5, 1, 3.0, "lit"),
         (2.09, 1, 0.7, 0.5, 1, 3.0, "past_top"),
+        # Crashed below 2x after pumping (>= 2x) -> still past_top, not none.
+        (1.6, 1, 0.7, 0.5, 1, 2.5, "past_top"),
+        # Never pumped (high_since_low < 2x) -> none.
+        (1.0, 1, 0.7, 0.5, 1, 1.8, "none"),
         # EDEN-like: 0.0824 / 0.0353 = 2.33x, 0.0824 / 0.2067 = 0.399 -> past_top.
         (0.0824, 1.08, 0.86, 0.23, 1.55, 0.2067, "past_top"),
         (2, 1, 0.7, None, 1, 2.2, "pump"),
