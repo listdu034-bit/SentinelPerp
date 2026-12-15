@@ -990,47 +990,18 @@ try {
         await page.clock.setFixedTime(new Date(deskTime));
         await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
         await page.waitForURL(origin + '/desk');
-        const desk = page.locator('.desk-page');
-        await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
-        await desk.getByText('+1.62%', { exact: true }).waitFor();
-        const candles = desk.getByRole('img', { name: '价格 K 线' });
-        await candles.waitFor();
-        if (await candles.locator('title').filter({ hasText: /模拟盘开仓/ }).count() !== 1 ||
-            await candles.locator('title').filter({ hasText: /真实行情平仓 · 止盈/ }).count() !== 1) {
-          throw new Error('Desk chart markers should distinguish demo entry and real-market exit');
-        }
+        const desk = page.locator('.desk-page.desk-neon');
+        await desk.getByRole('heading', { name: /交易台/, level: 1 }).waitFor();
+        await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
+        await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
+        await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
-        const watch = desk.getByRole('region', { name: '盯盘 · 拉升中' });
-        await watch.getByRole('button', { name: /AT.*亮灯.*跌回原价/ }).waitFor();
-        await watch.getByRole('button', { name: /EDEN.*半亮.*拉升中/ }).waitFor();
-        await watch.getByRole('button', { name: /RIVER.*拉升中/ }).waitFor();
-        if (await watch.getByText('拉升', { exact: true }).count()) throw new Error('Desk watch rows repeat the rally chip');
-        const opportunity = desk.getByRole('region', { name: '机会 · 上涨前 8' });
-        if (await opportunity.getByRole('button').evaluateAll(buttons => buttons.some(button => {
-          const style = getComputedStyle(button);
-          return style.borderTopWidth !== '0px' || style.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
-            Number(style.fontWeight) < 700 || button.getBoundingClientRect().height < 44;
-        }))) throw new Error('Desk opportunity coin controls should be plain bold text buttons');
-        if (width === 1440) {
-          const aligned = await desk.locator('.desk-log-list li').evaluateAll(rows => rows.every(row =>
-            [...row.children].every((cell, index) => Math.abs(
-              cell.getBoundingClientRect().left - rows[0].children[index].getBoundingClientRect().left,
-            ) < 1)));
-          if (!aligned) throw new Error('Desk decision log columns do not align');
-        }
         if (width === 390) {
-          const tableFits = await opportunity.locator('.desk-table-scroll').evaluate(box => {
-            const right = box.getBoundingClientRect().right;
-            const cells = [...box.querySelectorAll('th, td')];
-            return box.scrollWidth <= box.clientWidth && cells.every(cell =>
-              cell.getBoundingClientRect().right <= right + 1 && cell.scrollWidth <= cell.clientWidth);
-          });
-          if (!tableFits) throw new Error('Desk opportunity table should fit all columns on a 390px phone');
           const order = await desk.locator('section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '选中|盯盘 · 拉升中|雷达 · 全市场扫描|走势图|机会 · 上涨前 8|决策日志 · 模拟盘机器人|盈亏 · 按币') {
+          if (order.join('|') !== '选中|信号流|全市场星图|选中币图|爆仓热力|周期相位') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           if (await desk.locator('button').evaluateAll(elements =>
@@ -1042,15 +1013,16 @@ try {
         await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'desk', width, screenshot: deskShot });
         const selected = desk.getByRole('region', { name: '选中', exact: true });
-        for (const [region, name] of [
-          ['盯盘 · 拉升中', 'EDEN'], ['雷达 · 全市场扫描', 'DATA'], ['机会 · 上涨前 8', 'BARD'],
-        ]) {
-          await desk.getByRole('region', { name: region }).getByRole('button', { name: new RegExp(name) }).click();
-          await selected.getByText(name, { exact: false }).first().waitFor();
-        }
+        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /MEME/ }).first().click();
+        await selected.getByText('◆ 选中 · MEME', { exact: true }).waitFor();
+        await selected.getByText(/逼空中 · 禁空/).waitFor();
+        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /TRUTH/ }).first().click();
+        await selected.getByText('◆ 选中 · TRUTH', { exact: true }).waitFor();
+        await desk.getByRole('region', { name: '全市场星图' }).getByRole('button', { name: /^BARD$/ }).click();
+        await selected.getByText('◆ 选中 · BARD', { exact: true }).waitFor();
         await Promise.all([
           page.waitForResponse(response => response.url().endsWith('/BARD-USDT-SWAP?bar=4H')),
-          desk.getByRole('button', { name: '4H' }).click(),
+          desk.getByRole('button', { name: '4H', exact: true }).click(),
         ]);
         evidence.stage = 'desk-error';
         await page.reload({ waitUntil: 'domcontentloaded' });
