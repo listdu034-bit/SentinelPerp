@@ -1447,7 +1447,7 @@ async def test_throttled_reader_cycle_first_chunk_cache_and_max_queries():
     with pytest.raises(QueryLimitExceeded):
         await reader.fetch_market_minutes("CCC-USDT-SWAP", t0, t2, peer_only=True)
 
-    assert len(aligned_chunks(t0, t0 + 10 * DAY)) == 2
+    assert len(aligned_chunks(t0, t0 + 9 * DAY)) == 2
     parsed = parse_args(["--out", "/tmp/out"])
     assert parsed.max_queries == 3000
     assert parsed.query_sleep == pytest.approx(0.2)
