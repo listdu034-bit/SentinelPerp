@@ -52,7 +52,8 @@ describe('desk neon data helpers', () => {
     expect(lagClock('2026-12-15T14:32:31Z', Date.parse('2026-12-15T14:35:12Z'))).toBe('2:41');
     expect(lagClock(null, Date.parse('2026-12-15T14:35:12Z'))).toBe('—');
     expect(heatCellColor(0)).toBe('#0E1822');
-    expect(heatCellColor(2108)).toMatch(/^rgba\(255,210,63,0\.\d+\)$/);
+    expect(heatCellColor(50)).toMatch(/^rgba\(255,210,63,0\.\d{2}\)$/);
+    expect(heatCellColor(2108)).toBe('rgba(255,210,63,1.00)');
     expect(feedTime('2026-12-15T06:30:00Z', Date.parse('2026-12-15T10:00:00Z'))).toBe('14:30');
     expect(feedTime('2026-12-14T06:30:00Z', Date.parse('2026-12-15T10:00:00Z'))).toBe('12-14');
   });
