@@ -82,3 +82,25 @@ SELECT count(fall_error) AS comparable_cycles,
            / nullif(count(fall_error), 0) AS within_10_points_pct
 FROM errors;
 ```
+
+## 周期纸面观察（逼空中·禁空 / 火箭回落）
+
+`backend/opportunities/cycle_watch.py` 运行两项纯纸面观察任务（绝不下单，不引用任何交易或模拟盘模块），由 M2 调度每分钟第 52 秒持事务咨询锁 `LOCK = 420225`（`SET LOCAL statement_timeout = '8s'`）执行。仅覆盖非 `unverified` 的上涨周期，排除 `BTC-USDT-SWAP` 与 `ETH-USDT-SWAP`。小时栏位 `h` 仅在 `h + 1h + 13m <= now` 时可用，避免任何前视偏差；当最新已发布小时与 `library_cycles` 水位未变化时跳过 `feature_hourly` 扫描，仅处理待成交与到期结算。
+
+部署前应用 `scripts/migrate_cycle_watch.sql`（回滚脚本 `scripts/rollback_cycle_watch.sql`），新建两张表：
+
+1. **逼空中 · 禁空（`cycle_watch_squeeze`）**：
+   - 范围：当前仍为 `open`（`end_at IS NULL`）的上涨周期。
+   - 触发条件：`start_at` 起至最新已发布小时按 `funding_minutes` 加权的资金费均值 `pump_funding_bps < -5`（即低于 −0.05%）；同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。
+   - 状态机：每个 `(cycle_id, on_at)` 一行，活跃期间 `off_at IS NULL`；后续条件不满足或周期结束/放弃时写入 `off_at`；再次满足则新开一行。活跃标记在「见顶红灯」页展示，并在 `/movers` 对应行显示「逼空中·禁空」徽章。
+
+2. **火箭回落（纸面，`cycle_watch_rocket`）**：
+   - 仅实时写入：候选为近 8 天内触发、尚无记录的上涨周期；主锚点 `T = h + 1h` 沿用连续 3 个已收盘小时未创新高且 `T >= trigger_at + 1h` 的定义。仅当 `T + 16m <= now <= T + 30m` 时写入，部署或停机遗漏的锚点不回补。
+   - 预登记入围条件：`base30 IS NOT NULL` 且 `running_high >= 1.3 × base30`，同时满足 `hours_up <= 3` 或 `rise_pct >= 50`。若锚点时 `funding_bps < -5`，标记 `blocked = true`（仍按同等规则成交与计分以便对照；UI 主统计仅计 `blocked = false`）。
+   - 纸面成交：默认取 `fill_bar_time = T + 17m` 分钟收盘价（`fill_at = T + 18m`）；若暂缺则等待至 `T + 30m`，届时回退到 `[T+17m, T+30m]` 内首个有效分钟收盘并更新 `fill_bar_time` / `fill_at`，仍无则记 `no_fill`。成交瞬间用 `random.Random(f"rocket:{cycle_id}")` 冻结 10 个同期有有效收盘价的随机对照币（排除自身及 BTC/ETH）。
+   - 预登记 1× 做空收益（双边成本 `0.30%`，路径严格取 `time > fill_bar_time`；`00:00/08:00/16:00 UTC` 资金费取 `[settle - 5m, settle]` 最新有效值，做空收取 `+funding_rate`，缺失计 0 并计数）：
+     - `x1`：任一分钟 `price_high >= 1.20 × price` 止损（`-0.20 - 0.003 + funding`），否则在 `fill_at + 72h` 收盘平仓；
+     - `x2`：`fill_at + 48h` 收盘平仓，收益下限 `-95%`（随机对照同样适用 `-95%` 下限）。
+     - 按各出场区间独立检查 95% 分钟覆盖率，不足则该出场删失；两项均删失时行状态记为 `censored`。满 `fill_at + 72h + 5m` 后结算，每轮最多结算 2 条，合并一次分钟查询读取信号与对照币，绝不重算。
+
+读取接口 `GET /api/opportunity-model/cycle-watch`（同 `/top-watch` 鉴权与 60 秒缓存）返回活跃逼空列表、近 60 天火箭回落信号及有效/拦截两组汇总；页面提示「只记录不下单，2027-02 前不做结论」。

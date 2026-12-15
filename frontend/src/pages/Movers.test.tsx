@@ -164,3 +164,18 @@ it('uses cards on a phone width and does not mount the scrolling table', async (
   expect(css).toMatch(/\.mv-page\s*\{[^}]*overflow-x:\s*clip/);
   expect(css).toMatch(/\.mv-scroll\s*\{[^}]*overflow-x:\s*auto/);
 });
+
+it('shows the squeeze_danger badge next to the coin on /movers when active', async () => {
+  mock = new MockAdapter(m2Http);
+  mock.onGet('/movers/summary').reply(200, summary);
+  mock.onGet('/movers').reply(200, [{ ...fresh, squeeze_danger: true }, saved]);
+  mock.onGet('/library/cycles/10/match').reply(404);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/movers']}><Movers /></MemoryRouter></QueryClientProvider>);
+  const row = await screen.findByRole('row', { name: /^O\s*-USDT-SWAP/ });
+  expect(within(row).getByText('逼空中·禁空').className).toContain('sg-tag-warning');
+  const savedRow = screen.getByRole('row', { name: /^MEME\s*-USDT-SWAP/ });
+  expect(within(savedRow).queryByText('逼空中·禁空')).toBeNull();
+  const detail = screen.getByRole('region', { name: '异动详情' });
+  expect(within(detail).getByText('逼空中·禁空')).toBeTruthy();
+});

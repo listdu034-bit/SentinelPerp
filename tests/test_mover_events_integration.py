@@ -56,6 +56,7 @@ async def test_migration_engine_unique_open_and_case_link():
             "migrate_mover_cases.sql",
             "migrate_cycle_library.sql",
             "migrate_complete_cycles.sql",
+            "migrate_cycle_watch.sql",
         ):
             text = sql(name)
             await conn.execute(text)
@@ -136,6 +137,22 @@ async def test_migration_engine_unique_open_and_case_link():
             later,
         )
         assert (await get_mover(stored["id"], conn))["cycle_state"] == "rising"
+        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is False
+        await conn.execute(
+            """INSERT INTO cycle_watch_squeeze
+               (cycle_id, symbol, on_at, funding_bps_on, funding_bps_last, updated_at)
+               VALUES ($1, $2, $3, -8.5, -9.2, $3)""",
+            cycle_id,
+            SOL,
+            later,
+        )
+        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is True
+        await conn.execute(
+            "UPDATE cycle_watch_squeeze SET off_at=$2 WHERE cycle_id=$1",
+            cycle_id,
+            later + MINUTE,
+        )
+        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is False
         await conn.execute(
             "UPDATE library_cycles SET low_at=$2, low_price=100 WHERE id=$1",
             cycle_id,
