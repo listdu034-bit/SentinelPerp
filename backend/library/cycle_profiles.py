@@ -1,4 +1,4 @@
-"""Aggregate the five phases over stored minutes and the permanent hourly series."""
+"""Aggregate the five phases and whole-pump window over minutes and hourly series."""
 
 from backend.features.hourly import HOUR
 from backend.library.cycle_detector import DAY
@@ -25,6 +25,10 @@ def segments(cycle, first_hour=None):
     }
 
 
+def pump_window(cycle):
+    return (cycle["start_at"], cycle["top_at"] + HOUR)
+
+
 def edge(column, order):
     return (
         f"(array_agg({column} ORDER BY time {order}) "
@@ -46,7 +50,8 @@ def average(column, weight):
 def profile_query(source, scope):
     return f"""
     WITH snapshots AS MATERIALIZED (
-        SELECT time, price_close AS close, volume_usd, oi_usd,
+        SELECT time, price_close AS close, volume_usd,
+               oi_usd / nullif(price_close, 0) AS oi_coins,
                funding_rate * 10000 AS funding, basis_mark_index_bps AS basis,
                account_ls_ratio AS retail, top_position_ls_ratio AS top_ls,
                long_liq_usd, short_liq_usd, buy_volume_usd AS buy,
@@ -59,7 +64,8 @@ def profile_query(source, scope):
     ), own AS MATERIALIZED (
         SELECT * FROM snapshots
         UNION ALL
-        SELECT hour, close, volume_usd, oi_usd, funding_avg * 10000, basis_avg,
+        SELECT hour, close, volume_usd, oi_usd / nullif(close, 0),
+               funding_avg * 10000, basis_avg,
                account_ls_last, top_position_ls_last, long_liq_usd, short_liq_usd,
                (trade_volume_usd + delta_usd) / 2,
                (trade_volume_usd - delta_usd) / 2,
@@ -83,12 +89,13 @@ def profile_query(source, scope):
     ) measures
     CROSS JOIN LATERAL (
         SELECT {change("close")} AS price_change_pct,
-               {change("oi_usd")} AS oi_change_pct,
+               {change("oi_coins")} AS oi_change_pct,
                {edge("retail", "ASC")} AS retail_start,
                {edge("retail", "DESC")} AS retail_end,
                {edge("top_ls", "ASC")} AS top_ls_start,
                {edge("top_ls", "DESC")} AS top_ls_end
-        FROM own WHERE time BETWEEN s.lo AND s.hi
+        FROM own WHERE time >= s.lo
+            AND (time < s.hi OR (s.name <> 'pump' AND time=s.hi))
     ) edges
     """
 
@@ -109,7 +116,8 @@ async def first_hour(db, cycle):
 
 async def profile(db, cycle):
     bounds = segments(cycle, await first_hour(db, cycle))
-    starts, ends = zip(*bounds.values(), strict=True)
+    windows = {**bounds, "pump": pump_window(cycle)}
+    starts, ends = zip(*windows.values(), strict=True)
     query = REFERENCE_PROFILE if cycle["symbol"] in REFERENCES else STORED_PROFILE
     rows = await db.fetch(
         query,
@@ -117,7 +125,7 @@ async def profile(db, cycle):
         cycle["symbol"],
         min(starts),
         max(ends),
-        list(bounds),
+        list(windows),
         starts,
         ends,
     )
@@ -125,7 +133,7 @@ async def profile(db, cycle):
     pre = result["pre"]["volume_per_hour"]
     for name, metrics in result.items():
         metrics.pop("name")
-        metrics["hours"] = (bounds[name][1] - bounds[name][0]) / HOUR
+        metrics["hours"] = (windows[name][1] - windows[name][0]) / HOUR
         volume = metrics["volume_per_hour"]
         metrics["volume_x_pre"] = volume / pre if volume is not None and pre else None
     return result
