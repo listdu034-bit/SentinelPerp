@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+SqueezeKind = Literal["pump", "fall"]
 RocketStatus = Literal["pending", "filled", "no_fill", "scored", "censored"]
 ExitReason = Literal["sl", "time"]
 
@@ -13,6 +14,7 @@ class ActiveSqueeze(BaseModel):
     id: int
     symbol: str
     cycle_id: int
+    kind: SqueezeKind = "pump"
     on_at: datetime
     funding_bps: float
     retail_ls: float | None
@@ -95,13 +97,13 @@ def _tally(signals):
 
 async def read_cycle_watch(db, now):
     squeeze_rows = await db.fetch(
-        """SELECT id, symbol, cycle_id, on_at,
+        """SELECT id, symbol, cycle_id, kind, on_at,
                   funding_bps_last AS funding_bps,
                   retail_ls_last AS retail_ls,
                   basis_bps_last AS basis_bps
            FROM cycle_watch_squeeze
            WHERE off_at IS NULL
-           ORDER BY on_at DESC, id DESC"""
+           ORDER BY (kind = 'pump') DESC, funding_bps_last ASC, on_at DESC, id DESC"""
     )
     rocket_rows = await db.fetch(
         """SELECT id, cycle_id, symbol, anchor_at, fill_at, price,
