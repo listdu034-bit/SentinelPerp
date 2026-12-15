@@ -182,32 +182,48 @@ export const feedKindMeta: Record<FeedKind, { label: string; color: string }> = 
   liq_burst: { label: '爆仓', color: '#2EE6D6' },
 };
 
-const bjClock = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-});
-const bjDate = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+const bjFmt = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
 });
 const utcTimeFmt = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
+
+function bjParts(date: Date) {
+  const parts: Record<string, string> = {};
+  for (const part of bjFmt.formatToParts(date)) {
+    if (part.type !== 'literal') parts[part.type] = part.value;
+  }
+  return {
+    dayKey: `${parts.year}-${parts.month}-${parts.day}`,
+    md: `${parts.month}-${parts.day}`,
+    hm: `${parts.hour}:${parts.minute}`,
+  };
+}
 
 export const coin = (symbol: string) => symbol.replace(/-USDT-SWAP$/, '');
 
-export const beijing = (time: string | null, withDay = false) =>
-  time == null ? '—' : (withDay ? bjClock.format(new Date(time)) : bjClock.format(new Date(time)).slice(-5));
+export const beijing = (time: string | null, withDay = false) => {
+  if (time == null) return '—';
+  const { md, hm } = bjParts(new Date(time));
+  return withDay ? `${md} ${hm}` : hm;
+};
 
 export function feedTime(time: string, nowMs: number): string {
-  const date = new Date(time);
-  const formatted = bjClock.format(date);
-  return bjDate.format(date) === bjDate.format(new Date(nowMs))
-    ? formatted.slice(-5)
-    : formatted.slice(0, 5);
+  const target = bjParts(new Date(time));
+  const now = bjParts(new Date(nowMs));
+  return target.dayKey === now.dayKey ? target.hm : target.md;
 }
 
 export const utcClock = (nowMs: number) => `${utcTimeFmt.format(new Date(nowMs))} UTC`;
 
-export const beijingClock = (nowMs: number) => bjClock.format(new Date(nowMs)).slice(-5);
+export const beijingClock = (nowMs: number) => bjParts(new Date(nowMs)).hm;
 
 export function lagClock(latestFinalMinute: string | null, nowMs: number): string {
   if (latestFinalMinute == null) return '—';
