@@ -31,7 +31,7 @@
   且仅对有效行计算数值，保留 ZERO、NULL、STALE、INVALID 的区别。
 - candles_*、*_daily、*_hourly 的 P0 汇总及保留策略均不变。
 
-当前永久小时归档由 `feature_hourly` 提供。参见 [数据架构](DATA_ARCHITECTURE.md)。
+当前 `market_features_1m` 保留 180 天（见 `scripts/migrate_feature_retention_180d.sql`），永久小时归档由 `feature_hourly` 提供。参见 [数据架构](DATA_ARCHITECTURE.md)。
 
 ## 历史部署与核验记录
 

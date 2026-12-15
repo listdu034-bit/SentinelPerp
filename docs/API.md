@@ -75,7 +75,7 @@ use `candles_5m`, `candles_1h`, `candles_1d`. Raw retention is 7 days; aggregate
 retention is 60 days. Continuous aggregates follow the existing refresh policy,
 so the current unfinished or not-yet-refreshed bucket may be absent.
 
-分钟特征表 `market_features_1m` 保留 60 天。状态感知的
+分钟特征表 `market_features_1m` 保留 180 天。状态感知的
 `market_features_status_1h` 为截面提供小时汇总，`feature_hourly` 为信号和周期提供
 永久小时归档。旧的 `market_features_5m`、`market_features_1h`、
 `market_features_1d` 已退役。参见 [数据架构](DATA_ARCHITECTURE.md)。

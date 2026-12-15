@@ -183,7 +183,7 @@ class M2Runtime:
     async def maintain_exact_queue(self, table, catalog, limit=BASIS_CLEANUP_BATCH):
         """Rotate over bounded key batches; retention is actual feature existence.
 
-        Features retain 60 days, not the raw candles' seven. Do not discard an old
+        Features retain 180 days, not the raw candles' seven. Do not discard an old
         minute while its feature still exists (including delayed chunk removal).
         """
         state = EXACT_QUEUE_STATE.get(table)

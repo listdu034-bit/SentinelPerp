@@ -382,7 +382,7 @@ async def test_queue_cleanup_uses_catalog_actual_feature_existence_and_rotates()
             "WHERE hypertable_name='market_features_1m' "
             "AND proc_name='policy_retention'"
         )
-        assert retention == timedelta(days=60)
+        assert retention == timedelta(days=180)
         normal = now - timedelta(
             days=30
         )  # Older than raw candle retention; valid feature.
