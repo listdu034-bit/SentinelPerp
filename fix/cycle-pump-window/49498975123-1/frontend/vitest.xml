@@ -1,0 +1,1464 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="568" failures="0" errors="0" time="81.478158782">
+    <testsuite name="src/App.test.tsx" timestamp="2026-12-15T08:38:26.604Z" hostname="ip-10-0-140-84" tests="15" failures="0" errors="0" skipped="0" time="13.107548103">
+        <testcase classname="src/App.test.tsx" name="redirects anonymous protected routes to login without requesting session" time="0.032838603">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="restores a session and clears the token after logout" time="0.113093452">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /status with API contract fixtures" time="0.139885136">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /rankings with API contract fixtures" time="0.074898386">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /markets/BTC-USDT-SWAP with API contract fixtures" time="0.120751504">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="renders route /quality with API contract fixtures" time="0.175974868">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="completes fresh login from /login and opens a protected page" time="0.075500034">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="completes fresh login from /quality?window=24h and opens a protected page" time="0.09626264">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="shows profile failures after a successful login (200)" time="0.01813294">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="shows profile failures after a successful login (503)" time="0.020382235">
+            <system-out>
+[auth] Login started
+
+[auth] Token received; loading profile
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="rejects an HTML login response instead of silently staying on login" time="0.012623776">
+            <system-out>
+[auth] Login started
+
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="settings saves, verifies, clears secret and deletes configuration" time="8.099628133">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="places mobile navigation and account in a drawer and closes it after navigation" time="1.743558576">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="puts the desk first in the market group and preserves the screener header" time="0.644889848">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/App.test.tsx" name="keeps the authenticated session and reports failed logout from the account popover" time="1.736799617">
+            <system-out>
+[auth] Session restored
+
+            </system-out>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/api.test.tsx" timestamp="2026-12-15T08:38:26.607Z" hostname="ip-10-0-140-84" tests="5" failures="0" errors="0" skipped="0" time="0.230056811">
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; shares fresh status across mounts without another request" time="0.066462015">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; polls mounted status at configured interval" time="0.005549861">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; uses backend candle interval and pagination contract" time="0.052396418">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; sends server-side quality pagination and severity filter" time="0.052803323">
+        </testcase>
+        <testcase classname="src/api.test.tsx" name="API integration and query lifecycle &gt; exposes request failures instead of synthesizing data" time="0.051662995">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/errorMessages.test.ts" timestamp="2026-12-15T08:38:26.608Z" hostname="ip-10-0-140-84" tests="2" failures="0" errors="0" skipped="0" time="0.003778543">
+        <testcase classname="src/errorMessages.test.ts" name="translates each known backend response through the shared errorMessage boundary" time="0.002197979">
+        </testcase>
+        <testcase classname="src/errorMessages.test.ts" name="preserves unknown and already translated messages, and safely falls back on malformed responses" time="0.00024979">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/format.test.ts" timestamp="2026-12-15T08:38:26.608Z" hostname="ip-10-0-140-84" tests="4" failures="0" errors="0" skipped="0" time="0.01861179">
+        <testcase classname="src/format.test.ts" name="formats prices with four significant digits without exponents" time="0.011205976">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="formats signed percent and compact contract quantities" time="0.000443673">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="formats ratios, spreads and funding with their own precision" time="0.00341796">
+        </testcase>
+        <testcase classname="src/format.test.ts" name="uses browser local time and handles time zone day and year boundaries" time="0.002292261">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/labels.test.ts" timestamp="2026-12-15T08:38:26.608Z" hostname="ip-10-0-140-84" tests="8" failures="0" errors="0" skipped="0" time="0.005611552">
+        <testcase classname="src/labels.test.ts" name="translates every emitted quality issue and preserves unknown backend values" time="0.003030432">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="formats storage, local compact timestamps and expiry without fabricating missing data" time="0.000640787">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates unavailable status windows and formats zero storage without decimals" time="0.000295345">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind breakout" time="0.000140851">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind reversal" time="0.000082537">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind acceleration" time="0.000051141">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="translates backend turning point kind exhaustion" time="0.000075158">
+        </testcase>
+        <testcase classname="src/labels.test.ts" name="preserves unsupported and unknown turning point kinds" time="0.000110966">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/live.integration.test.tsx" timestamp="2026-12-15T08:38:26.609Z" hostname="ip-10-0-140-84" tests="3" failures="0" errors="0" skipped="3" time="0">
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; reads seeded candles, quality charts and server-paginated logs through nginx" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; reuses the real status cache and automatically refreshes it after 30 seconds" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="src/live.integration.test.tsx" name="live frontend/nginx/FastAPI/TimescaleDB/Redis integration &gt; receives real market snapshots and subsequent pushes through nginx WebSocket upgrade" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/m2.test.tsx" timestamp="2026-12-15T08:38:26.609Z" hostname="ip-10-0-140-84" tests="7" failures="0" errors="0" skipped="0" time="0.004619059">
+        <testcase classname="src/m2.test.tsx" name="computes the selected candle window and rejects incomplete history" time="0.001076349">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="aligns analysis bounds to minutes and adapts backend stages without fabricated prices" time="0.001512492">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 15m" time="0.000265401">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 1h" time="0.000223593">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 4h" time="0.000148314">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 6h" time="0.000131081">
+        </testcase>
+        <testcase classname="src/m2.test.tsx" name="uses the explicit analysis duration for 24h" time="0.000252304">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/market.test.tsx" timestamp="2026-12-15T08:38:26.610Z" hostname="ip-10-0-140-84" tests="9" failures="0" errors="0" skipped="0" time="0.089162291">
+        <testcase classname="src/market.test.tsx" name="responds to server heartbeat inside onMessage, not from the rendered message" time="0.013238945">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="sends one pong when a ping is followed immediately by a market message" time="0.004015809">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="shares pushed market and system snapshots through Query cache" time="0.00504102">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="loads rankings over HTTP before the socket sends data" time="0.053957493">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="authenticates immediately on open without putting the token in the URL" time="0.002002004">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="does not connect without a session token" time="0.001344638">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="stops reconnecting after 1008 and resumes after a new login" time="0.002013992">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="reconnects after 1013 without rejecting the current token" time="0.001832769">
+        </testcase>
+        <testcase classname="src/market.test.tsx" name="shares one socket and retains market receipt age across heartbeats" time="0.0041761">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/screener.test.tsx" timestamp="2026-12-15T08:38:26.610Z" hostname="ip-10-0-140-84" tests="26" failures="0" errors="0" skipped="0" time="0.391599821">
+        <testcase classname="src/screener.test.tsx" name="renders real zero distinctly from missing, absent, stale, invalid and zero-base" time="0.002022665">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="keeps every signed metric neutral at +0 and -0, while coloring real changes" time="0.009067909">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts invalid last and symbol ties ascending in ascend" time="0.000894657">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts invalid last and symbol ties ascending in descend" time="0.000187047">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="uses nearest-rank p95 so a single outlier cannot flatten the bars" time="0.000332618">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="summarizes VALID finite values only and counts zero as valid" time="0.000873158">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="requests exact latest/historical window parameters and only polls latest" time="0.002954919">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 1h,24h" time="0.000956761">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 24h" time="0.000394387">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="demo contract &gt; returns selected windows and covers statuses for 72h,24h" time="0.000231578">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="keeps the latest successful rows visible while a background refetch is pending" time="0.210256126">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_MISSING" time="0.061719062">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_STALE" time="0.015236979">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ENDPOINT_INVALID" time="0.013397879">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ZERO_BASE" time="0.01101686">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for MISSING" time="0.010270199">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for INCOMPLETE" time="0.009398744">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for ABSENT" time="0.009597257">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes a real tooltip for INSUFFICIENT_HISTORY" time="0.010273307">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="labels uncollected funding percentile and rolling statuses as neutral 未采集" time="0.000317297">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes group metric contracts and reliable states for 24h" time="0.00061373">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="exposes group metric contracts and reliable states for 72h" time="0.000583069">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts 72h volume with all non-VALID rows last in ascend" time="0.000349529">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="sorts 72h volume with all non-VALID rows last in descend" time="0.000116222">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="explains absent long-window fields from the old API for 24h" time="0.009234173">
+        </testcase>
+        <testcase classname="src/screener.test.tsx" name="explains absent long-window fields from the old API for 72h" time="0.009085114">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/screenerEmpty.test.ts" timestamp="2026-12-15T08:38:26.612Z" hostname="ip-10-0-140-84" tests="4" failures="0" errors="0" skipped="0" time="0.003508659">
+        <testcase classname="src/screenerEmpty.test.ts" name="explains an empty minute and links to system status" time="0.001479089">
+        </testcase>
+        <testcase classname="src/screenerEmpty.test.ts" name="names every reference symbol the term matches, with or without the swap suffix" time="0.000893239">
+        </testcase>
+        <testcase classname="src/screenerEmpty.test.ts" name="offers to clear a search that matches neither ranked nor reference symbols" time="0.000136815">
+        </testcase>
+        <testcase classname="src/screenerEmpty.test.ts" name="stays quiet while rows are visible or the term is blank" time="0.000164633">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/theme.test.ts" timestamp="2026-12-15T08:38:26.612Z" hostname="ip-10-0-140-84" tests="1" failures="0" errors="0" skipped="0" time="0.032291476">
+        <testcase classname="src/theme.test.ts" name="shares the palette with chart colors and keeps old page text readable on dark surfaces" time="0.031442592">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/useTableHeight.test.tsx" timestamp="2026-12-15T08:38:26.613Z" hostname="ip-10-0-140-84" tests="2" failures="0" errors="0" skipped="0" time="0.059074951">
+        <testcase classname="src/useTableHeight.test.tsx" name="uses the real top/header offsets, grows and shrinks on resize, and clamps at 360" time="0.028969294">
+        </testcase>
+        <testcase classname="src/useTableHeight.test.tsx" name="supports Signal header/footer selectors and reserves their measured height" time="0.028861445">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/AnalysisProgress.test.tsx" timestamp="2026-12-15T08:38:26.613Z" hostname="ip-10-0-140-84" tests="2" failures="0" errors="0" skipped="0" time="0.058059298">
+        <testcase classname="src/components/AnalysisProgress.test.tsx" name="only indicates indeterminate progress for active tasks, never a fake percentage" time="0.055576824">
+        </testcase>
+        <testcase classname="src/components/AnalysisProgress.test.tsx" name="renders phase tags without task clock icons" time="0.001658816">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/CandleChart.interaction.test.tsx" timestamp="2026-12-15T08:38:26.613Z" hostname="ip-10-0-140-84" tests="7" failures="0" errors="0" skipped="0" time="0.141455501">
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="shows latest OHLCV before hover, selected candle on crosshair, latest on leave" time="0.068790004">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="fits sparse history but keeps dense history at readable candle spacing" time="0.027265491">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="quality is optional: only 1m gets a separate strip, while phases/currentStage still create markers" time="0.007903616">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="legacy phase markers remain available without the quality prop" time="0.006838852">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="crosshair quality popover uses source states and unobserved liquidation copy" time="0.017074864">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="USD and quality axis labels track the visible 1m range and disappear at 5m" time="0.007585809">
+        </testcase>
+        <testcase classname="src/components/CandleChart.interaction.test.tsx" name="hides the quality axis label in the phone tier so price ticks remain clear" time="0.004930174">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/CandleChart.test.ts" timestamp="2026-12-15T08:38:26.614Z" hostname="ip-10-0-140-84" tests="2" failures="0" errors="0" skipped="0" time="0.003780539">
+        <testcase classname="src/components/CandleChart.test.ts" name="candlestick API normalization &gt; sorts newest-first API data into chart order and deduplicates timestamps" time="0.001977907">
+        </testcase>
+        <testcase classname="src/components/CandleChart.test.ts" name="candlestick API normalization &gt; rejects invalid dates and non-finite prices" time="0.000571616">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/ConnectionStatus.test.tsx" timestamp="2026-12-15T08:38:26.614Z" hostname="ip-10-0-140-84" tests="4" failures="0" errors="0" skipped="0" time="0.085932978">
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="shows live push age, becomes stale after 60 seconds and labels reconnects" time="0.070085055">
+        </testcase>
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="keeps the previous label through a reconnect blip shorter than 3 seconds" time="0.008438073">
+        </testcase>
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="does not call an HTTP snapshot a fresh market push" time="0.002543865">
+        </testcase>
+        <testcase classname="src/components/ConnectionStatus.test.tsx" name="shows a local HH:mm:ss clock on desktop and a short label without a clock when compact" time="0.003736881">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/FeatureGroups.test.tsx" timestamp="2026-12-15T08:38:26.614Z" hostname="ip-10-0-140-84" tests="1" failures="0" errors="0" skipped="0" time="0.066543455">
+        <testcase classname="src/components/FeatureGroups.test.tsx" name="renders curated shared financial groups and compact values without internal or price fields" time="0.065748859">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/components/useSustainedFlag.test.tsx" timestamp="2026-12-15T08:38:26.614Z" hostname="ip-10-0-140-84" tests="2" failures="0" errors="0" skipped="0" time="0.016321342">
+        <testcase classname="src/components/useSustainedFlag.test.tsx" name="stays false until the condition has lasted more than 3 seconds" time="0.011735739">
+        </testcase>
+        <testcase classname="src/components/useSustainedFlag.test.tsx" name="clears immediately and ignores a blip shorter than the hold" time="0.003487686">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Account.test.tsx" timestamp="2026-12-15T08:38:26.614Z" hostname="ip-10-0-140-84" tests="21" failures="0" errors="0" skipped="0" time="1.155862273">
+        <testcase classname="src/pages/Account.test.tsx" name="renders the demo balance and all three read-only tables" time="0.180333651">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="shows the paused bot switch alongside demo trade history" time="0.051846743">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="shows independent empty states for a configured account" time="0.030097786">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="shows the demo and real results at 1440px" time="0.053443452">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="shows the demo and real results at 390px" time="0.047908832">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="links to settings without requesting an account when no exchanges are connected" time="0.012554557">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="shows the empty state when the key is removed after the exchange list loads" time="0.024458021">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="retains the last successful response when OKX becomes unavailable" time="0.043321381">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="restores the selection from the URL and switches only between connected exchanges" time="0.060573937">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="renders cards at phone width" time="0.043947712">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="switches from demo to live without displaying demo data during a slow live response" time="0.083489548">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="requires a live preview and confirmation and prevents retry after unknown response" time="0.086740536">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="requires a live preview and confirmation and prevents retry after network error" time="0.075516787">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="requires a live preview and confirmation and prevents retry after 409" time="0.064131415">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="requires a live preview and confirmation and prevents retry after 503" time="0.067107716">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="keeps emergency stop accessible while the live account read fails and hides order buttons" time="0.027510059">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="can preview an isolated net-mode short close in the live slot" time="0.059037415">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="separates the manual trading state from its action when enabled=true" time="0.034156471">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="separates the manual trading state from its action when enabled=false" time="0.034548315">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="leaves emergency stop available if manual settings fail to load" time="0.032829123">
+        </testcase>
+        <testcase classname="src/pages/Account.test.tsx" name="shows the cross-margin hint and actions for an isolated position and an entry order" time="0.040805988">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/ConsensusSignals.test.tsx" timestamp="2026-12-15T08:38:26.616Z" hostname="ip-10-0-140-84" tests="14" failures="0" errors="0" skipped="0" time="0.328581435">
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="formats the actual value next to the threshold" time="0.001433662">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="names the price clause by its own feature label" time="0.000210673">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="shows live rates only from ten finished episodes" time="0.00023605">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="lists enabled hits first with new, streak, backfill, and outcome" time="0.143286131">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="renders bracket records at width 1200" time="0.012958315">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="renders bracket records at width 390" time="0.010782321">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="keeps disabled hits in a collapsed section" time="0.016268688">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="says when no conditions exist" time="0.008164144">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="asks to enable conditions but still shows disabled hits" time="0.009184009">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="says when nothing fired" time="0.00641312">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="steps hours with the endpoint neighbours and keeps the tab in the url" time="0.02965448">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="opens the detail panel with chart request, clauses, rates, and case links" time="0.05492748">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="renders cards on a phone and expands one inline" time="0.022677615">
+        </testcase>
+        <testcase classname="src/pages/ConsensusSignals.test.tsx" name="shows the launch label and the market percentile on v6 signals" time="0.011086968">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/DirectionalCycles.test.tsx" timestamp="2026-12-15T08:38:26.617Z" hostname="ip-10-0-140-84" tests="8" failures="0" errors="0" skipped="0" time="0.299342889">
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="shows the completed-cycle columns and searches by coin" time="0.107084716">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="renders global stats and tags, and resets paging when the type changes" time="0.058810344">
+        </testcase>
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="renders the five phases, legacy narrative and the regenerate action" time="0.089483136">
+        </testcase>
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="renders stored story paragraphs (structured: false)" time="0.012311035">
+        </testcase>
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="renders stored story paragraphs (structured: true)" time="0.010939398">
+        </testcase>
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="redirects /library/cases/6b56bc33-ca47-4d63-8123-1261d851dab5 with lookup status 200 to /library/cycles/1" time="0.006581592">
+        </testcase>
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="redirects /library/6b56bc33-ca47-4d63-8123-1261d851dab5 with lookup status 200 to /library/cycles/1" time="0.005029033">
+        </testcase>
+        <testcase classname="src/pages/DirectionalCycles.test.tsx" name="redirects /library/6b56bc33-ca47-4d63-8123-1261d851dab5 with lookup status 404 to /library" time="0.007991083">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Library.test.tsx" timestamp="2026-12-15T08:38:26.618Z" hostname="ip-10-0-140-84" tests="47" failures="0" errors="0" skipped="0" time="0.985302025">
+        <testcase classname="src/pages/Library.test.tsx" name="sizes the chart at mount width 0 and follows its host on resize" time="0.044016008">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="sizes the chart at mount width 1280 and follows its host on resize" time="0.004643004">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="formats a 4320-minute period as 3 天" time="0.000296082">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="formats a 3600-minute period as 2.5 天" time="0.000127429">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="formats a 3660-minute period as 2.5 天" time="0.000125213">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="formats a 1450-minute period as 1.0 天" time="0.000066432">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="formats a 1080-minute period as 18 小时" time="0.000053123">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="formats a 90-minute period as 1.5 小时" time="0.000047735">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="uses matching precision and minMove for a window with magnitude 1000" time="0.000338534">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="uses matching precision and minMove for a window with magnitude 1" time="0.000149408">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="uses matching precision and minMove for a window with magnitude 0.25" time="0.000154597">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="uses matching precision and minMove for a window with magnitude 0.025" time="0.000062002">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="uses matching precision and minMove for a window with magnitude 0.0000025" time="0.000045839">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="uses matching precision and minMove for a window with magnitude 0" time="0.000039193">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="copies suggestions for edits and normalizes close changes while retaining whitespace" time="0.000335151">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="validates exact UTC windows, metadata and marker closes" time="0.000478748">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="sets the armed marker on chart click, then resets to suggestions" time="0.045990804">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="shows the empty-state explanation and creation link" time="0.010216087">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="reuses mapped list data while the cases reference remains the same" time="0.010983305">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="renders case cards instead of a table at a 390 px content width" time="0.007582211">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="names the case and requires explicit deletion confirmation" time="0.039531238">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="does not mark CVD null as a library gap" time="0.000451213">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="does not mark CVD INCOMPLETE_DAY as a library gap" time="0.000089418">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="does not mark CVD NOT_COLLECTED as a library gap" time="0.00015127">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="reads start from the query and sends mover_event_id when the case is saved" time="0.038991563">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="keeps a running delta through gaps and names each judgement" time="0.000713614">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="draws phase shading and the three strips only when hourly rows are passed" time="0.012199837">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="shows phase metrics, the BTC line and the rule that fired" time="0.041884458">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="turns the phase table into five-row cards on a phone" time="0.006258318">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="renders the narrative, a failure, a stale result and an unconfigured AI" time="0.020463611">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="shows the judgement, integer moves, and rule tags on a kept case" time="0.027009687">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="shows the judgement on a phone card" time="0.005650341">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="hides cases the source filter excludes" time="0.008400501">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="filters mover cases from the URL and confirms keeping or deleting one" time="0.201149963">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="shows a list keep error and disables both review buttons while one is pending" time="0.025702049">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="shows a failed analysis reason and retries without force" time="0.081133773">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="loads the phase table and asks to regenerate the narrative" time="0.086423885">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="links a pending automatic case to its mover and keeps it" time="0.036065995">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="stacks phase cards on a narrow case page" time="0.024216808">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="keeps case filters when switching tabs and hides a consensus error on the cases tab" time="0.029752675">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="renders standard trade stats and verdicts" time="0.022301835">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="renders condition cards and patches the enable switch" time="0.087305473">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="marks a backtest that appeared fewer than 30 times" time="0.01083335">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="polls a running extraction every 5 seconds and then stops" time="0.016024898">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="explains an empty consensus tab and shows how many cases are still needed" time="0.010851076">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="uses the phone layout under 700px and keeps the controls at least 44px" time="0.013264461">
+        </testcase>
+        <testcase classname="src/pages/Library.test.tsx" name="polls after an extraction request times out and hides the transport error" time="0.01088284">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Login.test.tsx" timestamp="2026-12-15T08:38:26.621Z" hostname="ip-10-0-140-84" tests="16" failures="0" errors="0" skipped="0" time="0.180913245">
+        <testcase classname="src/pages/Login.test.tsx" name="uses a plain Signal form, wordmark, h1, labels and autocomplete without antd" time="0.070633162">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="shows both empty hints, focuses the first invalid input and never calls login" time="0.025458891">
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="shows the errorMessage result in an alert and clears it on the next submit" time="0.022153651">
+            <system-out>
+[auth] Login failed
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="disables the busy submit with a spinner and guards repeated clicks and form submits" time="0.01383539">
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="toggles password visibility using a non-submit button and aria-pressed" time="0.010873404">
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for &quot;/quality?window=24h&quot;" time="0.004285881">
+            <system-out>
+[auth] Redirecting to /quality?window=24h
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for &quot;/markets/BTC-USDT-SWAP#chart&quot;" time="0.003214619">
+            <system-out>
+[auth] Redirecting to /markets/BTC-USDT-SWAP#chart
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for &quot;//evil&quot;" time="0.002674157">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for &quot;/login&quot;" time="0.003327144">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for &quot;/login?next=/quality&quot;" time="0.002840669">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for &quot;\\&quot;" time="0.002779266">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for &quot;/markets\\evil&quot;" time="0.002786779">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for undefined" time="0.002831609">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for 123" time="0.001624411">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="keeps the existing logged-in redirect whitelist for {&quot;pathname&quot;:&quot;/quality&quot;}" time="0.002503544">
+            <system-out>
+[auth] Redirecting to /status
+
+            </system-out>
+        </testcase>
+        <testcase classname="src/pages/Login.test.tsx" name="honors the safe destination after login through the form submit path" time="0.007949216">
+            <system-out>
+[auth] Redirecting to /quality?window=24h
+
+            </system-out>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Market.interaction.test.tsx" timestamp="2026-12-15T08:38:26.624Z" hostname="ip-10-0-140-84" tests="12" failures="0" errors="0" skipped="0" time="0.801153165">
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 1440 for wide layout" time="0.124887392">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 1000 for medium layout" time="0.041526987">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="uses container width 390 for phone layout" time="0.029050154">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="phone minute sheet opens with every actual field and closes" time="0.066225122">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="slash focuses search, invalid input stays inline, eth navigates uppercase" time="0.05242793">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="queries rolling at newest recent final, then disables rolling for stale finals" time="0.049772247">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="shows 60 newest rows initially and expands in batches" time="0.29561722">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="keeps three search keystrokes local without rendering minutes or candles" time="0.045102115">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="explains reference collection under the market header at 1440" time="0.022132212">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="explains reference collection under the market header at 390" time="0.014132756">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="explains candles-only collection when trades and open interest are both uncollected" time="0.020010053">
+        </testcase>
+        <testcase classname="src/pages/Market.interaction.test.tsx" name="shows a dated 60-day phase strip and a text legend on the phone" time="0.039145302">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Market.test.ts" timestamp="2026-12-15T08:38:26.625Z" hostname="ip-10-0-140-84" tests="1" failures="0" errors="0" skipped="0" time="0.00255398">
+        <testcase classname="src/pages/Market.test.ts" name="requires a complete consecutive 24 hour window" time="0.001828103">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Movers.test.tsx" timestamp="2026-12-15T08:38:26.625Z" hostname="ip-10-0-140-84" tests="7" failures="0" errors="0" skipped="0" time="0.459167329">
+        <testcase classname="src/pages/Movers.test.tsx" name="renders the desktop list, tiles, expiry, and the library link" time="0.184648327">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Movers.test.tsx" name="shows the open cycle, three historical matches, and their outcomes" time="0.049141271">
+        </testcase>
+        <testcase classname="src/pages/Movers.test.tsx" name="shows the empty comparison state before a match exists" time="0.030347265">
+        </testcase>
+        <testcase classname="src/pages/Movers.test.tsx" name="changes the list query from the status, day, and uncased filters" time="0.089666817">
+        </testcase>
+        <testcase classname="src/pages/Movers.test.tsx" name="opens a linked event on the 60 day window" time="0.052079452">
+        </testcase>
+        <testcase classname="src/pages/Movers.test.tsx" name="ignores a day count outside 7, 30, and 60 and falls back when the event is absent" time="0.034880841">
+        </testcase>
+        <testcase classname="src/pages/Movers.test.tsx" name="uses cards on a phone width and does not mount the scrolling table" time="0.017332758">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Opportunities.test.tsx" timestamp="2026-12-15T08:38:26.626Z" hostname="ip-10-0-140-84" tests="13" failures="0" errors="0" skipped="0" time="1.505541702">
+        <testcase classname="src/pages/Opportunities.test.tsx" name="renders the up ranking, the emphasized band, the mover, and a pending lookback" time="0.310379893">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="fits the ranking table in the card at 1440" time="0.107099901">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="keeps the analysis link on tablet and phone" time="0.180292318">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="keeps the kind and the selected symbol in the url" time="0.188862116">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="steps to the previous hour and stops at the latest" time="0.131727341">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="shows every rank and leaves reasons blank past 30" time="0.1011166">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="draws future bars and the outcome on an old hour" time="0.059267528">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="expands a phone card and reveals ranks 13 to 30" time="0.260654443">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="polls the latest ranking and leaves a pinned hour still" time="0.071027012">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="shows the no-model and no-hour states" time="0.014191334">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="renders the top warning tab at 1200 px" time="0.037293194">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="renders the top warning tab at 390 px" time="0.024985486">
+        </testcase>
+        <testcase classname="src/pages/Opportunities.test.tsx" name="shows an error, retries, and renders the empty warning states" time="0.017297785">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/OpportunityModel.test.tsx" timestamp="2026-12-15T08:38:26.627Z" hostname="ip-10-0-140-84" tests="6" failures="0" errors="0" skipped="0" time="0.343901328">
+        <testcase classname="src/pages/OpportunityModel.test.tsx" name="formats rates without a sign and keeps utc day labels" time="0.001428402">
+        </testcase>
+        <testcase classname="src/pages/OpportunityModel.test.tsx" name="renders the up model first, then the waiting move model" time="0.201530438">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/OpportunityModel.test.tsx" name="uses one card per band below 760 and the table from 760" time="0.035816744">
+        </testcase>
+        <testcase classname="src/pages/OpportunityModel.test.tsx" name="stacks tiles in the narrow page class and refetches when the window changes" time="0.035169047">
+        </testcase>
+        <testcase classname="src/pages/OpportunityModel.test.tsx" name="shows an empty catalog without a live failure" time="0.005993366">
+        </testcase>
+        <testcase classname="src/pages/OpportunityModel.test.tsx" name="reports an api error and retries both requests" time="0.062896905">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Quality.test.tsx" timestamp="2026-12-15T08:38:26.628Z" hostname="ip-10-0-140-84" tests="17" failures="0" errors="0" skipped="0" time="2.194135461">
+        <testcase classname="src/pages/Quality.test.tsx" name="names candles-only symbols and does not call their missing sources a failure" time="0.282053275">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="owns one h1 with only the Shell banner and renders eight checks with recorded summaries" time="0.191444132">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="uses actual scope errors and a muted last silence row with an explanation" time="0.128609424">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="shows unknown parts as unavailable, without fabricated queue zeros or clean strips" time="0.095716772">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="expands phone checks and events, retaining the silence explanation and all filters" time="0.160640435">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="sends bounded filters, translates sources and issues, and expands full details JSON" time="0.23555282">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="uses the medium tier without hiding the event meaning" time="0.100688813">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="loads another phone page and clears accumulated rows when a filter changes" time="0.13486104">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="shows unknown historical waits and checks as dashes without snapshots" time="0.089123727">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="renders burst snapshots without false amber backlog at width 1440" time="0.088908162">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="renders burst snapshots without false amber backlog at width 390" time="0.068262464">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="warns only for waits over 15 minutes and shows the maximum snapshot time" time="0.071432641">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="shows no backlog only when every recompute queue is empty" time="0.094972866">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="retains a pending headline when only the liquidation queue has work" time="0.104594171">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="retains a pending headline when only the basis queue has work" time="0.13698847">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="shows recent-priority minutes and their oldest minute in the queue panel" time="0.116490738">
+        </testcase>
+        <testcase classname="src/pages/Quality.test.tsx" name="keeps the recent lane unknown for an old overview without that optional field" time="0.091102316">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Rankings.interaction.test.tsx" timestamp="2026-12-15T08:38:26.629Z" hostname="ip-10-0-140-84" tests="12" failures="0" errors="0" skipped="0" time="0.611410541">
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="reads only the cross-section API, showing six boards and contract links" time="0.129812004">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 1200 for wide layout" time="0.026949296">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 1199 for medium layout" time="0.022513184">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 700 for medium layout" time="0.025289623">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="uses measured container 699 for phone layout" time="0.018668814">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="switches one phone board at a time with tabs and keyboard navigation" time="0.046498237">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="shows the complete 72h exclusion explanation instead of ranked zeros" time="0.053145505">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="links 15m to rule analysis at the cross-section T without creating tasks" time="0.055304868">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="links 72h to rule analysis at the cross-section T without creating tasks" time="0.050798254">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="keeps history selection and return-to-latest behavior" time="0.115391718">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="reacts to container resize without using the window breakpoint" time="0.031886931">
+        </testcase>
+        <testcase classname="src/pages/Rankings.interaction.test.tsx" name="places the muted reference note beneath the subtitle" time="0.032965179">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Rankings.test.ts" timestamp="2026-12-15T08:38:26.630Z" hostname="ip-10-0-140-84" tests="5" failures="0" errors="0" skipped="0" time="0.013675039">
+        <testcase classname="src/pages/Rankings.test.ts" name="orders and filters all six boards independently, never counting sign exclusions as invalid" time="0.002914996">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="takes ten per board with deterministic symbol tie breaks" time="0.006667105">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="excludes null, absent, non-finite and non-VALID payloads without manufacturing zero" time="0.000551323">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="counts 289 incomplete 72h rows and distinguishes no positive values" time="0.001857707">
+        </testcase>
+        <testcase classname="src/pages/Rankings.test.ts" name="gates secondary values by their own status and scales liquidation segments to the board max" time="0.000455586">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Screener.test.tsx" timestamp="2026-12-15T08:38:26.631Z" hostname="ip-10-0-140-84" tests="30" failures="0" errors="0" skipped="0" time="3.481240093">
+        <testcase classname="src/pages/Screener.test.tsx" name="renders the desktop headless grid, neutral valid zero, non-final ring and valid-only pulse" time="0.28644644">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="sorts via headers, keeping invalid rows last in both directions" time="0.17142214">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="moves keyboard selection and Enter opens the selected market" time="0.082773506">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows tablet priorities and opens hidden fields in the inspector sheet" time="0.129394655">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses phone cards and Radix sort selection, then opens a full-screen inspector on card tap" time="0.185331731">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="limits phone rows to 60 and shows more in batches" time="0.197085795">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows long-window columns, old API missing cells and rolling sums for 24h" time="0.190107299">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows long-window columns, old API missing cells and rolling sums for 72h" time="0.193728298">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="does not refetch the cached rolling point when only the window changes" time="0.143541561">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="keeps the default symbol when the window and sort change" time="0.146870433">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="pins an aligned historical minute via native input and can return to latest" time="0.102226437">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="focuses search on slash, does not steal typing, and filters case-insensitively" time="0.053483187">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows new loading/empty/404 states with a system-status link" time="0.024104506">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="has a single table focus stop and tablet Enter opens its inspector sheet" time="0.070322312">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="keeps slash search working after a sheet closes on resizing to desktop" time="0.125800014">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shows the histogram center bins and median marker with a descriptive accessible summary" time="0.057848275">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1440 for inline layout independently of the viewport" time="0.078042273">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1439 for full layout independently of the viewport" time="0.094046712">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1360 for full layout independently of the viewport" time="0.085463387">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1040 for full layout independently of the viewport" time="0.089117889">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 1039 for priority layout independently of the viewport" time="0.08949364">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 700 for priority layout independently of the viewport" time="0.065745458">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="uses measured content width 699 for phone layout independently of the viewport" time="0.034883184">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shares a flexible header/body grid at content width 1200 with only the real column minimum" time="0.054081244">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="shares a flexible header/body grid at content width 900 with only the real column minimum" time="0.037548417">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="responds to container changes through all four layouts without a viewport resize" time="0.130629316">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="filters three keystrokes with bounded table commits and no heat-scale recomputation" time="0.093948671">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="explains a reference search, a missed search, and restores the first page on clear" time="0.057052688">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="resets the phone page size when a missed search is cleared" time="0.32635657">
+        </testcase>
+        <testcase classname="src/pages/Screener.test.tsx" name="places the muted reference note beneath the subtitle" time="0.08177011">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Settings.test.tsx" timestamp="2026-12-15T08:38:26.634Z" hostname="ip-10-0-140-84" tests="10" failures="0" errors="0" skipped="0" time="50.97188208">
+        <testcase classname="src/pages/Settings.test.tsx" name="switches protocols, restores defaults, saves and tests a custom model" time="12.318063306">
+            <system-err>
+Warning: Warning: There may be circular references
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="shows fallback model warning and keeps manual input available" time="3.688419073">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="offers DeepSeek defaults and models, saves its provider and explains embedding limits" time="6.293307219">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="restores saved DeepSeek settings with its common models and status label" time="3.435049693">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="validates demo credentials, displays the API error and shows only the masked key after saving" time="2.378375695">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="requires confirmation before deleting the saved demo key" time="6.351351615">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="confirms enabling demo orders and stops new orders immediately" time="6.160882138">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="shows unsupported cards without credential forms" time="2.106467724">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="builds the form from the selected exchange credential fields" time="2.229863262">
+        </testcase>
+        <testcase classname="src/pages/Settings.test.tsx" name="shows live key rejections, saves a masked key and keeps all bot controls out of the live slot" time="6.007665552">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/Status.test.tsx" timestamp="2026-12-15T08:38:26.635Z" hostname="ip-10-0-140-84" tests="25" failures="0" errors="0" skipped="0" time="2.084820082">
+        <testcase classname="src/pages/Status.test.tsx" name="renders one page-owned h1 and only the Shell banner, with two status sources plus the collection-scope source" time="0.285783596">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="labels uncollected reference symbol-minutes instead of failed trades" time="0.143971243">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps valid zero tags distinct and draws 60 minute cells with the agreed red 15/289 cell" time="0.120335596">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="does not draw an all-clean heatmap when hours are unavailable" time="0.070530631">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="shows the missing collector warning instead of zero counters" time="0.070992136">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="expands the remaining phone sources and uses details for collector and storage" time="0.094271411">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="uses the container tiers for desktop, tablet and phone" time="0.072925864">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps null KPI values and collector counters as dashes" time="0.016913349">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="shows inline book sampling with the original collector loop label" time="0.093245405">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="shows the separate books process heartbeat, loop and cumulative forgiven debt" time="0.094036381">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="flags a separate books heartbeat age of null in the phone summary" time="0.04399958">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="flags a separate books heartbeat age of 121 in the phone summary" time="0.044877395">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="warns at 35 seconds in the books row, phone summary and verdict" time="0.048143958">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="warns when the separate process is waiting for symbols and ownership" time="0.080286859">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps translated storage names, human bytes and 1440/12000 row counts" time="0.094704352">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps translated storage names, human bytes and 390/12000 row counts" time="0.056851152">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps translated storage names, human bytes and 1440/12 row counts" time="0.097458149">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps translated storage names, human bytes and 390/12 row counts" time="0.054053979">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps source column names unwrapped with full titles at 1440" time="0.066243803">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="keeps source column names unwrapped with full titles at 1024" time="0.065074568">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="renders partially unknown hours as dashes at 1440" time="0.065971472">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="renders partially unknown hours as dashes at 1024" time="0.065188812">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="renders partially unknown hours as dashes at 390" time="0.043452439">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="shows shard metrics and marks stale heartbeats and below-max inserts" time="0.073056802">
+        </testcase>
+        <testcase classname="src/pages/Status.test.tsx" name="hides the trade shard group in inline mode" time="0.119791957">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/pages/deskData.test.ts" timestamp="2026-12-15T08:38:26.638Z" hostname="ip-10-0-140-84" tests="7" failures="0" errors="0" skipped="0" time="0.00405992">
+        <testcase classname="src/pages/deskData.test.ts" name="desk signal interpretation &gt; describes ratios 0.69 / 0.94 and funding -0.0001" time="0.001199658">
+        </testcase>
+        <testcase classname="src/pages/deskData.test.ts" name="desk signal interpretation &gt; describes ratios 0.7 / 0.95 and funding -0.000099" time="0.000234529">
+        </testcase>
+        <testcase classname="src/pages/deskData.test.ts" name="desk signal interpretation &gt; describes ratios 0.99 / 1.099 and funding 0.000099" time="0.000167526">
+        </testcase>
+        <testcase classname="src/pages/deskData.test.ts" name="desk signal interpretation &gt; describes ratios 1 / 1.1 and funding 0.0001" time="0.000126375">
+        </testcase>
+        <testcase classname="src/pages/deskData.test.ts" name="desk signal interpretation &gt; uses both limits for retail progress and caps top progress at one" time="0.000388722">
+        </testcase>
+        <testcase classname="src/pages/deskData.test.ts" name="desk signal interpretation &gt; preserves invalid source gaps in the narrative, conditions and line" time="0.000234804">
+        </testcase>
+        <testcase classname="src/pages/deskData.test.ts" name="uses the replay for filled orders and signal settlements for failed or skipped orders" time="0.000603142">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/CollectionModes.test.tsx" timestamp="2026-12-15T08:38:26.639Z" hostname="ip-10-0-140-84" tests="8" failures="0" errors="0" skipped="0" time="0.241090109">
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="lists reference modes and requires confirmation before resuming trades" time="0.122783704">
+        </testcase>
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="normalizes an added market and explains irreversible trade omission" time="0.041627086">
+        </testcase>
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="keeps failed mode reads unknown instead of claiming every symbol is full" time="0.009557306">
+        </testcase>
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="reads on mount without inheriting the global 30-second poll" time="0.005759976">
+        </testcase>
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="formats pending reference switches in UTC without raw mode names" time="0.00767168">
+        </testcase>
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="formats a pending trade resumption with the same UTC receipt wording" time="0.006861857">
+        </testcase>
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="labels candles-only symbols and does not claim the other sources stay on" time="0.038701286">
+        </testcase>
+        <testcase classname="src/signal/CollectionModes.test.tsx" name="formats a pending candles-only switch and its close in UTC" time="0.007106918">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/MarketCards.test.tsx" timestamp="2026-12-15T08:38:26.639Z" hostname="ip-10-0-140-84" tests="3" failures="0" errors="0" skipped="0" time="0.130830452">
+        <testcase classname="src/signal/MarketCards.test.tsx" name="compact incomplete group has one fraction, its sibling a dash, missing endpoints a tag, valid zero neutral" time="0.084479278">
+        </testcase>
+        <testcase classname="src/signal/MarketCards.test.tsx" name="compact liquidation fractions appear on long only; phone uses eight rows and five window options" time="0.043834817">
+        </testcase>
+        <testcase classname="src/signal/MarketCards.test.tsx" name="explains absence of a recent final instead of rendering a matrix" time="0.001578284">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/Pulse.test.tsx" timestamp="2026-12-15T08:38:26.640Z" hostname="ip-10-0-140-84" tests="6" failures="0" errors="0" skipped="0" time="0.066071671">
+        <testcase classname="src/signal/Pulse.test.tsx" name="totals only VALID long-window values and exposes incomplete counts for 24h" time="0.036219294">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="totals only VALID long-window values and exposes incomplete counts for 72h" time="0.006774198">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="shows long-window phone totals and their coverage note for 24h" time="0.008161225">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="shows long-window phone totals and their coverage note for 72h" time="0.004542862">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="handles old API fields without inventing Pulse totals (phone=false)" time="0.00539385">
+        </testcase>
+        <testcase classname="src/signal/Pulse.test.tsx" name="handles old API fields without inventing Pulse totals (phone=true)" time="0.003921942">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/QualityLogDetails.test.tsx" timestamp="2026-12-15T08:38:26.640Z" hostname="ip-10-0-140-84" tests="5" failures="0" errors="0" skipped="0" time="0.117136907">
+        <testcase classname="src/signal/QualityLogDetails.test.tsx" name="labels findings and links every contract, keeping raw JSON collapsed until toggled" time="0.084582277">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/signal/QualityLogDetails.test.tsx" name="explains timeout as no conclusion rather than a finding" time="0.00241412">
+        </testcase>
+        <testcase classname="src/signal/QualityLogDetails.test.tsx" name="explains a collector page cap with minute, reason and durable handling" time="0.002520768">
+        </testcase>
+        <testcase classname="src/signal/QualityLogDetails.test.tsx" name="renders the oldest marker instead of a count, and notes the symbol cap" time="0.021783165">
+        </testcase>
+        <testcase classname="src/signal/QualityLogDetails.test.tsx" name="translates generic keys and formats durations and numbers" time="0.004817358">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/Shell.test.tsx" timestamp="2026-12-15T08:38:26.641Z" hostname="ip-10-0-140-84" tests="14" failures="0" errors="0" skipped="0" time="0.24065752">
+        <testcase classname="src/signal/Shell.test.tsx" name="orders the primary links and supports keyboard navigation in the system menu" time="0.12316489">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="leaves the opportunity model title to the page" time="0.01106645">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="leaves the opportunities title to the page" time="0.010945">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="activates the contract link and leaves titles owned by the market and screener pages" time="0.015006359">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the narrow sheet below 900 and closes it after Escape or library navigation" time="0.058225563">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="shows the desktop navigation at exactly 900px and contains no Ant Design shell imports" time="0.005217922">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1440" time="0.000263899">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1600" time="0.000102149">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="uses the expected screener tier at viewport 1920" time="0.000260629">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="redirects old analysis URLs (?symbol=SOL-USDT-SWAP&amp;time=2026-11-19T07%3A45%3A00Z) to SOL-USDT-SWAP with replace" time="0.004754914">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="redirects old analysis URLs (?symbol=eth) to ETH-USDT-SWAP with replace" time="0.00282239">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="redirects old analysis URLs () to BTC-USDT-SWAP with replace" time="0.002620754">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="redirects old analysis URLs (?symbol=..%2Faccount) to BTC-USDT-SWAP with replace" time="0.002523145">
+        </testcase>
+        <testcase classname="src/signal/Shell.test.tsx" name="redirects old analysis URLs (?symbol=ETH-USD-SWAP) to BTC-USDT-SWAP with replace" time="0.00250932">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/Table.reset.test.tsx" timestamp="2026-12-15T08:38:26.643Z" hostname="ip-10-0-140-84" tests="4" failures="0" errors="0" skipped="0" time="0.174615224">
+        <testcase classname="src/signal/Table.reset.test.tsx" name="minutes settles after new equal-content and equal-length data arrays" time="0.091036778">
+        </testcase>
+        <testcase classname="src/signal/Table.reset.test.tsx" name="signal settles after new equal-content and equal-length data arrays" time="0.051206615">
+        </testcase>
+        <testcase classname="src/signal/Table.reset.test.tsx" name="isolates React 18 passive no-op queue replay (guarded=false)" time="0.015848736">
+        </testcase>
+        <testcase classname="src/signal/Table.reset.test.tsx" name="isolates React 18 passive no-op queue replay (guarded=true)" time="0.015624239">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/consensus.test.tsx" timestamp="2026-12-15T08:38:26.643Z" hostname="ip-10-0-140-84" tests="3" failures="0" errors="0" skipped="0" time="0.121103003">
+        <testcase classname="src/signal/consensus.test.tsx" name="renders v6 case support, agreement, and both score segments" time="0.077036148">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/signal/consensus.test.tsx" name="renders a stored v5 bracket condition with its original label and switch" time="0.013877383">
+        </testcase>
+        <testcase classname="src/signal/consensus.test.tsx" name="shows v7 candidate, selected filter and additional checks" time="0.029194776">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/data.test.ts" timestamp="2026-12-15T08:38:26.644Z" hostname="ip-10-0-140-84" tests="6" failures="0" errors="0" skipped="0" time="0.008413014">
+        <testcase classname="src/signal/data.test.ts" name="bins finite prices into 48 quarter-percent buckets, clamps extremes, and marks the median" time="0.001965295">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="uses separate table and phone alpha formulas, caps the outlier, and never tints zero" time="0.000402968">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="caches rolling points independently of the selected window without polling" time="0.000495411">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="has no antd/dayjs presentation imports in the signal foundation or screener" time="0.003462926">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="uses the exact flexible column minima and explicit container bands" time="0.000597621">
+        </testcase>
+        <testcase classname="src/signal/data.test.ts" name="keeps every long-window metric in the same flexible column layout" time="0.000471017">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/depthLowBase.test.tsx" timestamp="2026-12-15T08:38:26.644Z" hostname="ip-10-0-140-84" tests="5" failures="0" errors="0" skipped="0" time="0.162188588">
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="labels LOW_BASE and explains it in the cell" time="0.070270636">
+            <system-err>
+⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+            </system-err>
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="labels LOW_BASE and explains it in the inspector" time="0.046702667">
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="labels LOW_BASE and explains it in the market" time="0.041476557">
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="excludes LOW_BASE from statistics, heat and ranking in ascend" time="0.001385358">
+        </testcase>
+        <testcase classname="src/signal/depthLowBase.test.tsx" name="excludes LOW_BASE from statistics, heat and ranking in descend" time="0.00030441">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketCells.test.tsx" timestamp="2026-12-15T08:38:26.645Z" hostname="ip-10-0-140-84" tests="13" failures="0" errors="0" skipped="0" time="0.177908079">
+        <testcase classname="src/signal/marketCells.test.tsx" name="renders valid values, colors nonzero delta and keeps confirmed zeros neutral" time="0.027525065">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="shows observed partial volume with tag but suppresses partial delta" time="0.012053874">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for MISSING" time="0.001958847">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for UNKNOWN" time="0.001872646">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="never fabricates zero for INVALID" time="0.001815187">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="does not turn unobserved liquidations into zero" time="0.002979801">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates oi by source status" time="0.001405513">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates obi_10bps by source status" time="0.0013279">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="gates basis_mark_index_bps by source status" time="0.001794012">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="warns on subunit quality and gives tags a reason tooltip" time="0.046471322">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="phone PARTIAL amount keeps all digits and an accessible amber marker" time="0.047929445">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="phone INCOMPLETE amount keeps all digits and an accessible amber marker" time="0.026778901">
+        </testcase>
+        <testcase classname="src/signal/marketCells.test.tsx" name="shows reference trade status as muted, never a warning or an invented zero" time="0.001551632">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketChart.test.ts" timestamp="2026-12-15T08:38:26.646Z" hostname="ip-10-0-140-84" tests="5" failures="0" errors="0" skipped="0" time="0.004569179">
+        <testcase classname="src/signal/marketChart.test.ts" name="draws constant-height strip colors with finality and missing taking priority" time="0.001728416">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="distinguishes missing volume from confirmed zero and uses minute USD volume" time="0.001215305">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="flips tooltip left near the right edge" time="0.000167552">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="volume axis maximum follows visible bars and distinguishes absent data from zero" time="0.00026718">
+        </testcase>
+        <testcase classname="src/signal/marketChart.test.ts" name="reference minutes have a complete quality strip and no volume bar" time="0.000232553">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketData.test.ts" timestamp="2026-12-15T08:38:26.647Z" hostname="ip-10-0-140-84" tests="3" failures="0" errors="0" skipped="0" time="0.003417509">
+        <testcase classname="src/signal/marketData.test.ts" name="selects newest final strictly inside (now−30m,now], excluding future and provisional rows" time="0.001576462">
+        </testcase>
+        <testcase classname="src/signal/marketData.test.ts" name="uses measured content tiers and normalizes only valid contract searches" time="0.000458465">
+        </testcase>
+        <testcase classname="src/signal/marketData.test.ts" name="polls per symbol without replacing data with another symbol" time="0.000554801">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/marketQuery.test.tsx" timestamp="2026-12-15T08:38:26.647Z" hostname="ip-10-0-140-84" tests="1" failures="0" errors="0" skipped="0" time="0.172198185">
+        <testcase classname="src/signal/marketQuery.test.tsx" name="requests 500 minute rows and keeps successful same-key data during background refetch" time="0.171337607">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/opportunityReasons.test.ts" timestamp="2026-12-15T08:38:26.647Z" hostname="ip-10-0-140-84" tests="58" failures="0" errors="0" skipped="0" time="0.006684013">
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats r1 0.012" time="0.001048253">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats r1 -0.034" time="0.000159399">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats r6 0.056" time="0.000073882">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats r24 0.19" time="0.000127668">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats r24 -0.267" time="0.000089799">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats r72 -0.08" time="0.000054725">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats oi6 0.12" time="0.000084315">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats oi24 -0.05" time="0.00006041">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats oi6_minus_r6 0.012" time="0.00034536">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats fund24 0.0001" time="0.000102703">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats fund_last -0.00025" time="0.000084433">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats vratio6 2.5" time="0.000036398">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats vratio24_7d 51.6" time="0.000028084">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats vratio24_7d 1" time="0.00002557">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats vratio24_7d 0.42" time="0.000051175">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats dnorm6 0.15" time="0.000048291">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats dnorm24 -0.08" time="0.000052066">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats basis6 0.0012" time="0.000025459">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats basis24 -0.0003" time="0.000023142">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats obi6 0.42" time="0.000022952">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats obi6 -0.08" time="0.000022706">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats liq_short_share24 0.62" time="0.000022811">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats liq_short_share24 null" time="0.000022309">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats liq24_over_vol 0.03456" time="0.000022743">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats excess24 0.12" time="0.000023511">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats excess24 -0.08" time="0.000022652">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats excess24 0" time="0.000022733">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats ls_chg24 0.08" time="0.000022697">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats tls_chg24 -0.03" time="0.000022717">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats range24 0.46" time="0.00002222">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats dist_low72 0.12" time="0.000022223">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats log_vol24 8.2" time="0.000057128">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats log_vol24 6" time="0.000048424">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats r1 null" time="0.000028954">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats range24 null" time="0.000023193">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats |r24| 0.19" time="0.00003718">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="merges x with |x|, keeps the top three, and marks a negative sum" time="0.001026969">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause oi24 &gt;= 0.2" time="0.000181148">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause oi6 &lt;= -0.1" time="0.00006962">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause r24 &gt;= 0.3" time="0.000042219">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause r72 &gt;= 0.5" time="0.000033061">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause r1 &gt;= 0.012" time="0.000035621">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause fund24 &lt;= 0" time="0.00003026">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause fund24 &gt;= 0.0001" time="0.000030763">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause r24 &lt;= 0" time="0.000030608">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause vratio6 &gt;= 3" time="0.000050453">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause vratio6 &lt;= 0.5" time="0.000037246">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause vratio6 &lt;= 2" time="0.000102275">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause vratio24_7d &gt;= 2" time="0.000038931">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause basis24 &lt;= -0.0003" time="0.00003345">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause obi6 &gt;= 0.42" time="0.000033134">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause range24 &gt;= 0.46" time="0.000051363">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause liq_short_share24 &gt;= 0.62" time="0.000033477">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause excess24 &lt;= -0.08" time="0.000032516">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads clause log_vol24 &gt;= 8" time="0.000061134">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="joins a feature range and keeps a lone zero comparison outside it" time="0.000299588">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="reads a high percentile as the front of the market" time="0.00013813">
+        </testcase>
+        <testcase classname="src/signal/opportunityReasons.test.ts" name="formats rank bounds as market tails" time="0.000109403">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/phase.test.tsx" timestamp="2026-12-15T08:38:26.652Z" hostname="ip-10-0-140-84" tests="8" failures="0" errors="0" skipped="0" time="0.063787283">
+        <testcase classname="src/signal/phase.test.tsx" name="renders the joint numbers for range" time="0.018115277">
+        </testcase>
+        <testcase classname="src/signal/phase.test.tsx" name="renders the joint numbers for launch" time="0.00214649">
+        </testcase>
+        <testcase classname="src/signal/phase.test.tsx" name="renders the joint numbers for rally" time="0.001989342">
+        </testcase>
+        <testcase classname="src/signal/phase.test.tsx" name="renders the joint numbers for pullback" time="0.001587884">
+        </testcase>
+        <testcase classname="src/signal/phase.test.tsx" name="renders the joint numbers for decline" time="0.002203153">
+        </testcase>
+        <testcase classname="src/signal/phase.test.tsx" name="renders the joint numbers for null" time="0.001027203">
+        </testcase>
+        <testcase classname="src/signal/phase.test.tsx" name="shows the intraday close and keeps the confirmed phase as secondary text" time="0.002515493">
+        </testcase>
+        <testcase classname="src/signal/phase.test.tsx" name="uses the last Beijing hour for history and shows live only in today’s cell" time="0.033088358">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/pipeline.test.ts" timestamp="2026-12-15T08:38:26.653Z" hostname="ip-10-0-140-84" tests="35" failures="0" errors="0" skipped="0" time="0.022880233">
+        <testcase classname="src/signal/pipeline.test.ts" name="is ok for the intended seven-minute final lag, valid zeros and unobserved liquidations" time="0.00165329">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger collector" time="0.000290725">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger heartbeat-missing" time="0.000397708">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger heartbeat-old" time="0.000562745">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger no-final" time="0.000465669">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger late-final" time="0.000331563">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger paused" time="0.000312581">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger critical-source" time="0.00021149">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects bad trigger missing-rows" time="0.000397868">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects warn trigger late" time="0.000326176">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects warn trigger non-valid" time="0.000238668">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects warn trigger missing" time="0.000164932">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects warn trigger heartbeat" time="0.000169083">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects warn trigger stream" time="0.000156716">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="detects warn trigger degraded" time="0.000172834">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="ignores liquidation silence and keeps all reasons with bad precedence" time="0.001271096">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="uses snapshot heartbeat age and strict lag/heartbeat boundaries" time="0.000333553">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="labels and colours all statuses without merging zero with missing" time="0.000781955">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="labels and counts the top trader position ratio source" time="0.00022216">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="uses 5% strip and 1% heatmap boundaries, without treating null as zero" time="0.012150509">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count null as — without erasing small nonzero counts" time="0.000141188">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count undefined as — without erasing small nonzero counts" time="0.000075153">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 0 as 0 行 without erasing small nonzero counts" time="0.000041048">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 12 as 12 行 without erasing small nonzero counts" time="0.000163238">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 999 as 999 行 without erasing small nonzero counts" time="0.00007464">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 1000 as 1.0K 行 without erasing small nonzero counts" time="0.000086932">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 12000 as 12.0K 行 without erasing small nonzero counts" time="0.000036193">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 12345 as 12.3K 行 without erasing small nonzero counts" time="0.000026493">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 999999 as 1000.0K 行 without erasing small nonzero counts" time="0.000027377">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 1000000 as 1.0M 行 without erasing small nonzero counts" time="0.000029157">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 148723488 as 148.7M 行 without erasing small nonzero counts" time="0.000026043">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 999999999 as 1000.0M 行 without erasing small nonzero counts" time="0.000031649">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 1000000000 as 1.0B 行 without erasing small nonzero counts" time="0.000030367">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="formats storage count 1234000000 as 1.2B 行 without erasing small nonzero counts" time="0.00002408">
+        </testcase>
+        <testcase classname="src/signal/pipeline.test.ts" name="keeps deliberately uncollected trades outside the failure count" time="0.000250116">
+        </testcase>
+    </testsuite>
+    <testsuite name="src/signal/quality.test.ts" timestamp="2026-12-15T08:38:26.656Z" hostname="ip-10-0-140-84" tests="36" failures="0" errors="0" skipped="0" time="0.023109057">
+        <testcase classname="src/signal/quality.test.ts" name="quality verdict &gt; covers unavailable and empty histories without calling them healthy" time="0.001817614">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="quality verdict &gt; prioritizes failures and stale nonempty history over timeouts and degraded data" time="0.0010629">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="quality verdict &gt; covers errors, degraded and healthy including the exact 20 minute boundary" time="0.000557191">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="draws recorded fail, timeout and pass slots, leaving missing slots unrun" time="0.001097101">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="queue snapshot history &gt; keeps the real burst shape neutral, with 96 slots and missing slots distinct from zero" time="0.001620799">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="queue snapshot history &gt; uses snapshot time, the strict 15 minute boundary, and actual check attempts" time="0.000655475">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="queue snapshot history &gt; preserves unknown histories and null queues, and reports known empty snapshots as zero" time="0.000604088">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="queue snapshot history &gt; bounds records to the 96 slots, excludes future records and selects the latest per slot" time="0.00038674">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="places silence last, explains it, and keeps unknown groups and unavailable impact explicit" time="0.001103097">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;latency_ms&quot;:11043}" time="0.000240712">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;age_seconds&quot;:180}" time="0.000120787">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;silence_seconds&quot;:3600}" time="0.000045092">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;mark_price&quot;:&quot;101&quot;,&quot;index_price&quot;:&quot;100&quot;}" time="0.00007309">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;previous&quot;:300,&quot;current&quot;:120}" time="0.000057811">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;missing&quot;:12}" time="0.000033017">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;unknown&quot;:true}" time="0.000074912">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="formats detail {&quot;latency_ms&quot;:null}" time="0.000050532">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="bounds fallback text and formats the duration boundaries without null zeros" time="0.000205046">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="bounds logs to 24h and forwards filters, paging and normalized contracts" time="0.000299485">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for missing_candles" time="0.009033797">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for trade_gap_unrepaired" time="0.000129124">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for missing_features" time="0.000061766">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for trade_volume_over" time="0.000035297">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for bad_ohlc" time="0.000031083">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for duplicate_liquidations" time="0.000028346">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for outside_crypto_scope" time="0.000027457">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the precise integrity unit for future" time="0.000027711">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="summarizes 0 contracts" time="0.000112528">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="summarizes 1 contracts" time="0.00010353">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="summarizes 2 contracts" time="0.000039131">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="summarizes 4 contracts" time="0.000048172">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="summarizes 20 contracts" time="0.000099296">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="uses the check timestamp for queue wait and distinguishes an error from findings" time="0.000135834">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="explains collector repair failures with local minute and bounded unknown errors" time="0.001169158">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="appends suppressed counts and never wraps fallback objects in JSON braces" time="0.000137845">
+        </testcase>
+        <testcase classname="src/signal/quality.test.ts" name="keeps impact unknown when any hourly count is unavailable" time="0.00048408">
+        </testcase>
+    </testsuite>
+</testsuites>
