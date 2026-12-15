@@ -943,7 +943,9 @@ def summarize_part_a(
                         [o.max_further_rise for o in outcomes]
                     )
                     mf_med, mf_p25, mf_p75 = _quantiles([o.max_fall for o in outcomes])
-                    er_med, er_p25, er_p75 = _quantiles([o.end_return for o in outcomes])
+                    er_med, er_p25, er_p75 = _quantiles(
+                        [o.end_return for o in outcomes]
+                    )
                     sf_med, sf_p25, sf_p75 = _quantiles(
                         [o.short_funding for o in outcomes]
                     )
@@ -1018,9 +1020,7 @@ def _feature_distributions(
 ) -> dict[str, list[float]]:
     return {
         name: sorted(
-            float(obs.features[name])
-            for obs in pool
-            if finite(obs.features.get(name))
+            float(obs.features[name]) for obs in pool if finite(obs.features.get(name))
         )
         for name in feature_names
     }
@@ -1206,10 +1206,7 @@ def evaluate_part_b(
             ]
             paired_nh10 = [
                 (
-                    (
-                        p.model_new_high_10[name]
-                        - (1.0 if p.actual_new_high_10 else 0.0)
-                    )
+                    (p.model_new_high_10[name] - (1.0 if p.actual_new_high_10 else 0.0))
                     ** 2,
                     (p.baseline_new_high_10 - (1.0 if p.actual_new_high_10 else 0.0))
                     ** 2,
@@ -2091,8 +2088,7 @@ def render_report(
             "",
             "- Eligible primary-anchor cycles with 7 d outcome: "
             f"{part_b['total_eligible']}",
-            f"- Skipped due to pool < {POOL_MIN_SIZE}: "
-            f"{part_b['skipped_small_pool']}",
+            f"- Skipped due to pool < {POOL_MIN_SIZE}: {part_b['skipped_small_pool']}",
             f"- Skipped due to missing rise_pct: {part_b['skipped_no_rise']}",
             "- Negative diff = model has lower error than rise-bucket baseline.",
             "",
