@@ -137,6 +137,9 @@ const heat = Object.entries(heatMap).map(([name, sparse]) => {
 });
 
 export const deskFixture = {
+  generated_at: deskTime,
+  market_minute_at: stamp(-161_000),
+  slow_cached_at: stamp(-18_000),
   header: {
     contracts: 289,
     latest_final_minute: stamp(-480_000),
@@ -239,5 +242,26 @@ export function deskChartFixture(sym, bar = '1H') {
     buckets,
     watch_line: sym === symbol('EDEN') ? basePrice * 0.65 : null,
     phase_portrait,
+  };
+}
+
+export function deskLiveFixture(sym) {
+  const row = deskFixture.stars.find(item => item.symbol === sym) ?? deskFixture.extra_coins[sym];
+  return {
+    symbol: sym,
+    as_of: deskTime,
+    price: row?.price ?? null,
+    price_at: stamp(-3_000),
+    price_age_seconds: 3,
+    price_source: row?.price != null ? 'trade' : null,
+    funding: row?.funding ?? null,
+    funding_at: stamp(-4_000),
+    funding_age_seconds: 4,
+    ls: row?.ls ?? null,
+    ls_at: stamp(-120_000),
+    ls_age_seconds: 120,
+    tp: row?.tp ?? null,
+    tp_at: stamp(-120_000),
+    tp_age_seconds: 120,
   };
 }

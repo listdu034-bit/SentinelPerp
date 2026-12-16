@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { deskChartFixture, deskFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
+import { deskChartFixture, deskFixture, deskLiveFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -843,6 +843,10 @@ try {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(deskFixture);
         }
+        if (path.startsWith('/api/desk/live/')) {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(deskLiveFixture(decodeURIComponent(path.split('/').at(-1))));
+        }
         if (path.startsWith('/api/desk/chart/')) return reply(
           deskChartFixture(path.split('/').at(-1), url.searchParams.get('bar')),
         );
@@ -995,6 +999,7 @@ try {
         const desk = page.locator('.desk-page.desk-neon');
         await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
         await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
+        await desk.getByText('行情 3 秒前', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
         await paint(page);

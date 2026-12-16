@@ -261,13 +261,25 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/desk` | Bearer session | 30 s (`api:desk:v3`) |
+| GET | `/api/desk` | Bearer session | 10 s (`api:desk:v10`, 慢路径 `api:desk:slow:v1` 60 s) |
+| GET | `/api/desk/live/{symbol}` | Bearer session | 2 s (`api:desk:live:v1:{symbol}`) |
 | GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
 
-`GET /api/desk` returns `header` (contract count, latest final minute, bot setting and pipeline health inputs), `watch`, `radar`, `up`, `up_hour`, `backtest`, `bot`, `log`, `coins` and `curve`. The latest stats come from the newest final row per symbol in the five-minute lookback. Ratios, funding and OI with a source status other than `VALID` are null. Funding and returns are decimal fractions and OI and demo PnL are in USD and USDT respectively. Timestamps are timezone-aware and the desk displays them in Beijing time. Desk `watch`, `up` and `radar` items include a nullable `phase` row from the latest phase bar, matched by symbol.
+`GET /api/desk` 返回全市场快照，包含 `header`、`generated_at`、`market_minute_at`、`slow_cached_at`、`stars`、`extra_coins`、`feed`、`heat_mode`、`heat_end`、`heat` 与 `paper`。分钟统计、过顶状态、爆仓热力与爆仓突发直接读取最新分钟行（含 provisional，`time >= now - 5m`），不再等待 `is_final`；`heat_end` 对齐最新分钟。较重的小时上下文（7 天成交量中位数、开放周期、30/60 天纸面统计、小时阶段基线）独立缓存 60 秒，快路径缓存 10 秒。
 
-`bot.signals` reuses the bot trade summary for all recorded signals settled against real market data. `curve` starts at zero and sums those signal returns in signal order. Per-coin results and the log use real-market replay for filled orders and signal settlement for skipped or failed orders. The log has at most 20 records.
+`GET /api/desk/live/{symbol}` 对选中合约执行单行索引查询（`SET LOCAL statement_timeout = '2s'`），校验合约名并限制回看窗口：最新成交价来自 `trades`（15 分钟内，缺失时回退到 30 分钟内最新 `market_features_1m.price_close`），资金费率来自 `funding_rates`（30 分钟内），散户多空比与大户持仓比来自 `long_short_ratios`（`period = '5m'`，30 分钟内），均附带时间戳与秒级延迟；接口不返回原始 `open_interest`（避免合约张数口径混淆，持仓量继续使用分钟级币本位值）。
 
-The chart accepts `1H`, `4H`, and `1D`. Invalid intervals or symbol formats return 422. A valid symbol without data returns empty buckets and markers. The response has `symbol`, `bar`, `buckets`, `watch_line` and `markers`. Buckets use UTC-aligned intervals and contain up to 56 slots with prices aggregated from final minutes. Missing buckets and strip values are null. The watch line uses twice the 30-day low from the warning snapshot. Markers show demo entries and real-market replay exits. The exit marker includes `real_kind` (`tp`, `sl`, or `time`).
+### 交易台数据新鲜度
+
+| 板块 / 指标 | 数据源 | 后端缓存 | 前端轮询（后台标签暂停） | 典型延迟 |
+| --- | --- | --- | --- | --- |
+| 选中币价格、最新资金费 | `trades`、`funding_rates` | 2 s | 5 s | 2–5 秒 |
+| 选中币散户多空比 / 大户持仓比 | `long_short_ratios` (`5m`) | 2 s | 5 s | ≤ 5 分钟（源周期 5m） |
+| 全市场星图、持仓量（币）、爆仓热力、别碰 | `market_features_1m`（含 provisional）、`top_warning_live` | 10 s | 15 s | 1–2 分钟 |
+| 逼空中 / 空头拥挤状态 | `feature_hourly`（≤ 已发布小时）+ `market_features_1m` 部分小时叠加 | 10 s（每分钟更新） | 15 s | 1–2 分钟 |
+| 24h 涨幅基线、7 天量比、开放周期、纸面统计 | `feature_hourly`、`library_cycles`、`top_watch`/`rocket` | 60 s | 15 s | 小时 / 1 分钟级 |
+| 选中币 K 线与周期相位图 | `market_features_1m`（final）、`feature_hourly` | 60 s | 60 s | 6–8 分钟 / 小时 |
+
+The chart accepts `1H`, `4H`, and `1D`. Invalid intervals or symbol formats return 422. A valid symbol without data returns empty buckets and a null phase portrait.
 
 Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/desk-query-plans.json` on the `ci-results` branch.
