@@ -814,10 +814,7 @@ async def run_slots_db_tick(
     else:
         latest_r1 = await db.fetchrow(LATEST_R1_RUN_SQL, now - R1_MAX_AGE, now)
         r1_picks = (
-            [
-                dict(r)
-                for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])
-            ]
+            [dict(r) for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])]
             if latest_r1 is not None
             else []
         )
