@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from backend.opportunities.exit_signals import (
     ENTRY_BAN_WINDOW,
@@ -254,6 +254,24 @@ class ActiveSlot:
         return (self.symbol, self.direction)
 
 
+_EXCLUDED_SLOT_TAGS = frozenset({"负资金费"})
+_NUMERIC_SLOT_TAG_PREFIXES = ("持仓 ", "资金费 ", "拉升期资金费 ")
+
+
+def clean_slot_tags(tags: list[str] | tuple[str, ...]) -> list[str]:
+    """Keep only joint-rule names on slot chips; strip descriptive/numeric tags."""
+    out: list[str] = []
+    for raw in tags:
+        tag = str(raw).strip()
+        if not tag or tag in _EXCLUDED_SLOT_TAGS:
+            continue
+        if any(tag.startswith(prefix) for prefix in _NUMERIC_SLOT_TAG_PREFIXES):
+            continue
+        if tag not in out:
+            out.append(tag)
+    return out
+
+
 class SlotItem(BaseModel):
     slot_index: int
     symbol: str
@@ -268,9 +286,19 @@ class SlotItem(BaseModel):
     price_at_enter: float | None
     current_price: float | None
     ret_since_entry: float | None
+    funding_bps: float | None = None
+    oi_chg_pct: float | None = None
+    ls: float | None = None
+    tp: float | None = None
+    vol_24h_usd: float | None = None
     jev_chosen: bool = False
     jev_prob: float | None = None
     jev_tp_prob: float | None = None
+
+    @field_validator("rule_tags", mode="after")
+    @classmethod
+    def _sanitize_rule_tags(cls, value: list[str]) -> list[str]:
+        return clean_slot_tags(value)
 
 
 def _parse_json(raw, default):
@@ -417,7 +445,11 @@ def build_candidates(
         if not eligible(sym, "long"):
             continue
         raw_tags = _parse_json(row.get("rule_reasons"), [])
-        tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else []
+        tags = (
+            clean_slot_tags([str(t) for t in raw_tags])
+            if isinstance(raw_tags, list)
+            else []
+        )
         if not tags:
             tags = ["r1 做多"]
         score = finite(row.get("score")) or 0.0
@@ -442,23 +474,23 @@ def build_candidates(
         if not eligible(sym, "long"):
             continue
         metrics = _parse_json(row.get("metrics"), {}) or {}
-        oi_chg = finite(metrics.get("oi_chg_pct")) or 0.0
-        fbps = finite(row.get("funding_bps_last")) or 0.0
-        strength = max(0.0, oi_chg / 100.0) + max(0.0, -fbps / 20.0)
-        tags = ["逼空·慢(BICO型)"]
-        if oi_chg > 0:
-            tags.append(f"持仓 +{oi_chg:.0f}%")
-        if fbps < 0:
-            tags.append(f"资金费 {fbps:.1f}bp")
+        oi_chg = finite(metrics.get("oi_chg_pct"))
+        fbps = finite(row.get("funding_bps_last"))
+        strength = max(0.0, (oi_chg or 0.0) / 100.0) + max(0.0, -(fbps or 0.0) / 20.0)
         _add_source(
             bucket,
             symbol=sym,
             source="s1_slow",
-            tags=tags,
+            tags=["逼空·慢(BICO型)"],
             strength=strength,
             minute=minutes[sym],
             vol_24h=float(vol_24h_map[sym]),
-            extra_snapshot={"s1_metrics": metrics, "cycle_id": row.get("cycle_id")},
+            extra_snapshot={
+                "s1_metrics": metrics,
+                "cycle_id": row.get("cycle_id"),
+                "oi_chg_pct": oi_chg,
+                "funding_bps": fbps,
+            },
         )
 
     # 3. Active cycle_type_events: S1 slow only (T1-T4 are exit signals, S3/S4 out)
@@ -469,21 +501,23 @@ def build_candidates(
         if sym in seen_s1 or not eligible(sym, "long"):
             continue
         metrics = _parse_json(row.get("metrics"), {}) or {}
-        oi_chg = finite(metrics.get("oi_chg_pct")) or 0.0
-        fbps = finite(metrics.get("pump_funding_bps")) or 0.0
-        strength = max(0.0, oi_chg / 100.0) + max(0.0, -fbps / 20.0)
-        tags = ["逼空·慢(BICO型)"]
-        if oi_chg > 0:
-            tags.append(f"持仓 +{oi_chg:.0f}%")
+        oi_chg = finite(metrics.get("oi_chg_pct"))
+        fbps = finite(metrics.get("pump_funding_bps"))
+        strength = max(0.0, (oi_chg or 0.0) / 100.0) + max(0.0, -(fbps or 0.0) / 20.0)
         _add_source(
             bucket,
             symbol=sym,
             source="s1_slow",
-            tags=tags,
+            tags=["逼空·慢(BICO型)"],
             strength=strength,
             minute=minutes[sym],
             vol_24h=float(vol_24h_map[sym]),
-            extra_snapshot={"s1_metrics": metrics, "cycle_id": row.get("cycle_id")},
+            extra_snapshot={
+                "s1_metrics": metrics,
+                "cycle_id": row.get("cycle_id"),
+                "oi_chg_pct": oi_chg,
+                "funding_bps": fbps,
+            },
         )
 
     ranked = sorted(
@@ -618,6 +652,31 @@ def compute_ret_since_entry(
     return sign * (float(current_price) / float(price_at_enter) - 1.0)
 
 
+def _extract_slot_metrics(snapshot: dict) -> dict[str, float | None]:
+    s1 = snapshot.get("s1_metrics")
+    s1_dict = s1 if isinstance(s1, dict) else {}
+    oi_chg_pct = finite(snapshot.get("oi_chg_pct"))
+    if oi_chg_pct is None:
+        oi_chg_pct = finite(s1_dict.get("oi_chg_pct"))
+    funding_bps = finite(snapshot.get("funding_bps"))
+    if funding_bps is None:
+        funding_bps = finite(s1_dict.get("pump_funding_bps"))
+    if funding_bps is None:
+        raw_funding = finite(snapshot.get("funding"))
+        if raw_funding is not None:
+            funding_bps = raw_funding * 10000.0
+    ls_val = finite(snapshot.get("ls"))
+    tp_val = finite(snapshot.get("tp"))
+    vol_val = finite(snapshot.get("vol_24h_usd"))
+    return {
+        "funding_bps": round(funding_bps, 2) if funding_bps is not None else None,
+        "oi_chg_pct": round(oi_chg_pct, 2) if oi_chg_pct is not None else None,
+        "ls": round(ls_val, 3) if ls_val is not None else None,
+        "tp": round(tp_val, 3) if tp_val is not None else None,
+        "vol_24h_usd": round(vol_val, 2) if vol_val is not None else None,
+    }
+
+
 def slot_to_item(
     slot: ActiveSlot,
     *,
@@ -625,13 +684,14 @@ def slot_to_item(
     jev_pick_map: dict[tuple[str, Direction], dict] | None = None,
 ) -> SlotItem:
     pick_info = (jev_pick_map or {}).get(slot.key)
+    metrics = _extract_slot_metrics(slot.snapshot)
     return SlotItem(
         slot_index=slot.slot_index,
         symbol=slot.symbol,
         direction=slot.direction,
         rule_tier=slot.rule_tier,
         rule_sources=list(slot.rule_sources),
-        rule_tags=list(slot.rule_tags),
+        rule_tags=clean_slot_tags(slot.rule_tags),
         strength=round(float(slot.strength), 4),
         badge=SAMPLE_BADGE_TEXT if sample_n < SAMPLE_BADGE_MIN_N else None,
         sample_n=sample_n,
@@ -641,6 +701,11 @@ def slot_to_item(
         ret_since_entry=compute_ret_since_entry(
             slot.direction, slot.price_at_enter, slot.current_price
         ),
+        funding_bps=metrics["funding_bps"],
+        oi_chg_pct=metrics["oi_chg_pct"],
+        ls=metrics["ls"],
+        tp=metrics["tp"],
+        vol_24h_usd=metrics["vol_24h_usd"],
         jev_chosen=pick_info is not None,
         jev_prob=finite(pick_info.get("prob")) if pick_info else None,
         jev_tp_prob=finite(pick_info.get("tp_prob")) if pick_info else None,
@@ -860,7 +925,7 @@ async def run_slots_db_tick(
             enter_reason=r["enter_reason"],
             rule_tier=int(r["rule_tier"]),
             rule_sources=list(_parse_json(r["rule_sources"], [])),
-            rule_tags=list(_parse_json(r["rule_tags"], [])),
+            rule_tags=clean_slot_tags(list(_parse_json(r["rule_tags"], []))),
             strength=float(r["strength"]),
             price_at_enter=finite(r["price_at_enter"]),
             current_price=finite(

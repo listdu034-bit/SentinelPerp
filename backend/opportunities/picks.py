@@ -575,12 +575,9 @@ def select_r1_long_eligible(
             ):
                 continue
             sq_kind = squeeze_by_sym.get(sym)
-            funding = finite(st.get("funding"))
             reasons = [f"上涨模型第{up_rank}名"]
             if sq_kind == "pump":
                 reasons.append("逼空中")
-            elif funding is not None and funding < SHORT_MIN_FUNDING_RATE:
-                reasons.append("负资金费")
             reasons.append("未过顶")
             ref = ref_highs.get(sym)
             price = float(st["price"])

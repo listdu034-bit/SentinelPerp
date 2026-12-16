@@ -1026,9 +1026,17 @@ try {
         await desk.getByText('行情 3 秒前', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
-        await desk.getByRole('region', { name: '选币', exact: true }).getByText('◆ 做多进场槽位 · 最多 8 个', { exact: true }).waitFor();
-        await desk.getByRole('region', { name: '选币', exact: true }).getByText('BTW', { exact: true }).waitFor();
-        await desk.getByRole('region', { name: '选币', exact: true }).getByText('空槽', { exact: true }).first().waitFor();
+        const slotsRegion = desk.getByRole('region', { name: '选币', exact: true });
+        await slotsRegion.getByText('◆ 做多进场槽位 · 最多 8 个', { exact: true }).waitFor();
+        await slotsRegion.getByText('BTW', { exact: true }).waitFor();
+        await slotsRegion.getByText('空槽', { exact: true }).first().waitFor();
+        const memeSlotTitle = await slotsRegion.getByRole('button', { name: /MEME/ }).first().getAttribute('title');
+        if (!memeSlotTitle || !memeSlotTitle.includes('资金费 −0.41%') || !memeSlotTitle.includes('币持仓 +104%')) {
+          throw new Error(`Expected slot tooltip with funding and OI change, got: ${memeSlotTitle}`);
+        }
+        if (await slotsRegion.locator('.dn-pick-tag').filter({ hasText: /负资金费|持仓 \+|资金费 / }).count() !== 0) {
+          throw new Error('Slot chips must show joint-rule names only, not standalone funding/OI chips');
+        }
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('BTW', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('警告：T3 高位平台', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();

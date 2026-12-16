@@ -202,6 +202,11 @@ export interface PickSlotItem {
   price_at_enter: number | null;
   current_price: number | null;
   ret_since_entry: number | null;
+  funding_bps?: number | null;
+  oi_chg_pct?: number | null;
+  ls?: number | null;
+  tp?: number | null;
+  vol_24h_usd?: number | null;
   jev_chosen: boolean;
   jev_prob: number | null;
   jev_tp_prob: number | null;

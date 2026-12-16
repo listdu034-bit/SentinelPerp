@@ -135,6 +135,9 @@ def test_r1_bans_freshness_dedupe_caps_and_zombies():
     minute_stats["AVOID-USDT-SWAP"] = _minute_stat(
         fresh_t, price=10.0, funding=-0.0012, ls=1.45
     )
+    minute_stats["L2-USDT-SWAP"] = _minute_stat(
+        fresh_t, price=10.0, funding=-0.0012, ls=0.95
+    )
     minute_stats["STALE-USDT-SWAP"] = _minute_stat(stale_t, price=10.0)
     minute_stats["NEG-USDT-SWAP"] = _minute_stat(
         fresh_t, price=10.0, funding=-0.0005, ls=0.9
@@ -239,6 +242,9 @@ def test_r1_bans_freshness_dedupe_caps_and_zombies():
     assert [p.rank for p in longs] == [1, 2, 3]
     assert "逼空中" in longs[0].rule_reasons
     assert "上涨模型第8名" in longs[0].rule_reasons
+    # Descriptive negative funding must NOT be appended to r1 long rule_reasons.
+    assert "负资金费" not in longs[1].rule_reasons
+    assert "未过顶" in longs[1].rule_reasons
 
     # Max 5 shorts per run; S1..S5 beat PAST (37.5%) and S6 (35%).
     assert [p.symbol for p in shorts] == [

@@ -264,7 +264,7 @@ def test_build_candidates_is_long_only_and_excludes_tops_shorts_s3_s4():
                 "direction": "long",
                 "rank": 2,
                 "score": 0.8,
-                "rule_reasons": ["上涨模型第2名"],
+                "rule_reasons": ["上涨模型第2名", "负资金费", "未过顶"],
             },
             {
                 "symbol": "R1S-USDT-SWAP",
@@ -343,6 +343,12 @@ def test_build_candidates_is_long_only_and_excludes_tops_shorts_s3_s4():
         ("R1L-USDT-SWAP", "long", 2),
     ]
     assert set(ranked[0].rule_sources) == {"r1_long", "s1_slow"}
+    # Slot tags keep joint-rule names only (no standalone 负资金费 / numeric chips).
+    assert ranked[0].rule_tags == ["上涨模型第1名", "逼空·慢(BICO型)"]
+    assert ranked[0].snapshot["oi_chg_pct"] == pytest.approx(80.0)
+    assert ranked[0].snapshot["funding_bps"] == pytest.approx(-30.0)
+    assert ranked[1].rule_tags == ["上涨模型第2名", "未过顶"]
+    assert "负资金费" not in ranked[1].rule_tags
 
 
 def test_hysteresis_entry_dwell_eviction_and_immediate_exit_signal_ban():
@@ -413,10 +419,69 @@ def test_hysteresis_entry_dwell_eviction_and_immediate_exit_signal_ban():
 def test_slot_to_item_sample_badge_threshold():
     slot = _slot(1, "AAA-USDT-SWAP", "long", price=10.0)
     slot.current_price = 10.5
+    slot.rule_tags = [
+        "逼空·慢(BICO型)",
+        "持仓 +95%",
+        "资金费 -28.0bp",
+        "负资金费",
+        "未过顶",
+    ]
+    slot.snapshot = {
+        "funding": -0.0028,
+        "funding_bps": -28.0,
+        "oi_chg_pct": 95.0,
+        "ls": 0.84,
+        "tp": 1.25,
+        "vol_24h_usd": 8_500_000.0,
+    }
     low = slots.slot_to_item(slot, sample_n=29)
     assert low.badge == slots.SAMPLE_BADGE_TEXT
     assert low.ret_since_entry == pytest.approx(0.05)
+    assert low.rule_tags == ["逼空·慢(BICO型)", "未过顶"]
+    assert low.funding_bps == pytest.approx(-28.0)
+    assert low.oi_chg_pct == pytest.approx(95.0)
+    assert low.ls == pytest.approx(0.84)
+    assert low.tp == pytest.approx(1.25)
+    assert low.vol_24h_usd == pytest.approx(8_500_000.0)
     assert slots.slot_to_item(slot, sample_n=30).badge is None
+
+    # Stale Redis SlotItem payloads also strip 负资金费 and legacy numeric chips.
+    stale_payload = low.model_dump(mode="json")
+    stale_payload["rule_tags"] = [
+        "逼空·慢(BICO型)",
+        "负资金费",
+        "持仓 +104%",
+        "资金费 -41.0bp",
+        "拉升期资金费 −41 bps",
+        "上涨模型第2名",
+    ]
+    cleaned = slots.SlotItem.model_validate(stale_payload)
+    assert cleaned.rule_tags == ["逼空·慢(BICO型)", "上涨模型第2名"]
+
+    # cycle_types s1_slow path also omits numeric tags and preserves snapshot metrics.
+    m = {"S1E-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=2.0)}
+    vols = {"S1E-USDT-SWAP": 4_000_000.0}
+    ct_ranked, _ = slots.build_candidates(
+        r1_picks=[],
+        cycle_types=[
+            {
+                "symbol": "S1E-USDT-SWAP",
+                "cycle_id": 99,
+                "kind": "rise",
+                "type": "s1_slow",
+                "metrics": {"oi_chg_pct": 65.0, "pump_funding_bps": -18.5},
+            }
+        ],
+        active_squeezes=[],
+        minutes=m,
+        vol_24h_map=vols,
+        warnings={},
+        now=T0,
+    )
+    assert len(ct_ranked) == 1
+    assert ct_ranked[0].rule_tags == ["逼空·慢(BICO型)"]
+    assert ct_ranked[0].snapshot["oi_chg_pct"] == pytest.approx(65.0)
+    assert ct_ranked[0].snapshot["funding_bps"] == pytest.approx(-18.5)
 
 
 def test_jev_v2_long_request_and_parse_gate():
