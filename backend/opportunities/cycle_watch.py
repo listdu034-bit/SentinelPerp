@@ -47,7 +47,40 @@ SQUEEZE_S1_MIN_OI_CHG_PCT = 30.0
 SQUEEZE_S2_MIN_RISE_PCT = 30.0
 SQUEEZE_S2_MAX_OI_CHG_PCT = 15.0
 SQUEEZE_S3_MIN_LS_MIN = 1.0
+RISE_S4_MIN_OI_CHG_PCT = 15.0
 SqueezeType = Literal["s1_slow", "s2_rocket", "s3_retail_long"]
+RiseType = Literal["s1_slow", "s2_rocket", "s3_retail_long", "s4_build"]
+TopType = Literal["t1_blowoff", "t2_post_short", "t3_platform", "t4_long_crowd"]
+TOP_TYPE_PRECEDENCE: tuple[TopType, ...] = (
+    "t1_blowoff",
+    "t2_post_short",
+    "t3_platform",
+    "t4_long_crowd",
+)
+
+# Live provisional top types T1-T4 on open cycles after running high H at h_H
+# (2026-12-16, decision 24). Reset on every new high; paper-measured only.
+TOP_VOL_P0_LOOKBACK = 7 * DAY
+TOP_CLIMAX_VOL_MULT = 3.0
+TOP_T1_MAX_HOURS = 6.0
+TOP_T1_MAX_PRICE_RATIO = 0.90
+TOP_T2_MIN_HOURS = 3.0
+TOP_T2_MAX_PRICE_RATIO = 0.85
+TOP_T2_MIN_OI_CHG_PCT = -10.0
+TOP_T3_MIN_HOURS = 12.0
+TOP_T3_MIN_LOW_RATIO = 0.90
+TOP_T3_MAX_OI_CHG_PCT = 10.0
+TOP_T4_MIN_HOURS = 1.0
+TOP_T4_MIN_RETAIL_LS = 1.2
+TOP_T4_MIN_FUNDING_BPS = 0.0
+TOP_T4_MAX_PRICE_RATIO = 0.95
+
+# Causal final-minute outcome fill for cycle_type_events
+TYPE_OUTCOME_24H = 24 * HOUR
+TYPE_OUTCOME_72H = 72 * HOUR
+TYPE_OUTCOME_FINAL_DELAY = 10 * MINUTE
+TYPE_OUTCOME_ENTRY_DEADLINE = 15 * MINUTE
+TYPE_OUTCOME_MAX_PER_TICK = 5
 
 # B. rocket_fade (paper short signal)
 ROCKET_CANDIDATE_LOOKBACK = 8 * DAY
@@ -109,11 +142,31 @@ ORDER BY c.trigger_at, c.id
 """
 
 HOURLY_BARS_SQL = """
-SELECT symbol, hour, high, close, oi_usd, funding_avg, funding_minutes,
-       account_ls_last, basis_avg, short_liq_usd, long_liq_usd
+SELECT symbol, hour, high, low, close, oi_usd, funding_avg, funding_minutes,
+       account_ls_last, basis_avg, short_liq_usd, long_liq_usd, volume_usd
 FROM feature_hourly
 WHERE symbol = ANY($1::text[]) AND hour >= $2 AND hour <= $3
 ORDER BY symbol, hour
+"""
+
+VOL_P0_BATCH_SQL = """
+WITH targets AS (
+    SELECT *
+    FROM unnest($1::bigint[], $2::text[], $3::timestamptz[])
+        AS t(cycle_id, symbol, start_at)
+)
+SELECT t.cycle_id,
+       avg(f.volume_usd) FILTER (
+           WHERE f.volume_usd IS NOT NULL
+             AND f.volume_usd >= 0
+             AND f.volume_usd < 'Infinity'
+       ) AS vol_p0
+FROM targets t
+LEFT JOIN feature_hourly f
+  ON f.symbol = t.symbol
+ AND f.hour >= t.start_at - interval '7 days'
+ AND f.hour < t.start_at
+GROUP BY t.cycle_id
 """
 
 SQUEEZE_MINUTE_BARS_SQL = """
@@ -123,6 +176,10 @@ SELECT symbol,
            WHERE coalesce(price_high, price_close) > 0
              AND coalesce(price_high, price_close) < 'Infinity'
        ) AS high,
+       min(coalesce(price_low, price_close)) FILTER (
+           WHERE coalesce(price_low, price_close) > 0
+             AND coalesce(price_low, price_close) < 'Infinity'
+       ) AS low,
        (array_agg(price_close ORDER BY time DESC) FILTER (
            WHERE price_close > 0 AND price_close < 'Infinity'
        ))[1] AS close,
@@ -148,7 +205,10 @@ SELECT symbol,
            WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
        ) AS basis_avg,
        coalesce(sum(short_liq_usd), 0.0) AS short_liq_usd,
-       coalesce(sum(long_liq_usd), 0.0) AS long_liq_usd
+       coalesce(sum(long_liq_usd), 0.0) AS long_liq_usd,
+       coalesce(sum(volume_usd) FILTER (
+           WHERE volume_usd >= 0 AND volume_usd < 'Infinity'
+       ), 0.0) AS volume_usd
 FROM market_features_1m
 WHERE symbol = ANY($1::text[]) AND time >= $2 AND time <= $3
 GROUP BY symbol, 2
@@ -192,6 +252,77 @@ SET off_at = $2,
     basis_bps_last = coalesce($5, basis_bps_last),
     updated_at = $2
 WHERE id = $1 AND off_at IS NULL
+"""
+
+ACTIVE_TYPE_EVENTS_SQL = """
+SELECT id, cycle_id, symbol, kind, type, ref_high, ref_high_at
+FROM cycle_type_events
+WHERE cleared_at IS NULL
+"""
+
+INSERT_TYPE_EVENT_SQL = """
+INSERT INTO cycle_type_events (
+    symbol, cycle_id, kind, type, first_at, price_at,
+    ref_high, ref_high_at, entry_bar_time, metrics
+)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)
+ON CONFLICT DO NOTHING
+"""
+
+CLEAR_TYPE_EVENT_SQL = """
+UPDATE cycle_type_events
+SET cleared_at = $2,
+    clear_reason = $3
+WHERE id = $1 AND cleared_at IS NULL
+"""
+
+UNFILLED_TYPE_EVENTS_SQL = """
+SELECT id, symbol, ref_high, entry_bar_time, entry_price,
+       ret_24h, ret_72h, max_drop_24h, max_drop_72h, new_high_72h, censored
+FROM cycle_type_events
+WHERE filled_at IS NULL
+  AND (
+      (entry_price IS NULL AND entry_bar_time + interval '10 minutes' <= $1)
+      OR (
+          ret_24h IS NULL
+          AND NOT censored
+          AND entry_bar_time + interval '24 hours 10 minutes' <= $1
+      )
+      OR (entry_bar_time + interval '72 hours 10 minutes' <= $1)
+  )
+ORDER BY entry_bar_time ASC, id ASC
+LIMIT $2
+"""
+
+TYPE_EVENT_ENTRY_SQL = """
+SELECT symbol, time, price_close
+FROM market_features_1m
+WHERE symbol = ANY($1::text[])
+  AND time = ANY($2::timestamptz[])
+  AND is_final
+  AND price_close > 0 AND price_close < 'Infinity'
+"""
+
+TYPE_EVENT_PATHS_SQL = """
+SELECT symbol, time, price_high, price_low, price_close
+FROM market_features_1m
+WHERE symbol = ANY($1::text[])
+  AND time > $2 AND time <= $3
+  AND is_final
+ORDER BY symbol, time
+"""
+
+UPDATE_TYPE_EVENT_OUTCOME_SQL = """
+UPDATE cycle_type_events
+SET entry_price = $2,
+    ret_24h = $3,
+    ret_72h = $4,
+    max_drop_24h = $5,
+    max_drop_72h = $6,
+    new_high_72h = $7,
+    censored = $8,
+    filled_at = $9
+WHERE id = $1
 """
 
 INSERT_ROCKET_SQL = """
@@ -287,12 +418,26 @@ class Anchor:
     high_hour: datetime
 
 
+def floor_minute(stamp: datetime) -> datetime:
+    return stamp.astimezone(timezone.utc).replace(second=0, microsecond=0)
+
+
 def finite(value):
     return value is not None and isfinite(value)
 
 
 def positive(value):
     return finite(value) and value > 0
+
+
+def coin_oi_at_bar(bar):
+    if bar is None:
+        return None
+    oi_usd = bar.get("oi_usd")
+    close = bar.get("close")
+    if positive(oi_usd) and positive(close):
+        return float(oi_usd) / float(close)
+    return None
 
 
 def weighted_funding_bps(bars):
@@ -436,11 +581,100 @@ def classify_squeeze_type(
     return None
 
 
+def classify_rise_type(
+    *,
+    squeeze_type: SqueezeType | None,
+    funding_sq: bool,
+    hours_up: float | None,
+    oi_chg_pct: float | None,
+) -> RiseType | None:
+    """Extend S1-S3 squeeze types with S4 build-up (never creates a squeeze row)."""
+    if squeeze_type is not None:
+        return squeeze_type
+    if (
+        not funding_sq
+        and finite(hours_up)
+        and float(hours_up) > SQUEEZE_FAST_MAX_HOURS
+        and finite(oi_chg_pct)
+        and float(oi_chg_pct) >= RISE_S4_MIN_OI_CHG_PCT
+    ):
+        return "s4_build"
+    return None
+
+
+def classify_top_type(
+    *,
+    elapsed_h: float | None,
+    running_high: float | None,
+    cur_price: float | None,
+    is_climax: bool,
+    fall_funding_bps: float | None,
+    fall_funding_minutes: int,
+    oi_chg_from_h: float | None,
+    min_low_since_h: float | None,
+    ls_at_h: float | None,
+    funding_at_h_bps: float | None,
+    after_long_liq: float,
+    after_short_liq: float,
+) -> TopType | None:
+    """Causal provisional top classifier with precedence T1 > T2 > T3 > T4."""
+    if not (finite(elapsed_h) and positive(running_high) and positive(cur_price)):
+        return None
+    el = float(elapsed_h)
+    high = float(running_high)
+    price = float(cur_price)
+
+    if (
+        is_climax
+        and 0.0 <= el <= TOP_T1_MAX_HOURS
+        and price <= TOP_T1_MAX_PRICE_RATIO * high
+    ):
+        return "t1_blowoff"
+    if (
+        el >= TOP_T2_MIN_HOURS
+        and price < TOP_T2_MAX_PRICE_RATIO * high
+        and fall_funding_minutes >= SQUEEZE_FALL_MIN_FUNDING_MINUTES
+        and is_squeeze_danger(fall_funding_bps)
+        and finite(oi_chg_from_h)
+        and float(oi_chg_from_h) >= TOP_T2_MIN_OI_CHG_PCT
+    ):
+        return "t2_post_short"
+    if (
+        el >= TOP_T3_MIN_HOURS
+        and not is_climax
+        and positive(min_low_since_h)
+        and float(min_low_since_h) >= TOP_T3_MIN_LOW_RATIO * high
+        and price >= TOP_T3_MIN_LOW_RATIO * high
+        and finite(oi_chg_from_h)
+        and float(oi_chg_from_h) <= TOP_T3_MAX_OI_CHG_PCT
+    ):
+        return "t3_platform"
+    if (
+        el >= TOP_T4_MIN_HOURS
+        and finite(ls_at_h)
+        and float(ls_at_h) >= TOP_T4_MIN_RETAIL_LS
+        and finite(funding_at_h_bps)
+        and float(funding_at_h_bps) >= TOP_T4_MIN_FUNDING_BPS
+        and after_long_liq > after_short_liq
+        and price <= TOP_T4_MAX_PRICE_RATIO * high
+    ):
+        return "t4_long_crowd"
+    return None
+
+
 def evaluate_squeeze_phase(
-    hourly_bars, start_at, latest_pub, *, now=None, ref_high=None, start_price=None
+    hourly_bars,
+    start_at,
+    latest_pub,
+    *,
+    now=None,
+    ref_high=None,
+    start_price=None,
+    vol_p0=None,
 ):
-    """Evaluate mutually exclusive 'pump' vs 'fall' squeeze state (rule v3)."""
+    """Evaluate pump/fall squeeze, rise type S1-S4, and live top type T1-T4."""
     ref_hour = floor_hour(now) if now is not None else latest_pub
+    eval_now = now if now is not None else ref_hour
     window = sorted(
         (bar for bar in hourly_bars if start_at <= bar["hour"] <= ref_hour),
         key=lambda row: row["hour"],
@@ -459,6 +693,11 @@ def evaluate_squeeze_phase(
             "near_high": True,
             "active_kind": None,
             "squeeze_type": None,
+            "rise_type": None,
+            "rise_metrics": None,
+            "top_type": None,
+            "top_metrics": None,
+            "t3_broke": False,
             "metrics": None,
             "funding_sq": False,
             "pump_funding_bps": None,
@@ -469,6 +708,7 @@ def evaluate_squeeze_phase(
             "basis_bps": None,
             "high_hour": None,
             "running_high": None,
+            "cur_price": None,
         }
     cur_price = latest_finite(window, "close")
     near_by_time = (ref_hour - high_hour) <= SQUEEZE_NEAR_HIGH_HOURS * HOUR
@@ -506,6 +746,8 @@ def evaluate_squeeze_phase(
     basis_bps = latest_finite(metric_bars, "basis_avg")
 
     squeeze_type: SqueezeType | None = None
+    rise_type: RiseType | None = None
+    rise_metrics: dict | None = None
     metrics: dict | None = None
     if near_high:
         hours_up = max(0.0, (high_hour - start_at).total_seconds() / 3600.0)
@@ -532,26 +774,37 @@ def evaluate_squeeze_phase(
             oi_chg_pct=oi_chg_pct,
             liq_dom=liq_dom,
         )
+        joint_rise_metrics = {
+            "hours_up": round(hours_up, 2),
+            "rise_pct": round(rise_pct, 2) if finite(rise_pct) else None,
+            "oi_chg_pct": round(oi_chg_pct, 2) if finite(oi_chg_pct) else None,
+            "pump_funding_bps": (
+                round(float(pump_funding_eff), 2) if finite(pump_funding_eff) else None
+            ),
+            "min_hourly_funding_bps": (
+                round(min_hr_funding, 2) if finite(min_hr_funding) else None
+            ),
+            "ls_start": round(ls_start, 3) if finite(ls_start) else None,
+            "ls_min": round(ls_min, 3) if finite(ls_min) else None,
+            "ls_now": round(ls_now, 3) if finite(ls_now) else None,
+            "short_liq_usd": round(short_liq, 2),
+            "long_liq_usd": round(long_liq, 2),
+            "liq_dom": liq_dom,
+        }
         if (funding_sq or squeeze_type == "s2_rocket") and finite(pump_funding_eff):
             active_kind = "pump"
-            metrics = {
-                "hours_up": round(hours_up, 2),
-                "rise_pct": round(rise_pct, 2) if finite(rise_pct) else None,
-                "oi_chg_pct": round(oi_chg_pct, 2) if finite(oi_chg_pct) else None,
-                "pump_funding_bps": round(float(pump_funding_eff), 2),
-                "min_hourly_funding_bps": (
-                    round(min_hr_funding, 2) if finite(min_hr_funding) else None
-                ),
-                "ls_start": round(ls_start, 3) if finite(ls_start) else None,
-                "ls_min": round(ls_min, 3) if finite(ls_min) else None,
-                "ls_now": round(ls_now, 3) if finite(ls_now) else None,
-                "short_liq_usd": round(short_liq, 2),
-                "long_liq_usd": round(long_liq, 2),
-                "liq_dom": liq_dom,
-            }
+            metrics = joint_rise_metrics
         else:
             active_kind = None
             squeeze_type = None
+        rise_type = classify_rise_type(
+            squeeze_type=squeeze_type,
+            funding_sq=funding_sq,
+            hours_up=hours_up,
+            oi_chg_pct=oi_chg_pct,
+        )
+        if rise_type is not None:
+            rise_metrics = joint_rise_metrics
     elif (
         fall_bars
         and fall_funding_minutes >= SQUEEZE_FALL_MIN_FUNDING_MINUTES
@@ -560,10 +813,120 @@ def evaluate_squeeze_phase(
         active_kind = "fall"
     else:
         active_kind = None
+
+    # Live provisional top types T1-T4 anchored to running high H at h_H.
+    high_bar = next((bar for bar in window if bar["hour"] == high_hour), None)
+    elapsed_h = (eval_now - high_hour).total_seconds() / 3600.0
+    vol_h = (
+        float(high_bar["volume_usd"])
+        if high_bar is not None and positive(high_bar.get("volume_usd"))
+        else None
+    )
+    vol_ratio = vol_h / float(vol_p0) if positive(vol_h) and positive(vol_p0) else None
+    short_liq_h, long_liq_h = (
+        sum_liquidations([high_bar]) if high_bar is not None else (0.0, 0.0)
+    )
+    is_climax = (
+        vol_ratio is not None
+        and vol_ratio >= TOP_CLIMAX_VOL_MULT
+        and short_liq_h > long_liq_h
+    )
+    oi_h = coin_oi_at_bar(high_bar)
+    oi_after_last = None
+    for bar in fall_bars:
+        coin_oi = coin_oi_at_bar(bar)
+        if coin_oi is not None:
+            oi_after_last = coin_oi
+    oi_chg_from_h = (
+        (oi_after_last / oi_h - 1.0) * 100.0
+        if (oi_h is not None and oi_after_last is not None and oi_h > 0)
+        else None
+    )
+    after_lows = []
+    for bar in fall_bars:
+        low_v = bar.get("low")
+        if positive(low_v):
+            after_lows.append(float(low_v))
+        elif positive(bar.get("close")):
+            after_lows.append(float(bar["close"]))
+    min_low_since_h = min(after_lows) if after_lows else None
+    t3_broke = (
+        min_low_since_h is not None
+        and min_low_since_h < TOP_T3_MIN_LOW_RATIO * running_high
+    ) or (
+        positive(cur_price) and float(cur_price) < TOP_T3_MIN_LOW_RATIO * running_high
+    )
+    ls_at_h = (
+        float(high_bar["account_ls_last"])
+        if high_bar is not None and finite(high_bar.get("account_ls_last"))
+        else None
+    )
+    funding_at_h_bps = (
+        float(high_bar["funding_avg"]) * 10000.0
+        if high_bar is not None
+        and finite(high_bar.get("funding_avg"))
+        and finite(high_bar.get("funding_minutes"))
+        and float(high_bar["funding_minutes"]) > 0
+        else None
+    )
+    after_short_liq, after_long_liq = sum_liquidations(fall_bars)
+    top_type = classify_top_type(
+        elapsed_h=elapsed_h,
+        running_high=running_high,
+        cur_price=cur_price,
+        is_climax=is_climax,
+        fall_funding_bps=fall_funding_bps,
+        fall_funding_minutes=fall_funding_minutes,
+        oi_chg_from_h=oi_chg_from_h,
+        min_low_since_h=min_low_since_h,
+        ls_at_h=ls_at_h,
+        funding_at_h_bps=funding_at_h_bps,
+        after_long_liq=after_long_liq,
+        after_short_liq=after_short_liq,
+    )
+    top_metrics = (
+        {
+            "elapsed_h": round(elapsed_h, 2),
+            "drawdown_pct": (
+                round((float(cur_price) / running_high - 1.0) * 100.0, 2)
+                if positive(cur_price)
+                else None
+            ),
+            "vol_ratio": round(vol_ratio, 2) if finite(vol_ratio) else None,
+            "short_liq_h_usd": round(short_liq_h, 2),
+            "long_liq_h_usd": round(long_liq_h, 2),
+            "is_climax": is_climax,
+            "oi_chg_from_h_pct": (
+                round(oi_chg_from_h, 2) if finite(oi_chg_from_h) else None
+            ),
+            "fall_funding_bps": (
+                round(fall_funding_bps, 2) if finite(fall_funding_bps) else None
+            ),
+            "fall_funding_minutes": fall_funding_minutes,
+            "min_low_ratio": (
+                round(min_low_since_h / running_high, 4)
+                if positive(min_low_since_h)
+                else None
+            ),
+            "ls_at_h": round(ls_at_h, 3) if finite(ls_at_h) else None,
+            "funding_at_h_bps": (
+                round(funding_at_h_bps, 2) if finite(funding_at_h_bps) else None
+            ),
+            "after_short_liq_usd": round(after_short_liq, 2),
+            "after_long_liq_usd": round(after_long_liq, 2),
+        }
+        if top_type is not None
+        else None
+    )
     return {
         "near_high": near_high,
         "active_kind": active_kind,
         "squeeze_type": squeeze_type,
+        "rise_type": rise_type,
+        "rise_metrics": rise_metrics,
+        "top_type": top_type,
+        "top_metrics": top_metrics,
+        "t3_broke": t3_broke,
         "metrics": metrics,
         "funding_sq": funding_sq,
         "pump_funding_bps": pump_funding_bps,
@@ -574,6 +937,7 @@ def evaluate_squeeze_phase(
         "basis_bps": basis_bps,
         "high_hour": high_hour,
         "running_high": running_high,
+        "cur_price": cur_price,
     }
 
 
@@ -910,11 +1274,88 @@ def score_peers(peers, fill_bar_time, rows_by_symbol):
     return mean_x1, mean_x2, forced_count
 
 
-async def _scan_squeeze(db, now, latest_pub):
-    """Evaluate active pump/fall squeezes every minute with live minute overlay."""
+def score_type_event_outcomes(entry_price, ref_high, entry_bar_time, rows, now):
+    """Score causal 24h/72h final-minute outcomes strictly after entry_bar_time."""
+    end_72h = entry_bar_time + TYPE_OUTCOME_72H
+    path = sorted(
+        (row for row in rows if entry_bar_time < row["time"] <= end_72h),
+        key=lambda row: row["time"],
+    )
+
+    def _window(horizon: timedelta, *, check_new_high: bool = False):
+        if now < entry_bar_time + horizon + TYPE_OUTCOME_FINAL_DELAY:
+            return None, None, None, False
+        target = entry_bar_time + horizon
+        sub = [row for row in path if row["time"] <= target]
+        expected = int(horizon // MINUTE)
+        valid_close = sum(1 for row in sub if positive(row.get("price_close")))
+        valid_hl = [
+            row
+            for row in sub
+            if positive(row.get("price_high"))
+            and positive(row.get("price_low"))
+            and positive(row.get("price_close"))
+        ]
+        close_bar = _latest_valid_close(sub, target)
+        if (
+            close_bar is None
+            or valid_close / expected < MIN_COVERAGE_RATIO
+            or len(valid_hl) / expected < MIN_COVERAGE_RATIO
+        ):
+            return None, None, None, True
+        ret = float(close_bar["price_close"]) / entry_price - 1.0
+        min_low = min(float(row["price_low"]) for row in valid_hl)
+        max_drop = min(0.0, min_low / entry_price - 1.0)
+        new_high = (
+            max(float(row["price_high"]) for row in valid_hl) > ref_high
+            if check_new_high
+            else None
+        )
+        return ret, max_drop, new_high, False
+
+    ret_24h, max_drop_24h, _, c24 = _window(TYPE_OUTCOME_24H)
+    ret_72h, max_drop_72h, new_high_72h, c72 = _window(
+        TYPE_OUTCOME_72H, check_new_high=True
+    )
+    matured_72h = now >= entry_bar_time + TYPE_OUTCOME_72H + TYPE_OUTCOME_FINAL_DELAY
+    return {
+        "ret_24h": ret_24h,
+        "ret_72h": ret_72h,
+        "max_drop_24h": max_drop_24h,
+        "max_drop_72h": max_drop_72h,
+        "new_high_72h": new_high_72h,
+        "censored": c24 or c72,
+        "filled_at": now if matured_72h else None,
+    }
+
+
+async def _load_vol_p0(db, open_cycles, state=None):
+    """Return cached 7d pre-start avg hourly volume per open cycle_id."""
+    cache = state.setdefault("vol_p0", {}) if state is not None else {}
+    open_keys = {(row["id"], row["start_at"]) for row in open_cycles}
+    for stale in [key for key in cache if key not in open_keys]:
+        del cache[stale]
+    missing = [row for row in open_cycles if (row["id"], row["start_at"]) not in cache]
+    if missing:
+        rows = await db.fetch(
+            VOL_P0_BATCH_SQL,
+            [row["id"] for row in missing],
+            [row["symbol"] for row in missing],
+            [row["start_at"] for row in missing],
+        )
+        fetched = {row["cycle_id"]: row["vol_p0"] for row in rows}
+        for row in missing:
+            val = fetched.get(row["id"])
+            cache[(row["id"], row["start_at"])] = float(val) if positive(val) else None
+    return {row["id"]: cache.get((row["id"], row["start_at"])) for row in open_cycles}
+
+
+async def _scan_squeeze(db, now, latest_pub, *, state=None):
+    """Evaluate active pump/fall squeezes, S1-S4 rise types, and T1-T4 top types."""
     excluded = list(EXCLUDED_SYMBOLS)
     open_cycles = await db.fetch(OPEN_CYCLES_SQL, excluded, now)
     active_rows = await db.fetch(ACTIVE_SQUEEZE_SQL)
+    active_events = await db.fetch(ACTIVE_TYPE_EVENTS_SQL)
     active_by_key = {(row["cycle_id"], row["kind"]): row for row in active_rows}
     open_ids = {row["id"] for row in open_cycles}
 
@@ -922,7 +1363,16 @@ async def _scan_squeeze(db, now, latest_pub):
         if cycle_id not in open_ids:
             await db.execute(CLOSE_SQUEEZE_SQL, active["id"], now, None, None, None)
 
+    events_by_cycle = defaultdict(list)
+    for ev in active_events:
+        if ev["cycle_id"] not in open_ids:
+            await db.execute(CLEAR_TYPE_EVENT_SQL, ev["id"], now, "cycle_end")
+        else:
+            events_by_cycle[ev["cycle_id"]].append(ev)
+
     if not open_cycles:
+        if state is not None and "vol_p0" in state:
+            state["vol_p0"].clear()
         return
 
     symbols = sorted({row["symbol"] for row in open_cycles})
@@ -940,6 +1390,8 @@ async def _scan_squeeze(db, now, latest_pub):
 
     # Shared rule v2.1 reference high (open cycle hourly + minute highs).
     cycle_highs = await read_open_cycle_highs(db, now, symbols=symbols, timeout=None)
+    vol_p0_by_cycle = await _load_vol_p0(db, open_cycles, state=state)
+    entry_bar_time = floor_minute(now) + MINUTE
 
     for cycle in open_cycles:
         result = evaluate_squeeze_phase(
@@ -949,6 +1401,7 @@ async def _scan_squeeze(db, now, latest_pub):
             now=now,
             ref_high=cycle_highs.get(cycle["symbol"]),
             start_price=cycle["start_price"],
+            vol_p0=vol_p0_by_cycle.get(cycle["id"]),
         )
         active_kind = result["active_kind"]
         retail_ls = result["retail_ls"]
@@ -958,13 +1411,23 @@ async def _scan_squeeze(db, now, latest_pub):
             "fall": result["fall_funding_bps"],
         }
         type_by_kind = {"pump": result["squeeze_type"], "fall": None}
+        fall_metrics = (
+            {"top_type": "t2_post_short", **result["top_metrics"]}
+            if result["top_type"] == "t2_post_short"
+            and result["top_metrics"] is not None
+            else None
+        )
         metrics_by_kind = {
             "pump": (
                 json.dumps(result["metrics"], ensure_ascii=False)
                 if result["metrics"] is not None
                 else None
             ),
-            "fall": None,
+            "fall": (
+                json.dumps(fall_metrics, ensure_ascii=False)
+                if fall_metrics is not None
+                else None
+            ),
         }
         for kind in ("pump", "fall"):
             active = active_by_key.get((cycle["id"], kind))
@@ -1005,6 +1468,53 @@ async def _scan_squeeze(db, now, latest_pub):
                     retail_ls,
                     basis_bps,
                 )
+
+        running_high = result["running_high"]
+        high_hour = result["high_hour"]
+        cur_price = result["cur_price"]
+        if running_high is None or high_hour is None:
+            continue
+
+        for ev in events_by_cycle.get(cycle["id"], ()):
+            if ev["kind"] != "top":
+                continue
+            if high_hour > ev["ref_high_at"] or running_high > float(ev["ref_high"]):
+                await db.execute(CLEAR_TYPE_EVENT_SQL, ev["id"], now, "new_high")
+            elif ev["type"] == "t3_platform" and result["t3_broke"]:
+                await db.execute(CLEAR_TYPE_EVENT_SQL, ev["id"], now, "broke")
+
+        if not positive(cur_price):
+            continue
+        if result["rise_type"] is not None:
+            rise_json = json.dumps(result["rise_metrics"] or {}, ensure_ascii=False)
+            await db.execute(
+                INSERT_TYPE_EVENT_SQL,
+                cycle["symbol"],
+                cycle["id"],
+                "rise",
+                result["rise_type"],
+                now,
+                float(cur_price),
+                running_high,
+                high_hour,
+                entry_bar_time,
+                rise_json,
+            )
+        if result["top_type"] is not None:
+            top_json = json.dumps(result["top_metrics"] or {}, ensure_ascii=False)
+            await db.execute(
+                INSERT_TYPE_EVENT_SQL,
+                cycle["symbol"],
+                cycle["id"],
+                "top",
+                result["top_type"],
+                now,
+                float(cur_price),
+                running_high,
+                high_hour,
+                entry_bar_time,
+                top_json,
+            )
 
 
 async def _scan_hourly(db, now, latest_pub):
@@ -1136,6 +1646,106 @@ async def _score_matured(db, now):
         )
 
 
+async def _fill_cycle_type_outcomes(db, now):
+    """Fill causal final-minute outcomes for cycle_type_events (LIMIT 5 / tick)."""
+    pending = await db.fetch(UNFILLED_TYPE_EVENTS_SQL, now, TYPE_OUTCOME_MAX_PER_TICK)
+    if not pending:
+        return
+
+    need_entry = [row for row in pending if row["entry_price"] is None]
+    entry_map: dict[tuple[str, datetime], float] = {}
+    if need_entry:
+        entry_rows = await db.fetch(
+            TYPE_EVENT_ENTRY_SQL,
+            sorted({row["symbol"] for row in need_entry}),
+            sorted({row["entry_bar_time"] for row in need_entry}),
+        )
+        for item in entry_rows:
+            entry_map[(item["symbol"], item["time"])] = float(item["price_close"])
+
+    resolved = []
+    need_paths = []
+    for row in pending:
+        entry_price = (
+            float(row["entry_price"])
+            if positive(row["entry_price"])
+            else entry_map.get((row["symbol"], row["entry_bar_time"]))
+        )
+        resolved.append((row, entry_price))
+        due_24h = row["entry_bar_time"] + TYPE_OUTCOME_24H + TYPE_OUTCOME_FINAL_DELAY
+        if entry_price is not None and now >= due_24h:
+            need_paths.append(row)
+
+    paths_by_symbol = defaultdict(list)
+    if need_paths:
+        min_entry = min(row["entry_bar_time"] for row in need_paths)
+        max_end = min(
+            now, max(row["entry_bar_time"] + TYPE_OUTCOME_72H for row in need_paths)
+        )
+        path_rows = await db.fetch(
+            TYPE_EVENT_PATHS_SQL,
+            sorted({row["symbol"] for row in need_paths}),
+            min_entry,
+            max_end,
+        )
+        for item in path_rows:
+            paths_by_symbol[item["symbol"]].append(item)
+
+    for row, entry_price in resolved:
+        entry_bar = row["entry_bar_time"]
+        if entry_price is None:
+            if now >= entry_bar + TYPE_OUTCOME_ENTRY_DEADLINE:
+                await db.execute(
+                    UPDATE_TYPE_EVENT_OUTCOME_SQL,
+                    row["id"],
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    True,
+                    now,
+                )
+            continue
+
+        if now < entry_bar + TYPE_OUTCOME_24H + TYPE_OUTCOME_FINAL_DELAY:
+            if row["entry_price"] is None:
+                await db.execute(
+                    UPDATE_TYPE_EVENT_OUTCOME_SQL,
+                    row["id"],
+                    entry_price,
+                    row["ret_24h"],
+                    row["ret_72h"],
+                    row["max_drop_24h"],
+                    row["max_drop_72h"],
+                    row["new_high_72h"],
+                    bool(row["censored"]),
+                    None,
+                )
+            continue
+
+        scored = score_type_event_outcomes(
+            entry_price,
+            float(row["ref_high"]),
+            entry_bar,
+            paths_by_symbol.get(row["symbol"], ()),
+            now,
+        )
+        await db.execute(
+            UPDATE_TYPE_EVENT_OUTCOME_SQL,
+            row["id"],
+            entry_price,
+            scored["ret_24h"],
+            scored["ret_72h"],
+            scored["max_drop_24h"],
+            scored["max_drop_72h"],
+            scored["new_high_72h"],
+            scored["censored"],
+            scored["filled_at"],
+        )
+
+
 def scan_slot(now):
     """Minute-of-hour slot forcing at least one scan per live-insert subwindow."""
     minute = now.astimezone(timezone.utc).minute
@@ -1154,7 +1764,7 @@ async def run(db, now, *, state=None):
     """Run inside the scheduler's advisory-locked transaction."""
     await db.execute(STATEMENT_TIMEOUT_SQL)
     latest_pub = latest_published_hour(now)
-    await _scan_squeeze(db, now, latest_pub)
+    await _scan_squeeze(db, now, latest_pub, state=state)
     should_scan = True
     scan_key = None
     if state is not None:
@@ -1168,3 +1778,4 @@ async def run(db, now, *, state=None):
             state["scan_key"] = scan_key
     await _fill_pending(db, now)
     await _score_matured(db, now)
+    await _fill_cycle_type_outcomes(db, now)
