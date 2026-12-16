@@ -1,0 +1,43 @@
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests/test_pick_slots.py:3:1
+   |
+ 1 |   """Tests for 8 live pick slots, Jev chooser, demo-bot Jev path, and Jev key store."""
+ 2 |
+ 3 | / import asyncio
+ 4 | | import json
+ 5 | | from contextlib import asynccontextmanager
+ 6 | | from datetime import datetime, timedelta, timezone
+ 7 | | from decimal import Decimal
+ 8 | | from pathlib import Path
+ 9 | | from types import SimpleNamespace
+10 | |
+11 | | import httpx
+12 | | import pytest
+13 | | from fastapi import FastAPI
+14 | | from fastapi.testclient import TestClient
+15 | | from pydantic import SecretStr
+16 | |
+17 | | from backend.api.auth import current_user
+18 | | from backend.api.routes import jev_settings
+19 | | from backend.config.ai_key_store import AIConfig, KeyStore
+20 | | from backend.config.jev_key_store import JevConfig, JevKeyStore, mask_jev_key
+21 | | from backend.opportunities import chooser as ch
+22 | | from backend.opportunities import slots as sl
+23 | | from backend.trading import executor as ex
+   | |__________________________________________^
+24 |
+25 |   ROOT = Path(__file__).resolve().parents[1]
+   |
+help: Organize imports
+   |
+12 | import pytest
+13 + from backend.config.ai_key_store import AIConfig, KeyStore
+14 | from fastapi import FastAPI
+--------------------------------------------------------------------------------
+19 | from backend.api.routes import jev_settings
+   - from backend.config.ai_key_store import AIConfig, KeyStore
+20 | from backend.config.jev_key_store import JevConfig, JevKeyStore, mask_jev_key
+   |
+
+Found 1 error.
+[*] 1 fixable with `--fix`.
