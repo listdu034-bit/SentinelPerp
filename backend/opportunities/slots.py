@@ -17,7 +17,11 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from backend.opportunities.exit_signals import ENTRY_BAN_WINDOW
+from backend.opportunities.exit_signals import (
+    ENTRY_BAN_WINDOW,
+    FORCE_CUSTOM_PLAN_SQL,
+    SLOT_MINUTE_FRESHNESS,
+)
 from backend.opportunities.picks import (
     ENTRY_MISSING_GRACE,
     ENTRY_PRICES_SQL,
@@ -27,7 +31,6 @@ from backend.opportunities.picks import (
     H24,
     H48,
     MINUTE,
-    MINUTE_FRESHNESS,
     R1_LONG_ELIGIBLE_REDIS_KEY,
     Direction,
     _compute_alt_baselines_db,
@@ -303,7 +306,7 @@ def check_hard_bans(
     if (
         stamp is None
         or stamp > now
-        or (now - stamp) > MINUTE_FRESHNESS
+        or (now - stamp) > SLOT_MINUTE_FRESHNESS
         or not positive(price)
     ):
         return "stale_data"
@@ -647,6 +650,7 @@ def slot_to_item(
 async def fill_slot_outcomes(db, now: datetime, limit: int = MAX_FILL_PER_TICK) -> int:
     """Fill pick_slot_events outcomes from FINAL 1m bars (LIMIT 5 per tick)."""
     await db.execute(FILL_TIMEOUT_SQL)
+    await db.execute(FORCE_CUSTOM_PLAN_SQL)
     rows = await db.fetch(UNFILLED_SLOT_EVENTS_SQL, now, limit)
     if not rows:
         return 0
@@ -809,6 +813,7 @@ async def run_slots_db_tick(
 ) -> dict:
     """Run one DB tick under the pick_slots lock: update 8 long slots & outcomes."""
     await db.execute(SCAN_TIMEOUT_SQL)
+    await db.execute(FORCE_CUSTOM_PLAN_SQL)
     mem = state if state is not None else {}
     pending_streaks: dict[tuple[str, Direction], int] = mem.setdefault(
         "pending_streaks", {}
@@ -835,13 +840,13 @@ async def run_slots_db_tick(
     for row in await db.fetch(RECENT_TOP_WATCH_SQL, now - ENTRY_BAN_WINDOW, now):
         active_exits[row["symbol"]] = "top_watch"
 
-    minute_rows = await db.fetch(MINUTE_LIVE_SQL, now - MINUTE_FRESHNESS, now)
+    minute_rows = await db.fetch(MINUTE_LIVE_SQL, now - SLOT_MINUTE_FRESHNESS, now)
     minutes = {r["symbol"]: dict(r) for r in minute_rows}
 
     vol_rows = await db.fetch(VOL_24H_SQL, now - timedelta(hours=25), now)
     vol_24h_map = {r["symbol"]: float(r["vol_24h"]) for r in vol_rows}
 
-    warn_rows = await db.fetch(FRESH_WARNINGS_SQL, now - MINUTE_FRESHNESS)
+    warn_rows = await db.fetch(FRESH_WARNINGS_SQL, now - SLOT_MINUTE_FRESHNESS)
     warnings = {r["symbol"]: r["state"] for r in warn_rows}
 
     active_rows = await db.fetch(ACTIVE_SLOT_EVENTS_SQL)

@@ -27,8 +27,8 @@ from backend.opportunities.slots import (
     ACTIVE_SLOT_EVENTS_SQL,
     MATURED_SLOT_COUNT_SQL,
     MAX_SLOTS,
-    MINUTE_FRESHNESS,
     PICK_SLOTS_REDIS_KEY,
+    SLOT_MINUTE_FRESHNESS,
     ActiveSlot,
     SlotItem,
     _parse_json,
@@ -136,7 +136,9 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
         if active_rows:
             syms = sorted({r["symbol"] for r in active_rows})
             for pr in await db.fetch(
-                SLOTS_LIVE_PRICES_SQL, syms, now - MINUTE_FRESHNESS - timedelta(hours=1)
+                SLOTS_LIVE_PRICES_SQL,
+                syms,
+                now - SLOT_MINUTE_FRESHNESS - timedelta(hours=1),
             ):
                 prices[pr["symbol"]] = float(pr["price"])
         for row in active_rows:
