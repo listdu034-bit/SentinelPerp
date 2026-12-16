@@ -1,35 +1,15 @@
 import axios from "axios";
-import { authHttp } from "./auth";
 import {translateBackendError} from './errorMessages';
 import { authenticated } from "./session";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import type {
   CandleResponse,
-  CoinPick,
   Interval,
   Page,
-  PickAiStatus,
-  PickDirection,
-  PickFirstTouch,
-  PickHistoryDays,
-  PicksCurrentResponse,
-  PicksHistoryResponse,
-  PicksSummary,
   QualityLogResponse,
   QualitySummary,
   SystemStatusResponse,
 } from "./types";
-
-export type {
-  CoinPick,
-  PickAiStatus,
-  PickDirection,
-  PickFirstTouch,
-  PickHistoryDays,
-  PicksCurrentResponse,
-  PicksHistoryResponse,
-  PicksSummary,
-};
 export const http = authenticated(
   axios.create({
     baseURL: import.meta.env.VITE_API_BASE_URL || "/api/v1",
@@ -112,28 +92,3 @@ export const useQualityOverview = () => useQuery({
   queryFn: ({signal}) => get<import('./signal/quality').QualityOverview>('/quality/overview',signal),
   refetchInterval: 30000,
 });
-
-export const usePicksCurrent = () =>
-  useQuery({
-    queryKey: ["picks", "current"],
-    queryFn: async ({ signal }) =>
-      (await authHttp.get<PicksCurrentResponse>("/api/picks/current", { signal })).data,
-    refetchInterval: 30_000,
-    refetchIntervalInBackground: false,
-    retry: false,
-  });
-
-export const usePicksHistory = (days: PickHistoryDays) =>
-  useQuery({
-    queryKey: ["picks", "history", days],
-    queryFn: async ({ signal }) =>
-      (
-        await authHttp.get<PicksHistoryResponse>("/api/picks/history", {
-          signal,
-          params: { days },
-        })
-      ).data,
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
-    retry: false,
-  });

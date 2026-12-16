@@ -1,11 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  usePicksHistory,
-  type CoinPick,
-  type PickHistoryDays,
-  type PicksSummary,
-} from '../api';
+import type { CoinPick, PickHistoryDays, PicksSummary } from '../types';
 import { coin, price, signedPercent } from './deskData';
 import {
   EMPTY_SUMMARY,
@@ -16,6 +11,7 @@ import {
   hitRatePercent,
   pickAiText,
   retTone,
+  usePicksHistory,
 } from './picksData';
 import './desk.css';
 import './picks.css';

@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PicksCurrentResponse } from '../api';
+import type { PicksCurrentResponse } from '../types';
 import { authHttp } from '../auth';
 import Desk from './Desk';
 import type { ChartData, DeskData, LiveCoinData } from './deskData';
