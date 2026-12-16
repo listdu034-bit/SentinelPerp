@@ -1,11 +1,13 @@
 """Read active squeeze danger tags and last 60 days of rocket fade paper signals."""
 
+import json
 from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
 
 SqueezeKind = Literal["pump", "fall"]
+SqueezeType = Literal["s1_slow", "s2_rocket", "s3_retail_long"]
 RocketStatus = Literal["pending", "filled", "no_fill", "scored", "censored"]
 ExitReason = Literal["sl", "time"]
 
@@ -15,6 +17,8 @@ class ActiveSqueeze(BaseModel):
     symbol: str
     cycle_id: int
     kind: SqueezeKind = "pump"
+    squeeze_type: SqueezeType | None = None
+    metrics: dict | None = None
     on_at: datetime
     funding_bps: float
     retail_ls: float | None
@@ -95,9 +99,18 @@ def _tally(signals):
     )
 
 
+def _parse_metrics(raw) -> dict | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    return dict(raw)
+
+
 async def read_active_squeeze(db) -> list[ActiveSqueeze]:
     squeeze_rows = await db.fetch(
-        """SELECT id, symbol, cycle_id, kind, on_at,
+        """SELECT id, symbol, cycle_id, kind, squeeze_type, metrics, on_at,
                   funding_bps_last AS funding_bps,
                   retail_ls_last AS retail_ls,
                   basis_bps_last AS basis_bps
@@ -105,7 +118,12 @@ async def read_active_squeeze(db) -> list[ActiveSqueeze]:
            WHERE off_at IS NULL
            ORDER BY (kind = 'pump') DESC, funding_bps_last ASC, on_at DESC, id DESC"""
     )
-    return [ActiveSqueeze.model_validate(dict(row)) for row in squeeze_rows]
+    items = []
+    for row in squeeze_rows:
+        data = dict(row)
+        data["metrics"] = _parse_metrics(data.get("metrics"))
+        items.append(ActiveSqueeze.model_validate(data))
+    return items
 
 
 async def read_rockets(db, now) -> tuple[list[RocketSignal], RocketTally, RocketTally]:
