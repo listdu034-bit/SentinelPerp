@@ -32,6 +32,7 @@
 
 | 规则名 | 模块 | 因果定义（仅用 `<= now` 数据） | 状态 | 决策文档 |
 | --- | --- | --- | --- | --- |
+| 前瞻纸面做空 `T4+E1a` (主) / `T2+E1a,E1b` (对照) | `backend/opportunities/cycle_watch.py` | 基于部署后新增 `cycle_type_events`（历史行标 `pre_deploy` 排除）：复用 `entry_bar_time = floor_minute(first_at) + 1m` 最终收盘价（若 `entry >= ref_high` 跳过记 `skipped_entry_ge_high`）；**E1a** 在 1m 最终行上按 `stop = min(ref_high, entry × 1.20)`（触及分钟高点按止损价成交）或 `48h` 最终收盘平仓，无 TP，扣 `0.30%` 费用并按 `00/08/16 UTC` 计 `sum_short_funding` 资金费（做空收正费率），覆盖率 `< 95%` 删失；同期山寨对照取 `feature_hourly` `+20% SL / 48h`；`T2` 另在小时栏位记录 **E1b** 逼空反抽离场对照列；满 `floor_hour(entry_bar_time) + 49h 15m` 结算（`LIMIT 2`/tick），复查 **2027-01-25**（`n < 30` 标 `样本不足`），仅展示于 `/picks`「纸面做空观察」卡片，绝不进 8 做多槽位也不下单 | forward paper | decisions/27 |
 | 火箭回落 `rocket_fade` | `backend/opportunities/cycle_watch.py` | 仅基于已发布小时（`hour <= latest_pub`）：主锚点停顿 3h、`running_high >= 1.3 × base30`、`hours_up <= 3h` 或 `rise >= 50%`；资金费 `< -5 bps` 记 `blocked = true`；跟踪 72h/20%SL 与 48h 做空收益及随机对照 | paper short | decisions/06, 07, 25 |
 | 选币做空日志 `r1` (short) | `backend/opportunities/picks.py` | `past_top` + 周期或 7d 内高点 + 资金费 `> -5 bps` + 无活跃逼空 + 非别碰；仅记录在 `/picks` 归档，不进 8 做多槽位 | paper short | decisions/16, 22, 25 |
 | 逼空·火箭 `s2_rocket` | `backend/opportunities/cycle_watch.py` | 开放上涨周期近高点，`hours_up <= 6h` + `rise >= +30%` + `short_liq > long_liq` + 币本位 `oi_chg < +15%` + 挤压确认 + 有限资金费；仅标注分型（空头侧由 `rocket_fade` 纸面跟踪） | live label | decisions/21, 22, 24 |

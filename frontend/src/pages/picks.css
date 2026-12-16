@@ -166,6 +166,80 @@
   color: var(--dn-secondary);
 }
 
+/* Forward paper short observation card */
+.pk-paper-short {
+  gap: 10px;
+}
+.pk-ps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.pk-ps-item {
+  border: 1px solid var(--dn-inner);
+  border-radius: 5px;
+  background: rgba(4, 6, 10, .55);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pk-ps-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pk-ps-title {
+  font: 600 12px/1.3 var(--dn-mono);
+  color: var(--dn-strong);
+  overflow-wrap: anywhere;
+}
+.pk-ps-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 176, 32, .45);
+  background: rgba(255, 176, 32, .1);
+  color: var(--dn-amber);
+  font: 500 10.5px/1.3 var(--dn-mono);
+  white-space: nowrap;
+}
+.pk-ps-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+  font: 400 12px/1.3 var(--dn-mono);
+}
+.pk-ps-metrics > div {
+  padding: 5px 7px;
+  border: 1px solid var(--dn-inner);
+  border-radius: 4px;
+  background: var(--dn-panel);
+  min-width: 0;
+}
+.pk-ps-metrics dt {
+  font-size: 10.5px;
+  color: var(--dn-muted);
+}
+.pk-ps-metrics dd {
+  margin-top: 2px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--dn-strong);
+  font-variant-numeric: tabular-nums;
+}
+.pk-ps-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font: 400 11px/1.3 var(--dn-mono);
+  color: var(--dn-muted);
+}
+
 /* History table */
 .pk-table-wrap {
   width: 100%;
@@ -335,7 +409,8 @@
   .pk-body {
     padding: 12px 14px 20px;
   }
-  .pk-summary-grid {
+  .pk-summary-grid,
+  .pk-ps-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .pk-day-btn {

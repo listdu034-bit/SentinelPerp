@@ -15,6 +15,10 @@ from backend.opportunities.chooser import (
     _parse_pick_list,
     read_jev_scoreboard,
 )
+from backend.opportunities.cycle_watch_read import (
+    PaperShortSummary,
+    read_paper_short_summary,
+)
 from backend.opportunities.picks import (
     CurrentPicksResponse,
     HistoryPicksResponse,
@@ -40,6 +44,8 @@ CURRENT_CACHE_PREFIX = "api:picks:current:v4"
 CURRENT_CACHE_TTL = 30
 SLOTS_CACHE_KEY = "api:picks:slots:v1"
 SLOTS_CACHE_TTL = 10
+PAPER_SHORT_CACHE_KEY = "api:picks:paper_short:v1"
+PAPER_SHORT_CACHE_TTL = 60
 
 SLOTS_LIVE_PRICES_SQL = """
 SELECT DISTINCT ON (symbol) symbol, price_close AS price
@@ -85,6 +91,22 @@ async def current_picks(
 async def history_picks(days: str = "7", track: Track = "r1", db=Depends(get_db)):
     window = parse_days(days)
     return await read_history_picks(db, datetime.now(timezone.utc), window, track)
+
+
+@router.get("/paper-short", response_model=PaperShortSummary)
+async def paper_short_summary(db=Depends(get_db), redis=Depends(get_redis)):
+    if redis is not None:
+        cached = await redis.get(PAPER_SHORT_CACHE_KEY)
+        if cached:
+            return PaperShortSummary.model_validate_json(cached)
+    result = await read_paper_short_summary(db)
+    if redis is not None:
+        await redis.set(
+            PAPER_SHORT_CACHE_KEY,
+            result.model_dump_json(),
+            ex=PAPER_SHORT_CACHE_TTL,
+        )
+    return result
 
 
 @router.get("/slots", response_model=PickSlotsResponse)
