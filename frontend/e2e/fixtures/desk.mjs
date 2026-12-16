@@ -842,6 +842,52 @@ export function picksHistoryFixture(days = 14, track = 'r1') {
   };
 }
 
+export const paperShortSummaryFixture = {
+  review_date: '2027-01-25',
+  min_n: 30,
+  groups: [
+    {
+      key: 't4',
+      label: 'T4 多头拥挤 (主)',
+      n: 6,
+      win_rate: 4 / 6,
+      mean_net: 0.038,
+      mean_excess: 0.041,
+      censored: 0,
+      skipped: 0,
+      pending: 2,
+      sample_insufficient: true,
+      badge: '样本不足',
+    },
+    {
+      key: 't2_e1a',
+      label: 'T2 空头拥挤 (对照 · E1a)',
+      n: 4,
+      win_rate: 0.5,
+      mean_net: 0.015,
+      mean_excess: 0.011,
+      censored: 1,
+      skipped: 0,
+      pending: 1,
+      sample_insufficient: true,
+      badge: '样本不足',
+    },
+    {
+      key: 't2_e1b',
+      label: 'T2 空头拥挤 (对照 · E1b)',
+      n: 4,
+      win_rate: 0.5,
+      mean_net: 0.021,
+      mean_excess: 0.017,
+      censored: 1,
+      skipped: 0,
+      pending: 1,
+      sample_insufficient: true,
+      badge: '样本不足',
+    },
+  ],
+};
+
 export const pickSlotsFixture = {
   generated_at: deskTime,
   updated_at: stamp(-35_000),
