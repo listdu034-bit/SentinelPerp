@@ -87,6 +87,7 @@ SELECT DISTINCT ON (symbol) symbol, time,
     CASE WHEN account_ls_status = 'VALID' THEN account_ls_ratio END AS ls
 FROM market_features_1m
 WHERE symbol = ANY($1::text[]) AND time >= $2 AND time <= $3
+  AND price_close > 0 AND price_close < 'Infinity'
 ORDER BY symbol, time DESC
 """
 

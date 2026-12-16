@@ -121,6 +121,7 @@ SELECT DISTINCT ON (symbol) symbol, time, price_close AS price,
     CASE WHEN oi_status = 'VALID' THEN oi_usd END AS oi
 FROM market_features_1m
 WHERE time >= $1 AND time <= $2
+  AND price_close > 0 AND price_close < 'Infinity'
 ORDER BY symbol, time DESC
 """
 

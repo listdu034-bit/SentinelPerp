@@ -455,7 +455,9 @@ LIMIT 5
 JEV_LIVE_PRICES_SQL = """
 SELECT DISTINCT ON (symbol) symbol, price_close AS price
 FROM market_features_1m
-WHERE symbol = ANY($1::text[]) AND time >= $2 AND price_close > 0
+WHERE symbol = ANY($1::text[])
+  AND time >= $2
+  AND price_close > 0 AND price_close < 'Infinity'
 ORDER BY symbol, time DESC
 """
 

@@ -117,6 +117,7 @@ SELECT DISTINCT ON (symbol) symbol, time, price_close AS price,
     CASE WHEN oi_status = 'VALID' THEN oi_usd END AS oi
 FROM market_features_1m
 WHERE time >= $1 AND time <= $2
+  AND price_close > 0 AND price_close < 'Infinity'
 ORDER BY symbol, time DESC
 """
 
@@ -160,7 +161,9 @@ RETURNING id
 
 CLOSE_SLOT_EVENT_SQL = """
 UPDATE pick_slot_events
-SET exited_at = $2, exit_reason = $3
+SET exited_at = $2,
+    exit_reason = $3,
+    snapshot = coalesce(snapshot, '{}'::jsonb) || $4::jsonb
 WHERE id = $1 AND exited_at IS NULL
 """
 
@@ -526,6 +529,7 @@ def apply_hysteresis(
             now=now,
         )
         if ban is not None:
+            slot.snapshot = {**slot.snapshot, "exit_detail": ban}
             exited.append((slot, "banned"))
             continue
 
@@ -533,9 +537,11 @@ def apply_hysteresis(
         dwell = now - slot.entered_at
         if rank is None:
             if dwell >= MIN_DWELL:
+                slot.snapshot = {**slot.snapshot, "exit_detail": "ineligible"}
                 exited.append((slot, "ineligible"))
                 continue
         elif rank > EVICT_RANK_THRESHOLD and dwell >= MIN_DWELL:
+            slot.snapshot = {**slot.snapshot, "exit_detail": f"rank_{rank}"}
             exited.append((slot, "rank_drop"))
             continue
 
@@ -884,8 +890,22 @@ async def run_slots_db_tick(
     mem["pending_streaks"] = next_streaks
 
     for slot, reason in exited:
+        detail = slot.snapshot.get("exit_detail") or reason
+        log.info(
+            "pick_slot_exit symbol=%s slot=%d reason=%s detail=%s",
+            slot.symbol,
+            slot.slot_index,
+            reason,
+            detail,
+        )
         if slot.event_id is not None:
-            await db.execute(CLOSE_SLOT_EVENT_SQL, slot.event_id, now, reason)
+            await db.execute(
+                CLOSE_SLOT_EVENT_SQL,
+                slot.event_id,
+                now,
+                reason,
+                json.dumps({"exit_detail": detail}),
+            )
 
     entry_bar_time = floor_minute(now) + MINUTE
     for slot in entered:
