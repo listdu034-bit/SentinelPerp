@@ -25,11 +25,12 @@ HOURLY_PUBLISH_DELAY = HOUR + 13 * MINUTE
 # - 'pump' (pre-registered): near high (<= 3h since running-high hour OR
 #   price >= 0.85 * running_high), avg funding over [start_at, high_hour] < -5 bps.
 # - 'fall' (descriptive, not pre-registered): past high, avg funding over
-#   (high_hour, latest_pub] with >= 1 closed hour < -5 bps.
+#   (high_hour, floor_hour(now)] with >= 30 VALID funding minutes < -5 bps.
 SQUEEZE_RULE_VERSION = "v2"
 SQUEEZE_FUNDING_BPS_THRESHOLD = -5.0
 SQUEEZE_NEAR_HIGH_HOURS = 3
 SQUEEZE_NEAR_HIGH_FRACTION = 0.85
+SQUEEZE_FALL_MIN_FUNDING_MINUTES = 30
 
 # B. rocket_fade (paper short signal)
 ROCKET_CANDIDATE_LOOKBACK = 8 * DAY
@@ -95,6 +96,34 @@ SELECT symbol, hour, high, close, oi_usd, funding_avg, funding_minutes,
 FROM feature_hourly
 WHERE symbol = ANY($1::text[]) AND hour >= $2 AND hour <= $3
 ORDER BY symbol, hour
+"""
+
+SQUEEZE_MINUTE_BARS_SQL = """
+SELECT symbol,
+       date_trunc('hour', time, 'UTC') AS hour,
+       max(coalesce(price_high, price_close)) FILTER (
+           WHERE coalesce(price_high, price_close) > 0
+             AND coalesce(price_high, price_close) < 'Infinity'
+       ) AS high,
+       (array_agg(price_close ORDER BY time DESC) FILTER (
+           WHERE price_close > 0 AND price_close < 'Infinity'
+       ))[1] AS close,
+       avg(funding_rate) FILTER (
+           WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL
+       ) AS funding_avg,
+       (count(*) FILTER (
+           WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL
+       ))::integer AS funding_minutes,
+       (array_agg(account_ls_ratio ORDER BY time DESC) FILTER (
+           WHERE account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL
+       ))[1] AS account_ls_last,
+       avg(basis_mark_index_bps) FILTER (
+           WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
+       ) AS basis_avg
+FROM market_features_1m
+WHERE symbol = ANY($1::text[]) AND time >= $2 AND time <= $3
+GROUP BY symbol, 2
+ORDER BY symbol, 2
 """
 
 ACTIVE_SQUEEZE_SQL = """
@@ -279,10 +308,11 @@ def is_squeeze_danger(funding_bps):
     return finite(funding_bps) and float(funding_bps) < SQUEEZE_FUNDING_BPS_THRESHOLD
 
 
-def evaluate_squeeze_phase(hourly_bars, start_at, latest_pub):
+def evaluate_squeeze_phase(hourly_bars, start_at, latest_pub, *, now=None):
     """Evaluate mutually exclusive 'pump' vs 'fall' squeeze state (rule v2)."""
+    ref_hour = floor_hour(now) if now is not None else latest_pub
     window = sorted(
-        (bar for bar in hourly_bars if start_at <= bar["hour"] <= latest_pub),
+        (bar for bar in hourly_bars if start_at <= bar["hour"] <= ref_hour),
         key=lambda row: row["hour"],
     )
     running_high = None
@@ -298,13 +328,14 @@ def evaluate_squeeze_phase(hourly_bars, start_at, latest_pub):
             "active_kind": None,
             "pump_funding_bps": None,
             "fall_funding_bps": None,
+            "fall_funding_minutes": 0,
             "retail_ls": None,
             "basis_bps": None,
             "high_hour": None,
             "running_high": None,
         }
     cur_price = latest_finite(window, "close")
-    near_by_time = (latest_pub - high_hour) <= SQUEEZE_NEAR_HIGH_HOURS * HOUR
+    near_by_time = (ref_hour - high_hour) <= SQUEEZE_NEAR_HIGH_HOURS * HOUR
     near_by_price = (
         positive(cur_price)
         and float(cur_price) >= SQUEEZE_NEAR_HIGH_FRACTION * running_high
@@ -314,12 +345,23 @@ def evaluate_squeeze_phase(hourly_bars, start_at, latest_pub):
     fall_bars = [bar for bar in window if bar["hour"] > high_hour]
     pump_funding_bps = weighted_funding_bps(pump_bars)
     fall_funding_bps = weighted_funding_bps(fall_bars) if fall_bars else None
+    fall_funding_minutes = sum(
+        int(bar["funding_minutes"])
+        for bar in fall_bars
+        if finite(bar.get("funding_avg"))
+        and finite(bar.get("funding_minutes"))
+        and bar["funding_minutes"] > 0
+    )
     metric_bars = pump_bars if near_high else (fall_bars or window)
     retail_ls = latest_finite(metric_bars, "account_ls_last")
     basis_bps = latest_finite(metric_bars, "basis_avg")
     if near_high:
         active_kind = "pump" if is_squeeze_danger(pump_funding_bps) else None
-    elif fall_bars and is_squeeze_danger(fall_funding_bps):
+    elif (
+        fall_bars
+        and fall_funding_minutes >= SQUEEZE_FALL_MIN_FUNDING_MINUTES
+        and is_squeeze_danger(fall_funding_bps)
+    ):
         active_kind = "fall"
     else:
         active_kind = None
@@ -328,6 +370,7 @@ def evaluate_squeeze_phase(hourly_bars, start_at, latest_pub):
         "active_kind": active_kind,
         "pump_funding_bps": pump_funding_bps,
         "fall_funding_bps": fall_funding_bps,
+        "fall_funding_minutes": fall_funding_minutes,
         "retail_ls": retail_ls,
         "basis_bps": basis_bps,
         "high_hour": high_hour,
@@ -668,12 +711,10 @@ def score_peers(peers, fill_bar_time, rows_by_symbol):
     return mean_x1, mean_x2, forced_count
 
 
-async def _scan_hourly(db, now, latest_pub):
+async def _scan_squeeze(db, now, latest_pub):
+    """Evaluate active pump/fall squeezes every minute with live minute overlay."""
     excluded = list(EXCLUDED_SYMBOLS)
     open_cycles = await db.fetch(OPEN_CYCLES_SQL, excluded)
-    candidates = await db.fetch(
-        ROCKET_CANDIDATES_SQL, excluded, now - ROCKET_CANDIDATE_LOOKBACK
-    )
     active_rows = await db.fetch(ACTIVE_SQUEEZE_SQL)
     active_by_key = {(row["cycle_id"], row["kind"]): row for row in active_rows}
     open_ids = {row["id"] for row in open_cycles}
@@ -682,20 +723,28 @@ async def _scan_hourly(db, now, latest_pub):
         if cycle_id not in open_ids:
             await db.execute(CLOSE_SQUEEZE_SQL, active["id"], now, None, None, None)
 
-    all_cycles = [*open_cycles, *candidates]
-    if not all_cycles:
+    if not open_cycles:
         return
 
-    symbols = sorted({row["symbol"] for row in all_cycles})
-    min_start = min(row["start_at"] for row in all_cycles)
+    symbols = sorted({row["symbol"] for row in open_cycles})
+    min_start = min(row["start_at"] for row in open_cycles)
     bars_by_symbol = defaultdict(list)
     if min_start <= latest_pub:
         for row in await db.fetch(HOURLY_BARS_SQL, symbols, min_start, latest_pub):
             bars_by_symbol[row["symbol"]].append(row)
 
+    # Strict partition: minute overlay covers ONLY unpublished hours >= latest_pub + 1h.
+    overlay_start = max(min_start, latest_pub + HOUR)
+    if overlay_start <= now:
+        for row in await db.fetch(SQUEEZE_MINUTE_BARS_SQL, symbols, overlay_start, now):
+            bars_by_symbol[row["symbol"]].append(row)
+
     for cycle in open_cycles:
         result = evaluate_squeeze_phase(
-            bars_by_symbol.get(cycle["symbol"], ()), cycle["start_at"], latest_pub
+            bars_by_symbol.get(cycle["symbol"], ()),
+            cycle["start_at"],
+            latest_pub,
+            now=now,
         )
         active_kind = result["active_kind"]
         retail_ls = result["retail_ls"]
@@ -737,6 +786,23 @@ async def _scan_hourly(db, now, latest_pub):
                     retail_ls,
                     basis_bps,
                 )
+
+
+async def _scan_hourly(db, now, latest_pub):
+    """Evaluate pre-registered rocket_fade strictly on published hourly bars only."""
+    excluded = list(EXCLUDED_SYMBOLS)
+    candidates = await db.fetch(
+        ROCKET_CANDIDATES_SQL, excluded, now - ROCKET_CANDIDATE_LOOKBACK
+    )
+    if not candidates:
+        return
+
+    symbols = sorted({row["symbol"] for row in candidates})
+    min_start = min(row["start_at"] for row in candidates)
+    bars_by_symbol = defaultdict(list)
+    if min_start <= latest_pub:
+        for row in await db.fetch(HOURLY_BARS_SQL, symbols, min_start, latest_pub):
+            bars_by_symbol[row["symbol"]].append(row)
 
     max_close = latest_pub + HOUR
     for cycle in candidates:
@@ -869,6 +935,7 @@ async def run(db, now, *, state=None):
     """Run inside the scheduler's advisory-locked transaction."""
     await db.execute(STATEMENT_TIMEOUT_SQL)
     latest_pub = latest_published_hour(now)
+    await _scan_squeeze(db, now, latest_pub)
     should_scan = True
     scan_key = None
     if state is not None:

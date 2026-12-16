@@ -106,10 +106,14 @@ def phase_row(record):
     return PhaseRow(**values)
 
 
-async def latest_phases(db, now):
+async def latest_phase_rows(db, now):
     end = floor_hour(now)
     records = await db.fetch(LATEST_SQL, end - timedelta(hours=48), end, timeout=4)
-    rows = [phase_row(row) for row in records]
+    return [phase_row(row) for row in records]
+
+
+async def latest_phases(db, now):
+    rows = await latest_phase_rows(db, now)
     await attach_live(db, rows, now)
     return rows
 

@@ -100,6 +100,9 @@ export interface PaperResults {
 
 export interface DeskData {
   header: DeskHeaderData;
+  generated_at?: string | null;
+  market_minute_at?: string | null;
+  slow_cached_at?: string | null;
   default_symbol: string | null;
   stars: StarCoin[];
   extra_coins?: Record<string, StarCoin>;
@@ -108,6 +111,55 @@ export interface DeskData {
   heat_end: string;
   heat: HeatRow[];
   paper: PaperResults;
+}
+
+export interface LiveCoinData {
+  symbol: string;
+  as_of: string;
+  price: number | null;
+  price_at: string | null;
+  price_age_seconds: number | null;
+  price_source: 'trade' | 'minute' | null;
+  funding: number | null;
+  funding_at: string | null;
+  funding_age_seconds: number | null;
+  ls: number | null;
+  ls_at: string | null;
+  ls_age_seconds: number | null;
+  tp: number | null;
+  tp_at: string | null;
+  tp_age_seconds: number | null;
+}
+
+export const AVOID_EXCLUDED_SYMBOLS = new Set(['BTC-USDT-SWAP', 'ETH-USDT-SWAP']);
+export const AVOID_MAX_FUNDING_RATE = -0.0010;
+export const AVOID_MIN_RETAIL_LS = 1.2;
+
+export function evaluateHintAvoid(
+  symbol: string,
+  isPastTop: boolean,
+  funding: number | null,
+  ls: number | null,
+): boolean {
+  if (AVOID_EXCLUDED_SYMBOLS.has(symbol) || !isPastTop) return false;
+  if (funding == null || ls == null) return false;
+  return funding <= AVOID_MAX_FUNDING_RATE && ls >= AVOID_MIN_RETAIL_LS;
+}
+
+export function mergeLiveCoin(
+  selected: StarCoin | undefined,
+  live: LiveCoinData | undefined,
+): StarCoin | undefined {
+  if (!selected || !live || live.symbol !== selected.symbol) return selected;
+  const price = live.price ?? selected.price;
+  const funding = live.funding ?? selected.funding;
+  const ls = live.ls ?? selected.ls;
+  const tp = live.tp ?? selected.tp;
+  const hasLiveHintInputs = live.funding != null || live.ls != null;
+  const hint_avoid = hasLiveHintInputs
+    ? evaluateHintAvoid(selected.symbol, Boolean(selected.is_past_top && !selected.is_lit), funding, ls)
+    : selected.hint_avoid;
+  return { ...selected, price, funding, ls, tp, hint_avoid };
 }
 
 export const chartBars = ['1H', '4H', '1D'] as const;
@@ -274,6 +326,16 @@ export function lagTone(
   if (sec > 600) return 'dn-counter-red';
   if (sec > 300) return 'dn-counter-amber';
   return '';
+}
+
+export function formatAge(timestamp: string | null | undefined, nowMs: number): string | null {
+  if (!timestamp) return null;
+  const parsed = Date.parse(timestamp);
+  if (Number.isNaN(parsed)) return null;
+  const sec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (sec < 60) return `${sec} 秒前`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
+  return `${Math.floor(sec / 3600)} 小时前`;
 }
 
 export const number = (value: number | null, digits = 2) =>

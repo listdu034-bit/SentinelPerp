@@ -41,6 +41,7 @@ export function useDeskChart(symbol: string | undefined, bar: Bar) {
     )).data,
     enabled: Boolean(symbol),
     refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 }

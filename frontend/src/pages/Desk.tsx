@@ -5,9 +5,11 @@ import { livePhaseLabels } from '../signal/phase';
 import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
 import {
   beijing, beijingClock, botChipState, bpsPercent, buildTickerItems, coin, feedKindMeta,
-  feedTime, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars, multiple,
-  number, price, resolveCoin, signedPercent, starColorHex, starRings, starTags, utcClock,
-  type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type PaperResults, type StarCoin,
+  feedTime, formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
+  mergeLiveCoin, multiple, number, price, resolveCoin, signedPercent, starColorHex, starRings,
+  starTags, utcClock,
+  type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
+  type PaperResults, type StarCoin,
 } from './deskData';
 import './desk.css';
 
@@ -33,6 +35,7 @@ function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
   const bot = botChipState(header);
   const lagAt = lagSource(header);
   const lagClass = lagTone(lagAt, nowMs);
+  const marketAge = formatAge(data?.market_minute_at ?? data?.generated_at ?? lagAt, nowMs);
   return <header className="dn-header">
     <div className="dn-brand">
       <div className="dn-logo" aria-hidden="true">SP</div>
@@ -74,6 +77,7 @@ function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
         <div className="dn-utc">{utcClock(nowMs)}</div>
         <div className="dn-clock-sub">
           <span>北京 {beijingClock(nowMs)}</span>
+          {marketAge && <><span>·</span><span>全市场 {marketAge}</span></>}
           <span>·</span>
           <span className={`dn-bot-chip ${bot.active ? 'is-on' : ''}`}>{bot.label}</span>
         </div>
@@ -143,9 +147,12 @@ function SelectedSparkline({
 }
 
 function SelectedPanel({
-  selected, paper, bar, buckets, status,
+  selected, live, marketMinuteAt, nowMs, paper, bar, buckets, status,
 }: {
   selected?: StarCoin;
+  live?: LiveCoinData;
+  marketMinuteAt?: string | null;
+  nowMs: number;
   paper?: PaperResults;
   bar: Bar;
   buckets?: Bucket[];
@@ -172,6 +179,8 @@ function SelectedPanel({
   const avoidFallBps = selected?.fall_funding_bps
     ?? (squeezeKind === 'fall' ? selected?.squeeze_funding_bps ?? null : null);
   const redLightText = selected?.is_lit ? '亮' : selected?.is_past_top ? '已过顶' : '未亮';
+  const quoteAge = formatAge(live?.price_at ?? live?.as_of ?? marketMinuteAt, nowMs);
+  const lsAge = formatAge(live?.ls_at, nowMs);
 
   return <section className="dn-panel dn-selected" aria-label="选中">
     <div className="dn-panel-head">
@@ -193,6 +202,12 @@ function SelectedPanel({
         )}
         {' · '}持仓量（币）<span className="dn-cyan">{multiple(selected.oi_coins_multiple)}</span>
       </div>
+      {quoteAge && (
+        <div className="dn-fresh-bar">
+          <span>行情 {quoteAge}</span>
+          {lsAge && <><span>·</span><span>多空比 {lsAge}（5m 更新）</span></>}
+        </div>
+      )}
       {squeezeKind === 'pump' && selected.squeeze_funding_bps != null && (
         <div className="dn-squeeze-chip">
           <strong>逼空中 · 禁空</strong>
@@ -441,10 +456,11 @@ function FeedPanel({
 }
 
 function HeatPanel({
-  heat, mode, symbol, pick, status,
+  heat, mode, heatEnd, symbol, pick, status,
 }: {
   heat: HeatRow[];
   mode?: 'squeeze' | 'top_liq';
+  heatEnd?: string;
   symbol?: string;
   pick: (sym: string) => void;
   status?: string;
@@ -484,9 +500,9 @@ function HeatPanel({
         ))}
       </div>
       <div className="dn-heat-axis">
-        <span>−33m</span>
+        <span>−30m</span>
         <span>灰 = 无爆仓 · 越亮 = 爆仓额越大</span>
-        <span>−3m</span>
+        <span>{heatEnd ? beijing(heatEnd) : '最新 1m'}</span>
       </div>
     </>}
   </section>;
@@ -506,12 +522,26 @@ export default function Desk() {
   const { data, isError } = useQuery({
     queryKey: ['desk'],
     queryFn: async ({ signal }) => (await authHttp.get<DeskData>('/api/desk', { signal })).data,
-    refetchInterval: 60_000,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 
-  const selected = resolveCoin(data, selection);
-  const symbol = selected?.symbol;
+  const baseSelected = resolveCoin(data, selection);
+  const symbol = baseSelected?.symbol;
+  const liveQuery = useQuery({
+    queryKey: ['desk-live', symbol],
+    queryFn: async ({ signal }) => (await authHttp.get<LiveCoinData>(
+      `/api/desk/live/${encodeURIComponent(symbol ?? '')}`,
+      { signal },
+    )).data,
+    enabled: Boolean(symbol),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+  const activeLive = liveQuery.data?.symbol === symbol ? liveQuery.data : undefined;
+  const selected = mergeLiveCoin(baseSelected, activeLive);
   const chartQuery = useDeskChart(symbol, bar);
   const status = isError ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
 
@@ -520,11 +550,20 @@ export default function Desk() {
     <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div className="dn-grid">
-      <SelectedPanel selected={selected} paper={data?.paper} bar={bar} buckets={chartQuery.data?.buckets} status={status} />
+      <SelectedPanel
+        selected={selected}
+        live={activeLive}
+        marketMinuteAt={data?.market_minute_at ?? data?.generated_at}
+        nowMs={nowMs}
+        paper={data?.paper}
+        bar={bar}
+        buckets={chartQuery.data?.buckets}
+        status={status}
+      />
       <StarMapPanel data={data} symbol={symbol} pick={setSelection} status={status} />
       <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
-      <HeatPanel heat={data?.heat ?? []} mode={data?.heat_mode} symbol={symbol} pick={setSelection} status={status} />
+      <HeatPanel heat={data?.heat ?? []} mode={data?.heat_mode} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
       <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} />
     </div>
   </div>;

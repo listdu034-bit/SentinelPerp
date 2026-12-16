@@ -90,10 +90,10 @@ FROM errors;
 部署前应用 `scripts/migrate_cycle_watch.sql` 与 `scripts/migrate_cycle_watch_kind.sql`（对应回滚脚本 `scripts/rollback_cycle_watch.sql`、`scripts/rollback_cycle_watch_kind.sql`），维护两张表：
 
 1. **逼空中 · 禁空 / 空头拥挤 · 禁追空（`cycle_watch_squeeze`，rule v2，2026-12-15 起）**：
-   - 范围：当前仍为 `open`（`end_at IS NULL`）的上涨周期，按当前相对阶段互斥拆分为 `kind = 'pump'` 与 `kind = 'fall'`（唯一键 `(cycle_id, kind, on_at)`，每 `(cycle_id, kind)` 最多一条活跃记录）：
-   - **高点附近**（距运行高点小时 `<= 3h` 或最新已发布小时收盘价 `>= 0.85 × running_high`，运行高点取 `start_at` 以来已发布小时 `high`）：仅评估预登记的 `kind = 'pump'`（`[start_at, high_hour]` 按 `funding_minutes` 加权资金费均值 `< -5 bps` → 「逼空中 · 禁空」），并关闭同周期任何活跃 `fall` 记录。
-   - **过顶回落**（距高点 `> 3h` 且收盘价 `< 0.85 × running_high`）：关闭活跃 `pump` 记录，并评估描述性标签 `kind = 'fall'`（严格在 `(high_hour, latest_pub]` 且至少 1 根已收盘小时的加权资金费均值 `< -5 bps` → 「空头拥挤 · 禁追空」，未经过预登记回测，仅提示谨慎追空）。
-   - 同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。条件不满足或周期结束/放弃时写入 `off_at`。活跃标记在「见顶红灯」页与 `/desk` 交易台展示；`/movers` 仅对 `kind = 'pump'` 显示「逼空中·禁空」徽章。部署后首轮扫描按新规则重算当前活跃行，不回补历史。
+   - 范围：当前仍为 `open`（`end_at IS NULL`）的上涨周期，每分钟在已发布小时（`feature_hourly`，`hour <= latest_pub`）之上严格叠加未发布小时的分钟聚合（`market_features_1m`，`time >= latest_pub + 1h AND time <= now`，零重叠防重算），按当前相对阶段互斥拆分为 `kind = 'pump'` 与 `kind = 'fall'`（唯一键 `(cycle_id, kind, on_at)`，每 `(cycle_id, kind)` 最多一条活跃记录）：
+   - **高点附近**（`floor_hour(now) - high_hour <= 3h` 或最新收盘价 `>= 0.85 × running_high`，运行高点取 `start_at` 以来已发布小时及实时分钟聚合的 `high`）：仅评估预登记的 `kind = 'pump'`（`[start_at, high_hour]` 按有效 `funding_minutes` 加权资金费均值 `< -5 bps` → 「逼空中 · 禁空」），并关闭同周期任何活跃 `fall` 记录。
+   - **过顶回落**（`floor_hour(now) - high_hour > 3h` 且最新收盘价 `< 0.85 × running_high`）：关闭活跃 `pump` 记录，并评估描述性标签 `kind = 'fall'`（严格在 `(high_hour, floor_hour(now)]` 且高点后累计至少 30 个有效 `funding_minutes` 的加权资金费均值 `< -5 bps` → 「空头拥挤 · 禁追空」，未经过预登记回测，仅提示谨慎追空）。
+   - 同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。条件不满足或周期结束/放弃时写入 `off_at`。活跃标记在「见顶红灯」页与 `/desk` 交易台展示；`/movers` 仅对 `kind = 'pump'` 显示「逼空中·禁空」徽章。`rocket_fade` 完全隔离，仅使用已发布小时（`hour <= latest_pub`）。
 
 2. **火箭回落（纸面，`cycle_watch_rocket`）**：
    - 仅实时写入：候选为近 8 天内触发、尚无记录的上涨周期；主锚点 `T = h + 1h` 沿用连续 3 个已收盘小时未创新高且 `T >= trigger_at + 1h` 的定义。仅当 `T + 16m <= now <= T + 30m` 时写入，部署或停机遗漏的锚点不回补。

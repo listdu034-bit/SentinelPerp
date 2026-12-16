@@ -1,10 +1,11 @@
 """Read-only cold-neon desk snapshots and chart series using local market data."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from math import isfinite
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from backend.api.dependencies import Symbol, get_db, get_redis
@@ -12,13 +13,19 @@ from backend.api.pipeline import pipeline_status
 from backend.api.schemas import PipelineStatusResponse
 from backend.features.hourly import floor_hour
 from backend.opportunities.cycle_watch import latest_published_hour
-from backend.opportunities.cycle_watch_read import SqueezeKind, read_cycle_watch
+from backend.opportunities.cycle_watch_read import (
+    RocketSignal,
+    RocketTally,
+    SqueezeKind,
+    read_active_squeeze,
+    read_rockets,
+)
 from backend.opportunities.phase_live import LivePhase
-from backend.opportunities.phase_read import latest_phases
+from backend.opportunities.phase_read import PhaseRow, attach_live, latest_phase_rows
 from backend.opportunities.ranking import read_latest_up
 from backend.opportunities.top_warning_live import FRESHNESS as WARNING_FRESHNESS
 from backend.opportunities.top_warning_read import Lit, read_top_warnings
-from backend.opportunities.top_watch_read import read_top_watch
+from backend.opportunities.top_watch_read import TopWatch, read_top_watch
 
 router = APIRouter(prefix="/desk")
 Bar = Literal["1H", "4H", "1D"]
@@ -46,18 +53,24 @@ FeedKind = Literal[
 PhaseSegment = Literal["pre", "rise", "after_top"]
 
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
+LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
+DESK_CACHE_KEY = "api:desk:v10"
+DESK_CACHE_TTL = 10
+DESK_SLOW_CACHE_KEY = "api:desk:slow:v1"
+DESK_SLOW_CACHE_TTL = 60
+DESK_LIVE_CACHE_TTL = 2
 BOT_ENABLED_SQL = (
     "SELECT enabled FROM trade_bot_settings WHERE exchange='okx' AND env='demo'"
 )
 
 MINUTE_STATS_SQL = """
-SELECT DISTINCT ON (symbol) symbol, price_close AS price,
+SELECT DISTINCT ON (symbol) symbol, time, price_close AS price,
     CASE WHEN account_ls_status = 'VALID' THEN account_ls_ratio END AS ls,
     CASE WHEN top_position_ls_status = 'VALID' THEN top_position_ls_ratio END AS tp,
     CASE WHEN funding_status = 'VALID' THEN funding_rate END AS funding,
     CASE WHEN oi_status = 'VALID' THEN oi_usd END AS oi
 FROM market_features_1m
-WHERE time >= $1::timestamptz - interval '5 minutes' AND time <= $1 AND is_final
+WHERE time >= $1::timestamptz - interval '5 minutes' AND time <= $1
 ORDER BY symbol, time DESC
 """
 
@@ -166,7 +179,6 @@ SELECT time, symbol,
 FROM market_features_1m
 WHERE symbol = ANY($1::text[])
   AND time >= $2 AND time <= $3
-  AND is_final
   AND coalesce(short_liq_usd, 0) + coalesce(long_liq_usd, 0) >= 1000
 ORDER BY time DESC, (coalesce(short_liq_usd, 0) + coalesce(long_liq_usd, 0)) DESC
 LIMIT 30
@@ -178,7 +190,6 @@ SELECT symbol, time,
 FROM market_features_1m
 WHERE symbol = ANY($1::text[])
   AND time >= $2 AND time <= $3
-  AND is_final
 ORDER BY symbol, time
 """
 
@@ -187,7 +198,7 @@ WITH mins AS (
     SELECT symbol, time,
            coalesce(short_liq_usd, 0) + coalesce(long_liq_usd, 0) AS total_liq
     FROM market_features_1m
-    WHERE time >= $1 AND time <= $2 AND is_final
+    WHERE time >= $1 AND time <= $2
 ), top16 AS (
     SELECT symbol, sum(total_liq) AS total
     FROM mins
@@ -200,6 +211,50 @@ SELECT m.symbol, m.time, m.total_liq, t.total
 FROM mins m
 JOIN top16 t ON t.symbol = m.symbol
 ORDER BY t.total DESC, m.symbol ASC, m.time ASC
+"""
+
+LIVE_TRADE_SQL = """
+SELECT price, time
+FROM trades
+WHERE symbol = $1 AND time >= $2 AND time <= $3
+ORDER BY time DESC
+LIMIT 1
+"""
+
+LIVE_MINUTE_PRICE_SQL = """
+SELECT price_close AS price, time
+FROM market_features_1m
+WHERE symbol = $1 AND time >= $2 AND time <= $3
+  AND price_close IS NOT NULL AND price_close > 0
+ORDER BY time DESC
+LIMIT 1
+"""
+
+LIVE_FUNDING_SQL = """
+SELECT funding_rate, time
+FROM funding_rates
+WHERE symbol = $1 AND time >= $2 AND time <= $3
+ORDER BY time DESC
+LIMIT 1
+"""
+
+LIVE_LS_SQL = """
+SELECT ratio, time
+FROM long_short_ratios
+WHERE symbol = $1 AND metric = $2 AND period = '5m'
+  AND time >= $3 AND time <= $4
+ORDER BY time DESC
+LIMIT 1
+"""
+
+KNOWN_SYMBOL_SQL = """
+SELECT EXISTS (
+    SELECT 1 FROM market_features_1m WHERE symbol = $1 AND time >= $2
+) OR EXISTS (
+    SELECT 1 FROM trades WHERE symbol = $1 AND time >= $3
+) OR EXISTS (
+    SELECT 1 FROM candles WHERE symbol = $1 AND exchange = 'OKX'
+)
 """
 
 CHART_MINUTE_SQL = """
@@ -266,11 +321,43 @@ ORDER BY hour ASC
 
 
 class Stats(BaseModel):
+    time: datetime | None = None
     price: float | None = None
     ls: float | None = None
     tp: float | None = None
     funding: float | None = None
     oi: float | None = None
+
+
+class OpenCycleCache(BaseModel):
+    id: int
+    symbol: str
+    start_at: datetime
+    start_price: float | None = None
+    trigger_at: datetime | None = None
+    top_at: datetime | None = None
+    top_price: float | None = None
+    rise_pct: float | None = None
+    start_oi_coins: float | None = None
+    pump_funding_bps: float | None = None
+    fall_funding_bps: float | None = None
+
+
+class RankItem(BaseModel):
+    symbol: str
+    rank: int
+
+
+class SlowSnapshot(BaseModel):
+    cached_at: datetime
+    hourly_ctx: dict[str, tuple[float | None, float | None]]
+    open_cycles: dict[str, OpenCycleCache]
+    top_watch: TopWatch
+    rockets: list[RocketSignal]
+    rocket_tally: RocketTally
+    rocket_blocked_tally: RocketTally
+    ranks: list[RankItem]
+    phase_base: list[PhaseRow]
 
 
 class Header(BaseModel):
@@ -357,6 +444,9 @@ class PaperResults(BaseModel):
 
 class DeskResponse(BaseModel):
     header: Header
+    generated_at: datetime | None = None
+    market_minute_at: datetime | None = None
+    slow_cached_at: datetime | None = None
     default_symbol: str | None = None
     stars: list[StarCoin]
     extra_coins: dict[str, StarCoin] = {}
@@ -365,6 +455,24 @@ class DeskResponse(BaseModel):
     heat_end: datetime
     heat: list[HeatRow]
     paper: PaperResults
+
+
+class LiveCoinResponse(BaseModel):
+    symbol: str
+    as_of: datetime
+    price: float | None = None
+    price_at: datetime | None = None
+    price_age_seconds: int | None = None
+    price_source: Literal["trade", "minute"] | None = None
+    funding: float | None = None
+    funding_at: datetime | None = None
+    funding_age_seconds: int | None = None
+    ls: float | None = None
+    ls_at: datetime | None = None
+    ls_age_seconds: int | None = None
+    tp: float | None = None
+    tp_at: datetime | None = None
+    tp_age_seconds: int | None = None
 
 
 class Bucket(BaseModel):
@@ -816,40 +924,86 @@ def _build_heat_rows(
     return result
 
 
-async def read_desk(db, redis, now, *, bot_paused: bool = True):
-    pipeline = await pipeline_status(db, redis, now)
-    warnings = await read_top_warnings(db, now, include_history=False)
-    _, ranks, _ = await read_latest_up(db)
+async def _read_slow_snapshot(db, redis, now) -> SlowSnapshot:
+    if redis is not None:
+        cached = await redis.get(DESK_SLOW_CACHE_KEY)
+        if cached:
+            return SlowSnapshot.model_validate_json(cached)
 
-    since_7d = now - timedelta(days=7)
+    _, raw_ranks, _ = await read_latest_up(db)
     end_hour = floor_hour(now)
     latest_pub = latest_published_hour(now)
-    heat_end = (now - timedelta(minutes=3)).replace(second=0, microsecond=0)
-    heat_start = heat_end - timedelta(minutes=29)
-    burst_start = now - timedelta(minutes=63)
-    burst_end = now - timedelta(minutes=3)
 
     async with db.transaction(isolation="repeatable_read", readonly=True):
         await db.execute(STATEMENT_TIMEOUT_SQL)
-        stats = await latest_stats(db, pipeline.latest_final_minute)
-        phases = {row.symbol: row for row in await latest_phases(db, now)}
-        cycle_watch = await read_cycle_watch(db, now)
+        phase_base = await latest_phase_rows(db, now)
+        rockets, rocket_tally, rocket_blocked_tally = await read_rockets(db, now)
         top_watch = await read_top_watch(db, now)
         hourly_rows = await db.fetch(
             HOURLY_CONTEXT_SQL, end_hour - timedelta(days=7), end_hour, timeout=4
         )
         open_cycle_rows = await db.fetch(OPEN_CYCLES_SQL, latest_pub, timeout=4)
+
+    snapshot = SlowSnapshot(
+        cached_at=now,
+        hourly_ctx={
+            row["symbol"]: (_finite(row["price_24h"]), _finite(row["vol_x"]))
+            for row in hourly_rows
+        },
+        open_cycles={
+            row["symbol"]: OpenCycleCache.model_validate(dict(row))
+            for row in open_cycle_rows
+        },
+        top_watch=top_watch,
+        rockets=rockets,
+        rocket_tally=rocket_tally,
+        rocket_blocked_tally=rocket_blocked_tally,
+        ranks=[
+            RankItem(symbol=row["symbol"], rank=int(row["rank"])) for row in raw_ranks
+        ],
+        phase_base=phase_base,
+    )
+    if redis is not None:
+        await redis.set(
+            DESK_SLOW_CACHE_KEY, snapshot.model_dump_json(), ex=DESK_SLOW_CACHE_TTL
+        )
+    return snapshot
+
+
+async def read_desk(db, redis, now, *, bot_paused: bool = True):
+    pipeline = await pipeline_status(db, redis, now)
+    warnings = await read_top_warnings(db, now, include_history=False)
+    slow = await _read_slow_snapshot(db, redis, now)
+
+    since_7d = now - timedelta(days=7)
+
+    async with db.transaction(isolation="repeatable_read", readonly=True):
+        await db.execute(STATEMENT_TIMEOUT_SQL)
+        stats = await latest_stats(db, now)
+        phase_rows = [row.model_copy() for row in slow.phase_base]
+        await attach_live(db, phase_rows, now)
+        phases = {row.symbol: row for row in phase_rows}
+        active_squeeze = await read_active_squeeze(db)
         past_top_rows = await db.fetch(PAST_TOP_SQL, now - WARNING_FRESHNESS, timeout=4)
         squeeze_events = await db.fetch(SQUEEZE_EVENTS_SQL, since_7d, timeout=4)
         warning_events = await db.fetch(WARNING_EVENTS_SQL, since_7d, timeout=4)
         enabled = await db.fetchval(BOT_ENABLED_SQL, timeout=4)
 
+        market_minute_at = (
+            max((st.time for st in stats.values() if st.time is not None), default=None)
+            or pipeline.latest_minute
+        )
+        heat_end = (market_minute_at or now).replace(second=0, microsecond=0)
+        heat_start = heat_end - timedelta(minutes=29)
+        burst_end = heat_end
+        burst_start = burst_end - timedelta(minutes=60)
+
         pump_squeeze = sorted(
-            (row for row in cycle_watch.active_squeeze if row.kind == "pump"),
+            (row for row in active_squeeze if row.kind == "pump"),
             key=lambda row: (row.funding_bps, -row.id),
         )
         fall_squeeze = sorted(
-            (row for row in cycle_watch.active_squeeze if row.kind == "fall"),
+            (row for row in active_squeeze if row.kind == "fall"),
             key=lambda row: (row.funding_bps, -row.id),
         )
         squeeze_syms = list(
@@ -872,16 +1026,15 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
             heat_syms = list(dict.fromkeys(row["symbol"] for row in heat_rows))
             liq_bursts = []
 
-    hourly_ctx = {
-        row["symbol"]: (_finite(row["price_24h"]), _finite(row["vol_x"]))
-        for row in hourly_rows
-    }
-    open_cycles = {row["symbol"]: dict(row) for row in open_cycle_rows}
+    hourly_ctx = slow.hourly_ctx
+    open_cycles = {sym: item.model_dump() for sym, item in slow.open_cycles.items()}
     past_top_syms = {row["symbol"] for row in past_top_rows}
     pump_squeeze_by_sym = {row.symbol: row for row in pump_squeeze}
     fall_squeeze_by_sym = {row.symbol: row for row in fall_squeeze}
     lit_by_sym = {row.symbol: row for row in warnings.lit}
-    rank_by_sym = {row["symbol"]: int(row["rank"]) for row in ranks}
+    ranks = [{"symbol": item.symbol, "rank": item.rank} for item in slow.ranks]
+    rank_by_sym = {item.symbol: item.rank for item in slow.ranks}
+    top_watch = slow.top_watch
 
     cutoff_24h = now - timedelta(hours=24)
     cutoff_48h = now - timedelta(hours=48)
@@ -914,7 +1067,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         warning_events=warning_events,
         top_watch_signals=top_watch.signals,
         squeeze_events=squeeze_events,
-        rockets=cycle_watch.rockets,
+        rockets=slow.rockets,
         liq_bursts=liq_bursts,
     )
     heat = _build_heat_rows(heat_syms, heat_rows, heat_start)
@@ -938,7 +1091,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         stars=stars,
     )
     tw_tally = top_watch.tally
-    rk_tally = cycle_watch.tally
+    rk_tally = slow.rocket_tally
 
     return DeskResponse(
         header=Header(
@@ -954,6 +1107,9 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
             bot_paused=bot_paused,
             pipeline=pipeline.model_copy(update={"minutes": None, "hours": None}),
         ),
+        generated_at=now,
+        market_minute_at=market_minute_at,
+        slow_cached_at=slow.cached_at,
         default_symbol=default_symbol,
         stars=stars,
         extra_coins=extra_coins,
@@ -975,7 +1131,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
                 window_days=60,
                 n=rk_tally.n,
                 settled=rk_tally.scored,
-                blocked_n=cycle_watch.blocked_tally.n,
+                blocked_n=slow.rocket_blocked_tally.n,
                 mean_x1=rk_tally.mean_x1,
                 mean_x2=rk_tally.mean_x2,
                 mean_rand_x1=rk_tally.mean_rand_x1,
@@ -983,6 +1139,98 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
                 win_share_x1=rk_tally.win_share_x1,
             ),
         ),
+    )
+
+
+def _age_seconds(ts: datetime | None, now: datetime) -> int | None:
+    if ts is None:
+        return None
+    return max(0, int((now - ts).total_seconds()))
+
+
+async def _is_known_symbol(request: Request, db, redis, symbol: str, now: datetime):
+    runtime = getattr(request.app.state, "m2", None)
+    if runtime is not None and getattr(runtime, "catalog", None):
+        return symbol in runtime.catalog
+    if redis is not None:
+        try:
+            cached = await redis.get("api:instruments")
+            if cached:
+                rows = json.loads(cached)
+                if isinstance(rows, list) and rows:
+                    return any(row.get("symbol") == symbol for row in rows)
+        except (AttributeError, ValueError, KeyError, TypeError, TimeoutError):
+            pass
+    async with db.transaction(isolation="repeatable_read", readonly=True):
+        await db.execute(LIVE_STATEMENT_TIMEOUT_SQL)
+        return bool(
+            await db.fetchval(
+                KNOWN_SYMBOL_SQL,
+                symbol,
+                now - timedelta(days=1),
+                now - timedelta(minutes=15),
+                timeout=2,
+            )
+        )
+
+
+async def read_live_coin(db, symbol: str, now: datetime) -> LiveCoinResponse:
+    """Single-coin real-time probe on raw tables (no raw open_interest)."""
+    trade_since = now - timedelta(minutes=15)
+    sample_since = now - timedelta(minutes=30)
+
+    async with db.transaction(isolation="repeatable_read", readonly=True):
+        await db.execute(LIVE_STATEMENT_TIMEOUT_SQL)
+        trade_row = await db.fetchrow(
+            LIVE_TRADE_SQL, symbol, trade_since, now, timeout=2
+        )
+        price = _finite(trade_row["price"]) if trade_row is not None else None
+        price_at = trade_row["time"] if price is not None else None
+        price_source: Literal["trade", "minute"] | None = (
+            "trade" if price is not None else None
+        )
+        if price is None:
+            min_row = await db.fetchrow(
+                LIVE_MINUTE_PRICE_SQL, symbol, sample_since, now, timeout=2
+            )
+            if min_row is not None:
+                price = _finite(min_row["price"])
+                price_at = min_row["time"] if price is not None else None
+                price_source = "minute" if price is not None else None
+
+        fund_row = await db.fetchrow(
+            LIVE_FUNDING_SQL, symbol, sample_since, now, timeout=2
+        )
+        ls_row = await db.fetchrow(
+            LIVE_LS_SQL, symbol, "all_accounts", sample_since, now, timeout=2
+        )
+        tp_row = await db.fetchrow(
+            LIVE_LS_SQL, symbol, "top_positions", sample_since, now, timeout=2
+        )
+
+    funding = _finite(fund_row["funding_rate"]) if fund_row is not None else None
+    funding_at = fund_row["time"] if funding is not None else None
+    ls = _finite(ls_row["ratio"]) if ls_row is not None else None
+    ls_at = ls_row["time"] if ls is not None else None
+    tp = _finite(tp_row["ratio"]) if tp_row is not None else None
+    tp_at = tp_row["time"] if tp is not None else None
+
+    return LiveCoinResponse(
+        symbol=symbol,
+        as_of=now,
+        price=price,
+        price_at=price_at,
+        price_age_seconds=_age_seconds(price_at, now),
+        price_source=price_source,
+        funding=funding,
+        funding_at=funding_at,
+        funding_age_seconds=_age_seconds(funding_at, now),
+        ls=ls,
+        ls_at=ls_at,
+        ls_age_seconds=_age_seconds(ls_at, now),
+        tp=tp,
+        tp_at=tp_at,
+        tp_age_seconds=_age_seconds(tp_at, now),
     )
 
 
@@ -1064,8 +1312,7 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 @router.get("", response_model=DeskResponse)
 async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
-    key = "api:desk:v9"
-    cached = await redis.get(key)
+    cached = await redis.get(DESK_CACHE_KEY)
     if cached:
         return DeskResponse.model_validate_json(cached)
     settings = getattr(request.app.state, "settings", None)
@@ -1073,7 +1320,23 @@ async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
     result = await read_desk(
         db, redis, datetime.now(timezone.utc), bot_paused=bot_paused
     )
-    await redis.set(key, result.model_dump_json(), ex=30)
+    await redis.set(DESK_CACHE_KEY, result.model_dump_json(), ex=DESK_CACHE_TTL)
+    return result
+
+
+@router.get("/live/{symbol}", response_model=LiveCoinResponse)
+async def live_coin(
+    symbol: Symbol, request: Request, db=Depends(get_db), redis=Depends(get_redis)
+):
+    key = f"api:desk:live:v1:{symbol}"
+    cached = await redis.get(key)
+    if cached:
+        return LiveCoinResponse.model_validate_json(cached)
+    now = datetime.now(timezone.utc)
+    if not await _is_known_symbol(request, db, redis, symbol, now):
+        raise HTTPException(404, "未知合约。")
+    result = await read_live_coin(db, symbol, now)
+    await redis.set(key, result.model_dump_json(), ex=DESK_LIVE_CACHE_TTL)
     return result
 
 

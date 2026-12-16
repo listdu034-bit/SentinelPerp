@@ -95,7 +95,7 @@ def _tally(signals):
     )
 
 
-async def read_cycle_watch(db, now):
+async def read_active_squeeze(db) -> list[ActiveSqueeze]:
     squeeze_rows = await db.fetch(
         """SELECT id, symbol, cycle_id, kind, on_at,
                   funding_bps_last AS funding_bps,
@@ -105,6 +105,10 @@ async def read_cycle_watch(db, now):
            WHERE off_at IS NULL
            ORDER BY (kind = 'pump') DESC, funding_bps_last ASC, on_at DESC, id DESC"""
     )
+    return [ActiveSqueeze.model_validate(dict(row)) for row in squeeze_rows]
+
+
+async def read_rockets(db, now) -> tuple[list[RocketSignal], RocketTally, RocketTally]:
     rocket_rows = await db.fetch(
         """SELECT id, cycle_id, symbol, anchor_at, fill_at, price,
                   rise_pct, hours_up, funding_bps, retail_ls, oi_change_pct,
@@ -117,13 +121,18 @@ async def read_cycle_watch(db, now):
         now - timedelta(days=60),
         now,
     )
-    active_squeeze = [ActiveSqueeze.model_validate(dict(row)) for row in squeeze_rows]
     rockets = [RocketSignal.model_validate(dict(row)) for row in rocket_rows]
     unblocked = [signal for signal in rockets if not signal.blocked]
     blocked = [signal for signal in rockets if signal.blocked]
+    return rockets, _tally(unblocked), _tally(blocked)
+
+
+async def read_cycle_watch(db, now):
+    active_squeeze = await read_active_squeeze(db)
+    rockets, tally, blocked_tally = await read_rockets(db, now)
     return CycleWatch(
         active_squeeze=active_squeeze,
         rockets=rockets,
-        tally=_tally(unblocked),
-        blocked_tally=_tally(blocked),
+        tally=tally,
+        blocked_tally=blocked_tally,
     )

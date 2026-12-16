@@ -761,3 +761,152 @@ async def test_scan_slot_forces_live_window_scan_with_unchanged_watermark(
     await cw.run(db, anchor_hour + 27 * MINUTE, state=state)
     assert len(scans) == 5
     assert state["scan_key"][2] == 3
+
+
+def test_evaluate_squeeze_phase_live_overlay_and_fall_min_minutes():
+    # High at T0; now = T0 + 4h + 5m -> floor_hour(now) - high_hour = 4h > 3h
+    # (even though latest_pub is only T0 + 2h).
+    now = T0 + 4 * HOUR + 5 * MINUTE
+    latest_pub = latest_published_hour(now)
+    base_bars = [
+        _hbar(T0, 0, 100, 95, funding_avg=0.0001, funding_minutes=60),
+        _hbar(T0, 4, 80, 75, funding_avg=-0.0020, funding_minutes=29),
+    ]
+    res_short = cw.evaluate_squeeze_phase(base_bars, T0, latest_pub, now=now)
+    assert res_short["near_high"] is False
+    assert res_short["fall_funding_minutes"] == 29
+    assert res_short["active_kind"] is None
+
+    enough_bars = [
+        _hbar(T0, 0, 100, 95, funding_avg=0.0001, funding_minutes=60),
+        _hbar(T0, 4, 80, 75, funding_avg=-0.0020, funding_minutes=30),
+    ]
+    res_ok = cw.evaluate_squeeze_phase(enough_bars, T0, latest_pub, now=now)
+    assert res_ok["near_high"] is False
+    assert res_ok["fall_funding_minutes"] == 30
+    assert res_ok["active_kind"] == "fall"
+    assert res_ok["fall_funding_bps"] == pytest.approx(-20.0)
+
+
+async def test_squeeze_minute_overlay_every_minute_and_rocket_isolated(db):
+    base = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - DAY
+    # Cycle 1: squeeze activates from provisional minute overlay before hour 1 publishes
+    sq_id = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('LIVE-USDT-SWAP','up','fast','open',$1,100,$2,$2,120,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        base,
+        base + HOUR,
+    )
+    await _insert_hourly(
+        db,
+        "LIVE-USDT-SWAP",
+        [_hbar(base, 0, 100, 95, funding_avg=0.0001, funding_minutes=60)],
+    )
+    # Cycle 2: has 3 pause hours ONLY if minute overlay were leaked into rockets.
+    await db.execute(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('ISO-USDT-SWAP','up','fast','open',$1,100,$2,$2,160,100,
+                   ARRAY['detector'])""",
+        base - 3 * HOUR,
+        base - 2 * HOUR,
+    )
+    await _insert_hourly(
+        db,
+        "ISO-USDT-SWAP",
+        [
+            _hbar(base - 3 * HOUR, 0, 100, 100),
+            _hbar(base - 3 * HOUR, 1, 160, 150),
+            _hbar(base - 3 * HOUR, 2, 155, 145),
+            _hbar(base - 3 * HOUR, 3, 150, 140),
+        ],
+    )
+    # Insert 35 provisional minute rows in unpublished hour (base + 1h).
+    # For LIVE: new high 120, funding -20 bps -> weighted (60*1 + 35*-20)/95 = -6.737.
+    # For ISO: 3rd pause hour in unpublished hour (must NOT trigger rocket_fade).
+    minute_rows = []
+    for i in range(35):
+        stamp = base + HOUR + i * MINUTE
+        minute_rows.append(
+            (
+                "LIVE-USDT-SWAP",
+                stamp,
+                120.0,
+                115.0,
+                118.0,
+                -0.0020,
+                "VALID",
+                1.35,
+                "VALID",
+                -18.0,
+                "VALID",
+            )
+        )
+        minute_rows.append(
+            (
+                "ISO-USDT-SWAP",
+                stamp,
+                145.0,
+                138.0,
+                140.0,
+                0.0001,
+                "VALID",
+                1.0,
+                "VALID",
+                1.0,
+                "VALID",
+            )
+        )
+    await db.executemany(
+        """INSERT INTO market_features_1m
+           (symbol, time, price_high, price_low, price_close, funding_rate,
+            funding_status, account_ls_ratio, account_ls_status,
+            basis_mark_index_bps, basis_status,
+            is_final, quality, coverage, age_seconds, source_flags)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,FALSE,1,1,0,0)""",
+        minute_rows,
+    )
+
+    state = {}
+    t1 = base + HOUR + 35 * MINUTE
+    await cw.run(db, t1, state=state)
+    sq_rows = await db.fetch(
+        "SELECT cycle_id, kind, funding_bps_last, retail_ls_last, basis_bps_last "
+        "FROM cycle_watch_squeeze WHERE off_at IS NULL"
+    )
+    assert len(sq_rows) == 1
+    assert sq_rows[0]["cycle_id"] == sq_id
+    assert sq_rows[0]["kind"] == "pump"
+    assert sq_rows[0]["funding_bps_last"] == pytest.approx((60 * 1.0 - 35 * 20.0) / 95)
+    assert sq_rows[0]["retail_ls_last"] == pytest.approx(1.35)
+    assert sq_rows[0]["basis_bps_last"] == pytest.approx(-18.0)
+    # Rocket must NOT see unpublished overlay hour.
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_rocket") == 0
+
+    # Add 1 more minute at +35m with deeper funding; same scan_key slot must STILL
+    # update squeeze on the very next minute tick.
+    await db.execute(
+        """INSERT INTO market_features_1m
+           (symbol, time, price_high, price_low, price_close, funding_rate,
+            funding_status, account_ls_ratio, account_ls_status,
+            basis_mark_index_bps, basis_status,
+            is_final, quality, coverage, age_seconds, source_flags)
+           VALUES ('LIVE-USDT-SWAP',$1,121,116,119,-0.0050,'VALID',
+                   1.40,'VALID',-22.0,'VALID',FALSE,1,1,0,0)""",
+        base + HOUR + 35 * MINUTE,
+    )
+    await cw.run(db, base + HOUR + 36 * MINUTE, state=state)
+    updated = await db.fetchrow(
+        "SELECT funding_bps_last, retail_ls_last FROM cycle_watch_squeeze "
+        "WHERE cycle_id=$1 AND off_at IS NULL",
+        sq_id,
+    )
+    assert updated["funding_bps_last"] == pytest.approx(
+        (60 * 1.0 - 35 * 20.0 - 50.0) / 96
+    )
+    assert updated["retail_ls_last"] == pytest.approx(1.40)

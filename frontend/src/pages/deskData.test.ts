@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
-  botChipState, bpsPercent, buildTickerItems, compactCoins, feedTime, fundingPercent,
-  heatCellColor, lagClock, lagSource, lagTone, layoutStars, price, resolveCoin, signedPercent,
-  starColorHex, starColorLabel, starRingRadius, starTags, type DeskData, type FeedItem, type StarCoin,
+  botChipState, bpsPercent, buildTickerItems, compactCoins, evaluateHintAvoid, feedTime,
+  formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
+  mergeLiveCoin, price, resolveCoin, signedPercent, starColorHex, starColorLabel,
+  starRingRadius, starTags, type DeskData, type FeedItem, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
 
@@ -193,5 +194,57 @@ describe('desk neon data helpers', () => {
       squeeze_funding_bps: null,
       top_watch_at: null,
     }))).toEqual(['其他合约']);
+  });
+
+  it('formats honest ages and merges live coin values with client-side avoid sync', () => {
+    const now = Date.parse('2026-12-15T14:35:12Z');
+    expect(formatAge('2026-12-15T14:35:09Z', now)).toBe('3 秒前');
+    expect(formatAge('2026-12-15T14:33:00Z', now)).toBe('2 分钟前');
+    expect(formatAge('2026-12-15T12:35:12Z', now)).toBe('2 小时前');
+    expect(formatAge(null, now)).toBeNull();
+
+    expect(evaluateHintAvoid('ALT-USDT-SWAP', true, -0.0010, 1.2)).toBe(true);
+    expect(evaluateHintAvoid('ALT-USDT-SWAP', true, -0.0009, 1.5)).toBe(false);
+    expect(evaluateHintAvoid('BTC-USDT-SWAP', true, -0.0020, 1.8)).toBe(false);
+    expect(evaluateHintAvoid('ALT-USDT-SWAP', false, -0.0020, 1.8)).toBe(false);
+
+    const base = makeCoin({
+      symbol: 'FALL-USDT-SWAP',
+      is_lit: false,
+      is_past_top: true,
+      hint_avoid: false,
+      price: 1.0,
+      funding: -0.0005,
+      ls: 1.1,
+      tp: 0.9,
+      oi_coins: 123_456,
+    });
+    const live: LiveCoinData = {
+      symbol: 'FALL-USDT-SWAP',
+      as_of: '2026-12-15T14:35:12Z',
+      price: 0.94,
+      price_at: '2026-12-15T14:35:09Z',
+      price_age_seconds: 3,
+      price_source: 'trade',
+      funding: -0.0015,
+      funding_at: '2026-12-15T14:35:08Z',
+      funding_age_seconds: 4,
+      ls: 1.35,
+      ls_at: '2026-12-15T14:33:12Z',
+      ls_age_seconds: 120,
+      tp: 0.72,
+      tp_at: '2026-12-15T14:33:12Z',
+      tp_age_seconds: 120,
+    };
+    const merged = mergeLiveCoin(base, live)!;
+    expect(merged.price).toBe(0.94);
+    expect(merged.funding).toBe(-0.0015);
+    expect(merged.ls).toBe(1.35);
+    expect(merged.tp).toBe(0.72);
+    expect(merged.oi_coins).toBe(123_456);
+    expect(merged.hint_avoid).toBe(true);
+
+    // Mismatched symbol leaves selected coin untouched.
+    expect(mergeLiveCoin(base, { ...live, symbol: 'OTHER-USDT-SWAP' })).toBe(base);
   });
 });
