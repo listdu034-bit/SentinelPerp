@@ -16,7 +16,7 @@ import {
 import { retTone } from './picksData';
 import {
   formatHeldMinutes, formatProbPct, formatUsdtSigned, jevEmptyStateLabel,
-  padToEightSlots, useJevBotStatus, usePickSlots,
+  padToEightSlots, slotTooltip, useJevBotStatus, usePickSlots,
 } from './slotsData';
 import './desk.css';
 
@@ -484,12 +484,14 @@ function SlotsPanel({
             );
           }
           const jevProb = slot.jev_tp_prob ?? slot.jev_prob;
+          const tip = slotTooltip(slot);
           return (
             <button
               type="button"
               key={`${slot.slot_index}-${slot.symbol}-${slot.direction}`}
               className={`dn-slot-row${slot.jev_chosen ? ' is-jev' : ''}`}
               aria-pressed={slot.symbol === symbol}
+              title={tip || undefined}
               onClick={() => pick(slot.symbol)}
             >
               <div className="dn-pick-top">

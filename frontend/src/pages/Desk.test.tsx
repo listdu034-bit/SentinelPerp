@@ -225,7 +225,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         direction: 'long',
         rule_tier: 1,
         rule_sources: ['s1_slow', 'r1_long'],
-        rule_tags: ['逼空·慢(BICO型)', '上涨模型第2名'],
+        rule_tags: ['逼空·慢(BICO型)', '上涨模型第2名', '未过顶'],
         strength: 1.74,
         badge: '观察中 · 样本不足',
         sample_n: 14,
@@ -233,6 +233,11 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         price_at_enter: 0.00037,
         current_price: 0.0003855,
         ret_since_entry: 0.042,
+        funding_bps: -41.0,
+        oi_chg_pct: 104.0,
+        ls: 0.85,
+        tp: 0.92,
+        vol_24h_usd: 12_400_000,
         jev_chosen: true,
         jev_prob: 0.48,
         jev_tp_prob: 0.48,
@@ -243,7 +248,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         direction: 'long',
         rule_tier: 2,
         rule_sources: ['r1_long'],
-        rule_tags: ['上涨模型第5名', '非拥挤'],
+        rule_tags: ['上涨模型第5名', '未过顶'],
         strength: 1.38,
         badge: null,
         sample_n: 36,
@@ -251,6 +256,11 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         price_at_enter: 1.16,
         current_price: 1.2,
         ret_since_entry: 0.034,
+        funding_bps: -8.0,
+        oi_chg_pct: null,
+        ls: 0.96,
+        tp: 1.08,
+        vol_24h_usd: 3_200_000,
         jev_chosen: false,
         jev_prob: null,
         jev_tp_prob: null,
@@ -520,6 +530,13 @@ it('renders 8 fixed long-entry slots with Jev star, sample badge, empty rows, an
   expect(within(slotsPanel).getByText('★ 48%')).toBeTruthy();
   expect(within(slotsPanel).getByText('观察中 · 样本不足')).toBeTruthy();
   expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(6);
+  expect(within(slotsPanel).queryByText('负资金费')).toBeNull();
+  const memeSlotBtn = within(slotsPanel).getByRole('button', { name: /MEME/ });
+  expect(memeSlotBtn.getAttribute('title')).toContain('资金费 −0.41%');
+  expect(memeSlotBtn.getAttribute('title')).toContain('币持仓 +104%');
+  expect(memeSlotBtn.getAttribute('title')).toContain('散户多空比 0.85');
+  const otherSlotBtn = within(slotsPanel).getByRole('button', { name: /OTHER/ });
+  expect(otherSlotBtn.getAttribute('title')).toContain('资金费 −0.08%');
   const archiveLink = within(slotsPanel).getByRole('link', { name: '历史归档 →' });
   expect(archiveLink.getAttribute('href')).toBe('/picks');
 

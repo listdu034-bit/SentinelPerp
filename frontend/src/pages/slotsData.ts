@@ -74,3 +74,33 @@ export function formatUsdtSigned(value: number | null | undefined): string {
   const sign = value > 0 ? '+' : value < 0 ? '−' : '';
   return `${sign}$${Math.abs(value).toFixed(2)}`;
 }
+
+function formatVolUsd(value: number): string {
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(0)}k`;
+  return `$${Math.round(value)}`;
+}
+
+export function slotTooltip(slot: PickSlotItem): string {
+  const parts: string[] = [];
+  if (slot.funding_bps != null && Number.isFinite(slot.funding_bps)) {
+    const bps = slot.funding_bps;
+    const sign = bps < 0 ? '−' : bps > 0 ? '+' : '';
+    parts.push(`资金费 ${sign}${Math.abs(bps / 100).toFixed(2)}%`);
+  }
+  if (slot.oi_chg_pct != null && Number.isFinite(slot.oi_chg_pct)) {
+    const oi = slot.oi_chg_pct;
+    const sign = oi > 0 ? '+' : oi < 0 ? '−' : '';
+    parts.push(`币持仓 ${sign}${Math.abs(oi).toFixed(0)}%`);
+  }
+  if (slot.ls != null && Number.isFinite(slot.ls)) {
+    parts.push(`散户多空比 ${slot.ls.toFixed(2)}`);
+  }
+  if (slot.tp != null && Number.isFinite(slot.tp)) {
+    parts.push(`大户持仓比 ${slot.tp.toFixed(2)}`);
+  }
+  if (slot.vol_24h_usd != null && Number.isFinite(slot.vol_24h_usd) && slot.vol_24h_usd > 0) {
+    parts.push(`24h 成交 ${formatVolUsd(slot.vol_24h_usd)}`);
+  }
+  return parts.join(' · ');
+}
