@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { deskChartFixture, deskFixture, deskLiveFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
+import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, picksCurrentFixture, picksHistoryFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -702,7 +702,7 @@ try {
             unexpectedRequest('Fixture /users/me received no expected Bearer session');
             return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
           }
-          if (evidence.stage.startsWith('desk')) return reply({ ...profile.user, expires_at: Date.parse(deskTime) / 1000 + 3600 });
+          if (evidence.stage.startsWith('desk') || evidence.stage.startsWith('picks')) return reply({ ...profile.user, expires_at: Date.parse(deskTime) / 1000 + 3600 });
           if (evidence.stage.startsWith('quality')) return reply({ ...profile.user, expires_at: Date.parse(qualityFixture.time) / 1000 + 3600 });
           return reply(evidence.stage.startsWith('status')
             ? { ...profile.user, expires_at: Date.parse(pipelineFixture.time) / 1000 + 3600 }
@@ -850,6 +850,17 @@ try {
         if (path.startsWith('/api/desk/chart/')) return reply(
           deskChartFixture(path.split('/').at(-1), url.searchParams.get('bar')),
         );
+        if (path === '/api/picks/current') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(picksCurrentFixture);
+        }
+        if (path === '/api/picks/history') {
+          const days = Number(url.searchParams.get('days') || '14');
+          if (![7, 14, 30].includes(days)) {
+            return route.fulfill({ status: 422, json: { detail: 'days must be 7, 14, or 30' } });
+          }
+          return reply(picksHistoryFixture(days));
+        }
         if (path === '/api/v1/status/pipeline') {
           const referer = new URL(request.headers().referer || origin);
           if (referer.pathname === '/quality') return reply(qualityPipeline);
@@ -1002,6 +1013,7 @@ try {
         await desk.getByText('行情 3 秒前', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
+        await desk.getByRole('region', { name: '选币', exact: true }).getByText('BTW', { exact: true }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
         const tickerBox = await desk.locator('.dn-ticker').boundingBox();
@@ -1012,7 +1024,7 @@ try {
           const order = await desk.locator('section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '选中|信号流|全市场星图|选中币图|爆仓热力|周期相位') {
+          if (order.join('|') !== '选中|选币|信号流|全市场星图|选中币图|爆仓热力|周期相位') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           if (await desk.locator('button').evaluateAll(elements =>
@@ -1024,6 +1036,8 @@ try {
         await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'desk', width, screenshot: deskShot });
         const selected = desk.getByRole('region', { name: '选中', exact: true });
+        await desk.getByRole('region', { name: '选币', exact: true }).getByRole('button', { name: /BTW/ }).first().click();
+        await selected.getByText('◆ 选中 · BTW', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /MEME/ }).first().click();
         await selected.getByText('◆ 选中 · MEME', { exact: true }).waitFor();
         await selected.getByText(/逼空中 · 禁空/).waitFor();
@@ -1047,6 +1061,30 @@ try {
         evidence.stage = 'desk-error';
         await page.reload({ waitUntil: 'domcontentloaded' });
         await desk.getByRole('alert').first().waitFor();
+
+        evidence.stage = 'picks';
+        await page.goto(origin + '/picks', { waitUntil: 'domcontentloaded' });
+        const picksPage = page.locator('.picks-page.desk-neon');
+        await picksPage.getByRole('heading', { name: '选币记录', level: 1, exact: true }).waitFor();
+        await picksPage.getByText('收益为毛收益（不含手续费和资金费）；入场价 = 选出后下一分钟的最终收盘价。', { exact: true }).waitFor();
+        await picksPage.getByText('数据不足', { exact: true }).first().waitFor();
+        await paint(page);
+        if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate picks heading');
+        if (await picksPage.locator('[class^="ant-"], [class*=" ant-"]').count()) throw new Error('Ant Design markup on picks page');
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks horizontal overflow');
+        if (width === 390) {
+          if (await picksPage.locator('.pk-card').count() < 1) throw new Error('Phone picks should render cards');
+          if (await picksPage.locator('.pk-table').count() !== 0) throw new Error('Phone picks should hide the table');
+        } else if (await picksPage.locator('.pk-table').count() !== 1) {
+          throw new Error('Desktop picks should render the table');
+        }
+        const picksShot = `${screenshotDir}/picks-${width}.png`;
+        await page.screenshot({ path: picksShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'picks', width, screenshot: picksShot });
+        await Promise.all([
+          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('days=7')),
+          picksPage.getByRole('radio', { name: '7 天', exact: true }).click(),
+        ]);
         await page.clock.setFixedTime(new Date(profile.now));
       }
       evidence.stage = 'screener';

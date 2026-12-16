@@ -38,6 +38,9 @@ from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
 from backend.opportunities.phase_hourly import run as run_phase
+from backend.opportunities.picks import LOCK as COIN_PICKS_LOCK
+from backend.opportunities.picks import generate_pick_reasons, record_failed_run
+from backend.opportunities.picks import run_db_tick as run_coin_picks
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.opportunities.top_warning_live import run as run_top_warning
 from backend.opportunities.top_watch import LOCK as TOP_WATCH_LOCK
@@ -133,6 +136,7 @@ class M2Runtime:
                         "top_warning": TOP_WARNING_LOCK,
                         "top_watch": TOP_WATCH_LOCK,
                         "cycle_watch": CYCLE_WATCH_LOCK,
+                        "coin_picks": COIN_PICKS_LOCK,
                         "phase_hourly": PHASE_HOURLY_LOCK,
                         "cycle_library": CYCLE_LIBRARY_LOCK,
                         "opportunity_score": OPPORTUNITY_SCORE_LOCK,
@@ -786,6 +790,30 @@ class M2Runtime:
         except Exception:
             log.exception("cycle_watch_tick failed")
 
+    async def coin_picks_tick(self):
+        now = datetime.now(timezone.utc)
+        new_picks = []
+
+        async def write(db):
+            nonlocal new_picks
+            new_picks = await run_coin_picks(db, now)
+
+        try:
+            await self._job("coin_picks", write, with_connection=True)
+        except Exception as exc:
+            log.exception("coin_picks_tick failed")
+            await record_failed_run(self.pool, now, f"{type(exc).__name__}: {exc}")
+            return
+        if new_picks and not self.stopping:
+            task = asyncio.current_task()
+            self.running.add(task)
+            try:
+                await generate_pick_reasons(self.pool, self.settings, new_picks)
+            except Exception:
+                log.exception("coin_picks AI reasons failed")
+            finally:
+                self.running.discard(task)
+
     async def phase_tick(self):
         async def write(db):
             summary = await run_phase(db, datetime.now(timezone.utc))
@@ -977,6 +1005,16 @@ class M2Runtime:
                 minute=12,
                 second=10,
                 id="hourly",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
+            self.scheduler.add_job(
+                self.coin_picks_tick,
+                "cron",
+                minute="5,20,35,50",
+                second=20,
+                id="coin_picks",
                 max_instances=1,
                 coalesce=True,
                 misfire_grace_time=30,

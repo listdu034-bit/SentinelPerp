@@ -1,0 +1,291 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import MockAdapter from 'axios-mock-adapter';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { PicksHistoryResponse } from '../types';
+import { authHttp } from '../auth';
+import Picks from './Picks';
+
+const history14: PicksHistoryResponse = {
+  days: 14,
+  summary: {
+    all: {
+      n: 4,
+      n_24h: 2,
+      hit_rate_24h: 0.5,
+      avg_ret_24h: 0.032,
+      avg_excess_24h: 0.025,
+      tp10: 1,
+      sl5: 1,
+      both: 0,
+      none: 0,
+      censored: 1,
+    },
+    long: {
+      n: 2,
+      n_24h: 1,
+      hit_rate_24h: 1.0,
+      avg_ret_24h: 0.128,
+      avg_excess_24h: 0.107,
+      tp10: 1,
+      sl5: 0,
+      both: 0,
+      none: 0,
+      censored: 1,
+    },
+    short: {
+      n: 2,
+      n_24h: 1,
+      hit_rate_24h: 0.0,
+      avg_ret_24h: -0.064,
+      avg_excess_24h: -0.057,
+      tp10: 0,
+      sl5: 1,
+      both: 0,
+      none: 0,
+      censored: 0,
+    },
+  },
+  picks: [
+    {
+      id: 1,
+      symbol: 'STRK-USDT-SWAP',
+      direction: 'long',
+      picked_at: '2026-12-14T08:35:20Z',
+      rules_version: 'r1',
+      rank: 2,
+      score: 0.75,
+      rule_reasons: ['上涨模型第2名', '红灯未亮'],
+      ai_reason: '放量突破整理区间，大户持仓偏多。',
+      ai_status: 'ok',
+      price_at_pick: 0.542,
+      entry_price: 0.544,
+      ret_1h: 0.031,
+      ret_4h: 0.068,
+      ret_24h: 0.128,
+      alt_ret_24h: 0.021,
+      excess_24h: 0.107,
+      mfe_24h: 0.162,
+      mae_24h: -0.018,
+      first_touch: 'tp10',
+      censored: false,
+    },
+    {
+      id: 2,
+      symbol: 'INIT-USDT-SWAP',
+      direction: 'short',
+      picked_at: '2026-12-13T16:05:20Z',
+      rules_version: 'r1',
+      rank: 1,
+      score: 0.38,
+      rule_reasons: ['已过顶 −38%', '非拥挤'],
+      ai_reason: '高点回落后反抽较快，触发止损观察。',
+      ai_status: 'ok',
+      price_at_pick: 0.438,
+      entry_price: 0.436,
+      ret_1h: -0.021,
+      ret_4h: -0.056,
+      ret_24h: -0.064,
+      alt_ret_24h: -0.007,
+      excess_24h: -0.057,
+      mfe_24h: 0.014,
+      mae_24h: -0.081,
+      first_touch: 'sl5',
+      censored: false,
+    },
+    {
+      id: 3,
+      symbol: 'ZETA-USDT-SWAP',
+      direction: 'long',
+      picked_at: '2026-12-12T04:20:20Z',
+      rules_version: 'r1',
+      rank: 6,
+      score: 0.63,
+      rule_reasons: ['上涨模型第6名'],
+      ai_reason: null,
+      ai_status: 'skipped',
+      price_at_pick: 0.495,
+      entry_price: 0.497,
+      ret_1h: 0.009,
+      ret_4h: null,
+      ret_24h: null,
+      alt_ret_24h: null,
+      excess_24h: null,
+      mfe_24h: null,
+      mae_24h: null,
+      first_touch: null,
+      censored: true,
+    },
+    {
+      id: 4,
+      symbol: 'BTW-USDT-SWAP',
+      direction: 'short',
+      picked_at: '2026-12-15T14:20:20Z',
+      rules_version: 'r1',
+      rank: 3,
+      score: 0.29,
+      rule_reasons: ['已过顶 −29%'],
+      ai_reason: null,
+      ai_status: 'pending',
+      price_at_pick: 0.478,
+      entry_price: null,
+      ret_1h: null,
+      ret_4h: null,
+      ret_24h: null,
+      alt_ret_24h: null,
+      excess_24h: null,
+      mfe_24h: null,
+      mae_24h: null,
+      first_touch: null,
+      censored: false,
+    },
+  ],
+};
+
+const history7: PicksHistoryResponse = {
+  ...history14,
+  days: 7,
+  summary: {
+    ...history14.summary,
+    all: { ...history14.summary.all, n: 1, n_24h: 1, tp10: 1, sl5: 0, censored: 0 },
+  },
+  picks: [history14.picks[0]],
+};
+
+let mock: MockAdapter;
+let isPhone = false;
+
+beforeEach(() => {
+  isPhone = false;
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 760px') ? isPhone : false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+  mock = new MockAdapter(authHttp);
+  mock.onGet('/api/picks/history').reply(config => {
+    const days = Number(config.params?.days ?? 14);
+    if (days === 7) return [200, history7];
+    return [200, { ...history14, days }];
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  mock.restore();
+});
+
+function renderPicks() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/picks']}>
+        <Picks />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+it('renders summary cards, gross-return note, deterministic UTC table, signs, nulls, and censored badge', async () => {
+  renderPicks();
+
+  expect(screen.getByRole('heading', { level: 1, name: '选币记录' })).toBeTruthy();
+  expect(
+    screen.getByText('收益为毛收益（不含手续费和资金费）；入场价 = 选出后下一分钟的最终收盘价。'),
+  ).toBeTruthy();
+
+  const allCard = screen.getByRole('article', { name: '统计 · 全部' });
+  expect(await within(allCard).findByText('50.0%')).toBeTruthy();
+  expect(within(allCard).getByText('+3.2%')).toBeTruthy();
+  expect(within(allCard).getByText('+2.5%')).toBeTruthy();
+  expect(within(allCard).getByText('tp10 1')).toBeTruthy();
+  expect(within(allCard).getByText('sl5 1')).toBeTruthy();
+  expect(within(allCard).getByText('both 0')).toBeTruthy();
+  expect(within(allCard).getByText('none 0')).toBeTruthy();
+
+  const longCard = screen.getByRole('article', { name: '统计 · 做多' });
+  expect(within(longCard).getByText('100.0%')).toBeTruthy();
+  expect(within(longCard).getByText('+12.8%')).toBeTruthy();
+
+  const shortCard = screen.getByRole('article', { name: '统计 · 做空' });
+  expect(within(shortCard).getByText('0.0%')).toBeTruthy();
+  expect(within(shortCard).getByText('−6.4%')).toBeTruthy();
+
+  const table = screen.getByRole('table', { name: '选币历史记录' });
+  const rows = within(table).getAllByRole('row').slice(1);
+  expect(rows).toHaveLength(4);
+
+  // Row 1: STRK long with UTC timestamp, positive green returns, tp10
+  expect(within(rows[0]).getByText('12-14 08:35')).toBeTruthy();
+  expect(within(rows[0]).getByRole('link', { name: 'STRK' }).getAttribute('href')).toBe(
+    '/markets/STRK-USDT-SWAP',
+  );
+  expect(within(rows[0]).getByText('多')).toBeTruthy();
+  expect(within(rows[0]).getByText('上涨模型第2名')).toBeTruthy();
+  const ret24Pos = within(rows[0]).getByText('+12.8%');
+  expect(ret24Pos.className).toContain('dn-up');
+  expect(within(rows[0]).getByText('tp10').className).toContain('dn-up');
+
+  // Row 2: INIT short with negative red returns and sl5
+  expect(within(rows[1]).getByText('12-13 16:05')).toBeTruthy();
+  expect(within(rows[1]).getByText('空')).toBeTruthy();
+  expect(within(rows[1]).getByText('−6.4%').className).toContain('dn-down');
+  expect(within(rows[1]).getByText('sl5').className).toContain('dn-down');
+
+  // Row 3: ZETA censored -> explicitly displays 数据不足
+  expect(within(rows[2]).getByText('12-12 04:20')).toBeTruthy();
+  expect(within(rows[2]).getByText('数据不足')).toBeTruthy();
+
+  // Row 4: BTW pending entry_price & returns -> displays — and 生成中…
+  expect(within(rows[3]).getByText('12-15 14:20')).toBeTruthy();
+  expect(within(rows[3]).getByText('生成中…')).toBeTruthy();
+  expect(within(rows[3]).getAllByText('—').length).toBeGreaterThanOrEqual(6);
+});
+
+it('switches between 7, 14, and 30 days and refetches history', async () => {
+  renderPicks();
+  const table = await screen.findByRole('table', { name: '选币历史记录' });
+  expect(within(table).getAllByRole('row')).toHaveLength(5);
+
+  fireEvent.click(screen.getByRole('radio', { name: '7 天' }));
+  await waitFor(() => {
+    expect(
+      mock.history.get.some(
+        req => req.url === '/api/picks/history' && req.params?.days === 7,
+      ),
+    ).toBe(true);
+  });
+  await waitFor(() => {
+    expect(within(screen.getByRole('table', { name: '选币历史记录' })).getAllByRole('row')).toHaveLength(2);
+  });
+
+  fireEvent.click(screen.getByRole('radio', { name: '30 天' }));
+  await waitFor(() => {
+    expect(
+      mock.history.get.some(
+        req => req.url === '/api/picks/history' && req.params?.days === 30,
+      ),
+    ).toBe(true);
+  });
+});
+
+it('renders cards list instead of table on phone viewport (<= 760px) and handles error/empty states', async () => {
+  isPhone = true;
+  const view = renderPicks();
+  await screen.findByText('STRK');
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(view.container.querySelectorAll('.pk-card')).toHaveLength(4);
+  expect(screen.getAllByText('数据不足').length).toBeGreaterThanOrEqual(1);
+
+  cleanup();
+  isPhone = false;
+  mock.onGet('/api/picks/history').reply(503, { detail: 'unavailable' });
+  renderPicks();
+  const alerts = await screen.findAllByRole('alert');
+  expect(alerts.some(el => el.textContent?.includes('选币记录加载失败'))).toBe(true);
+});

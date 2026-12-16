@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
+import type { PicksCurrentResponse } from '../types';
 import { livePhaseLabels } from '../signal/phase';
 import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
 import {
@@ -11,6 +13,7 @@ import {
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
   type PaperResults, type StarCoin,
 } from './deskData';
+import { retTone, usePicksCurrent } from './picksData';
 import './desk.css';
 
 function useReducedMotion() {
@@ -413,6 +416,89 @@ function StarMapPanel({
   </section>;
 }
 
+function PicksPanel({
+  data, isError, symbol, pick, nowMs,
+}: {
+  data?: PicksCurrentResponse;
+  isError: boolean;
+  symbol?: string;
+  pick: (sym: string) => void;
+  nowMs: number;
+}) {
+  const picks = data?.picks ?? [];
+  const rulesVersion = data?.rules_version || 'r1';
+  const lastRunAge = formatAge(data?.last_run_at, nowMs);
+  const lastRunText = data?.last_run_at
+    ? `上次运行 ${beijing(data.last_run_at, true)}${lastRunAge ? `（${lastRunAge}）` : ''}`
+    : '暂无运行记录';
+
+  return <section className="dn-panel dn-picks" aria-label="选币">
+    <div className="dn-panel-head">
+      <h2>◆ 选币 · agent</h2>
+      <span className="dn-panel-sub">仅记录 · 不下单 · {rulesVersion}</span>
+    </div>
+    {isError ? (
+      <p className="dn-empty" role="alert">选币数据加载失败</p>
+    ) : !data ? (
+      <p className="dn-empty" role="status">加载选币数据…</p>
+    ) : picks.length === 0 ? (
+      <p className="dn-empty">
+        本轮没有符合规则的币
+        <span className="dn-empty-sub">{lastRunText}</span>
+      </p>
+    ) : (
+      <div className="dn-picks-list">
+        {picks.map(item => (
+          <button
+            type="button"
+            key={item.id}
+            className="dn-pick-row"
+            aria-pressed={item.symbol === symbol}
+            onClick={() => pick(item.symbol)}
+          >
+            <div className="dn-pick-top">
+              <span className="dn-pick-id">
+                <span className={`dn-pick-dir ${item.direction === 'long' ? 'is-long' : 'is-short'}`}>
+                  {item.direction === 'long' ? '多' : '空'}
+                </span>
+                <span className="dn-pick-sym">{coin(item.symbol)}</span>
+              </span>
+              <span className="dn-pick-meta">
+                {item.ret_1h != null && (
+                  <span className={`dn-pick-ret ${retTone(item.ret_1h)}`}>
+                    1h {signedPercent(item.ret_1h)}
+                  </span>
+                )}
+                {item.ret_4h != null && (
+                  <span className={`dn-pick-ret ${retTone(item.ret_4h)}`}>
+                    4h {signedPercent(item.ret_4h)}
+                  </span>
+                )}
+                <span className="dn-pick-age">{formatAge(item.picked_at, nowMs) ?? '—'}</span>
+              </span>
+            </div>
+            {item.rule_reasons.length > 0 && (
+              <div className="dn-pick-tags">
+                {item.rule_reasons.map(tag => (
+                  <span key={tag} className="dn-pick-tag">{tag}</span>
+                ))}
+              </div>
+            )}
+            {item.ai_reason ? (
+              <div className="dn-pick-ai" title={item.ai_reason}>{item.ai_reason}</div>
+            ) : item.ai_status === 'pending' ? (
+              <div className="dn-pick-ai is-muted" title="AI 理由生成中…">AI 理由生成中…</div>
+            ) : null}
+          </button>
+        ))}
+      </div>
+    )}
+    <div className="dn-picks-foot">
+      <Link className="dn-picks-more" to="/picks">全部记录 →</Link>
+    </div>
+  </section>;
+}
+
 function FeedPanel({
   feed, symbol, pick, nowMs, status,
 }: {
@@ -526,6 +612,7 @@ export default function Desk() {
     refetchIntervalInBackground: false,
     retry: false,
   });
+  const picksQuery = usePicksCurrent();
 
   const baseSelected = resolveCoin(data, selection);
   const symbol = baseSelected?.symbol;
@@ -561,6 +648,13 @@ export default function Desk() {
         status={status}
       />
       <StarMapPanel data={data} symbol={symbol} pick={setSelection} status={status} />
+      <PicksPanel
+        data={picksQuery.data}
+        isError={picksQuery.isError}
+        symbol={symbol}
+        pick={setSelection}
+        nowMs={nowMs}
+      />
       <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
       <HeatPanel heat={data?.heat ?? []} mode={data?.heat_mode} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />

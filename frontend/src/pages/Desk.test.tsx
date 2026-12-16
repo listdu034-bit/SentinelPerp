@@ -4,7 +4,9 @@ import { URL as NodeURL } from 'node:url';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { PicksCurrentResponse } from '../types';
 import { authHttp } from '../auth';
 import Desk from './Desk';
 import type { ChartData, DeskData, LiveCoinData } from './deskData';
@@ -140,6 +142,64 @@ const makeLive = (symbol: string, overrides: Partial<LiveCoinData> = {}): LiveCo
   };
 };
 
+const makePicksFixture = (): PicksCurrentResponse => {
+  const now = Date.now();
+  return {
+    generated_at: new Date(now).toISOString(),
+    rules_version: 'r1',
+    last_run_at: new Date(now - 10 * 60_000).toISOString(),
+    last_run_status: 'ok',
+    picks: [
+      {
+        id: 201,
+        symbol: 'MEME-USDT-SWAP',
+        direction: 'long',
+        picked_at: new Date(now - 15 * 60_000).toISOString(),
+        rules_version: 'r1',
+        rank: 2,
+        score: 0.74,
+        rule_reasons: ['上涨模型第2名', '非拥挤'],
+        ai_reason: '量能放大且大户偏多，处于上涨模型前列。',
+        ai_status: 'ok',
+        price_at_pick: 0.00037,
+        entry_price: 0.000372,
+        ret_1h: 0.042,
+        ret_4h: null,
+        ret_24h: null,
+        alt_ret_24h: null,
+        excess_24h: null,
+        mfe_24h: null,
+        mae_24h: null,
+        first_touch: null,
+        censored: false,
+      },
+      {
+        id: 202,
+        symbol: 'OTHER-USDT-SWAP',
+        direction: 'short',
+        picked_at: new Date(now - 90 * 60_000).toISOString(),
+        rules_version: 'r1',
+        rank: 1,
+        score: 0.38,
+        rule_reasons: ['已过顶 −38%', '资金费正常'],
+        ai_reason: '高点回落 38%，资金费正常，按规则记录做空观察。',
+        ai_status: 'ok',
+        price_at_pick: 1.21,
+        entry_price: 1.2,
+        ret_1h: -0.015,
+        ret_4h: 0.031,
+        ret_24h: null,
+        alt_ret_24h: null,
+        excess_24h: null,
+        mfe_24h: null,
+        mae_24h: null,
+        first_touch: null,
+        censored: false,
+      },
+    ],
+  };
+};
+
 let mock: MockAdapter;
 let reducedMotion = false;
 let liveOverrides: Record<string, Partial<LiveCoinData>> = {};
@@ -157,6 +217,7 @@ beforeEach(() => {
   });
   mock = new MockAdapter(authHttp);
   mock.onGet('/api/desk').reply(200, deskFixture);
+  mock.onGet('/api/picks/current').reply(200, makePicksFixture());
   mock.onGet(/\/api\/desk\/live\/.+/).reply(config => {
     const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
     return [200, makeLive(sym, liveOverrides[sym])];
@@ -175,7 +236,13 @@ afterEach(() => {
 
 function renderDesk() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><Desk /></QueryClientProvider>);
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Desk />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
 }
 
 it('renders all six neon panels, header counters, paper results, and honest copy', async () => {
@@ -290,13 +357,52 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
   expect(css).toContain('prefers-reduced-motion: reduce');
   expect(css).toMatch(/\.dn-tape\s*\{[^}]*flex-wrap:\s*nowrap/);
   expect(css).not.toMatch(/\.desk-neon \.dn-tape\s*\{[^}]*flex-wrap:\s*wrap/);
-  expect(css).toContain('.dn-selected { grid-column: auto; order: 1; }');
-  expect(css).toContain('.dn-feed { grid-column: auto; order: 2; }');
-  expect(css).toContain('.dn-starmap { grid-column: auto; order: 3; }');
-  expect(css).toContain('.dn-chart { grid-column: auto; order: 4; }');
-  expect(css).toContain('.dn-heat { grid-column: auto; order: 5; }');
-  expect(css).toContain('.dn-phase { grid-column: auto; order: 6; }');
+  expect(css).toContain('.dn-selected { grid-column: auto; grid-row: auto; order: 1; }');
+  expect(css).toContain('.dn-picks { grid-column: auto; grid-row: auto; order: 2; }');
+  expect(css).toContain('.dn-feed { grid-column: auto; grid-row: auto; order: 3; }');
+  expect(css).toContain('.dn-starmap { grid-column: auto; grid-row: auto; order: 4; }');
+  expect(css).toContain('.dn-chart { grid-column: auto; grid-row: auto; order: 5; }');
+  expect(css).toContain('.dn-heat { grid-column: auto; grid-row: auto; order: 6; }');
+  expect(css).toContain('.dn-phase { grid-column: auto; grid-row: auto; order: 7; }');
   expect(css).toContain('min-height: 44px;');
+});
+
+it('renders the 选币 agent panel, selects coins on click, and shows empty state with last run time', async () => {
+  renderDesk();
+  const selected = await screen.findByRole('region', { name: '选中' });
+  await within(selected).findByText('◆ 选中 · EDEN');
+
+  const picksPanel = screen.getByRole('region', { name: '选币' });
+  expect(within(picksPanel).getByText('◆ 选币 · agent')).toBeTruthy();
+  expect(within(picksPanel).getByText('仅记录 · 不下单 · r1')).toBeTruthy();
+  await within(picksPanel).findByText('上涨模型第2名');
+  expect(within(picksPanel).getByText('多')).toBeTruthy();
+  expect(within(picksPanel).getByText('空')).toBeTruthy();
+  expect(within(picksPanel).getByText('1h +4.2%')).toBeTruthy();
+  expect(within(picksPanel).getByText('4h +3.1%')).toBeTruthy();
+  expect(within(picksPanel).getByText('15 分钟前')).toBeTruthy();
+  const aiEl = within(picksPanel).getByText('量能放大且大户偏多，处于上涨模型前列。');
+  expect(aiEl.getAttribute('title')).toBe('量能放大且大户偏多，处于上涨模型前列。');
+  const allLink = within(picksPanel).getByRole('link', { name: '全部记录 →' });
+  expect(allLink.getAttribute('href')).toBe('/picks');
+
+  // Clicking a pick selects that coin in 选中 panel.
+  fireEvent.click(within(picksPanel).getByRole('button', { name: /OTHER/ }));
+  await within(selected).findByText('◆ 选中 · OTHER');
+
+  // Empty state shows honest copy and last run time.
+  cleanup();
+  mock.onGet('/api/picks/current').reply(200, {
+    generated_at: nowIso,
+    rules_version: 'r1',
+    last_run_at: '2026-12-15T14:20:20Z',
+    last_run_status: 'ok',
+    picks: [],
+  });
+  renderDesk();
+  const emptyPicks = await screen.findByRole('region', { name: '选币' });
+  await within(emptyPicks).findByText('本轮没有符合规则的币');
+  expect(within(emptyPicks).getByText(/上次运行 12-15 22:20/)).toBeTruthy();
 });
 
 it('shows role=alert on desk error and explicit empty states when lists are empty', async () => {

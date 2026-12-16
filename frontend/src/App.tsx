@@ -7,6 +7,7 @@ import { errorMessage } from "./api";
 import Login from "./pages/Login";
 import Shell, { MissingPage, ShellSkeleton } from "./signal/Shell";
 const Desk = lazy(() => import("./pages/Desk"));
+const Picks = lazy(() => import("./pages/Picks"));
 const Screener = lazy(() => import("./pages/Screener"));
 import { resolveMarket } from "./signal/marketData";
 const Settings = lazy(() => import("./pages/Settings"));
@@ -43,6 +44,7 @@ function AuthenticatedApp() {
             <Routes>
               <Route path="/" element={<Navigate to="/desk" replace />} />
               <Route path="/desk" element={<Desk />} />
+              <Route path="/picks" element={<Picks />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/account" element={<Account />} />
               <Route path="/status" element={<Status />} />
