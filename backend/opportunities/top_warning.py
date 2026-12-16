@@ -10,8 +10,9 @@ SCHEDULE = ((16, 15), (16, 45), (17, 30))
 LISTING_DAYS = 60
 LOW_DAYS = 30
 PUMP_MULTIPLE = 2
-# Rule v2 from 2026-12-15: red light only near the high since the 30-day low.
-RULE_VERSION = "v2"
+# Rule v2.1 from 2026-12-16: red light only near the shared reference high
+# (open up library cycle first, else 30-day low30_at -> high).
+RULE_VERSION = "v2.1"
 NEAR_HIGH_FRACTION = 0.70
 RATIO_DAYS = 11
 MIN_VALUES = 8

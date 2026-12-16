@@ -11,6 +11,11 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 
 from backend.features.hourly import floor_hour
+from backend.opportunities.reference_high import (
+    latest_published_hour,
+    read_open_cycle_highs,
+    running_high_from_bars,
+)
 
 LOCK = 420225
 MINUTE = timedelta(minutes=1)
@@ -73,6 +78,7 @@ WHERE direction = 'up'
   AND status = 'open'
   AND end_at IS NULL
   AND coalesce(end_reason, '') <> 'unverified'
+  AND trigger_at <= $2
   AND symbol <> ALL($1::text[])
 ORDER BY id
 """
@@ -262,11 +268,6 @@ def positive(value):
     return finite(value) and value > 0
 
 
-def latest_published_hour(now):
-    """Latest feature_hourly bar h where h + 1h + 13m <= now."""
-    return floor_hour(now - HOURLY_PUBLISH_DELAY)
-
-
 def weighted_funding_bps(bars):
     num = 0.0
     den = 0.0
@@ -308,20 +309,24 @@ def is_squeeze_danger(funding_bps):
     return finite(funding_bps) and float(funding_bps) < SQUEEZE_FUNDING_BPS_THRESHOLD
 
 
-def evaluate_squeeze_phase(hourly_bars, start_at, latest_pub, *, now=None):
-    """Evaluate mutually exclusive 'pump' vs 'fall' squeeze state (rule v2)."""
+def evaluate_squeeze_phase(
+    hourly_bars, start_at, latest_pub, *, now=None, ref_high=None
+):
+    """Evaluate mutually exclusive 'pump' vs 'fall' squeeze state (rule v2.1)."""
     ref_hour = floor_hour(now) if now is not None else latest_pub
     window = sorted(
         (bar for bar in hourly_bars if start_at <= bar["hour"] <= ref_hour),
         key=lambda row: row["hour"],
     )
-    running_high = None
-    high_hour = None
-    for bar in window:
-        high = bar.get("high")
-        if positive(high) and (running_high is None or float(high) > running_high):
-            running_high = float(high)
-            high_hour = bar["hour"]
+    if (
+        ref_high is not None
+        and positive(ref_high.high)
+        and ref_high.high_at is not None
+    ):
+        running_high = float(ref_high.high)
+        high_hour = floor_hour(ref_high.high_at)
+    else:
+        running_high, high_hour = running_high_from_bars(window)
     if running_high is None or high_hour is None:
         return {
             "near_high": True,
@@ -714,7 +719,7 @@ def score_peers(peers, fill_bar_time, rows_by_symbol):
 async def _scan_squeeze(db, now, latest_pub):
     """Evaluate active pump/fall squeezes every minute with live minute overlay."""
     excluded = list(EXCLUDED_SYMBOLS)
-    open_cycles = await db.fetch(OPEN_CYCLES_SQL, excluded)
+    open_cycles = await db.fetch(OPEN_CYCLES_SQL, excluded, now)
     active_rows = await db.fetch(ACTIVE_SQUEEZE_SQL)
     active_by_key = {(row["cycle_id"], row["kind"]): row for row in active_rows}
     open_ids = {row["id"] for row in open_cycles}
@@ -739,12 +744,16 @@ async def _scan_squeeze(db, now, latest_pub):
         for row in await db.fetch(SQUEEZE_MINUTE_BARS_SQL, symbols, overlay_start, now):
             bars_by_symbol[row["symbol"]].append(row)
 
+    # Shared rule v2.1 reference high (open cycle hourly + minute highs).
+    cycle_highs = await read_open_cycle_highs(db, now, symbols=symbols, timeout=None)
+
     for cycle in open_cycles:
         result = evaluate_squeeze_phase(
             bars_by_symbol.get(cycle["symbol"], ()),
             cycle["start_at"],
             latest_pub,
             now=now,
+            ref_high=cycle_highs.get(cycle["symbol"]),
         )
         active_kind = result["active_kind"]
         retail_ls = result["retail_ls"]
