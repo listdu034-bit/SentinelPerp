@@ -9,6 +9,7 @@ import './shell.css';
 const groups = [
   { label: '市场', items: [
     { path: '/desk', label: '交易台', title: '交易台' },
+    { path: '/picks', label: '选币记录', title: '选币记录' },
     { path: '/screener', label: '截面', title: '市场截面' },
     { path: '/rankings', label: '榜单', title: '榜单' },
     { path: '/movers', label: '异动', title: '异动记录' },
@@ -77,7 +78,7 @@ export default function Shell({ username, loggingOut, logoutError, onLogout, chi
       </div>
     </div></header>
     <main className="shell-content">
-      {current?.path !== '/desk' && current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/opportunity-model' && current?.path !== '/opportunities' && current?.path !== '/account' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
+      {current?.path !== '/desk' && current?.path !== '/picks' && current?.path !== '/screener' && current?.path !== '/rankings' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/opportunity-model' && current?.path !== '/opportunities' && current?.path !== '/account' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
       {!menuOpen && error}
       {children}
     </main>

@@ -75,3 +75,63 @@ export interface MarketSnapshot {
   status: SystemStatusResponse;
 }
 export type Interval = "1m" | "5m" | "1h" | "1d";
+
+export type PickDirection = "long" | "short";
+export type PickAiStatus = "pending" | "ok" | "failed" | "skipped";
+export type PickFirstTouch = "tp10" | "sl5" | "both" | "none";
+export type PickHistoryDays = 7 | 14 | 30;
+
+export interface CoinPick {
+  id: number;
+  symbol: string;
+  direction: PickDirection;
+  picked_at: string;
+  rules_version: string;
+  rank: number;
+  score: number;
+  rule_reasons: string[];
+  ai_reason: string | null;
+  ai_status: PickAiStatus;
+  price_at_pick: number | null;
+  entry_price: number | null;
+  ret_1h: number | null;
+  ret_4h: number | null;
+  ret_24h: number | null;
+  alt_ret_24h: number | null;
+  excess_24h: number | null;
+  mfe_24h: number | null;
+  mae_24h: number | null;
+  first_touch: PickFirstTouch | null;
+  censored: boolean;
+}
+
+export interface PicksCurrentResponse {
+  generated_at: string;
+  rules_version: string;
+  last_run_at: string | null;
+  last_run_status: "ok" | "failed" | null;
+  picks: CoinPick[];
+}
+
+export interface PicksSummary {
+  n: number;
+  n_24h: number;
+  hit_rate_24h: number | null;
+  avg_ret_24h: number | null;
+  avg_excess_24h: number | null;
+  tp10: number;
+  sl5: number;
+  both: number;
+  none: number;
+  censored: number;
+}
+
+export interface PicksHistoryResponse {
+  days: number;
+  summary: {
+    all: PicksSummary;
+    long: PicksSummary;
+    short: PicksSummary;
+  };
+  picks: CoinPick[];
+}
