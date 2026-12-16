@@ -361,12 +361,20 @@ const currentPicks = [
   },
 ];
 
+export const pickTracksFixture = [
+  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule' },
+  { rules_version: 'h1-funding', label: '假设 · 负资金费', kind: 'hypothesis' },
+  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis' },
+];
+
 export const picksCurrentFixture = {
   generated_at: deskTime,
   rules_version: 'r1',
   last_run_at: stamp(-15 * 60_000),
   last_run_status: 'ok',
   picks: currentPicks,
+  tracks: pickTracksFixture,
+  hypothesis_count: 3,
 };
 
 const settledHistoryPicks = [
@@ -553,13 +561,94 @@ function summarizePicks(list) {
   };
 }
 
-export function picksHistoryFixture(days = 14) {
+const h1FundingPicks = [
+  {
+    id: 201,
+    symbol: symbol('MEME'),
+    direction: 'long',
+    picked_at: stamp(-2 * 3_600_000),
+    rules_version: 'h1-funding',
+    rank: 1,
+    score: 0.0025,
+    rule_reasons: ['资金费 −0.25%', '周期内未过顶'],
+    ai_reason: null,
+    ai_status: 'skipped',
+    price_at_pick: 0.000371,
+    entry_price: 0.000372,
+    ret_1h: 0.041,
+    ret_4h: null,
+    ret_24h: null,
+    alt_ret_24h: null,
+    excess_24h: null,
+    mfe_24h: null,
+    mae_24h: null,
+    first_touch: null,
+    censored: false,
+  },
+  {
+    id: 202,
+    symbol: symbol('BTW'),
+    direction: 'long',
+    picked_at: stamp(-34 * 3_600_000),
+    rules_version: 'h1-funding',
+    rank: 2,
+    score: 0.0009,
+    rule_reasons: ['资金费 −0.09%', '周期内未过顶'],
+    ai_reason: null,
+    ai_status: 'skipped',
+    price_at_pick: 0.442,
+    entry_price: 0.444,
+    ret_1h: 0.022,
+    ret_4h: 0.054,
+    ret_24h: 0.118,
+    alt_ret_24h: 0.019,
+    excess_24h: 0.099,
+    mfe_24h: 0.146,
+    mae_24h: -0.016,
+    first_touch: 'tp10',
+    censored: false,
+  },
+];
+
+const h2SqueezePicks = [
+  {
+    id: 301,
+    symbol: symbol('MEME'),
+    direction: 'long',
+    picked_at: stamp(-2 * 3_600_000),
+    rules_version: 'h2-squeeze',
+    rank: 1,
+    score: 41.0,
+    rule_reasons: ['逼空中', '拉升期资金费 −41 bps'],
+    ai_reason: null,
+    ai_status: 'skipped',
+    price_at_pick: 0.000371,
+    entry_price: 0.000372,
+    ret_1h: 0.041,
+    ret_4h: null,
+    ret_24h: null,
+    alt_ret_24h: null,
+    excess_24h: null,
+    mfe_24h: null,
+    mae_24h: null,
+    first_touch: null,
+    censored: false,
+  },
+];
+
+export function picksHistoryFixture(days = 14, track = 'r1') {
   const cutoff = Date.parse(deskTime) - days * 86_400_000;
-  const picks = [
-    { ...currentPicks[0], entry_price: null },
-    ...currentPicks.slice(1),
-    ...settledHistoryPicks,
-  ].filter(item => Date.parse(item.picked_at) >= cutoff);
+  const source =
+    track === 'h1-funding'
+      ? h1FundingPicks
+      : track === 'h2-squeeze'
+        ? h2SqueezePicks
+        : [
+            { ...currentPicks[0], entry_price: null },
+            ...currentPicks.slice(1),
+            ...settledHistoryPicks,
+          ];
+  const picks = source.filter(item => Date.parse(item.picked_at) >= cutoff);
   return {
     days,
     summary: {
@@ -568,5 +657,6 @@ export function picksHistoryFixture(days = 14) {
       short: summarizePicks(picks.filter(item => item.direction === 'short')),
     },
     picks,
+    tracks: pickTracksFixture,
   };
 }

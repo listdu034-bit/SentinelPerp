@@ -288,8 +288,9 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/picks/current` | Bearer session | 30 s (`api:picks:current:v1`) |
-| GET | `/api/picks/history?days=7\|14\|30` | Bearer session | None |
+| GET | `/api/picks/current?track=r1\|h1-funding\|h2-squeeze` | Bearer session | 30 s (`api:picks:current:v2:{track}`) |
+| GET | `/api/picks/history?days=7\|14\|30&track=r1\|h1-funding\|h2-squeeze` | Bearer session | None |
 
-- `GET /api/picks/current` 返回 `{ generated_at, rules_version, last_run_at, last_run_status, picks }`，列出近 24 小时入选记录（按 `picked_at` 倒序，最多 30 条）。
-- `GET /api/picks/history?days=7|14|30`（其他 `days` 返回 422）返回 `{ days, summary: { all, long, short }, picks }`（最多 500 条），`summary` 包含 `n`、`n_24h`、`hit_rate_24h`、`avg_ret_24h`、`avg_excess_24h`、`tp10`、`sl5`、`both`、`none`、`censored`。详细规则与防前视定义见 [选币 Agent](PICK_AGENT.md)。
+- `track` 默认 `r1`；仅接受 `r1`、`h1-funding`、`h2-squeeze`（不提供 `all`，其他值返回 422）。不同轨道严格按 `rules_version = track` 过滤，统计绝不混算。
+- `GET /api/picks/current` 返回 `{ generated_at, rules_version, last_run_at, last_run_status, picks, tracks, hypothesis_count }`，列出该轨道近 24 小时入选记录（按 `picked_at` 倒序，最多 30 条）；`tracks` 为可选轨道元信息列表，`hypothesis_count` 为近 24 小时所有假设轨道记录总数。
+- `GET /api/picks/history?days=7|14|30&track=...`（非法 `days` 或 `track` 返回 422）返回 `{ days, summary: { all, long, short }, picks, tracks }`（最多 500 条），`summary` 包含 `n`、`n_24h`、`hit_rate_24h`、`avg_ret_24h`、`avg_excess_24h`、`tp10`、`sl5`、`both`、`none`、`censored`。详细规则、假设轨道与防前视定义见 [选币 Agent](PICK_AGENT.md)。
