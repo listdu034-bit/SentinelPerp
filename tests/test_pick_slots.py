@@ -128,7 +128,24 @@ def test_hard_bans_long_only_and_active_exit_signal_entry_ban():
         )
         == "excluded_major"
     )
-    stale = _minute(T0 - timedelta(minutes=6), price=1.5)
+    # picks.py keeps 5m freshness; slots & exit_signals use 10m SLOT_MINUTE_FRESHNESS.
+    assert picks.MINUTE_FRESHNESS == timedelta(minutes=5)
+    assert slots.SLOT_MINUTE_FRESHNESS == timedelta(minutes=10)
+    assert exit_signals.SLOT_MINUTE_FRESHNESS == timedelta(minutes=10)
+    for lag_min in (6, 9, 10):
+        delayed = _minute(T0 - timedelta(minutes=lag_min), price=1.5)
+        assert (
+            slots.check_hard_bans(
+                "SOL-USDT-SWAP",
+                "long",
+                minute=delayed,
+                vol_24h=5e6,
+                warning_state=None,
+                now=T0,
+            )
+            is None
+        )
+    stale = _minute(T0 - timedelta(minutes=10, seconds=1), price=1.5)
     assert (
         slots.check_hard_bans(
             "SOL-USDT-SWAP",
@@ -1137,3 +1154,36 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
         "CFX-USDT-SWAP" in rec.message and "low_volume" in rec.message
         for rec in caplog.records
     )
+
+
+@pytest.mark.asyncio
+async def test_force_custom_plan_executed_in_slots_chooser_and_exit_signals():
+    expected_set = "SET LOCAL plan_cache_mode = force_custom_plan"
+
+    class RecordingDB:
+        def __init__(self) -> None:
+            self.executed: list[str] = []
+
+        async def execute(self, sql, *args):
+            self.executed.append(sql)
+
+        async def fetchval(self, sql, *args):
+            return 0
+
+        async def fetchrow(self, sql, *args):
+            return None
+
+        async def fetch(self, sql, *args):
+            return []
+
+    db_slots = RecordingDB()
+    await slots.run_slots_db_tick(db_slots, T0, state={}, r1_eligible_payload=None)
+    assert expected_set in db_slots.executed
+
+    db_chooser = RecordingDB()
+    await chooser.fill_jev_decision_outcomes(db_chooser, T0)
+    assert expected_set in db_chooser.executed
+
+    db_exit = RecordingDB()
+    await exit_signals.evaluate_live_exit_signals(db_exit, ["EDGE-USDT-SWAP"], T0)
+    assert expected_set in db_exit.executed

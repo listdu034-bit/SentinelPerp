@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.config.jev_key_store import JevConfig
 from backend.opportunities.exit_signals import (
+    FORCE_CUSTOM_PLAN_SQL,
     ExitTrigger,
     find_earliest_causal_exit,
     load_historical_exit_events,
@@ -1047,6 +1048,7 @@ async def fill_jev_decision_outcomes(
 ) -> int:
     """Fill 3-counterfactual outcomes for Jev, random-2, rule-top-2 from FINAL 1m."""
     await db.execute(FILL_TIMEOUT_SQL)
+    await db.execute(FORCE_CUSTOM_PLAN_SQL)
     rows = await db.fetch(UNFILLED_DECISIONS_SQL, now, limit)
     if not rows:
         return 0

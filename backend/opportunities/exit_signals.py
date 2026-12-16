@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 
 from backend.opportunities.picks import (
     MINUTE,
-    MINUTE_FRESHNESS,
     finite,
     floor_minute,
     is_hint_avoid,
@@ -47,6 +46,8 @@ EXIT_SIGNAL_LABELS: dict[str, str] = {
 
 ENTRY_BAN_WINDOW = timedelta(hours=1)
 T3_BROKE_LIVE_WINDOW = timedelta(hours=48)
+SLOT_MINUTE_FRESHNESS = timedelta(minutes=10)
+FORCE_CUSTOM_PLAN_SQL = "SET LOCAL plan_cache_mode = force_custom_plan"
 
 LIVE_TOP_WATCH_SQL = """
 SELECT symbol, signal_at
@@ -224,9 +225,22 @@ async def evaluate_live_exit_signals(
                 ExitTrigger(signal=ctype, event_at=row["first_at"])
             )
 
-    warn_rows = await db.fetch(LIVE_TOP_WARNING_STATE_SQL, syms, now - MINUTE_FRESHNESS)
+    warn_rows = await db.fetch(
+        LIVE_TOP_WARNING_STATE_SQL, syms, now - SLOT_MINUTE_FRESHNESS
+    )
     warn_by_sym = {row["symbol"]: row for row in warn_rows}
-    min_rows = await db.fetch(LIVE_MINUTE_AVOID_SQL, syms, now - MINUTE_FRESHNESS, now)
+    in_tx = not hasattr(db, "is_in_transaction") or db.is_in_transaction()
+    if in_tx:
+        await db.execute(FORCE_CUSTOM_PLAN_SQL)
+        min_rows = await db.fetch(
+            LIVE_MINUTE_AVOID_SQL, syms, now - SLOT_MINUTE_FRESHNESS, now
+        )
+    else:
+        async with db.transaction():
+            await db.execute(FORCE_CUSTOM_PLAN_SQL)
+            min_rows = await db.fetch(
+                LIVE_MINUTE_AVOID_SQL, syms, now - SLOT_MINUTE_FRESHNESS, now
+            )
     min_by_sym = {row["symbol"]: row for row in min_rows}
 
     for sym in syms:
