@@ -53,7 +53,9 @@ def _message_text(message):
     return "" if content is None else str(content)
 
 
-async def json_mode_text(config, prompt, inputs, timeout, *, deepseek=False):
+async def json_mode_text(
+    config, prompt, inputs, timeout, *, deepseek=False, max_retries=2
+):
     """Return json_mode assistant text. The caller validates it."""
     options = {"temperature": 0}
     if deepseek:
@@ -64,7 +66,7 @@ async def json_mode_text(config, prompt, inputs, timeout, *, deepseek=False):
             api_key=config.api_key.get_secret_value(),
             base_url=config.base_url,
             timeout=timeout,
-            max_retries=2,
+            max_retries=max_retries,
             http_async_client=client,
             **options,
         )
