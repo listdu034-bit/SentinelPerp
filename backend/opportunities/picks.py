@@ -66,6 +66,10 @@ SL_RETURN = -0.05
 MIN_COVERAGE_RATIO = 0.95
 MAX_FILL_PER_TICK = 20
 
+# Pre-dedupe r1 long eligibility cache for live 8-slot consumption:
+R1_LONG_ELIGIBLE_REDIS_KEY = "opportunities:r1_long_eligible:v1"
+R1_LONG_ELIGIBLE_REDIS_TTL = 1500  # 25 minutes (> 15m cadence; slots check <= 20m)
+
 # Post-commit DeepSeek reason generation limits:
 AI_CONCURRENCY = 2
 AI_CALL_TIMEOUT = 15
@@ -533,7 +537,7 @@ def _fmt_pump_bps_tag(bps: float) -> str:
     return f"拉升期资金费 {rounded} bps"
 
 
-def select_r1_picks(
+def select_r1_long_eligible(
     *,
     now: datetime,
     up_hour: datetime | None,
@@ -542,18 +546,17 @@ def select_r1_picks(
     warnings: dict[str, dict],
     squeeze_by_sym: dict[str, str],
     ref_highs: dict[str, ReferenceHigh],
-    recent_picks: set[tuple[str, str]],
 ) -> list[CandidatePick]:
-    """Deterministic r1 candidate selection with hard bans and 24h dedupe."""
+    """All currently eligible r1 LONG candidates BEFORE 24h dedupe or top-5 cap."""
     long_raw: list[tuple[float, int, str, list[str], dict, float]] = []
     if up_hour_is_fresh(up_hour, now):
         for row in up_rows:
             sym = row["symbol"]
+            if sym in EXCLUDED_SYMBOLS:
+                continue
             up_rank = int(row["rank"])
             up_score = finite(row.get("score"))
             if up_rank > 10 or up_score is None:
-                continue
-            if (sym, "long") in recent_picks:
                 continue
             st = _fresh_minute(minute_stats, sym, now)
             if st is None:
@@ -597,19 +600,95 @@ def select_r1_picks(
             long_raw.append((up_score, up_rank, sym, reasons, snap, price))
 
     long_raw.sort(key=lambda item: (-item[0], item[1], item[2]))
-    longs = [
+    return [
         CandidatePick(
             symbol=sym,
             direction="long",
-            rank=idx,
+            rank=up_rank,
             score=score,
             rule_reasons=reasons,
             snapshot=snap,
             price_at_pick=price,
         )
-        for idx, (score, _ur, sym, reasons, snap, price) in enumerate(
-            long_raw[:MAX_PICKS_PER_DIRECTION], start=1
+        for score, up_rank, sym, reasons, snap, price in long_raw
+    ]
+
+
+def build_r1_long_eligible_payload(
+    *,
+    run_id: int,
+    run_at: datetime,
+    eligible: list[CandidatePick],
+) -> dict:
+    """Serialize pre-dedupe r1 long eligibility for 8-slot live consumption."""
+    return {
+        "run_id": int(run_id),
+        "run_at": run_at.isoformat(),
+        "candidates": [
+            {
+                "symbol": item.symbol,
+                "direction": "long",
+                "rank": item.rank,
+                "score": item.score,
+                "rule_reasons": list(item.rule_reasons),
+                "run_id": int(run_id),
+                "run_at": run_at.isoformat(),
+            }
+            for item in eligible
+        ],
+    }
+
+
+async def publish_r1_long_eligible(redis, payload: dict) -> None:
+    if redis is None or not payload:
+        return
+    await redis.set(
+        R1_LONG_ELIGIBLE_REDIS_KEY,
+        json.dumps(payload, ensure_ascii=False),
+        ex=R1_LONG_ELIGIBLE_REDIS_TTL,
+    )
+
+
+def select_r1_picks(
+    *,
+    now: datetime,
+    up_hour: datetime | None,
+    up_rows: list[dict],
+    minute_stats: dict[str, dict],
+    warnings: dict[str, dict],
+    squeeze_by_sym: dict[str, str],
+    ref_highs: dict[str, ReferenceHigh],
+    recent_picks: set[tuple[str, str]],
+    eligible_longs_out: list[CandidatePick] | None = None,
+) -> list[CandidatePick]:
+    """Deterministic r1 candidate selection with hard bans and 24h dedupe."""
+    eligible_longs = select_r1_long_eligible(
+        now=now,
+        up_hour=up_hour,
+        up_rows=up_rows,
+        minute_stats=minute_stats,
+        warnings=warnings,
+        squeeze_by_sym=squeeze_by_sym,
+        ref_highs=ref_highs,
+    )
+    if eligible_longs_out is not None:
+        eligible_longs_out.clear()
+        eligible_longs_out.extend(eligible_longs)
+
+    deduped_longs = [
+        item for item in eligible_longs if (item.symbol, "long") not in recent_picks
+    ]
+    longs = [
+        CandidatePick(
+            symbol=item.symbol,
+            direction="long",
+            rank=idx,
+            score=item.score,
+            rule_reasons=item.rule_reasons,
+            snapshot=item.snapshot,
+            price_at_pick=item.price_at_pick,
         )
+        for idx, item in enumerate(deduped_longs[:MAX_PICKS_PER_DIRECTION], start=1)
     ]
 
     short_raw: list[tuple[float, str, list[str], dict, float]] = []
@@ -1085,7 +1164,9 @@ async def _fill_outcomes(db, now: datetime) -> int:
     return updated
 
 
-async def run_db_tick(db, now: datetime) -> list[NewPickRecord]:
+async def run_db_tick(
+    db, now: datetime, *, eligible_out: dict | None = None
+) -> list[NewPickRecord]:
     """Run inside the scheduler's advisory-locked transaction; commit before AI."""
     await db.execute(PICK_TIMEOUT_SQL)
 
@@ -1137,6 +1218,7 @@ async def run_db_tick(db, now: datetime) -> list[NewPickRecord]:
         if sym in open_cycle_highs:
             ref_highs[sym] = open_cycle_highs[sym]
 
+    eligible_longs: list[CandidatePick] = []
     picks = select_r1_picks(
         now=now,
         up_hour=up_hour,
@@ -1146,6 +1228,7 @@ async def run_db_tick(db, now: datetime) -> list[NewPickRecord]:
         squeeze_by_sym=squeeze_by_sym,
         ref_highs=ref_highs,
         recent_picks=recent_r1,
+        eligible_longs_out=eligible_longs,
     )
     hyp_picks = select_hypothesis_picks(
         now=now,
@@ -1160,6 +1243,13 @@ async def run_db_tick(db, now: datetime) -> list[NewPickRecord]:
     run_id = await db.fetchval(
         INSERT_RUN_SQL, now, RULES_VERSION, n_long, n_short, "ok", None
     )
+    if eligible_out is not None:
+        eligible_out.clear()
+        eligible_out.update(
+            build_r1_long_eligible_payload(
+                run_id=int(run_id), run_at=now, eligible=eligible_longs
+            )
+        )
 
     entry_bar_time = floor_minute(now) + MINUTE
     inserted: list[NewPickRecord] = []

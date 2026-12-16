@@ -28,6 +28,7 @@ from backend.opportunities.picks import (
     H48,
     MINUTE,
     MINUTE_FRESHNESS,
+    R1_LONG_ELIGIBLE_REDIS_KEY,
     Direction,
     _compute_alt_baselines_db,
     compute_outcomes,
@@ -739,11 +740,66 @@ async def fill_slot_outcomes(db, now: datetime, limit: int = MAX_FILL_PER_TICK) 
     return updated
 
 
+async def read_r1_long_eligible_redis(redis) -> dict | None:
+    """Read pre-dedupe r1 long eligibility payload cached by coin_picks."""
+    if redis is None:
+        return None
+    raw = await redis.get(R1_LONG_ELIGIBLE_REDIS_KEY)
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except ValueError:
+        return None
+
+
+def extract_fresh_r1_longs(payload: dict | None, now: datetime) -> list[dict] | None:
+    """Validate r1 eligibility payload freshness (<= 20 min) and return candidates.
+
+    Returns ``None`` when no payload was provided (allowing DB fallback),
+    ``[]`` when the payload is stale (> R1_MAX_AGE) or invalid, or the list of
+    qualified long candidate dicts when fresh.
+    """
+    if payload is None:
+        return None
+    raw_run_at = payload.get("run_at")
+    if isinstance(raw_run_at, datetime):
+        run_at = raw_run_at
+    elif isinstance(raw_run_at, str):
+        try:
+            run_at = datetime.fromisoformat(raw_run_at)
+        except ValueError:
+            return []
+    else:
+        return []
+    if run_at > now or (now - run_at) > R1_MAX_AGE:
+        return []
+    raw_candidates = payload.get("candidates")
+    if not isinstance(raw_candidates, list):
+        return []
+    out: list[dict] = []
+    for item in raw_candidates:
+        if not isinstance(item, dict) or not item.get("symbol"):
+            continue
+        out.append(
+            {
+                "symbol": item["symbol"],
+                "direction": "long",
+                "rank": item.get("rank"),
+                "score": item.get("score"),
+                "rule_reasons": item.get("rule_reasons") or [],
+            }
+        )
+    return out
+
+
 async def run_slots_db_tick(
     db,
     now: datetime,
     *,
     state: dict | None = None,
+    r1_eligible_payload: dict | None = None,
 ) -> dict:
     """Run one DB tick under the pick_slots lock: update 8 long slots & outcomes."""
     await db.execute(SCAN_TIMEOUT_SQL)
@@ -752,12 +808,16 @@ async def run_slots_db_tick(
         "pending_streaks", {}
     )
 
-    latest_r1 = await db.fetchrow(LATEST_R1_RUN_SQL, now - R1_MAX_AGE, now)
-    r1_picks = (
-        [dict(r) for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])]
-        if latest_r1 is not None
-        else []
-    )
+    fresh_r1 = extract_fresh_r1_longs(r1_eligible_payload, now)
+    if fresh_r1 is not None:
+        r1_picks = fresh_r1
+    else:
+        latest_r1 = await db.fetchrow(LATEST_R1_RUN_SQL, now - R1_MAX_AGE, now)
+        r1_picks = (
+            [dict(r) for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])]
+            if latest_r1 is not None
+            else []
+        )
     cycle_types = [dict(r) for r in await db.fetch(ACTIVE_S1_RISE_TYPES_SQL)]
     active_squeezes = [dict(r) for r in await db.fetch(ACTIVE_S1_SQUEEZE_SQL)]
 
