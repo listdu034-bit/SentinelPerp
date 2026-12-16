@@ -13,6 +13,31 @@ TopType = Literal["t1_blowoff", "t2_post_short", "t3_platform", "t4_long_crowd"]
 TypeEventKind = Literal["rise", "top"]
 RocketStatus = Literal["pending", "filled", "no_fill", "scored", "censored"]
 ExitReason = Literal["sl", "time"]
+PaperShortGroupKey = Literal["t4", "t2_e1a", "t2_e1b"]
+
+PAPER_SHORT_REVIEW_DATE = "2027-01-25"
+PAPER_SHORT_MIN_N = 30
+PAPER_SHORT_BADGE_TEXT = "样本不足"
+
+
+class PaperShortGroup(BaseModel):
+    key: PaperShortGroupKey
+    label: str
+    n: int = 0
+    win_rate: float | None = None
+    mean_net: float | None = None
+    mean_excess: float | None = None
+    censored: int = 0
+    skipped: int = 0
+    pending: int = 0
+    sample_insufficient: bool = True
+    badge: str | None = PAPER_SHORT_BADGE_TEXT
+
+
+class PaperShortSummary(BaseModel):
+    review_date: str = PAPER_SHORT_REVIEW_DATE
+    min_n: int = PAPER_SHORT_MIN_N
+    groups: list[PaperShortGroup]
 
 
 class ActiveCycleType(BaseModel):
@@ -196,3 +221,77 @@ async def read_cycle_watch(db, now):
         tally=tally,
         blocked_tally=blocked_tally,
     )
+
+
+def summarize_paper_short_rows(rows) -> PaperShortSummary:
+    """Summarize post-deploy forward paper short rows for T4, T2-E1a, T2-E1b."""
+    specs: tuple[tuple[PaperShortGroupKey, str, str, bool], ...] = (
+        ("t4", "T4 多头拥挤 (主)", "t4_long_crowd", False),
+        ("t2_e1a", "T2 空头拥挤 (对照 · E1a)", "t2_post_short", False),
+        ("t2_e1b", "T2 空头拥挤 (对照 · E1b)", "t2_post_short", True),
+    )
+    groups: list[PaperShortGroup] = []
+    for key, label, ev_type, is_e1b in specs:
+        nets: list[float] = []
+        excesses: list[float] = []
+        censored = 0
+        skipped = 0
+        pending = 0
+        for row in rows:
+            if row["type"] != ev_type:
+                continue
+            if row.get("short_exit_reason") == "pre_deploy":
+                continue
+            if row.get("short_filled_at") is None:
+                pending += 1
+                continue
+            reason = row.get("short_e1b_reason" if is_e1b else "short_exit_reason")
+            net_val = row.get("short_e1b_net" if is_e1b else "short_net")
+            is_censored = (
+                reason == "censored" if is_e1b else bool(row.get("short_censored"))
+            )
+            if reason == "skipped_entry_ge_high":
+                skipped += 1
+                continue
+            if is_censored or net_val is None:
+                censored += 1
+                continue
+            net = float(net_val)
+            nets.append(net)
+            alt = row.get("short_alt_net")
+            if alt is not None:
+                excesses.append(net - float(alt))
+        n = len(nets)
+        insufficient = n < PAPER_SHORT_MIN_N
+        groups.append(
+            PaperShortGroup(
+                key=key,
+                label=label,
+                n=n,
+                win_rate=sum(v > 0 for v in nets) / n if n > 0 else None,
+                mean_net=_mean(nets),
+                mean_excess=_mean(excesses),
+                censored=censored,
+                skipped=skipped,
+                pending=pending,
+                sample_insufficient=insufficient,
+                badge=PAPER_SHORT_BADGE_TEXT if insufficient else None,
+            )
+        )
+    return PaperShortSummary(
+        review_date=PAPER_SHORT_REVIEW_DATE,
+        min_n=PAPER_SHORT_MIN_N,
+        groups=groups,
+    )
+
+
+async def read_paper_short_summary(db) -> PaperShortSummary:
+    rows = await db.fetch(
+        """SELECT type, short_filled_at, short_exit_reason, short_net,
+                  short_censored, short_alt_net, short_e1b_net, short_e1b_reason
+           FROM cycle_type_events
+           WHERE kind = 'top'
+             AND type IN ('t4_long_crowd', 't2_post_short')
+             AND coalesce(short_exit_reason, '') <> 'pre_deploy'"""
+    )
+    return summarize_paper_short_rows([dict(row) for row in rows])

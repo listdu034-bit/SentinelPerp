@@ -82,6 +82,17 @@ TYPE_OUTCOME_FINAL_DELAY = 10 * MINUTE
 TYPE_OUTCOME_ENTRY_DEADLINE = 15 * MINUTE
 TYPE_OUTCOME_MAX_PER_TICK = 5
 
+# Forward paper short journal on cycle_type_events (2026-12-16, decision 27):
+# T4 (primary) + T2 (secondary E1a + hourly E1b); no orders, never enters slots.
+PAPER_SHORT_TYPES = ("t4_long_crowd", "t2_post_short")
+PAPER_SHORT_HOLD = 48 * HOUR
+PAPER_SHORT_MAX_STOP_PCT = 0.20
+PAPER_SHORT_DUE_OFFSET = 49 * HOUR + 15 * MINUTE
+PAPER_SHORT_MAX_PER_TICK = 2
+PAPER_SHORT_E1B_BOUNCE_RATIO = 1.08
+PAPER_SHORT_E1B_FUNDING_RATE = -0.0005
+FORCE_CUSTOM_PLAN_SQL = "SET LOCAL plan_cache_mode = force_custom_plan"
+
 # B. rocket_fade (paper short signal)
 ROCKET_CANDIDATE_LOOKBACK = 8 * DAY
 PRIMARY_PAUSE_HOURS = 3
@@ -323,6 +334,62 @@ SET entry_price = $2,
     censored = $8,
     filled_at = $9
 WHERE id = $1
+"""
+
+UNFILLED_PAPER_SHORT_SQL = """
+SELECT id, symbol, type, ref_high, entry_bar_time, entry_price
+FROM cycle_type_events
+WHERE short_filled_at IS NULL
+  AND kind = 'top'
+  AND type IN ('t4_long_crowd', 't2_post_short')
+  AND date_trunc('hour', entry_bar_time, 'UTC')
+      + interval '49 hours 15 minutes' <= $1
+ORDER BY entry_bar_time ASC, id ASC
+LIMIT $2
+"""
+
+PAPER_SHORT_MINUTES_SQL = """
+SELECT time, price_high, price_low, price_close,
+       CASE WHEN funding_status = 'VALID' THEN funding_rate END AS funding_rate
+FROM market_features_1m
+WHERE symbol = $1
+  AND time >= $2 - interval '5 minutes'
+  AND time <= $3
+  AND is_final
+ORDER BY time
+"""
+
+PAPER_SHORT_ALT_HOURLY_SQL = """
+SELECT symbol, hour, open, high, low, close, funding_avg
+FROM feature_hourly
+WHERE hour >= $1 AND hour <= $2
+  AND symbol <> ALL($3::text[])
+ORDER BY symbol, hour
+"""
+
+PAPER_SHORT_E1B_HOURLY_SQL = """
+SELECT hour, open, high, low, close, funding_avg,
+       account_ls_last, short_liq_usd, long_liq_usd
+FROM feature_hourly
+WHERE symbol = $1
+  AND hour >= $2 AND hour <= $3
+ORDER BY hour
+"""
+
+UPDATE_PAPER_SHORT_SQL = """
+UPDATE cycle_type_events
+SET entry_price = coalesce(entry_price, $2),
+    short_filled_at = $3,
+    short_exit_at = $4,
+    short_exit_reason = $5,
+    short_gross = $6,
+    short_carry = $7,
+    short_net = $8,
+    short_censored = $9,
+    short_alt_net = $10,
+    short_e1b_net = $11,
+    short_e1b_reason = $12
+WHERE id = $1 AND short_filled_at IS NULL
 """
 
 INSERT_ROCKET_SQL = """
@@ -1329,6 +1396,239 @@ def score_type_event_outcomes(entry_price, ref_high, entry_bar_time, rows, now):
     }
 
 
+def score_paper_short_e1a(entry_price, ref_high, entry_bar_time, minute_rows):
+    """Score causal 1m paper short E1a: stop=min(ref_high, entry*1.20), 48h, no TP."""
+    if not (positive(entry_price) and positive(ref_high)):
+        return {
+            "exit_at": None,
+            "reason": "censored",
+            "gross": None,
+            "carry": None,
+            "net": None,
+            "censored": True,
+        }
+    entry = float(entry_price)
+    high_cap = float(ref_high)
+    if entry >= high_cap:
+        return {
+            "exit_at": None,
+            "reason": "skipped_entry_ge_high",
+            "gross": None,
+            "carry": None,
+            "net": None,
+            "censored": False,
+        }
+
+    stop_price = min(high_cap, entry * (1.0 + PAPER_SHORT_MAX_STOP_PCT))
+    fill_at = entry_bar_time + MINUTE
+    end_bar = entry_bar_time + PAPER_SHORT_HOLD
+    path = sorted(
+        (row for row in minute_rows if entry_bar_time < row["time"] <= end_bar),
+        key=lambda row: row["time"],
+    )
+    stop_bar = next(
+        (
+            row
+            for row in path
+            if positive(row.get("price_high"))
+            and float(row["price_high"]) >= stop_price
+        ),
+        None,
+    )
+    if stop_bar is not None:
+        exit_bar_time = stop_bar["time"]
+        exit_at = exit_bar_time + MINUTE
+        expected = max(1, int((exit_bar_time - entry_bar_time) // MINUTE))
+        valid = sum(
+            1
+            for row in path
+            if row["time"] <= exit_bar_time
+            and positive(row.get("price_high"))
+            and positive(row.get("price_close"))
+        )
+        if valid / expected < MIN_COVERAGE_RATIO:
+            return {
+                "exit_at": None,
+                "reason": "censored",
+                "gross": None,
+                "carry": None,
+                "net": None,
+                "censored": True,
+            }
+        gross = 1.0 - stop_price / entry
+        reason = "stop"
+    else:
+        exit_at = fill_at + PAPER_SHORT_HOLD
+        expected = int(PAPER_SHORT_HOLD // MINUTE)
+        valid = sum(1 for row in path if positive(row.get("price_close")))
+        close_bar = _latest_valid_close(path, end_bar)
+        if close_bar is None or valid / expected < MIN_COVERAGE_RATIO:
+            return {
+                "exit_at": None,
+                "reason": "censored",
+                "gross": None,
+                "carry": None,
+                "net": None,
+                "censored": True,
+            }
+        gross = 1.0 - float(close_bar["price_close"]) / entry
+        reason = "time"
+
+    carry, _missing = sum_short_funding(minute_rows, fill_at, exit_at)
+    return {
+        "exit_at": exit_at,
+        "reason": reason,
+        "gross": gross,
+        "carry": carry,
+        "net": gross - ROUND_TRIP_COST + carry,
+        "censored": False,
+    }
+
+
+def _pos_or(primary, fallback):
+    if positive(primary):
+        return float(primary)
+    return float(fallback) if positive(fallback) else None
+
+
+def score_paper_short_e1b_hourly(hourly_bars, start_hour, ref_high, *, entry_price):
+    """Score T2 secondary E1b arm on clock-aligned hourly bars (27-fall.py)."""
+    if not (positive(entry_price) and positive(ref_high)):
+        return {"reason": "censored", "net": None}
+    entry = float(entry_price)
+    high_cap = float(ref_high)
+    if entry >= high_cap:
+        return {"reason": "skipped_entry_ge_high", "net": None}
+
+    end_hour = start_hour + 47 * HOUR
+    by_hour = {
+        bar["hour"]: bar
+        for bar in hourly_bars
+        if start_hour <= bar["hour"] <= end_hour + HOUR
+    }
+    window = sorted(
+        (bar for hour, bar in by_hour.items() if start_hour <= hour <= end_hour),
+        key=lambda row: row["hour"],
+    )
+    if len(window) / 48.0 < MIN_COVERAGE_RATIO or end_hour not in by_hour:
+        return {"reason": "censored", "net": None}
+
+    stop_price = min(high_cap, entry * (1.0 + PAPER_SHORT_MAX_STOP_PCT))
+    low_p = None
+    sl_sum = 0.0
+    ll_sum = 0.0
+    ls_low = None
+    gross = None
+    reason = "time"
+    exit_idx = len(window) - 1
+
+    for idx, bar in enumerate(window):
+        lo = _pos_or(bar.get("low"), bar.get("close"))
+        hi = _pos_or(bar.get("high"), bar.get("close"))
+        if lo is None or hi is None:
+            continue
+        if hi >= stop_price:
+            gross = 1.0 - stop_price / entry
+            reason = "stop"
+            exit_idx = idx
+            break
+        if low_p is None or lo < low_p:
+            low_p = lo
+            sl_sum = 0.0
+            ll_sum = 0.0
+            raw_ls = bar.get("account_ls_last")
+            ls_low = float(raw_ls) if finite(raw_ls) else None
+        else:
+            s_val = bar.get("short_liq_usd")
+            l_val = bar.get("long_liq_usd")
+            if finite(s_val) and float(s_val) > 0:
+                sl_sum += float(s_val)
+            if finite(l_val) and float(l_val) > 0:
+                ll_sum += float(l_val)
+            raw_ls = bar.get("account_ls_last")
+            ls = float(raw_ls) if finite(raw_ls) else None
+            f_avg = bar.get("funding_avg")
+            fneg = finite(f_avg) and float(f_avg) < PAPER_SHORT_E1B_FUNDING_RATE
+            lsdrop = ls is not None and ls_low is not None and ls < ls_low and ls < 1.0
+            close_v = bar.get("close")
+            if (
+                positive(close_v)
+                and float(close_v) >= PAPER_SHORT_E1B_BOUNCE_RATIO * low_p
+                and sl_sum > ll_sum
+                and (fneg or lsdrop)
+            ):
+                next_bar = by_hour.get(bar["hour"] + HOUR)
+                next_px = None
+                if next_bar is not None:
+                    if positive(next_bar.get("open")):
+                        next_px = float(next_bar["open"])
+                    elif positive(next_bar.get("close")):
+                        next_px = float(next_bar["close"])
+                if next_px is not None:
+                    gross = 1.0 - next_px / entry
+                    reason = "squeeze_exit"
+                    exit_idx = idx
+                    break
+
+    if gross is None:
+        last_close = by_hour[end_hour].get("close")
+        if not positive(last_close):
+            return {"reason": "censored", "net": None}
+        gross = 1.0 - float(last_close) / entry
+        reason = "time"
+
+    carry = (
+        sum(
+            float(bar["funding_avg"])
+            for bar in window[: exit_idx + 1]
+            if finite(bar.get("funding_avg"))
+        )
+        / 8.0
+    )
+    return {"reason": reason, "net": gross - ROUND_TRIP_COST + carry}
+
+
+def compute_paper_short_alt_baseline(hourly_rows_by_symbol, start_hour):
+    """Matched +20% SL / 48h alt short baseline from feature_hourly (27-confirm1m)."""
+    end_hour = start_hour + 47 * HOUR
+    nets = []
+    for rows in hourly_rows_by_symbol.values():
+        by_hour = {b["hour"]: b for b in rows if start_hour <= b["hour"] <= end_hour}
+        if start_hour not in by_hour or end_hour not in by_hour:
+            continue
+        if len(by_hour) / 48.0 < MIN_COVERAGE_RATIO:
+            continue
+        window = [by_hour[h] for h in sorted(by_hour)]
+        entry_raw = window[0].get("open")
+        entry = float(entry_raw) if positive(entry_raw) else None
+        if entry is None:
+            continue
+        stop_price = entry * (1.0 + PAPER_SHORT_MAX_STOP_PCT)
+        gross = None
+        exit_idx = len(window) - 1
+        for idx, bar in enumerate(window):
+            hi = _pos_or(bar.get("high"), bar.get("close"))
+            if hi is not None and hi >= stop_price:
+                gross = -PAPER_SHORT_MAX_STOP_PCT
+                exit_idx = idx
+                break
+        if gross is None:
+            last_close = window[-1].get("close")
+            if not positive(last_close):
+                continue
+            gross = 1.0 - float(last_close) / entry
+        carry = (
+            sum(
+                float(bar["funding_avg"])
+                for bar in window[: exit_idx + 1]
+                if finite(bar.get("funding_avg"))
+            )
+            / 8.0
+        )
+        nets.append(gross - ROUND_TRIP_COST + carry)
+    return sum(nets) / len(nets) if nets else None
+
+
 async def _load_vol_p0(db, open_cycles, state=None):
     """Return cached 7d pre-start avg hourly volume per open cycle_id."""
     cache = state.setdefault("vol_p0", {}) if state is not None else {}
@@ -1746,6 +2046,132 @@ async def _fill_cycle_type_outcomes(db, now):
         )
 
 
+async def _fill_paper_short_outcomes(db, now):
+    """Fill forward paper short outcomes for due T4/T2 events (LIMIT 2 / tick)."""
+    await db.execute(FORCE_CUSTOM_PLAN_SQL)
+    pending = await db.fetch(UNFILLED_PAPER_SHORT_SQL, now, PAPER_SHORT_MAX_PER_TICK)
+    if not pending:
+        return 0
+
+    need_entry = [row for row in pending if not positive(row["entry_price"])]
+    entry_map: dict[tuple[str, datetime], float] = {}
+    if need_entry:
+        entry_rows = await db.fetch(
+            TYPE_EVENT_ENTRY_SQL,
+            sorted({row["symbol"] for row in need_entry}),
+            sorted({row["entry_bar_time"] for row in need_entry}),
+        )
+        for item in entry_rows:
+            entry_map[(item["symbol"], item["time"])] = float(item["price_close"])
+
+    excluded = list(EXCLUDED_SYMBOLS)
+    alt_cache: dict[datetime, float | None] = {}
+    filled = 0
+
+    for row in pending:
+        entry_bar = row["entry_bar_time"]
+        entry_price = (
+            float(row["entry_price"])
+            if positive(row["entry_price"])
+            else entry_map.get((row["symbol"], entry_bar))
+        )
+        is_t2 = row["type"] == "t2_post_short"
+        if not positive(entry_price):
+            await db.execute(
+                UPDATE_PAPER_SHORT_SQL,
+                row["id"],
+                None,
+                now,
+                None,
+                "censored",
+                None,
+                None,
+                None,
+                True,
+                None,
+                None,
+                "censored" if is_t2 else None,
+            )
+            filled += 1
+            continue
+
+        assert entry_price is not None
+        ref_high = float(row["ref_high"])
+        if entry_price >= ref_high:
+            await db.execute(
+                UPDATE_PAPER_SHORT_SQL,
+                row["id"],
+                entry_price,
+                now,
+                None,
+                "skipped_entry_ge_high",
+                None,
+                None,
+                None,
+                False,
+                None,
+                None,
+                "skipped_entry_ge_high" if is_t2 else None,
+            )
+            filled += 1
+            continue
+
+        minute_rows = await db.fetch(
+            PAPER_SHORT_MINUTES_SQL,
+            row["symbol"],
+            entry_bar,
+            entry_bar + PAPER_SHORT_HOLD,
+        )
+        e1a = score_paper_short_e1a(entry_price, ref_high, entry_bar, minute_rows)
+
+        start_hour = floor_hour(entry_bar) + HOUR
+        if start_hour not in alt_cache:
+            alt_rows = await db.fetch(
+                PAPER_SHORT_ALT_HOURLY_SQL,
+                start_hour,
+                start_hour + 47 * HOUR,
+                excluded,
+            )
+            by_sym: dict[str, list] = defaultdict(list)
+            for item in alt_rows:
+                by_sym[item["symbol"]].append(item)
+            alt_cache[start_hour] = compute_paper_short_alt_baseline(by_sym, start_hour)
+        alt_net = alt_cache[start_hour]
+
+        e1b_net = None
+        e1b_reason = None
+        if is_t2:
+            e1b_rows = await db.fetch(
+                PAPER_SHORT_E1B_HOURLY_SQL,
+                row["symbol"],
+                start_hour,
+                start_hour + 48 * HOUR,
+            )
+            e1b = score_paper_short_e1b_hourly(
+                e1b_rows, start_hour, ref_high, entry_price=entry_price
+            )
+            e1b_net = e1b["net"]
+            e1b_reason = e1b["reason"]
+
+        await db.execute(
+            UPDATE_PAPER_SHORT_SQL,
+            row["id"],
+            entry_price,
+            now,
+            e1a["exit_at"],
+            e1a["reason"],
+            e1a["gross"],
+            e1a["carry"],
+            e1a["net"],
+            e1a["censored"],
+            alt_net,
+            e1b_net,
+            e1b_reason,
+        )
+        filled += 1
+    return filled
+
+
 def scan_slot(now):
     """Minute-of-hour slot forcing at least one scan per live-insert subwindow."""
     minute = now.astimezone(timezone.utc).minute
@@ -1779,3 +2205,4 @@ async def run(db, now, *, state=None):
     await _fill_pending(db, now)
     await _score_matured(db, now)
     await _fill_cycle_type_outcomes(db, now)
+    await _fill_paper_short_outcomes(db, now)
