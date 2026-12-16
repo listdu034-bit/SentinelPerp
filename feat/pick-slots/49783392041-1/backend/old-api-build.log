@@ -1,0 +1,1017 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from api.Dockerfile
+#1 transferring dockerfile: 842B done
+#1 DONE 0.0s
+
+#2 [auth] library/python:pull token for registry-1.docker.io
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/python:3.12-slim
+#3 DONE 0.3s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 125B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 289.39kB done
+#5 DONE 0.0s
+
+#6 [build 1/5] FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#6 resolve docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 done
+#6 sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 10.37kB / 10.37kB done
+#6 sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217 1.75kB / 1.75kB done
+#6 sha256:d497f3e5689c500c07dd6c13dee73cd21ed4da604e09ecd99059843c09ab8cd6 5.66kB / 5.66kB done
+#6 sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 7.34MB / 29.84MB 0.1s
+#6 sha256:30cf67d7101c07c55eef20970bc403fbde5f8600c2c4c38b4881a2da4fffb0b6 1.29MB / 1.29MB 0.1s done
+#6 sha256:e3e428093f5e80791498526d73a46eabf0e69575dc10897cf47aa99120e41712 4.19MB / 12.12MB 0.1s
+#6 sha256:286d8c291daa64125703b22c3d009462bcae0b630eaa16ad5b934502c4917233 0B / 248B 0.1s
+#6 sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 28.31MB / 29.84MB 0.3s
+#6 sha256:e3e428093f5e80791498526d73a46eabf0e69575dc10897cf47aa99120e41712 12.12MB / 12.12MB 0.2s done
+#6 sha256:286d8c291daa64125703b22c3d009462bcae0b630eaa16ad5b934502c4917233 248B / 248B 0.1s done
+#6 sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 29.84MB / 29.84MB 0.3s done
+#6 extracting sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 0.1s
+#6 extracting sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 0.5s done
+#6 extracting sha256:30cf67d7101c07c55eef20970bc403fbde5f8600c2c4c38b4881a2da4fffb0b6 0.0s done
+#6 extracting sha256:e3e428093f5e80791498526d73a46eabf0e69575dc10897cf47aa99120e41712 0.1s
+#6 extracting sha256:e3e428093f5e80791498526d73a46eabf0e69575dc10897cf47aa99120e41712 0.3s done
+#6 extracting sha256:286d8c291daa64125703b22c3d009462bcae0b630eaa16ad5b934502c4917233 done
+#6 DONE 1.3s
+
+#7 [stage-1 2/8] WORKDIR /app
+#7 DONE 0.1s
+
+#8 [build 2/5] RUN apt-get update && apt-get install -y --no-install-recommends build-essential     && rm -rf /var/lib/apt/lists/*
+#8 0.122 Hit:1 http://deb.debian.org/debian trixie InRelease
+#8 0.122 Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+#8 0.124 Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+#8 0.131 Get:4 http://deb.debian.org/debian trixie/main amd64 Packages [9679 kB]
+#8 0.168 Get:5 http://deb.debian.org/debian trixie-updates/main amd64 Packages [1108 B]
+#8 0.169 Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages [329 kB]
+#8 0.765 Fetched 10.1 MB in 1s (15.5 MB/s)
+#8 0.765 Reading package lists...
+#8 1.171 Reading package lists...
+#8 1.561 Building dependency tree...
+#8 1.636 Reading state information...
+#8 1.772 The following additional packages will be installed:
+#8 1.772   binutils binutils-common binutils-x86-64-linux-gnu bzip2 cpp cpp-14
+#8 1.772   cpp-14-x86-64-linux-gnu cpp-x86-64-linux-gnu dpkg-dev g++ g++-14
+#8 1.772   g++-14-x86-64-linux-gnu g++-x86-64-linux-gnu gcc gcc-14
+#8 1.772   gcc-14-x86-64-linux-gnu gcc-x86-64-linux-gnu libasan8 libatomic1 libbinutils
+#8 1.772   libc-bin libc-dev-bin libc6 libc6-dev libcc1-0 libcrypt-dev libctf-nobfd0
+#8 1.772   libctf0 libdpkg-perl libgcc-14-dev libgdbm-compat4t64 libgomp1 libgprofng0
+#8 1.772   libhwasan0 libisl23 libitm1 libjansson4 liblsan0 libmpc3 libmpfr6
+#8 1.773   libperl5.40 libquadmath0 libsframe1 libstdc++-14-dev libtsan2 libubsan1
+#8 1.773   linux-libc-dev make patch perl perl-modules-5.40 rpcsvc-proto xz-utils
+#8 1.774 Suggested packages:
+#8 1.774   binutils-doc gprofng-gui binutils-gold bzip2-doc cpp-doc gcc-14-locales
+#8 1.774   cpp-14-doc debian-keyring debian-tag2upload-keyring g++-multilib
+#8 1.774   g++-14-multilib gcc-14-doc gcc-multilib manpages-dev autoconf automake
+#8 1.774   libtool flex bison gdb gcc-doc gcc-14-multilib gdb-x86-64-linux-gnu
+#8 1.774   libc-devtools glibc-doc sq | sqop | rsop | gosop | pgpainless-cli | gpg-sq
+#8 1.774   | gnupg sensible-utils git bzr libstdc++-14-doc make-doc ed diffutils-doc
+#8 1.774   perl-doc libterm-readline-gnu-perl | libterm-readline-perl-perl
+#8 1.774   libtap-harness-archive-perl
+#8 1.774 Recommended packages:
+#8 1.774   fakeroot sq | sqop | rsop | gosop | pgpainless-cli | gpg-sq | gnupg
+#8 1.774   libalgorithm-merge-perl manpages manpages-dev libfile-fcntllock-perl
+#8 1.774   liblocale-gettext-perl
+#8 1.916 The following NEW packages will be installed:
+#8 1.916   binutils binutils-common binutils-x86-64-linux-gnu build-essential bzip2 cpp
+#8 1.916   cpp-14 cpp-14-x86-64-linux-gnu cpp-x86-64-linux-gnu dpkg-dev g++ g++-14
+#8 1.916   g++-14-x86-64-linux-gnu g++-x86-64-linux-gnu gcc gcc-14
+#8 1.916   gcc-14-x86-64-linux-gnu gcc-x86-64-linux-gnu libasan8 libatomic1 libbinutils
+#8 1.916   libc-dev-bin libc6-dev libcc1-0 libcrypt-dev libctf-nobfd0 libctf0
+#8 1.917   libdpkg-perl libgcc-14-dev libgdbm-compat4t64 libgomp1 libgprofng0
+#8 1.917   libhwasan0 libisl23 libitm1 libjansson4 liblsan0 libmpc3 libmpfr6
+#8 1.917   libperl5.40 libquadmath0 libsframe1 libstdc++-14-dev libtsan2 libubsan1
+#8 1.918   linux-libc-dev make patch perl perl-modules-5.40 rpcsvc-proto xz-utils
+#8 1.918 The following packages will be upgraded:
+#8 1.919   libc-bin libc6
+#8 1.937 2 upgraded, 52 newly installed, 0 to remove and 6 not upgraded.
+#8 1.937 Need to get 86.3 MB of archives.
+#8 1.937 After this operation, 336 MB of additional disk space will be used.
+#8 1.937 Get:1 http://deb.debian.org/debian-security trixie-security/main amd64 libc6 amd64 2.41-12+deb13u6 [2853 kB]
+#8 1.947 Get:2 http://deb.debian.org/debian-security trixie-security/main amd64 libc-bin amd64 2.41-12+deb13u6 [640 kB]
+#8 1.949 Get:3 http://deb.debian.org/debian trixie/main amd64 bzip2 amd64 1.0.8-6 [40.5 kB]
+#8 1.949 Get:4 http://deb.debian.org/debian trixie/main amd64 perl-modules-5.40 all 5.40.1-6+deb13u1 [3014 kB]
+#8 1.957 Get:5 http://deb.debian.org/debian trixie/main amd64 libgdbm-compat4t64 amd64 1.24-2 [50.3 kB]
+#8 1.957 Get:6 http://deb.debian.org/debian trixie/main amd64 libperl5.40 amd64 5.40.1-6+deb13u1 [4326 kB]
+#8 1.971 Get:7 http://deb.debian.org/debian trixie/main amd64 perl amd64 5.40.1-6+deb13u1 [268 kB]
+#8 1.971 Get:8 http://deb.debian.org/debian trixie/main amd64 xz-utils amd64 5.8.1-1+deb13u2 [660 kB]
+#8 1.974 Get:9 http://deb.debian.org/debian trixie/main amd64 libsframe1 amd64 2.44-3 [78.4 kB]
+#8 1.974 Get:10 http://deb.debian.org/debian trixie/main amd64 binutils-common amd64 2.44-3 [2509 kB]
+#8 1.981 Get:11 http://deb.debian.org/debian trixie/main amd64 libbinutils amd64 2.44-3 [534 kB]
+#8 1.983 Get:12 http://deb.debian.org/debian trixie/main amd64 libgprofng0 amd64 2.44-3 [808 kB]
+#8 1.985 Get:13 http://deb.debian.org/debian trixie/main amd64 libctf-nobfd0 amd64 2.44-3 [156 kB]
+#8 1.986 Get:14 http://deb.debian.org/debian trixie/main amd64 libctf0 amd64 2.44-3 [88.6 kB]
+#8 1.986 Get:15 http://deb.debian.org/debian trixie/main amd64 libjansson4 amd64 2.14-2+b3 [39.8 kB]
+#8 1.986 Get:16 http://deb.debian.org/debian trixie/main amd64 binutils-x86-64-linux-gnu amd64 2.44-3 [1014 kB]
+#8 1.989 Get:17 http://deb.debian.org/debian trixie/main amd64 binutils amd64 2.44-3 [265 kB]
+#8 1.990 Get:18 http://deb.debian.org/debian-security trixie-security/main amd64 libc-dev-bin amd64 2.41-12+deb13u6 [61.0 kB]
+#8 1.990 Get:19 http://deb.debian.org/debian-security trixie-security/main amd64 linux-libc-dev all 6.12.121-1 [3173 kB]
+#8 1.995 Get:20 http://deb.debian.org/debian trixie/main amd64 libcrypt-dev amd64 1:4.4.38-1 [119 kB]
+#8 1.995 Get:21 http://deb.debian.org/debian trixie/main amd64 rpcsvc-proto amd64 1.4.3-1 [63.3 kB]
+#8 1.996 Get:22 http://deb.debian.org/debian-security trixie-security/main amd64 libc6-dev amd64 2.41-12+deb13u6 [1993 kB]
+#8 1.999 Get:23 http://deb.debian.org/debian trixie/main amd64 libisl23 amd64 0.27-1 [659 kB]
+#8 2.002 Get:24 http://deb.debian.org/debian trixie/main amd64 libmpfr6 amd64 4.2.2-1 [729 kB]
+#8 2.004 Get:25 http://deb.debian.org/debian trixie/main amd64 libmpc3 amd64 1.3.1-1+b3 [52.2 kB]
+#8 2.004 Get:26 http://deb.debian.org/debian trixie/main amd64 cpp-14-x86-64-linux-gnu amd64 14.2.0-19 [11.0 MB]
+#8 2.034 Get:27 http://deb.debian.org/debian trixie/main amd64 cpp-14 amd64 14.2.0-19 [1280 B]
+#8 2.034 Get:28 http://deb.debian.org/debian trixie/main amd64 cpp-x86-64-linux-gnu amd64 4:14.2.0-1 [4840 B]
+#8 2.034 Get:29 http://deb.debian.org/debian trixie/main amd64 cpp amd64 4:14.2.0-1 [1568 B]
+#8 2.035 Get:30 http://deb.debian.org/debian trixie/main amd64 libcc1-0 amd64 14.2.0-19 [42.8 kB]
+#8 2.035 Get:31 http://deb.debian.org/debian trixie/main amd64 libgomp1 amd64 14.2.0-19 [137 kB]
+#8 2.035 Get:32 http://deb.debian.org/debian trixie/main amd64 libitm1 amd64 14.2.0-19 [26.0 kB]
+#8 2.035 Get:33 http://deb.debian.org/debian trixie/main amd64 libatomic1 amd64 14.2.0-19 [9308 B]
+#8 2.036 Get:34 http://deb.debian.org/debian trixie/main amd64 libasan8 amd64 14.2.0-19 [2725 kB]
+#8 2.042 Get:35 http://deb.debian.org/debian trixie/main amd64 liblsan0 amd64 14.2.0-19 [1204 kB]
+#8 2.045 Get:36 http://deb.debian.org/debian trixie/main amd64 libtsan2 amd64 14.2.0-19 [2460 kB]
+#8 2.052 Get:37 http://deb.debian.org/debian trixie/main amd64 libubsan1 amd64 14.2.0-19 [1074 kB]
+#8 2.054 Get:38 http://deb.debian.org/debian trixie/main amd64 libhwasan0 amd64 14.2.0-19 [1488 kB]
+#8 2.058 Get:39 http://deb.debian.org/debian trixie/main amd64 libquadmath0 amd64 14.2.0-19 [145 kB]
+#8 2.059 Get:40 http://deb.debian.org/debian trixie/main amd64 libgcc-14-dev amd64 14.2.0-19 [2672 kB]
+#8 2.066 Get:41 http://deb.debian.org/debian trixie/main amd64 gcc-14-x86-64-linux-gnu amd64 14.2.0-19 [21.4 MB]
+#8 2.120 Get:42 http://deb.debian.org/debian trixie/main amd64 gcc-14 amd64 14.2.0-19 [540 kB]
+#8 2.122 Get:43 http://deb.debian.org/debian trixie/main amd64 gcc-x86-64-linux-gnu amd64 4:14.2.0-1 [1436 B]
+#8 2.122 Get:44 http://deb.debian.org/debian trixie/main amd64 gcc amd64 4:14.2.0-1 [5136 B]
+#8 2.122 Get:45 http://deb.debian.org/debian trixie/main amd64 libstdc++-14-dev amd64 14.2.0-19 [2376 kB]
+#8 2.128 Get:46 http://deb.debian.org/debian trixie/main amd64 g++-14-x86-64-linux-gnu amd64 14.2.0-19 [12.1 MB]
+#8 2.158 Get:47 http://deb.debian.org/debian trixie/main amd64 g++-14 amd64 14.2.0-19 [22.5 kB]
+#8 2.159 Get:48 http://deb.debian.org/debian trixie/main amd64 g++-x86-64-linux-gnu amd64 4:14.2.0-1 [1200 B]
+#8 2.159 Get:49 http://deb.debian.org/debian trixie/main amd64 g++ amd64 4:14.2.0-1 [1344 B]
+#8 2.160 Get:50 http://deb.debian.org/debian trixie/main amd64 make amd64 4.4.1-2 [463 kB]
+#8 2.160 Get:51 http://deb.debian.org/debian trixie/main amd64 libdpkg-perl all 1.22.22 [651 kB]
+#8 2.162 Get:52 http://deb.debian.org/debian trixie/main amd64 patch amd64 2.8-2+deb13u1 [134 kB]
+#8 2.162 Get:53 http://deb.debian.org/debian trixie/main amd64 dpkg-dev all 1.22.22 [1337 kB]
+#8 2.166 Get:54 http://deb.debian.org/debian trixie/main amd64 build-essential amd64 12.12 [4624 B]
+#8 2.258 debconf: unable to initialize frontend: Dialog
+#8 2.258 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#8 2.258 debconf: falling back to frontend: Readline
+#8 2.258 debconf: unable to initialize frontend: Readline
+#8 2.258 debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC entries checked: /etc/perl /usr/local/lib/x86_64-linux-gnu/perl/5.40.1 /usr/local/share/perl/5.40.1 /usr/lib/x86_64-linux-gnu/perl5/5.40 /usr/share/perl5 /usr/lib/x86_64-linux-gnu/perl-base /usr/lib/x86_64-linux-gnu/perl/5.40 /usr/share/perl/5.40 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 8, <STDIN> line 54.)
+#8 2.258 debconf: falling back to frontend: Teletype
+#8 2.261 debconf: unable to initialize frontend: Teletype
+#8 2.261 debconf: (This frontend requires a controlling tty.)
+#8 2.261 debconf: falling back to frontend: Noninteractive
+#8 3.065 Preconfiguring packages ...
+#8 3.095 Fetched 86.3 MB in 0s (361 MB/s)
+#8 3.106 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 5657 files and directories currently installed.)
+#8 3.109 Preparing to unpack .../libc6_2.41-12+deb13u6_amd64.deb ...
+#8 3.151 debconf: unable to initialize frontend: Dialog
+#8 3.151 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#8 3.151 debconf: falling back to frontend: Readline
+#8 3.151 debconf: unable to initialize frontend: Readline
+#8 3.151 debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC entries checked: /etc/perl /usr/local/lib/x86_64-linux-gnu/perl/5.40.1 /usr/local/share/perl/5.40.1 /usr/lib/x86_64-linux-gnu/perl5/5.40 /usr/share/perl5 /usr/lib/x86_64-linux-gnu/perl-base /usr/lib/x86_64-linux-gnu/perl/5.40 /usr/share/perl/5.40 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 8.)
+#8 3.151 debconf: falling back to frontend: Teletype
+#8 3.154 debconf: unable to initialize frontend: Teletype
+#8 3.154 debconf: (This frontend requires a controlling tty.)
+#8 3.154 debconf: falling back to frontend: Noninteractive
+#8 3.177 Unpacking libc6:amd64 (2.41-12+deb13u6) over (2.41-12+deb13u5) ...
+#8 3.316 Setting up libc6:amd64 (2.41-12+deb13u6) ...
+#8 3.357 debconf: unable to initialize frontend: Dialog
+#8 3.357 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#8 3.357 debconf: falling back to frontend: Readline
+#8 3.357 debconf: unable to initialize frontend: Readline
+#8 3.357 debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC entries checked: /etc/perl /usr/local/lib/x86_64-linux-gnu/perl/5.40.1 /usr/local/share/perl/5.40.1 /usr/lib/x86_64-linux-gnu/perl5/5.40 /usr/share/perl5 /usr/lib/x86_64-linux-gnu/perl-base /usr/lib/x86_64-linux-gnu/perl/5.40 /usr/share/perl/5.40 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 8.)
+#8 3.357 debconf: falling back to frontend: Teletype
+#8 3.360 debconf: unable to initialize frontend: Teletype
+#8 3.360 debconf: (This frontend requires a controlling tty.)
+#8 3.360 debconf: falling back to frontend: Noninteractive
+#8 3.381 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 5657 files and directories currently installed.)
+#8 3.384 Preparing to unpack .../libc-bin_2.41-12+deb13u6_amd64.deb ...
+#8 3.385 Unpacking libc-bin (2.41-12+deb13u6) over (2.41-12+deb13u5) ...
+#8 3.421 Setting up libc-bin (2.41-12+deb13u6) ...
+#8 3.436 Selecting previously unselected package bzip2.
+#8 3.436 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 5657 files and directories currently installed.)
+#8 3.439 Preparing to unpack .../00-bzip2_1.0.8-6_amd64.deb ...
+#8 3.439 Unpacking bzip2 (1.0.8-6) ...
+#8 3.449 Selecting previously unselected package perl-modules-5.40.
+#8 3.449 Preparing to unpack .../01-perl-modules-5.40_5.40.1-6+deb13u1_all.deb ...
+#8 3.449 Unpacking perl-modules-5.40 (5.40.1-6+deb13u1) ...
+#8 3.594 Selecting previously unselected package libgdbm-compat4t64:amd64.
+#8 3.595 Preparing to unpack .../02-libgdbm-compat4t64_1.24-2_amd64.deb ...
+#8 3.596 Unpacking libgdbm-compat4t64:amd64 (1.24-2) ...
+#8 3.605 Selecting previously unselected package libperl5.40:amd64.
+#8 3.606 Preparing to unpack .../03-libperl5.40_5.40.1-6+deb13u1_amd64.deb ...
+#8 3.606 Unpacking libperl5.40:amd64 (5.40.1-6+deb13u1) ...
+#8 3.786 Selecting previously unselected package perl.
+#8 3.787 Preparing to unpack .../04-perl_5.40.1-6+deb13u1_amd64.deb ...
+#8 3.787 Unpacking perl (5.40.1-6+deb13u1) ...
+#8 3.804 Selecting previously unselected package xz-utils.
+#8 3.805 Preparing to unpack .../05-xz-utils_5.8.1-1+deb13u2_amd64.deb ...
+#8 3.805 Unpacking xz-utils (5.8.1-1+deb13u2) ...
+#8 3.829 Selecting previously unselected package libsframe1:amd64.
+#8 3.830 Preparing to unpack .../06-libsframe1_2.44-3_amd64.deb ...
+#8 3.830 Unpacking libsframe1:amd64 (2.44-3) ...
+#8 3.839 Selecting previously unselected package binutils-common:amd64.
+#8 3.840 Preparing to unpack .../07-binutils-common_2.44-3_amd64.deb ...
+#8 3.840 Unpacking binutils-common:amd64 (2.44-3) ...
+#8 3.941 Selecting previously unselected package libbinutils:amd64.
+#8 3.942 Preparing to unpack .../08-libbinutils_2.44-3_amd64.deb ...
+#8 3.943 Unpacking libbinutils:amd64 (2.44-3) ...
+#8 3.971 Selecting previously unselected package libgprofng0:amd64.
+#8 3.972 Preparing to unpack .../09-libgprofng0_2.44-3_amd64.deb ...
+#8 3.973 Unpacking libgprofng0:amd64 (2.44-3) ...
+#8 4.013 Selecting previously unselected package libctf-nobfd0:amd64.
+#8 4.014 Preparing to unpack .../10-libctf-nobfd0_2.44-3_amd64.deb ...
+#8 4.014 Unpacking libctf-nobfd0:amd64 (2.44-3) ...
+#8 4.026 Selecting previously unselected package libctf0:amd64.
+#8 4.027 Preparing to unpack .../11-libctf0_2.44-3_amd64.deb ...
+#8 4.028 Unpacking libctf0:amd64 (2.44-3) ...
+#8 4.038 Selecting previously unselected package libjansson4:amd64.
+#8 4.039 Preparing to unpack .../12-libjansson4_2.14-2+b3_amd64.deb ...
+#8 4.039 Unpacking libjansson4:amd64 (2.14-2+b3) ...
+#8 4.047 Selecting previously unselected package binutils-x86-64-linux-gnu.
+#8 4.048 Preparing to unpack .../13-binutils-x86-64-linux-gnu_2.44-3_amd64.deb ...
+#8 4.048 Unpacking binutils-x86-64-linux-gnu (2.44-3) ...
+#8 4.106 Selecting previously unselected package binutils.
+#8 4.106 Preparing to unpack .../14-binutils_2.44-3_amd64.deb ...
+#8 4.108 Unpacking binutils (2.44-3) ...
+#8 4.125 Selecting previously unselected package libc-dev-bin.
+#8 4.125 Preparing to unpack .../15-libc-dev-bin_2.41-12+deb13u6_amd64.deb ...
+#8 4.126 Unpacking libc-dev-bin (2.41-12+deb13u6) ...
+#8 4.135 Selecting previously unselected package linux-libc-dev.
+#8 4.136 Preparing to unpack .../16-linux-libc-dev_6.12.121-1_all.deb ...
+#8 4.137 Unpacking linux-libc-dev (6.12.121-1) ...
+#8 4.253 Selecting previously unselected package libcrypt-dev:amd64.
+#8 4.255 Preparing to unpack .../17-libcrypt-dev_1%3a4.4.38-1_amd64.deb ...
+#8 4.258 Unpacking libcrypt-dev:amd64 (1:4.4.38-1) ...
+#8 4.269 Selecting previously unselected package rpcsvc-proto.
+#8 4.270 Preparing to unpack .../18-rpcsvc-proto_1.4.3-1_amd64.deb ...
+#8 4.271 Unpacking rpcsvc-proto (1.4.3-1) ...
+#8 4.281 Selecting previously unselected package libc6-dev:amd64.
+#8 4.281 Preparing to unpack .../19-libc6-dev_2.41-12+deb13u6_amd64.deb ...
+#8 4.282 Unpacking libc6-dev:amd64 (2.41-12+deb13u6) ...
+#8 4.377 Selecting previously unselected package libisl23:amd64.
+#8 4.378 Preparing to unpack .../20-libisl23_0.27-1_amd64.deb ...
+#8 4.378 Unpacking libisl23:amd64 (0.27-1) ...
+#8 4.411 Selecting previously unselected package libmpfr6:amd64.
+#8 4.412 Preparing to unpack .../21-libmpfr6_4.2.2-1_amd64.deb ...
+#8 4.413 Unpacking libmpfr6:amd64 (4.2.2-1) ...
+#8 4.435 Selecting previously unselected package libmpc3:amd64.
+#8 4.436 Preparing to unpack .../22-libmpc3_1.3.1-1+b3_amd64.deb ...
+#8 4.436 Unpacking libmpc3:amd64 (1.3.1-1+b3) ...
+#8 4.445 Selecting previously unselected package cpp-14-x86-64-linux-gnu.
+#8 4.446 Preparing to unpack .../23-cpp-14-x86-64-linux-gnu_14.2.0-19_amd64.deb ...
+#8 4.447 Unpacking cpp-14-x86-64-linux-gnu (14.2.0-19) ...
+#8 4.793 Selecting previously unselected package cpp-14.
+#8 4.794 Preparing to unpack .../24-cpp-14_14.2.0-19_amd64.deb ...
+#8 4.794 Unpacking cpp-14 (14.2.0-19) ...
+#8 4.802 Selecting previously unselected package cpp-x86-64-linux-gnu.
+#8 4.803 Preparing to unpack .../25-cpp-x86-64-linux-gnu_4%3a14.2.0-1_amd64.deb ...
+#8 4.804 Unpacking cpp-x86-64-linux-gnu (4:14.2.0-1) ...
+#8 4.812 Selecting previously unselected package cpp.
+#8 4.812 Preparing to unpack .../26-cpp_4%3a14.2.0-1_amd64.deb ...
+#8 4.816 Unpacking cpp (4:14.2.0-1) ...
+#8 4.823 Selecting previously unselected package libcc1-0:amd64.
+#8 4.824 Preparing to unpack .../27-libcc1-0_14.2.0-19_amd64.deb ...
+#8 4.825 Unpacking libcc1-0:amd64 (14.2.0-19) ...
+#8 4.834 Selecting previously unselected package libgomp1:amd64.
+#8 4.834 Preparing to unpack .../28-libgomp1_14.2.0-19_amd64.deb ...
+#8 4.835 Unpacking libgomp1:amd64 (14.2.0-19) ...
+#8 4.847 Selecting previously unselected package libitm1:amd64.
+#8 4.848 Preparing to unpack .../29-libitm1_14.2.0-19_amd64.deb ...
+#8 4.848 Unpacking libitm1:amd64 (14.2.0-19) ...
+#8 4.857 Selecting previously unselected package libatomic1:amd64.
+#8 4.858 Preparing to unpack .../30-libatomic1_14.2.0-19_amd64.deb ...
+#8 4.858 Unpacking libatomic1:amd64 (14.2.0-19) ...
+#8 4.866 Selecting previously unselected package libasan8:amd64.
+#8 4.866 Preparing to unpack .../31-libasan8_14.2.0-19_amd64.deb ...
+#8 4.867 Unpacking libasan8:amd64 (14.2.0-19) ...
+#8 4.984 Selecting previously unselected package liblsan0:amd64.
+#8 4.985 Preparing to unpack .../32-liblsan0_14.2.0-19_amd64.deb ...
+#8 4.986 Unpacking liblsan0:amd64 (14.2.0-19) ...
+#8 5.040 Selecting previously unselected package libtsan2:amd64.
+#8 5.041 Preparing to unpack .../33-libtsan2_14.2.0-19_amd64.deb ...
+#8 5.041 Unpacking libtsan2:amd64 (14.2.0-19) ...
+#8 5.146 Selecting previously unselected package libubsan1:amd64.
+#8 5.148 Preparing to unpack .../34-libubsan1_14.2.0-19_amd64.deb ...
+#8 5.148 Unpacking libubsan1:amd64 (14.2.0-19) ...
+#8 5.196 Selecting previously unselected package libhwasan0:amd64.
+#8 5.197 Preparing to unpack .../35-libhwasan0_14.2.0-19_amd64.deb ...
+#8 5.198 Unpacking libhwasan0:amd64 (14.2.0-19) ...
+#8 5.265 Selecting previously unselected package libquadmath0:amd64.
+#8 5.266 Preparing to unpack .../36-libquadmath0_14.2.0-19_amd64.deb ...
+#8 5.267 Unpacking libquadmath0:amd64 (14.2.0-19) ...
+#8 5.278 Selecting previously unselected package libgcc-14-dev:amd64.
+#8 5.279 Preparing to unpack .../37-libgcc-14-dev_14.2.0-19_amd64.deb ...
+#8 5.280 Unpacking libgcc-14-dev:amd64 (14.2.0-19) ...
+#8 5.381 Selecting previously unselected package gcc-14-x86-64-linux-gnu.
+#8 5.382 Preparing to unpack .../38-gcc-14-x86-64-linux-gnu_14.2.0-19_amd64.deb ...
+#8 5.382 Unpacking gcc-14-x86-64-linux-gnu (14.2.0-19) ...
+#8 5.830 Selecting previously unselected package gcc-14.
+#8 5.831 Preparing to unpack .../39-gcc-14_14.2.0-19_amd64.deb ...
+#8 5.832 Unpacking gcc-14 (14.2.0-19) ...
+#8 5.846 Selecting previously unselected package gcc-x86-64-linux-gnu.
+#8 5.847 Preparing to unpack .../40-gcc-x86-64-linux-gnu_4%3a14.2.0-1_amd64.deb ...
+#8 5.848 Unpacking gcc-x86-64-linux-gnu (4:14.2.0-1) ...
+#8 5.856 Selecting previously unselected package gcc.
+#8 5.857 Preparing to unpack .../41-gcc_4%3a14.2.0-1_amd64.deb ...
+#8 5.857 Unpacking gcc (4:14.2.0-1) ...
+#8 5.865 Selecting previously unselected package libstdc++-14-dev:amd64.
+#8 5.866 Preparing to unpack .../42-libstdc++-14-dev_14.2.0-19_amd64.deb ...
+#8 5.867 Unpacking libstdc++-14-dev:amd64 (14.2.0-19) ...
+#8 5.988 Selecting previously unselected package g++-14-x86-64-linux-gnu.
+#8 5.989 Preparing to unpack .../43-g++-14-x86-64-linux-gnu_14.2.0-19_amd64.deb ...
+#8 5.990 Unpacking g++-14-x86-64-linux-gnu (14.2.0-19) ...
+#8 6.336 Selecting previously unselected package g++-14.
+#8 6.337 Preparing to unpack .../44-g++-14_14.2.0-19_amd64.deb ...
+#8 6.338 Unpacking g++-14 (14.2.0-19) ...
+#8 6.346 Selecting previously unselected package g++-x86-64-linux-gnu.
+#8 6.347 Preparing to unpack .../45-g++-x86-64-linux-gnu_4%3a14.2.0-1_amd64.deb ...
+#8 6.347 Unpacking g++-x86-64-linux-gnu (4:14.2.0-1) ...
+#8 6.355 Selecting previously unselected package g++.
+#8 6.355 Preparing to unpack .../46-g++_4%3a14.2.0-1_amd64.deb ...
+#8 6.356 Unpacking g++ (4:14.2.0-1) ...
+#8 6.363 Selecting previously unselected package make.
+#8 6.364 Preparing to unpack .../47-make_4.4.1-2_amd64.deb ...
+#8 6.364 Unpacking make (4.4.1-2) ...
+#8 6.386 Selecting previously unselected package libdpkg-perl.
+#8 6.387 Preparing to unpack .../48-libdpkg-perl_1.22.22_all.deb ...
+#8 6.387 Unpacking libdpkg-perl (1.22.22) ...
+#8 6.412 Selecting previously unselected package patch.
+#8 6.412 Preparing to unpack .../49-patch_2.8-2+deb13u1_amd64.deb ...
+#8 6.413 Unpacking patch (2.8-2+deb13u1) ...
+#8 6.425 Selecting previously unselected package dpkg-dev.
+#8 6.425 Preparing to unpack .../50-dpkg-dev_1.22.22_all.deb ...
+#8 6.426 Unpacking dpkg-dev (1.22.22) ...
+#8 6.464 Selecting previously unselected package build-essential.
+#8 6.465 Preparing to unpack .../51-build-essential_12.12_amd64.deb ...
+#8 6.465 Unpacking build-essential (12.12) ...
+#8 6.477 Setting up libgdbm-compat4t64:amd64 (1.24-2) ...
+#8 6.478 Setting up binutils-common:amd64 (2.44-3) ...
+#8 6.479 Setting up linux-libc-dev (6.12.121-1) ...
+#8 6.481 Setting up libctf-nobfd0:amd64 (2.44-3) ...
+#8 6.482 Setting up libgomp1:amd64 (14.2.0-19) ...
+#8 6.482 Setting up bzip2 (1.0.8-6) ...
+#8 6.484 Setting up libsframe1:amd64 (2.44-3) ...
+#8 6.485 Setting up libjansson4:amd64 (2.14-2+b3) ...
+#8 6.486 Setting up rpcsvc-proto (1.4.3-1) ...
+#8 6.487 Setting up make (4.4.1-2) ...
+#8 6.488 Setting up libmpfr6:amd64 (4.2.2-1) ...
+#8 6.489 Setting up xz-utils (5.8.1-1+deb13u2) ...
+#8 6.491 update-alternatives: using /usr/bin/xz to provide /usr/bin/lzma (lzma) in auto mode
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/lzma.1.gz because associated file /usr/share/man/man1/xz.1.gz (of link group lzma) doesn't exist
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/unlzma.1.gz because associated file /usr/share/man/man1/unxz.1.gz (of link group lzma) doesn't exist
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/lzcat.1.gz because associated file /usr/share/man/man1/xzcat.1.gz (of link group lzma) doesn't exist
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/lzmore.1.gz because associated file /usr/share/man/man1/xzmore.1.gz (of link group lzma) doesn't exist
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/lzless.1.gz because associated file /usr/share/man/man1/xzless.1.gz (of link group lzma) doesn't exist
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/lzdiff.1.gz because associated file /usr/share/man/man1/xzdiff.1.gz (of link group lzma) doesn't exist
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/lzcmp.1.gz because associated file /usr/share/man/man1/xzcmp.1.gz (of link group lzma) doesn't exist
+#8 6.491 update-alternatives: warning: skip creation of /usr/share/man/man1/lzgrep.1.gz because associated file /usr/share/man/man1/xzgrep.1.gz (of link group lzma) doesn't exist
+#8 6.492 update-alternatives: warning: skip creation of /usr/share/man/man1/lzegrep.1.gz because associated file /usr/share/man/man1/xzegrep.1.gz (of link group lzma) doesn't exist
+#8 6.492 update-alternatives: warning: skip creation of /usr/share/man/man1/lzfgrep.1.gz because associated file /usr/share/man/man1/xzfgrep.1.gz (of link group lzma) doesn't exist
+#8 6.493 Setting up libquadmath0:amd64 (14.2.0-19) ...
+#8 6.494 Setting up libmpc3:amd64 (1.3.1-1+b3) ...
+#8 6.495 Setting up libatomic1:amd64 (14.2.0-19) ...
+#8 6.496 Setting up patch (2.8-2+deb13u1) ...
+#8 6.497 Setting up libubsan1:amd64 (14.2.0-19) ...
+#8 6.497 Setting up perl-modules-5.40 (5.40.1-6+deb13u1) ...
+#8 6.498 Setting up libhwasan0:amd64 (14.2.0-19) ...
+#8 6.499 Setting up libcrypt-dev:amd64 (1:4.4.38-1) ...
+#8 6.503 Setting up libasan8:amd64 (14.2.0-19) ...
+#8 6.504 Setting up libtsan2:amd64 (14.2.0-19) ...
+#8 6.505 Setting up libbinutils:amd64 (2.44-3) ...
+#8 6.506 Setting up libisl23:amd64 (0.27-1) ...
+#8 6.507 Setting up libc-dev-bin (2.41-12+deb13u6) ...
+#8 6.508 Setting up libcc1-0:amd64 (14.2.0-19) ...
+#8 6.509 Setting up liblsan0:amd64 (14.2.0-19) ...
+#8 6.510 Setting up libitm1:amd64 (14.2.0-19) ...
+#8 6.511 Setting up libctf0:amd64 (2.44-3) ...
+#8 6.512 Setting up libperl5.40:amd64 (5.40.1-6+deb13u1) ...
+#8 6.513 Setting up perl (5.40.1-6+deb13u1) ...
+#8 6.516 Setting up libgprofng0:amd64 (2.44-3) ...
+#8 6.517 Setting up cpp-14-x86-64-linux-gnu (14.2.0-19) ...
+#8 6.518 Setting up libdpkg-perl (1.22.22) ...
+#8 6.519 Setting up cpp-14 (14.2.0-19) ...
+#8 6.520 Setting up libc6-dev:amd64 (2.41-12+deb13u6) ...
+#8 6.521 Setting up libgcc-14-dev:amd64 (14.2.0-19) ...
+#8 6.522 Setting up libstdc++-14-dev:amd64 (14.2.0-19) ...
+#8 6.523 Setting up binutils-x86-64-linux-gnu (2.44-3) ...
+#8 6.524 Setting up cpp-x86-64-linux-gnu (4:14.2.0-1) ...
+#8 6.525 Setting up binutils (2.44-3) ...
+#8 6.526 Setting up dpkg-dev (1.22.22) ...
+#8 6.527 Setting up cpp (4:14.2.0-1) ...
+#8 6.532 Setting up gcc-14-x86-64-linux-gnu (14.2.0-19) ...
+#8 6.533 Setting up gcc-x86-64-linux-gnu (4:14.2.0-1) ...
+#8 6.534 Setting up gcc-14 (14.2.0-19) ...
+#8 6.535 Setting up g++-14-x86-64-linux-gnu (14.2.0-19) ...
+#8 6.536 Setting up g++-x86-64-linux-gnu (4:14.2.0-1) ...
+#8 6.537 Setting up g++-14 (14.2.0-19) ...
+#8 6.538 Setting up gcc (4:14.2.0-1) ...
+#8 6.542 Setting up g++ (4:14.2.0-1) ...
+#8 6.544 update-alternatives: using /usr/bin/g++ to provide /usr/bin/c++ (c++) in auto mode
+#8 6.545 Setting up build-essential (12.12) ...
+#8 6.546 Processing triggers for libc-bin (2.41-12+deb13u6) ...
+#8 DONE 6.8s
+
+#9 [build 3/5] WORKDIR /app
+#9 DONE 0.0s
+
+#10 [build 4/5] COPY requirements.txt .
+#10 DONE 0.0s
+
+#11 [build 5/5] RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
+#11 1.034 Collecting fastapi<0.129,>=0.128.0 (from -r requirements.txt (line 1))
+#11 1.048   Downloading fastapi-0.128.8-py3-none-any.whl.metadata (30 kB)
+#11 1.066 Collecting cryptofeed<3,>=2.4.0 (from -r requirements.txt (line 3))
+#11 1.071   Downloading cryptofeed-2.5.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux_2_34_x86_64.whl.metadata (10 kB)
+#11 1.258 Collecting ccxt<5,>=4.0.0 (from -r requirements.txt (line 4))
+#11 1.262   Downloading ccxt-4.5.97-py3-none-any.whl.metadata (159 kB)
+#11 1.294 Collecting asyncpg (from -r requirements.txt (line 5))
+#11 1.296   Downloading asyncpg-0.32.0-cp312-cp312-manylinux_2_28_x86_64.whl.metadata (4.4 kB)
+#11 1.313 Collecting redis>=4.5.0 (from -r requirements.txt (line 6))
+#11 1.315   Downloading redis-8.2.1-py3-none-any.whl.metadata (18 kB)
+#11 1.377 Collecting pydantic>=2.0.0 (from -r requirements.txt (line 7))
+#11 1.379   Downloading pydantic-2.14.4-py3-none-any.whl.metadata (143 kB)
+#11 1.391 Collecting pydantic-settings (from -r requirements.txt (line 8))
+#11 1.393   Downloading pydantic_settings-2.16.4-py3-none-any.whl.metadata (4.0 kB)
+#11 1.401 Collecting structlog (from -r requirements.txt (line 9))
+#11 1.403   Downloading structlog-26.1.0-py3-none-any.whl.metadata (9.7 kB)
+#11 1.411 Collecting tenacity (from -r requirements.txt (line 10))
+#11 1.413   Downloading tenacity-9.2.1-py3-none-any.whl.metadata (1.4 kB)
+#11 1.421 Collecting python-dotenv (from -r requirements.txt (line 11))
+#11 1.423   Downloading python_dotenv-1.2.4-py3-none-any.whl.metadata (29 kB)
+#11 1.439 Collecting fastapi-pagination<0.15.10,>=0.15.0 (from -r requirements.txt (line 14))
+#11 1.444   Downloading fastapi_pagination-0.15.9-py3-none-any.whl.metadata (6.3 kB)
+#11 1.452 Collecting slowapi>=0.1.9 (from -r requirements.txt (line 15))
+#11 1.456   Downloading slowapi-0.1.10-py3-none-any.whl.metadata (3.3 kB)
+#11 1.463 Collecting python-multipart>=0.0.6 (from -r requirements.txt (line 16))
+#11 1.465   Downloading python_multipart-0.0.34-py3-none-any.whl.metadata (6.3 kB)
+#11 1.473 Collecting prometheus-fastapi-instrumentator>=6.1.0 (from -r requirements.txt (line 17))
+#11 1.476   Downloading prometheus_fastapi_instrumentator-8.1.1-py3-none-any.whl.metadata (15 kB)
+#11 1.482 Collecting python-jose>=3.3.0 (from python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#11 1.484   Downloading python_jose-3.5.0-py2.py3-none-any.whl.metadata (5.5 kB)
+#11 1.491 Collecting passlib>=1.7.4 (from passlib[bcrypt]>=1.7.4->-r requirements.txt (line 19))
+#11 1.493   Downloading passlib-1.9.6-py3-none-any.whl.metadata (3.8 kB)
+#11 1.696 Collecting sqlalchemy<3,>=2.0 (from -r requirements.txt (line 20))
+#11 1.699   Downloading sqlalchemy-2.1.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (9.7 kB)
+#11 1.712 Collecting APScheduler<4,>=3.11 (from -r requirements.txt (line 23))
+#11 1.715   Downloading apscheduler-3.11.3-py3-none-any.whl.metadata (6.5 kB)
+#11 1.826 Collecting numpy<3,>=1.26 (from -r requirements.txt (line 24))
+#11 1.828   Downloading numpy-2.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (6.6 kB)
+#11 1.895 Collecting pandas<3,>=2.2 (from -r requirements.txt (line 25))
+#11 1.897   Downloading pandas-2.3.3-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl.metadata (91 kB)
+#11 1.974 Collecting langchain<2,>=1.0 (from -r requirements.txt (line 26))
+#11 1.976   Downloading langchain-1.7.0-py3-none-any.whl.metadata (6.1 kB)
+#11 1.999 Collecting langchain-openai<2,>=1.0 (from -r requirements.txt (line 27))
+#11 2.002   Downloading langchain_openai-1.8.10-py3-none-any.whl.metadata (3.5 kB)
+#11 2.068 Collecting openai<3,>=2.0 (from -r requirements.txt (line 28))
+#11 2.070   Downloading openai-2.54.0-py3-none-any.whl.metadata (40 kB)
+#11 2.079 Collecting pgvector<0.5,>=0.3.6 (from -r requirements.txt (line 29))
+#11 2.081   Downloading pgvector-0.4.2-py3-none-any.whl.metadata (19 kB)
+#11 2.093 Collecting httpx<1,>=0.27 (from -r requirements.txt (line 30))
+#11 2.095   Downloading httpx-0.29.0-py3-none-any.whl.metadata (7.1 kB)
+#11 2.201 Collecting cryptography>=42 (from -r requirements.txt (line 32))
+#11 2.203   Downloading cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl.metadata (4.5 kB)
+#11 2.219 Collecting uvicorn[standard] (from -r requirements.txt (line 2))
+#11 2.221   Downloading uvicorn-0.58.0-py3-none-any.whl.metadata (6.8 kB)
+#11 2.241 Collecting starlette<1.0.0,>=0.40.0 (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#11 2.243   Downloading starlette-0.52.1-py3-none-any.whl.metadata (6.3 kB)
+#11 2.261 Collecting typing-extensions>=4.8.0 (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#11 2.263   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+#11 2.268 Collecting typing-inspection>=0.4.2 (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#11 2.270   Downloading typing_inspection-0.4.5-py3-none-any.whl.metadata (2.6 kB)
+#11 2.275 Collecting annotated-doc>=0.0.2 (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#11 2.278   Downloading annotated_doc-0.0.7-py3-none-any.whl.metadata (6.4 kB)
+#11 2.289 Collecting click>=7.0 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 2.292   Downloading click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+#11 2.297 Collecting h11>=0.8 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 2.300   Downloading h11-0.16.0-py3-none-any.whl.metadata (8.3 kB)
+#11 2.318 Collecting httptools>=0.8.0 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 2.320   Downloading httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (3.5 kB)
+#11 2.344 Collecting pyyaml>=5.1 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 2.346   Downloading pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.3 kB)
+#11 2.368 Collecting uvloop>=0.15.1 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 2.370   Downloading uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (4.9 kB)
+#11 2.409 Collecting watchfiles>=0.20 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 2.411   Downloading watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.9 kB)
+#11 2.478 Collecting websockets>=13.0 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 2.480   Downloading websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (6.3 kB)
+#11 2.496 Collecting requests>=2.18.4 (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 2.498   Downloading requests-2.34.2-py3-none-any.whl.metadata (4.8 kB)
+#11 2.802 Collecting aiohttp>=3.11.6 (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 2.804   Downloading aiohttp-3.14.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (8.3 kB)
+#11 2.817 Collecting aiofile>=2.0.0 (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 2.819   Downloading aiofile-3.14.0-py3-none-any.whl.metadata (18 kB)
+#11 2.833 Collecting yapic.json>=1.6.3 (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 2.837   Downloading yapic.json-1.9.5.tar.gz (105 kB)
+#11 2.848   Installing build dependencies: started
+#11 3.663   Installing build dependencies: finished with status 'done'
+#11 3.664   Getting requirements to build wheel: started
+#11 3.754   Getting requirements to build wheel: finished with status 'done'
+#11 3.755   Preparing metadata (pyproject.toml): started
+#11 3.846   Preparing metadata (pyproject.toml): finished with status 'done'
+#11 3.860 Collecting order_book>=0.6.0 (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 3.863   Downloading order_book-1.0.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (15 kB)
+#11 3.870 Collecting aiodns>=1.1 (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 3.873   Downloading aiodns-4.0.4-py3-none-any.whl.metadata (9.0 kB)
+#11 3.884 Collecting certifi>=2026.10.19 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 3.886   Downloading certifi-2026.11.20-py3-none-any.whl.metadata (2.5 kB)
+#11 3.905 Collecting cryptography>=42 (from -r requirements.txt (line 32))
+#11 3.907   Downloading cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl.metadata (4.4 kB)
+#11 4.085 Collecting yarl<2,>=1.20 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.087   Downloading yarl-1.25.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (111 kB)
+#11 4.097 Collecting aiohttp-fast-zlib==0.3.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.099   Downloading aiohttp_fast_zlib-0.3.0-py3-none-any.whl.metadata (5.7 kB)
+#11 4.117 Collecting zlib-ng==1.0.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.119   Downloading zlib_ng-1.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (6.8 kB)
+#11 4.123 Collecting uvloop>=0.15.1 (from uvicorn[standard]->-r requirements.txt (line 2))
+#11 4.125   Downloading uvloop-0.22.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (4.9 kB)
+#11 4.252 Collecting orjson<4,>=3.11.9 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.257   Downloading orjson-3.13.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (42 kB)
+#11 4.281 Collecting coincurve==21.0.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.283   Downloading coincurve-21.0.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.0 kB)
+#11 4.291 Collecting aiohappyeyeballs==2.7.1 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.293   Downloading aiohappyeyeballs-2.7.1-py3-none-any.whl.metadata (5.9 kB)
+#11 4.299 Collecting aiosignal==1.4.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.301   Downloading aiosignal-1.4.0-py3-none-any.whl.metadata (3.7 kB)
+#11 4.308 Collecting attrs==26.1.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.310   Downloading attrs-26.1.0-py3-none-any.whl.metadata (8.8 kB)
+#11 4.342 Collecting frozenlist==1.8.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.345   Downloading frozenlist-1.8.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (20 kB)
+#11 4.532 Collecting multidict==6.9.1 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.534   Downloading multidict-6.9.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (5.3 kB)
+#11 4.570 Collecting propcache==0.5.2 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.572   Downloading propcache-0.5.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (16 kB)
+#11 4.627 Collecting cffi==2.1.1 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.630   Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.5 kB)
+#11 4.636 Collecting pycparser==3.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.638   Downloading pycparser-3.0-py3-none-any.whl.metadata (8.2 kB)
+#11 4.708 Collecting charset_normalizer==3.4.7 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.710   Downloading charset_normalizer-3.4.7-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (40 kB)
+#11 4.720 Collecting idna==3.18 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.722   Downloading idna-3.18-py3-none-any.whl.metadata (6.1 kB)
+#11 4.735 Collecting urllib3==2.8.0 (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#11 4.737   Downloading urllib3-2.8.0-py3-none-any.whl.metadata (7.4 kB)
+#11 4.765 Collecting annotated-types>=0.6.0 (from pydantic>=2.0.0->-r requirements.txt (line 7))
+#11 4.767   Downloading annotated_types-0.8.0-py3-none-any.whl.metadata (15 kB)
+#11 5.197 Collecting pydantic-core==2.50.5 (from pydantic>=2.0.0->-r requirements.txt (line 7))
+#11 5.200   Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.6 kB)
+#11 5.254 Collecting limits>=2.3 (from slowapi>=0.1.9->-r requirements.txt (line 15))
+#11 5.256   Downloading limits-5.8.0-py3-none-any.whl.metadata (10 kB)
+#11 5.268 Collecting prometheus-client<1.0.0,>=0.8.0 (from prometheus-fastapi-instrumentator>=6.1.0->-r requirements.txt (line 17))
+#11 5.270   Downloading prometheus_client-0.27.0-py3-none-any.whl.metadata (2.0 kB)
+#11 5.280 INFO: pip is looking at multiple versions of prometheus-fastapi-instrumentator to determine which version is compatible with other requirements. This could take a while.
+#11 5.280 Collecting prometheus-fastapi-instrumentator>=6.1.0 (from -r requirements.txt (line 17))
+#11 5.282   Downloading prometheus_fastapi_instrumentator-8.1.0-py3-none-any.whl.metadata (13 kB)
+#11 5.286   Downloading prometheus_fastapi_instrumentator-8.0.2-py3-none-any.whl.metadata (13 kB)
+#11 5.292   Downloading prometheus_fastapi_instrumentator-8.0.1-py3-none-any.whl.metadata (13 kB)
+#11 5.296   Downloading prometheus_fastapi_instrumentator-8.0.0-py3-none-any.whl.metadata (13 kB)
+#11 5.301   Downloading prometheus_fastapi_instrumentator-7.1.0-py3-none-any.whl.metadata (13 kB)
+#11 5.317 Collecting ecdsa!=0.15 (from python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#11 5.319   Downloading ecdsa-0.19.2-py2.py3-none-any.whl.metadata (29 kB)
+#11 5.328 Collecting rsa!=4.1.1,!=4.4,<5.0,>=4.0 (from python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#11 5.330   Downloading rsa-4.9.1-py3-none-any.whl.metadata (5.6 kB)
+#11 5.342 Collecting pyasn1>=0.5.0 (from python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#11 5.344   Downloading pyasn1-0.6.5-py3-none-any.whl.metadata (8.4 kB)
+#11 5.358 Collecting tzlocal>=3.0 (from APScheduler<4,>=3.11->-r requirements.txt (line 23))
+#11 5.360   Downloading tzlocal-5.4.5-py3-none-any.whl.metadata (7.7 kB)
+#11 5.370 Collecting python-dateutil>=2.8.2 (from pandas<3,>=2.2->-r requirements.txt (line 25))
+#11 5.372   Downloading python_dateutil-4.0.0-py3-none-any.whl.metadata (7.3 kB)
+#11 5.392 Collecting pytz>=2020.1 (from pandas<3,>=2.2->-r requirements.txt (line 25))
+#11 5.395   Downloading pytz-2026.6-py2.py3-none-any.whl.metadata (22 kB)
+#11 5.403 Collecting tzdata>=2022.7 (from pandas<3,>=2.2->-r requirements.txt (line 25))
+#11 5.405   Downloading tzdata-2026.6-py2.py3-none-any.whl.metadata (1.4 kB)
+#11 5.441 Collecting langchain-core<2.0.0,>=1.9.4 (from langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 5.444   Downloading langchain_core-1.9.5-py3-none-any.whl.metadata (4.8 kB)
+#11 5.472 Collecting langgraph<1.4.0,>=1.3.2 (from langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 5.477   Downloading langgraph-1.3.3-py3-none-any.whl.metadata (4.8 kB)
+#11 5.531 Collecting tiktoken>=0.7.0 (from langchain-openai<2,>=1.0->-r requirements.txt (line 27))
+#11 5.533   Downloading tiktoken-0.14.0-cp312-cp312-manylinux_2_28_x86_64.whl.metadata (6.7 kB)
+#11 5.547 Collecting anyio<5,>=3.5.0 (from openai<3,>=2.0->-r requirements.txt (line 28))
+#11 5.549   Downloading anyio-4.16.0-py3-none-any.whl.metadata (4.7 kB)
+#11 5.555 Collecting distro<2,>=1.7.0 (from openai<3,>=2.0->-r requirements.txt (line 28))
+#11 5.558   Downloading distro-1.9.0-py3-none-any.whl.metadata (6.8 kB)
+#11 5.666 Collecting jiter<1,>=0.10.0 (from openai<3,>=2.0->-r requirements.txt (line 28))
+#11 5.671   Downloading jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (5.2 kB)
+#11 5.691 Collecting sniffio (from openai<3,>=2.0->-r requirements.txt (line 28))
+#11 5.693   Downloading sniffio-1.3.1-py3-none-any.whl.metadata (3.9 kB)
+#11 5.712 Collecting tqdm>4 (from openai<3,>=2.0->-r requirements.txt (line 28))
+#11 5.715   Downloading tqdm-4.70.2-py3-none-any.whl.metadata (57 kB)
+#11 5.734 Collecting httpcore==1.* (from httpx<1,>=0.27->-r requirements.txt (line 30))
+#11 5.736   Downloading httpcore-1.0.9-py3-none-any.whl.metadata (21 kB)
+#11 5.766 Collecting bcrypt>=3.1.0 (from passlib[bcrypt]>=1.7.4->-r requirements.txt (line 19))
+#11 5.769   Downloading bcrypt-5.1.0-cp39-abi3-manylinux_2_34_x86_64.whl.metadata (6.2 kB)
+#11 5.830 Collecting pycares<6,>=5.0.0 (from aiodns>=1.1->cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 5.832   Downloading pycares-5.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl.metadata (4.1 kB)
+#11 5.865 Collecting caio~=1.0.0 (from aiofile>=2.0.0->cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#11 5.868   Downloading caio-1.0.0-cp312-cp312-manylinux_2_34_x86_64.whl.metadata (7.4 kB)
+#11 5.904 Collecting six>=1.9.0 (from ecdsa!=0.15->python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#11 5.907   Downloading six-1.17.0-py2.py3-none-any.whl.metadata (1.7 kB)
+#11 5.921 Collecting jsonpatch>=1.33.0 (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 5.923   Downloading jsonpatch-1.49-py3-none-any.whl.metadata (4.9 kB)
+#11 5.930 Collecting jsonpointer>=1.9 (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 5.933   Downloading jsonpointer-3.12-py3-none-any.whl.metadata (2.7 kB)
+#11 5.938 Collecting langchain-protocol>=0.0.22 (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 5.940   Downloading langchain_protocol-0.0.22-py3-none-any.whl.metadata (2.4 kB)
+#11 5.996 Collecting langsmith<1.0.0,>=0.16.12 (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 5.999   Downloading langsmith-0.17.0-py3-none-any.whl.metadata (40 kB)
+#11 6.014 Collecting packaging>=23.2.0 (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 6.017   Downloading packaging-26.4-py3-none-any.whl.metadata (3.5 kB)
+#11 6.095 Collecting uuid-utils>=0.12.0 (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 6.098   Downloading uuid_utils-1.3.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.4 kB)
+#11 6.126 Collecting langgraph-checkpoint<5.0.0,>=4.3.0 (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 6.128   Downloading langgraph_checkpoint-4.4.0-py3-none-any.whl.metadata (6.7 kB)
+#11 6.138 Collecting langgraph-prebuilt<1.2.0,>=1.1.3 (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 6.141   Downloading langgraph_prebuilt-1.1.3-py3-none-any.whl.metadata (6.9 kB)
+#11 6.155 Collecting langgraph-sdk<0.5.0,>=0.4.16 (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 6.158   Downloading langgraph_sdk-0.4.17-py3-none-any.whl.metadata (4.4 kB)
+#11 6.264 Collecting xxhash>=3.5.0 (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 6.267   Downloading xxhash-4.1.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (18 kB)
+#11 6.334 Collecting deprecated>=1.2 (from limits>=2.3->slowapi>=0.1.9->-r requirements.txt (line 15))
+#11 6.336   Downloading deprecated-3.0.1-py3-none-any.whl.metadata (6.5 kB)
+#11 6.626 Collecting regex (from tiktoken>=0.7.0->langchain-openai<2,>=1.0->-r requirements.txt (line 27))
+#11 6.629   Downloading regex-2026.12.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (42 kB)
+#11 6.913 Collecting wrapt<3,>=1.16 (from deprecated>=1.2->limits>=2.3->slowapi>=0.1.9->-r requirements.txt (line 15))
+#11 6.915   Downloading wrapt-2.5.2-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (7.6 kB)
+#11 6.971 Collecting ormsgpack>=1.12.0 (from langgraph-checkpoint<5.0.0,>=4.3.0->langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 6.974   Downloading ormsgpack-1.13.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (3.2 kB)
+#11 7.027 Collecting meteorjson>=3.13.0 (from langgraph-sdk<0.5.0,>=0.4.16->langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 7.029   Downloading meteorjson-3.13.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (4.8 kB)
+#11 7.043 Collecting httpx2<3,>=2 (from langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 7.045   Downloading httpx2-2.18.1-py3-none-any.whl.metadata (9.7 kB)
+#11 7.053 Collecting requests-toolbelt>=1.0.0 (from langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 7.055   Downloading requests_toolbelt-1.0.0-py2.py3-none-any.whl.metadata (14 kB)
+#11 7.066 Collecting uuid-utils>=0.12.0 (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 7.068   Downloading uuid_utils-0.20.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.4 kB)
+#11 7.111 Collecting zstandard>=0.23.0 (from langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 7.113   Downloading zstandard-0.26.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (3.1 kB)
+#11 7.139 Collecting httpcore2==2.18.1 (from httpx2<3,>=2->langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 7.141   Downloading httpcore2-2.18.1-py3-none-any.whl.metadata (31 kB)
+#11 7.150 Collecting truststore>=0.10 (from httpx2<3,>=2->langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#11 7.152   Downloading truststore-0.10.5-py3-none-any.whl.metadata (4.5 kB)
+#11 7.179 Downloading fastapi-0.128.8-py3-none-any.whl (103 kB)
+#11 7.182 Downloading cryptofeed-2.5.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux_2_34_x86_64.whl (1.9 MB)
+#11 7.189    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.9/1.9 MB 376.7 MB/s eta 0:00:00
+#11 7.194 Downloading ccxt-4.5.97-py3-none-any.whl (7.0 MB)
+#11 7.220    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 7.0/7.0 MB 279.3 MB/s eta 0:00:00
+#11 7.222 Downloading aiohappyeyeballs-2.7.1-py3-none-any.whl (15 kB)
+#11 7.225 Downloading aiohttp_fast_zlib-0.3.0-py3-none-any.whl (8.6 kB)
+#11 7.227 Downloading aiosignal-1.4.0-py3-none-any.whl (7.5 kB)
+#11 7.229 Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+#11 7.231 Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (221 kB)
+#11 7.233 Downloading charset_normalizer-3.4.7-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (216 kB)
+#11 7.238 Downloading coincurve-21.0.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (1.6 MB)
+#11 7.243    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.6/1.6 MB 405.2 MB/s eta 0:00:00
+#11 7.246 Downloading frozenlist-1.8.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (242 kB)
+#11 7.248 Downloading idna-3.18-py3-none-any.whl (65 kB)
+#11 7.251 Downloading multidict-6.9.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (336 kB)
+#11 7.254 Downloading propcache-0.5.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (61 kB)
+#11 7.256 Downloading pycparser-3.0-py3-none-any.whl (48 kB)
+#11 7.258 Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+#11 7.261 Downloading urllib3-2.8.0-py3-none-any.whl (135 kB)
+#11 7.263 Downloading uvloop-0.22.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (4.4 MB)
+#11 7.274    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.4/4.4 MB 439.2 MB/s eta 0:00:00
+#11 7.278 Downloading zlib_ng-1.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (132 kB)
+#11 7.280 Downloading asyncpg-0.32.0-cp312-cp312-manylinux_2_28_x86_64.whl (3.8 MB)
+#11 7.293    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 3.8/3.8 MB 353.2 MB/s eta 0:00:00
+#11 7.295 Downloading redis-8.2.1-py3-none-any.whl (752 kB)
+#11 7.298    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 752.1/752.1 kB 450.6 MB/s eta 0:00:00
+#11 7.300 Downloading pydantic-2.14.4-py3-none-any.whl (494 kB)
+#11 7.304 Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+#11 7.310    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 475.0 MB/s eta 0:00:00
+#11 7.314 Downloading pydantic_settings-2.16.4-py3-none-any.whl (85 kB)
+#11 7.316 Downloading structlog-26.1.0-py3-none-any.whl (73 kB)
+#11 7.318 Downloading tenacity-9.2.1-py3-none-any.whl (32 kB)
+#11 7.320 Downloading python_dotenv-1.2.4-py3-none-any.whl (23 kB)
+#11 7.324 Downloading fastapi_pagination-0.15.9-py3-none-any.whl (60 kB)
+#11 7.327 Downloading slowapi-0.1.10-py3-none-any.whl (14 kB)
+#11 7.329 Downloading python_multipart-0.0.34-py3-none-any.whl (32 kB)
+#11 7.332 Downloading prometheus_fastapi_instrumentator-7.1.0-py3-none-any.whl (19 kB)
+#11 7.334 Downloading python_jose-3.5.0-py2.py3-none-any.whl (34 kB)
+#11 7.336 Downloading passlib-1.9.6-py3-none-any.whl (307 kB)
+#11 7.340 Downloading sqlalchemy-2.1.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (4.8 MB)
+#11 7.352    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.8/4.8 MB 467.6 MB/s eta 0:00:00
+#11 7.354 Downloading apscheduler-3.11.3-py3-none-any.whl (66 kB)
+#11 7.356 Downloading numpy-2.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (15.7 MB)
+#11 7.393    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 15.7/15.7 MB 446.4 MB/s eta 0:00:00
+#11 7.395 Downloading pandas-2.3.3-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (12.4 MB)
+#11 7.431    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 12.4/12.4 MB 356.8 MB/s eta 0:00:00
+#11 7.433 Downloading langchain-1.7.0-py3-none-any.whl (192 kB)
+#11 7.436 Downloading langchain_openai-1.8.10-py3-none-any.whl (161 kB)
+#11 7.438 Downloading openai-2.54.0-py3-none-any.whl (1.7 MB)
+#11 7.446    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.7/1.7 MB 243.3 MB/s eta 0:00:00
+#11 7.449 Downloading pgvector-0.4.2-py3-none-any.whl (27 kB)
+#11 7.451 Downloading httpx-0.29.0-py3-none-any.whl (73 kB)
+#11 7.453 Downloading httpcore-1.0.9-py3-none-any.whl (78 kB)
+#11 7.456 Downloading cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl (4.8 MB)
+#11 7.470    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.8/4.8 MB 363.8 MB/s eta 0:00:00
+#11 7.472 Downloading aiodns-4.0.4-py3-none-any.whl (12 kB)
+#11 7.474 Downloading aiofile-3.14.0-py3-none-any.whl (22 kB)
+#11 7.476 Downloading aiohttp-3.14.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (1.9 MB)
+#11 7.482    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.9/1.9 MB 371.1 MB/s eta 0:00:00
+#11 7.484 Downloading annotated_doc-0.0.7-py3-none-any.whl (5.3 kB)
+#11 7.486 Downloading annotated_types-0.8.0-py3-none-any.whl (13 kB)
+#11 7.488 Downloading anyio-4.16.0-py3-none-any.whl (134 kB)
+#11 7.490 Downloading bcrypt-5.1.0-cp39-abi3-manylinux_2_34_x86_64.whl (265 kB)
+#11 7.492 Downloading certifi-2026.11.20-py3-none-any.whl (127 kB)
+#11 7.495 Downloading click-8.5.1-py3-none-any.whl (126 kB)
+#11 7.497 Downloading distro-1.9.0-py3-none-any.whl (20 kB)
+#11 7.499 Downloading ecdsa-0.19.2-py2.py3-none-any.whl (150 kB)
+#11 7.501 Downloading h11-0.16.0-py3-none-any.whl (37 kB)
+#11 7.503 Downloading httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (552 kB)
+#11 7.506    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 552.8/552.8 kB 265.2 MB/s eta 0:00:00
+#11 7.508 Downloading jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (338 kB)
+#11 7.512 Downloading langchain_core-1.9.5-py3-none-any.whl (597 kB)
+#11 7.515    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 597.5/597.5 kB 291.3 MB/s eta 0:00:00
+#11 7.518 Downloading langgraph-1.3.3-py3-none-any.whl (279 kB)
+#11 7.520 Downloading limits-5.8.0-py3-none-any.whl (60 kB)
+#11 7.523 Downloading order_book-1.0.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (122 kB)
+#11 7.525 Downloading orjson-3.13.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (130 kB)
+#11 7.528 Downloading prometheus_client-0.27.0-py3-none-any.whl (68 kB)
+#11 7.530 Downloading pyasn1-0.6.5-py3-none-any.whl (84 kB)
+#11 7.532 Downloading python_dateutil-4.0.0-py3-none-any.whl (92 kB)
+#11 7.534 Downloading pytz-2026.6-py2.py3-none-any.whl (506 kB)
+#11 7.538 Downloading pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (848 kB)
+#11 7.543    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 848.8/848.8 kB 371.0 MB/s eta 0:00:00
+#11 7.545 Downloading requests-2.34.2-py3-none-any.whl (73 kB)
+#11 7.547 Downloading rsa-4.9.1-py3-none-any.whl (34 kB)
+#11 7.549 Downloading starlette-0.52.1-py3-none-any.whl (74 kB)
+#11 7.552 Downloading tiktoken-0.14.0-cp312-cp312-manylinux_2_28_x86_64.whl (1.2 MB)
+#11 7.556    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.2/1.2 MB 373.3 MB/s eta 0:00:00
+#11 7.558 Downloading tqdm-4.70.2-py3-none-any.whl (80 kB)
+#11 7.561 Downloading typing_inspection-0.4.5-py3-none-any.whl (14 kB)
+#11 7.563 Downloading tzdata-2026.6-py2.py3-none-any.whl (348 kB)
+#11 7.566 Downloading tzlocal-5.4.5-py3-none-any.whl (18 kB)
+#11 7.571 Downloading watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (458 kB)
+#11 7.575 Downloading websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (226 kB)
+#11 7.578 Downloading yarl-1.25.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (117 kB)
+#11 7.581 Downloading sniffio-1.3.1-py3-none-any.whl (10 kB)
+#11 7.583 Downloading uvicorn-0.58.0-py3-none-any.whl (89 kB)
+#11 7.586 Downloading caio-1.0.0-cp312-cp312-manylinux_2_34_x86_64.whl (383 kB)
+#11 7.589 Downloading deprecated-3.0.1-py3-none-any.whl (22 kB)
+#11 7.591 Downloading jsonpatch-1.49-py3-none-any.whl (27 kB)
+#11 7.593 Downloading jsonpointer-3.12-py3-none-any.whl (10 kB)
+#11 7.595 Downloading langchain_protocol-0.0.22-py3-none-any.whl (7.6 kB)
+#11 7.597 Downloading langgraph_checkpoint-4.4.0-py3-none-any.whl (62 kB)
+#11 7.600 Downloading langgraph_prebuilt-1.1.3-py3-none-any.whl (42 kB)
+#11 7.602 Downloading langgraph_sdk-0.4.17-py3-none-any.whl (172 kB)
+#11 7.605 Downloading langsmith-0.17.0-py3-none-any.whl (1.2 MB)
+#11 7.609    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.2/1.2 MB 371.5 MB/s eta 0:00:00
+#11 7.612 Downloading packaging-26.4-py3-none-any.whl (140 kB)
+#11 7.614 Downloading pycares-5.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl (229 kB)
+#11 7.618 Downloading six-1.17.0-py2.py3-none-any.whl (11 kB)
+#11 7.620 Downloading uuid_utils-0.20.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (331 kB)
+#11 7.626 Downloading xxhash-4.1.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (472 kB)
+#11 7.630 Downloading regex-2026.12.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (824 kB)
+#11 7.633    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 824.5/824.5 kB 314.7 MB/s eta 0:00:00
+#11 7.635 Downloading httpx2-2.18.1-py3-none-any.whl (99 kB)
+#11 7.637 Downloading httpcore2-2.18.1-py3-none-any.whl (87 kB)
+#11 7.640 Downloading meteorjson-3.13.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (132 kB)
+#11 7.644 Downloading ormsgpack-1.13.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (273 kB)
+#11 7.646 Downloading requests_toolbelt-1.0.0-py2.py3-none-any.whl (54 kB)
+#11 7.649 Downloading wrapt-2.5.2-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (250 kB)
+#11 7.651 Downloading zstandard-0.26.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (5.6 MB)
+#11 7.666    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 5.6/5.6 MB 411.0 MB/s eta 0:00:00
+#11 7.669 Downloading truststore-0.10.5-py3-none-any.whl (19 kB)
+#11 7.799 Saved /wheels/fastapi-0.128.8-py3-none-any.whl
+#11 7.800 Saved /wheels/cryptofeed-2.5.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux_2_34_x86_64.whl
+#11 7.802 Saved /wheels/ccxt-4.5.97-py3-none-any.whl
+#11 7.802 Saved /wheels/aiohappyeyeballs-2.7.1-py3-none-any.whl
+#11 7.803 Saved /wheels/aiohttp_fast_zlib-0.3.0-py3-none-any.whl
+#11 7.803 Saved /wheels/aiosignal-1.4.0-py3-none-any.whl
+#11 7.803 Saved /wheels/attrs-26.1.0-py3-none-any.whl
+#11 7.803 Saved /wheels/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+#11 7.804 Saved /wheels/charset_normalizer-3.4.7-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.804 Saved /wheels/coincurve-21.0.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+#11 7.805 Saved /wheels/frozenlist-1.8.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
+#11 7.805 Saved /wheels/idna-3.18-py3-none-any.whl
+#11 7.805 Saved /wheels/multidict-6.9.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.806 Saved /wheels/propcache-0.5.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.806 Saved /wheels/pycparser-3.0-py3-none-any.whl
+#11 7.806 Saved /wheels/typing_extensions-4.16.0-py3-none-any.whl
+#11 7.806 Saved /wheels/urllib3-2.8.0-py3-none-any.whl
+#11 7.808 Saved /wheels/uvloop-0.22.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.808 Saved /wheels/zlib_ng-1.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.810 Saved /wheels/asyncpg-0.32.0-cp312-cp312-manylinux_2_28_x86_64.whl
+#11 7.810 Saved /wheels/redis-8.2.1-py3-none-any.whl
+#11 7.811 Saved /wheels/pydantic-2.14.4-py3-none-any.whl
+#11 7.812 Saved /wheels/pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+#11 7.812 Saved /wheels/pydantic_settings-2.16.4-py3-none-any.whl
+#11 7.812 Saved /wheels/structlog-26.1.0-py3-none-any.whl
+#11 7.812 Saved /wheels/tenacity-9.2.1-py3-none-any.whl
+#11 7.812 Saved /wheels/python_dotenv-1.2.4-py3-none-any.whl
+#11 7.813 Saved /wheels/fastapi_pagination-0.15.9-py3-none-any.whl
+#11 7.813 Saved /wheels/slowapi-0.1.10-py3-none-any.whl
+#11 7.813 Saved /wheels/python_multipart-0.0.34-py3-none-any.whl
+#11 7.813 Saved /wheels/prometheus_fastapi_instrumentator-7.1.0-py3-none-any.whl
+#11 7.814 Saved /wheels/python_jose-3.5.0-py2.py3-none-any.whl
+#11 7.814 Saved /wheels/passlib-1.9.6-py3-none-any.whl
+#11 7.816 Saved /wheels/sqlalchemy-2.1.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.816 Saved /wheels/apscheduler-3.11.3-py3-none-any.whl
+#11 7.821 Saved /wheels/numpy-2.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+#11 7.824 Saved /wheels/pandas-2.3.3-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl
+#11 7.825 Saved /wheels/langchain-1.7.0-py3-none-any.whl
+#11 7.825 Saved /wheels/langchain_openai-1.8.10-py3-none-any.whl
+#11 7.826 Saved /wheels/openai-2.54.0-py3-none-any.whl
+#11 7.826 Saved /wheels/pgvector-0.4.2-py3-none-any.whl
+#11 7.826 Saved /wheels/httpx-0.29.0-py3-none-any.whl
+#11 7.826 Saved /wheels/httpcore-1.0.9-py3-none-any.whl
+#11 7.828 Saved /wheels/cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl
+#11 7.828 Saved /wheels/aiodns-4.0.4-py3-none-any.whl
+#11 7.828 Saved /wheels/aiofile-3.14.0-py3-none-any.whl
+#11 7.829 Saved /wheels/aiohttp-3.14.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.829 Saved /wheels/annotated_doc-0.0.7-py3-none-any.whl
+#11 7.829 Saved /wheels/annotated_types-0.8.0-py3-none-any.whl
+#11 7.830 Saved /wheels/anyio-4.16.0-py3-none-any.whl
+#11 7.830 Saved /wheels/bcrypt-5.1.0-cp39-abi3-manylinux_2_34_x86_64.whl
+#11 7.830 Saved /wheels/certifi-2026.11.20-py3-none-any.whl
+#11 7.831 Saved /wheels/click-8.5.1-py3-none-any.whl
+#11 7.831 Saved /wheels/distro-1.9.0-py3-none-any.whl
+#11 7.831 Saved /wheels/ecdsa-0.19.2-py2.py3-none-any.whl
+#11 7.831 Saved /wheels/h11-0.16.0-py3-none-any.whl
+#11 7.832 Saved /wheels/httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
+#11 7.832 Saved /wheels/jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+#11 7.832 Saved /wheels/langchain_core-1.9.5-py3-none-any.whl
+#11 7.833 Saved /wheels/langgraph-1.3.3-py3-none-any.whl
+#11 7.833 Saved /wheels/limits-5.8.0-py3-none-any.whl
+#11 7.833 Saved /wheels/order_book-1.0.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.834 Saved /wheels/orjson-3.13.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+#11 7.834 Saved /wheels/prometheus_client-0.27.0-py3-none-any.whl
+#11 7.834 Saved /wheels/pyasn1-0.6.5-py3-none-any.whl
+#11 7.834 Saved /wheels/python_dateutil-4.0.0-py3-none-any.whl
+#11 7.835 Saved /wheels/pytz-2026.6-py2.py3-none-any.whl
+#11 7.835 Saved /wheels/pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.835 Saved /wheels/requests-2.34.2-py3-none-any.whl
+#11 7.836 Saved /wheels/rsa-4.9.1-py3-none-any.whl
+#11 7.836 Saved /wheels/starlette-0.52.1-py3-none-any.whl
+#11 7.836 Saved /wheels/tiktoken-0.14.0-cp312-cp312-manylinux_2_28_x86_64.whl
+#11 7.837 Saved /wheels/tqdm-4.70.2-py3-none-any.whl
+#11 7.837 Saved /wheels/typing_inspection-0.4.5-py3-none-any.whl
+#11 7.837 Saved /wheels/tzdata-2026.6-py2.py3-none-any.whl
+#11 7.838 Saved /wheels/tzlocal-5.4.5-py3-none-any.whl
+#11 7.838 Saved /wheels/watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+#11 7.838 Saved /wheels/websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
+#11 7.838 Saved /wheels/yarl-1.25.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.839 Saved /wheels/sniffio-1.3.1-py3-none-any.whl
+#11 7.839 Saved /wheels/uvicorn-0.58.0-py3-none-any.whl
+#11 7.839 Saved /wheels/caio-1.0.0-cp312-cp312-manylinux_2_34_x86_64.whl
+#11 7.839 Saved /wheels/deprecated-3.0.1-py3-none-any.whl
+#11 7.840 Saved /wheels/jsonpatch-1.49-py3-none-any.whl
+#11 7.840 Saved /wheels/jsonpointer-3.12-py3-none-any.whl
+#11 7.840 Saved /wheels/langchain_protocol-0.0.22-py3-none-any.whl
+#11 7.840 Saved /wheels/langgraph_checkpoint-4.4.0-py3-none-any.whl
+#11 7.840 Saved /wheels/langgraph_prebuilt-1.1.3-py3-none-any.whl
+#11 7.841 Saved /wheels/langgraph_sdk-0.4.17-py3-none-any.whl
+#11 7.841 Saved /wheels/langsmith-0.17.0-py3-none-any.whl
+#11 7.842 Saved /wheels/packaging-26.4-py3-none-any.whl
+#11 7.842 Saved /wheels/pycares-5.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl
+#11 7.842 Saved /wheels/six-1.17.0-py2.py3-none-any.whl
+#11 7.842 Saved /wheels/uuid_utils-0.20.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+#11 7.843 Saved /wheels/xxhash-4.1.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.843 Saved /wheels/regex-2026.12.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+#11 7.843 Saved /wheels/httpx2-2.18.1-py3-none-any.whl
+#11 7.844 Saved /wheels/httpcore2-2.18.1-py3-none-any.whl
+#11 7.844 Saved /wheels/meteorjson-3.13.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+#11 7.844 Saved /wheels/ormsgpack-1.13.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+#11 7.844 Saved /wheels/requests_toolbelt-1.0.0-py2.py3-none-any.whl
+#11 7.845 Saved /wheels/wrapt-2.5.2-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
+#11 7.846 Saved /wheels/zstandard-0.26.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+#11 7.847 Saved /wheels/truststore-0.10.5-py3-none-any.whl
+#11 7.847 Building wheels for collected packages: yapic.json
+#11 7.848   Building wheel for yapic.json (pyproject.toml): started
+#11 14.09   Building wheel for yapic.json (pyproject.toml): finished with status 'done'
+#11 14.09   Created wheel for yapic.json: filename=yapic.json-1.9.5-cp312-cp312-linux_x86_64.whl size=609257 sha256=e395dd5605436420c674a83ce92b18ed703ae3f5a86124f7d94705024a46e833
+#11 14.09   Stored in directory: /tmp/pip-ephem-wheel-cache-jtuorcvi/wheels/bc/53/ab/eec20a4269e4ba6390a1e420ae49734fd85a2da02e67023a25
+#11 14.09 Successfully built yapic.json
+#11 14.13 
+#11 14.13 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#11 14.13 [notice] To update, run: pip install --upgrade pip
+#11 DONE 14.4s
+
+#12 [stage-1 3/8] COPY --from=build /wheels /wheels
+#12 DONE 0.1s
+
+#13 [stage-1 4/8] COPY requirements.txt .
+#13 DONE 0.0s
+
+#14 [stage-1 5/8] RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.txt     && rm -rf /wheels && useradd --create-home sentinel
+#14 0.919 Looking in links: /wheels
+#14 0.926 Processing /wheels/fastapi-0.128.8-py3-none-any.whl (from -r requirements.txt (line 1))
+#14 0.933 Processing /wheels/cryptofeed-2.5.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux_2_34_x86_64.whl (from -r requirements.txt (line 3))
+#14 0.940 Processing /wheels/ccxt-4.5.97-py3-none-any.whl (from -r requirements.txt (line 4))
+#14 0.955 Processing /wheels/asyncpg-0.32.0-cp312-cp312-manylinux_2_28_x86_64.whl (from -r requirements.txt (line 5))
+#14 0.960 Processing /wheels/redis-8.2.1-py3-none-any.whl (from -r requirements.txt (line 6))
+#14 0.964 Processing /wheels/pydantic-2.14.4-py3-none-any.whl (from -r requirements.txt (line 7))
+#14 0.969 Processing /wheels/pydantic_settings-2.16.4-py3-none-any.whl (from -r requirements.txt (line 8))
+#14 0.971 Processing /wheels/structlog-26.1.0-py3-none-any.whl (from -r requirements.txt (line 9))
+#14 0.973 Processing /wheels/tenacity-9.2.1-py3-none-any.whl (from -r requirements.txt (line 10))
+#14 0.975 Processing /wheels/python_dotenv-1.2.4-py3-none-any.whl (from -r requirements.txt (line 11))
+#14 0.977 Processing /wheels/fastapi_pagination-0.15.9-py3-none-any.whl (from -r requirements.txt (line 14))
+#14 0.982 Processing /wheels/slowapi-0.1.10-py3-none-any.whl (from -r requirements.txt (line 15))
+#14 0.983 Processing /wheels/python_multipart-0.0.34-py3-none-any.whl (from -r requirements.txt (line 16))
+#14 0.985 Processing /wheels/prometheus_fastapi_instrumentator-7.1.0-py3-none-any.whl (from -r requirements.txt (line 17))
+#14 0.987 Processing /wheels/python_jose-3.5.0-py2.py3-none-any.whl (from python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#14 0.989 Processing /wheels/passlib-1.9.6-py3-none-any.whl (from passlib[bcrypt]>=1.7.4->-r requirements.txt (line 19))
+#14 0.991 Processing /wheels/sqlalchemy-2.1.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from -r requirements.txt (line 20))
+#14 1.002 Processing /wheels/apscheduler-3.11.3-py3-none-any.whl (from -r requirements.txt (line 23))
+#14 1.006 Processing /wheels/numpy-2.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (from -r requirements.txt (line 24))
+#14 1.023 Processing /wheels/pandas-2.3.3-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (from -r requirements.txt (line 25))
+#14 1.058 Processing /wheels/langchain-1.7.0-py3-none-any.whl (from -r requirements.txt (line 26))
+#14 1.062 Processing /wheels/langchain_openai-1.8.10-py3-none-any.whl (from -r requirements.txt (line 27))
+#14 1.064 Processing /wheels/openai-2.54.0-py3-none-any.whl (from -r requirements.txt (line 28))
+#14 1.074 Processing /wheels/pgvector-0.4.2-py3-none-any.whl (from -r requirements.txt (line 29))
+#14 1.076 Processing /wheels/httpx-0.29.0-py3-none-any.whl (from -r requirements.txt (line 30))
+#14 1.079 Processing /wheels/cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl (from -r requirements.txt (line 32))
+#14 1.085 Processing /wheels/uvicorn-0.58.0-py3-none-any.whl (from -r requirements.txt (line 2))
+#14 1.088 Processing /wheels/starlette-0.52.1-py3-none-any.whl (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#14 1.090 Processing /wheels/typing_extensions-4.16.0-py3-none-any.whl (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#14 1.092 Processing /wheels/typing_inspection-0.4.5-py3-none-any.whl (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#14 1.093 Processing /wheels/annotated_doc-0.0.7-py3-none-any.whl (from fastapi<0.129,>=0.128.0->-r requirements.txt (line 1))
+#14 1.096 Processing /wheels/click-8.5.1-py3-none-any.whl (from uvicorn[standard]->-r requirements.txt (line 2))
+#14 1.098 Processing /wheels/h11-0.16.0-py3-none-any.whl (from uvicorn[standard]->-r requirements.txt (line 2))
+#14 1.099 Processing /wheels/httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (from uvicorn[standard]->-r requirements.txt (line 2))
+#14 1.102 Processing /wheels/pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from uvicorn[standard]->-r requirements.txt (line 2))
+#14 1.104 Processing /wheels/uvloop-0.22.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from uvicorn[standard]->-r requirements.txt (line 2))
+#14 1.110 Processing /wheels/watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (from uvicorn[standard]->-r requirements.txt (line 2))
+#14 1.112 Processing /wheels/websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (from uvicorn[standard]->-r requirements.txt (line 2))
+#14 1.115 Processing /wheels/requests-2.34.2-py3-none-any.whl (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.117 Processing /wheels/aiohttp-3.14.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.122 Processing /wheels/aiofile-3.14.0-py3-none-any.whl (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.124 Processing /wheels/yapic.json-1.9.5-cp312-cp312-linux_x86_64.whl (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.127 Processing /wheels/order_book-1.0.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.129 Processing /wheels/aiodns-4.0.4-py3-none-any.whl (from cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.132 Processing /wheels/certifi-2026.11.20-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.135 Processing /wheels/yarl-1.25.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.140 Processing /wheels/aiohttp_fast_zlib-0.3.0-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.141 Processing /wheels/zlib_ng-1.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.144 Processing /wheels/orjson-3.13.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.147 Processing /wheels/coincurve-21.0.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.150 Processing /wheels/aiohappyeyeballs-2.7.1-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.151 Processing /wheels/aiosignal-1.4.0-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.153 Processing /wheels/attrs-26.1.0-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.155 Processing /wheels/frozenlist-1.8.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.157 Processing /wheels/multidict-6.9.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.159 Processing /wheels/propcache-0.5.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.161 Processing /wheels/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.163 Processing /wheels/pycparser-3.0-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.164 Processing /wheels/charset_normalizer-3.4.7-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.167 Processing /wheels/idna-3.18-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.169 Processing /wheels/urllib3-2.8.0-py3-none-any.whl (from ccxt<5,>=4.0.0->-r requirements.txt (line 4))
+#14 1.183 Processing /wheels/annotated_types-0.8.0-py3-none-any.whl (from pydantic>=2.0.0->-r requirements.txt (line 7))
+#14 1.184 Processing /wheels/pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from pydantic>=2.0.0->-r requirements.txt (line 7))
+#14 1.195 Processing /wheels/limits-5.8.0-py3-none-any.whl (from slowapi>=0.1.9->-r requirements.txt (line 15))
+#14 1.200 Processing /wheels/prometheus_client-0.27.0-py3-none-any.whl (from prometheus-fastapi-instrumentator>=6.1.0->-r requirements.txt (line 17))
+#14 1.203 Processing /wheels/ecdsa-0.19.2-py2.py3-none-any.whl (from python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#14 1.205 Processing /wheels/rsa-4.9.1-py3-none-any.whl (from python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#14 1.207 Processing /wheels/pyasn1-0.6.5-py3-none-any.whl (from python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#14 1.212 Processing /wheels/tzlocal-5.4.5-py3-none-any.whl (from APScheduler<4,>=3.11->-r requirements.txt (line 23))
+#14 1.217 Processing /wheels/python_dateutil-4.0.0-py3-none-any.whl (from pandas<3,>=2.2->-r requirements.txt (line 25))
+#14 1.218 Processing /wheels/pytz-2026.6-py2.py3-none-any.whl (from pandas<3,>=2.2->-r requirements.txt (line 25))
+#14 1.236 Processing /wheels/tzdata-2026.6-py2.py3-none-any.whl (from pandas<3,>=2.2->-r requirements.txt (line 25))
+#14 1.241 Processing /wheels/langchain_core-1.9.5-py3-none-any.whl (from langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.244 Processing /wheels/langgraph-1.3.3-py3-none-any.whl (from langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.248 Processing /wheels/tiktoken-0.14.0-cp312-cp312-manylinux_2_28_x86_64.whl (from langchain-openai<2,>=1.0->-r requirements.txt (line 27))
+#14 1.253 Processing /wheels/anyio-4.16.0-py3-none-any.whl (from openai<3,>=2.0->-r requirements.txt (line 28))
+#14 1.255 Processing /wheels/distro-1.9.0-py3-none-any.whl (from openai<3,>=2.0->-r requirements.txt (line 28))
+#14 1.256 Processing /wheels/jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from openai<3,>=2.0->-r requirements.txt (line 28))
+#14 1.258 Processing /wheels/sniffio-1.3.1-py3-none-any.whl (from openai<3,>=2.0->-r requirements.txt (line 28))
+#14 1.260 Processing /wheels/tqdm-4.70.2-py3-none-any.whl (from openai<3,>=2.0->-r requirements.txt (line 28))
+#14 1.267 Processing /wheels/httpcore-1.0.9-py3-none-any.whl (from httpx<1,>=0.27->-r requirements.txt (line 30))
+#14 1.273 Processing /wheels/bcrypt-5.1.0-cp39-abi3-manylinux_2_34_x86_64.whl (from passlib[bcrypt]>=1.7.4->-r requirements.txt (line 19))
+#14 1.277 Processing /wheels/pycares-5.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl (from aiodns>=1.1->cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.280 Processing /wheels/caio-1.0.0-cp312-cp312-manylinux_2_34_x86_64.whl (from aiofile>=2.0.0->cryptofeed<3,>=2.4.0->-r requirements.txt (line 3))
+#14 1.295 Processing /wheels/six-1.17.0-py2.py3-none-any.whl (from ecdsa!=0.15->python-jose>=3.3.0->python-jose[cryptography]>=3.3.0->-r requirements.txt (line 18))
+#14 1.301 Processing /wheels/jsonpatch-1.49-py3-none-any.whl (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.303 Processing /wheels/jsonpointer-3.12-py3-none-any.whl (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.304 Processing /wheels/langchain_protocol-0.0.22-py3-none-any.whl (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.306 Processing /wheels/langsmith-0.17.0-py3-none-any.whl (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.316 Processing /wheels/packaging-26.4-py3-none-any.whl (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.319 Processing /wheels/uuid_utils-0.20.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.323 Processing /wheels/langgraph_checkpoint-4.4.0-py3-none-any.whl (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.324 Processing /wheels/langgraph_prebuilt-1.1.3-py3-none-any.whl (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.326 Processing /wheels/langgraph_sdk-0.4.17-py3-none-any.whl (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.328 Processing /wheels/xxhash-4.1.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.332 Processing /wheels/deprecated-3.0.1-py3-none-any.whl (from limits>=2.3->slowapi>=0.1.9->-r requirements.txt (line 15))
+#14 1.350 Processing /wheels/regex-2026.12.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (from tiktoken>=0.7.0->langchain-openai<2,>=1.0->-r requirements.txt (line 27))
+#14 1.373 Processing /wheels/wrapt-2.5.2-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (from deprecated>=1.2->limits>=2.3->slowapi>=0.1.9->-r requirements.txt (line 15))
+#14 1.382 Processing /wheels/ormsgpack-1.13.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from langgraph-checkpoint<5.0.0,>=4.3.0->langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.389 Processing /wheels/meteorjson-3.13.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from langgraph-sdk<0.5.0,>=0.4.16->langgraph<1.4.0,>=1.3.2->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.393 Processing /wheels/httpx2-2.18.1-py3-none-any.whl (from langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.397 Processing /wheels/requests_toolbelt-1.0.0-py2.py3-none-any.whl (from langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.400 Processing /wheels/zstandard-0.26.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.419 Processing /wheels/httpcore2-2.18.1-py3-none-any.whl (from httpx2<3,>=2->langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.423 Processing /wheels/truststore-0.10.5-py3-none-any.whl (from httpx2<3,>=2->langsmith<1.0.0,>=0.16.12->langchain-core<2.0.0,>=1.9.4->langchain<2,>=1.0->-r requirements.txt (line 26))
+#14 1.583 Installing collected packages: pytz, zstandard, zlib-ng, yapic.json, xxhash, wrapt, websockets, uvloop, uuid-utils, urllib3, tzlocal, tzdata, typing-extensions, truststore, tqdm, tenacity, structlog, sniffio, six, regex, redis, pyyaml, python-multipart, python-dotenv, pycparser, pyasn1, propcache, prometheus-client, passlib, packaging, ormsgpack, orjson, order_book, numpy, multidict, meteorjson, jsonpointer, jiter, idna, httptools, h11, frozenlist, distro, coincurve, click, charset_normalizer, certifi, caio, bcrypt, attrs, asyncpg, annotated-types, annotated-doc, aiohappyeyeballs, yarl, uvicorn, typing-inspection, sqlalchemy, rsa, requests, python-dateutil, pydantic-core, pgvector, langchain-protocol, jsonpatch, httpcore2, httpcore, ecdsa, deprecated, cffi, APScheduler, anyio, aiosignal, aiofile, watchfiles, tiktoken, starlette, requests-toolbelt, python-jose, pydantic, pycares, pandas, limits, httpx2, httpx, cryptography, aiohttp, slowapi, pydantic-settings, prometheus-fastapi-instrumentator, openai, langsmith, fastapi, aiohttp-fast-zlib, aiodns, langchain-core, fastapi-pagination, cryptofeed, ccxt, langgraph-sdk, langgraph-checkpoint, langchain-openai, langgraph-prebuilt, langgraph, langchain
+#14 14.67 Successfully installed APScheduler-3.11.3 aiodns-4.0.4 aiofile-3.14.0 aiohappyeyeballs-2.7.1 aiohttp-3.14.5 aiohttp-fast-zlib-0.3.0 aiosignal-1.4.0 annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 asyncpg-0.32.0 attrs-26.1.0 bcrypt-5.1.0 caio-1.0.0 ccxt-4.5.97 certifi-2026.11.20 cffi-2.1.1 charset_normalizer-3.4.7 click-8.5.1 coincurve-21.0.0 cryptofeed-2.5.0 cryptography-50.0.2 deprecated-3.0.1 distro-1.9.0 ecdsa-0.19.2 fastapi-0.128.8 fastapi-pagination-0.15.9 frozenlist-1.8.0 h11-0.16.0 httpcore-1.0.9 httpcore2-2.18.1 httptools-0.9.0 httpx-0.29.0 httpx2-2.18.1 idna-3.18 jiter-0.19.0 jsonpatch-1.49 jsonpointer-3.12 langchain-1.7.0 langchain-core-1.9.5 langchain-openai-1.8.10 langchain-protocol-0.0.22 langgraph-1.3.3 langgraph-checkpoint-4.4.0 langgraph-prebuilt-1.1.3 langgraph-sdk-0.4.17 langsmith-0.17.0 limits-5.8.0 meteorjson-3.13.0 multidict-6.9.1 numpy-2.5.5 openai-2.54.0 order_book-1.0.2 orjson-3.13.0 ormsgpack-1.13.1 packaging-26.4 pandas-2.3.3 passlib-1.9.6 pgvector-0.4.2 prometheus-client-0.27.0 prometheus-fastapi-instrumentator-7.1.0 propcache-0.5.2 pyasn1-0.6.5 pycares-5.2.1 pycparser-3.0 pydantic-2.14.4 pydantic-core-2.50.5 pydantic-settings-2.16.4 python-dateutil-4.0.0 python-dotenv-1.2.4 python-jose-3.5.0 python-multipart-0.0.34 pytz-2026.6 pyyaml-6.0.5 redis-8.2.1 regex-2026.12.10 requests-2.34.2 requests-toolbelt-1.0.0 rsa-4.9.1 six-1.17.0 slowapi-0.1.10 sniffio-1.3.1 sqlalchemy-2.1.10 starlette-0.52.1 structlog-26.1.0 tenacity-9.2.1 tiktoken-0.14.0 tqdm-4.70.2 truststore-0.10.5 typing-extensions-4.16.0 typing-inspection-0.4.5 tzdata-2026.6 tzlocal-5.4.5 urllib3-2.8.0 uuid-utils-0.20.0 uvicorn-0.58.0 uvloop-0.22.1 watchfiles-1.3.0 websockets-17.4 wrapt-2.5.2 xxhash-4.1.0 yapic.json-1.9.5 yarl-1.25.1 zlib-ng-1.0.0 zstandard-0.26.0
+#14 14.67 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#14 DONE 15.0s
+
+#15 [stage-1 6/8] RUN mkdir -p /app/settings && chown sentinel:sentinel /app/settings
+#15 DONE 0.1s
+
+#16 [stage-1 7/8] COPY backend /app/backend
+#16 DONE 0.0s
+
+#17 [stage-1 8/8] RUN install -d -m 0700 -o sentinel -g sentinel /app/settings
+#17 DONE 0.1s
+
+#18 exporting to image
+#18 exporting layers
+#18 exporting layers 1.4s done
+#18 writing image sha256:77daf0cd79f377861e7fe8272151b6f6313f3043b3a73c25c56165b765c252e2 done
+#18 naming to docker.io/library/heavy-ls-old-api:49783392041-1 done
+#18 DONE 1.4s
