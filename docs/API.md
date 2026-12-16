@@ -283,3 +283,13 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 The chart accepts `1H`, `4H`, and `1D`. Invalid intervals or symbol formats return 422. A valid symbol without data returns empty buckets and a null phase portrait.
 
 Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/desk-query-plans.json` on the `ci-results` branch.
+
+## 选币日志（仅记录，不下单）
+
+| Method | Path | Authentication | Redis TTL |
+| --- | --- | --- | --- |
+| GET | `/api/picks/current` | Bearer session | 30 s (`api:picks:current:v1`) |
+| GET | `/api/picks/history?days=7\|14\|30` | Bearer session | None |
+
+- `GET /api/picks/current` 返回 `{ generated_at, rules_version, last_run_at, last_run_status, picks }`，列出近 24 小时入选记录（按 `picked_at` 倒序，最多 30 条）。
+- `GET /api/picks/history?days=7|14|30`（其他 `days` 返回 422）返回 `{ days, summary: { all, long, short }, picks }`（最多 500 条），`summary` 包含 `n`、`n_24h`、`hit_rate_24h`、`avg_ret_24h`、`avg_excess_24h`、`tp10`、`sl5`、`both`、`none`、`censored`。详细规则与防前视定义见 [选币 Agent](PICK_AGENT.md)。
