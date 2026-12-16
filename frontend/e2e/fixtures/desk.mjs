@@ -26,15 +26,56 @@ const featuredStars = [
   ...squeezeSpecs.map(([name, phase, px, c24, rise, oim, ls, tp, fund, bps, volx, hasTw], i) => {
     const isFall = name === 'VANA' || name === 'WOO';
     const isAvoid = name === 'VANA';
+    const sqType = isFall
+      ? null
+      : name === 'MEME'
+        ? 's1_slow'
+        : name === 'NES'
+          ? 's2_rocket'
+          : name === 'BARD'
+            ? 's3_retail_long'
+            : null;
+    const sqMetrics = isFall
+      ? null
+      : sqType === 's1_slow'
+        ? {
+            hours_up: 14, rise_pct: 68, oi_chg_pct: 104, pump_funding_bps: bps,
+            ls_start: 1.15, ls_min: 0.78, ls_now: 0.85,
+            short_liq_usd: 185000, long_liq_usd: 42000, liq_dom: true,
+          }
+        : sqType === 's2_rocket'
+          ? {
+              hours_up: 3, rise_pct: 61, oi_chg_pct: 4, pump_funding_bps: bps,
+              ls_start: 1.4, ls_min: 0.92, ls_now: 1.05,
+              short_liq_usd: 95000, long_liq_usd: 12000, liq_dom: true,
+            }
+          : sqType === 's3_retail_long'
+            ? {
+                hours_up: 22, rise_pct: 48, oi_chg_pct: 42, pump_funding_bps: bps,
+                ls_start: 1.45, ls_min: 1.18, ls_now: 1.37,
+                short_liq_usd: 54000, long_liq_usd: 51000, liq_dom: true,
+              }
+            : null;
+    const band = isAvoid
+      ? 'avoid'
+      : isFall
+        ? 'squeeze_fall'
+        : sqType === 's2_rocket'
+          ? 'squeeze_rocket'
+          : sqType === 's3_retail_long'
+            ? 'squeeze_s3'
+            : 'squeeze';
     return {
       symbol: symbol(name), live_phase: phase,
-      color_band: isAvoid ? 'avoid' : isFall ? 'squeeze_fall' : 'squeeze',
+      color_band: band,
       vol_x: volx, rank: i < 4 ? i + 3 : null,
       price: px, change_24h: c24, cycle_rise: rise,
       drawdown_from_high: isFall ? -0.58 : -0.04,
       oi_coins_multiple: oim,
       ls, tp, funding: fund, oi: (1.5 + i * 0.4) * 1e6, oi_coins: ((1.5 + i * 0.4) * 1e6) / px,
       squeeze_kind: isFall ? 'fall' : 'pump',
+      squeeze_type: sqType,
+      squeeze_metrics: sqMetrics,
       squeeze_funding_bps: bps,
       pump_funding_bps: isFall ? -2.4 : bps,
       fall_funding_bps: isFall ? bps : null,
@@ -363,8 +404,10 @@ const currentPicks = [
 
 export const pickTracksFixture = [
   { rules_version: 'r1', label: '正式规则 r1', kind: 'rule', active: true },
-  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis', active: true },
-  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis', active: true },
+  { rules_version: 's1-slow', label: '假设 · 慢逼空(BICO型)', kind: 'hypothesis', active: true },
+  { rules_version: 's3-retail-long', label: '假设 · 负费率对照（非散户逼空）', kind: 'hypothesis', active: true },
+  { rules_version: 'h2-squeeze', label: '假设 · 逼空 · 已停用（并入 S1/S3）', kind: 'hypothesis', active: false },
+  { rules_version: 'h3-bico', label: '假设 · BICO逼空型 · 已停用（并入 S1/S3）', kind: 'hypothesis', active: false },
   { rules_version: 'h1-funding', label: '假设 · 负资金费（已停用）', kind: 'hypothesis', active: false },
 ];
 
@@ -663,20 +706,76 @@ const h3BicoPicks = [
   },
 ];
 
+const s1SlowPicks = [
+  {
+    id: 501,
+    symbol: symbol('MEME'),
+    direction: 'long',
+    picked_at: stamp(-2 * 3_600_000),
+    rules_version: 's1-slow',
+    rank: 1,
+    score: 41.0,
+    rule_reasons: ['慢逼空(BICO型)', '拉升期资金费 −41 bps', '持仓 +104%', '散户最低 0.78'],
+    ai_reason: null,
+    ai_status: 'skipped',
+    price_at_pick: 0.000371,
+    entry_price: 0.000372,
+    ret_1h: 0.041,
+    ret_4h: null,
+    ret_24h: null,
+    alt_ret_24h: null,
+    excess_24h: null,
+    mfe_24h: null,
+    mae_24h: null,
+    first_touch: null,
+    censored: false,
+  },
+];
+
+const s3RetailLongPicks = [
+  {
+    id: 601,
+    symbol: symbol('BARD'),
+    direction: 'long',
+    picked_at: stamp(-3 * 3_600_000),
+    rules_version: 's3-retail-long',
+    rank: 1,
+    score: 28.0,
+    rule_reasons: ['负费率对照', '拉升期资金费 −28 bps', '散户最低 1.18'],
+    ai_reason: null,
+    ai_status: 'skipped',
+    price_at_pick: 0.218,
+    entry_price: 0.219,
+    ret_1h: -0.008,
+    ret_4h: null,
+    ret_24h: null,
+    alt_ret_24h: null,
+    excess_24h: null,
+    mfe_24h: null,
+    mae_24h: null,
+    first_touch: null,
+    censored: false,
+  },
+];
+
 export function picksHistoryFixture(days = 14, track = 'r1') {
   const cutoff = Date.parse(deskTime) - days * 86_400_000;
   const source =
-    track === 'h1-funding'
-      ? h1FundingPicks
-      : track === 'h2-squeeze'
-        ? h2SqueezePicks
-        : track === 'h3-bico'
-          ? h3BicoPicks
-          : [
-              { ...currentPicks[0], entry_price: null },
-              ...currentPicks.slice(1),
-              ...settledHistoryPicks,
-            ];
+    track === 's1-slow'
+      ? s1SlowPicks
+      : track === 's3-retail-long'
+        ? s3RetailLongPicks
+        : track === 'h1-funding'
+          ? h1FundingPicks
+          : track === 'h2-squeeze'
+            ? h2SqueezePicks
+            : track === 'h3-bico'
+              ? h3BicoPicks
+              : [
+                  { ...currentPicks[0], entry_price: null },
+                  ...currentPicks.slice(1),
+                  ...settledHistoryPicks,
+                ];
   const picks = source.filter(item => Date.parse(item.picked_at) >= cutoff);
   return {
     days,
