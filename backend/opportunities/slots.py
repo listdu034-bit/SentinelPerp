@@ -308,7 +308,9 @@ def check_hard_bans(
         return "low_volume"
     funding = finite(minute.get("funding"))
     ls = finite(minute.get("ls"))
-    if is_hint_avoid(symbol, warning_state == "past_top", funding, ls):
+    if is_hint_avoid(
+        symbol, is_past_top=warning_state == "past_top", funding=funding, ls=ls
+    ):
         return "hint_avoid"
     if warning_state in ("lit", "past_top"):
         return f"warning_{warning_state}"

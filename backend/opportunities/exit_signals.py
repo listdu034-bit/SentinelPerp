@@ -240,7 +240,7 @@ async def evaluate_live_exit_signals(
             m = min_by_sym.get(sym)
             funding = finite(m["funding"]) if m else None
             ls = finite(m["ls"]) if m else None
-            if is_hint_avoid(sym, True, funding, ls):
+            if is_hint_avoid(sym, is_past_top=True, funding=funding, ls=ls):
                 out[sym].triggers.append(
                     ExitTrigger(signal="hint_avoid", event_at=event_at)
                 )
