@@ -149,6 +149,7 @@ const makePicksFixture = (): PicksCurrentResponse => {
     rules_version: 'r1',
     last_run_at: new Date(now - 10 * 60_000).toISOString(),
     last_run_status: 'ok',
+    hypothesis_count: 3,
     picks: [
       {
         id: 201,
@@ -383,6 +384,8 @@ it('renders the 选币 agent panel, selects coins on click, and shows empty stat
   expect(within(picksPanel).getByText('15 分钟前')).toBeTruthy();
   const aiEl = within(picksPanel).getByText('量能放大且大户偏多，处于上涨模型前列。');
   expect(aiEl.getAttribute('title')).toBe('量能放大且大户偏多，处于上涨模型前列。');
+  const hypLink = within(picksPanel).getByRole('link', { name: '另有假设记录 3 条 →' });
+  expect(hypLink.getAttribute('href')).toBe('/picks?track=h1-funding');
   const allLink = within(picksPanel).getByRole('link', { name: '全部记录 →' });
   expect(allLink.getAttribute('href')).toBe('/picks');
 
@@ -390,19 +393,21 @@ it('renders the 选币 agent panel, selects coins on click, and shows empty stat
   fireEvent.click(within(picksPanel).getByRole('button', { name: /OTHER/ }));
   await within(selected).findByText('◆ 选中 · OTHER');
 
-  // Empty state shows honest copy and last run time.
+  // Empty state shows honest copy and last run time, and hides hypothesis link when 0.
   cleanup();
   mock.onGet('/api/picks/current').reply(200, {
     generated_at: nowIso,
     rules_version: 'r1',
     last_run_at: '2026-12-15T14:20:20Z',
     last_run_status: 'ok',
+    hypothesis_count: 0,
     picks: [],
   });
   renderDesk();
   const emptyPicks = await screen.findByRole('region', { name: '选币' });
   await within(emptyPicks).findByText('本轮没有符合规则的币');
   expect(within(emptyPicks).getByText(/上次运行 12-15 22:20/)).toBeTruthy();
+  expect(within(emptyPicks).queryByText(/另有假设记录/)).toBeNull();
 });
 
 it('shows role=alert on desk error and explicit empty states when lists are empty', async () => {

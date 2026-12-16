@@ -154,6 +154,101 @@ const history7: PicksHistoryResponse = {
   picks: [history14.picks[0]],
 };
 
+const historyH1: PicksHistoryResponse = {
+  days: 14,
+  summary: {
+    all: {
+      n: 1,
+      n_24h: 1,
+      hit_rate_24h: 1.0,
+      avg_ret_24h: 0.118,
+      avg_excess_24h: 0.099,
+      tp10: 1,
+      sl5: 0,
+      both: 0,
+      none: 0,
+      censored: 0,
+    },
+    long: {
+      n: 1,
+      n_24h: 1,
+      hit_rate_24h: 1.0,
+      avg_ret_24h: 0.118,
+      avg_excess_24h: 0.099,
+      tp10: 1,
+      sl5: 0,
+      both: 0,
+      none: 0,
+      censored: 0,
+    },
+    short: {
+      n: 0,
+      n_24h: 0,
+      hit_rate_24h: null,
+      avg_ret_24h: null,
+      avg_excess_24h: null,
+      tp10: 0,
+      sl5: 0,
+      both: 0,
+      none: 0,
+      censored: 0,
+    },
+  },
+  picks: [
+    {
+      id: 201,
+      symbol: 'MEME-USDT-SWAP',
+      direction: 'long',
+      picked_at: '2026-12-15T12:05:20Z',
+      rules_version: 'h1-funding',
+      rank: 1,
+      score: 0.0025,
+      rule_reasons: ['资金费 −0.25%', '周期内未过顶'],
+      ai_reason: null,
+      ai_status: 'skipped',
+      price_at_pick: 0.000371,
+      entry_price: 0.000372,
+      ret_1h: 0.041,
+      ret_4h: 0.062,
+      ret_24h: 0.118,
+      alt_ret_24h: 0.019,
+      excess_24h: 0.099,
+      mfe_24h: 0.146,
+      mae_24h: -0.016,
+      first_touch: 'tp10',
+      censored: false,
+    },
+  ],
+};
+
+const historyH2: PicksHistoryResponse = {
+  ...historyH1,
+  picks: [
+    {
+      ...historyH1.picks[0],
+      id: 301,
+      symbol: 'SQUEEZE-USDT-SWAP',
+      rules_version: 'h2-squeeze',
+      score: 41.0,
+      rule_reasons: ['逼空中', '拉升期资金费 −41 bps'],
+    },
+  ],
+};
+
+const historyH3: PicksHistoryResponse = {
+  ...historyH1,
+  picks: [
+    {
+      ...historyH1.picks[0],
+      id: 401,
+      symbol: 'BICO-USDT-SWAP',
+      rules_version: 'h3-bico',
+      score: 0.0011,
+      rule_reasons: ['BICO逼空型', '近高点', '资金费 −0.11%', '散户多空比 0.68'],
+    },
+  ],
+};
+
 let mock: MockAdapter;
 let isPhone = false;
 
@@ -170,6 +265,10 @@ beforeEach(() => {
   mock = new MockAdapter(authHttp);
   mock.onGet('/api/picks/history').reply(config => {
     const days = Number(config.params?.days ?? 14);
+    const track = String(config.params?.track ?? 'r1');
+    if (track === 'h1-funding') return [200, { ...historyH1, days }];
+    if (track === 'h2-squeeze') return [200, { ...historyH2, days }];
+    if (track === 'h3-bico') return [200, { ...historyH3, days }];
     if (days === 7) return [200, history7];
     return [200, { ...history14, days }];
   });
@@ -180,11 +279,11 @@ afterEach(() => {
   mock.restore();
 });
 
-function renderPicks() {
+function renderPicks(initialEntry = '/picks') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/picks']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <Picks />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -288,4 +387,51 @@ it('renders cards list instead of table on phone viewport (<= 760px) and handles
   renderPicks();
   const alerts = await screen.findAllByRole('alert');
   expect(alerts.some(el => el.textContent?.includes('选币记录加载失败'))).toBe(true);
+});
+
+it('switches between r1 and hypothesis tracks, syncs ?track=, and displays muted hypothesis labels', async () => {
+  renderPicks();
+  const trackGroup = screen.getByRole('radiogroup', { name: '规则轨道' });
+  expect(within(trackGroup).getByRole('radio', { name: '正式规则 r1', checked: true })).toBeTruthy();
+  expect(screen.queryByText(/假设 · 只记录，不参与选币和下单/)).toBeNull();
+  await screen.findByText('STRK');
+
+  fireEvent.click(within(trackGroup).getByRole('radio', { name: '假设 · 负资金费' }));
+  await waitFor(() => {
+    expect(
+      mock.history.get.some(
+        req => req.url === '/api/picks/history' && req.params?.track === 'h1-funding',
+      ),
+    ).toBe(true);
+  });
+  expect(
+    await screen.findByText('假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）'),
+  ).toBeTruthy();
+  const table = await screen.findByRole('table', { name: '选币历史记录' });
+  expect(within(table).getByText('MEME')).toBeTruthy();
+  expect(within(table).getByText('假设')).toBeTruthy();
+  expect(within(table).getByText('资金费 −0.25%')).toBeTruthy();
+
+  // Direct deep-link ?track=h2-squeeze selects h2-squeeze immediately.
+  cleanup();
+  renderPicks('/picks?track=h2-squeeze');
+  const h2Group = screen.getByRole('radiogroup', { name: '规则轨道' });
+  expect(within(h2Group).getByRole('radio', { name: '假设 · 逼空', checked: true })).toBeTruthy();
+  expect(await screen.findByText('SQUEEZE')).toBeTruthy();
+  expect(screen.getByText('拉升期资金费 −41 bps')).toBeTruthy();
+
+  // Direct deep-link ?track=h3-bico selects h3-bico immediately.
+  cleanup();
+  renderPicks('/picks?track=h3-bico');
+  const h3Group = screen.getByRole('radiogroup', { name: '规则轨道' });
+  expect(within(h3Group).getByRole('radio', { name: '假设 · BICO逼空型', checked: true })).toBeTruthy();
+  expect(await screen.findByText('BICO')).toBeTruthy();
+  expect(screen.getByText('BICO逼空型')).toBeTruthy();
+  expect(screen.getByText('散户多空比 0.68')).toBeTruthy();
+
+  // Unknown ?track= value falls back to r1.
+  cleanup();
+  renderPicks('/picks?track=unknown');
+  const fallbackGroup = screen.getByRole('radiogroup', { name: '规则轨道' });
+  expect(within(fallbackGroup).getByRole('radio', { name: '正式规则 r1', checked: true })).toBeTruthy();
 });

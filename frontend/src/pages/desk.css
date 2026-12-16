@@ -492,7 +492,21 @@
   padding-top: 6px;
   border-top: 1px solid var(--dn-inner);
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 6px 14px;
+}
+.dn-picks-hyp {
+  margin-right: auto;
+  color: var(--dn-muted);
+  text-decoration: none;
+  font: 500 11.5px/1.2 var(--dn-mono);
+}
+.dn-picks-hyp:hover { color: var(--dn-secondary); text-decoration: underline; }
+.dn-picks-hyp:focus-visible {
+  outline: 2px solid var(--dn-cyan);
+  outline-offset: 2px;
 }
 .dn-picks-more {
   color: var(--dn-cyan);

@@ -427,6 +427,7 @@ function PicksPanel({
 }) {
   const picks = data?.picks ?? [];
   const rulesVersion = data?.rules_version || 'r1';
+  const hypothesisCount = data?.hypothesis_count ?? 0;
   const lastRunAge = formatAge(data?.last_run_at, nowMs);
   const lastRunText = data?.last_run_at
     ? `上次运行 ${beijing(data.last_run_at, true)}${lastRunAge ? `（${lastRunAge}）` : ''}`
@@ -494,6 +495,11 @@ function PicksPanel({
       </div>
     )}
     <div className="dn-picks-foot">
+      {hypothesisCount > 0 && (
+        <Link className="dn-picks-hyp" to="/picks?track=h1-funding">
+          另有假设记录 {hypothesisCount} 条 →
+        </Link>
+      )}
       <Link className="dn-picks-more" to="/picks">全部记录 →</Link>
     </div>
   </section>;
