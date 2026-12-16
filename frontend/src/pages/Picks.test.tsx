@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PicksHistoryResponse } from '../types';
+import type { PaperShortSummaryResponse, PicksHistoryResponse } from '../types';
 import { authHttp } from '../auth';
 import Picks from './Picks';
 
@@ -280,6 +280,52 @@ const historyS3: PicksHistoryResponse = {
 let mock: MockAdapter;
 let isPhone = false;
 
+const paperShortFixture: PaperShortSummaryResponse = {
+  review_date: '2027-01-25',
+  min_n: 30,
+  groups: [
+    {
+      key: 't4',
+      label: 'T4 多头拥挤 (主)',
+      n: 6,
+      win_rate: 4 / 6,
+      mean_net: 0.038,
+      mean_excess: 0.041,
+      censored: 0,
+      skipped: 0,
+      pending: 2,
+      sample_insufficient: true,
+      badge: '样本不足',
+    },
+    {
+      key: 't2_e1a',
+      label: 'T2 空头拥挤 (对照 · E1a)',
+      n: 4,
+      win_rate: 0.5,
+      mean_net: 0.015,
+      mean_excess: 0.011,
+      censored: 1,
+      skipped: 0,
+      pending: 1,
+      sample_insufficient: true,
+      badge: '样本不足',
+    },
+    {
+      key: 't2_e1b',
+      label: 'T2 空头拥挤 (对照 · E1b)',
+      n: 32,
+      win_rate: 0.625,
+      mean_net: 0.024,
+      mean_excess: 0.02,
+      censored: 0,
+      skipped: 0,
+      pending: 0,
+      sample_insufficient: false,
+      badge: null,
+    },
+  ],
+};
+
 beforeEach(() => {
   isPhone = false;
   Object.defineProperty(window, 'matchMedia', {
@@ -291,6 +337,7 @@ beforeEach(() => {
     })),
   });
   mock = new MockAdapter(authHttp);
+  mock.onGet('/api/picks/paper-short').reply(200, paperShortFixture);
   mock.onGet('/api/picks/history').reply(config => {
     const days = Number(config.params?.days ?? 14);
     const track = String(config.params?.track ?? 'r1');
@@ -485,4 +532,26 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
   renderPicks('/picks?track=unknown');
   const fallbackGroup = screen.getByRole('radiogroup', { name: '规则轨道' });
   expect(within(fallbackGroup).getByRole('radio', { name: '正式规则 r1', checked: true })).toBeTruthy();
+});
+
+it('renders read-only 纸面做空观察 card with T4, T2-E1a, T2-E1b groups, sample badge, and review date', async () => {
+  renderPicks();
+  const card = screen.getByRole('region', { name: '纸面做空观察' });
+  expect(await within(card).findByText('T4 多头拥挤 (主)')).toBeTruthy();
+  expect(within(card).getByText(/复查 2027-01-25/)).toBeTruthy();
+
+  const t4 = within(card).getByRole('article', { name: '纸面做空 · T4 多头拥挤 (主)' });
+  expect(within(t4).getByText('样本不足')).toBeTruthy();
+  expect(within(t4).getByText('66.7%')).toBeTruthy();
+  expect(within(t4).getByText('+3.8%')).toBeTruthy();
+  expect(within(t4).getByText('+4.1%')).toBeTruthy();
+  expect(within(t4).getByText('待结 2')).toBeTruthy();
+
+  const t2a = within(card).getByRole('article', { name: '纸面做空 · T2 空头拥挤 (对照 · E1a)' });
+  expect(within(t2a).getByText('样本不足')).toBeTruthy();
+  expect(within(t2a).getByText('删失 1')).toBeTruthy();
+
+  const t2b = within(card).getByRole('article', { name: '纸面做空 · T2 空头拥挤 (对照 · E1b)' });
+  expect(within(t2b).queryByText('样本不足')).toBeNull();
+  expect(within(t2b).getByText('62.5%')).toBeTruthy();
 });

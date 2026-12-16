@@ -618,6 +618,60 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
     monkeypatch.setattr(picks_route, "read_current_picks", fake_current)
     monkeypatch.setattr(picks_route, "read_history_picks", fake_history)
 
+    from backend.opportunities.cycle_watch_read import (
+        PaperShortGroup,
+        PaperShortSummary,
+    )
+
+    async def fake_paper_short(db):
+        return PaperShortSummary(
+            review_date="2027-01-25",
+            min_n=30,
+            groups=[
+                PaperShortGroup(
+                    key="t4",
+                    label="T4 多头拥挤 (主)",
+                    n=32,
+                    win_rate=0.5625,
+                    mean_net=0.042,
+                    mean_excess=0.045,
+                    censored=1,
+                    skipped=0,
+                    pending=2,
+                    sample_insufficient=False,
+                    badge=None,
+                ),
+                PaperShortGroup(
+                    key="t2_e1a",
+                    label="T2 空头拥挤 (对照 · E1a)",
+                    n=8,
+                    win_rate=0.5,
+                    mean_net=0.015,
+                    mean_excess=0.011,
+                    censored=1,
+                    skipped=0,
+                    pending=1,
+                    sample_insufficient=True,
+                    badge="样本不足",
+                ),
+                PaperShortGroup(
+                    key="t2_e1b",
+                    label="T2 空头拥挤 (对照 · E1b)",
+                    n=8,
+                    win_rate=0.625,
+                    mean_net=0.024,
+                    mean_excess=0.02,
+                    censored=1,
+                    skipped=0,
+                    pending=1,
+                    sample_insufficient=True,
+                    badge="样本不足",
+                ),
+            ],
+        )
+
+    monkeypatch.setattr(picks_route, "read_paper_short_summary", fake_paper_short)
+
     with TestClient(app) as client:
         assert client.get("/api/picks/current").status_code == 401
         assert client.get("/api/picks/history").status_code == 401
@@ -723,6 +777,17 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
         )
         assert h_hyp.status_code == 200
         assert h_hyp.json()["picks"][0]["rules_version"] == "s1-slow"
+
+        ps_res = client.get("/api/picks/paper-short")
+        assert ps_res.status_code == 200
+        ps_body = ps_res.json()
+        assert ps_body["review_date"] == "2027-01-25"
+        assert ps_body["min_n"] == 30
+        assert [g["key"] for g in ps_body["groups"]] == ["t4", "t2_e1a", "t2_e1b"]
+        assert ps_body["groups"][0]["badge"] is None
+        assert ps_body["groups"][1]["badge"] == "样本不足"
+        assert client.get("/api/picks/paper-short").json() == ps_body
+        assert cache.ttls["api:picks:paper_short:v1"] == 60
         assert ("history", "s1-slow") in seen_tracks
 
 
