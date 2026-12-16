@@ -13,7 +13,7 @@ import {
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
   type PaperResults, type StarCoin,
 } from './deskData';
-import { retTone, usePicksCurrent } from './picksData';
+import { firstActiveHypothesisTrack, retTone, usePicksCurrent } from './picksData';
 import './desk.css';
 
 function useReducedMotion() {
@@ -428,6 +428,7 @@ function PicksPanel({
   const picks = data?.picks ?? [];
   const rulesVersion = data?.rules_version || 'r1';
   const hypothesisCount = data?.hypothesis_count ?? 0;
+  const hypothesisTrack = firstActiveHypothesisTrack(data?.tracks);
   const lastRunAge = formatAge(data?.last_run_at, nowMs);
   const lastRunText = data?.last_run_at
     ? `上次运行 ${beijing(data.last_run_at, true)}${lastRunAge ? `（${lastRunAge}）` : ''}`
@@ -496,7 +497,7 @@ function PicksPanel({
     )}
     <div className="dn-picks-foot">
       {hypothesisCount > 0 && (
-        <Link className="dn-picks-hyp" to="/picks?track=h1-funding">
+        <Link className="dn-picks-hyp" to={`/picks?track=${hypothesisTrack}`}>
           另有假设记录 {hypothesisCount} 条 →
         </Link>
       )}

@@ -33,6 +33,8 @@ RULES_VERSION = "r1"
 TRACK_H1_FUNDING = "h1-funding"
 TRACK_H2_SQUEEZE = "h2-squeeze"
 TRACK_H3_BICO = "h3-bico"
+ACTIVE_HYPOTHESIS_TRACKS = (TRACK_H2_SQUEEZE, TRACK_H3_BICO)
+STOPPED_TRACKS = frozenset({TRACK_H1_FUNDING})
 EXCLUDED_SYMBOLS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
 
 MINUTE = timedelta(minutes=1)
@@ -274,7 +276,7 @@ LIMIT 30
 HYPOTHESIS_COUNT_SQL = """
 SELECT count(*)::integer
 FROM coin_picks
-WHERE picked_at > $1 AND rules_version <> $2
+WHERE picked_at > $1 AND rules_version = ANY($2::text[])
 """
 
 LATEST_RUN_SQL = """
@@ -313,13 +315,19 @@ class TrackMeta(BaseModel):
     rules_version: Track
     label: str
     kind: TrackKind
+    active: bool = True
 
 
 TRACKS: tuple[TrackMeta, ...] = (
     TrackMeta(rules_version="r1", label="正式规则 r1", kind="rule"),
-    TrackMeta(rules_version="h1-funding", label="假设 · 负资金费", kind="hypothesis"),
     TrackMeta(rules_version="h2-squeeze", label="假设 · 逼空", kind="hypothesis"),
     TrackMeta(rules_version="h3-bico", label="假设 · BICO逼空型", kind="hypothesis"),
+    TrackMeta(
+        rules_version="h1-funding",
+        label="假设 · 负资金费（已停用）",
+        kind="hypothesis",
+        active=False,
+    ),
 )
 
 
@@ -672,8 +680,7 @@ def select_hypothesis_picks(
     pump_squeeze_bps: dict[str, float | None],
     recent_picks: set[tuple[str, str, str]],
 ) -> list[CandidatePick]:
-    """Shadow hypothesis tracks (h1/h2/h3); isolated from r1 bans."""
-    h1_raw: list[tuple[float, str, list[str], dict, float]] = []
+    """Shadow hypothesis tracks (h2/h3; h1-funding stopped 2026-12-16)."""
     h2_raw: list[tuple[float, str, list[str], dict, float]] = []
     h3_raw: list[tuple[float, str, list[str], dict, float]] = []
 
@@ -715,6 +722,7 @@ def select_hypothesis_picks(
             }
         )
 
+        # 60-min VALID funding stats remain required for h3-bico (decision 20).
         frow = funding_60m.get(sym)
         f_avg = finite(frow.get("funding_60m_avg")) if frow is not None else None
         f_mins = int(frow.get("funding_60m_minutes") or 0) if frow is not None else 0
@@ -723,16 +731,6 @@ def select_hypothesis_picks(
             and f_avg is not None
             and f_avg < H1_MAX_FUNDING_RATE
         )
-
-        if (sym, "long", TRACK_H1_FUNDING) not in recent_picks and neg_funding_ok:
-            assert f_avg is not None
-            snap = {
-                **base_snap,
-                "funding_60m_avg": f_avg,
-                "funding_60m_minutes": f_mins,
-            }
-            reasons = [f"资金费 −{abs(f_avg) * 100:.2f}%", "周期内未过顶"]
-            h1_raw.append((-f_avg, sym, reasons, snap, price))
 
         if (sym, "long", TRACK_H2_SQUEEZE) not in recent_picks:
             bps = finite(pump_squeeze_bps.get(sym))
@@ -761,23 +759,6 @@ def select_hypothesis_picks(
                     f"散户多空比 {ls_val:.2f}",
                 ]
                 h3_raw.append((-f_avg, sym, reasons, snap, price))
-
-    h1_raw.sort(key=lambda item: (-item[0], item[1]))
-    h1_picks = [
-        CandidatePick(
-            symbol=sym,
-            direction="long",
-            rank=idx,
-            score=score,
-            rule_reasons=reasons,
-            snapshot=snap,
-            price_at_pick=price,
-            rules_version=TRACK_H1_FUNDING,
-        )
-        for idx, (score, sym, reasons, snap, price) in enumerate(
-            h1_raw[:MAX_PICKS_PER_DIRECTION], start=1
-        )
-    ]
 
     h2_raw.sort(key=lambda item: (-item[0], item[1]))
     h2_picks = [
@@ -812,7 +793,7 @@ def select_hypothesis_picks(
             h3_raw[:MAX_PICKS_PER_DIRECTION], start=1
         )
     ]
-    return [*h1_picks, *h2_picks, *h3_picks]
+    return [*h2_picks, *h3_picks]
 
 
 def _latest_valid_close(path: list[dict], target: datetime) -> float | None:
@@ -1417,7 +1398,7 @@ async def read_current_picks(
         rows = await db.fetch(CURRENT_PICKS_SQL, since, track, timeout=4)
         latest_run = await db.fetchrow(LATEST_RUN_SQL, timeout=4)
         hyp_raw = await db.fetchval(
-            HYPOTHESIS_COUNT_SQL, since, RULES_VERSION, timeout=4
+            HYPOTHESIS_COUNT_SQL, since, list(ACTIVE_HYPOTHESIS_TRACKS), timeout=4
         )
     return CurrentPicksResponse(
         generated_at=now,

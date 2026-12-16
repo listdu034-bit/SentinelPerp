@@ -362,10 +362,10 @@ const currentPicks = [
 ];
 
 export const pickTracksFixture = [
-  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule' },
-  { rules_version: 'h1-funding', label: '假设 · 负资金费', kind: 'hypothesis' },
-  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis' },
-  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis' },
+  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule', active: true },
+  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis', active: true },
+  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis', active: true },
+  { rules_version: 'h1-funding', label: '假设 · 负资金费（已停用）', kind: 'hypothesis', active: false },
 ];
 
 export const picksCurrentFixture = {

@@ -15,7 +15,7 @@ from backend.opportunities.picks import (
 )
 
 router = APIRouter(prefix="/picks")
-CURRENT_CACHE_PREFIX = "api:picks:current:v2"
+CURRENT_CACHE_PREFIX = "api:picks:current:v3"
 CURRENT_CACHE_TTL = 30
 
 
