@@ -1045,8 +1045,32 @@ try {
         await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'desk', width, screenshot: deskShot });
         const selected = desk.getByRole('region', { name: '选中', exact: true });
+        await desk.locator('.dn-legend').getByText('见顶形态(T1–T4)').waitFor();
         await desk.getByRole('region', { name: '选币', exact: true }).getByRole('button', { name: /BTW/ }).first().click();
         await selected.getByText('◆ 选中 · BTW', { exact: true }).waitFor();
+        await selected.getByText('涨法 · 加仓拉升', { exact: true }).waitFor();
+        if (await selected.locator('.dn-squeeze-chip, .dn-top-chip').count() !== 0) {
+          throw new Error('S4 coin must render subtle label only, not a loud chip');
+        }
+        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /APE/ }).first().click();
+        await selected.getByText('◆ 选中 · APE', { exact: true }).waitFor();
+        await selected.getByText('爆空尖顶', { exact: true }).waitFor();
+        if (await selected.locator('.dn-squeeze-chip').count() !== 0) {
+          throw new Error('Top type chip must take precedence over squeeze chip');
+        }
+        const apeTitle = await selected.locator('.dn-top-chip').getAttribute('title');
+        if (!apeTitle || !apeTitle.includes('涨法：逼空·火箭')) {
+          throw new Error(`Expected prior rise type in top chip tooltip, got: ${apeTitle}`);
+        }
+        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /SAPIEN/ }).first().click();
+        await selected.getByText('◆ 选中 · SAPIEN', { exact: true }).waitFor();
+        await selected.getByText('高位平台(派发中)', { exact: true }).waitFor();
+        if (await selected.locator('.dn-squeeze-chip').count() !== 0) {
+          throw new Error('T3 platform chip must not stack with squeeze chip');
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error('Desk horizontal overflow on top type coin');
+        }
         await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /MEME/ }).first().click();
         await selected.getByText('◆ 选中 · MEME', { exact: true }).waitFor();
         await selected.getByText(/逼空·慢\(BICO型\)/).waitFor();

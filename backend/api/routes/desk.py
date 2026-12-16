@@ -14,10 +14,14 @@ from backend.api.schemas import PipelineStatusResponse
 from backend.features.hourly import floor_hour
 from backend.opportunities.cycle_watch import latest_published_hour
 from backend.opportunities.cycle_watch_read import (
+    ActiveCycleType,
+    RiseType,
     RocketSignal,
     RocketTally,
     SqueezeKind,
     SqueezeType,
+    TopType,
+    read_active_cycle_types,
     read_active_squeeze,
     read_rockets,
 )
@@ -40,6 +44,7 @@ STEPS = {"1H": timedelta(hours=1), "4H": timedelta(hours=4), "1D": timedelta(day
 BAR_BUCKETS = {"1H": 36, "4H": 36, "1D": 36}
 StarColor = Literal[
     "lit",
+    "top_signal",
     "squeeze",
     "squeeze_rocket",
     "squeeze_s3",
@@ -69,7 +74,7 @@ PhaseSegment = Literal["pre", "rise", "after_top"]
 
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
-DESK_CACHE_KEY = "api:desk:v12"
+DESK_CACHE_KEY = "api:desk:v13"
 DESK_CACHE_TTL = 10
 DESK_SLOW_CACHE_KEY = "api:desk:slow:v2"
 DESK_SLOW_CACHE_TTL = 60
@@ -413,6 +418,10 @@ class StarCoin(BaseModel):
     squeeze_kind: SqueezeKind | None = None
     squeeze_type: SqueezeType | None = None
     squeeze_metrics: dict | None = None
+    rise_type: RiseType | None = None
+    rise_metrics: dict | None = None
+    top_type: TopType | None = None
+    top_metrics: dict | None = None
     squeeze_funding_bps: float | None = None
     pump_funding_bps: float | None = None
     fall_funding_bps: float | None = None
@@ -575,6 +584,7 @@ def is_hint_avoid(
 def star_color_band(
     *,
     is_lit: bool,
+    top_type: TopType | None = None,
     is_pump_squeeze: bool = False,
     pump_squeeze_type: SqueezeType | None = None,
     is_avoid: bool = False,
@@ -582,9 +592,11 @@ def star_color_band(
     has_top_watch_24h: bool,
     live_phase: str,
 ) -> StarColor:
-    """Dot priority: lit > pump (S1/S2/S3) > avoid > fall > top_watch > rally."""
+    """Dot priority: lit > top_signal (non-avoid) > pump > avoid > fall > watch."""
     if is_lit:
         return "lit"
+    if top_type is not None and not is_avoid:
+        return "top_signal"
     if is_pump_squeeze:
         if pump_squeeze_type == "s2_rocket":
             return "squeeze_rocket"
@@ -660,6 +672,8 @@ def _build_coin(
     top_watch_latest_48h: dict[str, datetime],
     top_watch_24h_syms: set[str],
     rank_by_sym: dict[str, int],
+    active_top_by_sym: dict[str, ActiveCycleType] | None = None,
+    active_rise_by_sym: dict[str, ActiveCycleType] | None = None,
 ) -> StarCoin:
     st = stats_map.get(symbol, Stats())
     lit_row = lit_by_sym.get(symbol)
@@ -738,11 +752,25 @@ def _build_coin(
         if fall_funding_bps is None:
             fall_funding_bps = squeeze_funding_bps
 
+    top_ev = (active_top_by_sym or {}).get(symbol)
+    rise_ev = (active_rise_by_sym or {}).get(symbol)
+    top_type = top_ev.type if top_ev is not None else None
+    top_metrics = top_ev.metrics if top_ev is not None else None
+    rise_type = None
+    rise_metrics = None
+    if pump_sq is not None and pump_sq.squeeze_type is not None:
+        rise_type = pump_sq.squeeze_type
+        rise_metrics = pump_sq.metrics
+    elif rise_ev is not None:
+        rise_type = rise_ev.type
+        rise_metrics = rise_ev.metrics
+
     is_lit = lit_row is not None
     is_past_top = (not is_lit) and (symbol in past_top_syms)
     hint_avoid = is_hint_avoid(symbol, is_past_top=is_past_top, funding=funding, ls=ls)
     color = star_color_band(
         is_lit=is_lit,
+        top_type=top_type,
         is_pump_squeeze=pump_sq is not None,
         pump_squeeze_type=squeeze_type,
         is_avoid=hint_avoid,
@@ -770,6 +798,10 @@ def _build_coin(
         squeeze_kind=squeeze_kind,
         squeeze_type=squeeze_type,
         squeeze_metrics=squeeze_metrics,
+        rise_type=rise_type,
+        rise_metrics=rise_metrics,
+        top_type=top_type,
+        top_metrics=top_metrics,
         squeeze_funding_bps=squeeze_funding_bps,
         pump_funding_bps=pump_funding_bps,
         fall_funding_bps=fall_funding_bps,
@@ -1045,6 +1077,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         await attach_live(db, phase_rows, now)
         phases = {row.symbol: row for row in phase_rows}
         active_squeeze = await read_active_squeeze(db)
+        active_cycle_types = await read_active_cycle_types(db)
         past_top_rows = await db.fetch(PAST_TOP_SQL, now - WARNING_FRESHNESS, timeout=4)
         past_top_syms = {row["symbol"] for row in past_top_rows}
         # Shared rule v2.1 reference high (live open-cycle highs + 30d fallback for
@@ -1098,6 +1131,13 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
     open_cycles = {sym: item.model_dump() for sym, item in slow.open_cycles.items()}
     pump_squeeze_by_sym = {row.symbol: row for row in pump_squeeze}
     fall_squeeze_by_sym = {row.symbol: row for row in fall_squeeze}
+    active_top_by_sym: dict[str, ActiveCycleType] = {}
+    active_rise_by_sym: dict[str, ActiveCycleType] = {}
+    for ev in active_cycle_types:
+        if ev.kind == "top" and ev.symbol not in active_top_by_sym:
+            active_top_by_sym[ev.symbol] = ev
+        elif ev.kind == "rise" and ev.symbol not in active_rise_by_sym:
+            active_rise_by_sym[ev.symbol] = ev
     lit_by_sym = {row.symbol: row for row in warnings.lit}
     ranks = [{"symbol": item.symbol, "rank": item.rank} for item in slow.ranks]
     rank_by_sym = {item.symbol: item.rank for item in slow.ranks}
@@ -1128,6 +1168,8 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         top_watch_latest_48h=top_watch_latest_48h,
         top_watch_24h_syms=top_watch_24h_syms,
         rank_by_sym=rank_by_sym,
+        active_top_by_sym=active_top_by_sym,
+        active_rise_by_sym=active_rise_by_sym,
     )
     stars = [_build_coin(sym, **coin_kwargs) for sym in stats]
     feed = _build_feed(
@@ -1145,6 +1187,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         | {row.symbol for row in heat}
         | set(pump_squeeze_by_sym)
         | set(fall_squeeze_by_sym)
+        | set(active_top_by_sym)
         | set(lit_by_sym)
     ) - set(stats)
     extra_coins = {sym: _build_coin(sym, **coin_kwargs) for sym in sorted(extra_syms)}

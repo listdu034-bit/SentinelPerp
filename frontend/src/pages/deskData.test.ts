@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, buildTickerItems, compactCoins, evaluateHintAvoid, feedTime,
   formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
-  mergeLiveCoin, price, resolveCoin, signedPercent, squeezeChipMeta, starColorHex,
-  starColorLabel, starRingRadius, starTags,
+  mergeLiveCoin, price, resolveCoin, riseTypeLabel, signedPercent, squeezeChipMeta,
+  starColorHex, starColorLabel, starRingRadius, starTags, topChipMeta, topTypeLabel,
   type DeskData, type FeedItem, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
@@ -222,6 +222,67 @@ describe('desk neon data helpers', () => {
       squeeze_funding_bps: null,
       top_watch_at: null,
     }))).toEqual(['其他合约']);
+
+    // Top types T1-T4 chips, tooltips with prior rise type, and S4 quiet behavior.
+    expect(starColorHex.top_signal).toBe('#FF6B4A');
+    expect(starColorLabel.top_signal).toBe('见顶形态(T1–T4)');
+    expect(riseTypeLabel('s4_build')).toBe('加仓拉升');
+    expect(topTypeLabel('t1_blowoff')).toBe('爆空尖顶');
+    expect(topTypeLabel('t2_post_short')).toBe('空头拥挤·加仓');
+    expect(topTypeLabel('t3_platform')).toBe('高位平台(派发中)');
+    expect(topTypeLabel('t4_long_crowd')).toBe('多头拥挤见顶');
+
+    const t1 = topChipMeta(
+      't1_blowoff',
+      { elapsed_h: 2.5, drawdown_pct: -12.4, vol_ratio: 4.2, short_liq_h_usd: 210000, long_liq_h_usd: 28000 },
+      's2_rocket',
+      { oi_chg_pct: 6 },
+    );
+    expect(t1.title).toBe('爆空尖顶');
+    expect(t1.className).toContain('is-t1');
+    expect(t1.tooltip).toContain('高点量 ×4.2');
+    expect(t1.tooltip).toContain('涨法：逼空·火箭（币持仓 +6%）');
+
+    const t2 = topChipMeta(
+      't2_post_short',
+      { elapsed_h: 5.0, drawdown_pct: -21.0, fall_funding_bps: -18.0, oi_chg_from_h_pct: -3.5 },
+      's1_slow',
+    );
+    expect(t2.title).toBe('空头拥挤·加仓');
+    expect(t2.tooltip).toContain('高点后资金费 −0.18%');
+    expect(t2.tooltip).toContain('涨法：逼空·慢(BICO型)');
+
+    const t3 = topChipMeta('t3_platform', { elapsed_h: 14, min_low_ratio: 0.92, oi_chg_from_h_pct: -5 }, 's4_build');
+    expect(t3.title).toBe('高位平台(派发中)');
+    expect(t3.tooltip).toContain('平台最低 92.0%H');
+    expect(t3.tooltip).toContain('涨法：加仓拉升');
+
+    const t4 = topChipMeta('t4_long_crowd', { elapsed_h: 2, ls_at_h: 1.45, funding_at_h_bps: 2.0, after_long_liq_usd: 80000, after_short_liq_usd: 10000 });
+    expect(t4.title).toBe('多头拥挤见顶');
+    expect(t4.tooltip).toContain('高点散户 1.45');
+    expect(t4.tooltip).toContain('高点后爆多 $80.0k / 爆空 $10.0k');
+
+    // T1 replaces pump squeeze tag; T2 replaces fall tag; S4 adds no star tag.
+    expect(starTags(makeCoin({
+      color_band: 'top_signal',
+      squeeze_kind: 'pump',
+      squeeze_type: 's2_rocket',
+      top_type: 't1_blowoff',
+      top_watch_at: null,
+    }))).toEqual(['爆空尖顶']);
+    expect(starTags(makeCoin({
+      color_band: 'top_signal',
+      squeeze_kind: 'fall',
+      top_type: 't2_post_short',
+      top_watch_at: null,
+    }))).toEqual(['空头拥挤·加仓']);
+    expect(starTags(makeCoin({
+      color_band: 'rally',
+      squeeze_kind: null,
+      squeeze_funding_bps: null,
+      rise_type: 's4_build',
+      top_watch_at: null,
+    }))).toEqual(['拉升中']);
   });
 
   it('formats honest ages and merges live coin values with client-side avoid sync', () => {

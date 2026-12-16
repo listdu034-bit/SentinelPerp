@@ -40,6 +40,7 @@ def _hbar(
     high,
     close,
     *,
+    low=None,
     oi_usd=10000.0,
     funding_avg=0.0001,
     funding_minutes=60,
@@ -47,10 +48,12 @@ def _hbar(
     basis_avg=2.0,
     short_liq_usd=0.0,
     long_liq_usd=0.0,
+    volume_usd=0.0,
 ):
     return {
         "hour": origin + offset * HOUR,
         "high": high,
+        "low": close if low is None else low,
         "close": close,
         "oi_usd": oi_usd,
         "funding_avg": funding_avg,
@@ -59,6 +62,7 @@ def _hbar(
         "basis_avg": basis_avg,
         "short_liq_usd": short_liq_usd,
         "long_liq_usd": long_liq_usd,
+        "volume_usd": volume_usd,
     }
 
 
@@ -350,6 +354,8 @@ async def db():
             await conn.execute((SCRIPTS / "migrate_cycle_watch_kind.sql").read_text())
         for _ in range(2):
             await conn.execute((SCRIPTS / "migrate_squeeze_types.sql").read_text())
+        for _ in range(2):
+            await conn.execute((SCRIPTS / "migrate_cycle_type_events.sql").read_text())
         yield conn
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
@@ -360,16 +366,16 @@ async def _insert_hourly(db, symbol, rows):
     await db.executemany(
         """INSERT INTO feature_hourly
            (symbol, hour, high, low, close, oi_usd, funding_avg, funding_minutes,
-            account_ls_last, basis_avg, long_liq_usd, short_liq_usd,
+            account_ls_last, basis_avg, long_liq_usd, short_liq_usd, volume_usd,
             minutes, final_minutes, trade_minutes, oi_minutes, basis_minutes,
             obi_minutes)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,60,60,0,60,60,0)""",
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,60,60,0,60,60,0)""",
         [
             (
                 symbol,
                 r["hour"],
                 r["high"],
-                r["close"],
+                r.get("low", r["close"]),
                 r["close"],
                 r["oi_usd"],
                 r["funding_avg"],
@@ -378,6 +384,7 @@ async def _insert_hourly(db, symbol, rows):
                 r["basis_avg"],
                 r.get("long_liq_usd", 0.0),
                 r.get("short_liq_usd", 0.0),
+                r.get("volume_usd", 0.0),
             )
             for r in rows
         ],
@@ -1208,3 +1215,514 @@ async def test_squeeze_type_updates_in_place_and_rollback_roundtrip(db):
     await db.execute((SCRIPTS / "rollback_squeeze_types.sql").read_text())
     await db.execute((SCRIPTS / "migrate_squeeze_types.sql").read_text())
     await db.execute((SCRIPTS / "migrate_squeeze_types.sql").read_text())
+
+
+def test_cycle_type_events_migration_mirrored_in_init_db():
+    mig = (SCRIPTS / "migrate_cycle_type_events.sql").read_text().strip()
+    assert mig in (SCRIPTS / "init_db.sql").read_text()
+
+
+def test_rise_s4_and_top_types_t1_t2_t3_t4_boundaries_and_precedence():
+    # S4 boundaries: not funding_sq, coin-OI >= +15%, hours_up > 6.
+    assert (
+        cw.classify_rise_type(
+            squeeze_type=None, funding_sq=False, hours_up=6.1, oi_chg_pct=15.0
+        )
+        == "s4_build"
+    )
+    assert (
+        cw.classify_rise_type(
+            squeeze_type=None, funding_sq=False, hours_up=6.0, oi_chg_pct=20.0
+        )
+        is None
+    )
+    assert (
+        cw.classify_rise_type(
+            squeeze_type=None, funding_sq=False, hours_up=8.0, oi_chg_pct=14.9
+        )
+        is None
+    )
+    assert (
+        cw.classify_rise_type(
+            squeeze_type=None, funding_sq=True, hours_up=8.0, oi_chg_pct=40.0
+        )
+        is None
+    )
+
+    # T1 boundaries: climax + within 6h + price <= 0.90 * H.
+    t1_base = dict(
+        elapsed_h=6.0,
+        running_high=100.0,
+        cur_price=90.0,
+        is_climax=True,
+        fall_funding_bps=1.0,
+        fall_funding_minutes=60,
+        oi_chg_from_h=-20.0,
+        min_low_since_h=90.0,
+        ls_at_h=0.9,
+        funding_at_h_bps=-1.0,
+        after_long_liq=0.0,
+        after_short_liq=0.0,
+    )
+    assert cw.classify_top_type(**t1_base) == "t1_blowoff"
+    assert cw.classify_top_type(**{**t1_base, "elapsed_h": 6.01}) is None
+    assert cw.classify_top_type(**{**t1_base, "cur_price": 90.01}) is None
+    assert cw.classify_top_type(**{**t1_base, "is_climax": False}) is None
+
+    # T2 boundaries: >= 3h, price < 0.85 * H (strict), funding < -5bp (>=30m), OI >= -10
+    t2_base = dict(
+        elapsed_h=3.0,
+        running_high=100.0,
+        cur_price=84.99,
+        is_climax=False,
+        fall_funding_bps=-5.1,
+        fall_funding_minutes=30,
+        oi_chg_from_h=-10.0,
+        min_low_since_h=84.0,
+        ls_at_h=0.9,
+        funding_at_h_bps=-2.0,
+        after_long_liq=0.0,
+        after_short_liq=0.0,
+    )
+    assert cw.classify_top_type(**t2_base) == "t2_post_short"
+    assert cw.classify_top_type(**{**t2_base, "cur_price": 85.0}) is None
+    assert cw.classify_top_type(**{**t2_base, "elapsed_h": 2.99}) is None
+    assert cw.classify_top_type(**{**t2_base, "fall_funding_minutes": 29}) is None
+    assert cw.classify_top_type(**{**t2_base, "oi_chg_from_h": -10.1}) is None
+
+    # T3 boundaries: >= 12h, not climax, lows >= 0.90*H, OI <= +10% (negative allowed).
+    t3_base = dict(
+        elapsed_h=12.0,
+        running_high=100.0,
+        cur_price=92.0,
+        is_climax=False,
+        fall_funding_bps=1.0,
+        fall_funding_minutes=720,
+        oi_chg_from_h=10.0,
+        min_low_since_h=90.0,
+        ls_at_h=0.9,
+        funding_at_h_bps=-1.0,
+        after_long_liq=0.0,
+        after_short_liq=0.0,
+    )
+    assert cw.classify_top_type(**t3_base) == "t3_platform"
+    assert cw.classify_top_type(**{**t3_base, "oi_chg_from_h": -25.0}) == "t3_platform"
+    assert cw.classify_top_type(**{**t3_base, "oi_chg_from_h": 10.1}) is None
+    assert cw.classify_top_type(**{**t3_base, "elapsed_h": 11.99}) is None
+    assert cw.classify_top_type(**{**t3_base, "min_low_since_h": 89.99}) is None
+    assert cw.classify_top_type(**{**t3_base, "is_climax": True}) is None
+
+    # T4 boundaries: ls_at_h >= 1.2, funding >= 0, >= 1h, STRICT long > short, <= 0.95*H
+    t4_base = dict(
+        elapsed_h=1.0,
+        running_high=100.0,
+        cur_price=95.0,
+        is_climax=False,
+        fall_funding_bps=1.0,
+        fall_funding_minutes=60,
+        oi_chg_from_h=20.0,
+        min_low_since_h=94.0,
+        ls_at_h=1.2,
+        funding_at_h_bps=0.0,
+        after_long_liq=100.0,
+        after_short_liq=0.0,
+    )
+    assert cw.classify_top_type(**t4_base) == "t4_long_crowd"
+    # Both sides $0 MUST NOT trigger T4 (strict >).
+    assert (
+        cw.classify_top_type(
+            **{**t4_base, "after_long_liq": 0.0, "after_short_liq": 0.0}
+        )
+        is None
+    )
+    assert (
+        cw.classify_top_type(
+            **{**t4_base, "after_long_liq": 50.0, "after_short_liq": 50.0}
+        )
+        is None
+    )
+    assert cw.classify_top_type(**{**t4_base, "elapsed_h": 0.99}) is None
+    assert cw.classify_top_type(**{**t4_base, "cur_price": 95.01}) is None
+    assert cw.classify_top_type(**{**t4_base, "ls_at_h": 1.19}) is None
+    assert cw.classify_top_type(**{**t4_base, "funding_at_h_bps": -0.01}) is None
+
+    # Precedence T1 > T2 > T3 > T4.
+    all_t1_t2_t4 = dict(
+        elapsed_h=4.0,
+        running_high=100.0,
+        cur_price=80.0,
+        is_climax=True,
+        fall_funding_bps=-8.0,
+        fall_funding_minutes=120,
+        oi_chg_from_h=5.0,
+        min_low_since_h=80.0,
+        ls_at_h=1.5,
+        funding_at_h_bps=2.0,
+        after_long_liq=500.0,
+        after_short_liq=100.0,
+    )
+    assert cw.classify_top_type(**all_t1_t2_t4) == "t1_blowoff"
+    assert (
+        cw.classify_top_type(**{**all_t1_t2_t4, "is_climax": False}) == "t2_post_short"
+    )
+    t3_and_t4 = {
+        **t3_base,
+        "cur_price": 94.0,
+        "ls_at_h": 1.5,
+        "funding_at_h_bps": 1.0,
+        "after_long_liq": 500.0,
+        "after_short_liq": 100.0,
+    }
+    assert cw.classify_top_type(**t3_and_t4) == "t3_platform"
+    t4_only = {**t3_and_t4, "min_low_since_h": 89.0}
+    assert cw.classify_top_type(**t4_only) == "t4_long_crowd"
+
+    # Full evaluate_squeeze_phase: climax vol >= 3x vol_p0 and S4 never makes squeeze.
+    bars_s4 = [
+        _hbar(T0, 0, 100, 100, oi_usd=10000, funding_avg=0.0001, volume_usd=1000),
+        _hbar(T0, 7, 130, 128, oi_usd=16000, funding_avg=0.0002, volume_usd=1500),
+    ]
+    res_s4 = cw.evaluate_squeeze_phase(
+        bars_s4,
+        T0,
+        T0 + 7 * HOUR,
+        now=T0 + 7 * HOUR + 30 * MINUTE,
+        start_price=100.0,
+        vol_p0=1000.0,
+    )
+    assert res_s4["active_kind"] is None
+    assert res_s4["squeeze_type"] is None
+    assert res_s4["rise_type"] == "s4_build"
+
+    bars_t1 = [
+        _hbar(T0, 0, 100, 100, oi_usd=10000, volume_usd=1000),
+        _hbar(
+            T0,
+            2,
+            150,
+            148,
+            oi_usd=15000,
+            short_liq_usd=50000,
+            long_liq_usd=5000,
+            volume_usd=3000,
+        ),
+        _hbar(T0, 4, 140, 135, low=134, oi_usd=14000, volume_usd=1200),
+    ]
+    res_t1 = cw.evaluate_squeeze_phase(
+        bars_t1,
+        T0,
+        T0 + 4 * HOUR,
+        now=T0 + 4 * HOUR + 15 * MINUTE,
+        start_price=100.0,
+        vol_p0=1000.0,
+    )
+    assert res_t1["top_type"] == "t1_blowoff"
+    assert res_t1["top_metrics"]["vol_ratio"] == pytest.approx(3.0)
+    # vol_h = 2999 < 3 * 1000 -> no climax -> no T1.
+    bars_t1_miss = [bars_t1[0], {**bars_t1[1], "volume_usd": 2999.0}, bars_t1[2]]
+    res_t1_miss = cw.evaluate_squeeze_phase(
+        bars_t1_miss,
+        T0,
+        T0 + 4 * HOUR,
+        now=T0 + 4 * HOUR + 15 * MINUTE,
+        start_price=100.0,
+        vol_p0=1000.0,
+    )
+    assert res_t1_miss["top_type"] is None
+
+
+def test_type_event_outcomes_causality_censoring_and_new_high():
+    entry_bar = T0 + HOUR
+    # Poison bars AT and BEFORE entry_bar must be completely ignored (causality!).
+    poison = [
+        _mbar(entry_bar - MINUTE, 100.0, high=999.0, low=1.0),
+        _mbar(entry_bar, 100.0, high=999.0, low=1.0),
+    ]
+    clean_72h = [
+        _mbar(
+            entry_bar + i * MINUTE,
+            90.0 if i == 24 * 60 else (80.0 if i == 72 * 60 else 95.0),
+            high=105.0,
+            low=85.0 if i <= 24 * 60 else 75.0,
+        )
+        for i in range(1, 72 * 60 + 1)
+    ]
+    scored = cw.score_type_event_outcomes(
+        100.0, 110.0, entry_bar, poison + clean_72h, entry_bar + 73 * HOUR
+    )
+    assert scored["censored"] is False
+    assert scored["ret_24h"] == pytest.approx(-0.10)
+    assert scored["ret_72h"] == pytest.approx(-0.20)
+    assert scored["max_drop_24h"] == pytest.approx(-0.15)
+    assert scored["max_drop_72h"] == pytest.approx(-0.25)
+    assert scored["new_high_72h"] is False
+    assert scored["filled_at"] == entry_bar + 73 * HOUR
+
+    # One bar strictly after entry exceeding ref_high -> new_high_72h True.
+    with_breakout = list(clean_72h)
+    with_breakout[10] = _mbar(entry_bar + 11 * MINUTE, 108.0, high=110.01, low=95.0)
+    scored_nh = cw.score_type_event_outcomes(
+        100.0, 110.0, entry_bar, poison + with_breakout, entry_bar + 73 * HOUR
+    )
+    assert scored_nh["new_high_72h"] is True
+
+    # Coverage < 95% -> censored True, returns None.
+    sparse = clean_72h[:100]
+    censored = cw.score_type_event_outcomes(
+        100.0, 110.0, entry_bar, poison + sparse, entry_bar + 73 * HOUR
+    )
+    assert censored["censored"] is True
+    assert censored["ret_24h"] is None
+    assert censored["ret_72h"] is None
+    assert censored["new_high_72h"] is None
+
+
+async def test_cycle_type_events_live_lifecycle_vol_p0_cache_and_rollback(db):
+    from backend.opportunities.cycle_watch_read import read_active_cycle_types
+
+    now_hr = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    base = now_hr - 4 * DAY
+    # Seed 7d pre-start volume for vol_P0 = 1000.
+    await _insert_hourly(
+        db,
+        "CYC-USDT-SWAP",
+        [
+            _hbar(base, -24, 100, 100, volume_usd=1000.0),
+            _hbar(base, -12, 100, 100, volume_usd=1000.0),
+        ],
+    )
+    cid = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('CYC-USDT-SWAP','up','multi','open',$1,100,$2,$2,140,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        base,
+        base + HOUR,
+    )
+    # Hours 0..7: S4 build-up (not funding_sq, hours_up=7 > 6, coin-OI +30%).
+    await _insert_hourly(
+        db,
+        "CYC-USDT-SWAP",
+        [
+            _hbar(base, 0, 100, 100, oi_usd=10000, funding_avg=0.0001, volume_usd=1000),
+            _hbar(base, 7, 140, 138, oi_usd=17940, funding_avg=0.0001, volume_usd=1200),
+        ],
+    )
+
+    class CountingDB:
+        def __init__(self, inner):
+            self.inner = inner
+            self.vol_p0_queries = 0
+
+        async def fetch(self, sql, *args, **kwargs):
+            if sql == cw.VOL_P0_BATCH_SQL:
+                self.vol_p0_queries += 1
+            return await self.inner.fetch(sql, *args, **kwargs)
+
+        async def fetchval(self, sql, *args, **kwargs):
+            return await self.inner.fetchval(sql, *args, **kwargs)
+
+        async def execute(self, sql, *args, **kwargs):
+            return await self.inner.execute(sql, *args, **kwargs)
+
+    wrapped = CountingDB(db)
+    state: dict = {}
+    t_s4 = base + 8 * HOUR + 15 * MINUTE
+    await cw.run(wrapped, t_s4, state=state)
+    # S4 never creates a cycle_watch_squeeze row, only a rise event.
+    assert await db.fetchval("SELECT count(*) FROM cycle_watch_squeeze") == 0
+    s4_rows = await db.fetch(
+        "SELECT kind, type, cleared_at FROM cycle_type_events WHERE cycle_id=$1", cid
+    )
+    assert [(r["kind"], r["type"], r["cleared_at"]) for r in s4_rows] == [
+        ("rise", "s4_build", None)
+    ]
+    assert wrapped.vol_p0_queries == 1
+
+    # Second tick with same state must hit vol_P0 cache (0 new VOL_P0_BATCH_SQL calls)
+    # and MUST NOT duplicate s4_build.
+    await cw.run(wrapped, t_s4 + MINUTE, state=state)
+    assert wrapped.vol_p0_queries == 1
+    assert await db.fetchval("SELECT count(*) FROM cycle_type_events") == 1
+
+    # Missing final entry bar past +15m -> censored=TRUE, filled_at=now.
+    # (Non-final minute rows MUST NOT be used for entry_price!)
+    entry_t = await db.fetchval(
+        "SELECT entry_bar_time FROM cycle_type_events WHERE type='s4_build'"
+    )
+    await db.execute(
+        """INSERT INTO market_features_1m
+           (symbol, time, price_high, price_low, price_close,
+            is_final, quality, coverage, age_seconds, source_flags)
+           VALUES ('CYC-USDT-SWAP',$1,140,136,138,FALSE,1,1,0,0)""",
+        entry_t,
+    )
+    await cw._fill_cycle_type_outcomes(db, entry_t + 16 * MINUTE)
+    s4_filled = await db.fetchrow(
+        "SELECT entry_price, censored, filled_at FROM cycle_type_events "
+        "WHERE type='s4_build'"
+    )
+    assert s4_filled["entry_price"] is None
+    assert s4_filled["censored"] is True
+    assert s4_filled["filled_at"] == entry_t + 16 * MINUTE
+
+    # Hours 8..19: T3 platform (>= 12h past h_H=7, all lows >= 0.90*140=126, OI flat).
+    await _insert_hourly(
+        db,
+        "CYC-USDT-SWAP",
+        [
+            _hbar(
+                base,
+                h,
+                136,
+                132,
+                low=128,
+                oi_usd=17200,
+                funding_avg=0.0001,
+                volume_usd=900,
+            )
+            for h in range(8, 20)
+        ],
+    )
+    t_t3 = base + 20 * HOUR + 15 * MINUTE
+    await cw.run(wrapped, t_t3, state=state)
+    await cw.run(wrapped, t_t3 + MINUTE, state=state)
+    t3_rows = await db.fetch(
+        "SELECT id, type, cleared_at, clear_reason FROM cycle_type_events "
+        "WHERE cycle_id=$1 AND kind='top'",
+        cid,
+    )
+    assert len(t3_rows) == 1
+    assert t3_rows[0]["type"] == "t3_platform"
+    assert t3_rows[0]["cleared_at"] is None
+
+    # Hour 20: platform breaks (< 0.90*140 = 126) -> cleared with clear_reason='broke'.
+    await _insert_hourly(
+        db,
+        "CYC-USDT-SWAP",
+        [
+            _hbar(
+                base,
+                20,
+                130,
+                122,
+                low=120,
+                oi_usd=16000,
+                funding_avg=0.0001,
+                volume_usd=1000,
+            )
+        ],
+    )
+    t_broke = base + 21 * HOUR + 15 * MINUTE
+    await cw.run(wrapped, t_broke, state=state)
+    t3_after = await db.fetchrow(
+        "SELECT cleared_at, clear_reason FROM cycle_type_events WHERE id=$1",
+        t3_rows[0]["id"],
+    )
+    assert t3_after["cleared_at"] == t_broke
+    assert t3_after["clear_reason"] == "broke"
+
+    # Hour 22: new climax high (H=180, vol=3500 >= 3*1000, short_liq > long_liq), then
+    # hour 24 drops >= 10% to 160 -> T1 fires.
+    await _insert_hourly(
+        db,
+        "CYC-USDT-SWAP",
+        [
+            _hbar(
+                base,
+                22,
+                180,
+                178,
+                low=140,
+                oi_usd=24000,
+                short_liq_usd=60000,
+                long_liq_usd=5000,
+                volume_usd=3500,
+            ),
+            _hbar(base, 24, 170, 160, low=158, oi_usd=22000, volume_usd=1100),
+        ],
+    )
+    t_t1 = base + 25 * HOUR + 15 * MINUTE
+    await cw.run(wrapped, t_t1, state=state)
+    t1_row = await db.fetchrow(
+        "SELECT id, type, ref_high_at, cleared_at FROM cycle_type_events "
+        "WHERE cycle_id=$1 AND kind='top' AND cleared_at IS NULL",
+        cid,
+    )
+    assert t1_row is not None
+    assert t1_row["type"] == "t1_blowoff"
+    assert t1_row["ref_high_at"] == base + 22 * HOUR
+
+    # Hour 26: genuine NEW high (H=200) -> clears T1 with clear_reason='new_high'!
+    await _insert_hourly(
+        db,
+        "CYC-USDT-SWAP",
+        [_hbar(base, 26, 200, 198, low=165, oi_usd=28000, volume_usd=1200)],
+    )
+    t_nh = base + 27 * HOUR + 15 * MINUTE
+    await cw.run(wrapped, t_nh, state=state)
+    t1_cleared = await db.fetchrow(
+        "SELECT cleared_at, clear_reason FROM cycle_type_events WHERE id=$1",
+        t1_row["id"],
+    )
+    assert t1_cleared["cleared_at"] == t_nh
+    assert t1_cleared["clear_reason"] == "new_high"
+
+    # Hours 27..30: drop < 0.85*200 (165), negative funding -12bp, flat OI -> T2 subtype
+    # stored on squeeze 'fall' row metrics AND recorded in cycle_type_events!
+    await _insert_hourly(
+        db,
+        "CYC-USDT-SWAP",
+        [
+            _hbar(
+                base,
+                h,
+                172,
+                165,
+                low=164,
+                oi_usd=23500,
+                funding_avg=-0.0012,
+                funding_minutes=60,
+                volume_usd=1000,
+            )
+            for h in range(27, 31)
+        ],
+    )
+    t_t2 = base + 31 * HOUR + 15 * MINUTE
+    await cw.run(wrapped, t_t2, state=state)
+    fall_sq = await db.fetchrow(
+        "SELECT kind, metrics FROM cycle_watch_squeeze "
+        "WHERE cycle_id=$1 AND off_at IS NULL",
+        cid,
+    )
+    assert fall_sq is not None and fall_sq["kind"] == "fall"
+    assert "t2_post_short" in str(fall_sq["metrics"])
+    active_types = await read_active_cycle_types(db)
+    assert any(ev.kind == "top" and ev.type == "t2_post_short" for ev in active_types)
+
+    # Closing the cycle clears active type events with clear_reason='cycle_end'.
+    await db.execute(
+        "UPDATE library_cycles SET status='complete', end_at=$2, "
+        "end_reason='round_trip' WHERE id=$1",
+        cid,
+        t_t2 + MINUTE,
+    )
+    t_end = t_t2 + 2 * MINUTE
+    await cw.run(wrapped, t_end, state=state)
+    assert (
+        await db.fetchval(
+            "SELECT count(*) FROM cycle_type_events WHERE cleared_at IS NULL"
+        )
+        == 0
+    )
+    ended_reasons = await db.fetch(
+        "SELECT clear_reason FROM cycle_type_events WHERE cleared_at=$1", t_end
+    )
+    assert {r["clear_reason"] for r in ended_reasons} == {"cycle_end"}
+
+    # Rollback + remigrate idempotence.
+    await db.execute((SCRIPTS / "rollback_cycle_type_events.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_cycle_type_events.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_cycle_type_events.sql").read_text())

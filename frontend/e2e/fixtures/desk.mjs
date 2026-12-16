@@ -56,26 +56,76 @@ const featuredStars = [
                 short_liq_usd: 54000, long_liq_usd: 51000, liq_dom: true,
               }
             : null;
+    const topType =
+      name === 'APE'
+        ? 't1_blowoff'
+        : name === 'WOO'
+          ? 't2_post_short'
+          : name === 'SAPIEN'
+            ? 't3_platform'
+            : name === 'UMA'
+              ? 't4_long_crowd'
+              : null;
+    const topMetrics =
+      topType === 't1_blowoff'
+        ? {
+            elapsed_h: 2.5, drawdown_pct: -12.4, vol_ratio: 4.2,
+            short_liq_h_usd: 210000, long_liq_h_usd: 28000, is_climax: true,
+          }
+        : topType === 't2_post_short'
+          ? {
+              elapsed_h: 5.0, drawdown_pct: -21.0, fall_funding_bps: bps,
+              fall_funding_minutes: 180, oi_chg_from_h_pct: -3.5,
+            }
+          : topType === 't3_platform'
+            ? {
+                elapsed_h: 15.0, drawdown_pct: -4.2, min_low_ratio: 0.925,
+                oi_chg_from_h_pct: 2.1, is_climax: false,
+              }
+            : topType === 't4_long_crowd'
+              ? {
+                  elapsed_h: 2.0, drawdown_pct: -7.1, ls_at_h: 1.48,
+                  funding_at_h_bps: 2.5, after_long_liq_usd: 94000, after_short_liq_usd: 15000,
+                }
+              : null;
+    const riseType =
+      sqType
+      ?? (name === 'APE' ? 's2_rocket' : name === 'SAPIEN' ? 's4_build' : name === 'WOO' ? 's1_slow' : null);
+    const riseMetrics =
+      sqMetrics
+      ?? (riseType === 's4_build'
+        ? { hours_up: 12, rise_pct: 55, oi_chg_pct: 34, pump_funding_bps: 1.2 }
+        : riseType === 's2_rocket'
+          ? { hours_up: 3, rise_pct: 48, oi_chg_pct: 6, pump_funding_bps: -6.0 }
+          : riseType === 's1_slow'
+            ? { hours_up: 16, rise_pct: 62, oi_chg_pct: 45, pump_funding_bps: -12.0 }
+            : null);
     const band = isAvoid
       ? 'avoid'
-      : isFall
-        ? 'squeeze_fall'
-        : sqType === 's2_rocket'
-          ? 'squeeze_rocket'
-          : sqType === 's3_retail_long'
-            ? 'squeeze_s3'
-            : 'squeeze';
+      : topType != null
+        ? 'top_signal'
+        : isFall
+          ? 'squeeze_fall'
+          : sqType === 's2_rocket'
+            ? 'squeeze_rocket'
+            : sqType === 's3_retail_long'
+              ? 'squeeze_s3'
+              : 'squeeze';
     return {
       symbol: symbol(name), live_phase: phase,
       color_band: band,
       vol_x: volx, rank: i < 4 ? i + 3 : null,
       price: px, change_24h: c24, cycle_rise: rise,
-      drawdown_from_high: isFall ? -0.58 : -0.04,
+      drawdown_from_high: isFall ? -0.58 : topType === 't1_blowoff' ? -0.124 : -0.04,
       oi_coins_multiple: oim,
       ls, tp, funding: fund, oi: (1.5 + i * 0.4) * 1e6, oi_coins: ((1.5 + i * 0.4) * 1e6) / px,
       squeeze_kind: isFall ? 'fall' : 'pump',
       squeeze_type: sqType,
       squeeze_metrics: sqMetrics,
+      rise_type: riseType,
+      rise_metrics: riseMetrics,
+      top_type: topType,
+      top_metrics: topMetrics,
       squeeze_funding_bps: bps,
       pump_funding_bps: isFall ? -2.4 : bps,
       fall_funding_bps: isFall ? bps : null,
@@ -93,6 +143,9 @@ const featuredStars = [
     symbol: symbol('BTW'), live_phase: 'rally', color_band: 'rally', vol_x: 19.2, rank: 7,
     price: 0.482, change_24h: 0.62, cycle_rise: 1.39, oi_coins_multiple: 2.91,
     ls: 0.82, tp: 1.31, funding: 0.0001, oi: 5_100_000, oi_coins: 10_580_912,
+    rise_type: 's4_build',
+    rise_metrics: { hours_up: 14, rise_pct: 139, oi_chg_pct: 36, pump_funding_bps: 1.0 },
+    top_type: null, top_metrics: null,
     squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: true,
   },
   {

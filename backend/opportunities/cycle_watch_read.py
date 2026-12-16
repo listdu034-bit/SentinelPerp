@@ -8,8 +8,24 @@ from pydantic import BaseModel
 
 SqueezeKind = Literal["pump", "fall"]
 SqueezeType = Literal["s1_slow", "s2_rocket", "s3_retail_long"]
+RiseType = Literal["s1_slow", "s2_rocket", "s3_retail_long", "s4_build"]
+TopType = Literal["t1_blowoff", "t2_post_short", "t3_platform", "t4_long_crowd"]
+TypeEventKind = Literal["rise", "top"]
 RocketStatus = Literal["pending", "filled", "no_fill", "scored", "censored"]
 ExitReason = Literal["sl", "time"]
+
+
+class ActiveCycleType(BaseModel):
+    id: int
+    symbol: str
+    cycle_id: int
+    kind: TypeEventKind
+    type: RiseType | TopType
+    first_at: datetime
+    price_at: float
+    ref_high: float
+    ref_high_at: datetime
+    metrics: dict | None = None
 
 
 class ActiveSqueeze(BaseModel):
@@ -123,6 +139,32 @@ async def read_active_squeeze(db) -> list[ActiveSqueeze]:
         data = dict(row)
         data["metrics"] = _parse_metrics(data.get("metrics"))
         items.append(ActiveSqueeze.model_validate(data))
+    return items
+
+
+async def read_active_cycle_types(db) -> list[ActiveCycleType]:
+    rows = await db.fetch(
+        """SELECT id, symbol, cycle_id, kind, type, first_at, price_at,
+                  ref_high, ref_high_at, metrics
+           FROM cycle_type_events
+           WHERE cleared_at IS NULL
+           ORDER BY symbol,
+                    (kind = 'top') DESC,
+                    CASE type
+                        WHEN 't1_blowoff' THEN 1
+                        WHEN 't2_post_short' THEN 2
+                        WHEN 't3_platform' THEN 3
+                        WHEN 't4_long_crowd' THEN 4
+                        ELSE 5
+                    END ASC,
+                    first_at DESC,
+                    id DESC"""
+    )
+    items = []
+    for row in rows:
+        data = dict(row)
+        data["metrics"] = _parse_metrics(data.get("metrics"))
+        items.append(ActiveCycleType.model_validate(data))
     return items
 
 

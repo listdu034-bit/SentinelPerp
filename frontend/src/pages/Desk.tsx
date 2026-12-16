@@ -9,7 +9,7 @@ import {
   beijing, beijingClock, botChipState, bpsPercent, buildTickerItems, coin, feedKindMeta,
   feedTime, formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
   mergeLiveCoin, multiple, number, price, resolveCoin, signedPercent, squeezeChipMeta,
-  starColorHex, starRings, starTags, utcClock,
+  squeezeMetricsTooltip, starColorHex, starRings, starTags, topChipMeta, utcClock,
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
   type PaperResults, type StarCoin,
 } from './deskData';
@@ -179,6 +179,10 @@ function SelectedPanel({
   const squeezeKind = selected?.squeeze_kind
     ?? (selected?.squeeze_funding_bps != null ? 'pump' : null);
   const isAvoid = Boolean(selected?.hint_avoid);
+  const topType = selected?.top_type ?? null;
+  const riseType = selected?.rise_type
+    ?? (squeezeKind === 'pump' ? selected?.squeeze_type ?? null : null);
+  const riseMetrics = selected?.rise_metrics ?? selected?.squeeze_metrics ?? null;
   const avoidFallBps = selected?.fall_funding_bps
     ?? (squeezeKind === 'fall' ? selected?.squeeze_funding_bps ?? null : null);
   const redLightText = selected?.is_lit ? '亮' : selected?.is_past_top ? '已过顶' : '未亮';
@@ -211,7 +215,25 @@ function SelectedPanel({
           {lsAge && <><span>·</span><span>多空比 {lsAge}（5m 更新）</span></>}
         </div>
       )}
-      {squeezeKind === 'pump' && (selected.squeeze_funding_bps != null || selected.squeeze_type != null) && (() => {
+      {isAvoid ? (
+        <div className="dn-avoid-chip">
+          <strong>已过顶 · 散户接盘 · 别碰</strong>
+          {avoidFallBps != null && (
+            <div>高点后资金费平均 {bpsPercent(avoidFallBps)}</div>
+          )}
+          <div className="dn-avoid-sub">
+            别追空（空头拥挤），也别抄底（回落期多继续跌）。2026-11–12 观察 15 次（10 币），3 天后多数更低、中位约 −13%，资金费抵不了跌幅；样本小，仅作提醒。
+          </div>
+        </div>
+      ) : topType != null ? (() => {
+        const chip = topChipMeta(topType, selected.top_metrics, riseType, riseMetrics);
+        return (
+          <div className={chip.className} title={chip.tooltip || undefined}>
+            <strong>{chip.title}</strong>
+            {chip.body}
+          </div>
+        );
+      })() : squeezeKind === 'pump' && (selected.squeeze_funding_bps != null || selected.squeeze_type != null) ? (() => {
         const chip = squeezeChipMeta(
           selected.squeeze_type,
           selected.squeeze_funding_bps,
@@ -223,24 +245,22 @@ function SelectedPanel({
             {chip.body}
           </div>
         );
-      })()}
-      {isAvoid && (
-        <div className="dn-avoid-chip">
-          <strong>已过顶 · 散户接盘 · 别碰</strong>
-          {avoidFallBps != null && (
-            <div>高点后资金费平均 {bpsPercent(avoidFallBps)}</div>
-          )}
-          <div className="dn-avoid-sub">
-            别追空（空头拥挤），也别抄底（回落期多继续跌）。2026-11–12 观察 15 次（10 币），3 天后多数更低、中位约 −13%，资金费抵不了跌幅；样本小，仅作提醒。
-          </div>
-        </div>
-      )}
-      {!isAvoid && squeezeKind === 'fall' && selected.squeeze_funding_bps != null && (
+      })() : squeezeKind === 'fall' && selected.squeeze_funding_bps != null ? (
         <div className="dn-fall-chip">
           <strong>空头拥挤 · 禁追空</strong>
           高点后资金费平均 {bpsPercent(selected.squeeze_funding_bps)}，回落期空头拥挤，谨慎追空
         </div>
-      )}
+      ) : riseType === 's4_build' ? (
+        <div
+          className="dn-s4-label"
+          title={squeezeMetricsTooltip(riseMetrics, selected.pump_funding_bps) || undefined}
+        >
+          <span className="dn-s4-tag">涨法 · 加仓拉升</span>
+          {riseMetrics?.oi_chg_pct != null && (
+            <span>币持仓 {riseMetrics.oi_chg_pct >= 0 ? '+' : '−'}{Math.abs(riseMetrics.oi_chg_pct).toFixed(0)}%</span>
+          )}
+        </div>
+      ) : null}
       <dl className="dn-metrics">
         <div>
           <dt>资金费（最新）</dt>
@@ -396,6 +416,7 @@ function StarMapPanel({
       </div>
       <div className="dn-legend">
         <span><span style={{ color: starColorHex.lit }}>●</span> 红灯亮</span>
+        <span><span style={{ color: starColorHex.top_signal }}>●</span> 见顶形态(T1–T4)</span>
         <span><span style={{ color: starColorHex.squeeze }}>●</span> 逼空·慢(BICO型)</span>
         <span><span style={{ color: starColorHex.squeeze_rocket }}>●</span> 逼空·火箭</span>
         <span><span style={{ color: starColorHex.squeeze_s3 }}>●</span> 负费率·散户偏多</span>
