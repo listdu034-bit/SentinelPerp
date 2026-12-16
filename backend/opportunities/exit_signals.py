@@ -177,9 +177,7 @@ def find_earliest_causal_exit(
 ) -> ExitTrigger | None:
     """For shadow replay: earliest exit signal strictly in ``(after, until]``."""
     eligible = [
-        t
-        for t in triggers
-        if t.signal in EXIT_RANK and after < t.event_at <= until
+        t for t in triggers if t.signal in EXIT_RANK and after < t.event_at <= until
     ]
     if not eligible:
         return None

@@ -36,14 +36,14 @@ from backend.opportunities.exit_signals import (
     load_historical_exit_events,
 )
 from backend.opportunities.picks import (
-    COVERAGE_MIN,
     ENTRY_MISSING_GRACE,
     ENTRY_PRICES_SQL,
     FINAL_PATHS_SQL,
     H48,
+    MIN_COVERAGE_RATIO,
     MINUTE,
-    SL_THRESHOLD,
-    TP_THRESHOLD,
+    SL_RETURN,
+    TP_RETURN,
     Direction,
     compute_outcomes,
     finite,
@@ -765,7 +765,7 @@ def simulate_long_counterfactuals(
         (b for b in path_bars if entry_bar_time < b["time"] <= end_48h),
         key=lambda b: b["time"],
     )
-    min_bars = int(COVERAGE_MIN * 2880)
+    min_bars = int(MIN_COVERAGE_RATIO * 2880)
     if len(bars) < min_bars:
         return {
             "censored": True,
@@ -779,8 +779,8 @@ def simulate_long_counterfactuals(
             "uncapped_kind": None,
         }
 
-    tp_px = entry_price * (1.0 + TP_THRESHOLD)
-    sl_px = entry_price * (1.0 - SL_THRESHOLD)
+    tp_px = entry_price * (1.0 + TP_RETURN)
+    sl_px = entry_price * (1.0 + SL_RETURN)
 
     def _bar_close(bar: dict) -> float | None:
         val = finite(bar.get("price_close"))
@@ -815,15 +815,15 @@ def simulate_long_counterfactuals(
     for bar in bars:
         hit_tp, hit_sl = _bar_hits(bar)
         if hit_tp and hit_sl:
-            bracket_ret = -SL_THRESHOLD - fee_rate
+            bracket_ret = SL_RETURN - fee_rate
             bracket_kind = "sl"
             break
         if hit_sl:
-            bracket_ret = -SL_THRESHOLD - fee_rate
+            bracket_ret = SL_RETURN - fee_rate
             bracket_kind = "sl"
             break
         if hit_tp:
-            bracket_ret = TP_THRESHOLD - fee_rate
+            bracket_ret = TP_RETURN - fee_rate
             bracket_kind = "tp"
             break
 
@@ -858,15 +858,15 @@ def simulate_long_counterfactuals(
             break
         hit_tp, hit_sl = _bar_hits(bar)
         if hit_tp and hit_sl:
-            signal_ret = -SL_THRESHOLD - fee_rate
+            signal_ret = SL_RETURN - fee_rate
             signal_kind = "sl"
             break
         if hit_sl:
-            signal_ret = -SL_THRESHOLD - fee_rate
+            signal_ret = SL_RETURN - fee_rate
             signal_kind = "sl"
             break
         if hit_tp:
-            signal_ret = TP_THRESHOLD - fee_rate
+            signal_ret = TP_RETURN - fee_rate
             signal_kind = "tp"
             break
 
@@ -888,7 +888,7 @@ def simulate_long_counterfactuals(
             break
         _hit_tp, hit_sl = _bar_hits(bar)
         if hit_sl:
-            uncapped_ret = -SL_THRESHOLD - fee_rate
+            uncapped_ret = SL_RETURN - fee_rate
             uncapped_kind = "sl"
             break
 
