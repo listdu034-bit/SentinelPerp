@@ -1047,7 +1047,7 @@ async def test_reference_high_v21_meme_eden_fallbacks_and_minute_high():
               (hour, symbol, low, high, close, account_ls_last, top_position_ls_last,
                long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes,
                oi_minutes, funding_minutes, basis_minutes, obi_minutes)
-            SELECT hour, symbol, 0.10, 0.12, 0.11, 0.25, 1.50,
+            SELECT hour, symbol, 0.15, 0.16, 0.15, 0.25, 1.50,
                    0, 0, 60, 60, 0, 0, 0, 0, 0
             FROM generate_series($1::timestamptz - interval '210 hours',
                                  $1 - interval '2 hours', interval '1 hour') AS hour
