@@ -1495,7 +1495,7 @@ async def test_cycle_type_events_live_lifecycle_vol_p0_cache_and_rollback(db):
         """INSERT INTO library_cycles
            (symbol, direction, kind, status, start_at, start_price, trigger_at,
             extreme_at, extreme_price, base30, sources)
-           VALUES ('CYC-USDT-SWAP','up','slow','open',$1,100,$2,$2,140,100,
+           VALUES ('CYC-USDT-SWAP','up','multi','open',$1,100,$2,$2,140,100,
                    ARRAY['detector'])
            RETURNING id""",
         base,
@@ -1546,6 +1546,27 @@ async def test_cycle_type_events_live_lifecycle_vol_p0_cache_and_rollback(db):
     await cw.run(wrapped, t_s4 + MINUTE, state=state)
     assert wrapped.vol_p0_queries == 1
     assert await db.fetchval("SELECT count(*) FROM cycle_type_events") == 1
+
+    # Missing final entry bar past +15m -> censored=TRUE, filled_at=now.
+    # (Non-final minute rows MUST NOT be used for entry_price!)
+    entry_t = await db.fetchval(
+        "SELECT entry_bar_time FROM cycle_type_events WHERE type='s4_build'"
+    )
+    await db.execute(
+        """INSERT INTO market_features_1m
+           (symbol, time, price_high, price_low, price_close,
+            is_final, quality, coverage, age_seconds, source_flags)
+           VALUES ('CYC-USDT-SWAP',$1,140,136,138,FALSE,1,1,0,0)""",
+        entry_t,
+    )
+    await cw._fill_cycle_type_outcomes(db, entry_t + 16 * MINUTE)
+    s4_filled = await db.fetchrow(
+        "SELECT entry_price, censored, filled_at FROM cycle_type_events "
+        "WHERE type='s4_build'"
+    )
+    assert s4_filled["entry_price"] is None
+    assert s4_filled["censored"] is True
+    assert s4_filled["filled_at"] == entry_t + 16 * MINUTE
 
     # Hours 8..19: T3 platform (>= 12h past h_H=7, all lows >= 0.90*140=126, OI flat).
     await _insert_hourly(
@@ -1683,8 +1704,8 @@ async def test_cycle_type_events_live_lifecycle_vol_p0_cache_and_rollback(db):
 
     # Closing the cycle clears active type events with clear_reason='cycle_end'.
     await db.execute(
-        "UPDATE library_cycles SET status='complete', end_at=$2, end_reason='drawdown' "
-        "WHERE id=$1",
+        "UPDATE library_cycles SET status='complete', end_at=$2, "
+        "end_reason='round_trip' WHERE id=$1",
         cid,
         t_t2 + MINUTE,
     )
@@ -1700,27 +1721,6 @@ async def test_cycle_type_events_live_lifecycle_vol_p0_cache_and_rollback(db):
         "SELECT clear_reason FROM cycle_type_events WHERE cleared_at=$1", t_end
     )
     assert {r["clear_reason"] for r in ended_reasons} == {"cycle_end"}
-
-    # Missing final entry bar past +15m -> censored=TRUE, filled_at=now.
-    # (Non-final minute rows MUST NOT be used for entry_price!)
-    entry_t = await db.fetchval(
-        "SELECT entry_bar_time FROM cycle_type_events WHERE type='s4_build'"
-    )
-    await db.execute(
-        """INSERT INTO market_features_1m
-           (symbol, time, price_high, price_low, price_close,
-            is_final, quality, coverage, age_seconds, source_flags)
-           VALUES ('CYC-USDT-SWAP',$1,140,136,138,FALSE,1,1,0,0)""",
-        entry_t,
-    )
-    await cw._fill_cycle_type_outcomes(db, entry_t + 16 * MINUTE)
-    s4_filled = await db.fetchrow(
-        "SELECT entry_price, censored, filled_at FROM cycle_type_events "
-        "WHERE type='s4_build'"
-    )
-    assert s4_filled["entry_price"] is None
-    assert s4_filled["censored"] is True
-    assert s4_filled["filled_at"] == entry_t + 16 * MINUTE
 
     # Rollback + remigrate idempotence.
     await db.execute((SCRIPTS / "rollback_cycle_type_events.sql").read_text())
