@@ -164,7 +164,7 @@ def test_desk_http(monkeypatch):
         assert client.get("/api/desk/live/BTC-USDT-SWAP").json() == live_res.json()
         assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
-            "api:desk:v10": 10,
+            "api:desk:v11": 10,
             "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
             "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
@@ -684,6 +684,7 @@ async def seed_hourly_and_cycles(db):
         (START, SYMBOL, 10, 12, 13, 10, 100.0, 120.0, -0.0010),
         (START + timedelta(hours=1), SYMBOL, 12, 20, 21, 12, 200.0, 300.0, -0.0020),
         (START + timedelta(hours=2), SYMBOL, 20, 23, 24, 19, 300.0, 460.0, -0.0025),
+        (START, "DESKFIXTURE3-USDT-SWAP", 5, 10, 20, 4, 100.0, 100.0, -0.0015),
     ]
     for hr, sym, op, cl, hi, lo, vol, oi, fund in rows:
         await db.execute(
@@ -935,7 +936,21 @@ async def test_desk_queries(monkeypatch):
         assert sym_star.funding == pytest.approx(-0.0030)
         assert sym_star.change_24h == pytest.approx(1.0)
         assert sym_star.cycle_rise == pytest.approx(1.0)
-        assert sym_star.drawdown_from_high == pytest.approx(0.0)
+        from backend.opportunities.reference_high import read_reference_highs
+
+        refs = await read_reference_highs(db, NOW, [SYMBOL, "DESKFIXTURE3-USDT-SWAP"])
+        assert refs[SYMBOL].source == "cycle"
+        # Unpublished minute price_high (25) beats stale library_cycles.top_price (24).
+        assert refs[SYMBOL].high == pytest.approx(25.0)
+        assert sym_star.high_source == "cycle"
+        assert sym_star.drawdown_from_high == pytest.approx(
+            sym_star.price / refs[SYMBOL].high - 1.0
+        )
+        f3 = stars["DESKFIXTURE3-USDT-SWAP"]
+        assert f3.high_source == "low30"
+        assert f3.drawdown_from_high == pytest.approx(
+            f3.price / refs["DESKFIXTURE3-USDT-SWAP"].high - 1.0
+        )
         # cur_oi_coins = 480 / 24 = 20, start_oi_coins = 120 / 12 = 10 => 2.0x
         assert sym_star.oi_coins_multiple == pytest.approx(2.0)
         assert sym_star.vol_x == pytest.approx(3.0)

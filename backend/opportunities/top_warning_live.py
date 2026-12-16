@@ -4,6 +4,11 @@ from datetime import timedelta
 from math import isfinite
 
 from backend.features.hourly import HOUR, floor_hour
+from backend.opportunities.reference_high import (
+    read_open_cycle_highs,
+    resolve_low30_high,
+    resolve_reference_high,
+)
 from backend.opportunities.top_warning import (
     LOW_DAYS,
     MIN_VALUES,
@@ -17,9 +22,8 @@ from backend.opportunities.top_warning import (
 
 LOCK = 420220
 FRESHNESS = timedelta(minutes=5)
-# Rule v2 from 2026-12-15: track low30_at and high_since_low (max high for
-# time >= low30_at) so coins already down >30% from their post-low high become
-# 'past_top' instead of lighting the red light.
+# Rule v2.1 from 2026-12-16: past_top uses the shared reference high
+# (open up library cycle first, else 30d low30_at -> high); pump gate stays 2x low30.
 HISTORY_SQL = """
 WITH base AS MATERIALIZED (
     SELECT symbol, hour, low,
@@ -141,29 +145,17 @@ def usable(value):
 
 def resolve_low_and_high(history, minute, price):
     """Combine 30d hourly and 2h minute overlap into (low30, high_since_low)."""
-    h_low = usable(history.get("low30"))
-    m_low = usable(minute.get("low"))
-    if h_low is None and m_low is None:
-        return None, None
-    if m_low is not None and (h_low is None or m_low <= h_low):
-        low30 = m_low
-        candidates = (usable(minute.get("high_since_min_low")), price)
-    else:
-        low30 = h_low
-        candidates = (
-            usable(history.get("high_since_low")),
-            usable(minute.get("high_all")),
-            price,
-        )
-    valid = [value for value in candidates if value is not None]
-    return low30, (max(valid) if valid else None)
+    low30, _low30_at, high_since_low, _high_at = resolve_low30_high(
+        history, minute, price
+    )
+    return low30, high_since_low
 
 
 def evaluate(price, ls, tp, low30, ls_min, tp_max, high_since_low=None):
     if price is None or low30 is None:
         return "unknown"
-    # Rule v2 from 2026-12-15: a coin that pumped (>= 2x low30) and fell below
-    # 0.70 * high_since_low is 'past_top' (even if it crashed back below 2x).
+    # Rule v2.1 from 2026-12-16: ref_high >= 2x low30 and price < 0.70 * ref_high
+    # -> 'past_top' (even if crashed back below 2x). 2x low30 pump gate unchanged.
     if (
         high_since_low is not None
         and high_since_low >= PUMP_MULTIPLE * low30
@@ -222,16 +214,30 @@ async def run(db, now):
     minutes = {
         row["symbol"]: row for row in await db.fetch(MINUTES_SQL, *minute_bounds(now))
     }
+    # Fetch open cycles every minute (never inside _HISTORY_CACHE) so :16 transitions
+    # propagate within 1 minute (rule v2.1 from 2026-12-16).
+    cycle_highs = await read_open_cycle_highs(db, now, timeout=None)
     rows = []
     for symbol in sorted(hourly.keys() | minutes.keys()):
         history = hourly.get(symbol, {})
         minute = minutes.get(symbol, {})
         price, ls, tp = (usable(minute.get(key)) for key in ("price_close", "ls", "tp"))
-        low30, high_since_low = resolve_low_and_high(history, minute, price)
-        ls_min, tp_max = history.get("ls_min"), history.get("tp_max")
-        state = evaluate(
-            price, ls, tp, low30, ls_min, tp_max, high_since_low=high_since_low
+        low30, low30_at, high_30d, high_30d_at = resolve_low30_high(
+            history, minute, price
         )
+        ref = resolve_reference_high(
+            symbol,
+            cycle_highs.get(symbol),
+            low30=low30,
+            low30_at=low30_at,
+            high_30d=high_30d,
+            high_30d_at=high_30d_at,
+            price=price,
+            price_at=minute.get("time"),
+        )
+        ref_high = ref.high if ref is not None else None
+        ls_min, tp_max = history.get("ls_min"), history.get("tp_max")
+        state = evaluate(price, ls, tp, low30, ls_min, tp_max, high_since_low=ref_high)
         rows.append(
             (
                 symbol,

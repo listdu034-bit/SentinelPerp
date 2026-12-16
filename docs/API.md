@@ -261,7 +261,7 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/desk` | Bearer session | 10 s (`api:desk:v10`, 慢路径 `api:desk:slow:v1` 60 s) |
+| GET | `/api/desk` | Bearer session | 10 s (`api:desk:v11`, 慢路径 `api:desk:slow:v2` 60 s) |
 | GET | `/api/desk/live/{symbol}` | Bearer session | 2 s (`api:desk:live:v1:{symbol}`) |
 | GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
 

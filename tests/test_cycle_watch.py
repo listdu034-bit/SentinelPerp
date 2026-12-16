@@ -910,3 +910,36 @@ async def test_squeeze_minute_overlay_every_minute_and_rocket_isolated(db):
         (60 * 1.0 - 35 * 20.0 - 50.0) / 96
     )
     assert updated["retail_ls_last"] == pytest.approx(1.40)
+
+    # Verify shared reference_high matches cycle_watch's minute high and ignores
+    # any open cycle with trigger_at > now.
+    from backend.opportunities import reference_high as rh
+
+    t_check = base + HOUR + 36 * MINUTE
+    await db.execute(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('FUTURE-USDT-SWAP','up','fast','open',$1,100,$2,$2,150,100,
+                   ARRAY['detector'])""",
+        base,
+        t_check + HOUR,
+    )
+    await _insert_hourly(
+        db,
+        "FUTURE-USDT-SWAP",
+        [_hbar(base, 0, 150, 145, funding_avg=-0.0020, funding_minutes=60)],
+    )
+    await cw.run(db, t_check + MINUTE, state=state)
+    refs = await rh.read_open_cycle_highs(
+        db, t_check + MINUTE, ["LIVE-USDT-SWAP", "FUTURE-USDT-SWAP"]
+    )
+    assert refs["LIVE-USDT-SWAP"].high == pytest.approx(121.0)
+    assert refs["LIVE-USDT-SWAP"].high_at == base + HOUR + 35 * MINUTE
+    assert "FUTURE-USDT-SWAP" not in refs
+    assert (
+        await db.fetchval(
+            "SELECT count(*) FROM cycle_watch_squeeze WHERE symbol='FUTURE-USDT-SWAP'"
+        )
+        == 0
+    )

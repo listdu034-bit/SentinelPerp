@@ -171,11 +171,13 @@ async def test_backfill_skips_prelisting_windows_but_reports_missing_candles(
 
 
 async def test_live_history_cache_per_hour():
+    from backend.opportunities import reference_high as rh
     from backend.opportunities import top_warning_live as live
 
     live.reset_history_cache()
     history_calls = 0
     minute_calls = 0
+    cycle_calls = 0
 
     class FakeDB:
         async def execute(self, sql, *args):
@@ -185,7 +187,7 @@ async def test_live_history_cache_per_hour():
             return None
 
         async def fetch(self, sql, *args):
-            nonlocal history_calls, minute_calls
+            nonlocal history_calls, minute_calls, cycle_calls
             if sql == live.HISTORY_SQL:
                 history_calls += 1
                 return [
@@ -213,6 +215,9 @@ async def test_live_history_cache_per_hour():
                         "tp": 0.7,
                     }
                 ]
+            if sql == rh.OPEN_CYCLE_HIGHS_SQL:
+                cycle_calls += 1
+                return []
             raise AssertionError(f"Unexpected SQL: {sql}")
 
     db = FakeDB()
@@ -224,8 +229,72 @@ async def test_live_history_cache_per_hour():
     await live.run(db, t2)
     assert history_calls == 1
     assert minute_calls == 2
+    # Open-cycle fetch stays outside _HISTORY_CACHE so :16 transitions propagate fast.
+    assert cycle_calls == 2
 
     await live.run(db, t3)
     assert history_calls == 2
     assert minute_calls == 3
+    assert cycle_calls == 3
     live.reset_history_cache()
+
+
+def test_reference_high_pure_meme_and_eden():
+    from backend.opportunities import reference_high as rh
+    from backend.opportunities.top_warning_live import evaluate
+
+    t0 = datetime(2026, 12, 14, 21, 0, tzinfo=timezone.utc)
+    # MEME: old 30d spike 0.0007247, new open cycle high 0.0004055, price 0.0003556
+    # (0.877 * cycle high) -> not past_top!
+    meme_cycle = rh.ReferenceHigh(
+        symbol="MEME-USDT-SWAP",
+        source="cycle",
+        start_at=t0,
+        high=0.0004055,
+        high_at=t0 + timedelta(hours=5),
+        cycle_id=1,
+    )
+    meme_ref = rh.resolve_reference_high(
+        "MEME-USDT-SWAP",
+        meme_cycle,
+        low30=0.0002696,
+        low30_at=t0 - timedelta(days=15),
+        high_30d=0.0007247,
+        high_30d_at=t0 - timedelta(days=12),
+        price=0.0003556,
+    )
+    assert meme_ref is not None
+    assert meme_ref.source == "cycle"
+    assert meme_ref.high == pytest.approx(0.0004055)
+    assert evaluate(0.0003556, 1.64, 0.8, 0.0002696, 0.5, 1.2, meme_ref.high) == "none"
+    # If MEME pumps >= 2x low30 inside the new cycle and stays near cycle high -> pump.
+    meme_pumped = rh.ReferenceHigh(
+        symbol="MEME-USDT-SWAP",
+        source="cycle",
+        start_at=t0,
+        high=0.00060,
+        high_at=t0 + timedelta(hours=6),
+        cycle_id=1,
+    )
+    state = evaluate(0.00056, None, None, 0.0002696, 0.5, 1.2, meme_pumped.high)
+    assert state == "pump"
+    # EDEN: cycle high equals 30d high (0.2067), price 0.0824 -> past_top.
+    eden_cycle = rh.ReferenceHigh(
+        symbol="EDEN-USDT-SWAP",
+        source="cycle",
+        start_at=t0,
+        high=0.2067,
+        high_at=t0 + timedelta(hours=2),
+        cycle_id=2,
+    )
+    eden_ref = rh.resolve_reference_high(
+        "EDEN-USDT-SWAP",
+        eden_cycle,
+        low30=0.0353,
+        low30_at=t0 - timedelta(days=2),
+        high_30d=0.2067,
+        high_30d_at=t0 + timedelta(hours=2),
+        price=0.0824,
+    )
+    assert eden_ref is not None and eden_ref.source == "cycle"
+    assert evaluate(0.0824, 1.08, 0.86, 0.0353, 0.23, 1.55, eden_ref.high) == "past_top"
