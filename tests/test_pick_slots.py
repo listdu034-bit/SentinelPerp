@@ -1011,3 +1011,129 @@ async def test_r1_deduped_coin_still_enters_slots_and_stale_r1_ignored():
         slots.extract_fresh_r1_longs(loaded, T0 + timedelta(minutes=20, seconds=1))
         == []
     )
+
+
+@pytest.mark.asyncio
+async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_detail(
+    caplog,
+):
+    # All live DISTINCT ON queries must exclude partial NULL / non-finite price_close.
+    for sql in (
+        slots.MINUTE_LIVE_SQL,
+        exit_signals.LIVE_MINUTE_AVOID_SQL,
+        picks.MINUTE_STATS_SQL,
+    ):
+        assert "price_close > 0 AND price_close < 'Infinity'" in sql
+
+    now = T0
+    # Simulate market_features_1m where newest minute (now - 1m) has price_close=None
+    # (partial write), while previous minute (now - 2m) has a valid price_close=2.0.
+    raw_minutes = [
+        {"symbol": "EDGE-USDT-SWAP", "time": now - timedelta(minutes=1), "price": None},
+        {
+            "symbol": "EDGE-USDT-SWAP",
+            "time": now - timedelta(minutes=2),
+            "price": 2.0,
+            "funding": 0.0001,
+            "ls": 1.0,
+            "tp": 1.0,
+            "oi": 50000.0,
+        },
+        {
+            "symbol": "CFX-USDT-SWAP",
+            "time": now - timedelta(minutes=1),
+            "price": 0.25,
+            "funding": 0.0001,
+            "ls": 1.0,
+            "tp": 1.0,
+            "oi": 50000.0,
+        },
+    ]
+
+    closed_updates: list[tuple] = []
+
+    class FakeDB:
+        async def execute(self, sql, *args):
+            if "SET exited_at = $2" in sql:
+                closed_updates.append(args)
+
+        async def fetchval(self, sql, *args):
+            return 0
+
+        async def fetchrow(self, sql, *args):
+            return None
+
+        async def fetch(self, sql, *args):
+            if "FROM market_features_1m" in sql:
+                # Honor the SQL filter price_close > 0 AND price_close < 'Infinity'.
+                assert "price_close > 0 AND price_close < 'Infinity'" in sql
+                valid = [
+                    r for r in raw_minutes if r["price"] is not None and r["price"] > 0
+                ]
+                latest: dict[str, dict] = {}
+                for row in sorted(valid, key=lambda r: r["time"], reverse=True):
+                    latest.setdefault(row["symbol"], row)
+                return list(latest.values())
+            if "FROM feature_hourly" in sql:
+                # EDGE has >= $1M vol (stays); CFX drops below $1M (banned low_volume).
+                return [
+                    {"symbol": "EDGE-USDT-SWAP", "vol_24h": 5_000_000.0},
+                    {"symbol": "CFX-USDT-SWAP", "vol_24h": 200_000.0},
+                ]
+            if "FROM pick_slot_events" in sql and "exited_at IS NULL" in sql:
+                return [
+                    {
+                        "id": 101,
+                        "symbol": "EDGE-USDT-SWAP",
+                        "direction": "long",
+                        "slot_index": 1,
+                        "entered_at": now - timedelta(minutes=1),
+                        "enter_reason": "r1_long",
+                        "rule_tier": 2,
+                        "rule_sources": '["r1_long"]',
+                        "rule_tags": '["上涨模型第1名"]',
+                        "strength": 0.9,
+                        "snapshot": "{}",
+                        "price_at_enter": 2.0,
+                    },
+                    {
+                        "id": 102,
+                        "symbol": "CFX-USDT-SWAP",
+                        "direction": "long",
+                        "slot_index": 2,
+                        "entered_at": now - timedelta(minutes=1),
+                        "enter_reason": "r1_long",
+                        "rule_tier": 2,
+                        "rule_sources": '["r1_long"]',
+                        "rule_tags": '["上涨模型第2名"]',
+                        "strength": 0.85,
+                        "snapshot": "{}",
+                        "price_at_enter": 0.25,
+                    },
+                ]
+            return []
+
+    r1_payload = {
+        "run_id": 9,
+        "run_at": (now - timedelta(minutes=2)).isoformat(),
+        "candidates": [
+            {"symbol": "EDGE-USDT-SWAP", "direction": "long", "rank": 1, "score": 0.9},
+            {"symbol": "CFX-USDT-SWAP", "direction": "long", "rank": 2, "score": 0.85},
+        ],
+    }
+    with caplog.at_level("INFO", logger=slots.log.name):
+        res = await slots.run_slots_db_tick(
+            FakeDB(), now, state={}, r1_eligible_payload=r1_payload
+        )
+
+    # EDGE uses previous valid minute (now - 2m) and stays in slot #1 (not stale!).
+    assert [s.symbol for s in res["slots"]] == ["EDGE-USDT-SWAP"]
+    # CFX is evicted with exit_reason='banned' and concrete exit_detail='low_volume'.
+    assert len(closed_updates) == 1
+    ev_id, _exited_at, reason, detail_json = closed_updates[0]
+    assert ev_id == 102 and reason == "banned"
+    assert json.loads(detail_json) == {"exit_detail": "low_volume"}
+    assert any(
+        "CFX-USDT-SWAP" in rec.message and "low_volume" in rec.message
+        for rec in caplog.records
+    )
