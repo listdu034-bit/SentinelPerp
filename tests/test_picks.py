@@ -266,185 +266,71 @@ def test_r1_bans_freshness_dedupe_caps_and_zombies():
     assert "非拥挤" in shorts[0].rule_reasons
 
 
-def test_hypothesis_selection_boundaries_snapshots_dedupe_and_caps():
+def test_s1_s3_hypothesis_selection_r1_ban_dedupe_and_cap():
     now = T0
     fresh_t = now - timedelta(minutes=2)
     stale_t = now - timedelta(minutes=6)
     start_t = now - timedelta(days=2)
     high_t = now - pk.HOUR
 
-    # 6 qualifying h1 symbols (H1_1..H1_6) to test cap=5, plus edge-case symbols.
-    open_cycles = {
-        "BTC-USDT-SWAP": ReferenceHigh(
-            "BTC-USDT-SWAP", "cycle", start_t, 100000.0, high_t, cycle_id=1
-        ),
-        "STALE-USDT-SWAP": ReferenceHigh(
-            "STALE-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=2
-        ),
-        "LOW30-USDT-SWAP": ReferenceHigh(
-            "LOW30-USDT-SWAP", "low30", start_t, 10.0, high_t, cycle_id=None
-        ),
-        "BELOW70-USDT-SWAP": ReferenceHigh(
-            "BELOW70-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=3
-        ),
-        "AT70-USDT-SWAP": ReferenceHigh(
-            "AT70-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=4
-        ),
-        "MIN29-USDT-SWAP": ReferenceHigh(
-            "MIN29-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=5
-        ),
-        "EDGE5-USDT-SWAP": ReferenceHigh(
-            "EDGE5-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=6
-        ),
-        "DUPH1-USDT-SWAP": ReferenceHigh(
-            "DUPH1-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=7
-        ),
-        "H1A-USDT-SWAP": ReferenceHigh(
-            "H1A-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=11
-        ),
-        "H1B-USDT-SWAP": ReferenceHigh(
-            "H1B-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=12
-        ),
-        "H1C-USDT-SWAP": ReferenceHigh(
-            "H1C-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=13
-        ),
-        "H1D-USDT-SWAP": ReferenceHigh(
-            "H1D-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=14
-        ),
-        "H1E-USDT-SWAP": ReferenceHigh(
-            "H1E-USDT-SWAP", "cycle", start_t, 10.0, high_t, cycle_id=15
-        ),
-    }
-    minute_stats = {
-        sym: _minute_stat(fresh_t, price=9.0, funding=-0.0008, ls=1.0)
-        for sym in open_cycles
-    }
-    minute_stats["STALE-USDT-SWAP"] = _minute_stat(stale_t, price=9.0)
-    # 0.70 boundary: 6.99 fails, 7.00 passes.
-    minute_stats["BELOW70-USDT-SWAP"] = _minute_stat(fresh_t, price=6.99)
-    minute_stats["AT70-USDT-SWAP"] = _minute_stat(
-        fresh_t, price=7.0, funding=-0.0015, ls=1.45
-    )
-    # No r1 bans on hypotheses: H1A is lit, AT70 is past_top + hint_avoid.
-    warnings = {
-        "H1A-USDT-SWAP": _warn("lit", fresh_t),
-        "AT70-USDT-SWAP": _warn("past_top", fresh_t),
-    }
-    funding_60m = {
-        "BTC-USDT-SWAP": {"funding_60m_avg": -0.0050, "funding_60m_minutes": 60},
-        "STALE-USDT-SWAP": {"funding_60m_avg": -0.0050, "funding_60m_minutes": 60},
-        "LOW30-USDT-SWAP": {"funding_60m_avg": -0.0050, "funding_60m_minutes": 60},
-        "BELOW70-USDT-SWAP": {"funding_60m_avg": -0.0050, "funding_60m_minutes": 60},
-        # 29 valid minutes -> excluded; 30 valid minutes -> included.
-        "MIN29-USDT-SWAP": {"funding_60m_avg": -0.0050, "funding_60m_minutes": 29},
-        # Exactly -0.0005 -> excluded (strictly < -0.0005).
-        "EDGE5-USDT-SWAP": {"funding_60m_avg": -0.0005, "funding_60m_minutes": 60},
-        "DUPH1-USDT-SWAP": {"funding_60m_avg": -0.0050, "funding_60m_minutes": 60},
-        "AT70-USDT-SWAP": {"funding_60m_avg": -0.0020, "funding_60m_minutes": 30},
-        "H1A-USDT-SWAP": {"funding_60m_avg": -0.0016, "funding_60m_minutes": 45},
-        "H1B-USDT-SWAP": {"funding_60m_avg": -0.0012, "funding_60m_minutes": 50},
-        "H1C-USDT-SWAP": {"funding_60m_avg": -0.0009, "funding_60m_minutes": 55},
-        "H1D-USDT-SWAP": {"funding_60m_avg": -0.0007, "funding_60m_minutes": 60},
-        "H1E-USDT-SWAP": {"funding_60m_avg": -0.00051, "funding_60m_minutes": 60},
-    }
-    pump_squeeze_bps = {
-        "BTC-USDT-SWAP": -20.0,
-        "BELOW70-USDT-SWAP": -20.0,
-        "DUPH1-USDT-SWAP": -15.0,  # deduped in h1 only, STILL eligible for h2!
-        "H1A-USDT-SWAP": -8.2,
-        "AT70-USDT-SWAP": -30.0,
-    }
-    # r1 recent_picks must NOT block h1/h2; h1 recent_picks blocks only h1.
-    recent_picks = {
-        ("H1A-USDT-SWAP", "long", "r1"),
-        ("DUPH1-USDT-SWAP", "long", "h1-funding"),
-    }
-
-    got = pk.select_hypothesis_picks(
-        now=now,
-        minute_stats=minute_stats,
-        warnings=warnings,
-        open_cycle_highs=open_cycles,
-        funding_60m=funding_60m,
-        pump_squeeze_bps=pump_squeeze_bps,
-        recent_picks=recent_picks,
-    )
-    h1 = [p for p in got if p.rules_version == pk.TRACK_H1_FUNDING]
-    h2 = [p for p in got if p.rules_version == pk.TRACK_H2_SQUEEZE]
-
-    # h1-funding stopped 2026-12-16 (decision 20): never generates new picks.
-    assert h1 == []
-
-    # h2-squeeze: ordered by most negative pump_funding_bps; DUPH1 allowed in h2.
-    assert [p.symbol for p in h2] == [
-        "AT70-USDT-SWAP",
-        "DUPH1-USDT-SWAP",
-        "H1A-USDT-SWAP",
-    ]
-    assert [p.rank for p in h2] == [1, 2, 3]
-    assert h2[0].snapshot["cycle_id"] == 4
-    assert h2[0].snapshot["is_past_top"] is True
-    assert h2[0].snapshot["hint_avoid"] is True
-    assert h2[2].rule_reasons == ["逼空中", "拉升期资金费 −8 bps"]
-    assert h2[2].snapshot["cycle_id"] == 11
-    assert h2[2].snapshot["is_lit"] is True
-    assert h2[2].snapshot["pump_funding_bps"] == pytest.approx(-8.2)
-
-
-def test_h3_bico_boundaries_085_ls1_dedupe_and_cap():
-    now = T0
-    fresh_t = now - timedelta(minutes=2)
-    start_t = now - timedelta(days=2)
-    high_t = now - pk.HOUR
-
     syms = (
         "BTC-USDT-SWAP",
-        "BELOW85-USDT-SWAP",
-        "AT85-USDT-SWAP",
-        "LS10-USDT-SWAP",
-        "LSNONE-USDT-SWAP",
-        "MIN29-USDT-SWAP",
-        "DUPH3-USDT-SWAP",
-        "B1-USDT-SWAP",
-        "B2-USDT-SWAP",
-        "B3-USDT-SWAP",
-        "B4-USDT-SWAP",
-        "B5-USDT-SWAP",
+        "STALE-USDT-SWAP",
+        "DUPS1-USDT-SWAP",
+        "S1A-USDT-SWAP",
+        "S1B-USDT-SWAP",
+        "S1C-USDT-SWAP",
+        "S1D-USDT-SWAP",
+        "S1E-USDT-SWAP",
+        "S1F-USDT-SWAP",
+        "S2R-USDT-SWAP",
+        "S3A-USDT-SWAP",
+        "S3B-USDT-SWAP",
+        "NULLSQ-USDT-SWAP",
+        "FALLSQ-USDT-SWAP",
     )
     open_cycles = {
-        sym: ReferenceHigh(sym, "cycle", start_t, 10.0, high_t, cycle_id=100 + i)
+        sym: ReferenceHigh(sym, "cycle", start_t, 10.0, high_t, cycle_id=200 + i)
         for i, sym in enumerate(syms)
     }
     minute_stats = {
-        sym: _minute_stat(fresh_t, price=9.2, funding=-0.0010, ls=0.65) for sym in syms
+        sym: _minute_stat(fresh_t, price=9.2, funding=-0.0010, ls=0.8) for sym in syms
     }
-    # 0.85 boundary: 8.49 fails h3-bico, 8.50 passes h3-bico.
-    minute_stats["BELOW85-USDT-SWAP"] = _minute_stat(fresh_t, price=8.49, ls=0.65)
-    minute_stats["AT85-USDT-SWAP"] = _minute_stat(fresh_t, price=8.50, ls=0.99)
-    # LS < 1.0 boundary: 1.0 and None fail; 0.99 passes.
-    minute_stats["LS10-USDT-SWAP"] = _minute_stat(fresh_t, price=9.5, ls=1.0)
-    minute_stats["LSNONE-USDT-SWAP"] = _minute_stat(fresh_t, price=9.5, ls=None)
+    minute_stats["STALE-USDT-SWAP"] = _minute_stat(stale_t, price=9.2)
+    # No r1 bans on hypotheses: S1A is lit!
+    warnings = {"S1A-USDT-SWAP": _warn("lit", fresh_t)}
 
-    # No r1 bans: lit warning on AT85 must NOT block h3-bico.
-    warnings = {"AT85-USDT-SWAP": _warn("lit", fresh_t)}
-    funding_60m = {
-        "BTC-USDT-SWAP": {"funding_60m_avg": -0.0050, "funding_60m_minutes": 60},
-        "BELOW85-USDT-SWAP": {"funding_60m_avg": -0.0020, "funding_60m_minutes": 60},
-        "AT85-USDT-SWAP": {"funding_60m_avg": -0.0025, "funding_60m_minutes": 30},
-        "LS10-USDT-SWAP": {"funding_60m_avg": -0.0020, "funding_60m_minutes": 60},
-        "LSNONE-USDT-SWAP": {"funding_60m_avg": -0.0020, "funding_60m_minutes": 60},
-        "MIN29-USDT-SWAP": {"funding_60m_avg": -0.0020, "funding_60m_minutes": 29},
-        "DUPH3-USDT-SWAP": {"funding_60m_avg": -0.0030, "funding_60m_minutes": 60},
-        "B1-USDT-SWAP": {"funding_60m_avg": -0.0018, "funding_60m_minutes": 60},
-        "B2-USDT-SWAP": {"funding_60m_avg": -0.0014, "funding_60m_minutes": 60},
-        "B3-USDT-SWAP": {"funding_60m_avg": -0.0010, "funding_60m_minutes": 60},
-        "B4-USDT-SWAP": {"funding_60m_avg": -0.0008, "funding_60m_minutes": 60},
-        "B5-USDT-SWAP": {"funding_60m_avg": -0.0006, "funding_60m_minutes": 60},
-    }
+    def sq(sym, cid, kind, stype, bps, oi=60.0, ls_min=0.75):
+        return {
+            "symbol": sym,
+            "cycle_id": cid,
+            "kind": kind,
+            "squeeze_type": stype,
+            "funding_bps_last": bps,
+            "metrics": {"oi_chg_pct": oi, "ls_min": ls_min, "hours_up": 12.0},
+        }
+
+    active_rows = [
+        sq("BTC-USDT-SWAP", 200, "pump", "s1_slow", -50.0),
+        sq("STALE-USDT-SWAP", 201, "pump", "s1_slow", -45.0),
+        sq("DUPS1-USDT-SWAP", 202, "pump", "s1_slow", -40.0),
+        sq("S1A-USDT-SWAP", 203, "pump", "s1_slow", -35.0, oi=120.0, ls_min=0.72),
+        sq("S1B-USDT-SWAP", 204, "pump", "s1_slow", -28.0),
+        sq("S1C-USDT-SWAP", 205, "pump", "s1_slow", -22.0),
+        sq("S1D-USDT-SWAP", 206, "pump", "s1_slow", -18.0),
+        sq("S1E-USDT-SWAP", 207, "pump", "s1_slow", -12.0),
+        sq("S1F-USDT-SWAP", 208, "pump", "s1_slow", -6.0),
+        # S2 rocket, NULL defensive pump, and fall produce NO pick track!
+        sq("S2R-USDT-SWAP", 209, "pump", "s2_rocket", -25.0),
+        sq("NULLSQ-USDT-SWAP", 212, "pump", None, -25.0),
+        sq("FALLSQ-USDT-SWAP", 213, "fall", None, -25.0),
+        # S3 control group:
+        sq("S3A-USDT-SWAP", 210, "pump", "s3_retail_long", -20.0, ls_min=1.35),
+        sq("S3B-USDT-SWAP", 211, "pump", "s3_retail_long", -9.0, ls_min=1.15),
+    ]
     recent_picks = {
-        ("DUPH3-USDT-SWAP", "long", pk.TRACK_H3_BICO),
-        ("B1-USDT-SWAP", "long", pk.RULES_VERSION),
-        ("B1-USDT-SWAP", "long", pk.TRACK_H1_FUNDING),
+        ("DUPS1-USDT-SWAP", "long", pk.TRACK_S1_SLOW),
+        ("S1A-USDT-SWAP", "long", pk.RULES_VERSION),
     }
 
     got = pk.select_hypothesis_picks(
@@ -452,34 +338,66 @@ def test_h3_bico_boundaries_085_ls1_dedupe_and_cap():
         minute_stats=minute_stats,
         warnings=warnings,
         open_cycle_highs=open_cycles,
-        funding_60m=funding_60m,
-        pump_squeeze_bps={},
+        active_squeeze_rows=active_rows,
         recent_picks=recent_picks,
     )
-    h1_syms = {p.symbol for p in got if p.rules_version == pk.TRACK_H1_FUNDING}
-    h3 = [p for p in got if p.rules_version == pk.TRACK_H3_BICO]
+    s1 = [p for p in got if p.rules_version == pk.TRACK_S1_SLOW]
+    s3 = [p for p in got if p.rules_version == pk.TRACK_S3_RETAIL_LONG]
+    assert len(got) == len(s1) + len(s3)
 
-    # h1-funding stopped; B5 dropped by h3 cap=5.
-    assert h1_syms == set()
-    assert [p.symbol for p in h3] == [
-        "AT85-USDT-SWAP",
-        "B1-USDT-SWAP",
-        "B2-USDT-SWAP",
-        "B3-USDT-SWAP",
-        "B4-USDT-SWAP",
+    # Top 5 most negative funding; S1F dropped by cap=5; BTC/STALE/DUPS1 excluded.
+    assert [p.symbol for p in s1] == [
+        "S1A-USDT-SWAP",
+        "S1B-USDT-SWAP",
+        "S1C-USDT-SWAP",
+        "S1D-USDT-SWAP",
+        "S1E-USDT-SWAP",
     ]
-    assert [p.rank for p in h3] == [1, 2, 3, 4, 5]
-    assert all(p.direction == "long" for p in h3)
-    assert h3[0].rule_reasons == [
-        "BICO逼空型",
-        "近高点",
-        "资金费 −0.25%",
-        "散户多空比 0.99",
+    assert [p.rank for p in s1] == [1, 2, 3, 4, 5]
+    assert s1[0].rule_reasons == [
+        "慢逼空(BICO型)",
+        "拉升期资金费 −35 bps",
+        "持仓 +120%",
+        "散户最低 0.72",
     ]
-    assert h3[0].snapshot["cycle_id"] == 102
-    assert h3[0].snapshot["is_lit"] is True
-    assert h3[0].snapshot["funding_60m_avg"] == pytest.approx(-0.0025)
-    assert h3[0].snapshot["ls"] == pytest.approx(0.99)
+    assert s1[0].snapshot["cycle_id"] == 203
+    assert s1[0].snapshot["squeeze_type"] == "s1_slow"
+    assert s1[0].snapshot["is_lit"] is True
+    assert s1[0].snapshot["metrics"]["oi_chg_pct"] == pytest.approx(120.0)
+
+    assert [p.symbol for p in s3] == ["S3A-USDT-SWAP", "S3B-USDT-SWAP"]
+    assert s3[0].rule_reasons == [
+        "负费率对照",
+        "拉升期资金费 −20 bps",
+        "散户最低 1.35",
+    ]
+    assert s3[0].snapshot["squeeze_type"] == "s3_retail_long"
+
+    # r1 short ban covers ANY active squeeze row (pump of any type or fall).
+    r1_picks = pk.select_r1_picks(
+        now=now,
+        up_hour=None,
+        up_rows=[],
+        minute_stats={
+            s: _minute_stat(fresh_t, price=5.0, funding=0.0002, ls=1.0)
+            for s in ("S1A-USDT-SWAP", "S2R-USDT-SWAP", "S3A-USDT-SWAP", "OK-USDT-SWAP")
+        },
+        warnings={
+            s: _warn("past_top", fresh_t)
+            for s in ("S1A-USDT-SWAP", "S2R-USDT-SWAP", "S3A-USDT-SWAP", "OK-USDT-SWAP")
+        },
+        squeeze_by_sym={
+            "S1A-USDT-SWAP": "pump",
+            "S2R-USDT-SWAP": "pump",
+            "S3A-USDT-SWAP": "pump",
+        },
+        ref_highs={
+            s: ReferenceHigh(s, "cycle", start_t, 10.0, high_t)
+            for s in ("S1A-USDT-SWAP", "S2R-USDT-SWAP", "S3A-USDT-SWAP", "OK-USDT-SWAP")
+        },
+        recent_picks=set(),
+    )
+    assert [p.symbol for p in r1_picks] == ["OK-USDT-SWAP"]
 
 
 def test_outcome_math_signs_both_censored_and_horizons():
@@ -714,11 +632,20 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
         assert body["hypothesis_count"] == 3
         assert [t["rules_version"] for t in body["tracks"]] == [
             "r1",
+            "s1-slow",
+            "s3-retail-long",
             "h2-squeeze",
             "h3-bico",
             "h1-funding",
         ]
-        assert [t["active"] for t in body["tracks"]] == [True, True, True, False]
+        assert [t["active"] for t in body["tracks"]] == [
+            True,
+            True,
+            True,
+            False,
+            False,
+            False,
+        ]
         assert body["tracks"][-1]["label"] == "假设 · 负资金费（已停用）"
         assert set(body["picks"][0]) == {
             "id",
@@ -744,20 +671,20 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
             "censored",
         }
         assert client.get("/api/picks/current").json() == body
-        r_h1 = client.get("/api/picks/current", params={"track": "h1-funding"})
-        assert r_h1.status_code == 200
+        r_s1 = client.get("/api/picks/current", params={"track": "s1-slow"})
+        assert r_s1.status_code == 200
+        r_s3 = client.get("/api/picks/current", params={"track": "s3-retail-long"})
+        assert r_s3.status_code == 200
         r_h2 = client.get("/api/picks/current", params={"track": "h2-squeeze"})
         assert r_h2.status_code == 200
-        r_h3 = client.get("/api/picks/current", params={"track": "h3-bico"})
-        assert r_h3.status_code == 200
         assert cache.ttls == {
-            "api:picks:current:v3:r1": 30,
-            "api:picks:current:v3:h1-funding": 30,
-            "api:picks:current:v3:h2-squeeze": 30,
-            "api:picks:current:v3:h3-bico": 30,
+            "api:picks:current:v4:r1": 30,
+            "api:picks:current:v4:s1-slow": 30,
+            "api:picks:current:v4:s3-retail-long": 30,
+            "api:picks:current:v4:h2-squeeze": 30,
         }
 
-        for bad_track in ("all", "h4", "r2", ""):
+        for bad_track in ("all", "s2-rocket", "h4", "r2", ""):
             res_cur = client.get("/api/picks/current", params={"track": bad_track})
             assert res_cur.status_code == 422
             res_hist = client.get("/api/picks/history", params={"track": bad_track})
@@ -771,7 +698,7 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
             assert hist.status_code == 200
             hbody = hist.json()
             assert hbody["days"] == ok_days
-            assert len(hbody["tracks"]) == 4
+            assert len(hbody["tracks"]) == 6
             assert set(hbody["summary"]) == {"all", "long", "short"}
             assert set(hbody["summary"]["all"]) == {
                 "n",
@@ -786,11 +713,11 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
                 "censored",
             }
         h_hyp = client.get(
-            "/api/picks/history", params={"days": 14, "track": "h3-bico"}
+            "/api/picks/history", params={"days": 14, "track": "s1-slow"}
         )
         assert h_hyp.status_code == 200
-        assert h_hyp.json()["picks"][0]["rules_version"] == "h3-bico"
-        assert ("history", "h3-bico") in seen_tracks
+        assert h_hyp.json()["picks"][0]["rules_version"] == "s1-slow"
+        assert ("history", "s1-slow") in seen_tracks
 
 
 @pytest.mark.skipif(
@@ -915,11 +842,16 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         await conn.execute(
             """
             INSERT INTO cycle_watch_squeeze
-              (cycle_id, kind, symbol, on_at, off_at, funding_bps_on,
-               funding_bps_last, updated_at)
+              (cycle_id, kind, squeeze_type, metrics, symbol, on_at, off_at,
+               funding_bps_on, funding_bps_last, updated_at)
             VALUES
-              (999, 'fall', 'SQ1-USDT-SWAP', $1, NULL, -12.0, -12.0, $1),
-              (998, 'pump', 'LONG1-USDT-SWAP', $1, NULL, -14.0, -14.0, $1)
+              (999, 'fall', NULL, NULL, 'SQ1-USDT-SWAP', $1, NULL, -12.0, -12.0, $1),
+              (998, 'pump', 's1_slow',
+               '{"oi_chg_pct": 88.0, "ls_min": 0.78}'::jsonb,
+               'LONG1-USDT-SWAP', $1, NULL, -14.0, -14.0, $1),
+              (997, 'pump', 's3_retail_long',
+               '{"oi_chg_pct": 20.0, "ls_min": 1.25}'::jsonb,
+               'H1SHORT29-USDT-SWAP', $1, NULL, -11.0, -11.0, $1)
             """,
             fresh_min,
         )
@@ -992,15 +924,15 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         all_rows = await conn.fetch(
             "SELECT symbol, direction, rules_version, ai_status FROM coin_picks"
         )
-        # h1-funding stopped: NO new h1-funding row generated; h2 and h3 stay active.
+        # Only r1 + active s1-slow / s3-retail-long generated (h1/h2/h3 retired).
         assert {
             (r["symbol"], r["direction"], r["rules_version"], r["ai_status"])
             for r in all_rows
         } == {
             ("LONG1-USDT-SWAP", "long", "r1", "pending"),
             ("SHORT1-USDT-SWAP", "short", "r1", "pending"),
-            ("LONG1-USDT-SWAP", "long", "h2-squeeze", "skipped"),
-            ("LONG1-USDT-SWAP", "long", "h3-bico", "skipped"),
+            ("LONG1-USDT-SWAP", "long", "s1-slow", "skipped"),
+            ("H1SHORT29-USDT-SWAP", "long", "s3-retail-long", "skipped"),
         }
         # Dedupe: running 15 minutes later creates 0 new picks across all tracks.
         async with conn.transaction():
@@ -1008,18 +940,18 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         assert again == []
         assert await conn.fetchval("SELECT count(*) FROM coin_picks") == 4
 
-        # Seed a pre-existing h1-funding pick (before stop): must keep getting
-        # outcome fills, stay readable, and be excluded from hypothesis_count.
+        # Seed a pre-existing retired h2-squeeze pick: must keep getting outcome
+        # fills, stay readable, and be excluded from hypothesis_count.
         await conn.execute(
             pk.INSERT_PICK_SQL,
             run_row["id"],
             run_at,
             "LONG1-USDT-SWAP",
             "long",
-            pk.TRACK_H1_FUNDING,
+            pk.TRACK_H2_SQUEEZE,
             1,
-            0.0008,
-            '["资金费 −0.08%", "周期内未过顶"]',
+            14.0,
+            '["逼空中"]',
             "{}",
             10.0,
             entry_bar,
@@ -1058,12 +990,12 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         cur_24h = await pk.read_current_picks(conn, run_at + timedelta(hours=1))
         assert cur_24h.last_run_status == "ok"
         assert len(cur_24h.picks) == 2
-        # Excludes stopped h1-funding row; counts only active h2-squeeze + h3-bico.
+        # Excludes retired h2-squeeze row; counts only active s1-slow + s3-retail-long.
         assert cur_24h.hypothesis_count == 2
-        cur_h1 = await pk.read_current_picks(
-            conn, run_at + timedelta(hours=1), pk.TRACK_H1_FUNDING
+        cur_s1 = await pk.read_current_picks(
+            conn, run_at + timedelta(hours=1), pk.TRACK_S1_SLOW
         )
-        assert [p.symbol for p in cur_h1.picks] == ["LONG1-USDT-SWAP"]
+        assert [p.symbol for p in cur_s1.picks] == ["LONG1-USDT-SWAP"]
 
         class FakeRedis:
             def __init__(self):
@@ -1087,21 +1019,21 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
             hist = await client.get("/api/picks/history", params={"days": 7})
             assert hist.status_code == 200
             hbody = hist.json()
-            hist_h1 = await client.get(
-                "/api/picks/history", params={"days": 7, "track": "h1-funding"}
+            hist_s1 = await client.get(
+                "/api/picks/history", params={"days": 7, "track": "s1-slow"}
             )
-            assert hist_h1.status_code == 200
-            h1_body = hist_h1.json()
+            assert hist_s1.status_code == 200
+            s1_body = hist_s1.json()
+            hist_s3 = await client.get(
+                "/api/picks/history", params={"days": 7, "track": "s3-retail-long"}
+            )
+            assert hist_s3.status_code == 200
+            s3_body = hist_s3.json()
             hist_h2 = await client.get(
                 "/api/picks/history", params={"days": 7, "track": "h2-squeeze"}
             )
             assert hist_h2.status_code == 200
             h2_body = hist_h2.json()
-            hist_h3 = await client.get(
-                "/api/picks/history", params={"days": 7, "track": "h3-bico"}
-            )
-            assert hist_h3.status_code == 200
-            h3_body = hist_h3.json()
             bad_track = await client.get(
                 "/api/picks/history", params={"days": 7, "track": "all"}
             )
@@ -1119,24 +1051,23 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         assert by_sym["SHORT1-USDT-SWAP"]["alt_ret_24h"] == pytest.approx(-raw_alt)
         assert by_sym["SHORT1-USDT-SWAP"]["excess_24h"] == pytest.approx(0.10 + raw_alt)
         assert by_sym["SHORT1-USDT-SWAP"]["first_touch"] == "tp10"
-        # Track isolation: r1 summary has n=2, never mixed with h1/h2/h3.
+        # Track isolation: r1 summary has n=2, never mixed with hypotheses.
         assert hbody["summary"]["all"]["n"] == 2
         assert hbody["summary"]["all"]["n_24h"] == 2
         assert hbody["summary"]["all"]["hit_rate_24h"] == pytest.approx(1.0)
         assert hbody["summary"]["all"]["tp10"] == 2
-        # Hypothesis tracks have outcomes graded and isolated summaries.
-        assert h1_body["summary"]["all"]["n"] == 1
-        assert h1_body["summary"]["short"]["n"] == 0
-        assert h1_body["picks"][0]["ai_status"] == "skipped"
-        assert h1_body["picks"][0]["ret_24h"] == pytest.approx(0.12)
-        assert h1_body["picks"][0]["first_touch"] == "tp10"
+        # Active & retired hypothesis tracks have outcomes graded and isolated summaries
+        assert s1_body["summary"]["all"]["n"] == 1
+        assert s1_body["summary"]["short"]["n"] == 0
+        assert s1_body["picks"][0]["ai_status"] == "skipped"
+        assert s1_body["picks"][0]["ret_24h"] == pytest.approx(0.12)
+        assert s1_body["picks"][0]["first_touch"] == "tp10"
+        assert "慢逼空(BICO型)" in s1_body["picks"][0]["rule_reasons"]
+        assert s3_body["summary"]["all"]["n"] == 1
+        assert s3_body["picks"][0]["ai_status"] == "skipped"
+        assert "负费率对照" in s3_body["picks"][0]["rule_reasons"]
         assert h2_body["summary"]["all"]["n"] == 1
-        assert h2_body["picks"][0]["ai_status"] == "skipped"
         assert h2_body["picks"][0]["ret_24h"] == pytest.approx(0.12)
-        assert h3_body["summary"]["all"]["n"] == 1
-        assert h3_body["picks"][0]["ai_status"] == "skipped"
-        assert h3_body["picks"][0]["ret_24h"] == pytest.approx(0.12)
-        assert "BICO逼空型" in h3_body["picks"][0]["rule_reasons"]
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await conn.close()

@@ -249,6 +249,34 @@ const historyH3: PicksHistoryResponse = {
   ],
 };
 
+const historyS1: PicksHistoryResponse = {
+  ...historyH1,
+  picks: [
+    {
+      ...historyH1.picks[0],
+      id: 501,
+      symbol: 'SLOW-USDT-SWAP',
+      rules_version: 's1-slow',
+      score: 41.0,
+      rule_reasons: ['慢逼空(BICO型)', '拉升期资金费 −41 bps', '持仓 +104%'],
+    },
+  ],
+};
+
+const historyS3: PicksHistoryResponse = {
+  ...historyH1,
+  picks: [
+    {
+      ...historyH1.picks[0],
+      id: 601,
+      symbol: 'CTRL-USDT-SWAP',
+      rules_version: 's3-retail-long',
+      score: 28.0,
+      rule_reasons: ['负费率对照', '拉升期资金费 −28 bps', '散户最低 1.18'],
+    },
+  ],
+};
+
 let mock: MockAdapter;
 let isPhone = false;
 
@@ -266,6 +294,8 @@ beforeEach(() => {
   mock.onGet('/api/picks/history').reply(config => {
     const days = Number(config.params?.days ?? 14);
     const track = String(config.params?.track ?? 'r1');
+    if (track === 's1-slow') return [200, { ...historyS1, days }];
+    if (track === 's3-retail-long') return [200, { ...historyS3, days }];
     if (track === 'h1-funding') return [200, { ...historyH1, days }];
     if (track === 'h2-squeeze') return [200, { ...historyH2, days }];
     if (track === 'h3-bico') return [200, { ...historyH3, days }];
@@ -395,16 +425,35 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
   const trackRadios = within(trackGroup).getAllByRole('radio');
   expect(trackRadios.map(el => el.textContent)).toEqual([
     '正式规则 r1',
-    '假设 · 逼空',
-    '假设 · BICO逼空型',
+    '假设 · 慢逼空(BICO型)',
+    '假设 · 负费率对照（非散户逼空）',
+    '假设 · 逼空 · 已停用（并入 S1/S3）',
+    '假设 · BICO逼空型 · 已停用（并入 S1/S3）',
     '假设 · 负资金费（已停用）',
   ]);
   expect(within(trackGroup).getByRole('radio', { name: '正式规则 r1', checked: true })).toBeTruthy();
   expect(screen.queryByText(/假设 · 只记录，不参与选币和下单/)).toBeNull();
   await screen.findByText('STRK');
 
-  // Active hypothesis track shows generic hypothesis note and muted 假设 chip.
-  fireEvent.click(within(trackGroup).getByRole('radio', { name: '假设 · 逼空' }));
+  // Active s1-slow track shows generic hypothesis note and muted 假设 chip.
+  fireEvent.click(within(trackGroup).getByRole('radio', { name: '假设 · 慢逼空(BICO型)' }));
+  await waitFor(() => {
+    expect(
+      mock.history.get.some(
+        req => req.url === '/api/picks/history' && req.params?.track === 's1-slow',
+      ),
+    ).toBe(true);
+  });
+  expect(
+    await screen.findByText('假设 · 只记录，不参与选币和下单（研究17/22，复查 ~2027-01-15）'),
+  ).toBeTruthy();
+  const table = await screen.findByRole('table', { name: '选币历史记录' });
+  expect(within(table).getByText('SLOW')).toBeTruthy();
+  expect(within(table).getByText('假设')).toBeTruthy();
+  expect(within(table).getByText('慢逼空(BICO型)')).toBeTruthy();
+
+  // Stopped h2-squeeze track stays readable with merged stopped note.
+  fireEvent.click(within(trackGroup).getByRole('radio', { name: '假设 · 逼空 · 已停用（并入 S1/S3）' }));
   await waitFor(() => {
     expect(
       mock.history.get.some(
@@ -413,37 +462,23 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
     ).toBe(true);
   });
   expect(
-    await screen.findByText('假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）'),
+    await screen.findByText('已停用（并入 S1/S3），12-16 停用；保留已有记录供对比'),
   ).toBeTruthy();
-  const table = await screen.findByRole('table', { name: '选币历史记录' });
-  expect(within(table).getByText('SQUEEZE')).toBeTruthy();
-  expect(within(table).getByText('假设')).toBeTruthy();
-  expect(within(table).getByText('拉升期资金费 −41 bps')).toBeTruthy();
+  expect(await screen.findByText('SQUEEZE')).toBeTruthy();
 
-  // Stopped h1-funding track stays readable with the stopped note line.
+  // Stopped h1-funding track keeps its single-indicator stopped note.
   fireEvent.click(within(trackGroup).getByRole('radio', { name: '假设 · 负资金费（已停用）' }));
-  await waitFor(() => {
-    expect(
-      mock.history.get.some(
-        req => req.url === '/api/picks/history' && req.params?.track === 'h1-funding',
-      ),
-    ).toBe(true);
-  });
   expect(
     await screen.findByText('单指标假设，12-16 停用；保留已有记录供对比'),
   ).toBeTruthy();
-  expect(screen.queryByText('假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）')).toBeNull();
-  expect(await screen.findByText('MEME')).toBeTruthy();
-  expect(screen.getByText('资金费 −0.25%')).toBeTruthy();
 
-  // Direct deep-link ?track=h3-bico selects h3-bico immediately.
+  // Direct deep-link ?track=s3-retail-long selects s3 immediately.
   cleanup();
-  renderPicks('/picks?track=h3-bico');
-  const h3Group = screen.getByRole('radiogroup', { name: '规则轨道' });
-  expect(within(h3Group).getByRole('radio', { name: '假设 · BICO逼空型', checked: true })).toBeTruthy();
-  expect(await screen.findByText('BICO')).toBeTruthy();
-  expect(screen.getByText('BICO逼空型')).toBeTruthy();
-  expect(screen.getByText('散户多空比 0.68')).toBeTruthy();
+  renderPicks('/picks?track=s3-retail-long');
+  const s3Group = screen.getByRole('radiogroup', { name: '规则轨道' });
+  expect(within(s3Group).getByRole('radio', { name: '假设 · 负费率对照（非散户逼空）', checked: true })).toBeTruthy();
+  expect(await screen.findByText('CTRL')).toBeTruthy();
+  expect(screen.getByText('负费率对照')).toBeTruthy();
 
   // Unknown ?track= value falls back to r1.
   cleanup();

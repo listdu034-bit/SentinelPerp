@@ -42,8 +42,40 @@ const deskFixture: DeskData = {
       symbol: 'MEME-USDT-SWAP', live_phase: 'rally', color_band: 'squeeze', vol_x: 24.0, rank: null,
       price: 0.00037, change_24h: 0.188, cycle_rise: 0.188, drawdown_from_high: -0.04, oi_coins_multiple: 2.04,
       ls: 1.37, tp: 0.92, funding: -0.0025, oi: 1_500_000, oi_coins: 4_054_054_054,
-      squeeze_kind: 'pump', squeeze_funding_bps: -41, pump_funding_bps: -41, fall_funding_bps: null,
+      squeeze_kind: 'pump', squeeze_type: 's1_slow',
+      squeeze_metrics: {
+        hours_up: 14, rise_pct: 68, oi_chg_pct: 104, pump_funding_bps: -41,
+        ls_start: 1.15, ls_min: 0.78, ls_now: 0.85,
+        short_liq_usd: 185000, long_liq_usd: 42000, liq_dom: true,
+      },
+      squeeze_funding_bps: -41, pump_funding_bps: -41, fall_funding_bps: null,
       top_watch_at: '2026-12-15T02:01:00Z', is_lit: false, is_past_top: false, has_open_cycle: true,
+    },
+    {
+      symbol: 'ROCKET-USDT-SWAP', live_phase: 'rally', color_band: 'squeeze_rocket', vol_x: 19.0, rank: null,
+      price: 0.55, change_24h: 0.61, cycle_rise: 0.61, drawdown_from_high: -0.02, oi_coins_multiple: 1.04,
+      ls: 0.95, tp: 1.05, funding: 0.0001, oi: 1_100_000, oi_coins: 2_000_000,
+      squeeze_kind: 'pump', squeeze_type: 's2_rocket',
+      squeeze_metrics: {
+        hours_up: 3, rise_pct: 61, oi_chg_pct: 4, pump_funding_bps: 1.0,
+        ls_start: 1.3, ls_min: 0.92, ls_now: 0.95,
+        short_liq_usd: 95000, long_liq_usd: 12000, liq_dom: true,
+      },
+      squeeze_funding_bps: 1.0, pump_funding_bps: 1.0, fall_funding_bps: null,
+      top_watch_at: null, is_lit: false, is_past_top: false, has_open_cycle: true,
+    },
+    {
+      symbol: 'RETAIL-USDT-SWAP', live_phase: 'rally', color_band: 'squeeze_s3', vol_x: 11.0, rank: null,
+      price: 0.22, change_24h: 0.28, cycle_rise: 0.38, drawdown_from_high: -0.05, oi_coins_multiple: 1.4,
+      ls: 1.35, tp: 0.9, funding: -0.0018, oi: 800_000, oi_coins: 3_636_363,
+      squeeze_kind: 'pump', squeeze_type: 's3_retail_long',
+      squeeze_metrics: {
+        hours_up: 20, rise_pct: 38, oi_chg_pct: 40, pump_funding_bps: -18,
+        ls_start: 1.4, ls_min: 1.18, ls_now: 1.35,
+        short_liq_usd: 30000, long_liq_usd: 28000, liq_dom: true,
+      },
+      squeeze_funding_bps: -18, pump_funding_bps: -18, fall_funding_bps: null,
+      top_watch_at: null, is_lit: false, is_past_top: false, has_open_cycle: true,
     },
     {
       symbol: 'FALL-USDT-SWAP', live_phase: 'decline', color_band: 'squeeze_fall', vol_x: 9.0, rank: null,
@@ -292,11 +324,28 @@ it('selects coins from 信号流 (including extra_coins), 星图 keyboard, and �
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
-  // Click MEME in 信号流 -> shows squeeze warning chip
+  // Click MEME in 信号流 -> shows typed S1 chip + joint metrics tooltip
   const feed = screen.getByRole('region', { name: '信号流' });
   fireEvent.click(within(feed).getAllByRole('button', { name: /MEME/ })[0]);
   await within(selected).findByText('◆ 选中 · MEME');
-  expect(within(selected).getByText(/拉升期资金费平均 −0\.41%，空头拥挤，不要做空/)).toBeTruthy();
+  expect(within(selected).getByText('逼空·慢(BICO型)')).toBeTruthy();
+  expect(within(selected).getByText(/拉升期资金费平均 −0\.41%，散户偏空且持仓加仓，不要做空/)).toBeTruthy();
+  const s1Chip = selected.querySelector('.dn-squeeze-chip.is-s1');
+  expect(s1Chip?.getAttribute('title')).toContain('币持仓 +104%');
+
+  // Select ROCKET (S2 with positive funding) -> shows rocket chip, NEVER "空头拥挤"
+  const starmap0 = screen.getByRole('region', { name: '全市场星图' });
+  fireEvent.click(within(starmap0).getByRole('button', { name: /^ROCKET$/ }));
+  await within(selected).findByText('◆ 选中 · ROCKET');
+  expect(within(selected).getByText('逼空·火箭')).toBeTruthy();
+  expect(within(selected).getByText('爆空占优 · 涨 +61% · 用时 3h')).toBeTruthy();
+  expect(within(selected).queryByText(/空头拥挤/)).toBeNull();
+
+  // Select RETAIL (S3) -> shows muted 负费率·散户偏多 chip
+  fireEvent.click(within(starmap0).getByRole('button', { name: /^RETAIL$/ }));
+  await within(selected).findByText('◆ 选中 · RETAIL');
+  expect(within(selected).getByText('负费率·散户偏多')).toBeTruthy();
+  expect(selected.querySelector('.dn-squeeze-chip.is-s3')).not.toBeNull();
 
   // Click FALL in 信号流 -> shows fall squeeze chip, 距高点 −68%, and 红灯 已过顶
   fireEvent.click(within(feed).getByRole('button', { name: /FALL/ }));
@@ -385,7 +434,7 @@ it('renders the 选币 agent panel, selects coins on click, and shows empty stat
   const aiEl = within(picksPanel).getByText('量能放大且大户偏多，处于上涨模型前列。');
   expect(aiEl.getAttribute('title')).toBe('量能放大且大户偏多，处于上涨模型前列。');
   const hypLink = within(picksPanel).getByRole('link', { name: '另有假设记录 3 条 →' });
-  expect(hypLink.getAttribute('href')).toBe('/picks?track=h2-squeeze');
+  expect(hypLink.getAttribute('href')).toBe('/picks?track=s1-slow');
   const allLink = within(picksPanel).getByRole('link', { name: '全部记录 →' });
   expect(allLink.getAttribute('href')).toBe('/picks');
 

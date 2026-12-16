@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, buildTickerItems, compactCoins, evaluateHintAvoid, feedTime,
   formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
-  mergeLiveCoin, price, resolveCoin, signedPercent, starColorHex, starColorLabel,
-  starRingRadius, starTags, type DeskData, type FeedItem, type LiveCoinData, type StarCoin,
+  mergeLiveCoin, price, resolveCoin, signedPercent, squeezeChipMeta, starColorHex,
+  starColorLabel, starRingRadius, starTags,
+  type DeskData, type FeedItem, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
 
@@ -187,6 +188,33 @@ describe('desk neon data helpers', () => {
       squeeze_funding_bps: -25,
       top_watch_at: '2026-12-15T01:00:00Z',
     }))).toEqual(['红灯亮', '逼空中', '见顶观察']);
+    expect(starTags(makeCoin({
+      color_band: 'squeeze',
+      squeeze_kind: 'pump',
+      squeeze_type: 's1_slow',
+      top_watch_at: null,
+    }))).toEqual(['逼空·慢(BICO型)']);
+    expect(starTags(makeCoin({
+      color_band: 'squeeze_rocket',
+      squeeze_kind: 'pump',
+      squeeze_type: 's2_rocket',
+      top_watch_at: null,
+    }))).toEqual(['逼空·火箭']);
+    expect(starTags(makeCoin({
+      color_band: 'squeeze_s3',
+      squeeze_kind: 'pump',
+      squeeze_type: 's3_retail_long',
+      top_watch_at: null,
+    }))).toEqual(['负费率·散户偏多']);
+    const rocketChip = squeezeChipMeta('s2_rocket', 1.2, {
+      hours_up: 3, rise_pct: 52, oi_chg_pct: 2, ls_min: 0.9, ls_now: 0.95,
+      short_liq_usd: 80000, long_liq_usd: 10000,
+    });
+    expect(rocketChip.title).toBe('逼空·火箭');
+    expect(rocketChip.body).toBe('爆空占优 · 涨 +52% · 用时 3h');
+    expect(rocketChip.className).toContain('is-rocket');
+    expect(rocketChip.tooltip).toContain('用时 3h');
+    expect(rocketChip.tooltip).toContain('爆空 $80.0k / 爆多 $10.0k');
     expect(starTags(makeCoin({
       color_band: 'other',
       is_lit: false,
