@@ -236,6 +236,19 @@
   box-shadow: 0 0 10px rgba(255, 59, 107, .2);
   animation: dn-pulse 1.8s ease-in-out infinite;
 }
+.dn-squeeze-chip.is-rocket {
+  border-color: #FF4FD8;
+  color: #FF7BE3;
+  background: rgba(255, 79, 216, .11);
+  box-shadow: 0 0 10px rgba(255, 79, 216, .24);
+}
+.dn-squeeze-chip.is-s3 {
+  border-color: var(--dn-line);
+  color: var(--dn-secondary);
+  background: rgba(124, 147, 170, .09);
+  box-shadow: none;
+  animation: none;
+}
 .dn-squeeze-chip strong, .dn-fall-chip strong { font-family: var(--dn-mono); margin-right: 6px; }
 .dn-fall-chip {
   border: 1px solid rgba(255, 59, 107, .55);

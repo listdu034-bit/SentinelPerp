@@ -8,8 +8,8 @@ import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './De
 import {
   beijing, beijingClock, botChipState, bpsPercent, buildTickerItems, coin, feedKindMeta,
   feedTime, formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
-  mergeLiveCoin, multiple, number, price, resolveCoin, signedPercent, starColorHex, starRings,
-  starTags, utcClock,
+  mergeLiveCoin, multiple, number, price, resolveCoin, signedPercent, squeezeChipMeta,
+  starColorHex, starRings, starTags, utcClock,
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
   type PaperResults, type StarCoin,
 } from './deskData';
@@ -211,12 +211,19 @@ function SelectedPanel({
           {lsAge && <><span>·</span><span>多空比 {lsAge}（5m 更新）</span></>}
         </div>
       )}
-      {squeezeKind === 'pump' && selected.squeeze_funding_bps != null && (
-        <div className="dn-squeeze-chip">
-          <strong>逼空中 · 禁空</strong>
-          拉升期资金费平均 {bpsPercent(selected.squeeze_funding_bps)}，空头拥挤，不要做空
-        </div>
-      )}
+      {squeezeKind === 'pump' && (selected.squeeze_funding_bps != null || selected.squeeze_type != null) && (() => {
+        const chip = squeezeChipMeta(
+          selected.squeeze_type,
+          selected.squeeze_funding_bps,
+          selected.squeeze_metrics,
+        );
+        return (
+          <div className={chip.className} title={chip.tooltip || undefined}>
+            <strong>{chip.title}</strong>
+            {chip.body}
+          </div>
+        );
+      })()}
       {isAvoid && (
         <div className="dn-avoid-chip">
           <strong>已过顶 · 散户接盘 · 别碰</strong>
@@ -389,7 +396,9 @@ function StarMapPanel({
       </div>
       <div className="dn-legend">
         <span><span style={{ color: starColorHex.lit }}>●</span> 红灯亮</span>
-        <span><span style={{ color: starColorHex.squeeze }}>●</span> 逼空中</span>
+        <span><span style={{ color: starColorHex.squeeze }}>●</span> 逼空·慢(BICO型)</span>
+        <span><span style={{ color: starColorHex.squeeze_rocket }}>●</span> 逼空·火箭</span>
+        <span><span style={{ color: starColorHex.squeeze_s3 }}>●</span> 负费率·散户偏多</span>
         <span><span style={{ color: starColorHex.avoid }}>●</span> 别碰</span>
         <span><span style={{ color: starColorHex.squeeze_fall }}>●</span> 空头拥挤</span>
         <span><span style={{ color: starColorHex.top_watch }}>●</span> 见顶观察</span>

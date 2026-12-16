@@ -17,6 +17,7 @@ from backend.opportunities.cycle_watch_read import (
     RocketSignal,
     RocketTally,
     SqueezeKind,
+    SqueezeType,
     read_active_squeeze,
     read_rockets,
 )
@@ -38,7 +39,15 @@ Bar = Literal["1H", "4H", "1D"]
 STEPS = {"1H": timedelta(hours=1), "4H": timedelta(hours=4), "1D": timedelta(days=1)}
 BAR_BUCKETS = {"1H": 36, "4H": 36, "1D": 36}
 StarColor = Literal[
-    "lit", "squeeze", "avoid", "squeeze_fall", "top_watch", "rally", "other"
+    "lit",
+    "squeeze",
+    "squeeze_rocket",
+    "squeeze_s3",
+    "avoid",
+    "squeeze_fall",
+    "top_watch",
+    "rally",
+    "other",
 ]
 # Descriptive hint from decision 12/13, 2026-12-16, audit ~12-31.
 AVOID_EXCLUDED_SYMBOLS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
@@ -60,7 +69,7 @@ PhaseSegment = Literal["pre", "rise", "after_top"]
 
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
-DESK_CACHE_KEY = "api:desk:v11"
+DESK_CACHE_KEY = "api:desk:v12"
 DESK_CACHE_TTL = 10
 DESK_SLOW_CACHE_KEY = "api:desk:slow:v2"
 DESK_SLOW_CACHE_TTL = 60
@@ -165,7 +174,7 @@ WHERE updated_at >= $1 AND minute_at >= $1 AND state = 'past_top'
 """
 
 SQUEEZE_EVENTS_SQL = """
-SELECT id, symbol, cycle_id, kind, on_at, off_at,
+SELECT id, symbol, cycle_id, kind, squeeze_type, metrics, on_at, off_at,
        funding_bps_on, retail_ls_on, basis_bps_on,
        funding_bps_last, retail_ls_last, basis_bps_last
 FROM cycle_watch_squeeze
@@ -402,6 +411,8 @@ class StarCoin(BaseModel):
     oi: float | None = None
     oi_coins: float | None = None
     squeeze_kind: SqueezeKind | None = None
+    squeeze_type: SqueezeType | None = None
+    squeeze_metrics: dict | None = None
     squeeze_funding_bps: float | None = None
     pump_funding_bps: float | None = None
     fall_funding_bps: float | None = None
@@ -565,15 +576,20 @@ def star_color_band(
     *,
     is_lit: bool,
     is_pump_squeeze: bool = False,
+    pump_squeeze_type: SqueezeType | None = None,
     is_avoid: bool = False,
     is_fall_squeeze: bool = False,
     has_top_watch_24h: bool,
     live_phase: str,
 ) -> StarColor:
-    """Dot priority: lit > pump > avoid > fall > top_watch > rally > other."""
+    """Dot priority: lit > pump (S1/S2/S3) > avoid > fall > top_watch > rally."""
     if is_lit:
         return "lit"
     if is_pump_squeeze:
+        if pump_squeeze_type == "s2_rocket":
+            return "squeeze_rocket"
+        if pump_squeeze_type == "s3_retail_long":
+            return "squeeze_s3"
         return "squeeze"
     if is_avoid:
         return "avoid"
@@ -706,9 +722,13 @@ def _build_coin(
     pump_sq = pump_squeeze_by_sym.get(symbol)
     fall_sq = fall_squeeze_by_sym.get(symbol)
     squeeze_kind: SqueezeKind | None = None
+    squeeze_type: SqueezeType | None = None
+    squeeze_metrics: dict | None = None
     squeeze_funding_bps = None
     if pump_sq is not None:
         squeeze_kind = "pump"
+        squeeze_type = pump_sq.squeeze_type
+        squeeze_metrics = pump_sq.metrics
         squeeze_funding_bps = _finite(pump_sq.funding_bps)
         if pump_funding_bps is None:
             pump_funding_bps = squeeze_funding_bps
@@ -724,6 +744,7 @@ def _build_coin(
     color = star_color_band(
         is_lit=is_lit,
         is_pump_squeeze=pump_sq is not None,
+        pump_squeeze_type=squeeze_type,
         is_avoid=hint_avoid,
         is_fall_squeeze=fall_sq is not None,
         has_top_watch_24h=symbol in top_watch_24h_syms,
@@ -747,6 +768,8 @@ def _build_coin(
         oi=oi,
         oi_coins=oi_coins,
         squeeze_kind=squeeze_kind,
+        squeeze_type=squeeze_type,
+        squeeze_metrics=squeeze_metrics,
         squeeze_funding_bps=squeeze_funding_bps,
         pump_funding_bps=pump_funding_bps,
         fall_funding_bps=fall_funding_bps,
@@ -824,16 +847,38 @@ def _build_feed(
     for row in squeeze_events:
         sym = row["symbol"]
         sq_kind = row.get("kind") or "pump"
+        sq_type = row.get("squeeze_type")
+        raw_m = row.get("metrics")
+        if isinstance(raw_m, str):
+            sq_metrics = json.loads(raw_m)
+        elif isinstance(raw_m, dict):
+            sq_metrics = raw_m
+        else:
+            sq_metrics = {}
         is_fall = sq_kind == "fall"
         on_at = row["on_at"]
         off_at = row["off_at"]
         if on_at is not None and on_at >= since_7d:
             bps = row["funding_bps_last"] if off_at is None else row["funding_bps_on"]
             retail = row["retail_ls_last"] if off_at is None else row["retail_ls_on"]
-            prefix = "高点后资金费" if is_fall else "资金费"
-            parts = [f"{prefix} {_fmt_bps_pct(bps)}"]
-            if retail is not None:
-                parts.append(f"散户 {retail:.2f}")
+            if not is_fall and sq_type == "s2_rocket":
+                parts = ["逼空·火箭", "爆空占优"]
+                rise_m = _finite(sq_metrics.get("rise_pct"))
+                hrs_m = _finite(sq_metrics.get("hours_up"))
+                if rise_m is not None:
+                    parts.append(f"涨 +{rise_m:.0f}%")
+                if hrs_m is not None:
+                    parts.append(f"用时 {hrs_m:.0f}h")
+            else:
+                prefix = "高点后资金费" if is_fall else "资金费"
+                parts = []
+                if not is_fall and sq_type == "s1_slow":
+                    parts.append("逼空·慢(BICO型)")
+                elif not is_fall and sq_type == "s3_retail_long":
+                    parts.append("负费率·散户偏多")
+                parts.append(f"{prefix} {_fmt_bps_pct(bps)}")
+                if retail is not None:
+                    parts.append(f"散户 {retail:.2f}")
             items.append(
                 FeedItem(
                     id=f"sq-on:{row['id']}",

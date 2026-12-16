@@ -80,7 +80,13 @@ export type PickDirection = "long" | "short";
 export type PickAiStatus = "pending" | "ok" | "failed" | "skipped";
 export type PickFirstTouch = "tp10" | "sl5" | "both" | "none";
 export type PickHistoryDays = 7 | 14 | 30;
-export type PickTrack = "r1" | "h1-funding" | "h2-squeeze" | "h3-bico";
+export type PickTrack =
+  | "r1"
+  | "s1-slow"
+  | "s3-retail-long"
+  | "h2-squeeze"
+  | "h3-bico"
+  | "h1-funding";
 export type PickTrackKind = "rule" | "hypothesis";
 
 export interface PickTrackInfo {

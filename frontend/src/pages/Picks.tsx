@@ -8,7 +8,6 @@ import {
   PICK_DAYS_OPTIONS,
   PICK_TRACKS,
   PICKS_NOTE,
-  STOPPED_H1_NOTE,
   firstTouchInfo,
   formatUtcShort,
   hitRatePercent,
@@ -16,6 +15,7 @@ import {
   parsePickTrack,
   pickAiText,
   retTone,
+  stoppedTrackNote,
   usePicksHistory,
 } from './picksData';
 import './desk.css';
@@ -300,7 +300,11 @@ export default function Picks() {
 
   const tracks = data?.tracks?.length ? data.tracks : PICK_TRACKS;
   const activeTrackMeta = tracks.find(item => item.rules_version === track);
-  const isStopped = activeTrackMeta?.active === false || track === 'h1-funding';
+  const isStopped =
+    activeTrackMeta?.active === false
+    || track === 'h1-funding'
+    || track === 'h2-squeeze'
+    || track === 'h3-bico';
   const summaryAll = data?.summary.all ?? EMPTY_SUMMARY;
   const summaryLong = data?.summary.long ?? EMPTY_SUMMARY;
   const summaryShort = data?.summary.short ?? EMPTY_SUMMARY;
@@ -384,7 +388,7 @@ export default function Picks() {
         </div>
 
         {isStopped ? (
-          <p className="pk-hyp-note is-stopped">{STOPPED_H1_NOTE}</p>
+          <p className="pk-hyp-note is-stopped">{stoppedTrackNote(track)}</p>
         ) : isHypothesis ? (
           <p className="pk-hyp-note">{HYPOTHESIS_NOTE}</p>
         ) : null}

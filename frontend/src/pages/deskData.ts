@@ -2,7 +2,31 @@ import type { LivePhaseKey } from '../signal/phase';
 import type { PipelineStatus } from '../signal/pipeline';
 
 export type SqueezeKind = 'pump' | 'fall';
-export type StarColor = 'lit' | 'squeeze' | 'avoid' | 'squeeze_fall' | 'top_watch' | 'rally' | 'other';
+export type SqueezeType = 's1_slow' | 's2_rocket' | 's3_retail_long';
+export type StarColor =
+  | 'lit'
+  | 'squeeze'
+  | 'squeeze_rocket'
+  | 'squeeze_s3'
+  | 'avoid'
+  | 'squeeze_fall'
+  | 'top_watch'
+  | 'rally'
+  | 'other';
+
+export interface SqueezeMetrics {
+  hours_up?: number | null;
+  rise_pct?: number | null;
+  oi_chg_pct?: number | null;
+  pump_funding_bps?: number | null;
+  min_hourly_funding_bps?: number | null;
+  ls_start?: number | null;
+  ls_min?: number | null;
+  ls_now?: number | null;
+  short_liq_usd?: number | null;
+  long_liq_usd?: number | null;
+  liq_dom?: boolean | null;
+}
 export type FeedKind =
   | 'lit'
   | 'cleared'
@@ -48,6 +72,8 @@ export interface StarCoin {
   oi: number | null;
   oi_coins: number | null;
   squeeze_kind?: SqueezeKind | null;
+  squeeze_type?: SqueezeType | null;
+  squeeze_metrics?: SqueezeMetrics | null;
   squeeze_funding_bps: number | null;
   pump_funding_bps?: number | null;
   fall_funding_bps?: number | null;
@@ -204,6 +230,8 @@ export interface ChartData {
 export const starColorHex: Record<StarColor, string> = {
   lit: '#FFB020',
   squeeze: '#FF3B6B',
+  squeeze_rocket: '#FF4FD8',
+  squeeze_s3: '#7C93AA',
   avoid: '#B794F6',
   squeeze_fall: '#FF8A3D',
   top_watch: '#FFD23F',
@@ -213,7 +241,9 @@ export const starColorHex: Record<StarColor, string> = {
 
 export const starColorLabel: Record<StarColor, string> = {
   lit: '红灯亮',
-  squeeze: '逼空中',
+  squeeze: '逼空·慢(BICO型)',
+  squeeze_rocket: '逼空·火箭',
+  squeeze_s3: '负费率·散户偏多',
   avoid: '别碰',
   squeeze_fall: '空头拥挤',
   top_watch: '见顶观察',
@@ -221,11 +251,102 @@ export const starColorLabel: Record<StarColor, string> = {
   other: '其他合约',
 };
 
+export function squeezeTypeLabel(type: SqueezeType | null | undefined): string {
+  if (type === 's1_slow') return '逼空·慢(BICO型)';
+  if (type === 's2_rocket') return '逼空·火箭';
+  if (type === 's3_retail_long') return '负费率·散户偏多';
+  return '逼空中';
+}
+
+function fmtUsdShort(value: number): string {
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}k`;
+  return `$${Math.round(value)}`;
+}
+
+export function squeezeMetricsTooltip(
+  metrics: SqueezeMetrics | null | undefined,
+  fundingBps: number | null | undefined,
+): string {
+  const parts: string[] = [];
+  if (metrics?.hours_up != null) {
+    parts.push(`用时 ${metrics.hours_up.toFixed(1).replace(/\.0$/, '')}h`);
+  }
+  if (metrics?.rise_pct != null) {
+    const sign = metrics.rise_pct >= 0 ? '+' : '−';
+    parts.push(`涨 ${sign}${Math.abs(metrics.rise_pct).toFixed(0)}%`);
+  }
+  if (metrics?.oi_chg_pct != null) {
+    const sign = metrics.oi_chg_pct >= 0 ? '+' : '−';
+    parts.push(`币持仓 ${sign}${Math.abs(metrics.oi_chg_pct).toFixed(0)}%`);
+  }
+  const fBps = metrics?.pump_funding_bps ?? fundingBps ?? null;
+  if (fBps != null) {
+    parts.push(`拉升资金费 ${bpsPercent(fBps, 2)}`);
+  }
+  if (metrics?.ls_min != null || metrics?.ls_now != null) {
+    const minStr = metrics?.ls_min != null ? metrics.ls_min.toFixed(2) : '—';
+    const nowStr = metrics?.ls_now != null ? metrics.ls_now.toFixed(2) : '—';
+    parts.push(`散户最低 ${minStr} / 现 ${nowStr}`);
+  }
+  if (metrics?.short_liq_usd != null || metrics?.long_liq_usd != null) {
+    const sStr = fmtUsdShort(metrics?.short_liq_usd ?? 0);
+    const lStr = fmtUsdShort(metrics?.long_liq_usd ?? 0);
+    parts.push(`爆空 ${sStr} / 爆多 ${lStr}`);
+  }
+  return parts.join(' · ');
+}
+
+export function squeezeChipMeta(
+  type: SqueezeType | null | undefined,
+  fundingBps: number | null | undefined,
+  metrics?: SqueezeMetrics | null,
+): { title: string; body: string; className: string; tooltip: string } {
+  const tooltip = squeezeMetricsTooltip(metrics, fundingBps);
+  if (type === 's1_slow') {
+    return {
+      title: '逼空·慢(BICO型)',
+      body: `拉升期资金费平均 ${bpsPercent(fundingBps ?? null)}，散户偏空且持仓加仓，不要做空`,
+      className: 'dn-squeeze-chip is-s1',
+      tooltip,
+    };
+  }
+  if (type === 's2_rocket') {
+    const segs = ['爆空占优'];
+    if (metrics?.rise_pct != null) {
+      segs.push(`涨 +${Math.round(metrics.rise_pct)}%`);
+    }
+    if (metrics?.hours_up != null) {
+      segs.push(`用时 ${metrics.hours_up.toFixed(1).replace(/\.0$/, '')}h`);
+    }
+    return {
+      title: '逼空·火箭',
+      body: segs.join(' · '),
+      className: 'dn-squeeze-chip is-rocket',
+      tooltip,
+    };
+  }
+  if (type === 's3_retail_long') {
+    return {
+      title: '负费率·散户偏多',
+      body: `拉升期资金费平均 ${bpsPercent(fundingBps ?? null)}，但散户持续偏多（非散户逼空对照），禁追空`,
+      className: 'dn-squeeze-chip is-s3',
+      tooltip,
+    };
+  }
+  return {
+    title: '逼空中 · 禁空',
+    body: `拉升期资金费平均 ${bpsPercent(fundingBps ?? null)}，空头拥挤，不要做空`,
+    className: 'dn-squeeze-chip',
+    tooltip,
+  };
+}
+
 export function starTags(item: StarCoin): string[] {
   const tags: string[] = [];
   const squeezeKind = item.squeeze_kind ?? (item.squeeze_funding_bps != null ? 'pump' : null);
   if (item.is_lit) tags.push('红灯亮');
-  if (squeezeKind === 'pump') tags.push('逼空中');
+  if (squeezeKind === 'pump') tags.push(squeezeTypeLabel(item.squeeze_type));
   if (item.hint_avoid) tags.push('别碰');
   if (squeezeKind === 'fall') tags.push('空头拥挤');
   if (item.top_watch_at) tags.push('见顶观察');
@@ -402,11 +523,13 @@ export interface StarLayoutPoint {
 const bandPriority: Record<StarColor, number> = {
   lit: 0,
   squeeze: 1,
-  avoid: 2,
-  squeeze_fall: 3,
-  top_watch: 4,
-  rally: 5,
-  other: 6,
+  squeeze_rocket: 2,
+  avoid: 3,
+  squeeze_s3: 4,
+  squeeze_fall: 5,
+  top_watch: 6,
+  rally: 7,
+  other: 8,
 };
 
 export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
