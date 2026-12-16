@@ -24,17 +24,18 @@ from backend.opportunities.reference_high import (
     read_low30_highs,
     read_open_cycle_highs,
 )
-from backend.opportunities.top_warning import NEAR_HIGH_FRACTION
 
 log = logging.getLogger(__name__)
 
 LOCK = 420226
 RULES_VERSION = "r1"
+TRACK_S1_SLOW = "s1-slow"
+TRACK_S3_RETAIL_LONG = "s3-retail-long"
 TRACK_H1_FUNDING = "h1-funding"
 TRACK_H2_SQUEEZE = "h2-squeeze"
 TRACK_H3_BICO = "h3-bico"
-ACTIVE_HYPOTHESIS_TRACKS = (TRACK_H2_SQUEEZE, TRACK_H3_BICO)
-STOPPED_TRACKS = frozenset({TRACK_H1_FUNDING})
+ACTIVE_HYPOTHESIS_TRACKS = (TRACK_S1_SLOW, TRACK_S3_RETAIL_LONG)
+STOPPED_TRACKS = frozenset({TRACK_H1_FUNDING, TRACK_H2_SQUEEZE, TRACK_H3_BICO})
 EXCLUDED_SYMBOLS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
 
 MINUTE = timedelta(minutes=1)
@@ -51,13 +52,6 @@ SHORT_MIN_FUNDING_RATE = -0.0005
 # Same thresholds as desk.is_hint_avoid (decision 12/13):
 AVOID_MAX_FUNDING_RATE = -0.0010
 AVOID_MIN_RETAIL_LS = 1.2
-
-# Shadow hypothesis thresholds (study 17 / decision 18, review ~2027-01-15):
-H1_FUNDING_WINDOW = HOUR
-H1_MIN_VALID_MINUTES = 30
-H1_MAX_FUNDING_RATE = -0.0005
-H3_NEAR_HIGH_FRACTION = 0.85
-H3_MAX_RETAIL_LS = 1.0
 
 # Outcome measurement constants (gross returns, final minutes only):
 FILL_SLACK = 10 * MINUTE
@@ -86,7 +80,14 @@ Direction = Literal["long", "short"]
 AiStatus = Literal["pending", "ok", "failed", "skipped"]
 FirstTouch = Literal["tp10", "sl5", "both", "none"]
 RunStatus = Literal["ok", "failed"]
-Track = Literal["r1", "h1-funding", "h2-squeeze", "h3-bico"]
+Track = Literal[
+    "r1",
+    "s1-slow",
+    "s3-retail-long",
+    "h2-squeeze",
+    "h3-bico",
+    "h1-funding",
+]
 TrackKind = Literal["rule", "hypothesis"]
 
 UP_ACTIVE_MODEL_SQL = """
@@ -126,29 +127,9 @@ WHERE updated_at >= $1 AND minute_at >= $1
 """
 
 ACTIVE_SQUEEZE_SQL = """
-SELECT symbol, kind, funding_bps_last
+SELECT symbol, cycle_id, kind, squeeze_type, funding_bps_last, metrics
 FROM cycle_watch_squeeze
 WHERE off_at IS NULL
-"""
-
-FUNDING_60M_SQL = """
-SELECT symbol,
-       avg(funding_rate) FILTER (
-           WHERE funding_status = 'VALID'
-             AND funding_rate IS NOT NULL
-             AND funding_rate > '-Infinity'
-             AND funding_rate < 'Infinity'
-       ) AS funding_60m_avg,
-       (count(*) FILTER (
-           WHERE funding_status = 'VALID'
-             AND funding_rate IS NOT NULL
-             AND funding_rate > '-Infinity'
-             AND funding_rate < 'Infinity'
-       ))::integer AS funding_60m_minutes
-FROM market_features_1m
-WHERE symbol = ANY($1::text[])
-  AND time > $2 AND time <= $3
-GROUP BY symbol
 """
 
 RECENT_PICKS_SQL = """
@@ -320,8 +301,28 @@ class TrackMeta(BaseModel):
 
 TRACKS: tuple[TrackMeta, ...] = (
     TrackMeta(rules_version="r1", label="正式规则 r1", kind="rule"),
-    TrackMeta(rules_version="h2-squeeze", label="假设 · 逼空", kind="hypothesis"),
-    TrackMeta(rules_version="h3-bico", label="假设 · BICO逼空型", kind="hypothesis"),
+    TrackMeta(
+        rules_version="s1-slow",
+        label="假设 · 慢逼空(BICO型)",
+        kind="hypothesis",
+    ),
+    TrackMeta(
+        rules_version="s3-retail-long",
+        label="假设 · 负费率对照（非散户逼空）",
+        kind="hypothesis",
+    ),
+    TrackMeta(
+        rules_version="h2-squeeze",
+        label="假设 · 逼空 · 已停用（并入 S1/S3）",
+        kind="hypothesis",
+        active=False,
+    ),
+    TrackMeta(
+        rules_version="h3-bico",
+        label="假设 · BICO逼空型 · 已停用（并入 S1/S3）",
+        kind="hypothesis",
+        active=False,
+    ),
     TrackMeta(
         rules_version="h1-funding",
         label="假设 · 负资金费（已停用）",
@@ -670,31 +671,57 @@ def select_r1_picks(
     return [*longs, *shorts]
 
 
+def _parse_json_dict(raw) -> dict:
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    return dict(raw)
+
+
 def select_hypothesis_picks(
     *,
     now: datetime,
     minute_stats: dict[str, dict],
     warnings: dict[str, dict],
     open_cycle_highs: dict[str, ReferenceHigh],
-    funding_60m: dict[str, dict],
-    pump_squeeze_bps: dict[str, float | None],
+    active_squeeze_rows: list[dict],
     recent_picks: set[tuple[str, str, str]],
 ) -> list[CandidatePick]:
-    """Shadow hypothesis tracks (h2/h3; h1-funding stopped 2026-12-16)."""
-    h2_raw: list[tuple[float, str, list[str], dict, float]] = []
-    h3_raw: list[tuple[float, str, list[str], dict, float]] = []
+    """Shadow tracks s1-slow & s3-retail-long fed from cycle_watch_squeeze."""
+    type_to_track = {
+        "s1_slow": TRACK_S1_SLOW,
+        "s3_retail_long": TRACK_S3_RETAIL_LONG,
+    }
+    by_track: dict[str, list[tuple[float, str, list[str], dict, float]]] = {
+        TRACK_S1_SLOW: [],
+        TRACK_S3_RETAIL_LONG: [],
+    }
+    seen_sym_track: set[tuple[str, str]] = set()
 
-    for sym in sorted(open_cycle_highs):
-        ref = open_cycle_highs[sym]
-        if ref.source != "cycle" or not positive(ref.high):
+    for row in active_squeeze_rows:
+        if row.get("kind") != "pump":
+            continue
+        sq_type = row.get("squeeze_type")
+        track = type_to_track.get(sq_type)
+        if track is None:
+            continue
+        sym = row["symbol"]
+        if (sym, track) in seen_sym_track or (sym, "long", track) in recent_picks:
             continue
         st = _fresh_minute(minute_stats, sym, now)
         if st is None:
             continue
-        price = float(st["price"])
-        if price < NEAR_HIGH_FRACTION * float(ref.high):
+        bps = finite(row.get("funding_bps_last"))
+        if bps is None:
+            continue
+        ref = open_cycle_highs.get(sym)
+        if ref is None or ref.source != "cycle" or not positive(ref.high):
             continue
 
+        seen_sym_track.add((sym, track))
+        price = float(st["price"])
         wstate = _warn_state(warnings, sym, now)
         is_lit = wstate == "lit"
         is_past_top = wstate == "past_top"
@@ -705,95 +732,61 @@ def select_hypothesis_picks(
             ls=st.get("ls"),
         )
         drawdown = min(0.0, price / float(ref.high) - 1.0)
-        sq_kind = "pump" if sym in pump_squeeze_bps else None
-        base_snap = _make_snapshot(
+        metrics = _parse_json_dict(row.get("metrics"))
+        snap = _make_snapshot(
             st,
             warn_state=wstate,
-            squeeze_kind=sq_kind,
+            squeeze_kind="pump",
             ref_high=ref,
             drawdown=drawdown,
         )
-        base_snap.update(
+        snap.update(
             {
-                "cycle_id": ref.cycle_id,
+                "cycle_id": row.get("cycle_id") or ref.cycle_id,
+                "squeeze_type": sq_type,
+                "metrics": metrics,
+                "pump_funding_bps": bps,
                 "is_lit": is_lit,
                 "is_past_top": is_past_top,
                 "hint_avoid": avoid,
             }
         )
 
-        # 60-min VALID funding stats remain required for h3-bico (decision 20).
-        frow = funding_60m.get(sym)
-        f_avg = finite(frow.get("funding_60m_avg")) if frow is not None else None
-        f_mins = int(frow.get("funding_60m_minutes") or 0) if frow is not None else 0
-        neg_funding_ok = (
-            f_mins >= H1_MIN_VALID_MINUTES
-            and f_avg is not None
-            and f_avg < H1_MAX_FUNDING_RATE
-        )
+        oi_chg = finite(metrics.get("oi_chg_pct"))
+        ls_min = finite(metrics.get("ls_min"))
+        if track == TRACK_S1_SLOW:
+            reasons = ["慢逼空(BICO型)", _fmt_pump_bps_tag(bps)]
+            if oi_chg is not None:
+                reasons.append(f"持仓 +{oi_chg:.0f}%")
+            if ls_min is not None:
+                reasons.append(f"散户最低 {ls_min:.2f}")
+        else:
+            reasons = ["负费率对照", _fmt_pump_bps_tag(bps)]
+            if ls_min is not None:
+                reasons.append(f"散户最低 {ls_min:.2f}")
 
-        if (sym, "long", TRACK_H2_SQUEEZE) not in recent_picks:
-            bps = finite(pump_squeeze_bps.get(sym))
-            if bps is not None:
-                snap = {**base_snap, "pump_funding_bps": bps}
-                reasons = ["逼空中", _fmt_pump_bps_tag(bps)]
-                h2_raw.append((-bps, sym, reasons, snap, price))
+        by_track[track].append((-bps, sym, reasons, snap, price))
 
-        if (
-            (sym, "long", TRACK_H3_BICO) not in recent_picks
-            and neg_funding_ok
-            and price >= H3_NEAR_HIGH_FRACTION * float(ref.high)
-        ):
-            ls_val = finite(st.get("ls"))
-            if ls_val is not None and 0 < ls_val < H3_MAX_RETAIL_LS:
-                assert f_avg is not None
-                snap = {
-                    **base_snap,
-                    "funding_60m_avg": f_avg,
-                    "funding_60m_minutes": f_mins,
-                }
-                reasons = [
-                    "BICO逼空型",
-                    "近高点",
-                    f"资金费 −{abs(f_avg) * 100:.2f}%",
-                    f"散户多空比 {ls_val:.2f}",
-                ]
-                h3_raw.append((-f_avg, sym, reasons, snap, price))
-
-    h2_raw.sort(key=lambda item: (-item[0], item[1]))
-    h2_picks = [
-        CandidatePick(
-            symbol=sym,
-            direction="long",
-            rank=idx,
-            score=score,
-            rule_reasons=reasons,
-            snapshot=snap,
-            price_at_pick=price,
-            rules_version=TRACK_H2_SQUEEZE,
+    result: list[CandidatePick] = []
+    for track in (TRACK_S1_SLOW, TRACK_S3_RETAIL_LONG):
+        items = by_track[track]
+        items.sort(key=lambda item: (-item[0], item[1]))
+        result.extend(
+            CandidatePick(
+                symbol=sym,
+                direction="long",
+                rank=idx,
+                score=score,
+                rule_reasons=reasons,
+                snapshot=snap,
+                price_at_pick=price,
+                rules_version=track,
+            )
+            for idx, (score, sym, reasons, snap, price) in enumerate(
+                items[:MAX_PICKS_PER_DIRECTION], start=1
+            )
         )
-        for idx, (score, sym, reasons, snap, price) in enumerate(
-            h2_raw[:MAX_PICKS_PER_DIRECTION], start=1
-        )
-    ]
-
-    h3_raw.sort(key=lambda item: (-item[0], item[1]))
-    h3_picks = [
-        CandidatePick(
-            symbol=sym,
-            direction="long",
-            rank=idx,
-            score=score,
-            rule_reasons=reasons,
-            snapshot=snap,
-            price_at_pick=price,
-            rules_version=TRACK_H3_BICO,
-        )
-        for idx, (score, sym, reasons, snap, price) in enumerate(
-            h3_raw[:MAX_PICKS_PER_DIRECTION], start=1
-        )
-    ]
-    return [*h2_picks, *h3_picks]
+    return result
 
 
 def _latest_valid_close(path: list[dict], target: datetime) -> float | None:
@@ -1110,16 +1103,13 @@ async def run_db_tick(db, now: datetime) -> list[NewPickRecord]:
     warn_rows = await db.fetch(FRESH_WARNINGS_SQL, now - MINUTE_FRESHNESS)
     warnings = {row["symbol"]: dict(row) for row in warn_rows}
 
-    sq_rows = await db.fetch(ACTIVE_SQUEEZE_SQL)
+    sq_rows = [dict(r) for r in await db.fetch(ACTIVE_SQUEEZE_SQL)]
     squeeze_by_sym: dict[str, str] = {}
-    pump_squeeze_bps: dict[str, float | None] = {}
     for row in sq_rows:
         sym = row["symbol"]
         kind = row["kind"]
         if kind == "pump" or sym not in squeeze_by_sym:
             squeeze_by_sym[sym] = kind
-        if kind == "pump":
-            pump_squeeze_bps[sym] = finite(row["funding_bps_last"])
 
     recent_rows = await db.fetch(RECENT_PICKS_SQL, now - DEDUPE_WINDOW, now)
     recent_picks = {
@@ -1128,13 +1118,6 @@ async def run_db_tick(db, now: datetime) -> list[NewPickRecord]:
     recent_r1 = {(sym, d) for sym, d, rv in recent_picks if rv == RULES_VERSION}
 
     open_cycle_highs = await read_open_cycle_highs(db, now, None, timeout=None)
-    open_cycle_syms = sorted(set(open_cycle_highs) - EXCLUDED_SYMBOLS)
-    funding_60m_rows = (
-        await db.fetch(FUNDING_60M_SQL, open_cycle_syms, now - H1_FUNDING_WINDOW, now)
-        if open_cycle_syms
-        else []
-    )
-    funding_60m = {row["symbol"]: dict(row) for row in funding_60m_rows}
 
     candidate_syms = sorted(
         (
@@ -1169,8 +1152,7 @@ async def run_db_tick(db, now: datetime) -> list[NewPickRecord]:
         minute_stats=minute_stats,
         warnings=warnings,
         open_cycle_highs=open_cycle_highs,
-        funding_60m=funding_60m,
-        pump_squeeze_bps=pump_squeeze_bps,
+        active_squeeze_rows=sq_rows,
         recent_picks=recent_picks,
     )
     n_long = sum(1 for item in picks if item.direction == "long")
