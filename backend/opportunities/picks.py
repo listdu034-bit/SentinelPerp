@@ -32,6 +32,7 @@ LOCK = 420226
 RULES_VERSION = "r1"
 TRACK_H1_FUNDING = "h1-funding"
 TRACK_H2_SQUEEZE = "h2-squeeze"
+TRACK_H3_BICO = "h3-bico"
 EXCLUDED_SYMBOLS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
 
 MINUTE = timedelta(minutes=1)
@@ -53,6 +54,8 @@ AVOID_MIN_RETAIL_LS = 1.2
 H1_FUNDING_WINDOW = HOUR
 H1_MIN_VALID_MINUTES = 30
 H1_MAX_FUNDING_RATE = -0.0005
+H3_NEAR_HIGH_FRACTION = 0.85
+H3_MAX_RETAIL_LS = 1.0
 
 # Outcome measurement constants (gross returns, final minutes only):
 FILL_SLACK = 10 * MINUTE
@@ -81,7 +84,7 @@ Direction = Literal["long", "short"]
 AiStatus = Literal["pending", "ok", "failed", "skipped"]
 FirstTouch = Literal["tp10", "sl5", "both", "none"]
 RunStatus = Literal["ok", "failed"]
-Track = Literal["r1", "h1-funding", "h2-squeeze"]
+Track = Literal["r1", "h1-funding", "h2-squeeze", "h3-bico"]
 TrackKind = Literal["rule", "hypothesis"]
 
 UP_ACTIVE_MODEL_SQL = """
@@ -316,6 +319,7 @@ TRACKS: tuple[TrackMeta, ...] = (
     TrackMeta(rules_version="r1", label="正式规则 r1", kind="rule"),
     TrackMeta(rules_version="h1-funding", label="假设 · 负资金费", kind="hypothesis"),
     TrackMeta(rules_version="h2-squeeze", label="假设 · 逼空", kind="hypothesis"),
+    TrackMeta(rules_version="h3-bico", label="假设 · BICO逼空型", kind="hypothesis"),
 )
 
 
@@ -668,9 +672,10 @@ def select_hypothesis_picks(
     pump_squeeze_bps: dict[str, float | None],
     recent_picks: set[tuple[str, str, str]],
 ) -> list[CandidatePick]:
-    """Shadow hypothesis tracks (h1-funding, h2-squeeze); isolated from r1 bans."""
+    """Shadow hypothesis tracks (h1/h2/h3); isolated from r1 bans."""
     h1_raw: list[tuple[float, str, list[str], dict, float]] = []
     h2_raw: list[tuple[float, str, list[str], dict, float]] = []
+    h3_raw: list[tuple[float, str, list[str], dict, float]] = []
 
     for sym in sorted(open_cycle_highs):
         ref = open_cycle_highs[sym]
@@ -710,23 +715,24 @@ def select_hypothesis_picks(
             }
         )
 
-        if (sym, "long", TRACK_H1_FUNDING) not in recent_picks:
-            frow = funding_60m.get(sym)
-            if frow is not None:
-                f_avg = finite(frow.get("funding_60m_avg"))
-                f_mins = int(frow.get("funding_60m_minutes") or 0)
-                if (
-                    f_mins >= H1_MIN_VALID_MINUTES
-                    and f_avg is not None
-                    and f_avg < H1_MAX_FUNDING_RATE
-                ):
-                    snap = {
-                        **base_snap,
-                        "funding_60m_avg": f_avg,
-                        "funding_60m_minutes": f_mins,
-                    }
-                    reasons = [f"资金费 −{abs(f_avg) * 100:.2f}%", "周期内未过顶"]
-                    h1_raw.append((-f_avg, sym, reasons, snap, price))
+        frow = funding_60m.get(sym)
+        f_avg = finite(frow.get("funding_60m_avg")) if frow is not None else None
+        f_mins = int(frow.get("funding_60m_minutes") or 0) if frow is not None else 0
+        neg_funding_ok = (
+            f_mins >= H1_MIN_VALID_MINUTES
+            and f_avg is not None
+            and f_avg < H1_MAX_FUNDING_RATE
+        )
+
+        if (sym, "long", TRACK_H1_FUNDING) not in recent_picks and neg_funding_ok:
+            assert f_avg is not None
+            snap = {
+                **base_snap,
+                "funding_60m_avg": f_avg,
+                "funding_60m_minutes": f_mins,
+            }
+            reasons = [f"资金费 −{abs(f_avg) * 100:.2f}%", "周期内未过顶"]
+            h1_raw.append((-f_avg, sym, reasons, snap, price))
 
         if (sym, "long", TRACK_H2_SQUEEZE) not in recent_picks:
             bps = finite(pump_squeeze_bps.get(sym))
@@ -734,6 +740,27 @@ def select_hypothesis_picks(
                 snap = {**base_snap, "pump_funding_bps": bps}
                 reasons = ["逼空中", _fmt_pump_bps_tag(bps)]
                 h2_raw.append((-bps, sym, reasons, snap, price))
+
+        if (
+            (sym, "long", TRACK_H3_BICO) not in recent_picks
+            and neg_funding_ok
+            and price >= H3_NEAR_HIGH_FRACTION * float(ref.high)
+        ):
+            ls_val = finite(st.get("ls"))
+            if ls_val is not None and 0 < ls_val < H3_MAX_RETAIL_LS:
+                assert f_avg is not None
+                snap = {
+                    **base_snap,
+                    "funding_60m_avg": f_avg,
+                    "funding_60m_minutes": f_mins,
+                }
+                reasons = [
+                    "BICO逼空型",
+                    "近高点",
+                    f"资金费 −{abs(f_avg) * 100:.2f}%",
+                    f"散户多空比 {ls_val:.2f}",
+                ]
+                h3_raw.append((-f_avg, sym, reasons, snap, price))
 
     h1_raw.sort(key=lambda item: (-item[0], item[1]))
     h1_picks = [
@@ -768,7 +795,24 @@ def select_hypothesis_picks(
             h2_raw[:MAX_PICKS_PER_DIRECTION], start=1
         )
     ]
-    return [*h1_picks, *h2_picks]
+
+    h3_raw.sort(key=lambda item: (-item[0], item[1]))
+    h3_picks = [
+        CandidatePick(
+            symbol=sym,
+            direction="long",
+            rank=idx,
+            score=score,
+            rule_reasons=reasons,
+            snapshot=snap,
+            price_at_pick=price,
+            rules_version=TRACK_H3_BICO,
+        )
+        for idx, (score, sym, reasons, snap, price) in enumerate(
+            h3_raw[:MAX_PICKS_PER_DIRECTION], start=1
+        )
+    ]
+    return [*h1_picks, *h2_picks, *h3_picks]
 
 
 def _latest_valid_close(path: list[dict], target: datetime) -> float | None:

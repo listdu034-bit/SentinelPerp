@@ -14,13 +14,14 @@ export const PICK_TRACKS: readonly PickTrackInfo[] = [
   { rules_version: 'r1', label: '正式规则 r1', kind: 'rule' },
   { rules_version: 'h1-funding', label: '假设 · 负资金费', kind: 'hypothesis' },
   { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis' },
+  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis' },
 ];
 
 export const HYPOTHESIS_NOTE =
   '假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）';
 
 export function parsePickTrack(raw: string | null | undefined): PickTrack {
-  if (raw === 'h1-funding' || raw === 'h2-squeeze') return raw;
+  if (raw === 'h1-funding' || raw === 'h2-squeeze' || raw === 'h3-bico') return raw;
   return 'r1';
 }
 

@@ -39,19 +39,20 @@
 
 ## 假设记录
 
-基于研究 17 的历史观察（进行中上涨周期且未过顶时，深度负资金费或拉升期逼空存在正超额线索，但样本量尚小且需防前视验证），同一调度任务每 15 分钟在 `coin_picks` 中并行记录两条**影子假设轨道**（均仅做多、`direction = 'long'`，绝不参与 `r1` 选币、不计入 `r1` 汇总、不触发下单）：
+基于研究 17 的历史观察（进行中上涨周期且未过顶时，深度负资金费、拉升期逼空或近高点散户偏空存在正超额线索，但样本量尚小且需防前视验证），同一调度任务每 15 分钟在 `coin_picks` 中并行记录三条**影子假设轨道**（均仅做多、`direction = 'long'`，绝不参与 `r1` 选币、不计入 `r1` 汇总、不触发下单）：
 
 - **`h1-funding`（假设 · 负资金费）**：处于进行中上涨周期（`read_open_cycle_highs`，`source = 'cycle'`）、当前价 `>= 0.70 × 周期高点`（未过顶）、且过去 60 分钟 `market_features_1m` 中 `funding_status = 'VALID'` 的分钟数 `>= 30` 且均值 `< -0.0005`（查询严格限定在开放周期合约集合内，不扫全市场）。按 60 分钟资金费均值越负越靠前排序（`score = -funding_60m_avg`）。
 - **`h2-squeeze`（假设 · 逼空）**：存在活跃的 `cycle_watch_squeeze` 记录（`off_at IS NULL` 且 `kind = 'pump'`）、处于进行中上涨周期、当前价 `>= 0.70 × 周期高点`。按拉升期最新资金费 `funding_bps_last` 越负越靠前排序（`score = -funding_bps_last`）。
+- **`h3-bico`（假设 · BICO逼空型）**：处于进行中上涨周期、当前价 `>= 0.85 × 周期高点`（近高点）、过去 60 分钟 `VALID` 资金费均值 `< -0.0005`（`>= 30` 分钟）、且最新 `VALID` 散户多空比 `account_ls_ratio < 1.0`。按 60 分钟资金费均值越负越靠前排序（`score = -funding_60m_avg`）。研究 17 组合 20 历史样本：11 月 `+1.89%`，12 月 `−1.29%`。
 
 ### 与正式规则 `r1` 的隔离
-- **独立去重与唯一键**：`coin_picks` 唯一键为 `(symbol, direction, rules_version, picked_at)`，24 小时去重按 `(symbol, direction, rules_version)` 各自独立，每条轨道每轮最多新增 5 个；同一合约可同时出现在 `r1`、`h1-funding` 与 `h2-squeeze`。`coin_pick_runs` 每轮仍只写一条（统计 `r1` 数量）。
+- **独立去重与唯一键**：`coin_picks` 唯一键为 `(symbol, direction, rules_version, picked_at)`，24 小时去重按 `(symbol, direction, rules_version)` 各自独立，每条轨道每轮最多新增 5 个；同一合约可同时出现在 `r1`、`h1-funding`、`h2-squeeze` 与 `h3-bico`。`coin_pick_runs` 每轮仍只写一条（统计 `r1` 数量）。
 - **不施加 `r1` 禁用，仅落盘观察字段**：假设轨道只做基本技术过滤（排除 BTC/ETH、分钟数据 `<= 5m`、价格 `> 0`），不因红灯/别碰拦截；在 `snapshot` 中写入 `cycle_id`、`is_lit`、`is_past_top`、`hint_avoid` 及 `funding_60m_avg` / `pump_funding_bps`，便于事后分层复盘并按每个 `cycle_id` 首次入选去重评估。
 - **不调用 AI**：假设记录写入时直接设 `ai_status = 'skipped'`，不调用 DeepSeek，不额外消耗 API 预算。
 - **共用防前视计分**：与 `r1` 共用 `_fill_outcomes`，统一回填最终入场价、`ret_1h/4h/24h`、`alt_ret_24h`、`excess_24h`、`mfe_24h/mae_24h` 与 48 小时 `first_touch`。
-- **API 严格按轨道隔离**：`/api/picks/current` 与 `/api/picks/history` 仅接受单个合法 `track`（`r1`、`h1-funding`、`h2-squeeze`，不支持 `all`），不同轨道的统计绝不混算。
+- **API 严格按轨道隔离**：`/api/picks/current` 与 `/api/picks/history` 仅接受单个合法 `track`（`r1`、`h1-funding`、`h2-squeeze`、`h3-bico`，不支持 `all`），不同轨道的统计绝不混算。
 
 ## 复核节点
 
 - **正式规则 `r1`**：约 **2 周后（2026-12-30 前后）** 根据 24 小时胜率、相对山寨超额收益 `excess_24h` 与 48 小时 `tp10/sl5/both/none` 分布评估表现，再决定是否迭代规则或进入模拟盘验证。
-- **假设轨道 `h1-funding` / `h2-squeeze`**：约 **~2027-01-15** 复查样本量、按 `cycle_id` 首次入选去重后的 24 小时超额收益与 48 小时首触分布，决定晋升正式规则、调整门槛或下线。
+- **假设轨道 `h1-funding` / `h2-squeeze` / `h3-bico`**：约 **~2027-01-15** 复查样本量、按 `cycle_id` 首次入选去重后的 24 小时超额收益与 48 小时首触分布，决定晋升正式规则、调整门槛或下线。

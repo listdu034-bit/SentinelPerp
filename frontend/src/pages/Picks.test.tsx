@@ -235,6 +235,20 @@ const historyH2: PicksHistoryResponse = {
   ],
 };
 
+const historyH3: PicksHistoryResponse = {
+  ...historyH1,
+  picks: [
+    {
+      ...historyH1.picks[0],
+      id: 401,
+      symbol: 'BICO-USDT-SWAP',
+      rules_version: 'h3-bico',
+      score: 0.0011,
+      rule_reasons: ['BICO逼空型', '近高点', '资金费 −0.11%', '散户多空比 0.68'],
+    },
+  ],
+};
+
 let mock: MockAdapter;
 let isPhone = false;
 
@@ -254,6 +268,7 @@ beforeEach(() => {
     const track = String(config.params?.track ?? 'r1');
     if (track === 'h1-funding') return [200, { ...historyH1, days }];
     if (track === 'h2-squeeze') return [200, { ...historyH2, days }];
+    if (track === 'h3-bico') return [200, { ...historyH3, days }];
     if (days === 7) return [200, history7];
     return [200, { ...history14, days }];
   });
@@ -404,6 +419,15 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays muted
   expect(within(h2Group).getByRole('radio', { name: '假设 · 逼空', checked: true })).toBeTruthy();
   expect(await screen.findByText('SQUEEZE')).toBeTruthy();
   expect(screen.getByText('拉升期资金费 −41 bps')).toBeTruthy();
+
+  // Direct deep-link ?track=h3-bico selects h3-bico immediately.
+  cleanup();
+  renderPicks('/picks?track=h3-bico');
+  const h3Group = screen.getByRole('radiogroup', { name: '规则轨道' });
+  expect(within(h3Group).getByRole('radio', { name: '假设 · BICO逼空型', checked: true })).toBeTruthy();
+  expect(await screen.findByText('BICO')).toBeTruthy();
+  expect(screen.getByText('BICO逼空型')).toBeTruthy();
+  expect(screen.getByText('散户多空比 0.68')).toBeTruthy();
 
   // Unknown ?track= value falls back to r1.
   cleanup();

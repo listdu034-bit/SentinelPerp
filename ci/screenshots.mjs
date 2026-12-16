@@ -860,7 +860,7 @@ try {
           if (![7, 14, 30].includes(days)) {
             return route.fulfill({ status: 422, json: { detail: 'days must be 7, 14, or 30' } });
           }
-          if (!['r1', 'h1-funding', 'h2-squeeze'].includes(track)) {
+          if (!['r1', 'h1-funding', 'h2-squeeze', 'h3-bico'].includes(track)) {
             return route.fulfill({ status: 422, json: { detail: 'invalid track' } });
           }
           return reply(picksHistoryFixture(days, track));
@@ -1102,6 +1102,13 @@ try {
         const picksH1Shot = `${screenshotDir}/picks-h1-${width}.png`;
         await page.screenshot({ path: picksH1Shot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'picks', width, scenario: 'h1-funding', screenshot: picksH1Shot });
+        await Promise.all([
+          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=h3-bico')),
+          picksPage.getByRole('radio', { name: '假设 · BICO逼空型', exact: true }).click(),
+        ]);
+        await page.waitForURL(url => url.searchParams.get('track') === 'h3-bico');
+        await picksPage.getByText('BICO逼空型', { exact: true }).waitFor();
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks h3-bico horizontal overflow');
         await page.clock.setFixedTime(new Date(profile.now));
       }
       evidence.stage = 'screener';

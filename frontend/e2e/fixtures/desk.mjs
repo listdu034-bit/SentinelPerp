@@ -365,6 +365,7 @@ export const pickTracksFixture = [
   { rules_version: 'r1', label: '正式规则 r1', kind: 'rule' },
   { rules_version: 'h1-funding', label: '假设 · 负资金费', kind: 'hypothesis' },
   { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis' },
+  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis' },
 ];
 
 export const picksCurrentFixture = {
@@ -636,6 +637,32 @@ const h2SqueezePicks = [
   },
 ];
 
+const h3BicoPicks = [
+  {
+    id: 401,
+    symbol: symbol('BICO'),
+    direction: 'long',
+    picked_at: stamp(-3 * 3_600_000),
+    rules_version: 'h3-bico',
+    rank: 1,
+    score: 0.0011,
+    rule_reasons: ['BICO逼空型', '近高点', '资金费 −0.11%', '散户多空比 0.68'],
+    ai_reason: null,
+    ai_status: 'skipped',
+    price_at_pick: 0.312,
+    entry_price: 0.313,
+    ret_1h: 0.028,
+    ret_4h: null,
+    ret_24h: null,
+    alt_ret_24h: null,
+    excess_24h: null,
+    mfe_24h: null,
+    mae_24h: null,
+    first_touch: null,
+    censored: false,
+  },
+];
+
 export function picksHistoryFixture(days = 14, track = 'r1') {
   const cutoff = Date.parse(deskTime) - days * 86_400_000;
   const source =
@@ -643,11 +670,13 @@ export function picksHistoryFixture(days = 14, track = 'r1') {
       ? h1FundingPicks
       : track === 'h2-squeeze'
         ? h2SqueezePicks
-        : [
-            { ...currentPicks[0], entry_price: null },
-            ...currentPicks.slice(1),
-            ...settledHistoryPicks,
-          ];
+        : track === 'h3-bico'
+          ? h3BicoPicks
+          : [
+              { ...currentPicks[0], entry_price: null },
+              ...currentPicks.slice(1),
+              ...settledHistoryPicks,
+            ];
   const picks = source.filter(item => Date.parse(item.picked_at) >= cutoff);
   return {
     days,
