@@ -1,4 +1,37 @@
-import type { CoinPick, PickHistoryDays, PicksSummary } from '../api';
+import { useQuery } from '@tanstack/react-query';
+import { authHttp } from '../auth';
+import type {
+  CoinPick,
+  PickHistoryDays,
+  PicksCurrentResponse,
+  PicksHistoryResponse,
+  PicksSummary,
+} from '../types';
+
+export const usePicksCurrent = () =>
+  useQuery({
+    queryKey: ['picks', 'current'],
+    queryFn: async ({ signal }) =>
+      (await authHttp.get<PicksCurrentResponse>('/api/picks/current', { signal })).data,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+export const usePicksHistory = (days: PickHistoryDays) =>
+  useQuery({
+    queryKey: ['picks', 'history', days],
+    queryFn: async ({ signal }) =>
+      (
+        await authHttp.get<PicksHistoryResponse>('/api/picks/history', {
+          signal,
+          params: { days },
+        })
+      ).data,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
 
 export const PICK_DAYS_OPTIONS: readonly PickHistoryDays[] = [7, 14, 30];
 

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { usePicksCurrent, type PicksCurrentResponse } from '../api';
 import { authHttp } from '../auth';
+import type { PicksCurrentResponse } from '../types';
 import { livePhaseLabels } from '../signal/phase';
 import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
 import {
@@ -13,7 +13,7 @@ import {
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
   type PaperResults, type StarCoin,
 } from './deskData';
-import { retTone } from './picksData';
+import { retTone, usePicksCurrent } from './picksData';
 import './desk.css';
 
 function useReducedMotion() {
