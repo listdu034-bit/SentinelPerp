@@ -53,10 +53,18 @@ from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
 from backend.opportunities.phase_hourly import run as run_phase
 from backend.opportunities.picks import LOCK as COIN_PICKS_LOCK
-from backend.opportunities.picks import generate_pick_reasons, record_failed_run
+from backend.opportunities.picks import (
+    generate_pick_reasons,
+    publish_r1_long_eligible,
+    record_failed_run,
+)
 from backend.opportunities.picks import run_db_tick as run_coin_picks
 from backend.opportunities.slots import LOCK as PICK_SLOTS_LOCK
-from backend.opportunities.slots import publish_slots_redis, run_slots_db_tick
+from backend.opportunities.slots import (
+    publish_slots_redis,
+    read_r1_long_eligible_redis,
+    run_slots_db_tick,
+)
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.opportunities.top_warning_live import run as run_top_warning
 from backend.opportunities.top_watch import LOCK as TOP_WATCH_LOCK
@@ -815,9 +823,20 @@ class M2Runtime:
         last_decided_at = None
         open_jev_count = 0
 
+        r1_eligible_payload = None
+        try:
+            r1_eligible_payload = await read_r1_long_eligible_redis(self.redis)
+        except Exception:
+            log.exception("pick_slots Redis r1_long_eligible read failed")
+
         async def write(db):
             nonlocal tick_info, last_decided_at, open_jev_count
-            tick_info = await run_slots_db_tick(db, now, state=self._pick_slots_state)
+            tick_info = await run_slots_db_tick(
+                db,
+                now,
+                state=self._pick_slots_state,
+                r1_eligible_payload=r1_eligible_payload,
+            )
             open_jev_rows = await db.fetch(
                 "SELECT symbol FROM trade_bot_trades "
                 "WHERE exchange = 'okx' AND env = 'demo' AND source = 'jev' "
@@ -908,10 +927,11 @@ class M2Runtime:
     async def coin_picks_tick(self):
         now = datetime.now(timezone.utc)
         new_picks = []
+        eligible_payload: dict = {}
 
         async def write(db):
             nonlocal new_picks
-            new_picks = await run_coin_picks(db, now)
+            new_picks = await run_coin_picks(db, now, eligible_out=eligible_payload)
 
         try:
             await self._job("coin_picks", write, with_connection=True)
@@ -919,6 +939,11 @@ class M2Runtime:
             log.exception("coin_picks_tick failed")
             await record_failed_run(self.pool, now, f"{type(exc).__name__}: {exc}")
             return
+        if eligible_payload:
+            try:
+                await publish_r1_long_eligible(self.redis, eligible_payload)
+            except Exception:
+                log.exception("coin_picks Redis r1_long_eligible publish failed")
         if new_picks and not self.stopping:
             task = asyncio.current_task()
             self.running.add(task)

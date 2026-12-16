@@ -18,7 +18,7 @@ from backend.api.auth import current_user
 from backend.api.routes import jev_settings
 from backend.config.jev_key_store import JevConfig, JevKeyStore, mask_jev_key
 from backend.config.key_store import AIConfig, KeyStore
-from backend.opportunities import chooser, exit_signals, slots
+from backend.opportunities import chooser, exit_signals, picks, slots
 from backend.trading import executor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -778,7 +778,7 @@ async def test_pick_slots_tick_never_holds_db_lock_during_jev_http(monkeypatch):
             lock_held["active"] = False
             events.append("lock_exit")
 
-    async def fake_run_slots(db, now, *, state=None):
+    async def fake_run_slots(db, now, *, state=None, r1_eligible_payload=None):
         return {
             "slots": [_slot(1, "AAA-USDT-SWAP", "long")],
             "updated_at": now,
@@ -926,3 +926,88 @@ def test_jev_key_store_isolation_and_routes_masking_no_store(tmp_path: Path):
     r2 = client.delete("/api/settings/jev-config")
     assert r2.status_code == 204 and r2.headers["cache-control"] == "no-store"
     assert jev_store.load() is None and ai_store.load() is not None
+
+
+@pytest.mark.asyncio
+async def test_r1_deduped_coin_still_enters_slots_and_stale_r1_ignored():
+    up_hour = T0 - timedelta(hours=1)
+    up_rows = [{"symbol": "AAA-USDT-SWAP", "rank": 1, "score": 0.91}]
+    min_stats = {"AAA-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=2.0)}
+
+    # Coin was already logged within 24h -> journal picks is empty (dedupe kept),
+    # but pre-dedupe eligible_longs_out still includes AAA-USDT-SWAP!
+    eligible_longs: list[picks.CandidatePick] = []
+    journal_picks = picks.select_r1_picks(
+        now=T0,
+        up_hour=up_hour,
+        up_rows=up_rows,
+        minute_stats=min_stats,
+        warnings={},
+        squeeze_by_sym={},
+        ref_highs={},
+        recent_picks={("AAA-USDT-SWAP", "long")},
+        eligible_longs_out=eligible_longs,
+    )
+    assert journal_picks == []
+    assert [c.symbol for c in eligible_longs] == ["AAA-USDT-SWAP"]
+
+    # Roundtrip through Redis publish/read helper.
+    store: dict[str, tuple[str, int]] = {}
+
+    class FakeRedis:
+        async def set(self, key: str, value: str, *, ex: int = 0):
+            store[key] = (value, ex)
+
+        async def get(self, key: str):
+            entry = store.get(key)
+            return entry[0] if entry else None
+
+    redis = FakeRedis()
+    payload = picks.build_r1_long_eligible_payload(
+        run_id=7, run_at=T0, eligible=eligible_longs
+    )
+    await picks.publish_r1_long_eligible(redis, payload)
+    assert store[picks.R1_LONG_ELIGIBLE_REDIS_KEY][1] == 1500
+    loaded = await slots.read_r1_long_eligible_redis(redis)
+    assert loaded is not None
+
+    # Fresh (<= 20m): AAA-USDT-SWAP enters slot after 2 consecutive ticks.
+    t_fresh = T0 + timedelta(minutes=5)
+    r1_fresh = slots.extract_fresh_r1_longs(loaded, t_fresh)
+    assert r1_fresh is not None and [r["symbol"] for r in r1_fresh] == ["AAA-USDT-SWAP"]
+
+    m_fresh = {"AAA-USDT-SWAP": _minute(t_fresh - timedelta(seconds=30), price=2.0)}
+    vols = {"AAA-USDT-SWAP": 5_000_000.0}
+    ranked, _ = slots.build_candidates(
+        r1_picks=r1_fresh,
+        cycle_types=[],
+        active_squeezes=[],
+        minutes=m_fresh,
+        vol_24h_map=vols,
+        warnings={},
+        now=t_fresh,
+    )
+    active, streaks, entered, _, _ = slots.apply_hysteresis(
+        [], {}, ranked, minutes=m_fresh, vol_24h_map=vols, warnings={}, now=t_fresh
+    )
+    assert entered == []
+    t_next = t_fresh + timedelta(minutes=1)
+    m_next = {"AAA-USDT-SWAP": _minute(t_next - timedelta(seconds=30), price=2.0)}
+    active, streaks, entered, _, _ = slots.apply_hysteresis(
+        active,
+        streaks,
+        ranked,
+        minutes=m_next,
+        vol_24h_map=vols,
+        warnings={},
+        now=t_next,
+    )
+    assert [s.symbol for s in active] == ["AAA-USDT-SWAP"]
+    assert [s.symbol for s in entered] == ["AAA-USDT-SWAP"]
+
+    # Boundary: exactly 20m old is still fresh; > 20m old MUST be ignored ([]).
+    assert len(slots.extract_fresh_r1_longs(loaded, T0 + timedelta(minutes=20))) == 1
+    assert (
+        slots.extract_fresh_r1_longs(loaded, T0 + timedelta(minutes=20, seconds=1))
+        == []
+    )
