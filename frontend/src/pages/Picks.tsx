@@ -1,6 +1,12 @@
 import { useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { CoinPick, PickHistoryDays, PickTrack, PicksSummary } from '../types';
+import type {
+  CoinPick,
+  PaperShortSummaryResponse,
+  PickHistoryDays,
+  PickTrack,
+  PicksSummary,
+} from '../types';
 import { coin, price, signedPercent } from './deskData';
 import {
   EMPTY_SUMMARY,
@@ -16,6 +22,7 @@ import {
   pickAiText,
   retTone,
   stoppedTrackNote,
+  usePaperShortSummary,
   usePicksHistory,
 } from './picksData';
 import './desk.css';
@@ -90,6 +97,89 @@ function SummaryCard({
         )}
       </div>
     </article>
+  );
+}
+
+function PaperShortCard({
+  data,
+  isError,
+}: {
+  data?: PaperShortSummaryResponse;
+  isError: boolean;
+}) {
+  return (
+    <section className="dn-panel pk-paper-short" aria-label="纸面做空观察">
+      <div className="dn-panel-head">
+        <h2 className="dn-down">◆ 纸面做空观察</h2>
+        <span className="dn-panel-sub">
+          不进 8 槽位 · 不下单 · 止损 min(H,+20%) / 48h · 复查{' '}
+          {data?.review_date ?? '2027-01-25'}
+        </span>
+      </div>
+      {isError ? (
+        <p className="dn-empty" role="status">
+          纸面做空统计暂不可用
+        </p>
+      ) : !data ? (
+        <p className="dn-empty" role="status">
+          加载纸面做空观察…
+        </p>
+      ) : (
+        <div className="pk-ps-grid">
+          {data.groups.map(group => (
+            <article
+              key={group.key}
+              className="pk-ps-item"
+              aria-label={`纸面做空 · ${group.label}`}
+            >
+              <div className="pk-ps-head">
+                <span className="pk-ps-title">{group.label}</span>
+                {group.badge && (
+                  <span className="pk-ps-badge">{group.badge}</span>
+                )}
+              </div>
+              <dl className="pk-ps-metrics">
+                <div>
+                  <dt>样本 (n)</dt>
+                  <dd>{group.n}</dd>
+                </div>
+                <div>
+                  <dt>胜率</dt>
+                  <dd>{hitRatePercent(group.win_rate)}</dd>
+                </div>
+                <div>
+                  <dt>净均值</dt>
+                  <dd className={retTone(group.mean_net)}>
+                    {signedPercent(group.mean_net)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>超额</dt>
+                  <dd className={retTone(group.mean_excess)}>
+                    {signedPercent(group.mean_excess)}
+                  </dd>
+                </div>
+              </dl>
+              <div className="pk-ps-foot">
+                <span>删失 {group.censored}</span>
+                {group.skipped > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>跳过≥高点 {group.skipped}</span>
+                  </>
+                )}
+                {group.pending > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>待结 {group.pending}</span>
+                  </>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -297,6 +387,7 @@ export default function Picks() {
   const isHypothesis = isHypothesisTrack(track);
   const isPhone = useSyncExternalStore(subscribePhone, getPhone, () => false);
   const { data, isPending, isError } = usePicksHistory(days, track);
+  const paperShortQuery = usePaperShortSummary();
 
   const tracks = data?.tracks?.length ? data.tracks : PICK_TRACKS;
   const activeTrackMeta = tracks.find(item => item.rules_version === track);
@@ -400,6 +491,11 @@ export default function Picks() {
           <SummaryCard title="做多" accentClass="dn-up" summary={summaryLong} />
           <SummaryCard title="做空" accentClass="dn-down" summary={summaryShort} />
         </section>
+
+        <PaperShortCard
+          data={paperShortQuery.data}
+          isError={paperShortQuery.isError}
+        />
 
         <section className="dn-panel" aria-label="选币明细">
           <div className="dn-panel-head">

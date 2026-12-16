@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { authHttp } from '../auth';
 import type {
   CoinPick,
+  PaperShortSummaryResponse,
   PickHistoryDays,
   PickTrack,
   PickTrackInfo,
@@ -106,6 +107,16 @@ export const usePicksHistory = (days: PickHistoryDays, track: PickTrack = 'r1') 
           params: { days, track },
         })
       ).data,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+export const usePaperShortSummary = () =>
+  useQuery({
+    queryKey: ['picks', 'paper-short'],
+    queryFn: async ({ signal }) =>
+      (await authHttp.get<PaperShortSummaryResponse>('/api/picks/paper-short', { signal })).data,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     retry: false,

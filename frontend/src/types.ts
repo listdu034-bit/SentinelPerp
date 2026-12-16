@@ -294,3 +294,25 @@ export interface JevKeyStatus {
   base_url: string | null;
   model: string | null;
 }
+
+export type PaperShortGroupKey = "t4" | "t2_e1a" | "t2_e1b";
+
+export interface PaperShortGroup {
+  key: PaperShortGroupKey;
+  label: string;
+  n: number;
+  win_rate: number | null;
+  mean_net: number | null;
+  mean_excess: number | null;
+  censored: number;
+  skipped: number;
+  pending: number;
+  sample_insufficient: boolean;
+  badge: string | null;
+}
+
+export interface PaperShortSummaryResponse {
+  review_date: string;
+  min_n: number;
+  groups: PaperShortGroup[];
+}
