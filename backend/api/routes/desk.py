@@ -24,7 +24,13 @@ router = APIRouter(prefix="/desk")
 Bar = Literal["1H", "4H", "1D"]
 STEPS = {"1H": timedelta(hours=1), "4H": timedelta(hours=4), "1D": timedelta(days=1)}
 BAR_BUCKETS = {"1H": 36, "4H": 36, "1D": 36}
-StarColor = Literal["lit", "squeeze", "squeeze_fall", "top_watch", "rally", "other"]
+StarColor = Literal[
+    "lit", "squeeze", "avoid", "squeeze_fall", "top_watch", "rally", "other"
+]
+# Descriptive hint from decision 12/13, 2026-12-16, audit ~12-31.
+AVOID_EXCLUDED_SYMBOLS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
+AVOID_MAX_FUNDING_RATE = -0.0010
+AVOID_MIN_RETAIL_LS = 1.2
 FeedKind = Literal[
     "lit",
     "cleared",
@@ -273,6 +279,7 @@ class Header(BaseModel):
     open_up_cycles: int
     squeeze_count: int
     fall_squeeze_count: int = 0
+    avoid_count: int = 0
     lit_count: int
     top_watch_24h_count: int
     bot_enabled: bool
@@ -303,6 +310,7 @@ class StarCoin(BaseModel):
     top_watch_at: datetime | None = None
     is_lit: bool = False
     is_past_top: bool = False
+    hint_avoid: bool = False
     has_open_cycle: bool = False
 
 
@@ -419,19 +427,37 @@ def _fmt_usd(amount: float) -> str:
     return f"${amount / 1_000:.1f}k"
 
 
+def is_hint_avoid(
+    symbol: str,
+    *,
+    is_past_top: bool,
+    funding: float | None,
+    ls: float | None,
+) -> bool:
+    """Descriptive avoid hint: past_top + funding <= -0.10% + retail L/S >= 1.2."""
+    if symbol in AVOID_EXCLUDED_SYMBOLS or not is_past_top:
+        return False
+    if funding is None or ls is None:
+        return False
+    return funding <= AVOID_MAX_FUNDING_RATE and ls >= AVOID_MIN_RETAIL_LS
+
+
 def star_color_band(
     *,
     is_lit: bool,
     is_pump_squeeze: bool = False,
+    is_avoid: bool = False,
     is_fall_squeeze: bool = False,
     has_top_watch_24h: bool,
     live_phase: str,
 ) -> StarColor:
-    """Resolve dot priority: lit > pump > fall > top_watch > rally > other."""
+    """Dot priority: lit > pump > avoid > fall > top_watch > rally > other."""
     if is_lit:
         return "lit"
     if is_pump_squeeze:
         return "squeeze"
+    if is_avoid:
+        return "avoid"
     if is_fall_squeeze:
         return "squeeze_fall"
     if has_top_watch_24h:
@@ -445,15 +471,25 @@ def choose_default_symbol(
     *,
     lit: list[Lit],
     pump_squeeze,
+    avoid_coins=(),
     fall_squeeze=(),
     ranks: list,
     stars: list[StarCoin],
 ) -> str | None:
-    """Default selection: lit > strongest pump > strongest fall > top up > star."""
+    """Default selection: lit > pump > avoid > fall > top up > star."""
     if lit:
         return lit[0].symbol
     if pump_squeeze:
         strongest = min(pump_squeeze, key=lambda row: (row.funding_bps, -row.id))
+        return strongest.symbol
+    if avoid_coins:
+        strongest = min(
+            avoid_coins,
+            key=lambda row: (
+                row.funding if row.funding is not None else 0.0,
+                row.symbol,
+            ),
+        )
         return strongest.symbol
     if fall_squeeze:
         strongest = min(fall_squeeze, key=lambda row: (row.funding_bps, -row.id))
@@ -560,9 +596,12 @@ def _build_coin(
             fall_funding_bps = squeeze_funding_bps
 
     is_lit = lit_row is not None
+    is_past_top = (not is_lit) and (symbol in past_top_syms)
+    hint_avoid = is_hint_avoid(symbol, is_past_top=is_past_top, funding=funding, ls=ls)
     color = star_color_band(
         is_lit=is_lit,
         is_pump_squeeze=pump_sq is not None,
+        is_avoid=hint_avoid,
         is_fall_squeeze=fall_sq is not None,
         has_top_watch_24h=symbol in top_watch_24h_syms,
         live_phase=live_phase,
@@ -589,7 +628,8 @@ def _build_coin(
         fall_funding_bps=fall_funding_bps,
         top_watch_at=top_watch_latest_48h.get(symbol),
         is_lit=is_lit,
-        is_past_top=(not is_lit) and (symbol in past_top_syms),
+        is_past_top=is_past_top,
+        hint_avoid=hint_avoid,
         has_open_cycle=cycle is not None,
     )
 
@@ -888,9 +928,11 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
     ) - set(stats)
     extra_coins = {sym: _build_coin(sym, **coin_kwargs) for sym in sorted(extra_syms)}
 
+    avoid_coins = [coin for coin in stars if coin.hint_avoid]
     default_symbol = choose_default_symbol(
         lit=warnings.lit,
         pump_squeeze=pump_squeeze,
+        avoid_coins=avoid_coins,
         fall_squeeze=fall_squeeze,
         ranks=ranks,
         stars=stars,
@@ -905,6 +947,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
             open_up_cycles=len(open_cycles),
             squeeze_count=len(pump_squeeze),
             fall_squeeze_count=len(fall_squeeze),
+            avoid_count=len(avoid_coins),
             lit_count=len(warnings.lit),
             top_watch_24h_count=top_watch_24h_count,
             bot_enabled=bool(enabled) and not bot_paused,
@@ -1021,7 +1064,7 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 @router.get("", response_model=DeskResponse)
 async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
-    key = "api:desk:v8"
+    key = "api:desk:v9"
     cached = await redis.get(key)
     if cached:
         return DeskResponse.model_validate_json(cached)
