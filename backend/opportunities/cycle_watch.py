@@ -353,7 +353,7 @@ SELECT time, price_high, price_low, price_close,
        CASE WHEN funding_status = 'VALID' THEN funding_rate END AS funding_rate
 FROM market_features_1m
 WHERE symbol = $1
-  AND time >= $2 - interval '5 minutes'
+  AND time >= $2::timestamptz - interval '5 minutes'
   AND time <= $3
   AND is_final
 ORDER BY time

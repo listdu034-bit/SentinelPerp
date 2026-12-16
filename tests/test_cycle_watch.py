@@ -1741,6 +1741,17 @@ def test_paper_short_migration_mirrored_in_init_db():
     assert mig in (SCRIPTS / "init_db.sql").read_text()
 
 
+def test_cycle_watch_sql_casts_param_interval_arithmetic():
+    import re
+
+    bare_param_interval = re.compile(r"\$\d+\s*[+-]\s*interval\b", re.IGNORECASE)
+    assert "$2::timestamptz - interval '5 minutes'" in cw.PAPER_SHORT_MINUTES_SQL
+    for name, value in vars(cw).items():
+        if name.endswith("_SQL") and isinstance(value, str):
+            msg = f"{name} has untyped $N +/- interval; add ::timestamptz"
+            assert bare_param_interval.search(value) is None, msg
+
+
 def test_paper_short_e1a_stop_time_skip_carry_censor_and_no_lookahead():
     # Entry at 07:10 UTC -> fill_at 07:11 UTC; 6 settlements in 48h (08,16,00,...).
     entry_bar = T0 + 7 * HOUR + 10 * MINUTE
