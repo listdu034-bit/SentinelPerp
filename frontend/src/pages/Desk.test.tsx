@@ -539,3 +539,80 @@ it('overlays live quote on selected coin and re-evaluates 别碰 client-side', a
   expect(within(selected).getByText('已过顶 · 散户接盘 · 别碰')).toBeTruthy();
   expect(selected.querySelectorAll('.dn-fall-chip')).toHaveLength(0);
 });
+
+it('enforces single-chip top-type precedence with rise type in tooltip and subtle S4 label', async () => {
+  mock.onGet('/api/desk').reply(200, {
+    ...deskFixture,
+    default_symbol: 'TOP1-USDT-SWAP',
+    stars: [
+      {
+        symbol: 'TOP1-USDT-SWAP', live_phase: 'pullback', color_band: 'top_signal', vol_x: 15.0, rank: 1,
+        price: 0.88, change_24h: 0.25, cycle_rise: 0.52, drawdown_from_high: -0.12, oi_coins_multiple: 1.15,
+        ls: 0.9, tp: 1.0, funding: -0.0012, oi: 2_000_000, oi_coins: 2_272_727,
+        squeeze_kind: 'pump', squeeze_type: 's2_rocket',
+        squeeze_metrics: { hours_up: 3, rise_pct: 52, oi_chg_pct: 5 },
+        rise_type: 's2_rocket',
+        rise_metrics: { hours_up: 3, rise_pct: 52, oi_chg_pct: 5 },
+        top_type: 't1_blowoff',
+        top_metrics: {
+          elapsed_h: 2.0, drawdown_pct: -12.0, vol_ratio: 4.5,
+          short_liq_h_usd: 150000, long_liq_h_usd: 20000,
+        },
+        squeeze_funding_bps: -12.0, pump_funding_bps: -12.0, fall_funding_bps: null,
+        top_watch_at: null, is_lit: false, is_past_top: false, hint_avoid: false, has_open_cycle: true,
+      },
+      {
+        symbol: 'TOP2-USDT-SWAP', live_phase: 'decline', color_band: 'top_signal', vol_x: 9.0, rank: null,
+        price: 0.78, change_24h: -0.18, cycle_rise: 0.32, drawdown_from_high: -0.22, oi_coins_multiple: 1.35,
+        ls: 1.1, tp: 0.9, funding: -0.0015, oi: 1_500_000, oi_coins: 1_923_076,
+        squeeze_kind: 'fall', squeeze_type: null,
+        rise_type: 's1_slow',
+        top_type: 't2_post_short',
+        top_metrics: { elapsed_h: 5.0, drawdown_pct: -22.0, fall_funding_bps: -15.0, oi_chg_from_h_pct: -4.0 },
+        squeeze_funding_bps: -15.0, pump_funding_bps: -6.0, fall_funding_bps: -15.0,
+        top_watch_at: null, is_lit: false, is_past_top: false, hint_avoid: false, has_open_cycle: true,
+      },
+      {
+        symbol: 'BUILD-USDT-SWAP', live_phase: 'rally', color_band: 'rally', vol_x: 8.0, rank: 2,
+        price: 1.4, change_24h: 0.16, cycle_rise: 0.4, drawdown_from_high: -0.02, oi_coins_multiple: 1.38,
+        ls: 1.02, tp: 1.12, funding: 0.0001, oi: 3_000_000, oi_coins: 2_142_857,
+        squeeze_kind: null, squeeze_type: null,
+        rise_type: 's4_build',
+        rise_metrics: { hours_up: 11, rise_pct: 40, oi_chg_pct: 38, pump_funding_bps: 1.0 },
+        top_type: null, top_metrics: null,
+        squeeze_funding_bps: null, pump_funding_bps: 1.0, fall_funding_bps: null,
+        top_watch_at: null, is_lit: false, is_past_top: false, hint_avoid: false, has_open_cycle: true,
+      },
+    ],
+  });
+
+  renderDesk();
+  const selected = await screen.findByRole('region', { name: '选中' });
+  await within(selected).findByText('◆ 选中 · TOP1');
+  const legend = screen.getByRole('region', { name: '全市场星图' }).querySelector('.dn-legend') as HTMLElement;
+  expect(within(legend).getByText('见顶形态(T1–T4)')).toBeTruthy();
+
+  // TOP1 has both T1 and pump s2_rocket -> renders ONLY ONE chip (T1), rise type in tooltip.
+  expect(within(selected).getByText('爆空尖顶')).toBeTruthy();
+  expect(selected.querySelectorAll('.dn-top-chip.is-t1')).toHaveLength(1);
+  expect(selected.querySelectorAll('.dn-squeeze-chip')).toHaveLength(0);
+  const t1Title = selected.querySelector('.dn-top-chip')?.getAttribute('title') ?? '';
+  expect(t1Title).toContain('高点量 ×4.5');
+  expect(t1Title).toContain('涨法：逼空·火箭');
+
+  // TOP2 has T2 + fall squeeze -> renders ONLY ONE chip (空头拥挤·加仓), no generic fall chip.
+  const starmap = screen.getByRole('region', { name: '全市场星图' });
+  fireEvent.click(within(starmap).getByRole('button', { name: /^TOP2$/ }));
+  await within(selected).findByText('◆ 选中 · TOP2');
+  expect(within(selected).getByText('空头拥挤·加仓')).toBeTruthy();
+  expect(selected.querySelectorAll('.dn-top-chip.is-t2')).toHaveLength(1);
+  expect(selected.querySelectorAll('.dn-fall-chip')).toHaveLength(0);
+
+  // BUILD (S4) -> subtle label on SelectedPanel only, zero loud chips.
+  fireEvent.click(within(starmap).getByRole('button', { name: /^BUILD$/ }));
+  await within(selected).findByText('◆ 选中 · BUILD');
+  expect(within(selected).getByText('涨法 · 加仓拉升')).toBeTruthy();
+  expect(within(selected).getByText('币持仓 +38%')).toBeTruthy();
+  expect(selected.querySelectorAll('.dn-s4-label')).toHaveLength(1);
+  expect(selected.querySelectorAll('.dn-squeeze-chip, .dn-top-chip, .dn-fall-chip')).toHaveLength(0);
+});

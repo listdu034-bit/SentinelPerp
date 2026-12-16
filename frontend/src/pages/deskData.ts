@@ -507,15 +507,13 @@ export function starTags(item: StarCoin): string[] {
   const tags: string[] = [];
   const squeezeKind = item.squeeze_kind ?? (item.squeeze_funding_bps != null ? 'pump' : null);
   if (item.is_lit) tags.push('红灯亮');
-  if (item.hint_avoid) {
-    tags.push('别碰');
-  } else if (item.top_type) {
+  if (item.top_type) {
     tags.push(topTypeLabel(item.top_type));
   } else if (squeezeKind === 'pump') {
     tags.push(squeezeTypeLabel(item.squeeze_type));
-  } else if (squeezeKind === 'fall') {
-    tags.push('空头拥挤');
   }
+  if (item.hint_avoid) tags.push('别碰');
+  if (squeezeKind === 'fall' && item.top_type !== 't2_post_short') tags.push('空头拥挤');
   if (item.top_watch_at) tags.push('见顶观察');
   return tags.length > 0 ? tags : [starColorLabel[item.color_band]];
 }

@@ -164,7 +164,7 @@ def test_desk_http(monkeypatch):
         assert client.get("/api/desk/live/BTC-USDT-SWAP").json() == live_res.json()
         assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
-            "api:desk:v12": 10,
+            "api:desk:v13": 10,
             "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
             "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
@@ -211,6 +211,43 @@ def test_star_color_priority():
             live_phase="rally",
         )
         == "lit"
+    )
+    assert (
+        desk.star_color_band(
+            is_lit=False,
+            top_type="t1_blowoff",
+            is_pump_squeeze=True,
+            is_avoid=False,
+            is_fall_squeeze=True,
+            has_top_watch_24h=True,
+            live_phase="rally",
+        )
+        == "top_signal"
+    )
+    # Lit and avoid keep precedence over top_signal.
+    assert (
+        desk.star_color_band(
+            is_lit=True,
+            top_type="t1_blowoff",
+            is_pump_squeeze=False,
+            is_avoid=False,
+            is_fall_squeeze=False,
+            has_top_watch_24h=False,
+            live_phase="rally",
+        )
+        == "lit"
+    )
+    assert (
+        desk.star_color_band(
+            is_lit=False,
+            top_type="t2_post_short",
+            is_pump_squeeze=False,
+            is_avoid=True,
+            is_fall_squeeze=True,
+            has_top_watch_24h=False,
+            live_phase="decline",
+        )
+        == "avoid"
     )
     assert (
         desk.star_color_band(
@@ -1120,6 +1157,24 @@ async def test_desk_queries(monkeypatch):
         assert empty.phase_portrait is None
 
         # When no active squeeze exists, heat falls back to top_liq single-CTE query.
+        # Also verify active cycle_type_events flow into StarCoin with T1 > T4
+        # precedence and no star-map color for S4.
+        await db.execute(
+            """INSERT INTO cycle_type_events
+               (symbol, cycle_id, kind, type, first_at, price_at,
+                ref_high, ref_high_at, entry_bar_time, metrics)
+               VALUES
+               ($1, 9901, 'top', 't4_long_crowd', $2, 23.0, 25.0, $3, $4,
+                '{"elapsed_h":2.0,"ls_at_h":1.4}'::jsonb),
+               ($1, 9901, 'top', 't1_blowoff', $2, 22.0, 25.0, $3, $4,
+                '{"elapsed_h":2.0,"vol_ratio":4.1}'::jsonb),
+               ('DESKFIXTURE1-USDT-SWAP', 9902, 'rise', 's4_build', $2, 2.0,
+                2.1, $3, $4, '{"hours_up":10,"oi_chg_pct":28}'::jsonb)""",
+            SYMBOL,
+            NOW - timedelta(minutes=5),
+            NOW - timedelta(hours=2),
+            NOW - timedelta(minutes=4),
+        )
         await db.execute(
             "UPDATE cycle_watch_squeeze SET off_at = $1 WHERE off_at IS NULL",
             NOW - timedelta(minutes=1),
@@ -1130,6 +1185,13 @@ async def test_desk_queries(monkeypatch):
         assert fallback.heat_mode == "top_liq"
         assert [row.symbol for row in fallback.heat] == [SYMBOL]
         assert fallback.heat[0].total == pytest.approx(1600.0)
+        fb_stars = {row.symbol: row for row in fallback.stars}
+        assert fb_stars[SYMBOL].top_type == "t1_blowoff"
+        assert fb_stars[SYMBOL].top_metrics == {"elapsed_h": 2.0, "vol_ratio": 4.1}
+        assert fb_stars[SYMBOL].color_band == "top_signal"
+        assert fb_stars["DESKFIXTURE1-USDT-SWAP"].rise_type == "s4_build"
+        assert fb_stars["DESKFIXTURE1-USDT-SWAP"].top_type is None
+        assert fb_stars["DESKFIXTURE1-USDT-SWAP"].color_band == "rally"
 
         artifacts = os.environ.get("CI_ARTIFACTS")
         if artifacts:
