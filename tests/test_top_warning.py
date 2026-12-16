@@ -276,9 +276,8 @@ def test_reference_high_pure_meme_and_eden():
         high_at=t0 + timedelta(hours=6),
         cycle_id=1,
     )
-    assert (
-        evaluate(0.00056, None, None, 0.0002696, 0.5, 1.2, meme_pumped.high) == "pump"
-    )
+    state = evaluate(0.00056, None, None, 0.0002696, 0.5, 1.2, meme_pumped.high)
+    assert state == "pump"
     # EDEN: cycle high equals 30d high (0.2067), price 0.0824 -> past_top.
     eden_cycle = rh.ReferenceHigh(
         symbol="EDEN-USDT-SWAP",

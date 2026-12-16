@@ -946,11 +946,10 @@ async def test_desk_queries(monkeypatch):
         assert sym_star.drawdown_from_high == pytest.approx(
             sym_star.price / refs[SYMBOL].high - 1.0
         )
-        assert stars["DESKFIXTURE3-USDT-SWAP"].high_source == "low30"
-        assert stars["DESKFIXTURE3-USDT-SWAP"].drawdown_from_high == pytest.approx(
-            stars["DESKFIXTURE3-USDT-SWAP"].price
-            / refs["DESKFIXTURE3-USDT-SWAP"].high
-            - 1.0
+        f3 = stars["DESKFIXTURE3-USDT-SWAP"]
+        assert f3.high_source == "low30"
+        assert f3.drawdown_from_high == pytest.approx(
+            f3.price / refs["DESKFIXTURE3-USDT-SWAP"].high - 1.0
         )
         # cur_oi_coins = 480 / 24 = 20, start_oi_coins = 120 / 12 = 10 => 2.0x
         assert sym_star.oi_coins_multiple == pytest.approx(2.0)

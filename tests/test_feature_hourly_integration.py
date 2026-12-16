@@ -1093,7 +1093,7 @@ async def test_reference_high_v21_meme_eden_fallbacks_and_minute_high():
               ($2, 'up', 'fast', 'open', $11, 0.10, $12, $13, 0.50, NULL, NULL,
                ARRAY['detector']),
               ($3, 'up', 'fast', 'abandoned', $8, 0.12, $9, $10, 0.26, $10,
-               'abandoned', ARRAY['detector']),
+               'stale', ARRAY['detector']),
               ($4, 'up', 'fast', 'complete', $8, 0.12, $9, $10, 0.26, $10,
                'round_trip', ARRAY['detector']),
               ($5, 'up', 'fast', 'open', $8, 0.12, $9, $10, 0.26, NULL,
