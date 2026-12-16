@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, buildTickerItems, compactCoins, feedTime, fundingPercent,
   heatCellColor, lagClock, lagSource, lagTone, layoutStars, price, resolveCoin, signedPercent,
-  starRingRadius, type DeskData, type FeedItem, type StarCoin,
+  starColorHex, starColorLabel, starRingRadius, starTags, type DeskData, type FeedItem, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
 
@@ -158,5 +158,40 @@ describe('desk neon data helpers', () => {
 
   it('preserves null gaps in linePath', () => {
     expect(linePath([1, null, 2, 3], index => index * 10, 0, 20)).toBe('M0.0 20.0  M20.0 10.0 L30.0 0.0');
+  });
+
+  it('lists all active star tags in priority order and maps avoid colour', () => {
+    expect(starColorHex.avoid).toBe('#B794F6');
+    expect(starColorLabel.avoid).toBe('别碰');
+    expect(starTags(makeCoin({
+      color_band: 'avoid',
+      hint_avoid: true,
+      squeeze_kind: 'fall',
+      squeeze_funding_bps: -34,
+      top_watch_at: null,
+      is_lit: false,
+    }))).toEqual(['别碰', '空头拥挤']);
+    expect(starTags(makeCoin({
+      color_band: 'avoid',
+      hint_avoid: true,
+      squeeze_kind: null,
+      squeeze_funding_bps: null,
+      top_watch_at: null,
+      is_lit: false,
+    }))).toEqual(['别碰']);
+    expect(starTags(makeCoin({
+      color_band: 'lit',
+      is_lit: true,
+      squeeze_kind: 'pump',
+      squeeze_funding_bps: -25,
+      top_watch_at: '2026-12-15T01:00:00Z',
+    }))).toEqual(['红灯亮', '逼空中', '见顶观察']);
+    expect(starTags(makeCoin({
+      color_band: 'other',
+      is_lit: false,
+      squeeze_kind: null,
+      squeeze_funding_bps: null,
+      top_watch_at: null,
+    }))).toEqual(['其他合约']);
   });
 });

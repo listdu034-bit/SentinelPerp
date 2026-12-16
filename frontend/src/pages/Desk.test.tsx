@@ -13,11 +13,12 @@ const nowIso = '2026-12-15T14:35:12Z';
 
 const deskFixture: DeskData = {
   header: {
-    contracts: 3,
+    contracts: 5,
     latest_final_minute: '2026-12-15T14:32:31Z',
     open_up_cycles: 71,
     squeeze_count: 1,
-    fall_squeeze_count: 1,
+    fall_squeeze_count: 2,
+    avoid_count: 1,
     lit_count: 1,
     top_watch_24h_count: 2,
     bot_enabled: false,
@@ -42,9 +43,16 @@ const deskFixture: DeskData = {
     {
       symbol: 'FALL-USDT-SWAP', live_phase: 'decline', color_band: 'squeeze_fall', vol_x: 9.0, rank: null,
       price: 0.0661, change_24h: -0.35, cycle_rise: 0.87, drawdown_from_high: -0.68, oi_coins_multiple: 1.8,
-      ls: 1.84, tp: 0.78, funding: -0.01, oi: 900_000, oi_coins: 13_615_733,
+      ls: 1.12, tp: 0.78, funding: -0.0008, oi: 900_000, oi_coins: 13_615_733,
       squeeze_kind: 'fall', squeeze_funding_bps: -52.5, pump_funding_bps: -3.2, fall_funding_bps: -52.5,
-      top_watch_at: null, is_lit: false, is_past_top: true, has_open_cycle: true,
+      top_watch_at: null, is_lit: false, is_past_top: true, hint_avoid: false, has_open_cycle: true,
+    },
+    {
+      symbol: 'AVOID-USDT-SWAP', live_phase: 'decline', color_band: 'avoid', vol_x: 7.5, rank: null,
+      price: 0.125, change_24h: -0.22, cycle_rise: 0.75, drawdown_from_high: -0.52, oi_coins_multiple: 1.4,
+      ls: 1.55, tp: 0.72, funding: -0.0018, oi: 700_000, oi_coins: 5_600_000,
+      squeeze_kind: 'fall', squeeze_funding_bps: -34.0, pump_funding_bps: -2.0, fall_funding_bps: -34.0,
+      top_watch_at: null, is_lit: false, is_past_top: true, hint_avoid: true, has_open_cycle: true,
     },
     {
       symbol: 'OTHER-USDT-SWAP', live_phase: 'ended', color_band: 'other', vol_x: null, rank: null,
@@ -148,6 +156,8 @@ it('renders all six neon panels, header counters, paper results, and honest copy
   expect(screen.getByText('LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · 只记录不下单')).toBeTruthy();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText('空头拥挤')).toBeTruthy();
+  expect(within(screen.getByRole('banner')).getByText('别碰')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '全市场星图' })).getByText(/●\s*别碰/)).toBeTruthy();
   expect(screen.getByText('71')).toBeTruthy();
   expect(within(selected).getByText('资金费（最新）')).toBeTruthy();
   expect(within(selected).getByText('拉升期资金费平均')).toBeTruthy();
@@ -197,8 +207,21 @@ it('selects coins from 信号流 (including extra_coins), 星图 keyboard, and �
   const phase = screen.getByRole('region', { name: '周期相位' });
   await within(phase).findByText('近 7 天暂无上涨周期相位数据');
 
-  // Keyboard Enter on star map SVG dot selects EDEN
+  // Keyboard Enter on star map SVG dot selects AVOID -> merged violet warning box, no stacked fall chip
   const starmap = screen.getByRole('region', { name: '全市场星图' });
+  const avoidStar = within(starmap).getByRole('button', { name: /^AVOID · 下跌 · 别碰 \/ 空头拥挤 · / });
+  fireEvent.keyDown(avoidStar, { key: 'Enter' });
+  await within(selected).findByText('◆ 选中 · AVOID');
+  expect(within(selected).getByText('已过顶 · 散户接盘 · 别碰')).toBeTruthy();
+  expect(within(selected).getByText(/高点后资金费平均 −0\.34%/)).toBeTruthy();
+  expect(within(selected).getByText(
+    '别追空（空头拥挤），也别抄底（回落期多继续跌）。2026-11–12 观察 15 次（10 币），3 天后多数更低、中位约 −13%，资金费抵不了跌幅；样本小，仅作提醒。',
+  )).toBeTruthy();
+  expect(within(selected).queryByText(/空头拥挤 · 禁追空/)).toBeNull();
+  expect(selected.querySelectorAll('.dn-avoid-chip')).toHaveLength(1);
+  expect(selected.querySelectorAll('.dn-fall-chip')).toHaveLength(0);
+
+  // Keyboard Enter on star map SVG dot selects EDEN
   const edenStar = within(starmap).getByRole('button', { name: /^EDEN · / });
   fireEvent.keyDown(edenStar, { key: 'Enter' });
   await within(selected).findByText('◆ 选中 · EDEN');
