@@ -2,7 +2,7 @@ import type { LivePhaseKey } from '../signal/phase';
 import type { PipelineStatus } from '../signal/pipeline';
 
 export type SqueezeKind = 'pump' | 'fall';
-export type StarColor = 'lit' | 'squeeze' | 'squeeze_fall' | 'top_watch' | 'rally' | 'other';
+export type StarColor = 'lit' | 'squeeze' | 'avoid' | 'squeeze_fall' | 'top_watch' | 'rally' | 'other';
 export type FeedKind =
   | 'lit'
   | 'cleared'
@@ -22,6 +22,7 @@ export interface DeskHeaderData {
   open_up_cycles: number;
   squeeze_count: number;
   fall_squeeze_count?: number;
+  avoid_count?: number;
   lit_count: number;
   top_watch_24h_count: number;
   bot_enabled: boolean;
@@ -52,6 +53,7 @@ export interface StarCoin {
   top_watch_at: string | null;
   is_lit: boolean;
   is_past_top?: boolean;
+  hint_avoid?: boolean;
   has_open_cycle: boolean;
 }
 
@@ -149,6 +151,7 @@ export interface ChartData {
 export const starColorHex: Record<StarColor, string> = {
   lit: '#FFB020',
   squeeze: '#FF3B6B',
+  avoid: '#B794F6',
   squeeze_fall: '#FF8A3D',
   top_watch: '#FFD23F',
   rally: '#39FF88',
@@ -158,11 +161,23 @@ export const starColorHex: Record<StarColor, string> = {
 export const starColorLabel: Record<StarColor, string> = {
   lit: '红灯亮',
   squeeze: '逼空中',
+  avoid: '别碰',
   squeeze_fall: '空头拥挤',
   top_watch: '见顶观察',
   rally: '拉升中',
   other: '其他合约',
 };
+
+export function starTags(item: StarCoin): string[] {
+  const tags: string[] = [];
+  const squeezeKind = item.squeeze_kind ?? (item.squeeze_funding_bps != null ? 'pump' : null);
+  if (item.is_lit) tags.push('红灯亮');
+  if (squeezeKind === 'pump') tags.push('逼空中');
+  if (item.hint_avoid) tags.push('别碰');
+  if (squeezeKind === 'fall') tags.push('空头拥挤');
+  if (item.top_watch_at) tags.push('见顶观察');
+  return tags.length > 0 ? tags : [starColorLabel[item.color_band]];
+}
 
 export const starRingRadius: Record<LivePhaseKey, number> = {
   range: 230,
@@ -324,10 +339,11 @@ export interface StarLayoutPoint {
 const bandPriority: Record<StarColor, number> = {
   lit: 0,
   squeeze: 1,
-  squeeze_fall: 2,
-  top_watch: 3,
-  rally: 4,
-  other: 5,
+  avoid: 2,
+  squeeze_fall: 3,
+  top_watch: 4,
+  rally: 5,
+  other: 6,
 };
 
 export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
