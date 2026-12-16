@@ -170,7 +170,7 @@ function SelectedPanel({
   const tw = paper?.top_watch;
   const rk = paper?.rocket;
 
-  const showDrawdown = selected?.has_open_cycle
+  const showDrawdown = (selected?.has_open_cycle || selected?.is_past_top)
     && selected.drawdown_from_high != null
     && selected.drawdown_from_high <= -0.10;
   const squeezeKind = selected?.squeeze_kind

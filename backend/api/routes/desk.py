@@ -23,6 +23,12 @@ from backend.opportunities.cycle_watch_read import (
 from backend.opportunities.phase_live import LivePhase
 from backend.opportunities.phase_read import PhaseRow, attach_live, latest_phase_rows
 from backend.opportunities.ranking import read_latest_up
+from backend.opportunities.reference_high import (
+    HighSource,
+    ReferenceHigh,
+    read_low30_highs,
+    read_open_cycle_highs,
+)
 from backend.opportunities.top_warning_live import FRESHNESS as WARNING_FRESHNESS
 from backend.opportunities.top_warning_read import Lit, read_top_warnings
 from backend.opportunities.top_watch_read import TopWatch, read_top_watch
@@ -54,9 +60,9 @@ PhaseSegment = Literal["pre", "rise", "after_top"]
 
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
-DESK_CACHE_KEY = "api:desk:v10"
+DESK_CACHE_KEY = "api:desk:v11"
 DESK_CACHE_TTL = 10
-DESK_SLOW_CACHE_KEY = "api:desk:slow:v1"
+DESK_SLOW_CACHE_KEY = "api:desk:slow:v2"
 DESK_SLOW_CACHE_TTL = 60
 DESK_LIVE_CACHE_TTL = 2
 BOT_ENABLED_SQL = (
@@ -146,7 +152,11 @@ LEFT JOIN LATERAL (
       AND hour >= greatest(c.start_at, $1::timestamptz - interval '30 days')
       AND hour <= $1::timestamptz
 ) fstats ON true
-WHERE c.status = 'open' AND c.direction = 'up'
+WHERE c.status = 'open'
+  AND c.direction = 'up'
+  AND c.end_at IS NULL
+  AND coalesce(c.end_reason, '') <> 'unverified'
+  AND c.trigger_at <= $2
 """
 
 PAST_TOP_SQL = """
@@ -384,6 +394,7 @@ class StarCoin(BaseModel):
     change_24h: float | None = None
     cycle_rise: float | None = None
     drawdown_from_high: float | None = None
+    high_source: HighSource | None = None
     oi_coins_multiple: float | None = None
     ls: float | None = None
     tp: float | None = None
@@ -625,6 +636,7 @@ def _build_coin(
     phases: dict,
     hourly_ctx: dict[str, tuple[float | None, float | None]],
     open_cycles: dict[str, dict],
+    ref_highs: dict[str, ReferenceHigh],
     pump_squeeze_by_sym: dict,
     fall_squeeze_by_sym: dict,
     lit_by_sym: dict[str, Lit],
@@ -670,6 +682,7 @@ def _build_coin(
     cycle = open_cycles.get(symbol)
     cycle_rise = None
     drawdown_from_high = None
+    high_source: HighSource | None = None
     oi_coins_multiple = None
     pump_funding_bps = None
     fall_funding_bps = None
@@ -679,14 +692,16 @@ def _build_coin(
             cycle_rise = price / start_price - 1.0
         elif cycle["rise_pct"] is not None:
             cycle_rise = _finite(cycle["rise_pct"] / 100.0)
-        top_price = _finite(cycle.get("top_price"))
-        if price is not None and top_price and top_price > 0:
-            drawdown_from_high = min(0.0, price / top_price - 1.0)
         start_oi = _finite(cycle["start_oi_coins"])
         if oi_coins is not None and start_oi and start_oi > 0:
             oi_coins_multiple = oi_coins / start_oi
         pump_funding_bps = _finite(cycle.get("pump_funding_bps"))
         fall_funding_bps = _finite(cycle.get("fall_funding_bps"))
+    ref_high = ref_highs.get(symbol)
+    if ref_high is not None and ref_high.high is not None and ref_high.high > 0:
+        high_source = ref_high.source
+        if price is not None:
+            drawdown_from_high = min(0.0, price / ref_high.high - 1.0)
 
     pump_sq = pump_squeeze_by_sym.get(symbol)
     fall_sq = fall_squeeze_by_sym.get(symbol)
@@ -724,6 +739,7 @@ def _build_coin(
         change_24h=change_24h,
         cycle_rise=cycle_rise,
         drawdown_from_high=drawdown_from_high,
+        high_source=high_source,
         oi_coins_multiple=oi_coins_multiple,
         ls=ls,
         tp=tp,
@@ -942,7 +958,7 @@ async def _read_slow_snapshot(db, redis, now) -> SlowSnapshot:
         hourly_rows = await db.fetch(
             HOURLY_CONTEXT_SQL, end_hour - timedelta(days=7), end_hour, timeout=4
         )
-        open_cycle_rows = await db.fetch(OPEN_CYCLES_SQL, latest_pub, timeout=4)
+        open_cycle_rows = await db.fetch(OPEN_CYCLES_SQL, latest_pub, now, timeout=4)
 
     snapshot = SlowSnapshot(
         cached_at=now,
@@ -985,6 +1001,13 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         phases = {row.symbol: row for row in phase_rows}
         active_squeeze = await read_active_squeeze(db)
         past_top_rows = await db.fetch(PAST_TOP_SQL, now - WARNING_FRESHNESS, timeout=4)
+        past_top_syms = {row["symbol"] for row in past_top_rows}
+        # Shared rule v2.1 reference high (live open-cycle highs + 30d fallback for
+        # non-cycle past_top coins) on the 10s fast path.
+        ref_highs = await read_open_cycle_highs(db, now, timeout=4)
+        fallback_syms = sorted(past_top_syms - ref_highs.keys())
+        if fallback_syms:
+            ref_highs.update(await read_low30_highs(db, now, fallback_syms, timeout=4))
         squeeze_events = await db.fetch(SQUEEZE_EVENTS_SQL, since_7d, timeout=4)
         warning_events = await db.fetch(WARNING_EVENTS_SQL, since_7d, timeout=4)
         enabled = await db.fetchval(BOT_ENABLED_SQL, timeout=4)
@@ -1028,7 +1051,6 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
 
     hourly_ctx = slow.hourly_ctx
     open_cycles = {sym: item.model_dump() for sym, item in slow.open_cycles.items()}
-    past_top_syms = {row["symbol"] for row in past_top_rows}
     pump_squeeze_by_sym = {row.symbol: row for row in pump_squeeze}
     fall_squeeze_by_sym = {row.symbol: row for row in fall_squeeze}
     lit_by_sym = {row.symbol: row for row in warnings.lit}
@@ -1053,6 +1075,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         phases=phases,
         hourly_ctx=hourly_ctx,
         open_cycles=open_cycles,
+        ref_highs=ref_highs,
         pump_squeeze_by_sym=pump_squeeze_by_sym,
         fall_squeeze_by_sym=fall_squeeze_by_sym,
         lit_by_sym=lit_by_sym,

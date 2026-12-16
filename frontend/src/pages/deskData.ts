@@ -40,6 +40,7 @@ export interface StarCoin {
   change_24h: number | null;
   cycle_rise: number | null;
   drawdown_from_high?: number | null;
+  high_source?: 'cycle' | 'low30' | null;
   oi_coins_multiple: number | null;
   ls: number | null;
   tp: number | null;
