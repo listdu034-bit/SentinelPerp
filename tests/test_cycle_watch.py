@@ -45,6 +45,8 @@ def _hbar(
     funding_minutes=60,
     account_ls_last=1.1,
     basis_avg=2.0,
+    short_liq_usd=0.0,
+    long_liq_usd=0.0,
 ):
     return {
         "hour": origin + offset * HOUR,
@@ -55,6 +57,8 @@ def _hbar(
         "funding_minutes": funding_minutes,
         "account_ls_last": account_ls_last,
         "basis_avg": basis_avg,
+        "short_liq_usd": short_liq_usd,
+        "long_liq_usd": long_liq_usd,
     }
 
 
@@ -344,6 +348,8 @@ async def db():
             await conn.execute((SCRIPTS / "migrate_cycle_watch.sql").read_text())
         for _ in range(2):
             await conn.execute((SCRIPTS / "migrate_cycle_watch_kind.sql").read_text())
+        for _ in range(2):
+            await conn.execute((SCRIPTS / "migrate_squeeze_types.sql").read_text())
         yield conn
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
@@ -357,7 +363,7 @@ async def _insert_hourly(db, symbol, rows):
             account_ls_last, basis_avg, long_liq_usd, short_liq_usd,
             minutes, final_minutes, trade_minutes, oi_minutes, basis_minutes,
             obi_minutes)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,0,60,60,0,60,60,0)""",
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,60,60,0,60,60,0)""",
         [
             (
                 symbol,
@@ -370,6 +376,8 @@ async def _insert_hourly(db, symbol, rows):
                 r["funding_minutes"],
                 r["account_ls_last"],
                 r["basis_avg"],
+                r.get("long_liq_usd", 0.0),
+                r.get("short_liq_usd", 0.0),
             )
             for r in rows
         ],
@@ -943,3 +951,260 @@ async def test_squeeze_minute_overlay_every_minute_and_rocket_isolated(db):
         )
         == 0
     )
+
+
+def test_squeeze_types_migration_mirrored_in_init_db():
+    mig = (SCRIPTS / "migrate_squeeze_types.sql").read_text().strip()
+    assert mig in (SCRIPTS / "init_db.sql").read_text()
+
+
+def test_classify_squeeze_type_edges_6h_near_high_ls1_oi_liq_ake_and_null_funding():
+    # 1) NOT NULL funding guard: None funding -> never classifies (prevents DB error).
+    assert (
+        cw.classify_squeeze_type(
+            hours_up=3.0,
+            rise_pct=45.0,
+            funding_bps=None,
+            funding_sq=False,
+            ls_start=1.3,
+            ls_min=0.8,
+            ls_now=0.85,
+            oi_chg_pct=2.0,
+            liq_dom=True,
+        )
+        is None
+    )
+
+    # 2) S2 6h boundary + OI < +15% + liq_dom + squeeze confirmation.
+    s2_base = dict(
+        hours_up=6.0,
+        rise_pct=30.0,
+        funding_bps=1.0,
+        funding_sq=False,
+        ls_start=1.3,
+        ls_min=0.95,
+        ls_now=1.1,
+        oi_chg_pct=14.9,
+        liq_dom=True,
+    )
+    assert cw.classify_squeeze_type(**s2_base) == "s2_rocket"
+    # OI == +15% fails S2 (< +15% strict).
+    assert cw.classify_squeeze_type(**{**s2_base, "oi_chg_pct": 15.0}) is None
+    # liq_dom False fails S2.
+    assert cw.classify_squeeze_type(**{**s2_base, "liq_dom": False}) is None
+    # hours_up > 6 fails S2.
+    assert cw.classify_squeeze_type(**{**s2_base, "hours_up": 6.01}) is None
+    # AKE-like long pop (retail stays heavily long & rising, non-negative funding):
+    # must NOT be labeled s2_rocket even with liq_dom=True.
+    assert (
+        cw.classify_squeeze_type(
+            hours_up=4.0,
+            rise_pct=40.0,
+            funding_bps=0.5,
+            funding_sq=False,
+            ls_start=4.5,
+            ls_min=4.5,
+            ls_now=4.6,
+            oi_chg_pct=1.0,
+            liq_dom=True,
+        )
+        is None
+    )
+    # Dropping retail (ls_now < ls_start) confirms S2 even if ls_min >= 1.0.
+    assert (
+        cw.classify_squeeze_type(
+            hours_up=4.0,
+            rise_pct=40.0,
+            funding_bps=0.0,
+            funding_sq=False,
+            ls_start=1.5,
+            ls_min=1.2,
+            ls_now=1.2,
+            oi_chg_pct=2.0,
+            liq_dom=True,
+        )
+        == "s2_rocket"
+    )
+
+    # 3) S1 vs S3 vs NULL (no S1? partial badge): hours_up > 6, ls_min 1.0, OI +30%.
+    s1_base = dict(
+        hours_up=6.1,
+        rise_pct=50.0,
+        funding_bps=-8.0,
+        funding_sq=True,
+        ls_start=1.2,
+        ls_min=0.99,
+        ls_now=0.99,
+        oi_chg_pct=30.0,
+        liq_dom=True,
+    )
+    assert cw.classify_squeeze_type(**s1_base) == "s1_slow"
+    # hours_up == 6.0 -> not S1; with ls_min < 1.0 and OI >= 30 -> NULL (no S1?).
+    assert cw.classify_squeeze_type(**{**s1_base, "hours_up": 6.0}) is None
+    # OI +29.9% -> NULL (no S1? partial badge).
+    assert cw.classify_squeeze_type(**{**s1_base, "oi_chg_pct": 29.9}) is None
+    # liq_dom False -> NULL.
+    assert cw.classify_squeeze_type(**{**s1_base, "liq_dom": False}) is None
+    # ls_min == 1.0 -> S3 (not S1!).
+    assert cw.classify_squeeze_type(**{**s1_base, "ls_min": 1.0}) == "s3_retail_long"
+
+    # 4) Near-high 0.85 / 3h boundary + min hourly <= -10 bps widens funding_sq.
+    now = T0 + 4 * HOUR + 5 * MINUTE
+    latest_pub = latest_published_hour(now)
+    # 4h after high at T0, price 85 (>= 0.85*100) -> near_high; min hourly -10bp -> pump
+    bars_85 = [
+        _hbar(T0, 0, 100, 100, funding_avg=-0.0010, account_ls_last=1.2),
+        _hbar(T0, 4, 90, 85, funding_avg=0.0004, account_ls_last=1.3),
+    ]
+    res_85 = cw.evaluate_squeeze_phase(
+        bars_85, T0, latest_pub, now=now, start_price=80.0
+    )
+    assert res_85["near_high"] is True
+    assert res_85["funding_sq"] is True
+    assert res_85["active_kind"] == "pump"
+    assert res_85["squeeze_type"] == "s3_retail_long"
+
+    # Price 84.9 (< 0.85*100) and 4h past high -> past high, NOT pump.
+    bars_84 = [
+        _hbar(T0, 0, 100, 100, funding_avg=-0.0010, account_ls_last=1.2),
+        _hbar(T0, 4, 86, 84.9, funding_avg=-0.0008, account_ls_last=1.3),
+    ]
+    res_84 = cw.evaluate_squeeze_phase(
+        bars_84, T0, latest_pub, now=now, start_price=80.0
+    )
+    assert res_84["near_high"] is False
+    assert res_84["active_kind"] == "fall"
+    assert res_84["squeeze_type"] is None
+
+    # S2 with no valid funding at all -> NOT NULL guard keeps active_kind=None.
+    bars_no_fund = [
+        _hbar(
+            T0,
+            0,
+            100,
+            100,
+            oi_usd=10000,
+            funding_avg=None,
+            funding_minutes=0,
+            account_ls_last=0.8,
+            short_liq_usd=50000,
+            long_liq_usd=1000,
+        ),
+        _hbar(
+            T0,
+            2,
+            140,
+            138,
+            oi_usd=14000,
+            funding_avg=None,
+            funding_minutes=0,
+            account_ls_last=0.75,
+            short_liq_usd=50000,
+            long_liq_usd=1000,
+        ),
+    ]
+    res_nf = cw.evaluate_squeeze_phase(
+        bars_no_fund,
+        T0,
+        latest_published_hour(T0 + 3 * HOUR + 15 * MINUTE),
+        now=T0 + 3 * HOUR + 15 * MINUTE,
+        start_price=100.0,
+    )
+    assert res_nf["active_kind"] is None
+
+
+async def test_squeeze_type_updates_in_place_and_rollback_roundtrip(db):
+    base = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - DAY
+    cid = await db.fetchval(
+        """INSERT INTO library_cycles
+           (symbol, direction, kind, status, start_at, start_price, trigger_at,
+            extreme_at, extreme_price, base30, sources)
+           VALUES ('EVO-USDT-SWAP','up','fast','open',$1,100,$2,$2,140,100,
+                   ARRAY['detector'])
+           RETURNING id""",
+        base,
+        base + HOUR,
+    )
+    # Hour 0..2: fast rocket (+40%, 2h, flat coin-OI 100->100, short liq dom,
+    # funding +1bp, retail < 1) -> opens kind='pump' as s2_rocket!
+    await _insert_hourly(
+        db,
+        "EVO-USDT-SWAP",
+        [
+            _hbar(
+                base,
+                0,
+                100,
+                100,
+                oi_usd=10000,
+                funding_avg=0.0001,
+                account_ls_last=0.9,
+                short_liq_usd=10000,
+                long_liq_usd=1000,
+            ),
+            _hbar(
+                base,
+                2,
+                140,
+                140,
+                oi_usd=14000,
+                funding_avg=0.0001,
+                account_ls_last=0.85,
+                short_liq_usd=40000,
+                long_liq_usd=2000,
+            ),
+        ],
+    )
+    t2 = base + 3 * HOUR + 15 * MINUTE
+    await cw.run(db, t2)
+    rows_t2 = await db.fetch(
+        "SELECT id, kind, squeeze_type, metrics FROM cycle_watch_squeeze "
+        "WHERE cycle_id=$1 AND off_at IS NULL",
+        cid,
+    )
+    assert len(rows_t2) == 1
+    first_id = rows_t2[0]["id"]
+    assert rows_t2[0]["kind"] == "pump"
+    assert rows_t2[0]["squeeze_type"] == "s2_rocket"
+
+    # Hour 7: matures into slow squeeze (hours_up=7 > 6, coin-OI 100 -> 160 = +60%,
+    # negative funding -12bp, ls_min=0.75, short liq dom) -> updates SAME row in place!
+    await _insert_hourly(
+        db,
+        "EVO-USDT-SWAP",
+        [
+            _hbar(
+                base,
+                7,
+                180,
+                180,
+                oi_usd=28800,
+                funding_avg=-0.0018,
+                account_ls_last=0.75,
+                short_liq_usd=90000,
+                long_liq_usd=5000,
+            )
+        ],
+    )
+    t7 = base + 8 * HOUR + 15 * MINUTE
+    await cw.run(db, t7)
+    rows_t7 = await db.fetch(
+        "SELECT id, kind, squeeze_type, off_at FROM cycle_watch_squeeze "
+        "WHERE cycle_id=$1 ORDER BY id",
+        cid,
+    )
+    assert len(rows_t7) == 1
+    assert rows_t7[0]["id"] == first_id
+    assert rows_t7[0]["off_at"] is None
+    assert rows_t7[0]["squeeze_type"] == "s1_slow"
+
+    active_models = await read_cycle_watch(db, t7)
+    assert len(active_models.active_squeeze) == 1
+    assert active_models.active_squeeze[0].squeeze_type == "s1_slow"
+    assert active_models.active_squeeze[0].metrics is not None
+    assert active_models.active_squeeze[0].metrics["oi_chg_pct"] >= 30.0
+
+    # Rollback + remigrate idempotence on live rows.
+    await db.execute((SCRIPTS / "rollback_squeeze_types.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_squeeze_types.sql").read_text())
+    await db.execute((SCRIPTS / "migrate_squeeze_types.sql").read_text())

@@ -860,7 +860,7 @@ try {
           if (![7, 14, 30].includes(days)) {
             return route.fulfill({ status: 422, json: { detail: 'days must be 7, 14, or 30' } });
           }
-          if (!['r1', 'h1-funding', 'h2-squeeze', 'h3-bico'].includes(track)) {
+          if (!['r1', 's1-slow', 's3-retail-long', 'h1-funding', 'h2-squeeze', 'h3-bico'].includes(track)) {
             return route.fulfill({ status: 422, json: { detail: 'invalid track' } });
           }
           return reply(picksHistoryFixture(days, track));
@@ -1020,8 +1020,8 @@ try {
         await desk.getByRole('region', { name: '选币', exact: true }).getByText('BTW', { exact: true }).waitFor();
         const deskHypLink = desk.getByRole('region', { name: '选币', exact: true }).getByRole('link', { name: '另有假设记录 3 条 →' });
         await deskHypLink.waitFor();
-        if (await deskHypLink.getAttribute('href') !== '/picks?track=h2-squeeze') {
-          throw new Error('Desk hypothesis footer link must target active track h2-squeeze');
+        if (await deskHypLink.getAttribute('href') !== '/picks?track=s1-slow') {
+          throw new Error('Desk hypothesis footer link must target active track s1-slow');
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
@@ -1049,7 +1049,11 @@ try {
         await selected.getByText('◆ 选中 · BTW', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /MEME/ }).first().click();
         await selected.getByText('◆ 选中 · MEME', { exact: true }).waitFor();
-        await selected.getByText(/逼空中 · 禁空/).waitFor();
+        await selected.getByText(/逼空·慢\(BICO型\)/).waitFor();
+        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /NES/ }).first().click();
+        await selected.getByText('◆ 选中 · NES', { exact: true }).waitFor();
+        await selected.getByText(/逼空·火箭/).waitFor();
+        await selected.getByText(/爆空占优 · 涨 \+61% · 用时 3h/).waitFor();
         await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /VANA/ }).first().click();
         await selected.getByText('◆ 选中 · VANA', { exact: true }).waitFor();
         await selected.getByText('已过顶 · 散户接盘 · 别碰', { exact: true }).waitFor();
@@ -1063,6 +1067,7 @@ try {
         await selected.getByText('◆ 选中 · TRUTH', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '全市场星图' }).getByRole('button', { name: /^BARD$/ }).click();
         await selected.getByText('◆ 选中 · BARD', { exact: true }).waitFor();
+        await selected.getByText(/负费率·散户偏多/).waitFor();
         await Promise.all([
           page.waitForResponse(response => response.url().endsWith('/BARD-USDT-SWAP?bar=4H')),
           desk.getByRole('button', { name: '4H', exact: true }).click(),
@@ -1095,31 +1100,31 @@ try {
           picksPage.getByRole('radio', { name: '7 天', exact: true }).click(),
         ]);
         await Promise.all([
-          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=h2-squeeze')),
-          picksPage.getByRole('radio', { name: '假设 · 逼空', exact: true }).click(),
+          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=s1-slow')),
+          picksPage.getByRole('radio', { name: '假设 · 慢逼空(BICO型)', exact: true }).click(),
         ]);
-        await page.waitForURL(url => url.searchParams.get('track') === 'h2-squeeze');
-        await picksPage.getByText('假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）', { exact: true }).waitFor();
+        await page.waitForURL(url => url.searchParams.get('track') === 's1-slow');
+        await picksPage.getByText('假设 · 只记录，不参与选币和下单（研究17/22，复查 ~2027-01-15）', { exact: true }).waitFor();
         await picksPage.getByText('假设', { exact: true }).first().waitFor();
         await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks hypothesis horizontal overflow');
-        const picksH2Shot = `${screenshotDir}/picks-h2-${width}.png`;
-        await page.screenshot({ path: picksH2Shot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'picks', width, scenario: 'h2-squeeze', screenshot: picksH2Shot });
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks s1-slow horizontal overflow');
+        const picksS1Shot = `${screenshotDir}/picks-s1-${width}.png`;
+        await page.screenshot({ path: picksS1Shot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'picks', width, scenario: 's1-slow', screenshot: picksS1Shot });
         await Promise.all([
-          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=h3-bico')),
-          picksPage.getByRole('radio', { name: '假设 · BICO逼空型', exact: true }).click(),
+          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=s3-retail-long')),
+          picksPage.getByRole('radio', { name: '假设 · 负费率对照（非散户逼空）', exact: true }).click(),
         ]);
-        await page.waitForURL(url => url.searchParams.get('track') === 'h3-bico');
-        await picksPage.getByText('BICO逼空型', { exact: true }).waitFor();
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks h3-bico horizontal overflow');
+        await page.waitForURL(url => url.searchParams.get('track') === 's3-retail-long');
+        await picksPage.getByText('负费率对照', { exact: true }).waitFor();
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks s3 horizontal overflow');
         await Promise.all([
-          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=h1-funding')),
-          picksPage.getByRole('radio', { name: '假设 · 负资金费（已停用）', exact: true }).click(),
+          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=h2-squeeze')),
+          picksPage.getByRole('radio', { name: '假设 · 逼空 · 已停用（并入 S1/S3）', exact: true }).click(),
         ]);
-        await page.waitForURL(url => url.searchParams.get('track') === 'h1-funding');
-        await picksPage.getByText('单指标假设，12-16 停用；保留已有记录供对比', { exact: true }).waitFor();
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks stopped h1 horizontal overflow');
+        await page.waitForURL(url => url.searchParams.get('track') === 'h2-squeeze');
+        await picksPage.getByText('已停用（并入 S1/S3），12-16 停用；保留已有记录供对比', { exact: true }).waitFor();
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks stopped h2 horizontal overflow');
         await page.clock.setFixedTime(new Date(profile.now));
       }
       evidence.stage = 'screener';

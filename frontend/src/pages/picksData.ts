@@ -12,8 +12,30 @@ import type {
 
 export const PICK_TRACKS: readonly PickTrackInfo[] = [
   { rules_version: 'r1', label: '正式规则 r1', kind: 'rule', active: true },
-  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis', active: true },
-  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis', active: true },
+  {
+    rules_version: 's1-slow',
+    label: '假设 · 慢逼空(BICO型)',
+    kind: 'hypothesis',
+    active: true,
+  },
+  {
+    rules_version: 's3-retail-long',
+    label: '假设 · 负费率对照（非散户逼空）',
+    kind: 'hypothesis',
+    active: true,
+  },
+  {
+    rules_version: 'h2-squeeze',
+    label: '假设 · 逼空 · 已停用（并入 S1/S3）',
+    kind: 'hypothesis',
+    active: false,
+  },
+  {
+    rules_version: 'h3-bico',
+    label: '假设 · BICO逼空型 · 已停用（并入 S1/S3）',
+    kind: 'hypothesis',
+    active: false,
+  },
   {
     rules_version: 'h1-funding',
     label: '假设 · 负资金费（已停用）',
@@ -23,13 +45,31 @@ export const PICK_TRACKS: readonly PickTrackInfo[] = [
 ];
 
 export const HYPOTHESIS_NOTE =
-  '假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）';
+  '假设 · 只记录，不参与选币和下单（研究17/22，复查 ~2027-01-15）';
 
 export const STOPPED_H1_NOTE =
   '单指标假设，12-16 停用；保留已有记录供对比';
 
+export const STOPPED_MERGED_NOTE =
+  '已停用（并入 S1/S3），12-16 停用；保留已有记录供对比';
+
+export function stoppedTrackNote(track: PickTrack): string {
+  if (track === 'h2-squeeze' || track === 'h3-bico') {
+    return STOPPED_MERGED_NOTE;
+  }
+  return STOPPED_H1_NOTE;
+}
+
 export function parsePickTrack(raw: string | null | undefined): PickTrack {
-  if (raw === 'h1-funding' || raw === 'h2-squeeze' || raw === 'h3-bico') return raw;
+  if (
+    raw === 's1-slow'
+    || raw === 's3-retail-long'
+    || raw === 'h1-funding'
+    || raw === 'h2-squeeze'
+    || raw === 'h3-bico'
+  ) {
+    return raw;
+  }
   return 'r1';
 }
 
@@ -43,7 +83,7 @@ export function firstActiveHypothesisTrack(
   const found = (tracks ?? PICK_TRACKS).find(
     item => item.kind === 'hypothesis' && item.active !== false,
   );
-  return found?.rules_version ?? 'h2-squeeze';
+  return found?.rules_version ?? 's1-slow';
 }
 
 export const usePicksCurrent = () =>

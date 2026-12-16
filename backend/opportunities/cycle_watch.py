@@ -4,11 +4,13 @@ Paper only: never places orders and never imports trading or demo modules.
 All thresholds are pre-registered named constants.
 """
 
+import json
 import random
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from math import isfinite
+from typing import Literal
 
 from backend.features.hourly import floor_hour
 from backend.opportunities.reference_high import (
@@ -25,17 +27,27 @@ DAY = timedelta(days=1)
 EXCLUDED_SYMBOLS = ("BTC-USDT-SWAP", "ETH-USDT-SWAP")
 HOURLY_PUBLISH_DELAY = HOUR + 13 * MINUTE
 
-# A. squeeze_danger (defensive tag) — rule v2 from 2026-12-15:
+# A. squeeze_danger (defensive tag) — rule v3 from 2026-12-16 (decision 22):
 # Mutually exclusive by current phase:
-# - 'pump' (pre-registered): near high (<= 3h since running-high hour OR
-#   price >= 0.85 * running_high), avg funding over [start_at, high_hour] < -5 bps.
+# - 'pump': near high (<= 3h since running-high hour OR price >= 0.85 * running_high),
+#   active when funding_sq (weighted < -5 bps OR min hourly <= -10 bps) OR S2 rocket;
+#   classified causally over [start_at, now] into s2_rocket -> s1_slow ->
+#   s3_retail_long -> NULL (defensive fallback).
 # - 'fall' (descriptive, not pre-registered): past high, avg funding over
 #   (high_hour, floor_hour(now)] with >= 30 VALID funding minutes < -5 bps.
-SQUEEZE_RULE_VERSION = "v2"
+SQUEEZE_RULE_VERSION = "v3"
 SQUEEZE_FUNDING_BPS_THRESHOLD = -5.0
+SQUEEZE_MIN_HOURLY_FUNDING_BPS = -10.0
 SQUEEZE_NEAR_HIGH_HOURS = 3
 SQUEEZE_NEAR_HIGH_FRACTION = 0.85
 SQUEEZE_FALL_MIN_FUNDING_MINUTES = 30
+SQUEEZE_FAST_MAX_HOURS = 6.0
+SQUEEZE_S1_MAX_LS_MIN = 1.0
+SQUEEZE_S1_MIN_OI_CHG_PCT = 30.0
+SQUEEZE_S2_MIN_RISE_PCT = 30.0
+SQUEEZE_S2_MAX_OI_CHG_PCT = 15.0
+SQUEEZE_S3_MIN_LS_MIN = 1.0
+SqueezeType = Literal["s1_slow", "s2_rocket", "s3_retail_long"]
 
 # B. rocket_fade (paper short signal)
 ROCKET_CANDIDATE_LOOKBACK = 8 * DAY
@@ -98,7 +110,7 @@ ORDER BY c.trigger_at, c.id
 
 HOURLY_BARS_SQL = """
 SELECT symbol, hour, high, close, oi_usd, funding_avg, funding_minutes,
-       account_ls_last, basis_avg
+       account_ls_last, basis_avg, short_liq_usd, long_liq_usd
 FROM feature_hourly
 WHERE symbol = ANY($1::text[]) AND hour >= $2 AND hour <= $3
 ORDER BY symbol, hour
@@ -114,18 +126,29 @@ SELECT symbol,
        (array_agg(price_close ORDER BY time DESC) FILTER (
            WHERE price_close > 0 AND price_close < 'Infinity'
        ))[1] AS close,
+       (array_agg(oi_usd ORDER BY time DESC) FILTER (
+           WHERE oi_status = 'VALID' AND oi_usd > 0 AND oi_usd < 'Infinity'
+       ))[1] AS oi_usd,
        avg(funding_rate) FILTER (
            WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL
        ) AS funding_avg,
        (count(*) FILTER (
            WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL
        ))::integer AS funding_minutes,
+       (array_agg(account_ls_ratio ORDER BY time ASC) FILTER (
+           WHERE account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL
+       ))[1] AS account_ls_first,
+       min(account_ls_ratio) FILTER (
+           WHERE account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL
+       ) AS account_ls_min,
        (array_agg(account_ls_ratio ORDER BY time DESC) FILTER (
            WHERE account_ls_status = 'VALID' AND account_ls_ratio IS NOT NULL
        ))[1] AS account_ls_last,
        avg(basis_mark_index_bps) FILTER (
            WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
-       ) AS basis_avg
+       ) AS basis_avg,
+       coalesce(sum(short_liq_usd), 0.0) AS short_liq_usd,
+       coalesce(sum(long_liq_usd), 0.0) AS long_liq_usd
 FROM market_features_1m
 WHERE symbol = ANY($1::text[]) AND time >= $2 AND time <= $3
 GROUP BY symbol, 2
@@ -134,7 +157,8 @@ ORDER BY symbol, 2
 
 ACTIVE_SQUEEZE_SQL = """
 SELECT id, cycle_id, kind, symbol, on_at,
-       funding_bps_last, retail_ls_last, basis_bps_last
+       funding_bps_last, retail_ls_last, basis_bps_last,
+       squeeze_type, metrics
 FROM cycle_watch_squeeze
 WHERE off_at IS NULL
 """
@@ -142,9 +166,10 @@ WHERE off_at IS NULL
 INSERT_SQUEEZE_SQL = """
 INSERT INTO cycle_watch_squeeze (
     cycle_id, kind, symbol, on_at, funding_bps_on, retail_ls_on, basis_bps_on,
-    funding_bps_last, retail_ls_last, basis_bps_last, updated_at
+    funding_bps_last, retail_ls_last, basis_bps_last,
+    squeeze_type, metrics, updated_at
 )
-VALUES ($1,$2,$3,$4,$5,$6,$7,$5,$6,$7,$4)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$5,$6,$7,$8,$9::jsonb,$4)
 ON CONFLICT (cycle_id, kind, on_at) DO NOTHING
 """
 
@@ -153,7 +178,9 @@ UPDATE cycle_watch_squeeze
 SET funding_bps_last = $2,
     retail_ls_last = $3,
     basis_bps_last = $4,
-    updated_at = $5
+    squeeze_type = $5,
+    metrics = $6::jsonb,
+    updated_at = $7
 WHERE id = $1 AND off_at IS NULL
 """
 
@@ -309,10 +336,110 @@ def is_squeeze_danger(funding_bps):
     return finite(funding_bps) and float(funding_bps) < SQUEEZE_FUNDING_BPS_THRESHOLD
 
 
+def min_hourly_funding_bps(bars):
+    values = [
+        float(bar["funding_avg"]) * 10000.0
+        for bar in bars
+        if finite(bar.get("funding_avg"))
+        and finite(bar.get("funding_minutes"))
+        and float(bar["funding_minutes"]) > 0
+    ]
+    return min(values) if values else None
+
+
+def retail_ls_path(bars):
+    """Return (ls_start, ls_min, ls_now) across chronological bars."""
+    ls_start = None
+    ls_min = None
+    ls_now = None
+    for bar in bars:
+        first_v = bar.get("account_ls_first")
+        last_v = bar.get("account_ls_last")
+        min_v = bar.get("account_ls_min")
+        start_cand = first_v if finite(first_v) else last_v
+        if ls_start is None and finite(start_cand):
+            ls_start = float(start_cand)
+        cands = [float(v) for v in (first_v, min_v, last_v) if finite(v)]
+        if cands:
+            bar_min = min(cands)
+            ls_min = bar_min if ls_min is None else min(ls_min, bar_min)
+        if finite(last_v):
+            ls_now = float(last_v)
+    return ls_start, ls_min, ls_now
+
+
+def sum_liquidations(bars):
+    short_liq = 0.0
+    long_liq = 0.0
+    for bar in bars:
+        s_val = bar.get("short_liq_usd")
+        l_val = bar.get("long_liq_usd")
+        if finite(s_val) and float(s_val) > 0:
+            short_liq += float(s_val)
+        if finite(l_val) and float(l_val) > 0:
+            long_liq += float(l_val)
+    return short_liq, long_liq
+
+
+def _first_positive_close(bars):
+    for bar in bars:
+        close = bar.get("close")
+        if positive(close):
+            return float(close)
+    return None
+
+
+def classify_squeeze_type(
+    *,
+    hours_up: float | None,
+    rise_pct: float | None,
+    funding_bps: float | None,
+    funding_sq: bool,
+    ls_start: float | None,
+    ls_min: float | None,
+    ls_now: float | None,
+    oi_chg_pct: float | None,
+    liq_dom: bool,
+) -> SqueezeType | None:
+    """Causal S2 -> S1 -> S3 -> None classifier on [start_at, now] metrics."""
+    if not finite(funding_bps):
+        return None
+    ls_dropped = finite(ls_start) and finite(ls_now) and float(ls_now) < float(ls_start)
+    if (
+        finite(hours_up)
+        and float(hours_up) <= SQUEEZE_FAST_MAX_HOURS
+        and finite(rise_pct)
+        and float(rise_pct) >= SQUEEZE_S2_MIN_RISE_PCT
+        and liq_dom
+        and finite(oi_chg_pct)
+        and float(oi_chg_pct) < SQUEEZE_S2_MAX_OI_CHG_PCT
+        and (
+            funding_sq
+            or (finite(ls_min) and float(ls_min) < SQUEEZE_S1_MAX_LS_MIN)
+            or ls_dropped
+        )
+    ):
+        return "s2_rocket"
+    if (
+        finite(hours_up)
+        and float(hours_up) > SQUEEZE_FAST_MAX_HOURS
+        and funding_sq
+        and finite(ls_min)
+        and float(ls_min) < SQUEEZE_S1_MAX_LS_MIN
+        and finite(oi_chg_pct)
+        and float(oi_chg_pct) >= SQUEEZE_S1_MIN_OI_CHG_PCT
+        and liq_dom
+    ):
+        return "s1_slow"
+    if funding_sq and finite(ls_min) and float(ls_min) >= SQUEEZE_S3_MIN_LS_MIN:
+        return "s3_retail_long"
+    return None
+
+
 def evaluate_squeeze_phase(
-    hourly_bars, start_at, latest_pub, *, now=None, ref_high=None
+    hourly_bars, start_at, latest_pub, *, now=None, ref_high=None, start_price=None
 ):
-    """Evaluate mutually exclusive 'pump' vs 'fall' squeeze state (rule v2.1)."""
+    """Evaluate mutually exclusive 'pump' vs 'fall' squeeze state (rule v3)."""
     ref_hour = floor_hour(now) if now is not None else latest_pub
     window = sorted(
         (bar for bar in hourly_bars if start_at <= bar["hour"] <= ref_hour),
@@ -331,7 +458,11 @@ def evaluate_squeeze_phase(
         return {
             "near_high": True,
             "active_kind": None,
+            "squeeze_type": None,
+            "metrics": None,
+            "funding_sq": False,
             "pump_funding_bps": None,
+            "pump_funding_eff": None,
             "fall_funding_bps": None,
             "fall_funding_minutes": 0,
             "retail_ls": None,
@@ -349,6 +480,19 @@ def evaluate_squeeze_phase(
     pump_bars = [bar for bar in window if bar["hour"] <= high_hour]
     fall_bars = [bar for bar in window if bar["hour"] > high_hour]
     pump_funding_bps = weighted_funding_bps(pump_bars)
+    window_funding_bps = weighted_funding_bps(window)
+    pump_funding_eff = (
+        pump_funding_bps if finite(pump_funding_bps) else window_funding_bps
+    )
+    min_hr_funding = min_hourly_funding_bps(window)
+    funding_sq = (
+        is_squeeze_danger(pump_funding_bps)
+        or is_squeeze_danger(window_funding_bps)
+        or (
+            min_hr_funding is not None
+            and min_hr_funding <= SQUEEZE_MIN_HOURLY_FUNDING_BPS
+        )
+    )
     fall_funding_bps = weighted_funding_bps(fall_bars) if fall_bars else None
     fall_funding_minutes = sum(
         int(bar["funding_minutes"])
@@ -360,8 +504,54 @@ def evaluate_squeeze_phase(
     metric_bars = pump_bars if near_high else (fall_bars or window)
     retail_ls = latest_finite(metric_bars, "account_ls_last")
     basis_bps = latest_finite(metric_bars, "basis_avg")
+
+    squeeze_type: SqueezeType | None = None
+    metrics: dict | None = None
     if near_high:
-        active_kind = "pump" if is_squeeze_danger(pump_funding_bps) else None
+        hours_up = max(0.0, (high_hour - start_at).total_seconds() / 3600.0)
+        start_px = (
+            float(start_price)
+            if positive(start_price)
+            else _first_positive_close(window)
+        )
+        rise_pct = (
+            (running_high / start_px - 1.0) * 100.0 if positive(start_px) else None
+        )
+        ls_start, ls_min, ls_now = retail_ls_path(window)
+        oi_chg_pct = coin_oi_change_pct(window)
+        short_liq, long_liq = sum_liquidations(window)
+        liq_dom = short_liq > long_liq
+        squeeze_type = classify_squeeze_type(
+            hours_up=hours_up,
+            rise_pct=rise_pct,
+            funding_bps=pump_funding_eff,
+            funding_sq=funding_sq,
+            ls_start=ls_start,
+            ls_min=ls_min,
+            ls_now=ls_now,
+            oi_chg_pct=oi_chg_pct,
+            liq_dom=liq_dom,
+        )
+        if (funding_sq or squeeze_type == "s2_rocket") and finite(pump_funding_eff):
+            active_kind = "pump"
+            metrics = {
+                "hours_up": round(hours_up, 2),
+                "rise_pct": round(rise_pct, 2) if finite(rise_pct) else None,
+                "oi_chg_pct": round(oi_chg_pct, 2) if finite(oi_chg_pct) else None,
+                "pump_funding_bps": round(float(pump_funding_eff), 2),
+                "min_hourly_funding_bps": (
+                    round(min_hr_funding, 2) if finite(min_hr_funding) else None
+                ),
+                "ls_start": round(ls_start, 3) if finite(ls_start) else None,
+                "ls_min": round(ls_min, 3) if finite(ls_min) else None,
+                "ls_now": round(ls_now, 3) if finite(ls_now) else None,
+                "short_liq_usd": round(short_liq, 2),
+                "long_liq_usd": round(long_liq, 2),
+                "liq_dom": liq_dom,
+            }
+        else:
+            active_kind = None
+            squeeze_type = None
     elif (
         fall_bars
         and fall_funding_minutes >= SQUEEZE_FALL_MIN_FUNDING_MINUTES
@@ -373,7 +563,11 @@ def evaluate_squeeze_phase(
     return {
         "near_high": near_high,
         "active_kind": active_kind,
+        "squeeze_type": squeeze_type,
+        "metrics": metrics,
+        "funding_sq": funding_sq,
         "pump_funding_bps": pump_funding_bps,
+        "pump_funding_eff": pump_funding_eff,
         "fall_funding_bps": fall_funding_bps,
         "fall_funding_minutes": fall_funding_minutes,
         "retail_ls": retail_ls,
@@ -754,18 +948,30 @@ async def _scan_squeeze(db, now, latest_pub):
             latest_pub,
             now=now,
             ref_high=cycle_highs.get(cycle["symbol"]),
+            start_price=cycle["start_price"],
         )
         active_kind = result["active_kind"]
         retail_ls = result["retail_ls"]
         basis_bps = result["basis_bps"]
         funding_by_kind = {
-            "pump": result["pump_funding_bps"],
+            "pump": result["pump_funding_eff"],
             "fall": result["fall_funding_bps"],
+        }
+        type_by_kind = {"pump": result["squeeze_type"], "fall": None}
+        metrics_by_kind = {
+            "pump": (
+                json.dumps(result["metrics"], ensure_ascii=False)
+                if result["metrics"] is not None
+                else None
+            ),
+            "fall": None,
         }
         for kind in ("pump", "fall"):
             active = active_by_key.get((cycle["id"], kind))
             funding_bps = funding_by_kind[kind]
             if active_kind == kind and funding_bps is not None:
+                sq_type = type_by_kind[kind]
+                metrics_json = metrics_by_kind[kind]
                 if active is None:
                     await db.execute(
                         INSERT_SQUEEZE_SQL,
@@ -776,6 +982,8 @@ async def _scan_squeeze(db, now, latest_pub):
                         funding_bps,
                         retail_ls,
                         basis_bps,
+                        sq_type,
+                        metrics_json,
                     )
                 else:
                     await db.execute(
@@ -784,6 +992,8 @@ async def _scan_squeeze(db, now, latest_pub):
                         funding_bps,
                         retail_ls,
                         basis_bps,
+                        sq_type,
+                        metrics_json,
                         now,
                     )
             elif active is not None:

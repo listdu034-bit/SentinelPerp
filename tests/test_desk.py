@@ -164,7 +164,7 @@ def test_desk_http(monkeypatch):
         assert client.get("/api/desk/live/BTC-USDT-SWAP").json() == live_res.json()
         assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
-            "api:desk:v11": 10,
+            "api:desk:v12": 10,
             "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
             "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
@@ -222,6 +222,30 @@ def test_star_color_priority():
             live_phase="launch",
         )
         == "squeeze"
+    )
+    assert (
+        desk.star_color_band(
+            is_lit=False,
+            is_pump_squeeze=True,
+            pump_squeeze_type="s2_rocket",
+            is_avoid=True,
+            is_fall_squeeze=True,
+            has_top_watch_24h=True,
+            live_phase="launch",
+        )
+        == "squeeze_rocket"
+    )
+    assert (
+        desk.star_color_band(
+            is_lit=False,
+            is_pump_squeeze=True,
+            pump_squeeze_type="s3_retail_long",
+            is_avoid=True,
+            is_fall_squeeze=True,
+            has_top_watch_24h=True,
+            live_phase="launch",
+        )
+        == "squeeze_s3"
     )
     assert (
         desk.star_color_band(

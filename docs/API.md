@@ -261,7 +261,7 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/desk` | Bearer session | 10 s (`api:desk:v11`, 慢路径 `api:desk:slow:v2` 60 s) |
+| GET | `/api/desk` | Bearer session | 10 s (`api:desk:v12`, 慢路径 `api:desk:slow:v2` 60 s) |
 | GET | `/api/desk/live/{symbol}` | Bearer session | 2 s (`api:desk:live:v1:{symbol}`) |
 | GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
 
@@ -288,9 +288,9 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/picks/current?track=r1\|h1-funding\|h2-squeeze\|h3-bico` | Bearer session | 30 s (`api:picks:current:v3:{track}`) |
-| GET | `/api/picks/history?days=7\|14\|30&track=r1\|h1-funding\|h2-squeeze\|h3-bico` | Bearer session | None |
+| GET | `/api/picks/current?track=r1\|s1-slow\|s3-retail-long\|h2-squeeze\|h3-bico\|h1-funding` | Bearer session | 30 s (`api:picks:current:v4:{track}`) |
+| GET | `/api/picks/history?days=7\|14\|30&track=r1\|s1-slow\|s3-retail-long\|h2-squeeze\|h3-bico\|h1-funding` | Bearer session | None |
 
-- `track` 默认 `r1`；仅接受 `r1`、`h2-squeeze`、`h3-bico`、`h1-funding`（不提供 `all`，其他值返回 422；`h1-funding` 已于 2026-12-16 停用生成但保持只读可查）。不同轨道严格按 `rules_version = track` 过滤，统计绝不混算。
-- `GET /api/picks/current` 返回 `{ generated_at, rules_version, last_run_at, last_run_status, picks, tracks, hypothesis_count }`，列出该轨道近 24 小时入选记录（按 `picked_at` 倒序，最多 30 条）；`tracks` 为可选轨道元信息列表（含 `active` 标记，`h1-funding` 为 `false` 并排在末尾）；`hypothesis_count` 仅统计近 24 小时**活跃**假设轨道（`h2-squeeze`、`h3-bico`，排除已停用轨道）的记录总数。
-- `GET /api/picks/history?days=7|14|30&track=...`（非法 `days` 或 `track` 返回 422）返回 `{ days, summary: { all, long, short }, picks, tracks }`（最多 500 条），`summary` 包含 `n`、`n_24h`、`hit_rate_24h`、`avg_ret_24h`、`avg_excess_24h`、`tp10`、`sl5`、`both`、`none`、`censored`。详细规则、假设轨道与防前视定义见 [选币 Agent](PICK_AGENT.md)。
+- `track` 默认 `r1`；仅接受 `r1`、`s1-slow`、`s3-retail-long` 及已停用只读轨道 `h2-squeeze`、`h3-bico`、`h1-funding`（不提供 `all`，其他值返回 422）。不同轨道严格按 `rules_version = track` 过滤，统计绝不混算。
+- `GET /api/picks/current` 返回 `{ generated_at, rules_version, last_run_at, last_run_status, picks, tracks, hypothesis_count }`，列出该轨道近 24 小时入选记录（按 `picked_at` 倒序，最多 30 条）；`tracks` 为可选轨道元信息列表（含 `active` 标记，停用轨道排在末尾）；`hypothesis_count` 仅统计近 24 小时**活跃**假设轨道（`s1-slow`、`s3-retail-long`，排除已停用轨道）的记录总数。
+- `GET /api/picks/history?days=7|14|30&track=...`（非法 `days` 或 `track` 返回 422）返回 `{ days, summary: { all, long, short }, picks, tracks }`（最多 500 条），`summary` 包含 `n`、`n_24h`、`hit_rate_24h`、`avg_ret_24h`、`avg_excess_24h`、`tp10`、`sl5`、`both`、`none`、`censored`。详细规则、假设轨道与去重总表见 [选币 Agent](PICK_AGENT.md) 与 [线上规则总表](RULES.md)。
