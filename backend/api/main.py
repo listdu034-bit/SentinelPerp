@@ -41,6 +41,7 @@ from backend.api.routes import (
     movers,
     open_interest,
     opportunity_model,
+    picks,
     quality,
     status,
     trades,
@@ -248,6 +249,12 @@ def create_app(settings=None):
     )
     app.include_router(
         desk.router, prefix="/api", tags=["Desk"], dependencies=[Depends(current_user)]
+    )
+    app.include_router(
+        picks.router,
+        prefix="/api",
+        tags=["Picks"],
+        dependencies=[Depends(current_user)],
     )
     app.include_router(websocket.router)
     add_pagination(app)
