@@ -3,8 +3,11 @@ import type { PipelineStatus } from '../signal/pipeline';
 
 export type SqueezeKind = 'pump' | 'fall';
 export type SqueezeType = 's1_slow' | 's2_rocket' | 's3_retail_long';
+export type RiseType = 's1_slow' | 's2_rocket' | 's3_retail_long' | 's4_build';
+export type TopType = 't1_blowoff' | 't2_post_short' | 't3_platform' | 't4_long_crowd';
 export type StarColor =
   | 'lit'
+  | 'top_signal'
   | 'squeeze'
   | 'squeeze_rocket'
   | 'squeeze_s3'
@@ -26,6 +29,23 @@ export interface SqueezeMetrics {
   short_liq_usd?: number | null;
   long_liq_usd?: number | null;
   liq_dom?: boolean | null;
+}
+
+export interface TopMetrics {
+  elapsed_h?: number | null;
+  drawdown_pct?: number | null;
+  vol_ratio?: number | null;
+  short_liq_h_usd?: number | null;
+  long_liq_h_usd?: number | null;
+  is_climax?: boolean | null;
+  oi_chg_from_h_pct?: number | null;
+  fall_funding_bps?: number | null;
+  fall_funding_minutes?: number | null;
+  min_low_ratio?: number | null;
+  ls_at_h?: number | null;
+  funding_at_h_bps?: number | null;
+  after_short_liq_usd?: number | null;
+  after_long_liq_usd?: number | null;
 }
 export type FeedKind =
   | 'lit'
@@ -74,6 +94,10 @@ export interface StarCoin {
   squeeze_kind?: SqueezeKind | null;
   squeeze_type?: SqueezeType | null;
   squeeze_metrics?: SqueezeMetrics | null;
+  rise_type?: RiseType | null;
+  rise_metrics?: SqueezeMetrics | null;
+  top_type?: TopType | null;
+  top_metrics?: TopMetrics | null;
   squeeze_funding_bps: number | null;
   pump_funding_bps?: number | null;
   fall_funding_bps?: number | null;
@@ -229,6 +253,7 @@ export interface ChartData {
 
 export const starColorHex: Record<StarColor, string> = {
   lit: '#FFB020',
+  top_signal: '#FF6B4A',
   squeeze: '#FF3B6B',
   squeeze_rocket: '#FF4FD8',
   squeeze_s3: '#7C93AA',
@@ -241,6 +266,7 @@ export const starColorHex: Record<StarColor, string> = {
 
 export const starColorLabel: Record<StarColor, string> = {
   lit: '红灯亮',
+  top_signal: '见顶形态(T1–T4)',
   squeeze: '逼空·慢(BICO型)',
   squeeze_rocket: '逼空·火箭',
   squeeze_s3: '负费率·散户偏多',
@@ -256,6 +282,22 @@ export function squeezeTypeLabel(type: SqueezeType | null | undefined): string {
   if (type === 's2_rocket') return '逼空·火箭';
   if (type === 's3_retail_long') return '负费率·散户偏多';
   return '逼空中';
+}
+
+export function riseTypeLabel(type: RiseType | null | undefined): string {
+  if (type === 's1_slow') return '逼空·慢(BICO型)';
+  if (type === 's2_rocket') return '逼空·火箭';
+  if (type === 's3_retail_long') return '负费率·散户偏多';
+  if (type === 's4_build') return '加仓拉升';
+  return '普通上涨';
+}
+
+export function topTypeLabel(type: TopType | null | undefined): string {
+  if (type === 't1_blowoff') return '爆空尖顶';
+  if (type === 't2_post_short') return '空头拥挤·加仓';
+  if (type === 't3_platform') return '高位平台(派发中)';
+  if (type === 't4_long_crowd') return '多头拥挤见顶';
+  return '见顶形态';
 }
 
 function fmtUsdShort(value: number): string {
@@ -342,13 +384,138 @@ export function squeezeChipMeta(
   };
 }
 
+export function topMetricsTooltip(
+  type: TopType,
+  metrics: TopMetrics | null | undefined,
+  riseType?: RiseType | null,
+  riseMetrics?: SqueezeMetrics | null,
+): string {
+  const parts: string[] = [];
+  if (metrics?.elapsed_h != null) {
+    parts.push(`距高点 ${metrics.elapsed_h.toFixed(1).replace(/\.0$/, '')}h`);
+  }
+  if (metrics?.drawdown_pct != null) {
+    const sign = metrics.drawdown_pct > 0 ? '+' : metrics.drawdown_pct < 0 ? '−' : '';
+    parts.push(`回撤 ${sign}${Math.abs(metrics.drawdown_pct).toFixed(1)}%`);
+  }
+  if (type === 't1_blowoff') {
+    if (metrics?.vol_ratio != null) {
+      parts.push(`高点量 ×${metrics.vol_ratio.toFixed(1)}`);
+    }
+    if (metrics?.short_liq_h_usd != null || metrics?.long_liq_h_usd != null) {
+      parts.push(
+        `高点爆空 ${fmtUsdShort(metrics?.short_liq_h_usd ?? 0)} / 爆多 ${fmtUsdShort(metrics?.long_liq_h_usd ?? 0)}`,
+      );
+    }
+  } else if (type === 't2_post_short') {
+    if (metrics?.fall_funding_bps != null) {
+      parts.push(`高点后资金费 ${bpsPercent(metrics.fall_funding_bps, 2)}`);
+    }
+    if (metrics?.oi_chg_from_h_pct != null) {
+      const sign = metrics.oi_chg_from_h_pct >= 0 ? '+' : '−';
+      parts.push(`高点后币持仓 ${sign}${Math.abs(metrics.oi_chg_from_h_pct).toFixed(0)}%`);
+    }
+  } else if (type === 't3_platform') {
+    if (metrics?.min_low_ratio != null) {
+      parts.push(`平台最低 ${(metrics.min_low_ratio * 100).toFixed(1)}%H`);
+    }
+    if (metrics?.oi_chg_from_h_pct != null) {
+      const sign = metrics.oi_chg_from_h_pct >= 0 ? '+' : '−';
+      parts.push(`高点后币持仓 ${sign}${Math.abs(metrics.oi_chg_from_h_pct).toFixed(0)}%`);
+    }
+  } else if (type === 't4_long_crowd') {
+    if (metrics?.ls_at_h != null) {
+      parts.push(`高点散户 ${metrics.ls_at_h.toFixed(2)}`);
+    }
+    if (metrics?.funding_at_h_bps != null) {
+      parts.push(`高点资金费 ${bpsPercent(metrics.funding_at_h_bps, 2)}`);
+    }
+    if (metrics?.after_long_liq_usd != null || metrics?.after_short_liq_usd != null) {
+      parts.push(
+        `高点后爆多 ${fmtUsdShort(metrics?.after_long_liq_usd ?? 0)} / 爆空 ${fmtUsdShort(metrics?.after_short_liq_usd ?? 0)}`,
+      );
+    }
+  }
+  if (riseType != null) {
+    const oiSuffix = riseMetrics?.oi_chg_pct != null
+      ? `（币持仓 ${riseMetrics.oi_chg_pct >= 0 ? '+' : '−'}${Math.abs(riseMetrics.oi_chg_pct).toFixed(0)}%）`
+      : '';
+    parts.push(`涨法：${riseTypeLabel(riseType)}${oiSuffix}`);
+  }
+  return parts.join(' · ');
+}
+
+export function topChipMeta(
+  type: TopType,
+  metrics?: TopMetrics | null,
+  riseType?: RiseType | null,
+  riseMetrics?: SqueezeMetrics | null,
+): { title: string; body: string; className: string; tooltip: string } {
+  const tooltip = topMetricsTooltip(type, metrics, riseType, riseMetrics);
+  if (type === 't1_blowoff') {
+    const segs: string[] = [];
+    if (metrics?.vol_ratio != null) segs.push(`高点量 ×${metrics.vol_ratio.toFixed(1)}`);
+    if (metrics?.drawdown_pct != null) segs.push(`已回撤 ${Math.abs(metrics.drawdown_pct).toFixed(0)}%`);
+    segs.push('爆空冲顶回落，勿接飞刀');
+    return {
+      title: '爆空尖顶',
+      body: segs.join(' · '),
+      className: 'dn-top-chip is-t1',
+      tooltip,
+    };
+  }
+  if (type === 't2_post_short') {
+    const segs: string[] = [];
+    if (metrics?.fall_funding_bps != null) {
+      segs.push(`高点后资金费 ${bpsPercent(metrics.fall_funding_bps, 2)}`);
+    }
+    if (metrics?.oi_chg_from_h_pct != null) {
+      const sign = metrics.oi_chg_from_h_pct >= 0 ? '+' : '−';
+      segs.push(`币持仓 ${sign}${Math.abs(metrics.oi_chg_from_h_pct).toFixed(0)}%`);
+    }
+    segs.push('顶后空头加仓，禁追空');
+    return {
+      title: '空头拥挤·加仓',
+      body: segs.join(' · '),
+      className: 'dn-top-chip is-t2',
+      tooltip,
+    };
+  }
+  if (type === 't3_platform') {
+    const segs: string[] = [];
+    if (metrics?.elapsed_h != null) segs.push(`高位横盘 ${Math.floor(metrics.elapsed_h)}h`);
+    segs.push('低点守 90%H 且未见爆量，疑似派发');
+    return {
+      title: '高位平台(派发中)',
+      body: segs.join(' · '),
+      className: 'dn-top-chip is-t3',
+      tooltip,
+    };
+  }
+  const segs: string[] = [];
+  if (metrics?.ls_at_h != null) segs.push(`高点散户 ${metrics.ls_at_h.toFixed(2)}`);
+  segs.push('高点后爆多占优，谨防继续回落');
+  return {
+    title: '多头拥挤见顶',
+    body: segs.join(' · '),
+    className: 'dn-top-chip is-t4',
+    tooltip,
+  };
+}
+
 export function starTags(item: StarCoin): string[] {
   const tags: string[] = [];
   const squeezeKind = item.squeeze_kind ?? (item.squeeze_funding_bps != null ? 'pump' : null);
   if (item.is_lit) tags.push('红灯亮');
-  if (squeezeKind === 'pump') tags.push(squeezeTypeLabel(item.squeeze_type));
-  if (item.hint_avoid) tags.push('别碰');
-  if (squeezeKind === 'fall') tags.push('空头拥挤');
+  if (item.hint_avoid) {
+    tags.push('别碰');
+  } else if (item.top_type) {
+    tags.push(topTypeLabel(item.top_type));
+  } else if (squeezeKind === 'pump') {
+    tags.push(squeezeTypeLabel(item.squeeze_type));
+  } else if (squeezeKind === 'fall') {
+    tags.push('空头拥挤');
+  }
   if (item.top_watch_at) tags.push('见顶观察');
   return tags.length > 0 ? tags : [starColorLabel[item.color_band]];
 }
@@ -522,14 +689,15 @@ export interface StarLayoutPoint {
 
 const bandPriority: Record<StarColor, number> = {
   lit: 0,
-  squeeze: 1,
-  squeeze_rocket: 2,
-  avoid: 3,
-  squeeze_s3: 4,
-  squeeze_fall: 5,
-  top_watch: 6,
-  rally: 7,
-  other: 8,
+  top_signal: 1,
+  squeeze: 2,
+  squeeze_rocket: 3,
+  avoid: 4,
+  squeeze_s3: 5,
+  squeeze_fall: 6,
+  top_watch: 7,
+  rally: 8,
+  other: 9,
 };
 
 export function layoutStars(stars: StarCoin[], selectedSymbol?: string): {
