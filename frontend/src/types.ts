@@ -87,6 +87,7 @@ export interface PickTrackInfo {
   rules_version: PickTrack;
   label: string;
   kind: PickTrackKind;
+  active?: boolean;
 }
 
 export interface CoinPick {

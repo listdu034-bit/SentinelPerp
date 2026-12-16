@@ -385,7 +385,7 @@ it('renders the 选币 agent panel, selects coins on click, and shows empty stat
   const aiEl = within(picksPanel).getByText('量能放大且大户偏多，处于上涨模型前列。');
   expect(aiEl.getAttribute('title')).toBe('量能放大且大户偏多，处于上涨模型前列。');
   const hypLink = within(picksPanel).getByRole('link', { name: '另有假设记录 3 条 →' });
-  expect(hypLink.getAttribute('href')).toBe('/picks?track=h1-funding');
+  expect(hypLink.getAttribute('href')).toBe('/picks?track=h2-squeeze');
   const allLink = within(picksPanel).getByRole('link', { name: '全部记录 →' });
   expect(allLink.getAttribute('href')).toBe('/picks');
 

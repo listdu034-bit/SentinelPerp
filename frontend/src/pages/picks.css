@@ -90,6 +90,18 @@
   color: var(--dn-amber);
   background: rgba(255, 176, 32, .08);
 }
+.pk-track-btn.is-stopped {
+  border-style: dashed;
+  color: var(--dn-muted);
+  opacity: .85;
+}
+.pk-track-btn.is-stopped:hover,
+.pk-track-btn.is-stopped[aria-checked='true'] {
+  border-color: var(--dn-muted);
+  color: var(--dn-secondary);
+  background: rgba(14, 24, 34, .65);
+  opacity: 1;
+}
 
 .pk-hyp-note {
   padding: 7px 12px;

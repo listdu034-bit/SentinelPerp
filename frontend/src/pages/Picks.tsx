@@ -8,6 +8,7 @@ import {
   PICK_DAYS_OPTIONS,
   PICK_TRACKS,
   PICKS_NOTE,
+  STOPPED_H1_NOTE,
   firstTouchInfo,
   formatUtcShort,
   hitRatePercent,
@@ -298,6 +299,8 @@ export default function Picks() {
   const { data, isPending, isError } = usePicksHistory(days, track);
 
   const tracks = data?.tracks?.length ? data.tracks : PICK_TRACKS;
+  const activeTrackMeta = tracks.find(item => item.rules_version === track);
+  const isStopped = activeTrackMeta?.active === false || track === 'h1-funding';
   const summaryAll = data?.summary.all ?? EMPTY_SUMMARY;
   const summaryLong = data?.summary.long ?? EMPTY_SUMMARY;
   const summaryShort = data?.summary.short ?? EMPTY_SUMMARY;
@@ -356,21 +359,35 @@ export default function Picks() {
 
       <div className="pk-body">
         <div className="pk-track-bar" role="radiogroup" aria-label="规则轨道">
-          {tracks.map(item => (
-            <button
-              key={item.rules_version}
-              type="button"
-              role="radio"
-              aria-checked={track === item.rules_version}
-              className={`pk-track-btn${item.kind === 'hypothesis' ? ' is-hypothesis' : ''}`}
-              onClick={() => selectTrack(item.rules_version)}
-            >
-              {item.label}
-            </button>
-          ))}
+          {tracks.map(item => {
+            const stopped = item.active === false;
+            const classes = [
+              'pk-track-btn',
+              item.kind === 'hypothesis' ? 'is-hypothesis' : '',
+              stopped ? 'is-stopped' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            return (
+              <button
+                key={item.rules_version}
+                type="button"
+                role="radio"
+                aria-checked={track === item.rules_version}
+                className={classes}
+                onClick={() => selectTrack(item.rules_version)}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
 
-        {isHypothesis && <p className="pk-hyp-note">{HYPOTHESIS_NOTE}</p>}
+        {isStopped ? (
+          <p className="pk-hyp-note is-stopped">{STOPPED_H1_NOTE}</p>
+        ) : isHypothesis ? (
+          <p className="pk-hyp-note">{HYPOTHESIS_NOTE}</p>
+        ) : null}
 
         <p className="pk-note">{PICKS_NOTE}</p>
 

@@ -11,14 +11,22 @@ import type {
 } from '../types';
 
 export const PICK_TRACKS: readonly PickTrackInfo[] = [
-  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule' },
-  { rules_version: 'h1-funding', label: '假设 · 负资金费', kind: 'hypothesis' },
-  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis' },
-  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis' },
+  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule', active: true },
+  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis', active: true },
+  { rules_version: 'h3-bico', label: '假设 · BICO逼空型', kind: 'hypothesis', active: true },
+  {
+    rules_version: 'h1-funding',
+    label: '假设 · 负资金费（已停用）',
+    kind: 'hypothesis',
+    active: false,
+  },
 ];
 
 export const HYPOTHESIS_NOTE =
   '假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）';
+
+export const STOPPED_H1_NOTE =
+  '单指标假设，12-16 停用；保留已有记录供对比';
 
 export function parsePickTrack(raw: string | null | undefined): PickTrack {
   if (raw === 'h1-funding' || raw === 'h2-squeeze' || raw === 'h3-bico') return raw;
@@ -27,6 +35,15 @@ export function parsePickTrack(raw: string | null | undefined): PickTrack {
 
 export function isHypothesisTrack(track: string): boolean {
   return track !== 'r1';
+}
+
+export function firstActiveHypothesisTrack(
+  tracks?: readonly PickTrackInfo[],
+): PickTrack {
+  const found = (tracks ?? PICK_TRACKS).find(
+    item => item.kind === 'hypothesis' && item.active !== false,
+  );
+  return found?.rules_version ?? 'h2-squeeze';
 }
 
 export const usePicksCurrent = () =>

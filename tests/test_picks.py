@@ -372,23 +372,8 @@ def test_hypothesis_selection_boundaries_snapshots_dedupe_and_caps():
     h1 = [p for p in got if p.rules_version == pk.TRACK_H1_FUNDING]
     h2 = [p for p in got if p.rules_version == pk.TRACK_H2_SQUEEZE]
 
-    # Top 5 most negative funding; H1E (-0.00051) dropped by cap=5.
-    assert [p.symbol for p in h1] == [
-        "AT70-USDT-SWAP",
-        "H1A-USDT-SWAP",
-        "H1B-USDT-SWAP",
-        "H1C-USDT-SWAP",
-        "H1D-USDT-SWAP",
-    ]
-    assert [p.rank for p in h1] == [1, 2, 3, 4, 5]
-    assert all(p.direction == "long" for p in h1)
-    assert h1[0].rule_reasons == ["资金费 −0.20%", "周期内未过顶"]
-    assert h1[0].snapshot["cycle_id"] == 4
-    assert h1[0].snapshot["is_past_top"] is True
-    assert h1[0].snapshot["hint_avoid"] is True
-    assert h1[0].snapshot["funding_60m_avg"] == pytest.approx(-0.0020)
-    assert h1[0].snapshot["funding_60m_minutes"] == 30
-    assert h1[1].snapshot["is_lit"] is True
+    # h1-funding stopped 2026-12-16 (decision 20): never generates new picks.
+    assert h1 == []
 
     # h2-squeeze: ordered by most negative pump_funding_bps; DUPH1 allowed in h2.
     assert [p.symbol for p in h2] == [
@@ -397,8 +382,12 @@ def test_hypothesis_selection_boundaries_snapshots_dedupe_and_caps():
         "H1A-USDT-SWAP",
     ]
     assert [p.rank for p in h2] == [1, 2, 3]
+    assert h2[0].snapshot["cycle_id"] == 4
+    assert h2[0].snapshot["is_past_top"] is True
+    assert h2[0].snapshot["hint_avoid"] is True
     assert h2[2].rule_reasons == ["逼空中", "拉升期资金费 −8 bps"]
     assert h2[2].snapshot["cycle_id"] == 11
+    assert h2[2].snapshot["is_lit"] is True
     assert h2[2].snapshot["pump_funding_bps"] == pytest.approx(-8.2)
 
 
@@ -470,8 +459,8 @@ def test_h3_bico_boundaries_085_ls1_dedupe_and_cap():
     h1_syms = {p.symbol for p in got if p.rules_version == pk.TRACK_H1_FUNDING}
     h3 = [p for p in got if p.rules_version == pk.TRACK_H3_BICO]
 
-    # BELOW85 & DUPH3 still qualify for h1-funding; B5 dropped by h3 cap=5.
-    assert "DUPH3-USDT-SWAP" in h1_syms
+    # h1-funding stopped; B5 dropped by h3 cap=5.
+    assert h1_syms == set()
     assert [p.symbol for p in h3] == [
         "AT85-USDT-SWAP",
         "B1-USDT-SWAP",
@@ -725,10 +714,12 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
         assert body["hypothesis_count"] == 3
         assert [t["rules_version"] for t in body["tracks"]] == [
             "r1",
-            "h1-funding",
             "h2-squeeze",
             "h3-bico",
+            "h1-funding",
         ]
+        assert [t["active"] for t in body["tracks"]] == [True, True, True, False]
+        assert body["tracks"][-1]["label"] == "假设 · 负资金费（已停用）"
         assert set(body["picks"][0]) == {
             "id",
             "symbol",
@@ -760,10 +751,10 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
         r_h3 = client.get("/api/picks/current", params={"track": "h3-bico"})
         assert r_h3.status_code == 200
         assert cache.ttls == {
-            "api:picks:current:v2:r1": 30,
-            "api:picks:current:v2:h1-funding": 30,
-            "api:picks:current:v2:h2-squeeze": 30,
-            "api:picks:current:v2:h3-bico": 30,
+            "api:picks:current:v3:r1": 30,
+            "api:picks:current:v3:h1-funding": 30,
+            "api:picks:current:v3:h2-squeeze": 30,
+            "api:picks:current:v3:h3-bico": 30,
         }
 
         for bad_track in ("all", "h4", "r2", ""):
@@ -994,20 +985,20 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
             ("SHORT1-USDT-SWAP", "short"),
         }
         run_row = await conn.fetchrow(
-            "SELECT rules_version, n_long, n_short FROM coin_pick_runs ORDER BY id"
+            "SELECT id, rules_version, n_long, n_short FROM coin_pick_runs ORDER BY id"
         )
         assert run_row["rules_version"] == "r1"
         assert (run_row["n_long"], run_row["n_short"]) == (1, 1)
         all_rows = await conn.fetch(
             "SELECT symbol, direction, rules_version, ai_status FROM coin_picks"
         )
+        # h1-funding stopped: NO new h1-funding row generated; h2 and h3 stay active.
         assert {
             (r["symbol"], r["direction"], r["rules_version"], r["ai_status"])
             for r in all_rows
         } == {
             ("LONG1-USDT-SWAP", "long", "r1", "pending"),
             ("SHORT1-USDT-SWAP", "short", "r1", "pending"),
-            ("LONG1-USDT-SWAP", "long", "h1-funding", "skipped"),
             ("LONG1-USDT-SWAP", "long", "h2-squeeze", "skipped"),
             ("LONG1-USDT-SWAP", "long", "h3-bico", "skipped"),
         }
@@ -1015,7 +1006,25 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         async with conn.transaction():
             again = await pk.run_db_tick(conn, run_at + timedelta(minutes=15))
         assert again == []
-        assert await conn.fetchval("SELECT count(*) FROM coin_picks") == 5
+        assert await conn.fetchval("SELECT count(*) FROM coin_picks") == 4
+
+        # Seed a pre-existing h1-funding pick (before stop): must keep getting
+        # outcome fills, stay readable, and be excluded from hypothesis_count.
+        await conn.execute(
+            pk.INSERT_PICK_SQL,
+            run_row["id"],
+            run_at,
+            "LONG1-USDT-SWAP",
+            "long",
+            pk.TRACK_H1_FUNDING,
+            1,
+            0.0008,
+            '["资金费 −0.08%", "周期内未过顶"]',
+            "{}",
+            10.0,
+            entry_bar,
+            "skipped",
+        )
 
         # Seed final entry + 48h paths for LONG1 (+12% -> tp10), SHORT1 (-10% -> tp10),
         # ALTPEER (+2% at 24h), and BTC (+50%, must be excluded from alt baseline).
@@ -1049,7 +1058,8 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         cur_24h = await pk.read_current_picks(conn, run_at + timedelta(hours=1))
         assert cur_24h.last_run_status == "ok"
         assert len(cur_24h.picks) == 2
-        assert cur_24h.hypothesis_count == 3
+        # Excludes stopped h1-funding row; counts only active h2-squeeze + h3-bico.
+        assert cur_24h.hypothesis_count == 2
         cur_h1 = await pk.read_current_picks(
             conn, run_at + timedelta(hours=1), pk.TRACK_H1_FUNDING
         )
