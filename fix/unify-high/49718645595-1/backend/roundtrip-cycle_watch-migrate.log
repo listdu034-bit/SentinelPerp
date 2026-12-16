@@ -1,0 +1,16 @@
+BEGIN
+psql:/task-scripts/migrate_cycle_watch.sql:17: NOTICE:  relation "cycle_watch_squeeze" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_watch.sql:20: NOTICE:  relation "idx_cycle_watch_squeeze_active" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:22: NOTICE:  relation "idx_cycle_watch_squeeze_symbol_active" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:63: NOTICE:  relation "cycle_watch_rocket" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:66: NOTICE:  relation "idx_cycle_watch_rocket_anchor" already exists, skipping
+psql:/task-scripts/migrate_cycle_watch.sql:68: NOTICE:  relation "idx_cycle_watch_rocket_pending" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:70: NOTICE:  relation "idx_cycle_watch_rocket_filled" already exists, skipping
+COMMIT
