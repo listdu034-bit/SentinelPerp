@@ -1,11 +1,11 @@
 """Read-only HTTP routes for the coin pick agent journal."""
 
 from datetime import datetime, timezone
-from typing import Literal
 
 from fastapi import APIRouter, Depends
 
 from backend.api.dependencies import get_db, get_redis
+from backend.api.routes.opportunity_model import parse_days
 from backend.opportunities.picks import (
     CurrentPicksResponse,
     HistoryPicksResponse,
@@ -29,5 +29,6 @@ async def current_picks(db=Depends(get_db), redis=Depends(get_redis)):
 
 
 @router.get("/history", response_model=HistoryPicksResponse)
-async def history_picks(days: Literal[7, 14, 30] = 7, db=Depends(get_db)):
-    return await read_history_picks(db, datetime.now(timezone.utc), days)
+async def history_picks(days: str = "7", db=Depends(get_db)):
+    window = parse_days(days)
+    return await read_history_picks(db, datetime.now(timezone.utc), window)

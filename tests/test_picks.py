@@ -553,7 +553,7 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         ):
             await conn.execute(
                 f"CREATE TABLE {table} (LIKE public.{table} "
-                "INCLUDING DEFAULTS INCLUDING INDEXES)"
+                "INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING INDEXES)"
             )
         # Migration idempotence + rollback roundtrip.
         mig = (SCRIPTS / "migrate_coin_picks.sql").read_text()

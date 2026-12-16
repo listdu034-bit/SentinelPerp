@@ -282,6 +282,7 @@ async def test_scheduler_job_registration_and_shutdown(legacy):
         "top_warning",
         "top_watch",
         "cycle_watch",
+        "coin_picks",
         "phase_hourly",
         "cycle_library",
         "cycle_analysis",
