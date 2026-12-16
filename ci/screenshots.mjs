@@ -1026,9 +1026,12 @@ try {
         await desk.getByText('行情 3 秒前', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
+        await desk.getByRole('region', { name: '选币', exact: true }).getByText('◆ 做多进场槽位 · 最多 8 个', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '选币', exact: true }).getByText('BTW', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '选币', exact: true }).getByText('空槽', { exact: true }).first().waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('BTW', { exact: true }).waitFor();
+        await desk.getByRole('region', { name: '下单', exact: true }).getByText('警告：T3 高位平台', { exact: true }).waitFor();
+        await desk.getByRole('region', { name: '下单', exact: true }).getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
         const deskArchiveLink = desk.getByRole('region', { name: '选币', exact: true }).getByRole('link', { name: '历史归档 →' });
         await deskArchiveLink.waitFor();
         if (await deskArchiveLink.getAttribute('href') !== '/picks') {

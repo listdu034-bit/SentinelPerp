@@ -1,8 +1,11 @@
-"""8 live pick slots: joint-rule eligibility, hard bans, hysteresis, and outcomes.
+"""8 live long-entry pick slots: joint-rule eligibility, hard bans, hysteresis.
 
-Per-minute job running after cycle_watch. Never invents fake EV: each slot
-carries ``观察中 · 样本不足`` until n >= 30 matured outcomes exist. Empty slots
-remain empty; hard bans evict immediately.
+Per-minute job running after cycle_watch. Slots hold LONG entries ONLY
+(S1 slow squeeze + r1 up-model long). Top signals (T1/T2/T3 broke/T4, 红灯,
+top_watch, 别碰, past_top) are EXIT signals for held positions and act as
+hard ENTRY bans here so we never enter on minute t and exit on minute t+1.
+Never invents fake EV: each slot carries ``观察中 · 样本不足`` until n >= 30
+matured outcomes exist. Empty slots remain empty; hard bans evict immediately.
 """
 
 import json
@@ -14,6 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from backend.opportunities.exit_signals import ENTRY_BAN_WINDOW
 from backend.opportunities.picks import (
     ENTRY_MISSING_GRACE,
     ENTRY_PRICES_SQL,
@@ -45,7 +49,6 @@ EVICT_RANK_THRESHOLD = 12
 MIN_DWELL = timedelta(minutes=5)
 MIN_VOL_24H_USD = 1_000_000.0
 R1_MAX_AGE = timedelta(minutes=20)
-ROCKET_ACTIVE_WINDOW = timedelta(hours=48)
 SAMPLE_BADGE_MIN_N = 30
 SAMPLE_BADGE_TEXT = "观察中 · 样本不足"
 MAX_FILL_PER_TICK = 5
@@ -55,17 +58,12 @@ FILL_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
 
 ExitReason = Literal["rank_drop", "banned", "ineligible"]
 
-# Transparent rule tiers (lower = higher priority; documented in docs/RULES.md):
-# Tier 1: S1 slow squeeze (long), T1 blowoff top (short)
-# Tier 2: rocket_fade (short), T4 long-crowd top (short)
-# Tier 3: r1 up-model long, r1 past-top short
+# Transparent LONG-entry tiers (lower = higher priority; documented in docs/RULES.md):
+# Tier 1: S1 slow squeeze (long)
+# Tier 2: r1 up-model long
 RULE_TIER = {
     "s1_slow": 1,
-    "t1_blowoff": 1,
-    "rocket_fade": 2,
-    "t4_long_crowd": 2,
-    "r1_long": 3,
-    "r1_short": 3,
+    "r1_long": 2,
 }
 
 LATEST_R1_RUN_SQL = """
@@ -76,35 +74,38 @@ ORDER BY run_at DESC, id DESC
 LIMIT 1
 """
 
-LATEST_R1_PICKS_SQL = """
+LATEST_R1_LONG_PICKS_SQL = """
 SELECT symbol, direction, rank, score, rule_reasons
 FROM coin_picks
-WHERE run_id = $1 AND rules_version = 'r1'
+WHERE run_id = $1 AND rules_version = 'r1' AND direction = 'long'
 """
 
-ACTIVE_CYCLE_TYPES_SQL = """
+ACTIVE_S1_RISE_TYPES_SQL = """
 SELECT symbol, cycle_id, kind, type, first_at, price_at, ref_high, metrics
 FROM cycle_type_events
-WHERE cleared_at IS NULL
+WHERE cleared_at IS NULL AND kind = 'rise' AND type = 's1_slow'
+"""
+
+ACTIVE_S1_SQUEEZE_SQL = """
+SELECT symbol, cycle_id, kind, squeeze_type, funding_bps_last, metrics
+FROM cycle_watch_squeeze
+WHERE off_at IS NULL AND kind = 'pump' AND squeeze_type = 's1_slow'
+"""
+
+ACTIVE_EXIT_TOP_TYPES_SQL = """
+SELECT symbol, type
+FROM cycle_type_events
+WHERE kind = 'top'
   AND (
-      (kind = 'rise' AND type = 's1_slow')
-      OR (kind = 'top' AND type IN ('t1_blowoff', 't4_long_crowd'))
+      (cleared_at IS NULL AND type IN ('t1_blowoff', 't2_post_short', 't4_long_crowd'))
+      OR (type = 't3_platform' AND clear_reason = 'broke' AND cleared_at >= $1)
   )
 """
 
-ACTIVE_SQUEEZE_ALL_SQL = """
-SELECT symbol, cycle_id, kind, squeeze_type, funding_bps_last, metrics
-FROM cycle_watch_squeeze
-WHERE off_at IS NULL
-"""
-
-ACTIVE_ROCKETS_SQL = """
-SELECT id, cycle_id, symbol, anchor_at, rise_pct, hours_up,
-       funding_bps, retail_ls, oi_change_pct
-FROM cycle_watch_rocket
-WHERE NOT blocked
-  AND status IN ('pending', 'filled')
-  AND anchor_at >= $1 AND anchor_at <= $2
+RECENT_TOP_WATCH_SQL = """
+SELECT DISTINCT symbol
+FROM top_watch_signals
+WHERE signal_at >= $1 AND signal_at <= $2
 """
 
 MINUTE_LIVE_SQL = """
@@ -283,10 +284,12 @@ def check_hard_bans(
     minute: dict | None,
     vol_24h: float | None,
     warning_state: str | None,
-    has_active_squeeze: bool,
+    active_exit_signal: str | None = None,
     now: datetime,
 ) -> str | None:
-    """Return the ban reason if (symbol, direction) violates any hard ban."""
+    """Return the ban reason if (symbol, direction) violates any hard entry ban."""
+    if direction != "long":
+        return "long_only"
     if symbol in EXCLUDED_SYMBOLS:
         return "excluded_major"
     if minute is None:
@@ -307,10 +310,10 @@ def check_hard_bans(
     ls = finite(minute.get("ls"))
     if is_hint_avoid(symbol, warning_state == "past_top", funding, ls):
         return "hint_avoid"
-    if direction == "short" and has_active_squeeze:
-        return "active_squeeze"
-    if direction == "long" and warning_state in ("lit", "past_top"):
+    if warning_state in ("lit", "past_top"):
         return f"warning_{warning_state}"
+    if active_exit_signal:
+        return f"exit_{active_exit_signal}"
     return None
 
 
@@ -318,7 +321,6 @@ def _add_source(
     bucket: dict[tuple[str, Direction], SlotCandidate],
     *,
     symbol: str,
-    direction: Direction,
     source: str,
     tags: list[str],
     strength: float,
@@ -327,6 +329,7 @@ def _add_source(
     extra_snapshot: dict,
 ) -> None:
     tier = RULE_TIER[source]
+    direction: Direction = "long"
     key = (symbol, direction)
     price = float(minute["price"])
     existing = bucket.get(key)
@@ -370,14 +373,14 @@ def build_candidates(
     r1_picks: list[dict],
     cycle_types: list[dict],
     active_squeezes: list[dict],
-    active_rockets: list[dict],
     minutes: dict[str, dict],
     vol_24h_map: dict[str, float],
     warnings: dict[str, str],
+    active_exits: dict[str, str] | None = None,
     now: datetime,
 ) -> tuple[list[SlotCandidate], dict[tuple[str, Direction], str]]:
-    """Evaluate all joint-rule candidates, apply hard bans, and rank them."""
-    squeeze_syms = {row["symbol"] for row in active_squeezes}
+    """Evaluate LONG-entry joint-rule candidates (S1 + r1 long) with hard entry bans."""
+    exit_map = active_exits or {}
     banned: dict[tuple[str, Direction], str] = {}
     bucket: dict[tuple[str, Direction], SlotCandidate] = {}
 
@@ -389,7 +392,7 @@ def build_candidates(
             minute=minutes.get(sym),
             vol_24h=vol_24h_map.get(sym),
             warning_state=warnings.get(sym),
-            has_active_squeeze=sym in squeeze_syms,
+            active_exit_signal=exit_map.get(sym),
             now=now,
         )
         if reason is not None:
@@ -397,25 +400,22 @@ def build_candidates(
             return False
         return True
 
-    # 1. r1 long & short from latest r1 run within 20 min
+    # 1. r1 LONG picks from latest r1 run within 20 min (short picks excluded)
     for row in r1_picks:
         sym = row["symbol"]
-        direction = row["direction"]
-        if direction not in ("long", "short"):
+        if row.get("direction") != "long":
             continue
-        if not eligible(sym, direction):
+        if not eligible(sym, "long"):
             continue
-        source = "r1_long" if direction == "long" else "r1_short"
         raw_tags = _parse_json(row.get("rule_reasons"), [])
         tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else []
         if not tags:
-            tags = ["r1 做多" if direction == "long" else "r1 做空"]
+            tags = ["r1 做多"]
         score = finite(row.get("score")) or 0.0
         _add_source(
             bucket,
             symbol=sym,
-            direction=direction,
-            source=source,
+            source="r1_long",
             tags=tags[:3],
             strength=score,
             minute=minutes[sym],
@@ -423,14 +423,11 @@ def build_candidates(
             extra_snapshot={"r1_rank": row.get("rank"), "r1_score": score},
         )
 
-    # 2. Active S1 slow squeeze (long) from cycle_watch_squeeze or cycle_type_events
-    s1_rows = [
-        r
-        for r in active_squeezes
-        if r.get("kind") == "pump" and r.get("squeeze_type") == "s1_slow"
-    ]
-    seen_s1 = set()
-    for row in s1_rows:
+    # 2. Active S1 slow squeeze (long) from cycle_watch_squeeze (S3/S4 excluded)
+    seen_s1: set[str] = set()
+    for row in active_squeezes:
+        if row.get("kind") != "pump" or row.get("squeeze_type") != "s1_slow":
+            continue
         sym = row["symbol"]
         seen_s1.add(sym)
         if not eligible(sym, "long"):
@@ -447,7 +444,6 @@ def build_candidates(
         _add_source(
             bucket,
             symbol=sym,
-            direction="long",
             source="s1_slow",
             tags=tags,
             strength=strength,
@@ -456,103 +452,29 @@ def build_candidates(
             extra_snapshot={"s1_metrics": metrics, "cycle_id": row.get("cycle_id")},
         )
 
-    # 3. Active cycle_type_events: S1 (if not already added), T1 blowoff, T4 long crowd
+    # 3. Active cycle_type_events: S1 slow only (T1-T4 are exit signals, S3/S4 out)
     for row in cycle_types:
-        sym = row["symbol"]
-        kind = row["kind"]
-        ctype = row["type"]
-        metrics = _parse_json(row.get("metrics"), {}) or {}
-        if kind == "rise" and ctype == "s1_slow":
-            if sym in seen_s1 or not eligible(sym, "long"):
-                continue
-            oi_chg = finite(metrics.get("oi_chg_pct")) or 0.0
-            fbps = finite(metrics.get("pump_funding_bps")) or 0.0
-            strength = max(0.0, oi_chg / 100.0) + max(0.0, -fbps / 20.0)
-            tags = ["逼空·慢(BICO型)"]
-            if oi_chg > 0:
-                tags.append(f"持仓 +{oi_chg:.0f}%")
-            _add_source(
-                bucket,
-                symbol=sym,
-                direction="long",
-                source="s1_slow",
-                tags=tags,
-                strength=strength,
-                minute=minutes[sym],
-                vol_24h=float(vol_24h_map[sym]),
-                extra_snapshot={"s1_metrics": metrics, "cycle_id": row.get("cycle_id")},
-            )
-        elif kind == "top" and ctype == "t1_blowoff":
-            if not eligible(sym, "short"):
-                continue
-            ref_high = finite(row.get("ref_high"))
-            px = float(minutes[sym]["price"])
-            dd = max(0.0, 1.0 - px / ref_high) if positive(ref_high) else 0.1
-            vol_x = finite(metrics.get("vol_x")) or 3.0
-            strength = dd * 10.0 + vol_x / 5.0
-            tags = ["爆空尖顶 T1", f"回落 −{dd * 100:.0f}%"]
-            _add_source(
-                bucket,
-                symbol=sym,
-                direction="short",
-                source="t1_blowoff",
-                tags=tags,
-                strength=strength,
-                minute=minutes[sym],
-                vol_24h=float(vol_24h_map[sym]),
-                extra_snapshot={
-                    "t1_metrics": metrics,
-                    "drawdown_from_high": -dd,
-                    "cycle_id": row.get("cycle_id"),
-                },
-            )
-        elif kind == "top" and ctype == "t4_long_crowd":
-            if not eligible(sym, "short"):
-                continue
-            ref_high = finite(row.get("ref_high"))
-            px = float(minutes[sym]["price"])
-            dd = max(0.0, 1.0 - px / ref_high) if positive(ref_high) else 0.05
-            ls_val = finite(minutes[sym].get("ls")) or 1.2
-            strength = ls_val + dd * 5.0
-            tags = ["多头拥挤见顶 T4", f"回落 −{dd * 100:.0f}%"]
-            _add_source(
-                bucket,
-                symbol=sym,
-                direction="short",
-                source="t4_long_crowd",
-                tags=tags,
-                strength=strength,
-                minute=minutes[sym],
-                vol_24h=float(vol_24h_map[sym]),
-                extra_snapshot={
-                    "t4_metrics": metrics,
-                    "drawdown_from_high": -dd,
-                    "cycle_id": row.get("cycle_id"),
-                },
-            )
-
-    # 4. Active rocket_fade signals (short)
-    for row in active_rockets:
-        sym = row["symbol"]
-        if not eligible(sym, "short"):
+        if row.get("kind") != "rise" or row.get("type") != "s1_slow":
             continue
-        rise_pct = finite(row.get("rise_pct")) or 50.0
-        strength = max(0.0, rise_pct / 50.0)
-        tags = ["火箭回落", f"涨 +{rise_pct:.0f}%"]
+        sym = row["symbol"]
+        if sym in seen_s1 or not eligible(sym, "long"):
+            continue
+        metrics = _parse_json(row.get("metrics"), {}) or {}
+        oi_chg = finite(metrics.get("oi_chg_pct")) or 0.0
+        fbps = finite(metrics.get("pump_funding_bps")) or 0.0
+        strength = max(0.0, oi_chg / 100.0) + max(0.0, -fbps / 20.0)
+        tags = ["逼空·慢(BICO型)"]
+        if oi_chg > 0:
+            tags.append(f"持仓 +{oi_chg:.0f}%")
         _add_source(
             bucket,
             symbol=sym,
-            direction="short",
-            source="rocket_fade",
+            source="s1_slow",
             tags=tags,
             strength=strength,
             minute=minutes[sym],
             vol_24h=float(vol_24h_map[sym]),
-            extra_snapshot={
-                "rocket_id": row.get("id"),
-                "rise_pct": rise_pct,
-                "hours_up": finite(row.get("hours_up")),
-            },
+            extra_snapshot={"s1_metrics": metrics, "cycle_id": row.get("cycle_id")},
         )
 
     ranked = sorted(
@@ -570,7 +492,7 @@ def apply_hysteresis(
     minutes: dict[str, dict],
     vol_24h_map: dict[str, float],
     warnings: dict[str, str],
-    squeeze_syms: set[str],
+    active_exits: dict[str, str] | None = None,
     now: datetime,
 ) -> tuple[
     list[ActiveSlot],
@@ -580,6 +502,7 @@ def apply_hysteresis(
     bool,
 ]:
     """Apply hard-ban eviction, rank>12 + 5m dwell eviction, and 2-min entry streak."""
+    exit_map = active_exits or {}
     rank_by_key: dict[tuple[str, Direction], int] = {
         c.key: idx for idx, c in enumerate(ranked_candidates, start=1)
     }
@@ -596,7 +519,7 @@ def apply_hysteresis(
             minute=minutes.get(slot.symbol),
             vol_24h=vol_24h_map.get(slot.symbol),
             warning_state=warnings.get(slot.symbol),
-            has_active_squeeze=slot.symbol in squeeze_syms,
+            active_exit_signal=exit_map.get(slot.symbol),
             now=now,
         )
         if ban is not None:
@@ -613,7 +536,6 @@ def apply_hysteresis(
             exited.append((slot, "rank_drop"))
             continue
 
-        # Refresh live fields while keeping slot_index and entered_at stable.
         cand = cand_by_key.get(slot.key)
         live_min = minutes.get(slot.symbol)
         cur_px = finite(live_min.get("price")) if live_min else slot.current_price
@@ -821,7 +743,7 @@ async def run_slots_db_tick(
     *,
     state: dict | None = None,
 ) -> dict:
-    """Run one DB tick under the pick_slots lock: update 8 slots & fill outcomes."""
+    """Run one DB tick under the pick_slots lock: update 8 long slots & outcomes."""
     await db.execute(SCAN_TIMEOUT_SQL)
     mem = state if state is not None else {}
     pending_streaks: dict[tuple[str, Direction], int] = mem.setdefault(
@@ -830,16 +752,21 @@ async def run_slots_db_tick(
 
     latest_r1 = await db.fetchrow(LATEST_R1_RUN_SQL, now - R1_MAX_AGE, now)
     r1_picks = (
-        [dict(r) for r in await db.fetch(LATEST_R1_PICKS_SQL, latest_r1["id"])]
+        [dict(r) for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])]
         if latest_r1 is not None
         else []
     )
-    cycle_types = [dict(r) for r in await db.fetch(ACTIVE_CYCLE_TYPES_SQL)]
-    active_squeezes = [dict(r) for r in await db.fetch(ACTIVE_SQUEEZE_ALL_SQL)]
-    active_rockets = [
-        dict(r)
-        for r in await db.fetch(ACTIVE_ROCKETS_SQL, now - ROCKET_ACTIVE_WINDOW, now)
-    ]
+    cycle_types = [dict(r) for r in await db.fetch(ACTIVE_S1_RISE_TYPES_SQL)]
+    active_squeezes = [dict(r) for r in await db.fetch(ACTIVE_S1_SQUEEZE_SQL)]
+
+    # Active exit signals ban new entries & immediately evict existing slots.
+    active_exits: dict[str, str] = {}
+    for row in await db.fetch(ACTIVE_EXIT_TOP_TYPES_SQL, now - ENTRY_BAN_WINDOW):
+        sig = "t3_broke" if row["type"] == "t3_platform" else row["type"]
+        active_exits.setdefault(row["symbol"], sig)
+    for row in await db.fetch(RECENT_TOP_WATCH_SQL, now - ENTRY_BAN_WINDOW, now):
+        active_exits[row["symbol"]] = "top_watch"
+
     minute_rows = await db.fetch(MINUTE_LIVE_SQL, now - MINUTE_FRESHNESS, now)
     minutes = {r["symbol"]: dict(r) for r in minute_rows}
 
@@ -875,13 +802,12 @@ async def run_slots_db_tick(
         r1_picks=r1_picks,
         cycle_types=cycle_types,
         active_squeezes=active_squeezes,
-        active_rockets=active_rockets,
         minutes=minutes,
         vol_24h_map=vol_24h_map,
         warnings=warnings,
+        active_exits=active_exits,
         now=now,
     )
-    squeeze_syms = {r["symbol"] for r in active_squeezes}
 
     next_slots, next_streaks, entered, exited, membership_changed = apply_hysteresis(
         current_slots,
@@ -890,7 +816,7 @@ async def run_slots_db_tick(
         minutes=minutes,
         vol_24h_map=vol_24h_map,
         warnings=warnings,
-        squeeze_syms=squeeze_syms,
+        active_exits=active_exits,
         now=now,
     )
     mem["pending_streaks"] = next_streaks

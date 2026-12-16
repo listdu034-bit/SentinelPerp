@@ -34,7 +34,9 @@ from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.chooser import (
     LATEST_DECISION_SQL,
+    OPEN_SHADOW_DECISIONS_SQL,
     CircuitBreaker,
+    _parse_pick_list,
     fill_jev_decision_outcomes,
     make_chooser,
     record_jev_decision,
@@ -42,6 +44,10 @@ from backend.opportunities.chooser import (
 )
 from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
 from backend.opportunities.cycle_watch import run as run_cycle_watch
+from backend.opportunities.exit_signals import (
+    evaluate_live_exit_signals,
+    record_live_exit_observations,
+)
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
@@ -812,18 +818,28 @@ class M2Runtime:
         async def write(db):
             nonlocal tick_info, last_decided_at, open_jev_count
             tick_info = await run_slots_db_tick(db, now, state=self._pick_slots_state)
+            open_jev_rows = await db.fetch(
+                "SELECT symbol FROM trade_bot_trades "
+                "WHERE exchange = 'okx' AND env = 'demo' AND source = 'jev' "
+                "AND status IN ('pending', 'open')"
+            )
+            open_jev_count = len(open_jev_rows)
+            obs_syms = {r["symbol"] for r in open_jev_rows}
+            shadow_rows = await db.fetch(
+                OPEN_SHADOW_DECISIONS_SQL, now - timedelta(hours=49)
+            )
+            for sr in shadow_rows:
+                for col in ("picks", "random_picks", "rule_top2_picks"):
+                    for item in _parse_pick_list(sr[col]):
+                        if item.get("symbol"):
+                            obs_syms.add(item["symbol"])
+            if obs_syms:
+                live_exits = await evaluate_live_exit_signals(db, list(obs_syms), now)
+                await record_live_exit_observations(db, live_exits)
             await fill_jev_decision_outcomes(db, now)
             latest = await db.fetchrow(LATEST_DECISION_SQL)
             if latest is not None:
                 last_decided_at = latest["decided_at"]
-            open_jev_count = int(
-                await db.fetchval(
-                    "SELECT count(*) FROM trade_bot_trades "
-                    "WHERE exchange = 'okx' AND env = 'demo' AND source = 'jev' "
-                    "AND status IN ('pending', 'open')"
-                )
-                or 0
-            )
 
         try:
             await self._job("pick_slots", write, with_connection=True)
@@ -871,7 +887,7 @@ class M2Runtime:
                         slots=slots,
                         result=result,
                     )
-                if result.picks and not self.stopping:
+                if (result.picks or open_jev_count > 0) and not self.stopping:
                     await self.demo_trader.tick_jev(
                         self.pool, decision_id=decision_id, env="demo"
                     )
@@ -879,7 +895,7 @@ class M2Runtime:
                 log.exception("pick_slots chooser failed")
             finally:
                 self.running.discard(task)
-        elif now.minute % 5 == 0 and not self.stopping:
+        elif (open_jev_count > 0 or now.minute % 5 == 0) and not self.stopping:
             task = asyncio.current_task()
             self.running.add(task)
             try:

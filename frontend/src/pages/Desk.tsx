@@ -464,7 +464,7 @@ function SlotsPanel({
 
   return <section className="dn-panel dn-picks" aria-label="选币">
     <div className="dn-panel-head">
-      <h2>◆ 选币 · 8 实时槽位</h2>
+      <h2>◆ 做多进场槽位 · 最多 8 个</h2>
       <span className="dn-panel-sub">联合规则 · {filledCount}/8</span>
     </div>
     {isError ? (
@@ -529,10 +529,38 @@ function SlotsPanel({
       </div>
     )}
     <div className="dn-picks-foot">
-      <span className="dn-panel-sub">空槽留白 · 仅联合规则</span>
+      <span className="dn-panel-sub">空槽留白 · 仅做多联合规则</span>
       <Link className="dn-picks-more" to="/picks">历史归档 →</Link>
     </div>
   </section>;
+}
+
+function formatClosedReason(
+  reason: string | null | undefined,
+  signalLabel: string | null | undefined,
+  signal: string | null | undefined,
+): string {
+  if (reason === 'signal') {
+    const tag = signalLabel || signal;
+    return tag ? `信号·${tag}` : '离场信号';
+  }
+  if (reason === 'tp') return '止盈';
+  if (reason === 'sl') return '止损';
+  if (reason === 'time') return '到期';
+  if (reason === 'liquidation') return '强平';
+  if (reason === 'manual') return '手动';
+  return reason ?? '—';
+}
+
+function formatPositionExitStatus(
+  status: 'none' | 'warning' | 'triggered' | undefined,
+  signalLabel: string | null | undefined,
+  signal: string | null | undefined,
+): { text: string; tone: string } {
+  const label = signalLabel || signal || '见顶';
+  if (status === 'triggered') return { text: `触发：${label}`, tone: 'is-triggered' };
+  if (status === 'warning') return { text: `警告：${label}`, tone: 'is-warning' };
+  return { text: '离场信号：无', tone: 'is-clear' };
 }
 
 function OrdersPanel({
@@ -560,16 +588,20 @@ function OrdersPanel({
     ) : !data ? (
       <p className="dn-empty" role="status">加载模拟下单状态…</p>
     ) : <>
-      <div className="dn-order-score" title="Jev 影子计分板：需 n≥30 且胜率 >38% 并战胜随机2">
+      <div className="dn-order-score" title="Jev 影子计分板：需 n≥30 且胜率 >38% 并战胜随机2；对比信号离场与仅括号">
         <span>影子 n={sb?.n ?? 0}</span>
         <span>胜率 {hitText} / 38%</span>
         <span>随机2 {randText}</span>
         <span>规则前2 {ruleText}</span>
+        <span className="dn-order-score-break">
+          信号离场 {signedPercent(sb?.signal_exit_avg_ret ?? null)} vs 仅括号 {signedPercent(sb?.bracket_avg_ret ?? null)}
+          {sb?.uncapped_avg_ret != null && ` · 无上限 ${signedPercent(sb.uncapped_avg_ret)}`}
+        </span>
       </div>
       {positions.length === 0 ? (
         <div className="dn-order-empty">
           <strong>{jevEmptyStateLabel(data.empty_reason)}</strong>
-          <span className="dn-empty-sub">仅 OKX 模拟盘 · 最多 2 仓 · 不换仓</span>
+          <span className="dn-empty-sub">仅 OKX 模拟盘 · 最多 2 仓 · 进场+离场信号监控</span>
         </div>
       ) : (
         <div className="dn-order-slots">
@@ -583,6 +615,11 @@ function OrdersPanel({
                 </div>
               );
             }
+            const exitBadge = formatPositionExitStatus(
+              pos.exit_status,
+              pos.exit_signal_label,
+              pos.exit_signal,
+            );
             return (
               <button
                 type="button"
@@ -600,6 +637,7 @@ function OrdersPanel({
                     <span className="dn-order-status">{pos.status === 'open' ? '持仓中' : '挂单中'}</span>
                   </span>
                   <span className="dn-pick-meta">
+                    <span className={`dn-exit-pill ${exitBadge.tone}`}>{exitBadge.text}</span>
                     <span>{formatHeldMinutes(pos.held_minutes)}</span>
                   </span>
                 </div>
@@ -640,7 +678,9 @@ function OrdersPanel({
                   {tr.direction === 'long' ? '多' : '空'}
                 </span>
                 <span className="dn-feed-sym">{coin(tr.symbol)}</span>
-                <span className="dn-muted">{tr.exit_reason ?? '—'}</span>
+                <span className="dn-muted">
+                  {formatClosedReason(tr.exit_reason, tr.exit_signal_label, tr.exit_signal)}
+                </span>
                 <span className={retTone(tr.real_ret)}>实 {signedPercent(tr.real_ret)}</span>
                 <span className={retTone(tr.demo_pnl_usdt)}>模 {formatUsdtSigned(tr.demo_pnl_usdt)}</span>
               </button>

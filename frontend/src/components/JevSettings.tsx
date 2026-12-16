@@ -119,7 +119,7 @@ export default function JevSettings() {
               />
             )}
             <Typography.Paragraph type="secondary" style={{ marginBottom: 10 }}>
-              Jev（TypeSafe AI System One）从 8 个联合规则槽位中筛选最多 2 笔候选；仅发送市场与槽位状态，不发送账户余额或 UID，不覆盖 DeepSeek 配置。
+              Jev（TypeSafe AI System One，schema jev-v2-long）从最多 8 个做多进场槽位中筛选最多 2 笔多头候选；见顶信号作为离场信号由机器人每分钟监控平仓；仅发送市场与槽位状态，不发送账户余额或 UID，不覆盖 DeepSeek 配置。
             </Typography.Paragraph>
             <Space.Compact style={{ width: '100%', marginBottom: 10 }}>
               <Input.Password
@@ -171,7 +171,7 @@ export default function JevSettings() {
                   key: 'shadow',
                   label: '影子计分板',
                   children: sb
-                    ? `n=${sb.n} · 胜率 ${hitText}（门槛 >38% / n≥30）· 随机2 ${randHitText} · 规则前2 ${ruleHitText} · 24h ${signedPercent(sb.avg_ret_24h)}`
+                    ? `n=${sb.n} · 胜率 ${hitText}（门槛 >38% / n≥30）· 随机2 ${randHitText} · 规则前2 ${ruleHitText} · 信号离场 ${signedPercent(sb.signal_exit_avg_ret ?? null)} vs 仅括号 ${signedPercent(sb.bracket_avg_ret ?? null)}`
                     : '—',
                 },
               ]}

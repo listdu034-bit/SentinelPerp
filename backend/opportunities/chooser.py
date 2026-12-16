@@ -1,9 +1,17 @@
-"""Jev (TypeSafe AI System One) chooser protocol, HTTP client, audit log & scoring.
+"""Jev (TypeSafe AI System One) long-only chooser, audit log & 3-way shadow scoring.
 
-Ranks at most 2 picks from the <= 8 joint-rule slots using raw httpx (no extra
-vendor package). Always fails closed to cash ("none") on missing key, HTTP
-errors (401/422/429/529), timeouts, schema drift, or open circuit breaker.
+Ranks at most 2 LONG entries from the <= 8 joint-rule long slots using raw httpx
+(no extra vendor package). Always fails closed to cash ("none") on missing key,
+HTTP errors (401/422/429/529), timeouts, schema drift, or open circuit breaker.
 NEVER holds a DB transaction or advisory lock during HTTP I/O.
+
+Shadow outcomes evaluate every Jev decision alongside deterministic random-2 and
+rule-top-2 from the same ``entry_bar_time = floor_minute(decided_at) + 1m`` on
+FINAL ``market_features_1m`` bars (net of -0.30% fee) across 3 counterfactuals:
+  1. bracket_only: TP10 / SL5 / 48h
+  2. signal_exit: earliest of TP10 / SL5 / 48h or causal exit signal filled at
+     ``exit_bar_time = floor_minute(event_at) + 1m`` final close
+  3. signal_exit_uncapped: SL5 + causal exit signal + 48h (no TP10 cap)
 """
 
 import asyncio
@@ -22,12 +30,20 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.config.jev_key_store import JevConfig
+from backend.opportunities.exit_signals import (
+    ExitTrigger,
+    find_earliest_causal_exit,
+    load_historical_exit_events,
+)
 from backend.opportunities.picks import (
+    COVERAGE_MIN,
     ENTRY_MISSING_GRACE,
     ENTRY_PRICES_SQL,
     FINAL_PATHS_SQL,
     H48,
     MINUTE,
+    SL_THRESHOLD,
+    TP_THRESHOLD,
     Direction,
     compute_outcomes,
     finite,
@@ -38,11 +54,12 @@ from backend.opportunities.slots import ActiveSlot
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "jev-v1"
+SCHEMA_VERSION = "jev-v2-long"
 JEV_ENDPOINT_PATH = "/v1/systemone"
 JEV_TIMEOUT_SECONDS = 5.0
 JEV_TP_GATE = 0.42
 JEV_MAX_PICKS = 2
+SHADOW_FEE_RATE = 0.003  # 0.30% round-trip fee deduction
 CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_SECONDS = 300.0
 CADENCE_INTERVAL = timedelta(minutes=15)
@@ -80,6 +97,12 @@ ORDER BY decided_at DESC, id DESC
 LIMIT 1
 """
 
+OPEN_SHADOW_DECISIONS_SQL = """
+SELECT picks, random_picks, rule_top2_picks
+FROM jev_decisions
+WHERE filled_at IS NULL AND entry_bar_time >= $1
+"""
+
 UNFILLED_DECISIONS_SQL = """
 SELECT id, decided_at, entry_bar_time, picks, random_picks, rule_top2_picks
 FROM jev_decisions
@@ -98,15 +121,25 @@ SET jev_outcomes = $2::jsonb,
     jev_n = $6,
     jev_avg_ret_24h = $7,
     jev_censored = $8,
-    random_tp10 = $9,
-    random_n = $10,
-    random_avg_ret_24h = $11,
-    random_censored = $12,
-    rule_top2_tp10 = $13,
-    rule_top2_n = $14,
-    rule_top2_avg_ret_24h = $15,
-    rule_top2_censored = $16,
-    filled_at = $17
+    jev_bracket_avg_ret = $9,
+    jev_signal_outcomes = $10::jsonb,
+    jev_signal_avg_ret = $11,
+    jev_signal_wins = $12,
+    jev_signal_exits = $13,
+    jev_uncapped_avg_ret = $14,
+    random_tp10 = $15,
+    random_n = $16,
+    random_avg_ret_24h = $17,
+    random_censored = $18,
+    random_bracket_avg_ret = $19,
+    random_signal_avg_ret = $20,
+    rule_top2_tp10 = $21,
+    rule_top2_n = $22,
+    rule_top2_avg_ret_24h = $23,
+    rule_top2_censored = $24,
+    rule_top2_bracket_avg_ret = $25,
+    rule_top2_signal_avg_ret = $26,
+    filled_at = $27
 WHERE id = $1
 """
 
@@ -117,19 +150,44 @@ SELECT
     avg(jev_avg_ret_24h)
         FILTER (WHERE NOT jev_censored AND jev_avg_ret_24h IS NOT NULL)
         AS jev_avg_ret_24h,
+    avg(jev_bracket_avg_ret)
+        FILTER (WHERE NOT jev_censored AND jev_bracket_avg_ret IS NOT NULL)
+        AS jev_bracket_avg_ret,
+    avg(jev_signal_avg_ret)
+        FILTER (WHERE NOT jev_censored AND jev_signal_avg_ret IS NOT NULL)
+        AS jev_signal_avg_ret,
+    coalesce(sum(jev_signal_wins) FILTER (WHERE NOT jev_censored), 0)::bigint
+        AS jev_signal_wins,
+    coalesce(sum(jev_signal_exits) FILTER (WHERE NOT jev_censored), 0)::bigint
+        AS jev_signal_exits,
+    avg(jev_uncapped_avg_ret)
+        FILTER (WHERE NOT jev_censored AND jev_uncapped_avg_ret IS NOT NULL)
+        AS jev_uncapped_avg_ret,
     coalesce(sum(random_n) FILTER (WHERE NOT random_censored), 0)::bigint AS rand_n,
     coalesce(sum(random_tp10) FILTER (WHERE NOT random_censored), 0)::bigint
         AS rand_tp10,
     avg(random_avg_ret_24h)
         FILTER (WHERE NOT random_censored AND random_avg_ret_24h IS NOT NULL)
         AS rand_avg_ret_24h,
+    avg(random_bracket_avg_ret)
+        FILTER (WHERE NOT random_censored AND random_bracket_avg_ret IS NOT NULL)
+        AS rand_bracket_avg_ret,
+    avg(random_signal_avg_ret)
+        FILTER (WHERE NOT random_censored AND random_signal_avg_ret IS NOT NULL)
+        AS rand_signal_avg_ret,
     coalesce(sum(rule_top2_n) FILTER (WHERE NOT rule_top2_censored), 0)::bigint
         AS rule_n,
     coalesce(sum(rule_top2_tp10) FILTER (WHERE NOT rule_top2_censored), 0)::bigint
         AS rule_tp10,
     avg(rule_top2_avg_ret_24h)
         FILTER (WHERE NOT rule_top2_censored AND rule_top2_avg_ret_24h IS NOT NULL)
-        AS rule_avg_ret_24h
+        AS rule_avg_ret_24h,
+    avg(rule_top2_bracket_avg_ret)
+        FILTER (WHERE NOT rule_top2_censored AND rule_top2_bracket_avg_ret IS NOT NULL)
+        AS rule_bracket_avg_ret,
+    avg(rule_top2_signal_avg_ret)
+        FILTER (WHERE NOT rule_top2_censored AND rule_top2_signal_avg_ret IS NOT NULL)
+        AS rule_signal_avg_ret
 FROM jev_decisions
 WHERE filled_at IS NOT NULL
 """
@@ -180,7 +238,7 @@ class JevVendorResponse(BaseModel):
 
 class ChosenPick(BaseModel):
     symbol: str
-    direction: Direction
+    direction: Direction = "long"
     key: str
     prob: float | None = None
     tp_prob: float | None = None
@@ -192,15 +250,24 @@ class ShadowScoreboard(BaseModel):
     tp10: int = 0
     hit_rate: float | None = None
     avg_ret_24h: float | None = None
+    bracket_avg_ret: float | None = None
+    signal_exit_avg_ret: float | None = None
+    signal_exit_win_rate: float | None = None
+    signal_exit_count: int = 0
+    uncapped_avg_ret: float | None = None
     gate_hit_rate: float = PROMOTION_HIT_RATE
     gate_min_n: int = PROMOTION_MIN_N
     gate_passed: bool = False
     random_n: int = 0
     random_hit_rate: float | None = None
     random_avg_ret_24h: float | None = None
+    random_bracket_avg_ret: float | None = None
+    random_signal_avg_ret: float | None = None
     rule_top2_n: int = 0
     rule_top2_hit_rate: float | None = None
     rule_top2_avg_ret_24h: float | None = None
+    rule_top2_bracket_avg_ret: float | None = None
+    rule_top2_signal_avg_ret: float | None = None
 
 
 @dataclass
@@ -245,8 +312,8 @@ class CircuitBreaker:
             self.open_until = self._clock() + self.cooldown_seconds
 
 
-def slot_choice_key(symbol: str, direction: Direction) -> str:
-    return f"{symbol}:{direction}"
+def slot_choice_key(symbol: str, direction: Direction = "long") -> str:
+    return symbol
 
 
 def canonical_input_hash(request_json: dict[str, Any]) -> str:
@@ -261,19 +328,21 @@ def build_jev_request(
     open_positions_count: int = 0,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, tuple[int, ActiveSlot]]]:
-    """Build typed market/slot-only Jev System One payload (zero account PII)."""
-    ordered = sorted(slots, key=lambda s: s.slot_index)
+    """Build typed LONG-only market/slot Jev System One payload (zero account PII)."""
+    ordered = sorted(
+        (s for s in slots if s.direction == "long"),
+        key=lambda s: s.slot_index,
+    )
     criteria: dict[str, str] = {}
     slot_lookup: dict[str, tuple[int, ActiveSlot]] = {}
     state_slots: list[dict[str, Any]] = []
     questions: dict[str, Any] = {}
 
     for pos_idx, slot in enumerate(ordered, start=1):
-        key = slot_choice_key(slot.symbol, slot.direction)
+        key = slot_choice_key(slot.symbol)
         slot_lookup[key] = (pos_idx, slot)
         tags_str = ", ".join(slot.rule_tags) if slot.rule_tags else slot.enter_reason
-        summary = f"{slot.symbol} {slot.direction} tier={slot.rule_tier} ({tags_str})"
-        criteria[key] = summary
+        criteria[key] = f"{slot.symbol} LONG tier={slot.rule_tier} ({tags_str})"
         dwell_min = (
             round(max(0.0, (now - slot.entered_at).total_seconds() / 60.0), 1)
             if now is not None
@@ -283,9 +352,8 @@ def build_jev_request(
         state_slots.append(
             {
                 "slot_num": pos_idx,
-                "key": key,
                 "symbol": slot.symbol,
-                "direction": slot.direction,
+                "direction": "long",
                 "rule_tier": slot.rule_tier,
                 "rule_sources": list(slot.rule_sources),
                 "rule_tags": list(slot.rule_tags),
@@ -296,15 +364,14 @@ def build_jev_request(
                 "funding": snap.get("funding"),
                 "ls": snap.get("ls"),
                 "tp": snap.get("tp"),
-                "drawdown_from_high": snap.get("drawdown_from_high"),
                 "time_in_slot_min": dwell_min,
             }
         )
         questions[f"tp_{pos_idx}"] = {
             "type": "noul",
             "instructions": (
-                "probability price hits +10% before -5% within 48h for this direction "
-                f"({key})"
+                f"probability LONG entry on {slot.symbol} hits +10% TP before "
+                "-5% SL within 48h"
             ),
         }
 
@@ -313,9 +380,9 @@ def build_jev_request(
         "best": {
             "type": "choice",
             "instructions": (
-                "Choose the single best risk-adjusted OKX perpetual trade among the "
-                "eligible joint-rule slots for +10% TP before -5% SL within 48h, or "
-                "'none' if no slot has positive edge."
+                "Choose the single best risk-adjusted OKX perpetual LONG entry among "
+                "the eligible joint-rule long slots for +10% TP before -5% SL within "
+                "48h, or 'none' if no long slot has positive edge."
             ),
             "criteria": criteria,
         },
@@ -325,6 +392,7 @@ def build_jev_request(
         "model": model,
         "state": {
             "schema_version": SCHEMA_VERSION,
+            "direction": "long",
             "open_slots_available": max(0, JEV_MAX_PICKS - int(open_positions_count)),
             "slots": state_slots,
         },
@@ -340,7 +408,7 @@ def parse_and_select_jev_picks(
     tp_gate: float = JEV_TP_GATE,
     max_picks: int = JEV_MAX_PICKS,
 ) -> tuple[str, list[ChosenPick]]:
-    """Strictly validate Jev response and apply the P >= 0.42 + eligibility gate."""
+    """Strictly validate Jev response and apply the P >= 0.42 + long-only gate."""
     parsed = JevVendorResponse.model_validate(raw_body)
     valid_keys = set(slot_lookup.keys()) | {"none"}
     if "best" not in parsed.answers:
@@ -379,13 +447,13 @@ def parse_and_select_jev_picks(
         if tp_prob < tp_gate:
             continue
         _idx, slot = slot_lookup[key]
-        if slot.symbol in seen_symbols:
+        if slot.symbol in seen_symbols or slot.direction != "long":
             continue
         seen_symbols.add(slot.symbol)
         chosen.append(
             ChosenPick(
                 symbol=slot.symbol,
-                direction=slot.direction,
+                direction="long",
                 key=key,
                 prob=prob,
                 tp_prob=tp_prob,
@@ -404,7 +472,8 @@ def should_run_chooser(
     now: datetime,
 ) -> TriggerReason | None:
     """Event-driven cadence: on slot-membership change, or every 15m if pos < 2."""
-    if not slots:
+    long_slots = [s for s in slots if s.direction == "long"]
+    if not long_slots:
         return None
     if membership_changed:
         return "slot_change"
@@ -418,34 +487,27 @@ def should_run_chooser(
 def deterministic_random_top2(
     slots: list[ActiveSlot], decision_id: int
 ) -> list[ChosenPick]:
-    """Deterministic seeded random-2 baseline from the presented slots."""
-    if not slots:
+    """Deterministic seeded random-2 long baseline from the presented slots."""
+    long_slots = [s for s in slots if s.direction == "long"]
+    if not long_slots:
         return []
-    ordered = sorted(slots, key=lambda s: (s.symbol, s.direction))
+    ordered = sorted(long_slots, key=lambda s: s.symbol)
     rng = random.Random(f"jev-rand2:{decision_id}")
     chosen = rng.sample(ordered, min(JEV_MAX_PICKS, len(ordered)))
     return [
-        ChosenPick(
-            symbol=s.symbol,
-            direction=s.direction,
-            key=slot_choice_key(s.symbol, s.direction),
-        )
+        ChosenPick(symbol=s.symbol, direction="long", key=slot_choice_key(s.symbol))
         for s in chosen
     ]
 
 
 def rule_top2_baseline(slots: list[ActiveSlot]) -> list[ChosenPick]:
-    """Deterministic rule-tier + strength top-2 baseline from the presented slots."""
+    """Deterministic rule-tier + strength top-2 long baseline."""
     ordered = sorted(
-        slots,
-        key=lambda s: (s.rule_tier, -s.strength, s.symbol, s.direction),
+        (s for s in slots if s.direction == "long"),
+        key=lambda s: (s.rule_tier, -s.strength, s.symbol),
     )
     return [
-        ChosenPick(
-            symbol=s.symbol,
-            direction=s.direction,
-            key=slot_choice_key(s.symbol, s.direction),
-        )
+        ChosenPick(symbol=s.symbol, direction="long", key=slot_choice_key(s.symbol))
         for s in ordered[:JEV_MAX_PICKS]
     ]
 
@@ -509,7 +571,7 @@ class JevChooser:
             open_positions_count=open_positions_count,
             now=now,
         )
-        if not slots:
+        if not lookup:
             return ChooserResult(
                 chooser_kind="jev",
                 status="none",
@@ -634,6 +696,7 @@ async def record_jev_decision(
             "strength": s.strength,
         }
         for s in sorted(slots, key=lambda x: x.slot_index)
+        if s.direction == "long"
     ]
     decision_id = int(
         await db.fetchval(
@@ -678,24 +741,210 @@ def _parse_pick_list(raw) -> list[dict]:
     return list(raw) if isinstance(raw, list) else []
 
 
+def simulate_long_counterfactuals(
+    entry_price: float,
+    entry_bar_time: datetime,
+    path_bars: list[dict],
+    exit_events: list[ExitTrigger],
+    *,
+    fee_rate: float = SHADOW_FEE_RATE,
+) -> dict[str, Any]:
+    """Compute causal bracket_only, signal_exit, and signal_exit_uncapped returns.
+
+    Strict causal rules (zero look-ahead):
+    - Only FINAL bars in ``(entry_bar_time, entry_bar_time + 48h]`` are scanned.
+    - Coverage < 95% of 2880 bars => ``censored = True``.
+    - Exit signals require ``event_at > entry_bar_time`` and fill at
+      ``exit_bar_time = floor_minute(event_at) + 1m`` FINAL ``price_close``.
+    - If a bracket level (TP10/SL5) is hit strictly before ``exit_bar_time``,
+      the bracket closes first.
+    - All counterfactual returns deduct ``fee_rate`` (default 0.30%).
+    """
+    end_48h = entry_bar_time + H48
+    bars = sorted(
+        (b for b in path_bars if entry_bar_time < b["time"] <= end_48h),
+        key=lambda b: b["time"],
+    )
+    min_bars = int(COVERAGE_MIN * 2880)
+    if len(bars) < min_bars:
+        return {
+            "censored": True,
+            "bracket_ret": None,
+            "bracket_kind": None,
+            "signal_ret": None,
+            "signal_kind": None,
+            "exit_signal": None,
+            "exit_bar_time": None,
+            "uncapped_ret": None,
+            "uncapped_kind": None,
+        }
+
+    tp_px = entry_price * (1.0 + TP_THRESHOLD)
+    sl_px = entry_price * (1.0 - SL_THRESHOLD)
+
+    def _bar_close(bar: dict) -> float | None:
+        val = finite(bar.get("price_close"))
+        return val if positive(val) else None
+
+    def _bar_hits(bar: dict) -> tuple[bool, bool]:
+        c = _bar_close(bar)
+        hi = finite(bar.get("price_high")) or c
+        lo = finite(bar.get("price_low")) or c
+        hit_tp = bool(hi is not None and hi >= tp_px)
+        hit_sl = bool(lo is not None and lo <= sl_px)
+        return hit_tp, hit_sl
+
+    last_close = _bar_close(bars[-1])
+    if last_close is None:
+        return {
+            "censored": True,
+            "bracket_ret": None,
+            "bracket_kind": None,
+            "signal_ret": None,
+            "signal_kind": None,
+            "exit_signal": None,
+            "exit_bar_time": None,
+            "uncapped_ret": None,
+            "uncapped_kind": None,
+        }
+    time_48h_net = (last_close / entry_price - 1.0) - fee_rate
+
+    # 1. bracket_only (TP10 / SL5 / 48h)
+    bracket_ret = time_48h_net
+    bracket_kind = "time"
+    for bar in bars:
+        hit_tp, hit_sl = _bar_hits(bar)
+        if hit_tp and hit_sl:
+            bracket_ret = -SL_THRESHOLD - fee_rate
+            bracket_kind = "sl"
+            break
+        if hit_sl:
+            bracket_ret = -SL_THRESHOLD - fee_rate
+            bracket_kind = "sl"
+            break
+        if hit_tp:
+            bracket_ret = TP_THRESHOLD - fee_rate
+            bracket_kind = "tp"
+            break
+
+    # Causal first exit signal strictly after entry_bar_time
+    earliest_sig = find_earliest_causal_exit(
+        exit_events, after=entry_bar_time, until=end_48h
+    )
+    sig_bar_time = earliest_sig.exit_bar_time if earliest_sig is not None else None
+    bars_by_time = {b["time"]: b for b in bars}
+
+    # 2. signal_exit (earliest of TP10 / SL5 / causal exit_bar_time / 48h)
+    signal_ret: float | None = time_48h_net
+    signal_kind = "time"
+    used_signal: str | None = None
+    used_exit_bar: datetime | None = None
+    signal_censored = False
+
+    for bar in bars:
+        bt = bar["time"]
+        if sig_bar_time is not None and bt >= sig_bar_time:
+            fill_bar = bars_by_time.get(sig_bar_time)
+            fill_px = _bar_close(fill_bar) if fill_bar is not None else None
+            if fill_px is None:
+                signal_censored = True
+                signal_ret = None
+                signal_kind = "censored"
+            else:
+                signal_ret = (fill_px / entry_price - 1.0) - fee_rate
+                signal_kind = "signal"
+                used_signal = earliest_sig.signal if earliest_sig else None
+                used_exit_bar = sig_bar_time
+            break
+        hit_tp, hit_sl = _bar_hits(bar)
+        if hit_tp and hit_sl:
+            signal_ret = -SL_THRESHOLD - fee_rate
+            signal_kind = "sl"
+            break
+        if hit_sl:
+            signal_ret = -SL_THRESHOLD - fee_rate
+            signal_kind = "sl"
+            break
+        if hit_tp:
+            signal_ret = TP_THRESHOLD - fee_rate
+            signal_kind = "tp"
+            break
+
+    # 3. signal_exit_uncapped (SL5 + causal exit_bar_time + 48h, NO TP10 cap)
+    uncapped_ret: float | None = time_48h_net
+    uncapped_kind = "time"
+    for bar in bars:
+        bt = bar["time"]
+        if sig_bar_time is not None and bt >= sig_bar_time:
+            fill_bar = bars_by_time.get(sig_bar_time)
+            fill_px = _bar_close(fill_bar) if fill_bar is not None else None
+            if fill_px is None:
+                signal_censored = True
+                uncapped_ret = None
+                uncapped_kind = "censored"
+            else:
+                uncapped_ret = (fill_px / entry_price - 1.0) - fee_rate
+                uncapped_kind = "signal"
+            break
+        _hit_tp, hit_sl = _bar_hits(bar)
+        if hit_sl:
+            uncapped_ret = -SL_THRESHOLD - fee_rate
+            uncapped_kind = "sl"
+            break
+
+    return {
+        "censored": signal_censored,
+        "bracket_ret": bracket_ret,
+        "bracket_kind": bracket_kind,
+        "signal_ret": signal_ret,
+        "signal_kind": signal_kind,
+        "exit_signal": used_signal,
+        "exit_bar_time": used_exit_bar.isoformat() if used_exit_bar else None,
+        "uncapped_ret": uncapped_ret,
+        "uncapped_kind": uncapped_kind,
+    }
+
+
 def score_pick_group(
     picks: list[dict],
     entry_bar_time: datetime,
     entry_map: dict[tuple[str, datetime], float],
     paths_by_symbol: dict[str, list[dict]],
     now: datetime,
-) -> tuple[list[dict], int, int, float | None, bool]:
-    """Score a group of <=2 picks from the exact same entry_bar_time."""
+    *,
+    exit_events_by_symbol: dict[str, list[ExitTrigger]] | None = None,
+) -> dict[str, Any]:
+    """Score <=2 picks from the exact same entry_bar_time across 3 counterfactuals."""
     if not picks:
-        return [], 0, 0, None, False
+        return {
+            "outcomes": [],
+            "signal_outcomes": [],
+            "tp10": 0,
+            "valid_n": 0,
+            "avg_ret_24h": None,
+            "bracket_avg_ret": None,
+            "signal_avg_ret": None,
+            "signal_wins": 0,
+            "signal_exits": 0,
+            "uncapped_avg_ret": None,
+            "censored": False,
+        }
+    exit_map = exit_events_by_symbol or {}
     outcomes: list[dict] = []
+    signal_outcomes: list[dict] = []
     tp10 = 0
     valid_n = 0
-    rets: list[float] = []
+    signal_wins = 0
+    signal_exits = 0
+    rets_24h: list[float] = []
+    bracket_rets: list[float] = []
+    signal_rets: list[float] = []
+    uncapped_rets: list[float] = []
     any_censored = False
+
     for p in picks:
         sym = p["symbol"]
-        direction: Direction = p["direction"]
+        direction: Direction = p.get("direction", "long")
         ep = entry_map.get((sym, entry_bar_time))
         if not positive(ep):
             censored = now >= entry_bar_time + ENTRY_MISSING_GRACE
@@ -710,12 +959,26 @@ def score_pick_group(
                     "censored": censored,
                 }
             )
+            signal_outcomes.append(
+                {
+                    "symbol": sym,
+                    "direction": direction,
+                    "bracket_ret": None,
+                    "signal_ret": None,
+                    "uncapped_ret": None,
+                    "exit_signal": None,
+                    "exit_bar_time": None,
+                    "censored": censored,
+                }
+            )
             continue
         assert ep is not None
-        out = compute_outcomes(
-            direction, ep, entry_bar_time, paths_by_symbol.get(sym, []), now
+        bars = paths_by_symbol.get(sym, [])
+        out = compute_outcomes(direction, ep, entry_bar_time, bars, now)
+        cf = simulate_long_counterfactuals(
+            ep, entry_bar_time, bars, exit_map.get(sym, [])
         )
-        censored = bool(out["censored"])
+        censored = bool(out["censored"] or cf["censored"])
         if censored:
             any_censored = True
         else:
@@ -723,7 +986,18 @@ def score_pick_group(
             if out["first_touch"] == "tp10":
                 tp10 += 1
             if out["ret_24h"] is not None:
-                rets.append(float(out["ret_24h"]))
+                rets_24h.append(float(out["ret_24h"]))
+            if cf["bracket_ret"] is not None:
+                bracket_rets.append(float(cf["bracket_ret"]))
+            if cf["signal_ret"] is not None:
+                sret = float(cf["signal_ret"])
+                signal_rets.append(sret)
+                if sret > 0:
+                    signal_wins += 1
+            if cf["signal_kind"] == "signal":
+                signal_exits += 1
+            if cf["uncapped_ret"] is not None:
+                uncapped_rets.append(float(cf["uncapped_ret"]))
         outcomes.append(
             {
                 "symbol": sym,
@@ -734,14 +1008,44 @@ def score_pick_group(
                 "censored": censored,
             }
         )
-    avg_ret = sum(rets) / len(rets) if rets else None
-    return outcomes, tp10, valid_n, avg_ret, any_censored
+        signal_outcomes.append(
+            {
+                "symbol": sym,
+                "direction": direction,
+                "bracket_ret": cf["bracket_ret"],
+                "bracket_kind": cf["bracket_kind"],
+                "signal_ret": cf["signal_ret"],
+                "signal_kind": cf["signal_kind"],
+                "exit_signal": cf["exit_signal"],
+                "exit_bar_time": cf["exit_bar_time"],
+                "uncapped_ret": cf["uncapped_ret"],
+                "uncapped_kind": cf["uncapped_kind"],
+                "censored": censored,
+            }
+        )
+
+    def _mean(vals: list[float]) -> float | None:
+        return sum(vals) / len(vals) if vals else None
+
+    return {
+        "outcomes": outcomes,
+        "signal_outcomes": signal_outcomes,
+        "tp10": tp10,
+        "valid_n": valid_n,
+        "avg_ret_24h": _mean(rets_24h),
+        "bracket_avg_ret": _mean(bracket_rets),
+        "signal_avg_ret": _mean(signal_rets),
+        "signal_wins": signal_wins,
+        "signal_exits": signal_exits,
+        "uncapped_avg_ret": _mean(uncapped_rets),
+        "censored": any_censored,
+    }
 
 
 async def fill_jev_decision_outcomes(
     db, now: datetime, limit: int = MAX_DECISION_FILL_PER_TICK
 ) -> int:
-    """Fill outcomes for Jev, random-2, and rule-top-2 from FINAL 1m bars."""
+    """Fill 3-counterfactual outcomes for Jev, random-2, rule-top-2 from FINAL 1m."""
     await db.execute(FILL_TIMEOUT_SQL)
     rows = await db.fetch(UNFILLED_DECISIONS_SQL, now, limit)
     if not rows:
@@ -762,6 +1066,7 @@ async def fill_jev_decision_outcomes(
 
     entry_map: dict[tuple[str, datetime], float] = {}
     paths_by_symbol: dict[str, list[dict]] = defaultdict(list)
+    exit_events: dict[str, list[ExitTrigger]] = {}
     if all_syms and all_times:
         syms_sorted = sorted(all_syms)
         times_sorted = sorted(all_times)
@@ -772,36 +1077,64 @@ async def fill_jev_decision_outcomes(
         if max_end > min_start:
             for pr in await db.fetch(FINAL_PATHS_SQL, syms_sorted, min_start, max_end):
                 paths_by_symbol[pr["symbol"]].append(dict(pr))
+            exit_events = await load_historical_exit_events(
+                db, syms_sorted, min_start, max_end
+            )
 
     updated = 0
     for dec_id, ebt, jev_p, rand_p, rule_p in parsed_rows:
-        j_out, j_tp, j_n, j_ret, j_cens = score_pick_group(
-            jev_p, ebt, entry_map, paths_by_symbol, now
+        js = score_pick_group(
+            jev_p,
+            ebt,
+            entry_map,
+            paths_by_symbol,
+            now,
+            exit_events_by_symbol=exit_events,
         )
-        r_out, r_tp, r_n, r_ret, r_cens = score_pick_group(
-            rand_p, ebt, entry_map, paths_by_symbol, now
+        rs = score_pick_group(
+            rand_p,
+            ebt,
+            entry_map,
+            paths_by_symbol,
+            now,
+            exit_events_by_symbol=exit_events,
         )
-        t_out, t_tp, t_n, t_ret, t_cens = score_pick_group(
-            rule_p, ebt, entry_map, paths_by_symbol, now
+        ts = score_pick_group(
+            rule_p,
+            ebt,
+            entry_map,
+            paths_by_symbol,
+            now,
+            exit_events_by_symbol=exit_events,
         )
         await db.execute(
             UPDATE_DECISION_OUTCOMES_SQL,
             dec_id,
-            json.dumps(j_out),
-            json.dumps(r_out),
-            json.dumps(t_out),
-            j_tp,
-            j_n,
-            j_ret,
-            j_cens,
-            r_tp,
-            r_n,
-            r_ret,
-            r_cens,
-            t_tp,
-            t_n,
-            t_ret,
-            t_cens,
+            json.dumps(js["outcomes"]),
+            json.dumps(rs["outcomes"]),
+            json.dumps(ts["outcomes"]),
+            js["tp10"],
+            js["valid_n"],
+            js["avg_ret_24h"],
+            js["censored"],
+            js["bracket_avg_ret"],
+            json.dumps(js["signal_outcomes"]),
+            js["signal_avg_ret"],
+            js["signal_wins"],
+            js["signal_exits"],
+            js["uncapped_avg_ret"],
+            rs["tp10"],
+            rs["valid_n"],
+            rs["avg_ret_24h"],
+            rs["censored"],
+            rs["bracket_avg_ret"],
+            rs["signal_avg_ret"],
+            ts["tp10"],
+            ts["valid_n"],
+            ts["avg_ret_24h"],
+            ts["censored"],
+            ts["bracket_avg_ret"],
+            ts["signal_avg_ret"],
             now,
         )
         updated += 1
@@ -812,14 +1145,18 @@ async def read_jev_scoreboard(db) -> ShadowScoreboard:
     row = await db.fetchrow(SCOREBOARD_SQL)
     if row is None:
         return ShadowScoreboard()
-    jev_n = int(row["jev_n"] or 0)
-    jev_tp10 = int(row["jev_tp10"] or 0)
-    rand_n = int(row["rand_n"] or 0)
-    rand_tp10 = int(row["rand_tp10"] or 0)
-    rule_n = int(row["rule_n"] or 0)
-    rule_tp10 = int(row["rule_tp10"] or 0)
+    data = dict(row)
+    jev_n = int(data.get("jev_n") or 0)
+    jev_tp10 = int(data.get("jev_tp10") or 0)
+    jev_sig_wins = int(data.get("jev_signal_wins") or 0)
+    jev_sig_exits = int(data.get("jev_signal_exits") or 0)
+    rand_n = int(data.get("rand_n") or 0)
+    rand_tp10 = int(data.get("rand_tp10") or 0)
+    rule_n = int(data.get("rule_n") or 0)
+    rule_tp10 = int(data.get("rule_tp10") or 0)
 
     jev_hit = jev_tp10 / jev_n if jev_n > 0 else None
+    jev_sig_wr = jev_sig_wins / jev_n if jev_n > 0 else None
     rand_hit = rand_tp10 / rand_n if rand_n > 0 else None
     rule_hit = rule_tp10 / rule_n if rule_n > 0 else None
     gate_passed = bool(
@@ -832,14 +1169,23 @@ async def read_jev_scoreboard(db) -> ShadowScoreboard:
         n=jev_n,
         tp10=jev_tp10,
         hit_rate=jev_hit,
-        avg_ret_24h=finite(row["jev_avg_ret_24h"]),
+        avg_ret_24h=finite(data.get("jev_avg_ret_24h")),
+        bracket_avg_ret=finite(data.get("jev_bracket_avg_ret")),
+        signal_exit_avg_ret=finite(data.get("jev_signal_avg_ret")),
+        signal_exit_win_rate=jev_sig_wr,
+        signal_exit_count=jev_sig_exits,
+        uncapped_avg_ret=finite(data.get("jev_uncapped_avg_ret")),
         gate_hit_rate=PROMOTION_HIT_RATE,
         gate_min_n=PROMOTION_MIN_N,
         gate_passed=gate_passed,
         random_n=rand_n,
         random_hit_rate=rand_hit,
-        random_avg_ret_24h=finite(row["rand_avg_ret_24h"]),
+        random_avg_ret_24h=finite(data.get("rand_avg_ret_24h")),
+        random_bracket_avg_ret=finite(data.get("rand_bracket_avg_ret")),
+        random_signal_avg_ret=finite(data.get("rand_signal_avg_ret")),
         rule_top2_n=rule_n,
         rule_top2_hit_rate=rule_hit,
-        rule_top2_avg_ret_24h=finite(row["rule_avg_ret_24h"]),
+        rule_top2_avg_ret_24h=finite(data.get("rule_avg_ret_24h")),
+        rule_top2_bracket_avg_ret=finite(data.get("rule_bracket_avg_ret")),
+        rule_top2_signal_avg_ret=finite(data.get("rule_signal_avg_ret")),
     )

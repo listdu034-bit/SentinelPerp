@@ -1428,7 +1428,7 @@ CREATE INDEX IF NOT EXISTS idx_cycle_type_events_unfilled
 
 COMMIT;
 
--- 8 live pick slots, Jev chooser audit log, and decoupled Jev demo bot (decision 25).
+-- 8 live long-entry pick slots, exit-signal log, Jev v2-long chooser, and demo bot (decision 25).
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 
@@ -1469,6 +1469,17 @@ CREATE INDEX IF NOT EXISTS idx_pick_slot_events_entered
 CREATE INDEX IF NOT EXISTS idx_pick_slot_events_unfilled
     ON pick_slot_events (entry_bar_time, id) WHERE filled_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS jev_exit_observations (
+    id BIGSERIAL PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    signal TEXT NOT NULL CHECK (signal IN ('hint_avoid', 'past_top')),
+    event_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (symbol, signal, event_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_jev_exit_observations_sym_time
+    ON jev_exit_observations (symbol, event_at DESC);
+
 CREATE TABLE IF NOT EXISTS jev_decisions (
     id BIGSERIAL PRIMARY KEY,
     decided_at TIMESTAMPTZ NOT NULL,
@@ -1494,14 +1505,24 @@ CREATE TABLE IF NOT EXISTS jev_decisions (
     jev_n INTEGER,
     jev_avg_ret_24h DOUBLE PRECISION,
     jev_censored BOOLEAN NOT NULL DEFAULT FALSE,
+    jev_bracket_avg_ret DOUBLE PRECISION,
+    jev_signal_outcomes JSONB,
+    jev_signal_avg_ret DOUBLE PRECISION,
+    jev_signal_wins INTEGER,
+    jev_signal_exits INTEGER,
+    jev_uncapped_avg_ret DOUBLE PRECISION,
     random_tp10 INTEGER,
     random_n INTEGER,
     random_avg_ret_24h DOUBLE PRECISION,
     random_censored BOOLEAN NOT NULL DEFAULT FALSE,
+    random_bracket_avg_ret DOUBLE PRECISION,
+    random_signal_avg_ret DOUBLE PRECISION,
     rule_top2_tp10 INTEGER,
     rule_top2_n INTEGER,
     rule_top2_avg_ret_24h DOUBLE PRECISION,
     rule_top2_censored BOOLEAN NOT NULL DEFAULT FALSE,
+    rule_top2_bracket_avg_ret DOUBLE PRECISION,
+    rule_top2_signal_avg_ret DOUBLE PRECISION,
     filled_at TIMESTAMPTZ
 );
 
@@ -1521,12 +1542,21 @@ ALTER TABLE trade_bot_settings
 
 ALTER TABLE trade_bot_trades
     ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'consensus',
-    ADD COLUMN IF NOT EXISTS decision_id BIGINT;
+    ADD COLUMN IF NOT EXISTS decision_id BIGINT,
+    ADD COLUMN IF NOT EXISTS exit_signal TEXT,
+    ADD COLUMN IF NOT EXISTS exit_signal_at TIMESTAMPTZ;
 ALTER TABLE trade_bot_trades
     DROP CONSTRAINT IF EXISTS trade_bot_trades_source_check;
 ALTER TABLE trade_bot_trades
     ADD CONSTRAINT trade_bot_trades_source_check
     CHECK (source IN ('consensus', 'jev'));
+ALTER TABLE trade_bot_trades
+    DROP CONSTRAINT IF EXISTS trade_bot_trades_exit_reason_check;
+ALTER TABLE trade_bot_trades
+    ADD CONSTRAINT trade_bot_trades_exit_reason_check
+    CHECK (exit_reason IN (
+        'tp', 'sl', 'time', 'manual', 'liquidation', 'unknown', 'signal'
+    ));
 ALTER TABLE trade_bot_trades
     ALTER COLUMN condition_id DROP NOT NULL;
 

@@ -179,6 +179,11 @@ const baseScoreboard = {
   tp10: 5,
   hit_rate: 5 / 12,
   avg_ret_24h: 0.031,
+  bracket_avg_ret: 0.018,
+  signal_exit_avg_ret: 0.029,
+  signal_exit_win_rate: 0.58,
+  signal_exit_count: 4,
+  uncapped_avg_ret: 0.042,
   gate_hit_rate: 0.38,
   gate_min_n: 30,
   gate_passed: false,
@@ -205,7 +210,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         {
           symbol: 'MEME-USDT-SWAP',
           direction: 'long',
-          key: 'MEME-USDT-SWAP:long',
+          key: 'MEME-USDT-SWAP',
           prob: 0.48,
           tp_prob: 0.48,
           confidence: 0.7,
@@ -219,8 +224,8 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         symbol: 'MEME-USDT-SWAP',
         direction: 'long',
         rule_tier: 1,
-        rule_sources: ['r1_long', 's1_slow'],
-        rule_tags: ['上涨模型第2名', 'S1 慢逼空'],
+        rule_sources: ['s1_slow', 'r1_long'],
+        rule_tags: ['逼空·慢(BICO型)', '上涨模型第2名'],
         strength: 1.74,
         badge: '观察中 · 样本不足',
         sample_n: 14,
@@ -235,17 +240,17 @@ const makeSlotsFixture = (): PickSlotsResponse => {
       {
         slot_index: 2,
         symbol: 'OTHER-USDT-SWAP',
-        direction: 'short',
+        direction: 'long',
         rule_tier: 2,
-        rule_sources: ['r1_short'],
-        rule_tags: ['已过顶 −38%', '资金费正常'],
+        rule_sources: ['r1_long'],
+        rule_tags: ['上涨模型第5名', '非拥挤'],
         strength: 1.38,
         badge: null,
         sample_n: 36,
         entered_at: new Date(now - 90 * 60_000).toISOString(),
-        price_at_enter: 1.24,
+        price_at_enter: 1.16,
         current_price: 1.2,
-        ret_since_entry: 0.031,
+        ret_since_entry: 0.034,
         jev_chosen: false,
         jev_prob: null,
         jev_tp_prob: null,
@@ -289,18 +294,23 @@ const makeJevBotFixture = (overrides: Partial<JevBotStatusResponse> = {}): JevBo
         demo_ret: 0.0355,
         held_minutes: 45,
         decision_id: 501,
+        exit_status: 'warning',
+        exit_signal: 't3_platform',
+        exit_signal_label: 'T3 高位平台',
       },
     ],
     closed_trades: [
       {
         id: 890,
         symbol: 'OTHER-USDT-SWAP',
-        direction: 'short',
+        direction: 'long',
         entry_time: new Date(now - 10 * 3_600_000).toISOString(),
         closed_at: new Date(now - 2 * 3_600_000).toISOString(),
-        entry_price: 1.25,
-        exit_price: 1.125,
-        exit_reason: 'tp',
+        entry_price: 1.125,
+        exit_price: 1.25,
+        exit_reason: 'signal',
+        exit_signal: 't1_blowoff',
+        exit_signal_label: 'T1 爆空尖顶',
         real_ret: 0.1,
         real_kind: 'tp',
         demo_pnl_usdt: 38.4,
@@ -498,13 +508,13 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
   expect(css).toContain('min-height: 44px;');
 });
 
-it('renders 8 fixed live slots with Jev star, sample badge, empty rows, and archive link', async () => {
+it('renders 8 fixed long-entry slots with Jev star, sample badge, empty rows, and archive link', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
   const slotsPanel = screen.getByRole('region', { name: '选币' });
-  expect(within(slotsPanel).getByText('◆ 选币 · 8 实时槽位')).toBeTruthy();
+  expect(within(slotsPanel).getByText('◆ 做多进场槽位 · 最多 8 个')).toBeTruthy();
   expect(within(slotsPanel).getByText('联合规则 · 2/8')).toBeTruthy();
   await within(slotsPanel).findByText('上涨模型第2名');
   expect(within(slotsPanel).getByText('★ 48%')).toBeTruthy();
@@ -518,7 +528,7 @@ it('renders 8 fixed live slots with Jev star, sample badge, empty rows, and arch
   await within(selected).findByText('◆ 选中 · OTHER');
 });
 
-it('renders 下单 panel with dual real/demo PnL, closed trades, shadow scoreboard, and all three empty states', async () => {
+it('renders 下单 panel with exit-signal status, dual PnL, signal-exit vs bracket-only scoreboard, and empty states', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
@@ -528,10 +538,13 @@ it('renders 下单 panel with dual real/demo PnL, closed trades, shadow scoreboa
   expect(within(ordersPanel).getByText('模拟自动下单（未验证）')).toBeTruthy();
   await within(ordersPanel).findByText('影子 n=12');
   expect(within(ordersPanel).getByText('胜率 41.7% / 38%')).toBeTruthy();
+  expect(within(ordersPanel).getByText(/信号离场 \+2\.9% vs 仅括号 \+1\.8%/)).toBeTruthy();
+  expect(within(ordersPanel).getByText('警告：T3 高位平台')).toBeTruthy();
   expect(within(ordersPanel).getByText('空仓槽位')).toBeTruthy();
   expect(within(ordersPanel).getByText('+4.1%')).toBeTruthy();
   expect(within(ordersPanel).getByText('+$14.20')).toBeTruthy();
   expect(within(ordersPanel).getByText('近 5 笔平仓')).toBeTruthy();
+  expect(within(ordersPanel).getByText('信号·T1 爆空尖顶')).toBeTruthy();
   expect(within(ordersPanel).getByText('实 +10.0%')).toBeTruthy();
   expect(within(ordersPanel).getByText('模 +$38.40')).toBeTruthy();
 

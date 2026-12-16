@@ -11,6 +11,10 @@ from backend.exchange.key_store import ExchangeKeyStore
 from backend.exchange.okx_adapter import create_okx_client
 from backend.exchange.okx_client import OkxError, OkxUnavailable
 from backend.library.bracket import HOLD
+from backend.opportunities.exit_signals import (
+    evaluate_live_exit_signals,
+    pick_highest_priority_exit,
+)
 from backend.trading.sizing import bracket_prices, contract_size
 
 log = logging.getLogger(__name__)
@@ -266,7 +270,7 @@ class DemoTrader:
 
     async def _trigger_fields(self, client, trade, closed_at, kind, now):
         fields = {"trigger_checked_at": now, "exit_reason": kind}
-        if kind in {"liquidation", "time"}:
+        if kind in {"liquidation", "time", "signal"}:
             return fields
         rows = await client.algo_history(trade["symbol"])
         if not rows:
@@ -324,7 +328,7 @@ class DemoTrader:
         )
         await _update(db, trade_id, status="open", entry_px=entry, opened_at=opened)
 
-    async def reconcile(self, db, client, active, positions, now):
+    async def reconcile(self, db, client, active, positions, now, *, exit_signals=None):
         for trade in active:
             trade_id = trade["id"]
             opened = trade["opened_at"]
@@ -338,7 +342,19 @@ class DemoTrader:
                 retry_due = confirmed_at is None or now - confirmed_at >= timedelta(
                     minutes=15
                 )
-                if retry_due and opened + timedelta(hours=HOLD) <= now:
+                trade_map = dict(trade)
+                sig_trigger = None
+                if (
+                    exit_signals
+                    and trade_map.get("source") == "jev"
+                    and trade["symbol"] in exit_signals
+                ):
+                    sig_trigger = pick_highest_priority_exit(
+                        exit_signals[trade["symbol"]].triggers,
+                        after=opened,
+                    )
+                time_due = opened + timedelta(hours=HOLD) <= now
+                if retry_due and (sig_trigger is not None or time_due):
                     # A full exit can be followed by a new position between polls.
                     if await self._close_from_history(
                         db, client, trade, now, present=True
@@ -346,16 +362,22 @@ class DemoTrader:
                         continue
                     mode = (await client.account_config())["pos_mode"]
                     side = _pos_side(mode, trade["side"])
-                    await _update(
-                        db,
-                        trade_id,
-                        close_requested_at=trade["close_requested_at"] or now,
-                    )
+                    req_fields = {
+                        "close_requested_at": trade["close_requested_at"] or now
+                    }
+                    if sig_trigger is not None and not trade_map.get("exit_signal"):
+                        req_fields["exit_signal"] = sig_trigger.signal
+                        req_fields["exit_signal_at"] = sig_trigger.event_at
+                    await _update(db, trade_id, **req_fields)
                     try:
                         await client.close_position(trade["symbol"], side)
                     except OkxError:
                         if trade["close_requested_at"] is None:
-                            await _update(db, trade_id, close_requested_at=None)
+                            revert = {"close_requested_at": None}
+                            if "exit_signal" in req_fields:
+                                revert["exit_signal"] = None
+                                revert["exit_signal_at"] = None
+                            await _update(db, trade_id, **revert)
                         raise
                     await _update(db, trade_id, close_confirmed_at=now)
                 continue
@@ -600,8 +622,17 @@ class DemoTrader:
                 f"UPDATE trade_bot_settings SET last_run = $1 WHERE {SLOT}", now
             )
         positions = _open_positions(await client.positions())
-        # Never swap an open position on rank change; only reconcile TP/SL/48h hold.
-        await self.reconcile(db, client, active, positions, now)
+        exit_states = (
+            await evaluate_live_exit_signals(
+                db, [trade["symbol"] for trade in active], now
+            )
+            if active
+            else {}
+        )
+        # Never swap an open position on rank change; monitor exit signals + TP/SL/48h.
+        await self.reconcile(
+            db, client, active, positions, now, exit_signals=exit_states
+        )
         if jev_enabled:
             await self.open_jev_candidates(
                 db,
@@ -658,8 +689,8 @@ class DemoTrader:
         seen = set()
         for pick in picks:
             symbol = pick.get("symbol")
-            side = pick.get("direction")
-            if not symbol or side not in ("long", "short"):
+            side = pick.get("direction", "long")
+            if not symbol or side != "long":
                 continue
             duplicate = symbol in seen
             seen.add(symbol)
@@ -706,7 +737,7 @@ def exit_reason(trade, history_type, price):
     if history_type in {"3", "4"}:
         return "liquidation"
     if trade["close_requested_at"]:
-        return "time"
+        return "signal" if dict(trade).get("exit_signal") else "time"
     if price is None or trade["entry_px"] is None:
         return "unknown"
     if price == trade["entry_px"]:

@@ -168,15 +168,24 @@ export interface JevShadowScoreboard {
   tp10: number;
   hit_rate: number | null;
   avg_ret_24h: number | null;
+  bracket_avg_ret?: number | null;
+  signal_exit_avg_ret?: number | null;
+  signal_exit_win_rate?: number | null;
+  signal_exit_count?: number;
+  uncapped_avg_ret?: number | null;
   gate_hit_rate: number;
   gate_min_n: number;
   gate_passed: boolean;
   random_n: number;
   random_hit_rate: number | null;
   random_avg_ret_24h: number | null;
+  random_bracket_avg_ret?: number | null;
+  random_signal_avg_ret?: number | null;
   rule_top2_n: number;
   rule_top2_hit_rate: number | null;
   rule_top2_avg_ret_24h: number | null;
+  rule_top2_bracket_avg_ret?: number | null;
+  rule_top2_signal_avg_ret?: number | null;
 }
 
 export interface PickSlotItem {
@@ -229,6 +238,9 @@ export interface JevBotPosition {
   demo_ret: number | null;
   held_minutes: number;
   decision_id: number | null;
+  exit_status?: "none" | "warning" | "triggered";
+  exit_signal?: string | null;
+  exit_signal_label?: string | null;
 }
 
 export interface JevBotClosedTrade {
@@ -240,6 +252,8 @@ export interface JevBotClosedTrade {
   entry_price: number | null;
   exit_price: number | null;
   exit_reason: string | null;
+  exit_signal?: string | null;
+  exit_signal_label?: string | null;
   real_ret: number | null;
   real_kind: string | null;
   demo_pnl_usdt: number | null;

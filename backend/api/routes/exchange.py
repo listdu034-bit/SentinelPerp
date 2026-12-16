@@ -28,6 +28,11 @@ from backend.exchange.key_store import (
 )
 from backend.exchange.registry import EXCHANGES, ExchangeAdapter
 from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+from backend.opportunities.exit_signals import (
+    evaluate_live_exit_signals,
+    exit_signal_label,
+    pick_highest_priority_exit,
+)
 from backend.trading.executor import (
     ACTIVE,
     ACTIVE_JEV,
@@ -438,9 +443,9 @@ async def bot_trades(
 
 JEV_CLOSED_TRADES_SQL = f"""
 SELECT id, symbol, side, status, size, ct_val, ref_px, entry_px, tp_px, sl_px,
-       opened_at, exit_px, closed_at, exit_reason, pnl_usdt, fee_usdt,
-       funding_usdt, real_kind, real_px, real_at, real_ret, decision_id,
-       pnl_usdt / nullif(size * ct_val * ref_px, 0) AS return_pct
+       opened_at, exit_px, closed_at, exit_reason, exit_signal, exit_signal_at,
+       pnl_usdt, fee_usdt, funding_usdt, real_kind, real_px, real_at, real_ret,
+       decision_id, pnl_usdt / nullif(size * ct_val * ref_px, 0) AS return_pct
 FROM trade_bot_trades
 WHERE {SLOT} AND source = 'jev' AND status = 'closed'
 ORDER BY closed_at DESC, id DESC
@@ -487,10 +492,12 @@ async def jev_bot_status(
             pass
 
     live_prices: dict[str, float] = {}
+    live_exits = {}
     if active:
         syms = sorted({t["symbol"] for t in active})
         for row in await db.fetch(JEV_LIVE_PRICES_SQL, syms, now - timedelta(hours=1)):
             live_prices[row["symbol"]] = float(row["price"])
+        live_exits = await evaluate_live_exit_signals(db, syms, now)
 
     positions_out = []
     for trade in active[:JEV_MAX_POSITIONS]:
@@ -509,6 +516,31 @@ async def jev_bot_status(
         held_min = (
             max(0, int((now - opened_at).total_seconds() // 60)) if opened_at else 0
         )
+        exit_state = live_exits.get(sym)
+        trig = (
+            pick_highest_priority_exit(exit_state.triggers, after=opened_at)
+            if exit_state and opened_at
+            else None
+        )
+        trade_map = dict(trade)
+        recorded_sig = trade_map.get("exit_signal")
+        if recorded_sig:
+            exit_status = "triggered"
+            exit_sig = recorded_sig
+            exit_sig_label = exit_signal_label(recorded_sig)
+        elif trig is not None:
+            exit_status = "triggered"
+            exit_sig = trig.signal
+            exit_sig_label = trig.label
+        elif exit_state and exit_state.t3_platform_warning:
+            exit_status = "warning"
+            exit_sig = "t3_platform"
+            exit_sig_label = exit_signal_label("t3_platform")
+        else:
+            exit_status = "none"
+            exit_sig = None
+            exit_sig_label = None
+
         positions_out.append(
             {
                 "id": int(trade["id"]),
@@ -526,6 +558,9 @@ async def jev_bot_status(
                 "demo_ret": demo_ret,
                 "held_minutes": held_min,
                 "decision_id": trade["decision_id"],
+                "exit_status": exit_status,
+                "exit_signal": exit_sig,
+                "exit_signal_label": exit_sig_label,
             }
         )
 
@@ -539,6 +574,8 @@ async def jev_bot_status(
             "entry_price": _float_or_none(r["entry_px"] or r["ref_px"]),
             "exit_price": _float_or_none(r["exit_px"]),
             "exit_reason": r["exit_reason"],
+            "exit_signal": dict(r).get("exit_signal"),
+            "exit_signal_label": exit_signal_label(dict(r).get("exit_signal")),
             "real_ret": _float_or_none(r["real_ret"]),
             "real_kind": r["real_kind"],
             "demo_pnl_usdt": _float_or_none(r["pnl_usdt"]),
