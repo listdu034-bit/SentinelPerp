@@ -114,15 +114,31 @@ def test_desk_http(monkeypatch):
             phase_portrait=None,
         )
 
+    live_calls = []
+
+    async def live_probe(db, symbol, now):
+        live_calls.append(symbol)
+        return desk.LiveCoinResponse(
+            symbol=symbol,
+            as_of=now,
+            price=100.0,
+            price_at=now - timedelta(seconds=3),
+            price_age_seconds=3,
+            price_source="trade",
+        )
+
     monkeypatch.setattr(desk, "read_desk", snapshot)
     monkeypatch.setattr(desk, "read_top_warnings", warnings)
     monkeypatch.setattr(desk, "read_chart", chart)
+    monkeypatch.setattr(desk, "read_live_coin", live_probe)
 
     with TestClient(app) as client:
         assert client.get("/api/desk").status_code == 401
         path = "/api/desk/chart/UNKNOWN-USDT-SWAP"
         assert client.get(path).status_code == 401
+        assert client.get("/api/desk/live/BTC-USDT-SWAP").status_code == 401
         app.dependency_overrides[current_user] = lambda: {"username": "operator"}
+        cache.values["api:instruments"] = json.dumps([{"symbol": "BTC-USDT-SWAP"}])
         response = client.get("/api/desk")
         assert response.status_code == 200
         body = response.json()
@@ -138,9 +154,19 @@ def test_desk_http(monkeypatch):
         assert response.json()["bar"] == "4H"
         assert response.json()["buckets"] == []
         assert response.json()["phase_portrait"] is None
+        assert client.get("/api/desk/live/bad").status_code == 422
+        assert client.get("/api/desk/live/UNKNOWN-USDT-SWAP").status_code == 404
+        live_res = client.get("/api/desk/live/BTC-USDT-SWAP")
+        assert live_res.status_code == 200
+        assert live_res.json()["price"] == 100.0
+        assert live_res.json()["price_source"] == "trade"
+        assert "oi" not in live_res.json()
+        assert client.get("/api/desk/live/BTC-USDT-SWAP").json() == live_res.json()
+        assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
-            "api:desk:v9": 30,
+            "api:desk:v10": 10,
             "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
+            "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
 
 
@@ -591,13 +617,13 @@ async def seed_features(db):
               300, 'VALID', 0, 0, 1,1,0,0,true),
           ($6, $5, 22, 24, 21, 23.5,
               1.25, 'VALID', 0.85, 'VALID', -0.0025, 'VALID',
-              350, 'VALID', 1500, 100, 1,1,0,0,true),
+              350, 'VALID', 0, 0, 1,1,0,0,true),
           ($3, $5, 23, 25, 21, 24,
               4, 'STALE', 0.8, 'VALID', -0.0025, 'VALID',
-              480, 'VALID', 9999, 0, 1,1,0,0,true),
-          ($4, $5, 25, 25, 25, 25,
-              10, 'VALID', 10, 'VALID', 0.001, 'VALID',
-              999, 'VALID', 9999, 0, 1,1,0,0,false),
+              480, 'VALID', 0, 0, 1,1,0,0,true),
+          ($4, $5, 23, 25, 21, 24,
+              4, 'STALE', 0.8, 'VALID', -0.0030, 'VALID',
+              480, 'VALID', 1500, 100, 1,1,0,0,false),
           ($3, $7, 5, 6, 4.8, 5.5,
               1.4, 'VALID', 0.7, 'VALID', 0.0001, 'VALID',
               550, 'VALID', 0, 0, 1,1,0,0,true),
@@ -841,16 +867,51 @@ async def test_desk_queries(monkeypatch):
         await seed_features(db)
         cycle_id = await seed_hourly_and_cycles(db)
         await seed_market_signals(db, cycle_id)
+        await db.execute(
+            """
+            INSERT INTO trades
+              (time, exchange, symbol, receipt_timestamp, trade_id, price,
+               quantity, side)
+            VALUES ($1, 'OKX', $2, $1, 'desk-live-1', 24.5, 10, 'buy')
+            """,
+            NOW - timedelta(seconds=4),
+            SYMBOL,
+        )
+        await db.execute(
+            """
+            INSERT INTO funding_rates
+              (time, exchange, symbol, receipt_timestamp, funding_rate)
+            VALUES ($1, 'OKX', $2, $1, -0.0032)
+            """,
+            NOW - timedelta(seconds=6),
+            SYMBOL,
+        )
+        await db.execute(
+            """
+            INSERT INTO long_short_ratios
+              (time, symbol, metric, period, ratio, receipt_timestamp)
+            VALUES
+              ($1, $2, 'all_accounts', '5m', 1.45, $1),
+              ($1, $2, 'top_positions', '5m', 0.78, $1)
+            """,
+            NOW - timedelta(minutes=2),
+            SYMBOL,
+        )
         cache = MemoryCache()
         latest = NOW - timedelta(minutes=1)
         await cache.set(
             CACHE_KEY,
             PipelineStatusResponse(
-                time=NOW, latest_final_minute=latest
+                time=NOW, latest_minute=NOW, latest_final_minute=latest
             ).model_dump_json(),
             ex=30,
         )
         data = await desk.read_desk(db, cache, NOW, bot_paused=True)
+        assert cache.ttls[desk.DESK_SLOW_CACHE_KEY] == 60
+        assert data.generated_at == NOW
+        assert data.market_minute_at == NOW
+        assert data.slow_cached_at == NOW
+        assert data.heat_end == NOW
         assert data.header.contracts == 291
         assert data.header.open_up_cycles >= 1
         assert data.header.squeeze_count == 1
@@ -870,6 +931,8 @@ async def test_desk_queries(monkeypatch):
         assert sym_star.live_phase == "ended"
         assert sym_star.squeeze_funding_bps == pytest.approx(-41.0)
         assert sym_star.pump_funding_bps == pytest.approx(-15.0)
+        # Reads provisional newest minute (-0.0030 at NOW) instead of older final.
+        assert sym_star.funding == pytest.approx(-0.0030)
         assert sym_star.change_24h == pytest.approx(1.0)
         assert sym_star.cycle_rise == pytest.approx(1.0)
         assert sym_star.drawdown_from_high == pytest.approx(0.0)
@@ -955,8 +1018,32 @@ async def test_desk_queries(monkeypatch):
             assert response.status_code == 200
             assert response.json()["default_symbol"] == LIT_SYMBOL
 
-        stats_map = await desk.latest_stats(db, latest)
+            live_sym = await client.get(f"/api/desk/live/{SYMBOL}")
+            assert live_sym.status_code == 200
+            live_body = live_sym.json()
+            assert live_body["price"] == pytest.approx(24.5)
+            assert live_body["price_source"] == "trade"
+            assert live_body["price_age_seconds"] == 4
+            assert live_body["funding"] == pytest.approx(-0.0032)
+            assert live_body["funding_age_seconds"] == 6
+            assert live_body["ls"] == pytest.approx(1.45)
+            assert live_body["tp"] == pytest.approx(0.78)
+            assert live_body["ls_age_seconds"] == 120
+            assert "oi" not in live_body
+
+            # Illiquid coin with no trade in 15m falls back to latest 1m close.
+            live_lit = await client.get(f"/api/desk/live/{LIT_SYMBOL}")
+            assert live_lit.status_code == 200
+            assert live_lit.json()["price"] == pytest.approx(5.5)
+            assert live_lit.json()["price_source"] == "minute"
+
+            # Unknown symbol returns 404.
+            missing = await client.get("/api/desk/live/NOPE-USDT-SWAP")
+            assert missing.status_code == 404
+
+        stats_map = await desk.latest_stats(db, NOW)
         assert stats_map[SYMBOL].price == 24
+        assert stats_map[SYMBOL].funding == pytest.approx(-0.0030)
         assert stats_map[SYMBOL].ls is None
         assert not await db.fetch(LIVE_MINUTE_SQL, NOW + timedelta(minutes=6))
 
@@ -1009,12 +1096,12 @@ async def test_desk_queries(monkeypatch):
         if artifacts:
             await db.execute("ANALYZE market_features_1m")
             await db.execute("ANALYZE feature_hourly")
-            heat_end = (NOW - timedelta(minutes=3)).replace(second=0, microsecond=0)
+            heat_end = NOW.replace(second=0, microsecond=0)
             heat_start = heat_end - timedelta(minutes=29)
             end_hour = NOW.replace(minute=0, second=0, microsecond=0)
             plans = {}
             for name, sql, args in (
-                ("latest_minute", desk.MINUTE_STATS_SQL, (latest,)),
+                ("latest_minute", desk.MINUTE_STATS_SQL, (NOW,)),
                 ("phase_live_minute", LIVE_MINUTE_SQL, (NOW,)),
                 (
                     "hourly_context",
@@ -1022,6 +1109,21 @@ async def test_desk_queries(monkeypatch):
                     (end_hour - timedelta(days=7), end_hour),
                 ),
                 ("liq_heat_top16", desk.LIQ_HEAT_TOP16_SQL, (heat_start, heat_end)),
+                (
+                    "live_trade",
+                    desk.LIVE_TRADE_SQL,
+                    (SYMBOL, NOW - timedelta(minutes=15), NOW),
+                ),
+                (
+                    "live_funding",
+                    desk.LIVE_FUNDING_SQL,
+                    (SYMBOL, NOW - timedelta(minutes=30), NOW),
+                ),
+                (
+                    "live_ls",
+                    desk.LIVE_LS_SQL,
+                    (SYMBOL, "all_accounts", NOW - timedelta(minutes=30), NOW),
+                ),
                 (
                     "chart_1h",
                     desk.CHART_MINUTE_SQL,

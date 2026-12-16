@@ -7,11 +7,14 @@ import MockAdapter from 'axios-mock-adapter';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHttp } from '../auth';
 import Desk from './Desk';
-import type { ChartData, DeskData } from './deskData';
+import type { ChartData, DeskData, LiveCoinData } from './deskData';
 
 const nowIso = '2026-12-15T14:35:12Z';
 
 const deskFixture: DeskData = {
+  generated_at: nowIso,
+  market_minute_at: '2026-12-15T14:34:00Z',
+  slow_cached_at: '2026-12-15T14:34:50Z',
   header: {
     contracts: 5,
     latest_final_minute: '2026-12-15T14:32:31Z',
@@ -114,11 +117,36 @@ const makeChart = (symbol: string, bar: '1H' | '4H' | '1D' = '1H'): ChartData =>
   },
 });
 
+const makeLive = (symbol: string, overrides: Partial<LiveCoinData> = {}): LiveCoinData => {
+  const star = deskFixture.stars.find(item => item.symbol === symbol) ?? deskFixture.extra_coins?.[symbol];
+  const now = Date.now();
+  return {
+    symbol,
+    as_of: new Date(now).toISOString(),
+    price: star?.price ?? null,
+    price_at: new Date(now - 3_000).toISOString(),
+    price_age_seconds: 3,
+    price_source: 'trade',
+    funding: star?.funding ?? null,
+    funding_at: new Date(now - 4_000).toISOString(),
+    funding_age_seconds: 4,
+    ls: star?.ls ?? null,
+    ls_at: new Date(now - 120_000).toISOString(),
+    ls_age_seconds: 120,
+    tp: star?.tp ?? null,
+    tp_at: new Date(now - 120_000).toISOString(),
+    tp_age_seconds: 120,
+    ...overrides,
+  };
+};
+
 let mock: MockAdapter;
 let reducedMotion = false;
+let liveOverrides: Record<string, Partial<LiveCoinData>> = {};
 
 beforeEach(() => {
   reducedMotion = false;
+  liveOverrides = {};
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
@@ -129,6 +157,10 @@ beforeEach(() => {
   });
   mock = new MockAdapter(authHttp);
   mock.onGet('/api/desk').reply(200, deskFixture);
+  mock.onGet(/\/api\/desk\/live\/.+/).reply(config => {
+    const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
+    return [200, makeLive(sym, liveOverrides[sym])];
+  });
   mock.onGet(/\/api\/desk\/chart\/.+/).reply(config => {
     const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
     const bar = (config.params?.bar ?? '1H') as '1H' | '4H' | '1D';
@@ -171,9 +203,13 @@ it('renders all six neon panels, header counters, paper results, and honest copy
   expect(within(selected).getByText('被逼空拦下 3')).toBeTruthy();
   expect(within(selected).getByText('2027-02 前不做结论 · 对照为随机做空')).toBeTruthy();
   await within(selected).findByRole('img', { name: 'EDEN 迷你价格走势' });
+  await within(selected).findByText(/^行情 \d+ 秒前$/);
+  expect(within(selected).getByText(/多空比 .*（5m 更新）/)).toBeTruthy();
+  expect(within(screen.getByRole('banner')).getByText(/^全市场 /)).toBeTruthy();
 
   const heat = screen.getByRole('region', { name: '爆仓热力' });
-  expect(within(heat).getByText('−3m')).toBeTruthy();
+  expect(within(heat).getByText('−30m')).toBeTruthy();
+  expect(within(heat).getByText('22:32')).toBeTruthy();
   expect(within(heat).queryByText('now')).toBeNull();
 
   const phase = screen.getByRole('region', { name: '周期相位' });
@@ -318,4 +354,28 @@ it('uses pipeline.latest_minute for 采集延迟 with tooltip and severity colou
   await screen.findByText('◆ 选中 · EDEN');
   const redValue = screen.getByText('采集延迟').closest('.dn-counter')!.querySelector('.dn-counter-value')!;
   expect(redValue.className).toContain('dn-counter-red');
+});
+
+it('overlays live quote on selected coin and re-evaluates 别碰 client-side', async () => {
+  liveOverrides['FALL-USDT-SWAP'] = {
+    price: 0.0612,
+    funding: -0.0018,
+    ls: 1.48,
+    tp: 0.71,
+  };
+  renderDesk();
+  const selected = await screen.findByRole('region', { name: '选中' });
+  await within(selected).findByText('◆ 选中 · EDEN');
+
+  const feed = screen.getByRole('region', { name: '信号流' });
+  fireEvent.click(within(feed).getByRole('button', { name: /FALL/ }));
+  await within(selected).findByText('◆ 选中 · FALL');
+  // Live funding (-0.180%) and live LS (1.48) arrive on a past_top coin ->
+  // chip upgrades to merged 别碰 box so chip and displayed numbers never contradict.
+  await within(selected).findByText('0.0612');
+  expect(within(selected).getByText('−0.180%')).toBeTruthy();
+  expect(within(selected).getByText('1.48')).toBeTruthy();
+  expect(within(selected).getByText('0.71')).toBeTruthy();
+  expect(within(selected).getByText('已过顶 · 散户接盘 · 别碰')).toBeTruthy();
+  expect(selected.querySelectorAll('.dn-fall-chip')).toHaveLength(0);
 });
