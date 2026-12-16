@@ -32,6 +32,14 @@ from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
+from backend.opportunities.chooser import (
+    LATEST_DECISION_SQL,
+    CircuitBreaker,
+    fill_jev_decision_outcomes,
+    make_chooser,
+    record_jev_decision,
+    should_run_chooser,
+)
 from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
 from backend.opportunities.cycle_watch import run as run_cycle_watch
 from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
@@ -41,6 +49,8 @@ from backend.opportunities.phase_hourly import run as run_phase
 from backend.opportunities.picks import LOCK as COIN_PICKS_LOCK
 from backend.opportunities.picks import generate_pick_reasons, record_failed_run
 from backend.opportunities.picks import run_db_tick as run_coin_picks
+from backend.opportunities.slots import LOCK as PICK_SLOTS_LOCK
+from backend.opportunities.slots import publish_slots_redis, run_slots_db_tick
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.opportunities.top_warning_live import run as run_top_warning
 from backend.opportunities.top_watch import LOCK as TOP_WATCH_LOCK
@@ -96,6 +106,8 @@ class M2Runtime:
         self.mover_failures = 0
         self.mover_case_attempts = {}
         self._cycle_watch_state = {}
+        self._pick_slots_state = {}
+        self._jev_breaker = CircuitBreaker()
 
     async def instruments(self):
         async with self.catalog_lock:
@@ -136,6 +148,7 @@ class M2Runtime:
                         "top_warning": TOP_WARNING_LOCK,
                         "top_watch": TOP_WATCH_LOCK,
                         "cycle_watch": CYCLE_WATCH_LOCK,
+                        "pick_slots": PICK_SLOTS_LOCK,
                         "coin_picks": COIN_PICKS_LOCK,
                         "phase_hourly": PHASE_HOURLY_LOCK,
                         "cycle_library": CYCLE_LIBRARY_LOCK,
@@ -790,6 +803,92 @@ class M2Runtime:
         except Exception:
             log.exception("cycle_watch_tick failed")
 
+    async def pick_slots_tick(self):
+        now = datetime.now(timezone.utc)
+        tick_info = None
+        last_decided_at = None
+        open_jev_count = 0
+
+        async def write(db):
+            nonlocal tick_info, last_decided_at, open_jev_count
+            tick_info = await run_slots_db_tick(db, now, state=self._pick_slots_state)
+            await fill_jev_decision_outcomes(db, now)
+            latest = await db.fetchrow(LATEST_DECISION_SQL)
+            if latest is not None:
+                last_decided_at = latest["decided_at"]
+            open_jev_count = int(
+                await db.fetchval(
+                    "SELECT count(*) FROM trade_bot_trades "
+                    "WHERE exchange = 'okx' AND env = 'demo' AND source = 'jev' "
+                    "AND status IN ('pending', 'open')"
+                )
+                or 0
+            )
+
+        try:
+            await self._job("pick_slots", write, with_connection=True)
+        except Exception:
+            log.exception("pick_slots_tick failed")
+            return
+        if tick_info is None or self.stopping:
+            return
+
+        slots = tick_info["slots"]
+        try:
+            await publish_slots_redis(
+                self.redis,
+                slots,
+                updated_at=tick_info["updated_at"],
+                sample_n=tick_info["sample_n"],
+            )
+        except Exception:
+            log.exception("pick_slots Redis publish failed")
+
+        trigger = should_run_chooser(
+            slots=slots,
+            membership_changed=tick_info["membership_changed"],
+            last_decided_at=last_decided_at,
+            open_positions_count=open_jev_count,
+            now=now,
+        )
+        decision_id = None
+        if trigger is not None and not self.stopping:
+            task = asyncio.current_task()
+            self.running.add(task)
+            try:
+                chooser = make_chooser(
+                    self.settings.jev_config(), breaker=self._jev_breaker
+                )
+                # HTTP call runs strictly outside any DB transaction or advisory lock.
+                result = await chooser.choose(
+                    slots, open_positions_count=open_jev_count, now=now
+                )
+                async with self.pool.acquire() as db:
+                    decision_id, _, _ = await record_jev_decision(
+                        db,
+                        decided_at=now,
+                        trigger_reason=trigger,
+                        slots=slots,
+                        result=result,
+                    )
+                if result.picks and not self.stopping:
+                    await self.demo_trader.tick_jev(
+                        self.pool, decision_id=decision_id, env="demo"
+                    )
+            except Exception:
+                log.exception("pick_slots chooser failed")
+            finally:
+                self.running.discard(task)
+        elif now.minute % 5 == 0 and not self.stopping:
+            task = asyncio.current_task()
+            self.running.add(task)
+            try:
+                await self.demo_trader.tick_jev(self.pool, env="demo")
+            except Exception:
+                log.exception("pick_slots demo_trader reconcile failed")
+            finally:
+                self.running.discard(task)
+
     async def coin_picks_tick(self):
         now = datetime.now(timezone.utc)
         new_picks = []
@@ -987,6 +1086,7 @@ class M2Runtime:
                 ("top_warning", self.top_warning_tick, 1, 45),
                 ("top_watch", self.top_watch_tick, 1, 50),
                 ("cycle_watch", self.cycle_watch_tick, 1, 52),
+                ("pick_slots", self.pick_slots_tick, 1, 54),
                 ("integrity", self.integrity_tick, 15, 10),
             ]:
                 self.scheduler.add_job(

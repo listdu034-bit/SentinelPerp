@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, picksCurrentFixture, picksHistoryFixture } from '../frontend/e2e/fixtures/desk.mjs';
+import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -780,6 +780,7 @@ try {
         }
         if (path === '/api/analysis') return reply([]);
         if (path === '/api/settings/ai-config/status') return reply({configured:true,ai_enabled:true,provider:'deepseek',model:'deepseek-v4-pro',base_url:'https://api.deepseek.com/v1',masked_api_key:'••••demo',embeddings_enabled:false});
+        if (path === '/api/settings/jev-config/status') return reply({configured:true,masked_api_key:'••••jev1',base_url:'https://api.typesafe.ai/v1/systemone',model:'jev-latest'});
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
         if (path === '/api/exchanges/okx/account' && request.method() === 'GET') {
           return reply(url.searchParams.get('env') === 'live'
@@ -817,6 +818,10 @@ try {
           });
         }
         if (path === '/api/exchanges/okx/bot' && request.method() === 'GET') return reply(botStatus);
+        if (path === '/api/exchanges/okx/bot/jev' && request.method() === 'GET') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(jevBotFixture);
+        }
         if (path === '/api/exchanges/okx/bot/trades' && request.method() === 'GET') return reply(botHistory);
         const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
@@ -853,6 +858,10 @@ try {
         if (path === '/api/picks/current') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(picksCurrentFixture);
+        }
+        if (path === '/api/picks/slots') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(pickSlotsFixture);
         }
         if (path === '/api/picks/history') {
           const days = Number(url.searchParams.get('days') || '14');
@@ -1018,10 +1027,12 @@ try {
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
         await desk.getByRole('region', { name: '选币', exact: true }).getByText('BTW', { exact: true }).waitFor();
-        const deskHypLink = desk.getByRole('region', { name: '选币', exact: true }).getByRole('link', { name: '另有假设记录 3 条 →' });
-        await deskHypLink.waitFor();
-        if (await deskHypLink.getAttribute('href') !== '/picks?track=s1-slow') {
-          throw new Error('Desk hypothesis footer link must target active track s1-slow');
+        await desk.getByRole('region', { name: '选币', exact: true }).getByText('空槽', { exact: true }).first().waitFor();
+        await desk.getByRole('region', { name: '下单', exact: true }).getByText('BTW', { exact: true }).waitFor();
+        const deskArchiveLink = desk.getByRole('region', { name: '选币', exact: true }).getByRole('link', { name: '历史归档 →' });
+        await deskArchiveLink.waitFor();
+        if (await deskArchiveLink.getAttribute('href') !== '/picks') {
+          throw new Error('Desk archive footer link must target /picks');
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
@@ -1033,7 +1044,7 @@ try {
           const order = await desk.locator('section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '选中|选币|信号流|全市场星图|选中币图|爆仓热力|周期相位') {
+          if (order.join('|') !== '选中|选币|下单|信号流|全市场星图|选中币图|爆仓热力|周期相位') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           if (await desk.locator('button').evaluateAll(elements =>

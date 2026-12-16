@@ -57,6 +57,15 @@
 - **共用防前视计分**：与 `r1` 共用 `_fill_outcomes`，统一回填最终入场价、`ret_1h/4h/24h`、`alt_ret_24h`、`excess_24h`、`mfe_24h/mae_24h` 与 48 小时 `first_touch`（含已停用轨道存量记录）。
 - **API 严格按轨道隔离**：`/api/picks/current` 与 `/api/picks/history` 仅接受单个合法 `track`（`r1`、`s1-slow`、`s3-retail-long`、`h2-squeeze`、`h3-bico`、`h1-funding`，不支持 `all`），`tracks` 带 `active` 标记，不同轨道的统计绝不混算。
 
+## 8 实时选币槽位与 Jev 2 仓筛选（2026-12 起）
+
+在保留原有 `coin_picks` 15 分钟日志与 `/picks` 历史归档页的基础上，新增分钟级 **8 实时选币槽位**（`backend/opportunities/slots.py`，任务 `pick_slots`，每分钟第 54 秒在 `cycle_watch` 之后执行，咨询锁 `LOCK = 420227`）与 **Jev 2-of-8 筛选器**（`backend/opportunities/chooser.py`）：
+
+- **数据库迁移**：部署前应用 `scripts/migrate_pick_slots.sql`（对应回滚 `scripts/rollback_pick_slots.sql`），新增 `pick_slot_events` 与 `jev_decisions` 表，并为 `trade_bot_settings` / `trade_bot_trades` 扩展 Jev 模拟盘字段。
+- **交易台面板**：交易台「选币」面板升级为 **8 个固定实时槽位**（不足 8 个显示 `空槽`，样本不足 `n < 30` 显示 `观察中 · 样本不足`，Jev 选中的槽位标 `★` 与概率），并新增「下单」面板展示 Jev 最多 2 仓的真实行情收益、模拟盘盈亏、近 5 笔平仓与影子计分板。
+- **历史归档入口**：`/picks` 从顶部主导航移出，保留为路由并在交易台「选币」面板底部提供静默链接 `历史归档 →`，原有数据库历史与轨道回填完全不受影响。
+- **Jev 集成、安全护栏与模拟自动下单说明**：详见 [JEV.md](JEV.md)。
+
 ## 复核节点
 
 - **正式规则 `r1`**：约 **2 周后（2026-12-30 前后）** 根据 24 小时胜率、相对山寨超额收益 `excess_24h` 与 48 小时 `tp10/sl5/both/none` 分布评估表现，再决定是否迭代规则或进入模拟盘验证。

@@ -1,6 +1,6 @@
 # 线上规则总表（去重唯一基准）
 
-本表是 SentinelPerp 全部线上标注、纸面信号与选币日志规则的**唯一权威清单**（每条规则仅占一行）。新增或迭代规则前须先核对本表，避免多模块重复实现或把单指标包装为多条规则。本表所有规则均为**只记录/展示，绝不自动下单**。
+本表是 SentinelPerp 全部线上标注、纸面信号、实时槽位与选币日志规则的**唯一权威清单**（每条规则仅占一行）。新增或迭代规则前须先核对本表，避免多模块重复实现或把单指标包装为多条规则。除明确标注的 Jev 模拟盘自动下单（默认关闭、`未验证`，仅限 OKX 模拟盘）外，其余规则均为**只记录/展示，绝不自动下单**。
 
 | 规则名 | 模块 | 因果定义（仅用 `<= now` 数据） | 状态 | 决策文档 |
 | --- | --- | --- | --- | --- |
@@ -25,6 +25,8 @@
 | 假设轨道 `h1-funding` | `backend/opportunities/picks.py` | 原单指标规则（开放周期未过顶 + 60m 资金费 `< -5 bps`），因违背联合形态原则于 2026-12-16 停用；存量继续回填并只读保留 | stopped | decisions/18, 20 |
 | 假设轨道 `h2-squeeze` | `backend/opportunities/picks.py` | 原复制 `cycle_watch` pump 逼空做多（混杂 S1 与 S3），2026-12-16 停用并入 `s1-slow` / `s3-retail-long`；存量继续回填并只读保留 | stopped | decisions/18, 22 |
 | 假设轨道 `h3-bico` | `backend/opportunities/picks.py` | 原 BICO 逼空子集（缺 OI 与爆仓项），2026-12-16 停用并入 `s1-slow`；存量继续回填并只读保留 | stopped | decisions/18, 22 |
+| 8 实时选币槽位 `pick_slots` | `backend/opportunities/slots.py` | 每分钟 `cycle_watch` 后运行：汇总 `r1`（20m 内）、`s1_slow`、`t1_blowoff`、`t4_long_crowd`、`rocket_fade`，执行全部硬禁（BTC/ETH、`< $1M` 量、`> 5m` 陈旧、`别碰`、活跃逼空禁空、`lit`/`past_top` 禁多）+ 滞回（连续 2 分钟进前 8 入槽；排名 `> 12` 且驻留 `>= 5m` 移出；触发硬禁立即移出），空槽留白；`n < 30` 标注 `观察中 · 样本不足` | live / paper | decisions/25 |
+| Jev 筛选器与模拟下单 `jev_chooser` | `backend/opportunities/chooser.py`、`backend/trading/executor.py` | 槽位变更或持仓 `< 2` 且满 15m 触发（DB 锁外原生 `httpx` 5s 超时、3 错熔断 5m、故障空仓），在 8 槽位中选最多 2 笔且须 `tp >= 0.42`；记录 `jev_decisions` + `random-2` / `rule-top-2` 因果对照；OKX 模拟盘机器人 `jev_enabled` 默认 **OFF**（`模拟自动下单（未验证）`），最多 2 仓、24h 冷却、不换仓 | shadow / demo-off | decisions/25 |
 
 ## 规则交叠与优先级说明（S1–S4 × T1–T4）
 

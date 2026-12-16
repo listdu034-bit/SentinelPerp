@@ -20,7 +20,7 @@ it('orders the primary links and supports keyboard navigation in the system menu
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/picks', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library', '/opportunities', '/opportunity-model', '/account',
+    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library', '/opportunities', '/opportunity-model', '/account',
   ]);
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   const trigger = within(nav).getByRole('button', {name:'系统'});
@@ -50,11 +50,11 @@ it('leaves the opportunities title to the page', () => {
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('机会');
   expect(screen.getByRole('link', {name:'机会'}).getAttribute('aria-current')).toBe('page');
 });
-it('leaves the picks title to the page', () => {
+it('leaves the picks archive title to the page without listing it in primary nav', () => {
   show('/picks', <h1>选币记录</h1>);
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('选币记录');
-  expect(screen.getByRole('link', {name:'选币记录'}).getAttribute('aria-current')).toBe('page');
+  expect(screen.queryByRole('link', {name:'选币记录'})).toBeNull();
 });
 it('activates the contract link and leaves titles owned by the market and screener pages', () => {
   const view = show('/markets/ETH-USDT-SWAP', <h1>ETH-USDT-SWAP</h1>);
@@ -74,7 +74,7 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/picks', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library',
+    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library',
     '/opportunities', '/opportunity-model', '/account', '/status', '/quality', '/settings',
   ]);
   for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();

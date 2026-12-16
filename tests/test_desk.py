@@ -164,7 +164,7 @@ def test_desk_http(monkeypatch):
         assert client.get("/api/desk/live/BTC-USDT-SWAP").json() == live_res.json()
         assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
-            "api:desk:v13": 10,
+            "api:desk:v14": 10,
             "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
             "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
