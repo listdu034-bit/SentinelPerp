@@ -157,7 +157,9 @@ it('renders all six neon panels, header counters, paper results, and honest copy
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText('空头拥挤')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText('别碰')).toBeTruthy();
-  expect(within(screen.getByRole('region', { name: '全市场星图' })).getByText(/●\s*别碰/)).toBeTruthy();
+  const legend = screen.getByRole('region', { name: '全市场星图' }).querySelector('.dn-legend') as HTMLElement;
+  expect(legend).not.toBeNull();
+  expect(within(legend).getByText('别碰')).toBeTruthy();
   expect(screen.getByText('71')).toBeTruthy();
   expect(within(selected).getByText('资金费（最新）')).toBeTruthy();
   expect(within(selected).getByText('拉升期资金费平均')).toBeTruthy();
