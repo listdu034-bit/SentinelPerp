@@ -261,7 +261,7 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 
 | Method | Path | Authentication | Redis TTL |
 | --- | --- | --- | --- |
-| GET | `/api/desk` | Bearer session | 10 s (`api:desk:v13`, 慢路径 `api:desk:slow:v2` 60 s) |
+| GET | `/api/desk` | Bearer session | 10 s (`api:desk:v14`, 慢路径 `api:desk:slow:v2` 60 s) |
 | GET | `/api/desk/live/{symbol}` | Bearer session | 2 s (`api:desk:live:v1:{symbol}`) |
 | GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
 
@@ -294,3 +294,17 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 - `track` 默认 `r1`；仅接受 `r1`、`s1-slow`、`s3-retail-long` 及已停用只读轨道 `h2-squeeze`、`h3-bico`、`h1-funding`（不提供 `all`，其他值返回 422）。不同轨道严格按 `rules_version = track` 过滤，统计绝不混算。
 - `GET /api/picks/current` 返回 `{ generated_at, rules_version, last_run_at, last_run_status, picks, tracks, hypothesis_count }`，列出该轨道近 24 小时入选记录（按 `picked_at` 倒序，最多 30 条）；`tracks` 为可选轨道元信息列表（含 `active` 标记，停用轨道排在末尾）；`hypothesis_count` 仅统计近 24 小时**活跃**假设轨道（`s1-slow`、`s3-retail-long`，排除已停用轨道）的记录总数。
 - `GET /api/picks/history?days=7|14|30&track=...`（非法 `days` 或 `track` 返回 422）返回 `{ days, summary: { all, long, short }, picks, tracks }`（最多 500 条），`summary` 包含 `n`、`n_24h`、`hit_rate_24h`、`avg_ret_24h`、`avg_excess_24h`、`tp10`、`sl5`、`both`、`none`、`censored`。详细规则、假设轨道与去重总表见 [选币 Agent](PICK_AGENT.md) 与 [线上规则总表](RULES.md)。
+
+## 8 做多进场槽位、Jev 密钥与模拟自动下单
+
+| Method | Path | Authentication | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v1`）；返回最多 8 个做多进场槽位、Jev `jev-v2-long` 最新选择与三路对照影子计分板 |
+| GET | `/api/settings/jev-config/status` | Bearer session | `Cache-Control: no-store`；返回 Jev Key 配置状态与末 4 位掩码（独立于 DeepSeek） |
+| POST | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；加密保存 Jev API Key 至 `jev_config.enc` |
+| DELETE | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；204 清除 Jev Key 并写入 `jev_config.disabled` |
+| GET | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；返回 `jev_enabled`、最多 2 仓多头持仓（含实时离场信号状态 `exit_status`/`exit_signal`、真实行情收益与模拟盘盈亏）、近 5 笔平仓（含 `exit_reason`/`exit_signal`）、空仓原因与 `signal-exit` vs `bracket-only` 影子计分板 |
+| PUT | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；切换 `模拟自动下单（未验证）` 开关（默认关闭）与仓位/止损参数（`max_positions <= 2`） |
+| POST | `/api/exchanges/okx/bot/jev/stop?env=demo` | Bearer session | 仅支持 `env=demo`；立即关闭 Jev 模拟自动下单并记为手动停止 |
+
+详见 [JEV.md](JEV.md) 与 [PICK_AGENT.md](PICK_AGENT.md)。

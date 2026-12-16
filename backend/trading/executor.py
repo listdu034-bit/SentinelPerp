@@ -1,6 +1,7 @@
 """Persist demo order intent before touching the exchange."""
 
 import hashlib
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -10,6 +11,10 @@ from backend.exchange.key_store import ExchangeKeyStore
 from backend.exchange.okx_adapter import create_okx_client
 from backend.exchange.okx_client import OkxError, OkxUnavailable
 from backend.library.bracket import HOLD
+from backend.opportunities.exit_signals import (
+    evaluate_live_exit_signals,
+    pick_highest_priority_exit,
+)
 from backend.trading.sizing import bracket_prices, contract_size
 
 log = logging.getLogger(__name__)
@@ -19,6 +24,31 @@ SETTINGS = f"SELECT * FROM trade_bot_settings WHERE {SLOT}"
 ACTIVE = (
     f"SELECT * FROM trade_bot_trades WHERE {SLOT} AND status IN ('pending', 'open')"
 )
+ACTIVE_JEV = (
+    f"SELECT * FROM trade_bot_trades WHERE {SLOT} AND source = 'jev' "
+    "AND status IN ('pending', 'open')"
+)
+JEV_MAX_POSITIONS = 2
+JEV_COOLDOWN_HOURS = 24
+JEV_DECISION_BY_ID = """
+    SELECT id, decided_at, status, picks
+    FROM jev_decisions
+    WHERE id = $1
+"""
+JEV_LATEST_DECISION = """
+    SELECT id, decided_at, status, picks
+    FROM jev_decisions
+    WHERE status = 'ok' AND decided_at >= $1
+    ORDER BY decided_at DESC, id DESC
+    LIMIT 1
+"""
+JEV_COOLDOWN_CHECK = f"""
+    SELECT 1 FROM trade_bot_trades
+    WHERE {SLOT} AND source = 'jev' AND symbol = $1 AND side = $2
+      AND status IN ('pending', 'open', 'closed')
+      AND created_at > $3
+    LIMIT 1
+"""
 UNCHECKED = f"""
     SELECT * FROM trade_bot_trades
     WHERE {SLOT} AND status = 'closed' AND trigger_checked_at IS NULL
@@ -44,6 +74,23 @@ CANDIDATES = """
 def client_order_id(hour, symbol, condition_id):
     key = f"{hour.astimezone(UTC)}|{symbol}|{condition_id}|demo"
     return "sp" + hashlib.sha256(key.encode()).hexdigest()[:30]
+
+
+def jev_client_order_id(decision_id, symbol, side):
+    key = f"jev|{decision_id}|{symbol}|{side}|demo"
+    return "spj" + hashlib.sha256(key.encode()).hexdigest()[:29]
+
+
+def _parse_jev_picks(raw):
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, list) else []
+        except ValueError:
+            return []
+    return list(raw) if isinstance(raw, list) else []
 
 
 def day_start(now):
@@ -223,7 +270,7 @@ class DemoTrader:
 
     async def _trigger_fields(self, client, trade, closed_at, kind, now):
         fields = {"trigger_checked_at": now, "exit_reason": kind}
-        if kind in {"liquidation", "time"}:
+        if kind in {"liquidation", "time", "signal"}:
             return fields
         rows = await client.algo_history(trade["symbol"])
         if not rows:
@@ -281,7 +328,7 @@ class DemoTrader:
         )
         await _update(db, trade_id, status="open", entry_px=entry, opened_at=opened)
 
-    async def reconcile(self, db, client, active, positions, now):
+    async def reconcile(self, db, client, active, positions, now, *, exit_signals=None):
         for trade in active:
             trade_id = trade["id"]
             opened = trade["opened_at"]
@@ -295,7 +342,19 @@ class DemoTrader:
                 retry_due = confirmed_at is None or now - confirmed_at >= timedelta(
                     minutes=15
                 )
-                if retry_due and opened + timedelta(hours=HOLD) <= now:
+                trade_map = dict(trade)
+                sig_trigger = None
+                if (
+                    exit_signals
+                    and trade_map.get("source") == "jev"
+                    and trade["symbol"] in exit_signals
+                ):
+                    sig_trigger = pick_highest_priority_exit(
+                        exit_signals[trade["symbol"]].triggers,
+                        after=opened,
+                    )
+                time_due = opened + timedelta(hours=HOLD) <= now
+                if retry_due and (sig_trigger is not None or time_due):
                     # A full exit can be followed by a new position between polls.
                     if await self._close_from_history(
                         db, client, trade, now, present=True
@@ -303,16 +362,22 @@ class DemoTrader:
                         continue
                     mode = (await client.account_config())["pos_mode"]
                     side = _pos_side(mode, trade["side"])
-                    await _update(
-                        db,
-                        trade_id,
-                        close_requested_at=trade["close_requested_at"] or now,
-                    )
+                    req_fields = {
+                        "close_requested_at": trade["close_requested_at"] or now
+                    }
+                    if sig_trigger is not None and not trade_map.get("exit_signal"):
+                        req_fields["exit_signal"] = sig_trigger.signal
+                        req_fields["exit_signal_at"] = sig_trigger.event_at
+                    await _update(db, trade_id, **req_fields)
                     try:
                         await client.close_position(trade["symbol"], side)
                     except OkxError:
                         if trade["close_requested_at"] is None:
-                            await _update(db, trade_id, close_requested_at=None)
+                            revert = {"close_requested_at": None}
+                            if "exit_signal" in req_fields:
+                                revert["exit_signal"] = None
+                                revert["exit_signal_at"] = None
+                            await _update(db, trade_id, **revert)
                         raise
                     await _update(db, trade_id, close_confirmed_at=now)
                 continue
@@ -499,12 +564,180 @@ class DemoTrader:
         )
         return True
 
+    async def tick_jev(self, pool, *, decision_id=None, env="demo"):
+        """Execute Jev-selected picks on OKX demo account only (never live)."""
+        if env != "demo":
+            return
+        try:
+            async with pool.acquire() as db:
+                if decision_id is not None:
+                    await db.fetchval(
+                        "SELECT pg_advisory_lock($1::bigint)", LOCK, timeout=60
+                    )
+                elif not await db.fetchval(
+                    "SELECT pg_try_advisory_lock($1::bigint)", LOCK
+                ):
+                    return
+                try:
+                    await self._tick_jev_locked(db, decision_id)
+                finally:
+                    await db.fetchval("SELECT pg_advisory_unlock($1::bigint)", LOCK)
+        except Exception:
+            log.exception("demo_trade_bot_jev failed")
+
+    async def _tick_jev_locked(self, db, decision_id):
+        now = datetime.now(UTC)
+        await db.execute(
+            f"""UPDATE trade_bot_settings SET stopped_reason = NULL, stopped_day = NULL,
+                updated_at = now() WHERE {SLOT} AND stopped_reason = 'daily_stop'
+                AND stopped_day < $1""",
+            now.date(),
+        )
+        settings = await db.fetchrow(SETTINGS)
+        active = await db.fetch(ACTIVE_JEV)
+        jev_enabled = bool(settings and settings.get("jev_enabled"))
+        saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "demo")
+        if not saved:
+            return
+        if any(
+            trade["account_uid"] and trade["account_uid"] != saved.uid
+            for trade in active
+        ):
+            log.warning(
+                "demo_trade_bot_jev requires the original demo account for active"
+            )
+            return
+        if self.credentials != saved:
+            self.leverage.clear()
+            self.credentials = saved
+        client = create_okx_client(self.settings, saved.keys, "demo")
+        try:
+            await self._backfill_triggers(db, client, now, saved.uid)
+        except Exception:
+            log.exception("demo_trade_bot_jev trigger backfill failed")
+        if not jev_enabled and not active:
+            return
+        if jev_enabled:
+            await db.execute(
+                f"UPDATE trade_bot_settings SET last_run = $1 WHERE {SLOT}", now
+            )
+        positions = _open_positions(await client.positions())
+        exit_states = (
+            await evaluate_live_exit_signals(
+                db, [trade["symbol"] for trade in active], now
+            )
+            if active
+            else {}
+        )
+        # Never swap an open position on rank change; monitor exit signals + TP/SL/48h.
+        await self.reconcile(
+            db, client, active, positions, now, exit_signals=exit_states
+        )
+        if jev_enabled:
+            await self.open_jev_candidates(
+                db,
+                client,
+                settings,
+                decision_id,
+                positions,
+                now,
+                account_uid=saved.uid,
+            )
+
+    async def open_jev_candidates(
+        self, db, client, settings, decision_id, positions, now, *, account_uid=None
+    ):
+        """Open up to max 2 Jev picks with 24h cooldown, daily stop, and no swap."""
+        if decision_id is not None:
+            decision = await db.fetchrow(JEV_DECISION_BY_ID, decision_id)
+        else:
+            decision = await db.fetchrow(
+                JEV_LATEST_DECISION, now - timedelta(minutes=20)
+            )
+        if decision is None or decision["status"] != "ok":
+            return
+        picks = _parse_jev_picks(decision["picks"])
+        if not picks:
+            return
+
+        active = await db.fetch(ACTIVE_JEV)
+        taken = {trade["symbol"] for trade in active} | {
+            position["inst_id"] for position in positions
+        }
+        count = len(active)
+        max_pos = min(
+            JEV_MAX_POSITIONS,
+            int(settings.get("jev_max_positions") or JEV_MAX_POSITIONS),
+        )
+        stopped = settings["stopped_day"] == now.date()
+        if not stopped:
+            pnl = await db.fetchval(TODAY_PNL, day_start(now))
+            equity = _decimal((await client.balance())["total_eq"])
+            if equity is None:
+                raise OkxUnavailable("OKX 未返回账户权益")
+            stopped = pnl <= -settings["daily_loss_pct"] * equity
+            if stopped:
+                await db.execute(
+                    f"""UPDATE trade_bot_settings SET stopped_reason = 'daily_stop',
+                        stopped_day = $1, updated_at = now() WHERE {SLOT}""",
+                    now.date(),
+                )
+
+        dec_id = int(decision["id"])
+        dec_at = decision["decided_at"]
+        cooldown_cutoff = now - timedelta(hours=JEV_COOLDOWN_HOURS)
+        seen = set()
+        for pick in picks:
+            symbol = pick.get("symbol")
+            side = pick.get("direction", "long")
+            if not symbol or side != "long":
+                continue
+            duplicate = symbol in seen
+            seen.add(symbol)
+            on_cooldown = (
+                await db.fetchval(JEV_COOLDOWN_CHECK, symbol, side, cooldown_cutoff)
+                is not None
+            )
+            reason = (
+                "daily_stop"
+                if stopped
+                else "full"
+                if count >= max_pos
+                else "already_open"
+                if duplicate or symbol in taken
+                else "cooldown_24h"
+                if on_cooldown
+                else None
+            )
+            cl_ord_id = jev_client_order_id(dec_id, symbol, side)
+            trade_id = await db.fetchval(
+                """INSERT INTO trade_bot_trades
+                   (exchange, env, signal_hour, symbol, condition_id, side,
+                    cl_ord_id, status, skip_reason, account_uid, source, decision_id)
+                   VALUES ('okx', 'demo', $1, $2, NULL, $3, $4, $5, $6, $7, 'jev', $8)
+                   ON CONFLICT DO NOTHING RETURNING id""",
+                dec_at,
+                symbol,
+                side,
+                cl_ord_id,
+                "skipped" if reason else "pending",
+                reason,
+                account_uid,
+                dec_id,
+            )
+            if trade_id is not None and not reason:
+                if await self._submit(
+                    db, client, settings, trade_id, symbol, side, cl_ord_id, now
+                ):
+                    count += 1
+                    taken.add(symbol)
+
 
 def exit_reason(trade, history_type, price):
     if history_type in {"3", "4"}:
         return "liquidation"
     if trade["close_requested_at"]:
-        return "time"
+        return "signal" if dict(trade).get("exit_signal") else "time"
     if price is None or trade["entry_px"] is None:
         return "unknown"
     if price == trade["entry_px"]:

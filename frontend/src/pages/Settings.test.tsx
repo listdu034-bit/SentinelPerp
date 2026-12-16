@@ -28,10 +28,27 @@ async function start(status: Record<string,unknown> = { configured: false, ai_en
     mock = new MockAdapter(authHttp);
     queryClient = new QueryClient();
     mock.onGet("/api/settings/ai-config/status").reply(200, status);
+    mock.onGet("/api/settings/jev-config/status").reply(200, {
+        configured: false, masked_api_key: null, base_url: null, model: null,
+    });
     mock.onGet("/api/exchanges").reply(200, exchanges);
     mock.onGet("/api/exchanges/okx/bot").reply(200, {
         enabled: false, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
         stopped_reason: null, last_run: null, open_count: 0, today_pnl: 0, non_bot_positions: [],
+    });
+    mock.onGet("/api/exchanges/okx/bot/jev").reply(200, {
+        enabled: false, label: "模拟自动下单（未验证）", env: "demo",
+        pct: 0.1, max_positions: 2, daily_loss_pct: 0.03, stopped_reason: null,
+        last_run: null, open_count: 0, today_pnl: 0,
+        key_configured: false, demo_key_configured: true,
+        empty_reason: "no_jev_key", last_decision_status: null, last_decision_at: null,
+        positions: [], closed_trades: [],
+        scoreboard: {
+            n: 0, tp10: 0, hit_rate: null, avg_ret_24h: null,
+            gate_hit_rate: 0.38, gate_min_n: 30, gate_passed: false,
+            random_n: 0, random_hit_rate: null, random_avg_ret_24h: null,
+            rule_top2_n: 0, rule_top2_hit_rate: null, rule_top2_avg_ret_24h: null,
+        },
     });
     render(<QueryClientProvider client={queryClient}><ConfigProvider theme={{ token: { motion: false } }}><Settings /></ConfigProvider></QueryClientProvider>);
     await waitFor(() => expect((screen.getByRole("button", { name: /保存配置/ }) as HTMLButtonElement).disabled).toBe(false));
@@ -245,4 +262,61 @@ it('shows live key rejections, saves a masked key and keeps all bot controls out
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
     expect(await live.findByRole('button', { name: '验证并保存' })).toBeTruthy();
     expect(within(screen.getByRole('region', { name: '模拟盘' })).getByText('••••demo')).toBeTruthy();
+});
+
+it('saves and clears Jev API key independently and toggles demo-only Jev bot', async () => {
+    await start({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••deep', embeddings_enabled: false });
+    const jevSection = within(screen.getByRole('region', { name: 'Jev 选币与模拟自动下单' }));
+    expect(jevSection.getByText('Jev 未接入')).toBeTruthy();
+
+    let botData = {
+        enabled: false, label: '模拟自动下单（未验证）', env: 'demo' as const,
+        pct: 0.1, max_positions: 2, daily_loss_pct: 0.03, stopped_reason: null,
+        last_run: null, open_count: 0, today_pnl: 0,
+        key_configured: false, demo_key_configured: true,
+        empty_reason: 'no_jev_key' as 'no_jev_key' | 'bot_disabled' | 'below_threshold' | null,
+        last_decision_status: null, last_decision_at: null,
+        positions: [], closed_trades: [],
+        scoreboard: {
+            n: 8, tp10: 3, hit_rate: 0.375, avg_ret_24h: 0.02,
+            gate_hit_rate: 0.38, gate_min_n: 30, gate_passed: false,
+            random_n: 8, random_hit_rate: 0.31, random_avg_ret_24h: 0.005,
+            rule_top2_n: 8, rule_top2_hit_rate: 0.34, rule_top2_avg_ret_24h: 0.01,
+        },
+    };
+    mock.onGet('/api/exchanges/okx/bot/jev').reply(() => [200, botData]);
+    mock.onPost('/api/settings/jev-config').reply(config => {
+        expect(JSON.parse(config.data)).toEqual({ api_key: 'jev-secret-token-9876' });
+        botData = { ...botData, key_configured: true, empty_reason: 'bot_disabled' };
+        return [200, { configured: true, masked_api_key: '••••9876', base_url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest' }];
+    });
+    mock.onPut('/api/exchanges/okx/bot/jev').reply(config => {
+        expect(config.params).toEqual({ env: 'demo' });
+        const body = JSON.parse(config.data);
+        expect(body.enabled).toBe(true);
+        expect(body.max_positions).toBe(2);
+        botData = { ...botData, enabled: true };
+        return [200, botData];
+    });
+    mock.onDelete('/api/settings/jev-config').reply(204);
+
+    const keyInput = jevSection.getByLabelText('Jev API Key') as HTMLInputElement;
+    fireEvent.change(keyInput, { target: { value: 'jev-secret-token-9876' } });
+    fireEvent.click(jevSection.getByRole('button', { name: '保存 Jev Key' }));
+    expect(await jevSection.findByText('••••9876')).toBeTruthy();
+    expect(keyInput.value).toBe('');
+    expect(screen.getByText('••••deep')).toBeTruthy();
+
+    await waitFor(() => {
+        expect((jevSection.getByRole('switch', { name: '模拟自动下单（未验证）' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(jevSection.getByRole('switch', { name: '模拟自动下单（未验证）' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认开启' }));
+    await waitFor(() => {
+        expect(jevSection.getByRole('switch', { name: '模拟自动下单（未验证）' }).getAttribute('aria-checked')).toBe('true');
+    });
+
+    fireEvent.click(jevSection.getByRole('button', { name: '清除 Jev Key' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认清除' }));
+    expect(await jevSection.findByText('Jev 未接入')).toBeTruthy();
 });

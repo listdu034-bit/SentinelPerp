@@ -33,6 +33,7 @@ from backend.api.routes import (
     funding,
     health,
     instruments,
+    jev_settings,
     library,
     library_cycles,
     liquidations,
@@ -207,6 +208,7 @@ def create_app(settings=None):
             dependencies=[Depends(current_user)],
         )
     app.include_router(ai_settings.router, prefix="/api", tags=["Settings"])
+    app.include_router(jev_settings.router, prefix="/api", tags=["Settings"])
     app.include_router(exchange.router, prefix="/api", tags=["Exchanges"])
     app.include_router(
         analysis_rules.router,

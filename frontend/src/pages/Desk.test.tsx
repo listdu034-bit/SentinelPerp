@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PicksCurrentResponse } from '../types';
+import type { JevBotStatusResponse, PickSlotsResponse } from '../types';
 import { authHttp } from '../auth';
 import Desk from './Desk';
 import type { ChartData, DeskData, LiveCoinData } from './deskData';
@@ -174,62 +174,151 @@ const makeLive = (symbol: string, overrides: Partial<LiveCoinData> = {}): LiveCo
   };
 };
 
-const makePicksFixture = (): PicksCurrentResponse => {
+const baseScoreboard = {
+  n: 12,
+  tp10: 5,
+  hit_rate: 5 / 12,
+  avg_ret_24h: 0.031,
+  bracket_avg_ret: 0.018,
+  signal_exit_avg_ret: 0.029,
+  signal_exit_win_rate: 0.58,
+  signal_exit_count: 4,
+  uncapped_avg_ret: 0.042,
+  gate_hit_rate: 0.38,
+  gate_min_n: 30,
+  gate_passed: false,
+  random_n: 12,
+  random_hit_rate: 4 / 12,
+  random_avg_ret_24h: 0.009,
+  rule_top2_n: 12,
+  rule_top2_hit_rate: 4 / 12,
+  rule_top2_avg_ret_24h: 0.016,
+};
+
+const makeSlotsFixture = (): PickSlotsResponse => {
   const now = Date.now();
   return {
     generated_at: new Date(now).toISOString(),
-    rules_version: 'r1',
-    last_run_at: new Date(now - 10 * 60_000).toISOString(),
-    last_run_status: 'ok',
-    hypothesis_count: 3,
-    picks: [
+    updated_at: new Date(now - 30_000).toISOString(),
+    max_slots: 8,
+    jev: {
+      configured: true,
+      status: 'ok',
+      decided_at: new Date(now - 120_000).toISOString(),
+      model_id: 'jev-latest',
+      picks: [
+        {
+          symbol: 'MEME-USDT-SWAP',
+          direction: 'long',
+          key: 'MEME-USDT-SWAP',
+          prob: 0.48,
+          tp_prob: 0.48,
+          confidence: 0.7,
+        },
+      ],
+      scoreboard: baseScoreboard,
+    },
+    slots: [
       {
-        id: 201,
+        slot_index: 1,
         symbol: 'MEME-USDT-SWAP',
         direction: 'long',
-        picked_at: new Date(now - 15 * 60_000).toISOString(),
-        rules_version: 'r1',
-        rank: 2,
-        score: 0.74,
-        rule_reasons: ['上涨模型第2名', '非拥挤'],
-        ai_reason: '量能放大且大户偏多，处于上涨模型前列。',
-        ai_status: 'ok',
-        price_at_pick: 0.00037,
-        entry_price: 0.000372,
-        ret_1h: 0.042,
-        ret_4h: null,
-        ret_24h: null,
-        alt_ret_24h: null,
-        excess_24h: null,
-        mfe_24h: null,
-        mae_24h: null,
-        first_touch: null,
-        censored: false,
+        rule_tier: 1,
+        rule_sources: ['s1_slow', 'r1_long'],
+        rule_tags: ['逼空·慢(BICO型)', '上涨模型第2名'],
+        strength: 1.74,
+        badge: '观察中 · 样本不足',
+        sample_n: 14,
+        entered_at: new Date(now - 15 * 60_000).toISOString(),
+        price_at_enter: 0.00037,
+        current_price: 0.0003855,
+        ret_since_entry: 0.042,
+        jev_chosen: true,
+        jev_prob: 0.48,
+        jev_tp_prob: 0.48,
       },
       {
-        id: 202,
+        slot_index: 2,
         symbol: 'OTHER-USDT-SWAP',
-        direction: 'short',
-        picked_at: new Date(now - 90 * 60_000).toISOString(),
-        rules_version: 'r1',
-        rank: 1,
-        score: 0.38,
-        rule_reasons: ['已过顶 −38%', '资金费正常'],
-        ai_reason: '高点回落 38%，资金费正常，按规则记录做空观察。',
-        ai_status: 'ok',
-        price_at_pick: 1.21,
-        entry_price: 1.2,
-        ret_1h: -0.015,
-        ret_4h: 0.031,
-        ret_24h: null,
-        alt_ret_24h: null,
-        excess_24h: null,
-        mfe_24h: null,
-        mae_24h: null,
-        first_touch: null,
-        censored: false,
+        direction: 'long',
+        rule_tier: 2,
+        rule_sources: ['r1_long'],
+        rule_tags: ['上涨模型第5名', '非拥挤'],
+        strength: 1.38,
+        badge: null,
+        sample_n: 36,
+        entered_at: new Date(now - 90 * 60_000).toISOString(),
+        price_at_enter: 1.16,
+        current_price: 1.2,
+        ret_since_entry: 0.034,
+        jev_chosen: false,
+        jev_prob: null,
+        jev_tp_prob: null,
       },
     ],
+  };
+};
+
+const makeJevBotFixture = (overrides: Partial<JevBotStatusResponse> = {}): JevBotStatusResponse => {
+  const now = Date.now();
+  return {
+    enabled: false,
+    label: '模拟自动下单（未验证）',
+    env: 'demo',
+    pct: 0.1,
+    max_positions: 2,
+    daily_loss_pct: 0.03,
+    stopped_reason: null,
+    last_run: new Date(now - 60_000).toISOString(),
+    open_count: 1,
+    today_pnl: 14.2,
+    key_configured: true,
+    demo_key_configured: true,
+    empty_reason: null,
+    last_decision_status: 'ok',
+    last_decision_at: new Date(now - 120_000).toISOString(),
+    positions: [
+      {
+        id: 901,
+        symbol: 'MEME-USDT-SWAP',
+        direction: 'long',
+        status: 'open',
+        entry_time: new Date(now - 45 * 60_000).toISOString(),
+        entry_price: 0.00037,
+        current_price: 0.000385,
+        size: 1000,
+        tp_price: 0.000407,
+        sl_price: 0.0003515,
+        real_ret: 0.041,
+        demo_pnl_usdt: 14.2,
+        demo_ret: 0.0355,
+        held_minutes: 45,
+        decision_id: 501,
+        exit_status: 'warning',
+        exit_signal: 't3_platform',
+        exit_signal_label: 'T3 高位平台',
+      },
+    ],
+    closed_trades: [
+      {
+        id: 890,
+        symbol: 'OTHER-USDT-SWAP',
+        direction: 'long',
+        entry_time: new Date(now - 10 * 3_600_000).toISOString(),
+        closed_at: new Date(now - 2 * 3_600_000).toISOString(),
+        entry_price: 1.125,
+        exit_price: 1.25,
+        exit_reason: 'signal',
+        exit_signal: 't1_blowoff',
+        exit_signal_label: 'T1 爆空尖顶',
+        real_ret: 0.1,
+        real_kind: 'tp',
+        demo_pnl_usdt: 38.4,
+        demo_ret: 0.096,
+      },
+    ],
+    scoreboard: baseScoreboard,
+    ...overrides,
   };
 };
 
@@ -250,7 +339,8 @@ beforeEach(() => {
   });
   mock = new MockAdapter(authHttp);
   mock.onGet('/api/desk').reply(200, deskFixture);
-  mock.onGet('/api/picks/current').reply(200, makePicksFixture());
+  mock.onGet('/api/picks/slots').reply(200, makeSlotsFixture());
+  mock.onGet('/api/exchanges/okx/bot/jev').reply(200, makeJevBotFixture());
   mock.onGet(/\/api\/desk\/live\/.+/).reply(config => {
     const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
     return [200, makeLive(sym, liveOverrides[sym])];
@@ -409,54 +499,73 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
   expect(css).not.toMatch(/\.desk-neon \.dn-tape\s*\{[^}]*flex-wrap:\s*wrap/);
   expect(css).toContain('.dn-selected { grid-column: auto; grid-row: auto; order: 1; }');
   expect(css).toContain('.dn-picks { grid-column: auto; grid-row: auto; order: 2; }');
-  expect(css).toContain('.dn-feed { grid-column: auto; grid-row: auto; order: 3; }');
-  expect(css).toContain('.dn-starmap { grid-column: auto; grid-row: auto; order: 4; }');
-  expect(css).toContain('.dn-chart { grid-column: auto; grid-row: auto; order: 5; }');
-  expect(css).toContain('.dn-heat { grid-column: auto; grid-row: auto; order: 6; }');
-  expect(css).toContain('.dn-phase { grid-column: auto; grid-row: auto; order: 7; }');
+  expect(css).toContain('.dn-orders { grid-column: auto; grid-row: auto; order: 3; }');
+  expect(css).toContain('.dn-feed { grid-column: auto; grid-row: auto; order: 4; }');
+  expect(css).toContain('.dn-starmap { grid-column: auto; grid-row: auto; order: 5; }');
+  expect(css).toContain('.dn-chart { grid-column: auto; grid-row: auto; order: 6; }');
+  expect(css).toContain('.dn-heat { grid-column: auto; grid-row: auto; order: 7; }');
+  expect(css).toContain('.dn-phase { grid-column: auto; grid-row: auto; order: 8; }');
   expect(css).toContain('min-height: 44px;');
 });
 
-it('renders the 选币 agent panel, selects coins on click, and shows empty state with last run time', async () => {
+it('renders 8 fixed long-entry slots with Jev star, sample badge, empty rows, and archive link', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
-  const picksPanel = screen.getByRole('region', { name: '选币' });
-  expect(within(picksPanel).getByText('◆ 选币 · agent')).toBeTruthy();
-  expect(within(picksPanel).getByText('仅记录 · 不下单 · r1')).toBeTruthy();
-  await within(picksPanel).findByText('上涨模型第2名');
-  expect(within(picksPanel).getByText('多')).toBeTruthy();
-  expect(within(picksPanel).getByText('空')).toBeTruthy();
-  expect(within(picksPanel).getByText('1h +4.2%')).toBeTruthy();
-  expect(within(picksPanel).getByText('4h +3.1%')).toBeTruthy();
-  expect(within(picksPanel).getByText('15 分钟前')).toBeTruthy();
-  const aiEl = within(picksPanel).getByText('量能放大且大户偏多，处于上涨模型前列。');
-  expect(aiEl.getAttribute('title')).toBe('量能放大且大户偏多，处于上涨模型前列。');
-  const hypLink = within(picksPanel).getByRole('link', { name: '另有假设记录 3 条 →' });
-  expect(hypLink.getAttribute('href')).toBe('/picks?track=s1-slow');
-  const allLink = within(picksPanel).getByRole('link', { name: '全部记录 →' });
-  expect(allLink.getAttribute('href')).toBe('/picks');
+  const slotsPanel = screen.getByRole('region', { name: '选币' });
+  expect(within(slotsPanel).getByText('◆ 做多进场槽位 · 最多 8 个')).toBeTruthy();
+  expect(within(slotsPanel).getByText('联合规则 · 2/8')).toBeTruthy();
+  await within(slotsPanel).findByText('上涨模型第2名');
+  expect(within(slotsPanel).getByText('★ 48%')).toBeTruthy();
+  expect(within(slotsPanel).getByText('观察中 · 样本不足')).toBeTruthy();
+  expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(6);
+  const archiveLink = within(slotsPanel).getByRole('link', { name: '历史归档 →' });
+  expect(archiveLink.getAttribute('href')).toBe('/picks');
 
-  // Clicking a pick selects that coin in 选中 panel.
-  fireEvent.click(within(picksPanel).getByRole('button', { name: /OTHER/ }));
+  // Clicking a slot selects that coin in 选中 panel.
+  fireEvent.click(within(slotsPanel).getByRole('button', { name: /OTHER/ }));
   await within(selected).findByText('◆ 选中 · OTHER');
+});
 
-  // Empty state shows honest copy and last run time, and hides hypothesis link when 0.
-  cleanup();
-  mock.onGet('/api/picks/current').reply(200, {
-    generated_at: nowIso,
-    rules_version: 'r1',
-    last_run_at: '2026-12-15T14:20:20Z',
-    last_run_status: 'ok',
-    hypothesis_count: 0,
-    picks: [],
-  });
+it('renders 下单 panel with exit-signal status, dual PnL, signal-exit vs bracket-only scoreboard, and empty states', async () => {
   renderDesk();
-  const emptyPicks = await screen.findByRole('region', { name: '选币' });
-  await within(emptyPicks).findByText('本轮没有符合规则的币');
-  expect(within(emptyPicks).getByText(/上次运行 12-15 22:20/)).toBeTruthy();
-  expect(within(emptyPicks).queryByText(/另有假设记录/)).toBeNull();
+  const selected = await screen.findByRole('region', { name: '选中' });
+  await within(selected).findByText('◆ 选中 · EDEN');
+
+  const ordersPanel = screen.getByRole('region', { name: '下单' });
+  expect(within(ordersPanel).getByText('◆ 下单 · Jev 2 仓')).toBeTruthy();
+  expect(within(ordersPanel).getByText('模拟自动下单（未验证）')).toBeTruthy();
+  await within(ordersPanel).findByText('影子 n=12');
+  expect(within(ordersPanel).getByText('胜率 41.7% / 38%')).toBeTruthy();
+  expect(within(ordersPanel).getByText(/信号离场 \+2\.9% vs 仅括号 \+1\.8%/)).toBeTruthy();
+  expect(within(ordersPanel).getByText('警告：T3 高位平台')).toBeTruthy();
+  expect(within(ordersPanel).getByText('空仓槽位')).toBeTruthy();
+  expect(within(ordersPanel).getByText('+4.1%')).toBeTruthy();
+  expect(within(ordersPanel).getByText('+$14.20')).toBeTruthy();
+  expect(within(ordersPanel).getByText('近 5 笔平仓')).toBeTruthy();
+  expect(within(ordersPanel).getByText('信号·T1 爆空尖顶')).toBeTruthy();
+  expect(within(ordersPanel).getByText('实 +10.0%')).toBeTruthy();
+  expect(within(ordersPanel).getByText('模 +$38.40')).toBeTruthy();
+
+  // Clicking an open order selects that coin.
+  fireEvent.click(within(ordersPanel).getByRole('button', { name: /MEME/ }));
+  await within(selected).findByText('◆ 选中 · MEME');
+
+  for (const [reason, expected] of [
+    ['no_jev_key', '空仓观望 · Jev 未接入'],
+    ['below_threshold', '空仓观望 · 未达标'],
+    ['bot_disabled', '空仓观望 · 自动下单关闭'],
+  ] as const) {
+    cleanup();
+    mock.onGet('/api/exchanges/okx/bot/jev').reply(
+      200,
+      makeJevBotFixture({ positions: [], open_count: 0, empty_reason: reason }),
+    );
+    renderDesk();
+    const emptyOrders = await screen.findByRole('region', { name: '下单' });
+    await within(emptyOrders).findByText(expected);
+  }
 });
 
 it('shows role=alert on desk error and explicit empty states when lists are empty', async () => {

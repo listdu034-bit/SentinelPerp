@@ -246,6 +246,23 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
   authMock.onGet(`${endpoint}/status`).reply(200, {
     configured: false, masked_api_key: null, ai_enabled: false,
   });
+  authMock.onGet('/api/settings/jev-config/status').reply(200, {
+    configured: false, masked_api_key: null, base_url: null, model: null,
+  });
+  authMock.onGet('/api/exchanges/okx/bot/jev').reply(200, {
+    enabled: false, label: '模拟自动下单（未验证）', env: 'demo',
+    pct: 0.1, max_positions: 2, daily_loss_pct: 0.03, stopped_reason: null,
+    last_run: null, open_count: 0, today_pnl: 0,
+    key_configured: false, demo_key_configured: false,
+    empty_reason: 'no_jev_key', last_decision_status: null, last_decision_at: null,
+    positions: [], closed_trades: [],
+    scoreboard: {
+      n: 0, tp10: 0, hit_rate: null, avg_ret_24h: null,
+      gate_hit_rate: 0.38, gate_min_n: 30, gate_passed: false,
+      random_n: 0, random_hit_rate: null, random_avg_ret_24h: null,
+      rule_top2_n: 0, rule_top2_hit_rate: null, rule_top2_avg_ret_24h: null,
+    },
+  });
   authMock.onPost(endpoint).reply(200, {
     configured: true, masked_api_key: "sk-***aaa", ai_enabled: true,
     provider: "openai", model: "gpt-4o-mini", base_url: "https://api.openai.com/v1",
@@ -312,7 +329,7 @@ it('puts the desk first in the market group and preserves the screener header', 
     await screen.findByRole('heading', { name: '市场截面', level: 1 });
     expect(screen.getAllByRole('heading', {name:'市场截面',level:1})).toHaveLength(1);
     const links = within(screen.getByRole('navigation', {name:'主导航'})).getAllByRole('link');
-    expect(links.slice(0,6).map(link => link.getAttribute('href'))).toEqual(['/desk','/picks','/screener','/rankings','/movers','/markets/BTC-USDT-SWAP']);
+    expect(links.slice(0,5).map(link => link.getAttribute('href'))).toEqual(['/desk','/screener','/rankings','/movers','/markets/BTC-USDT-SWAP']);
   } finally { client.clear(); }
 }, 30000);
 

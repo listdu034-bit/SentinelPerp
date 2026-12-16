@@ -74,7 +74,7 @@ PhaseSegment = Literal["pre", "rise", "after_top"]
 
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
-DESK_CACHE_KEY = "api:desk:v13"
+DESK_CACHE_KEY = "api:desk:v14"
 DESK_CACHE_TTL = 10
 DESK_SLOW_CACHE_KEY = "api:desk:slow:v2"
 DESK_SLOW_CACHE_TTL = 60

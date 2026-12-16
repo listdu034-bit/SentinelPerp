@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
-import type { PicksCurrentResponse } from '../types';
+import type { JevBotStatusResponse, PickSlotsResponse } from '../types';
 import { livePhaseLabels } from '../signal/phase';
 import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
 import {
@@ -13,7 +13,11 @@ import {
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
   type PaperResults, type StarCoin,
 } from './deskData';
-import { firstActiveHypothesisTrack, retTone, usePicksCurrent } from './picksData';
+import { retTone } from './picksData';
+import {
+  formatHeldMinutes, formatProbPct, formatUsdtSigned, jevEmptyStateLabel,
+  padToEightSlots, useJevBotStatus, usePickSlots,
+} from './slotsData';
 import './desk.css';
 
 function useReducedMotion() {
@@ -446,93 +450,245 @@ function StarMapPanel({
   </section>;
 }
 
-function PicksPanel({
+function SlotsPanel({
   data, isError, symbol, pick, nowMs,
 }: {
-  data?: PicksCurrentResponse;
+  data?: PickSlotsResponse;
   isError: boolean;
   symbol?: string;
   pick: (sym: string) => void;
   nowMs: number;
 }) {
-  const picks = data?.picks ?? [];
-  const rulesVersion = data?.rules_version || 'r1';
-  const hypothesisCount = data?.hypothesis_count ?? 0;
-  const hypothesisTrack = firstActiveHypothesisTrack(data?.tracks);
-  const lastRunAge = formatAge(data?.last_run_at, nowMs);
-  const lastRunText = data?.last_run_at
-    ? `上次运行 ${beijing(data.last_run_at, true)}${lastRunAge ? `（${lastRunAge}）` : ''}`
-    : '暂无运行记录';
+  const padded = padToEightSlots(data?.slots, data?.max_slots ?? 8);
+  const filledCount = data?.slots.length ?? 0;
 
   return <section className="dn-panel dn-picks" aria-label="选币">
     <div className="dn-panel-head">
-      <h2>◆ 选币 · agent</h2>
-      <span className="dn-panel-sub">仅记录 · 不下单 · {rulesVersion}</span>
+      <h2>◆ 做多进场槽位 · 最多 8 个</h2>
+      <span className="dn-panel-sub">联合规则 · {filledCount}/8</span>
     </div>
     {isError ? (
-      <p className="dn-empty" role="alert">选币数据加载失败</p>
+      <p className="dn-empty" role="alert">选币槽位加载失败</p>
     ) : !data ? (
-      <p className="dn-empty" role="status">加载选币数据…</p>
-    ) : picks.length === 0 ? (
-      <p className="dn-empty">
-        本轮没有符合规则的币
-        <span className="dn-empty-sub">{lastRunText}</span>
-      </p>
+      <p className="dn-empty" role="status">加载选币槽位…</p>
     ) : (
-      <div className="dn-picks-list">
-        {picks.map(item => (
-          <button
-            type="button"
-            key={item.id}
-            className="dn-pick-row"
-            aria-pressed={item.symbol === symbol}
-            onClick={() => pick(item.symbol)}
-          >
-            <div className="dn-pick-top">
-              <span className="dn-pick-id">
-                <span className={`dn-pick-dir ${item.direction === 'long' ? 'is-long' : 'is-short'}`}>
-                  {item.direction === 'long' ? '多' : '空'}
+      <div className="dn-slots-list">
+        {padded.map((slot, index) => {
+          const slotNum = index + 1;
+          if (!slot) {
+            return (
+              <div key={`empty-${slotNum}`} className="dn-slot-empty">
+                <span className="dn-slot-num">#{slotNum}</span>
+                <span>空槽</span>
+              </div>
+            );
+          }
+          const jevProb = slot.jev_tp_prob ?? slot.jev_prob;
+          return (
+            <button
+              type="button"
+              key={`${slot.slot_index}-${slot.symbol}-${slot.direction}`}
+              className={`dn-slot-row${slot.jev_chosen ? ' is-jev' : ''}`}
+              aria-pressed={slot.symbol === symbol}
+              onClick={() => pick(slot.symbol)}
+            >
+              <div className="dn-pick-top">
+                <span className="dn-pick-id">
+                  <span className="dn-slot-num">#{slot.slot_index}</span>
+                  <span className={`dn-pick-dir ${slot.direction === 'long' ? 'is-long' : 'is-short'}`}>
+                    {slot.direction === 'long' ? '多' : '空'}
+                  </span>
+                  <span className="dn-pick-sym">{coin(slot.symbol)}</span>
+                  {slot.jev_chosen && (
+                    <span
+                      className="dn-jev-star"
+                      title={`Jev 选中 · TP10 概率 ${formatProbPct(slot.jev_tp_prob)}`}
+                    >
+                      ★ {formatProbPct(jevProb)}
+                    </span>
+                  )}
                 </span>
-                <span className="dn-pick-sym">{coin(item.symbol)}</span>
-              </span>
-              <span className="dn-pick-meta">
-                {item.ret_1h != null && (
-                  <span className={`dn-pick-ret ${retTone(item.ret_1h)}`}>
-                    1h {signedPercent(item.ret_1h)}
+                <span className="dn-pick-meta">
+                  <span className={`dn-pick-ret ${retTone(slot.ret_since_entry)}`}>
+                    {signedPercent(slot.ret_since_entry)}
                   </span>
-                )}
-                {item.ret_4h != null && (
-                  <span className={`dn-pick-ret ${retTone(item.ret_4h)}`}>
-                    4h {signedPercent(item.ret_4h)}
-                  </span>
-                )}
-                <span className="dn-pick-age">{formatAge(item.picked_at, nowMs) ?? '—'}</span>
-              </span>
-            </div>
-            {item.rule_reasons.length > 0 && (
+                  <span className="dn-pick-age">{formatAge(slot.entered_at, nowMs) ?? '—'}</span>
+                </span>
+              </div>
               <div className="dn-pick-tags">
-                {item.rule_reasons.map(tag => (
+                {slot.rule_tags.map(tag => (
                   <span key={tag} className="dn-pick-tag">{tag}</span>
                 ))}
+                {slot.badge && (
+                  <span className="dn-slot-badge">{slot.badge}</span>
+                )}
               </div>
-            )}
-            {item.ai_reason ? (
-              <div className="dn-pick-ai" title={item.ai_reason}>{item.ai_reason}</div>
-            ) : item.ai_status === 'pending' ? (
-              <div className="dn-pick-ai is-muted" title="AI 理由生成中…">AI 理由生成中…</div>
-            ) : null}
-          </button>
-        ))}
+            </button>
+          );
+        })}
       </div>
     )}
     <div className="dn-picks-foot">
-      {hypothesisCount > 0 && (
-        <Link className="dn-picks-hyp" to={`/picks?track=${hypothesisTrack}`}>
-          另有假设记录 {hypothesisCount} 条 →
-        </Link>
-      )}
-      <Link className="dn-picks-more" to="/picks">全部记录 →</Link>
+      <span className="dn-panel-sub">空槽留白 · 仅做多联合规则</span>
+      <Link className="dn-picks-more" to="/picks">历史归档 →</Link>
     </div>
+  </section>;
+}
+
+function formatClosedReason(
+  reason: string | null | undefined,
+  signalLabel: string | null | undefined,
+  signal: string | null | undefined,
+): string {
+  if (reason === 'signal') {
+    const tag = signalLabel || signal;
+    return tag ? `信号·${tag}` : '离场信号';
+  }
+  if (reason === 'tp') return '止盈';
+  if (reason === 'sl') return '止损';
+  if (reason === 'time') return '到期';
+  if (reason === 'liquidation') return '强平';
+  if (reason === 'manual') return '手动';
+  return reason ?? '—';
+}
+
+function formatPositionExitStatus(
+  status: 'none' | 'warning' | 'triggered' | undefined,
+  signalLabel: string | null | undefined,
+  signal: string | null | undefined,
+): { text: string; tone: string } {
+  const label = signalLabel || signal || '见顶';
+  if (status === 'triggered') return { text: `触发：${label}`, tone: 'is-triggered' };
+  if (status === 'warning') return { text: `警告：${label}`, tone: 'is-warning' };
+  return { text: '离场信号：无', tone: 'is-clear' };
+}
+
+function OrdersPanel({
+  data, isError, symbol, pick,
+}: {
+  data?: JevBotStatusResponse;
+  isError: boolean;
+  symbol?: string;
+  pick: (sym: string) => void;
+}) {
+  const sb = data?.scoreboard;
+  const hitText = sb?.hit_rate != null ? `${(sb.hit_rate * 100).toFixed(1)}%` : '—';
+  const randText = sb?.random_hit_rate != null ? `${(sb.random_hit_rate * 100).toFixed(1)}%` : '—';
+  const ruleText = sb?.rule_top2_hit_rate != null ? `${(sb.rule_top2_hit_rate * 100).toFixed(1)}%` : '—';
+  const positions = data?.positions ?? [];
+  const closed = data?.closed_trades ?? [];
+
+  return <section className="dn-panel dn-orders" aria-label="下单">
+    <div className="dn-panel-head">
+      <h2>◆ 下单 · Jev 2 仓</h2>
+      <span className="dn-panel-sub">{data?.label ?? '模拟自动下单（未验证）'}</span>
+    </div>
+    {isError ? (
+      <p className="dn-empty" role="alert">模拟下单状态加载失败</p>
+    ) : !data ? (
+      <p className="dn-empty" role="status">加载模拟下单状态…</p>
+    ) : <>
+      <div className="dn-order-score" title="Jev 影子计分板：需 n≥30 且胜率 >38% 并战胜随机2；对比信号离场与仅括号">
+        <span>影子 n={sb?.n ?? 0}</span>
+        <span>胜率 {hitText} / 38%</span>
+        <span>随机2 {randText}</span>
+        <span>规则前2 {ruleText}</span>
+        <span className="dn-order-score-break">
+          信号离场 {signedPercent(sb?.signal_exit_avg_ret ?? null)} vs 仅括号 {signedPercent(sb?.bracket_avg_ret ?? null)}
+          {sb?.uncapped_avg_ret != null && ` · 无上限 ${signedPercent(sb.uncapped_avg_ret)}`}
+        </span>
+      </div>
+      {positions.length === 0 ? (
+        <div className="dn-order-empty">
+          <strong>{jevEmptyStateLabel(data.empty_reason)}</strong>
+          <span className="dn-empty-sub">仅 OKX 模拟盘 · 最多 2 仓 · 进场+离场信号监控</span>
+        </div>
+      ) : (
+        <div className="dn-order-slots">
+          {[0, 1].map(idx => {
+            const pos = positions[idx];
+            if (!pos) {
+              return (
+                <div key={`open-empty-${idx}`} className="dn-slot-empty">
+                  <span className="dn-slot-num">仓{idx + 1}</span>
+                  <span>空仓槽位</span>
+                </div>
+              );
+            }
+            const exitBadge = formatPositionExitStatus(
+              pos.exit_status,
+              pos.exit_signal_label,
+              pos.exit_signal,
+            );
+            return (
+              <button
+                type="button"
+                key={pos.id}
+                className="dn-order-card"
+                aria-pressed={pos.symbol === symbol}
+                onClick={() => pick(pos.symbol)}
+              >
+                <div className="dn-pick-top">
+                  <span className="dn-pick-id">
+                    <span className={`dn-pick-dir ${pos.direction === 'long' ? 'is-long' : 'is-short'}`}>
+                      {pos.direction === 'long' ? '多' : '空'}
+                    </span>
+                    <span className="dn-pick-sym">{coin(pos.symbol)}</span>
+                    <span className="dn-order-status">{pos.status === 'open' ? '持仓中' : '挂单中'}</span>
+                  </span>
+                  <span className="dn-pick-meta">
+                    <span className={`dn-exit-pill ${exitBadge.tone}`}>{exitBadge.text}</span>
+                    <span>{formatHeldMinutes(pos.held_minutes)}</span>
+                  </span>
+                </div>
+                <div className="dn-order-line">
+                  <span>入场 {price(pos.entry_price)}</span>
+                  <span>{pos.entry_time ? beijing(pos.entry_time, true) : '—'}</span>
+                  <span>张数 {pos.size != null ? pos.size : '—'}</span>
+                </div>
+                <div className="dn-order-line">
+                  <span>
+                    实盘 <strong className={retTone(pos.real_ret)}>{signedPercent(pos.real_ret)}</strong>
+                  </span>
+                  <span>
+                    模拟 <strong className={retTone(pos.demo_pnl_usdt)}>{formatUsdtSigned(pos.demo_pnl_usdt)}</strong>
+                  </span>
+                  <span className="dn-muted">
+                    TP {price(pos.tp_price)} / SL {price(pos.sl_price)}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {closed.length > 0 && (
+        <div className="dn-closed-box">
+          <div className="dn-closed-head">近 5 笔平仓</div>
+          <div className="dn-closed-list">
+            {closed.slice(0, 5).map(tr => (
+              <button
+                type="button"
+                key={tr.id}
+                className="dn-closed-row"
+                aria-pressed={tr.symbol === symbol}
+                onClick={() => pick(tr.symbol)}
+              >
+                <span className={`dn-pick-dir ${tr.direction === 'long' ? 'is-long' : 'is-short'}`}>
+                  {tr.direction === 'long' ? '多' : '空'}
+                </span>
+                <span className="dn-feed-sym">{coin(tr.symbol)}</span>
+                <span className="dn-muted">
+                  {formatClosedReason(tr.exit_reason, tr.exit_signal_label, tr.exit_signal)}
+                </span>
+                <span className={retTone(tr.real_ret)}>实 {signedPercent(tr.real_ret)}</span>
+                <span className={retTone(tr.demo_pnl_usdt)}>模 {formatUsdtSigned(tr.demo_pnl_usdt)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </>}
   </section>;
 }
 
@@ -649,7 +805,8 @@ export default function Desk() {
     refetchIntervalInBackground: false,
     retry: false,
   });
-  const picksQuery = usePicksCurrent();
+  const slotsQuery = usePickSlots();
+  const jevBotQuery = useJevBotStatus();
 
   const baseSelected = resolveCoin(data, selection);
   const symbol = baseSelected?.symbol;
@@ -685,12 +842,18 @@ export default function Desk() {
         status={status}
       />
       <StarMapPanel data={data} symbol={symbol} pick={setSelection} status={status} />
-      <PicksPanel
-        data={picksQuery.data}
-        isError={picksQuery.isError}
+      <SlotsPanel
+        data={slotsQuery.data}
+        isError={slotsQuery.isError}
         symbol={symbol}
         pick={setSelection}
         nowMs={nowMs}
+      />
+      <OrdersPanel
+        data={jevBotQuery.data}
+        isError={jevBotQuery.isError}
+        symbol={symbol}
+        pick={setSelection}
       />
       <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
