@@ -1,0 +1,557 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="40" failures="0" skipped="0" tests="40" time="14.237" timestamp="2026-12-16T10:51:43.637684+00:00" hostname="runnervmdxvd2"><testcase classname="" name="tests.test_analysis_rules_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_analysis_rules_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_analysis_rules_api.py:8: in &lt;module&gt;
+    from test_m2 import api as api_fixture
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_api.py:20: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_api_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_api_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_api_integration.py:14: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_api_slow_request" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_api_slow_request.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_api_slow_request.py:15: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_auth" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_auth.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_auth.py:16: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_auth_startup" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_auth_startup.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_auth_startup.py:11: in &lt;module&gt;
+    from backend.api import main
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_basis_feature_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_basis_feature_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_basis_feature_integration.py:19: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_candle_live_writer_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candle_live_writer_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_candle_live_writer_integration.py:8: in &lt;module&gt;
+    from test_basis_feature_integration import clear, database, event
+tests/test_basis_feature_integration.py:19: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_candles_only_mode" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candles_only_mode.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_candles_only_mode.py:11: in &lt;module&gt;
+    from test_m2 import NOW, SYMBOL
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_case_analysis_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_case_analysis_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_case_analysis_api.py:16: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_consensus_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_consensus_api.py:18: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_consensus_signals_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_signals_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_consensus_signals_api.py:12: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_cross_section_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_cross_section_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_cross_section_api.py:6: in &lt;module&gt;
+    from test_m2 import api as api_fixture
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_cvd_invalidation" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_cvd_invalidation.py:16: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_cvd_invalidation_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_cvd_invalidation_integration.py:19: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_demo_trading" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_demo_trading.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_demo_trading.py:13: in &lt;module&gt;
+    from backend.features import runtime as runtime_module
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_final_row_audit_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_final_row_audit_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_final_row_audit_integration.py:11: in &lt;module&gt;
+    from test_basis_feature_integration import clear, database
+tests/test_basis_feature_integration.py:19: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_hardening" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_hardening.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_hardening.py:14: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_integrity_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_integrity_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_integrity_integration.py:15: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_latency_liquidation" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_latency_liquidation.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_latency_liquidation.py:18: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_liquidation_row_queue" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_liquidation_row_queue.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_liquidation_row_queue.py:14: in &lt;module&gt;
+    from backend.features.runtime import BASIS_CLEANUP_BATCH, M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_liquidation_row_queue_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_liquidation_row_queue_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_liquidation_row_queue_integration.py:9: in &lt;module&gt;
+    from test_basis_feature_integration import clear, database
+tests/test_basis_feature_integration.py:19: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_m2" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_m2.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_mover_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_mover_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_mover_api.py:16: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_obi_10bps_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_obi_10bps_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_obi_10bps_integration.py:12: in &lt;module&gt;
+    from test_basis_feature_integration import database
+tests/test_basis_feature_integration.py:19: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_oi_acceleration_24h" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_oi_acceleration_24h.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_oi_acceleration_24h.py:7: in &lt;module&gt;
+    from test_m2 import api as api_fixture
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_oi_acceleration_24h_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_oi_acceleration_24h_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_oi_acceleration_24h_integration.py:13: in &lt;module&gt;
+    from test_oi_acceleration_24h import FIELDS, T, data
+tests/test_oi_acceleration_24h.py:7: in &lt;module&gt;
+    from test_m2 import api as api_fixture
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_okx_account" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_okx_account.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_okx_account.py:22: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_opportunity_model_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_opportunity_model_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_opportunity_model_api.py:18: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_opportunity_ranking_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_opportunity_ranking_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_opportunity_ranking_api.py:18: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_pick_slots" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_pick_slots.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_pick_slots.py:21: in &lt;module&gt;
+    from backend.opportunities import chooser, exit_signals, slots
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_picks" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_picks.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_picks.py:19: in &lt;module&gt;
+    from backend.api.routes import picks as picks_route
+backend/api/routes/picks.py:11: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_quality_overview" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_quality_overview.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_quality_overview.py:16: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_recent_invalidation_lane" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_recent_invalidation_lane.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_recent_invalidation_lane.py:22: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_reference_symbols" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_reference_symbols.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_reference_symbols.py:11: in &lt;module&gt;
+    from test_m2 import NOW, SYMBOL, sources
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_reference_symbols_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_reference_symbols_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_reference_symbols_api.py:5: in &lt;module&gt;
+    from test_m2 import api as api_fixture
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_reference_symbols_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_reference_symbols_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_reference_symbols_integration.py:11: in &lt;module&gt;
+    from test_m2 import NOW, SYMBOL
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_retire_oi_direction" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_retire_oi_direction.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_retire_oi_direction.py:10: in &lt;module&gt;
+    from test_m2 import SYMBOL, analysis_output, feature, pool, request
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_review1" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_review1.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_review1.py:12: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase><testcase classname="" name="tests.test_rolling_features_api" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_rolling_features_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_rolling_features_api.py:7: in &lt;module&gt;
+    from test_m2 import api as api_fixture
+tests/test_m2.py:21: in &lt;module&gt;
+    from backend.api.main import create_app
+backend/api/main.py:26: in &lt;module&gt;
+    from backend.api.routes import (
+backend/api/routes/exchange.py:30: in &lt;module&gt;
+    from backend.opportunities.chooser import LATEST_DECISION_SQL, read_jev_scoreboard
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase></testsuite></testsuites>

@@ -1,0 +1,57 @@
+ERROR: found no collectors for /home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py::test_day_boundary_raw_rollup_equivalence_revisions_and_race
+
+ERROR: found no collectors for /home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py::test_one_late_trade_updates_600_followers_with_one_statement
+
+ERROR: found no collectors for /home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py::test_generation_change_mid_update_keeps_marker_and_prefix_cas
+
+ERROR: found no collectors for /home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py::test_migration_idempotence_utc_constraint_and_lossless_rollback
+
+ERROR: found no collectors for /home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py::test_regenerating_old_day_cannot_starve_new_day
+
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, anyio-4.16.0, langsmith-0.17.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 4 items / 1 error
+
+==================================== ERRORS ====================================
+_________ ERROR collecting tests/test_cvd_invalidation_integration.py __________
+ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_cvd_invalidation_integration.py:19: in <module>
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in <module>
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in <module>
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)
+=============================== warnings summary ===============================
+backend/library/consensus.py:39
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus.py:39: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    OUTCOME_WINDOW = pd.Timedelta(hours=bracket.HOLD + 1)
+
+backend/library/consensus.py:47
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus.py:47: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    EPISODE_GAP = pd.Timedelta(hours=24)
+
+backend/library/consensus_extraction.py:24
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus_extraction.py:24: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    HOUR = pd.Timedelta(hours=1)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/heavy/junit.xml -
+=========================== short test summary info ============================
+ERROR tests/test_cvd_invalidation_integration.py
+========================= 3 warnings, 1 error in 2.67s =========================
+### heavy test results
+
+| Report | Pass | Fail | Error | Skip |
+|---|---:|---:|---:|---:|
+| /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/heavy/junit.xml | 0 | 0 | 1 | 0 |
+

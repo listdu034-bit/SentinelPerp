@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="2.674" timestamp="2026-12-16T10:52:00.089345+00:00" hostname="runnervmdxvd2"><testcase classname="" name="tests.test_cvd_invalidation_integration" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_cvd_invalidation_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_cvd_invalidation_integration.py:19: in &lt;module&gt;
+    from backend.features.runtime import M2Runtime
+backend/features/runtime.py:35: in &lt;module&gt;
+    from backend.opportunities.chooser import (
+backend/opportunities/chooser.py:38: in &lt;module&gt;
+    from backend.opportunities.picks import (
+E   ImportError: cannot import name 'COVERAGE_MIN' from 'backend.opportunities.picks' (/home/runner/work/SentinelPerp/SentinelPerp/backend/opportunities/picks.py)</error></testcase></testsuite></testsuites>

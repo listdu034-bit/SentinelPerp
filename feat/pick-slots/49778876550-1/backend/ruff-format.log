@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+   --> backend/opportunities/exit_signals.py:180:10
+    |
+179 |     eligible = [
+    -         t
+    -         for t in triggers
+    -         if t.signal in EXIT_RANK and after < t.event_at <= until
+180 +         t for t in triggers if t.signal in EXIT_RANK and after < t.event_at <= until
+181 |     ]
+    |
+
+1 file would be reformatted, 363 files already formatted
