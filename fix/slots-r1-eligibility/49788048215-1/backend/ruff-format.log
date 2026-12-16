@@ -1,0 +1,13 @@
+unformatted: File would be reformatted
+   --> backend/opportunities/slots.py:817:14
+    |
+816 |         r1_picks = (
+    -             [
+    -                 dict(r)
+    -                 for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])
+    -             ]
+817 +             [dict(r) for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])]
+818 |             if latest_r1 is not None
+    |
+
+1 file would be reformatted, 363 files already formatted
