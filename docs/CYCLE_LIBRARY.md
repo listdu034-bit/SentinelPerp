@@ -87,7 +87,7 @@ FROM errors;
 
 `backend/opportunities/cycle_watch.py` 运行两项纯纸面观察任务（绝不下单，不引用任何交易或模拟盘模块），由 M2 调度每分钟第 52 秒持事务咨询锁 `LOCK = 420225`（`SET LOCAL statement_timeout = '8s'`）执行。仅覆盖非 `unverified` 的上涨周期，排除 `BTC-USDT-SWAP` 与 `ETH-USDT-SWAP`。小时栏位 `h` 仅在 `h + 1h + 13m <= now` 时可用，避免任何前视偏差；当最新已发布小时与 `library_cycles` 水位未变化时跳过 `feature_hourly` 扫描，仅处理待成交与到期结算。
 
-部署前应用 `scripts/migrate_cycle_watch.sql`、`scripts/migrate_cycle_watch_kind.sql` 与 `scripts/migrate_squeeze_types.sql`（对应回滚脚本 `scripts/rollback_squeeze_types.sql`、`scripts/rollback_cycle_watch_kind.sql`、`scripts/rollback_cycle_watch.sql`），维护两张表：
+部署前应用 `scripts/migrate_cycle_watch.sql`、`scripts/migrate_cycle_watch_kind.sql`、`scripts/migrate_squeeze_types.sql` 与 `scripts/migrate_cycle_type_events.sql`（对应回滚脚本 `scripts/rollback_cycle_type_events.sql`、`scripts/rollback_squeeze_types.sql`、`scripts/rollback_cycle_watch_kind.sql`、`scripts/rollback_cycle_watch.sql`），维护三张表：
 
 1. **逼空分型 S1/S2/S3 与空头拥挤（`cycle_watch_squeeze`，rule v3，2026-12-16 起，见 [RULES.md](RULES.md)）**：
    - 范围：当前仍为 `open`（`end_at IS NULL` 且 `trigger_at <= now`）的上涨周期，每分钟在已发布小时（`feature_hourly`，`hour <= latest_pub`）之上严格叠加未发布小时的分钟聚合（`market_features_1m`，`time >= latest_pub + 1h AND time <= now`，零重叠防重算），并与见顶红灯、交易台「距高点」共用 `backend/opportunities/reference_high.py` 的参照高点，按当前相对阶段互斥拆分为 `kind = 'pump'` 与 `kind = 'fall'`（唯一键 `(cycle_id, kind, on_at)`，每 `(cycle_id, kind)` 最多一条活跃记录）：
@@ -97,10 +97,15 @@ FROM errors;
      - **`s3_retail_long`（负费率·散户偏多）**：`funding_sq` + `ls_min >= 1.0` 且非 `s2_rocket`（对照组，非散户逼空）。
      - **`NULL`（逼空中·禁空）**：满足 `funding_sq` 但不归入上述三类的保守防御行（不再产生部分标签 `S1?`）。
      - 满足 `funding_sq` 或 `s2_rocket` 且资金费有限时激活 `kind = 'pump'`，同时关闭同周期任何活跃 `fall` 记录。
-   - **过顶回落（`kind = 'fall'`，不变）**：`floor_hour(now) - high_hour > 3h` 且最新收盘价 `< 0.85 × running_high` 时关闭活跃 `pump` 记录，并评估描述性标签 `kind = 'fall'`（严格在 `(high_hour, floor_hour(now)]` 且高点后累计至少 30 个有效 `funding_minutes` 的加权资金费均值 `< -5 bps` → 「空头拥挤 · 禁追空」，`squeeze_type = NULL`）。
+   - **过顶回落（`kind = 'fall'`）**：`floor_hour(now) - high_hour > 3h` 且最新收盘价 `< 0.85 × running_high` 时关闭活跃 `pump` 记录，并评估描述性标签 `kind = 'fall'`（严格在 `(high_hour, floor_hour(now)]` 且高点后累计至少 30 个有效 `funding_minutes` 的加权资金费均值 `< -5 bps` → 「空头拥挤 · 禁追空」，`squeeze_type = NULL`；若同时满足 `T2` 条件则在 `metrics` JSONB 中附加 `"top_type": "t2_post_short"` 与顶后指标）。
    - 同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。条件不满足或周期结束/放弃时写入 `off_at`。活跃标记在「见顶红灯」页与 `/desk` 交易台展示；`/movers` 仅对 `kind = 'pump'` 显示「逼空中·禁空」徽章。`rocket_fade` 完全隔离，仅使用已发布小时（`hour <= latest_pub`）且 `blocked` 保持仅按已发布小时资金费 `< -5 bps` 判定。
 
-2. **火箭回落（纸面，`cycle_watch_rocket`）**：
+2. **实时涨法与顶型事件日志（纸面，`cycle_type_events`，2026-12-16 起，见 [RULES.md](RULES.md)）**：
+   - 在每分钟 `_scan_squeeze` 中同步评估开放上涨周期的完整涨法（`S1–S4`，其中 `s4_build` 为 `not funding_sq` + `oi_chg >= +15%` + `hours_up > 6h`，绝不写 `cycle_watch_squeeze` 也不改 `r1` 禁空；S5 记为 `NULL`）与当前运行高点 `H`（小时 `h_H`）之后的暂定顶型（`T1 > T2 > T3 > T4`：爆空尖顶 `t1_blowoff`、空头拥挤·加仓 `t2_post_short`、高位平台 `t3_platform`、多头拥挤见顶 `t4_long_crowd`）。启动前 7 天小时均量 `vol_P0` 按 `(cycle_id, start_at)` 缓存在调度器 `state["vol_p0"]` 中，避免每分钟重复扫 7 天 `feature_hourly`。
+   - **防抖唯一约束**：顶型受 `UNIQUE (cycle_id, kind, type, ref_high_at)` 约束（每个运行高点小时每种顶型最多一条，仅在出现真正新高后重置并按 `clear_reason = 'new_high'` 清除旧顶型；`t3_platform` 跌破 `0.90 × H` 按 `'broke'` 清除；周期关闭按 `'cycle_end'` 清除）；涨法受部分唯一索引 `UNIQUE (cycle_id, type) WHERE kind = 'rise'` 约束，避免反复刷屏。
+   - **因果最终分钟回填**：`entry_bar_time = floor_minute(first_at) + 1m`，每分钟最多回填 `LIMIT 5` 条（复用 `SET LOCAL statement_timeout = '8s'`），仅读取 `is_final = TRUE` 的 `market_features_1m` 行且严格要求 `time > entry_bar_time`；按 `>= 95%` 覆盖率检验（不足或入场价超过 15m 缺失则记 `censored = TRUE`），记录 `entry_price`、`ret_24h`、`ret_72h`、`max_drop_24h`、`max_drop_72h` 与 `new_high_72h`（72h 内 `max(price_high) > ref_high`，用于衡量实时顶型误报率）。
+
+3. **火箭回落（纸面，`cycle_watch_rocket`）**：
    - 仅实时写入：候选为近 8 天内触发、尚无记录的上涨周期；主锚点 `T = h + 1h` 沿用连续 3 个已收盘小时未创新高且 `T >= trigger_at + 1h` 的定义。仅当 `T + 16m <= now <= T + 30m` 时写入，部署或停机遗漏的锚点不回补。
    - 预登记入围条件：`base30 IS NOT NULL` 且 `running_high >= 1.3 × base30`，同时满足 `hours_up <= 3` 或 `rise_pct >= 50`。若锚点时 `funding_bps < -5`，标记 `blocked = true`（仍按同等规则成交与计分以便对照；UI 主统计仅计 `blocked = false`）。
    - 纸面成交：默认取 `fill_bar_time = T + 17m` 分钟收盘价（`fill_at = T + 18m`）；若暂缺则等待至 `T + 30m`，届时回退到 `[T+17m, T+30m]` 内首个有效分钟收盘并更新 `fill_bar_time` / `fill_at`，仍无则记 `no_fill`。成交瞬间用 `random.Random(f"rocket:{cycle_id}")` 冻结 10 个同期有有效收盘价的随机对照币（排除自身及 BTC/ETH）。
@@ -120,6 +125,6 @@ FROM errors;
 3. 最新分钟资金费率 `funding_rate <= -0.0010`（`<= -0.10%`）；
 4. 最新有效散户多空比 `account_ls_ratio >= 1.2`（`account_ls_status = 'VALID'`）。
 
-- **界面展示**：顶栏统计「别碰」计数；全市场星图与默认选中优先级为 `红灯亮 > 逼空中 > 别碰 > 空头拥挤 > 见顶观察 > 拉升中 > 其他`，星图圆点使用紫色（`#B794F6`），悬浮提示列出该币全部活跃标签；选中面板将「已过顶 · 散户接盘 · 别碰」与「空头拥挤」合并为单条紫色提示框，不再叠加两张横幅。
+- **界面展示**：顶栏统计「别碰」计数；全市场星图优先级为 `红灯亮 > 见顶形态(T1–T4, 非别碰) > 逼空中(S1/S2/S3) > 别碰 > 空头拥挤 > 见顶观察 > 拉升中 > 其他`（`S4` 不占星图颜色），默认选中优先级保持 `红灯亮 > 逼空中 > 别碰 > 空头拥挤 > 上涨模型 > 星图`，悬浮提示列出该币活跃标签；选中面板严格单徽章（`别碰 > 见顶形态 T1–T4 > 逼空 S1–S3/NULL > 空头拥挤 > S4 弱标签`），并将「已过顶 · 散户接盘 · 别碰」与「空头拥挤」合并为单条紫色提示框，不再叠加两张横幅。
 - **统计依据（非预登记）**：2026-11 至 2026-12 共观察到 15 次事件（10 个币种），其中 12 次具备完整 72 小时路径，11/12 在 3 天后价格更低，72 小时涨跌幅中位数约 −13.2%，正资金费无法抵消跌幅。样本量小，仅作描述性提醒（别追空，也别抄底）。
 - **复核日期**：约 **2026-12-31**（或新增约 20 条样本后），结合前瞻观察结果决定保留、调整或移除。
