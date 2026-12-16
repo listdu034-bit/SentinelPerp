@@ -6,7 +6,7 @@ import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './De
 import {
   beijing, beijingClock, botChipState, bpsPercent, buildTickerItems, coin, feedKindMeta,
   feedTime, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars, multiple,
-  number, price, resolveCoin, signedPercent, starColorHex, starColorLabel, starRings, utcClock,
+  number, price, resolveCoin, signedPercent, starColorHex, starRings, starTags, utcClock,
   type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type PaperResults, type StarCoin,
 } from './deskData';
 import './desk.css';
@@ -53,6 +53,10 @@ function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
       <div className="dn-counter">
         <div className="dn-counter-label">空头拥挤</div>
         <div className="dn-counter-value dn-counter-amber">{header?.fall_squeeze_count ?? '—'}</div>
+      </div>
+      <div className="dn-counter" title="已过顶且资金费 ≤ −0.10%、散户多空比 ≥ 1.2（描述性提醒）">
+        <div className="dn-counter-label">别碰</div>
+        <div className="dn-counter-value dn-counter-violet">{header?.avoid_count ?? '—'}</div>
       </div>
       <div className="dn-counter">
         <div className="dn-counter-label">红灯亮</div>
@@ -164,6 +168,9 @@ function SelectedPanel({
     && selected.drawdown_from_high <= -0.10;
   const squeezeKind = selected?.squeeze_kind
     ?? (selected?.squeeze_funding_bps != null ? 'pump' : null);
+  const isAvoid = Boolean(selected?.hint_avoid);
+  const avoidFallBps = selected?.fall_funding_bps
+    ?? (squeezeKind === 'fall' ? selected?.squeeze_funding_bps ?? null : null);
   const redLightText = selected?.is_lit ? '亮' : selected?.is_past_top ? '已过顶' : '未亮';
 
   return <section className="dn-panel dn-selected" aria-label="选中">
@@ -192,7 +199,18 @@ function SelectedPanel({
           拉升期资金费平均 {bpsPercent(selected.squeeze_funding_bps)}，空头拥挤，不要做空
         </div>
       )}
-      {squeezeKind === 'fall' && selected.squeeze_funding_bps != null && (
+      {isAvoid && (
+        <div className="dn-avoid-chip">
+          <strong>已过顶 · 散户接盘 · 别碰</strong>
+          {avoidFallBps != null && (
+            <div>高点后资金费平均 {bpsPercent(avoidFallBps)}</div>
+          )}
+          <div className="dn-avoid-sub">
+            别追空（空头拥挤），也别抄底（回落期多继续跌）。2026-11–12 观察 15 次（10 币），3 天后多数更低、中位约 −13%，资金费抵不了跌幅；样本小，仅作提醒。
+          </div>
+        </div>
+      )}
+      {!isAvoid && squeezeKind === 'fall' && selected.squeeze_funding_bps != null && (
         <div className="dn-fall-chip">
           <strong>空头拥挤 · 禁追空</strong>
           高点后资金费平均 {bpsPercent(selected.squeeze_funding_bps)}，回落期空头拥挤，谨慎追空
@@ -286,7 +304,7 @@ function StarMapPanel({
     [data?.stars, symbol],
   );
   const tooltipText = (item: StarCoin) =>
-    `${coin(item.symbol)} · ${livePhaseLabels[item.live_phase]} · ${starColorLabel[item.color_band]} · 1h 成交 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`;
+    `${coin(item.symbol)} · ${livePhaseLabels[item.live_phase]} · ${starTags(item).join(' / ')} · 1h 成交 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`;
 
   return <section className="dn-panel dn-starmap" aria-label="全市场星图">
     <div className="dn-panel-head">
@@ -354,6 +372,7 @@ function StarMapPanel({
       <div className="dn-legend">
         <span><span style={{ color: starColorHex.lit }}>●</span> 红灯亮</span>
         <span><span style={{ color: starColorHex.squeeze }}>●</span> 逼空中</span>
+        <span><span style={{ color: starColorHex.avoid }}>●</span> 别碰</span>
         <span><span style={{ color: starColorHex.squeeze_fall }}>●</span> 空头拥挤</span>
         <span><span style={{ color: starColorHex.top_watch }}>●</span> 见顶观察</span>
         <span><span style={{ color: starColorHex.rally }}>●</span> 拉升中</span>

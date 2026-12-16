@@ -139,9 +139,39 @@ def test_desk_http(monkeypatch):
         assert response.json()["buckets"] == []
         assert response.json()["phase_portrait"] is None
         assert cache.ttls == {
-            "api:desk:v8": 30,
+            "api:desk:v9": 30,
             "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
         }
+
+
+def test_is_hint_avoid_edges():
+    assert desk.is_hint_avoid(
+        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0010, ls=1.2
+    )
+    assert desk.is_hint_avoid(
+        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0025, ls=1.85
+    )
+    assert not desk.is_hint_avoid(
+        "ALT-USDT-SWAP", is_past_top=False, funding=-0.0025, ls=1.85
+    )
+    assert not desk.is_hint_avoid(
+        "ALT-USDT-SWAP", is_past_top=True, funding=-0.00099, ls=1.85
+    )
+    assert not desk.is_hint_avoid(
+        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0015, ls=1.19
+    )
+    assert not desk.is_hint_avoid(
+        "ALT-USDT-SWAP", is_past_top=True, funding=None, ls=1.5
+    )
+    assert not desk.is_hint_avoid(
+        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0015, ls=None
+    )
+    assert not desk.is_hint_avoid(
+        "BTC-USDT-SWAP", is_past_top=True, funding=-0.0025, ls=1.85
+    )
+    assert not desk.is_hint_avoid(
+        "ETH-USDT-SWAP", is_past_top=True, funding=-0.0025, ls=1.85
+    )
 
 
 def test_star_color_priority():
@@ -149,6 +179,7 @@ def test_star_color_priority():
         desk.star_color_band(
             is_lit=True,
             is_pump_squeeze=True,
+            is_avoid=True,
             is_fall_squeeze=True,
             has_top_watch_24h=True,
             live_phase="rally",
@@ -159,6 +190,7 @@ def test_star_color_priority():
         desk.star_color_band(
             is_lit=False,
             is_pump_squeeze=True,
+            is_avoid=True,
             is_fall_squeeze=True,
             has_top_watch_24h=True,
             live_phase="launch",
@@ -169,6 +201,18 @@ def test_star_color_priority():
         desk.star_color_band(
             is_lit=False,
             is_pump_squeeze=False,
+            is_avoid=True,
+            is_fall_squeeze=True,
+            has_top_watch_24h=True,
+            live_phase="decline",
+        )
+        == "avoid"
+    )
+    assert (
+        desk.star_color_band(
+            is_lit=False,
+            is_pump_squeeze=False,
+            is_avoid=False,
             is_fall_squeeze=True,
             has_top_watch_24h=True,
             live_phase="rally",
@@ -266,13 +310,18 @@ def test_choose_default_symbol():
     )
     ranks = [{"symbol": "UP1-USDT-SWAP", "rank": 1}]
     stars = [desk.StarCoin(symbol="STAR-USDT-SWAP")]
+    avoid_stars = [
+        desk.StarCoin(symbol="AVOID1-USDT-SWAP", hint_avoid=True, funding=-0.0012),
+        desk.StarCoin(symbol="AVOID2-USDT-SWAP", hint_avoid=True, funding=-0.0035),
+    ]
     assert (
         desk.choose_default_symbol(
             lit=[lit_item],
             pump_squeeze=[sq_a, sq_b],
+            avoid_coins=avoid_stars,
             fall_squeeze=[sq_fall],
             ranks=ranks,
-            stars=stars,
+            stars=avoid_stars + stars,
         )
         == "LIT-USDT-SWAP"
     )
@@ -280,11 +329,23 @@ def test_choose_default_symbol():
         desk.choose_default_symbol(
             lit=[],
             pump_squeeze=[sq_a, sq_b],
+            avoid_coins=avoid_stars,
             fall_squeeze=[sq_fall],
             ranks=ranks,
-            stars=stars,
+            stars=avoid_stars + stars,
         )
         == "SQB-USDT-SWAP"
+    )
+    assert (
+        desk.choose_default_symbol(
+            lit=[],
+            pump_squeeze=[],
+            avoid_coins=avoid_stars,
+            fall_squeeze=[sq_fall],
+            ranks=ranks,
+            stars=avoid_stars + stars,
+        )
+        == "AVOID2-USDT-SWAP"
     )
     assert (
         desk.choose_default_symbol(
@@ -539,7 +600,10 @@ async def seed_features(db):
               999, 'VALID', 9999, 0, 1,1,0,0,false),
           ($3, $7, 5, 6, 4.8, 5.5,
               1.4, 'VALID', 0.7, 'VALID', 0.0001, 'VALID',
-              550, 'VALID', 0, 0, 1,1,0,0,true)
+              550, 'VALID', 0, 0, 1,1,0,0,true),
+          ($3, 'BTC-USDT-SWAP', 99, 101, 98, 100,
+              1.6, 'VALID', 0.8, 'VALID', -0.0020, 'VALID',
+              10000, 'VALID', 0, 0, 1,1,0,0,true)
         """,
         START,
         START + timedelta(hours=2),
@@ -558,6 +622,28 @@ async def seed_features(db):
         FROM generate_series($1::timestamptz - interval '6 hours', $1,
                              interval '1 minute') AS stamp
         CROSS JOIN generate_series(1, 288) AS n
+        """,
+        NOW - timedelta(minutes=1),
+    )
+    await db.execute(
+        """
+        UPDATE market_features_1m
+        SET account_ls_ratio = CASE symbol
+                WHEN 'DESKFIXTURE3-USDT-SWAP' THEN 1.4
+                ELSE 1.6 END,
+            account_ls_status = CASE symbol
+                WHEN 'DESKFIXTURE5-USDT-SWAP' THEN 'STALE'
+                ELSE 'VALID' END,
+            funding_rate = CASE symbol
+                WHEN 'DESKFIXTURE3-USDT-SWAP' THEN -0.0015
+                ELSE -0.0020 END,
+            funding_status = 'VALID'
+        WHERE time = $1
+          AND symbol IN (
+              'DESKFIXTURE3-USDT-SWAP',
+              'DESKFIXTURE4-USDT-SWAP',
+              'DESKFIXTURE5-USDT-SWAP'
+          )
         """,
         NOW - timedelta(minutes=1),
     )
@@ -618,13 +704,19 @@ async def seed_market_signals(db, cycle_id):
         """
         INSERT INTO top_warning_live
           (symbol, state, price, low30, ls, ls_min, tp, tp_max, minute_at, updated_at)
-        VALUES ($1, 'pump', 24, 9, 0.327, 0.226, 1.427, 1.5, $2, $2),
-               ($3, 'lit', 5.5, 2.0, 1.4, 0.4, 0.7, 1.5, $2, $2),
-               ('DESKFIXTURE2-USDT-SWAP', 'past_top', 10, 4, 1.5, 0.4, 0.7, 1.5, $2, $2)
+        VALUES
+          ($1, 'pump', 24, 9, 0.327, 0.226, 1.427, 1.5, $2, $2),
+          ($3, 'lit', 5.5, 2.0, 1.4, 0.4, 0.7, 1.5, $2, $2),
+          ('DESKFIXTURE2-USDT-SWAP', 'past_top', 10, 4, 1.5, 0.4, 0.7, 1.5, $2, $2),
+          ('DESKFIXTURE3-USDT-SWAP', 'past_top', 10, 4, 1.4, 0.4, 0.7, 1.5, $2, $2),
+          ('DESKFIXTURE4-USDT-SWAP', 'past_top', 10, 4, 1.6, 0.4, 0.7, 1.5, $4, $4),
+          ('DESKFIXTURE5-USDT-SWAP', 'past_top', 10, 4, 1.6, 0.4, 0.7, 1.5, $2, $2),
+          ('BTC-USDT-SWAP', 'past_top', 100, 40, 1.6, 0.4, 0.7, 1.5, $2, $2)
         """,
         SYMBOL,
         NOW,
         LIT_SYMBOL,
+        NOW - timedelta(minutes=6),
     )
     await db.execute(
         """
@@ -759,10 +851,11 @@ async def test_desk_queries(monkeypatch):
             ex=30,
         )
         data = await desk.read_desk(db, cache, NOW, bot_paused=True)
-        assert data.header.contracts == 290
+        assert data.header.contracts == 291
         assert data.header.open_up_cycles >= 1
         assert data.header.squeeze_count == 1
         assert data.header.fall_squeeze_count == 1
+        assert data.header.avoid_count == 1
         assert data.header.lit_count == 1
         assert data.header.top_watch_24h_count == 1
         # Even though DB enabled=true, bot_paused=True forces bot_enabled=False.
@@ -789,6 +882,17 @@ async def test_desk_queries(monkeypatch):
         assert stars["DESKFIXTURE2-USDT-SWAP"].color_band == "squeeze_fall"
         assert stars["DESKFIXTURE2-USDT-SWAP"].squeeze_kind == "fall"
         assert stars["DESKFIXTURE2-USDT-SWAP"].is_past_top is True
+        assert stars["DESKFIXTURE2-USDT-SWAP"].hint_avoid is False
+        assert stars["DESKFIXTURE3-USDT-SWAP"].is_past_top is True
+        assert stars["DESKFIXTURE3-USDT-SWAP"].hint_avoid is True
+        assert stars["DESKFIXTURE3-USDT-SWAP"].color_band == "avoid"
+        assert stars["DESKFIXTURE4-USDT-SWAP"].is_past_top is False
+        assert stars["DESKFIXTURE4-USDT-SWAP"].hint_avoid is False
+        assert stars["DESKFIXTURE5-USDT-SWAP"].is_past_top is True
+        assert stars["DESKFIXTURE5-USDT-SWAP"].ls is None
+        assert stars["DESKFIXTURE5-USDT-SWAP"].hint_avoid is False
+        assert stars["BTC-USDT-SWAP"].is_past_top is True
+        assert stars["BTC-USDT-SWAP"].hint_avoid is False
         assert stars["DESKFIXTURE1-USDT-SWAP"].live_phase == "launch"
         assert stars["DESKFIXTURE1-USDT-SWAP"].color_band == "rally"
 

@@ -1022,6 +1022,15 @@ try {
         await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /MEME/ }).first().click();
         await selected.getByText('◆ 选中 · MEME', { exact: true }).waitFor();
         await selected.getByText(/逼空中 · 禁空/).waitFor();
+        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /VANA/ }).first().click();
+        await selected.getByText('◆ 选中 · VANA', { exact: true }).waitFor();
+        await selected.getByText('已过顶 · 散户接盘 · 别碰', { exact: true }).waitFor();
+        if (await selected.locator('.dn-fall-chip').count() !== 0) {
+          throw new Error('Desk avoid warning must merge fall squeeze instead of stacking two boxes');
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error('Desk horizontal overflow on avoid coin');
+        }
         await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /TRUTH/ }).first().click();
         await selected.getByText('◆ 选中 · TRUTH', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '全市场星图' }).getByRole('button', { name: /^BARD$/ }).click();
