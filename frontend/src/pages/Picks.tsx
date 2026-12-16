@@ -1,14 +1,18 @@
 import { useState, useSyncExternalStore } from 'react';
-import { Link } from 'react-router-dom';
-import type { CoinPick, PickHistoryDays, PicksSummary } from '../types';
+import { Link, useSearchParams } from 'react-router-dom';
+import type { CoinPick, PickHistoryDays, PickTrack, PicksSummary } from '../types';
 import { coin, price, signedPercent } from './deskData';
 import {
   EMPTY_SUMMARY,
+  HYPOTHESIS_NOTE,
   PICK_DAYS_OPTIONS,
+  PICK_TRACKS,
   PICKS_NOTE,
   firstTouchInfo,
   formatUtcShort,
   hitRatePercent,
+  isHypothesisTrack,
+  parsePickTrack,
   pickAiText,
   retTone,
   usePicksHistory,
@@ -133,12 +137,17 @@ function PicksTable({ picks }: { picks: CoinPick[] }) {
               <tr key={item.id}>
                 <td className="pk-col-time">{formatUtcShort(item.picked_at)}</td>
                 <td>
-                  <Link
-                    className="pk-coin-link"
-                    to={`/markets/${encodeURIComponent(item.symbol)}`}
-                  >
-                    {coin(item.symbol)}
-                  </Link>
+                  <span className="pk-coin-cell">
+                    <Link
+                      className="pk-coin-link"
+                      to={`/markets/${encodeURIComponent(item.symbol)}`}
+                    >
+                      {coin(item.symbol)}
+                    </Link>
+                    {isHypothesisTrack(item.rules_version) && (
+                      <span className="pk-hyp-chip">假设</span>
+                    )}
+                  </span>
                 </td>
                 <td>
                   <span
@@ -219,6 +228,9 @@ function PicksCards({ picks }: { picks: CoinPick[] }) {
                 >
                   {coin(item.symbol)}
                 </Link>
+                {isHypothesisTrack(item.rules_version) && (
+                  <span className="pk-hyp-chip">假设</span>
+                )}
                 <span className={touch.className}>{touch.label}</span>
               </div>
               <span className="pk-card-time">
@@ -279,13 +291,27 @@ function PicksCards({ picks }: { picks: CoinPick[] }) {
 
 export default function Picks() {
   const [days, setDays] = useState<PickHistoryDays>(14);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const track = parsePickTrack(searchParams.get('track'));
+  const isHypothesis = isHypothesisTrack(track);
   const isPhone = useSyncExternalStore(subscribePhone, getPhone, () => false);
-  const { data, isPending, isError } = usePicksHistory(days);
+  const { data, isPending, isError } = usePicksHistory(days, track);
 
+  const tracks = data?.tracks?.length ? data.tracks : PICK_TRACKS;
   const summaryAll = data?.summary.all ?? EMPTY_SUMMARY;
   const summaryLong = data?.summary.long ?? EMPTY_SUMMARY;
   const summaryShort = data?.summary.short ?? EMPTY_SUMMARY;
   const picks = data?.picks ?? [];
+
+  const selectTrack = (next: PickTrack) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === 'r1') {
+      nextParams.delete('track');
+    } else {
+      nextParams.set('track', next);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
 
   return (
     <div className="picks-page desk-neon">
@@ -297,7 +323,7 @@ export default function Picks() {
           <div>
             <h1 className="dn-title">选币记录</h1>
             <div className="dn-subtitle">
-              AGENT JOURNAL · 仅记录，不下单 · r1
+              AGENT JOURNAL · 仅记录，不下单 · {track}
             </div>
           </div>
         </div>
@@ -329,6 +355,23 @@ export default function Picks() {
       )}
 
       <div className="pk-body">
+        <div className="pk-track-bar" role="radiogroup" aria-label="规则轨道">
+          {tracks.map(item => (
+            <button
+              key={item.rules_version}
+              type="button"
+              role="radio"
+              aria-checked={track === item.rules_version}
+              className={`pk-track-btn${item.kind === 'hypothesis' ? ' is-hypothesis' : ''}`}
+              onClick={() => selectTrack(item.rules_version)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {isHypothesis && <p className="pk-hyp-note">{HYPOTHESIS_NOTE}</p>}
+
         <p className="pk-note">{PICKS_NOTE}</p>
 
         <section className="pk-summary-grid" aria-label="统计汇总">

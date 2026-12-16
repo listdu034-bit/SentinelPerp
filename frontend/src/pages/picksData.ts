@@ -3,10 +3,30 @@ import { authHttp } from '../auth';
 import type {
   CoinPick,
   PickHistoryDays,
+  PickTrack,
+  PickTrackInfo,
   PicksCurrentResponse,
   PicksHistoryResponse,
   PicksSummary,
 } from '../types';
+
+export const PICK_TRACKS: readonly PickTrackInfo[] = [
+  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule' },
+  { rules_version: 'h1-funding', label: '假设 · 负资金费', kind: 'hypothesis' },
+  { rules_version: 'h2-squeeze', label: '假设 · 逼空', kind: 'hypothesis' },
+];
+
+export const HYPOTHESIS_NOTE =
+  '假设 · 只记录，不参与选币和下单（研究17，复查 ~2027-01-15）';
+
+export function parsePickTrack(raw: string | null | undefined): PickTrack {
+  if (raw === 'h1-funding' || raw === 'h2-squeeze') return raw;
+  return 'r1';
+}
+
+export function isHypothesisTrack(track: string): boolean {
+  return track !== 'r1';
+}
 
 export const usePicksCurrent = () =>
   useQuery({
@@ -18,14 +38,14 @@ export const usePicksCurrent = () =>
     retry: false,
   });
 
-export const usePicksHistory = (days: PickHistoryDays) =>
+export const usePicksHistory = (days: PickHistoryDays, track: PickTrack = 'r1') =>
   useQuery({
-    queryKey: ['picks', 'history', days],
+    queryKey: ['picks', 'history', track, days],
     queryFn: async ({ signal }) =>
       (
         await authHttp.get<PicksHistoryResponse>('/api/picks/history', {
           signal,
-          params: { days },
+          params: { days, track },
         })
       ).data,
     refetchInterval: 60_000,

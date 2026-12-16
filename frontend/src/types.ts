@@ -80,6 +80,14 @@ export type PickDirection = "long" | "short";
 export type PickAiStatus = "pending" | "ok" | "failed" | "skipped";
 export type PickFirstTouch = "tp10" | "sl5" | "both" | "none";
 export type PickHistoryDays = 7 | 14 | 30;
+export type PickTrack = "r1" | "h1-funding" | "h2-squeeze";
+export type PickTrackKind = "rule" | "hypothesis";
+
+export interface PickTrackInfo {
+  rules_version: PickTrack;
+  label: string;
+  kind: PickTrackKind;
+}
 
 export interface CoinPick {
   id: number;
@@ -111,6 +119,8 @@ export interface PicksCurrentResponse {
   last_run_at: string | null;
   last_run_status: "ok" | "failed" | null;
   picks: CoinPick[];
+  tracks?: PickTrackInfo[];
+  hypothesis_count?: number;
 }
 
 export interface PicksSummary {
@@ -134,4 +144,5 @@ export interface PicksHistoryResponse {
     short: PicksSummary;
   };
   picks: CoinPick[];
+  tracks?: PickTrackInfo[];
 }
