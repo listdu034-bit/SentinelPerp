@@ -100,6 +100,8 @@ async def database():
         past_top = (ROOT / "scripts/migrate_top_warning_past_top.sql").read_text()
         await conn.execute(past_top)
         await conn.execute(past_top)
+        await conn.execute((ROOT / "scripts/migrate_cycle_library.sql").read_text())
+        await conn.execute((ROOT / "scripts/migrate_complete_cycles.sql").read_text())
         from backend.opportunities import top_warning_live as live
 
         live.reset_history_cache()
@@ -1019,3 +1021,200 @@ async def test_live_top_warning_v2_near_high_gate_low30_at_trap_and_unlit():
             "SELECT cleared_at FROM top_warning_events WHERE symbol=$1", rebound
         )
         assert cleared == base + timedelta(minutes=61)
+
+
+async def test_reference_high_v21_meme_eden_fallbacks_and_minute_high():
+    from backend.opportunities import reference_high as rh
+    from backend.opportunities import top_warning_live as live
+
+    # Run at 10:05:45 UTC so latest_pub = 08:00 and [09:00, 10:05] is unpublished.
+    now = datetime(2026, 12, 20, 10, 5, 45, tzinfo=UTC)
+    base = now.replace(second=0)
+    hour0 = now.replace(minute=0, second=0)
+    meme = "MEME-USDT-SWAP"
+    eden = "EDEN-USDT-SWAP"
+    aband = "ABAND-USDT-SWAP"
+    done = "DONE-USDT-SWAP"
+    unver = "UNVER-USDT-SWAP"
+    fut = "FUT-USDT-SWAP"
+    minhi = "MINHI-USDT-SWAP"
+    syms = [meme, eden, aband, done, unver, fut, minhi]
+
+    async with database() as db:
+        await db.execute(
+            """
+            INSERT INTO feature_hourly
+              (hour, symbol, low, high, close, account_ls_last, top_position_ls_last,
+               long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes,
+               oi_minutes, funding_minutes, basis_minutes, obi_minutes)
+            SELECT hour, symbol, 0.10, 0.12, 0.11, 0.25, 1.50,
+                   0, 0, 60, 60, 0, 0, 0, 0, 0
+            FROM generate_series($1::timestamptz - interval '210 hours',
+                                 $1 - interval '2 hours', interval '1 hour') AS hour
+            CROSS JOIN unnest($2::text[]) AS symbol
+            """,
+            hour0,
+            syms,
+        )
+        # Old 30d spike to 0.50 (-120h) after low30=0.10 (-150h) for all symbols.
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.10, high=0.11, close=0.10 WHERE hour=$1",
+            hour0 - timedelta(hours=150),
+        )
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.20, high=0.50, close=0.45 WHERE hour=$1",
+            hour0 - timedelta(hours=120),
+        )
+        # MEME: new open cycle starts -10h (low 0.10, high 0.26 at -5h, now 0.24 >= 2x).
+        # Old 30d spike (0.50) must NOT make MEME past_top -> stays pump!
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.18, high=0.26, close=0.25 "
+            "WHERE symbol=$1 AND hour=$2",
+            meme,
+            hour0 - timedelta(hours=5),
+        )
+        # MINHI: open cycle published hourly high 0.30 at 08:00 (-2h), unpublished
+        # minute high 0.60 at 09:30 -> current 0.38 (< 0.70 * 0.60) => past_top!
+        await db.execute(
+            "UPDATE feature_hourly SET low=0.20, high=0.30, close=0.28 "
+            "WHERE symbol=$1 AND hour=$2",
+            minhi,
+            hour0 - timedelta(hours=2),
+        )
+        # Seed library_cycles covering all filters:
+        await db.execute(
+            """
+            INSERT INTO library_cycles
+              (symbol, direction, kind, status, start_at, start_price, trigger_at,
+               extreme_at, extreme_price, end_at, end_reason, sources)
+            VALUES
+              ($1, 'up', 'fast', 'open', $8, 0.12, $9, $10, 0.26, NULL, NULL,
+               ARRAY['detector']),
+              ($2, 'up', 'fast', 'open', $11, 0.10, $12, $13, 0.50, NULL, NULL,
+               ARRAY['detector']),
+              ($3, 'up', 'fast', 'abandoned', $8, 0.12, $9, $10, 0.26, $10,
+               'abandoned', ARRAY['detector']),
+              ($4, 'up', 'fast', 'complete', $8, 0.12, $9, $10, 0.26, $10,
+               'round_trip', ARRAY['detector']),
+              ($5, 'up', 'fast', 'open', $8, 0.12, $9, $10, 0.26, NULL,
+               'unverified', ARRAY['detector']),
+              ($6, 'up', 'fast', 'open', $8, 0.12, $14, $10, 0.26, NULL, NULL,
+               ARRAY['detector']),
+              ($7, 'up', 'fast', 'open', $8, 0.12, $9, $15, 0.30, NULL, NULL,
+               ARRAY['detector'])
+            """,
+            meme,
+            eden,
+            aband,
+            done,
+            unver,
+            fut,
+            minhi,
+            hour0 - timedelta(hours=10),
+            hour0 - timedelta(hours=8),
+            hour0 - timedelta(hours=5),
+            hour0 - timedelta(hours=150),
+            hour0 - timedelta(hours=140),
+            hour0 - timedelta(hours=120),
+            now + timedelta(hours=1),
+            hour0 - timedelta(hours=2),
+        )
+        await insert(
+            db,
+            [
+                minute(
+                    hour0 - timedelta(minutes=30),
+                    minhi,
+                    price_low=0.35,
+                    price_high=0.60,
+                    price_close=0.55,
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    meme,
+                    price_low=0.23,
+                    price_high=0.245,
+                    price_close=0.24,
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    eden,
+                    price_low=0.23,
+                    price_high=0.245,
+                    price_close=0.24,
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    aband,
+                    price_low=0.23,
+                    price_high=0.245,
+                    price_close=0.24,
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    done,
+                    price_low=0.23,
+                    price_high=0.245,
+                    price_close=0.24,
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    unver,
+                    price_low=0.23,
+                    price_high=0.245,
+                    price_close=0.24,
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    fut,
+                    price_low=0.23,
+                    price_high=0.245,
+                    price_close=0.24,
+                    is_final=False,
+                ),
+                minute(
+                    base,
+                    minhi,
+                    price_low=0.37,
+                    price_high=0.39,
+                    price_close=0.38,
+                    is_final=False,
+                ),
+            ],
+        )
+
+        refs = await rh.read_reference_highs(db, now, syms)
+        assert refs[meme].source == "cycle"
+        assert refs[meme].high == pytest.approx(0.26)
+        assert refs[eden].source == "cycle"
+        assert refs[eden].high == pytest.approx(0.50)
+        for fallback_sym in (aband, done, unver, fut):
+            assert refs[fallback_sym].source == "low30"
+            assert refs[fallback_sym].high == pytest.approx(0.50)
+        assert refs[minhi].source == "cycle"
+        assert refs[minhi].high == pytest.approx(0.60)
+        assert refs[minhi].high_at == hour0 - timedelta(minutes=30)
+
+        async with db.transaction():
+            await live.run(db, now)
+
+        states = {
+            r["symbol"]: r["state"]
+            for r in await db.fetch("SELECT symbol, state FROM top_warning_live")
+        }
+        # MEME stays 'pump' (near new cycle high 0.26, ignores old 30d 0.50 spike).
+        assert states[meme] == "pump"
+        # EDEN (cycle high == 30d high 0.50), fallbacks, and MINHI (0.38 < 0.7*0.60)
+        # are all past_top.
+        assert states[eden] == "past_top"
+        assert states[aband] == "past_top"
+        assert states[done] == "past_top"
+        assert states[unver] == "past_top"
+        assert states[fut] == "past_top"
+        assert states[minhi] == "past_top"
