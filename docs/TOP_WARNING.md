@@ -16,4 +16,4 @@
 
 `top_warning_live` 保存各合约最新状态，`top_warning_events` 保存亮灯事件。每个合约最多有一个未关闭事件，连续 60 分钟未亮才关闭。旧日线任务已退出调度，`top_warning_days` 和 `top_warning_runs` 保留。
 
-`GET /api/opportunity-model/top-warnings` 需登录，Redis 缓存 30 秒。返回运行状态、当前亮灯 `lit`、待观察 `watch` 和历史事件 `history`。历史的 1、3、7 天涨跌在到期且有对应价格时显示。独立的试运行信号见 [见顶观察](TOP_WATCH.md)。
+底层读取模块 `backend/opportunities/top_warning_read.py` 供 `/api/desk` 交易台及槽位/离场监控消费（原 `/opportunities?kind=top` 页面及 `GET /api/opportunity-model/top-warnings` 已于 2026-12-17 下线，后台定时任务照常运行）。独立的试运行信号见 [见顶观察](TOP_WATCH.md)。

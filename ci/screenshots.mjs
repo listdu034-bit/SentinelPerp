@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
+import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
@@ -94,10 +94,7 @@ if (!(expiryDelay > 0 && expiryDelay <= 86400000)) {
   throw new Error('Fixture session expiry must be within one day of its fixed clock');
 }
 const appSource = await readFile('frontend/src/App.tsx', 'utf8');
-const screenerPath = /path\s*=\s*["']\/screener["']/.test(appSource) ? '/screener' : '/';
 const hasMarket = /path\s*=\s*["']\/markets\/:symbol["']/.test(appSource);
-const hasRankings = /path\s*=\s*["']\/rankings["']/.test(appSource);
-const rankingRows = hasRankings ? await load('rankings') : [];
 const hasStatus = /path\s*=\s*["']\/status["']/.test(appSource);
 const [pipelineFixture, unavailablePipeline, storageFixture, partialPipeline] = hasStatus
   ? await Promise.all([load('pipeline'), load('pipeline-unavailable'), load('status-storage'), load('pipeline-partial')])
@@ -714,10 +711,6 @@ try {
         }
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
         if (path === '/api/v1/collection/modes') return reply(collectionModes);
-        if (path === '/api/features/cross-section') {
-          const source = new URL(request.headers().referer || origin).pathname === '/rankings' ? rankingRows : rows;
-          return reply(source.filter(row => !collectionModes.reference_symbols.includes(row.symbol)));
-        }
         if (path === '/api/movers') {
           const rising = evidence.stage === 'movers-match';
           const last = rising
@@ -894,71 +887,9 @@ try {
           const scenario = new URL(request.headers().referer || origin).searchParams.get('scenario');
           return reply(scenario === 'empty' ? emptyQuality : qualityFixture);
         }
-        if (path === '/api/opportunity-model/models') return reply(opportunityModel.models);
-        if (path === '/api/opportunity-model/live') {
-          const days = Number(url.searchParams.get('days') || opportunityModel.live.days);
-          return reply({ ...opportunityModel.live, days });
-        }
-        if (path === '/api/opportunity-model/ranking') {
-          return reply(oppRanking(url.searchParams.get('kind') || 'up', url.searchParams.get('hour'), url.searchParams.get('limit') || '30'));
-        }
-        if (path.startsWith('/api/opportunity-model/symbols/')) {
-          const symbol = decodeURIComponent(path.split('/').pop());
-          return reply(oppSymbol(url.searchParams.get('kind') || 'up', symbol, url.searchParams.get('hour'), url.searchParams.get('future_hours')));
-        }
-        if (path === '/api/opportunity-model/phases') return reply(phasesFixture);
-        if (path === '/api/opportunity-model/cycles') return reply(cyclesFixture(url.searchParams));
         if (path.startsWith('/api/opportunity-model/phases/')) {
           const symbol = path.split('/').at(-1);
           return reply(url.searchParams.get('days') === '60' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
-        }
-        if (path === '/api/opportunity-model/top-watch') {
-          const empty = evidence.stage === 'opportunities-top-empty';
-          return reply({
-            signals: empty ? [] : [
-              { id: 2, symbol: 'SOL-USDT-SWAP', signal_at: '2026-11-09T11:42:00Z',
-                price: 96.52, rise: 1.34, vol_x: 38.2, result: null, ret_24h: null },
-              { id: 1, symbol: 'LINK-USDT-SWAP', signal_at: '2026-11-08T08:22:00Z',
-                price: 18.24, rise: 1.23, vol_x: 31.5, result: 'win', ret_24h: -0.115 },
-            ],
-            tally: { n: empty ? 0 : 2, resolved: empty ? 0 : 1, win: empty ? 0 : 1,
-              lose: 0, neither: 0, mean_short_return_24h: empty ? null : 0.115 },
-          });
-        }
-        if (path === '/api/opportunity-model/cycle-watch') {
-          const empty = evidence.stage === 'opportunities-top-empty';
-          const emptyTally = { n: 0, scored: 0, mean_x1: null, mean_x2: null,
-            mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null };
-          return reply({
-            active_squeeze: empty ? [] : [
-              { id: 1, symbol: 'BICO-USDT-SWAP', cycle_id: 11, kind: 'pump', on_at: '2026-11-09T10:16:52Z',
-                funding_bps: -12.4, retail_ls: 0.72, basis_bps: -18.5 },
-              { id: 2, symbol: 'EDEN-USDT-SWAP', cycle_id: 13, kind: 'fall', on_at: '2026-11-09T12:16:52Z',
-                funding_bps: -42.0, retail_ls: 1.45, basis_bps: -22.0 },
-            ],
-            rockets: empty ? [] : [
-              { id: 1, cycle_id: 12, symbol: 'SOL-USDT-SWAP', anchor_at: '2026-11-08T10:00:00Z',
-                fill_at: '2026-11-08T10:18:00Z', price: 96.52, rise_pct: 64.2, hours_up: 2,
-                funding_bps: 1.2, retail_ls: 1.18, oi_change_pct: 28.4, blocked: false,
-                status: 'scored', x1_ret: 0.142, x1_exit_at: '2026-11-11T10:18:00Z',
-                x1_reason: 'time', x1_censored: false, x2_ret: 0.118, x2_censored: false,
-                max_up_72h: 0.06, max_down_72h: -0.19, rand_x1_ret: 0.012, rand_x2_ret: 0.008,
-                rand_forced: 0, scored_at: '2026-11-11T10:25:00Z' },
-            ],
-            tally: empty ? emptyTally : { n: 1, scored: 1, mean_x1: 0.142, mean_x2: 0.118,
-              mean_rand_x1: 0.012, mean_rand_x2: 0.008, win_share_x1: 1 },
-            blocked_tally: emptyTally,
-          });
-        }
-        if (path === '/api/opportunity-model/top-warnings') {
-          return reply(evidence.stage === 'opportunities-top-empty'
-            ? { ...topWarningBody, lit: [], watch: [], history: [] } : topWarningBody);
-        }
-        if (path === '/api/opportunity-model/consensus-signals') return reply(consensusSignalsBody);
-        if (path === '/api/opportunity-model/lookback') {
-          const refererHour = new URL(request.headers().referer || origin).searchParams.get('hour');
-          const hour = url.searchParams.get('hour') || refererHour;
-          return reply(oppLookback(hour === oppOld));
         }
         if (path === '/api/v1/quality/logs') {
           const params = url.searchParams;
@@ -1187,24 +1118,24 @@ try {
         await page.waitForURL(url => url.searchParams.get('track') === 'h2-squeeze');
         await picksPage.getByText('已停用（并入 S1/S3），12-16 停用；保留已有记录供对比', { exact: true }).waitFor();
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks stopped h2 horizontal overflow');
+        if (width === 1440) {
+          for (const removedRoute of ['/rankings', '/screener', '/opportunities', '/opportunity-model']) {
+            evidence.stage = `desk-redirect-${removedRoute.slice(1)}`;
+            await page.goto(origin + removedRoute, { waitUntil: 'domcontentloaded' });
+            await page.waitForURL(origin + '/desk');
+            await page.locator('.desk-page.desk-neon').getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
+          }
+        }
         await page.clock.setFixedTime(new Date(profile.now));
       }
-      evidence.stage = 'screener';
-      await page.goto(origin + screenerPath, { waitUntil: 'domcontentloaded' });
-      // Wait for the actual page + fixture row, not a title-only shell marker.
-      await page.waitForFunction(() => document.querySelector('.sg-page') || location.pathname === '/login');
-      if (new URL(page.url()).pathname === '/login') throw new Error('Fixture session was cleared before screener rendering');
-      await page.locator('.sg-page').waitFor();
-      await page.locator('.sg-page [data-symbol]').first().waitFor();
-      await paint(page);
-      const screenshot = `${screenshotDir}/screener-${width}.png`;
-      await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-      manifest.push({ page: 'screener', width, requested: screenerPath, actual: new URL(page.url()).pathname, screenshot });
       if (hasMarket) {
         evidence.stage = 'market';
         await page.goto(origin + '/markets/BTC-USDT-SWAP', { waitUntil: 'domcontentloaded' });
         await page.locator('canvas').first().waitFor();
         await page.getByText('102,600', { exact: false }).first().waitFor();
+        await page.getByRole('region', { name: '滚动窗口', exact: true }).waitFor();
+        await page.getByRole('region', { name: '分钟结果', exact: true }).waitFor();
+        await page.getByRole('heading', { name: '60 天阶段', exact: true }).waitFor();
         await paint(page);
         const screenshot = `${screenshotDir}/market-${width}.png`;
         await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
@@ -1238,25 +1169,6 @@ try {
         manifest.push({page:'market',width,scenario:'reference',screenshot:referenceScreenshot});
       } else {
         manifest.push({ page: 'market', width, applicable: false, reason: 'Market route absent from checkout' });
-      }
-      if (hasRankings) {
-        evidence.stage = 'rankings';
-        await page.goto(origin + '/rankings', { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '榜单', exact: true }).waitFor();
-        await page.locator('.rk-board [data-symbol]').first().waitFor();
-        await paint(page);
-        const screenshot = `${screenshotDir}/rankings-${width}.png`;
-        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'rankings', width, window: '1h', actual: new URL(page.url()).pathname, screenshot });
-        evidence.stage = 'rankings-72h';
-        await page.getByRole('radio', { name: '72h', exact: true }).click();
-        await page.getByText(`${rankingRows.filter(row => !collectionModes.reference_symbols.includes(row.symbol)).length} 个合约 72h 状态不全，未参与排名`, { exact: true }).first().waitFor();
-        await paint(page);
-        const emptyScreenshot = `${screenshotDir}/rankings-72h-${width}.png`;
-        await page.screenshot({ path: emptyScreenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'rankings', width, window: '72h', actual: new URL(page.url()).pathname, screenshot: emptyScreenshot });
-      } else {
-        manifest.push({ page: 'rankings', width, applicable: false, reason: 'Rankings route absent from checkout' });
       }
       if (hasStatus) {
         evidence.stage = 'status';
@@ -1472,193 +1384,6 @@ try {
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));
-        evidence.stage = 'opportunity-model';
-        await page.goto(origin + '/opportunity-model', { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '机会模型 · 回测与实测', exact: true }).waitFor();
-        await page.getByRole('radio', { name: '大波动关注（非做多方向）', exact: true }).waitFor();
-        await page.getByText('18.4%', { exact: true }).first().waitFor();
-        await paint(page);
-        if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate opportunity model heading');
-        if (await page.locator('.om-page [class^="ant-"], .om-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on the opportunity model page');
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity model horizontal overflow');
-        if (width < 760) {
-          if (await page.locator('.om-card').count() !== 5) throw new Error('Phone opportunity model should show one card per band');
-          if (await page.locator('.om-table').count() !== 0) throw new Error('Phone opportunity model should hide the band table');
-        } else if (await page.locator('.om-table').count() !== 1) {
-          throw new Error('Desktop opportunity model should show the band table');
-        }
-        const modelShot = `${screenshotDir}/opportunity-model-${width}.png`;
-        await page.screenshot({ path: modelShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'opportunity-model', width, scenario: 'up', screenshot: modelShot });
-        evidence.stage = 'opportunity-model-waiting';
-        await page.getByRole('radio', { name: '大波动模型', exact: true }).click();
-        await page.getByText('等待首批结果（评分满 24 小时后填入）', { exact: true }).first().waitFor();
-        await paint(page);
-        if (await page.locator('.om-page [class^="ant-"], .om-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on the waiting model');
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity model waiting horizontal overflow');
-        if (width < 760) {
-          if (await page.locator('.om-card').count() !== 5) throw new Error('Phone waiting model should show cards');
-          if (await page.locator('.om-table').count() !== 0) throw new Error('Phone waiting model should hide the band table');
-        }
-        const waitingShot = `${screenshotDir}/opportunity-model-waiting-${width}.png`;
-        await page.screenshot({ path: waitingShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'opportunity-model', width, scenario: 'waiting', screenshot: waitingShot });
-        await page.clock.setFixedTime(new Date(profile.now));
-        for (const [scenario, path, ready] of [
-          ['live', '/opportunities', /WOO-USDT-SWAP 过去 48 小时/],
-          ['outcome', `/opportunities?hour=${encodeURIComponent(oppOld)}`, '最大涨 +19.5%'],
-        ]) {
-          evidence.stage = `opportunities-${scenario}`;
-          await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
-          await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
-          if (ready instanceof RegExp) await page.getByRole('img', { name: ready }).waitFor();
-          else await page.getByText(ready, { exact: false }).first().waitFor();
-          await paint(page);
-          if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate opportunities heading');
-          if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on opportunities');
-          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error(`Opportunities ${scenario} horizontal overflow`);
-          if (width === 390 && scenario === 'live' && await page.locator('.op-card').count() !== 12) throw new Error('Phone opportunities should show 12 cards before the rest');
-          if (width === 1440 && await page.locator('.op-table').count() !== 1) throw new Error('Desktop opportunities should show the ranking table');
-          if (width === 1440 && await page.evaluate(() => {
-            const el = document.querySelector('.op-scroll');
-            return !el || el.scrollWidth > el.clientWidth;
-          })) throw new Error(`Opportunities ${scenario} table scrolls sideways`);
-          const shot = `${screenshotDir}/opportunities-${scenario}-${width}.png`;
-          await page.screenshot({ path: shot, fullPage: true, animations: 'disabled' });
-          manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
-        }
-        await page.clock.setFixedTime(new Date(profile.now));
-        if (width === 1440 || width === 390) {
-          evidence.stage = 'opportunities-phase';
-          await page.goto(origin + '/opportunities?kind=phase', { waitUntil: 'domcontentloaded' });
-          await page.getByRole('button', { name: '盘中未知 1', exact: true }).waitFor();
-          const phone = width === 390;
-          const names = page.locator(phone ? '.phase-card-heading strong' : '.phase-table .phase-coin');
-          await names.last().waitFor();
-          const expected = ['SHELL', 'DATA', 'RIVER', 'EDEN', 'PIEVERSE', 'ZK', 'WOO',
-            'ACT', 'AT', 'BARD', 'BICO', 'PONS', 'TRUST', 'UB', 'UMA', 'XDP'];
-          if ((await names.allTextContents()).join() !== expected.join()) throw new Error('Unexpected default phase order');
-          const ended = page.locator('.phase-chip-group').filter({ has: page.locator('[data-phase="ended"]') });
-          await ended.getByText('盘中', { exact: true }).waitFor();
-          await ended.getByText('最近小时收盘：拉升中', { exact: true }).waitFor();
-          await page.getByText('盘中起爆', { exact: true }).waitFor();
-          if (!phone) await page.getByRole('button', { name: '资金费 14 天均' }).waitFor();
-          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunity phases overflow');
-          if (phone) {
-            if (await page.locator('.phase-card dl').count()) throw new Error('Phone phases should omit the field grid');
-            await page.getByText(/盘中：离最高点 −57% · 已跌回起爆前价格/).waitFor();
-            if (await page.getByRole('link', { name: '查看合约' }).count()) throw new Error('Collapsed phase card shows details');
-          } else {
-            const range = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'BICO', exact: true }) });
-            await range.getByText('未起爆', { exact: true }).waitFor();
-            for (const index of [4, 5]) {
-              if (await range.getByRole('cell').nth(index).innerText() !== '—') throw new Error('Unexpected pre-launch drawdown or volume');
-            }
-          }
-          await page.getByRole('button', { name: '未起爆 6', exact: true }).click();
-          await page.getByRole('button', { name: 'BICO', exact: true }).waitFor();
-          if (await page.getByRole('button', { name: 'EDEN', exact: true }).count()) throw new Error('Pre-launch filter did not hide active cycles');
-          await page.getByRole('button', { name: '拉升中 4', exact: true }).click();
-          await page.getByRole('button', { name: 'EDEN', exact: true }).click();
-          await page.getByText(/盘中：离最高点 0%/).first().waitFor();
-          await page.getByText(/历史参考：过去 94 次拉升/).waitFor();
-          await page.getByRole('link', { name: '查看合约' }).waitFor();
-          if (await page.getByRole('button', { name: 'AT', exact: true }).count()) throw new Error('Phase filter did not hide other phases');
-          await page.getByRole('button', { name: '全部 16', exact: true }).click();
-          const phaseShot = `${screenshotDir}/opportunities-phase-${width}.png`;
-          await paint(page);
-          await page.screenshot({ path: phaseShot, fullPage: true, animations: 'disabled' });
-          manifest.push({ page: 'opportunities', width, scenario: 'phase', screenshot: phaseShot });
-
-          evidence.stage = 'opportunities-cycles';
-          await page.getByRole('button', { name: '周期库', exact: true }).click();
-          const library = page.getByRole('region', { name: '周期库' });
-          await library.getByText(/最近 60 天：3 个周期，翻倍 1 个，中位 5 天见顶，最高中位 1.85×/).waitFor();
-          const coin = name => library.getByRole('button', { name, exact: true });
-          await library.getByText(/9 小时见顶/).waitFor();
-          await library.getByText('进行中 · 盘中跌回原价', { exact: true }).waitFor();
-          await coin('ACT').click();
-          for (const line of [
-            /成交 26× · OI \+93% · 散户 1.9→0.6/,
-            /5 天见顶 · 3.1× 基准 · OI 比起爆前 \+204%.*每期资金费 −0.007%/,
-            /离最高点 −32% · OI 比最高点 −24%/,
-          ]) await library.locator('.cycle-details').getByText(line).waitFor();
-          await library.getByRole('link', { name: '查看合约' }).waitFor();
-          if (await library.locator('.cycle-details p').count() !== 3) throw new Error('Expected launch, peak and decline snapshots');
-          const strips = library.locator('.cycle-strip');
-          await strips.nth(2).waitFor();
-          if (await strips.count() !== 3) throw new Error('Expected three cycle strips');
-          if (await strips.nth(1).locator('li').count() !== 44 ||
-              await strips.nth(2).locator('li').count() !== 51) {
-            throw new Error('Cycle strips must clamp to the retained daily history');
-          }
-          if (await library.getByRole('table').count() !== (phone ? 0 : 1)) throw new Error('Incorrect cycle layout');
-          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Cycle library horizontal overflow');
-          const cyclesShot = `${screenshotDir}/opportunities-cycles-${width}.png`;
-          await paint(page);
-          await page.screenshot({ path: cyclesShot, fullPage: true, animations: 'disabled' });
-          manifest.push({ page: 'opportunities', width, scenario: 'cycles', screenshot: cyclesShot });
-          for (const [filter, visible, hidden] of [
-            ['进行中', 'AT', 'ACT'], ['已结束', 'UMA', 'AT'], ['只看翻倍', 'ACT', 'UMA'],
-          ]) {
-            await library.getByRole('button', { name: filter, exact: true }).click();
-            await coin(visible).waitFor();
-            if (await coin(hidden).count()) throw new Error(`Cycle filter failed: ${filter}`);
-          }
-          await page.getByRole('button', { name: '今天', exact: true }).click();
-          await page.getByRole('button', { name: '全部 16', exact: true }).waitFor();
-
-
-          await page.clock.setFixedTime(new Date(profile.now));
-          for (const [scenario, ready] of [['top', '红灯 · 首次'], ['top-empty', '当前没有红灯']]) {
-            evidence.stage = `opportunities-${scenario}`;
-            await page.goto(origin + '/opportunities?kind=top', { waitUntil: 'domcontentloaded' });
-            await page.getByText(ready, { exact: true }).waitFor();
-            const paper = page.getByRole('region', { name: '见顶观察（试运行，只记录不下单）' });
-            await paper.getByText(scenario === 'top' ? '等待 24 小时' : '近 30 天没有见顶观察信号', { exact: true }).waitFor();
-            const rocket = page.getByRole('region', { name: '火箭回落（纸面）' });
-            await rocket.getByText(scenario === 'top' ? '已结算' : '近 60 天没有火箭回落信号', { exact: true }).waitFor();
-            await paint(page);
-            if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Top warnings horizontal overflow');
-            if (scenario === 'top') {
-              const count = await page.locator('.tw-table').count();
-              if (count !== (width === 390 ? 0 : 5)) throw new Error('Unexpected top warnings table layout');
-              await page.getByText('≥1.00', { exact: false }).waitFor();
-            } else {
-              await page.getByText('现在没有处于拉升中的币', { exact: true }).waitFor();
-            }
-            const shot = `${screenshotDir}/opportunities-${scenario}-${width}.png`;
-            await page.screenshot({ path: shot, fullPage: true, animations: 'disabled' });
-            manifest.push({ page: 'opportunities', width, scenario, screenshot: shot });
-          }
-        }
-
-        evidence.stage = 'opportunities-legacy-tab';
-        await page.goto(origin + '/opportunities?kind=consensus', { waitUntil: 'domcontentloaded' });
-        const models = page.getByRole('radiogroup', { name: '模型' });
-        await models.getByRole('radio', { name: '上涨', checked: true }).waitFor();
-        if (await models.getByRole('radio').count() !== 4) throw new Error('Expected four opportunity tabs');
-        if (width === 1440) {
-          await page.clock.setFixedTime(new Date(profile.now));
-          evidence.stage = 'opportunities-move';
-          await page.goto(origin + '/opportunities?kind=move', { waitUntil: 'domcontentloaded' });
-          await page.getByRole('heading', { name: '机会', exact: true }).waitFor();
-          await page.getByRole('img', { name: /过去 48 小时/ }).waitFor();
-          await paint(page);
-          if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate opportunities heading');
-          if (await page.locator('.op-page [class^="ant-"], .op-page [class*=" ant-"]').count()) throw new Error('Ant Design markup on the move ranking');
-          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Opportunities move horizontal overflow');
-          if (await page.locator('.op-table').count() !== 1) throw new Error('Desktop move ranking should show the table');
-          if (await page.evaluate(() => {
-            const el = document.querySelector('.op-scroll');
-            return !el || el.scrollWidth > el.clientWidth;
-          })) throw new Error('Opportunities move table scrolls sideways');
-          const moveShot = `${screenshotDir}/opportunities-move-1440.png`;
-          await page.screenshot({ path: moveShot, fullPage: true, animations: 'disabled' });
-          manifest.push({ page: 'opportunities', width, scenario: 'move', screenshot: moveShot });
-        }
-      }
-      if (width === 1440 || width === 390) {
         evidence.stage = 'account';
         await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '账户', exact: true }).waitFor();

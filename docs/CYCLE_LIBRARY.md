@@ -115,7 +115,7 @@ FROM errors;
      - `x2`：`fill_at + 48h` 收盘平仓，收益下限 `-95%`（随机对照同样适用 `-95%` 下限）。
      - 按各出场区间独立检查 95% 分钟覆盖率，不足则该出场删失；两项均删失时行状态记为 `censored`。满 `fill_at + 72h + 5m` 后结算，每轮最多结算 2 条，合并一次分钟查询读取信号与对照币，绝不重算。
 
-读取接口 `GET /api/opportunity-model/cycle-watch`（同 `/top-watch` 鉴权与 60 秒缓存）返回活跃逼空列表、近 60 天火箭回落信号及有效/拦截两组汇总；页面提示「只记录不下单，2027-02 前不做结论」。
+底层读取模块 `backend/opportunities/cycle_watch_read.py` 供 `/api/desk`（交易台与纸面统计）及 `/api/movers` 消费（原独立页面接口 `/api/opportunity-model/cycle-watch` 已随旧机会页一并下线，后台观察任务照常运行）。
 
 ## 交易台描述性提醒（已过顶 · 散户接盘 · 别碰）
 
