@@ -166,9 +166,28 @@
   color: var(--dn-secondary);
 }
 
-/* Forward paper short observation card */
-.pk-paper-short {
+/* Forward paper short & slot X2 observation cards */
+.pk-paper-short,
+.pk-slot-journal {
   gap: 10px;
+}
+.pk-sj-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.pk-sj-baseline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 5px 8px;
+  border: 1px dashed var(--dn-inner);
+  border-radius: 4px;
+  font: 400 11px/1.35 var(--dn-mono);
+  color: var(--dn-secondary);
 }
 .pk-ps-grid {
   display: grid;
@@ -410,7 +429,8 @@
     padding: 12px 14px 20px;
   }
   .pk-summary-grid,
-  .pk-ps-grid {
+  .pk-ps-grid,
+  .pk-sj-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .pk-day-btn {

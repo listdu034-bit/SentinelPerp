@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, cyclesFixture, phaseHistoryFixture, phasesFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture } from '../frontend/e2e/fixtures/desk.mjs';
+import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture, slotJournalSummaryFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -874,6 +874,9 @@ try {
         if (path === '/api/picks/paper-short') {
           return reply(paperShortSummaryFixture);
         }
+        if (path === '/api/picks/slot-journal') {
+          return reply(slotJournalSummaryFixture);
+        }
         if (path === '/api/picks/history') {
           const days = Number(url.searchParams.get('days') || '14');
           const track = url.searchParams.get('track') || 'r1';
@@ -1146,6 +1149,12 @@ try {
         await picksPage.getByRole('heading', { name: '选币记录', level: 1, exact: true }).waitFor();
         await picksPage.getByText('收益为毛收益（不含手续费和资金费）；入场价 = 选出后下一分钟的最终收盘价。', { exact: true }).waitFor();
         await picksPage.getByText('数据不足', { exact: true }).first().waitFor();
+        const slotJournal = picksPage.getByRole('region', { name: '做多槽位日志', exact: true });
+        await slotJournal.getByText('X2 实盘口径（部署后前瞻）', { exact: true }).waitFor();
+        await slotJournal.getByText('同小时山寨基准（−10%止损/48h，无见顶离场）', { exact: true }).waitFor();
+        await slotJournal.getByText('样本不足', { exact: true }).first().waitFor();
+        await slotJournal.getByText(/复查 2027-01-25/).waitFor();
+        await slotJournal.getByText('既有 24h / TP10·SL5 口径', { exact: true }).waitFor();
         const paperShort = picksPage.getByRole('region', { name: '纸面做空观察', exact: true });
         await paperShort.getByText('T4 多头拥挤 (主)', { exact: true }).waitFor();
         await paperShort.getByText('T2 空头拥挤 (对照 · E1a)', { exact: true }).waitFor();

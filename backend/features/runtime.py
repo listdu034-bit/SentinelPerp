@@ -61,6 +61,7 @@ from backend.opportunities.picks import (
 from backend.opportunities.picks import run_db_tick as run_coin_picks
 from backend.opportunities.slots import LOCK as PICK_SLOTS_LOCK
 from backend.opportunities.slots import (
+    RECENT_UNFILLED_X2_SLOT_SYMS_SQL,
     publish_slots_redis,
     read_r1_long_eligible_redis,
     run_slots_db_tick,
@@ -852,6 +853,12 @@ class M2Runtime:
                     for item in _parse_pick_list(sr[col]):
                         if item.get("symbol"):
                             obs_syms.add(item["symbol"])
+            slot_obs_rows = await db.fetch(
+                RECENT_UNFILLED_X2_SLOT_SYMS_SQL, now - timedelta(hours=49)
+            )
+            for row in slot_obs_rows:
+                if row["symbol"]:
+                    obs_syms.add(row["symbol"])
             if obs_syms:
                 live_exits = await evaluate_live_exit_signals(db, list(obs_syms), now)
                 await record_live_exit_observations(db, live_exits)

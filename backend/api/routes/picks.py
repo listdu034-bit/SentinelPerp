@@ -35,15 +35,19 @@ from backend.opportunities.slots import (
     SLOT_MINUTE_FRESHNESS,
     ActiveSlot,
     SlotItem,
+    SlotJournalSummary,
     _parse_json,
+    read_slot_journal_summary,
     slot_to_item,
 )
 
 router = APIRouter(prefix="/picks")
 CURRENT_CACHE_PREFIX = "api:picks:current:v4"
 CURRENT_CACHE_TTL = 30
-SLOTS_CACHE_KEY = "api:picks:slots:v1"
+SLOTS_CACHE_KEY = "api:picks:slots:v2"
 SLOTS_CACHE_TTL = 10
+SLOT_JOURNAL_CACHE_KEY = "api:picks:slot_journal:v1"
+SLOT_JOURNAL_CACHE_TTL = 60
 PAPER_SHORT_CACHE_KEY = "api:picks:paper_short:v1"
 PAPER_SHORT_CACHE_TTL = 60
 
@@ -105,6 +109,22 @@ async def paper_short_summary(db=Depends(get_db), redis=Depends(get_redis)):
             PAPER_SHORT_CACHE_KEY,
             result.model_dump_json(),
             ex=PAPER_SHORT_CACHE_TTL,
+        )
+    return result
+
+
+@router.get("/slot-journal", response_model=SlotJournalSummary)
+async def slot_journal_summary(db=Depends(get_db), redis=Depends(get_redis)):
+    if redis is not None:
+        cached = await redis.get(SLOT_JOURNAL_CACHE_KEY)
+        if cached:
+            return SlotJournalSummary.model_validate_json(cached)
+    result = await read_slot_journal_summary(db)
+    if redis is not None:
+        await redis.set(
+            SLOT_JOURNAL_CACHE_KEY,
+            result.model_dump_json(),
+            ex=SLOT_JOURNAL_CACHE_TTL,
         )
     return result
 

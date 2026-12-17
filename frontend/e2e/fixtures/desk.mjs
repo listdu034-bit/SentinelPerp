@@ -1066,3 +1066,35 @@ export const jevBotFixture = {
   ],
   scoreboard: pickSlotsFixture.jev.scoreboard,
 };
+
+export const slotJournalSummaryFixture = {
+  review_date: '2027-01-25',
+  min_n: 30,
+  x2: {
+    n: 8,
+    win_rate: 0.625,
+    mean_net: 0.044,
+    mean_alt_net: 0.009,
+    mean_excess: 0.035,
+    sl_count: 1,
+    top_exit_count: 5,
+    time_count: 2,
+    censored: 1,
+    pending: 2,
+    sample_insufficient: true,
+    badge: '样本不足',
+    baseline_label: '同小时山寨基准（−10%止损/48h，无见顶离场）',
+  },
+  legacy_24h: {
+    n: 22,
+    n_24h: 18,
+    hit_rate_24h: 0.556,
+    avg_ret_24h: 0.031,
+    avg_excess_24h: 0.019,
+    tp10: 7,
+    sl5: 4,
+    both: 1,
+    none: 6,
+    censored: 1,
+  },
+};
