@@ -1,0 +1,24 @@
+unformatted: File would be reformatted
+   --> backend/opportunities/slots.py:925:12
+    |
+924 |         first_at = _parse_dt(row.get("first_at"))
+    -         if (
+    -             first_at is None
+    -             or now < first_at
+    -             or (now - first_at) > SHORT_T4_FRESHNESS
+    -         ):
+925 +         if first_at is None or now < first_at or (now - first_at) > SHORT_T4_FRESHNESS:
+926 |             if ineligible_details is not None:
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_short_slots.py:523:17
+    |
+522 |     assert [
+    -         p.symbol
+    -         for p in chooser.deterministic_random_top2([long_slot, short_slot], 42)
+523 +         p.symbol for p in chooser.deterministic_random_top2([long_slot, short_slot], 42)
+524 |     ] == ["LONG1-USDT-SWAP"]
+    |
+
+2 files would be reformatted, 366 files already formatted
