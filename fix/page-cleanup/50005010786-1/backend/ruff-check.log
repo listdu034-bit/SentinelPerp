@@ -1,0 +1,12 @@
+F821 Undefined name `now`
+   --> tests/test_cycle_watch.py:677:40
+    |
+675 |     assert snapshot.blocked_tally.win_share_x1 == pytest.approx(0.0)
+676 |
+677 |     watch = await read_cycle_watch(db, now)
+    |                                        ^^^
+678 |     assert watch.tally.n == 1
+679 |     assert watch.blocked_tally.n == 1
+    |
+
+Found 1 error.
