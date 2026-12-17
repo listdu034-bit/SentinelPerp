@@ -6,12 +6,118 @@ const trigger = 182;
 const top = 240;
 const low = 384;
 
+const fallFixtureMeta = [
+  {
+    fall_type: 'f2_stairstep',
+    fall_type_basis: 'full',
+    rise_type: 's1_slow',
+    top_type: 't1_blowoff',
+    top_clear_reason: 'cycle_end',
+    fall_metrics: {
+      bounces_ge8: 2,
+      squeeze_bounces: 0,
+      max_bounce_pct: 14.6,
+      leg1_depth_pct: 31.2,
+      leg1_hours: 18,
+      fall_funding_bps: -0.9,
+      oi_chg_pct: -42.5,
+      short_carry_pct: -0.16,
+    },
+  },
+  {
+    fall_type: 'f3_squeeze_bounce',
+    fall_type_basis: 'full',
+    rise_type: 's2_rocket',
+    top_type: 't3_platform',
+    top_clear_reason: 'broke',
+    fall_metrics: {
+      bounces_ge8: 2,
+      squeeze_bounces: 1,
+      max_bounce_pct: 21.4,
+      leg1_depth_pct: 26.8,
+      leg1_hours: 14,
+      fall_funding_bps: -6.2,
+      oi_chg_pct: -31.0,
+      short_carry_pct: -0.84,
+    },
+  },
+  {
+    fall_type: 'f1_waterfall',
+    fall_type_basis: 'price_only',
+    rise_type: null,
+    top_type: null,
+    top_clear_reason: null,
+    fall_metrics: {
+      bounces_ge8: 0,
+      squeeze_bounces: null,
+      max_bounce_pct: null,
+      leg1_depth_pct: 50.0,
+      leg1_hours: 16,
+      fall_funding_bps: null,
+      oi_chg_pct: null,
+      short_carry_pct: null,
+    },
+  },
+  {
+    fall_type: 'f4_sideways',
+    fall_type_basis: 'full',
+    rise_type: 's4_build',
+    top_type: 't4_long_crowd',
+    top_clear_reason: 'cycle_end',
+    fall_metrics: {
+      bounces_ge8: 1,
+      squeeze_bounces: 0,
+      max_bounce_pct: 10.2,
+      leg1_depth_pct: 16.5,
+      leg1_hours: 22,
+      fall_funding_bps: 1.4,
+      oi_chg_pct: -18.4,
+      short_carry_pct: 0.25,
+    },
+  },
+  {
+    fall_type: 'f5_other',
+    fall_type_basis: 'full',
+    rise_type: null,
+    top_type: null,
+    top_clear_reason: null,
+    fall_metrics: {
+      bounces_ge8: 0,
+      squeeze_bounces: 0,
+      max_bounce_pct: null,
+      leg1_depth_pct: 22.0,
+      leg1_hours: 19,
+      fall_funding_bps: 0.3,
+      oi_chg_pct: -12.1,
+      short_carry_pct: 0.04,
+    },
+  },
+  {
+    fall_type: 'f2_stairstep',
+    fall_type_basis: 'full',
+    rise_type: 's3_retail_long',
+    top_type: 't2_post_short',
+    top_clear_reason: 'cycle_end',
+    fall_metrics: {
+      bounces_ge8: 1,
+      squeeze_bounces: 0,
+      max_bounce_pct: 11.8,
+      leg1_depth_pct: 24.5,
+      leg1_hours: 20,
+      fall_funding_bps: -1.1,
+      oi_chg_pct: -28.0,
+      short_carry_pct: -0.19,
+    },
+  },
+];
+
 export const directionalCycles = ['BICO', 'BLUR', 'SOL', 'RIVER', 'AZTEC', 'ETH'].map((symbol, i) => ({
   id: i + 1, symbol: `${symbol}-USDT-SWAP`, status: 'complete',
   start_at: stamp(start - i * 170), top_at: stamp(top - i * 170), low_at: stamp(low - i * 170),
   rise_pct: 116 - 11 * i, fall_pct: 60 - 5 * i, hours_up: 72, hours_down: 144,
   analysis_status: i % 2 ? 'pending' : 'completed',
   type: ['squeeze', 'new_money', 'other'][i % 3],
+  ...fallFixtureMeta[i],
 }));
 
 export const directionalStats = {

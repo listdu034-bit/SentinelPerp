@@ -2,14 +2,27 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { libraryGet } from '../signal/library';
 import { localMinute } from '../signal/data';
-import { coin, cycleTypes, duration, number, percent, riseBucketLabels, type Cycle, type CycleStats, type CycleType } from '../signal/directionalCycles';
+import {
+  coin,
+  cycleTypes,
+  duration,
+  fallTypes,
+  number,
+  percent,
+  riseBucketLabels,
+  type Cycle,
+  type CycleStats,
+  type CycleType,
+  type FallType,
+  type FallTypeBasis,
+} from '../signal/directionalCycles';
 import '../signal/tokens.css';
 import '../signal/signal.css';
 import '../signal/library.css';
 import '../signal/directionalCycles.css';
 
 const limit = 50;
-const headers = ['币种', '类型', '涨幅', '跌幅', '上涨用时', '下跌用时', '见顶时间', 'AI 分析'];
+const headers = ['币种', '类型', '下跌形态', '涨幅', '跌幅', '上涨用时', '下跌用时', '见顶时间', 'AI 分析'];
 const cyclePath = (id: number) => `/library/cycles/${id}`;
 const analysis = (row: Cycle) => row.analysis_status === 'completed' || row.has_legacy ? '有'
   : row.analysis_status === 'failed' ? '失败' : '生成中';
@@ -17,6 +30,27 @@ const analysis = (row: Cycle) => row.analysis_status === 'completed' || row.has_
 export function CycleTypeTag({ type }: { type: CycleType }) {
   const { label, rule } = cycleTypes[type];
   return <span className="cycle-type-tag" title={rule}>{label}</span>;
+}
+
+export function FallTypeTag({
+  fallType,
+  basis,
+}: {
+  fallType: FallType | null | undefined;
+  basis?: FallTypeBasis | null;
+}) {
+  if (!fallType || !Object.hasOwn(fallTypes, fallType)) {
+    return <span className="cycle-fall-empty">—</span>;
+  }
+  const { label, rule, tone } = fallTypes[fallType];
+  const priceOnly = basis === 'price_only';
+  const title = priceOnly ? `${rule}（仅价格特征，未评估逼空反抽）` : rule;
+  return (
+    <span className={`cycle-fall-tag tone-${tone}`} title={title}>
+      <span>{label}</span>
+      {priceOnly && <span className="cycle-fall-basis">仅价格</span>}
+    </span>
+  );
 }
 
 function StatsHeader({ columns }: { columns: (readonly [full: string, short?: string])[] }) {
@@ -81,20 +115,26 @@ export default function DirectionalCycles() {
   const symbol = params.get('symbol') ?? '';
   const rawType = params.get('type');
   const type = rawType && Object.hasOwn(cycleTypes, rawType) ? rawType as CycleType : '';
+  const rawFallType = params.get('fall_type');
+  const fallType = rawFallType && Object.hasOwn(fallTypes, rawFallType) ? rawFallType as FallType : '';
   const stats = useQuery({
     queryKey: ['library', 'cycles', 'stats'],
     queryFn: ({ signal }) => libraryGet<CycleStats>('/cycles/stats', signal),
   });
   const page = Math.max(0, Number(params.get('page')) || 0);
   const query = useQuery({
-    queryKey: ['library', 'cycles', symbol, type, page],
+    queryKey: ['library', 'cycles', 'v2', symbol, type, fallType, page],
     queryFn: ({ signal }) => libraryGet<{ cycles: Cycle[]; total: number }>('/cycles', signal, {
-      symbol: symbol.trim().slice(0, 100), ...(type ? { type } : {}), offset: page * limit, limit,
+      symbol: symbol.trim().slice(0, 100),
+      ...(type ? { type } : {}),
+      ...(fallType ? { fall_type: fallType } : {}),
+      offset: page * limit,
+      limit,
     }),
     refetchInterval: state => state.state.data?.cycles.some(row => analysis(row) === '生成中') ? 15000 : false,
   });
   const rows = query.data?.cycles ?? [];
-  function changeFilters(name: 'symbol' | 'type', value: string) {
+  function changeFilters(name: 'symbol' | 'type' | 'fall_type', value: string) {
     setParams(current => {
       const next = new URLSearchParams(current);
       if (value) next.set(name, value);
@@ -123,6 +163,12 @@ export default function DirectionalCycles() {
         {Object.entries(cycleTypes).map(([key, item]) =>
           <option key={key} value={key}>{item.label}</option>)}
       </select>
+      <select className="sg-button" aria-label="下跌形态" value={fallType}
+        onChange={event => changeFilters('fall_type', event.target.value)}>
+        <option value="">全部下跌</option>
+        {Object.entries(fallTypes).map(([key, item]) =>
+          <option key={key} value={key}>{item.label}</option>)}
+      </select>
       <p className="cycle-tracking">类型只做描述：回测中按类型做空没有优势，不能用来判断方向。</p>
     </div>
     {query.isPending && <p role="status">读取周期…</p>}
@@ -135,6 +181,7 @@ export default function DirectionalCycles() {
           <tbody>{rows.map(row => <tr key={row.id}>
             <th scope="row"><Link to={cyclePath(row.id)}>{coin(row.symbol)}</Link></th>
             <td><CycleTypeTag type={row.type} /></td>
+            <td><FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} /></td>
             <td className="cycle-gain">{percent(row.rise_pct)}</td>
             <td className="cycle-loss">{percent(row.fall_pct)}</td>
             <td>{duration(row.hours_up)}</td><td>{duration(row.hours_down)}</td>
@@ -147,7 +194,8 @@ export default function DirectionalCycles() {
           <span><strong>{coin(row.symbol)}</strong><CycleTypeTag type={row.type} /><span className="cycle-gain">涨 {percent(row.rise_pct)}</span>
             <span className="cycle-loss">跌 {percent(row.fall_pct)}</span><span>AI {analysis(row)}</span></span>
           <span><time dateTime={row.top_at}>{localMinute(row.top_at)}</time>
-            <span>{duration(row.hours_up)} ↑ · {duration(row.hours_down)} ↓</span></span>
+            <span>{duration(row.hours_up)} ↑ · {duration(row.hours_down)} ↓</span>
+            {row.fall_type && <FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} />}</span>
         </Link>
       )}</div>
     </>}

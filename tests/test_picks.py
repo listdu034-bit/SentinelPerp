@@ -672,6 +672,46 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
 
     monkeypatch.setattr(picks_route, "read_paper_short_summary", fake_paper_short)
 
+    async def fake_slot_journal(db):
+        from backend.opportunities.slots import (
+            SlotJournalSummary,
+            SlotLegacy24hSummary,
+            SlotX2Summary,
+        )
+
+        return SlotJournalSummary(
+            review_date="2027-01-25",
+            min_n=30,
+            x2=SlotX2Summary(
+                n=8,
+                win_rate=0.625,
+                mean_net=0.044,
+                mean_alt_net=0.009,
+                mean_excess=0.035,
+                sl_count=1,
+                top_exit_count=5,
+                time_count=2,
+                censored=1,
+                pending=2,
+                sample_insufficient=True,
+                badge="样本不足",
+            ),
+            legacy_24h=SlotLegacy24hSummary(
+                n=22,
+                n_24h=18,
+                hit_rate_24h=0.556,
+                avg_ret_24h=0.031,
+                avg_excess_24h=0.019,
+                tp10=7,
+                sl5=4,
+                both=1,
+                none=6,
+                censored=1,
+            ),
+        )
+
+    monkeypatch.setattr(picks_route, "read_slot_journal_summary", fake_slot_journal)
+
     with TestClient(app) as client:
         assert client.get("/api/picks/current").status_code == 401
         assert client.get("/api/picks/history").status_code == 401
@@ -788,6 +828,21 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
         assert ps_body["groups"][1]["badge"] == "样本不足"
         assert client.get("/api/picks/paper-short").json() == ps_body
         assert cache.ttls["api:picks:paper_short:v1"] == 60
+
+        sj_res = client.get("/api/picks/slot-journal")
+        assert sj_res.status_code == 200
+        sj_body = sj_res.json()
+        assert sj_body["review_date"] == "2027-01-25"
+        assert sj_body["min_n"] == 30
+        assert sj_body["x2"]["n"] == 8
+        assert sj_body["x2"]["badge"] == "样本不足"
+        assert (
+            sj_body["x2"]["baseline_label"]
+            == "同小时山寨基准（−10%止损/48h，无见顶离场）"
+        )
+        assert sj_body["legacy_24h"]["tp10"] == 7
+        assert client.get("/api/picks/slot-journal").json() == sj_body
+        assert cache.ttls["api:picks:slot_journal:v1"] == 60
         assert ("history", "s1-slow") in seen_tracks
 
 

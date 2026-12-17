@@ -44,7 +44,27 @@ python -m backend.library.cycle_pump_refresh --apply --batch 25
 | 新资金型 `new_money` | 未满足轧空型条件，且持仓量增加至少 20% |
 | 其他 `other` | 其余情况，含数据缺失导致两条规则均未满足 |
 
-`GET /library/cycles` 的每条记录和周期详情都返回 `type`。列表可用 `?type=squeeze` 等值与币种搜索组合，分页总数按两项共同筛选。
+`GET /library/cycles` 的每条记录和周期详情都返回 `type`。列表可用 `?type=squeeze`、`?fall_type=f2_stairstep` 等值与币种搜索组合，分页总数按所有筛选条件共同统计。
+
+## 下跌形态标签（F1–F5）与 S → T → F 链路
+
+已完成上涨周期在 `library_cycles` 上额外持久化 `fall_type`、`fall_type_basis` 与 `fall_metrics`（迁移脚本 `scripts/migrate_fall_labels.sql`，回滚脚本 `scripts/rollback_fall_labels.sql`）。周期在 `backend/library/cycles.py:finish_snapshot()` 首次进入 `status = 'complete'` 且 `fall_type IS NULL` 时，单周期查询 `feature_hourly` 在 `[extreme_at, low_at]` 的小时行（设 `SET LOCAL statement_timeout = '4s'` 与 `force_custom_plan`）并自动打标；`low_at IS NULL` 或 `low_at <= extreme_at` 时安全跳过并保持 `NULL`。
+
+按见顶到最低点 `(extreme_at, low_at]` 的小时低点做顺时追踪，每次创更低点且此前反弹幅度 `b_high / trough - 1 >= 8%` 记为一次反抽；**逼空反抽**仅在严格反抽上升窗口 `(trough_h, b_high_h]` 内评估（不包含高点回落至新低期间），满足「空头爆仓 > 多头爆仓，且（最低资金费率 < -5 bps 或散户多空比低于起跳点）」。当下跌段有效特征小时覆盖率 `< 50%` 时标记 `fall_type_basis = 'price_only'` 并跳过 `F3`；否则为 `'full'`。判定优先级为 **`F3 > F1 > F2 > F4 > F5`**：
+
+| 代码 | 名称 | 判定条件 |
+| --- | --- | --- |
+| `f3_squeeze_bounce` | F3 逼空反抽 | `basis = 'full'` 且存在 `>= 15%` 的逼空反抽 |
+| `f1_waterfall` | F1 一泻到底 | 跌幅 `>= 30%`、用时 `<= 24h`、且无 `>= 8%` 反抽 |
+| `f2_stairstep` | F2 阶梯阴跌 | 跌幅 `>= 25%`，且用时 `> 24h` 或存在 `>= 8%` 非逼空反抽 |
+| `f4_sideways` | F4 浅跌横盘 | 跌幅 `< 25%` 且用时 `>= 48h` |
+| `f5_other` | F5 快浅回调 | 其余已完成下跌 |
+
+`fall_metrics` 为固定 8 键紧凑 JSON：`bounces_ge8`、`squeeze_bounces`、`max_bounce_pct`、`leg1_depth_pct`、`leg1_hours`、`fall_funding_bps`、`oi_chg_pct`（币本位 `oi_usd / close`）、`short_carry_pct`（`sum(funding_avg) / 8 * 100`）。
+
+列表与详情接口还通过只读 `LEFT JOIN LATERAL` 按 `cycle_id` 关联 `cycle_type_events`，返回该周期的 `rise_type`（优先级 `s2_rocket > s1_slow > s3_retail_long > s4_build`，同级取最新 `first_at`）与 `top_type` / `top_clear_reason`（限定 `ref_high_at <= extreme_at`，优先精确命中 `ref_high_at = extreme_at`，否则取最新 `ref_high_at`，同级按 `t1_blowoff > t2_post_short > t3_platform > t4_long_crowd`；`t3_platform` 且 `clear_reason = 'broke'` 展示为「T3 平台破位」）。仅实盘已有记录的周期有值，历史缺失时前端显示 `—`。
+
+历史已完成周期的一次性回填脚本为 `scripts/backfill_fall_labels.py`（默认 dry-run，加 `--apply` 写入，按 `--batch-size` 分批并在周期之间休眠 `--sleep`，幂等跳过已打标记录，输出各 `fall_type` 与 `fall_type_basis` 计数）。
 
 `GET /library/cycles/stats` 以全部完整上涨周期为样本，返回涨跌幅和用时的中位数、跌回起涨价的比例，以及按涨幅（低于 50%、50% 至不足 100%、100% 以上）和类型的分组。比例单位为百分比，无样本时的中位数和比例为 `null`。响应还包含正在跟踪、其中见顶超过 72 小时、已放弃的周期数及统计时间。统计查询为只读，设有 5 秒语句超时。
 

@@ -7,6 +7,81 @@ export const cycleTypes = {
 } as const;
 export type CycleType = keyof typeof cycleTypes;
 
+export const fallTypes = {
+  f3_squeeze_bounce: {
+    label: 'F3 逼空反抽',
+    tone: 'warn',
+    rule: '下跌途中出现 ≥ 15% 反抽，且反抽窗口内空头爆仓大于多头并伴随负费率或散户多空比回落。',
+  },
+  f1_waterfall: {
+    label: 'F1 一泻到底',
+    tone: 'down',
+    rule: '跌幅 ≥ 30%、下跌用时 ≤ 24 小时且期间无 ≥ 8% 反抽。',
+  },
+  f2_stairstep: {
+    label: 'F2 阶梯阴跌',
+    tone: 'accent',
+    rule: '跌幅 ≥ 25%，且下跌超过 24 小时或出现 ≥ 8% 非逼空反抽。',
+  },
+  f4_sideways: {
+    label: 'F4 浅跌横盘',
+    tone: 'muted',
+    rule: '跌幅 < 25% 且下跌磨底 ≥ 48 小时。',
+  },
+  f5_other: {
+    label: 'F5 快浅回调',
+    tone: 'muted',
+    rule: '未满足 F1–F4 条件的其余已完成下跌。',
+  },
+} as const;
+export type FallType = keyof typeof fallTypes;
+export type FallTypeBasis = 'full' | 'price_only';
+
+export interface FallMetrics {
+  bounces_ge8: number;
+  squeeze_bounces: number | null;
+  max_bounce_pct: number | null;
+  leg1_depth_pct: number | null;
+  leg1_hours: number | null;
+  fall_funding_bps: number | null;
+  oi_chg_pct: number | null;
+  short_carry_pct: number | null;
+}
+
+export const riseTypeLabels = {
+  s1_slow: 'S1 慢逼空',
+  s2_rocket: 'S2 火箭拉',
+  s3_retail_long: 'S3 散户多',
+  s4_build: 'S4 建仓涨',
+} as const;
+export type RiseType = keyof typeof riseTypeLabels;
+
+export const topTypeLabels = {
+  t1_blowoff: 'T1 爆空尖顶',
+  t2_post_short: 'T2 跌后追空',
+  t3_platform: 'T3 平台滞涨',
+  t4_long_crowd: 'T4 多头过热',
+} as const;
+export type TopType = keyof typeof topTypeLabels;
+
+export function formatRiseTypeLabel(riseType: string | null | undefined): string | null {
+  if (!riseType) return null;
+  return Object.hasOwn(riseTypeLabels, riseType)
+    ? riseTypeLabels[riseType as RiseType]
+    : riseType;
+}
+
+export function formatTopTypeLabel(
+  topType: string | null | undefined,
+  clearReason?: string | null,
+): string | null {
+  if (!topType) return null;
+  if (topType === 't3_platform' && clearReason === 'broke') return 'T3 平台破位';
+  return Object.hasOwn(topTypeLabels, topType)
+    ? topTypeLabels[topType as TopType]
+    : topType;
+}
+
 interface FallStats {
   count: number;
   median_fall_pct: number | null;
@@ -43,6 +118,12 @@ export interface Cycle {
   fall_pct: number;
   hours_up: number;
   hours_down: number;
+  fall_type?: FallType | null;
+  fall_type_basis?: FallTypeBasis | null;
+  fall_metrics?: FallMetrics | null;
+  rise_type?: RiseType | string | null;
+  top_type?: TopType | string | null;
+  top_clear_reason?: string | null;
   analysis_status: AnalysisStatus;
   has_legacy?: boolean;
 }
@@ -80,6 +161,8 @@ export const number = (value: number | null | undefined, digits = 2) =>
   value == null ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: digits });
 export const percent = (value: number | null | undefined, digits = 1) =>
   value == null ? '—' : `${number(value, digits)}%`;
+export const signedPercent = (value: number | null | undefined, digits = 1) =>
+  value == null ? '—' : `${value > 0 ? '+' : ''}${number(value, digits)}%`;
 export function duration(hours: number | null) {
   if (hours == null) return '—';
   const whole = Math.round(hours);

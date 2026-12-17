@@ -15,6 +15,23 @@ const cycle: Cycle = {
   start_at: '2026-12-04T00:00:00Z', top_at: '2026-12-05T00:00:00Z',
   low_at: '2026-12-13T00:00:00Z', rise_pct: 116, fall_pct: 60,
   hours_up: 24, hours_down: 192, analysis_status: 'completed',
+  fall_type: 'f2_stairstep', fall_type_basis: 'full',
+  rise_type: 's1_slow', top_type: 't1_blowoff', top_clear_reason: 'cycle_end',
+  fall_metrics: {
+    bounces_ge8: 2, squeeze_bounces: 0, max_bounce_pct: 14.6,
+    leg1_depth_pct: 31.2, leg1_hours: 18, fall_funding_bps: -0.9,
+    oi_chg_pct: -42.5, short_carry_pct: -0.16,
+  },
+};
+const priceOnlyCycle: Cycle = {
+  ...cycle,
+  id: 2,
+  symbol: 'SOL-USDT-SWAP',
+  fall_type: 'f1_waterfall',
+  fall_type_basis: 'price_only',
+  rise_type: null,
+  top_type: null,
+  top_clear_reason: null,
 };
 const stats: CycleStats = {
   total: 5, median_rise_pct: 92, median_fall_pct: 47,
@@ -85,6 +102,24 @@ it('renders global stats and tags, and resets paging when the type changes', asy
   expect(mock.history.get.filter(request => request.url === '/library/cycles/stats')).toHaveLength(1);
 });
 
+it('renders fall-type chips with price_only marker and filters by fall_type', async () => {
+  mock.onGet('/library/cycles').reply(200, { cycles: [cycle, priceOnlyCycle], total: 2 });
+  mount('/library?page=2', <DirectionalCycles />);
+  const table = await screen.findByRole('table', { name: '已完成周期' });
+  expect(within(table).getByText('F2 阶梯阴跌')).toBeTruthy();
+  expect(within(table).getByText('F1 一泻到底')).toBeTruthy();
+  expect(within(table).getByText('仅价格')).toBeTruthy();
+
+  fireEvent.change(screen.getByRole('combobox', { name: '下跌形态' }), {
+    target: { value: 'f2_stairstep' },
+  });
+  await waitFor(() => {
+    expect(mock.history.get.filter(request => request.url === '/library/cycles').at(-1)?.params)
+      .toEqual({ symbol: '', fall_type: 'f2_stairstep', limit: 50, offset: 0 });
+    expect(screen.getByLabelText('位置').textContent).toBe('/library?fall_type=f2_stairstep');
+  });
+});
+
 const detail: CycleDetail = {
   ...cycle, analysis_text: null, analysis_error: null, legacy_analysis: null,
   profile: null, hourly: [],
@@ -112,6 +147,42 @@ it('renders the five phases, legacy narrative and the regenerate action', async 
   expect(screen.getByText('旧版复盘正文')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   await waitFor(() => expect(mock.history.post).toHaveLength(1));
+});
+
+it('renders the S -> T -> F strip with T3 broke label, metrics, and empty fallbacks', async () => {
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    rise_type: 's1_slow',
+    top_type: 't3_platform',
+    top_clear_reason: 'broke',
+    fall_type: 'f2_stairstep',
+    fall_type_basis: 'full',
+  });
+  mountDetail();
+  const strip = await screen.findByRole('region', { name: '周期链路' });
+  expect(within(strip).getByText('S1 慢逼空')).toBeTruthy();
+  expect(within(strip).getByText('T3 平台破位')).toBeTruthy();
+  expect(within(strip).getByText('F2 阶梯阴跌')).toBeTruthy();
+  expect(within(strip).getByText('2 次')).toBeTruthy();
+  expect(within(strip).getByText('14.6%')).toBeTruthy();
+  expect(within(strip).getByText('-0.9 bps')).toBeTruthy();
+  expect(within(strip).getByText('-42.5%')).toBeTruthy();
+  expect(within(strip).getByText('-0.16%')).toBeTruthy();
+
+  cleanup();
+  client.clear();
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    rise_type: null,
+    top_type: null,
+    top_clear_reason: null,
+    fall_type: null,
+    fall_type_basis: null,
+    fall_metrics: null,
+  });
+  mountDetail();
+  const emptyStrip = await screen.findByRole('region', { name: '周期链路' });
+  expect(within(emptyStrip).getAllByText('—')).toHaveLength(3);
 });
 
 it.each([false, true])('renders stored story paragraphs (structured: %s)', async structured => {
