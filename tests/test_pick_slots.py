@@ -1945,10 +1945,11 @@ async def test_slot_x2_db_pre_deploy_due_time_limit_and_rollback():
             await conn.execute(
                 "INSERT INTO feature_hourly "
                 "(hour, symbol, open, high, low, close, funding_avg, "
-                "funding_minutes, minutes, final_minutes, trade_minutes, "
-                "oi_minutes, basis_minutes, obi_minutes) "
+                "long_liq_usd, short_liq_usd, funding_minutes, minutes, "
+                "final_minutes, trade_minutes, oi_minutes, basis_minutes, "
+                "obi_minutes) "
                 "VALUES ($1, 'ALT-USDT-SWAP', 10.0, 10.5, 9.8, 10.2, 0.0, "
-                "60, 60, 60, 0, 60, 60, 0)",
+                "0.0, 0.0, 60, 60, 60, 0, 60, 60, 0)",
                 start_h + timedelta(hours=h),
             )
 
