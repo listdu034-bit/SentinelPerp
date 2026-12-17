@@ -12,6 +12,7 @@ from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
 from backend.library.cycle_matches import record_matches
 from backend.library.cycle_profiles import REFERENCES, profile
+from backend.library.fall_labels import compute_and_store_fall_label
 
 LOCK = 420223
 SNAPSHOT_TAIL = 48 * HOUR
@@ -264,6 +265,8 @@ async def finish_snapshot(
     if open_profile:
         profile_seconds = perf_counter() - began
     if cycle["status"] == "complete":
+        if dict(cycle).get("fall_type") is None:
+            await compute_and_store_fall_label(db, cycle)
         await db.execute(
             "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
             "ON CONFLICT (cycle_id) DO NOTHING",

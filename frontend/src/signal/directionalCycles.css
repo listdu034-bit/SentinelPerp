@@ -37,11 +37,31 @@
   .directional-cycles .cycle-cards .cycle-card { display: grid; gap: 5px; padding: 10px; color: inherit; text-decoration: none; min-width: 0; }
   .directional-cycles .cycle-card > span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
   .directional-cycles .cycle-card strong { color: var(--sg-accent); }
-  .directional-cycles .cycle-card > span + span { color: var(--sg-text-2); font-size: .75rem; }
+  .directional-cycles .cycle-card > span + span { color: var(--sg-text-2); font-size: .75rem; gap: 3px 6px; }
+  .directional-cycles .cycle-card .cycle-fall-tag { padding: 0 5px; font-size: .68rem; }
   .cycle-panel { padding: 10px; }
 }
 .cycle-page-search, .cycle-document-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cycle-type-tag { display: inline-block; width: fit-content; padding: 1px 6px; border: 1px solid var(--sg-line-2); border-radius: 4px; background: var(--sg-surface); font-size: .72rem; color: var(--sg-text-2); white-space: nowrap; }
+.cycle-fall-tag { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 1px 6px; border: 1px solid var(--sg-line-2); border-radius: 4px; background: var(--sg-surface); font-size: .72rem; line-height: 1.35; color: var(--sg-text); white-space: nowrap; }
+.cycle-fall-tag.tone-warn { border-color: rgba(245, 158, 11, 0.45); color: #f6c453; background: rgba(245, 158, 11, 0.08); }
+.cycle-fall-tag.tone-down { border-color: rgba(239, 122, 120, 0.45); color: #ef7a78; background: rgba(239, 122, 120, 0.08); }
+.cycle-fall-tag.tone-accent { border-color: rgba(56, 189, 248, 0.42); color: #7dd3fc; background: rgba(56, 189, 248, 0.08); }
+.cycle-fall-tag.tone-muted { border-color: var(--sg-line-2); color: var(--sg-text-2); }
+.cycle-fall-basis { color: var(--sg-text-2); opacity: .78; font-size: .68rem; }
+.cycle-fall-basis::before { content: '·'; margin-right: 3px; }
+.cycle-fall-empty { color: var(--sg-text-2); }
+.cycle-stf-strip { display: grid; gap: 8px; margin-top: 10px; padding: 10px 12px; min-width: 0; }
+.cycle-stf-chain { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.cycle-stf-node { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.cycle-stf-label { font-size: .75rem; color: var(--sg-text-2); white-space: nowrap; }
+.cycle-stf-value { font-size: .82rem; font-weight: 600; color: var(--sg-text); white-space: nowrap; }
+.cycle-stf-value.is-empty { color: var(--sg-text-2); font-weight: 400; }
+.cycle-stf-arrow { color: var(--sg-text-2); font-size: .8rem; }
+.cycle-document-heading .cycle-fall-metrics { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding-top: 8px; border-top: 1px solid var(--sg-line-2); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.cycle-document-heading .cycle-fall-metrics div { display: inline-flex; align-items: baseline; gap: 5px; }
+.cycle-document-heading .cycle-fall-metrics dt { color: var(--sg-text-2); }
+.cycle-document-heading .cycle-fall-metrics dd { color: var(--sg-text); }
 .cycle-stats { display: grid; gap: 9px; min-width: 0; }
 .cycle-stats-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .cycle-stats-tiles > div { padding: 7px 10px; }

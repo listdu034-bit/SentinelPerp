@@ -209,6 +209,10 @@ roundtrip() {
       elif [[ $stem == feature_hourly ]]; then
         # Same upsert as the hourly job. Not a schema backfill.
         echo "feature_hourly python backfill is operational, not a schema backfill"
+      elif [[ $stem == fall_labels ]]; then
+        # Operational replay of feature_hourly for completed library_cycles.
+        # Not a schema backfill: do not execute it inside the migration round trip.
+        echo "fall_labels python backfill is operational, not a schema backfill"
       else
         echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
         return 1
