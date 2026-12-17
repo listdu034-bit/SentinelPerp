@@ -19,10 +19,14 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator
 
+from backend.opportunities.cycle_watch import sum_short_funding
 from backend.opportunities.exit_signals import (
     ENTRY_BAN_WINDOW,
     FORCE_CUSTOM_PLAN_SQL,
     SLOT_MINUTE_FRESHNESS,
+    ExitTrigger,
+    find_earliest_causal_exit,
+    load_historical_exit_events,
 )
 from backend.opportunities.picks import (
     ENTRY_MISSING_GRACE,
@@ -46,7 +50,7 @@ from backend.opportunities.picks import (
 log = logging.getLogger(__name__)
 
 LOCK = 420227
-PICK_SLOTS_REDIS_KEY = "opportunities:pick_slots:v1"
+PICK_SLOTS_REDIS_KEY = "opportunities:pick_slots:v2"
 PICK_SLOTS_REDIS_TTL = 180
 
 MAX_SLOTS = 8
@@ -58,6 +62,18 @@ S4_MAX_RETAIL_LS = 1.2
 SAMPLE_BADGE_MIN_N = 30
 SAMPLE_BADGE_TEXT = "观察中 · 样本不足"
 MAX_FILL_PER_TICK = 5
+
+HOUR = timedelta(hours=1)
+X2_SL_PCT = 0.10
+X2_HOLD = H48
+X2_ROUND_TRIP_FEE = 0.003
+X2_MIN_COVERAGE_RATIO = 0.95
+X2_MAX_FILL_PER_TICK = 2
+X2_FUNDING_PROBE_WINDOW = timedelta(minutes=5)
+X2_REVIEW_DATE = "2027-01-25"
+X2_SAMPLE_MIN_N = 30
+X2_SAMPLE_BADGE = "样本不足"
+X2_BASELINE_LABEL = "同小时山寨基准（−10%止损/48h，无见顶离场）"
 
 S1_RULE_TAG = "S1 慢逼空"
 S4_RULE_TAG = "S4 加仓拉升·未拥挤"
@@ -214,6 +230,62 @@ SET entry_price = $2,
 WHERE id = $1
 """
 
+RECENT_UNFILLED_X2_SLOT_SYMS_SQL = """
+SELECT DISTINCT symbol
+FROM pick_slot_events
+WHERE x2_filled_at IS NULL
+  AND entered_at >= $1
+"""
+
+UNFILLED_SLOT_X2_SQL = """
+SELECT id, symbol, direction, entry_bar_time, entry_price
+FROM pick_slot_events
+WHERE x2_filled_at IS NULL
+  AND date_trunc('hour', entry_bar_time, 'UTC')
+      + interval '49 hours 15 minutes' <= $1
+ORDER BY entry_bar_time ASC, id ASC
+LIMIT $2
+"""
+
+X2_MINUTE_PATH_SQL = """
+SELECT time, price_high, price_low, price_close,
+       CASE WHEN funding_status = 'VALID' THEN funding_rate END AS funding_rate
+FROM market_features_1m
+WHERE symbol = $1
+  AND time >= $2::timestamptz - interval '5 minutes'
+  AND time <= $3
+  AND is_final
+ORDER BY time
+"""
+
+X2_ALT_HOURLY_SQL = """
+SELECT symbol, hour, open, high, low, close, funding_avg
+FROM feature_hourly
+WHERE hour >= $1 AND hour <= $2
+  AND symbol <> ALL($3::text[])
+ORDER BY symbol, hour
+"""
+
+UPDATE_SLOT_X2_SQL = """
+UPDATE pick_slot_events
+SET entry_price = coalesce(entry_price, $2),
+    x2_exit_at = $3,
+    x2_exit_reason = $4,
+    x2_exit_signal = $5,
+    x2_gross = $6,
+    x2_carry = $7,
+    x2_net = $8,
+    x2_alt_net = $9,
+    x2_filled_at = $10
+WHERE id = $1 AND x2_filled_at IS NULL
+"""
+
+SLOT_JOURNAL_ROWS_SQL = """
+SELECT ret_24h, alt_ret_24h, first_touch, censored, filled_at,
+       x2_exit_reason, x2_exit_signal, x2_net, x2_alt_net, x2_filled_at
+FROM pick_slot_events
+"""
+
 
 @dataclass
 class SlotCandidate:
@@ -301,6 +373,42 @@ class SlotItem(BaseModel):
     @classmethod
     def _sanitize_rule_tags(cls, value: list[str]) -> list[str]:
         return clean_slot_tags(value)
+
+
+class SlotX2Summary(BaseModel):
+    n: int = 0
+    win_rate: float | None = None
+    mean_net: float | None = None
+    mean_alt_net: float | None = None
+    mean_excess: float | None = None
+    sl_count: int = 0
+    top_exit_count: int = 0
+    time_count: int = 0
+    censored: int = 0
+    pending: int = 0
+    sample_insufficient: bool = True
+    badge: str | None = X2_SAMPLE_BADGE
+    baseline_label: str = X2_BASELINE_LABEL
+
+
+class SlotLegacy24hSummary(BaseModel):
+    n: int = 0
+    n_24h: int = 0
+    hit_rate_24h: float | None = None
+    avg_ret_24h: float | None = None
+    avg_excess_24h: float | None = None
+    tp10: int = 0
+    sl5: int = 0
+    both: int = 0
+    none: int = 0
+    censored: int = 0
+
+
+class SlotJournalSummary(BaseModel):
+    review_date: str = X2_REVIEW_DATE
+    min_n: int = X2_SAMPLE_MIN_N
+    x2: SlotX2Summary = SlotX2Summary()
+    legacy_24h: SlotLegacy24hSummary = SlotLegacy24hSummary()
 
 
 def _parse_json(raw, default):
@@ -1098,6 +1206,7 @@ async def run_slots_db_tick(
             )
 
     filled_slots = await fill_slot_outcomes(db, now)
+    filled_x2 = await fill_slot_x2_outcomes(db, now)
     sample_n = int(await db.fetchval(MATURED_SLOT_COUNT_SQL) or 0)
 
     return {
@@ -1107,8 +1216,381 @@ async def run_slots_db_tick(
         "exited": len(exited),
         "membership_changed": membership_changed,
         "filled_slots": filled_slots,
+        "filled_x2": filled_x2,
         "sample_n": sample_n,
     }
+
+
+def floor_hour(ts: datetime) -> datetime:
+    return ts.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def _latest_valid_x2_close(path: list[dict], end_bar: datetime) -> dict | None:
+    lo = end_bar - X2_FUNDING_PROBE_WINDOW
+    best = None
+    for row in path:
+        stamp = row["time"]
+        if lo <= stamp <= end_bar and positive(row.get("price_close")):
+            best = row
+    return best
+
+
+def _x2_censored() -> dict:
+    return {
+        "exit_at": None,
+        "reason": "censored",
+        "exit_signal": None,
+        "gross": None,
+        "carry": None,
+        "net": None,
+    }
+
+
+def simulate_long_x2(
+    entry_price: float | None,
+    entry_bar_time: datetime,
+    minute_rows: list[dict],
+    exit_events: list[ExitTrigger],
+) -> dict:
+    """Simulate causal long X2: SL -10% (low) before top_exit (next 1m close), 48h cap.
+
+    No TP. Coverage >= 95% over (entry_bar_time, exit_bar_time] required else censored.
+    Long funding carry = -sum_short_funding at 00/08/16 UTC settlements; 0.30% fee.
+    """
+    if not positive(entry_price):
+        return _x2_censored()
+    entry = float(entry_price)
+    fill_at = entry_bar_time + MINUTE
+    end_bar = entry_bar_time + X2_HOLD
+    stop_price = entry * (1.0 - X2_SL_PCT)
+
+    path = sorted(
+        (row for row in minute_rows if entry_bar_time < row["time"] <= end_bar),
+        key=lambda row: row["time"],
+    )
+    earliest_sig = find_earliest_causal_exit(
+        list(exit_events), after=entry_bar_time, until=end_bar
+    )
+    sig_bar_time = (
+        earliest_sig.exit_bar_time
+        if earliest_sig is not None and earliest_sig.exit_bar_time <= end_bar
+        else None
+    )
+
+    reason: str | None = None
+    exit_signal: str | None = None
+    exit_bar_time: datetime | None = None
+    gross: float | None = None
+
+    for bar in path:
+        bt = bar["time"]
+        if sig_bar_time is not None and bt > sig_bar_time:
+            return _x2_censored()
+
+        # Conservative tie-break: check SL -10% on minute low BEFORE top_exit.
+        if positive(bar.get("price_low")) and float(bar["price_low"]) <= stop_price:
+            exit_bar_time = bt
+            reason = "sl"
+            gross = -X2_SL_PCT
+            break
+
+        if sig_bar_time is not None and bt == sig_bar_time:
+            if not positive(bar.get("price_close")):
+                return _x2_censored()
+            exit_bar_time = bt
+            reason = "top_exit"
+            exit_signal = earliest_sig.signal if earliest_sig is not None else None
+            gross = float(bar["price_close"]) / entry - 1.0
+            break
+
+    if reason is None:
+        if sig_bar_time is not None:
+            return _x2_censored()
+        close_bar = _latest_valid_x2_close(path, end_bar)
+        expected = int(X2_HOLD // MINUTE)
+        valid = sum(
+            1
+            for row in path
+            if positive(row.get("price_low")) and positive(row.get("price_close"))
+        )
+        if close_bar is None or valid / expected < X2_MIN_COVERAGE_RATIO:
+            return _x2_censored()
+        exit_at = fill_at + X2_HOLD
+        reason = "time"
+        gross = float(close_bar["price_close"]) / entry - 1.0
+    else:
+        assert exit_bar_time is not None
+        expected = max(1, int((exit_bar_time - entry_bar_time) // MINUTE))
+        valid = sum(
+            1
+            for row in path
+            if row["time"] <= exit_bar_time
+            and positive(row.get("price_low"))
+            and positive(row.get("price_close"))
+        )
+        if valid / expected < X2_MIN_COVERAGE_RATIO:
+            return _x2_censored()
+        exit_at = exit_bar_time + MINUTE
+
+    assert gross is not None
+    short_carry, _missing = sum_short_funding(minute_rows, fill_at, exit_at)
+    carry = -short_carry
+    return {
+        "exit_at": exit_at,
+        "reason": reason,
+        "exit_signal": exit_signal,
+        "gross": gross,
+        "carry": carry,
+        "net": gross - X2_ROUND_TRIP_FEE + carry,
+    }
+
+
+def _pos_or(primary, fallback) -> float | None:
+    if positive(primary):
+        return float(primary)
+    return float(fallback) if positive(fallback) else None
+
+
+def compute_long_x2_alt_baseline(
+    hourly_rows_by_symbol: dict[str, list[dict]], start_hour: datetime
+) -> float | None:
+    """Matched hourly alt long baseline: SL -10% / 48h, 0.30% fee, long carry."""
+    end_hour = start_hour + 47 * HOUR
+    nets: list[float] = []
+    for rows in hourly_rows_by_symbol.values():
+        by_hour = {b["hour"]: b for b in rows if start_hour <= b["hour"] <= end_hour}
+        if start_hour not in by_hour or end_hour not in by_hour:
+            continue
+        if len(by_hour) / 48.0 < X2_MIN_COVERAGE_RATIO:
+            continue
+        window = [by_hour[h] for h in sorted(by_hour)]
+        entry_raw = window[0].get("open")
+        entry = float(entry_raw) if positive(entry_raw) else None
+        if entry is None:
+            continue
+        stop_price = entry * (1.0 - X2_SL_PCT)
+        gross: float | None = None
+        exit_idx = len(window) - 1
+        for idx, bar in enumerate(window):
+            lo = _pos_or(bar.get("low"), bar.get("close"))
+            if lo is not None and lo <= stop_price:
+                gross = -X2_SL_PCT
+                exit_idx = idx
+                break
+        if gross is None:
+            last_close = window[-1].get("close")
+            if not positive(last_close):
+                continue
+            gross = float(last_close) / entry - 1.0
+        # Long pays positive funding and receives negative funding.
+        carry = (
+            -sum(
+                float(bar["funding_avg"])
+                for bar in window[: exit_idx + 1]
+                if finite(bar.get("funding_avg"))
+            )
+            / 8.0
+        )
+        nets.append(gross - X2_ROUND_TRIP_FEE + carry)
+    return sum(nets) / len(nets) if nets else None
+
+
+async def fill_slot_x2_outcomes(
+    db, now: datetime, limit: int = X2_MAX_FILL_PER_TICK
+) -> int:
+    """Fill X2 trade-style outcomes on due pick_slot_events (LIMIT 2 per tick)."""
+    await db.execute(FILL_TIMEOUT_SQL)
+    await db.execute(FORCE_CUSTOM_PLAN_SQL)
+    pending = await db.fetch(UNFILLED_SLOT_X2_SQL, now, limit)
+    if not pending:
+        return 0
+
+    need_entry = [r for r in pending if not positive(r["entry_price"])]
+    entry_map: dict[tuple[str, datetime], float] = {}
+    if need_entry:
+        syms = sorted({r["symbol"] for r in need_entry})
+        times = sorted({r["entry_bar_time"] for r in need_entry})
+        for er in await db.fetch(ENTRY_PRICES_SQL, syms, times):
+            entry_map[(er["symbol"], er["time"])] = float(er["price_close"])
+
+    excluded = list(EXCLUDED_SYMBOLS)
+    alt_cache: dict[datetime, float | None] = {}
+    filled = 0
+
+    for row in pending:
+        entry_bar = row["entry_bar_time"]
+        entry_price = (
+            float(row["entry_price"])
+            if positive(row["entry_price"])
+            else entry_map.get((row["symbol"], entry_bar))
+        )
+        if not positive(entry_price):
+            await db.execute(
+                UPDATE_SLOT_X2_SQL,
+                row["id"],
+                None,
+                None,
+                "censored",
+                None,
+                None,
+                None,
+                None,
+                None,
+                now,
+            )
+            filled += 1
+            continue
+
+        assert entry_price is not None
+        minute_rows = [
+            dict(r)
+            for r in await db.fetch(
+                X2_MINUTE_PATH_SQL, row["symbol"], entry_bar, entry_bar + X2_HOLD
+            )
+        ]
+        exit_events_map = await load_historical_exit_events(
+            db, [row["symbol"]], entry_bar, entry_bar + X2_HOLD
+        )
+        sim = simulate_long_x2(
+            entry_price,
+            entry_bar,
+            minute_rows,
+            exit_events_map.get(row["symbol"], []),
+        )
+
+        start_hour = floor_hour(entry_bar) + HOUR
+        if start_hour not in alt_cache:
+            alt_rows = await db.fetch(
+                X2_ALT_HOURLY_SQL, start_hour, start_hour + 47 * HOUR, excluded
+            )
+            by_sym: dict[str, list[dict]] = defaultdict(list)
+            for item in alt_rows:
+                by_sym[item["symbol"]].append(dict(item))
+            alt_cache[start_hour] = compute_long_x2_alt_baseline(by_sym, start_hour)
+        alt_net = alt_cache[start_hour]
+
+        await db.execute(
+            UPDATE_SLOT_X2_SQL,
+            row["id"],
+            entry_price,
+            sim["exit_at"],
+            sim["reason"],
+            sim["exit_signal"],
+            sim["gross"],
+            sim["carry"],
+            sim["net"],
+            alt_net,
+            now,
+        )
+        filled += 1
+    return filled
+
+
+def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
+    """Summarize post-deploy X2 trade-style outcomes plus legacy 24h / TP10·SL5."""
+    x2_nets: list[float] = []
+    x2_alts: list[float] = []
+    x2_excesses: list[float] = []
+    sl_count = 0
+    top_exit_count = 0
+    time_count = 0
+    x2_censored = 0
+    x2_pending = 0
+
+    leg_total = 0
+    leg_rets: list[float] = []
+    leg_excesses: list[float] = []
+    tp10 = 0
+    sl5 = 0
+    both = 0
+    none_touch = 0
+    leg_censored = 0
+
+    for row in rows:
+        leg_total += 1
+        if row.get("censored"):
+            leg_censored += 1
+        else:
+            r24 = finite(row.get("ret_24h"))
+            a24 = finite(row.get("alt_ret_24h"))
+            if r24 is not None:
+                leg_rets.append(r24)
+                if a24 is not None:
+                    leg_excesses.append(r24 - a24)
+            ft = row.get("first_touch")
+            if ft == "tp10":
+                tp10 += 1
+            elif ft == "sl5":
+                sl5 += 1
+            elif ft == "both":
+                both += 1
+            elif ft == "none":
+                none_touch += 1
+
+        reason = row.get("x2_exit_reason")
+        if reason == "pre_deploy":
+            continue
+        if row.get("x2_filled_at") is None:
+            x2_pending += 1
+            continue
+        net_val = finite(row.get("x2_net"))
+        if reason == "censored" or net_val is None:
+            x2_censored += 1
+            continue
+        x2_nets.append(net_val)
+        if reason == "sl":
+            sl_count += 1
+        elif reason == "top_exit":
+            top_exit_count += 1
+        elif reason == "time":
+            time_count += 1
+        alt_val = finite(row.get("x2_alt_net"))
+        if alt_val is not None:
+            x2_alts.append(alt_val)
+            x2_excesses.append(net_val - alt_val)
+
+    x2_n = len(x2_nets)
+    x2_insufficient = x2_n < X2_SAMPLE_MIN_N
+    return SlotJournalSummary(
+        review_date=X2_REVIEW_DATE,
+        min_n=X2_SAMPLE_MIN_N,
+        x2=SlotX2Summary(
+            n=x2_n,
+            win_rate=sum(v > 0 for v in x2_nets) / x2_n if x2_n else None,
+            mean_net=sum(x2_nets) / x2_n if x2_n else None,
+            mean_alt_net=sum(x2_alts) / len(x2_alts) if x2_alts else None,
+            mean_excess=sum(x2_excesses) / len(x2_excesses) if x2_excesses else None,
+            sl_count=sl_count,
+            top_exit_count=top_exit_count,
+            time_count=time_count,
+            censored=x2_censored,
+            pending=x2_pending,
+            sample_insufficient=x2_insufficient,
+            badge=X2_SAMPLE_BADGE if x2_insufficient else None,
+            baseline_label=X2_BASELINE_LABEL,
+        ),
+        legacy_24h=SlotLegacy24hSummary(
+            n=leg_total,
+            n_24h=len(leg_rets),
+            hit_rate_24h=(
+                sum(v > 0 for v in leg_rets) / len(leg_rets) if leg_rets else None
+            ),
+            avg_ret_24h=sum(leg_rets) / len(leg_rets) if leg_rets else None,
+            avg_excess_24h=(
+                sum(leg_excesses) / len(leg_excesses) if leg_excesses else None
+            ),
+            tp10=tp10,
+            sl5=sl5,
+            both=both,
+            none=none_touch,
+            censored=leg_censored,
+        ),
+    )
+
+
+async def read_slot_journal_summary(db) -> SlotJournalSummary:
+    rows = await db.fetch(SLOT_JOURNAL_ROWS_SQL)
+    return summarize_slot_journal_rows([dict(r) for r in rows])
 
 
 async def publish_slots_redis(
