@@ -4,11 +4,13 @@ import type {
   CoinPick,
   PaperShortSummaryResponse,
   PickHistoryDays,
+  PickSlotsResponse,
   PickTrack,
   PicksSummary,
   SlotJournalSummaryResponse,
 } from '../types';
 import { coin, price, signedPercent } from './deskData';
+import { padToEightSlots, slotTooltip, usePickSlots } from './slotsData';
 import {
   EMPTY_SUMMARY,
   HYPOTHESIS_NOTE,
@@ -102,6 +104,134 @@ function SummaryCard({
         )}
       </div>
     </article>
+  );
+}
+
+function LiveSlotBoardCard({
+  data,
+  isError,
+}: {
+  data?: PickSlotsResponse;
+  isError: boolean;
+}) {
+  const maxLong = data?.max_slots ?? 8;
+  const maxShort = data?.max_short_slots ?? 4;
+  const longPadded = padToEightSlots(data?.slots, maxLong);
+  const shortPadded = padToEightSlots(data?.short_slots, maxShort);
+  const longFilled = data?.slots.length ?? 0;
+  const shortFilled = data?.short_slots?.length ?? 0;
+
+  return (
+    <section className="dn-panel pk-slot-board" aria-label="实时进场槽位">
+      <div className="dn-panel-head">
+        <h2>◆ 实时进场槽位</h2>
+        <span className="dn-panel-sub">
+          多 {longFilled}/{maxLong} · 空 {shortFilled}/{maxShort} · 仅记录不下单
+        </span>
+      </div>
+      {isError ? (
+        <p className="dn-empty" role="status">
+          实时槽位暂不可用
+        </p>
+      ) : !data ? (
+        <p className="dn-empty" role="status">
+          加载实时槽位…
+        </p>
+      ) : (
+        <div className="pk-sb-rows">
+          <div className="pk-sb-group" aria-label="做多进场槽位">
+            <div className="pk-sb-row-head">
+              <span className="pk-sb-title dn-up">做多进场 · 最多 {maxLong} 个</span>
+              <span className="dn-panel-sub">{longFilled}/{maxLong}</span>
+            </div>
+            <div className="pk-sb-grid">
+              {longPadded.map((slot, idx) => {
+                const num = idx + 1;
+                if (!slot) {
+                  return (
+                    <div key={`pk-long-empty-${num}`} className="pk-sb-cell is-empty">
+                      <span className="dn-slot-num">#{num}</span>
+                      <span>空槽</span>
+                    </div>
+                  );
+                }
+                const tip = slotTooltip(slot);
+                return (
+                  <Link
+                    key={`pk-long-${slot.slot_index}-${slot.symbol}`}
+                    to={`/markets/${encodeURIComponent(slot.symbol)}`}
+                    className="pk-sb-cell is-long"
+                    title={tip || undefined}
+                  >
+                    <div className="pk-sb-cell-top">
+                      <span className="dn-slot-num">#{slot.slot_index}</span>
+                      <span className="dn-pick-dir is-long">多</span>
+                      <span className="pk-sb-sym">{coin(slot.symbol)}</span>
+                      <span className={`pk-sb-ret ${retTone(slot.ret_since_entry)}`}>
+                        {signedPercent(slot.ret_since_entry)}
+                      </span>
+                    </div>
+                    <div className="pk-sb-cell-tags">
+                      {slot.rule_tags.map(tag => (
+                        <span key={tag} className="dn-pick-tag">{tag}</span>
+                      ))}
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pk-sb-group is-short-group" aria-label="做空进场槽位">
+            <div className="pk-sb-row-head">
+              <span className="pk-sb-title dn-down">
+                做空进场 · 最多 {maxShort} 个 · 仅 T4 · 观察中/样本不足
+              </span>
+              <span className="dn-panel-sub">{shortFilled}/{maxShort}</span>
+            </div>
+            <div className="pk-sb-grid is-short-grid">
+              {shortPadded.map((slot, idx) => {
+                const num = idx + 1;
+                if (!slot) {
+                  return (
+                    <div key={`pk-short-empty-${num}`} className="pk-sb-cell is-empty is-short-empty">
+                      <span className="dn-slot-num">S#{num}</span>
+                      <span>空槽</span>
+                    </div>
+                  );
+                }
+                const tip = slotTooltip(slot);
+                return (
+                  <Link
+                    key={`pk-short-${slot.slot_index}-${slot.symbol}`}
+                    to={`/markets/${encodeURIComponent(slot.symbol)}`}
+                    className="pk-sb-cell is-short"
+                    title={tip || undefined}
+                  >
+                    <div className="pk-sb-cell-top">
+                      <span className="dn-slot-num">S#{slot.slot_index}</span>
+                      <span className="dn-pick-dir is-short">空</span>
+                      <span className="pk-sb-sym">{coin(slot.symbol)}</span>
+                      <span className={`pk-sb-ret ${retTone(slot.ret_since_entry)}`}>
+                        {signedPercent(slot.ret_since_entry)}
+                      </span>
+                    </div>
+                    <div className="pk-sb-cell-tags">
+                      {slot.rule_tags.map(tag => (
+                        <span key={tag} className="dn-pick-tag is-short-tag">{tag}</span>
+                      ))}
+                      {slot.badge && (
+                        <span className="dn-slot-badge">{slot.badge}</span>
+                      )}
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -523,6 +653,7 @@ export default function Picks() {
   const isHypothesis = isHypothesisTrack(track);
   const isPhone = useSyncExternalStore(subscribePhone, getPhone, () => false);
   const { data, isPending, isError } = usePicksHistory(days, track);
+  const slotsQuery = usePickSlots();
   const slotJournalQuery = useSlotJournalSummary();
   const paperShortQuery = usePaperShortSummary();
 
@@ -633,6 +764,11 @@ export default function Picks() {
           />
           <SummaryCard title="做空" accentClass="dn-down" summary={summaryShort} />
         </section>
+
+        <LiveSlotBoardCard
+          data={slotsQuery.data}
+          isError={slotsQuery.isError}
+        />
 
         <SlotJournalCard
           data={slotJournalQuery.data}

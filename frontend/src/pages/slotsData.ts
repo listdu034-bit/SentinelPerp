@@ -83,6 +83,12 @@ function formatVolUsd(value: number): string {
 
 export function slotTooltip(slot: PickSlotItem): string {
   const parts: string[] = [];
+  if (slot.ref_high != null && Number.isFinite(slot.ref_high) && slot.ref_high > 0) {
+    parts.push(`参考高点 ${slot.ref_high}`);
+  }
+  if (slot.stop_price != null && Number.isFinite(slot.stop_price) && slot.stop_price > 0) {
+    parts.push(`止损 ${slot.stop_price}`);
+  }
   if (slot.rise_pct != null && Number.isFinite(slot.rise_pct)) {
     const r = slot.rise_pct;
     const sign = r > 0 ? '+' : r < 0 ? '−' : '';

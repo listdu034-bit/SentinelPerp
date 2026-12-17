@@ -369,6 +369,76 @@ beforeEach(() => {
     })),
   });
   mock = new MockAdapter(authHttp);
+  mock.onGet('/api/picks/slots').reply(200, {
+    generated_at: '2026-12-17T08:00:00Z',
+    updated_at: '2026-12-17T07:59:30Z',
+    max_slots: 8,
+    slots: [
+      {
+        slot_index: 1,
+        symbol: 'SLOTL-USDT-SWAP',
+        direction: 'long',
+        rule_tier: 1,
+        rule_sources: ['s1_slow'],
+        rule_tags: ['S1 慢逼空'],
+        strength: 1.2,
+        badge: '观察中 · 样本不足',
+        sample_n: 8,
+        entered_at: '2026-12-17T07:30:00Z',
+        price_at_enter: 0.54,
+        current_price: 0.56,
+        ret_since_entry: 0.037,
+        jev_chosen: false,
+        jev_prob: null,
+        jev_tp_prob: null,
+      },
+    ],
+    max_short_slots: 4,
+    short_slots: [
+      {
+        slot_index: 1,
+        symbol: 'SLOTS-USDT-SWAP',
+        direction: 'short',
+        rule_tier: 1,
+        rule_sources: ['t4_long_crowd'],
+        rule_tags: ['T4 多头拥挤回落'],
+        strength: 0.06,
+        badge: '观察中 · 样本不足',
+        sample_n: 0,
+        entered_at: '2026-12-17T07:40:00Z',
+        price_at_enter: 0.44,
+        current_price: 0.42,
+        ret_since_entry: 0.0455,
+        ref_high: 0.47,
+        stop_price: 0.47,
+        jev_chosen: false,
+        jev_prob: null,
+        jev_tp_prob: null,
+      },
+    ],
+    jev: {
+      configured: false,
+      status: 'no_key',
+      decided_at: null,
+      model_id: null,
+      picks: [],
+      scoreboard: {
+        n: 0,
+        tp10: 0,
+        hit_rate: null,
+        avg_ret_24h: null,
+        gate_hit_rate: 0.38,
+        gate_min_n: 30,
+        gate_passed: false,
+        random_n: 0,
+        random_hit_rate: null,
+        random_avg_ret_24h: null,
+        rule_top2_n: 0,
+        rule_top2_hit_rate: null,
+        rule_top2_avg_ret_24h: null,
+      },
+    },
+  });
   mock.onGet('/api/picks/paper-short').reply(200, paperShortFixture);
   mock.onGet('/api/picks/slot-journal').reply(200, slotJournalFixture);
   mock.onGet('/api/picks/history').reply(config => {
@@ -611,4 +681,14 @@ it('renders 做多槽位日志 card with X2 metrics, baseline label, sample badg
   expect(within(legacy).getByText('+3.1%')).toBeTruthy();
   expect(within(legacy).getByText('tp10 7')).toBeTruthy();
   expect(within(legacy).getByText('sl5 4')).toBeTruthy();
+});
+
+it('renders live slot board with separate red T4 short row alongside long slots', async () => {
+  renderPicks();
+  const board = screen.getByRole('region', { name: '实时进场槽位' });
+  expect(await within(board).findByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足')).toBeTruthy();
+  expect(within(board).getByText('多 1/8 · 空 1/4 · 仅记录不下单')).toBeTruthy();
+  expect(within(board).getByText('S1 慢逼空')).toBeTruthy();
+  expect(within(board).getByText('T4 多头拥挤回落')).toBeTruthy();
+  expect(within(board).getByRole('link', { name: /SLOTS/ }).getAttribute('href')).toBe('/markets/SLOTS-USDT-SWAP');
 });

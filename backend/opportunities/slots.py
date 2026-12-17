@@ -19,7 +19,11 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator
 
-from backend.opportunities.cycle_watch import sum_short_funding
+from backend.opportunities.cycle_watch import (
+    compute_paper_short_alt_baseline,
+    score_paper_short_e1a,
+    sum_short_funding,
+)
 from backend.opportunities.exit_signals import (
     ENTRY_BAN_WINDOW,
     FORCE_CUSTOM_PLAN_SQL,
@@ -37,6 +41,7 @@ from backend.opportunities.picks import (
     H24,
     H48,
     MINUTE,
+    SHORT_MIN_FUNDING_RATE,
     Direction,
     _compute_alt_baselines_db,
     compute_outcomes,
@@ -49,15 +54,20 @@ from backend.opportunities.picks import (
 log = logging.getLogger(__name__)
 
 LOCK = 420227
-PICK_SLOTS_REDIS_KEY = "opportunities:pick_slots:v2"
+PICK_SLOTS_REDIS_KEY = "opportunities:pick_slots:v3"
 PICK_SLOTS_REDIS_TTL = 180
 
 MAX_SLOTS = 8
+MAX_SHORT_SLOTS = 4
 ENTER_CONSECUTIVE_MINUTES = 2
 MIN_VOL_24H_USD = 1_000_000.0
 R1_MAX_AGE = timedelta(minutes=20)
 S4_MAX_RISE = 0.50
 S4_MAX_RETAIL_LS = 1.2
+SHORT_T4_FRESHNESS = timedelta(hours=4)
+SHORT_MAX_STOP_PCT = 0.20
+SHORT_HOLD = H48
+SHORT_USED_LOOKBACK = timedelta(days=30)
 SAMPLE_BADGE_MIN_N = 30
 SAMPLE_BADGE_TEXT = "观察中 · 样本不足"
 MAX_FILL_PER_TICK = 5
@@ -73,9 +83,11 @@ X2_REVIEW_DATE = "2027-01-25"
 X2_SAMPLE_MIN_N = 30
 X2_SAMPLE_BADGE = "样本不足"
 X2_BASELINE_LABEL = "同小时山寨基准（−10%止损/48h，无见顶离场）"
+SHORT_E1A_BASELINE_LABEL = "同小时山寨做空基准（+20%止损/48h）"
 
 S1_RULE_TAG = "S1 慢逼空"
 S4_RULE_TAG = "S4 加仓拉升·未拥挤"
+T4_SHORT_RULE_TAG = "T4 多头拥挤回落"
 
 SCAN_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 FILL_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
@@ -84,12 +96,13 @@ FILL_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
 # "banned" (hard ban / exit signal) or "ineligible" (cleared / lost condition).
 ExitReason = Literal["rank_drop", "banned", "ineligible"]
 
-# Transparent LONG-entry tiers (lower = higher priority; documented in docs/RULES.md):
-# Tier 1: S1 slow squeeze (active rise event or squeeze pump)
-# Tier 2: S4 build-up (early: rise_so_far < 50%, uncrowded: live retail LS < 1.2)
+# Transparent entry tiers (lower = higher priority; documented in docs/RULES.md):
+# Long pool (1..8): Tier 1 = S1 slow squeeze; Tier 2 = early & uncrowded S4 build-up.
+# Short pool (1..4): Tier 1 = fresh T4 long-crowd pullback (separate pool, paper only).
 RULE_TIER = {
     "s1_slow": 1,
     "s4_build": 2,
+    "t4_long_crowd": 1,
 }
 
 ACTIVE_RISE_TYPES_SQL = """
@@ -108,6 +121,33 @@ SELECT s.symbol, s.cycle_id, s.kind, s.squeeze_type,
 FROM cycle_watch_squeeze s
 LEFT JOIN library_cycles lc ON lc.id = s.cycle_id
 WHERE s.off_at IS NULL AND s.kind = 'pump' AND s.squeeze_type = 's1_slow'
+"""
+
+ACTIVE_PUMP_SQUEEZE_SYMS_SQL = """
+SELECT DISTINCT symbol
+FROM cycle_watch_squeeze
+WHERE off_at IS NULL AND kind = 'pump'
+"""
+
+ACTIVE_SHORT_T4_SQL = """
+SELECT cte.id AS event_id, cte.symbol, cte.cycle_id, cte.kind, cte.type,
+       cte.first_at, cte.price_at, cte.ref_high, cte.ref_high_at,
+       cte.short_exit_reason, cte.metrics, lc.start_price
+FROM cycle_type_events cte
+LEFT JOIN library_cycles lc ON lc.id = cte.cycle_id
+WHERE cte.cleared_at IS NULL
+  AND cte.kind = 'top'
+  AND cte.type = 't4_long_crowd'
+  AND coalesce(cte.short_exit_reason, '') <> 'pre_deploy'
+"""
+
+USED_SHORT_T4_EVENTS_SQL = """
+SELECT snapshot->>'t4_event_id' AS t4_event_id,
+       snapshot->>'cycle_id' AS cycle_id,
+       snapshot->>'ref_high_at' AS ref_high_at
+FROM pick_slot_events
+WHERE direction = 'short'
+  AND entered_at >= $1
 """
 
 ACTIVE_EXIT_TOP_TYPES_SQL = """
@@ -163,7 +203,13 @@ ORDER BY slot_index ASC, id ASC
 MATURED_SLOT_COUNT_SQL = """
 SELECT count(*)::bigint
 FROM pick_slot_events
-WHERE filled_at IS NOT NULL AND NOT censored
+WHERE direction = 'long' AND filled_at IS NOT NULL AND NOT censored
+"""
+
+MATURED_SHORT_SLOT_COUNT_SQL = """
+SELECT count(*)::bigint
+FROM pick_slot_events
+WHERE direction = 'short' AND filled_at IS NOT NULL AND NOT censored
 """
 
 INSERT_SLOT_EVENT_SQL = """
@@ -233,11 +279,12 @@ RECENT_UNFILLED_X2_SLOT_SYMS_SQL = """
 SELECT DISTINCT symbol
 FROM pick_slot_events
 WHERE x2_filled_at IS NULL
+  AND direction = 'long'
   AND entered_at >= $1
 """
 
 UNFILLED_SLOT_X2_SQL = """
-SELECT id, symbol, direction, entry_bar_time, entry_price
+SELECT id, symbol, direction, entry_bar_time, entry_price, snapshot
 FROM pick_slot_events
 WHERE x2_filled_at IS NULL
   AND date_trunc('hour', entry_bar_time, 'UTC')
@@ -280,7 +327,7 @@ WHERE id = $1 AND x2_filled_at IS NULL
 """
 
 SLOT_JOURNAL_ROWS_SQL = """
-SELECT ret_24h, alt_ret_24h, first_touch, censored, filled_at,
+SELECT direction, ret_24h, alt_ret_24h, first_touch, censored, filled_at,
        x2_exit_reason, x2_exit_signal, x2_net, x2_alt_net, x2_filled_at
 FROM pick_slot_events
 """
@@ -364,6 +411,8 @@ class SlotItem(BaseModel):
     ls: float | None = None
     tp: float | None = None
     vol_24h_usd: float | None = None
+    ref_high: float | None = None
+    stop_price: float | None = None
     jev_chosen: bool = False
     jev_prob: float | None = None
     jev_tp_prob: float | None = None
@@ -390,6 +439,21 @@ class SlotX2Summary(BaseModel):
     baseline_label: str = X2_BASELINE_LABEL
 
 
+class SlotShortE1aSummary(BaseModel):
+    n: int = 0
+    win_rate: float | None = None
+    mean_net: float | None = None
+    mean_alt_net: float | None = None
+    mean_excess: float | None = None
+    sl_count: int = 0
+    time_count: int = 0
+    censored: int = 0
+    pending: int = 0
+    sample_insufficient: bool = True
+    badge: str | None = X2_SAMPLE_BADGE
+    baseline_label: str = SHORT_E1A_BASELINE_LABEL
+
+
 class SlotLegacy24hSummary(BaseModel):
     n: int = 0
     n_24h: int = 0
@@ -407,6 +471,7 @@ class SlotJournalSummary(BaseModel):
     review_date: str = X2_REVIEW_DATE
     min_n: int = X2_SAMPLE_MIN_N
     x2: SlotX2Summary = SlotX2Summary()
+    short_e1a: SlotShortE1aSummary = SlotShortE1aSummary()
     legacy_24h: SlotLegacy24hSummary = SlotLegacy24hSummary()
 
 
@@ -421,9 +486,8 @@ def _parse_json(raw, default):
     return raw
 
 
-def check_hard_bans(
+def check_long_hard_bans(
     symbol: str,
-    direction: Direction,
     *,
     minute: dict | None,
     vol_24h: float | None,
@@ -431,9 +495,7 @@ def check_hard_bans(
     active_exit_signal: str | None = None,
     now: datetime,
 ) -> str | None:
-    """Return the ban reason if (symbol, direction) violates any hard entry ban."""
-    if direction != "long":
-        return "long_only"
+    """Return the ban reason if a LONG entry violates any hard ban."""
     if symbol in EXCLUDED_SYMBOLS:
         return "excluded_major"
     if minute is None:
@@ -461,6 +523,79 @@ def check_hard_bans(
     if active_exit_signal:
         return f"exit_{active_exit_signal}"
     return None
+
+
+def check_short_hard_bans(
+    symbol: str,
+    *,
+    minute: dict | None,
+    vol_24h: float | None,
+    warning_state: str | None,
+    has_pump_squeeze: bool = False,
+    now: datetime,
+) -> str | None:
+    """Return the ban reason if a SHORT entry violates any hard ban.
+
+    Does NOT re-check live retail LS (already gated at T4 trigger time).
+    """
+    if symbol in EXCLUDED_SYMBOLS:
+        return "excluded_major"
+    if minute is None:
+        return "stale_data"
+    stamp = minute.get("time")
+    price = finite(minute.get("price"))
+    if (
+        stamp is None
+        or stamp > now
+        or (now - stamp) > SLOT_MINUTE_FRESHNESS
+        or not positive(price)
+    ):
+        return "stale_data"
+    vol = finite(vol_24h)
+    if vol is None or vol < MIN_VOL_24H_USD:
+        return "low_volume"
+    if has_pump_squeeze:
+        return "squeeze_pump"
+    funding = finite(minute.get("funding"))
+    if funding is None or funding <= SHORT_MIN_FUNDING_RATE:
+        return "negative_funding"
+    ls = finite(minute.get("ls"))
+    if is_hint_avoid(
+        symbol, is_past_top=warning_state == "past_top", funding=funding, ls=ls
+    ):
+        return "hint_avoid"
+    return None
+
+
+def check_hard_bans(
+    symbol: str,
+    direction: Direction,
+    *,
+    minute: dict | None,
+    vol_24h: float | None,
+    warning_state: str | None,
+    active_exit_signal: str | None = None,
+    has_pump_squeeze: bool = False,
+    now: datetime,
+) -> str | None:
+    """Return the ban reason if (symbol, direction) violates any hard entry ban."""
+    if direction == "long":
+        return check_long_hard_bans(
+            symbol,
+            minute=minute,
+            vol_24h=vol_24h,
+            warning_state=warning_state,
+            active_exit_signal=active_exit_signal,
+            now=now,
+        )
+    return check_short_hard_bans(
+        symbol,
+        minute=minute,
+        vol_24h=vol_24h,
+        warning_state=warning_state,
+        has_pump_squeeze=has_pump_squeeze,
+        now=now,
+    )
 
 
 _MAX_DT = datetime.max.replace(tzinfo=timezone.utc)
@@ -733,6 +868,280 @@ def build_candidates(
     return ranked, banned
 
 
+def _short_event_keys(row: dict) -> tuple[str | None, tuple[str, str] | None]:
+    raw_id = row.get("event_id") if row.get("event_id") is not None else row.get("id")
+    eid = str(raw_id) if raw_id is not None else None
+    cid = row.get("cycle_id")
+    rha = _parse_dt(row.get("ref_high_at"))
+    pair = (str(cid), rha.isoformat()) if cid is not None and rha is not None else None
+    return eid, pair
+
+
+def _used_event_sets(
+    used_rows: list[dict] | tuple[dict, ...] = (),
+) -> tuple[set[str], set[tuple[str, str]]]:
+    used_ids: set[str] = set()
+    used_pairs: set[tuple[str, str]] = set()
+    for row in used_rows:
+        eid = row.get("t4_event_id")
+        if eid is not None and str(eid):
+            used_ids.add(str(eid))
+        cid = row.get("cycle_id")
+        rha = _parse_dt(row.get("ref_high_at"))
+        if cid is not None and rha is not None:
+            used_pairs.add((str(cid), rha.isoformat()))
+    return used_ids, used_pairs
+
+
+def build_short_candidates(
+    *,
+    t4_events: list[dict] | tuple[dict, ...],
+    used_t4_events: list[dict] | tuple[dict, ...] = (),
+    pump_squeeze_syms: set[str] | frozenset[str] = frozenset(),
+    minutes: dict[str, dict],
+    vol_24h_map: dict[str, float],
+    warnings: dict[str, str],
+    now: datetime,
+    ineligible_details: dict[str, str] | None = None,
+) -> tuple[list[SlotCandidate], dict[tuple[str, Direction], str]]:
+    """Evaluate SHORT-entry T4 long-crowd candidates for the separate 4-slot pool.
+
+    Gates: uncleared post-deploy t4_long_crowd, now - first_at <= 4h, each event
+    enters at most once, live price < ref_high, fresh minute, 24h vol >= $1M,
+    not BTC/ETH, no active squeeze pump, funding_rate > -0.0005, not hint_avoid.
+    Does NOT re-check live retail LS.
+    """
+    used_ids, used_pairs = _used_event_sets(used_t4_events)
+    banned: dict[tuple[str, Direction], str] = {}
+    bucket: dict[tuple[str, Direction], SlotCandidate] = {}
+
+    for row in t4_events:
+        if row.get("kind") != "top" or row.get("type") != "t4_long_crowd":
+            continue
+        if row.get("short_exit_reason") == "pre_deploy":
+            continue
+        sym = row["symbol"]
+        first_at = _parse_dt(row.get("first_at"))
+        if first_at is None or now < first_at or (now - first_at) > SHORT_T4_FRESHNESS:
+            if ineligible_details is not None:
+                ineligible_details[sym] = "t4_stale_4h"
+            continue
+
+        eid, pair = _short_event_keys(row)
+        if (eid is not None and eid in used_ids) or (
+            pair is not None and pair in used_pairs
+        ):
+            if ineligible_details is not None:
+                ineligible_details[sym] = "t4_already_entered"
+            continue
+
+        ban = check_short_hard_bans(
+            sym,
+            minute=minutes.get(sym),
+            vol_24h=vol_24h_map.get(sym),
+            warning_state=warnings.get(sym),
+            has_pump_squeeze=sym in pump_squeeze_syms,
+            now=now,
+        )
+        if ban is not None:
+            banned[(sym, "short")] = ban
+            continue
+
+        minute = minutes[sym]
+        price = float(minute["price"])
+        ref_high = finite(row.get("ref_high"))
+        if not positive(ref_high) or price >= float(ref_high):
+            if ineligible_details is not None:
+                ineligible_details[sym] = "price_ge_ref_high"
+            continue
+
+        assert ref_high is not None
+        stop_price = min(float(ref_high), price * (1.0 + SHORT_MAX_STOP_PCT))
+        drawdown_from_high = 1.0 - price / float(ref_high)
+        metrics = _parse_json(row.get("metrics"), {}) or {}
+        start_price = finite(row.get("start_price"))
+        rise_so_far = _compute_rise_so_far(price, start_price)
+        rise_pct = round(rise_so_far * 100.0, 2) if rise_so_far is not None else None
+        ref_high_at = _parse_dt(row.get("ref_high_at"))
+        funding = finite(minute.get("funding"))
+        snap = {
+            "price": price,
+            "vol_24h_usd": float(vol_24h_map[sym]),
+            "funding": funding,
+            "funding_bps": round(funding * 10000.0, 2) if funding is not None else None,
+            "ls": finite(minute.get("ls")),
+            "tp": finite(minute.get("tp")),
+            "oi": finite(minute.get("oi")),
+            "ref_high": float(ref_high),
+            "stop": stop_price,
+            "t4_event_id": eid,
+            "cycle_id": row.get("cycle_id"),
+            "ref_high_at": ref_high_at.isoformat() if ref_high_at is not None else None,
+            "first_at": first_at.isoformat(),
+            "start_price": start_price,
+            "rise_so_far": rise_so_far,
+            "rise_pct": rise_pct,
+            "t4_metrics": metrics,
+        }
+        cand = SlotCandidate(
+            symbol=sym,
+            direction="short",
+            rule_tier=RULE_TIER["t4_long_crowd"],
+            rule_sources=["t4_long_crowd"],
+            rule_tags=[T4_SHORT_RULE_TAG],
+            strength=round(max(0.0, drawdown_from_high), 4),
+            price=price,
+            vol_24h=float(vol_24h_map[sym]),
+            rise_so_far=rise_so_far,
+            first_at=first_at,
+            snapshot=snap,
+        )
+        key = (sym, "short")
+        prev = bucket.get(key)
+        if prev is None or (
+            cand.first_at is not None
+            and (prev.first_at is None or cand.first_at > prev.first_at)
+        ):
+            bucket[key] = cand
+
+    ranked = sorted(
+        bucket.values(),
+        key=lambda c: (
+            c.rule_tier,
+            -(c.first_at.timestamp() if c.first_at is not None else 0.0),
+            c.symbol,
+        ),
+    )
+    return ranked, banned
+
+
+def apply_short_hysteresis(
+    active_short_slots: list[ActiveSlot],
+    pending_streaks: dict[tuple[str, Direction], int],
+    ranked_short_candidates: list[SlotCandidate],
+    *,
+    minutes: dict[str, dict],
+    vol_24h_map: dict[str, float],
+    pump_squeeze_syms: set[str] | frozenset[str] = frozenset(),
+    now: datetime,
+) -> tuple[
+    list[ActiveSlot],
+    dict[tuple[str, Direction], int],
+    list[ActiveSlot],
+    list[tuple[ActiveSlot, ExitReason]],
+    bool,
+]:
+    """Manage the separate 4-slot SHORT pool (slot_index 1..4).
+
+    Evicts on active squeeze_pump (exit_reason='banned', exit_detail='squeeze_pump'),
+    price >= stop = min(ref_high, entry * 1.20) (exit_reason='ineligible',
+    exit_detail='new_high' or 'stop_20pct'), or 48h cap (exit_reason='ineligible',
+    exit_detail='time_48h'). Keeps held slots across the 4h entry window expiration.
+    """
+    short_only = [s for s in active_short_slots if s.direction == "short"]
+    kept: list[ActiveSlot] = []
+    exited: list[tuple[ActiveSlot, ExitReason]] = []
+
+    for slot in sorted(short_only, key=lambda s: s.slot_index):
+        if slot.symbol in pump_squeeze_syms:
+            slot.snapshot = {**slot.snapshot, "exit_detail": "squeeze_pump"}
+            exited.append((slot, "banned"))
+            continue
+
+        minute = minutes.get(slot.symbol)
+        live_price = finite(minute.get("price")) if minute is not None else None
+        ref_high = finite(slot.snapshot.get("ref_high"))
+        entry = finite(slot.price_at_enter)
+        stop = finite(slot.snapshot.get("stop"))
+        if stop is None and positive(ref_high) and positive(entry):
+            stop = min(float(ref_high), float(entry) * (1.0 + SHORT_MAX_STOP_PCT))
+
+        if positive(live_price) and positive(stop) and float(live_price) >= float(stop):
+            detail = (
+                "new_high"
+                if positive(ref_high) and float(live_price) >= float(ref_high)
+                else "stop_20pct"
+            )
+            slot.snapshot = {**slot.snapshot, "exit_detail": detail}
+            exited.append((slot, "ineligible"))
+            continue
+
+        if (now - slot.entered_at) >= SHORT_HOLD:
+            slot.snapshot = {**slot.snapshot, "exit_detail": "time_48h"}
+            exited.append((slot, "ineligible"))
+            continue
+
+        snap = dict(slot.snapshot)
+        if positive(live_price):
+            slot.current_price = float(live_price)
+            snap["price"] = float(live_price)
+        if minute is not None:
+            funding = finite(minute.get("funding"))
+            if funding is not None:
+                snap["funding"] = funding
+                snap["funding_bps"] = round(funding * 10000.0, 2)
+            ls_val = finite(minute.get("ls"))
+            if ls_val is not None:
+                snap["ls"] = ls_val
+            tp_val = finite(minute.get("tp"))
+            if tp_val is not None:
+                snap["tp"] = tp_val
+        vol = finite(vol_24h_map.get(slot.symbol))
+        if vol is not None:
+            snap["vol_24h_usd"] = vol
+        slot.snapshot = snap
+        kept.append(slot)
+
+    active_keys = {s.key for s in kept}
+    used_indices = {s.slot_index for s in kept}
+    free_indices = [i for i in range(1, MAX_SHORT_SLOTS + 1) if i not in used_indices]
+
+    top_keys = {c.key for c in ranked_short_candidates[:MAX_SHORT_SLOTS]}
+    next_streaks: dict[tuple[str, Direction], int] = {}
+    for key in top_keys:
+        if key in active_keys:
+            continue
+        next_streaks[key] = pending_streaks.get(key, 0) + 1
+
+    entered: list[ActiveSlot] = []
+    for cand in ranked_short_candidates[:MAX_SHORT_SLOTS]:
+        if not free_indices:
+            break
+        if cand.key in active_keys:
+            continue
+        if next_streaks.get(cand.key, 0) < ENTER_CONSECUTIVE_MINUTES:
+            continue
+        idx = free_indices.pop(0)
+        snap = dict(cand.snapshot)
+        ref_high = finite(snap.get("ref_high"))
+        if positive(ref_high):
+            snap["ref_high"] = float(ref_high)
+            snap["stop"] = min(float(ref_high), cand.price * (1.0 + SHORT_MAX_STOP_PCT))
+        new_slot = ActiveSlot(
+            event_id=None,
+            slot_index=idx,
+            symbol=cand.symbol,
+            direction="short",
+            entered_at=now,
+            enter_reason=",".join(cand.rule_sources),
+            rule_tier=cand.rule_tier,
+            rule_sources=list(cand.rule_sources),
+            rule_tags=list(cand.rule_tags),
+            strength=cand.strength,
+            price_at_enter=cand.price,
+            current_price=cand.price,
+            snapshot=snap,
+        )
+        kept.append(new_slot)
+        entered.append(new_slot)
+        active_keys.add(cand.key)
+        next_streaks.pop(cand.key, None)
+
+    kept.sort(key=lambda s: s.slot_index)
+    membership_changed = bool(entered or exited)
+    return kept, next_streaks, entered, exited, membership_changed
+
+
 def apply_hysteresis(
     active_slots: list[ActiveSlot],
     pending_streaks: dict[tuple[str, Direction], int],
@@ -760,10 +1169,10 @@ def apply_hysteresis(
 
     kept: list[ActiveSlot] = []
     exited: list[tuple[ActiveSlot, ExitReason]] = []
-    for slot in sorted(active_slots, key=lambda s: s.slot_index):
-        ban = check_hard_bans(
+    long_slots = [s for s in active_slots if s.direction == "long"]
+    for slot in sorted(long_slots, key=lambda s: s.slot_index):
+        ban = check_long_hard_bans(
             slot.symbol,
-            slot.direction,
             minute=minutes.get(slot.symbol),
             vol_24h=vol_24h_map.get(slot.symbol),
             warning_state=warnings.get(slot.symbol),
@@ -849,7 +1258,12 @@ def compute_ret_since_entry(
 def _extract_slot_metrics(snapshot: dict) -> dict[str, float | None]:
     s1 = snapshot.get("s1_metrics")
     s4 = snapshot.get("s4_metrics")
-    type_dict = s1 if isinstance(s1, dict) else (s4 if isinstance(s4, dict) else {})
+    t4 = snapshot.get("t4_metrics")
+    type_dict = (
+        s1
+        if isinstance(s1, dict)
+        else (s4 if isinstance(s4, dict) else (t4 if isinstance(t4, dict) else {}))
+    )
     rise_pct = finite(snapshot.get("rise_pct"))
     if rise_pct is None:
         rise_so_far = finite(snapshot.get("rise_so_far"))
@@ -868,6 +1282,8 @@ def _extract_slot_metrics(snapshot: dict) -> dict[str, float | None]:
     ls_val = finite(snapshot.get("ls"))
     tp_val = finite(snapshot.get("tp"))
     vol_val = finite(snapshot.get("vol_24h_usd"))
+    ref_high = finite(snapshot.get("ref_high"))
+    stop_val = finite(snapshot.get("stop"))
     return {
         "rise_pct": round(rise_pct, 2) if rise_pct is not None else None,
         "funding_bps": round(funding_bps, 2) if funding_bps is not None else None,
@@ -875,6 +1291,8 @@ def _extract_slot_metrics(snapshot: dict) -> dict[str, float | None]:
         "ls": round(ls_val, 3) if ls_val is not None else None,
         "tp": round(tp_val, 3) if tp_val is not None else None,
         "vol_24h_usd": round(vol_val, 2) if vol_val is not None else None,
+        "ref_high": ref_high,
+        "stop_price": stop_val,
     }
 
 
@@ -884,7 +1302,7 @@ def slot_to_item(
     sample_n: int,
     jev_pick_map: dict[tuple[str, Direction], dict] | None = None,
 ) -> SlotItem:
-    pick_info = (jev_pick_map or {}).get(slot.key)
+    pick_info = (jev_pick_map or {}).get(slot.key) if slot.direction == "long" else None
     metrics = _extract_slot_metrics(slot.snapshot)
     return SlotItem(
         slot_index=slot.slot_index,
@@ -908,6 +1326,8 @@ def slot_to_item(
         ls=metrics["ls"],
         tp=metrics["tp"],
         vol_24h_usd=metrics["vol_24h_usd"],
+        ref_high=metrics["ref_high"],
+        stop_price=metrics["stop_price"],
         jev_chosen=pick_info is not None,
         jev_prob=finite(pick_info.get("prob")) if pick_info else None,
         jev_tp_prob=finite(pick_info.get("tp_prob")) if pick_info else None,
@@ -1023,7 +1443,7 @@ async def run_slots_db_tick(
     *,
     state: dict | None = None,
 ) -> dict:
-    """Run one DB tick under the pick_slots lock: update 8 long slots & outcomes."""
+    """Run one DB tick under the pick_slots lock: update 8 long + 4 short slots."""
     await db.execute(SCAN_TIMEOUT_SQL)
     await db.execute(FORCE_CUSTOM_PLAN_SQL)
     mem = state if state is not None else {}
@@ -1033,8 +1453,16 @@ async def run_slots_db_tick(
 
     cycle_types = [dict(r) for r in await db.fetch(ACTIVE_RISE_TYPES_SQL)]
     active_squeezes = [dict(r) for r in await db.fetch(ACTIVE_S1_SQUEEZE_SQL)]
+    pump_squeeze_syms = {
+        r["symbol"] for r in await db.fetch(ACTIVE_PUMP_SQUEEZE_SYMS_SQL)
+    }
+    t4_events = [dict(r) for r in await db.fetch(ACTIVE_SHORT_T4_SQL)]
+    used_t4_events = [
+        dict(r)
+        for r in await db.fetch(USED_SHORT_T4_EVENTS_SQL, now - SHORT_USED_LOOKBACK)
+    ]
 
-    # Active exit signals ban new entries & immediately evict existing slots.
+    # Active exit signals ban new LONG entries & immediately evict existing LONG slots.
     active_exits: dict[str, str] = {}
     for row in await db.fetch(ACTIVE_EXIT_TOP_TYPES_SQL, now - ENTRY_BAN_WINDOW):
         sig = "t3_broke" if row["type"] == "t3_platform" else row["type"]
@@ -1072,9 +1500,11 @@ async def run_slots_db_tick(
         )
         for r in active_rows
     ]
+    current_long = [s for s in current_slots if s.direction == "long"]
+    current_short = [s for s in current_slots if s.direction == "short"]
 
     ineligible_details: dict[str, str] = {}
-    ranked, _banned = build_candidates(
+    ranked_long, _banned_long = build_candidates(
         cycle_types=cycle_types,
         active_squeezes=active_squeezes,
         minutes=minutes,
@@ -1084,11 +1514,16 @@ async def run_slots_db_tick(
         now=now,
         ineligible_details=ineligible_details,
     )
-
-    next_slots, next_streaks, entered, exited, membership_changed = apply_hysteresis(
-        current_slots,
+    (
+        next_long_slots,
+        next_long_streaks,
+        entered_long,
+        exited_long,
+        long_changed,
+    ) = apply_hysteresis(
+        current_long,
         pending_streaks,
-        ranked,
+        ranked_long,
         minutes=minutes,
         vol_24h_map=vol_24h_map,
         warnings=warnings,
@@ -1096,13 +1531,44 @@ async def run_slots_db_tick(
         ineligible_details=ineligible_details,
         now=now,
     )
-    mem["pending_streaks"] = next_streaks
 
-    for slot, reason in exited:
+    ranked_short, _banned_short = build_short_candidates(
+        t4_events=t4_events,
+        used_t4_events=used_t4_events,
+        pump_squeeze_syms=pump_squeeze_syms,
+        minutes=minutes,
+        vol_24h_map=vol_24h_map,
+        warnings=warnings,
+        now=now,
+    )
+    (
+        next_short_slots,
+        next_short_streaks,
+        entered_short,
+        exited_short,
+        short_changed,
+    ) = apply_short_hysteresis(
+        current_short,
+        pending_streaks,
+        ranked_short,
+        minutes=minutes,
+        vol_24h_map=vol_24h_map,
+        pump_squeeze_syms=pump_squeeze_syms,
+        now=now,
+    )
+
+    mem["pending_streaks"] = {**next_long_streaks, **next_short_streaks}
+
+    exited_all = [*exited_long, *exited_short]
+    entered_all = [*entered_long, *entered_short]
+    kept_all = [*next_long_slots, *next_short_slots]
+
+    for slot, reason in exited_all:
         detail = slot.snapshot.get("exit_detail") or reason
         log.info(
-            "pick_slot_exit symbol=%s slot=%d reason=%s detail=%s",
+            "pick_slot_exit symbol=%s dir=%s slot=%d reason=%s detail=%s",
             slot.symbol,
+            slot.direction,
             slot.slot_index,
             reason,
             detail,
@@ -1117,7 +1583,7 @@ async def run_slots_db_tick(
             )
 
     entry_bar_time = floor_minute(now) + MINUTE
-    for slot in entered:
+    for slot in entered_all:
         event_id = await db.fetchval(
             INSERT_SLOT_EVENT_SQL,
             slot.symbol,
@@ -1135,8 +1601,8 @@ async def run_slots_db_tick(
         )
         slot.event_id = int(event_id)
 
-    entered_ids = {s.event_id for s in entered}
-    for slot in next_slots:
+    entered_ids = {s.event_id for s in entered_all}
+    for slot in kept_all:
         if slot.event_id is not None and slot.event_id not in entered_ids:
             await db.execute(
                 UPDATE_SLOT_LIVE_SQL,
@@ -1151,16 +1617,22 @@ async def run_slots_db_tick(
     filled_slots = await fill_slot_outcomes(db, now)
     filled_x2 = await fill_slot_x2_outcomes(db, now)
     sample_n = int(await db.fetchval(MATURED_SLOT_COUNT_SQL) or 0)
+    short_sample_n = int(await db.fetchval(MATURED_SHORT_SLOT_COUNT_SQL) or 0)
 
     return {
         "updated_at": now,
-        "slots": next_slots,
-        "entered": len(entered),
-        "exited": len(exited),
-        "membership_changed": membership_changed,
+        "slots": next_long_slots,
+        "short_slots": next_short_slots,
+        "entered": len(entered_long),
+        "exited": len(exited_long),
+        "short_entered": len(entered_short),
+        "short_exited": len(exited_short),
+        "membership_changed": long_changed,
+        "short_membership_changed": short_changed,
         "filled_slots": filled_slots,
         "filled_x2": filled_x2,
         "sample_n": sample_n,
+        "short_sample_n": short_sample_n,
     }
 
 
@@ -1338,10 +1810,26 @@ def compute_long_x2_alt_baseline(
     return sum(nets) / len(nets) if nets else None
 
 
+def _map_e1a_exit_reason(reason: str | None) -> tuple[str, str | None]:
+    """Map cycle_watch E1a reason onto pick_slot_events.x2_exit_reason CHECK values."""
+    if reason == "stop":
+        return "sl", "e1a_stop"
+    if reason == "time":
+        return "time", None
+    if reason == "skipped_entry_ge_high":
+        return "censored", "skipped_entry_ge_high"
+    return "censored", None
+
+
 async def fill_slot_x2_outcomes(
     db, now: datetime, limit: int = X2_MAX_FILL_PER_TICK
 ) -> int:
-    """Fill X2 trade-style outcomes on due pick_slot_events (LIMIT 2 per tick)."""
+    """Fill trade-style outcomes on due pick_slot_events (LIMIT 2 per tick).
+
+    Long slots use X2 (SL -10% + live exit signal + 48h + long alt baseline);
+    short slots reuse cycle_watch E1a (stop=min(ref_high, entry*1.20) + 48h +
+    short funding + +20% SL / 48h alt short baseline).
+    """
     await db.execute(FILL_TIMEOUT_SQL)
     await db.execute(FORCE_CUSTOM_PLAN_SQL)
     pending = await db.fetch(UNFILLED_SLOT_X2_SQL, now, limit)
@@ -1357,10 +1845,24 @@ async def fill_slot_x2_outcomes(
             entry_map[(er["symbol"], er["time"])] = float(er["price_close"])
 
     excluded = list(EXCLUDED_SYMBOLS)
-    alt_cache: dict[datetime, float | None] = {}
+    hourly_cache: dict[datetime, dict[str, list[dict]]] = {}
+    long_alt_cache: dict[datetime, float | None] = {}
+    short_alt_cache: dict[datetime, float | None] = {}
     filled = 0
 
+    async def _load_alt_hourly(start_hour: datetime) -> dict[str, list[dict]]:
+        if start_hour not in hourly_cache:
+            alt_rows = await db.fetch(
+                X2_ALT_HOURLY_SQL, start_hour, start_hour + 47 * HOUR, excluded
+            )
+            by_sym: dict[str, list[dict]] = defaultdict(list)
+            for item in alt_rows:
+                by_sym[item["symbol"]].append(dict(item))
+            hourly_cache[start_hour] = by_sym
+        return hourly_cache[start_hour]
+
     for row in pending:
+        direction: Direction = row["direction"]
         entry_bar = row["entry_bar_time"]
         entry_price = (
             float(row["entry_price"])
@@ -1391,46 +1893,66 @@ async def fill_slot_x2_outcomes(
                 X2_MINUTE_PATH_SQL, row["symbol"], entry_bar, entry_bar + X2_HOLD
             )
         ]
-        exit_events_map = await load_historical_exit_events(
-            db, [row["symbol"]], entry_bar, entry_bar + X2_HOLD
-        )
-        sim = simulate_long_x2(
-            entry_price,
-            entry_bar,
-            minute_rows,
-            exit_events_map.get(row["symbol"], []),
-        )
-
         start_hour = floor_hour(entry_bar) + HOUR
-        if start_hour not in alt_cache:
-            alt_rows = await db.fetch(
-                X2_ALT_HOURLY_SQL, start_hour, start_hour + 47 * HOUR, excluded
-            )
-            by_sym: dict[str, list[dict]] = defaultdict(list)
-            for item in alt_rows:
-                by_sym[item["symbol"]].append(dict(item))
-            alt_cache[start_hour] = compute_long_x2_alt_baseline(by_sym, start_hour)
-        alt_net = alt_cache[start_hour]
+        by_sym = await _load_alt_hourly(start_hour)
 
-        await db.execute(
-            UPDATE_SLOT_X2_SQL,
-            row["id"],
-            entry_price,
-            sim["exit_at"],
-            sim["reason"],
-            sim["exit_signal"],
-            sim["gross"],
-            sim["carry"],
-            sim["net"],
-            alt_net,
-            now,
-        )
+        if direction == "short":
+            snap = _parse_json(row.get("snapshot"), {}) or {}
+            ref_high = finite(snap.get("ref_high"))
+            e1a = score_paper_short_e1a(entry_price, ref_high, entry_bar, minute_rows)
+            exit_reason, exit_signal = _map_e1a_exit_reason(e1a["reason"])
+            if start_hour not in short_alt_cache:
+                short_alt_cache[start_hour] = compute_paper_short_alt_baseline(
+                    by_sym, start_hour
+                )
+            alt_net = short_alt_cache[start_hour]
+            await db.execute(
+                UPDATE_SLOT_X2_SQL,
+                row["id"],
+                entry_price,
+                e1a["exit_at"],
+                exit_reason,
+                exit_signal,
+                e1a["gross"],
+                e1a["carry"],
+                e1a["net"],
+                alt_net,
+                now,
+            )
+        else:
+            exit_events_map = await load_historical_exit_events(
+                db, [row["symbol"]], entry_bar, entry_bar + X2_HOLD
+            )
+            sim = simulate_long_x2(
+                entry_price,
+                entry_bar,
+                minute_rows,
+                exit_events_map.get(row["symbol"], []),
+            )
+            if start_hour not in long_alt_cache:
+                long_alt_cache[start_hour] = compute_long_x2_alt_baseline(
+                    by_sym, start_hour
+                )
+            alt_net = long_alt_cache[start_hour]
+            await db.execute(
+                UPDATE_SLOT_X2_SQL,
+                row["id"],
+                entry_price,
+                sim["exit_at"],
+                sim["reason"],
+                sim["exit_signal"],
+                sim["gross"],
+                sim["carry"],
+                sim["net"],
+                alt_net,
+                now,
+            )
         filled += 1
     return filled
 
 
 def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
-    """Summarize post-deploy X2 trade-style outcomes plus legacy 24h / TP10·SL5."""
+    """Summarize post-deploy outcomes split strictly by direction (never mix)."""
     x2_nets: list[float] = []
     x2_alts: list[float] = []
     x2_excesses: list[float] = []
@@ -1439,6 +1961,14 @@ def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
     time_count = 0
     x2_censored = 0
     x2_pending = 0
+
+    sh_nets: list[float] = []
+    sh_alts: list[float] = []
+    sh_excesses: list[float] = []
+    sh_sl_count = 0
+    sh_time_count = 0
+    sh_censored = 0
+    sh_pending = 0
 
     leg_total = 0
     leg_rets: list[float] = []
@@ -1450,6 +1980,29 @@ def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
     leg_censored = 0
 
     for row in rows:
+        direction = row.get("direction") or "long"
+        if direction == "short":
+            reason = row.get("x2_exit_reason")
+            if reason == "pre_deploy":
+                continue
+            if row.get("x2_filled_at") is None:
+                sh_pending += 1
+                continue
+            net_val = finite(row.get("x2_net"))
+            if reason == "censored" or net_val is None:
+                sh_censored += 1
+                continue
+            sh_nets.append(net_val)
+            if reason == "sl":
+                sh_sl_count += 1
+            elif reason == "time":
+                sh_time_count += 1
+            alt_val = finite(row.get("x2_alt_net"))
+            if alt_val is not None:
+                sh_alts.append(alt_val)
+                sh_excesses.append(net_val - alt_val)
+            continue
+
         leg_total += 1
         if row.get("censored"):
             leg_censored += 1
@@ -1494,6 +2047,8 @@ def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
 
     x2_n = len(x2_nets)
     x2_insufficient = x2_n < X2_SAMPLE_MIN_N
+    sh_n = len(sh_nets)
+    sh_insufficient = sh_n < X2_SAMPLE_MIN_N
     return SlotJournalSummary(
         review_date=X2_REVIEW_DATE,
         min_n=X2_SAMPLE_MIN_N,
@@ -1511,6 +2066,20 @@ def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
             sample_insufficient=x2_insufficient,
             badge=X2_SAMPLE_BADGE if x2_insufficient else None,
             baseline_label=X2_BASELINE_LABEL,
+        ),
+        short_e1a=SlotShortE1aSummary(
+            n=sh_n,
+            win_rate=sum(v > 0 for v in sh_nets) / sh_n if sh_n else None,
+            mean_net=sum(sh_nets) / sh_n if sh_n else None,
+            mean_alt_net=sum(sh_alts) / len(sh_alts) if sh_alts else None,
+            mean_excess=sum(sh_excesses) / len(sh_excesses) if sh_excesses else None,
+            sl_count=sh_sl_count,
+            time_count=sh_time_count,
+            censored=sh_censored,
+            pending=sh_pending,
+            sample_insufficient=sh_insufficient,
+            badge=X2_SAMPLE_BADGE if sh_insufficient else None,
+            baseline_label=SHORT_E1A_BASELINE_LABEL,
         ),
         legacy_24h=SlotLegacy24hSummary(
             n=leg_total,
@@ -1540,16 +2109,23 @@ async def publish_slots_redis(
     redis,
     slots: list[ActiveSlot],
     *,
+    short_slots: list[ActiveSlot] | tuple[ActiveSlot, ...] = (),
     updated_at: datetime,
     sample_n: int,
+    short_sample_n: int = 0,
 ) -> None:
     if redis is None:
         return
     payload = {
         "updated_at": updated_at.isoformat(),
         "sample_n": sample_n,
+        "short_sample_n": short_sample_n,
         "slots": [
             slot_to_item(s, sample_n=sample_n).model_dump(mode="json") for s in slots
+        ],
+        "short_slots": [
+            slot_to_item(s, sample_n=short_sample_n).model_dump(mode="json")
+            for s in short_slots
         ],
     }
     await redis.set(

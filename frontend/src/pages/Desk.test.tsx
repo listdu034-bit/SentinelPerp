@@ -268,6 +268,35 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         jev_tp_prob: null,
       },
     ],
+    max_short_slots: 4,
+    short_slots: [
+      {
+        slot_index: 1,
+        symbol: 'EDEN-USDT-SWAP',
+        direction: 'short',
+        rule_tier: 1,
+        rule_sources: ['t4_long_crowd'],
+        rule_tags: ['T4 多头拥挤回落'],
+        strength: 0.062,
+        badge: '观察中 · 样本不足',
+        sample_n: 0,
+        entered_at: new Date(now - 20 * 60_000).toISOString(),
+        price_at_enter: 0.85,
+        current_price: 0.82,
+        ret_since_entry: 0.0353,
+        rise_pct: 58.0,
+        funding_bps: 3.5,
+        oi_chg_pct: null,
+        ls: 1.38,
+        tp: 0.81,
+        vol_24h_usd: 8_400_000,
+        ref_high: 0.91,
+        stop_price: 0.91,
+        jev_chosen: false,
+        jev_prob: null,
+        jev_tp_prob: null,
+      },
+    ],
   };
 };
 
@@ -531,8 +560,16 @@ it('renders 8 fixed long-entry slots with Jev star, sample badge, empty rows, an
   await within(slotsPanel).findByText('S1 慢逼空');
   expect(within(slotsPanel).getByText('S4 加仓拉升·未拥挤')).toBeTruthy();
   expect(within(slotsPanel).getByText('★ 48%')).toBeTruthy();
-  expect(within(slotsPanel).getByText('观察中 · 样本不足')).toBeTruthy();
-  expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(6);
+  expect(within(slotsPanel).getAllByText('观察中 · 样本不足')).toHaveLength(2);
+  expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(9);
+  expect(
+    within(slotsPanel).getByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足'),
+  ).toBeTruthy();
+  expect(within(slotsPanel).getByText('1/4')).toBeTruthy();
+  expect(within(slotsPanel).getByText('T4 多头拥挤回落')).toBeTruthy();
+  const edenShortBtn = within(slotsPanel).getByRole('button', { name: /S#1.*EDEN/ });
+  expect(edenShortBtn.getAttribute('title')).toContain('参考高点 0.91');
+  expect(edenShortBtn.getAttribute('title')).toContain('止损 0.91');
   expect(
     within(slotsPanel).getByText(
       '仅特征库涨法类型（S1 慢逼空 / S4 加仓拉升·未拥挤）可进槽位；不足 8 个时留空',

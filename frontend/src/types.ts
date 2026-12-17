@@ -208,6 +208,8 @@ export interface PickSlotItem {
   ls?: number | null;
   tp?: number | null;
   vol_24h_usd?: number | null;
+  ref_high?: number | null;
+  stop_price?: number | null;
   jev_chosen: boolean;
   jev_prob: number | null;
   jev_tp_prob: number | null;
@@ -218,6 +220,8 @@ export interface PickSlotsResponse {
   updated_at: string | null;
   max_slots: number;
   slots: PickSlotItem[];
+  max_short_slots?: number;
+  short_slots?: PickSlotItem[];
   jev: {
     configured: boolean;
     status: string | null;
@@ -347,9 +351,25 @@ export interface SlotLegacy24hSummary {
   censored: number;
 }
 
+export interface SlotShortE1aSummary {
+  n: number;
+  win_rate: number | null;
+  mean_net: number | null;
+  mean_alt_net: number | null;
+  mean_excess: number | null;
+  sl_count: number;
+  time_count: number;
+  censored: number;
+  pending: number;
+  sample_insufficient: boolean;
+  badge: string | null;
+  baseline_label: string;
+}
+
 export interface SlotJournalSummaryResponse {
   review_date: string;
   min_n: number;
   x2: SlotX2Summary;
+  short_e1a?: SlotShortE1aSummary;
   legacy_24h: SlotLegacy24hSummary;
 }
