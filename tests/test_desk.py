@@ -395,7 +395,6 @@ def test_choose_default_symbol():
         retail_ls=1.4,
         basis_bps=-20.0,
     )
-    ranks = [{"symbol": "UP1-USDT-SWAP", "rank": 1}]
     stars = [desk.StarCoin(symbol="STAR-USDT-SWAP")]
     avoid_stars = [
         desk.StarCoin(symbol="AVOID1-USDT-SWAP", hint_avoid=True, funding=-0.0012),
@@ -407,7 +406,6 @@ def test_choose_default_symbol():
             pump_squeeze=[sq_a, sq_b],
             avoid_coins=avoid_stars,
             fall_squeeze=[sq_fall],
-            ranks=ranks,
             stars=avoid_stars + stars,
         )
         == "LIT-USDT-SWAP"
@@ -418,7 +416,6 @@ def test_choose_default_symbol():
             pump_squeeze=[sq_a, sq_b],
             avoid_coins=avoid_stars,
             fall_squeeze=[sq_fall],
-            ranks=ranks,
             stars=avoid_stars + stars,
         )
         == "SQB-USDT-SWAP"
@@ -429,7 +426,6 @@ def test_choose_default_symbol():
             pump_squeeze=[],
             avoid_coins=avoid_stars,
             fall_squeeze=[sq_fall],
-            ranks=ranks,
             stars=avoid_stars + stars,
         )
         == "AVOID2-USDT-SWAP"
@@ -439,29 +435,75 @@ def test_choose_default_symbol():
             lit=[],
             pump_squeeze=[],
             fall_squeeze=[sq_fall],
-            ranks=ranks,
             stars=stars,
         )
         == "FALL-USDT-SWAP"
     )
+    # Up model stopped: fallback goes straight from fall_squeeze to stars.
     assert (
         desk.choose_default_symbol(
-            lit=[], pump_squeeze=[], fall_squeeze=[], ranks=ranks, stars=stars
-        )
-        == "UP1-USDT-SWAP"
-    )
-    assert (
-        desk.choose_default_symbol(
-            lit=[], pump_squeeze=[], fall_squeeze=[], ranks=[], stars=stars
+            lit=[], pump_squeeze=[], fall_squeeze=[], stars=stars
         )
         == "STAR-USDT-SWAP"
     )
     assert (
-        desk.choose_default_symbol(
-            lit=[], pump_squeeze=[], fall_squeeze=[], ranks=[], stars=[]
-        )
+        desk.choose_default_symbol(lit=[], pump_squeeze=[], fall_squeeze=[], stars=[])
         is None
     )
+
+
+def test_desk_old_cache_with_rank_and_ranks_deserializes_and_no_read_latest_up():
+    # Advisor check 2: cached payloads from before the deploy with `rank` / `ranks`
+    # MUST deserialize cleanly without raising validation errors.
+    coin = desk.StarCoin.model_validate({"symbol": "OLD-USDT-SWAP", "rank": 3})
+    assert coin.symbol == "OLD-USDT-SWAP"
+    assert coin.rank == 3
+    coin_new = desk.StarCoin.model_validate({"symbol": "NEW-USDT-SWAP"})
+    assert coin_new.rank is None
+
+    old_slow_json = json.dumps(
+        {
+            "cached_at": NOW.isoformat(),
+            "hourly_ctx": {},
+            "open_cycles": {},
+            "top_watch": {
+                "signals": [],
+                "tally": {
+                    "n": 0,
+                    "settled": 0,
+                    "win": 0,
+                    "lose": 0,
+                    "neither": 0,
+                    "mean_short_return_24h": None,
+                },
+            },
+            "rockets": [],
+            "rocket_tally": {
+                "n": 0,
+                "scored": 0,
+                "mean_x1": None,
+                "mean_x2": None,
+                "mean_rand_x1": None,
+                "mean_rand_x2": None,
+                "win_share_x1": None,
+            },
+            "rocket_blocked_tally": {
+                "n": 0,
+                "scored": 0,
+                "mean_x1": None,
+                "mean_x2": None,
+                "mean_rand_x1": None,
+                "mean_rand_x2": None,
+                "win_share_x1": None,
+            },
+            "ranks": [{"symbol": "UP1-USDT-SWAP", "rank": 1}],
+            "phase_base": [],
+        }
+    )
+    parsed = desk.SlowSnapshot.model_validate_json(old_slow_json)
+    assert parsed.ranks[0].symbol == "UP1-USDT-SWAP"
+    assert parsed.ranks[0].rank == 1
+    assert not hasattr(desk, "read_latest_up")
 
 
 def test_build_feed_ordering_kinds_and_short_sign():

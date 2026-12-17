@@ -166,7 +166,7 @@ APScheduler 3.x 在 FastAPI lifespan 启动，UTC 每分钟第 10 秒计算两�
 合约目录和面值来自 M1 的 CCXT / OKX discovery，按 `INSTRUMENT_REFRESH_SECONDS` 缓存。
 每类调度任务最多一个实例，合并错过的触发；数据库事务咨询锁避免多个 API 进程同时扫描。
 建议一个 API worker；池应至少三个连接（两个调度锁连接，另一个处理工作）。
-`M2_SCHEDULER_ENABLED=false` 可关闭这两类调度任务，分析任务恢复仍会运行。
+`M2_SCHEDULER_ENABLED=false` 可关闭这两类调度任务，分析任务恢复仍会运行。`OPPORTUNITY_SCORE_ENABLED` 默认 `false`（2026-12-17 停用上涨模型，不调度 `opportunity_score`；设为 `true` 并重启 API 可回滚恢复调度）。
 
 分析请求先写数据库，再用 asyncio 处理。状态为 `pending → running → completed / failed`。
 队列有界，执行并发有界，超时、模型拒绝、解析失败、越界时间线都记为 failed。

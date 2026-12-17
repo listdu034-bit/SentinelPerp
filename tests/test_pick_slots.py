@@ -1081,7 +1081,7 @@ async def test_pick_slots_tick_never_holds_db_lock_during_jev_http(monkeypatch):
             lock_held["active"] = False
             events.append("lock_exit")
 
-    async def fake_run_slots(db, now, *, state=None, r1_eligible_payload=None):
+    async def fake_run_slots(db, now, *, state=None):
         return {
             "slots": [_slot(1, "AAA-USDT-SWAP", "long")],
             "updated_at": now,
@@ -1232,12 +1232,14 @@ def test_jev_key_store_isolation_and_routes_masking_no_store(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_r1_journal_and_redis_publish_untouched_but_ignored_by_slots():
+async def test_r1_long_stopped_and_slots_tick_drops_r1_payload():
+    import inspect
+
     up_hour = T0 - timedelta(hours=1)
     up_rows = [{"symbol": "AAA-USDT-SWAP", "rank": 1, "score": 0.91}]
     min_stats = {"AAA-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=2.0)}
 
-    # Audit continuity: coin_picks r1 selection & Redis eligibility publish still work.
+    # Up model stopped: select_r1_picks produces no longs and leaves eligible empty.
     eligible_longs: list[picks.CandidatePick] = []
     journal_picks = picks.select_r1_picks(
         now=T0,
@@ -1247,40 +1249,23 @@ async def test_r1_journal_and_redis_publish_untouched_but_ignored_by_slots():
         warnings={},
         squeeze_by_sym={},
         ref_highs={},
-        recent_picks={("AAA-USDT-SWAP", "long")},
+        recent_picks=set(),
         eligible_longs_out=eligible_longs,
     )
     assert journal_picks == []
-    assert [c.symbol for c in eligible_longs] == ["AAA-USDT-SWAP"]
+    assert eligible_longs == []
 
-    store: dict[str, tuple[str, int]] = {}
+    # Dead r1_eligible_payload plumbing removed from run_slots_db_tick.
+    sig = inspect.signature(slots.run_slots_db_tick)
+    assert "r1_eligible_payload" not in sig.parameters
+    assert not hasattr(slots, "read_r1_long_eligible_redis")
 
-    class FakeRedis:
-        async def set(self, key: str, value: str, *, ex: int = 0):
-            store[key] = (value, ex)
-
-        async def get(self, key: str):
-            entry = store.get(key)
-            return entry[0] if entry else None
-
-    redis = FakeRedis()
-    payload = picks.build_r1_long_eligible_payload(
-        run_id=7, run_at=T0, eligible=eligible_longs
-    )
-    await picks.publish_r1_long_eligible(redis, payload)
-    assert store[picks.R1_LONG_ELIGIBLE_REDIS_KEY][1] == 1500
-    loaded = await slots.read_r1_long_eligible_redis(redis)
-    assert loaded is not None
-
+    # Slots still ignore any r1_picks list passed to build_candidates.
     t_fresh = T0 + timedelta(minutes=5)
-    r1_fresh = slots.extract_fresh_r1_longs(loaded, t_fresh)
-    assert r1_fresh is not None and [r["symbol"] for r in r1_fresh] == ["AAA-USDT-SWAP"]
-
-    # Slots MUST ignore r1_picks even when fresh.
     m_fresh = {"AAA-USDT-SWAP": _minute(t_fresh - timedelta(seconds=30), price=2.0)}
     vols = {"AAA-USDT-SWAP": 5_000_000.0}
     ranked, _ = slots.build_candidates(
-        r1_picks=r1_fresh,
+        r1_picks=[{"symbol": "AAA-USDT-SWAP", "direction": "long", "rank": 1}],
         cycle_types=[],
         active_squeezes=[],
         minutes=m_fresh,
@@ -1289,13 +1274,6 @@ async def test_r1_journal_and_redis_publish_untouched_but_ignored_by_slots():
         now=t_fresh,
     )
     assert ranked == []
-
-    # Boundary on helper kept intact for compatibility.
-    assert len(slots.extract_fresh_r1_longs(loaded, T0 + timedelta(minutes=20))) == 1
-    assert (
-        slots.extract_fresh_r1_longs(loaded, T0 + timedelta(minutes=20, seconds=1))
-        == []
-    )
 
 
 @pytest.mark.asyncio
@@ -1447,17 +1425,8 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
                 ]
             return []
 
-    r1_payload = {
-        "run_id": 9,
-        "run_at": (now - timedelta(minutes=2)).isoformat(),
-        "candidates": [
-            {"symbol": "LEGACY-USDT-SWAP", "direction": "long", "rank": 1, "score": 0.9}
-        ],
-    }
     with caplog.at_level("INFO", logger=slots.log.name):
-        res = await slots.run_slots_db_tick(
-            FakeDB(), now, state={}, r1_eligible_payload=r1_payload
-        )
+        res = await slots.run_slots_db_tick(FakeDB(), now, state={})
 
     # EDGE uses previous valid minute (now - 2m) and stays in slot #1 (not stale!).
     assert [s.symbol for s in res["slots"]] == ["EDGE-USDT-SWAP"]
@@ -1496,7 +1465,7 @@ async def test_force_custom_plan_executed_in_slots_chooser_and_exit_signals():
             return []
 
     db_slots = RecordingDB()
-    await slots.run_slots_db_tick(db_slots, T0, state={}, r1_eligible_payload=None)
+    await slots.run_slots_db_tick(db_slots, T0, state={})
     assert expected_set in db_slots.executed
 
     db_chooser = RecordingDB()
@@ -1791,7 +1760,7 @@ async def test_runtime_pick_slots_tick_unions_unfilled_slots_into_obs_syms(monke
     async def fake_job(name, fn, *, with_connection=False):
         await fn(FakeDB())
 
-    async def fake_run_slots(db, now, *, state=None, r1_eligible_payload=None):
+    async def fake_run_slots(db, now, *, state=None):
         return {
             "slots": [],
             "updated_at": now,

@@ -1065,6 +1065,7 @@ try {
         await page.goto(origin + '/picks', { waitUntil: 'domcontentloaded' });
         const picksPage = page.locator('.picks-page.desk-neon');
         await picksPage.getByRole('heading', { name: '选币记录', level: 1, exact: true }).waitFor();
+        await picksPage.getByText('上涨模型已停用 · 2026-12-17', { exact: true }).waitFor();
         await picksPage.getByText('收益为毛收益（不含手续费和资金费）；入场价 = 选出后下一分钟的最终收盘价。', { exact: true }).waitFor();
         await picksPage.getByText('数据不足', { exact: true }).first().waitFor();
         const slotJournal = picksPage.getByRole('region', { name: '做多槽位日志', exact: true });

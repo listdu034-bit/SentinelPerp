@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     depth_change_min_base_usd: float = Field(1000, gt=0, allow_inf_nan=False)
     library_context_symbols: str = "BTC-USDT-SWAP,ETH-USDT-SWAP"
     legacy_library_enabled: bool = False
+    opportunity_score_enabled: bool = False
     mover_cases_enabled: bool = True
     mover_cases_per_run: int = Field(1, ge=1, le=20)
     feature_concurrency: int = Field(4, ge=1, le=32)

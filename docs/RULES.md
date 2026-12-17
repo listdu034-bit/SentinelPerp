@@ -34,7 +34,6 @@
 | --- | --- | --- | --- | --- |
 | 前瞻纸面做空 `T4+E1a` (主) / `T2+E1a,E1b` (对照) | `backend/opportunities/cycle_watch.py` | 基于部署后新增 `cycle_type_events`（历史行标 `pre_deploy` 排除）：复用 `entry_bar_time = floor_minute(first_at) + 1m` 最终收盘价（若 `entry >= ref_high` 跳过记 `skipped_entry_ge_high`）；**E1a** 在 1m 最终行上按 `stop = min(ref_high, entry × 1.20)`（触及分钟高点按止损价成交）或 `48h` 最终收盘平仓，无 TP，扣 `0.30%` 费用并按 `00/08/16 UTC` 计 `sum_short_funding` 资金费（做空收正费率），覆盖率 `< 95%` 删失；同期山寨对照取 `feature_hourly` `+20% SL / 48h`；`T2` 另在小时栏位记录 **E1b** 逼空反抽离场对照列；满 `floor_hour(entry_bar_time) + 49h 15m` 结算（`LIMIT 2`/tick），复查 **2027-01-25**（`n < 30` 标 `样本不足`），仅展示于 `/picks`「纸面做空观察」卡片，绝不进 8 做多槽位也不下单 | forward paper | decisions/27 |
 | 火箭回落 `rocket_fade` | `backend/opportunities/cycle_watch.py` | 仅基于已发布小时（`hour <= latest_pub`）：主锚点停顿 3h、`running_high >= 1.3 × base30`、`hours_up <= 3h` 或 `rise >= 50%`；资金费 `< -5 bps` 记 `blocked = true`；跟踪 72h/20%SL 与 48h 做空收益及随机对照 | paper short | decisions/06, 07, 25 |
-| 选币做多日志 `r1` (long) / `up-v1` | `backend/opportunities/picks.py` | 活跃 `up` 模型（页面更名为「大波动关注（非做多方向）」）前 10 且无红灯/`past_top`/别碰（排除 BTC/ETH）；保留 `coin_picks` 记录与 Redis 发布以延续审计日志，**不再**进入 8 做多槽位 | journal only | decisions/16, 22, 25, 28 |
 | 选币做空日志 `r1` (short) | `backend/opportunities/picks.py` | `past_top` + 周期或 7d 内高点 + 资金费 `> -5 bps` + 无活跃逼空 + 非别碰；仅记录在 `/picks` 归档，不进 8 做多槽位 | paper short | decisions/16, 22, 25 |
 | S2 火箭拉升 `s2_rocket` | `backend/opportunities/cycle_watch.py` | 开放上涨周期近高点，`hours_up <= 6h` + `rise >= +30%` + `short_liq > long_liq` + 币本位 `oi_chg < +15%` + 挤压确认 + 有限资金费；仅标注分型（空头侧由 `rocket_fade` 纸面跟踪），绝不进槽位 | live label | decisions/21, 22, 24, 28, 32 |
 | S3 负费率·散户偏多 `s3_retail_long` | `backend/opportunities/cycle_watch.py` | 开放上涨周期近高点，`funding_sq` + `ls_min >= 1.0` 且非 `s2_rocket`；仅作 `s1-slow` 纸面对照组，绝不进槽位 | control / journal | decisions/21, 22, 25, 28, 32 |
@@ -47,6 +46,7 @@
 
 | 规则名 | 模块 | 停用说明 | 状态 | 决策文档 |
 | --- | --- | --- | --- | --- |
+| 选币做多日志 `r1` (long) / `up-v1` | `backend/opportunities/picks.py`、`backend/features/runtime.py` | 上涨模型于 2026-12-17 停用：`OPPORTUNITY_SCORE_ENABLED` 默认 `false`（不调度 `opportunity_score`），`r1` 停止生成做多新行且不再发布 `opportunities:r1_long_eligible:v1`；保留表/存量历史并继续回填至 48h，环境变量设 `true` 重启 API 可回滚调度 | stopped | decisions/16, 28, 36 |
 | 假设轨道 `h1-funding` | `backend/opportunities/picks.py` | 原单指标负资金费规则，2026-12-16 停用 | stopped | decisions/18, 20 |
 | 假设轨道 `h2-squeeze` | `backend/opportunities/picks.py` | 原混杂 S1/S3 的 pump 逼空轨道，2026-12-16 停用并入 `s1-slow` / `s3-retail-long` | stopped | decisions/18, 22 |
 | 假设轨道 `h3-bico` | `backend/opportunities/picks.py` | 原 BICO 子集（缺 OI 与爆仓项），2026-12-16 停用并入 `s1-slow` | stopped | decisions/18, 22 |

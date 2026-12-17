@@ -15,7 +15,7 @@
 - **数据新鲜度**：最新分钟特征超过 5 分钟未更新则跳过该合约。
 
 ### 候选与排序
-- **做多（`long`）**：取 `opportunity_predictions` 中最新活跃 `up` 模型排名前 10（`rank <= 10`），要求该小时收盘时间满足 `hour + 1h <= now` 且 `hour + 1h >= now - 2h`（防前视与过期），通过硬性禁用；按上涨概率 `score` 降序排序。
+- **做多（`long`）**：已于 **2026-12-17** 随上涨模型停用（`OPPORTUNITY_SCORE_ENABLED=false` 默认不调度 `opportunity_score`，`r1` 不再读取 `opportunity_predictions` 或生成新做多记录，也不再发布 `opportunities:r1_long_eligible:v1`；`/picks` 继续展示历史记录并标注「上涨模型已停用 · 2026-12-17」，存量记录继续由 `_fill_outcomes` 回填至 48h）。
 - **做空（`short`）**：取 `top_warning_live` 新鲜 `past_top`（`<= 5m`）且通过硬性禁用的合约，额外要求：
   1. 活跃回落：`reference_high` 来源为 `'cycle'`（进行中上涨周期）或 `high_at >= now - 7d`（排除长期僵尸过顶币）；
   2. 最新分钟资金费率 `funding_rate > -0.0005`（非拥挤）。

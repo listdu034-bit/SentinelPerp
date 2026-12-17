@@ -27,7 +27,6 @@ from backend.opportunities.cycle_watch_read import (
 )
 from backend.opportunities.phase_live import LivePhase
 from backend.opportunities.phase_read import PhaseRow, attach_live, latest_phase_rows
-from backend.opportunities.ranking import read_latest_up
 from backend.opportunities.reference_high import (
     HighSource,
     ReferenceHigh,
@@ -380,7 +379,7 @@ class SlowSnapshot(BaseModel):
     rockets: list[RocketSignal]
     rocket_tally: RocketTally
     rocket_blocked_tally: RocketTally
-    ranks: list[RankItem]
+    ranks: list[RankItem] = []
     phase_base: list[PhaseRow]
 
 
@@ -620,10 +619,9 @@ def choose_default_symbol(
     pump_squeeze,
     avoid_coins=(),
     fall_squeeze=(),
-    ranks: list,
     stars: list[StarCoin],
 ) -> str | None:
-    """Default selection: lit > pump > avoid > fall > top up > star."""
+    """Default selection: lit > pump > avoid > fall > star."""
     if lit:
         return lit[0].symbol
     if pump_squeeze:
@@ -641,8 +639,6 @@ def choose_default_symbol(
     if fall_squeeze:
         strongest = min(fall_squeeze, key=lambda row: (row.funding_bps, -row.id))
         return strongest.symbol
-    if ranks:
-        return ranks[0]["symbol"]
     if stars:
         return stars[0].symbol
     return None
@@ -671,7 +667,6 @@ def _build_coin(
     past_top_syms: set[str],
     top_watch_latest_48h: dict[str, datetime],
     top_watch_24h_syms: set[str],
-    rank_by_sym: dict[str, int],
     active_top_by_sym: dict[str, ActiveCycleType] | None = None,
     active_rise_by_sym: dict[str, ActiveCycleType] | None = None,
 ) -> StarCoin:
@@ -783,7 +778,7 @@ def _build_coin(
         live_phase=live_phase,
         color_band=color,
         vol_x=vol_x,
-        rank=rank_by_sym.get(symbol),
+        rank=None,
         price=price,
         change_24h=change_24h,
         cycle_rise=cycle_rise,
@@ -1023,7 +1018,6 @@ async def _read_slow_snapshot(db, redis, now) -> SlowSnapshot:
         if cached:
             return SlowSnapshot.model_validate_json(cached)
 
-    _, raw_ranks, _ = await read_latest_up(db)
     end_hour = floor_hour(now)
     latest_pub = latest_published_hour(now)
 
@@ -1051,9 +1045,7 @@ async def _read_slow_snapshot(db, redis, now) -> SlowSnapshot:
         rockets=rockets,
         rocket_tally=rocket_tally,
         rocket_blocked_tally=rocket_blocked_tally,
-        ranks=[
-            RankItem(symbol=row["symbol"], rank=int(row["rank"])) for row in raw_ranks
-        ],
+        ranks=[],
         phase_base=phase_base,
     )
     if redis is not None:
@@ -1139,8 +1131,6 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         elif ev.kind == "rise" and ev.symbol not in active_rise_by_sym:
             active_rise_by_sym[ev.symbol] = ev
     lit_by_sym = {row.symbol: row for row in warnings.lit}
-    ranks = [{"symbol": item.symbol, "rank": item.rank} for item in slow.ranks]
-    rank_by_sym = {item.symbol: item.rank for item in slow.ranks}
     top_watch = slow.top_watch
 
     cutoff_24h = now - timedelta(hours=24)
@@ -1167,7 +1157,6 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         past_top_syms=past_top_syms,
         top_watch_latest_48h=top_watch_latest_48h,
         top_watch_24h_syms=top_watch_24h_syms,
-        rank_by_sym=rank_by_sym,
         active_top_by_sym=active_top_by_sym,
         active_rise_by_sym=active_rise_by_sym,
     )
@@ -1198,7 +1187,6 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
         pump_squeeze=pump_squeeze,
         avoid_coins=avoid_coins,
         fall_squeeze=fall_squeeze,
-        ranks=ranks,
         stars=stars,
     )
     tw_tally = top_watch.tally
