@@ -326,6 +326,38 @@ const paperShortFixture: PaperShortSummaryResponse = {
   ],
 };
 
+const slotJournalFixture = {
+  review_date: '2027-01-25',
+  min_n: 30,
+  x2: {
+    n: 8,
+    win_rate: 0.625,
+    mean_net: 0.044,
+    mean_alt_net: 0.009,
+    mean_excess: 0.035,
+    sl_count: 1,
+    top_exit_count: 5,
+    time_count: 2,
+    censored: 1,
+    pending: 2,
+    sample_insufficient: true,
+    badge: '样本不足',
+    baseline_label: '同小时山寨基准（−10%止损/48h，无见顶离场）',
+  },
+  legacy_24h: {
+    n: 22,
+    n_24h: 18,
+    hit_rate_24h: 0.556,
+    avg_ret_24h: 0.031,
+    avg_excess_24h: 0.019,
+    tp10: 7,
+    sl5: 4,
+    both: 1,
+    none: 6,
+    censored: 1,
+  },
+};
+
 beforeEach(() => {
   isPhone = false;
   Object.defineProperty(window, 'matchMedia', {
@@ -338,6 +370,7 @@ beforeEach(() => {
   });
   mock = new MockAdapter(authHttp);
   mock.onGet('/api/picks/paper-short').reply(200, paperShortFixture);
+  mock.onGet('/api/picks/slot-journal').reply(200, slotJournalFixture);
   mock.onGet('/api/picks/history').reply(config => {
     const days = Number(config.params?.days ?? 14);
     const track = String(config.params?.track ?? 'r1');
@@ -554,4 +587,26 @@ it('renders read-only 纸面做空观察 card with T4, T2-E1a, T2-E1b groups, sa
   const t2b = within(card).getByRole('article', { name: '纸面做空 · T2 空头拥挤 (对照 · E1b)' });
   expect(within(t2b).queryByText('样本不足')).toBeNull();
   expect(within(t2b).getByText('62.5%')).toBeTruthy();
+});
+
+it('renders 做多槽位日志 card with X2 metrics, baseline label, sample badge, review date, and legacy 24h / TP10·SL5', async () => {
+  renderPicks();
+  const card = screen.getByRole('region', { name: '做多槽位日志' });
+  expect(await within(card).findByText('X2 实盘口径（部署后前瞻）')).toBeTruthy();
+  expect(within(card).getByText(/复查 2027-01-25/)).toBeTruthy();
+
+  const x2 = within(card).getByRole('article', { name: '槽位 X2 实盘口径' });
+  expect(within(x2).getByText('样本不足')).toBeTruthy();
+  expect(within(x2).getByText('62.5%')).toBeTruthy();
+  expect(within(x2).getByText('+4.4%')).toBeTruthy();
+  expect(within(x2).getByText('+3.5%')).toBeTruthy();
+  expect(within(x2).getByText('同小时山寨基准（−10%止损/48h，无见顶离场）')).toBeTruthy();
+  expect(within(x2).getByText('见顶离场 5')).toBeTruthy();
+  expect(within(x2).getByText('待结 2')).toBeTruthy();
+
+  const legacy = within(card).getByRole('article', { name: '槽位既有 24h 口径' });
+  expect(within(legacy).getByText('55.6%')).toBeTruthy();
+  expect(within(legacy).getByText('+3.1%')).toBeTruthy();
+  expect(within(legacy).getByText('tp10 7')).toBeTruthy();
+  expect(within(legacy).getByText('sl5 4')).toBeTruthy();
 });
