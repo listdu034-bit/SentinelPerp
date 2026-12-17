@@ -1,18 +1,20 @@
-"""8 live long-entry pick slots: joint-rule eligibility, hard bans, hysteresis.
+"""8 live long-entry pick slots: case-library rise types only, hard bans, confirmation.
 
-Per-minute job running after cycle_watch. Slots hold LONG entries ONLY
-(S1 slow squeeze + r1 up-model long). Top signals (T1/T2/T3 broke/T4, 红灯,
-top_watch, 别碰, past_top) are EXIT signals for held positions and act as
-hard ENTRY bans here so we never enter on minute t and exit on minute t+1.
-Never invents fake EV: each slot carries ``观察中 · 样本不足`` until n >= 30
-matured outcomes exist. Empty slots remain empty; hard bans evict immediately.
+Per-minute job running after cycle_watch. Slots hold LONG entries ONLY from
+case-library rise types (Tier 1: s1_slow; Tier 2: early & uncrowded s4_build).
+r1_long / up-model picks no longer feed slots; s2_rocket and s3_retail_long
+never enter. Top signals (T1/T2/T3 broke/T4, 红灯, top_watch, 别碰, past_top)
+are EXIT signals for held positions and act as hard ENTRY bans here so we
+never enter on minute t and exit on minute t+1. Never invents fake EV: each
+slot carries ``观察中 · 样本不足`` until n >= 30 matured outcomes exist. Empty
+slots remain empty; hard bans and lost conditions evict immediately.
 """
 
 import json
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel, field_validator
@@ -49,51 +51,48 @@ PICK_SLOTS_REDIS_TTL = 180
 
 MAX_SLOTS = 8
 ENTER_CONSECUTIVE_MINUTES = 2
-EVICT_RANK_THRESHOLD = 12
-MIN_DWELL = timedelta(minutes=5)
 MIN_VOL_24H_USD = 1_000_000.0
 R1_MAX_AGE = timedelta(minutes=20)
+S4_MAX_RISE = 0.50
+S4_MAX_RETAIL_LS = 1.2
 SAMPLE_BADGE_MIN_N = 30
 SAMPLE_BADGE_TEXT = "观察中 · 样本不足"
 MAX_FILL_PER_TICK = 5
 
+S1_RULE_TAG = "S1 慢逼空"
+S4_RULE_TAG = "S4 加仓拉升·未拥挤"
+
 SCAN_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 FILL_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
 
+# Keep "rank_drop" in the enum for historical DB rows; live exits only use
+# "banned" (hard ban / exit signal) or "ineligible" (cleared / lost condition).
 ExitReason = Literal["rank_drop", "banned", "ineligible"]
 
 # Transparent LONG-entry tiers (lower = higher priority; documented in docs/RULES.md):
-# Tier 1: S1 slow squeeze (long)
-# Tier 2: r1 up-model long
+# Tier 1: S1 slow squeeze (active rise event or squeeze pump)
+# Tier 2: S4 build-up (early: rise_so_far < 50%, uncrowded: live retail LS < 1.2)
 RULE_TIER = {
     "s1_slow": 1,
-    "r1_long": 2,
+    "s4_build": 2,
 }
 
-LATEST_R1_RUN_SQL = """
-SELECT id, run_at
-FROM coin_pick_runs
-WHERE rules_version = 'r1' AND status = 'ok' AND run_at >= $1 AND run_at <= $2
-ORDER BY run_at DESC, id DESC
-LIMIT 1
-"""
-
-LATEST_R1_LONG_PICKS_SQL = """
-SELECT symbol, direction, rank, score, rule_reasons
-FROM coin_picks
-WHERE run_id = $1 AND rules_version = 'r1' AND direction = 'long'
-"""
-
-ACTIVE_S1_RISE_TYPES_SQL = """
-SELECT symbol, cycle_id, kind, type, first_at, price_at, ref_high, metrics
-FROM cycle_type_events
-WHERE cleared_at IS NULL AND kind = 'rise' AND type = 's1_slow'
+ACTIVE_RISE_TYPES_SQL = """
+SELECT cte.symbol, cte.cycle_id, cte.kind, cte.type, cte.first_at,
+       cte.price_at, cte.ref_high, cte.metrics, lc.start_price
+FROM cycle_type_events cte
+LEFT JOIN library_cycles lc ON lc.id = cte.cycle_id
+WHERE cte.cleared_at IS NULL
+  AND cte.kind = 'rise'
+  AND cte.type IN ('s1_slow', 's4_build')
 """
 
 ACTIVE_S1_SQUEEZE_SQL = """
-SELECT symbol, cycle_id, kind, squeeze_type, funding_bps_last, metrics
-FROM cycle_watch_squeeze
-WHERE off_at IS NULL AND kind = 'pump' AND squeeze_type = 's1_slow'
+SELECT s.symbol, s.cycle_id, s.kind, s.squeeze_type,
+       s.on_at AS first_at, s.funding_bps_last, s.metrics, lc.start_price
+FROM cycle_watch_squeeze s
+LEFT JOIN library_cycles lc ON lc.id = s.cycle_id
+WHERE s.off_at IS NULL AND s.kind = 'pump' AND s.squeeze_type = 's1_slow'
 """
 
 ACTIVE_EXIT_TOP_TYPES_SQL = """
@@ -226,6 +225,8 @@ class SlotCandidate:
     strength: float
     price: float
     vol_24h: float
+    rise_so_far: float | None = None
+    first_at: datetime | None = None
     snapshot: dict = field(default_factory=dict)
 
     @property
@@ -286,6 +287,7 @@ class SlotItem(BaseModel):
     price_at_enter: float | None
     current_price: float | None
     ret_since_entry: float | None
+    rise_pct: float | None = None
     funding_bps: float | None = None
     oi_chg_pct: float | None = None
     ls: float | None = None
@@ -354,6 +356,27 @@ def check_hard_bans(
     return None
 
 
+_MAX_DT = datetime.max.replace(tzinfo=timezone.utc)
+
+
+def _parse_dt(raw) -> datetime | None:
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, str):
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return None
+
+
+def _compute_rise_so_far(live_price: float, start_price: float | None) -> float | None:
+    if not positive(live_price) or not positive(start_price):
+        return None
+    return float(live_price) / float(start_price) - 1.0
+
+
 def _add_source(
     bucket: dict[tuple[str, Direction], SlotCandidate],
     *,
@@ -363,6 +386,8 @@ def _add_source(
     strength: float,
     minute: dict,
     vol_24h: float,
+    rise_so_far: float | None,
+    first_at: datetime | None,
     extra_snapshot: dict,
 ) -> None:
     tier = RULE_TIER[source]
@@ -389,6 +414,8 @@ def _add_source(
             strength=float(strength),
             price=price,
             vol_24h=vol_24h,
+            rise_so_far=rise_so_far,
+            first_at=first_at,
             snapshot=snap,
         )
         return
@@ -402,12 +429,30 @@ def _add_source(
     ):
         existing.rule_tier = tier
         existing.strength = float(strength)
-    existing.snapshot.update(extra_snapshot)
+    if rise_so_far is not None and (
+        existing.rise_so_far is None or rise_so_far < existing.rise_so_far
+    ):
+        existing.rise_so_far = rise_so_far
+    if first_at is not None and (
+        existing.first_at is None or first_at < existing.first_at
+    ):
+        existing.first_at = first_at
+    for k, v in extra_snapshot.items():
+        if v is not None or k not in existing.snapshot:
+            existing.snapshot[k] = v
+
+
+def _candidate_sort_key(
+    cand: SlotCandidate,
+) -> tuple[int, float, datetime, str, Direction]:
+    rise_key = cand.rise_so_far if cand.rise_so_far is not None else float("inf")
+    first_key = cand.first_at if cand.first_at is not None else _MAX_DT
+    return (cand.rule_tier, rise_key, first_key, cand.symbol, cand.direction)
 
 
 def build_candidates(
     *,
-    r1_picks: list[dict],
+    r1_picks: list[dict] | tuple[dict, ...] = (),
     cycle_types: list[dict],
     active_squeezes: list[dict],
     minutes: dict[str, dict],
@@ -415,8 +460,16 @@ def build_candidates(
     warnings: dict[str, str],
     active_exits: dict[str, str] | None = None,
     now: datetime,
+    ineligible_details: dict[str, str] | None = None,
 ) -> tuple[list[SlotCandidate], dict[tuple[str, Direction], str]]:
-    """Evaluate LONG-entry joint-rule candidates (S1 + r1 long) with hard entry bans."""
+    """Evaluate LONG-entry case-library rise-type candidates with hard entry bans.
+
+    Tier 1: active ``s1_slow`` (rise event or pump squeeze).
+    Tier 2: active ``s4_build`` while early (``rise_so_far < 50%``) and
+            uncrowded (live retail account LS ``< 1.2``).
+    ``r1_picks``, ``s2_rocket``, and ``s3_retail_long`` are never eligible.
+    """
+    _ = r1_picks
     exit_map = active_exits or {}
     banned: dict[tuple[str, Direction], str] = {}
     bucket: dict[tuple[str, Direction], SlotCandidate] = {}
@@ -437,93 +490,139 @@ def build_candidates(
             return False
         return True
 
-    # 1. r1 LONG picks from latest r1 run within 20 min (short picks excluded)
-    for row in r1_picks:
-        sym = row["symbol"]
-        if row.get("direction") != "long":
-            continue
-        if not eligible(sym, "long"):
-            continue
-        raw_tags = _parse_json(row.get("rule_reasons"), [])
-        tags = (
-            clean_slot_tags([str(t) for t in raw_tags])
-            if isinstance(raw_tags, list)
-            else []
-        )
-        if not tags:
-            tags = ["r1 做多"]
-        score = finite(row.get("score")) or 0.0
-        _add_source(
-            bucket,
-            symbol=sym,
-            source="r1_long",
-            tags=tags[:3],
-            strength=score,
-            minute=minutes[sym],
-            vol_24h=float(vol_24h_map[sym]),
-            extra_snapshot={"r1_rank": row.get("rank"), "r1_score": score},
-        )
-
-    # 2. Active S1 slow squeeze (long) from cycle_watch_squeeze (S3/S4 excluded)
-    seen_s1: set[str] = set()
+    # Tier 1a. Active S1 slow squeeze (pump) from cycle_watch_squeeze.
     for row in active_squeezes:
         if row.get("kind") != "pump" or row.get("squeeze_type") != "s1_slow":
             continue
         sym = row["symbol"]
-        seen_s1.add(sym)
         if not eligible(sym, "long"):
             continue
         metrics = _parse_json(row.get("metrics"), {}) or {}
         oi_chg = finite(metrics.get("oi_chg_pct"))
         fbps = finite(row.get("funding_bps_last"))
         strength = max(0.0, (oi_chg or 0.0) / 100.0) + max(0.0, -(fbps or 0.0) / 20.0)
+        start_price = finite(row.get("start_price"))
+        rise_so_far = _compute_rise_so_far(float(minutes[sym]["price"]), start_price)
+        rise_pct = round(rise_so_far * 100.0, 2) if rise_so_far is not None else None
+        first_at = _parse_dt(row.get("first_at") or row.get("on_at"))
         _add_source(
             bucket,
             symbol=sym,
             source="s1_slow",
-            tags=["逼空·慢(BICO型)"],
+            tags=[S1_RULE_TAG],
             strength=strength,
             minute=minutes[sym],
             vol_24h=float(vol_24h_map[sym]),
+            rise_so_far=rise_so_far,
+            first_at=first_at,
             extra_snapshot={
                 "s1_metrics": metrics,
                 "cycle_id": row.get("cycle_id"),
                 "oi_chg_pct": oi_chg,
                 "funding_bps": fbps,
+                "start_price": start_price,
+                "rise_so_far": rise_so_far,
+                "rise_pct": rise_pct,
+                "first_at": first_at.isoformat() if first_at is not None else None,
             },
         )
 
-    # 3. Active cycle_type_events: S1 slow only (T1-T4 are exit signals, S3/S4 out)
+    # Tier 1b. Active cycle_type_events: S1 slow rise.
     for row in cycle_types:
         if row.get("kind") != "rise" or row.get("type") != "s1_slow":
             continue
         sym = row["symbol"]
-        if sym in seen_s1 or not eligible(sym, "long"):
+        if not eligible(sym, "long"):
             continue
         metrics = _parse_json(row.get("metrics"), {}) or {}
         oi_chg = finite(metrics.get("oi_chg_pct"))
         fbps = finite(metrics.get("pump_funding_bps"))
         strength = max(0.0, (oi_chg or 0.0) / 100.0) + max(0.0, -(fbps or 0.0) / 20.0)
+        start_price = finite(row.get("start_price"))
+        rise_so_far = _compute_rise_so_far(float(minutes[sym]["price"]), start_price)
+        rise_pct = round(rise_so_far * 100.0, 2) if rise_so_far is not None else None
+        first_at = _parse_dt(row.get("first_at"))
         _add_source(
             bucket,
             symbol=sym,
             source="s1_slow",
-            tags=["逼空·慢(BICO型)"],
+            tags=[S1_RULE_TAG],
             strength=strength,
             minute=minutes[sym],
             vol_24h=float(vol_24h_map[sym]),
+            rise_so_far=rise_so_far,
+            first_at=first_at,
             extra_snapshot={
                 "s1_metrics": metrics,
                 "cycle_id": row.get("cycle_id"),
                 "oi_chg_pct": oi_chg,
                 "funding_bps": fbps,
+                "start_price": start_price,
+                "rise_so_far": rise_so_far,
+                "rise_pct": rise_pct,
+                "first_at": first_at.isoformat() if first_at is not None else None,
             },
         )
 
-    ranked = sorted(
-        bucket.values(),
-        key=lambda c: (c.rule_tier, -c.strength, c.symbol, c.direction),
-    )
+    # Tier 2. Active cycle_type_events: S4 build-up (early AND uncrowded only).
+    # s2_rocket and s3_retail_long are explicitly excluded.
+    for row in cycle_types:
+        if row.get("kind") != "rise" or row.get("type") != "s4_build":
+            continue
+        sym = row["symbol"]
+        if (sym, "long") in bucket:
+            continue
+        if not eligible(sym, "long"):
+            continue
+        start_price = finite(row.get("start_price"))
+        rise_so_far = _compute_rise_so_far(float(minutes[sym]["price"]), start_price)
+        if rise_so_far is None:
+            if ineligible_details is not None:
+                ineligible_details[sym] = "s4_missing_start_price"
+            continue
+        if rise_so_far >= S4_MAX_RISE:
+            if ineligible_details is not None:
+                ineligible_details[sym] = "s4_rise_ge_50"
+            continue
+        ls_val = finite(minutes[sym].get("ls"))
+        if ls_val is None:
+            if ineligible_details is not None:
+                ineligible_details[sym] = "s4_missing_ls"
+            continue
+        if ls_val >= S4_MAX_RETAIL_LS:
+            if ineligible_details is not None:
+                ineligible_details[sym] = "s4_ls_ge_1.2"
+            continue
+
+        metrics = _parse_json(row.get("metrics"), {}) or {}
+        oi_chg = finite(metrics.get("oi_chg_pct"))
+        fbps = finite(metrics.get("pump_funding_bps"))
+        strength = max(0.0, (oi_chg or 0.0) / 100.0)
+        rise_pct = round(rise_so_far * 100.0, 2)
+        first_at = _parse_dt(row.get("first_at"))
+        _add_source(
+            bucket,
+            symbol=sym,
+            source="s4_build",
+            tags=[S4_RULE_TAG],
+            strength=strength,
+            minute=minutes[sym],
+            vol_24h=float(vol_24h_map[sym]),
+            rise_so_far=rise_so_far,
+            first_at=first_at,
+            extra_snapshot={
+                "s4_metrics": metrics,
+                "cycle_id": row.get("cycle_id"),
+                "oi_chg_pct": oi_chg,
+                "funding_bps": fbps,
+                "start_price": start_price,
+                "rise_so_far": rise_so_far,
+                "rise_pct": rise_pct,
+                "first_at": first_at.isoformat() if first_at is not None else None,
+            },
+        )
+
+    ranked = sorted(bucket.values(), key=_candidate_sort_key)
     return ranked, banned
 
 
@@ -536,6 +635,7 @@ def apply_hysteresis(
     vol_24h_map: dict[str, float],
     warnings: dict[str, str],
     active_exits: dict[str, str] | None = None,
+    ineligible_details: dict[str, str] | None = None,
     now: datetime,
 ) -> tuple[
     list[ActiveSlot],
@@ -544,11 +644,9 @@ def apply_hysteresis(
     list[tuple[ActiveSlot, ExitReason]],
     bool,
 ]:
-    """Apply hard-ban eviction, rank>12 + 5m dwell eviction, and 2-min entry streak."""
+    """Apply hard-ban / lost-condition eviction and 2-minute entry confirmation."""
     exit_map = active_exits or {}
-    rank_by_key: dict[tuple[str, Direction], int] = {
-        c.key: idx for idx, c in enumerate(ranked_candidates, start=1)
-    }
+    ineligible_map = ineligible_details or {}
     cand_by_key: dict[tuple[str, Direction], SlotCandidate] = {
         c.key: c for c in ranked_candidates
     }
@@ -570,30 +668,19 @@ def apply_hysteresis(
             exited.append((slot, "banned"))
             continue
 
-        rank = rank_by_key.get(slot.key)
-        dwell = now - slot.entered_at
-        if rank is None:
-            if dwell >= MIN_DWELL:
-                slot.snapshot = {**slot.snapshot, "exit_detail": "ineligible"}
-                exited.append((slot, "ineligible"))
-                continue
-        elif rank > EVICT_RANK_THRESHOLD and dwell >= MIN_DWELL:
-            slot.snapshot = {**slot.snapshot, "exit_detail": f"rank_{rank}"}
-            exited.append((slot, "rank_drop"))
+        cand = cand_by_key.get(slot.key)
+        if cand is None:
+            detail = ineligible_map.get(slot.symbol) or "type_cleared"
+            slot.snapshot = {**slot.snapshot, "exit_detail": detail}
+            exited.append((slot, "ineligible"))
             continue
 
-        cand = cand_by_key.get(slot.key)
-        live_min = minutes.get(slot.symbol)
-        cur_px = finite(live_min.get("price")) if live_min else slot.current_price
-        if cand is not None:
-            slot.rule_tier = cand.rule_tier
-            slot.rule_sources = list(cand.rule_sources)
-            slot.rule_tags = list(cand.rule_tags)
-            slot.strength = cand.strength
-            slot.snapshot = dict(cand.snapshot)
-            slot.current_price = cand.price
-        else:
-            slot.current_price = cur_px
+        slot.rule_tier = cand.rule_tier
+        slot.rule_sources = list(cand.rule_sources)
+        slot.rule_tags = list(cand.rule_tags)
+        slot.strength = cand.strength
+        slot.snapshot = dict(cand.snapshot)
+        slot.current_price = cand.price
         kept.append(slot)
 
     active_keys = {s.key for s in kept}
@@ -654,13 +741,19 @@ def compute_ret_since_entry(
 
 def _extract_slot_metrics(snapshot: dict) -> dict[str, float | None]:
     s1 = snapshot.get("s1_metrics")
-    s1_dict = s1 if isinstance(s1, dict) else {}
+    s4 = snapshot.get("s4_metrics")
+    type_dict = s1 if isinstance(s1, dict) else (s4 if isinstance(s4, dict) else {})
+    rise_pct = finite(snapshot.get("rise_pct"))
+    if rise_pct is None:
+        rise_so_far = finite(snapshot.get("rise_so_far"))
+        if rise_so_far is not None:
+            rise_pct = rise_so_far * 100.0
     oi_chg_pct = finite(snapshot.get("oi_chg_pct"))
     if oi_chg_pct is None:
-        oi_chg_pct = finite(s1_dict.get("oi_chg_pct"))
+        oi_chg_pct = finite(type_dict.get("oi_chg_pct"))
     funding_bps = finite(snapshot.get("funding_bps"))
     if funding_bps is None:
-        funding_bps = finite(s1_dict.get("pump_funding_bps"))
+        funding_bps = finite(type_dict.get("pump_funding_bps"))
     if funding_bps is None:
         raw_funding = finite(snapshot.get("funding"))
         if raw_funding is not None:
@@ -669,6 +762,7 @@ def _extract_slot_metrics(snapshot: dict) -> dict[str, float | None]:
     tp_val = finite(snapshot.get("tp"))
     vol_val = finite(snapshot.get("vol_24h_usd"))
     return {
+        "rise_pct": round(rise_pct, 2) if rise_pct is not None else None,
         "funding_bps": round(funding_bps, 2) if funding_bps is not None else None,
         "oi_chg_pct": round(oi_chg_pct, 2) if oi_chg_pct is not None else None,
         "ls": round(ls_val, 3) if ls_val is not None else None,
@@ -701,6 +795,7 @@ def slot_to_item(
         ret_since_entry=compute_ret_since_entry(
             slot.direction, slot.price_at_enter, slot.current_price
         ),
+        rise_pct=metrics["rise_pct"],
         funding_bps=metrics["funding_bps"],
         oi_chg_pct=metrics["oi_chg_pct"],
         ls=metrics["ls"],
@@ -884,17 +979,8 @@ async def run_slots_db_tick(
         "pending_streaks", {}
     )
 
-    fresh_r1 = extract_fresh_r1_longs(r1_eligible_payload, now)
-    if fresh_r1 is not None:
-        r1_picks = fresh_r1
-    else:
-        latest_r1 = await db.fetchrow(LATEST_R1_RUN_SQL, now - R1_MAX_AGE, now)
-        r1_picks = (
-            [dict(r) for r in await db.fetch(LATEST_R1_LONG_PICKS_SQL, latest_r1["id"])]
-            if latest_r1 is not None
-            else []
-        )
-    cycle_types = [dict(r) for r in await db.fetch(ACTIVE_S1_RISE_TYPES_SQL)]
+    _ = r1_eligible_payload
+    cycle_types = [dict(r) for r in await db.fetch(ACTIVE_RISE_TYPES_SQL)]
     active_squeezes = [dict(r) for r in await db.fetch(ACTIVE_S1_SQUEEZE_SQL)]
 
     # Active exit signals ban new entries & immediately evict existing slots.
@@ -936,8 +1022,8 @@ async def run_slots_db_tick(
         for r in active_rows
     ]
 
+    ineligible_details: dict[str, str] = {}
     ranked, _banned = build_candidates(
-        r1_picks=r1_picks,
         cycle_types=cycle_types,
         active_squeezes=active_squeezes,
         minutes=minutes,
@@ -945,6 +1031,7 @@ async def run_slots_db_tick(
         warnings=warnings,
         active_exits=active_exits,
         now=now,
+        ineligible_details=ineligible_details,
     )
 
     next_slots, next_streaks, entered, exited, membership_changed = apply_hysteresis(
@@ -955,6 +1042,7 @@ async def run_slots_db_tick(
         vol_24h_map=vol_24h_map,
         warnings=warnings,
         active_exits=active_exits,
+        ineligible_details=ineligible_details,
         now=now,
     )
     mem["pending_streaks"] = next_streaks
