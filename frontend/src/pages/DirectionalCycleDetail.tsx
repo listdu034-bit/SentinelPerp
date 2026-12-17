@@ -2,8 +2,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { m2Http } from '../m2';
 import CycleChart from '../signal/CycleChart';
-import { CycleTypeTag } from './DirectionalCycles';
-import { coin, duration, number, percent, phases, type CycleDetail, type Phase } from '../signal/directionalCycles';
+import { CycleTypeTag, FallTypeTag } from './DirectionalCycles';
+import {
+  coin,
+  duration,
+  formatRiseTypeLabel,
+  formatTopTypeLabel,
+  number,
+  percent,
+  phases,
+  signedPercent,
+  type CycleDetail,
+  type Phase,
+} from '../signal/directionalCycles';
 import { libraryGet } from '../signal/library';
 import { localMinute } from '../signal/data';
 import '../signal/tokens.css';
@@ -53,7 +64,7 @@ function StoryParagraphs({ story }: { story: string }) {
 export default function DirectionalCycleDetail() {
   const { id } = useParams();
   const path = `/cycles/${encodeURIComponent(id ?? '')}`;
-  const key = ['library', 'cycle-document', id];
+  const key = ['library', 'cycle-document', 'v2', id];
   const client = useQueryClient();
   const query = useQuery({
     queryKey: key,
@@ -66,6 +77,9 @@ export default function DirectionalCycleDetail() {
   });
   const cycle = query.data;
   const busy = cycle?.analysis_status === 'pending' || cycle?.analysis_status === 'running';
+  const riseLabel = formatRiseTypeLabel(cycle?.rise_type);
+  const topLabel = formatTopTypeLabel(cycle?.top_type, cycle?.top_clear_reason);
+  const fallMetrics = cycle?.fall_metrics ?? null;
   return <div className="sg lib-page directional-cycles">
     <Link className="cycle-back" to="/library">← 特征库</Link>
     {query.isPending ? <p role="status">读取周期…</p> : query.isError || !cycle ?
@@ -74,6 +88,61 @@ export default function DirectionalCycleDetail() {
           <div className="cycle-document-title"><h1>{coin(cycle.symbol)}：涨 {percent(cycle.rise_pct, 0)} → 跌 {percent(cycle.fall_pct, 0)}，{duration(cycle.hours_up + cycle.hours_down)}</h1>
             <CycleTypeTag type={cycle.type} />
           </div>
+          <section className="sg-panel cycle-stf-strip" aria-label="周期链路">
+            <div className="cycle-stf-chain">
+              <span className="cycle-stf-node">
+                <span className="cycle-stf-label">涨法</span>
+                <strong className={riseLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{riseLabel ?? '—'}</strong>
+              </span>
+              <span className="cycle-stf-arrow" aria-hidden="true">→</span>
+              <span className="cycle-stf-node">
+                <span className="cycle-stf-label">见顶</span>
+                <strong className={topLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{topLabel ?? '—'}</strong>
+              </span>
+              <span className="cycle-stf-arrow" aria-hidden="true">→</span>
+              <span className="cycle-stf-node">
+                <span className="cycle-stf-label">下跌</span>
+                {cycle.fall_type ? (
+                  <FallTypeTag fallType={cycle.fall_type} basis={cycle.fall_type_basis} />
+                ) : (
+                  <strong className="cycle-stf-value is-empty">—</strong>
+                )}
+              </span>
+            </div>
+            {fallMetrics && (
+              <dl className="cycle-fall-metrics" aria-label="下跌指标">
+                <div>
+                  <dt>反抽 ≥8%</dt>
+                  <dd>
+                    {fallMetrics.bounces_ge8} 次
+                    {fallMetrics.squeeze_bounces != null && fallMetrics.squeeze_bounces > 0
+                      ? `（逼空 ${fallMetrics.squeeze_bounces}）`
+                      : ''}
+                  </dd>
+                </div>
+                <div>
+                  <dt>最大反抽</dt>
+                  <dd>{percent(fallMetrics.max_bounce_pct)}</dd>
+                </div>
+                <div>
+                  <dt>首段</dt>
+                  <dd>{percent(fallMetrics.leg1_depth_pct)} / {duration(fallMetrics.leg1_hours)}</dd>
+                </div>
+                <div>
+                  <dt>下跌费率</dt>
+                  <dd>{fallMetrics.fall_funding_bps == null ? '—' : `${number(fallMetrics.fall_funding_bps, 1)} bps`}</dd>
+                </div>
+                <div>
+                  <dt>币本位 OI</dt>
+                  <dd>{signedPercent(fallMetrics.oi_chg_pct)}</dd>
+                </div>
+                <div>
+                  <dt>做空 Carry</dt>
+                  <dd>{signedPercent(fallMetrics.short_carry_pct, 2)}</dd>
+                </div>
+              </dl>
+            )}
+          </section>
           <dl>{[['起涨', cycle.start_at], ['见顶', cycle.top_at], ['跌完', cycle.low_at]].map(([label, time]) =>
             <div key={label}><dt>{label}</dt><dd><time dateTime={time}>{localMinute(time)}</time></dd></div>
           )}</dl>

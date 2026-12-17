@@ -15,10 +15,53 @@ from backend.library.cycle_types import CYCLE_TYPE_SQL
 router = APIRouter(prefix="/library/cycles")
 DB = Annotated[object, Depends(get_db)]
 CycleType = Literal["squeeze", "new_money", "other"]
+FallType = Literal[
+    "f1_waterfall",
+    "f2_stairstep",
+    "f3_squeeze_bounce",
+    "f4_sideways",
+    "f5_other",
+]
 COMPLETE = "c.direction='up' AND c.status='complete'"
 COLUMNS = """
 c.id, c.symbol, c.status, c.start_at, c.start_price, c.trigger_at, c.top_at,
-c.top_price, c.low_at, c.low_price, c.rise_pct, c.fall_pct, c.hours_up, c.hours_down
+c.top_price, c.low_at, c.low_price, c.rise_pct, c.fall_pct, c.hours_up, c.hours_down,
+c.fall_type, c.fall_type_basis, c.fall_metrics
+"""
+RISE_EVENT_JOIN = """
+LEFT JOIN LATERAL (
+    SELECT e.type AS rise_type
+    FROM cycle_type_events e
+    WHERE e.cycle_id = c.id AND e.kind = 'rise'
+    ORDER BY CASE e.type
+        WHEN 's2_rocket' THEN 1
+        WHEN 's1_slow' THEN 2
+        WHEN 's3_retail_long' THEN 3
+        WHEN 's4_build' THEN 4
+        ELSE 9
+    END, e.first_at DESC, e.id DESC
+    LIMIT 1
+) rise_ev ON true
+"""
+TOP_EVENT_JOIN = """
+LEFT JOIN LATERAL (
+    SELECT e.type AS top_type, e.clear_reason AS top_clear_reason
+    FROM cycle_type_events e
+    WHERE e.cycle_id = c.id
+      AND e.kind = 'top'
+      AND e.ref_high_at <= c.extreme_at
+    ORDER BY CASE WHEN e.ref_high_at = c.extreme_at THEN 0 ELSE 1 END,
+             e.ref_high_at DESC,
+             CASE e.type
+                 WHEN 't1_blowoff' THEN 1
+                 WHEN 't2_post_short' THEN 2
+                 WHEN 't3_platform' THEN 3
+                 WHEN 't4_long_crowd' THEN 4
+                 ELSE 9
+             END,
+             e.first_at DESC, e.id DESC
+    LIMIT 1
+) top_ev ON true
 """
 LEGACY = """
 LEFT JOIN LATERAL (
@@ -114,6 +157,7 @@ async def list_cycles(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     cycle_type: Annotated[CycleType | None, Query(alias="type")] = None,
+    fall_type: Annotated[FallType | None, Query()] = None,
 ):
     rows = await db.fetch(
         f"""WITH classified AS (
@@ -121,28 +165,38 @@ async def list_cycles(
                 FROM library_cycles c WHERE {COMPLETE}
                 AND ($1::text IS NULL OR position(upper($1) in upper(c.symbol)) > 0)
             ), filtered AS (
-                SELECT * FROM classified WHERE ($4::text IS NULL OR type=$4)
+                SELECT * FROM classified
+                WHERE ($4::text IS NULL OR type=$4)
+                  AND ($5::text IS NULL OR fall_type=$5)
             ), page AS (
                 SELECT * FROM filtered ORDER BY top_at DESC, id DESC LIMIT $2 OFFSET $3
             )
-            SELECT {COLUMNS}, c.type, a.status AS analysis_status,
+            SELECT {COLUMNS}, c.type,
+                   rise_ev.rise_type, top_ev.top_type, top_ev.top_clear_reason,
+                   a.status AS analysis_status,
                    old.result IS NOT NULL AS has_legacy, totals.total
             FROM (SELECT count(*) AS total FROM filtered) totals
             LEFT JOIN page c ON true
             LEFT JOIN library_cycle_analyses a ON a.cycle_id=c.id
+            {RISE_EVENT_JOIN}
+            {TOP_EVENT_JOIN}
             {LEGACY}
             ORDER BY c.top_at DESC, c.id DESC""",
         symbol,
         limit,
         offset,
         cycle_type,
+        fall_type,
     )
+    cycles = []
+    for row in rows:
+        if row["id"] is None:
+            continue
+        item = {key: value for key, value in dict(row).items() if key != "total"}
+        item["fall_metrics"] = decode(item.get("fall_metrics"))
+        cycles.append(item)
     return {
-        "cycles": [
-            {key: value for key, value in dict(row).items() if key != "total"}
-            for row in rows
-            if row["id"] is not None
-        ],
+        "cycles": cycles,
         "limit": limit,
         "offset": offset,
         "total": rows[0]["total"],
@@ -181,16 +235,20 @@ async def cycle_match(cycle_id: int, db: DB):
 async def cycle_detail(cycle_id: int, db: DB):
     row = await db.fetchrow(
         f"""SELECT {COLUMNS}, {CYCLE_TYPE_SQL} AS type, c.profile,
+                   rise_ev.rise_type, top_ev.top_type, top_ev.top_clear_reason,
                    a.status AS analysis_status,
                    a.text AS analysis_text, a.error AS analysis_error,
                    old.result AS legacy_analysis
             FROM library_cycles c LEFT JOIN library_cycle_analyses a ON a.cycle_id=c.id
+            {RISE_EVENT_JOIN}
+            {TOP_EVENT_JOIN}
             {LEGACY} WHERE c.id=$1 AND {COMPLETE}""",
         cycle_id,
     )
     if row is None:
         raise HTTPException(404, "Cycle not found")
     cycle = dict(row)
+    cycle["fall_metrics"] = decode(cycle.get("fall_metrics"))
     cycle["profile"] = decode(cycle["profile"])
     cycle["legacy_analysis"] = decode(cycle["legacy_analysis"])
     cycle["segments"] = segments(cycle, await first_hour(db, cycle))

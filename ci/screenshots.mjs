@@ -748,7 +748,15 @@ try {
             ? reply({ id: 1 })
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
         }
-        if (path === '/api/library/cycles') return reply({ cycles: directionalCycles, total: directionalCycles.length });
+        if (path === '/api/library/cycles') {
+          const typeFilter = url.searchParams.get('type');
+          const fallFilter = url.searchParams.get('fall_type');
+          const filtered = directionalCycles.filter(item =>
+            (!typeFilter || item.type === typeFilter)
+            && (!fallFilter || item.fall_type === fallFilter)
+          );
+          return reply({ cycles: filtered, total: filtered.length });
+        }
         if (path === '/api/library/cycles/stats') return reply(directionalStats);
         if (path === '/api/library/cycles/8/match') {
           const features = { volume_x_pre: 4.8, oi_change_pct: 21, retail_change: -.13, liquidation_log_ratio: Math.log(2.7) };
@@ -1404,6 +1412,8 @@ try {
             if (!await page.locator(ready).first().getByText('轧空型', { exact: true }).getAttribute('title')) {
               throw new Error('Cycle type rule is missing');
             }
+            await page.locator(ready).first().getByText('F2 阶梯阴跌', { exact: true }).waitFor();
+            await page.locator(ready).nth(2).getByText('仅价格', { exact: true }).waitFor();
           }
           if (scenario === 'list' && width === 390) {
             const card = page.locator(ready).first();
@@ -1412,6 +1422,11 @@ try {
           }
           if (scenario === 'detail') {
             await page.locator('.cycle-document-title').getByText('轧空型', { exact: true }).waitFor();
+            const strip = page.locator('.cycle-stf-strip');
+            await strip.getByText('S1 慢逼空', { exact: true }).waitFor();
+            await strip.getByText('T1 爆空尖顶', { exact: true }).waitFor();
+            await strip.getByText('F2 阶梯阴跌', { exact: true }).waitFor();
+            await strip.getByText('反抽 ≥8%', { exact: true }).waitFor();
             const price = page.locator('.cycle-chart-price .cycle-chart-plot');
             const volume = page.locator('.cycle-chart-plot').nth(1);
             if ((await price.boundingBox()).height <= 2 * (await volume.boundingBox()).height) {

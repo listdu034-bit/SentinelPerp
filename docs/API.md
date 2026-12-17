@@ -251,9 +251,9 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 | `/api/opportunity-model/phases` | 最新可用的小时行、`bar_open`、`run`、分钟阶段计数 `counts` 与确认阶段计数 `confirmed_counts`，缓存 60 秒 |
 | `/api/opportunity-model/phases/{symbol}` | 小时阶段历史，`days` 为 30–60、默认 60。按北京时间日期界定起点，最新行附分钟估计，未知合约返回 404，缓存 60 秒 |
 | `/api/opportunity-model/cycles` | 阶段起爆周期及筛选后的全量摘要，支持 `status=open\|closed`、`doubled`、`limit=1–1000`（默认 1000），缓存 60 秒 |
-| `/api/library/cycles` | 永久双向周期列表及画像摘要，支持 `direction`、`kind`、`status`、`limit`、`offset` |
-| `/api/library/cycles/summary` | 周期画像分段统计，支持 `direction`、`kind` |
-| `/api/library/cycles/{cycle_id}` | 周期完整画像、时间段与小时序列，未找到返回 404 |
+| `/api/library/cycles` | 已完成上涨周期列表，支持 `symbol`、`type`、`fall_type`（`f1_waterfall`–`f5_other`）、`limit`、`offset`，返回 `fall_type`、`fall_type_basis`、`fall_metrics` 及只读关联的 `rise_type`、`top_type`、`top_clear_reason` |
+| `/api/library/cycles/stats` | 已完成上涨周期汇总统计（按涨幅与类型分组），只读 5 秒超时 |
+| `/api/library/cycles/{cycle_id}` | 周期完整画像、时间段、小时序列、下跌形态标签与指标及 `rise_type`/`top_type`/`top_clear_reason`，未找到返回 404 |
 
 规则和字段见 [阶段](PHASES.md)、[见顶红灯](TOP_WARNING.md)、[见顶观察](TOP_WATCH.md) 和 [周期特征库](CYCLE_LIBRARY.md)。
 
