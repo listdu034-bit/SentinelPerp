@@ -107,8 +107,9 @@ def test_migration_mirrored_verbatim_and_rollback_present():
     assert "DROP TABLE IF EXISTS pick_slot_events" in rollback
 
 
-def test_hard_bans_long_only_and_active_exit_signal_entry_ban():
+def test_hard_bans_long_and_short_and_active_exit_signal_entry_ban():
     fresh = _minute(T0 - timedelta(minutes=1), price=1.5)
+    # Short hard bans allow valid post-T4 short (positive funding, no pump squeeze)
     assert (
         slots.check_hard_bans(
             "ALT-USDT-SWAP",
@@ -116,9 +117,22 @@ def test_hard_bans_long_only_and_active_exit_signal_entry_ban():
             minute=fresh,
             vol_24h=5e6,
             warning_state=None,
+            has_pump_squeeze=False,
             now=T0,
         )
-        == "long_only"
+        is None
+    )
+    assert (
+        slots.check_hard_bans(
+            "ALT-USDT-SWAP",
+            "short",
+            minute=fresh,
+            vol_24h=5e6,
+            warning_state=None,
+            has_pump_squeeze=True,
+            now=T0,
+        )
+        == "squeeze_pump"
     )
     assert (
         slots.check_hard_bans(

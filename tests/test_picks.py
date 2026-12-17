@@ -855,7 +855,7 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
         )
         assert sj_body["legacy_24h"]["tp10"] == 7
         assert client.get("/api/picks/slot-journal").json() == sj_body
-        assert cache.ttls["api:picks:slot_journal:v1"] == 60
+        assert cache.ttls["api:picks:slot_journal:v2"] == 60
         assert ("history", "s1-slow") in seen_tracks
 
 

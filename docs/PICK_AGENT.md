@@ -57,13 +57,15 @@
 - **共用防前视计分**：与 `r1` 共用 `_fill_outcomes`，统一回填最终入场价、`ret_1h/4h/24h`、`alt_ret_24h`、`excess_24h`、`mfe_24h/mae_24h` 与 48 小时 `first_touch`（含已停用轨道存量记录）。
 - **API 严格按轨道隔离**：`/api/picks/current` 与 `/api/picks/history` 仅接受单个合法 `track`（`r1`、`s1-slow`、`s3-retail-long`、`h2-squeeze`、`h3-bico`、`h1-funding`，不支持 `all`），`tracks` 带 `active` 标记，不同轨道的统计绝不混算。
 
-## 8 做多进场槽位与 Jev 2 仓筛选（2026-12 起）
+## 8 做多进场槽位、独立 4 做空观察槽与 Jev 2 仓筛选（2026-12 起）
 
-在保留原有 `coin_picks` 15 分钟日志与 `/picks` 历史归档页的基础上，新增分钟级 **8 做多进场槽位**（`backend/opportunities/slots.py`，任务 `pick_slots`，每分钟第 54 秒在 `cycle_watch` 之后执行，咨询锁 `LOCK = 420227`）与 **Jev 2-of-8 做多筛选器**（`backend/opportunities/chooser.py`，schema `jev-v2-long`）：
+在保留原有 `coin_picks` 15 分钟日志与 `/picks` 历史归档页的基础上，新增分钟级 **8 做多进场槽位 + 独立 4 做空观察槽**（`backend/opportunities/slots.py`，任务 `pick_slots`，每分钟第 54 秒在 `cycle_watch` 之后执行，咨询锁 `LOCK = 420227`）与 **Jev 2-of-8 做多筛选器**（`backend/opportunities/chooser.py`，schema `jev-v2-long`，仅做多）：
 
-- **进场 / 离场分离**：8 槽位仅汇总做多联合规则（`s1_slow` + `r1` long；`S3`/`S4` 及全部见顶/做空规则不进槽位），任何活跃见顶离场信号均作为槽位硬禁立即禁止入槽或驱逐；见顶信号统一交给交易机器人（`backend/trading/executor.py`）每分钟监控已持仓多单并市价离场。
-- **数据库迁移**：部署前应用 `scripts/migrate_pick_slots.sql`（对应回滚 `scripts/rollback_pick_slots.sql`），新增 `pick_slot_events`、`jev_exit_observations` 与 `jev_decisions` 表，并为 `trade_bot_settings` / `trade_bot_trades` 扩展 Jev 模拟盘与离场信号字段（含 `exit_reason = 'signal'`）。
-- **交易台面板**：交易台「选币」面板标题为 **「做多进场槽位 · 最多 8 个」**（不足 8 个显示 `空槽`，样本不足 `n < 30` 显示 `观察中 · 样本不足`，Jev 选中的槽位标 `★` 与概率），并新增「下单」面板展示 Jev 最多 2 仓的实时离场信号状态（无 / `T3` 警告 / 触发信号）、真实行情收益、模拟盘盈亏、近 5 笔平仓原因及 `信号离场 vs 仅括号` 影子计分板。
+- **多空分池与进离场分离**：
+  - **8 做多进场槽位（`slot_index 1..8`, `direction='long'`）**：仅汇总特征库涨法 `s1_slow`（Tier 1）与早段未拥挤 `s4_build`（Tier 2），任何活跃见顶离场信号（含 `T4`）均立即禁止入做多槽或驱逐；见顶信号统一交给交易机器人（`backend/trading/executor.py`）每分钟监控已持仓多单并市价离场。
+  - **独立 4 做空观察槽（`slot_index 1..4`, `direction='short'`，决策 37）**：永不与做多槽互挤；仅接收部署后活跃 `t4_long_crowd`（`now - first_at <= 4h`、单事件至多入槽一次、现价 `< ref_high`、非 BTC/ETH、新鲜分钟、24h 量 `>= $1M`、无活跃 `squeeze pump`、实时资金费率 `> -0.0005`、非 `hint_avoid`，不复检实时 LS）；入槽冻结 `ref_high` 与 `stop = min(ref_high, entry × 1.20)`，触及止损（`new_high`/`stop_20pct`）、48h（`time_48h`）或 `squeeze_pump` 时移出（沿用 `exit_reason` CHECK `'banned'`/`'ineligible'` + `snapshot.exit_detail`，零迁移）；49h15m 后复用 `cycle_watch` E1a 计分器单独结算，不进入 Jev，纯纸面不下单。
+- **数据库迁移**：部署前应用 `scripts/migrate_pick_slots.sql`（对应回滚 `scripts/rollback_pick_slots.sql`）与 `scripts/migrate_slot_x2.sql`，做空槽位复用 `pick_slot_events` (`direction='short'`) 与 `snapshot.exit_detail`，无需额外迁移。
+- **交易台与 `/picks` 面板**：交易台「选币」面板与 `/picks`「实时进场槽位」卡片均在做多 8 槽下方展示独立红色区 **「做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足」**，`/picks` 原「纸面做空观察」卡片保持不变作为 `2027-01-25` 前向权威评估口径。
 - **历史归档入口**：`/picks` 从顶部主导航移出，保留为路由并在交易台「选币」面板底部提供静默链接 `历史归档 →`，原有数据库历史与轨道回填完全不受影响。
 - **Jev 集成、离场优先级、三路影子对照与安全护栏**：详见 [JEV.md](JEV.md) 与 [RULES.md](RULES.md)。
 

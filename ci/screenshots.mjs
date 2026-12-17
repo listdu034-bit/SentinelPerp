@@ -976,6 +976,9 @@ try {
         if (await slotsRegion.locator('.dn-pick-tag').filter({ hasText: /负资金费|持仓 \+|资金费 |上涨模型/ }).count() !== 0) {
           throw new Error('Slot chips must show joint-rule names only (S1/S4), not standalone metrics or up-model labels');
         }
+        await slotsRegion.getByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足', { exact: true }).waitFor();
+        await slotsRegion.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
+        await slotsRegion.getByText('EDEN', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('BTW', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('警告：T3 高位平台', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
@@ -1068,6 +1071,9 @@ try {
         await picksPage.getByText('上涨模型已停用 · 2026-12-17', { exact: true }).waitFor();
         await picksPage.getByText('收益为毛收益（不含手续费和资金费）；入场价 = 选出后下一分钟的最终收盘价。', { exact: true }).waitFor();
         await picksPage.getByText('数据不足', { exact: true }).first().waitFor();
+        const liveSlotBoard = picksPage.getByRole('region', { name: '实时进场槽位', exact: true });
+        await liveSlotBoard.getByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足', { exact: true }).waitFor();
+        await liveSlotBoard.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
         const slotJournal = picksPage.getByRole('region', { name: '做多槽位日志', exact: true });
         await slotJournal.getByText('X2 实盘口径（部署后前瞻）', { exact: true }).waitFor();
         await slotJournal.getByText('同小时山寨基准（−10%止损/48h，无见顶离场）', { exact: true }).waitFor();

@@ -118,7 +118,8 @@ GROUP BY kind, type
 SLOT_X2_BY_SOURCE_SQL = """
 SELECT rule_sources, x2_exit_reason, x2_net, x2_alt_net, x2_filled_at
 FROM pick_slot_events
-WHERE coalesce(x2_exit_reason, '') <> 'pre_deploy'
+WHERE direction = 'long'
+  AND coalesce(x2_exit_reason, '') <> 'pre_deploy'
 """
 
 RISE_RULES: tuple[dict[str, Any], ...] = (

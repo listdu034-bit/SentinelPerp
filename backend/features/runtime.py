@@ -864,12 +864,15 @@ class M2Runtime:
             return
 
         slots = tick_info["slots"]
+        short_slots = tick_info.get("short_slots") or []
         try:
             await publish_slots_redis(
                 self.redis,
                 slots,
+                short_slots=short_slots,
                 updated_at=tick_info["updated_at"],
                 sample_n=tick_info["sample_n"],
+                short_sample_n=tick_info.get("short_sample_n", 0),
             )
         except Exception:
             log.exception("pick_slots Redis publish failed")

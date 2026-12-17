@@ -29,7 +29,9 @@ from backend.opportunities.picks import (
 )
 from backend.opportunities.slots import (
     ACTIVE_SLOT_EVENTS_SQL,
+    MATURED_SHORT_SLOT_COUNT_SQL,
     MATURED_SLOT_COUNT_SQL,
+    MAX_SHORT_SLOTS,
     MAX_SLOTS,
     PICK_SLOTS_REDIS_KEY,
     SLOT_MINUTE_FRESHNESS,
@@ -44,9 +46,9 @@ from backend.opportunities.slots import (
 router = APIRouter(prefix="/picks")
 CURRENT_CACHE_PREFIX = "api:picks:current:v4"
 CURRENT_CACHE_TTL = 30
-SLOTS_CACHE_KEY = "api:picks:slots:v2"
+SLOTS_CACHE_KEY = "api:picks:slots:v3"
 SLOTS_CACHE_TTL = 10
-SLOT_JOURNAL_CACHE_KEY = "api:picks:slot_journal:v1"
+SLOT_JOURNAL_CACHE_KEY = "api:picks:slot_journal:v2"
 SLOT_JOURNAL_CACHE_TTL = 60
 PAPER_SHORT_CACHE_KEY = "api:picks:paper_short:v1"
 PAPER_SHORT_CACHE_TTL = 60
@@ -75,6 +77,8 @@ class PickSlotsResponse(BaseModel):
     updated_at: datetime | None = None
     max_slots: int = MAX_SLOTS
     slots: list[SlotItem]
+    max_short_slots: int = MAX_SHORT_SLOTS
+    short_slots: list[SlotItem] = []
     jev: JevSnapshot
 
 
@@ -152,7 +156,9 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                 continue
 
     updated_at: datetime | None = None
-    items: list[SlotItem] = []
+    long_items: list[SlotItem] = []
+    short_items: list[SlotItem] = []
+    loaded_from_redis = False
     raw_redis = await redis.get(PICK_SLOTS_REDIS_KEY)
     if raw_redis:
         try:
@@ -161,19 +167,35 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                 updated_at = datetime.fromisoformat(snap["updated_at"])
             for raw_item in snap.get("slots", []):
                 item = SlotItem.model_validate(raw_item)
+                if item.direction == "short":
+                    item.jev_chosen = False
+                    item.jev_prob = None
+                    item.jev_tp_prob = None
+                    short_items.append(item)
+                    continue
                 pick_info = jev_pick_map.get((item.symbol, item.direction))
                 item.jev_chosen = pick_info is not None
                 item.jev_prob = finite(pick_info.get("prob")) if pick_info else None
                 item.jev_tp_prob = (
                     finite(pick_info.get("tp_prob")) if pick_info else None
                 )
-                items.append(item)
+                long_items.append(item)
+            for raw_item in snap.get("short_slots", []):
+                item = SlotItem.model_validate(raw_item)
+                item.jev_chosen = False
+                item.jev_prob = None
+                item.jev_tp_prob = None
+                short_items.append(item)
+            loaded_from_redis = bool(long_items or short_items)
         except Exception:
-            items = []
+            long_items = []
+            short_items = []
+            loaded_from_redis = False
 
-    if not items:
+    if not loaded_from_redis:
         active_rows = await db.fetch(ACTIVE_SLOT_EVENTS_SQL)
         sample_n = int(await db.fetchval(MATURED_SLOT_COUNT_SQL) or 0)
+        short_sample_n = int(await db.fetchval(MATURED_SHORT_SLOT_COUNT_SQL) or 0)
         prices: dict[str, float] = {}
         if active_rows:
             syms = sorted({r["symbol"] for r in active_rows})
@@ -184,11 +206,12 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
             ):
                 prices[pr["symbol"]] = float(pr["price"])
         for row in active_rows:
+            direction = row["direction"]
             slot = ActiveSlot(
                 event_id=int(row["id"]),
                 slot_index=int(row["slot_index"]),
                 symbol=row["symbol"],
-                direction=row["direction"],
+                direction=direction,
                 entered_at=row["entered_at"],
                 enter_reason=row["enter_reason"],
                 rule_tier=int(row["rule_tier"]),
@@ -199,18 +222,26 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                 current_price=prices.get(row["symbol"], finite(row["price_at_enter"])),
                 snapshot=dict(_parse_json(row["snapshot"], {})),
             )
-            items.append(
-                slot_to_item(slot, sample_n=sample_n, jev_pick_map=jev_pick_map)
-            )
+            if direction == "short":
+                short_items.append(
+                    slot_to_item(slot, sample_n=short_sample_n, jev_pick_map=None)
+                )
+            else:
+                long_items.append(
+                    slot_to_item(slot, sample_n=sample_n, jev_pick_map=jev_pick_map)
+                )
         if active_rows:
             updated_at = now
 
-    items.sort(key=lambda s: s.slot_index)
+    long_items.sort(key=lambda s: s.slot_index)
+    short_items.sort(key=lambda s: s.slot_index)
     result = PickSlotsResponse(
         generated_at=now,
         updated_at=updated_at,
         max_slots=MAX_SLOTS,
-        slots=items[:MAX_SLOTS],
+        slots=long_items[:MAX_SLOTS],
+        max_short_slots=MAX_SHORT_SLOTS,
+        short_slots=short_items[:MAX_SHORT_SLOTS],
         jev=JevSnapshot(
             configured=configured,
             status=latest_dec["status"]
