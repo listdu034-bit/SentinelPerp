@@ -1,0 +1,38 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Library.test.tsx[2m > [22m[2mshows the empty-state explanation and creation link
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Library.test.tsx [2m([22m[2m47 tests[22m[2m)[22m[33m 1301[2mms[22m[39m
+[90mstderr[2m | src/pages/Desk.test.tsx[2m > [22m[2mrenders all six neon panels, header counters, paper results, and honest copy
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Desk.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 1447[2mms[22m[39m
+   [33m[2m✓[22m[39m selects coins from 信号流 (including extra_coins), 星图 keyboard, and 爆仓热力 [33m 422[2mms[22m[39m
+[90mstderr[2m | src/pages/DirectionalCycles.test.tsx[2m > [22m[2mshows the completed-cycle columns and searches by coin
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/DirectionalCycles.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[33m 808[2mms[22m[39m
+[90mstderr[2m | src/pages/Picks.test.tsx[2m > [22m[2mrenders summary cards, gross-return note, deterministic UTC table, signs, nulls, and censored badge
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [31m❯[39m src/pages/Picks.test.tsx [2m([22m[2m7 tests[22m[2m | [22m[31m2 failed[39m[2m)[22m[33m 2561[2mms[22m[39m
+   [32m✓[39m renders summary cards, gross-return note, deterministic UTC table, signs, nulls, and censored badge[32m 226[2mms[22m[39m
+   [32m✓[39m switches between 7, 14, and 30 days and refetches history[32m 141[2mms[22m[39m
+[31m   [31m×[31m renders cards list instead of table on phone viewport (<= 760px) and handles error/empty states[39m[33m 1025[2mms[22m[39m
+[31m   [31m×[31m switches between r1 and hypothesis tracks, syncs ?track=, and displays active vs stopped notes[39m[33m 1037[2mms[22m[39m
+   [32m✓[39m renders read-only 纸面做空观察 card with T4, T2-E1a, T2-E1b groups, sample badge, and review date[32m 39[2mms[22m[39m
+   [32m✓[39m renders 做多槽位日志 card with X2 metrics, baseline label, sample badge, review date, and legacy 24h / TP10·SL5[32m 43[2mms[22m[39m
+   [32m✓[39m renders live slot board with separate red T4 short row alongside long slots[32m 48[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
