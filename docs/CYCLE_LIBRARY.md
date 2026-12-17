@@ -44,7 +44,7 @@ python -m backend.library.cycle_pump_refresh --apply --batch 25
 | 新资金型 `new_money` | 未满足轧空型条件，且持仓量增加至少 20% |
 | 其他 `other` | 其余情况，含数据缺失导致两条规则均未满足 |
 
-`GET /library/cycles` 的每条记录和周期详情都返回 `type`。列表可用 `?type=squeeze`、`?fall_type=f2_stairstep` 等值与币种搜索组合，分页总数按所有筛选条件共同统计。
+`GET /library/cycles` 的每条记录和周期详情都返回 `type`。列表可用 `?type=squeeze`、`?rise_type=s1_slow`、`?top_type=t4_long_crowd`、`?fall_type=f2_stairstep` 等值与币种搜索组合，分页总数按所有筛选条件共同统计（`rise_type` 与 `top_type` 筛选基于 `library_cycles` 事后标签，保证与「规则」tab 分母一致且自动排除 BTC/ETH）。
 
 ## 下跌形态标签（F1–F5）与 S → T → F 链路
 
@@ -62,9 +62,20 @@ python -m backend.library.cycle_pump_refresh --apply --batch 25
 
 `fall_metrics` 为固定 8 键紧凑 JSON：`bounces_ge8`、`squeeze_bounces`、`max_bounce_pct`、`leg1_depth_pct`、`leg1_hours`、`fall_funding_bps`、`oi_chg_pct`（币本位 `oi_usd / close`）、`short_carry_pct`（`sum(funding_avg) / 8 * 100`）。
 
-列表与详情接口还通过只读 `LEFT JOIN LATERAL` 按 `cycle_id` 关联 `cycle_type_events`，返回该周期的 `rise_type`（优先级 `s2_rocket > s1_slow > s3_retail_long > s4_build`，同级取最新 `first_at`）与 `top_type` / `top_clear_reason`（限定 `ref_high_at <= extreme_at`，优先精确命中 `ref_high_at = extreme_at`，否则取最新 `ref_high_at`，同级按 `t1_blowoff > t2_post_short > t3_platform > t4_long_crowd`；`t3_platform` 且 `clear_reason = 'broke'` 展示为「T3 平台破位」）。仅实盘已有记录的周期有值，历史缺失时前端显示 `—`。
+列表与详情接口还通过只读 `LEFT JOIN LATERAL` 按 `cycle_id` 关联 `cycle_type_events`，优先返回实时 `rise_type` / `top_type`（标注 `rise_type_source = 'live'` / `top_type_source = 'live'`，其中 `t3_platform` 且 `clear_reason = 'broke'` 展示为「T3 平台破位」）；当该周期无实时事件（如 2026-12-15 之前已完成的历史周期）时，自动回退至 `library_cycles` 上的事后标签（标注 `'hindsight'`，且 `top_clear_reason = NULL`），在详情页分别标以「实时」或「事后」徽章。
 
-历史已完成周期的一次性回填脚本为 `scripts/backfill_fall_labels.py`（默认 dry-run，加 `--apply` 写入，按 `--batch-size` 分批并在周期之间休眠 `--sleep`，幂等跳过已打标记录，输出各 `fall_type` 与 `fall_type_basis` 计数）。
+## 事后涨法/见顶归类（S1–S5 / T1–T5）与「规则」tab（`/library?tab=rules`）
+
+已完成上涨周期（排除 `BTC-USDT-SWAP` 与 `ETH-USDT-SWAP`）在 `library_cycles` 上额外持久化事后标签 `rise_type`、`top_type` 与 `st_type_basis`（迁移脚本 `scripts/migrate_st_labels.sql`，回滚脚本 `scripts/rollback_st_labels.sql`）。在 `backend/library/cycles.py:finish_snapshot()` 进入 `status = 'complete'` 且 `st_type_basis IS NULL` 时调用 `backend/library/st_labels.py:compute_and_store_st_labels()`（4s 超时 + `force_custom_plan`）：
+
+- **零泄漏红线**：`library_cycles.rise_type` 与 `library_cycles.top_type` 仅在 `status = 'complete'` 后写入，**严禁**被 `cycle_watch`、`slots`、`exit_signals`、`chooser`、`picks` 或 `desk` 读取（所有实时任务仅读 `cycle_type_events`）。
+- **数据不足隔离（`st_type_basis`）**：要求起涨前 7 天 `P0` 至少有 `100` 根有效 `volume_usd` 小时柱、拉升段 `[start_at, extreme_at]` 有效特征小时覆盖率 `>= 50%`、拉升段有效资金费分钟 `>= 30` 且存在 `extreme_at` 小时柱；不满足时记 `st_type_basis = 'insufficient'`、`rise_type = NULL`、`top_type = NULL`，**绝不**将缺数据行归入 `s5_other` / `t5_other`。
+- **涨法 `S1–S5`**：直接复用 `backend/opportunities/cycle_watch.py` 的 `classify_squeeze_type` 与 `classify_rise_type`（优先级 `s2_rocket > s1_slow > s3_retail_long > s4_build > s5_other`），币本位 OI（`oi_usd / close`），`ls_start` 取 `P0` 末值（缺则取拉升首值）并纳入 `ls_min`。
+- **见顶 `T1–T5`**：基于 `P0 = [start_at - 7d, start_at)`、`T = [top, top+1h)`、`A1 = [top+1h, top+7h)`、`A2 = [top+7h, top+25h)`、`A12 = [top+1h, top+13h)`，按 `t1_blowoff > t2_post_short > t3_platform > t4_long_crowd > t5_other` 判定，包含三项决策 24 修正：`T2` 增加 `min_low(A1+A2) < 0.85 × H`；`T3` 增加 `not climax` 与币本位 `oi_chg(T→A12) <= +10%`；`T4` 严格使用 `long_liq(A1+A2) > short_liq(A1+A2)` 与 `min_low(A1+A2) <= 0.95 × H`；`t5_other` 统一命名「T5 其他/混合见顶」。
+- **历史回填**：`scripts/backfill_st_labels.py`（默认 dry-run，加 `--apply` 写入，按 `--batch-size` 分批并 `--sleep` 限速，幂等跳过已有 `st_type_basis` 的记录）。
+- **「规则」tab（`GET /api/library/cycles/rules`）**：声明于 `/{cycle_id}` 之前，`readonly=True` + `4s` 超时，Redis 缓存 `api:library:cycles:rules:v1`（60 秒）。返回顶部提醒横幅（`规则均处于前瞻验证期，模拟自动下单已关闭`）、分母与数据不足排除数，以及按 `涨法 S1–S5 → 见顶 T1–T5 → 下跌 F1–F5` 排列的三层诚实卡片（① 规则条件与当前角色；② `事后归类 · 仅看结构，非下单依据` 历史统计与筛选链接；③ `前瞻实测 · 2026-12-16 起` 槽位 X2 / 火箭回落 / 纸面做空 / 实时事件统计，`n < 30` 标 `样本不足`，绝不展示已烧掉的历史回测收益）。
+
+历史已完成周期下跌形态的一次性回填脚本为 `scripts/backfill_fall_labels.py`（默认 dry-run，加 `--apply` 写入，按 `--batch-size` 分批并在周期之间休眠 `--sleep`，幂等跳过已打标记录，输出各 `fall_type` 与 `fall_type_basis` 计数）。
 
 `GET /library/cycles/stats` 以全部完整上涨周期为样本，返回涨跌幅和用时的中位数、跌回起涨价的比例，以及按涨幅（低于 50%、50% 至不足 100%、100% 以上）和类型的分组。比例单位为百分比，无样本时的中位数和比例为 `null`。响应还包含正在跟踪、其中见顶超过 72 小时、已放弃的周期数及统计时间（页面中「还在跟踪 N 个」直接切换至 `/library?tab=open`）。统计查询为只读，设有 5 秒语句超时。
 

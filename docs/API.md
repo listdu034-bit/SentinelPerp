@@ -247,10 +247,11 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 | 路径 | 返回与限制 |
 | --- | --- |
 | `/api/opportunity-model/phases/{symbol}` | 小时阶段历史，`days` 为 30–60、默认 60。按北京时间日期界定起点，最新行附分钟估计，未知合约返回 404，缓存 60 秒 |
-| `/api/library/cycles` | 已完成上涨周期列表，支持 `symbol`、`type`、`fall_type`（`f1_waterfall`–`f5_other`）、`limit`、`offset`，返回 `fall_type`、`fall_type_basis`、`fall_metrics` 及只读关联的 `rise_type`、`top_type`、`top_clear_reason` |
+| `/api/library/cycles` | 已完成上涨周期列表，支持 `symbol`、`type`、`rise_type`（`s1_slow`–`s5_other`）、`top_type`（`t1_blowoff`–`t5_other`）、`fall_type`（`f1_waterfall`–`f5_other`）、`limit`、`offset`；`rise_type`/`top_type` 筛选作用于 `library_cycles` 事后列；返回字段含 `rise_type`/`rise_type_source`（`live` 优先、缺失回退 `hindsight`）、`top_type`/`top_type_source`、`top_clear_reason`（仅实时）、`st_type_basis`、`fall_type`、`fall_type_basis`、`fall_metrics` |
 | `/api/library/cycles/stats` | 已完成上涨周期汇总统计（按涨幅与类型分组），只读 5 秒超时 |
 | `/api/library/cycles/open` | 进行中上涨周期列表（按 `trigger_at` 倒序，排除 BTC/ETH），支持内存 `symbol` 子串过滤；Redis 缓存 30 秒（`api:library:cycles:open:v1`，异常自动降级直查），只读事务 + `statement_timeout = '4s'` + `force_custom_plan`；附实时 1m 价格、起涨至今涨幅、距运行高点回撤、触发至今小时数、实时 `rise_type` / `top_type`（含 1h 内 `T3 平台破位`）及最高优先级活跃离场信号与 `t3_platform_warning` |
-| `/api/library/cycles/{cycle_id}` | 周期完整画像、时间段、小时序列、下跌形态标签与指标及 `rise_type`/`top_type`/`top_clear_reason`，未找到返回 404 |
+| `/api/library/cycles/rules` | 特征库「规则」总览（声明于 `/{cycle_id}` 之前），Redis 缓存 60 秒（`api:library:cycles:rules:v1`），只读事务 + `statement_timeout = '4s'`；返回提示横幅、非 BTC/ETH 分母（含 `st_full`/`st_insufficient`/`fall_labeled`）与 `涨法 S1–S5 → 见顶 T1–T5 → 下跌 F1–F5` 三层卡片（中文条件与角色、事后库统计与筛选参数、前瞻实测槽位 X2 / 火箭回落 / 纸面做空 / 实时事件统计与复查日期） |
+| `/api/library/cycles/{cycle_id}` | 周期完整画像、时间段、小时序列、下跌形态标签与指标及 `rise_type`/`rise_type_source`、`top_type`/`top_type_source`、`top_clear_reason`、`st_type_basis`、`hindsight_rise_type`/`hindsight_top_type`，未找到返回 404 |
 
 规则和字段见 [阶段](PHASES.md)、[见顶红灯](TOP_WARNING.md)、[见顶观察](TOP_WATCH.md) 和 [周期特征库](CYCLE_LIBRARY.md)。
 

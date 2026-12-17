@@ -50,19 +50,23 @@ export interface FallMetrics {
 
 export const riseTypeLabels = {
   s1_slow: 'S1 慢逼空',
-  s2_rocket: 'S2 火箭拉',
-  s3_retail_long: 'S3 散户多',
-  s4_build: 'S4 建仓涨',
+  s2_rocket: 'S2 火箭拉升',
+  s3_retail_long: 'S3 负费率·散户偏多',
+  s4_build: 'S4 加仓拉升',
+  s5_other: 'S5 普通上涨',
 } as const;
 export type RiseType = keyof typeof riseTypeLabels;
 
 export const topTypeLabels = {
   t1_blowoff: 'T1 爆空尖顶',
-  t2_post_short: 'T2 跌后追空',
-  t3_platform: 'T3 平台滞涨',
-  t4_long_crowd: 'T4 多头过热',
+  t2_post_short: 'T2 顶后空头拥挤',
+  t3_platform: 'T3 平台派发',
+  t4_long_crowd: 'T4 多头拥挤回落',
+  t5_other: 'T5 其他/混合见顶',
 } as const;
 export type TopType = keyof typeof topTypeLabels;
+export type STTypeSource = 'live' | 'hindsight';
+export type STTypeBasis = 'full' | 'insufficient';
 
 export function formatRiseTypeLabel(riseType: string | null | undefined): string | null {
   if (!riseType) return null;
@@ -122,10 +126,129 @@ export interface Cycle {
   fall_type_basis?: FallTypeBasis | null;
   fall_metrics?: FallMetrics | null;
   rise_type?: RiseType | string | null;
+  rise_type_source?: STTypeSource | null;
   top_type?: TopType | string | null;
+  top_type_source?: STTypeSource | null;
   top_clear_reason?: string | null;
+  st_type_basis?: STTypeBasis | null;
   analysis_status: AnalysisStatus;
   has_legacy?: boolean;
+}
+
+export interface RuleHindsightStats {
+  n: number;
+  share_pct: number | null;
+  median_rise_pct: number | null;
+  median_fall_pct: number | null;
+  median_hours_up: number | null;
+  median_hours_down: number | null;
+  round_trip_pct: number | null;
+}
+
+export interface RuleTypeEventsStats {
+  total: number;
+  pending: number;
+  n_24h: number;
+  mean_ret_24h: number | null;
+  n_72h: number;
+  mean_ret_72h: number | null;
+  n_new_high_72h: number;
+  new_high_72h_rate: number | null;
+  sample_insufficient: boolean;
+}
+
+export interface RuleSlotX2Stats {
+  n: number;
+  pending: number;
+  censored: number;
+  win_rate: number | null;
+  mean_net: number | null;
+  mean_excess: number | null;
+  min_n: number;
+  sample_insufficient: boolean;
+  badge: string | null;
+  review_date: string;
+}
+
+export interface RulePaperShortGroup {
+  key: 't4' | 't2_e1a' | 't2_e1b';
+  label: string;
+  n: number;
+  win_rate: number | null;
+  mean_net: number | null;
+  mean_excess: number | null;
+  censored: number;
+  skipped: number;
+  pending: number;
+  sample_insufficient: boolean;
+  badge: string | null;
+}
+
+export interface RuleRocketStats {
+  n: number;
+  scored: number;
+  mean_x1: number | null;
+  mean_x2: number | null;
+  mean_rand_x1: number | null;
+  mean_rand_x2: number | null;
+  win_share_x1: number | null;
+}
+
+export interface RuleForwardBlock {
+  kind: 'none' | 'slot_x2' | 'rocket_fade' | 'type_event' | 'paper_short' | 'top_rejected_short';
+  available: boolean;
+  review_date: string | null;
+  min_n: number;
+  sample_insufficient: boolean;
+  note: string | null;
+  slot_x2?: RuleSlotX2Stats;
+  rocket?: RuleRocketStats;
+  paper_short?: RulePaperShortGroup[];
+  type_events?: RuleTypeEventsStats;
+}
+
+export interface RuleCardData {
+  key: string;
+  code: string;
+  label: string;
+  condition: string;
+  role_badge: string;
+  role_tone: 'long' | 'paper' | 'exit' | 'excluded' | 'muted';
+  role_detail: string;
+  filter_param: 'rise_type' | 'top_type' | 'fall_type';
+  filter_value: string;
+  hindsight: RuleHindsightStats;
+  forward: RuleForwardBlock;
+}
+
+export interface RuleSection {
+  id: 'rise' | 'top' | 'fall';
+  title: string;
+  subtitle: string;
+  filter_param: 'rise_type' | 'top_type' | 'fall_type';
+  denominator: number;
+  excluded_insufficient: number;
+  rules: RuleCardData[];
+}
+
+export interface LibraryRulesResponse {
+  as_of: string;
+  banner: string;
+  badges: {
+    hindsight: string;
+    forward: string;
+    sample_insufficient: string;
+  };
+  denominators: {
+    st_full: number;
+    st_insufficient: number;
+    st_unlabeled: number;
+    fall_labeled: number;
+    fall_unlabeled: number;
+    excludes_majors: boolean;
+    excluded_symbols: string[];
+  };
+  sections: RuleSection[];
 }
 
 export interface OpenCycle {
@@ -192,6 +315,10 @@ export const percent = (value: number | null | undefined, digits = 1) =>
   value == null ? '—' : `${number(value, digits)}%`;
 export const signedPercent = (value: number | null | undefined, digits = 1) =>
   value == null ? '—' : `${value > 0 ? '+' : ''}${number(value, digits)}%`;
+export const ratioPercent = (value: number | null | undefined, digits = 0) =>
+  value == null ? '—' : percent(value * 100, digits);
+export const signedRatioPercent = (value: number | null | undefined, digits = 1) =>
+  value == null ? '—' : signedPercent(value * 100, digits);
 export function duration(hours: number | null) {
   if (hours == null) return '—';
   const whole = Math.round(hours);

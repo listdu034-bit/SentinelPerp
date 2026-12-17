@@ -93,11 +93,35 @@ export default function DirectionalCycleDetail() {
               <span className="cycle-stf-node">
                 <span className="cycle-stf-label">涨法</span>
                 <strong className={riseLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{riseLabel ?? '—'}</strong>
+                {riseLabel && cycle.rise_type_source && (
+                  <span
+                    className={`cycle-st-source is-${cycle.rise_type_source}`}
+                    title={
+                      cycle.rise_type_source === 'live'
+                        ? '来自上线后实时周期事件 (cycle_type_events)'
+                        : '来自已完成周期的事后特征归类 (library_cycles)'
+                    }
+                  >
+                    {cycle.rise_type_source === 'live' ? '实时' : '事后'}
+                  </span>
+                )}
               </span>
               <span className="cycle-stf-arrow" aria-hidden="true">→</span>
               <span className="cycle-stf-node">
                 <span className="cycle-stf-label">见顶</span>
                 <strong className={topLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{topLabel ?? '—'}</strong>
+                {topLabel && cycle.top_type_source && (
+                  <span
+                    className={`cycle-st-source is-${cycle.top_type_source}`}
+                    title={
+                      cycle.top_type_source === 'live'
+                        ? '来自上线后实时见顶事件 (cycle_type_events)'
+                        : '来自已完成周期的事后特征归类 (library_cycles)'
+                    }
+                  >
+                    {cycle.top_type_source === 'live' ? '实时' : '事后'}
+                  </span>
+                )}
               </span>
               <span className="cycle-stf-arrow" aria-hidden="true">→</span>
               <span className="cycle-stf-node">

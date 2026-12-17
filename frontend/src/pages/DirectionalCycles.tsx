@@ -11,15 +11,23 @@ import {
   formatTopTypeLabel,
   number,
   percent,
+  ratioPercent,
   riseBucketLabels,
+  riseTypeLabels,
   signedPercent,
+  signedRatioPercent,
+  topTypeLabels,
   type Cycle,
   type CycleStats,
   type CycleType,
   type FallType,
   type FallTypeBasis,
+  type LibraryRulesResponse,
   type OpenCycle,
   type OpenCyclesResponse,
+  type RiseType,
+  type RuleCardData,
+  type TopType,
 } from '../signal/directionalCycles';
 import '../signal/tokens.css';
 import '../signal/signal.css';
@@ -145,12 +153,218 @@ function Stats({ data }: { data: CycleStats }) {
   </section>;
 }
 
+function RuleForwardPanel({
+  rule,
+  forwardBadge,
+}: {
+  rule: RuleCardData;
+  forwardBadge: string;
+}) {
+  const { forward } = rule;
+  return (
+    <div className="cycle-rule-layer is-forward">
+      <div className="cycle-rule-layer-head">
+        <span className="cycle-layer-badge is-forward">{forwardBadge}</span>
+        <span className="cycle-rule-forward-meta">
+          {forward.sample_insufficient && (
+            <span className="cycle-sample-badge">样本不足 (n &lt; {forward.min_n})</span>
+          )}
+          {forward.review_date && (
+            <span className="cycle-review-date">复查 {forward.review_date}</span>
+          )}
+        </span>
+      </div>
+      {forward.kind === 'none' && (
+        <p className="cycle-rule-note">{forward.note ?? '仅作事后结构归类，无前瞻下单轨道'}</p>
+      )}
+      {forward.kind === 'slot_x2' && forward.slot_x2 && (
+        <div className="cycle-forward-rows">
+          <div className="cycle-forward-row">
+            <strong>槽位 X2</strong>
+            <span>n={number(forward.slot_x2.n, 0)}</span>
+            <span>胜率 {ratioPercent(forward.slot_x2.win_rate, 0)}</span>
+            <span>均净 {signedRatioPercent(forward.slot_x2.mean_net, 1)}</span>
+            <span>超额 {signedRatioPercent(forward.slot_x2.mean_excess, 1)}</span>
+            {forward.slot_x2.pending > 0 && <span>待结 {forward.slot_x2.pending}</span>}
+          </div>
+          {forward.type_events && (
+            <div className="cycle-forward-row is-sub">
+              <strong>实时事件</strong>
+              <span>24h n={number(forward.type_events.n_24h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_24h, 1)}</span>
+              <span>72h n={number(forward.type_events.n_72h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_72h, 1)}</span>
+            </div>
+          )}
+        </div>
+      )}
+      {forward.kind === 'rocket_fade' && forward.rocket && (
+        <div className="cycle-forward-rows">
+          <div className="cycle-forward-row">
+            <strong>火箭回落纸面空</strong>
+            <span>有效 {number(forward.rocket.n, 0)}（已结 {number(forward.rocket.scored, 0)}）</span>
+            <span>X1 {signedRatioPercent(forward.rocket.mean_x1, 1)}</span>
+            <span>胜率 {ratioPercent(forward.rocket.win_share_x1, 0)}</span>
+            <span>X2 {signedRatioPercent(forward.rocket.mean_x2, 1)}</span>
+          </div>
+          {forward.type_events && (
+            <div className="cycle-forward-row is-sub">
+              <strong>实时事件</strong>
+              <span>24h n={number(forward.type_events.n_24h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_24h, 1)}</span>
+              <span>72h n={number(forward.type_events.n_72h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_72h, 1)}</span>
+            </div>
+          )}
+        </div>
+      )}
+      {forward.kind === 'paper_short' && forward.paper_short && (
+        <div className="cycle-forward-rows">
+          {forward.paper_short.map(group => (
+            <div className="cycle-forward-row" key={group.key}>
+              <strong>{group.label}</strong>
+              <span>n={number(group.n, 0)}</span>
+              <span>胜率 {ratioPercent(group.win_rate, 0)}</span>
+              <span>均净 {signedRatioPercent(group.mean_net, 1)}</span>
+              <span>超额 {signedRatioPercent(group.mean_excess, 1)}</span>
+              {group.pending > 0 && <span>待结 {group.pending}</span>}
+            </div>
+          ))}
+          {forward.type_events && (
+            <div className="cycle-forward-row is-sub">
+              <strong>实时见顶</strong>
+              <span>72h 新高率 {ratioPercent(forward.type_events.new_high_72h_rate, 0)} (n={number(forward.type_events.n_new_high_72h, 0)})</span>
+              <span>24h {signedRatioPercent(forward.type_events.mean_ret_24h, 1)} (n={number(forward.type_events.n_24h, 0)})</span>
+            </div>
+          )}
+        </div>
+      )}
+      {forward.kind === 'top_rejected_short' && (
+        <div className="cycle-forward-rows">
+          {forward.note && <p className="cycle-rule-note is-warn">{forward.note}</p>}
+          {forward.type_events && (
+            <div className="cycle-forward-row is-sub">
+              <strong>实时见顶</strong>
+              <span>24h {signedRatioPercent(forward.type_events.mean_ret_24h, 1)} (n={number(forward.type_events.n_24h, 0)})</span>
+              <span>72h 新高率 {ratioPercent(forward.type_events.new_high_72h_rate, 0)} (n={number(forward.type_events.n_new_high_72h, 0)})</span>
+            </div>
+          )}
+        </div>
+      )}
+      {forward.kind === 'type_event' && (
+        <div className="cycle-forward-rows">
+          {forward.note && <p className="cycle-rule-note">{forward.note}</p>}
+          {forward.type_events && (
+            <div className="cycle-forward-row is-sub">
+              <strong>实时事件</strong>
+              <span>24h {signedRatioPercent(forward.type_events.mean_ret_24h, 1)} (n={number(forward.type_events.n_24h, 0)})</span>
+              <span>72h {signedRatioPercent(forward.type_events.mean_ret_72h, 1)} (n={number(forward.type_events.n_72h, 0)})</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RulesView({ data }: { data: LibraryRulesResponse }) {
+  return (
+    <div className="cycle-rules-view">
+      <div className="sg-panel cycle-rules-banner" role="status">
+        <strong>{data.banner}</strong>
+        <span>
+          口径：已完成非 BTC/ETH 周期 · 涨法/见顶完整样本 {number(data.denominators.st_full, 0)} 个
+          （数据不足排除 {number(data.denominators.st_insufficient, 0)} 个）· 下跌已归类 {number(data.denominators.fall_labeled, 0)} 个
+        </span>
+      </div>
+      {data.sections.map(section => (
+        <section
+          className="cycle-rules-section"
+          key={section.id}
+          aria-labelledby={`rules-sec-${section.id}`}
+        >
+          <header className="cycle-rules-section-head">
+            <div>
+              <h2 id={`rules-sec-${section.id}`}>{section.title}</h2>
+              <p className="cycle-rules-subtitle">{section.subtitle}</p>
+            </div>
+            <span className="cycle-rules-denom">
+              分母 {number(section.denominator, 0)} 个
+              {section.excluded_insufficient > 0
+                ? ` · 排除不足 ${number(section.excluded_insufficient, 0)} 个`
+                : ''}
+            </span>
+          </header>
+          <div className="cycle-rules-grid">
+            {section.rules.map(rule => (
+              <article className="sg-panel cycle-rule-card" key={rule.key}>
+                <div className="cycle-rule-layer is-def">
+                  <div className="cycle-rule-title-row">
+                    <h3>{rule.label}</h3>
+                    <span className={`cycle-role-badge tone-${rule.role_tone}`}>
+                      {rule.role_badge}
+                    </span>
+                  </div>
+                  <p className="cycle-rule-cond">{rule.condition}</p>
+                  <p className="cycle-rule-role-detail">{rule.role_detail}</p>
+                </div>
+
+                <div className="cycle-rule-layer is-hindsight">
+                  <div className="cycle-rule-layer-head">
+                    <span className="cycle-layer-badge is-hindsight">{data.badges.hindsight}</span>
+                    <Link
+                      className="cycle-rule-filter-link"
+                      to={`/library?${rule.filter_param}=${encodeURIComponent(rule.filter_value)}`}
+                    >
+                      查看 {number(rule.hindsight.n, 0)} 个周期 →
+                    </Link>
+                  </div>
+                  <dl className="cycle-rule-metrics">
+                    <div>
+                      <dt>样本 / 占比</dt>
+                      <dd>{number(rule.hindsight.n, 0)} ({percent(rule.hindsight.share_pct)})</dd>
+                    </div>
+                    <div>
+                      <dt>涨幅中位</dt>
+                      <dd className="cycle-gain">{percent(rule.hindsight.median_rise_pct)}</dd>
+                    </div>
+                    <div>
+                      <dt>跌幅中位</dt>
+                      <dd className="cycle-loss">{percent(rule.hindsight.median_fall_pct)}</dd>
+                    </div>
+                    <div>
+                      <dt>上涨用时</dt>
+                      <dd>{duration(rule.hindsight.median_hours_up)}</dd>
+                    </div>
+                    <div>
+                      <dt>下跌用时</dt>
+                      <dd>{duration(rule.hindsight.median_hours_down)}</dd>
+                    </div>
+                    <div>
+                      <dt>跌回起涨价</dt>
+                      <dd>{percent(rule.hindsight.round_trip_pct)}</dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <RuleForwardPanel rule={rule} forwardBadge={data.badges.forward} />
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export default function DirectionalCycles() {
   const [params, setParams] = useSearchParams();
-  const tab: 'complete' | 'open' = params.get('tab') === 'open' ? 'open' : 'complete';
+  const rawTab = params.get('tab');
+  const tab: 'complete' | 'open' | 'rules' =
+    rawTab === 'open' ? 'open' : rawTab === 'rules' ? 'rules' : 'complete';
   const symbol = params.get('symbol') ?? '';
   const rawType = params.get('type');
   const type = rawType && Object.hasOwn(cycleTypes, rawType) ? rawType as CycleType : '';
+  const rawRiseType = params.get('rise_type');
+  const riseType = rawRiseType && Object.hasOwn(riseTypeLabels, rawRiseType) ? rawRiseType as RiseType : '';
+  const rawTopType = params.get('top_type');
+  const topType = rawTopType && Object.hasOwn(topTypeLabels, rawTopType) ? rawTopType as TopType : '';
   const rawFallType = params.get('fall_type');
   const fallType = rawFallType && Object.hasOwn(fallTypes, rawFallType) ? rawFallType as FallType : '';
   const stats = useQuery({
@@ -160,10 +374,12 @@ export default function DirectionalCycles() {
   });
   const page = Math.max(0, Number(params.get('page')) || 0);
   const query = useQuery({
-    queryKey: ['library', 'cycles', 'v2', symbol, type, fallType, page],
+    queryKey: ['library', 'cycles', 'v2', symbol, type, riseType, topType, fallType, page],
     queryFn: ({ signal }) => libraryGet<{ cycles: Cycle[]; total: number }>('/cycles', signal, {
       symbol: symbol.trim().slice(0, 100),
       ...(type ? { type } : {}),
+      ...(riseType ? { rise_type: riseType } : {}),
+      ...(topType ? { top_type: topType } : {}),
       ...(fallType ? { fall_type: fallType } : {}),
       offset: page * limit,
       limit,
@@ -179,14 +395,21 @@ export default function DirectionalCycles() {
     enabled: tab === 'open',
     refetchInterval: tab === 'open' ? 30000 : false,
   });
+  const rulesQuery = useQuery({
+    queryKey: ['library', 'cycles', 'rules', 'v1'],
+    queryFn: ({ signal }) => libraryGet<LibraryRulesResponse>('/cycles/rules', signal),
+    enabled: tab === 'rules',
+  });
   const rows = query.data?.cycles ?? [];
   const openRows = openQuery.data?.cycles ?? [];
-  function changeTab(nextTab: 'complete' | 'open') {
+  function changeTab(nextTab: 'complete' | 'open' | 'rules') {
     setParams(current => {
       const next = new URLSearchParams(current);
-      if (nextTab === 'open') {
-        next.set('tab', 'open');
+      if (nextTab === 'open' || nextTab === 'rules') {
+        next.set('tab', nextTab);
         next.delete('type');
+        next.delete('rise_type');
+        next.delete('top_type');
         next.delete('fall_type');
       } else {
         next.delete('tab');
@@ -195,7 +418,7 @@ export default function DirectionalCycles() {
       return next;
     });
   }
-  function changeFilters(name: 'symbol' | 'type' | 'fall_type', value: string) {
+  function changeFilters(name: 'symbol' | 'type' | 'rise_type' | 'top_type' | 'fall_type', value: string) {
     setParams(current => {
       const next = new URLSearchParams(current);
       if (value) next.set(name, value);
@@ -220,16 +443,32 @@ export default function DirectionalCycles() {
           onClick={() => changeTab('complete')}>已完成</button>
         <button type="button" role="tab" aria-selected={tab === 'open'}
           onClick={() => changeTab('open')}>进行中</button>
+        <button type="button" role="tab" aria-selected={tab === 'rules'}
+          onClick={() => changeTab('rules')}>规则</button>
       </div>
-      <input className="sg-button" type="search" aria-label="搜索币种" placeholder="搜索币种"
-        value={symbol} maxLength={100}
-        onChange={event => changeFilters('symbol', event.target.value)} />
-      {tab === 'complete' ? <>
+      {tab !== 'rules' && (
+        <input className="sg-button" type="search" aria-label="搜索币种" placeholder="搜索币种"
+          value={symbol} maxLength={100}
+          onChange={event => changeFilters('symbol', event.target.value)} />
+      )}
+      {tab === 'complete' && <>
         <select className="sg-button" aria-label="周期类型" value={type}
           onChange={event => changeFilters('type', event.target.value)}>
           <option value="">全部</option>
           {Object.entries(cycleTypes).map(([key, item]) =>
             <option key={key} value={key}>{item.label}</option>)}
+        </select>
+        <select className="sg-button" aria-label="涨法" value={riseType}
+          onChange={event => changeFilters('rise_type', event.target.value)}>
+          <option value="">全部涨法</option>
+          {Object.entries(riseTypeLabels).map(([key, label]) =>
+            <option key={key} value={key}>{label}</option>)}
+        </select>
+        <select className="sg-button" aria-label="见顶" value={topType}
+          onChange={event => changeFilters('top_type', event.target.value)}>
+          <option value="">全部见顶</option>
+          {Object.entries(topTypeLabels).map(([key, label]) =>
+            <option key={key} value={key}>{label}</option>)}
         </select>
         <select className="sg-button" aria-label="下跌形态" value={fallType}
           onChange={event => changeFilters('fall_type', event.target.value)}>
@@ -238,13 +477,19 @@ export default function DirectionalCycles() {
             <option key={key} value={key}>{item.label}</option>)}
         </select>
         <p className="cycle-tracking">类型只做描述：回测中按类型做空没有优势，不能用来判断方向。</p>
-      </> : (
+      </>}
+      {tab === 'open' && (
         <p className="cycle-tracking">
           正在跟踪 {number(openQuery.data?.total ?? 0)} 个上涨周期（每 30 秒自动刷新；点击币种进入合约详情）。
         </p>
       )}
     </div>
-    {tab === 'complete' ? <>
+    {tab === 'rules' && <>
+      {rulesQuery.isPending && <p role="status">读取规则总表…</p>}
+      {rulesQuery.isError && <p role="alert">规则总表暂时无法读取。</p>}
+      {rulesQuery.data && <RulesView data={rulesQuery.data} />}
+    </>}
+    {tab === 'complete' && <>
       {query.isPending && <p role="status">读取周期…</p>}
       {query.isError && <p role="alert">周期暂时无法读取。</p>}
       {query.isSuccess && !rows.length && <p>没有符合条件的周期。</p>}
@@ -279,7 +524,8 @@ export default function DirectionalCycles() {
           <span>{page + 1} / {Math.max(1, Math.ceil(query.data.total / limit))}</span>
           <button className="sg-button" disabled={(page + 1) * limit >= query.data.total} onClick={() => changePage(page + 1)}>下一页</button>
         </nav>}
-    </> : <>
+    </>}
+    {tab === 'open' && <>
       {openQuery.isPending && <p role="status">读取进行中周期…</p>}
       {openQuery.isError && <p role="alert">进行中周期暂时无法读取。</p>}
       {openQuery.isSuccess && !openRows.length && <p>当前没有进行中的上涨周期。</p>}

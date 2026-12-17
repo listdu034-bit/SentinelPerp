@@ -6,7 +6,16 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LegacyCaseRedirect } from '../App';
 import { m2Http } from '../m2';
-import { phases, type Cycle, type CycleDetail, type CycleStats, type OpenCycle } from '../signal/directionalCycles';
+import {
+  phases,
+  riseTypeLabels,
+  topTypeLabels,
+  type Cycle,
+  type CycleDetail,
+  type CycleStats,
+  type LibraryRulesResponse,
+  type OpenCycle,
+} from '../signal/directionalCycles';
 import DirectionalCycles from './DirectionalCycles';
 import DirectionalCycleDetail from './DirectionalCycleDetail';
 
@@ -185,6 +194,8 @@ it('switches to the open cycles tab, links rows to /markets/:symbol, and shows S
   expect(within(openTable).getByText('+68%')).toBeTruthy();
   expect(within(openTable).getByText('-4%')).toBeTruthy();
   expect(within(openTable).getByText('S1 慢逼空')).toBeTruthy();
+  expect(within(openTable).getByText('S4 加仓拉升')).toBeTruthy();
+  expect(within(openTable).getByText('T3 平台派发')).toBeTruthy();
   expect(within(openTable).getByText('T3 平台破位')).toBeTruthy();
   expect(within(openTable).getByText('见顶观察')).toBeTruthy();
   expect(within(openTable).getByText('<1 小时')).toBeTruthy();
@@ -294,4 +305,299 @@ it.each([
     </Routes>
   </MemoryRouter></QueryClientProvider>);
   await waitFor(() => expect(screen.getByLabelText('位置').textContent).toBe(next));
+});
+
+const rulesPayload: LibraryRulesResponse = {
+  as_of: '2026-12-17T08:00:00Z',
+  banner: '规则均处于前瞻验证期，模拟自动下单已关闭',
+  badges: {
+    hindsight: '事后归类 · 仅看结构，非下单依据',
+    forward: '前瞻实测 · 2026-12-16 起',
+    sample_insufficient: '样本不足',
+  },
+  denominators: {
+    st_full: 120,
+    st_insufficient: 18,
+    st_unlabeled: 0,
+    fall_labeled: 138,
+    fall_unlabeled: 0,
+    excludes_majors: true,
+    excluded_symbols: ['BTC-USDT-SWAP', 'ETH-USDT-SWAP'],
+  },
+  sections: [
+    {
+      id: 'rise',
+      title: '涨法 · S1–S5',
+      subtitle: '拉升段（起点 → 最高点）特征归类',
+      filter_param: 'rise_type',
+      denominator: 120,
+      excluded_insufficient: 18,
+      rules: [
+        {
+          key: 's1_slow',
+          code: 'S1',
+          label: 'S1 慢逼空',
+          condition: '拉升 > 6h + 资金费负压 + 散户多空比低点 < 1.0 + 币本位 OI ≥ +30%',
+          role_badge: '做多槽位 Tier 1',
+          role_tone: 'long',
+          role_detail: '进入 8 做多进场槽位（第一梯队）',
+          filter_param: 'rise_type',
+          filter_value: 's1_slow',
+          hindsight: {
+            n: 24,
+            share_pct: 20.0,
+            median_rise_pct: 112.0,
+            median_fall_pct: 54.0,
+            median_hours_up: 36.0,
+            median_hours_down: 72.0,
+            round_trip_pct: 45.8,
+          },
+          forward: {
+            kind: 'slot_x2',
+            available: true,
+            review_date: '2027-01-25',
+            min_n: 30,
+            sample_insufficient: true,
+            note: null,
+            slot_x2: {
+              n: 3,
+              pending: 1,
+              censored: 0,
+              win_rate: 0.67,
+              mean_net: 0.042,
+              mean_excess: 0.031,
+              min_n: 30,
+              sample_insufficient: true,
+              badge: '样本不足',
+              review_date: '2027-01-25',
+            },
+            type_events: {
+              total: 4,
+              pending: 1,
+              n_24h: 3,
+              mean_ret_24h: 0.05,
+              n_72h: 2,
+              mean_ret_72h: 0.02,
+              n_new_high_72h: 2,
+              new_high_72h_rate: 0.5,
+              sample_insufficient: true,
+            },
+          },
+        },
+        {
+          key: 's2_rocket',
+          code: 'S2',
+          label: 'S2 火箭拉升',
+          condition: '拉升 ≤ 6h + 涨幅 ≥ +30% + 空头爆仓 > 多头爆仓',
+          role_badge: '火箭回落纸面空',
+          role_tone: 'paper',
+          role_detail: '绝不进做多槽位；由 rocket_fade 做纸面做空跟踪',
+          filter_param: 'rise_type',
+          filter_value: 's2_rocket',
+          hindsight: {
+            n: 12,
+            share_pct: 10.0,
+            median_rise_pct: 86.0,
+            median_fall_pct: 49.0,
+            median_hours_up: 4.0,
+            median_hours_down: 48.0,
+            round_trip_pct: 66.7,
+          },
+          forward: {
+            kind: 'rocket_fade',
+            available: true,
+            review_date: '2027-02',
+            min_n: 30,
+            sample_insufficient: true,
+            note: null,
+            rocket: {
+              n: 4,
+              scored: 2,
+              mean_x1: 0.08,
+              mean_x2: 0.05,
+              mean_rand_x1: 0.01,
+              mean_rand_x2: 0.01,
+              win_share_x1: 0.5,
+            },
+            type_events: {
+              total: 2,
+              pending: 0,
+              n_24h: 2,
+              mean_ret_24h: -0.06,
+              n_72h: 2,
+              mean_ret_72h: -0.11,
+              n_new_high_72h: 2,
+              new_high_72h_rate: 0.0,
+              sample_insufficient: true,
+            },
+          },
+        },
+      ],
+    },
+    {
+      id: 'top',
+      title: '见顶 · T1–T5',
+      subtitle: '高点与顶后 24h 特征归类',
+      filter_param: 'top_type',
+      denominator: 120,
+      excluded_insufficient: 18,
+      rules: [
+        {
+          key: 't1_blowoff',
+          code: 'T1',
+          label: 'T1 爆空尖顶',
+          condition: '高点成交额 ≥ 3 倍 7 日均量 + 空头爆仓 > 多头爆仓',
+          role_badge: '多单离场 + 禁入槽位',
+          role_tone: 'exit',
+          role_detail: '仅作已持仓多单离场与槽位禁令',
+          filter_param: 'top_type',
+          filter_value: 't1_blowoff',
+          hindsight: {
+            n: 18,
+            share_pct: 15.0,
+            median_rise_pct: 104.0,
+            median_fall_pct: 52.0,
+            median_hours_up: 20.0,
+            median_hours_down: 54.0,
+            round_trip_pct: 61.1,
+          },
+          forward: {
+            kind: 'top_rejected_short',
+            available: true,
+            review_date: null,
+            min_n: 30,
+            sample_insufficient: true,
+            note: '做空回测未通过（仅作多单离场）',
+            type_events: {
+              total: 2,
+              pending: 0,
+              n_24h: 2,
+              mean_ret_24h: -0.04,
+              n_72h: 2,
+              mean_ret_72h: -0.09,
+              n_new_high_72h: 2,
+              new_high_72h_rate: 0.0,
+              sample_insufficient: true,
+            },
+          },
+        },
+      ],
+    },
+    {
+      id: 'fall',
+      title: '下跌 · F1–F5',
+      subtitle: '下跌段事后路径形态归类',
+      filter_param: 'fall_type',
+      denominator: 138,
+      excluded_insufficient: 0,
+      rules: [
+        {
+          key: 'f1_waterfall',
+          code: 'F1',
+          label: 'F1 一泻到底',
+          condition: '跌幅 ≥ 30% + 下跌用时 ≤ 24h + 期间无 ≥ 8% 反弹',
+          role_badge: '事后形态 · 仅标注',
+          role_tone: 'muted',
+          role_detail: '仅在周期完成后用于下跌路径归类',
+          filter_param: 'fall_type',
+          filter_value: 'f1_waterfall',
+          hindsight: {
+            n: 30,
+            share_pct: 21.7,
+            median_rise_pct: 80.0,
+            median_fall_pct: 48.0,
+            median_hours_up: 18.0,
+            median_hours_down: 16.0,
+            round_trip_pct: 70.0,
+          },
+          forward: {
+            kind: 'none',
+            available: false,
+            review_date: null,
+            min_n: 30,
+            sample_insufficient: false,
+            note: '仅作事后结构归类，无前瞻下单轨道',
+          },
+        },
+      ],
+    },
+  ],
+};
+
+it('unifies rise and top labels to RULES.md names and filters by rise_type and top_type', async () => {
+  expect(riseTypeLabels).toEqual({
+    s1_slow: 'S1 慢逼空',
+    s2_rocket: 'S2 火箭拉升',
+    s3_retail_long: 'S3 负费率·散户偏多',
+    s4_build: 'S4 加仓拉升',
+    s5_other: 'S5 普通上涨',
+  });
+  expect(topTypeLabels).toEqual({
+    t1_blowoff: 'T1 爆空尖顶',
+    t2_post_short: 'T2 顶后空头拥挤',
+    t3_platform: 'T3 平台派发',
+    t4_long_crowd: 'T4 多头拥挤回落',
+    t5_other: 'T5 其他/混合见顶',
+  });
+
+  mock.onGet('/library/cycles').reply(200, { cycles: [cycle], total: 1 });
+  mount('/library', <DirectionalCycles />);
+  await screen.findByRole('table', { name: '已完成周期' });
+
+  fireEvent.change(screen.getByRole('combobox', { name: '涨法' }), {
+    target: { value: 's4_build' },
+  });
+  await waitFor(() => {
+    expect(mock.history.get.filter(r => r.url === '/library/cycles').at(-1)?.params)
+      .toEqual({ symbol: '', rise_type: 's4_build', limit: 50, offset: 0 });
+    expect(screen.getByLabelText('位置').textContent).toBe('/library?rise_type=s4_build');
+  });
+
+  fireEvent.change(screen.getByRole('combobox', { name: '见顶' }), {
+    target: { value: 't4_long_crowd' },
+  });
+  await waitFor(() => {
+    expect(mock.history.get.filter(r => r.url === '/library/cycles').at(-1)?.params)
+      .toEqual({ symbol: '', rise_type: 's4_build', top_type: 't4_long_crowd', limit: 50, offset: 0 });
+    expect(screen.getByLabelText('位置').textContent).toBe('/library?rise_type=s4_build&top_type=t4_long_crowd');
+  });
+});
+
+it('renders the rules tab with banner, 3 sections, 3-layer honest badges, and filtered links', async () => {
+  mock.onGet('/library/cycles').reply(200, { cycles: [cycle], total: 1 });
+  mock.onGet('/library/cycles/rules').reply(200, rulesPayload);
+  mount('/library', <DirectionalCycles />);
+  await screen.findByRole('table', { name: '已完成周期' });
+
+  fireEvent.click(screen.getByRole('tab', { name: '规则' }));
+  await screen.findByText('规则均处于前瞻验证期，模拟自动下单已关闭');
+  expect(screen.getByLabelText('位置').textContent).toBe('/library?tab=rules');
+  expect(screen.getByRole('heading', { name: '涨法 · S1–S5' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '见顶 · T1–T5' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '下跌 · F1–F5' })).toBeTruthy();
+  expect(screen.getAllByText('事后归类 · 仅看结构，非下单依据').length).toBe(4);
+  expect(screen.getAllByText('前瞻实测 · 2026-12-16 起').length).toBe(4);
+  expect(screen.getAllByText('样本不足 (n < 30)').length).toBe(3);
+  expect(screen.getByText('复查 2027-01-25')).toBeTruthy();
+  expect(screen.getByText('复查 2027-02')).toBeTruthy();
+  expect(screen.getByText('做空回测未通过（仅作多单离场）')).toBeTruthy();
+  expect(screen.getByRole('link', { name: '查看 24 个周期 →' }).getAttribute('href'))
+    .toBe('/library?rise_type=s1_slow');
+});
+
+it('shows live vs hindsight source badges on the cycle detail S -> T strip', async () => {
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    rise_type: 's1_slow',
+    rise_type_source: 'live',
+    top_type: 't4_long_crowd',
+    top_type_source: 'hindsight',
+    top_clear_reason: null,
+  });
+  mountDetail();
+  const strip = await screen.findByRole('region', { name: '周期链路' });
+  expect(within(strip).getByText('S1 慢逼空')).toBeTruthy();
+  expect(within(strip).getByText('实时')).toBeTruthy();
+  expect(within(strip).getByText('T4 多头拥挤回落')).toBeTruthy();
+  expect(within(strip).getByText('事后')).toBeTruthy();
 });
