@@ -48,12 +48,13 @@ let modesMock:MockAdapter;
 beforeEach(() => {
   modesMock=new MockAdapter(http);
   modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
+  modesMock.onGet('/status').reply(200,{time:'2026-01-01T00:00:00Z',collection:{},redis:{},database:{},quality_score:100});
+  modesMock.onGet('/status/pipeline').reply(200,pipelineFixture);
   viewportWidth = 1440;
   setToken("test-token");
   authMock = new MockAdapter(authHttp);
   featureMock = new MockAdapter(m2Http);
   featureMock.onGet("/analysis").reply(200, []);
-  featureMock.onGet("/features/cross-section").reply(200, [{symbol:"BTC-USDT-SWAP",time:"2026-01-01T00:00:00Z",is_final:true,price_change_pct_1h:5,price_change_pct_1h_status:"VALID"}]);
   featureMock.onGet("/features/BTC-USDT-SWAP").reply(200, []);
   authMock.onGet("/users/me").reply(200, {
     username: "operator",
@@ -118,7 +119,6 @@ it.each([
       quality_score: 100,
     },
   ],
-  ["/rankings", "榜单", "/unused", {}],
   [
     "/markets/BTC-USDT-SWAP",
     "BTC-USDT-SWAP",
@@ -163,14 +163,6 @@ it.each([
       ).toBeTruthy();
       // The shell title renders before the lazy page; wait for its content.
       await act(async () => { await vi.dynamicImportSettled(); });
-      if (path === "/rankings")
-        expect(
-          await screen.findByRole(
-            "link",
-            { name: "BTC-USDT-SWAP" },
-            { timeout: 15000 },
-          ),
-        ).toBeTruthy();
     } finally {
       cleanup();
       client.clear();
@@ -305,7 +297,7 @@ it('places mobile navigation and account in a drawer and closes it after navigat
   mock.onGet("/status/pipeline").reply(200, pipelineFixture);
   mock.onGet('/quality/summary').reply(200, {by_symbol:{},by_issue_type:{}});
   mock.onGet('/quality/logs').reply(200, {items:[],total:0});
-  const client = renderRoute('/rankings');
+  const client = renderRoute('/status');
   try {
     const menu = await screen.findByRole('button', {name:'打开导航'});
     const header = screen.getByRole('banner');
@@ -322,20 +314,24 @@ it('places mobile navigation and account in a drawer and closes it after navigat
 }, 30000);
 
 
-it('puts the desk first in the market group and preserves the screener header', async () => {
-  featureMock.onGet('/features/cross-section').reply(200, []);
-  const client = renderRoute('/screener');
-  try {
-    await screen.findByRole('heading', { name: '市场截面', level: 1 });
-    expect(screen.getAllByRole('heading', {name:'市场截面',level:1})).toHaveLength(1);
-    const links = within(screen.getByRole('navigation', {name:'主导航'})).getAllByRole('link');
-    expect(links.slice(0,5).map(link => link.getAttribute('href'))).toEqual(['/desk','/screener','/rankings','/movers','/markets/BTC-USDT-SWAP']);
-  } finally { client.clear(); }
-}, 30000);
+it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model'])(
+  'redirects removed route %s to /desk with updated primary nav',
+  async (oldPath) => {
+    const client = renderRoute(oldPath);
+    try {
+      expect(await screen.findByRole('heading', { name: '交易台', level: 1 }, { timeout: 15000 })).toBeTruthy();
+      const links = within(screen.getByRole('navigation', { name: '主导航' })).getAllByRole('link');
+      expect(links.map(link => link.getAttribute('href'))).toEqual([
+        '/desk', '/movers', '/library', '/picks', '/account',
+      ]);
+    } finally { client.clear(); }
+  },
+  30000,
+);
 
 it('keeps the authenticated session and reports failed logout from the account popover', async () => {
   authMock.onPost('/auth/jwt/logout').reply(503);
-  const client = renderRoute('/rankings');
+  const client = renderRoute('/status');
   fireEvent.click(await screen.findByRole('button', {name:'账户 operator'}));
   fireEvent.click(await screen.findByRole('button', {name:'退出登录'}));
   expect((await screen.findByRole('alert')).textContent).toContain('503');

@@ -7,8 +7,17 @@ import { errorMessage } from '../api';
 import { m2Http } from '../m2';
 import { cstMinute } from './library';
 import { clauseChips, clauseLabel, type Clause } from './opportunityReasons';
-import { sideLabel, signedReturn } from './consensusSignals';
 import './consensus.css';
+
+function sideLabel(side: 'long' | 'short', v6 = false): string {
+  if (side === 'short') return '见顶回落·找做空';
+  return v6 ? '启动·找做多' : '起涨前·找做多';
+}
+
+function signedReturn(value: number | null | undefined, digits = 2): string {
+  if (value == null) return '—';
+  return `${value < 0 ? '−' : '+'}${(Math.abs(value) * 100).toFixed(digits)}%`;
+}
 
 const INFO = '条件由 AI 从案例里提取；涨跌比例由系统在全部山寨合约的历史数据上计算，AI 不写数字。这些条件本来就是从这些行情里找出来的，历史比例会偏乐观，真正的检验要看启用后的实测。';
 const BRACKET_INFO = '条件由 AI 从案例里提取。系统用全部山寨合约的历史数据模拟标准交易，并与同方向的随机交易比较。历史结果可能偏乐观，启用后可查看实测。';

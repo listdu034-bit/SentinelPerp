@@ -39,10 +39,10 @@ it('caches rolling points independently of the selected window without polling',
   expect(options.enabled).toBe(true);
   expect(rollingPointOptions().enabled).toBe(false);
 });
-it('has no antd/dayjs presentation imports in the signal foundation or screener', () => {
+it('has no antd/dayjs presentation imports in the signal foundation', () => {
   const directory=fileURLToPath(new URL('.',import.meta.url));
   const files=readdirSync(directory).filter(file=>/\.(tsx?|css)$/.test(file));
-  const sources=[...files.map(file=>readFileSync(directory+file,'utf8')),readFileSync(new URL('../pages/Screener.tsx',import.meta.url),'utf8')];
+  const sources=files.map(file=>readFileSync(directory+file,'utf8'));
   for(const source of sources) expect(source).not.toMatch(/from\s+['"](?:antd(?:\/[^'"]*)?|dayjs)['"]/);
 });
 

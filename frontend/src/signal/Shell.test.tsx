@@ -12,7 +12,7 @@ beforeEach(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({matches:width >= 900, addEventListener:vi.fn(),removeEventListener:vi.fn()}));
 });
 afterEach(() => { cleanup(); width = 1440; });
-function RouteContent() { const {pathname}=useLocation();return pathname === '/rankings' ? <h1>榜单</h1> : pathname === '/quality' ? <h1>数据质量</h1> : <p>page</p>; }
+function RouteContent() { const {pathname}=useLocation();return pathname === '/quality' ? <h1>数据质量</h1> : <p>page</p>; }
 function show(path = '/quality', child = <RouteContent />) {
   return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
 }
@@ -20,9 +20,10 @@ it('orders the primary links and supports keyboard navigation in the system menu
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library', '/opportunities', '/opportunity-model', '/account',
+    '/desk', '/movers', '/library', '/picks', '/account',
   ]);
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
+  expect(within(nav).getByRole('link', {name:'选币记录'}).getAttribute('href')).toBe('/picks');
   const trigger = within(nav).getByRole('button', {name:'系统'});
   expect(trigger.getAttribute('aria-current')).toBe('page');
   fireEvent.keyDown(trigger, {key:'ArrowDown'});
@@ -39,30 +40,16 @@ it('orders the primary links and supports keyboard navigation in the system menu
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('数据质量');
 });
-it('leaves the opportunity model title to the page', () => {
-  show('/opportunity-model', <h1>机会模型 · 回测与实测</h1>);
-  expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
-  expect(screen.getByRole('link', {name:'回测'}).getAttribute('aria-current')).toBe('page');
-});
-it('leaves the opportunities title to the page', () => {
-  show('/opportunities', <h1>机会</h1>);
-  expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
-  expect(screen.getByRole('heading', {level:1}).textContent).toBe('机会');
-  expect(screen.getByRole('link', {name:'机会'}).getAttribute('aria-current')).toBe('page');
-});
-it('leaves the picks archive title to the page without listing it in primary nav', () => {
+it('activates the picks link in primary nav and leaves its title to the page', () => {
   show('/picks', <h1>选币记录</h1>);
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('选币记录');
-  expect(screen.queryByRole('link', {name:'选币记录'})).toBeNull();
+  expect(screen.getByRole('link', {name:'选币记录'}).getAttribute('aria-current')).toBe('page');
 });
-it('activates the contract link and leaves titles owned by the market and screener pages', () => {
-  const view = show('/markets/ETH-USDT-SWAP', <h1>ETH-USDT-SWAP</h1>);
+it('leaves the market detail title to the page without listing it in primary nav', () => {
+  show('/markets/ETH-USDT-SWAP', <h1>ETH-USDT-SWAP</h1>);
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
-  expect(screen.getByRole('link', {name:'合约'}).getAttribute('aria-current')).toBe('page');
-  view.unmount();
-  show('/screener', <h1>市场截面</h1>);
-  expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
+  expect(screen.queryByRole('link', {name:'合约'})).toBeNull();
 });
 it('uses the narrow sheet below 900 and closes it after Escape or library navigation', async () => {
   width = 899;
@@ -74,8 +61,7 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/screener', '/rankings', '/movers', '/markets/BTC-USDT-SWAP', '/library',
-    '/opportunities', '/opportunity-model', '/account', '/status', '/quality', '/settings',
+    '/desk', '/movers', '/library', '/picks', '/account', '/status', '/quality', '/settings',
   ]);
   for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
