@@ -1,0 +1,12 @@
+BEGIN
+SET
+CREATE TABLE
+psql:/task-scripts/migrate_phase_hours.sql:37: NOTICE:  relation "phase_hours" already exists, skipping
+psql:/task-scripts/migrate_phase_hours.sql:40: NOTICE:  relation "idx_phase_hours_symbol_hour" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_phase_hours.sql:45: NOTICE:  column "hours_to_peak" of relation "phase_cycles" already exists, skipping
+psql:/task-scripts/migrate_phase_hours.sql:45: NOTICE:  column "hours" of relation "phase_cycles" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_phase_hours.sql:52: NOTICE:  relation "phase_hour_run" already exists, skipping
+CREATE TABLE
+COMMIT

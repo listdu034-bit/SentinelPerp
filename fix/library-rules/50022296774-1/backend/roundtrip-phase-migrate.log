@@ -1,0 +1,11 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_phase.sql:35: NOTICE:  relation "phase_days" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_phase.sql:46: NOTICE:  relation "phase_runs" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_phase.sql:CREATE INDEX
+48: NOTICE:  relation "idx_phase_days_symbol_bar" already exists, skipping
+psql:/task-scripts/migrate_phase.sql:49: NOTICE:  relation "idx_phase_runs_bar" already exists, skipping
+CREATE INDEX
+COMMIT
