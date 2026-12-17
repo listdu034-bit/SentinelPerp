@@ -184,6 +184,7 @@ async def db():
         await conn.execute((SCRIPTS / "migrate_cycle_matches.sql").read_text())
         await conn.execute((SCRIPTS / "migrate_cycle_type_events.sql").read_text())
         await conn.execute((SCRIPTS / "migrate_fall_labels.sql").read_text())
+        await conn.execute((SCRIPTS / "migrate_st_labels.sql").read_text())
         yield conn
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
