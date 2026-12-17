@@ -1,0 +1,11 @@
+unformatted: File would be reformatted
+   --> backend/library/rules_registry.py:583:49
+    |
+582 |     paper_groups = {
+    -         group.key: group.model_dump(mode="json")
+    -         for group in paper_short_summary.groups
+583 +         group.key: group.model_dump(mode="json") for group in paper_short_summary.groups
+584 |     }
+    |
+
+1 file would be reformatted, 366 files already formatted
