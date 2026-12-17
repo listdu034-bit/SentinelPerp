@@ -460,7 +460,6 @@ function Detail({ item, series, phone }: { item: LibraryCase; series: Series; ph
       <p>{item.symbol} · {utcText(item.window_start)} → {utcText(item.window_end)} UTC · {periodDuration(summary.minutes_expected)}</p>
       {item.source === 'mover' && <p>
         <span>来源：异动自动</span>
-        {item.mover_event_id != null && <> · <Link to={`/movers?event=${item.mover_event_id}&days=60`}>查看异动</Link></>}
       </p>}
       {keep.isError && <p role="alert">{errorMessage(keep.error)}</p>}
       <Tags tags={item.tags}/>

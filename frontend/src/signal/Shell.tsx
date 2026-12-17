@@ -9,7 +9,6 @@ import './shell.css';
 const groups = [
   { label: '市场', items: [
     { path: '/desk', label: '交易台', title: '交易台' },
-    { path: '/movers', label: '异动', title: '异动记录' },
   ] },
   { label: '分析', items: [
     { path: '/library', label: '特征库', title: '特征库' },
@@ -73,7 +72,7 @@ export default function Shell({ username, loggingOut, logoutError, onLogout, chi
       </div>
     </div></header>
     <main className="shell-content">
-      {current?.path !== '/desk' && current?.path !== '/picks' && current?.path !== '/movers' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/account' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
+      {current?.path !== '/desk' && current?.path !== '/picks' && current?.path !== '/status' && current?.path !== '/quality' && current?.path !== '/account' && !pathname.startsWith('/markets/') && <div className="shell-title-row"><h1>{current?.title ?? 'SentinelPerp'}</h1></div>}
       {!menuOpen && error}
       {children}
     </main>

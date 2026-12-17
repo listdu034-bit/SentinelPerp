@@ -12,7 +12,6 @@ import { resolveMarket } from "./signal/marketData";
 const Settings = lazy(() => import("./pages/Settings"));
 const Account = lazy(() => import("./pages/Account"));
 const Status = lazy(() => import("./pages/Status"));
-const Movers = lazy(() => import("./pages/Movers"));
 const Market = lazy(() => import("./pages/Market"));
 const DirectionalCycles = lazy(() => import("./pages/DirectionalCycles"));
 const DirectionalCycleDetail = lazy(() => import("./pages/DirectionalCycleDetail"));
@@ -46,7 +45,7 @@ function AuthenticatedApp() {
               <Route path="/status" element={<Status />} />
               <Route path="/screener" element={<Navigate to="/desk" replace />} />
               <Route path="/rankings" element={<Navigate to="/desk" replace />} />
-              <Route path="/movers" element={<Movers />} />
+              <Route path="/movers" element={<Navigate to="/library?tab=open" replace />} />
               <Route
                 path="/markets"
                 element={<Navigate to="/markets/BTC-USDT-SWAP" replace />}

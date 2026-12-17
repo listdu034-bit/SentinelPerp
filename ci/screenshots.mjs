@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture, slotJournalSummaryFixture } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalCycles, directionalDetail, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalCycles, directionalDetail, directionalOpenCycles, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
@@ -711,35 +711,17 @@ try {
         }
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
         if (path === '/api/v1/collection/modes') return reply(collectionModes);
-        if (path === '/api/movers') {
-          const rising = evidence.stage === 'movers-match';
-          const last = rising
-            ? new Date(Date.parse(libraryPoints.top_at) + 3600000).toISOString()
-            : libraryEnd;
-          return reply([{
-            id: 1, symbol: 'BLUR-USDT-SWAP',
-            status: rising ? 'rising' : 'falling',
-            cycle_id: rising ? 8 : 1,
-            cycle_state: rising ? 'rising' : 'complete',
-            opened_at: libraryTime(200), low_at: libraryPoints.bottom_at, low_price: .113,
-            peak_at: libraryPoints.top_at, rise: rising ? .68 : 1.16, hours_to_peak: 34,
-            drawdown_now: rising ? .031 : .21, giveback: rising ? .08 : .45,
-            back_at: null, last_at: last, case_id: rising ? null : libraryCases[0].id,
-            spark: [[libraryPoints.bottom_at, .113], [libraryPoints.top_at, rising ? .18984 : .24495],
-              [last, rising ? .18395 : .14345]],
-            window_start: libraryTime(0), window_end: libraryEnd,
-            data_expires_at: new Date(accountTime + 12 * 86400000).toISOString(), saveable: false,
-          }]);
-        }
-        if (path === '/api/movers/summary') return reply({
-          days: 30, count: 1, per_day_mean: 1 / 30, per_day_median: 0, per_day_max: 1,
-          median_rise: 1.16, median_hours_to_peak: 34, peak_within_60h: 1,
-          ended: 0, giveback_half: 0, ended_back: 0,
-        });
         if (path.startsWith('/api/library/cycles/by-case/')) {
           return path.endsWith(`/${libraryCases[0].id}`)
             ? reply({ id: 1 })
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
+        }
+        if (path === '/api/library/cycles/open') {
+          const symFilter = (url.searchParams.get('symbol') || '').trim().toUpperCase();
+          const filtered = symFilter
+            ? directionalOpenCycles.cycles.filter(item => item.symbol.toUpperCase().includes(symFilter))
+            : directionalOpenCycles.cycles;
+          return reply({ cycles: filtered, total: filtered.length, as_of: directionalOpenCycles.as_of });
         }
         if (path === '/api/library/cycles') {
           const typeFilter = url.searchParams.get('type');
@@ -1371,6 +1353,7 @@ try {
         }
         evidence.stage = 'library-redirects';
         for (const [path, target] of [
+          ['/movers', '/library?tab=open'],
           ['/library/cases', '/library'],
           ['/library/cases/new', '/library'],
           ['/library/new?symbol=BLUR', '/library'],
@@ -1381,30 +1364,30 @@ try {
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
           await page.waitForURL(origin + target);
         }
-        evidence.stage = 'movers';
-        await page.goto(origin + '/movers', { waitUntil: 'domcontentloaded' });
-        const cycleLink = page.getByRole('region', { name: '异动详情' }).getByRole('link', { name: '已入库' });
-        await cycleLink.waitFor();
-        if (await cycleLink.getAttribute('href') !== '/library/cycles/1') throw new Error('Incorrect mover cycle link');
+        evidence.stage = 'directional-cycles-open';
+        await page.goto(origin + '/library?tab=open', { waitUntil: 'domcontentloaded' });
+        const openReady = width === 390 ? '.cycle-open-card' : '.cycle-table-wrap tbody tr';
+        await page.locator(openReady).first().waitFor();
         await paint(page);
-        const moversShot = `${screenshotDir}/movers-${width}.png`;
-        await page.screenshot({ path: moversShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'movers', width, scenario: 'cycles-link', screenshot: moversShot });
-        evidence.stage = 'movers-match';
-        await page.goto(origin + '/movers?event=1', { waitUntil: 'domcontentloaded' });
-        const comparison = page.getByRole('table', { name: '相似历史周期对比' });
-        await comparison.waitFor();
-        if (await comparison.locator('tbody tr').count() !== 4) throw new Error('Expected current cycle and three matches');
-        if (await comparison.getByRole('link', { name: 'BICO' }).getAttribute('href') !== '/library/cycles/1') {
-          throw new Error('Expected the comparison to link to a completed cycle');
+        if (await page.locator(openReady).count() !== directionalOpenCycles.cycles.length) {
+          throw new Error('Unexpected open directional cycle count');
+        }
+        const firstOpen = page.locator(openReady).first();
+        await firstOpen.getByText('S1 慢逼空', { exact: true }).waitFor();
+        await firstOpen.getByText('T3 平台破位', { exact: true }).waitFor();
+        await firstOpen.getByText('见顶观察', { exact: true }).waitFor();
+        const openHref = width === 390
+          ? await firstOpen.getAttribute('href')
+          : await firstOpen.getByRole('link', { name: 'BLUR' }).getAttribute('href');
+        if (openHref !== '/markets/BLUR-USDT-SWAP') {
+          throw new Error(`Expected open cycle link to /markets/BLUR-USDT-SWAP, got ${openHref}`);
         }
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
-          throw new Error('Mover comparison horizontal overflow');
+          throw new Error('Open cycles tab horizontal overflow');
         }
-        await paint(page);
-        const matchShot = `${screenshotDir}/movers-match-${width}.png`;
-        await page.screenshot({ path: matchShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'movers', width, scenario: 'cycle-comparison', screenshot: matchShot });
+        const openShot = `${screenshotDir}/directional-cycles-open-${width}.png`;
+        await page.screenshot({ path: openShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'directional-cycles', width, scenario: 'open', screenshot: openShot });
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));

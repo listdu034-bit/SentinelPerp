@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LegacyCaseRedirect } from '../App';
 import { m2Http } from '../m2';
-import { phases, type Cycle, type CycleDetail, type CycleStats } from '../signal/directionalCycles';
+import { phases, type Cycle, type CycleDetail, type CycleStats, type OpenCycle } from '../signal/directionalCycles';
 import DirectionalCycles from './DirectionalCycles';
 import DirectionalCycleDetail from './DirectionalCycleDetail';
 
@@ -85,7 +85,7 @@ it('renders global stats and tags, and resets paging when the type changes', asy
   const byType = within(section).getByRole('table', { name: '按类型' });
   expect(within(byRise).getByRole('rowheader', { name: '50–100%' })).toBeTruthy();
   expect(within(byType).getByRole('columnheader', { name: '跌回起涨价' }).title).toBe('跌回起涨价');
-  expect(within(section).getByRole('link', { name: '还在跟踪 4 个' }).getAttribute('href')).toBe('/movers');
+  expect(within(section).getByRole('link', { name: '还在跟踪 4 个' }).getAttribute('href')).toBe('/library?tab=open');
   expect(within(section).getByText('（其中 2 个见顶超过 3 天还没跌够），未计入上面统计。').closest('a')).toBeNull();
   expect(within(section).getByText(/1 个见顶 30 天未回落已放弃/)).toBeTruthy();
   expect(screen.getByText('类型只做描述：回测中按类型做空没有优势，不能用来判断方向。')).toBeTruthy();
@@ -118,6 +118,86 @@ it('renders fall-type chips with price_only marker and filters by fall_type', as
       .toEqual({ symbol: '', fall_type: 'f2_stairstep', limit: 50, offset: 0 });
     expect(screen.getByLabelText('位置').textContent).toBe('/library?fall_type=f2_stairstep');
   });
+});
+
+it('switches to the open cycles tab, links rows to /markets/:symbol, and shows S -> T + exit chip', async () => {
+  const openCycles: OpenCycle[] = [
+    {
+      id: 201,
+      symbol: 'BLUR-USDT-SWAP',
+      start_at: '2026-12-16T12:00:00Z',
+      start_price: 0.1,
+      trigger_at: '2026-12-17T02:00:00Z',
+      extreme_at: '2026-12-17T06:00:00Z',
+      extreme_price: 0.17,
+      running_high: 0.175,
+      current_price: 0.168,
+      price_at: '2026-12-17T07:58:00Z',
+      rise_now_pct: 68.0,
+      drawdown_from_high_pct: -4.0,
+      hours_since_trigger: 6.0,
+      rise_type: 's1_slow',
+      top_type: 't3_platform',
+      top_clear_reason: 'broke',
+      exit_signal: 'top_watch',
+      exit_signal_label: '见顶观察',
+      exit_signal_at: '2026-12-17T07:45:00Z',
+      t3_platform_warning: false,
+    },
+    {
+      id: 202,
+      symbol: 'BICO-USDT-SWAP',
+      start_at: '2026-12-17T04:00:00Z',
+      start_price: 0.2,
+      trigger_at: '2026-12-17T07:30:00Z',
+      extreme_at: '2026-12-17T07:45:00Z',
+      extreme_price: 0.26,
+      running_high: 0.26,
+      current_price: 0.26,
+      price_at: '2026-12-17T07:59:00Z',
+      rise_now_pct: 30.0,
+      drawdown_from_high_pct: 0.0,
+      hours_since_trigger: 0.5,
+      rise_type: 's4_build',
+      top_type: 't3_platform',
+      top_clear_reason: null,
+      exit_signal: null,
+      exit_signal_label: null,
+      exit_signal_at: null,
+      t3_platform_warning: true,
+    },
+  ];
+  mock.onGet('/library/cycles').reply(200, { cycles: [cycle], total: 1 });
+  mock.onGet('/library/cycles/open').reply(200, {
+    cycles: openCycles,
+    total: openCycles.length,
+    as_of: '2026-12-17T08:00:00Z',
+  });
+  mount('/library', <DirectionalCycles />);
+  await screen.findByRole('table', { name: '已完成周期' });
+  expect(mock.history.get.filter(request => request.url === '/library/cycles/open')).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole('tab', { name: '进行中' }));
+  const openTable = await screen.findByRole('table', { name: '进行中周期' });
+  expect(screen.getByLabelText('位置').textContent).toBe('/library?tab=open');
+  expect(within(openTable).getByRole('link', { name: 'BLUR' }).getAttribute('href'))
+    .toBe('/markets/BLUR-USDT-SWAP');
+  expect(within(openTable).getByText('+68%')).toBeTruthy();
+  expect(within(openTable).getByText('-4%')).toBeTruthy();
+  expect(within(openTable).getByText('S1 慢逼空')).toBeTruthy();
+  expect(within(openTable).getByText('T3 平台破位')).toBeTruthy();
+  expect(within(openTable).getByText('见顶观察')).toBeTruthy();
+  expect(within(openTable).getByText('<1 小时')).toBeTruthy();
+  expect(within(openTable).getByText('T3 高位平台')).toBeTruthy();
+
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索币种' }), { target: { value: 'BLUR' } });
+  await waitFor(() => expect(
+    mock.history.get.filter(request => request.url === '/library/cycles/open').at(-1)?.params
+  ).toEqual({ symbol: 'BLUR' }));
+
+  fireEvent.click(screen.getByRole('tab', { name: '已完成' }));
+  await screen.findByRole('table', { name: '已完成周期' });
+  expect(screen.getByLabelText('位置').textContent).toBe('/library?symbol=BLUR');
 });
 
 const detail: CycleDetail = {

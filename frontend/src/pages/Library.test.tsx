@@ -717,7 +717,7 @@ it('links a pending automatic case to its mover and keeps it', async () => {
   mock.onPatch('/library/cases/case-1').reply(200, { ...mover, review: 'kept' });
   try {
     expect(await screen.findByText('来源：异动自动')).toBeTruthy();
-    expect(screen.getByRole('link', { name: '查看异动' }).getAttribute('href')).toBe('/movers?event=42&days=60');
+    expect(screen.queryByRole('link', { name: '查看异动' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '保留' }));
     await waitFor(() => expect(mock.history.patch.length).toBe(1));
     const raw = mock.history.patch[0].data;

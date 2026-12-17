@@ -322,12 +322,23 @@ it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model'])(
       expect(await screen.findByRole('heading', { name: '交易台', level: 1 }, { timeout: 15000 })).toBeTruthy();
       const links = within(screen.getByRole('navigation', { name: '主导航' })).getAllByRole('link');
       expect(links.map(link => link.getAttribute('href'))).toEqual([
-        '/desk', '/movers', '/library', '/picks', '/account',
+        '/desk', '/library', '/picks', '/account',
       ]);
     } finally { client.clear(); }
   },
   30000,
 );
+
+it('redirects /movers to /library?tab=open', async () => {
+  featureMock.onGet('/library/cycles/open').reply(200, { cycles: [], total: 0, as_of: '2026-12-17T08:00:00Z' });
+  const client = renderRoute('/movers');
+  try {
+    const openTab = await screen.findByRole('tab', { name: '进行中' }, { timeout: 15000 });
+    expect(openTab.getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByText('当前没有进行中的上涨周期。')).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '特征库' }).getAttribute('aria-current')).toBe('page');
+  } finally { client.clear(); }
+}, 30000);
 
 it('keeps the authenticated session and reports failed logout from the account popover', async () => {
   authMock.onPost('/auth/jwt/logout').reply(503);

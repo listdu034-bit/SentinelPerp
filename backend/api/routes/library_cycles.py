@@ -1,19 +1,29 @@
 """Read complete pump-to-dump documents."""
 
 import json
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from redis.exceptions import RedisError
 
-from backend.api.dependencies import get_db
+from backend.api.dependencies import get_db, get_redis
 from backend.library.cycle_detector import DAY
 from backend.library.cycle_matches import RISE_BUCKETS, latest_match
 from backend.library.cycle_profiles import first_hour, segments
 from backend.library.cycle_types import CYCLE_TYPE_SQL
+from backend.library.open_cycles import (
+    OPEN_CYCLES_CACHE_KEY,
+    OPEN_CYCLES_CACHE_TTL,
+    filter_open_cycles,
+    read_open_cycles,
+)
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/library/cycles")
 DB = Annotated[object, Depends(get_db)]
+Redis = Annotated[object | None, Depends(get_redis)]
 CycleType = Literal["squeeze", "new_money", "other"]
 FallType = Literal[
     "f1_waterfall",
@@ -208,6 +218,34 @@ async def cycle_stats(db: DB):
     async with db.transaction(readonly=True):
         await db.execute("SET LOCAL statement_timeout = '5s'")
         return decode(await db.fetchval(STATS))
+
+
+@router.get("/open")
+async def open_cycles(
+    db: DB,
+    redis: Redis,
+    symbol: Annotated[str | None, Query(max_length=100)] = None,
+):
+    payload = None
+    if redis is not None:
+        try:
+            cached = await redis.get(OPEN_CYCLES_CACHE_KEY)
+            if cached:
+                payload = decode(cached)
+        except (RedisError, OSError):
+            log.warning("open_cycles redis get failed; falling back to DB")
+    if payload is None:
+        payload = await read_open_cycles(db)
+        if redis is not None:
+            try:
+                await redis.set(
+                    OPEN_CYCLES_CACHE_KEY,
+                    json.dumps(payload, allow_nan=False),
+                    ex=OPEN_CYCLES_CACHE_TTL,
+                )
+            except (RedisError, OSError):
+                log.warning("open_cycles redis set failed; serving uncached response")
+    return filter_open_cycles(payload, symbol)
 
 
 @router.get("/by-case/{case_id}")
