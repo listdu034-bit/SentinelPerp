@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture, slotJournalSummaryFixture } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalCycles, directionalDetail, directionalOpenCycles, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
@@ -723,11 +723,16 @@ try {
             : directionalOpenCycles.cycles;
           return reply({ cycles: filtered, total: filtered.length, as_of: directionalOpenCycles.as_of });
         }
+        if (path === '/api/library/cycles/rules') return reply(directionalRules);
         if (path === '/api/library/cycles') {
           const typeFilter = url.searchParams.get('type');
+          const riseFilter = url.searchParams.get('rise_type');
+          const topFilter = url.searchParams.get('top_type');
           const fallFilter = url.searchParams.get('fall_type');
           const filtered = directionalCycles.filter(item =>
             (!typeFilter || item.type === typeFilter)
+            && (!riseFilter || item.rise_type === riseFilter)
+            && (!topFilter || item.top_type === topFilter)
             && (!fallFilter || item.fall_type === fallFilter)
           );
           return reply({ cycles: filtered, total: filtered.length });
@@ -1318,7 +1323,9 @@ try {
             await page.locator('.cycle-document-title').getByText('轧空型', { exact: true }).waitFor();
             const strip = page.locator('.cycle-stf-strip');
             await strip.getByText('S1 慢逼空', { exact: true }).waitFor();
+            await strip.getByText('实时', { exact: true }).waitFor();
             await strip.getByText('T1 爆空尖顶', { exact: true }).waitFor();
+            await strip.getByText('事后', { exact: true }).waitFor();
             await strip.getByText('F2 阶梯阴跌', { exact: true }).waitFor();
             await strip.getByText('反抽 ≥8%', { exact: true }).waitFor();
             const price = page.locator('.cycle-chart-price .cycle-chart-plot');
@@ -1388,6 +1395,30 @@ try {
         const openShot = `${screenshotDir}/directional-cycles-open-${width}.png`;
         await page.screenshot({ path: openShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'directional-cycles', width, scenario: 'open', screenshot: openShot });
+
+        evidence.stage = 'directional-cycles-rules';
+        await page.goto(origin + '/library?tab=rules', { waitUntil: 'domcontentloaded' });
+        await page.locator('.cycle-rule-card').first().waitFor();
+        await paint(page);
+        await page.getByText('规则均处于前瞻验证期，模拟自动下单已关闭', { exact: true }).waitFor();
+        await page.getByRole('heading', { name: '涨法 · S1–S5' }).waitFor();
+        await page.getByRole('heading', { name: '见顶 · T1–T5' }).waitFor();
+        await page.getByRole('heading', { name: '下跌 · F1–F5' }).waitFor();
+        if (await page.locator('.cycle-rule-card').count() !== 15) {
+          throw new Error('Expected 15 rule cards on /library?tab=rules');
+        }
+        await page.locator('.cycle-rule-card').first().getByText('事后归类 · 仅看结构，非下单依据', { exact: true }).waitFor();
+        await page.locator('.cycle-rule-card').first().getByText('前瞻实测 · 2026-12-16 起', { exact: true }).waitFor();
+        const s1Link = await page.locator('.cycle-rule-card').first().locator('a.cycle-rule-filter-link').getAttribute('href');
+        if (s1Link !== '/library?rise_type=s1_slow') {
+          throw new Error(`Expected S1 rule link to /library?rise_type=s1_slow, got ${s1Link}`);
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error('Rules tab horizontal overflow');
+        }
+        const rulesShot = `${screenshotDir}/directional-cycles-rules-${width}.png`;
+        await page.screenshot({ path: rulesShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'directional-cycles', width, scenario: 'rules', screenshot: rulesShot });
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));

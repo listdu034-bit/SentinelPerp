@@ -19,12 +19,31 @@ from backend.library.open_cycles import (
     filter_open_cycles,
     read_open_cycles,
 )
+from backend.library.rules_registry import (
+    LIBRARY_RULES_CACHE_KEY,
+    LIBRARY_RULES_CACHE_TTL,
+    read_library_rules,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/library/cycles")
 DB = Annotated[object, Depends(get_db)]
 Redis = Annotated[object | None, Depends(get_redis)]
 CycleType = Literal["squeeze", "new_money", "other"]
+RiseType = Literal[
+    "s1_slow",
+    "s2_rocket",
+    "s3_retail_long",
+    "s4_build",
+    "s5_other",
+]
+TopType = Literal[
+    "t1_blowoff",
+    "t2_post_short",
+    "t3_platform",
+    "t4_long_crowd",
+    "t5_other",
+]
 FallType = Literal[
     "f1_waterfall",
     "f2_stairstep",
@@ -36,7 +55,25 @@ COMPLETE = "c.direction='up' AND c.status='complete'"
 COLUMNS = """
 c.id, c.symbol, c.status, c.start_at, c.start_price, c.trigger_at, c.top_at,
 c.top_price, c.low_at, c.low_price, c.rise_pct, c.fall_pct, c.hours_up, c.hours_down,
-c.fall_type, c.fall_type_basis, c.fall_metrics
+c.st_type_basis, c.fall_type, c.fall_type_basis, c.fall_metrics
+"""
+ST_SELECT_COLUMNS = """
+COALESCE(rise_ev.rise_type, c.rise_type) AS rise_type,
+CASE
+    WHEN rise_ev.rise_type IS NOT NULL THEN 'live'
+    WHEN c.rise_type IS NOT NULL THEN 'hindsight'
+    ELSE NULL
+END AS rise_type_source,
+COALESCE(top_ev.top_type, c.top_type) AS top_type,
+CASE
+    WHEN top_ev.top_type IS NOT NULL THEN 'live'
+    WHEN c.top_type IS NOT NULL THEN 'hindsight'
+    ELSE NULL
+END AS top_type_source,
+CASE
+    WHEN top_ev.top_type IS NOT NULL THEN top_ev.top_clear_reason
+    ELSE NULL
+END AS top_clear_reason
 """
 RISE_EVENT_JOIN = """
 LEFT JOIN LATERAL (
@@ -167,6 +204,8 @@ async def list_cycles(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     cycle_type: Annotated[CycleType | None, Query(alias="type")] = None,
+    rise_type: Annotated[RiseType | None, Query()] = None,
+    top_type: Annotated[TopType | None, Query()] = None,
     fall_type: Annotated[FallType | None, Query()] = None,
 ):
     rows = await db.fetch(
@@ -178,11 +217,13 @@ async def list_cycles(
                 SELECT * FROM classified
                 WHERE ($4::text IS NULL OR type=$4)
                   AND ($5::text IS NULL OR fall_type=$5)
+                  AND ($6::text IS NULL OR rise_type=$6)
+                  AND ($7::text IS NULL OR top_type=$7)
             ), page AS (
                 SELECT * FROM filtered ORDER BY top_at DESC, id DESC LIMIT $2 OFFSET $3
             )
             SELECT {COLUMNS}, c.type,
-                   rise_ev.rise_type, top_ev.top_type, top_ev.top_clear_reason,
+                   {ST_SELECT_COLUMNS},
                    a.status AS analysis_status,
                    old.result IS NOT NULL AS has_legacy, totals.total
             FROM (SELECT count(*) AS total FROM filtered) totals
@@ -197,6 +238,8 @@ async def list_cycles(
         offset,
         cycle_type,
         fall_type,
+        rise_type,
+        top_type,
     )
     cycles = []
     for row in rows:
@@ -248,6 +291,30 @@ async def open_cycles(
     return filter_open_cycles(payload, symbol)
 
 
+@router.get("/rules")
+async def library_rules(db: DB, redis: Redis):
+    payload = None
+    if redis is not None:
+        try:
+            cached = await redis.get(LIBRARY_RULES_CACHE_KEY)
+            if cached:
+                payload = decode(cached)
+        except (RedisError, OSError):
+            log.warning("library_rules redis get failed; falling back to DB")
+    if payload is None:
+        payload = await read_library_rules(db)
+        if redis is not None:
+            try:
+                await redis.set(
+                    LIBRARY_RULES_CACHE_KEY,
+                    json.dumps(payload, allow_nan=False),
+                    ex=LIBRARY_RULES_CACHE_TTL,
+                )
+            except (RedisError, OSError):
+                log.warning("library_rules redis set failed; serving uncached response")
+    return payload
+
+
 @router.get("/by-case/{case_id}")
 async def cycle_by_case(case_id: UUID, db: DB):
     cycle_id = await db.fetchval(
@@ -273,7 +340,9 @@ async def cycle_match(cycle_id: int, db: DB):
 async def cycle_detail(cycle_id: int, db: DB):
     row = await db.fetchrow(
         f"""SELECT {COLUMNS}, {CYCLE_TYPE_SQL} AS type, c.profile,
-                   rise_ev.rise_type, top_ev.top_type, top_ev.top_clear_reason,
+                   {ST_SELECT_COLUMNS},
+                   c.rise_type AS hindsight_rise_type,
+                   c.top_type AS hindsight_top_type,
                    a.status AS analysis_status,
                    a.text AS analysis_text, a.error AS analysis_error,
                    old.result AS legacy_analysis

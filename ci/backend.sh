@@ -67,6 +67,7 @@ bootstrap() {
     migrate_phase_hours migrate_cycle_library migrate_complete_cycles migrate_cycle_matches
     migrate_cycle_watch migrate_cycle_watch_kind
     migrate_pick_slots migrate_slot_x2
+    migrate_fall_labels migrate_st_labels
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
@@ -214,6 +215,10 @@ roundtrip() {
         # Operational replay of feature_hourly for completed library_cycles.
         # Not a schema backfill: do not execute it inside the migration round trip.
         echo "fall_labels python backfill is operational, not a schema backfill"
+      elif [[ $stem == st_labels ]]; then
+        # Operational replay of feature_hourly for completed library_cycles.
+        # Not a schema backfill: do not execute it inside the migration round trip.
+        echo "st_labels python backfill is operational, not a schema backfill"
       else
         echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
         return 1

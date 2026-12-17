@@ -376,6 +376,7 @@ async def db():
             "migrate_complete_cycles.sql",
             "migrate_cycle_type_events.sql",
             "migrate_fall_labels.sql",
+            "migrate_st_labels.sql",
             "migrate_no_daily.sql",
             "migrate_top_warning.sql",
             "migrate_top_warning_past_top.sql",

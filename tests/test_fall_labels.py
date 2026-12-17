@@ -557,6 +557,7 @@ async def db():
             "migrate_cycle_matches.sql",
             "migrate_cycle_type_events.sql",
             "migrate_fall_labels.sql",
+            "migrate_st_labels.sql",
         ):
             await conn.execute((SCRIPTS / name).read_text())
         yield conn
