@@ -291,17 +291,19 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 | GET | `/api/picks/current?track=r1\|s1-slow\|s3-retail-long\|h2-squeeze\|h3-bico\|h1-funding` | Bearer session | 30 s (`api:picks:current:v4:{track}`) |
 | GET | `/api/picks/history?days=7\|14\|30&track=r1\|s1-slow\|s3-retail-long\|h2-squeeze\|h3-bico\|h1-funding` | Bearer session | None |
 | GET | `/api/picks/paper-short` | Bearer session | 60 s (`api:picks:paper_short:v1`) |
+| GET | `/api/picks/slot-journal` | Bearer session | 60 s (`api:picks:slot_journal:v1`) |
 
 - `track` 默认 `r1`；仅接受 `r1`、`s1-slow`、`s3-retail-long` 及已停用只读轨道 `h2-squeeze`、`h3-bico`、`h1-funding`（不提供 `all`，其他值返回 422）。不同轨道严格按 `rules_version = track` 过滤，统计绝不混算。
 - `GET /api/picks/current` 返回 `{ generated_at, rules_version, last_run_at, last_run_status, picks, tracks, hypothesis_count }`，列出该轨道近 24 小时入选记录（按 `picked_at` 倒序，最多 30 条）；`tracks` 为可选轨道元信息列表（含 `active` 标记，停用轨道排在末尾）；`hypothesis_count` 仅统计近 24 小时**活跃**假设轨道（`s1-slow`、`s3-retail-long`，排除已停用轨道）的记录总数。
 - `GET /api/picks/history?days=7|14|30&track=...`（非法 `days` 或 `track` 返回 422）返回 `{ days, summary: { all, long, short }, picks, tracks }`（最多 500 条），`summary` 包含 `n`、`n_24h`、`hit_rate_24h`、`avg_ret_24h`、`avg_excess_24h`、`tp10`、`sl5`、`both`、`none`、`censored`。详细规则、假设轨道与去重总表见 [选币 Agent](PICK_AGENT.md) 与 [线上规则总表](RULES.md)。
 - `GET /api/picks/paper-short` 返回前瞻纸面做空观察汇总 `{ review_date, min_n, groups }`（排除迁移前 `pre_deploy` 行），包含 `t4`（`T4 多头拥挤 (主)`）、`t2_e1a`（`T2 空头拥挤 (对照 · E1a)`）、`t2_e1b`（`T2 空头拥挤 (对照 · E1b)`）三组，每组给出 `n`、`win_rate`、`mean_net`、`mean_excess`、`censored`、`skipped`、`pending`、`sample_insufficient` 与 `badge`（`n < 30` 时为 `样本不足`）；复查日期 `2027-01-25`，不进 8 槽位也不下单。
+- `GET /api/picks/slot-journal` 返回做多槽位日志汇总 `{ review_date, min_n, x2, legacy_24h }`：`x2` 仅统计部署后前瞻结算的 X2 实盘口径（排除 `pre_deploy`；含 `n`、`win_rate`、`mean_net`、`mean_alt_net`、`mean_excess`、`sl_count`、`top_exit_count`、`time_count`、`censored`、`pending`、`sample_insufficient`、`badge`（`n < 30` 为 `样本不足`）与 `baseline_label` = `同小时山寨基准（−10%止损/48h，无见顶离场）`，复查日期 `2027-01-25`）；`legacy_24h` 保留既有 `24h` / `TP10·SL5` 统计。
 
 ## 8 做多进场槽位、Jev 密钥与模拟自动下单
 
 | Method | Path | Authentication | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v1`）；返回最多 8 个做多进场槽位（仅来源特征库涨法 Tier 1 `s1_slow` 与早段未拥挤 Tier 2 `s4_build`，不足留空，每项附 `rise_pct`/`funding_bps`/`oi_chg_pct`/`ls` 等提示数值）、Jev `jev-v2-long` 最新选择与三路对照影子计分板 |
+| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v2`）；返回最多 8 个做多进场槽位（仅来源特征库涨法 Tier 1 `s1_slow` 与早段未拥挤 Tier 2 `s4_build`，不足留空，每项附 `rise_pct`/`funding_bps`/`oi_chg_pct`/`ls` 等提示数值）、Jev `jev-v2-long` 最新选择与三路对照影子计分板 |
 | GET | `/api/settings/jev-config/status` | Bearer session | `Cache-Control: no-store`；返回 Jev Key 配置状态与末 4 位掩码（独立于 DeepSeek） |
 | POST | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；加密保存 Jev API Key 至 `jev_config.enc` |
 | DELETE | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；204 清除 Jev Key 并写入 `jev_config.disabled` |
