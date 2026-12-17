@@ -264,11 +264,17 @@ async def test_search_filters_model_representation_container_and_threshold():
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-async def test_scheduler_job_registration_and_shutdown(legacy):
+@pytest.mark.parametrize("opp_score", [False, True])
+async def test_scheduler_job_registration_and_shutdown(legacy, opp_score):
+    assert Settings(_env_file=None).opportunity_score_enabled is False
     runtime = M2Runtime(
         Pool(Connection()),
         None,
-        Settings(_env_file=None, legacy_library_enabled=legacy),
+        Settings(
+            _env_file=None,
+            legacy_library_enabled=legacy,
+            opportunity_score_enabled=opp_score,
+        ),
     )
     runtime.start()
     jobs = {job.id: job for job in runtime.scheduler.get_jobs()}
@@ -278,7 +284,6 @@ async def test_scheduler_job_registration_and_shutdown(legacy):
         "integrity",
         "pipeline_hours",
         "hourly",
-        "opportunity_score",
         "top_warning",
         "top_watch",
         "cycle_watch",
@@ -288,6 +293,8 @@ async def test_scheduler_job_registration_and_shutdown(legacy):
         "cycle_library",
         "cycle_analysis",
     }
+    if opp_score:
+        expected.add("opportunity_score")
     if legacy:
         expected.update(
             {"demo_trade_bot", "mover_cases", "consensus_daily", "consensus_backtest"}
@@ -321,11 +328,14 @@ async def test_scheduler_job_registration_and_shutdown(legacy):
     assert "minute='12'" in str(hourly.trigger)
     assert "second='10'" in str(hourly.trigger)
     assert "*/12" not in str(hourly.trigger)
-    score = jobs["opportunity_score"]
-    assert score.max_instances == 1 and score.coalesce
-    assert score.misfire_grace_time == 30
-    assert "minute='13'" in str(score.trigger)
-    assert "second='30'" in str(score.trigger)
+    if opp_score:
+        score = jobs["opportunity_score"]
+        assert score.max_instances == 1 and score.coalesce
+        assert score.misfire_grace_time == 30
+        assert "minute='13'" in str(score.trigger)
+        assert "second='30'" in str(score.trigger)
+    else:
+        assert "opportunity_score" not in jobs
     if legacy:
         cases = jobs["mover_cases"]
         assert cases.max_instances == 1 and cases.coalesce

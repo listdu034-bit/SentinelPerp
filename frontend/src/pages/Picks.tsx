@@ -48,10 +48,12 @@ function SummaryCard({
   title,
   accentClass,
   summary,
+  badge,
 }: {
   title: string;
   accentClass?: string;
   summary: PicksSummary;
+  badge?: string;
 }) {
   return (
     <article className="dn-panel pk-summary-card" aria-label={`统计 · ${title}`}>
@@ -61,6 +63,7 @@ function SummaryCard({
           n={summary.n} · 24h {summary.n_24h}
         </span>
       </div>
+      {badge && <div className="pk-summary-stopped">{badge}</div>}
       <dl className="pk-summary-metrics">
         <div>
           <dt>选出数 (n)</dt>
@@ -622,7 +625,12 @@ export default function Picks() {
 
         <section className="pk-summary-grid" aria-label="统计汇总">
           <SummaryCard title="全部" summary={summaryAll} />
-          <SummaryCard title="做多" accentClass="dn-up" summary={summaryLong} />
+          <SummaryCard
+            title="做多"
+            accentClass="dn-up"
+            summary={summaryLong}
+            badge={track === 'r1' ? '上涨模型已停用 · 2026-12-17' : undefined}
+          />
           <SummaryCard title="做空" accentClass="dn-down" summary={summaryShort} />
         </section>
 

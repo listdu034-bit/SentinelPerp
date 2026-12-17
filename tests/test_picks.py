@@ -234,17 +234,8 @@ def test_r1_bans_freshness_dedupe_caps_and_zombies():
     longs = [p for p in picks if p.direction == "long"]
     shorts = [p for p in picks if p.direction == "short"]
 
-    assert [p.symbol for p in longs] == [
-        "L1-USDT-SWAP",
-        "L2-USDT-SWAP",
-        "L3-USDT-SWAP",
-    ]
-    assert [p.rank for p in longs] == [1, 2, 3]
-    assert "逼空中" in longs[0].rule_reasons
-    assert "上涨模型第8名" in longs[0].rule_reasons
-    # Descriptive negative funding must NOT be appended to r1 long rule_reasons.
-    assert "负资金费" not in longs[1].rule_reasons
-    assert "未过顶" in longs[1].rule_reasons
+    # Up model stopped 2026-12-17: r1 produces NO long picks while r1 shorts stay live.
+    assert longs == []
 
     # Max 5 shorts per run; S1..S5 beat PAST (37.5%) and S6 (35%).
     assert [p.symbol for p in shorts] == [
@@ -404,6 +395,28 @@ def test_s1_s3_hypothesis_selection_r1_ban_dedupe_and_cap():
         recent_picks=set(),
     )
     assert [p.symbol for p in r1_picks] == ["OK-USDT-SWAP"]
+
+
+@pytest.mark.asyncio
+async def test_run_db_tick_skips_up_model_queries_and_still_fills_outcomes():
+    queries: list[str] = []
+
+    class RecordingDB:
+        async def execute(self, sql, *args):
+            queries.append(sql)
+
+        async def fetchval(self, sql, *args):
+            queries.append(sql)
+            return 1
+
+        async def fetch(self, sql, *args):
+            queries.append(sql)
+            return []
+
+    await pk.run_db_tick(RecordingDB(), T0)
+    assert not any("opportunity_models" in q for q in queries)
+    assert not any("opportunity_predictions" in q for q in queries)
+    assert any("FROM coin_picks" in q and "filled_at IS NULL" in q for q in queries)
 
 
 def test_outcome_math_signs_both_censored_and_horizons():
@@ -1037,25 +1050,23 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
 
         async with conn.transaction():
             inserted = await pk.run_db_tick(conn, run_at)
-        # Returned list for AI contains ONLY r1 picks (hypotheses never call AI).
+        # r1 LONG stopped (no new r1 longs); returned AI list has only r1 shorts.
         assert {(p.symbol, p.direction) for p in inserted} == {
-            ("LONG1-USDT-SWAP", "long"),
             ("SHORT1-USDT-SWAP", "short"),
         }
         run_row = await conn.fetchrow(
             "SELECT id, rules_version, n_long, n_short FROM coin_pick_runs ORDER BY id"
         )
         assert run_row["rules_version"] == "r1"
-        assert (run_row["n_long"], run_row["n_short"]) == (1, 1)
+        assert (run_row["n_long"], run_row["n_short"]) == (0, 1)
         all_rows = await conn.fetch(
             "SELECT symbol, direction, rules_version, ai_status FROM coin_picks"
         )
-        # Only r1 + active s1-slow / s3-retail-long generated (h1/h2/h3 retired).
+        # Only r1 short + active s1-slow / s3-retail-long generated (r1 long stopped).
         assert {
             (r["symbol"], r["direction"], r["rules_version"], r["ai_status"])
             for r in all_rows
         } == {
-            ("LONG1-USDT-SWAP", "long", "r1", "pending"),
             ("SHORT1-USDT-SWAP", "short", "r1", "pending"),
             ("LONG1-USDT-SWAP", "long", "s1-slow", "skipped"),
             ("H1SHORT29-USDT-SWAP", "long", "s3-retail-long", "skipped"),
@@ -1064,10 +1075,25 @@ async def test_picks_db_end_to_end_migration_run_outcomes_and_api():
         async with conn.transaction():
             again = await pk.run_db_tick(conn, run_at + timedelta(minutes=15))
         assert again == []
-        assert await conn.fetchval("SELECT count(*) FROM coin_picks") == 4
+        assert await conn.fetchval("SELECT count(*) FROM coin_picks") == 3
 
-        # Seed a pre-existing retired h2-squeeze pick: must keep getting outcome
-        # fills, stay readable, and be excluded from hypothesis_count.
+        # Seed a pre-existing r1 LONG pick AND a retired h2-squeeze pick:
+        # both MUST keep getting outcome fills through 48h and stay readable!
+        await conn.execute(
+            pk.INSERT_PICK_SQL,
+            run_row["id"],
+            run_at,
+            "LONG1-USDT-SWAP",
+            "long",
+            pk.RULES_VERSION,
+            1,
+            0.72,
+            '["上涨模型第1名", "未过顶"]',
+            "{}",
+            10.0,
+            entry_bar,
+            "ok",
+        )
         await conn.execute(
             pk.INSERT_PICK_SQL,
             run_row["id"],

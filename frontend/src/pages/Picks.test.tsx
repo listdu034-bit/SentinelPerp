@@ -418,6 +418,7 @@ it('renders summary cards, gross-return note, deterministic UTC table, signs, nu
   expect(within(allCard).getByText('none 0')).toBeTruthy();
 
   const longCard = screen.getByRole('article', { name: '统计 · 做多' });
+  expect(within(longCard).getByText('上涨模型已停用 · 2026-12-17')).toBeTruthy();
   expect(within(longCard).getByText('100.0%')).toBeTruthy();
   expect(within(longCard).getByText('+12.8%')).toBeTruthy();
 
@@ -527,6 +528,7 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
   expect(
     await screen.findByText('假设 · 只记录，不参与选币和下单（研究17/22，复查 ~2027-01-15）'),
   ).toBeTruthy();
+  expect(screen.queryByText('上涨模型已停用 · 2026-12-17')).toBeNull();
   const table = await screen.findByRole('table', { name: '选币历史记录' });
   expect(within(table).getByText('SLOW')).toBeTruthy();
   expect(within(table).getByText('假设')).toBeTruthy();
