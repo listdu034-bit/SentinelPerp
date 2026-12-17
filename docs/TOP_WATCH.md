@@ -10,4 +10,4 @@
 
 `top_watch_state` 保存事件状态，`top_watch_signals` 保存信号和评分。数据库迁移为 `scripts/migrate_top_watch.sql`。
 
-`GET /api/opportunity-model/top-watch` 需登录，Redis 缓存 60 秒，返回近 30 天的 `signals` 和 `tally`。
+底层读取模块 `backend/opportunities/top_watch_read.py` 供 `/api/desk` 交易台及离场信号监控消费（原 `/opportunities?kind=top` 页面及 `GET /api/opportunity-model/top-watch` 已于 2026-12-17 下线，后台每分钟观察任务照常运行）。

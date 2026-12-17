@@ -8,19 +8,15 @@ import Login from "./pages/Login";
 import Shell, { MissingPage, ShellSkeleton } from "./signal/Shell";
 const Desk = lazy(() => import("./pages/Desk"));
 const Picks = lazy(() => import("./pages/Picks"));
-const Screener = lazy(() => import("./pages/Screener"));
 import { resolveMarket } from "./signal/marketData";
 const Settings = lazy(() => import("./pages/Settings"));
 const Account = lazy(() => import("./pages/Account"));
 const Status = lazy(() => import("./pages/Status"));
-const Rankings = lazy(() => import("./pages/Rankings"));
 const Movers = lazy(() => import("./pages/Movers"));
 const Market = lazy(() => import("./pages/Market"));
 const DirectionalCycles = lazy(() => import("./pages/DirectionalCycles"));
 const DirectionalCycleDetail = lazy(() => import("./pages/DirectionalCycleDetail"));
 const Quality = lazy(() => import("./pages/Quality"));
-const OpportunityModel = lazy(() => import("./pages/OpportunityModel"));
-const Opportunities = lazy(() => import("./pages/Opportunities"));
 
 export default function App() {
   return <AuthProvider><AuthenticatedApp /></AuthProvider>;
@@ -48,8 +44,8 @@ function AuthenticatedApp() {
               <Route path="/settings" element={<Settings />} />
               <Route path="/account" element={<Account />} />
               <Route path="/status" element={<Status />} />
-              <Route path="/screener" element={<Screener />} />
-              <Route path="/rankings" element={<Rankings />} />
+              <Route path="/screener" element={<Navigate to="/desk" replace />} />
+              <Route path="/rankings" element={<Navigate to="/desk" replace />} />
               <Route path="/movers" element={<Movers />} />
               <Route
                 path="/markets"
@@ -64,8 +60,8 @@ function AuthenticatedApp() {
               <Route path="/library/cases/:id" element={<LegacyCaseRedirect />} />
               <Route path="/library/new" element={<Navigate to="/library" replace />} />
               <Route path="/library/:id" element={<LegacyCaseRedirect />} />
-              <Route path="/opportunities" element={<Opportunities />} />
-              <Route path="/opportunity-model" element={<OpportunityModel />} />
+              <Route path="/opportunities" element={<Navigate to="/desk" replace />} />
+              <Route path="/opportunity-model" element={<Navigate to="/desk" replace />} />
               <Route path="/quality" element={<Quality />} />
               <Route
                 path="*"

@@ -1,11 +1,11 @@
 """M2 feature, analysis, and case library endpoints."""
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from backend.analysis.models import AnalysisRequest, AnalysisTask
@@ -13,24 +13,9 @@ from backend.analysis.service import decode_task
 from backend.api.dependencies import Symbol, TimeRange, get_db
 from backend.cases.representation import feature_snapshot
 from backend.config.settings import Settings, get_settings
-from backend.features.cross_section import (
-    LATEST_QUERY,
-    POINT_QUERY,
-    CrossSectionFeature,
-    aggregate_query,
-    cross_section,
-    read_bounds,
-    settle_from,
-)
 from backend.features.models import MarketFeature1Min
-from backend.features.rolling import (
-    RollingFeature,
-    minute_time,
-    parse_windows,
-)
-from backend.features.rolling import (
-    bounds as rolling_bounds,
-)
+from backend.features.rolling import RollingFeature, parse_windows
+from backend.features.rolling import bounds as rolling_bounds
 from backend.features.rolling_read import read_rolling
 
 router = APIRouter()
@@ -81,50 +66,6 @@ class CaseMatch(BaseModel):
     analysis: dict
     outcome: Literal["success", "failure"] | None
     similarity: float
-
-
-@router.get(
-    "/features/cross-section",
-    response_model=list[CrossSectionFeature],
-    response_model_exclude_unset=True,
-)
-async def cross_section_features(
-    db: DB,
-    response: Response,
-    time: AwareDatetime | None = None,
-    windows: str = Query("15m,1h,6h,24h,72h", max_length=100),
-    settings: Settings = Depends(get_settings),
-):
-    """All-symbol snapshot with status-aware sums and sparse endpoints; no writes."""
-    now = datetime.now(timezone.utc)
-    try:
-        selected = parse_windows(windows)
-        if time is not None:
-            time = minute_time(time)
-            if time > now:
-                raise ValueError("time must not be in the future")
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from error
-    if time is None:
-        time = await db.fetchval(LATEST_QUERY, now - timedelta(minutes=30), now)
-        if time is None:
-            raise HTTPException(404, "No final feature minute in the last 30 minutes")
-    lower, points = read_bounds(time, selected)
-    aggregates = await db.fetch(
-        aggregate_query(selected), time, lower, settle_from(now)
-    )
-    response.headers["X-Reference-Symbols"] = ",".join(
-        sorted(r["symbol"] for r in aggregates if r.get("reference_symbol"))
-    )
-    rows = await db.fetch(POINT_QUERY, points)
-    return cross_section(
-        aggregates,
-        rows,
-        selected,
-        time,
-        now,
-        depth_change_min_base_usd=settings.depth_change_min_base_usd,
-    )
 
 
 @router.get("/features/{symbol}", response_model=list[MarketFeature1Min])

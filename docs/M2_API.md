@@ -34,17 +34,13 @@ docker compose up -d api backend
 向阶段、见顶信号与周期库提供输入。旧聚合的历史迁移记录见
 [特征聚合退役](FEATURE_AGGREGATES.md)。
 
-## 阶段、见顶信号与周期特征库
+## 阶段与周期特征库
 
-以下为需要 Bearer 会话的 GET 接口。
+以下为需要 Bearer 会话的 GET 接口（2026-12-17 清理旧页面后，仅保留 `/api/opportunity-model/phases/{symbol}` 供 `/markets/:symbol` 使用；其余 `/api/opportunity-model/*` 与 `/api/features/cross-section` 页面只读接口已移除，后台定时任务继续运行）。
 
 | 路径 | 返回与限制 |
 | --- | --- |
-| `/api/opportunity-model/top-warnings` | 滚动红灯 `lit`、观察 `watch`、事件 `history` 与 `run`。`bar_open` 为 null，`bar_close` 为最近写入时间。状态为 `waiting`、`ok` 或 `stale`，缓存 30 秒 |
-| `/api/opportunity-model/top-watch` | 近 30 天模拟信号与评分汇总，缓存 60 秒 |
-| `/api/opportunity-model/phases` | 最新可用的小时行、`bar_open`、`run`、分钟阶段计数 `counts` 与确认阶段计数 `confirmed_counts`，缓存 60 秒 |
 | `/api/opportunity-model/phases/{symbol}` | 小时阶段历史，`days` 为 30–60、默认 60。按北京时间日期界定起点，最新行附分钟估计，未知合约返回 404，缓存 60 秒 |
-| `/api/opportunity-model/cycles` | 阶段起爆周期及筛选后的全量摘要，支持 `status=open\|closed`、`doubled`、`limit=1–1000`（默认 1000），缓存 60 秒 |
 | `/api/library/cycles` | 永久双向周期列表及画像摘要，支持 `direction`、`kind`、`status`、`limit`、`offset` |
 | `/api/library/cycles/summary` | 周期画像分段统计，支持 `direction`、`kind` |
 | `/api/library/cycles/{cycle_id}` | 周期完整画像、时间段与小时序列，未找到返回 404 |
