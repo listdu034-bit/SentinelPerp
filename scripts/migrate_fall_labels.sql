@@ -24,7 +24,7 @@ ALTER TABLE library_cycles
     CHECK (fall_type_basis IN ('full', 'price_only'));
 
 CREATE INDEX IF NOT EXISTS idx_library_cycles_fall_type
-    ON library_cycles (fall_type, top_at DESC, id DESC)
+    ON library_cycles (fall_type, extreme_at DESC, id DESC)
     WHERE direction = 'up'
       AND status = 'complete'
       AND fall_type IS NOT NULL;

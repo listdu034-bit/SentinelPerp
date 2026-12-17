@@ -626,14 +626,13 @@ async def test_finish_snapshot_backfill_and_api_stf_integration(db):
         T0,
         T0 + 2 * HOUR,
     )
-    row_b = await db.fetchrow(
+    await db.execute(
         """INSERT INTO library_cycles
            (symbol, direction, kind, status, start_at, start_price, trigger_at,
             extreme_at, extreme_price, low_at, low_price, end_at, end_reason,
             move_pct, fall_pct, hours_up, hours_down, sources)
            VALUES ($1, 'up', 'multi', 'complete', $2, 60, $2, $3, 100, $4, 62,
-                   $4, 'round_trip', 0.667, 38, 10, 3, ARRAY['detector'])
-           RETURNING *""",
+                   $4, 'round_trip', 0.667, 38, 10, 3, ARRAY['detector'])""",
         sym_b,
         T0 - 10 * HOUR,
         T0,
