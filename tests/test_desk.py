@@ -470,7 +470,7 @@ def test_desk_old_cache_with_rank_and_ranks_deserializes_and_no_read_latest_up()
                 "signals": [],
                 "tally": {
                     "n": 0,
-                    "settled": 0,
+                    "resolved": 0,
                     "win": 0,
                     "lose": 0,
                     "neither": 0,
