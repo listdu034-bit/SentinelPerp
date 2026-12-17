@@ -96,7 +96,7 @@ it('formats rates without a sign and keeps utc day labels', () => {
 
 it('renders the up model first, then the waiting move model', async () => {
   const view = mount();
-  const upRadio = await screen.findByRole('radio', { name: '上涨模型' });
+  const upRadio = await screen.findByRole('radio', { name: '大波动关注（非做多方向）' });
   expect(screen.getByRole('heading', { name: '机会模型 · 回测与实测' })).toBeTruthy();
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   expect(upRadio.getAttribute('aria-checked')).toBe('true');

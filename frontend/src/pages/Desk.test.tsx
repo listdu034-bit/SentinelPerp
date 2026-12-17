@@ -224,8 +224,8 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         symbol: 'MEME-USDT-SWAP',
         direction: 'long',
         rule_tier: 1,
-        rule_sources: ['s1_slow', 'r1_long'],
-        rule_tags: ['逼空·慢(BICO型)', '上涨模型第2名', '未过顶'],
+        rule_sources: ['s1_slow'],
+        rule_tags: ['S1 慢逼空'],
         strength: 1.74,
         badge: '观察中 · 样本不足',
         sample_n: 14,
@@ -233,6 +233,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         price_at_enter: 0.00037,
         current_price: 0.0003855,
         ret_since_entry: 0.042,
+        rise_pct: 28.4,
         funding_bps: -41.0,
         oi_chg_pct: 104.0,
         ls: 0.85,
@@ -247,17 +248,18 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         symbol: 'OTHER-USDT-SWAP',
         direction: 'long',
         rule_tier: 2,
-        rule_sources: ['r1_long'],
-        rule_tags: ['上涨模型第5名', '未过顶'],
-        strength: 1.38,
+        rule_sources: ['s4_build'],
+        rule_tags: ['S4 加仓拉升·未拥挤'],
+        strength: 0.45,
         badge: null,
         sample_n: 36,
         entered_at: new Date(now - 90 * 60_000).toISOString(),
         price_at_enter: 1.16,
         current_price: 1.2,
         ret_since_entry: 0.034,
-        funding_bps: -8.0,
-        oi_chg_pct: null,
+        rise_pct: 21.5,
+        funding_bps: -2.0,
+        oi_chg_pct: 45.0,
         ls: 0.96,
         tp: 1.08,
         vol_24h_usd: 3_200_000,
@@ -525,18 +527,26 @@ it('renders 8 fixed long-entry slots with Jev star, sample badge, empty rows, an
 
   const slotsPanel = screen.getByRole('region', { name: '选币' });
   expect(within(slotsPanel).getByText('◆ 做多进场槽位 · 最多 8 个')).toBeTruthy();
-  expect(within(slotsPanel).getByText('联合规则 · 2/8')).toBeTruthy();
-  await within(slotsPanel).findByText('上涨模型第2名');
+  expect(within(slotsPanel).getByText('特征库涨法 · 2/8')).toBeTruthy();
+  await within(slotsPanel).findByText('S1 慢逼空');
+  expect(within(slotsPanel).getByText('S4 加仓拉升·未拥挤')).toBeTruthy();
   expect(within(slotsPanel).getByText('★ 48%')).toBeTruthy();
   expect(within(slotsPanel).getByText('观察中 · 样本不足')).toBeTruthy();
   expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(6);
+  expect(
+    within(slotsPanel).getByText(
+      '仅特征库涨法类型（S1 慢逼空 / S4 加仓拉升·未拥挤）可进槽位；不足 8 个时留空',
+    ),
+  ).toBeTruthy();
   expect(within(slotsPanel).queryByText('负资金费')).toBeNull();
   const memeSlotBtn = within(slotsPanel).getByRole('button', { name: /MEME/ });
+  expect(memeSlotBtn.getAttribute('title')).toContain('已涨 +28.4%');
   expect(memeSlotBtn.getAttribute('title')).toContain('资金费 −0.41%');
   expect(memeSlotBtn.getAttribute('title')).toContain('币持仓 +104%');
   expect(memeSlotBtn.getAttribute('title')).toContain('散户多空比 0.85');
   const otherSlotBtn = within(slotsPanel).getByRole('button', { name: /OTHER/ });
-  expect(otherSlotBtn.getAttribute('title')).toContain('资金费 −0.08%');
+  expect(otherSlotBtn.getAttribute('title')).toContain('已涨 +21.5%');
+  expect(otherSlotBtn.getAttribute('title')).toContain('资金费 −0.02%');
   const archiveLink = within(slotsPanel).getByRole('link', { name: '历史归档 →' });
   expect(archiveLink.getAttribute('href')).toBe('/picks');
 

@@ -31,7 +31,7 @@ def _minute(
     price: float = 10.0,
     *,
     funding: float = 0.0001,
-    ls: float = 1.0,
+    ls: float | None = 1.0,
     tp: float = 1.0,
     oi: float = 50000.0,
 ) -> dict:
@@ -64,7 +64,7 @@ def _slot(
         enter_reason="s1_slow",
         rule_tier=tier,
         rule_sources=["s1_slow"],
-        rule_tags=["逼空·慢(BICO型)"],
+        rule_tags=["S1 慢逼空"],
         strength=strength,
         price_at_enter=price,
         current_price=price,
@@ -236,35 +236,41 @@ def test_hard_bans_long_only_and_active_exit_signal_entry_ban():
     )
 
 
-def test_build_candidates_is_long_only_and_excludes_tops_shorts_s3_s4():
+def test_build_candidates_rise_types_only_and_s4_gates():
     syms = (
-        "S1-USDT-SWAP",
+        "S1SQ-USDT-SWAP",
+        "S1EV-USDT-SWAP",
+        "S4OK-USDT-SWAP",
+        "S4RISE-USDT-SWAP",
+        "S4LS-USDT-SWAP",
+        "S4NOSTART-USDT-SWAP",
+        "S4NOLS-USDT-SWAP",
+        "S2-USDT-SWAP",
+        "S3-USDT-SWAP",
         "R1L-USDT-SWAP",
         "R1S-USDT-SWAP",
         "T1-USDT-SWAP",
         "T4-USDT-SWAP",
-        "S3-USDT-SWAP",
-        "S4-USDT-SWAP",
         "BANNED-USDT-SWAP",
         "BTC-USDT-SWAP",
     )
-    m = {s: _minute(T0 - timedelta(minutes=1), price=1.0) for s in syms}
+    m = {s: _minute(T0 - timedelta(minutes=1), price=1.20, ls=0.90) for s in syms}
+    m["S1SQ-USDT-SWAP"] = _minute(T0 - timedelta(minutes=1), price=1.35, ls=0.80)
+    m["S1EV-USDT-SWAP"] = _minute(T0 - timedelta(minutes=1), price=1.20, ls=0.85)
+    m["S4OK-USDT-SWAP"] = _minute(T0 - timedelta(minutes=1), price=1.49, ls=1.19)
+    m["S4RISE-USDT-SWAP"] = _minute(T0 - timedelta(minutes=1), price=1.50, ls=0.90)
+    m["S4LS-USDT-SWAP"] = _minute(T0 - timedelta(minutes=1), price=1.20, ls=1.20)
+    m["S4NOLS-USDT-SWAP"] = _minute(T0 - timedelta(minutes=1), price=1.20, ls=None)
     vols = {s: 3_000_000.0 for s in syms}
+    ineligible_details: dict[str, str] = {}
     ranked, banned = slots.build_candidates(
         r1_picks=[
             {
-                "symbol": "S1-USDT-SWAP",
-                "direction": "long",
-                "rank": 1,
-                "score": 0.9,
-                "rule_reasons": ["上涨模型第1名"],
-            },
-            {
                 "symbol": "R1L-USDT-SWAP",
                 "direction": "long",
-                "rank": 2,
-                "score": 0.8,
-                "rule_reasons": ["上涨模型第2名", "负资金费", "未过顶"],
+                "rank": 1,
+                "score": 0.99,
+                "rule_reasons": ["上涨模型第1名", "未过顶"],
             },
             {
                 "symbol": "R1S-USDT-SWAP",
@@ -273,56 +279,135 @@ def test_build_candidates_is_long_only_and_excludes_tops_shorts_s3_s4():
                 "score": 0.95,
                 "rule_reasons": ["已过顶"],
             },
-            {
-                "symbol": "BANNED-USDT-SWAP",
-                "direction": "long",
-                "rank": 3,
-                "score": 0.85,
-                "rule_reasons": ["上涨模型第3名"],
-            },
-            {
-                "symbol": "BTC-USDT-SWAP",
-                "direction": "long",
-                "rank": 1,
-                "score": 0.99,
-                "rule_reasons": [],
-            },
         ],
         cycle_types=[
             {
-                "symbol": "T1-USDT-SWAP",
+                "symbol": "S1EV-USDT-SWAP",
                 "cycle_id": 10,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {"oi_chg_pct": 65.0, "pump_funding_bps": -18.0},
+            },
+            {
+                "symbol": "S4OK-USDT-SWAP",
+                "cycle_id": 11,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=2),
+                "start_price": 1.0,
+                "metrics": {"oi_chg_pct": 42.0, "pump_funding_bps": -2.0},
+            },
+            {
+                "symbol": "S4RISE-USDT-SWAP",
+                "cycle_id": 12,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=2),
+                "start_price": 1.0,
+                "metrics": {"oi_chg_pct": 40.0},
+            },
+            {
+                "symbol": "S4LS-USDT-SWAP",
+                "cycle_id": 13,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=2),
+                "start_price": 1.0,
+                "metrics": {"oi_chg_pct": 40.0},
+            },
+            {
+                "symbol": "S4NOSTART-USDT-SWAP",
+                "cycle_id": 14,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=2),
+                "start_price": None,
+                "metrics": {"oi_chg_pct": 40.0},
+            },
+            {
+                "symbol": "S4NOLS-USDT-SWAP",
+                "cycle_id": 15,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=2),
+                "start_price": 1.0,
+                "metrics": {"oi_chg_pct": 40.0},
+            },
+            {
+                "symbol": "S2-USDT-SWAP",
+                "cycle_id": 16,
+                "kind": "rise",
+                "type": "s2_rocket",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "S3-USDT-SWAP",
+                "cycle_id": 17,
+                "kind": "rise",
+                "type": "s3_retail_long",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "T1-USDT-SWAP",
+                "cycle_id": 18,
                 "kind": "top",
                 "type": "t1_blowoff",
                 "metrics": {},
             },
             {
                 "symbol": "T4-USDT-SWAP",
-                "cycle_id": 11,
+                "cycle_id": 19,
                 "kind": "top",
                 "type": "t4_long_crowd",
                 "metrics": {},
             },
             {
-                "symbol": "S4-USDT-SWAP",
-                "cycle_id": 12,
+                "symbol": "BTC-USDT-SWAP",
+                "cycle_id": 20,
                 "kind": "rise",
-                "type": "s4_build",
-                "metrics": {"oi_chg_pct": 40.0},
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "BANNED-USDT-SWAP",
+                "cycle_id": 21,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {},
             },
         ],
         active_squeezes=[
             {
-                "symbol": "S1-USDT-SWAP",
-                "cycle_id": 13,
+                "symbol": "S1SQ-USDT-SWAP",
+                "cycle_id": 22,
                 "kind": "pump",
                 "squeeze_type": "s1_slow",
+                "first_at": T0 - timedelta(hours=3),
+                "start_price": 1.0,
                 "funding_bps_last": -30.0,
                 "metrics": {"oi_chg_pct": 80.0},
             },
             {
+                "symbol": "S2-USDT-SWAP",
+                "cycle_id": 16,
+                "kind": "pump",
+                "squeeze_type": "s2_rocket",
+                "funding_bps_last": -25.0,
+                "metrics": {},
+            },
+            {
                 "symbol": "S3-USDT-SWAP",
-                "cycle_id": 14,
+                "cycle_id": 17,
                 "kind": "pump",
                 "squeeze_type": "s3_retail_long",
                 "funding_bps_last": -25.0,
@@ -334,99 +419,230 @@ def test_build_candidates_is_long_only_and_excludes_tops_shorts_s3_s4():
         warnings={},
         active_exits={"BANNED-USDT-SWAP": "top_watch"},
         now=T0,
+        ineligible_details=ineligible_details,
     )
     assert banned[("BTC-USDT-SWAP", "long")] == "excluded_major"
     assert banned[("BANNED-USDT-SWAP", "long")] == "exit_top_watch"
+    assert ineligible_details == {
+        "S4RISE-USDT-SWAP": "s4_rise_ge_50",
+        "S4LS-USDT-SWAP": "s4_ls_ge_1.2",
+        "S4NOSTART-USDT-SWAP": "s4_missing_start_price",
+        "S4NOLS-USDT-SWAP": "s4_missing_ls",
+    }
     keys = [(c.symbol, c.direction, c.rule_tier) for c in ranked]
     assert keys == [
-        ("S1-USDT-SWAP", "long", 1),
-        ("R1L-USDT-SWAP", "long", 2),
+        ("S1EV-USDT-SWAP", "long", 1),
+        ("S1SQ-USDT-SWAP", "long", 1),
+        ("S4OK-USDT-SWAP", "long", 2),
     ]
-    assert set(ranked[0].rule_sources) == {"r1_long", "s1_slow"}
-    # Slot tags keep joint-rule names only (no standalone 负资金费 / numeric chips).
-    assert ranked[0].rule_tags == ["上涨模型第1名", "逼空·慢(BICO型)"]
-    assert ranked[0].snapshot["oi_chg_pct"] == pytest.approx(80.0)
-    assert ranked[0].snapshot["funding_bps"] == pytest.approx(-30.0)
-    assert ranked[1].rule_tags == ["上涨模型第2名", "未过顶"]
-    assert "负资金费" not in ranked[1].rule_tags
+    assert ranked[0].rule_tags == ["S1 慢逼空"]
+    assert ranked[1].rule_tags == ["S1 慢逼空"]
+    assert ranked[1].snapshot["oi_chg_pct"] == pytest.approx(80.0)
+    assert ranked[1].snapshot["funding_bps"] == pytest.approx(-30.0)
+    assert ranked[1].snapshot["rise_pct"] == pytest.approx(35.0)
+    assert ranked[2].rule_tags == ["S4 加仓拉升·未拥挤"]
+    assert ranked[2].snapshot["rise_pct"] == pytest.approx(49.0)
 
 
-def test_hysteresis_entry_dwell_eviction_and_immediate_exit_signal_ban():
-    syms = [f"C{i:02d}-USDT-SWAP" for i in range(1, 16)]
-    minutes = {s: _minute(T0 - timedelta(minutes=1), price=2.0) for s in syms}
+def test_candidate_ordering_tier_rise_and_first_at_tiebreak():
+    syms = (
+        "S1HIGH-USDT-SWAP",
+        "S1LOW-USDT-SWAP",
+        "S1NOSTART-USDT-SWAP",
+        "S4EARLY-USDT-SWAP",
+        "S4LATE-USDT-SWAP",
+        "S4LOW-USDT-SWAP",
+    )
+    m = {
+        "S1HIGH-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.80, ls=0.8),
+        "S1LOW-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.15, ls=0.8),
+        "S1NOSTART-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.05, ls=0.8),
+        "S4EARLY-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.20, ls=0.9),
+        "S4LATE-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.20, ls=0.9),
+        "S4LOW-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.08, ls=0.9),
+    }
+    vols = {s: 3_000_000.0 for s in syms}
+    ranked, _ = slots.build_candidates(
+        cycle_types=[
+            {
+                "symbol": "S1HIGH-USDT-SWAP",
+                "cycle_id": 1,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=5),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "S1LOW-USDT-SWAP",
+                "cycle_id": 2,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "S1NOSTART-USDT-SWAP",
+                "cycle_id": 3,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=6),
+                "start_price": None,
+                "metrics": {},
+            },
+            {
+                "symbol": "S4LATE-USDT-SWAP",
+                "cycle_id": 4,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=2),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "S4EARLY-USDT-SWAP",
+                "cycle_id": 5,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=4),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "S4LOW-USDT-SWAP",
+                "cycle_id": 6,
+                "kind": "rise",
+                "type": "s4_build",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+        ],
+        active_squeezes=[],
+        minutes=m,
+        vol_24h_map=vols,
+        warnings={},
+        now=T0,
+    )
+    assert [c.symbol for c in ranked] == [
+        "S1LOW-USDT-SWAP",
+        "S1HIGH-USDT-SWAP",
+        "S1NOSTART-USDT-SWAP",
+        "S4LOW-USDT-SWAP",
+        "S4EARLY-USDT-SWAP",
+        "S4LATE-USDT-SWAP",
+    ]
+
+
+def test_hysteresis_confirmation_empty_slots_and_exit_reasons():
+    syms = [f"C{i:02d}-USDT-SWAP" for i in range(1, 15)]
+    minutes = {s: _minute(T0 - timedelta(minutes=1), price=2.0, ls=0.8) for s in syms}
     vols = {s: 5_000_000.0 for s in syms}
-    cands = [
+    few_cands = [
+        slots.SlotCandidate(
+            symbol=s,
+            direction="long",
+            rule_tier=1 if i == 1 else 2,
+            rule_sources=["s1_slow" if i == 1 else "s4_build"],
+            rule_tags=[slots.S1_RULE_TAG if i == 1 else slots.S4_RULE_TAG],
+            strength=1.0,
+            price=2.0,
+            vol_24h=5_000_000.0,
+            rise_so_far=0.10 * i,
+            first_at=T0 - timedelta(hours=2),
+        )
+        for i, s in enumerate(syms[:3], start=1)
+    ]
+
+    # Tick 1: 2-minute entry confirmation prevents immediate entry.
+    active, streaks, entered, exited, changed = slots.apply_hysteresis(
+        [], {}, few_cands, minutes=minutes, vol_24h_map=vols, warnings={}, now=T0
+    )
+    assert active == [] and entered == [] and exited == [] and not changed
+
+    # Tick 2: only the 3 qualifying coins enter; slots #4..#8 stay empty.
+    t1 = T0 + timedelta(minutes=1)
+    m1 = {s: _minute(t1 - timedelta(seconds=30), price=2.0, ls=0.8) for s in syms}
+    active, streaks, entered, exited, changed = slots.apply_hysteresis(
+        active, streaks, few_cands, minutes=m1, vol_24h_map=vols, warnings={}, now=t1
+    )
+    assert [s.symbol for s in active] == syms[:3]
+    assert [s.slot_index for s in active] == [1, 2, 3]
+    assert len(entered) == 3 and changed
+
+    # Tick 3 (10m later): 12 candidates exist and C01 drops to rank 12 — NO rank_drop!
+    # C02 loses Tier 2 LS condition -> ineligible (s4_ls_ge_1.2).
+    # C03 type cleared -> ineligible (type_cleared).
+    t2 = t1 + timedelta(minutes=10)
+    m2 = {s: _minute(t2 - timedelta(seconds=30), price=2.0, ls=0.8) for s in syms}
+    other_cands = [
         slots.SlotCandidate(
             symbol=s,
             direction="long",
             rule_tier=1,
-            rule_sources=["r1_long"],
-            rule_tags=["r1"],
-            strength=float(20 - i),
+            rule_sources=["s1_slow"],
+            rule_tags=[slots.S1_RULE_TAG],
+            strength=1.0,
             price=2.0,
             vol_24h=5_000_000.0,
+            rise_so_far=0.05 * i,
+            first_at=T0 - timedelta(hours=1),
         )
-        for i, s in enumerate(syms, start=1)
+        for i, s in enumerate(syms[3:], start=1)
     ]
-
-    active, streaks, entered, exited, changed = slots.apply_hysteresis(
-        [], {}, cands, minutes=minutes, vol_24h_map=vols, warnings={}, now=T0
-    )
-    assert active == [] and entered == [] and exited == [] and not changed
-
-    t1 = T0 + timedelta(minutes=1)
-    m1 = {s: _minute(t1 - timedelta(seconds=30), price=2.0) for s in syms}
-    active, streaks, entered, exited, changed = slots.apply_hysteresis(
-        active, streaks, cands, minutes=m1, vol_24h_map=vols, warnings={}, now=t1
-    )
-    assert len(active) == 8 and len(entered) == 8 and changed
-
-    # Dwell 2m (< 5m): C01 drops to rank 14 (stays); C02 fires T1 exit signal (evicted).
-    t2 = t1 + timedelta(minutes=2)
-    m2 = {s: _minute(t2 - timedelta(seconds=30), price=2.0) for s in syms}
-    reordered = [c for c in cands if c.symbol != "C01-USDT-SWAP"] + [cands[0]]
+    many_cands = other_cands + [few_cands[0]]
     active, streaks, entered, exited, changed = slots.apply_hysteresis(
         active,
         streaks,
-        reordered,
+        many_cands,
         minutes=m2,
         vol_24h_map=vols,
         warnings={},
-        active_exits={"C02-USDT-SWAP": "t1_blowoff"},
+        ineligible_details={"C02-USDT-SWAP": "s4_ls_ge_1.2"},
         now=t2,
     )
-    assert any(s.symbol == "C01-USDT-SWAP" for s in active)
-    assert len(exited) == 1 and exited[0][0].symbol == "C02-USDT-SWAP"
-    assert exited[0][1] == "banned"
+    assert [s.symbol for s in active] == ["C01-USDT-SWAP"]
+    by_sym = {s.symbol: (reason, s.snapshot.get("exit_detail")) for s, reason in exited}
+    assert by_sym == {
+        "C02-USDT-SWAP": ("ineligible", "s4_ls_ge_1.2"),
+        "C03-USDT-SWAP": ("ineligible", "type_cleared"),
+    }
 
-    # Dwell 6m (>= 5m): C01 at rank 14 (> 12) evicted as rank_drop.
-    t3 = t1 + timedelta(minutes=6)
-    m3 = {s: _minute(t3 - timedelta(seconds=30), price=2.0) for s in syms}
+    # Tick 4: C01 triggers an active T1 exit signal -> immediate 'banned' eviction;
+    # waiting candidates fill up to MAX_SLOTS (8).
+    t3 = t2 + timedelta(minutes=1)
+    m3 = {s: _minute(t3 - timedelta(seconds=30), price=2.0, ls=0.8) for s in syms}
     active, streaks, entered, exited, changed = slots.apply_hysteresis(
         active,
         streaks,
-        reordered,
+        other_cands,
         minutes=m3,
         vol_24h_map=vols,
         warnings={},
-        active_exits={"C02-USDT-SWAP": "t1_blowoff"},
+        active_exits={"C01-USDT-SWAP": "t1_blowoff"},
         now=t3,
     )
-    assert all(s.symbol != "C01-USDT-SWAP" for s in active)
-    assert any(s.symbol == "C01-USDT-SWAP" and r == "rank_drop" for s, r in exited)
+    assert any(
+        s.symbol == "C01-USDT-SWAP"
+        and r == "banned"
+        and s.snapshot.get("exit_detail") == "exit_t1_blowoff"
+        for s, r in exited
+    )
+    assert len(active) == slots.MAX_SLOTS
 
 
 def test_slot_to_item_sample_badge_threshold():
     slot = _slot(1, "AAA-USDT-SWAP", "long", price=10.0)
     slot.current_price = 10.5
     slot.rule_tags = [
-        "逼空·慢(BICO型)",
+        "S1 慢逼空",
         "持仓 +95%",
         "资金费 -28.0bp",
         "负资金费",
-        "未过顶",
     ]
     slot.snapshot = {
+        "rise_pct": 28.4,
         "funding": -0.0028,
         "funding_bps": -28.0,
         "oi_chg_pct": 95.0,
@@ -437,7 +653,8 @@ def test_slot_to_item_sample_badge_threshold():
     low = slots.slot_to_item(slot, sample_n=29)
     assert low.badge == slots.SAMPLE_BADGE_TEXT
     assert low.ret_since_entry == pytest.approx(0.05)
-    assert low.rule_tags == ["逼空·慢(BICO型)", "未过顶"]
+    assert low.rule_tags == ["S1 慢逼空"]
+    assert low.rise_pct == pytest.approx(28.4)
     assert low.funding_bps == pytest.approx(-28.0)
     assert low.oi_chg_pct == pytest.approx(95.0)
     assert low.ls == pytest.approx(0.84)
@@ -448,27 +665,27 @@ def test_slot_to_item_sample_badge_threshold():
     # Stale Redis SlotItem payloads also strip 负资金费 and legacy numeric chips.
     stale_payload = low.model_dump(mode="json")
     stale_payload["rule_tags"] = [
-        "逼空·慢(BICO型)",
+        "S1 慢逼空",
         "负资金费",
         "持仓 +104%",
         "资金费 -41.0bp",
         "拉升期资金费 −41 bps",
-        "上涨模型第2名",
     ]
     cleaned = slots.SlotItem.model_validate(stale_payload)
-    assert cleaned.rule_tags == ["逼空·慢(BICO型)", "上涨模型第2名"]
+    assert cleaned.rule_tags == ["S1 慢逼空"]
 
     # cycle_types s1_slow path also omits numeric tags and preserves snapshot metrics.
     m = {"S1E-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=2.0)}
     vols = {"S1E-USDT-SWAP": 4_000_000.0}
     ct_ranked, _ = slots.build_candidates(
-        r1_picks=[],
         cycle_types=[
             {
                 "symbol": "S1E-USDT-SWAP",
                 "cycle_id": 99,
                 "kind": "rise",
                 "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.6,
                 "metrics": {"oi_chg_pct": 65.0, "pump_funding_bps": -18.5},
             }
         ],
@@ -479,7 +696,8 @@ def test_slot_to_item_sample_badge_threshold():
         now=T0,
     )
     assert len(ct_ranked) == 1
-    assert ct_ranked[0].rule_tags == ["逼空·慢(BICO型)"]
+    assert ct_ranked[0].rule_tags == ["S1 慢逼空"]
+    assert ct_ranked[0].snapshot["rise_pct"] == pytest.approx(25.0)
     assert ct_ranked[0].snapshot["oi_chg_pct"] == pytest.approx(65.0)
     assert ct_ranked[0].snapshot["funding_bps"] == pytest.approx(-18.5)
 
@@ -1011,13 +1229,12 @@ def test_jev_key_store_isolation_and_routes_masking_no_store(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_r1_deduped_coin_still_enters_slots_and_stale_r1_ignored():
+async def test_r1_journal_and_redis_publish_untouched_but_ignored_by_slots():
     up_hour = T0 - timedelta(hours=1)
     up_rows = [{"symbol": "AAA-USDT-SWAP", "rank": 1, "score": 0.91}]
     min_stats = {"AAA-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=2.0)}
 
-    # Coin was already logged within 24h -> journal picks is empty (dedupe kept),
-    # but pre-dedupe eligible_longs_out still includes AAA-USDT-SWAP!
+    # Audit continuity: coin_picks r1 selection & Redis eligibility publish still work.
     eligible_longs: list[picks.CandidatePick] = []
     journal_picks = picks.select_r1_picks(
         now=T0,
@@ -1033,7 +1250,6 @@ async def test_r1_deduped_coin_still_enters_slots_and_stale_r1_ignored():
     assert journal_picks == []
     assert [c.symbol for c in eligible_longs] == ["AAA-USDT-SWAP"]
 
-    # Roundtrip through Redis publish/read helper.
     store: dict[str, tuple[str, int]] = {}
 
     class FakeRedis:
@@ -1053,11 +1269,11 @@ async def test_r1_deduped_coin_still_enters_slots_and_stale_r1_ignored():
     loaded = await slots.read_r1_long_eligible_redis(redis)
     assert loaded is not None
 
-    # Fresh (<= 20m): AAA-USDT-SWAP enters slot after 2 consecutive ticks.
     t_fresh = T0 + timedelta(minutes=5)
     r1_fresh = slots.extract_fresh_r1_longs(loaded, t_fresh)
     assert r1_fresh is not None and [r["symbol"] for r in r1_fresh] == ["AAA-USDT-SWAP"]
 
+    # Slots MUST ignore r1_picks even when fresh.
     m_fresh = {"AAA-USDT-SWAP": _minute(t_fresh - timedelta(seconds=30), price=2.0)}
     vols = {"AAA-USDT-SWAP": 5_000_000.0}
     ranked, _ = slots.build_candidates(
@@ -1069,25 +1285,9 @@ async def test_r1_deduped_coin_still_enters_slots_and_stale_r1_ignored():
         warnings={},
         now=t_fresh,
     )
-    active, streaks, entered, _, _ = slots.apply_hysteresis(
-        [], {}, ranked, minutes=m_fresh, vol_24h_map=vols, warnings={}, now=t_fresh
-    )
-    assert entered == []
-    t_next = t_fresh + timedelta(minutes=1)
-    m_next = {"AAA-USDT-SWAP": _minute(t_next - timedelta(seconds=30), price=2.0)}
-    active, streaks, entered, _, _ = slots.apply_hysteresis(
-        active,
-        streaks,
-        ranked,
-        minutes=m_next,
-        vol_24h_map=vols,
-        warnings={},
-        now=t_next,
-    )
-    assert [s.symbol for s in active] == ["AAA-USDT-SWAP"]
-    assert [s.symbol for s in entered] == ["AAA-USDT-SWAP"]
+    assert ranked == []
 
-    # Boundary: exactly 20m old is still fresh; > 20m old MUST be ignored ([]).
+    # Boundary on helper kept intact for compatibility.
     assert len(slots.extract_fresh_r1_longs(loaded, T0 + timedelta(minutes=20))) == 1
     assert (
         slots.extract_fresh_r1_longs(loaded, T0 + timedelta(minutes=20, seconds=1))
@@ -1116,17 +1316,26 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
             "symbol": "EDGE-USDT-SWAP",
             "time": now - timedelta(minutes=2),
             "price": 2.0,
-            "funding": 0.0001,
-            "ls": 1.0,
-            "tp": 1.0,
+            "funding": -0.001,
+            "ls": 0.9,
+            "tp": 1.1,
             "oi": 50000.0,
         },
         {
             "symbol": "CFX-USDT-SWAP",
             "time": now - timedelta(minutes=1),
             "price": 0.25,
+            "funding": -0.001,
+            "ls": 0.9,
+            "tp": 1.1,
+            "oi": 50000.0,
+        },
+        {
+            "symbol": "LEGACY-USDT-SWAP",
+            "time": now - timedelta(minutes=1),
+            "price": 1.5,
             "funding": 0.0001,
-            "ls": 1.0,
+            "ls": 0.9,
             "tp": 1.0,
             "oi": 50000.0,
         },
@@ -1146,6 +1355,31 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
             return None
 
         async def fetch(self, sql, *args):
+            if "FROM cycle_type_events cte" in sql:
+                return [
+                    {
+                        "symbol": "EDGE-USDT-SWAP",
+                        "cycle_id": 501,
+                        "kind": "rise",
+                        "type": "s1_slow",
+                        "first_at": now - timedelta(hours=2),
+                        "price_at": 1.8,
+                        "ref_high": 2.0,
+                        "metrics": {"oi_chg_pct": 55.0, "pump_funding_bps": -12.0},
+                        "start_price": 1.5,
+                    },
+                    {
+                        "symbol": "CFX-USDT-SWAP",
+                        "cycle_id": 502,
+                        "kind": "rise",
+                        "type": "s1_slow",
+                        "first_at": now - timedelta(hours=2),
+                        "price_at": 0.24,
+                        "ref_high": 0.25,
+                        "metrics": {"oi_chg_pct": 50.0, "pump_funding_bps": -10.0},
+                        "start_price": 0.2,
+                    },
+                ]
             if "FROM market_features_1m" in sql:
                 # Honor the SQL filter price_close > 0 AND price_close < 'Infinity'.
                 assert "price_close > 0 AND price_close < 'Infinity'" in sql
@@ -1157,10 +1391,11 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
                     latest.setdefault(row["symbol"], row)
                 return list(latest.values())
             if "FROM feature_hourly" in sql:
-                # EDGE has >= $1M vol (stays); CFX drops below $1M (banned low_volume).
+                # EDGE/LEGACY have >= $1M vol; CFX drops below $1M (banned low_volume).
                 return [
                     {"symbol": "EDGE-USDT-SWAP", "vol_24h": 5_000_000.0},
                     {"symbol": "CFX-USDT-SWAP", "vol_24h": 200_000.0},
+                    {"symbol": "LEGACY-USDT-SWAP", "vol_24h": 5_000_000.0},
                 ]
             if "FROM pick_slot_events" in sql and "exited_at IS NULL" in sql:
                 return [
@@ -1170,11 +1405,11 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
                         "direction": "long",
                         "slot_index": 1,
                         "entered_at": now - timedelta(minutes=1),
-                        "enter_reason": "r1_long",
-                        "rule_tier": 2,
-                        "rule_sources": '["r1_long"]',
-                        "rule_tags": '["上涨模型第1名"]',
-                        "strength": 0.9,
+                        "enter_reason": "s1_slow",
+                        "rule_tier": 1,
+                        "rule_sources": '["s1_slow"]',
+                        "rule_tags": '["S1 慢逼空"]',
+                        "strength": 1.15,
                         "snapshot": "{}",
                         "price_at_enter": 2.0,
                     },
@@ -1184,13 +1419,27 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
                         "direction": "long",
                         "slot_index": 2,
                         "entered_at": now - timedelta(minutes=1),
+                        "enter_reason": "s1_slow",
+                        "rule_tier": 1,
+                        "rule_sources": '["s1_slow"]',
+                        "rule_tags": '["S1 慢逼空"]',
+                        "strength": 1.0,
+                        "snapshot": "{}",
+                        "price_at_enter": 0.25,
+                    },
+                    {
+                        "id": 103,
+                        "symbol": "LEGACY-USDT-SWAP",
+                        "direction": "long",
+                        "slot_index": 3,
+                        "entered_at": now - timedelta(minutes=1),
                         "enter_reason": "r1_long",
                         "rule_tier": 2,
                         "rule_sources": '["r1_long"]',
-                        "rule_tags": '["上涨模型第2名"]',
-                        "strength": 0.85,
+                        "rule_tags": '["上涨模型第1名"]',
+                        "strength": 0.9,
                         "snapshot": "{}",
-                        "price_at_enter": 0.25,
+                        "price_at_enter": 1.5,
                     },
                 ]
             return []
@@ -1199,8 +1448,7 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
         "run_id": 9,
         "run_at": (now - timedelta(minutes=2)).isoformat(),
         "candidates": [
-            {"symbol": "EDGE-USDT-SWAP", "direction": "long", "rank": 1, "score": 0.9},
-            {"symbol": "CFX-USDT-SWAP", "direction": "long", "rank": 2, "score": 0.85},
+            {"symbol": "LEGACY-USDT-SWAP", "direction": "long", "rank": 1, "score": 0.9}
         ],
     }
     with caplog.at_level("INFO", logger=slots.log.name):
@@ -1210,11 +1458,14 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
 
     # EDGE uses previous valid minute (now - 2m) and stays in slot #1 (not stale!).
     assert [s.symbol for s in res["slots"]] == ["EDGE-USDT-SWAP"]
-    # CFX is evicted with exit_reason='banned' and concrete exit_detail='low_volume'.
-    assert len(closed_updates) == 1
-    ev_id, _exited_at, reason, detail_json = closed_updates[0]
-    assert ev_id == 102 and reason == "banned"
-    assert json.loads(detail_json) == {"exit_detail": "low_volume"}
+    # CFX is evicted with 'banned'/'low_volume'; LEGACY r1_long evicted 'ineligible'.
+    assert len(closed_updates) == 2
+    by_id = {
+        ev_id: (reason, json.loads(detail_json))
+        for ev_id, _exited_at, reason, detail_json in closed_updates
+    }
+    assert by_id[102] == ("banned", {"exit_detail": "low_volume"})
+    assert by_id[103] == ("ineligible", {"exit_detail": "type_cleared"})
     assert any(
         "CFX-USDT-SWAP" in rec.message and "low_volume" in rec.message
         for rec in caplog.records
