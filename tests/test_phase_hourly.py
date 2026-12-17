@@ -295,10 +295,10 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         transport=ASGITransport(app=app), base_url="http://test"
     ) as c:
         root = "/api/opportunity-model"
-        assert (await c.get(root + "/phases")).status_code == 401
-        assert (await c.get(root + "/cycles")).status_code == 401
+        path = f"{root}/phases/{SYMBOL}"
+        assert (await c.get(path)).status_code == 401
         app.dependency_overrides[current_user] = lambda: {"username": "operator"}
-        phases = (await c.get(root + "/phases")).json()
+        phases = (await phase_read.read_phases(db)).model_dump(mode="json")
         assert phases["run"]["status"] == "ok"
         assert phases["counts"]["ended"] == 1
         assert phases["confirmed_counts"]["rally"] == 1
@@ -311,7 +311,6 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert latest["fund_1d"] == 0.0003
         assert latest["fund_14d"] == pytest.approx(0.0002)
 
-        path = f"{root}/phases/{SYMBOL}"
         history = (await c.get(path)).json()["rows"]
         assert len(history) == 60
         assert history[0] == latest
@@ -323,7 +322,9 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert (await c.get(f"{root}/phases/YOUNG-USDT-SWAP")).json()["rows"] == []
         assert (await c.get(f"{root}/phases/UNKNOWN-USDT-SWAP")).status_code == 404
 
-        cycles = (await c.get(root + "/cycles", params={"status": "open"})).json()
+        cycles = (await phase_read.read_cycles(db, status="open")).model_dump(
+            mode="json"
+        )
         [cycle] = cycles["rows"]
         assert cycle["launch_bar"] == "2026-12-12T16:00:00Z"
         assert cycle["peak_bar"] == "2026-12-13T01:00:00Z"
@@ -333,9 +334,7 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert cycle["p_fund_1d"] == 0.0003
         assert cycle["live"] == latest["live"]
         assert cycles["summary"]["median_days_to_peak"] == 9 / 24
-        assert (await c.get(root + "/cycles", params={"status": "closed"})).json()[
-            "rows"
-        ] == []
+        assert (await phase_read.read_cycles(db, status="closed")).rows == []
 
         await db.execute(
             """UPDATE feature_hourly SET close=1.1 WHERE hour=$1 AND symbol=$2""",
@@ -354,10 +353,10 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert written[0]["fetched_at"] == NOW
         assert all(row["fetched_at"] == next_now for row in written[1:])
         cache.values.clear()
-        phases = (await c.get(root + "/phases")).json()
+        phases = (await phase_read.read_phases(db)).model_dump(mode="json")
         assert phases["rows"][0]["phase"] == "range"
         assert phases["rows"][0]["live"]["phase"] == "unknown"
-        [closed] = (await c.get(root + "/cycles")).json()["rows"]
+        [closed] = (await phase_read.read_cycles(db)).model_dump(mode="json")["rows"]
         assert closed["end_bar"] == "2026-12-13T02:00:00Z"
         assert closed["end_reason"] == "base"
 

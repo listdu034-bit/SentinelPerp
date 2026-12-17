@@ -15,7 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import CACHE_KEY
-from backend.api.routes import desk, opportunity_model
+from backend.api.routes import desk
 from backend.api.schemas import PipelineStatusResponse
 from backend.opportunities.cycle_watch_read import ActiveSqueeze, RocketSignal
 from backend.opportunities.phase_read import LIVE_MINUTE_SQL
@@ -1079,18 +1079,14 @@ async def test_desk_queries(monkeypatch):
                 return NOW
 
         monkeypatch.setattr(desk, "datetime", FixedTime)
-        monkeypatch.setattr(opportunity_model, "datetime", FixedTime)
         app = FastAPI()
         app.include_router(desk.router, prefix="/api")
-        app.include_router(opportunity_model.router, prefix="/api")
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[get_redis] = lambda: cache
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             response = await client.get("/api/desk")
-            warnings = await client.get("/api/opportunity-model/top-warnings")
-            assert warnings.status_code == 200
             assert response.status_code == 200
             assert response.json()["default_symbol"] == LIT_SYMBOL
 

@@ -6,12 +6,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import asyncpg
-import httpx
 import pytest
-from fastapi import FastAPI
 
-from backend.api.dependencies import get_db, get_redis
-from backend.api.routes.opportunity_model import router
 from backend.opportunities import cycle_watch as cw
 from backend.opportunities.cycle_watch import (
     DAY,
@@ -678,34 +674,10 @@ async def test_rocket_live_only_fill_score_and_http_contract(db):
     assert snapshot.blocked_tally.n == 1 and snapshot.blocked_tally.scored == 1
     assert snapshot.blocked_tally.win_share_x1 == pytest.approx(0.0)
 
-    class FakeRedis:
-        def __init__(self):
-            self.store = {}
-            self.sets = []
-
-        async def get(self, key):
-            return self.store.get(key)
-
-        async def set(self, key, value, ex=None):
-            self.store[key] = value
-            self.sets.append((key, ex))
-
-    redis = FakeRedis()
-    app = FastAPI()
-    app.include_router(router, prefix="/api")
-    app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_redis] = lambda: redis
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        response = await client.get("/api/opportunity-model/cycle-watch")
-        assert response.status_code == 200
-        body = response.json()
-        assert body["tally"]["n"] == 1
-        assert body["blocked_tally"]["n"] == 1
-        assert len(body["active_squeeze"]) == 1
-        assert redis.sets == [("api:opportunity-model:cycle-watch:v1", 60)]
-        assert (await client.get("/api/opportunity-model/cycle-watch")).json() == body
+    watch = await read_cycle_watch(db, now)
+    assert watch.tally.n == 1
+    assert watch.blocked_tally.n == 1
+    assert len(watch.active_squeeze) == 1
 
 
 async def test_scan_slot_forces_live_window_scan_with_unchanged_watermark(
