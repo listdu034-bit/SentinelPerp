@@ -317,3 +317,39 @@ export interface PaperShortSummaryResponse {
   min_n: number;
   groups: PaperShortGroup[];
 }
+
+export interface SlotX2Summary {
+  n: number;
+  win_rate: number | null;
+  mean_net: number | null;
+  mean_alt_net: number | null;
+  mean_excess: number | null;
+  sl_count: number;
+  top_exit_count: number;
+  time_count: number;
+  censored: number;
+  pending: number;
+  sample_insufficient: boolean;
+  badge: string | null;
+  baseline_label: string;
+}
+
+export interface SlotLegacy24hSummary {
+  n: number;
+  n_24h: number;
+  hit_rate_24h: number | null;
+  avg_ret_24h: number | null;
+  avg_excess_24h: number | null;
+  tp10: number;
+  sl5: number;
+  both: number;
+  none: number;
+  censored: number;
+}
+
+export interface SlotJournalSummaryResponse {
+  review_date: string;
+  min_n: number;
+  x2: SlotX2Summary;
+  legacy_24h: SlotLegacy24hSummary;
+}
