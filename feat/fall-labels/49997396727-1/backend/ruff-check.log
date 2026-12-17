@@ -1,0 +1,21 @@
+F841 Local variable `row_b` is assigned to but never used
+   --> tests/test_fall_labels.py:629:5
+    |
+627 |         T0 + 2 * HOUR,
+628 |     )
+629 |     row_b = await db.fetchrow(
+    |     ^^^^^
+630 |         """INSERT INTO library_cycles
+631 |            (symbol, direction, kind, status, start_at, start_price, trigger_at,
+    |
+help: Remove assignment to unused variable `row_b`
+    |
+628 |     )
+    -     row_b = await db.fetchrow(
+629 +     await db.fetchrow(
+630 |         """INSERT INTO library_cycles
+    |
+note: This is an unsafe fix and may change runtime behavior
+
+Found 1 error.
+1 unsafe fix available with `--fix --unsafe-fixes`.

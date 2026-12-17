@@ -1,0 +1,497 @@
+CREATE DATABASE
+CREATE EXTENSION
+psql:/task-scripts/init_db.sql:3: NOTICE:  extension "timescaledb" already exists, skipping
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+  create_hypertable  
+---------------------
+ (1,public,trades,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1000
+(1 row)
+
+  create_hypertable   
+----------------------
+ (2,public,candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1001
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (3,public,funding_rates,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1002
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (4,public,open_interest,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1003
+(1 row)
+
+CREATE INDEX
+     create_hypertable     
+---------------------------
+ (5,public,liquidations,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1004
+(1 row)
+
+        create_hypertable         
+----------------------------------
+ (6,public,orderbook_snapshots,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1005
+(1 row)
+
+     create_hypertable     
+---------------------------
+ (7,public,quality_logs,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1006
+(1 row)
+
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1007
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1008
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1009
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1010
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1011
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1012
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1013
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1014
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1015
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1016
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1017
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1018
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1019
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1020
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1021
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1022
+(1 row)
+
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (16,public,mark_index_prices,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1023
+(1 row)
+
+CREATE TABLE
+          create_hypertable           
+--------------------------------------
+ (17,public,trade_repaired_minutes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1024
+(1 row)
+
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (18,public,trade_notional_1m,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1025
+(1 row)
+
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 0 1
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:307: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (19,public,long_short_ratios,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1026
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:340: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (20,public,mark_index_candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1027
+(1 row)
+
+CREATE TABLE
+             create_hypertable             
+-------------------------------------------
+ (21,public,mark_index_candle_revisions,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1028
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:378: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:409: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+CREATE TABLE
+DO
+CREATE TABLE
+CREATE INDEX
+BEGIN
+SET
+CREATE TABLE
+      create_hypertable      
+-----------------------------
+ (22,public,feed_episodes,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1029
+(1 row)
+
+COMMIT
+DO
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+ALTER TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+COMMIT
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+BEGIN
+SET
+ALTER TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:1028: NOTICE:  relation "library_case_minutes" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+ALTER TABLE
+CREATE TABLE
+COMMIT
+BEGIN
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+DO
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1272: NOTICE:  constraint "cycle_watch_squeeze_kind_check" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+psql:ALTER TABLE
+/task-scripts/init_db.sql:1280: NOTICE:  constraint "cycle_watch_squeeze_cycle_id_kind_on_at_key" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1360: NOTICE:  constraint "coin_picks_symbol_direction_rules_version_picked_at_key" of relation "coin_picks" does not exist, skipping
+ALTER TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1380: NOTICE:  constraint "cycle_watch_squeeze_squeeze_type_check" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1538: NOTICE:  constraint "trade_bot_settings_jev_max_positions_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1549: NOTICE:  constraint "trade_bot_trades_source_check" of relation "trade_bot_trades" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1587: NOTICE:  constraint "cycle_type_events_short_exit_reason_check" of relation "cycle_type_events" does not exist, skipping
+psql:/task-scripts/init_db.sql:1587: NOTICE:  constraint "cycle_type_events_short_e1b_reason_check" of relation "cycle_type_events" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+UPDATE 0
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1626: NOTICE:  constraint "library_cycles_fall_type_check" of relation "library_cycles" does not exist, skipping
+psql:/task-scripts/init_db.sql:1626: NOTICE:  constraint "library_cycles_fall_type_basis_check" of relation "library_cycles" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1644: ERROR:  column "top_at" does not exist
