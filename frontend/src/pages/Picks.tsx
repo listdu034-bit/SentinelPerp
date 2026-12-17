@@ -6,6 +6,7 @@ import type {
   PickHistoryDays,
   PickTrack,
   PicksSummary,
+  SlotJournalSummaryResponse,
 } from '../types';
 import { coin, price, signedPercent } from './deskData';
 import {
@@ -24,6 +25,7 @@ import {
   stoppedTrackNote,
   usePaperShortSummary,
   usePicksHistory,
+  useSlotJournalSummary,
 } from './picksData';
 import './desk.css';
 import './picks.css';
@@ -97,6 +99,137 @@ function SummaryCard({
         )}
       </div>
     </article>
+  );
+}
+
+function SlotJournalCard({
+  data,
+  isError,
+}: {
+  data?: SlotJournalSummaryResponse;
+  isError: boolean;
+}) {
+  const x2 = data?.x2;
+  const legacy = data?.legacy_24h;
+  return (
+    <section className="dn-panel pk-slot-journal" aria-label="做多槽位日志">
+      <div className="dn-panel-head">
+        <h2 className="dn-up">◆ 做多槽位日志 · X2 实盘口径</h2>
+        <span className="dn-panel-sub">
+          止损 −10% / 见顶信号离场 / 48h · 无止盈 · 复查{' '}
+          {data?.review_date ?? '2027-01-25'}
+        </span>
+      </div>
+      {isError ? (
+        <p className="dn-empty" role="status">
+          槽位日志统计暂不可用
+        </p>
+      ) : !data || !x2 || !legacy ? (
+        <p className="dn-empty" role="status">
+          加载做多槽位日志…
+        </p>
+      ) : (
+        <div className="pk-sj-grid">
+          <article className="pk-ps-item" aria-label="槽位 X2 实盘口径">
+            <div className="pk-ps-head">
+              <span className="pk-ps-title">X2 实盘口径（部署后前瞻）</span>
+              {x2.badge && <span className="pk-ps-badge">{x2.badge}</span>}
+            </div>
+            <dl className="pk-ps-metrics">
+              <div>
+                <dt>样本 (n)</dt>
+                <dd>{x2.n}</dd>
+              </div>
+              <div>
+                <dt>胜率</dt>
+                <dd>{hitRatePercent(x2.win_rate)}</dd>
+              </div>
+              <div>
+                <dt>净均值</dt>
+                <dd className={retTone(x2.mean_net)}>
+                  {signedPercent(x2.mean_net)}
+                </dd>
+              </div>
+              <div>
+                <dt>超额</dt>
+                <dd className={retTone(x2.mean_excess)}>
+                  {signedPercent(x2.mean_excess)}
+                </dd>
+              </div>
+            </dl>
+            <div className="pk-sj-baseline">
+              <span>{x2.baseline_label}</span>
+              {x2.mean_alt_net != null && (
+                <span className={retTone(x2.mean_alt_net)}>
+                  {signedPercent(x2.mean_alt_net)}
+                </span>
+              )}
+            </div>
+            <div className="pk-ps-foot">
+              <span>见顶离场 {x2.top_exit_count}</span>
+              <span>·</span>
+              <span>止损 {x2.sl_count}</span>
+              <span>·</span>
+              <span>到期 {x2.time_count}</span>
+              <span>·</span>
+              <span>删失 {x2.censored}</span>
+              {x2.pending > 0 && (
+                <>
+                  <span>·</span>
+                  <span>待结 {x2.pending}</span>
+                </>
+              )}
+            </div>
+          </article>
+
+          <article className="pk-ps-item" aria-label="槽位既有 24h 口径">
+            <div className="pk-ps-head">
+              <span className="pk-ps-title">既有 24h / TP10·SL5 口径</span>
+              <span className="dn-panel-sub">
+                n={legacy.n} · 24h {legacy.n_24h}
+              </span>
+            </div>
+            <dl className="pk-ps-metrics">
+              <div>
+                <dt>入槽数 (n)</dt>
+                <dd>{legacy.n}</dd>
+              </div>
+              <div>
+                <dt>24h 胜率</dt>
+                <dd>{hitRatePercent(legacy.hit_rate_24h)}</dd>
+              </div>
+              <div>
+                <dt>平均 24h</dt>
+                <dd className={retTone(legacy.avg_ret_24h)}>
+                  {signedPercent(legacy.avg_ret_24h)}
+                </dd>
+              </div>
+              <div>
+                <dt>相对山寨 24h</dt>
+                <dd className={retTone(legacy.avg_excess_24h)}>
+                  {signedPercent(legacy.avg_excess_24h)}
+                </dd>
+              </div>
+            </dl>
+            <div className="pk-touch-strip">
+              <span className="dn-up">tp10 {legacy.tp10}</span>
+              <span>/</span>
+              <span className="dn-down">sl5 {legacy.sl5}</span>
+              <span>/</span>
+              <span className="dn-amber">both {legacy.both}</span>
+              <span>/</span>
+              <span className="dn-muted">none {legacy.none}</span>
+              {legacy.censored > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="dn-amber">数据不足 {legacy.censored}</span>
+                </>
+              )}
+            </div>
+          </article>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -387,6 +520,7 @@ export default function Picks() {
   const isHypothesis = isHypothesisTrack(track);
   const isPhone = useSyncExternalStore(subscribePhone, getPhone, () => false);
   const { data, isPending, isError } = usePicksHistory(days, track);
+  const slotJournalQuery = useSlotJournalSummary();
   const paperShortQuery = usePaperShortSummary();
 
   const tracks = data?.tracks?.length ? data.tracks : PICK_TRACKS;
@@ -491,6 +625,11 @@ export default function Picks() {
           <SummaryCard title="做多" accentClass="dn-up" summary={summaryLong} />
           <SummaryCard title="做空" accentClass="dn-down" summary={summaryShort} />
         </section>
+
+        <SlotJournalCard
+          data={slotJournalQuery.data}
+          isError={slotJournalQuery.isError}
+        />
 
         <PaperShortCard
           data={paperShortQuery.data}

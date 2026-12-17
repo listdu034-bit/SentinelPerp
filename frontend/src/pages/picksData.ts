@@ -9,6 +9,7 @@ import type {
   PicksCurrentResponse,
   PicksHistoryResponse,
   PicksSummary,
+  SlotJournalSummaryResponse,
 } from '../types';
 
 export const PICK_TRACKS: readonly PickTrackInfo[] = [
@@ -117,6 +118,16 @@ export const usePaperShortSummary = () =>
     queryKey: ['picks', 'paper-short'],
     queryFn: async ({ signal }) =>
       (await authHttp.get<PaperShortSummaryResponse>('/api/picks/paper-short', { signal })).data,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+export const useSlotJournalSummary = () =>
+  useQuery({
+    queryKey: ['picks', 'slot-journal'],
+    queryFn: async ({ signal }) =>
+      (await authHttp.get<SlotJournalSummaryResponse>('/api/picks/slot-journal', { signal })).data,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     retry: false,
