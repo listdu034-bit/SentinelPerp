@@ -83,6 +83,11 @@ function formatVolUsd(value: number): string {
 
 export function slotTooltip(slot: PickSlotItem): string {
   const parts: string[] = [];
+  if (slot.rise_pct != null && Number.isFinite(slot.rise_pct)) {
+    const r = slot.rise_pct;
+    const sign = r > 0 ? '+' : r < 0 ? '−' : '';
+    parts.push(`已涨 ${sign}${Math.abs(r).toFixed(1)}%`);
+  }
   if (slot.funding_bps != null && Number.isFinite(slot.funding_bps)) {
     const bps = slot.funding_bps;
     const sign = bps < 0 ? '−' : bps > 0 ? '+' : '';

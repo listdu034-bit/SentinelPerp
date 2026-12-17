@@ -36,7 +36,7 @@ import '../signal/signal.css';
 import '../signal/opportunityModel.css';
 
 const KINDS: { id: ModelKind; label: string }[] = [
-  { id: 'up', label: '上涨模型' },
+  { id: 'up', label: '大波动关注（非做多方向）' },
   { id: 'move', label: '大波动模型' },
 ];
 const PICKS: { id: 'top1' | 'top3' | 'top10'; label: string }[] = [
