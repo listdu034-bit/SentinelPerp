@@ -1,0 +1,11 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_no_daily.sql:4: NOTICE:  column "top_position_ls_last" of relation "feature_hourly" already exists, skipping
+ALTER TABLE
+CREATE TABLE
+psql:/task-scripts/migrate_no_daily.sql:18: NOTICE:  relation "top_warning_live" already exists, skipping
+psql:/task-scripts/migrate_no_daily.sql:31: NOTICE:  relation "top_warning_events" already exists, skipping
+psql:/task-scripts/migrate_no_daily.sql:33: NOTICE:  relation "idx_top_warning_events_open" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+COMMIT
