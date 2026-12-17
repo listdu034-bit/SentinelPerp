@@ -580,8 +580,7 @@ def build_rules_payload(
     slot_x2_map = summarize_slot_x2_by_source(slot_x2_rows)
 
     paper_groups = {
-        group.key: group.model_dump(mode="json")
-        for group in paper_short_summary.groups
+        group.key: group.model_dump(mode="json") for group in paper_short_summary.groups
     }
     rocket_dict = rocket_tally.model_dump(mode="json")
 
