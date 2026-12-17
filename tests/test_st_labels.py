@@ -992,7 +992,7 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
             extreme_at, extreme_price, low_at, low_price, end_at, end_reason,
             move_pct, fall_pct, hours_up, hours_down, fall_type, sources)
            VALUES ($1,'up','multi','complete',$2,100,$2,$3,200,$4,140,$4,
-                   'partial_retrace',1.0,30,10,26,'f2_stairstep',ARRAY['detector'])
+                   'settled',1.0,30,10,26,'f2_stairstep',ARRAY['detector'])
            RETURNING *""",
         sym_hist,
         T_START,
@@ -1152,9 +1152,7 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
         assert by_t1["cycles"][0]["symbol"] == sym_live
 
         # 3. Detail: live-first on row_live, hindsight fallback on row_hist
-        det_live = (
-            await client.get(f"/api/library/cycles/{row_live['id']}")
-        ).json()
+        det_live = (await client.get(f"/api/library/cycles/{row_live['id']}")).json()
         assert det_live["rise_type"] == "s2_rocket"
         assert det_live["rise_type_source"] == "live"
         assert det_live["top_type"] == "t3_platform"
@@ -1163,9 +1161,7 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
         assert det_live["hindsight_rise_type"] == "s1_slow"
         assert det_live["hindsight_top_type"] == "t1_blowoff"
 
-        det_hist = (
-            await client.get(f"/api/library/cycles/{row_hist['id']}")
-        ).json()
+        det_hist = (await client.get(f"/api/library/cycles/{row_hist['id']}")).json()
         assert det_hist["rise_type"] == "s4_build"
         assert det_hist["rise_type_source"] == "hindsight"
         assert det_hist["top_type"] == "t4_long_crowd"

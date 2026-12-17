@@ -218,8 +218,7 @@ TOP_RULES: tuple[dict[str, Any], ...] = (
         "role_badge": "多单离场 + 纸面空（对照）",
         "role_tone": "paper",
         "role_detail": (
-            "触发多单离场与禁入；"
-            "同步进入纸面做空对照组（E1a + 逼空反抽 E1b）"
+            "触发多单离场与禁入；同步进入纸面做空对照组（E1a + 逼空反抽 E1b）"
         ),
         "forward_kind": "paper_short_t2",
         "review_date": PAPER_SHORT_REVIEW_DATE,
@@ -250,8 +249,7 @@ TOP_RULES: tuple[dict[str, Any], ...] = (
         "role_badge": "多单离场 + 纸面空（主）",
         "role_tone": "paper",
         "role_detail": (
-            "触发多单离场与禁入；"
-            "前瞻纸面做空主轨道（E1a 48h / 限顶 20% 止损）"
+            "触发多单离场与禁入；前瞻纸面做空主轨道（E1a 48h / 限顶 20% 止损）"
         ),
         "forward_kind": "paper_short_t4",
         "review_date": PAPER_SHORT_REVIEW_DATE,
@@ -644,8 +642,7 @@ def build_rules_payload(
                 "id": "rise",
                 "title": "涨法 · S1–S5",
                 "subtitle": (
-                    "拉升段（起点 → 最高点）特征归类；"
-                    "优先级 S2 > S1 > S3 > S4 > S5"
+                    "拉升段（起点 → 最高点）特征归类；优先级 S2 > S1 > S3 > S4 > S5"
                 ),
                 "filter_param": "rise_type",
                 "denominator": st_full,

@@ -274,9 +274,10 @@ def classify_st(
     min_low_a12 = _min_low(a12)
     min_low_a1_a2 = _min_low(a1_a2)
 
-    wick = (t_close is not None and t_close <= TOP_T1_MAX_PRICE_RATIO * top_price) or (
-        min_low_a1 is not None and min_low_a1 <= TOP_T1_MAX_PRICE_RATIO * top_price
-    )
+    t1_floor = TOP_T1_MAX_PRICE_RATIO * top_price
+    t_wick = t_close is not None and t_close <= t1_floor
+    a1_wick = min_low_a1 is not None and min_low_a1 <= t1_floor
+    wick = t_wick or a1_wick
 
     f_after_min = _valid_funding_minutes(a1_a2)
     f_after_bps = weighted_funding_bps(a1_a2)
