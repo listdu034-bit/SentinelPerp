@@ -922,11 +922,7 @@ def build_short_candidates(
             continue
         sym = row["symbol"]
         first_at = _parse_dt(row.get("first_at"))
-        if (
-            first_at is None
-            or now < first_at
-            or (now - first_at) > SHORT_T4_FRESHNESS
-        ):
+        if first_at is None or now < first_at or (now - first_at) > SHORT_T4_FRESHNESS:
             if ineligible_details is not None:
                 ineligible_details[sym] = "t4_stale_4h"
             continue

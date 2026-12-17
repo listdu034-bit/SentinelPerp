@@ -376,7 +376,7 @@ beforeEach(() => {
     slots: [
       {
         slot_index: 1,
-        symbol: 'STRK-USDT-SWAP',
+        symbol: 'SLOTL-USDT-SWAP',
         direction: 'long',
         rule_tier: 1,
         rule_sources: ['s1_slow'],
@@ -397,7 +397,7 @@ beforeEach(() => {
     short_slots: [
       {
         slot_index: 1,
-        symbol: 'INIT-USDT-SWAP',
+        symbol: 'SLOTS-USDT-SWAP',
         direction: 'short',
         rule_tier: 1,
         rule_sources: ['t4_long_crowd'],
@@ -690,5 +690,5 @@ it('renders live slot board with separate red T4 short row alongside long slots'
   expect(within(board).getByText('多 1/8 · 空 1/4 · 仅记录不下单')).toBeTruthy();
   expect(within(board).getByText('S1 慢逼空')).toBeTruthy();
   expect(within(board).getByText('T4 多头拥挤回落')).toBeTruthy();
-  expect(within(board).getByRole('link', { name: /INIT/ }).getAttribute('href')).toBe('/markets/INIT-USDT-SWAP');
+  expect(within(board).getByRole('link', { name: /SLOTS/ }).getAttribute('href')).toBe('/markets/SLOTS-USDT-SWAP');
 });

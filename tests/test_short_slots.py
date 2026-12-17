@@ -510,19 +510,16 @@ def test_jev_ignores_short_slots_in_prompt_and_baselines():
         current_price=0.88,
         snapshot={"ref_high": 0.96, "stop": 0.96},
     )
-    # Prompt, rule_top2, random2 all ignore short_slot
-    prompt = chooser.build_chooser_prompt(
+    # Request payload, rule_top2, and random2 all ignore short_slot
+    req, _input_hash, lookup = chooser.build_jev_request(
         [long_slot, short_slot], open_positions_count=0, now=T0
     )
-    user_payload = json.loads(prompt[1]["content"])
-    assert [s["symbol"] for s in user_payload["slots"]] == ["LONG1-USDT-SWAP"]
-    assert [p.symbol for p in chooser.rule_top2_baseline([long_slot, short_slot])] == [
-        "LONG1-USDT-SWAP"
-    ]
-    assert [
-        p.symbol
-        for p in chooser.deterministic_random_top2([long_slot, short_slot], 42)
-    ] == ["LONG1-USDT-SWAP"]
+    assert [s["symbol"] for s in req["state"]["slots"]] == ["LONG1-USDT-SWAP"]
+    assert list(lookup) == [chooser.slot_choice_key("LONG1-USDT-SWAP")]
+    rule2 = chooser.rule_top2_baseline([long_slot, short_slot])
+    assert [p.symbol for p in rule2] == ["LONG1-USDT-SWAP"]
+    rand2 = chooser.deterministic_random_top2([long_slot, short_slot], 42)
+    assert [p.symbol for p in rand2] == ["LONG1-USDT-SWAP"]
     # With ONLY short slots, Jev chooser never triggers
     assert (
         chooser.should_run_chooser(
