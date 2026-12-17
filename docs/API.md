@@ -301,7 +301,7 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 
 | Method | Path | Authentication | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v1`）；返回最多 8 个做多进场槽位、Jev `jev-v2-long` 最新选择与三路对照影子计分板 |
+| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v1`）；返回最多 8 个做多进场槽位（仅来源特征库涨法 Tier 1 `s1_slow` 与早段未拥挤 Tier 2 `s4_build`，不足留空，每项附 `rise_pct`/`funding_bps`/`oi_chg_pct`/`ls` 等提示数值）、Jev `jev-v2-long` 最新选择与三路对照影子计分板 |
 | GET | `/api/settings/jev-config/status` | Bearer session | `Cache-Control: no-store`；返回 Jev Key 配置状态与末 4 位掩码（独立于 DeepSeek） |
 | POST | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；加密保存 Jev API Key 至 `jev_config.enc` |
 | DELETE | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；204 清除 Jev Key 并写入 `jev_config.disabled` |

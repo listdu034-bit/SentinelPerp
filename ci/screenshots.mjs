@@ -1032,13 +1032,20 @@ try {
         const slotsRegion = desk.getByRole('region', { name: '选币', exact: true });
         await slotsRegion.getByText('◆ 做多进场槽位 · 最多 8 个', { exact: true }).waitFor();
         await slotsRegion.getByText('BTW', { exact: true }).waitFor();
+        await slotsRegion.getByText('S1 慢逼空', { exact: true }).waitFor();
+        await slotsRegion.getByText('S4 加仓拉升·未拥挤', { exact: true }).waitFor();
         await slotsRegion.getByText('空槽', { exact: true }).first().waitFor();
-        const memeSlotTitle = await slotsRegion.getByRole('button', { name: /MEME/ }).first().getAttribute('title');
-        if (!memeSlotTitle || !memeSlotTitle.includes('资金费 −0.41%') || !memeSlotTitle.includes('币持仓 +104%')) {
-          throw new Error(`Expected slot tooltip with funding and OI change, got: ${memeSlotTitle}`);
+        await slotsRegion.getByText('仅特征库涨法类型（S1 慢逼空 / S4 加仓拉升·未拥挤）可进槽位；不足 8 个时留空', { exact: true }).waitFor();
+        const btwSlotTitle = await slotsRegion.getByRole('button', { name: /BTW/ }).first().getAttribute('title');
+        if (!btwSlotTitle || !btwSlotTitle.includes('已涨 +28.4%') || !btwSlotTitle.includes('资金费 −0.32%') || !btwSlotTitle.includes('币持仓 +84%')) {
+          throw new Error(`Expected S1 slot tooltip with rise, funding, and OI change, got: ${btwSlotTitle}`);
         }
-        if (await slotsRegion.locator('.dn-pick-tag').filter({ hasText: /负资金费|持仓 \+|资金费 / }).count() !== 0) {
-          throw new Error('Slot chips must show joint-rule names only, not standalone funding/OI chips');
+        const memeSlotTitle = await slotsRegion.getByRole('button', { name: /MEME/ }).first().getAttribute('title');
+        if (!memeSlotTitle || !memeSlotTitle.includes('已涨 +21.5%') || !memeSlotTitle.includes('散户多空比 0.85')) {
+          throw new Error(`Expected S4 slot tooltip with rise and retail LS, got: ${memeSlotTitle}`);
+        }
+        if (await slotsRegion.locator('.dn-pick-tag').filter({ hasText: /负资金费|持仓 \+|资金费 |上涨模型/ }).count() !== 0) {
+          throw new Error('Slot chips must show joint-rule names only (S1/S4), not standalone metrics or up-model labels');
         }
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('BTW', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('警告：T3 高位平台', { exact: true }).waitFor();
@@ -1468,6 +1475,7 @@ try {
         evidence.stage = 'opportunity-model';
         await page.goto(origin + '/opportunity-model', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '机会模型 · 回测与实测', exact: true }).waitFor();
+        await page.getByRole('radio', { name: '大波动关注（非做多方向）', exact: true }).waitFor();
         await page.getByText('18.4%', { exact: true }).first().waitFor();
         await paint(page);
         if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate opportunity model heading');
