@@ -7,14 +7,19 @@ import {
   cycleTypes,
   duration,
   fallTypes,
+  formatRiseTypeLabel,
+  formatTopTypeLabel,
   number,
   percent,
   riseBucketLabels,
+  signedPercent,
   type Cycle,
   type CycleStats,
   type CycleType,
   type FallType,
   type FallTypeBasis,
+  type OpenCycle,
+  type OpenCyclesResponse,
 } from '../signal/directionalCycles';
 import '../signal/tokens.css';
 import '../signal/signal.css';
@@ -23,9 +28,39 @@ import '../signal/directionalCycles.css';
 
 const limit = 50;
 const headers = ['币种', '类型', '下跌形态', '涨幅', '跌幅', '上涨用时', '下跌用时', '见顶时间', 'AI 分析'];
+const openHeaders = ['币种', '起涨至今', '距高点', '触发至今', '涨法 → 见顶', '离场信号', '触发时间'];
 const cyclePath = (id: number) => `/library/cycles/${id}`;
+const marketPath = (symbol: string) => `/markets/${encodeURIComponent(symbol)}`;
 const analysis = (row: Cycle) => row.analysis_status === 'completed' || row.has_legacy ? '有'
   : row.analysis_status === 'failed' ? '失败' : '生成中';
+const openDuration = (hours: number | null) =>
+  hours == null ? '—' : hours > 0 && hours < 1 ? '<1 小时' : duration(hours);
+
+function OpenSTStrip({ row }: { row: OpenCycle }) {
+  const riseLabel = formatRiseTypeLabel(row.rise_type);
+  const topLabel = formatTopTypeLabel(row.top_type, row.top_clear_reason);
+  return (
+    <span className="cycle-st-inline">
+      <span className={riseLabel ? 'cycle-st-val' : 'cycle-st-val is-empty'}>{riseLabel ?? '—'}</span>
+      <span className="cycle-stf-arrow" aria-hidden="true">→</span>
+      <span className={topLabel ? 'cycle-st-val' : 'cycle-st-val is-empty'}>{topLabel ?? '—'}</span>
+    </span>
+  );
+}
+
+function ExitSignalChip({ row }: { row: OpenCycle }) {
+  if (row.exit_signal) {
+    return (
+      <span className="cycle-exit-chip is-danger">
+        {row.exit_signal_label || row.exit_signal}
+      </span>
+    );
+  }
+  if (row.t3_platform_warning) {
+    return <span className="cycle-exit-chip is-warn">T3 高位平台</span>;
+  }
+  return <span className="cycle-fall-empty">—</span>;
+}
 
 export function CycleTypeTag({ type }: { type: CycleType }) {
   const { label, rule } = cycleTypes[type];
@@ -103,7 +138,7 @@ function Stats({ data }: { data: CycleStats }) {
       </div>
     </div>
     <p className="cycle-tracking">
-      <Link to="/movers">还在跟踪 {number(data.open.total)} 个</Link>
+      <Link to="/library?tab=open">还在跟踪 {number(data.open.total)} 个</Link>
       <span>（其中 {number(data.open.topped_over_72h)} 个见顶超过 3 天还没跌够），未计入上面统计。</span>
       {data.stale > 0 && ` ${number(data.stale)} 个见顶 30 天未回落已放弃。`}
     </p>
@@ -112,6 +147,7 @@ function Stats({ data }: { data: CycleStats }) {
 
 export default function DirectionalCycles() {
   const [params, setParams] = useSearchParams();
+  const tab: 'complete' | 'open' = params.get('tab') === 'open' ? 'open' : 'complete';
   const symbol = params.get('symbol') ?? '';
   const rawType = params.get('type');
   const type = rawType && Object.hasOwn(cycleTypes, rawType) ? rawType as CycleType : '';
@@ -120,6 +156,7 @@ export default function DirectionalCycles() {
   const stats = useQuery({
     queryKey: ['library', 'cycles', 'stats'],
     queryFn: ({ signal }) => libraryGet<CycleStats>('/cycles/stats', signal),
+    enabled: tab === 'complete',
   });
   const page = Math.max(0, Number(params.get('page')) || 0);
   const query = useQuery({
@@ -131,9 +168,33 @@ export default function DirectionalCycles() {
       offset: page * limit,
       limit,
     }),
-    refetchInterval: state => state.state.data?.cycles.some(row => analysis(row) === '生成中') ? 15000 : false,
+    enabled: tab === 'complete',
+    refetchInterval: state => tab === 'complete' && state.state.data?.cycles.some(row => analysis(row) === '生成中') ? 15000 : false,
+  });
+  const openQuery = useQuery({
+    queryKey: ['library', 'cycles', 'open', 'v1', symbol],
+    queryFn: ({ signal }) => libraryGet<OpenCyclesResponse>('/cycles/open', signal, {
+      ...(symbol.trim() ? { symbol: symbol.trim().slice(0, 100) } : {}),
+    }),
+    enabled: tab === 'open',
+    refetchInterval: tab === 'open' ? 30000 : false,
   });
   const rows = query.data?.cycles ?? [];
+  const openRows = openQuery.data?.cycles ?? [];
+  function changeTab(nextTab: 'complete' | 'open') {
+    setParams(current => {
+      const next = new URLSearchParams(current);
+      if (nextTab === 'open') {
+        next.set('tab', 'open');
+        next.delete('type');
+        next.delete('fall_type');
+      } else {
+        next.delete('tab');
+      }
+      next.delete('page');
+      return next;
+    });
+  }
   function changeFilters(name: 'symbol' | 'type' | 'fall_type', value: string) {
     setParams(current => {
       const next = new URLSearchParams(current);
@@ -151,59 +212,115 @@ export default function DirectionalCycles() {
     });
   }
   return <div className="sg lib-page directional-cycles">
-    {stats.data ? <Stats data={stats.data} /> :
-      stats.isError && <p role="status">周期统计暂时无法读取。</p>}
+    {tab === 'complete' && (stats.data ? <Stats data={stats.data} /> :
+      stats.isError && <p role="status">周期统计暂时无法读取。</p>)}
     <div className="cycle-page-search">
+      <div className="lib-segment cycle-tabs" role="tablist" aria-label="周期状态">
+        <button type="button" role="tab" aria-selected={tab === 'complete'}
+          onClick={() => changeTab('complete')}>已完成</button>
+        <button type="button" role="tab" aria-selected={tab === 'open'}
+          onClick={() => changeTab('open')}>进行中</button>
+      </div>
       <input className="sg-button" type="search" aria-label="搜索币种" placeholder="搜索币种"
         value={symbol} maxLength={100}
         onChange={event => changeFilters('symbol', event.target.value)} />
-      <select className="sg-button" aria-label="周期类型" value={type}
-        onChange={event => changeFilters('type', event.target.value)}>
-        <option value="">全部</option>
-        {Object.entries(cycleTypes).map(([key, item]) =>
-          <option key={key} value={key}>{item.label}</option>)}
-      </select>
-      <select className="sg-button" aria-label="下跌形态" value={fallType}
-        onChange={event => changeFilters('fall_type', event.target.value)}>
-        <option value="">全部下跌</option>
-        {Object.entries(fallTypes).map(([key, item]) =>
-          <option key={key} value={key}>{item.label}</option>)}
-      </select>
-      <p className="cycle-tracking">类型只做描述：回测中按类型做空没有优势，不能用来判断方向。</p>
+      {tab === 'complete' ? <>
+        <select className="sg-button" aria-label="周期类型" value={type}
+          onChange={event => changeFilters('type', event.target.value)}>
+          <option value="">全部</option>
+          {Object.entries(cycleTypes).map(([key, item]) =>
+            <option key={key} value={key}>{item.label}</option>)}
+        </select>
+        <select className="sg-button" aria-label="下跌形态" value={fallType}
+          onChange={event => changeFilters('fall_type', event.target.value)}>
+          <option value="">全部下跌</option>
+          {Object.entries(fallTypes).map(([key, item]) =>
+            <option key={key} value={key}>{item.label}</option>)}
+        </select>
+        <p className="cycle-tracking">类型只做描述：回测中按类型做空没有优势，不能用来判断方向。</p>
+      </> : (
+        <p className="cycle-tracking">
+          正在跟踪 {number(openQuery.data?.total ?? 0)} 个上涨周期（每 30 秒自动刷新；点击币种进入合约详情）。
+        </p>
+      )}
     </div>
-    {query.isPending && <p role="status">读取周期…</p>}
-    {query.isError && <p role="alert">周期暂时无法读取。</p>}
-    {query.isSuccess && !rows.length && <p>没有符合条件的周期。</p>}
-    {!!rows.length && <>
-      <div className="sg-panel lib-table cycle-table-wrap">
-        <table aria-label="已完成周期">
-          <thead><tr>{headers.map(label => <th key={label}>{label}</th>)}</tr></thead>
-          <tbody>{rows.map(row => <tr key={row.id}>
-            <th scope="row"><Link to={cyclePath(row.id)}>{coin(row.symbol)}</Link></th>
-            <td><CycleTypeTag type={row.type} /></td>
-            <td><FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} /></td>
-            <td className="cycle-gain">{percent(row.rise_pct)}</td>
-            <td className="cycle-loss">{percent(row.fall_pct)}</td>
-            <td>{duration(row.hours_up)}</td><td>{duration(row.hours_down)}</td>
-            <td>{localMinute(row.top_at)}</td><td>{analysis(row)}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>
-      <div className="cycle-cards">{rows.map(row =>
-        <Link className="sg-panel cycle-card" key={row.id} to={cyclePath(row.id)}>
-          <span><strong>{coin(row.symbol)}</strong><CycleTypeTag type={row.type} /><span className="cycle-gain">涨 {percent(row.rise_pct)}</span>
-            <span className="cycle-loss">跌 {percent(row.fall_pct)}</span><span>AI {analysis(row)}</span></span>
-          <span><time dateTime={row.top_at}>{localMinute(row.top_at)}</time>
-            <span>{duration(row.hours_up)} ↑ · {duration(row.hours_down)} ↓</span>
-            {row.fall_type && <FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} />}</span>
-        </Link>
-      )}</div>
+    {tab === 'complete' ? <>
+      {query.isPending && <p role="status">读取周期…</p>}
+      {query.isError && <p role="alert">周期暂时无法读取。</p>}
+      {query.isSuccess && !rows.length && <p>没有符合条件的周期。</p>}
+      {!!rows.length && <>
+        <div className="sg-panel lib-table cycle-table-wrap">
+          <table aria-label="已完成周期">
+            <thead><tr>{headers.map(label => <th key={label}>{label}</th>)}</tr></thead>
+            <tbody>{rows.map(row => <tr key={row.id}>
+              <th scope="row"><Link to={cyclePath(row.id)}>{coin(row.symbol)}</Link></th>
+              <td><CycleTypeTag type={row.type} /></td>
+              <td><FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} /></td>
+              <td className="cycle-gain">{percent(row.rise_pct)}</td>
+              <td className="cycle-loss">{percent(row.fall_pct)}</td>
+              <td>{duration(row.hours_up)}</td><td>{duration(row.hours_down)}</td>
+              <td>{localMinute(row.top_at)}</td><td>{analysis(row)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div className="cycle-cards">{rows.map(row =>
+          <Link className="sg-panel cycle-card" key={row.id} to={cyclePath(row.id)}>
+            <span><strong>{coin(row.symbol)}</strong><CycleTypeTag type={row.type} /><span className="cycle-gain">涨 {percent(row.rise_pct)}</span>
+              <span className="cycle-loss">跌 {percent(row.fall_pct)}</span><span>AI {analysis(row)}</span></span>
+            <span><time dateTime={row.top_at}>{localMinute(row.top_at)}</time>
+              <span>{duration(row.hours_up)} ↑ · {duration(row.hours_down)} ↓</span>
+              {row.fall_type && <FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} />}</span>
+          </Link>
+        )}</div>
+      </>}
+      {!!query.data && (page > 0 || query.data.total > limit) &&
+        <nav className="cycle-pagination" aria-label="周期分页">
+          <button className="sg-button" disabled={!page} onClick={() => changePage(page - 1)}>上一页</button>
+          <span>{page + 1} / {Math.max(1, Math.ceil(query.data.total / limit))}</span>
+          <button className="sg-button" disabled={(page + 1) * limit >= query.data.total} onClick={() => changePage(page + 1)}>下一页</button>
+        </nav>}
+    </> : <>
+      {openQuery.isPending && <p role="status">读取进行中周期…</p>}
+      {openQuery.isError && <p role="alert">进行中周期暂时无法读取。</p>}
+      {openQuery.isSuccess && !openRows.length && <p>当前没有进行中的上涨周期。</p>}
+      {!!openRows.length && <>
+        <div className="sg-panel lib-table cycle-table-wrap">
+          <table aria-label="进行中周期">
+            <thead><tr>{openHeaders.map(label => <th key={label}>{label}</th>)}</tr></thead>
+            <tbody>{openRows.map(row => <tr key={row.id}>
+              <th scope="row"><Link to={marketPath(row.symbol)}>{coin(row.symbol)}</Link></th>
+              <td className={row.rise_now_pct != null && row.rise_now_pct < 0 ? 'cycle-loss' : 'cycle-gain'}>
+                {signedPercent(row.rise_now_pct)}
+              </td>
+              <td className={row.drawdown_from_high_pct != null && row.drawdown_from_high_pct < 0 ? 'cycle-loss' : ''}>
+                {signedPercent(row.drawdown_from_high_pct)}
+              </td>
+              <td>{openDuration(row.hours_since_trigger)}</td>
+              <td><OpenSTStrip row={row} /></td>
+              <td><ExitSignalChip row={row} /></td>
+              <td><time dateTime={row.trigger_at}>{localMinute(row.trigger_at)}</time></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div className="cycle-cards">{openRows.map(row =>
+          <Link className="sg-panel cycle-card cycle-open-card" key={row.id} to={marketPath(row.symbol)}>
+            <span>
+              <strong>{coin(row.symbol)}</strong>
+              <span className={row.rise_now_pct != null && row.rise_now_pct < 0 ? 'cycle-loss' : 'cycle-gain'}>
+                涨 {signedPercent(row.rise_now_pct)}
+              </span>
+              <span className={row.drawdown_from_high_pct != null && row.drawdown_from_high_pct < 0 ? 'cycle-loss' : ''}>
+                距高 {signedPercent(row.drawdown_from_high_pct)}
+              </span>
+              <span>{openDuration(row.hours_since_trigger)}</span>
+            </span>
+            <span>
+              <OpenSTStrip row={row} />
+              {(row.exit_signal || row.t3_platform_warning) && <ExitSignalChip row={row} />}
+            </span>
+          </Link>
+        )}</div>
+      </>}
     </>}
-    {!!query.data && (page > 0 || query.data.total > limit) &&
-      <nav className="cycle-pagination" aria-label="周期分页">
-        <button className="sg-button" disabled={!page} onClick={() => changePage(page - 1)}>上一页</button>
-        <span>{page + 1} / {Math.max(1, Math.ceil(query.data.total / limit))}</span>
-        <button className="sg-button" disabled={(page + 1) * limit >= query.data.total} onClick={() => changePage(page + 1)}>下一页</button>
-      </nav>}
   </div>;
 }

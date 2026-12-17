@@ -1,6 +1,6 @@
 # 周期特征库
 
-`/library` 按见顶时间倒序列出完整的上涨、见顶、下跌周期。每篇文档包含小时行情、五阶段数据表和 AI 复盘。异动行及详情用事件第一次触发的时间关联同一合约的上涨周期。触发落在起涨至见顶小时的范围内时，显示「上涨中」「下跌中」或「已入库」。「已入库」链接到周期文档。
+`/library` 提供「已完成」与「进行中（`?tab=open`）」两个标签页。「已完成」按见顶时间倒序列出完整的上涨、见顶、下跌周期，每篇文档包含小时行情、五阶段数据表、下跌形态标签与 AI 复盘；「进行中」列出尚未结束的上涨周期并每 30 秒刷新，行内点击币种跳转至 `/markets/:symbol` 合约详情页。原 `/movers` 页面已退役并重定向至 `/library?tab=open`（后台 `mover_events` 表与任务继续保留供排序与报告消费）。
 
 小时任务以过去 30 天至少 600 个有效收盘价的均值作为基线。收盘首次从阈值以下跨到基线的 1.3 倍或前 24 小时最低价的 1.2 倍时，沿用该低点作为起涨锚。每次创新高都更新顶点并重置回落追踪。见顶后，收盘回到起涨价或更低即完成，或者在回吐至少一半涨幅后连续 72 小时未创新低时，以该低点作为终点。见顶后 30 天未回吐一半时，周期归为 `abandoned`。
 
@@ -66,7 +66,17 @@ python -m backend.library.cycle_pump_refresh --apply --batch 25
 
 历史已完成周期的一次性回填脚本为 `scripts/backfill_fall_labels.py`（默认 dry-run，加 `--apply` 写入，按 `--batch-size` 分批并在周期之间休眠 `--sleep`，幂等跳过已打标记录，输出各 `fall_type` 与 `fall_type_basis` 计数）。
 
-`GET /library/cycles/stats` 以全部完整上涨周期为样本，返回涨跌幅和用时的中位数、跌回起涨价的比例，以及按涨幅（低于 50%、50% 至不足 100%、100% 以上）和类型的分组。比例单位为百分比，无样本时的中位数和比例为 `null`。响应还包含正在跟踪、其中见顶超过 72 小时、已放弃的周期数及统计时间。统计查询为只读，设有 5 秒语句超时。
+`GET /library/cycles/stats` 以全部完整上涨周期为样本，返回涨跌幅和用时的中位数、跌回起涨价的比例，以及按涨幅（低于 50%、50% 至不足 100%、100% 以上）和类型的分组。比例单位为百分比，无样本时的中位数和比例为 `null`。响应还包含正在跟踪、其中见顶超过 72 小时、已放弃的周期数及统计时间（页面中「还在跟踪 N 个」直接切换至 `/library?tab=open`）。统计查询为只读，设有 5 秒语句超时。
+
+## 进行中上涨周期（`GET /api/library/cycles/open`）
+
+「进行中」标签页消费 `GET /api/library/cycles/open`（声明于 `/{cycle_id}` 之前，避免路径参数 422 冲突）：
+
+- **样本范围**：`library_cycles` 中 `direction = 'up' AND status = 'open' AND end_at IS NULL AND coalesce(end_reason, '') <> 'unverified'`，排除 `BTC-USDT-SWAP` 与 `ETH-USDT-SWAP`，按 `trigger_at DESC, id DESC` 排序。
+- **实时价格与运行高点**：从 `market_features_1m` 近 10 分钟内取各合约最新有效 `price_close`，运行高点 `running_high = max(extreme_price, current_price, active_ref_high)`，计算起涨至今涨幅 `rise_now_pct`、距高点回撤 `drawdown_from_high_pct <= 0` 与触发至今小时数 `hours_since_trigger`。
+- **实时 `S → T` 链路与离场信号**：按 `cycle_id` 批量查询 `cycle_type_events`，保留周期最高优先级 `rise_type`（即使在见顶触发后已清除，以便同时展示 `S → T`）与活跃 `top_type`（或 1 小时内 `clear_reason = 'broke'` 的 `T3 平台破位`）；并复用 `evaluate_live_exit_signals(..., lookback=1h)` 过滤 `event_at >= trigger_at` 后按 `top_watch > lit > T1 > T4 > T3 broke > T2 > hint_avoid > past_top` 选出最高优先级离场徽章及 `t3_platform_warning`。
+- **缓存与查询保护**：整份未筛选结果缓存在 Redis `api:library:cycles:open:v1`（TTL 30 秒，Redis 不可用时降级直查），可选 `?symbol=` 在内存中过滤；数据库读取运行在 `readonly=True` 事务中，设置 `SET LOCAL statement_timeout = '4s'` 与 `SET LOCAL plan_cache_mode = force_custom_plan`。
+- **链接规范**：`GET /api/library/cycles/{cycle_id}` 仅服务已完成周期（开放周期返回 404），因此「进行中」列表与移动端卡片均链接至 `/markets/:symbol`。
 
 ## 异动中的历史匹配
 
@@ -118,7 +128,7 @@ FROM errors;
      - **`NULL`（逼空中·禁空）**：满足 `funding_sq` 但不归入上述三类的保守防御行（不再产生部分标签 `S1?`）。
      - 满足 `funding_sq` 或 `s2_rocket` 且资金费有限时激活 `kind = 'pump'`，同时关闭同周期任何活跃 `fall` 记录。
    - **过顶回落（`kind = 'fall'`）**：`floor_hour(now) - high_hour > 3h` 且最新收盘价 `< 0.85 × running_high` 时关闭活跃 `pump` 记录，并评估描述性标签 `kind = 'fall'`（严格在 `(high_hour, floor_hour(now)]` 且高点后累计至少 30 个有效 `funding_minutes` 的加权资金费均值 `< -5 bps` → 「空头拥挤 · 禁追空」，`squeeze_type = NULL`；若同时满足 `T2` 条件则在 `metrics` JSONB 中附加 `"top_type": "t2_post_short"` 与顶后指标）。
-   - 同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。条件不满足或周期结束/放弃时写入 `off_at`。活跃标记在「见顶红灯」页与 `/desk` 交易台展示；`/movers` 仅对 `kind = 'pump'` 显示「逼空中·禁空」徽章。`rocket_fade` 完全隔离，仅使用已发布小时（`hour <= latest_pub`）且 `blocked` 保持仅按已发布小时资金费 `< -5 bps` 判定。
+   - 同步记录最新 `account_ls_last` 与 `basis_avg`（仅记录，不作为条件）。条件不满足或周期结束/放弃时写入 `off_at`。活跃标记在 `/desk` 交易台展示。`rocket_fade` 完全隔离，仅使用已发布小时（`hour <= latest_pub`）且 `blocked` 保持仅按已发布小时资金费 `< -5 bps` 判定。
 
 2. **实时涨法与顶型事件日志（纸面，`cycle_type_events`，2026-12-16 起，见 [RULES.md](RULES.md)）**：
    - 在每分钟 `_scan_squeeze` 中同步评估开放上涨周期的完整涨法（`S1–S4`，其中 `s4_build` 为 `not funding_sq` + `oi_chg >= +15%` + `hours_up > 6h`，绝不写 `cycle_watch_squeeze` 也不改 `r1` 禁空；S5 记为 `NULL`；做多槽位仅消费 Tier 1 `s1_slow` 与早段未拥挤 Tier 2 `s4_build`（已涨 `< +50%` 且有效散户多空比 `< 1.2`），详见 [RULES.md](RULES.md)）与当前运行高点 `H`（小时 `h_H`）之后的暂定顶型（`T1 > T2 > T3 > T4`：爆空尖顶 `t1_blowoff`、空头拥挤·加仓 `t2_post_short`、高位平台 `t3_platform`、多头拥挤见顶 `t4_long_crowd`）。启动前 7 天小时均量 `vol_P0` 按 `(cycle_id, start_at)` 缓存在调度器 `state["vol_p0"]` 中，避免每分钟重复扫 7 天 `feature_hourly`。
@@ -135,7 +145,7 @@ FROM errors;
      - `x2`：`fill_at + 48h` 收盘平仓，收益下限 `-95%`（随机对照同样适用 `-95%` 下限）。
      - 按各出场区间独立检查 95% 分钟覆盖率，不足则该出场删失；两项均删失时行状态记为 `censored`。满 `fill_at + 72h + 5m` 后结算，每轮最多结算 2 条，合并一次分钟查询读取信号与对照币，绝不重算。
 
-底层读取模块 `backend/opportunities/cycle_watch_read.py` 供 `/api/desk`（交易台与纸面统计）及 `/api/movers` 消费（原独立页面接口 `/api/opportunity-model/cycle-watch` 已随旧机会页一并下线，后台观察任务照常运行）。
+底层读取模块 `backend/opportunities/cycle_watch_read.py` 供 `/api/desk`（交易台与纸面统计）消费（原独立页面接口 `/api/opportunity-model/cycle-watch` 与 `/api/movers` 已下线，后台观察任务照常运行）。
 
 ## 交易台描述性提醒（已过顶 · 散户接盘 · 别碰）
 

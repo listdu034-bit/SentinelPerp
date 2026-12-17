@@ -20,7 +20,7 @@ it('orders the primary links and supports keyboard navigation in the system menu
   show();
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/movers', '/library', '/picks', '/account',
+    '/desk', '/library', '/picks', '/account',
   ]);
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   expect(within(nav).getByRole('link', {name:'选币记录'}).getAttribute('href')).toBe('/picks');
@@ -61,7 +61,7 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/movers', '/library', '/picks', '/account', '/status', '/quality', '/settings',
+    '/desk', '/library', '/picks', '/account', '/status', '/quality', '/settings',
   ]);
   for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();

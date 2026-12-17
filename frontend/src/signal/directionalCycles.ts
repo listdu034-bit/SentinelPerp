@@ -128,6 +128,35 @@ export interface Cycle {
   has_legacy?: boolean;
 }
 
+export interface OpenCycle {
+  id: number;
+  symbol: string;
+  start_at: string;
+  start_price: number | null;
+  trigger_at: string;
+  extreme_at: string;
+  extreme_price: number | null;
+  running_high: number | null;
+  current_price: number | null;
+  price_at: string | null;
+  rise_now_pct: number | null;
+  drawdown_from_high_pct: number | null;
+  hours_since_trigger: number | null;
+  rise_type: RiseType | string | null;
+  top_type: TopType | string | null;
+  top_clear_reason: string | null;
+  exit_signal: string | null;
+  exit_signal_label: string | null;
+  exit_signal_at: string | null;
+  t3_platform_warning: boolean;
+}
+
+export interface OpenCyclesResponse {
+  cycles: OpenCycle[];
+  total: number;
+  as_of: string | null;
+}
+
 export const phases = {
   pre: '蓄势', launch: '起爆', rise: '拉升', top: '见顶', fall: '下跌',
 } as const;

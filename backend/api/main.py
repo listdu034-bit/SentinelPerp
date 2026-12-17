@@ -39,7 +39,6 @@ from backend.api.routes import (
     liquidations,
     m2,
     mark_index,
-    movers,
     open_interest,
     opportunity_model,
     picks,
@@ -235,12 +234,6 @@ def create_app(settings=None):
         consensus.router,
         prefix="/api",
         tags=["Case library"],
-        dependencies=[Depends(current_user)],
-    )
-    app.include_router(
-        movers.router,
-        prefix="/api",
-        tags=["Movers"],
         dependencies=[Depends(current_user)],
     )
     app.include_router(

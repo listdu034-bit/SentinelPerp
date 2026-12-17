@@ -9,10 +9,8 @@ from uuid import uuid4
 import asyncpg
 import pytest
 from asyncpg.exceptions import UniqueViolationError
-from fastapi import HTTPException
 
 from backend.api.routes import library
-from backend.api.routes.movers import get_mover, list_movers, mover_summary
 from backend.features.rolling import MINUTE
 from backend.movers.engine import Bar, fold
 from backend.movers.live import _write
@@ -119,79 +117,6 @@ async def test_migration_engine_unique_open_and_case_link():
             "SELECT case_id FROM mover_events WHERE id=$1", stored["id"]
         )
         assert linked == saved["id"]
-        listed = await list_movers(conn, days=30)
-        assert [item["id"] for item in listed] == [stored["id"]]
-        detail = await get_mover(stored["id"], conn)
-        assert detail["window_end"] <= detail["window_start"] + timedelta(days=14)
-        assert detail["data_expires_at"] == detail["window_start"] + timedelta(days=60)
-        assert detail["cycle_state"] is None
-        cycle_id = await conn.fetchval(
-            """INSERT INTO library_cycles
-               (symbol, direction, kind, status, start_at, start_price, trigger_at,
-                extreme_at, extreme_price, evaluated_at, sources)
-               VALUES ($1,'up','fast','open',$2,80,$3,$4,170,
-                       $4::timestamptz + interval '3 hours',ARRAY['detector'])
-               RETURNING id""",
-            SOL,
-            trigger - MINUTE,
-            trigger,
-            later,
-        )
-        assert (await get_mover(stored["id"], conn))["cycle_state"] == "rising"
-        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is False
-        # kind='fall' must NOT trigger the /movers 逼空中·禁空 badge.
-        await conn.execute(
-            """INSERT INTO cycle_watch_squeeze
-               (cycle_id, kind, symbol, on_at, funding_bps_on, funding_bps_last,
-                updated_at)
-               VALUES ($1, 'fall', $2, $3, -25.0, -30.0, $3)""",
-            cycle_id,
-            SOL,
-            later,
-        )
-        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is False
-        await conn.execute(
-            """INSERT INTO cycle_watch_squeeze
-               (cycle_id, kind, symbol, on_at, funding_bps_on, funding_bps_last,
-                updated_at)
-               VALUES ($1, 'pump', $2, $3, -8.5, -9.2, $3)""",
-            cycle_id,
-            SOL,
-            later,
-        )
-        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is True
-        await conn.execute(
-            "UPDATE cycle_watch_squeeze SET off_at=$2 WHERE cycle_id=$1",
-            cycle_id,
-            later + MINUTE,
-        )
-        assert (await get_mover(stored["id"], conn))["squeeze_danger"] is False
-        await conn.execute(
-            "UPDATE library_cycles SET low_at=$2, low_price=100 WHERE id=$1",
-            cycle_id,
-            later + MINUTE,
-        )
-        assert (await list_movers(conn, days=30))[0]["cycle_state"] == "rising"
-        await conn.execute(
-            """UPDATE library_cycles SET evaluated_at=top_at + interval '4 hours'
-               WHERE id=$1""",
-            cycle_id,
-        )
-        assert (await list_movers(conn, days=30))[0]["cycle_state"] == "falling"
-        await conn.execute(
-            "UPDATE library_cycles SET status='complete', end_at=low_at WHERE id=$1",
-            cycle_id,
-        )
-        detail = await get_mover(stored["id"], conn)
-        assert (detail["cycle_id"], detail["cycle_state"]) == (cycle_id, "complete")
-        summary = await mover_summary(conn, days=30)
-        assert summary["count"] == 1
-        try:
-            await get_mover(stored["id"] + 1, conn)
-        except HTTPException as error:
-            assert error.status_code == 404
-        else:
-            raise AssertionError("expected 404")
         await library.delete_case(saved["id"], conn)
         assert (
             await conn.fetchval(
