@@ -322,7 +322,7 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert (await c.get(f"{root}/phases/YOUNG-USDT-SWAP")).json()["rows"] == []
         assert (await c.get(f"{root}/phases/UNKNOWN-USDT-SWAP")).status_code == 404
 
-        cycles = (await phase_read.read_cycles(db, status="open")).model_dump(
+        cycles = (await phase_read.read_cycles(db, "open", None, 1000)).model_dump(
             mode="json"
         )
         [cycle] = cycles["rows"]
@@ -334,7 +334,7 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         assert cycle["p_fund_1d"] == 0.0003
         assert cycle["live"] == latest["live"]
         assert cycles["summary"]["median_days_to_peak"] == 9 / 24
-        assert (await phase_read.read_cycles(db, status="closed")).rows == []
+        assert (await phase_read.read_cycles(db, "closed", None, 1000)).rows == []
 
         await db.execute(
             """UPDATE feature_hourly SET close=1.1 WHERE hour=$1 AND symbol=$2""",
@@ -356,7 +356,9 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         phases = (await phase_read.read_phases(db)).model_dump(mode="json")
         assert phases["rows"][0]["phase"] == "range"
         assert phases["rows"][0]["live"]["phase"] == "unknown"
-        [closed] = (await phase_read.read_cycles(db)).model_dump(mode="json")["rows"]
+        [closed] = (await phase_read.read_cycles(db, None, None, 1000)).model_dump(
+            mode="json"
+        )["rows"]
         assert closed["end_bar"] == "2026-12-13T02:00:00Z"
         assert closed["end_reason"] == "base"
 

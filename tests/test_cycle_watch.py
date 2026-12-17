@@ -665,7 +665,7 @@ async def test_rocket_live_only_fill_score_and_http_contract(db):
     )
     assert again == first_scored_at
 
-    # Verify read model + HTTP contract + Redis cache.
+    # Verify read model output directly (HTTP route removed with old pages).
     snapshot = await read_cycle_watch(db, score_at + 10 * MINUTE)
     assert len(snapshot.active_squeeze) == 1
     assert snapshot.active_squeeze[0].symbol == "ROK2-USDT-SWAP"
@@ -673,11 +673,6 @@ async def test_rocket_live_only_fill_score_and_http_contract(db):
     assert snapshot.tally.win_share_x1 == pytest.approx(1.0)
     assert snapshot.blocked_tally.n == 1 and snapshot.blocked_tally.scored == 1
     assert snapshot.blocked_tally.win_share_x1 == pytest.approx(0.0)
-
-    watch = await read_cycle_watch(db, now)
-    assert watch.tally.n == 1
-    assert watch.blocked_tally.n == 1
-    assert len(watch.active_squeeze) == 1
 
 
 async def test_scan_slot_forces_live_window_scan_with_unchanged_watermark(
