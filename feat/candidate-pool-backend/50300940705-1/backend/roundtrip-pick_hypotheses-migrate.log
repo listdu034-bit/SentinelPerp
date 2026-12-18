@@ -1,0 +1,11 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_pick_hypotheses.sql:7: NOTICE:  constraint "coin_picks_symbol_direction_picked_at_key" of relation "coin_picks" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_pick_hypotheses.sql:15: NOTICE:  relation "idx_coin_picks_track_picked" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_pick_hypotheses.sql:17: NOTICE:  relation "idx_coin_picks_sym_dir_track_picked" already exists, skipping
+CREATE INDEX
+COMMIT
