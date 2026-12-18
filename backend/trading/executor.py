@@ -39,6 +39,7 @@ AUTO_PCT_MIN = Decimal("0.01")
 AUTO_PCT_MAX = Decimal("0.25")
 LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
+CATALOG_TTL_SECONDS = 3600.0
 _REQUIRED_UID = re.compile(r"[0-9]{1,32}\Z")
 SETTINGS = f"SELECT * FROM trade_bot_settings WHERE {SLOT}"
 SETTINGS_ENV = "SELECT * FROM trade_bot_settings WHERE exchange = 'okx' AND env = $1"
@@ -344,8 +345,9 @@ async def disarm_live(db, reason: str) -> None:
 class DemoTrader:
     def __init__(self, settings):
         self.settings = settings
-        self.catalog = {}
-        self.catalog_until = 0
+        self.catalog_by_env: dict[str, dict[str, dict]] = {"demo": {}, "live": {}}
+        self.catalog_until_by_env: dict[str, float] = {"demo": 0.0, "live": 0.0}
+        self._tradable_warn_until_by_env: dict[str, float] = {"demo": 0.0, "live": 0.0}
         self.leverage = set()
         self.credentials = None
         self.leverage_by_env = {"demo": self.leverage, "live": set()}
@@ -355,6 +357,59 @@ class DemoTrader:
         if env == "live":
             return create_live_executor_client(self.settings, saved.keys)
         return create_okx_client(self.settings, saved.keys, "demo")
+
+    def _warn_tradable_once_per_hour(self, env: str, msg: str, *args) -> None:
+        now_mono = monotonic()
+        if now_mono >= self._tradable_warn_until_by_env.get(env, 0.0):
+            self._tradable_warn_until_by_env[env] = now_mono + CATALOG_TTL_SECONDS
+            log.warning(msg, *args)
+
+    async def _ensure_catalog(self, client, env: str) -> dict[str, dict]:
+        if env not in ("demo", "live"):
+            raise ValueError(f"Unsupported env: {env}")
+        now_mono = monotonic()
+        if now_mono >= self.catalog_until_by_env.get(env, 0.0):
+            rows = await client.instruments()
+            self.catalog_by_env[env] = {row["instId"]: row for row in rows}
+            self.catalog_until_by_env[env] = now_mono + CATALOG_TTL_SECONDS
+        return self.catalog_by_env[env]
+
+    async def tradable_symbols(self, db, env: str) -> set[str] | None:
+        """Return state=='live' instIds for env via per-env 1h cache (fail-open)."""
+        if env not in ("demo", "live"):
+            return None
+        now_mono = monotonic()
+        if now_mono < self.catalog_until_by_env.get(env, 0.0):
+            cached = self.catalog_by_env.get(env) or {}
+            return {
+                inst_id
+                for inst_id, row in cached.items()
+                if row.get("state") == "live"
+            }
+        try:
+            saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", env)
+            if not saved:
+                self._warn_tradable_once_per_hour(
+                    env,
+                    "tradable_symbols(%s): no saved OKX key; skipping pool filter",
+                    env,
+                )
+                return None
+            client = self._client_for(saved, env)
+            catalog = await self._ensure_catalog(client, env)
+            return {
+                inst_id
+                for inst_id, row in catalog.items()
+                if row.get("state") == "live"
+            }
+        except Exception as exc:
+            self._warn_tradable_once_per_hour(
+                env,
+                "tradable_symbols(%s) failed (%s); failing open without pool filter",
+                env,
+                type(exc).__name__,
+            )
+            return None
 
     async def _record_live_error(self, db) -> bool:
         count = await db.fetchval(
@@ -703,12 +758,8 @@ class DemoTrader:
         error_state: dict | None = None,
     ):
         try:
-            if monotonic() >= self.catalog_until:
-                self.catalog = {
-                    row["instId"]: row for row in await client.instruments()
-                }
-                self.catalog_until = monotonic() + 3600
-            inst = self.catalog.get(symbol)
+            catalog = await self._ensure_catalog(client, env)
+            inst = catalog.get(symbol)
             if not inst or inst.get("state") != "live":
                 await _update(
                     db, trade_id, status="skipped", skip_reason="no_instrument"

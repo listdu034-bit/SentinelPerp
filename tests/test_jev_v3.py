@@ -509,7 +509,7 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
     monkeypatch,
 ):
     trader = executor.DemoTrader(SimpleNamespace())
-    trader.catalog = {
+    trader.catalog_by_env["demo"] = {
         "SHORT1-USDT-SWAP": {
             "instId": "SHORT1-USDT-SWAP",
             "state": "live",
@@ -527,7 +527,7 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
             "tickSz": "0.01",
         },
     }
-    trader.catalog_until = 9e18
+    trader.catalog_until_by_env["demo"] = 9e18
 
     # 1) Short skipped with 'above_ref_high' when ticker price >= ref_high
     updates: list[dict] = []
