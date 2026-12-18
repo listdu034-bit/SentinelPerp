@@ -304,9 +304,9 @@ class OkxClient:
         )
         return rows[0] if rows else None
 
-    async def algo_history(self, inst_id):
+    async def algo_history(self, inst_id, *, ord_type="oco"):
         params = {
-            "ordType": "oco",
+            "ordType": ord_type,
             "instType": "SWAP",
             "instId": inst_id,
             "state": "effective",
@@ -320,6 +320,17 @@ class OkxClient:
         return await self._post("/api/v5/account/set-leverage", body)
 
     async def place_order(self, inst_id, side, pos_side, size, cl_ord_id, tp, sl):
+        if sl is None:
+            raise ValueError("SL trigger price is required")
+        algo: dict[str, str] = {}
+        if tp is not None:
+            algo["tpTriggerPx"] = _order_number(tp)
+            algo["tpOrdPx"] = "-1"
+        algo["slTriggerPx"] = _order_number(sl)
+        algo["slOrdPx"] = "-1"
+        if tp is not None:
+            algo["tpTriggerPxType"] = "last"
+        algo["slTriggerPxType"] = "last"
         body = {
             "instId": inst_id,
             "tdMode": "isolated",
@@ -327,16 +338,7 @@ class OkxClient:
             "ordType": "market",
             "sz": _order_number(size),
             "clOrdId": cl_ord_id,
-            "attachAlgoOrds": [
-                {
-                    "tpTriggerPx": _order_number(tp),
-                    "tpOrdPx": "-1",
-                    "slTriggerPx": _order_number(sl),
-                    "slOrdPx": "-1",
-                    "tpTriggerPxType": "last",
-                    "slTriggerPxType": "last",
-                }
-            ],
+            "attachAlgoOrds": [algo],
         }
         if pos_side is not None:
             body["posSide"] = pos_side

@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type {
   CoinPick,
+  JevV3ArmStats,
   PaperShortSummaryResponse,
   PickHistoryDays,
   PickSlotsResponse,
@@ -194,6 +195,120 @@ function LiveSlotBoardCard({
               </Link>
             );
           })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function JevV3ArmRow({
+  label,
+  stats,
+}: {
+  label: string;
+  stats: JevV3ArmStats;
+}) {
+  const showBadge = stats.sample_insufficient || stats.n < 30;
+  return (
+    <div className="pk-jev-arm-row">
+      <div className="pk-jev-arm-name">
+        <span>{label}</span>
+        {showBadge && (
+          <span className="pk-ps-badge">{stats.badge || '样本不足'}</span>
+        )}
+      </div>
+      <div className="pk-jev-arm-nums">
+        <span>n={stats.n}</span>
+        <span>胜率 {hitRatePercent(stats.win_rate)}</span>
+        <span className={retTone(stats.mean_net)}>
+          净 {signedPercent(stats.mean_net)}
+        </span>
+        {stats.mean_excess != null && (
+          <span className={retTone(stats.mean_excess)}>
+            超额 {signedPercent(stats.mean_excess)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const EMPTY_V3_ARM: JevV3ArmStats = {
+  n: 0,
+  wins: 0,
+  win_rate: null,
+  mean_net: null,
+  mean_alt_net: null,
+  mean_excess: null,
+  censored: 0,
+  skipped: 0,
+  sample_insufficient: true,
+  badge: '样本不足',
+};
+
+function JevV3ScoreboardCard({
+  data,
+  isError,
+}: {
+  data?: PickSlotsResponse;
+  isError: boolean;
+}) {
+  const v3 = data?.jev.scoreboard.v3;
+  const longArms = v3?.long ?? {
+    jev: EMPTY_V3_ARM,
+    rule_top2: EMPTY_V3_ARM,
+    random2: EMPTY_V3_ARM,
+  };
+  const shortArms = v3?.short ?? {
+    jev: EMPTY_V3_ARM,
+    rule_top2: EMPTY_V3_ARM,
+    random2: EMPTY_V3_ARM,
+    t4_both: EMPTY_V3_ARM,
+  };
+
+  return (
+    <section className="dn-panel pk-jev-board" aria-label="Jev 影子计分板">
+      <div className="dn-panel-head">
+        <h2>◆ Jev v3 影子计分板 · 多空分列</h2>
+        <span className="dn-panel-sub">
+          多：X2 · 空：E1a · 净收益（扣 0.30% 费）· 门槛 n ≥ {v3?.min_n ?? 30}
+        </span>
+      </div>
+      {isError ? (
+        <p className="dn-empty" role="status">
+          Jev 影子计分板暂不可用
+        </p>
+      ) : !data ? (
+        <p className="dn-empty" role="status">
+          加载 Jev 影子计分板…
+        </p>
+      ) : (
+        <div className="pk-sj-grid">
+          <article className="pk-ps-item" aria-label="Jev v3 多头计分板">
+            <div className="pk-ps-head">
+              <span className="pk-ps-title dn-up">多 · X2（止损 −10% + 见顶 + 48h）</span>
+            </div>
+            <div className="pk-jev-arms">
+              <JevV3ArmRow label="Jev" stats={longArms.jev} />
+              <JevV3ArmRow label="规则前 2" stats={longArms.rule_top2} />
+              <JevV3ArmRow label="随机 2" stats={longArms.random2} />
+            </div>
+          </article>
+
+          <article className="pk-ps-item" aria-label="Jev v3 空头计分板">
+            <div className="pk-ps-head">
+              <span className="pk-ps-title dn-down">空 · E1a（止损 min(高点,+20%) + 48h）</span>
+            </div>
+            <div className="pk-jev-arms">
+              <JevV3ArmRow label="Jev" stats={shortArms.jev} />
+              <JevV3ArmRow label="规则前 2" stats={shortArms.rule_top2} />
+              <JevV3ArmRow label="随机 2" stats={shortArms.random2} />
+              <JevV3ArmRow
+                label="T4 双确认"
+                stats={shortArms.t4_both ?? EMPTY_V3_ARM}
+              />
+            </div>
+          </article>
         </div>
       )}
     </section>
@@ -731,6 +846,11 @@ export default function Picks() {
         </section>
 
         <LiveSlotBoardCard
+          data={slotsQuery.data}
+          isError={slotsQuery.isError}
+        />
+
+        <JevV3ScoreboardCard
           data={slotsQuery.data}
           isError={slotsQuery.isError}
         />

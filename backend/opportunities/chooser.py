@@ -1,17 +1,20 @@
-"""Jev (TypeSafe AI System One) long-only chooser, audit log & 3-way shadow scoring.
+"""Jev (TypeSafe AI System One) v3 long+short shadow chooser, baselines & X2/E1a.
 
-Ranks at most 2 LONG entries from the <= 8 joint-rule long slots using raw httpx
-(no extra vendor package). Always fails closed to cash ("none") on missing key,
-HTTP errors (401/422/429/529), timeouts, schema drift, or open circuit breaker.
-NEVER holds a DB transaction or advisory lock during HTTP I/O.
+Ranks at most 2 entries across the unified 8-slot pool (long + short; each slot's
+direction is fixed by the slot and Jev never flips it) using raw httpx (no extra
+vendor package). Always fails closed to cash ("none") on missing key, HTTP errors
+(401/422/429/529), timeouts, schema drift, or open circuit breaker. NEVER holds a
+DB transaction or advisory lock during HTTP I/O.
 
-Shadow outcomes evaluate every Jev decision alongside deterministic random-2 and
-rule-top-2 from the same ``entry_bar_time = floor_minute(decided_at) + 1m`` on
-FINAL ``market_features_1m`` bars (net of -0.30% fee) across 3 counterfactuals:
-  1. bracket_only: TP10 / SL5 / 48h
-  2. signal_exit: earliest of TP10 / SL5 / 48h or causal exit signal filled at
-     ``exit_bar_time = floor_minute(event_at) + 1m`` final close
-  3. signal_exit_uncapped: SL5 + causal exit signal + 48h (no TP10 cap)
+Shadow outcomes for jev-v3 decisions evaluate Jev alongside deterministic rule-top-2
+and seeded random-2 from the same ``entry_bar_time = floor_minute(decided_at) + 1m``
+on FINAL ``market_features_1m`` bars:
+  - long picks: X2 (SL -10%, earliest causal top exit signal, 48h cap, no TP, 0.30% fee,
+    long funding carry, reusing ``slots.simulate_long_x2``).
+  - short picks: E1a (SL = min(ref_high, entry*1.20), 48h cap, no TP, 0.30% fee,
+    short funding carry, reusing ``cycle_watch.score_paper_short_e1a``).
+Scoreboards are strictly split by direction (long / short) and arm (jev / rule_top2 /
+random2, plus short rule_top2 T4 双确认), and never mix legacy jev-v2 rows into v3.
 """
 
 import asyncio
@@ -30,6 +33,10 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.config.jev_key_store import JevConfig
+from backend.opportunities.cycle_watch import (
+    compute_paper_short_alt_baseline,
+    score_paper_short_e1a,
+)
 from backend.opportunities.exit_signals import (
     FORCE_CUSTOM_PLAN_SQL,
     ExitTrigger,
@@ -39,6 +46,7 @@ from backend.opportunities.exit_signals import (
 from backend.opportunities.picks import (
     ENTRY_MISSING_GRACE,
     ENTRY_PRICES_SQL,
+    EXCLUDED_SYMBOLS,
     FINAL_PATHS_SQL,
     H48,
     MIN_COVERAGE_RATIO,
@@ -51,14 +59,27 @@ from backend.opportunities.picks import (
     floor_minute,
     positive,
 )
-from backend.opportunities.slots import ActiveSlot
+from backend.opportunities.slots import (
+    HOUR,
+    SLOT_SOURCE_DEFAULT,
+    X2_ALT_HOURLY_SQL,
+    X2_SAMPLE_BADGE,
+    ActiveSlot,
+    SlotSource,
+    compute_long_x2_alt_baseline,
+    floor_hour,
+    normalize_slot_source,
+    simulate_long_x2,
+)
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "jev-v2-long"
+SCHEMA_VERSION = "jev-v3"
 JEV_ENDPOINT_PATH = "/v1/systemone"
 JEV_TIMEOUT_SECONDS = 5.0
-JEV_TP_GATE = 0.42
+JEV_MIN_PROB_GATE = 0.20
+JEV_PNET_GATE = 0.50
+JEV_TP_GATE = JEV_PNET_GATE
 JEV_MAX_PICKS = 2
 SHADOW_FEE_RATE = 0.003  # 0.30% round-trip fee deduction
 CIRCUIT_FAILURE_THRESHOLD = 3
@@ -105,12 +126,39 @@ WHERE filled_at IS NULL AND entry_bar_time >= $1
 """
 
 UNFILLED_DECISIONS_SQL = """
-SELECT id, decided_at, entry_bar_time, picks, random_picks, rule_top2_picks
+SELECT id, decided_at, schema_version, entry_bar_time, slots_json,
+       picks, random_picks, rule_top2_picks
 FROM jev_decisions
 WHERE filled_at IS NULL
   AND entry_bar_time + interval '48 hours 10 minutes' <= $1
 ORDER BY entry_bar_time ASC, id ASC
 LIMIT $2
+"""
+
+V3_FINAL_PATHS_SQL = """
+SELECT symbol, time, price_high, price_low, price_close,
+       CASE WHEN funding_status = 'VALID' THEN funding_rate END AS funding_rate
+FROM market_features_1m
+WHERE symbol = ANY($1::text[])
+  AND time >= $2::timestamptz - interval '5 minutes'
+  AND time <= $3
+  AND is_final
+ORDER BY symbol, time
+"""
+
+UPDATE_DECISION_V3_OUTCOMES_SQL = """
+UPDATE jev_decisions
+SET v3_outcomes = $2::jsonb,
+    filled_at = $3
+WHERE id = $1
+"""
+
+V3_SCOREBOARD_ROWS_SQL = """
+SELECT schema_version, v3_outcomes
+FROM jev_decisions
+WHERE filled_at IS NOT NULL
+  AND schema_version = 'jev-v3'
+  AND v3_outcomes IS NOT NULL
 """
 
 UPDATE_DECISION_OUTCOMES_SQL = """
@@ -191,6 +239,7 @@ SELECT
         AS rule_signal_avg_ret
 FROM jev_decisions
 WHERE filled_at IS NOT NULL
+  AND schema_version <> 'jev-v3'
 """
 
 
@@ -241,9 +290,43 @@ class ChosenPick(BaseModel):
     symbol: str
     direction: Direction = "long"
     key: str
+    source: SlotSource = SLOT_SOURCE_DEFAULT
+    rule_tier: int | None = None
+    ref_high: float | None = None
+    stop_price: float | None = None
     prob: float | None = None
+    pnet: float | None = None
     tp_prob: float | None = None
     confidence: float | None = None
+
+
+class V3ArmStats(BaseModel):
+    n: int = 0
+    wins: int = 0
+    win_rate: float | None = None
+    mean_net: float | None = None
+    mean_alt_net: float | None = None
+    mean_excess: float | None = None
+    censored: int = 0
+    skipped: int = 0
+    sample_insufficient: bool = True
+    badge: str | None = X2_SAMPLE_BADGE
+
+
+class V3DirectionScoreboard(BaseModel):
+    jev: V3ArmStats = Field(default_factory=V3ArmStats)
+    rule_top2: V3ArmStats = Field(default_factory=V3ArmStats)
+    random2: V3ArmStats = Field(default_factory=V3ArmStats)
+    t4_both: V3ArmStats | None = None
+
+
+class V3Scoreboard(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    min_n: int = PROMOTION_MIN_N
+    long: V3DirectionScoreboard = Field(default_factory=V3DirectionScoreboard)
+    short: V3DirectionScoreboard = Field(
+        default_factory=lambda: V3DirectionScoreboard(t4_both=V3ArmStats())
+    )
 
 
 class ShadowScoreboard(BaseModel):
@@ -269,6 +352,7 @@ class ShadowScoreboard(BaseModel):
     rule_top2_avg_ret_24h: float | None = None
     rule_top2_bracket_avg_ret: float | None = None
     rule_top2_signal_avg_ret: float | None = None
+    v3: V3Scoreboard = Field(default_factory=V3Scoreboard)
 
 
 @dataclass
@@ -314,12 +398,35 @@ class CircuitBreaker:
 
 
 def slot_choice_key(symbol: str, direction: Direction = "long") -> str:
-    return symbol
+    return f"{symbol}:{direction}"
 
 
 def canonical_input_hash(request_json: dict[str, Any]) -> str:
     encoded = json.dumps(request_json, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _slot_rise_pct(snap: dict[str, Any]) -> float | None:
+    rise_pct = finite(snap.get("rise_pct"))
+    if rise_pct is not None:
+        return round(rise_pct, 2)
+    rise_so_far = finite(snap.get("rise_so_far"))
+    if rise_so_far is not None:
+        return round(rise_so_far * 100.0, 2)
+    return None
+
+
+def _slot_to_chosen_pick(slot: ActiveSlot) -> ChosenPick:
+    snap = slot.snapshot or {}
+    return ChosenPick(
+        symbol=slot.symbol,
+        direction=slot.direction,
+        key=slot_choice_key(slot.symbol, slot.direction),
+        source=normalize_slot_source(slot.source),
+        rule_tier=slot.rule_tier,
+        ref_high=finite(snap.get("ref_high")),
+        stop_price=finite(snap.get("stop")),
+    )
 
 
 def build_jev_request(
@@ -329,51 +436,64 @@ def build_jev_request(
     open_positions_count: int = 0,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, tuple[int, ActiveSlot]]]:
-    """Build typed LONG-only market/slot Jev System One payload (zero account PII)."""
-    ordered = sorted(
-        (s for s in slots if s.direction == "long"),
-        key=lambda s: s.slot_index,
-    )
+    """Build typed v3 long+short market/slot Jev payload (zero account PII)."""
+    ordered = sorted(slots, key=lambda s: (s.slot_index, s.symbol, s.direction))
     criteria: dict[str, str] = {}
     slot_lookup: dict[str, tuple[int, ActiveSlot]] = {}
     state_slots: list[dict[str, Any]] = []
     questions: dict[str, Any] = {}
 
     for pos_idx, slot in enumerate(ordered, start=1):
-        key = slot_choice_key(slot.symbol)
+        key = slot_choice_key(slot.symbol, slot.direction)
         slot_lookup[key] = (pos_idx, slot)
+        src = normalize_slot_source(slot.source)
         tags_str = ", ".join(slot.rule_tags) if slot.rule_tags else slot.enter_reason
-        criteria[key] = f"{slot.symbol} LONG tier={slot.rule_tier} ({tags_str})"
+        criteria[key] = (
+            f"{slot.symbol} {slot.direction.upper()} tier={slot.rule_tier} "
+            f"source={src} ({tags_str})"
+        )
         dwell_min = (
             round(max(0.0, (now - slot.entered_at).total_seconds() / 60.0), 1)
             if now is not None
             else 0.0
         )
         snap = slot.snapshot or {}
-        state_slots.append(
-            {
-                "slot_num": pos_idx,
-                "symbol": slot.symbol,
-                "direction": "long",
-                "rule_tier": slot.rule_tier,
-                "rule_sources": list(slot.rule_sources),
-                "rule_tags": list(slot.rule_tags),
-                "strength": round(float(slot.strength), 4),
-                "price": slot.current_price,
-                "price_at_enter": slot.price_at_enter,
-                "vol_24h_usd": snap.get("vol_24h_usd"),
-                "funding": snap.get("funding"),
-                "ls": snap.get("ls"),
-                "tp": snap.get("tp"),
-                "time_in_slot_min": dwell_min,
-            }
-        )
-        questions[f"tp_{pos_idx}"] = {
+        slot_state: dict[str, Any] = {
+            "slot_num": pos_idx,
+            "symbol": slot.symbol,
+            "direction": slot.direction,
+            "source": src,
+            "rule_tier": slot.rule_tier,
+            "rule_sources": list(slot.rule_sources),
+            "rule_tags": list(slot.rule_tags),
+            "strength": round(float(slot.strength), 4),
+            "price": slot.current_price,
+            "price_at_enter": slot.price_at_enter,
+            "vol_24h_usd": snap.get("vol_24h_usd"),
+            "funding": snap.get("funding"),
+            "ls": snap.get("ls"),
+            "tp": snap.get("tp"),
+            "time_in_slot_min": dwell_min,
+        }
+        if slot.direction == "long":
+            slot_state["rise_pct"] = _slot_rise_pct(snap)
+            pnet_instructions = (
+                f"probability LONG entry on {slot.symbol} is net positive after "
+                "0.30% fees within 48h under X2 exit (stop -10%, exit at first "
+                "top signal, 48h cap, no take-profit)"
+            )
+        else:
+            slot_state["ref_high"] = finite(snap.get("ref_high"))
+            slot_state["stop"] = finite(snap.get("stop"))
+            pnet_instructions = (
+                f"probability SHORT entry on {slot.symbol} is net positive after "
+                "0.30% fees within 48h under E1a exit (stop = min(ref_high, "
+                "entry*1.20), 48h cap, no take-profit)"
+            )
+        state_slots.append(slot_state)
+        questions[f"pnet_{pos_idx}"] = {
             "type": "noul",
-            "instructions": (
-                f"probability LONG entry on {slot.symbol} hits +10% TP before "
-                "-5% SL within 48h"
-            ),
+            "instructions": pnet_instructions,
         }
 
     criteria["none"] = "no trade"
@@ -381,9 +501,12 @@ def build_jev_request(
         "best": {
             "type": "choice",
             "instructions": (
-                "Choose the single best risk-adjusted OKX perpetual LONG entry among "
-                "the eligible joint-rule long slots for +10% TP before -5% SL within "
-                "48h, or 'none' if no long slot has positive edge."
+                "Choose the single best entry among the slots in their fixed given "
+                "direction (never flip direction), net of 0.30% fees within 48h "
+                "under our exit rules (LONG = X2: stop -10%, exit at first top "
+                "signal, 48h cap, no take-profit; SHORT = E1a: stop = min(ref_high, "
+                "entry*1.20), 48h cap, no take-profit), or 'none' if no slot has "
+                "positive net edge."
             ),
             "criteria": criteria,
         },
@@ -393,7 +516,7 @@ def build_jev_request(
         "model": model,
         "state": {
             "schema_version": SCHEMA_VERSION,
-            "direction": "long",
+            "directions": ["long", "short"],
             "open_slots_available": max(0, JEV_MAX_PICKS - int(open_positions_count)),
             "slots": state_slots,
         },
@@ -406,10 +529,11 @@ def parse_and_select_jev_picks(
     raw_body: Any,
     slot_lookup: dict[str, tuple[int, ActiveSlot]],
     *,
-    tp_gate: float = JEV_TP_GATE,
+    min_prob: float = JEV_MIN_PROB_GATE,
+    pnet_gate: float = JEV_PNET_GATE,
     max_picks: int = JEV_MAX_PICKS,
 ) -> tuple[str, list[ChosenPick]]:
-    """Strictly validate Jev response and apply the P >= 0.42 + long-only gate."""
+    """Strictly validate Jev v3 response (prob > none, prob >= 0.20, pnet >= 0.50)."""
     parsed = JevVendorResponse.model_validate(raw_body)
     valid_keys = set(slot_lookup.keys()) | {"none"}
     if "best" not in parsed.answers:
@@ -421,16 +545,17 @@ def parse_and_select_jev_picks(
         if key not in valid_keys:
             raise ValueError(f"unknown probability key: {key}")
 
-    tp_probs: dict[str, float] = {}
+    pnet_probs: dict[str, float] = {}
     for key, (pos_idx, _slot) in slot_lookup.items():
-        q_name = f"tp_{pos_idx}"
+        q_name = f"pnet_{pos_idx}"
         if q_name not in parsed.answers:
             raise ValueError(f"missing {q_name} answer")
-        tp_probs[key] = JevNoulAnswer.model_validate(parsed.answers[q_name]).noul
+        pnet_probs[key] = JevNoulAnswer.model_validate(parsed.answers[q_name]).noul
 
     if best.choice == "none":
         return parsed.model, []
 
+    none_prob = best.probabilities.get("none", 0.0)
     ranked_keys = sorted(
         (
             (prob, key)
@@ -444,20 +569,29 @@ def parse_and_select_jev_picks(
     for prob, key in ranked_keys:
         if len(chosen) >= max_picks:
             break
-        tp_prob = tp_probs.get(key, 0.0)
-        if tp_prob < tp_gate:
+        if prob <= none_prob or prob < min_prob:
+            continue
+        pnet = pnet_probs.get(key, 0.0)
+        if pnet < pnet_gate:
             continue
         _idx, slot = slot_lookup[key]
-        if slot.symbol in seen_symbols or slot.direction != "long":
+        if slot.symbol in seen_symbols:
             continue
         seen_symbols.add(slot.symbol)
+        snap = slot.snapshot or {}
+        # Direction ALWAYS comes from the fixed slot, never from Jev.
         chosen.append(
             ChosenPick(
                 symbol=slot.symbol,
-                direction="long",
-                key=key,
+                direction=slot.direction,
+                key=slot_choice_key(slot.symbol, slot.direction),
+                source=normalize_slot_source(slot.source),
+                rule_tier=slot.rule_tier,
+                ref_high=finite(snap.get("ref_high")),
+                stop_price=finite(snap.get("stop")),
                 prob=prob,
-                tp_prob=tp_prob,
+                pnet=pnet,
+                tp_prob=pnet,
                 confidence=best.confidence,
             )
         )
@@ -472,9 +606,8 @@ def should_run_chooser(
     open_positions_count: int,
     now: datetime,
 ) -> TriggerReason | None:
-    """Event-driven cadence: on slot-membership change, or every 15m if pos < 2."""
-    long_slots = [s for s in slots if s.direction == "long"]
-    if not long_slots:
+    """Event-driven cadence over unified pool: on change, or every 15m if pos < 2."""
+    if not slots:
         return None
     if membership_changed:
         return "slot_change"
@@ -488,29 +621,55 @@ def should_run_chooser(
 def deterministic_random_top2(
     slots: list[ActiveSlot], decision_id: int
 ) -> list[ChosenPick]:
-    """Deterministic seeded random-2 long baseline from the presented slots."""
-    long_slots = [s for s in slots if s.direction == "long"]
-    if not long_slots:
+    """Deterministic seeded random-2 baseline over all unified slots (both sides)."""
+    if not slots:
         return []
-    ordered = sorted(long_slots, key=lambda s: s.symbol)
+    ordered = sorted(slots, key=lambda s: (s.symbol, s.direction))
     rng = random.Random(f"jev-rand2:{decision_id}")
-    chosen = rng.sample(ordered, min(JEV_MAX_PICKS, len(ordered)))
-    return [
-        ChosenPick(symbol=s.symbol, direction="long", key=slot_choice_key(s.symbol))
-        for s in chosen
-    ]
+    rng.shuffle(ordered)
+    picks: list[ChosenPick] = []
+    seen_symbols: set[str] = set()
+    for slot in ordered:
+        if len(picks) >= JEV_MAX_PICKS:
+            break
+        if slot.symbol in seen_symbols:
+            continue
+        seen_symbols.add(slot.symbol)
+        picks.append(_slot_to_chosen_pick(slot))
+    return picks
+
+
+def _rule_top2_priority(slot: ActiveSlot) -> tuple[int, float, str, Direction]:
+    src = normalize_slot_source(slot.source)
+    if slot.direction == "short" and src == "both":
+        group = 0
+    elif slot.rule_tier == 1:
+        group = 1
+    else:
+        group = 2
+    return (group, -float(slot.strength), slot.symbol, slot.direction)
 
 
 def rule_top2_baseline(slots: list[ActiveSlot]) -> list[ChosenPick]:
-    """Deterministic rule-tier + strength top-2 long baseline."""
-    ordered = sorted(
-        (s for s in slots if s.direction == "long"),
-        key=lambda s: (s.rule_tier, -s.strength, s.symbol),
-    )
-    return [
-        ChosenPick(symbol=s.symbol, direction="long", key=slot_choice_key(s.symbol))
-        for s in ordered[:JEV_MAX_PICKS]
-    ]
+    """Deterministic rule-top-2 baseline across both directions (max 2, 1 per symbol).
+
+    Priority:
+      (a) short with source == 'both' (T4 + case agree)
+      (b) tier 1 (S1 long, T4 short)
+      (c) tier 2 (early S4 long)
+    Within a group: strength desc, then symbol asc.
+    """
+    ordered = sorted(slots, key=_rule_top2_priority)
+    picks: list[ChosenPick] = []
+    seen_symbols: set[str] = set()
+    for slot in ordered:
+        if len(picks) >= JEV_MAX_PICKS:
+            break
+        if slot.symbol in seen_symbols:
+            continue
+        seen_symbols.add(slot.symbol)
+        picks.append(_slot_to_chosen_pick(slot))
+    return picks
 
 
 class Chooser(Protocol):
@@ -556,7 +715,8 @@ class JevChooser:
     config: JevConfig
     breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
     timeout_seconds: float = JEV_TIMEOUT_SECONDS
-    tp_gate: float = JEV_TP_GATE
+    min_prob: float = JEV_MIN_PROB_GATE
+    pnet_gate: float = JEV_PNET_GATE
     transport: httpx.AsyncBaseTransport | None = None
 
     async def choose(
@@ -627,7 +787,7 @@ class JevChooser:
                 )
             raw_body = resp.json()
             model_id, picks = parse_and_select_jev_picks(
-                raw_body, lookup, tp_gate=self.tp_gate
+                raw_body, lookup, min_prob=self.min_prob, pnet_gate=self.pnet_gate
             )
             self.breaker.record_success()
             return ChooserResult(
@@ -692,12 +852,14 @@ async def record_jev_decision(
             "slot_index": s.slot_index,
             "symbol": s.symbol,
             "direction": s.direction,
+            "source": normalize_slot_source(s.source),
             "rule_tier": s.rule_tier,
             "rule_sources": s.rule_sources,
             "strength": s.strength,
+            "ref_high": finite((s.snapshot or {}).get("ref_high")),
+            "stop": finite((s.snapshot or {}).get("stop")),
         }
         for s in sorted(slots, key=lambda x: x.slot_index)
-        if s.direction == "long"
     ]
     decision_id = int(
         await db.fetchval(
@@ -1043,10 +1205,123 @@ def score_pick_group(
     }
 
 
+def score_v3_pick_group(
+    picks: list[dict],
+    entry_bar_time: datetime,
+    entry_map: dict[tuple[str, datetime], float],
+    paths_by_symbol: dict[str, list[dict]],
+    *,
+    slots_meta: dict[tuple[str, str], dict] | None = None,
+    exit_events_by_symbol: dict[str, list[ExitTrigger]] | None = None,
+    long_alt_net: float | None = None,
+    short_alt_net: float | None = None,
+) -> list[dict[str, Any]]:
+    """Score jev-v3 picks: long -> X2, short -> E1a (reusing slots & cycle_watch)."""
+    exit_map = exit_events_by_symbol or {}
+    meta_map = slots_meta or {}
+    items: list[dict[str, Any]] = []
+    for p in picks:
+        sym = p["symbol"]
+        direction: Direction = p.get("direction", "long")
+        meta = meta_map.get((sym, direction)) or {}
+        src = normalize_slot_source(p.get("source") or meta.get("source"))
+        rule_tier = (
+            p.get("rule_tier")
+            if p.get("rule_tier") is not None
+            else meta.get("rule_tier")
+        )
+        ref_high = finite(p.get("ref_high"))
+        if ref_high is None:
+            ref_high = finite(meta.get("ref_high"))
+        ep = entry_map.get((sym, entry_bar_time))
+        if not positive(ep):
+            items.append(
+                {
+                    "symbol": sym,
+                    "direction": direction,
+                    "source": src,
+                    "rule_tier": rule_tier,
+                    "ref_high": ref_high,
+                    "entry_price": None,
+                    "exit_reason": "censored",
+                    "exit_signal": None,
+                    "gross": None,
+                    "carry": None,
+                    "net": None,
+                    "alt_net": None,
+                    "excess": None,
+                    "censored": True,
+                }
+            )
+            continue
+
+        assert ep is not None
+        bars = paths_by_symbol.get(sym, [])
+        if direction == "short":
+            e1a = score_paper_short_e1a(ep, ref_high, entry_bar_time, bars)
+            net_val = finite(e1a.get("net"))
+            alt_val = short_alt_net if net_val is not None else None
+            excess_val = (
+                net_val - alt_val
+                if net_val is not None and alt_val is not None
+                else None
+            )
+            items.append(
+                {
+                    "symbol": sym,
+                    "direction": "short",
+                    "source": src,
+                    "rule_tier": rule_tier,
+                    "ref_high": ref_high,
+                    "entry_price": ep,
+                    "exit_reason": e1a.get("reason"),
+                    "exit_signal": None,
+                    "gross": finite(e1a.get("gross")),
+                    "carry": finite(e1a.get("carry")),
+                    "net": net_val,
+                    "alt_net": alt_val,
+                    "excess": excess_val,
+                    "censored": bool(e1a.get("censored")),
+                }
+            )
+        else:
+            x2 = simulate_long_x2(ep, entry_bar_time, bars, exit_map.get(sym, []))
+            net_val = finite(x2.get("net"))
+            alt_val = long_alt_net if net_val is not None else None
+            excess_val = (
+                net_val - alt_val
+                if net_val is not None and alt_val is not None
+                else None
+            )
+            items.append(
+                {
+                    "symbol": sym,
+                    "direction": "long",
+                    "source": src,
+                    "rule_tier": rule_tier,
+                    "ref_high": None,
+                    "entry_price": ep,
+                    "exit_reason": x2.get("reason"),
+                    "exit_signal": x2.get("exit_signal"),
+                    "gross": finite(x2.get("gross")),
+                    "carry": finite(x2.get("carry")),
+                    "net": net_val,
+                    "alt_net": alt_val,
+                    "excess": excess_val,
+                    "censored": bool(x2.get("censored")),
+                }
+            )
+    return items
+
+
 async def fill_jev_decision_outcomes(
     db, now: datetime, limit: int = MAX_DECISION_FILL_PER_TICK
 ) -> int:
-    """Fill 3-counterfactual outcomes for Jev, random-2, rule-top-2 from FINAL 1m."""
+    """Fill shadow outcomes for Jev, random-2, rule-top-2 from FINAL 1m bars.
+
+    jev-v3 rows use X2 (long) and E1a (short) into ``v3_outcomes`` JSONB.
+    Legacy jev-v2 rows keep their original 3-counterfactual scoring untouched.
+    """
     await db.execute(FILL_TIMEOUT_SQL)
     await db.execute(FORCE_CUSTOM_PLAN_SQL)
     rows = await db.fetch(UNFILLED_DECISIONS_SQL, now, limit)
@@ -1055,19 +1330,43 @@ async def fill_jev_decision_outcomes(
 
     all_syms: set[str] = set()
     all_times: set[datetime] = set()
+    v3_syms: set[str] = set()
+    v3_times: set[datetime] = set()
+    v2_syms: set[str] = set()
+    v2_times: set[datetime] = set()
     parsed_rows = []
     for row in rows:
-        ebt: datetime = row["entry_bar_time"]
-        jev_p = _parse_pick_list(row["picks"])
-        rand_p = _parse_pick_list(row["random_picks"])
-        rule_p = _parse_pick_list(row["rule_top2_picks"])
-        parsed_rows.append((row["id"], ebt, jev_p, rand_p, rule_p))
+        row_map = dict(row)
+        schema_ver = row_map.get("schema_version") or "jev-v2-long"
+        ebt: datetime = row_map["entry_bar_time"]
+        jev_p = _parse_pick_list(row_map.get("picks"))
+        rand_p = _parse_pick_list(row_map.get("random_picks"))
+        rule_p = _parse_pick_list(row_map.get("rule_top2_picks"))
+        slots_list = _parse_pick_list(row_map.get("slots_json"))
+        slots_meta = {
+            (item["symbol"], item.get("direction", "long")): item
+            for item in slots_list
+            if isinstance(item, dict) and item.get("symbol")
+        }
+        parsed_rows.append(
+            (row_map["id"], schema_ver, ebt, jev_p, rand_p, rule_p, slots_meta)
+        )
         all_times.add(ebt)
+        if schema_ver == SCHEMA_VERSION:
+            v3_times.add(ebt)
+        else:
+            v2_times.add(ebt)
         for item in (*jev_p, *rand_p, *rule_p):
-            all_syms.add(item["symbol"])
+            sym = item["symbol"]
+            all_syms.add(sym)
+            if schema_ver == SCHEMA_VERSION:
+                v3_syms.add(sym)
+            else:
+                v2_syms.add(sym)
 
     entry_map: dict[tuple[str, datetime], float] = {}
-    paths_by_symbol: dict[str, list[dict]] = defaultdict(list)
+    v3_paths: dict[str, list[dict]] = defaultdict(list)
+    v2_paths: dict[str, list[dict]] = defaultdict(list)
     exit_events: dict[str, list[ExitTrigger]] = {}
     if all_syms and all_times:
         syms_sorted = sorted(all_syms)
@@ -1077,19 +1376,102 @@ async def fill_jev_decision_outcomes(
         min_start = min(times_sorted)
         max_end = min(now, max(t + H48 for t in times_sorted))
         if max_end > min_start:
-            for pr in await db.fetch(FINAL_PATHS_SQL, syms_sorted, min_start, max_end):
-                paths_by_symbol[pr["symbol"]].append(dict(pr))
+            if v3_syms and v3_times:
+                v3_min = min(v3_times)
+                v3_max = min(now, max(t + H48 for t in v3_times))
+                for pr in await db.fetch(
+                    V3_FINAL_PATHS_SQL, sorted(v3_syms), v3_min, v3_max
+                ):
+                    v3_paths[pr["symbol"]].append(dict(pr))
+            if v2_syms and v2_times:
+                v2_min = min(v2_times)
+                v2_max = min(now, max(t + H48 for t in v2_times))
+                for pr in await db.fetch(
+                    FINAL_PATHS_SQL, sorted(v2_syms), v2_min, v2_max
+                ):
+                    v2_paths[pr["symbol"]].append(dict(pr))
             exit_events = await load_historical_exit_events(
                 db, syms_sorted, min_start, max_end
             )
 
+    alt_hourly_cache: dict[datetime, dict[str, list[dict]]] = {}
+    long_alt_cache: dict[datetime, float | None] = {}
+    short_alt_cache: dict[datetime, float | None] = {}
+    excluded_list = sorted(EXCLUDED_SYMBOLS)
+
+    async def _load_alt_hourly(start_hour: datetime) -> dict[str, list[dict]]:
+        cached = alt_hourly_cache.get(start_hour)
+        if cached is not None:
+            return cached
+        end_hour = start_hour + timedelta(hours=47)
+        h_rows = await db.fetch(X2_ALT_HOURLY_SQL, start_hour, end_hour, excluded_list)
+        by_sym: dict[str, list[dict]] = defaultdict(list)
+        for hr in h_rows:
+            by_sym[hr["symbol"]].append(dict(hr))
+        alt_hourly_cache[start_hour] = by_sym
+        return by_sym
+
     updated = 0
-    for dec_id, ebt, jev_p, rand_p, rule_p in parsed_rows:
+    for dec_id, schema_ver, ebt, jev_p, rand_p, rule_p, slots_meta in parsed_rows:
+        if schema_ver == SCHEMA_VERSION:
+            start_hour = floor_hour(ebt) + HOUR
+            by_sym = await _load_alt_hourly(start_hour)
+            if start_hour not in long_alt_cache:
+                long_alt_cache[start_hour] = compute_long_x2_alt_baseline(
+                    by_sym, start_hour
+                )
+            if start_hour not in short_alt_cache:
+                short_alt_cache[start_hour] = compute_paper_short_alt_baseline(
+                    by_sym, start_hour
+                )
+            long_alt = long_alt_cache[start_hour]
+            short_alt = short_alt_cache[start_hour]
+            v3_payload = {
+                "jev": score_v3_pick_group(
+                    jev_p,
+                    ebt,
+                    entry_map,
+                    v3_paths,
+                    slots_meta=slots_meta,
+                    exit_events_by_symbol=exit_events,
+                    long_alt_net=long_alt,
+                    short_alt_net=short_alt,
+                ),
+                "rule_top2": score_v3_pick_group(
+                    rule_p,
+                    ebt,
+                    entry_map,
+                    v3_paths,
+                    slots_meta=slots_meta,
+                    exit_events_by_symbol=exit_events,
+                    long_alt_net=long_alt,
+                    short_alt_net=short_alt,
+                ),
+                "random2": score_v3_pick_group(
+                    rand_p,
+                    ebt,
+                    entry_map,
+                    v3_paths,
+                    slots_meta=slots_meta,
+                    exit_events_by_symbol=exit_events,
+                    long_alt_net=long_alt,
+                    short_alt_net=short_alt,
+                ),
+            }
+            await db.execute(
+                UPDATE_DECISION_V3_OUTCOMES_SQL,
+                dec_id,
+                json.dumps(v3_payload),
+                now,
+            )
+            updated += 1
+            continue
+
         js = score_pick_group(
             jev_p,
             ebt,
             entry_map,
-            paths_by_symbol,
+            v2_paths,
             now,
             exit_events_by_symbol=exit_events,
         )
@@ -1097,7 +1479,7 @@ async def fill_jev_decision_outcomes(
             rand_p,
             ebt,
             entry_map,
-            paths_by_symbol,
+            v2_paths,
             now,
             exit_events_by_symbol=exit_events,
         )
@@ -1105,7 +1487,7 @@ async def fill_jev_decision_outcomes(
             rule_p,
             ebt,
             entry_map,
-            paths_by_symbol,
+            v2_paths,
             now,
             exit_events_by_symbol=exit_events,
         )
@@ -1143,10 +1525,110 @@ async def fill_jev_decision_outcomes(
     return updated
 
 
+def _summarize_v3_arm(items: list[dict[str, Any]]) -> V3ArmStats:
+    nets: list[float] = []
+    alts: list[float] = []
+    excesses: list[float] = []
+    wins = 0
+    censored = 0
+    skipped = 0
+    for item in items:
+        if item.get("censored"):
+            censored += 1
+            continue
+        net_val = finite(item.get("net"))
+        if item.get("exit_reason") == "skipped_entry_ge_high" or net_val is None:
+            skipped += 1
+            continue
+        nets.append(net_val)
+        if net_val > 0:
+            wins += 1
+        alt_val = finite(item.get("alt_net"))
+        if alt_val is not None:
+            alts.append(alt_val)
+        exc_val = finite(item.get("excess"))
+        if exc_val is not None:
+            excesses.append(exc_val)
+    n = len(nets)
+    insufficient = n < PROMOTION_MIN_N
+    return V3ArmStats(
+        n=n,
+        wins=wins,
+        win_rate=wins / n if n > 0 else None,
+        mean_net=sum(nets) / n if n > 0 else None,
+        mean_alt_net=sum(alts) / len(alts) if alts else None,
+        mean_excess=sum(excesses) / len(excesses) if excesses else None,
+        censored=censored,
+        skipped=skipped,
+        sample_insufficient=insufficient,
+        badge=X2_SAMPLE_BADGE if insufficient else None,
+    )
+
+
+def summarize_v3_scoreboard_rows(rows) -> V3Scoreboard:
+    """Summarize jev-v3 outcomes split strictly by direction and arm (no v2 rows)."""
+    buckets: dict[tuple[str, str], list[dict[str, Any]]] = {
+        ("long", "jev"): [],
+        ("long", "rule_top2"): [],
+        ("long", "random2"): [],
+        ("short", "jev"): [],
+        ("short", "rule_top2"): [],
+        ("short", "random2"): [],
+        ("short", "t4_both"): [],
+    }
+    for row in rows:
+        row_map = dict(row)
+        schema_ver = row_map.get("schema_version")
+        if schema_ver is not None and schema_ver != SCHEMA_VERSION:
+            continue
+        raw = row_map.get("v3_outcomes")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                continue
+        if not isinstance(raw, dict):
+            continue
+        for arm in ("jev", "rule_top2", "random2"):
+            arm_items = raw.get(arm)
+            if not isinstance(arm_items, list):
+                continue
+            for item in arm_items:
+                if not isinstance(item, dict):
+                    continue
+                direction = "short" if item.get("direction") == "short" else "long"
+                buckets[(direction, arm)].append(item)
+                if (
+                    arm == "rule_top2"
+                    and direction == "short"
+                    and normalize_slot_source(item.get("source")) == "both"
+                ):
+                    buckets[("short", "t4_both")].append(item)
+
+    return V3Scoreboard(
+        schema_version=SCHEMA_VERSION,
+        min_n=PROMOTION_MIN_N,
+        long=V3DirectionScoreboard(
+            jev=_summarize_v3_arm(buckets[("long", "jev")]),
+            rule_top2=_summarize_v3_arm(buckets[("long", "rule_top2")]),
+            random2=_summarize_v3_arm(buckets[("long", "random2")]),
+            t4_both=None,
+        ),
+        short=V3DirectionScoreboard(
+            jev=_summarize_v3_arm(buckets[("short", "jev")]),
+            rule_top2=_summarize_v3_arm(buckets[("short", "rule_top2")]),
+            random2=_summarize_v3_arm(buckets[("short", "random2")]),
+            t4_both=_summarize_v3_arm(buckets[("short", "t4_both")]),
+        ),
+    )
+
+
 async def read_jev_scoreboard(db) -> ShadowScoreboard:
+    v3_rows = await db.fetch(V3_SCOREBOARD_ROWS_SQL)
+    v3_board = summarize_v3_scoreboard_rows(v3_rows)
     row = await db.fetchrow(SCOREBOARD_SQL)
     if row is None:
-        return ShadowScoreboard()
+        return ShadowScoreboard(v3=v3_board)
     data = dict(row)
     jev_n = int(data.get("jev_n") or 0)
     jev_tp10 = int(data.get("jev_tp10") or 0)
@@ -1190,4 +1672,5 @@ async def read_jev_scoreboard(db) -> ShadowScoreboard:
         rule_top2_avg_ret_24h=finite(data.get("rule_avg_ret_24h")),
         rule_top2_bracket_avg_ret=finite(data.get("rule_bracket_avg_ret")),
         rule_top2_signal_avg_ret=finite(data.get("rule_signal_avg_ret")),
+        v3=v3_board,
     )

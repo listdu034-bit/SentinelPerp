@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from asyncpg import LockNotAvailableError, PostgresError
@@ -35,7 +35,8 @@ from backend.opportunities.exit_signals import (
 )
 from backend.trading.executor import (
     ACTIVE,
-    ACTIVE_JEV,
+    ACTIVE_AUTO,
+    DEFAULT_ORDER_SOURCE,
     JEV_MAX_POSITIONS,
     LOCK,
     SETTINGS,
@@ -339,6 +340,7 @@ class JevBotSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Annotated[bool, Field(strict=True)] = False
+    order_source: Literal["rule_top2", "jev"] = DEFAULT_ORDER_SOURCE
     pct: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("0.25"))
     max_positions: int = Field(default=2, strict=True, ge=1, le=2)
     daily_loss_pct: Decimal = Field(default=Decimal("0.03"), gt=0, le=Decimal("0.2"))
@@ -445,12 +447,17 @@ JEV_CLOSED_TRADES_SQL = f"""
 SELECT id, symbol, side, status, size, ct_val, ref_px, entry_px, tp_px, sl_px,
        opened_at, exit_px, closed_at, exit_reason, exit_signal, exit_signal_at,
        pnl_usdt, fee_usdt, funding_usdt, real_kind, real_px, real_at, real_ret,
-       decision_id, pnl_usdt / nullif(size * ct_val * ref_px, 0) AS return_pct
+       source, decision_id, pnl_usdt / nullif(size * ct_val * ref_px, 0) AS return_pct
 FROM trade_bot_trades
-WHERE {SLOT} AND source = 'jev' AND status = 'closed'
+WHERE {SLOT} AND source IN ('jev', 'rule_top2') AND status = 'closed'
 ORDER BY closed_at DESC, id DESC
 LIMIT 5
 """
+
+DEMO_BOT_LABEL = "模拟盘联调（策略未验证）"
+DEMO_BOT_EXITS_NOTE = (
+    "多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈"
+)
 
 JEV_LIVE_PRICES_SQL = """
 SELECT DISTINCT ON (symbol) symbol, price_close AS price
@@ -474,7 +481,7 @@ async def jev_bot_status(
     response.headers["Cache-Control"] = "no-store"
     now = datetime.now(UTC)
     stored = await db.fetchrow(SETTINGS)
-    active = await db.fetch(ACTIVE_JEV)
+    active = await db.fetch(ACTIVE_AUTO)
     closed = await db.fetch(JEV_CLOSED_TRADES_SQL)
     latest_dec = await db.fetchrow(LATEST_DECISION_SQL)
     scoreboard = await read_jev_scoreboard(db)
@@ -499,7 +506,9 @@ async def jev_bot_status(
         syms = sorted({t["symbol"] for t in active})
         for row in await db.fetch(JEV_LIVE_PRICES_SQL, syms, now - timedelta(hours=1)):
             live_prices[row["symbol"]] = float(row["price"])
-        live_exits = await evaluate_live_exit_signals(db, syms, now)
+        long_syms = sorted({t["symbol"] for t in active if t["side"] == "long"})
+        if long_syms:
+            live_exits = await evaluate_live_exit_signals(db, long_syms, now)
 
     positions_out = []
     for trade in active[:JEV_MAX_POSITIONS]:
@@ -518,7 +527,7 @@ async def jev_bot_status(
         held_min = (
             max(0, int((now - opened_at).total_seconds() // 60)) if opened_at else 0
         )
-        exit_state = live_exits.get(sym)
+        exit_state = live_exits.get(sym) if side == "long" else None
         trig = (
             pick_highest_priority_exit(exit_state.triggers, after=opened_at)
             if exit_state and opened_at
@@ -559,6 +568,7 @@ async def jev_bot_status(
                 "demo_pnl_usdt": demo_pnl,
                 "demo_ret": demo_ret,
                 "held_minutes": held_min,
+                "source": trade_map.get("source") or "jev",
                 "decision_id": trade["decision_id"],
                 "exit_status": exit_status,
                 "exit_signal": exit_sig,
@@ -586,25 +596,29 @@ async def jev_bot_status(
         for r in closed
     ]
 
-    enabled = bool(stored and stored.get("jev_enabled"))
+    stored_map = dict(stored) if stored else {}
+    enabled = bool(stored_map.get("jev_enabled"))
+    order_source = stored_map.get("order_source") or DEFAULT_ORDER_SOURCE
     max_positions = min(
         JEV_MAX_POSITIONS,
-        int((stored.get("jev_max_positions") if stored else None) or JEV_MAX_POSITIONS),
+        int(stored_map.get("jev_max_positions") or JEV_MAX_POSITIONS),
     )
-    reason = stored["stopped_reason"] if stored else None
-    if reason == "daily_stop" and stored and stored["stopped_day"] != now.date():
+    reason = stored_map.get("stopped_reason")
+    if reason == "daily_stop" and stored_map.get("stopped_day") != now.date():
         reason = None
 
     if positions_out:
         empty_reason = None
-    elif not key_configured:
+    elif order_source == "jev" and not key_configured:
         empty_reason = "no_jev_key"
     elif not enabled:
         empty_reason = "bot_disabled"
     else:
         empty_reason = "below_threshold"
 
-    last_run = stored["last_run"].isoformat() if stored and stored["last_run"] else None
+    last_run = (
+        stored_map["last_run"].isoformat() if stored_map.get("last_run") else None
+    )
     today_pnl = _float_or_none(await db.fetchval(TODAY_PNL, day_start(now))) or 0.0
     last_dec_at = (
         latest_dec["decided_at"].isoformat()
@@ -614,11 +628,17 @@ async def jev_bot_status(
 
     return {
         "enabled": enabled,
-        "label": "模拟自动下单（未验证）",
+        "order_source": order_source,
+        "label": DEMO_BOT_LABEL,
+        "exits_note": DEMO_BOT_EXITS_NOTE,
         "env": "demo",
-        "pct": _float_or_none(stored["pct"]) if stored else 0.10,
+        "pct": _float_or_none(stored_map.get("pct"))
+        if stored_map.get("pct") is not None
+        else 0.10,
         "max_positions": max_positions,
-        "daily_loss_pct": _float_or_none(stored["daily_loss_pct"]) if stored else 0.03,
+        "daily_loss_pct": _float_or_none(stored_map.get("daily_loss_pct"))
+        if stored_map.get("daily_loss_pct") is not None
+        else 0.03,
         "stopped_reason": reason,
         "last_run": last_run,
         "open_count": len(positions_out),
@@ -643,10 +663,12 @@ async def save_jev_bot_settings(
         await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LOCK)
         row = await db.fetchrow(
             """INSERT INTO trade_bot_settings AS s
-                    (exchange, env, jev_enabled, pct, jev_max_positions, daily_loss_pct)
-                VALUES ('okx', 'demo', $1, $2, $3, $4)
+                    (exchange, env, jev_enabled, order_source, pct,
+                     jev_max_positions, daily_loss_pct)
+                VALUES ('okx', 'demo', $1, $2, $3, $4, $5)
                 ON CONFLICT (exchange, env) DO UPDATE SET
                     jev_enabled = EXCLUDED.jev_enabled,
+                    order_source = EXCLUDED.order_source,
                     pct = EXCLUDED.pct,
                     jev_max_positions = EXCLUDED.jev_max_positions,
                     daily_loss_pct = EXCLUDED.daily_loss_pct,
@@ -657,11 +679,12 @@ async def save_jev_bot_settings(
                             THEN NULL
                         ELSE s.stopped_reason END,
                     updated_at = now()
-                RETURNING jev_enabled AS enabled, pct,
+                RETURNING jev_enabled AS enabled, order_source, pct,
                           jev_max_positions AS max_positions,
                           daily_loss_pct, stopped_reason
             """,
             settings.enabled,
+            settings.order_source,
             settings.pct,
             settings.max_positions,
             settings.daily_loss_pct,

@@ -66,7 +66,7 @@ bootstrap() {
     migrate_no_daily migrate_top_warning_past_top migrate_case_minutes_top_position
     migrate_phase_hours migrate_cycle_library migrate_complete_cycles migrate_cycle_matches
     migrate_cycle_watch migrate_cycle_watch_kind
-    migrate_pick_slots migrate_slot_x2
+    migrate_pick_slots migrate_slot_x2 migrate_jev_v3
     migrate_fall_labels migrate_st_labels
   )
   local -A applied=()

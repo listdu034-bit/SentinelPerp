@@ -154,13 +154,47 @@ export interface PicksHistoryResponse {
   tracks?: PickTrackInfo[];
 }
 
+export type DemoOrderSource = "rule_top2" | "jev";
+
 export interface JevChosenPick {
   symbol: string;
   direction: PickDirection;
   key: string;
+  source?: PickSlotSource;
+  rule_tier?: number | null;
+  ref_high?: number | null;
+  stop_price?: number | null;
   prob: number | null;
+  pnet?: number | null;
   tp_prob: number | null;
   confidence: number | null;
+}
+
+export interface JevV3ArmStats {
+  n: number;
+  wins: number;
+  win_rate: number | null;
+  mean_net: number | null;
+  mean_alt_net: number | null;
+  mean_excess: number | null;
+  censored: number;
+  skipped: number;
+  sample_insufficient: boolean;
+  badge: string | null;
+}
+
+export interface JevV3DirectionScoreboard {
+  jev: JevV3ArmStats;
+  rule_top2: JevV3ArmStats;
+  random2: JevV3ArmStats;
+  t4_both?: JevV3ArmStats | null;
+}
+
+export interface JevV3Scoreboard {
+  schema_version: string;
+  min_n: number;
+  long: JevV3DirectionScoreboard;
+  short: JevV3DirectionScoreboard;
 }
 
 export interface JevShadowScoreboard {
@@ -186,6 +220,7 @@ export interface JevShadowScoreboard {
   rule_top2_avg_ret_24h: number | null;
   rule_top2_bracket_avg_ret?: number | null;
   rule_top2_signal_avg_ret?: number | null;
+  v3?: JevV3Scoreboard;
 }
 
 export type PickSlotSource = "feature" | "case" | "both";
@@ -255,6 +290,7 @@ export interface JevBotPosition {
   demo_pnl_usdt: number | null;
   demo_ret: number | null;
   held_minutes: number;
+  source?: string;
   decision_id: number | null;
   exit_status?: "none" | "warning" | "triggered";
   exit_signal?: string | null;
@@ -282,7 +318,9 @@ export type JevEmptyReason = "no_jev_key" | "bot_disabled" | "below_threshold" |
 
 export interface JevBotStatusResponse {
   enabled: boolean;
+  order_source?: DemoOrderSource;
   label: string;
+  exits_note?: string;
   env: "demo";
   pct: number;
   max_positions: number;

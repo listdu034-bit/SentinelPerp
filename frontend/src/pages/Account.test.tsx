@@ -44,6 +44,33 @@ beforeEach(() => {
     paused: true, trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0,
       real: emptyOutcome, signals: emptyOutcome },
   });
+  mock.onGet(`${botPath}/jev`).reply(200, {
+    enabled: false,
+    order_source: 'rule_top2',
+    label: '模拟盘联调（策略未验证）',
+    exits_note: '多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈',
+    env: 'demo',
+    pct: 0.1,
+    max_positions: 2,
+    daily_loss_pct: 0.03,
+    stopped_reason: null,
+    last_run: null,
+    open_count: 0,
+    today_pnl: 0,
+    key_configured: true,
+    demo_key_configured: true,
+    empty_reason: 'bot_disabled',
+    last_decision_status: null,
+    last_decision_at: null,
+    positions: [],
+    closed_trades: [],
+    scoreboard: {
+      n: 0, tp10: 0, hit_rate: null, avg_ret_24h: null,
+      gate_hit_rate: 0.38, gate_min_n: 30, gate_passed: false,
+      random_n: 0, random_hit_rate: null, random_avg_ret_24h: null,
+      rule_top2_n: 0, rule_top2_hit_rate: null, rule_top2_avg_ret_24h: null,
+    },
+  });
   mock.onGet(`${manualPath}/settings`).reply(200, {
     enabled: true, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
   });
@@ -99,6 +126,31 @@ it('shows the paused bot switch alongside demo trade history', async () => {
   expect(toggle.disabled).toBe(true);
   expect(toggle.getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('region', { name: '自动交易记录' })).toBeTruthy();
+});
+
+it('renders demo bot card with order_source selector, banner, and X2/E1a exits note', async () => {
+  mock.onGet(endpoint).reply(200, account);
+  const putBodies: Array<Record<string, unknown>> = [];
+  mock.onPut(`${botPath}/jev`).reply(config => {
+    const body = JSON.parse(config.data);
+    putBodies.push(body);
+    return [200, body];
+  });
+  show();
+  const botCard = await screen.findByRole('region', { name: '模拟盘自动下单' });
+  const ruleRadio = await within(botCard).findByRole('radio', { name: '规则前 2（默认）' });
+  expect(within(botCard).getByText('模拟盘联调（策略未验证）')).toBeTruthy();
+  expect(
+    within(botCard).getByText('多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈'),
+  ).toBeTruthy();
+  const jevRadio = within(botCard).getByRole('radio', { name: 'Jev' });
+  expect(ruleRadio.getAttribute('aria-checked')).toBe('true');
+  expect(jevRadio.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(jevRadio);
+  await waitFor(() => {
+    expect(putBodies.length).toBe(1);
+    expect(putBodies[0].order_source).toBe('jev');
+  });
 });
 
 it('shows independent empty states for a configured account', async () => {
