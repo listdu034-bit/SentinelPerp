@@ -392,8 +392,8 @@ it('keeps Jev v3 scoreboard, 纸面做空观察, and 案例相似（影子） ca
   renderPicks();
 
   const jevCard = screen.getByRole('region', { name: 'Jev 影子计分板' });
-  expect(await within(jevCard).findByText('◆ Jev v3 影子计分板 · 多空分列')).toBeTruthy();
-  const longCard = within(jevCard).getByRole('article', { name: 'Jev v3 多头计分板' });
+  expect(within(jevCard).getByText('◆ Jev v3 影子计分板 · 多空分列')).toBeTruthy();
+  const longCard = await within(jevCard).findByRole('article', { name: 'Jev v3 多头计分板' });
   expect(within(longCard).getByText('Jev')).toBeTruthy();
   expect(within(longCard).getByText('规则前 2')).toBeTruthy();
   expect(within(longCard).getByText('随机 2')).toBeTruthy();
