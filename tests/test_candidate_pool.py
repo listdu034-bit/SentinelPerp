@@ -588,12 +588,20 @@ def test_rules_registry_candidate_pool_copy_banner_and_archived_x2():
 
     ps = PaperShortSummary(
         groups=[
-            PaperShortGroup(key="t4", label="T4", rule="T4", exit="E1a"),
-            PaperShortGroup(key="t2_e1a", label="T2", rule="T2", exit="E1a"),
-            PaperShortGroup(key="t2_e1b", label="T2b", rule="T2", exit="E1b"),
+            PaperShortGroup(key="t4", label="T4"),
+            PaperShortGroup(key="t2_e1a", label="T2"),
+            PaperShortGroup(key="t2_e1b", label="T2b"),
         ]
     )
-    tally = RocketTally()
+    tally = RocketTally(
+        n=0,
+        scored=0,
+        mean_x1=None,
+        mean_x2=None,
+        mean_rand_x1=None,
+        mean_rand_x2=None,
+        win_share_x1=None,
+    )
 
     off_payload = rules_registry.build_rules_payload(
         denominators_row=None,
@@ -632,6 +640,30 @@ def test_rules_registry_candidate_pool_copy_banner_and_archived_x2():
         assert card["forward"]["archived"] is True
         assert card["forward"]["archived_at"] == "2026-12-18"
         assert card["forward"]["slot_x2"]["archived"] is True
+
+
+async def test_rules_registry_banner_lookup_fails_soft_when_settings_table_missing():
+    class NoTableDB:
+        async def fetchval(self, sql, *args):
+            return False
+
+        async def fetchrow(self, sql, *args):
+            raise AssertionError("should not query trade_bot_settings when absent")
+
+    class BrokenDB:
+        async def fetchval(self, sql, *args):
+            raise RuntimeError("relation trade_bot_settings does not exist")
+
+    class EnabledDB:
+        async def fetchval(self, sql, *args):
+            return True
+
+        async def fetchrow(self, sql, *args):
+            return {"jev_enabled": True}
+
+    assert await rules_registry._read_demo_auto_enabled(NoTableDB()) is False
+    assert await rules_registry._read_demo_auto_enabled(BrokenDB()) is False
+    assert await rules_registry._read_demo_auto_enabled(EnabledDB()) is True
 
 
 def test_imports_defaults_and_migration_verbatim_in_init_db():

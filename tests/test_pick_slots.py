@@ -260,8 +260,6 @@ def test_build_candidates_rise_types_only_and_s4_gates():
         "S4NOLS-USDT-SWAP",
         "S2-USDT-SWAP",
         "S3-USDT-SWAP",
-        "R1L-USDT-SWAP",
-        "R1S-USDT-SWAP",
         "T1-USDT-SWAP",
         "T4-USDT-SWAP",
         "BANNED-USDT-SWAP",
@@ -277,22 +275,6 @@ def test_build_candidates_rise_types_only_and_s4_gates():
     vols = {s: 3_000_000.0 for s in syms}
     ineligible_details: dict[str, str] = {}
     ranked, banned = slots.build_candidates(
-        r1_picks=[
-            {
-                "symbol": "R1L-USDT-SWAP",
-                "direction": "long",
-                "rank": 1,
-                "score": 0.99,
-                "rule_reasons": ["上涨模型第1名", "未过顶"],
-            },
-            {
-                "symbol": "R1S-USDT-SWAP",
-                "direction": "short",
-                "rank": 1,
-                "score": 0.95,
-                "rule_reasons": ["已过顶"],
-            },
-        ],
         cycle_types=[
             {
                 "symbol": "S1EV-USDT-SWAP",

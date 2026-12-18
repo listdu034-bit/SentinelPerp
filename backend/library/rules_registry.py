@@ -33,6 +33,7 @@ SAMPLE_INSUFFICIENT_BADGE = "样本不足"
 ROCKET_REVIEW_DATE = "2027-02"
 FORWARD_MIN_N = 30
 RULES_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
+DEMO_BOT_TABLE_SQL = "SELECT to_regclass('trade_bot_settings') IS NOT NULL"
 DEMO_BOT_ENABLED_SQL = """
 SELECT jev_enabled
 FROM trade_bot_settings
@@ -714,6 +715,17 @@ def build_rules_payload(
     }
 
 
+async def _read_demo_auto_enabled(db: Any) -> bool:
+    """Read OKX demo auto-bot state, failing soft to False if table is absent."""
+    try:
+        if not await db.fetchval(DEMO_BOT_TABLE_SQL):
+            return False
+        demo_row = await db.fetchrow(DEMO_BOT_ENABLED_SQL)
+    except Exception:
+        return False
+    return bool(demo_row and dict(demo_row).get("jev_enabled"))
+
+
 async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[str, Any]:
     """Read hindsight library stats and live forward evidence (4s readonly tx)."""
     as_of = now or datetime.now(timezone.utc)
@@ -726,8 +738,7 @@ async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[st
         fall_stats = await db.fetch(FALL_STATS_SQL, excluded)
         type_events = await db.fetch(TYPE_EVENTS_FORWARD_SQL)
         slot_x2_rows = await db.fetch(SLOT_X2_BY_SOURCE_SQL)
-        demo_row = await db.fetchrow(DEMO_BOT_ENABLED_SQL)
-        demo_auto_enabled = bool(demo_row and dict(demo_row).get("jev_enabled"))
+        demo_auto_enabled = await _read_demo_auto_enabled(db)
         paper_short_summary = await read_paper_short_summary(db)
         _rockets, rocket_tally, _blocked = await read_rockets(db, as_of)
     return build_rules_payload(
