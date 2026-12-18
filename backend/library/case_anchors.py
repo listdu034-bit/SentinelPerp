@@ -757,8 +757,7 @@ def score_query(
         and mean_excess > FIRE_MIN_EXCESS
     )
     neighbours_json = [
-        {"anchor_id": a["id"], "dist": round(dist, 6)}
-        for dist, a in neighbours_ranked
+        {"anchor_id": a["id"], "dist": round(dist, 6)} for dist, a in neighbours_ranked
     ]
     return CaseScore(
         side=side,
@@ -1101,8 +1100,7 @@ async def score_slot_candidates(
         return t4_map, long_map
 
     cycle_meta = {
-        int(r["id"]): dict(r)
-        for r in await db.fetch(CYCLE_META_BY_IDS_SQL, cycle_ids)
+        int(r["id"]): dict(r) for r in await db.fetch(CYCLE_META_BY_IDS_SQL, cycle_ids)
     }
     latest_cap = floor_hour(now) - HOUR
 
