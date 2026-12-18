@@ -220,7 +220,7 @@ async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
 ):
     saved = _save_live_key(tmp_path)
     trader = executor.DemoTrader(_settings_obj(tmp_path))
-    trader.catalog = {
+    trader.catalog_by_env["live"] = {
         "AAA-USDT-SWAP": {
             "instId": "AAA-USDT-SWAP",
             "state": "live",
@@ -238,7 +238,7 @@ async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
             "tickSz": "0.01",
         },
     }
-    trader.catalog_until = 9e18
+    trader.catalog_until_by_env["live"] = 9e18
 
     updates: list[dict] = []
     inserted: list[tuple] = []
@@ -513,7 +513,7 @@ async def test_live_consecutive_errors_disarm_breaks_loop_and_success_resets(
 ):
     saved = _save_live_key(tmp_path)
     trader = executor.DemoTrader(_settings_obj(tmp_path))
-    trader.catalog = {
+    trader.catalog_by_env["live"] = {
         sym: {
             "instId": sym,
             "state": "live",
@@ -524,7 +524,7 @@ async def test_live_consecutive_errors_disarm_breaks_loop_and_success_resets(
         }
         for sym in ("P1-USDT-SWAP", "P2-USDT-SWAP")
     }
-    trader.catalog_until = 9e18
+    trader.catalog_until_by_env["live"] = 9e18
 
     monkeypatch.setattr(executor, "_update", AsyncMock())
     state = {"errors": 2, "disarmed": []}
@@ -1320,7 +1320,7 @@ async def test_live_auto_sizing_and_set_leverage_1x_2x_3x(
     tmp_path: Path, monkeypatch, avail, lever, expected_size
 ):
     trader = executor.DemoTrader(_settings_obj(tmp_path))
-    trader.catalog = {
+    trader.catalog_by_env["live"] = {
         "AAA-USDT-SWAP": {
             "instId": "AAA-USDT-SWAP",
             "state": "live",
@@ -1330,7 +1330,7 @@ async def test_live_auto_sizing_and_set_leverage_1x_2x_3x(
             "tickSz": "0.01",
         }
     }
-    trader.catalog_until = 9e18
+    trader.catalog_until_by_env["live"] = 9e18
     updates: list[dict] = []
     lev_calls: list[tuple] = []
     orders: list[tuple] = []
@@ -1392,7 +1392,7 @@ async def test_live_auto_insufficient_margin_skips_before_exchange_write(
     tmp_path: Path, monkeypatch
 ):
     trader = executor.DemoTrader(_settings_obj(tmp_path))
-    trader.catalog = {
+    trader.catalog_by_env["live"] = {
         "AAA-USDT-SWAP": {
             "instId": "AAA-USDT-SWAP",
             "state": "live",
@@ -1402,7 +1402,7 @@ async def test_live_auto_insufficient_margin_skips_before_exchange_write(
             "tickSz": "0.01",
         }
     }
-    trader.catalog_until = 9e18
+    trader.catalog_until_by_env["live"] = 9e18
     updates: list[dict] = []
     lev_calls: list[tuple] = []
     orders: list[tuple] = []
@@ -1456,7 +1456,7 @@ async def test_live_auto_invalid_leverage_refused(
     tmp_path: Path, monkeypatch, bad_lever
 ):
     trader = executor.DemoTrader(_settings_obj(tmp_path))
-    trader.catalog = {
+    trader.catalog_by_env["live"] = {
         "AAA-USDT-SWAP": {
             "instId": "AAA-USDT-SWAP",
             "state": "live",
@@ -1466,7 +1466,7 @@ async def test_live_auto_invalid_leverage_refused(
             "tickSz": "0.01",
         }
     }
-    trader.catalog_until = 9e18
+    trader.catalog_until_by_env["live"] = 9e18
     updates: list[dict] = []
     lev_calls: list[tuple] = []
     orders: list[tuple] = []
@@ -1632,7 +1632,7 @@ async def test_executor_uses_saved_pct_and_clamps_defensively(
     tmp_path: Path, monkeypatch, env, avail, pct, lever, expected_size
 ):
     trader = executor.DemoTrader(_settings_obj(tmp_path))
-    trader.catalog = {
+    trader.catalog_by_env[env] = {
         "AAA-USDT-SWAP": {
             "instId": "AAA-USDT-SWAP",
             "state": "live",
@@ -1642,7 +1642,7 @@ async def test_executor_uses_saved_pct_and_clamps_defensively(
             "tickSz": "0.01",
         }
     }
-    trader.catalog_until = 9e18
+    trader.catalog_until_by_env[env] = 9e18
     orders: list[tuple] = []
 
     async def fake_update(db, trade_id, **fields):

@@ -39,7 +39,6 @@ from backend.opportunities.chooser import (
     OPEN_SHADOW_DECISIONS_SQL,
     CircuitBreaker,
     _parse_pick_list,
-    cap_candidates_for_jev,
     fill_jev_decision_outcomes,
     make_chooser,
     record_jev_decision,
@@ -56,7 +55,12 @@ from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
 from backend.opportunities.phase_hourly import run as run_phase
 from backend.opportunities.slots import LOCK as PICK_SLOTS_LOCK
-from backend.opportunities.slots import publish_slots_redis, run_slots_db_tick
+from backend.opportunities.slots import (
+    NotListedEnv,
+    filter_jev_candidates,
+    publish_slots_redis,
+    run_slots_db_tick,
+)
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.opportunities.top_warning_live import run as run_top_warning
 from backend.opportunities.top_watch import LOCK as TOP_WATCH_LOCK
@@ -874,10 +878,11 @@ class M2Runtime:
         open_demo_count = 0
         open_live_count = 0
         live_armed = False
+        demo_armed = False
 
         async def write(db):
             nonlocal tick_info, last_decided_at
-            nonlocal open_demo_count, open_live_count, live_armed
+            nonlocal open_demo_count, open_live_count, live_armed, demo_armed
             tick_info = await run_slots_db_tick(
                 db,
                 now,
@@ -900,6 +905,11 @@ class M2Runtime:
                 "WHERE exchange = 'okx' AND env = 'live'"
             )
             live_armed = bool(live_row and dict(live_row).get("jev_enabled"))
+            demo_row = await db.fetchrow(
+                "SELECT jev_enabled FROM trade_bot_settings "
+                "WHERE exchange = 'okx' AND env = 'demo'"
+            )
+            demo_armed = bool(demo_row and dict(demo_row).get("jev_enabled"))
             obs_syms = {
                 r["symbol"]
                 for r in open_auto_rows
@@ -933,6 +943,30 @@ class M2Runtime:
             return
 
         slots = tick_info["slots"]
+        filter_env: NotListedEnv | None = (
+            "live" if live_armed else ("demo" if demo_armed else None)
+        )
+        tradable: set[str] | None = None
+        if filter_env is not None:
+            tradable_fn = getattr(self.demo_trader, "tradable_symbols", None)
+            if callable(tradable_fn):
+                tradable = await tradable_fn(None, filter_env)
+
+        # Filter by armed account's tradable contracts BEFORE slicing top-12.
+        jev_candidates, visible_keys, not_listed_syms = filter_jev_candidates(
+            slots, tradable
+        )
+        active_not_listed_env: NotListedEnv | None = (
+            filter_env if tradable is not None else None
+        )
+        curr_jev_keys = {s.key for s in jev_candidates}
+        if tradable is not None:
+            prev_jev_keys = set(self._pick_slots_state.get("prev_jev_top_keys") or ())
+            membership_changed = bool(curr_jev_keys - prev_jev_keys)
+        else:
+            membership_changed = bool(tick_info["membership_changed"])
+        self._pick_slots_state["prev_jev_top_keys"] = curr_jev_keys
+
         try:
             await publish_slots_redis(
                 self.redis,
@@ -940,18 +974,20 @@ class M2Runtime:
                 updated_at=tick_info["updated_at"],
                 sample_n=tick_info["sample_n"],
                 short_sample_n=tick_info.get("short_sample_n", 0),
+                visible_keys=visible_keys,
+                not_listed_env=active_not_listed_env,
+                not_listed_symbols=not_listed_syms,
             )
         except Exception:
             log.exception("pick_slots Redis publish failed")
 
-        # Jev v3 evaluates the top-12 priority candidates (long + short; fixed side).
-        jev_candidates = cap_candidates_for_jev(slots)
+        # Jev v3 evaluates the filtered top-12 tradable candidates (fixed side).
         chooser_open_count = (
             min(open_demo_count, open_live_count) if live_armed else open_demo_count
         )
         trigger = should_run_chooser(
             slots=jev_candidates,
-            membership_changed=bool(tick_info["membership_changed"]),
+            membership_changed=membership_changed,
             last_decided_at=last_decided_at,
             open_positions_count=chooser_open_count,
             now=now,

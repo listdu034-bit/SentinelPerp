@@ -264,6 +264,7 @@ def clean_slot_tags(tags: list[str] | tuple[str, ...]) -> list[str]:
 
 
 CaseHint = Literal["support", "unsupport"]
+NotListedEnv = Literal["demo", "live"]
 
 
 class SlotItem(BaseModel):
@@ -292,6 +293,7 @@ class SlotItem(BaseModel):
     ref_high: float | None = None
     stop_price: float | None = None
     jev_visible: bool = False
+    not_listed: NotListedEnv | None = None
     jev_chosen: bool = False
     jev_prob: float | None = None
     jev_tp_prob: float | None = None
@@ -1014,12 +1016,36 @@ def _extract_slot_metrics(snapshot: dict) -> dict[str, float | None]:
     }
 
 
+def filter_jev_candidates(
+    slots: list[ActiveSlot],
+    tradable: set[str] | frozenset[str] | None,
+    *,
+    cap: int = JEV_POOL_CAP,
+) -> tuple[list[ActiveSlot], set[tuple[str, Direction]], set[str]]:
+    """Filter candidates by tradable symbols BEFORE slicing top-cap for Jev.
+
+    Returns ``(jev_candidates, visible_keys, not_listed_symbols)``.
+    When ``tradable is None`` (shadow-only or fail-open), all candidates remain
+    eligible and ``not_listed_symbols`` is empty.
+    """
+    ordered = sorted(slots, key=lambda s: (s.slot_index, s.symbol, s.direction))
+    limit = max(0, int(cap))
+    if tradable is None:
+        jev_cands = ordered[:limit]
+        return jev_cands, {s.key for s in jev_cands}, set()
+    eligible = [s for s in ordered if s.symbol in tradable]
+    not_listed = {s.symbol for s in ordered if s.symbol not in tradable}
+    jev_cands = eligible[:limit]
+    return jev_cands, {s.key for s in jev_cands}, not_listed
+
+
 def slot_to_item(
     slot: ActiveSlot,
     *,
     sample_n: int = 0,
     jev_pick_map: dict[tuple[str, Direction], dict] | None = None,
     jev_visible: bool | None = None,
+    not_listed: NotListedEnv | None = None,
 ) -> SlotItem:
     pick_info = (jev_pick_map or {}).get(slot.key)
     metrics = _extract_slot_metrics(slot.snapshot)
@@ -1036,7 +1062,11 @@ def slot_to_item(
     if raw_hint in ("support", "unsupport"):
         case_hint = raw_hint
     is_visible = (
-        jev_visible if jev_visible is not None else slot.slot_index <= JEV_POOL_CAP
+        False
+        if not_listed is not None
+        else (
+            jev_visible if jev_visible is not None else slot.slot_index <= JEV_POOL_CAP
+        )
     )
     return SlotItem(
         slot_index=slot.slot_index,
@@ -1066,6 +1096,7 @@ def slot_to_item(
         ref_high=metrics["ref_high"],
         stop_price=metrics["stop_price"],
         jev_visible=is_visible,
+        not_listed=not_listed,
         jev_chosen=pick_info is not None,
         jev_prob=finite(pick_info.get("prob")) if pick_info else None,
         jev_tp_prob=(
@@ -1396,24 +1427,43 @@ async def publish_slots_redis(
     updated_at: datetime,
     sample_n: int = 0,
     short_sample_n: int = 0,
+    visible_keys: (
+        set[tuple[str, Direction]] | frozenset[tuple[str, Direction]] | None
+    ) = None,
+    not_listed_env: NotListedEnv | None = None,
+    not_listed_symbols: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     if redis is None:
         return
     ordered = sorted(slots, key=lambda item: item.slot_index)
+    serialized: list[dict] = []
+    for idx, s in enumerate(ordered, start=1):
+        unlisted_env = (
+            not_listed_env
+            if not_listed_env is not None and s.symbol in not_listed_symbols
+            else None
+        )
+        if unlisted_env is not None:
+            is_vis = False
+        elif visible_keys is not None:
+            is_vis = s.key in visible_keys
+        else:
+            is_vis = idx <= JEV_POOL_CAP
+        serialized.append(
+            slot_to_item(
+                s,
+                sample_n=short_sample_n if s.direction == "short" else sample_n,
+                jev_visible=is_vis,
+                not_listed=unlisted_env,
+            ).model_dump(mode="json")
+        )
     payload = {
         "updated_at": updated_at.isoformat(),
         "max_slots": None,
         "jev_pool_cap": JEV_POOL_CAP,
         "total_candidates": len(ordered),
         "sample_n": {"long": sample_n, "short": short_sample_n},
-        "slots": [
-            slot_to_item(
-                s,
-                sample_n=short_sample_n if s.direction == "short" else sample_n,
-                jev_visible=idx <= JEV_POOL_CAP,
-            ).model_dump(mode="json")
-            for idx, s in enumerate(ordered, start=1)
-        ],
+        "slots": serialized,
     }
     await redis.set(
         PICK_SLOTS_REDIS_KEY,

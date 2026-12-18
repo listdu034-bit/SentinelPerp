@@ -512,9 +512,11 @@ function CandidatePoolPanel({
                       ★ {formatProbPct(jevProb)}
                     </span>
                   )}
-                  {!jevVisible && (
+                  {slot.not_listed ? (
+                    <span className="dn-jev-unseen">账户无此合约</span>
+                  ) : !jevVisible ? (
                     <span className="dn-jev-unseen">Jev 未看</span>
-                  )}
+                  ) : null}
                 </span>
                 <span className="dn-pick-meta">
                   <span className="dn-pool-px">{price(slot.current_price)}</span>

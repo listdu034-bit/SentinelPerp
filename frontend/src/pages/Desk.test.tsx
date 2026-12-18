@@ -622,6 +622,22 @@ it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, sho
   fireEvent.click(within(poolPanel).getByRole('button', { name: /OTHER/ }));
   await within(selected).findByText('◆ 选中 · OTHER');
 
+  // Unlisted candidate shows muted 账户无此合约 badge and env tooltip.
+  cleanup();
+  const baseSlots = makeSlotsFixture();
+  const unlistedSlots = baseSlots.slots.map((item, idx) =>
+    idx === 0
+      ? { ...item, symbol: 'MON-USDT-SWAP', jev_chosen: false, jev_visible: false, not_listed: 'live' as const }
+      : item,
+  );
+  mock.onGet('/api/picks/slots').reply(200, { ...baseSlots, slots: unlistedSlots });
+  renderDesk();
+  const unlistedPool = await screen.findByRole('region', { name: '选币' });
+  const monBtn = await within(unlistedPool).findByRole('button', { name: /#1.*MON/ });
+  expect(monBtn.className).toContain('is-beyond-jev');
+  expect(within(monBtn).getByText('账户无此合约')).toBeTruthy();
+  expect(monBtn.getAttribute('title')).toContain('实盘账户无此合约');
+
   // Empty candidate pool shows explicit empty state (no 8-slot padding).
   cleanup();
   mock.onGet('/api/picks/slots').reply(200, {

@@ -149,6 +149,8 @@ function CandidatePoolTable({
                       >
                         ★ {formatProbPct(jevProb)}
                       </span>
+                    ) : slot.not_listed ? (
+                      <span className="dn-jev-unseen">账户无此合约</span>
                     ) : !jevVisible ? (
                       <span className="dn-jev-unseen">Jev 未看</span>
                     ) : (
@@ -212,9 +214,11 @@ function CandidatePoolCards({
                       ★ {formatProbPct(jevProb)}
                     </span>
                   )}
-                  {!jevVisible && (
+                  {slot.not_listed ? (
+                    <span className="dn-jev-unseen">账户无此合约</span>
+                  ) : !jevVisible ? (
                     <span className="dn-jev-unseen">Jev 未看</span>
-                  )}
+                  ) : null}
                 </div>
                 <span className="pk-card-time">{held}</span>
               </div>
