@@ -2,9 +2,10 @@
 
 import asyncio
 import logging
+import math
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import Annotated, Literal
 from uuid import UUID
@@ -12,7 +13,7 @@ from uuid import UUID
 from asyncpg import LockNotAvailableError, PostgresError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db
@@ -38,6 +39,8 @@ from backend.trading.executor import (
     ACTIVE,
     ACTIVE_AUTO,
     ACTIVE_AUTO_ENV,
+    AUTO_PCT_MAX,
+    AUTO_PCT_MIN,
     DEFAULT_ORDER_SOURCE,
     JEV_MAX_POSITIONS,
     LIVE_LOCK,
@@ -377,14 +380,49 @@ class BotSettings(BaseModel):
     daily_loss_pct: Decimal = Field(default=Decimal("0.03"), gt=0, le=Decimal("0.2"))
 
 
+AUTO_PCT_SCALE = Decimal("10000")
+DEFAULT_LIVE_AUTO_PCT = Decimal("0.05")
+
+
+def _validate_auto_pct(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("pct must be a number")
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("pct must be finite")
+        dec = Decimal(str(value))
+    elif isinstance(value, (int, str, Decimal)):
+        try:
+            dec = value if isinstance(value, Decimal) else Decimal(value)
+        except InvalidOperation as exc:
+            raise ValueError("invalid pct") from exc
+        if not dec.is_finite():
+            raise ValueError("pct must be finite")
+    else:
+        raise ValueError("pct must be a number")
+    if dec < AUTO_PCT_MIN or dec > AUTO_PCT_MAX:
+        raise ValueError("pct must be between 0.01 and 0.25")
+    scaled = dec * AUTO_PCT_SCALE
+    if scaled != scaled.to_integral_value():
+        raise ValueError("pct may have at most 2 decimals of percent")
+    return dec
+
+
 class JevBotSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Annotated[bool, Field(strict=True)] = False
     order_source: Literal["rule_top2", "jev"] = DEFAULT_ORDER_SOURCE
-    pct: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("0.25"))
+    pct: Decimal | None = None
     max_positions: int = Field(default=2, strict=True, ge=1, le=2)
     daily_loss_pct: Decimal = Field(default=Decimal("0.03"), gt=0, le=Decimal("0.2"))
+
+    @field_validator("pct", mode="before")
+    @classmethod
+    def _check_pct(cls, value: object) -> Decimal | None:
+        return _validate_auto_pct(value)
 
 
 @router.get("/{exchange}/bot")
@@ -693,11 +731,11 @@ async def save_jev_bot_settings(
             """INSERT INTO trade_bot_settings AS s
                     (exchange, env, jev_enabled, order_source, pct,
                      jev_max_positions, daily_loss_pct)
-                VALUES ('okx', 'demo', $1, $2, $3, $4, $5)
+                VALUES ('okx', 'demo', $1, $2, coalesce($3, 0.10), $4, $5)
                 ON CONFLICT (exchange, env) DO UPDATE SET
                     jev_enabled = EXCLUDED.jev_enabled,
                     order_source = EXCLUDED.order_source,
-                    pct = EXCLUDED.pct,
+                    pct = coalesce($3, s.pct),
                     jev_max_positions = EXCLUDED.jev_max_positions,
                     daily_loss_pct = EXCLUDED.daily_loss_pct,
                     stopped_reason = CASE
@@ -769,7 +807,13 @@ class LiveAutoSettings(BaseModel):
     auto_leverage: Annotated[
         int, Field(strict=True, ge=LIVE_MIN_LEVERAGE, le=LIVE_MAX_LEVERAGE)
     ] = LIVE_MIN_LEVERAGE
+    pct: Decimal | None = None
     confirm: str | None = None
+
+    @field_validator("pct", mode="before")
+    @classmethod
+    def _check_pct(cls, value: object) -> Decimal | None:
+        return _validate_auto_pct(value)
 
 
 def _iso_or_none(value) -> str | None:
@@ -943,6 +987,13 @@ async def save_live_auto_settings(
     existing = await db.fetchrow(SETTINGS_ENV, "live")
     existing_map = dict(existing) if existing else {}
     currently_armed = bool(existing_map.get("jev_enabled"))
+    raw_prev_pct = existing_map.get("pct")
+    prev_pct = (
+        Decimal(str(raw_prev_pct))
+        if raw_prev_pct is not None
+        else DEFAULT_LIVE_AUTO_PCT
+    )
+    effective_pct = settings.pct if settings.pct is not None else prev_pct
 
     if settings.enabled:
         if not settings.allow_long and not settings.allow_short:
@@ -969,12 +1020,17 @@ async def save_live_auto_settings(
             )
             changing_source = settings.order_source != prev_src
             changing_leverage = settings.auto_leverage != prev_lev
+            changing_pct = settings.pct is not None and settings.pct != prev_pct
             if (
-                enabling_new_side or changing_source or changing_leverage
+                enabling_new_side
+                or changing_source
+                or changing_leverage
+                or changing_pct
             ) and settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
                 raise HTTPException(
                     400,
-                    "运行中新增方向、切换来源或修改杠杆需先停止或重新输入确认口令",
+                    "运行中新增方向、切换来源、修改杠杆或修改每单比例"
+                    "需先停止或重新输入确认口令",
                 )
 
         # Run OKX key and daily-stop checks strictly outside any DB transaction.
@@ -1033,7 +1089,7 @@ async def save_live_auto_settings(
                    consecutive_errors, armed_at, disarmed_at, disarm_reason
                )
                VALUES (
-                   'okx', 'live', FALSE, $1, 0.05, 2,
+                   'okx', 'live', FALSE, $1, $7, 2,
                    2, 0.03, $4,
                    $2, $3, $5, $6,
                    0,
@@ -1043,6 +1099,7 @@ async def save_live_auto_settings(
                )
                ON CONFLICT (exchange, env) DO UPDATE SET
                    jev_enabled = EXCLUDED.jev_enabled,
+                   pct = EXCLUDED.pct,
                    allow_long = EXCLUDED.allow_long,
                    allow_short = EXCLUDED.allow_short,
                    order_source = EXCLUDED.order_source,
@@ -1072,6 +1129,7 @@ async def save_live_auto_settings(
             settings.order_source,
             LIVE_MAX_NOTIONAL_CEILING,
             settings.auto_leverage,
+            effective_pct,
         )
     out = dict(row)
     out["auto_leverage"] = int(out.get("auto_leverage") or LIVE_MIN_LEVERAGE)
