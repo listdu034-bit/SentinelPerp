@@ -113,7 +113,7 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                 continue
 
     updated_at: datetime | None = None
-    slot_items: list[SlotItem] = []
+    slot_entries: list[tuple[SlotItem, bool]] = []
     long_sample_n = 0
     short_sample_n = 0
     raw_redis = await redis.get(PICK_SLOTS_REDIS_KEY) if redis is not None else None
@@ -131,6 +131,7 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                     long_sample_n = int(raw_samples)
                     short_sample_n = int(snap.get("short_sample_n") or 0)
                 for raw_item in snap["slots"]:
+                    has_vis = isinstance(raw_item, dict) and "jev_visible" in raw_item
                     item = SlotItem.model_validate(raw_item)
                     pick_info = jev_pick_map.get((item.symbol, item.direction))
                     item.jev_chosen = pick_info is not None
@@ -140,15 +141,20 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                         if pick_info
                         else None
                     )
-                    slot_items.append(item)
+                    slot_entries.append((item, has_vis))
         except Exception:
-            slot_items = []
+            slot_entries = []
             updated_at = None
 
-    slot_items.sort(key=lambda s: s.slot_index)
-    for idx, item in enumerate(slot_items, start=1):
+    slot_entries.sort(key=lambda pair: pair[0].slot_index)
+    slot_items: list[SlotItem] = []
+    for idx, (item, has_vis) in enumerate(slot_entries, start=1):
         item.slot_index = idx
-        item.jev_visible = idx <= JEV_POOL_CAP
+        if item.not_listed is not None:
+            item.jev_visible = False
+        elif not has_vis:
+            item.jev_visible = idx <= JEV_POOL_CAP
+        slot_items.append(item)
 
     result = PickSlotsResponse(
         generated_at=now,
