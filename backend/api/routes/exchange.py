@@ -41,7 +41,9 @@ from backend.trading.executor import (
     DEFAULT_ORDER_SOURCE,
     JEV_MAX_POSITIONS,
     LIVE_LOCK,
+    LIVE_MAX_LEVERAGE,
     LIVE_MAX_NOTIONAL_CEILING,
+    LIVE_MIN_LEVERAGE,
     LOCK,
     SETTINGS,
     SETTINGS_ENV,
@@ -764,6 +766,9 @@ class LiveAutoSettings(BaseModel):
     allow_long: Annotated[bool, Field(strict=True)] = False
     allow_short: Annotated[bool, Field(strict=True)] = False
     order_source: Literal["rule_top2", "jev"] = DEFAULT_ORDER_SOURCE
+    auto_leverage: Annotated[
+        int, Field(strict=True, ge=LIVE_MIN_LEVERAGE, le=LIVE_MAX_LEVERAGE)
+    ] = LIVE_MIN_LEVERAGE
     confirm: str | None = None
 
 
@@ -898,11 +903,14 @@ async def live_auto_status(
     pct_val = _float_or_none(stored_map.get("pct"))
     cap_val = _float_or_none(stored_map.get("max_notional_usdt"))
     daily_val = _float_or_none(stored_map.get("daily_loss_pct"))
+    raw_lev = stored_map.get("auto_leverage")
+    auto_leverage = int(raw_lev) if raw_lev is not None else LIVE_MIN_LEVERAGE
     return {
         "armed": bool(stored_map.get("jev_enabled")),
         "allow_long": bool(stored_map.get("allow_long")),
         "allow_short": bool(stored_map.get("allow_short")),
         "order_source": order_source,
+        "auto_leverage": auto_leverage,
         "pct": pct_val if pct_val is not None else 0.05,
         "max_notional_usdt": cap_val if cap_val is not None else 100.0,
         "max_positions": max_positions,
@@ -951,15 +959,22 @@ async def save_live_auto_settings(
             prev_long = bool(existing_map.get("allow_long"))
             prev_short = bool(existing_map.get("allow_short"))
             prev_src = existing_map.get("order_source") or DEFAULT_ORDER_SOURCE
+            prev_lev = (
+                int(existing_map["auto_leverage"])
+                if existing_map.get("auto_leverage") is not None
+                else LIVE_MIN_LEVERAGE
+            )
             enabling_new_side = (settings.allow_long and not prev_long) or (
                 settings.allow_short and not prev_short
             )
             changing_source = settings.order_source != prev_src
+            changing_leverage = settings.auto_leverage != prev_lev
             if (
-                enabling_new_side or changing_source
+                enabling_new_side or changing_source or changing_leverage
             ) and settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
                 raise HTTPException(
-                    400, "运行中新增方向或切换来源需先停止或重新输入确认口令"
+                    400,
+                    "运行中新增方向、切换来源或修改杠杆需先停止或重新输入确认口令",
                 )
 
         # Run OKX key and daily-stop checks strictly outside any DB transaction.
@@ -1014,13 +1029,13 @@ async def save_live_auto_settings(
             """INSERT INTO trade_bot_settings AS s (
                    exchange, env, enabled, jev_enabled, pct, max_positions,
                    jev_max_positions, daily_loss_pct, order_source,
-                   allow_long, allow_short, max_notional_usdt,
+                   allow_long, allow_short, max_notional_usdt, auto_leverage,
                    consecutive_errors, armed_at, disarmed_at, disarm_reason
                )
                VALUES (
                    'okx', 'live', FALSE, $1, 0.05, 2,
                    2, 0.03, $4,
-                   $2, $3, $5,
+                   $2, $3, $5, $6,
                    0,
                    CASE WHEN $1 THEN now() ELSE NULL END,
                    NULL,
@@ -1031,6 +1046,7 @@ async def save_live_auto_settings(
                    allow_long = EXCLUDED.allow_long,
                    allow_short = EXCLUDED.allow_short,
                    order_source = EXCLUDED.order_source,
+                   auto_leverage = EXCLUDED.auto_leverage,
                    armed_at = CASE
                        WHEN EXCLUDED.jev_enabled AND NOT s.jev_enabled THEN now()
                        ELSE s.armed_at END,
@@ -1046,7 +1062,8 @@ async def save_live_auto_settings(
                        ELSE s.consecutive_errors END,
                    updated_at = now()
                RETURNING jev_enabled AS armed, allow_long, allow_short, order_source,
-                         pct, max_notional_usdt, jev_max_positions AS max_positions,
+                         auto_leverage, pct, max_notional_usdt,
+                         jev_max_positions AS max_positions,
                          daily_loss_pct, consecutive_errors, disarm_reason,
                          armed_at, disarmed_at""",
             settings.enabled,
@@ -1054,8 +1071,10 @@ async def save_live_auto_settings(
             settings.allow_short,
             settings.order_source,
             LIVE_MAX_NOTIONAL_CEILING,
+            settings.auto_leverage,
         )
     out = dict(row)
+    out["auto_leverage"] = int(out.get("auto_leverage") or LIVE_MIN_LEVERAGE)
     out["pct"] = _float_or_none(out.get("pct"))
     out["max_notional_usdt"] = _float_or_none(out.get("max_notional_usdt"))
     out["daily_loss_pct"] = _float_or_none(out.get("daily_loss_pct"))

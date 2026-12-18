@@ -580,11 +580,14 @@
   color: var(--dn-secondary);
 }
 
-/* 8 fixed live slots & Jev orders panel */
+/* Candidate pool & Jev orders panel */
 .dn-slots-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 2px;
   min-width: 0;
 }
 .dn-slot-row {
@@ -607,6 +610,13 @@
   border-color: rgba(255, 210, 63, .35);
   background: rgba(255, 210, 63, .05);
 }
+.dn-slot-row.is-beyond-jev {
+  opacity: .56;
+}
+.dn-slot-row.is-beyond-jev:hover,
+.dn-slot-row.is-beyond-jev[aria-pressed='true'] {
+  opacity: .88;
+}
 .dn-slot-empty {
   display: flex;
   align-items: center;
@@ -616,22 +626,37 @@
   color: var(--dn-muted);
   font: 400 11px/1.2 var(--dn-mono);
 }
-.dn-slots-note {
-  margin: 6px 0 0;
-  padding: 6px 8px;
-  border: 1px dashed var(--dn-inner);
-  border-radius: 3px;
-  color: var(--dn-muted);
-  font: 400 11px/1.4 var(--dn-sans);
-}
 .dn-slot-num {
   color: var(--dn-muted);
   font: 600 10.5px/1.2 var(--dn-mono);
-  min-width: 20px;
+  min-width: 22px;
 }
 .dn-jev-star {
   color: var(--dn-yellow);
   font: 600 10.5px/1.2 var(--dn-mono);
+  white-space: nowrap;
+}
+.dn-jev-unseen {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px dashed var(--dn-line);
+  border-radius: 3px;
+  color: var(--dn-muted);
+  font: 500 10px/1.2 var(--dn-mono);
+  white-space: nowrap;
+}
+.dn-pool-px {
+  color: var(--dn-secondary);
+  font-weight: 500;
+}
+.dn-pool-stop {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 77, 109, .32);
+  border-radius: 3px;
+  background: rgba(255, 77, 109, .06);
+  color: var(--dn-secondary);
+  font: 400 10px/1.3 var(--dn-mono);
   white-space: nowrap;
 }
 .dn-slot-badge {
@@ -710,21 +735,6 @@
   border-color: rgba(255, 77, 109, .4);
   color: var(--dn-down, #ff7a92);
   background: rgba(255, 77, 109, .09);
-}
-.dn-order-score {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  padding: 5px 7px;
-  border: 1px solid var(--dn-inner);
-  border-radius: 4px;
-  background: rgba(4, 6, 10, .55);
-  font: 400 10.5px/1.3 var(--dn-mono);
-  color: var(--dn-secondary);
-}
-.dn-order-score-break {
-  flex-basis: 100%;
-  color: var(--dn-cyan);
 }
 .dn-exit-pill {
   display: inline-block;

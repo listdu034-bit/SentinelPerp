@@ -79,6 +79,7 @@ def _live_settings_row(**overrides) -> dict:
         "allow_long": True,
         "allow_short": False,
         "max_notional_usdt": Decimal("100"),
+        "auto_leverage": 1,
         "consecutive_errors": 0,
         "armed_at": T0,
         "disarmed_at": None,
@@ -268,8 +269,8 @@ async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
         async def positions(self):
             return []
 
-        async def set_leverage(self, sym, pos_side=None):
-            lev_calls.append((sym, pos_side))
+        async def set_leverage(self, sym, pos_side=None, lever=1):
+            lev_calls.append((sym, pos_side, lever))
             return {}
 
         async def place_order(self, *args):
@@ -343,7 +344,7 @@ async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
     assert orders[0][5] is None
     assert orders[0][6] == Decimal("9.00")
     # set_leverage was called despite being in leverage_by_env cache!
-    assert lev_calls == [("AAA-USDT-SWAP", "long")]
+    assert lev_calls == [("AAA-USDT-SWAP", "long", 1)]
     # BIG at price 200 with 100u cap -> 0 contracts -> skipped min_size
     assert any(u.get("skip_reason") == "min_size" for u in updates)
 
@@ -584,7 +585,7 @@ async def test_live_consecutive_errors_disarm_breaks_loop_and_success_resets(
         async def positions(self):
             return []
 
-        async def set_leverage(self, sym, pos_side=None):
+        async def set_leverage(self, sym, pos_side=None, lever=1):
             return {}
 
         async def place_order(self, sym, *args):
@@ -855,7 +856,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
 
         async def fetchrow(self, sql, *args):
             if "INSERT INTO trade_bot_settings" in sql:
-                enabled, allow_l, allow_s, src, cap = args
+                enabled, allow_l, allow_s, src, cap, lev = args
                 prev = state["row"]["jev_enabled"]
                 state["row"].update(
                     jev_enabled=enabled,
@@ -863,6 +864,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
                     allow_short=allow_s,
                     order_source=src,
                     max_notional_usdt=cap,
+                    auto_leverage=lev,
                 )
                 if enabled and not prev:
                     state["row"]["armed_at"] = T0
@@ -876,6 +878,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
                     "allow_long": state["row"]["allow_long"],
                     "allow_short": state["row"]["allow_short"],
                     "order_source": state["row"]["order_source"],
+                    "auto_leverage": state["row"]["auto_leverage"],
                     "pct": state["row"]["pct"],
                     "max_notional_usdt": state["row"]["max_notional_usdt"],
                     "max_positions": 2,
@@ -975,6 +978,36 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
     assert body["key_configured"] is True
     assert body["jev_key_configured"] is False
     assert body["max_notional_usdt"] == 100.0
+    assert body["auto_leverage"] == 1
+
+    # Invalid auto_leverage values -> 422 (strict int 1..3)
+    for bad_lev in (0, 4, -1, 1.5, "2", True, False, None):
+        r_bad_lev = client.put(
+            "/api/exchanges/okx/bot/live-auto",
+            json={
+                "enabled": False,
+                "allow_long": True,
+                "allow_short": False,
+                "order_source": "rule_top2",
+                "auto_leverage": bad_lev,
+            },
+        )
+        assert r_bad_lev.status_code == 422
+
+    # Saving leverage while disarmed succeeds without confirm
+    r_save_lev = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": False,
+            "allow_long": False,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "auto_leverage": 2,
+        },
+    )
+    assert r_save_lev.status_code == 200
+    assert r_save_lev.json()["auto_leverage"] == 2
+    assert client.get("/api/exchanges/okx/bot/live-auto").json()["auto_leverage"] == 2
 
     # Arm with no side -> 400
     r_noside = client.put(
@@ -1017,7 +1050,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
     assert r_daily.status_code == 400
     state["today_pnl"] = Decimal("0")
 
-    # Valid arm succeeds and uses LIVE_LOCK (420229)
+    # Valid arm succeeds with auto_leverage=2 and uses LIVE_LOCK (420229)
     r_arm = client.put(
         "/api/exchanges/okx/bot/live-auto",
         json={
@@ -1025,12 +1058,43 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
             "allow_long": True,
             "allow_short": False,
             "order_source": "rule_top2",
+            "auto_leverage": 2,
             "confirm": "开启实盘自动交易",
         },
     )
     assert r_arm.status_code == 200
     assert r_arm.json()["armed"] is True
+    assert r_arm.json()["auto_leverage"] == 2
     assert 420229 in state["locks"]
+
+    # While armed, changing leverage without confirm -> 400
+    r_change_lev_no_conf = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "auto_leverage": 3,
+        },
+    )
+    assert r_change_lev_no_conf.status_code == 400
+    assert state["row"]["auto_leverage"] == 2
+
+    # While armed, changing leverage WITH confirm -> 200
+    r_change_lev_ok = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "auto_leverage": 3,
+            "confirm": "开启实盘自动交易",
+        },
+    )
+    assert r_change_lev_ok.status_code == 200
+    assert r_change_lev_ok.json()["auto_leverage"] == 3
 
     # While armed, enabling allow_short without confirm -> 400 (Advisor #5)
     r_add_short = client.put(
@@ -1040,6 +1104,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
             "allow_long": True,
             "allow_short": True,
             "order_source": "rule_top2",
+            "auto_leverage": 3,
         },
     )
     assert r_add_short.status_code == 400
@@ -1120,6 +1185,318 @@ async def test_live_auto_migration_roundtrip_and_check_constraint():
                 "UPDATE trade_bot_settings SET max_notional_usdt = 101 "
                 "WHERE exchange='okx' AND env='live'"
             )
+        await conn.execute(rb_sql)
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await conn.close()
+
+
+@pytest.mark.parametrize(
+    ("avail", "lever", "expected_size"),
+    [
+        (10000.0, 1, Decimal("10")),
+        (10000.0, 2, Decimal("20")),
+        (10000.0, 3, Decimal("30")),
+        (1000.0, 1, Decimal("5")),
+        (1000.0, 2, Decimal("10")),
+        (1000.0, 3, Decimal("15")),
+    ],
+)
+async def test_live_auto_sizing_and_set_leverage_1x_2x_3x(
+    tmp_path: Path, monkeypatch, avail, lever, expected_size
+):
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    trader.catalog = {
+        "AAA-USDT-SWAP": {
+            "instId": "AAA-USDT-SWAP",
+            "state": "live",
+            "ctVal": "1",
+            "lotSz": "1",
+            "minSz": "1",
+            "tickSz": "0.01",
+        }
+    }
+    trader.catalog_until = 9e18
+    updates: list[dict] = []
+    lev_calls: list[tuple] = []
+    orders: list[tuple] = []
+
+    async def fake_update(db, trade_id, **fields):
+        updates.append({"id": trade_id, **fields})
+
+    monkeypatch.setattr(executor, "_update", fake_update)
+
+    class FakeClient:
+        async def balance(self):
+            return {"total_eq": avail, "avail_usdt": avail, "upl": 0.0}
+
+        async def account_config(self):
+            return {"pos_mode": "long_short_mode"}
+
+        async def ticker(self, sym):
+            return {"last": "10"}
+
+        async def positions(self):
+            return []
+
+        async def set_leverage(self, sym, pos_side=None, lever=1):
+            lev_calls.append((sym, pos_side, lever))
+            return {}
+
+        async def place_order(self, *args):
+            orders.append(args)
+            return {"ordId": "live-lev"}
+
+        async def order(self, sym, cl_ord_id):
+            return None
+
+    class FakeDB:
+        async def execute(self, sql, *args):
+            return None
+
+    trader.leverage_by_env["live"].add(("AAA-USDT-SWAP", "long"))
+    ok = await trader._submit(
+        FakeDB(),
+        FakeClient(),
+        _live_settings_row(auto_leverage=lever),
+        301,
+        "AAA-USDT-SWAP",
+        "long",
+        "cl-lev",
+        T0,
+        sl_only=True,
+        env="live",
+    )
+    assert ok is True
+    assert lev_calls == [("AAA-USDT-SWAP", "long", lever)]
+    assert len(orders) == 1
+    assert orders[0][3] == expected_size
+    assert any(u.get("status") == "open" for u in updates)
+
+
+async def test_live_auto_insufficient_margin_skips_before_exchange_write(
+    tmp_path: Path, monkeypatch
+):
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    trader.catalog = {
+        "AAA-USDT-SWAP": {
+            "instId": "AAA-USDT-SWAP",
+            "state": "live",
+            "ctVal": "1",
+            "lotSz": "1",
+            "minSz": "1",
+            "tickSz": "0.01",
+        }
+    }
+    trader.catalog_until = 9e18
+    updates: list[dict] = []
+    lev_calls: list[tuple] = []
+    orders: list[tuple] = []
+
+    async def fake_update(db, trade_id, **fields):
+        updates.append({"id": trade_id, **fields})
+
+    monkeypatch.setattr(executor, "_update", fake_update)
+
+    class FakeClient:
+        async def balance(self):
+            return {"total_eq": 50.0, "avail_usdt": 50.0, "upl": 0.0}
+
+        async def account_config(self):
+            return {"pos_mode": "long_short_mode"}
+
+        async def ticker(self, sym):
+            return {"last": "10"}
+
+        async def positions(self):
+            return []
+
+        async def set_leverage(self, sym, pos_side=None, lever=1):
+            lev_calls.append((sym, pos_side, lever))
+            return {}
+
+        async def place_order(self, *args):
+            orders.append(args)
+            return {"ordId": "never"}
+
+    ok = await trader._submit(
+        SimpleNamespace(),
+        FakeClient(),
+        _live_settings_row(pct=Decimal("1.0"), auto_leverage=3),
+        302,
+        "AAA-USDT-SWAP",
+        "long",
+        "cl-insuf",
+        T0,
+        sl_only=True,
+        env="live",
+    )
+    assert ok is False
+    assert lev_calls == []
+    assert orders == []
+    assert any(u.get("skip_reason") == "insufficient_margin" for u in updates)
+
+
+@pytest.mark.parametrize("bad_lever", [0, 4, -1, 1.5, "2", True, False, None])
+async def test_live_auto_invalid_leverage_refused(
+    tmp_path: Path, monkeypatch, bad_lever
+):
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    trader.catalog = {
+        "AAA-USDT-SWAP": {
+            "instId": "AAA-USDT-SWAP",
+            "state": "live",
+            "ctVal": "1",
+            "lotSz": "1",
+            "minSz": "1",
+            "tickSz": "0.01",
+        }
+    }
+    trader.catalog_until = 9e18
+    updates: list[dict] = []
+    lev_calls: list[tuple] = []
+    orders: list[tuple] = []
+
+    async def fake_update(db, trade_id, **fields):
+        updates.append({"id": trade_id, **fields})
+
+    monkeypatch.setattr(executor, "_update", fake_update)
+
+    class FakeClient:
+        async def balance(self):
+            return {"total_eq": 10000.0, "avail_usdt": 10000.0, "upl": 0.0}
+
+        async def account_config(self):
+            return {"pos_mode": "long_short_mode"}
+
+        async def ticker(self, sym):
+            return {"last": "10"}
+
+        async def positions(self):
+            return []
+
+        async def set_leverage(self, sym, pos_side=None, lever=1):
+            lev_calls.append((sym, pos_side, lever))
+            return {}
+
+        async def place_order(self, *args):
+            orders.append(args)
+            return {"ordId": "never"}
+
+    ok = await trader._submit(
+        SimpleNamespace(),
+        FakeClient(),
+        _live_settings_row(auto_leverage=bad_lever),
+        303,
+        "AAA-USDT-SWAP",
+        "long",
+        "cl-badlev",
+        T0,
+        sl_only=True,
+        env="live",
+    )
+    assert ok is False
+    assert lev_calls == []
+    assert orders == []
+    assert any(u.get("skip_reason") == "invalid_leverage" for u in updates)
+
+
+async def test_okx_client_set_leverage_sends_requested_lever():
+    seen: list[dict] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content.decode()))
+        return httpx.Response(200, json={"code": "0", "data": [{"lever": "3"}]})
+
+    client = OkxAdapter(
+        "https://okx.invalid",
+        OkxKeys(**KEYS),
+        "live",
+        transport=httpx.MockTransport(respond),
+        allow_live_writes=True,
+    )
+    client._write_endpoints = WRITE_ENDPOINTS
+    await client.set_leverage("BTC-USDT-SWAP", "long")
+    await client.set_leverage("BTC-USDT-SWAP", "short", lever=3)
+    assert seen == [
+        {
+            "instId": "BTC-USDT-SWAP",
+            "lever": "1",
+            "mgnMode": "isolated",
+            "posSide": "long",
+        },
+        {
+            "instId": "BTC-USDT-SWAP",
+            "lever": "3",
+            "mgnMode": "isolated",
+            "posSide": "short",
+        },
+    ]
+    for bad in (0, -2, True, "2"):
+        with pytest.raises(ValueError, match="Invalid leverage"):
+            await client.set_leverage("BTC-USDT-SWAP", "long", lever=bad)
+
+
+def test_live_auto_leverage_migration_verbatim_in_init_db():
+    init_db = (SCRIPTS / "init_db.sql").read_text()
+    migration = (SCRIPTS / "migrate_live_auto_leverage.sql").read_text().strip()
+    rollback = (SCRIPTS / "rollback_live_auto_leverage.sql").read_text().strip()
+    assert migration in init_db
+    assert "auto_leverage INTEGER NOT NULL DEFAULT 1" in migration
+    assert "CHECK (auto_leverage BETWEEN 1 AND 3)" in migration
+    assert "DROP COLUMN IF EXISTS auto_leverage" in rollback
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_M2_DATABASE_URL"), reason="Requires M2 test database"
+)
+async def test_live_auto_leverage_migration_roundtrip_and_check_constraint():
+    conn = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"])
+    schema = "live_auto_lev_" + uuid4().hex
+    try:
+        await conn.execute(f"CREATE SCHEMA {schema}")
+        await conn.execute(f"SET search_path TO {schema}")
+        await conn.execute(
+            "CREATE TABLE trade_bot_settings (LIKE public.trade_bot_settings "
+            "INCLUDING DEFAULTS INCLUDING IDENTITY "
+            "INCLUDING CONSTRAINTS INCLUDING INDEXES)"
+        )
+        await conn.execute(
+            """INSERT INTO trade_bot_settings (
+                   exchange, env, enabled, jev_enabled, pct, max_positions,
+                   jev_max_positions, daily_loss_pct, order_source,
+                   allow_long, allow_short, max_notional_usdt, consecutive_errors
+               )
+               VALUES (
+                   'okx', 'live', FALSE, FALSE, 0.05, 2,
+                   2, 0.03, 'rule_top2',
+                   FALSE, FALSE, 100, 0
+               )"""
+        )
+        mig_sql = (SCRIPTS / "migrate_live_auto_leverage.sql").read_text()
+        rb_sql = (SCRIPTS / "rollback_live_auto_leverage.sql").read_text()
+        await conn.execute(rb_sql)
+        await conn.execute(mig_sql)
+        await conn.execute(mig_sql)
+        row = await conn.fetchrow(
+            "SELECT auto_leverage FROM trade_bot_settings "
+            "WHERE exchange='okx' AND env='live'"
+        )
+        assert row is not None
+        assert row["auto_leverage"] == 1
+        for valid in (1, 2, 3):
+            await conn.execute(
+                "UPDATE trade_bot_settings SET auto_leverage = $1 "
+                "WHERE exchange='okx' AND env='live'",
+                valid,
+            )
+        for bad in (0, 4):
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "UPDATE trade_bot_settings SET auto_leverage = $1 "
+                    "WHERE exchange='okx' AND env='live'",
+                    bad,
+                )
         await conn.execute(rb_sql)
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")

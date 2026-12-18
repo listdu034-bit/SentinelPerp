@@ -36,19 +36,25 @@ export const useJevBotStatus = () =>
     retry: false,
   });
 
-export function padToEightSlots(
-  slots: PickSlotItem[] | undefined,
-  maxSlots = 8,
-): (PickSlotItem | null)[] {
-  const byIndex = new Map<number, PickSlotItem>();
-  for (const item of slots ?? []) {
-    byIndex.set(item.slot_index, item);
-  }
-  const out: (PickSlotItem | null)[] = [];
-  for (let i = 1; i <= maxSlots; i += 1) {
-    out.push(byIndex.get(i) ?? null);
-  }
-  return out;
+export const DEFAULT_JEV_POOL_CAP = 12;
+
+export function isCandidateJevVisible(
+  slot: PickSlotItem,
+  index: number,
+  cap = DEFAULT_JEV_POOL_CAP,
+): boolean {
+  if (typeof slot.jev_visible === 'boolean') return slot.jev_visible;
+  return index < cap;
+}
+
+export function elapsedMinutesSince(
+  iso: string | null | undefined,
+  nowMs: number,
+): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return 0;
+  return Math.max(0, (nowMs - ms) / 60_000);
 }
 
 export function formatHeldMinutes(minutes: number): string {

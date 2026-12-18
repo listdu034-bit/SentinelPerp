@@ -68,7 +68,7 @@ bootstrap() {
     migrate_cycle_watch migrate_cycle_watch_kind
     migrate_pick_slots migrate_slot_x2 migrate_jev_v3
     migrate_fall_labels migrate_st_labels migrate_case_anchors migrate_live_auto
-    migrate_candidate_pool
+    migrate_live_auto_leverage migrate_candidate_pool
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
