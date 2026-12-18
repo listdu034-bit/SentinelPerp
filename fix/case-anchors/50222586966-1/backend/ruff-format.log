@@ -1,0 +1,17 @@
+unformatted: File would be reformatted
+    --> backend/library/case_anchors.py:767:55
+     |
+766  |     neighbours_json = [
+     -         {"anchor_id": a["id"], "dist": round(dist, 6)}
+     -         for dist, a in neighbours_ranked
+767  +         {"anchor_id": a["id"], "dist": round(dist, 6)} for dist, a in neighbours_ranked
+768  |     ]
+--------------------------------------------------------------------------------
+1109 |     cycle_meta = {
+     -         int(r["id"]): dict(r)
+     -         for r in await db.fetch(CYCLE_META_BY_IDS_SQL, cycle_ids)
+1110 +         int(r["id"]): dict(r) for r in await db.fetch(CYCLE_META_BY_IDS_SQL, cycle_ids)
+1111 |     }
+     |
+
+1 file would be reformatted, 370 files already formatted
