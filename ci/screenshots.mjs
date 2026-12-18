@@ -1423,7 +1423,7 @@ try {
         await demoBot.getByRole('radio', { name: 'Jev（默认）', exact: true }).waitFor();
         await demoBot.getByRole('radio', { name: '规则前 2', exact: true }).waitFor();
         await demoBot.getByLabel('每单比例', { exact: true }).waitFor();
-        await demoBot.getByText(/单笔 10%/).waitFor();
+        await demoBot.getByText('最多 2 仓 · 单笔 10% · 日停 3%', { exact: true }).waitFor();
         if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Account shows removed demo trade history');
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Account horizontal overflow');

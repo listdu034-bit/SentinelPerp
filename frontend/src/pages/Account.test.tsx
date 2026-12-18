@@ -164,7 +164,7 @@ it('renders demo bot card with order_source selector, banner, and X2/E1a exits n
   // Demo per-trade pct control reflects current 10% and saves directly without confirm
   const pctInput = within(botCard).getByLabelText('每单比例') as HTMLInputElement;
   expect(pctInput.value).toBe('10');
-  expect(within(botCard).getByText(/单笔 10%/)).toBeTruthy();
+  expect(within(botCard).getByText('最多 2 仓 · 单笔 10% · 日停 3%')).toBeTruthy();
   const incBtn = within(botCard).getByRole('button', { name: '增加模拟每单比例' }) as HTMLButtonElement;
   await waitFor(() => expect(incBtn.disabled).toBe(false));
   fireEvent.click(incBtn);
