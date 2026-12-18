@@ -76,6 +76,7 @@ from backend.trading.executor import DemoTrader
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
 PIPELINE_HOURS_BUDGET_SECONDS = 30
+FEATURE_SUMMARY_LOG_INTERVAL_SECONDS = 900.0
 # Whitelisted exact-minute queues. Each keeps its own cleanup cursor and backlog.
 EXACT_QUEUE_STATE = {
     "basis_feature_invalidations": ("basis_cleanup_cursor", "basis_backlog"),
@@ -84,6 +85,39 @@ EXACT_QUEUE_STATE = {
         "liquidation_backlog",
     ),
 }
+
+
+def _feature_tick_has_anomaly(
+    *,
+    scheduled: int,
+    completed_count: int,
+    exhausted: bool,
+    dirty_rows: dict[str, int],
+    liquidation_dirty_rows: int,
+    basis_backlog: dict,
+    liquidation_backlog: dict,
+    cvd_stats: dict,
+) -> bool:
+    if exhausted or completed_count < scheduled:
+        return True
+    if (
+        dirty_rows.get("recent", 0) > 0
+        or dirty_rows.get("history", 0) > 0
+        or liquidation_dirty_rows > 0
+    ):
+        return True
+    for backlog in (basis_backlog, liquidation_backlog):
+        if backlog.get("oldest_pending_since") is not None:
+            return True
+        for key in ("queue_size", "cleanup_deleted", "no_feature", "not_in_catalog"):
+            if (backlog.get(key) or 0) > 0:
+                return True
+    if cvd_stats.get("oldest_day") is not None:
+        return True
+    for key in ("markers", "rows", "remaining", "newest_day_remaining"):
+        if (cvd_stats.get(key) or 0) > 0:
+            return True
+    return False
 
 
 class M2Runtime:
@@ -120,6 +154,7 @@ class M2Runtime:
         self._cycle_watch_state = {}
         self._pick_slots_state = {}
         self._jev_breaker = CircuitBreaker()
+        self._feature_summary_logged_at = None
 
     async def instruments(self):
         async with self.catalog_lock:
@@ -610,44 +645,64 @@ class M2Runtime:
         except TimeoutError:
             exhausted = True
         finally:
-            log.info(
-                "feature_tick_summary duration_seconds=%.3f scheduled=%d "
-                "completed=%d budget_exhausted=%s startup_cursor=%s "
-                "dirty_recent_rows=%d dirty_history_rows=%d "
-                "basis_queue_size=%s basis_oldest_pending_since=%s "
-                "basis_cleanup_deleted=%s basis_cleanup_no_feature=%s "
-                "basis_cleanup_not_in_catalog=%s "
-                "liquidation_dirty_rows=%d liquidation_queue_size=%s "
-                "liquidation_oldest_pending_since=%s "
-                "liquidation_cleanup_deleted=%s liquidation_cleanup_no_feature=%s "
-                "liquidation_cleanup_not_in_catalog=%s cvd_markers=%d cvd_rows=%d "
-                "cvd_duration_seconds=%.3f cvd_remaining=%s "
-                "cvd_oldest_day=%s cvd_newest_day_remaining=%s",
-                monotonic() - began,
-                scheduled,
-                len(completed),
-                exhausted,
-                self.startup_cursor,
-                dirty_rows["recent"],
-                dirty_rows["history"],
-                getattr(self, "basis_backlog", {}).get("queue_size"),
-                getattr(self, "basis_backlog", {}).get("oldest_pending_since"),
-                getattr(self, "basis_backlog", {}).get("cleanup_deleted"),
-                getattr(self, "basis_backlog", {}).get("no_feature"),
-                getattr(self, "basis_backlog", {}).get("not_in_catalog"),
-                liquidation_dirty_rows,
-                getattr(self, "liquidation_backlog", {}).get("queue_size"),
-                getattr(self, "liquidation_backlog", {}).get("oldest_pending_since"),
-                getattr(self, "liquidation_backlog", {}).get("cleanup_deleted"),
-                getattr(self, "liquidation_backlog", {}).get("no_feature"),
-                getattr(self, "liquidation_backlog", {}).get("not_in_catalog"),
-                cvd_stats["markers"],
-                cvd_stats["rows"],
-                cvd_stats["seconds"],
-                cvd_stats["remaining"],
-                cvd_stats["oldest_day"],
-                cvd_stats["newest_day_remaining"],
+            now_mono = monotonic()
+            basis_backlog = getattr(self, "basis_backlog", {})
+            liquidation_backlog = getattr(self, "liquidation_backlog", {})
+            has_anomaly = _feature_tick_has_anomaly(
+                scheduled=scheduled,
+                completed_count=len(completed),
+                exhausted=exhausted,
+                dirty_rows=dirty_rows,
+                liquidation_dirty_rows=liquidation_dirty_rows,
+                basis_backlog=basis_backlog,
+                liquidation_backlog=liquidation_backlog,
+                cvd_stats=cvd_stats,
             )
+            last_logged = getattr(self, "_feature_summary_logged_at", None)
+            due = (
+                last_logged is None
+                or (now_mono - last_logged) >= FEATURE_SUMMARY_LOG_INTERVAL_SECONDS
+            )
+            if has_anomaly or due:
+                self._feature_summary_logged_at = now_mono
+                log.info(
+                    "feature_tick_summary duration_seconds=%.3f scheduled=%d "
+                    "completed=%d budget_exhausted=%s startup_cursor=%s "
+                    "dirty_recent_rows=%d dirty_history_rows=%d "
+                    "basis_queue_size=%s basis_oldest_pending_since=%s "
+                    "basis_cleanup_deleted=%s basis_cleanup_no_feature=%s "
+                    "basis_cleanup_not_in_catalog=%s "
+                    "liquidation_dirty_rows=%d liquidation_queue_size=%s "
+                    "liquidation_oldest_pending_since=%s "
+                    "liquidation_cleanup_deleted=%s liquidation_cleanup_no_feature=%s "
+                    "liquidation_cleanup_not_in_catalog=%s cvd_markers=%d cvd_rows=%d "
+                    "cvd_duration_seconds=%.3f cvd_remaining=%s "
+                    "cvd_oldest_day=%s cvd_newest_day_remaining=%s",
+                    now_mono - began,
+                    scheduled,
+                    len(completed),
+                    exhausted,
+                    self.startup_cursor,
+                    dirty_rows["recent"],
+                    dirty_rows["history"],
+                    basis_backlog.get("queue_size"),
+                    basis_backlog.get("oldest_pending_since"),
+                    basis_backlog.get("cleanup_deleted"),
+                    basis_backlog.get("no_feature"),
+                    basis_backlog.get("not_in_catalog"),
+                    liquidation_dirty_rows,
+                    liquidation_backlog.get("queue_size"),
+                    liquidation_backlog.get("oldest_pending_since"),
+                    liquidation_backlog.get("cleanup_deleted"),
+                    liquidation_backlog.get("no_feature"),
+                    liquidation_backlog.get("not_in_catalog"),
+                    cvd_stats["markers"],
+                    cvd_stats["rows"],
+                    cvd_stats["seconds"],
+                    cvd_stats["remaining"],
+                    cvd_stats["oldest_day"],
+                    cvd_stats["newest_day_remaining"],
+                )
 
     async def integrity_tick(self):
         async def check():
@@ -1102,14 +1157,15 @@ class M2Runtime:
                     stats["failed"],
                     stats["error"],
                 )
-            log.info(
-                "pipeline_hours_warm refreshed=%d skipped=%d failed=%d "
-                "duration_seconds=%.3f",
-                stats["refreshed"],
-                stats["skipped"],
-                stats["failed"],
-                monotonic() - began,
-            )
+            if stats["refreshed"] > 0 or stats["failed"] > 0:
+                log.info(
+                    "pipeline_hours_warm refreshed=%d skipped=%d failed=%d "
+                    "duration_seconds=%.3f",
+                    stats["refreshed"],
+                    stats["skipped"],
+                    stats["failed"],
+                    monotonic() - began,
+                )
 
     async def consensus_daily(self):
         if self.stopping:
@@ -1136,18 +1192,20 @@ class M2Runtime:
             # from a coroutine. A crashed pending row must not 409 the next boot.
             self.consensus_recovery = asyncio.create_task(self.consensus.recover())
         if self.settings.m2_scheduler_enabled:
-            # Movers runs at second 40, after the feature tick at second 10
-            # has rewritten finality. The other jobs stay at second 10.
-            for identifier, callback, minutes, second in [
+            # Movers runs at second 40 when enabled, after the feature tick at
+            # second 10 has rewritten finality.
+            periodic = [
                 ("features", self.feature_tick, 1, 10),
-                ("movers", self.mover_tick, 1, 40),
                 ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
                 ("top_warning", self.top_warning_tick, 1, 45),
                 ("top_watch", self.top_watch_tick, 1, 50),
                 ("cycle_watch", self.cycle_watch_tick, 1, 52),
                 ("pick_slots", self.pick_slots_tick, 1, 54),
                 ("integrity", self.integrity_tick, 15, 10),
-            ]:
+            ]
+            if self.settings.movers_enabled:
+                periodic.append(("movers", self.mover_tick, 1, 40))
+            for identifier, callback, minutes, second in periodic:
                 self.scheduler.add_job(
                     callback,
                     "cron",
@@ -1168,16 +1226,17 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
-            self.scheduler.add_job(
-                self.coin_picks_tick,
-                "cron",
-                minute="5,20,35,50",
-                second=20,
-                id="coin_picks",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=30,
-            )
+            if self.settings.coin_picks_enabled:
+                self.scheduler.add_job(
+                    self.coin_picks_tick,
+                    "cron",
+                    minute="5,20,35,50",
+                    second=20,
+                    id="coin_picks",
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
             if self.settings.opportunity_score_enabled:
                 self.scheduler.add_job(
                     self.opportunity_score_tick,

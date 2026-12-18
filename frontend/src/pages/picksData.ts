@@ -14,18 +14,23 @@ import type {
 } from '../types';
 
 export const PICK_TRACKS: readonly PickTrackInfo[] = [
-  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule', active: true },
+  {
+    rules_version: 'r1',
+    label: '正式规则 r1 · 已停用 · 2026-12-18',
+    kind: 'rule',
+    active: false,
+  },
   {
     rules_version: 's1-slow',
-    label: '假设 · 慢逼空(BICO型)',
+    label: '假设 · 慢逼空(BICO型) · 已停用 · 2026-12-18',
     kind: 'hypothesis',
-    active: true,
+    active: false,
   },
   {
     rules_version: 's3-retail-long',
-    label: '假设 · 负费率对照（非散户逼空）',
+    label: '假设 · 负费率对照（非散户逼空） · 已停用 · 2026-12-18',
     kind: 'hypothesis',
-    active: true,
+    active: false,
   },
   {
     rules_version: 'h2-squeeze',
@@ -50,6 +55,9 @@ export const PICK_TRACKS: readonly PickTrackInfo[] = [
 export const HYPOTHESIS_NOTE =
   '假设 · 只记录，不参与选币和下单（研究17/22，复查 ~2027-01-15）';
 
+export const STOPPED_RETIRED_NOTE =
+  '已停用 · 2026-12-18（已由统一 8 槽位 / 纸面做空 / 案例相似替代）；保留历史记录供查看';
+
 export const STOPPED_H1_NOTE =
   '单指标假设，12-16 停用；保留已有记录供对比';
 
@@ -60,7 +68,10 @@ export function stoppedTrackNote(track: PickTrack): string {
   if (track === 'h2-squeeze' || track === 'h3-bico') {
     return STOPPED_MERGED_NOTE;
   }
-  return STOPPED_H1_NOTE;
+  if (track === 'h1-funding') {
+    return STOPPED_H1_NOTE;
+  }
+  return STOPPED_RETIRED_NOTE;
 }
 
 export function parsePickTrack(raw: string | null | undefined): PickTrack {

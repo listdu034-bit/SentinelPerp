@@ -1131,10 +1131,10 @@ try {
         ]);
         await Promise.all([
           page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=s1-slow')),
-          picksPage.getByRole('radio', { name: '假设 · 慢逼空(BICO型)', exact: true }).click(),
+          picksPage.getByRole('radio', { name: '假设 · 慢逼空(BICO型) · 已停用 · 2026-12-18', exact: true }).click(),
         ]);
         await page.waitForURL(url => url.searchParams.get('track') === 's1-slow');
-        await picksPage.getByText('假设 · 只记录，不参与选币和下单（研究17/22，复查 ~2027-01-15）', { exact: true }).waitFor();
+        await picksPage.getByText('已停用 · 2026-12-18（已由统一 8 槽位 / 纸面做空 / 案例相似替代）；保留历史记录供查看', { exact: true }).waitFor();
         await picksPage.getByText('假设', { exact: true }).first().waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks s1-slow horizontal overflow');
@@ -1143,7 +1143,7 @@ try {
         manifest.push({ page: 'picks', width, scenario: 's1-slow', screenshot: picksS1Shot });
         await Promise.all([
           page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=s3-retail-long')),
-          picksPage.getByRole('radio', { name: '假设 · 负费率对照（非散户逼空）', exact: true }).click(),
+          picksPage.getByRole('radio', { name: '假设 · 负费率对照（非散户逼空） · 已停用 · 2026-12-18', exact: true }).click(),
         ]);
         await page.waitForURL(url => url.searchParams.get('track') === 's3-retail-long');
         await picksPage.getByText('负费率对照', { exact: true }).waitFor();

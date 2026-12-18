@@ -25,7 +25,7 @@ from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import active_symbols
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
-from backend.utils.logger import configure_logging
+from backend.utils.logger import StatusLogThrottle, configure_logging
 
 log = structlog.get_logger(__name__)
 POLL_SECONDS = 5
@@ -128,6 +128,7 @@ BookSymbols = PublishedSymbols
 
 
 async def heartbeat(redis, sampler, publisher, diagnostics, owner, symbols):
+    status_log = StatusLogThrottle()
     while True:
         diagnostics.snapshot_interval()
         status = {
@@ -148,7 +149,8 @@ async def heartbeat(redis, sampler, publisher, diagnostics, owner, symbols):
                 )
         except Exception:
             log.warning("books_status_cache_failed", exc_info=True)
-        log.info("books_status", **status)
+        if status_log.should_log(status):
+            log.info("books_status", **status)
         await asyncio.sleep(POLL_SECONDS)
 
 

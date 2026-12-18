@@ -265,8 +265,12 @@ async def test_search_filters_model_representation_container_and_threshold():
 
 @pytest.mark.parametrize("legacy", [False, True])
 @pytest.mark.parametrize("opp_score", [False, True])
-async def test_scheduler_job_registration_and_shutdown(legacy, opp_score):
-    assert Settings(_env_file=None).opportunity_score_enabled is False
+@pytest.mark.parametrize("retired_jobs", [False, True])
+async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retired_jobs):
+    defaults = Settings(_env_file=None)
+    assert defaults.opportunity_score_enabled is False
+    assert defaults.movers_enabled is False
+    assert defaults.coin_picks_enabled is False
     runtime = M2Runtime(
         Pool(Connection()),
         None,
@@ -274,13 +278,14 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score):
             _env_file=None,
             legacy_library_enabled=legacy,
             opportunity_score_enabled=opp_score,
+            movers_enabled=retired_jobs,
+            coin_picks_enabled=retired_jobs,
         ),
     )
     runtime.start()
     jobs = {job.id: job for job in runtime.scheduler.get_jobs()}
     expected = {
         "features",
-        "movers",
         "integrity",
         "pipeline_hours",
         "hourly",
@@ -288,12 +293,13 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score):
         "top_watch",
         "cycle_watch",
         "pick_slots",
-        "coin_picks",
         "phase_hourly",
         "cycle_library",
         "case_anchors",
         "cycle_analysis",
     }
+    if retired_jobs:
+        expected.update({"movers", "coin_picks"})
     if opp_score:
         expected.add("opportunity_score")
     if legacy:
@@ -313,10 +319,19 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score):
     assert "second='10'" in str(jobs["features"].trigger)
     assert jobs["integrity"].max_instances == 1
     assert "*/15" in str(jobs["integrity"].trigger)
-    movers = jobs["movers"]
-    assert movers.max_instances == 1 and movers.coalesce
-    assert movers.misfire_grace_time == 30
-    assert "*/1" in str(movers.trigger) and "second='40'" in str(movers.trigger)
+    if retired_jobs:
+        movers = jobs["movers"]
+        assert movers.max_instances == 1 and movers.coalesce
+        assert movers.misfire_grace_time == 30
+        assert "*/1" in str(movers.trigger) and "second='40'" in str(movers.trigger)
+        cp = jobs["coin_picks"]
+        assert cp.max_instances == 1 and cp.coalesce
+        assert cp.misfire_grace_time == 30
+        assert "minute='5,20,35,50'" in str(cp.trigger)
+        assert "second='20'" in str(cp.trigger)
+    else:
+        assert "movers" not in jobs
+        assert "coin_picks" not in jobs
     watch = jobs["top_watch"]
     assert watch.max_instances == 1 and watch.coalesce
     assert "second='50'" in str(watch.trigger)

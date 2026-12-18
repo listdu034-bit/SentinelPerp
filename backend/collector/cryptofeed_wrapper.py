@@ -44,6 +44,7 @@ from backend.storage.models import (
 )
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
+from backend.utils.logger import StatusLogThrottle
 
 log = structlog.get_logger(__name__)
 SWITCH_WARNING_SECONDS = 30
@@ -1459,6 +1460,7 @@ class CryptofeedWrapper:
                 log.exception("feed_rebuild_failed")
 
     async def monitor(self) -> None:
+        status_log = StatusLogThrottle()
         while True:
             await self.maintain_feed()
             self.diagnostics.snapshot_interval()
@@ -1475,7 +1477,8 @@ class CryptofeedWrapper:
             status = self.connection_status()
             if self.trade_dedup is None:
                 status["dedup"] = self.dedup.statistics()
-            log.info("collector_status", **status)
+            if status_log.should_log(status):
+                log.info("collector_status", **status)
             await asyncio.sleep(self.settings.feed_reconnect_seconds)
 
     @staticmethod

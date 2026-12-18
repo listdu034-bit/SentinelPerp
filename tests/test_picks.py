@@ -752,9 +752,9 @@ def test_picks_http_routes_auth_422_cache_and_contract(monkeypatch):
             "h1-funding",
         ]
         assert [t["active"] for t in body["tracks"]] == [
-            True,
-            True,
-            True,
+            False,
+            False,
+            False,
             False,
             False,
             False,

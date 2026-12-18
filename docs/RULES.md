@@ -47,10 +47,19 @@
 
 | 规则名 | 模块 | 停用说明 | 状态 | 决策文档 |
 | --- | --- | --- | --- | --- |
-| 选币做多日志 `r1` (long) / `up-v1` | `backend/opportunities/picks.py`、`backend/features/runtime.py` | 上涨模型于 2026-12-17 停用：`OPPORTUNITY_SCORE_ENABLED` 默认 `false`（不调度 `opportunity_score`），`r1` 停止生成做多新行且不再发布 `opportunities:r1_long_eligible:v1`；保留表/存量历史并继续回填至 48h，环境变量设 `true` 重启 API 可回滚调度 | stopped | decisions/16, 28, 36 |
+| 选币定时任务 `coin_picks`（`r1` / `s1-slow` / `s3-retail-long`） | `backend/opportunities/picks.py`、`backend/features/runtime.py` | 2026-12-18 停用（由统一 8 槽位 / 纸面做空 / 案例相似替代）：`COIN_PICKS_ENABLED` 默认 `false`（不调度 `coin_picks`）；`/picks` 全部历史轨道标 `已停用 · 2026-12-18` 只读保留，环境变量设 `true` 重启 API 可恢复调度 | stopped | decisions/16, 28, 36, 41 |
+| 异动定时任务 `movers` | `backend/movers/live.py`、`backend/features/runtime.py` | 2026-12-18 停用（原 `/movers` 页面已下线，无实时页面或槽位消费 `mover_events`）：`MOVERS_ENABLED` 默认 `false`（不调度 `movers`），环境变量设 `true` 重启 API 可恢复调度 | stopped | decisions/31, 41 |
+| 选币做多日志 `r1` (long) / `up-v1` | `backend/opportunities/picks.py`、`backend/features/runtime.py` | 上涨模型于 2026-12-17 停用：`OPPORTUNITY_SCORE_ENABLED` 默认 `false`（不调度 `opportunity_score`），`r1` 停止生成做多新行且不再发布 `opportunities:r1_long_eligible:v1`；保留表/存量历史，环境变量设 `true` 重启 API 可回滚调度 | stopped | decisions/16, 28, 36 |
 | 假设轨道 `h1-funding` | `backend/opportunities/picks.py` | 原单指标负资金费规则，2026-12-16 停用 | stopped | decisions/18, 20 |
 | 假设轨道 `h2-squeeze` | `backend/opportunities/picks.py` | 原混杂 S1/S3 的 pump 逼空轨道，2026-12-16 停用并入 `s1-slow` / `s3-retail-long` | stopped | decisions/18, 22 |
 | 假设轨道 `h3-bico` | `backend/opportunities/picks.py` | 原 BICO 子集（缺 OI 与爆仓项），2026-12-16 停用并入 `s1-slow` | stopped | decisions/18, 22 |
+
+## 五、日志降噪策略（决策 41）
+
+- **APScheduler**：`apscheduler`、`apscheduler.scheduler`、`apscheduler.executors.default` 设为 `WARNING`（仅保留异常与漏跑告警）。
+- **Uvicorn 访问日志**：`uvicorn.access` 挂载 `PollingAccessLogFilter`，丢弃 2xx/304 的轮询 `GET`（`/api/desk`、`/api/desk/live/*`、`/api/desk/chart/*`、`/api/picks/*`、`/api/exchanges/*/bot/jev`、`/api/v1/market`、`/api/status*`、`/api/v1/status*`、`/health`），保留所有 `>= 400`、非 `GET` 写操作、其它路径及 `SlowRequestMiddleware` 慢请求告警。
+- **后台周期任务**：`pipeline_hours_warm` 仅在 `refreshed > 0` 或 `failed > 0` 时写 INFO；`feature_tick_summary` 正常情况下每 15 分钟写一次 INFO，出现任意异常（超时、未完成、脏队列或积压非零、`oldest_pending` 非空）立即输出。
+- **采集进程状态日志**：`collector` / `books` / `trades` 保持每 5 秒写入 Redis 心跳不变，状态字典 INFO 日志经 `StatusLogThrottle` 限频为每 60 秒一次或关键状态/错误/重连字段变化时立即输出（随下次采集进程重启生效）。
 
 ## 规则交叠与优先级说明（S1–S4 × T1–T4）
 
