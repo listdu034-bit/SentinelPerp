@@ -11,9 +11,11 @@ held longs and act as hard LONG ENTRY bans. Every slot carries a source tag
 until n >= 30 matured outcomes exist per direction. Empty slots remain empty.
 """
 
+import asyncio
 import json
 import logging
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -74,6 +76,7 @@ SHORT_USED_LOOKBACK = timedelta(days=30)
 SAMPLE_BADGE_MIN_N = 30
 SAMPLE_BADGE_TEXT = "观察中 · 样本不足"
 MAX_FILL_PER_TICK = 5
+CASE_SCORE_TIMEOUT_SECONDS = 3.0
 
 HOUR = timedelta(hours=1)
 X2_SL_PCT = 0.10
@@ -1711,6 +1714,17 @@ async def fill_slot_outcomes(db, now: datetime, limit: int = MAX_FILL_PER_TICK) 
     return updated
 
 
+@asynccontextmanager
+async def _savepoint(db):
+    """Open a nested DB transaction (SAVEPOINT) when the connection supports it."""
+    tx_fn = getattr(db, "transaction", None)
+    if callable(tx_fn):
+        async with tx_fn():
+            yield
+    else:
+        yield
+
+
 async def run_slots_db_tick(
     db,
     now: datetime,
@@ -1815,12 +1829,29 @@ async def run_slots_db_tick(
         and row.get("event_id") is not None
         and row.get("cycle_id") is not None
     ]
-    t4_case_scores, long_case_scores = await score_slot_candidates(
-        db,
-        short_t4_events=t4_score_inputs,
-        long_candidates=long_score_inputs,
-        now=now,
+    case_neg_cache: dict[tuple[str, str], datetime] = mem.setdefault(
+        "case_negative_cache", {}
     )
+    t4_case_scores: dict[str, dict] = {}
+    long_case_scores: dict[str, dict] = {}
+    if t4_score_inputs or long_score_inputs:
+        working_neg = dict(case_neg_cache)
+        try:
+            async with _savepoint(db):
+                async with asyncio.timeout(CASE_SCORE_TIMEOUT_SECONDS):
+                    t4_case_scores, long_case_scores = await score_slot_candidates(
+                        db,
+                        short_t4_events=t4_score_inputs,
+                        long_candidates=long_score_inputs,
+                        now=now,
+                        negative_cache=working_neg,
+                    )
+        except Exception:
+            log.exception("case scoring failed")
+            t4_case_scores, long_case_scores = {}, {}
+        else:
+            case_neg_cache.clear()
+            case_neg_cache.update(working_neg)
 
     ineligible_details: dict[str, str] = {}
     ranked_long, _banned_long = build_candidates(

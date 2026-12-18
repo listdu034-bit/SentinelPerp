@@ -1016,49 +1016,80 @@ async def score_slot_candidates(
     short_t4_events: Sequence[Mapping[str, Any]],
     long_candidates: Sequence[Mapping[str, Any]],
     now: datetime,
+    negative_cache: dict[tuple[str, str], datetime] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Score new T4 short candidates and long candidates once each -> case_signals.
 
     Returns (t4_scores_by_ref, long_scores_by_ref), where each value is a dict
     containing {fire, win_share, mean_net, mean_excess, pool_cycles, k}.
+    When ``negative_cache`` is provided, unscorable candidates (pool < 30, < 15
+    neighbours, missing bars/features) are cached by ``(query_kind, ref)`` until
+    ``floor_hour(now) + 1h`` so they are not re-queried every minute.
     """
-    t4_refs = [
-        str(ev["event_id"])
+    next_hour = floor_hour(now) + HOUR
+    if negative_cache is not None:
+        for key in [k for k, exp in negative_cache.items() if exp <= now]:
+            del negative_cache[key]
+
+    def _is_neg_cached(kind: str, ref: str) -> bool:
+        if negative_cache is None:
+            return False
+        exp = negative_cache.get((kind, ref))
+        return exp is not None and exp > now
+
+    def _mark_neg(kind: str, ref: str) -> None:
+        if negative_cache is not None:
+            negative_cache[(kind, ref)] = next_hour
+
+    active_t4 = [
+        ev
         for ev in short_t4_events
         if ev.get("event_id") is not None
+        and not _is_neg_cached("t4_candidate", str(ev["event_id"]))
     ]
-    long_refs = [
-        f"{cand['cycle_id']}:{cand['rule']}"
-        for cand in long_candidates
-        if cand.get("cycle_id") is not None and cand.get("rule")
+    active_long = [
+        c
+        for c in long_candidates
+        if c.get("cycle_id") is not None
+        and c.get("rule")
+        and not _is_neg_cached("long_candidate", f"{c['cycle_id']}:{c['rule']}")
     ]
+    if not active_t4 and not active_long:
+        return {}, {}
+
+    t4_refs = sorted({str(ev["event_id"]) for ev in active_t4})
+    long_refs = sorted({f"{c['cycle_id']}:{c['rule']}" for c in active_long})
 
     t4_map: dict[str, dict[str, Any]] = {}
     long_map: dict[str, dict[str, Any]] = {}
 
     if t4_refs:
         for row in await db.fetch(
-            EXISTING_SIGNALS_BY_REFS_SQL, "t4_candidate", sorted(set(t4_refs))
+            EXISTING_SIGNALS_BY_REFS_SQL, "t4_candidate", t4_refs
         ):
             t4_map[str(row["ref"])] = dict(row)
     if long_refs:
         for row in await db.fetch(
-            EXISTING_SIGNALS_BY_REFS_SQL, "long_candidate", sorted(set(long_refs))
+            EXISTING_SIGNALS_BY_REFS_SQL, "long_candidate", long_refs
         ):
             long_map[str(row["ref"])] = dict(row)
 
-    missing_t4 = [
-        ev
-        for ev in short_t4_events
-        if ev.get("event_id") is not None and str(ev["event_id"]) not in t4_map
-    ]
-    missing_long = [
-        c
-        for c in long_candidates
-        if c.get("cycle_id") is not None
-        and c.get("rule")
-        and f"{c['cycle_id']}:{c['rule']}" not in long_map
-    ]
+    seen_t4: set[str] = set()
+    missing_t4: list[Mapping[str, Any]] = []
+    for ev in active_t4:
+        ref = str(ev["event_id"])
+        if ref not in t4_map and ref not in seen_t4:
+            seen_t4.add(ref)
+            missing_t4.append(ev)
+
+    seen_long: set[str] = set()
+    missing_long: list[Mapping[str, Any]] = []
+    for cand in active_long:
+        ref = f"{cand['cycle_id']}:{cand['rule']}"
+        if ref not in long_map and ref not in seen_long:
+            seen_long.add(ref)
+            missing_long.append(cand)
+
     if not missing_t4 and not missing_long:
         return t4_map, long_map
 
@@ -1070,6 +1101,10 @@ async def score_slot_candidates(
         }
     )
     if not cycle_ids:
+        for ev in missing_t4:
+            _mark_neg("t4_candidate", str(ev["event_id"]))
+        for cand in missing_long:
+            _mark_neg("long_candidate", f"{cand['cycle_id']}:{cand['rule']}")
         return t4_map, long_map
 
     cycle_meta = {
@@ -1086,8 +1121,10 @@ async def score_slot_candidates(
         return pools[side]
 
     for ev in missing_t4:
+        ref = str(ev["event_id"])
         cid_raw = ev.get("cycle_id")
         if cid_raw is None or int(cid_raw) not in cycle_meta:
+            _mark_neg("t4_candidate", ref)
             continue
         meta = cycle_meta[int(cid_raw)]
         first_at = ev.get("first_at")
@@ -1096,6 +1133,7 @@ async def score_slot_candidates(
             q_cap = min(latest_cap, floor_hour(first_at) - HOUR)
         q_hour = await db.fetchval(LATEST_PUBLISHED_HOUR_SQL, q_cap)
         if q_hour is None or q_hour < meta["start_at"]:
+            _mark_neg("t4_candidate", ref)
             continue
         bars = [
             dict(r)
@@ -1124,6 +1162,7 @@ async def score_slot_candidates(
             side="short",
         )
         if feats is None:
+            _mark_neg("t4_candidate", ref)
             continue
         score = score_query(
             side="short",
@@ -1135,8 +1174,8 @@ async def score_slot_candidates(
             query_time=now,
         )
         if score is None:
+            _mark_neg("t4_candidate", ref)
             continue
-        ref = str(ev["event_id"])
         await db.execute(
             INSERT_CASE_SIGNAL_SQL,
             now,
@@ -1166,11 +1205,15 @@ async def score_slot_candidates(
 
     for cand in missing_long:
         cid_raw = cand.get("cycle_id")
+        ref = f"{int(cid_raw)}:{cand['rule']}" if cid_raw is not None else ""
         if cid_raw is None or int(cid_raw) not in cycle_meta:
+            if ref:
+                _mark_neg("long_candidate", ref)
             continue
         meta = cycle_meta[int(cid_raw)]
         q_hour = await db.fetchval(LATEST_PUBLISHED_HOUR_SQL, latest_cap)
         if q_hour is None or q_hour < meta["start_at"]:
+            _mark_neg("long_candidate", ref)
             continue
         bars = [
             dict(r)
@@ -1190,6 +1233,7 @@ async def score_slot_candidates(
             side="long",
         )
         if feats is None:
+            _mark_neg("long_candidate", ref)
             continue
         score = score_query(
             side="long",
@@ -1201,8 +1245,8 @@ async def score_slot_candidates(
             query_time=now,
         )
         if score is None:
+            _mark_neg("long_candidate", ref)
             continue
-        ref = f"{int(cid_raw)}:{cand['rule']}"
         await db.execute(
             INSERT_CASE_SIGNAL_SQL,
             now,

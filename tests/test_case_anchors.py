@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import os
@@ -1019,3 +1020,252 @@ async def test_case_anchors_migration_roundtrip_pg():
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_slot_tick_isolates_case_scoring_error_and_timeout(monkeypatch, caplog):
+    now = T0 + timedelta(minutes=15)
+
+    class SavepointTx:
+        def __init__(self, parent) -> None:
+            self.parent = parent
+
+        async def __aenter__(self):
+            self.parent.savepoints_entered += 1
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            if exc_type is not None:
+                self.parent.savepoints_rolled_back += 1
+            return False
+
+    class FakeSlotDB:
+        def __init__(self) -> None:
+            self.savepoints_entered = 0
+            self.savepoints_rolled_back = 0
+            self.inserted_slots: list[tuple] = []
+
+        def transaction(self):
+            return SavepointTx(self)
+
+        async def execute(self, sql, *args):
+            return "OK"
+
+        async def fetchval(self, sql, *args):
+            if "INSERT INTO pick_slot_events" in sql:
+                self.inserted_slots.append(args)
+                return len(self.inserted_slots)
+            return 0
+
+        async def fetch(self, sql, *args):
+            if "FROM cycle_type_events" in sql and "s1_slow" in sql:
+                return [
+                    {
+                        "symbol": "LONG1-USDT-SWAP",
+                        "cycle_id": 10,
+                        "kind": "rise",
+                        "type": "s1_slow",
+                        "first_at": now - timedelta(hours=1),
+                        "price_at": 1.0,
+                        "ref_high": 1.05,
+                        "metrics": json.dumps(
+                            {"oi_chg_pct": 80.0, "pump_funding_bps": -20.0}
+                        ),
+                        "start_price": 0.8,
+                    }
+                ]
+            if "FROM cycle_type_events" in sql and "t4_long_crowd" in sql:
+                return [
+                    {
+                        "event_id": 201,
+                        "symbol": "SHRT1-USDT-SWAP",
+                        "cycle_id": 20,
+                        "kind": "top",
+                        "type": "t4_long_crowd",
+                        "first_at": now - timedelta(minutes=10),
+                        "ref_high": 1.0,
+                        "ref_high_at": now - timedelta(hours=2),
+                        "start_price": 0.6,
+                        "metrics": "{}",
+                        "short_exit_reason": None,
+                    }
+                ]
+            if "FROM market_features_1m" in sql:
+                return [
+                    {
+                        "symbol": "LONG1-USDT-SWAP",
+                        "time": now - timedelta(seconds=30),
+                        "price": 1.02,
+                        "ls": 0.85,
+                        "tp": 1.1,
+                        "funding": -0.001,
+                        "oi": 5e6,
+                    },
+                    {
+                        "symbol": "SHRT1-USDT-SWAP",
+                        "time": now - timedelta(seconds=30),
+                        "price": 0.92,
+                        "ls": 1.35,
+                        "tp": 0.9,
+                        "funding": 0.0002,
+                        "oi": 5e6,
+                    },
+                ]
+            if "FROM feature_hourly" in sql:
+                return [
+                    {"symbol": "LONG1-USDT-SWAP", "vol_24h": 5e6},
+                    {"symbol": "SHRT1-USDT-SWAP", "vol_24h": 5e6},
+                ]
+            return []
+
+    # Case 1: scoring raises -> savepoint rolls back, tick still writes feature slots.
+    async def boom(*args, **kwargs):
+        raise RuntimeError("case scoring exploded")
+
+    monkeypatch.setattr(slots, "score_slot_candidates", boom)
+    db_err = FakeSlotDB()
+    state_err: dict = {
+        "pending_streaks": {
+            ("LONG1-USDT-SWAP", "long"): 1,
+            ("SHRT1-USDT-SWAP", "short"): 1,
+        }
+    }
+    with caplog.at_level("ERROR", logger=slots.log.name):
+        res_err = await slots.run_slots_db_tick(db_err, now, state=state_err)
+
+    assert db_err.savepoints_entered == 1
+    assert db_err.savepoints_rolled_back == 1
+    assert res_err["entered"] == 2
+    assert len(db_err.inserted_slots) == 2
+    items_err = [slots.slot_to_item(s, sample_n=0) for s in res_err["slots"]]
+    assert all(it.source == "feature" for it in items_err)
+    assert all(it.case_disagree is False and it.case_hint is None for it in items_err)
+    assert state_err["case_negative_cache"] == {}
+    assert any("case scoring failed" in rec.message for rec in caplog.records)
+
+    # Case 2: scoring times out -> savepoint rolls back, tick still writes slots.
+    caplog.clear()
+
+    async def hang(*args, **kwargs):
+        await asyncio.sleep(5.0)
+        return {}, {}
+
+    monkeypatch.setattr(slots, "CASE_SCORE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(slots, "score_slot_candidates", hang)
+    db_to = FakeSlotDB()
+    state_to: dict = {
+        "pending_streaks": {
+            ("LONG1-USDT-SWAP", "long"): 1,
+            ("SHRT1-USDT-SWAP", "short"): 1,
+        }
+    }
+    with caplog.at_level("ERROR", logger=slots.log.name):
+        res_to = await slots.run_slots_db_tick(db_to, now, state=state_to)
+
+    assert db_to.savepoints_entered == 1
+    assert db_to.savepoints_rolled_back == 1
+    assert res_to["entered"] == 2
+    assert len(db_to.inserted_slots) == 2
+    items_to = [slots.slot_to_item(s, sample_n=0) for s in res_to["slots"]]
+    assert all(it.source == "feature" for it in items_to)
+    assert all(it.case_disagree is False and it.case_hint is None for it in items_to)
+    assert state_to["case_negative_cache"] == {}
+    assert any("case scoring failed" in rec.message for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_negative_cache_skips_requery_within_same_hour_and_expires_next_hour():
+    t_tick1 = datetime(2026, 12, 10, 10, 5, tzinfo=timezone.utc)
+    t_tick2 = datetime(2026, 12, 10, 10, 6, tzinfo=timezone.utc)
+    t_next_hour = datetime(2026, 12, 10, 11, 0, tzinfo=timezone.utc)
+    start_at = datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)
+    bars = _make_cycle_bars(start_at, [1.0, 1.1, 1.2, 1.3, 1.4, 1.32])
+
+    class CountingDB:
+        def __init__(self) -> None:
+            self.fetch_sqls: list[str] = []
+            self.fetchval_sqls: list[str] = []
+
+        async def execute(self, sql, *args):
+            return "OK"
+
+        async def fetchval(self, sql, *args):
+            self.fetchval_sqls.append(sql)
+            if "max(hour)" in sql:
+                return start_at + 4 * HOUR
+            return None
+
+        async def fetch(self, sql, *args):
+            self.fetch_sqls.append(sql)
+            if "FROM library_cycles" in sql:
+                return [
+                    {
+                        "id": 77,
+                        "symbol": "NEG-USDT-SWAP",
+                        "start_at": start_at,
+                        "start_price": 1.0,
+                        "trigger_at": start_at + HOUR,
+                        "extreme_price": 1.4,
+                    }
+                ]
+            if "FROM feature_hourly" in sql:
+                return [b for b in bars if args[1] <= b["hour"] <= args[2]]
+            if "FROM case_anchors" in sql:
+                # Only 5 cycles (< 30) -> score_query returns None!
+                return [_make_pool_anchor(i, side=args[0]) for i in range(5)]
+            return []
+
+    t4_inputs = [
+        {
+            "event_id": 501,
+            "cycle_id": 77,
+            "first_at": t_tick1 - timedelta(minutes=2),
+            "ref_high": 1.4,
+        }
+    ]
+    long_inputs = [{"cycle_id": 77, "rule": "s1_slow"}]
+    neg_cache: dict[tuple[str, str], datetime] = {}
+
+    # Tick 1 (10:05): pool < 30 -> returns empty maps, populates negative cache -> 11:00
+    db1 = CountingDB()
+    t4_res1, long_res1 = await ca.score_slot_candidates(
+        db1,
+        short_t4_events=t4_inputs,
+        long_candidates=long_inputs,
+        now=t_tick1,
+        negative_cache=neg_cache,
+    )
+    assert t4_res1 == {} and long_res1 == {}
+    assert len(db1.fetch_sqls) > 0
+    assert neg_cache == {
+        ("t4_candidate", "501"): t_next_hour,
+        ("long_candidate", "77:s1_slow"): t_next_hour,
+    }
+
+    # Tick 2 (10:06, same hour): zero DB queries executed for cached-None candidates!
+    db2 = CountingDB()
+    t4_res2, long_res2 = await ca.score_slot_candidates(
+        db2,
+        short_t4_events=t4_inputs,
+        long_candidates=long_inputs,
+        now=t_tick2,
+        negative_cache=neg_cache,
+    )
+    assert t4_res2 == {} and long_res2 == {}
+    assert db2.fetch_sqls == []
+    assert db2.fetchval_sqls == []
+
+    # Tick 3 (11:00, next published hour): entries expire and are re-queried!
+    db3 = CountingDB()
+    await ca.score_slot_candidates(
+        db3,
+        short_t4_events=t4_inputs,
+        long_candidates=long_inputs,
+        now=t_next_hour,
+        negative_cache=neg_cache,
+    )
+    assert len(db3.fetch_sqls) > 0
+    assert neg_cache == {
+        ("t4_candidate", "501"): t_next_hour + HOUR,
+        ("long_candidate", "77:s1_slow"): t_next_hour + HOUR,
+    }
