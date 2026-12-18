@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture, slotJournalSummaryFixture } from '../frontend/e2e/fixtures/desk.mjs';
+import { caseSignalsSummaryFixture, deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture, slotJournalSummaryFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -857,6 +857,9 @@ try {
         if (path === '/api/picks/slot-journal') {
           return reply(slotJournalSummaryFixture);
         }
+        if (path === '/api/picks/case-signals') {
+          return reply(caseSignalsSummaryFixture);
+        }
         if (path === '/api/picks/history') {
           const days = Number(url.searchParams.get('days') || '14');
           const track = url.searchParams.get('track') || 'r1';
@@ -967,6 +970,8 @@ try {
         await slotsRegion.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
         await slotsRegion.getByText('EDEN', { exact: true }).waitFor();
         await slotsRegion.getByText('特征', { exact: true }).first().waitFor();
+        await slotsRegion.getByText('双确认', { exact: true }).waitFor();
+        await slotsRegion.getByText('案例支持', { exact: true }).waitFor();
         await slotsRegion.getByText('空槽', { exact: true }).first().waitFor();
         if (await slotsRegion.locator('.dn-slot-row, .dn-slot-empty').count() !== 8) {
           throw new Error('Desk unified slot board must render exactly 8 cells');
@@ -1079,6 +1084,8 @@ try {
         await liveSlotBoard.getByText('多 2 · 空 1 / 8', { exact: true }).waitFor();
         await liveSlotBoard.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
         await liveSlotBoard.getByText('特征', { exact: true }).first().waitFor();
+        await liveSlotBoard.getByText('双确认', { exact: true }).waitFor();
+        await liveSlotBoard.getByText('案例支持', { exact: true }).waitFor();
         if (await liveSlotBoard.locator('.pk-sb-cell').count() !== 8) {
           throw new Error('Picks unified slot board must render exactly 8 cells');
         }
@@ -1100,6 +1107,13 @@ try {
         await paperShort.getByText('T2 空头拥挤 (对照 · E1b)', { exact: true }).waitFor();
         await paperShort.getByText('样本不足', { exact: true }).first().waitFor();
         await paperShort.getByText(/复查 2027-01-25/).waitFor();
+        const caseSignals = picksPage.getByRole('region', { name: '案例相似（影子）', exact: true });
+        await caseSignals.getByText('做多 · X2 口径', { exact: true }).waitFor();
+        await caseSignals.getByText('做空 · E1a 口径', { exact: true }).waitFor();
+        await caseSignals.getByText('实盘前瞻 (1m_live)', { exact: true }).first().waitFor();
+        await caseSignals.getByText('历史回填 (hourly_backfill)', { exact: true }).first().waitFor();
+        await caseSignals.getByText('样本不足', { exact: true }).first().waitFor();
+        await caseSignals.getByText(/复查 2027-01-25/).waitFor();
         await paint(page);
         if (await page.getByRole('heading', { level: 1 }).count() !== 1) throw new Error('Duplicate picks heading');
         if (await picksPage.locator('[class^="ant-"], [class*=" ant-"]').count()) throw new Error('Ant Design markup on picks page');

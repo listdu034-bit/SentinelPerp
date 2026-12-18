@@ -789,3 +789,80 @@ it('enforces single-chip top-type precedence with rise type in tooltip and subtl
   expect(selected.querySelectorAll('.dn-s4-label')).toHaveLength(1);
   expect(selected.querySelectorAll('.dn-squeeze-chip, .dn-top-chip, .dn-fall-chip')).toHaveLength(0);
 });
+
+it('renders slot case chips (双确认, 案例分歧, 案例支持, 案例不支持) in Desk SlotsPanel', async () => {
+  const base = makeSlotsFixture();
+  const now = Date.now();
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...base,
+    slots: [
+      {
+        ...base.slots[0],
+        slot_index: 1,
+        symbol: 'MEME-USDT-SWAP',
+        direction: 'long',
+        source: 'feature',
+        case_hint: 'support',
+      },
+      {
+        ...base.slots[0],
+        slot_index: 2,
+        symbol: 'NES-USDT-SWAP',
+        direction: 'long',
+        source: 'feature',
+        case_hint: 'unsupport',
+      },
+      {
+        slot_index: 3,
+        symbol: 'EDEN-USDT-SWAP',
+        direction: 'short',
+        source: 'both',
+        case_disagree: false,
+        rule_tier: 1,
+        rule_sources: ['t4_long_crowd'],
+        rule_tags: ['T4 多头拥挤回落'],
+        strength: 0.06,
+        badge: '观察中 · 样本不足',
+        sample_n: 0,
+        entered_at: new Date(now - 20 * 60_000).toISOString(),
+        price_at_enter: 0.85,
+        current_price: 0.82,
+        ret_since_entry: 0.035,
+        ref_high: 0.9,
+        stop_price: 0.9,
+        jev_chosen: false,
+        jev_prob: null,
+        jev_tp_prob: null,
+      },
+      {
+        slot_index: 4,
+        symbol: 'APE-USDT-SWAP',
+        direction: 'short',
+        source: 'feature',
+        case_disagree: true,
+        rule_tier: 1,
+        rule_sources: ['t4_long_crowd'],
+        rule_tags: ['T4 多头拥挤回落'],
+        strength: 0.05,
+        badge: '观察中 · 样本不足',
+        sample_n: 0,
+        entered_at: new Date(now - 10 * 60_000).toISOString(),
+        price_at_enter: 1.2,
+        current_price: 1.18,
+        ret_since_entry: 0.017,
+        ref_high: 1.28,
+        stop_price: 1.28,
+        jev_chosen: false,
+        jev_prob: null,
+        jev_tp_prob: null,
+      },
+    ],
+  });
+
+  renderDesk();
+  const slots = await screen.findByRole('region', { name: '选币' });
+  expect(await within(slots).findByText('双确认')).toBeTruthy();
+  expect(within(slots).getByText('案例分歧')).toBeTruthy();
+  expect(within(slots).getByText('案例支持')).toBeTruthy();
+  expect(within(slots).getByText('案例不支持')).toBeTruthy();
+});

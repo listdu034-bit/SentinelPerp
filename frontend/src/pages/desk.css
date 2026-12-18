@@ -663,6 +663,29 @@
   background: rgba(255, 210, 63, .12);
   color: var(--dn-yellow);
 }
+.dn-slot-case-chip {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--dn-line);
+  border-radius: 3px;
+  font: 500 10px/1.3 var(--dn-mono);
+  white-space: nowrap;
+}
+.dn-slot-case-chip.is-case-disagree {
+  border-color: rgba(255, 176, 32, .5);
+  background: rgba(255, 176, 32, .12);
+  color: var(--dn-amber);
+}
+.dn-slot-case-chip.is-case-support {
+  border-color: rgba(0, 230, 118, .4);
+  background: rgba(0, 230, 118, .08);
+  color: var(--dn-green, #3df59b);
+}
+.dn-slot-case-chip.is-case-unsupport {
+  border-color: rgba(138, 162, 184, .35);
+  background: rgba(138, 162, 184, .08);
+  color: var(--dn-muted);
+}
 .dn-slot-row.is-long-slot {
   border-color: rgba(0, 230, 118, .25);
   border-left: 2px solid var(--dn-green, #00e676);

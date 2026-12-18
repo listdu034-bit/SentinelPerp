@@ -26,6 +26,8 @@ from backend.features.invalidation import (
 )
 from backend.features.quality_state import queue_snapshot
 from backend.library.analysis import CaseAnalysisService
+from backend.library.case_anchors import LOCK as CASE_ANCHORS_LOCK
+from backend.library.case_anchors import run_case_anchors_hourly
 from backend.library.consensus_service import ConsensusService
 from backend.library.cycle_analysis import run_pending as run_cycle_analysis
 from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
@@ -162,6 +164,7 @@ class M2Runtime:
                         "coin_picks": COIN_PICKS_LOCK,
                         "phase_hourly": PHASE_HOURLY_LOCK,
                         "cycle_library": CYCLE_LIBRARY_LOCK,
+                        "case_anchors": CASE_ANCHORS_LOCK,
                         "opportunity_score": OPPORTUNITY_SCORE_LOCK,
                     }[name]
                     if not await db.fetchval(
@@ -985,6 +988,20 @@ class M2Runtime:
         except Exception:
             log.exception("cycle_library failed")
 
+    async def case_anchors_tick(self):
+        async def write(db):
+            summary = await run_case_anchors_hourly(db, datetime.now(timezone.utc))
+            log.info(
+                "case_anchors created=%(created)d labeled=%(labeled)d "
+                "scored=%(scored)d",
+                summary,
+            )
+
+        try:
+            await self._job("case_anchors", write, with_connection=True)
+        except Exception:
+            log.exception("case_anchors failed")
+
     async def cycle_analysis_tick(self):
         if self.stopping:
             return
@@ -1187,6 +1204,16 @@ class M2Runtime:
                 "cron",
                 minute=16,
                 id="cycle_library",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
+            self.scheduler.add_job(
+                self.case_anchors_tick,
+                "cron",
+                minute=18,
+                second=0,
+                id="case_anchors",
                 max_instances=1,
                 coalesce=True,
                 misfire_grace_time=30,
