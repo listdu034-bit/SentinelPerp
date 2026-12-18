@@ -687,9 +687,9 @@ it('renders 做多槽位日志 card with X2 metrics, baseline label, sample badg
 it('renders unified 8-cell live slot board with long/short styling and source chips', async () => {
   renderPicks();
   const board = screen.getByRole('region', { name: '实时进场槽位' });
-  expect(await within(board).findByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4')).toBeTruthy();
+  expect(await within(board).findByText('S1 慢逼空')).toBeTruthy();
+  expect(within(board).getByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4')).toBeTruthy();
   expect(within(board).getByText('多 1 · 空 1 / 8')).toBeTruthy();
-  expect(within(board).getByText('S1 慢逼空')).toBeTruthy();
   expect(within(board).getByText('T4 多头拥挤回落')).toBeTruthy();
   expect(within(board).getByText('特征')).toBeTruthy();
   expect(within(board).getByText('双确认')).toBeTruthy();

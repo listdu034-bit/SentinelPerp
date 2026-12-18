@@ -1304,25 +1304,26 @@ def apply_unified_hysteresis(
     short_count = sum(1 for s in kept if s.direction == "short")
 
     ordered_cands = _order_unified_candidates(ranked_long, ranked_short, active_keys)
-    admissible: list[SlotCandidate] = []
-    slots_left = len(free_indices)
-    shorts_left = max(0, MAX_SHORT_IN_POOL - short_count)
+    # Accumulate 2-minute confirmation streaks across the top MAX_SLOTS unified
+    # candidates (respecting MAX_SHORT_IN_POOL) regardless of current free slots,
+    # so waiting candidates can fill immediately when a slot frees up.
+    top_candidates: list[SlotCandidate] = []
+    short_in_top = 0
     for cand in ordered_cands:
-        if slots_left <= 0:
+        if len(top_candidates) >= MAX_SLOTS:
             break
         if cand.direction == "short":
-            if shorts_left <= 0:
+            if short_in_top >= MAX_SHORT_IN_POOL:
                 continue
-            shorts_left -= 1
-        admissible.append(cand)
-        slots_left -= 1
+            short_in_top += 1
+        top_candidates.append(cand)
 
     next_streaks: dict[tuple[str, Direction], int] = {}
-    for cand in admissible:
+    for cand in top_candidates:
         next_streaks[cand.key] = pending_streaks.get(cand.key, 0) + 1
 
     entered: list[ActiveSlot] = []
-    for cand in admissible:
+    for cand in top_candidates:
         if not free_indices:
             break
         if cand.direction == "short" and short_count >= MAX_SHORT_IN_POOL:

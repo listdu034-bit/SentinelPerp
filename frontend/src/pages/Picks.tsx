@@ -130,9 +130,9 @@ function LiveSlotBoardCard({
   return (
     <section className="dn-panel pk-slot-board" aria-label="实时进场槽位">
       <div className="dn-panel-head">
-        <h2>◆ 进场槽位 · 多空共 {maxSlots} 个 · 空最多 {maxShort}</h2>
+        <h2>{`◆ 进场槽位 · 多空共 ${maxSlots} 个 · 空最多 ${maxShort}`}</h2>
         <span className="dn-panel-sub">
-          多 {longCount} · 空 {shortCount} / {maxSlots}
+          {`多 ${longCount} · 空 ${shortCount} / ${maxSlots}`}
         </span>
       </div>
       {isError ? (

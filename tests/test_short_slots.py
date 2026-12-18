@@ -751,7 +751,8 @@ def test_unified_pool_cap_priority_and_no_cross_direction_eviction():
     )
     assert ex_nc == []
     assert [s.symbol for s in kept_nc] == [s.symbol for s in held_shorts]
-    assert len(st_nc) == 4  # only the 4 free slots accept new longs
+    # Top MAX_SLOTS waiting candidates build streaks even while only 4 slots are free.
+    assert len(st_nc) == 8
 
     # 3) Priority: Tier 1 (S1 long + T4 short) beat Tier 2 (S4 long) for 2 free slots
     held6 = [
@@ -792,9 +793,10 @@ def test_unified_pool_cap_priority_and_no_cross_direction_eviction():
     assert set(pst1.keys()) == {
         ("S1NEW-USDT-SWAP", "long"),
         ("T4NEW-USDT-SWAP", "short"),
+        ("S4NEW-USDT-SWAP", "long"),
     }
     pm2 = {s: _minute(t1 - timedelta(seconds=10), price=0.90) for s in p_syms}
-    kept_p2, _, ent_p2, _, _, _ = slots.apply_unified_hysteresis(
+    kept_p2, pst2, ent_p2, _, _, _ = slots.apply_unified_hysteresis(
         held6,
         pst1,
         [*held6_cands, s1_new, s4_new],
@@ -808,6 +810,7 @@ def test_unified_pool_cap_priority_and_no_cross_direction_eviction():
         ("S1NEW-USDT-SWAP", "long", 7),
         ("T4NEW-USDT-SWAP", "short", 8),
     ]
+    assert pst2 == {("S4NEW-USDT-SWAP", "long"): 2}
     assert len(kept_p2) == 8
 
 
@@ -1167,7 +1170,7 @@ async def test_runtime_jev_filters_long_only_and_ignores_short_only_change(monke
         snapshot={"ref_high": 0.96, "stop": 0.96},
     )
 
-    runtime = rt.FeatureRuntime.__new__(rt.FeatureRuntime)
+    runtime = rt.M2Runtime.__new__(rt.M2Runtime)
     runtime.stopping = False
     runtime.running = set()
     runtime.pool = FakePool()
