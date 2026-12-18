@@ -1,6 +1,7 @@
 """Authenticated exchange connections and read-only account snapshots."""
 
 import asyncio
+import logging
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -36,14 +37,21 @@ from backend.opportunities.exit_signals import (
 from backend.trading.executor import (
     ACTIVE,
     ACTIVE_AUTO,
+    ACTIVE_AUTO_ENV,
     DEFAULT_ORDER_SOURCE,
     JEV_MAX_POSITIONS,
+    LIVE_LOCK,
+    LIVE_MAX_NOTIONAL_CEILING,
     LOCK,
     SETTINGS,
+    SETTINGS_ENV,
     SLOT,
+    TODAY_AUTO_PNL_ENV,
     TODAY_PNL,
+    compute_live_auto_unrealized,
     day_start,
     matches_position,
+    validate_live_key_config,
 )
 from backend.trading.manual import ManualTrading
 from backend.trading.manual_models import (
@@ -55,6 +63,7 @@ from backend.trading.manual_models import (
 )
 from backend.trading.manual_orders import ManualRejected
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
 # Consensus scans use feature_hourly. Use a recent window so a late hourly
 # feature row doesn't drop a tracked contract from the comparison.
@@ -146,6 +155,32 @@ async def list_exchanges(request: Request, response: Response):
     return exchanges
 
 
+async def _disarm_live_on_key_change(request: Request, exchange: str) -> None:
+    if exchange != "okx":
+        return
+    database = getattr(request.app.state, "database", None)
+    pool = getattr(database, "pool", None)
+    if pool is None:
+        return
+    try:
+        async with pool.acquire(timeout=2) as db:
+            if not hasattr(db, "transaction") or not hasattr(db, "execute"):
+                return
+            async with db.transaction():
+                await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LIVE_LOCK)
+                await db.execute(
+                    """UPDATE trade_bot_settings
+                       SET jev_enabled = FALSE,
+                           disarmed_at = now(),
+                           disarm_reason = 'key_changed',
+                           updated_at = now()
+                       WHERE exchange = 'okx' AND env = 'live'
+                         AND jev_enabled = TRUE"""
+                )
+    except (PostgresError, TimeoutError):
+        log.warning("Failed to disarm live auto bot after key change", exc_info=True)
+
+
 @router.put("/{exchange}/keys/{env}")
 async def save_keys(exchange: str, env: str, request: Request, response: Response):
     adapter = _connection(exchange, env)
@@ -186,6 +221,8 @@ async def save_keys(exchange: str, env: str, request: Request, response: Respons
     cache = _cache(request)
     slot = (exchange, env)
     async with cache.locks[slot], cache.contract_locks[slot]:
+        if env == "live":
+            await _disarm_live_on_key_change(request, exchange)
         _store(request).save(exchange, env, record)
         cache.invalidate(slot)
     response.headers["Cache-Control"] = "no-store"
@@ -199,6 +236,8 @@ async def delete_keys(exchange: str, env: str, request: Request):
     slot = (exchange, env)
     async with cache.locks[slot], cache.contract_locks[slot]:
         _store(request).delete(exchange, env)
+        if env == "live":
+            await _disarm_live_on_key_change(request, exchange)
         cache.invalidate(slot)
     return Response(status_code=204)
 
@@ -705,6 +744,364 @@ async def stop_jev_bot(adapter: BotConnection, db: DB, response: Response):
                    stopped_reason = 'manual', updated_at = now()"""
         )
     return {"enabled": False, "stopped_reason": "manual"}
+
+
+LIVE_ARM_CONFIRM_PHRASE = "开启实盘自动交易"
+LIVE_AUTO_CLOSED_TRADES_SQL = """
+SELECT id, symbol, side, status, size, ct_val, ref_px, entry_px, tp_px, sl_px,
+       opened_at, exit_px, closed_at, exit_reason, exit_signal, exit_signal_at,
+       pnl_usdt, fee_usdt, funding_usdt, source, decision_id,
+       pnl_usdt / nullif(size * ct_val * ref_px, 0) AS return_pct
+FROM trade_bot_trades
+WHERE exchange = 'okx' AND env = 'live'
+  AND source IN ('jev', 'rule_top2') AND status = 'closed'
+ORDER BY closed_at DESC, id DESC
+LIMIT 10
+"""
+
+
+def _live_auto_connection(exchange: str) -> ExchangeAdapter:
+    adapter = _connection(exchange, "live")
+    if adapter.id != "okx":
+        raise HTTPException(400, f"暂未支持 {adapter.name}")
+    return adapter
+
+
+LiveAutoConnection = Annotated[ExchangeAdapter, Depends(_live_auto_connection)]
+
+
+class LiveAutoSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Annotated[bool, Field(strict=True)] = False
+    allow_long: Annotated[bool, Field(strict=True)] = False
+    allow_short: Annotated[bool, Field(strict=True)] = False
+    order_source: Literal["rule_top2", "jev"] = DEFAULT_ORDER_SOURCE
+    confirm: str | None = None
+
+
+def _iso_or_none(value) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+@router.get("/{exchange}/bot/live-auto")
+async def live_auto_status(
+    adapter: LiveAutoConnection, db: DB, request: Request, response: Response
+):
+    """Live OKX auto-trading status, active positions, and last 10 closed trades."""
+    response.headers["Cache-Control"] = "no-store"
+    now = datetime.now(UTC)
+    stored = await db.fetchrow(SETTINGS_ENV, "live")
+    active = await db.fetch(ACTIVE_AUTO_ENV, "live")
+    closed = await db.fetch(LIVE_AUTO_CLOSED_TRADES_SQL)
+    today_realized = (
+        _float_or_none(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live"))
+        or 0.0
+    )
+
+    saved = _store(request).load(adapter.id, "live")
+    key_configured = saved is not None
+    jev_key_configured = request.app.state.settings.jev_config() is not None
+
+    live_pos_map: dict[tuple[str, str], dict] = {}
+    unrealized_pnl: float | None = 0.0 if not active else None
+    if saved and active:
+        try:
+            raw_positions = await _client(
+                request, adapter, saved.keys, "live"
+            ).positions()
+            open_pos = [p for p in raw_positions if p["size"]]
+            for pos in open_pos:
+                if pos.get("margin_mode") == "isolated":
+                    live_pos_map[(pos["inst_id"], pos["side"])] = pos
+            unrealized_pnl = float(compute_live_auto_unrealized(active, open_pos))
+        except (ExchangeError, ExchangeUnavailable):
+            unrealized_pnl = None
+
+    live_prices: dict[str, float] = {}
+    live_exits = {}
+    if active:
+        syms = sorted({t["symbol"] for t in active})
+        for row in await db.fetch(JEV_LIVE_PRICES_SQL, syms, now - timedelta(hours=1)):
+            live_prices[row["symbol"]] = float(row["price"])
+        long_syms = sorted({t["symbol"] for t in active if t["side"] == "long"})
+        if long_syms:
+            live_exits = await evaluate_live_exit_signals(db, long_syms, now)
+
+    positions_out = []
+    for trade in active[:JEV_MAX_POSITIONS]:
+        sym = trade["symbol"]
+        side = trade["side"]
+        entry_px = _float_or_none(trade["entry_px"] or trade["ref_px"])
+        cur_px = live_prices.get(sym)
+        ex_pos = live_pos_map.get((sym, side))
+        upl_usdt = _float_or_none(ex_pos.get("upl")) if ex_pos else None
+        upl_ratio = _float_or_none(ex_pos.get("upl_ratio")) if ex_pos else None
+        opened_at = trade["opened_at"] or trade["created_at"]
+        exit_state = live_exits.get(sym) if side == "long" else None
+        trig = (
+            pick_highest_priority_exit(exit_state.triggers, after=opened_at)
+            if exit_state and opened_at
+            else None
+        )
+        trade_map = dict(trade)
+        recorded_sig = trade_map.get("exit_signal")
+        if recorded_sig:
+            exit_status = "triggered"
+            exit_sig = recorded_sig
+            exit_sig_label = exit_signal_label(recorded_sig)
+        elif trig is not None:
+            exit_status = "triggered"
+            exit_sig = trig.signal
+            exit_sig_label = trig.label
+        elif exit_state and exit_state.t3_platform_warning:
+            exit_status = "warning"
+            exit_sig = "t3_platform"
+            exit_sig_label = exit_signal_label("t3_platform")
+        else:
+            exit_status = "none"
+            exit_sig = None
+            exit_sig_label = None
+        positions_out.append(
+            {
+                "id": int(trade["id"]),
+                "symbol": sym,
+                "side": side,
+                "status": trade["status"],
+                "entry_time": _iso_or_none(opened_at),
+                "entry_px": entry_px,
+                "current_px": cur_px,
+                "size": _float_or_none(trade["size"]),
+                "sl_px": _float_or_none(trade["sl_px"]),
+                "pnl_usdt": upl_usdt,
+                "return_pct": upl_ratio,
+                "source": trade_map.get("source") or DEFAULT_ORDER_SOURCE,
+                "exit_status": exit_status,
+                "exit_signal": exit_sig,
+                "exit_signal_label": exit_sig_label,
+            }
+        )
+
+    closed_out = [
+        {
+            "id": int(r["id"]),
+            "symbol": r["symbol"],
+            "side": r["side"],
+            "entry_time": _iso_or_none(r["opened_at"]),
+            "closed_at": _iso_or_none(r["closed_at"]),
+            "entry_px": _float_or_none(r["entry_px"] or r["ref_px"]),
+            "exit_px": _float_or_none(r["exit_px"]),
+            "sl_px": _float_or_none(r["sl_px"]),
+            "exit_reason": r["exit_reason"],
+            "exit_signal": dict(r).get("exit_signal"),
+            "exit_signal_label": exit_signal_label(dict(r).get("exit_signal")),
+            "pnl_usdt": _float_or_none(r["pnl_usdt"]),
+            "return_pct": _float_or_none(r["return_pct"]),
+            "source": dict(r).get("source") or DEFAULT_ORDER_SOURCE,
+        }
+        for r in closed
+    ]
+
+    stored_map = dict(stored) if stored else {}
+    order_source = stored_map.get("order_source") or DEFAULT_ORDER_SOURCE
+    max_positions = min(
+        JEV_MAX_POSITIONS,
+        int(stored_map.get("jev_max_positions") or JEV_MAX_POSITIONS),
+    )
+    pct_val = _float_or_none(stored_map.get("pct"))
+    cap_val = _float_or_none(stored_map.get("max_notional_usdt"))
+    daily_val = _float_or_none(stored_map.get("daily_loss_pct"))
+    return {
+        "armed": bool(stored_map.get("jev_enabled")),
+        "allow_long": bool(stored_map.get("allow_long")),
+        "allow_short": bool(stored_map.get("allow_short")),
+        "order_source": order_source,
+        "pct": pct_val if pct_val is not None else 0.05,
+        "max_notional_usdt": cap_val if cap_val is not None else 100.0,
+        "max_positions": max_positions,
+        "daily_loss_pct": daily_val if daily_val is not None else 0.03,
+        "consecutive_errors": int(stored_map.get("consecutive_errors") or 0),
+        "disarm_reason": stored_map.get("disarm_reason"),
+        "armed_at": _iso_or_none(stored_map.get("armed_at")),
+        "disarmed_at": _iso_or_none(stored_map.get("disarmed_at")),
+        "last_run": _iso_or_none(stored_map.get("last_run")),
+        "key_configured": key_configured,
+        "jev_key_configured": jev_key_configured,
+        "open_count": len(positions_out),
+        "today_realized": today_realized,
+        "unrealized_pnl": unrealized_pnl,
+        "positions": positions_out,
+        "closed_trades": closed_out,
+    }
+
+
+@router.put("/{exchange}/bot/live-auto")
+async def save_live_auto_settings(
+    adapter: LiveAutoConnection,
+    db: DB,
+    settings: LiveAutoSettings,
+    request: Request,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    now = datetime.now(UTC)
+    existing = await db.fetchrow(SETTINGS_ENV, "live")
+    existing_map = dict(existing) if existing else {}
+    currently_armed = bool(existing_map.get("jev_enabled"))
+
+    if settings.enabled:
+        if not settings.allow_long and not settings.allow_short:
+            raise HTTPException(400, "请至少开启做多或做空中的一个方向")
+        if (
+            settings.order_source == "jev"
+            and request.app.state.settings.jev_config() is None
+        ):
+            raise HTTPException(400, "请先配置 Jev API Key，或选择规则前 2 来源")
+        if not currently_armed:
+            if settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
+                raise HTTPException(400, f"请输入确认口令：{LIVE_ARM_CONFIRM_PHRASE}")
+        else:
+            prev_long = bool(existing_map.get("allow_long"))
+            prev_short = bool(existing_map.get("allow_short"))
+            prev_src = existing_map.get("order_source") or DEFAULT_ORDER_SOURCE
+            enabling_new_side = (settings.allow_long and not prev_long) or (
+                settings.allow_short and not prev_short
+            )
+            changing_source = settings.order_source != prev_src
+            if (
+                enabling_new_side or changing_source
+            ) and settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
+                raise HTTPException(
+                    400, "运行中新增方向或切换来源需先停止或重新输入确认口令"
+                )
+
+        # Run OKX key and daily-stop checks strictly outside any DB transaction.
+        saved = _store(request).load(adapter.id, "live")
+        if saved is None:
+            raise HTTPException(400, "请先保存实盘 OKX 密钥")
+        client = _client(request, adapter, saved.keys, "live")
+        try:
+            config = await client.account_config()
+        except ExchangeError as exc:
+            raise HTTPException(400 if exc.auth_error else 502, str(exc)) from None
+        except ExchangeUnavailable as exc:
+            raise HTTPException(502, str(exc)) from None
+        key_err = validate_live_key_config(saved, config)
+        if key_err is not None:
+            raise HTTPException(400, key_err)
+
+        if not currently_armed:
+            active = await db.fetch(ACTIVE_AUTO_ENV, "live")
+            try:
+                balance = await client.balance()
+                raw_eq = balance.get("total_eq")
+                equity = Decimal(str(raw_eq)) if raw_eq is not None else None
+                if equity is None or equity <= 0:
+                    raise HTTPException(502, "OKX 未返回有效账户权益")
+                unrealized = Decimal("0")
+                if active:
+                    raw_pos = await client.positions()
+                    open_pos = [p for p in raw_pos if p["size"]]
+                    unrealized = compute_live_auto_unrealized(active, open_pos)
+            except HTTPException:
+                raise
+            except (ExchangeError, ExchangeUnavailable) as exc:
+                raise HTTPException(502, f"实盘账户余额或持仓读取失败：{exc}") from None
+            realized = Decimal(
+                str(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live") or 0)
+            )
+            raw_daily = existing_map.get("daily_loss_pct")
+            daily_pct = (
+                Decimal(str(raw_daily)) if raw_daily is not None else Decimal("0.03")
+            )
+            if realized + unrealized <= -daily_pct * equity:
+                raise HTTPException(
+                    400,
+                    "今日实盘自动交易亏损（含浮亏）已触及日内止损上限，"
+                    "今日暂不可重新开启",
+                )
+
+    async with db.transaction():
+        await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LIVE_LOCK)
+        row = await db.fetchrow(
+            """INSERT INTO trade_bot_settings AS s (
+                   exchange, env, enabled, jev_enabled, pct, max_positions,
+                   jev_max_positions, daily_loss_pct, order_source,
+                   allow_long, allow_short, max_notional_usdt,
+                   consecutive_errors, armed_at, disarmed_at, disarm_reason
+               )
+               VALUES (
+                   'okx', 'live', FALSE, $1, 0.05, 2,
+                   2, 0.03, $4,
+                   $2, $3, $5,
+                   0,
+                   CASE WHEN $1 THEN now() ELSE NULL END,
+                   NULL,
+                   NULL
+               )
+               ON CONFLICT (exchange, env) DO UPDATE SET
+                   jev_enabled = EXCLUDED.jev_enabled,
+                   allow_long = EXCLUDED.allow_long,
+                   allow_short = EXCLUDED.allow_short,
+                   order_source = EXCLUDED.order_source,
+                   armed_at = CASE
+                       WHEN EXCLUDED.jev_enabled AND NOT s.jev_enabled THEN now()
+                       ELSE s.armed_at END,
+                   disarmed_at = CASE
+                       WHEN NOT EXCLUDED.jev_enabled AND s.jev_enabled THEN now()
+                       ELSE s.disarmed_at END,
+                   disarm_reason = CASE
+                       WHEN EXCLUDED.jev_enabled AND NOT s.jev_enabled THEN NULL
+                       WHEN NOT EXCLUDED.jev_enabled AND s.jev_enabled THEN 'user_stop'
+                       ELSE s.disarm_reason END,
+                   consecutive_errors = CASE
+                       WHEN EXCLUDED.jev_enabled AND NOT s.jev_enabled THEN 0
+                       ELSE s.consecutive_errors END,
+                   updated_at = now()
+               RETURNING jev_enabled AS armed, allow_long, allow_short, order_source,
+                         pct, max_notional_usdt, jev_max_positions AS max_positions,
+                         daily_loss_pct, consecutive_errors, disarm_reason,
+                         armed_at, disarmed_at""",
+            settings.enabled,
+            settings.allow_long,
+            settings.allow_short,
+            settings.order_source,
+            LIVE_MAX_NOTIONAL_CEILING,
+        )
+    out = dict(row)
+    out["pct"] = _float_or_none(out.get("pct"))
+    out["max_notional_usdt"] = _float_or_none(out.get("max_notional_usdt"))
+    out["daily_loss_pct"] = _float_or_none(out.get("daily_loss_pct"))
+    out["armed_at"] = _iso_or_none(out.get("armed_at"))
+    out["disarmed_at"] = _iso_or_none(out.get("disarmed_at"))
+    return out
+
+
+@router.post("/{exchange}/bot/live-auto/stop")
+async def stop_live_auto(adapter: LiveAutoConnection, db: DB, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    async with db.transaction():
+        await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LIVE_LOCK)
+        await db.execute(
+            """INSERT INTO trade_bot_settings (
+                   exchange, env, enabled, jev_enabled, pct, max_positions,
+                   jev_max_positions, daily_loss_pct, order_source,
+                   allow_long, allow_short, max_notional_usdt,
+                   disarmed_at, disarm_reason
+               )
+               VALUES (
+                   'okx', 'live', FALSE, FALSE, 0.05, 2,
+                   2, 0.03, 'rule_top2',
+                   FALSE, FALSE, 100,
+                   now(), 'user_stop'
+               )
+               ON CONFLICT (exchange, env) DO UPDATE SET
+                   jev_enabled = FALSE,
+                   disarmed_at = now(),
+                   disarm_reason = 'user_stop',
+                   updated_at = now()"""
+        )
+    return {"armed": False, "disarm_reason": "user_stop"}
 
 
 BOT_SIGNAL_JOIN = """LEFT JOIN consensus_signals s
