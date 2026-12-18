@@ -1,13 +1,14 @@
-"""8 live long-entry pick slots: case-library rise types only, hard bans, confirmation.
+"""Unified 8-slot live entry pool: long (S1/S4) + short (T4, cap 4), source tags.
 
-Per-minute job running after cycle_watch. Slots hold LONG entries ONLY from
-case-library rise types (Tier 1: s1_slow; Tier 2: early & uncrowded s4_build).
-r1_long / up-model picks no longer feed slots; s2_rocket and s3_retail_long
-never enter. Top signals (T1/T2/T3 broke/T4, 红灯, top_watch, 别碰, past_top)
-are EXIT signals for held positions and act as hard ENTRY bans here so we
-never enter on minute t and exit on minute t+1. Never invents fake EV: each
-slot carries ``观察中 · 样本不足`` until n >= 30 matured outcomes exist. Empty
-slots remain empty; hard bans and lost conditions evict immediately.
+Per-minute job running after cycle_watch. One shared 8-slot pool (slot_index 1..8)
+holds both LONG entries (Tier 1: s1_slow; Tier 2: early & uncrowded s4_build) and
+SHORT entries (Tier 1: fresh T4 long-crowd pullback, capped at MAX_SHORT_IN_POOL=4).
+r1_long / up-model picks no longer feed slots; s2_rocket and s3_retail_long never
+enter. Held slots are never evicted to make room for the opposite direction. Top
+signals (T1/T2/T3 broke/T4, 红灯, top_watch, 别碰, past_top) are EXIT signals for
+held longs and act as hard LONG ENTRY bans. Every slot carries a source tag
+('feature' | 'case' | 'both', default 'feature') in snapshot and ``观察中 · 样本不足``
+until n >= 30 matured outcomes exist per direction. Empty slots remain empty.
 """
 
 import json
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from backend.opportunities.cycle_watch import (
     compute_paper_short_alt_baseline,
@@ -54,11 +55,12 @@ from backend.opportunities.picks import (
 log = logging.getLogger(__name__)
 
 LOCK = 420227
-PICK_SLOTS_REDIS_KEY = "opportunities:pick_slots:v3"
+PICK_SLOTS_REDIS_KEY = "opportunities:pick_slots:v4"
 PICK_SLOTS_REDIS_TTL = 180
 
 MAX_SLOTS = 8
-MAX_SHORT_SLOTS = 4
+MAX_SHORT_IN_POOL = 4
+MAX_SHORT_SLOTS = MAX_SHORT_IN_POOL
 ENTER_CONSECUTIVE_MINUTES = 2
 MIN_VOL_24H_USD = 1_000_000.0
 R1_MAX_AGE = timedelta(minutes=20)
@@ -92,13 +94,24 @@ T4_SHORT_RULE_TAG = "T4 多头拥挤回落"
 SCAN_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 FILL_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
 
-# Keep "rank_drop" in the enum for historical DB rows; live exits only use
-# "banned" (hard ban / exit signal) or "ineligible" (cleared / lost condition).
+# Keep "rank_drop" in the enum for historical DB rows and >8 deploy-transition
+# overflow; normal live exits use "banned" or "ineligible".
 ExitReason = Literal["rank_drop", "banned", "ineligible"]
+SlotSource = Literal["feature", "case", "both"]
+SLOT_SOURCE_DEFAULT: SlotSource = "feature"
+SLOT_SOURCES: tuple[SlotSource, ...] = ("feature", "case", "both")
+_VALID_SLOT_SOURCES: frozenset[str] = frozenset(SLOT_SOURCES)
 
-# Transparent entry tiers (lower = higher priority; documented in docs/RULES.md):
-# Long pool (1..8): Tier 1 = S1 slow squeeze; Tier 2 = early & uncrowded S4 build-up.
-# Short pool (1..4): Tier 1 = fresh T4 long-crowd pullback (separate pool, paper only).
+
+def normalize_slot_source(raw: object) -> SlotSource:
+    if isinstance(raw, str) and raw in _VALID_SLOT_SOURCES:
+        return raw  # type: ignore[return-value]
+    return SLOT_SOURCE_DEFAULT
+
+
+# Transparent entry tiers in the unified 8-slot pool (lower = higher priority):
+# Tier 1 = S1 slow squeeze (long) & fresh T4 long-crowd pullback (short, cap 4);
+# Tier 2 = early & uncrowded S4 build-up (long).
 RULE_TIER = {
     "s1_slow": 1,
     "s4_build": 2,
@@ -240,6 +253,12 @@ SET rule_tier = $2,
 WHERE id = $1 AND exited_at IS NULL
 """
 
+UPDATE_SLOT_INDEX_SQL = """
+UPDATE pick_slot_events
+SET slot_index = $2
+WHERE id = $1 AND exited_at IS NULL
+"""
+
 UNFILLED_SLOT_EVENTS_SQL = """
 SELECT id, symbol, direction, entered_at, entry_bar_time, entry_price,
        ret_1h, ret_4h, ret_24h, alt_ret_24h, alt_n, alt_missing,
@@ -327,7 +346,7 @@ WHERE id = $1 AND x2_filled_at IS NULL
 """
 
 SLOT_JOURNAL_ROWS_SQL = """
-SELECT direction, ret_24h, alt_ret_24h, first_touch, censored, filled_at,
+SELECT direction, snapshot, ret_24h, alt_ret_24h, first_touch, censored, filled_at,
        x2_exit_reason, x2_exit_signal, x2_net, x2_alt_net, x2_filled_at
 FROM pick_slot_events
 """
@@ -345,6 +364,7 @@ class SlotCandidate:
     vol_24h: float
     rise_so_far: float | None = None
     first_at: datetime | None = None
+    source: SlotSource = SLOT_SOURCE_DEFAULT
     snapshot: dict = field(default_factory=dict)
 
     @property
@@ -367,6 +387,13 @@ class ActiveSlot:
     price_at_enter: float | None
     current_price: float | None
     snapshot: dict = field(default_factory=dict)
+    source: SlotSource = SLOT_SOURCE_DEFAULT
+
+    def __post_init__(self) -> None:
+        if self.source == SLOT_SOURCE_DEFAULT and isinstance(self.snapshot, dict):
+            self.source = normalize_slot_source(self.snapshot.get("source"))
+        else:
+            self.source = normalize_slot_source(self.source)
 
     @property
     def key(self) -> tuple[str, Direction]:
@@ -395,6 +422,7 @@ class SlotItem(BaseModel):
     slot_index: int
     symbol: str
     direction: Direction
+    source: SlotSource = SLOT_SOURCE_DEFAULT
     rule_tier: int
     rule_sources: list[str]
     rule_tags: list[str]
@@ -416,6 +444,11 @@ class SlotItem(BaseModel):
     jev_chosen: bool = False
     jev_prob: float | None = None
     jev_tp_prob: float | None = None
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _normalize_source(cls, value: object) -> SlotSource:
+        return normalize_slot_source(value)
 
     @field_validator("rule_tags", mode="after")
     @classmethod
@@ -467,12 +500,30 @@ class SlotLegacy24hSummary(BaseModel):
     censored: int = 0
 
 
+def _default_long_by_source() -> dict[SlotSource, SlotX2Summary]:
+    return {src: SlotX2Summary() for src in SLOT_SOURCES}
+
+
+def _default_short_by_source() -> dict[SlotSource, SlotShortE1aSummary]:
+    return {src: SlotShortE1aSummary() for src in SLOT_SOURCES}
+
+
+class SlotJournalBySource(BaseModel):
+    long_x2: dict[SlotSource, SlotX2Summary] = Field(
+        default_factory=_default_long_by_source
+    )
+    short_e1a: dict[SlotSource, SlotShortE1aSummary] = Field(
+        default_factory=_default_short_by_source
+    )
+
+
 class SlotJournalSummary(BaseModel):
     review_date: str = X2_REVIEW_DATE
     min_n: int = X2_SAMPLE_MIN_N
-    x2: SlotX2Summary = SlotX2Summary()
-    short_e1a: SlotShortE1aSummary = SlotShortE1aSummary()
-    legacy_24h: SlotLegacy24hSummary = SlotLegacy24hSummary()
+    x2: SlotX2Summary = Field(default_factory=SlotX2Summary)
+    short_e1a: SlotShortE1aSummary = Field(default_factory=SlotShortE1aSummary)
+    by_source: SlotJournalBySource = Field(default_factory=SlotJournalBySource)
+    legacy_24h: SlotLegacy24hSummary = Field(default_factory=SlotLegacy24hSummary)
 
 
 def _parse_json(raw, default):
@@ -631,11 +682,13 @@ def _add_source(
     rise_so_far: float | None,
     first_at: datetime | None,
     extra_snapshot: dict,
+    entry_source: SlotSource = SLOT_SOURCE_DEFAULT,
 ) -> None:
     tier = RULE_TIER[source]
     direction: Direction = "long"
     key = (symbol, direction)
     price = float(minute["price"])
+    norm_source = normalize_slot_source(entry_source)
     existing = bucket.get(key)
     if existing is None:
         snap = {
@@ -645,6 +698,7 @@ def _add_source(
             "ls": finite(minute.get("ls")),
             "tp": finite(minute.get("tp")),
             "oi": finite(minute.get("oi")),
+            "source": norm_source,
             **extra_snapshot,
         }
         bucket[key] = SlotCandidate(
@@ -658,6 +712,7 @@ def _add_source(
             vol_24h=vol_24h,
             rise_so_far=rise_so_far,
             first_at=first_at,
+            source=norm_source,
             snapshot=snap,
         )
         return
@@ -972,6 +1027,7 @@ def build_short_candidates(
             "ls": finite(minute.get("ls")),
             "tp": finite(minute.get("tp")),
             "oi": finite(minute.get("oi")),
+            "source": SLOT_SOURCE_DEFAULT,
             "ref_high": float(ref_high),
             "stop": stop_price,
             "t4_event_id": eid,
@@ -994,6 +1050,7 @@ def build_short_candidates(
             vol_24h=float(vol_24h_map[sym]),
             rise_so_far=rise_so_far,
             first_at=first_at,
+            source=SLOT_SOURCE_DEFAULT,
             snapshot=snap,
         )
         key = (sym, "short")
@@ -1015,6 +1072,311 @@ def build_short_candidates(
     return ranked, banned
 
 
+def reconcile_transition_slots(
+    active_slots: list[ActiveSlot],
+) -> tuple[list[ActiveSlot], list[ActiveSlot], list[tuple[ActiveSlot, ExitReason]]]:
+    """Normalize pre-merge colliding slot indices into one shared 1..8 pool.
+
+    On the first tick after unifying the old separate long (1..8) and short (1..4)
+    pools, active rows may share a slot_index (or defensively exceed MAX_SLOTS=8).
+    - If > MAX_SLOTS rows are open, keep the earliest MAX_SLOTS by entered_at and
+      exit the overflow with exit_reason='rank_drop' ('pool_merge_overflow').
+    - Re-index any colliding (prefer keeping long slots in place) or out-of-range
+      active rows into free 1..8 indices in place without writing exit/enter events.
+    """
+    ordered_by_age = sorted(
+        active_slots,
+        key=lambda s: (
+            s.entered_at,
+            s.event_id if s.event_id is not None else 0,
+            0 if s.direction == "long" else 1,
+            s.symbol,
+        ),
+    )
+    retained = ordered_by_age[:MAX_SLOTS]
+    overflow_exits: list[tuple[ActiveSlot, ExitReason]] = []
+    for extra in ordered_by_age[MAX_SLOTS:]:
+        extra.snapshot = {**extra.snapshot, "exit_detail": "pool_merge_overflow"}
+        overflow_exits.append((extra, "rank_drop"))
+
+    # Prefer keeping long rows on their existing index, then earlier entered_at.
+    retained_priority = sorted(
+        retained,
+        key=lambda s: (
+            0 if s.direction == "long" else 1,
+            s.slot_index,
+            s.entered_at,
+            s.event_id if s.event_id is not None else 0,
+            s.symbol,
+        ),
+    )
+    used_indices: set[int] = set()
+    needs_reindex: list[ActiveSlot] = []
+    for slot in retained_priority:
+        if 1 <= slot.slot_index <= MAX_SLOTS and slot.slot_index not in used_indices:
+            used_indices.add(slot.slot_index)
+        else:
+            needs_reindex.append(slot)
+
+    free_indices = [i for i in range(1, MAX_SLOTS + 1) if i not in used_indices]
+    reindexed: list[ActiveSlot] = []
+    for slot in needs_reindex:
+        new_idx = free_indices.pop(0)
+        slot.slot_index = new_idx
+        reindexed.append(slot)
+
+    retained.sort(
+        key=lambda s: (s.slot_index, s.event_id if s.event_id is not None else 0)
+    )
+    return retained, reindexed, overflow_exits
+
+
+def _order_unified_candidates(
+    ranked_long: list[SlotCandidate],
+    ranked_short: list[SlotCandidate],
+    held_keys: set[tuple[str, Direction]],
+) -> list[SlotCandidate]:
+    """Order free-slot candidates across directions deterministically.
+
+    Tier 1 = S1 (long) and T4 (short), interleaved by within-direction rank so
+    both directions keep their exact ordering without starving the other.
+    Tier 2 = early/uncrowded S4 (long).
+    """
+    long_t1 = [c for c in ranked_long if c.rule_tier == 1 and c.key not in held_keys]
+    short_t1 = [c for c in ranked_short if c.rule_tier == 1 and c.key not in held_keys]
+    long_t2 = [c for c in ranked_long if c.rule_tier > 1 and c.key not in held_keys]
+    short_t2 = [c for c in ranked_short if c.rule_tier > 1 and c.key not in held_keys]
+
+    ordered: list[SlotCandidate] = []
+    for idx in range(max(len(long_t1), len(short_t1))):
+        if idx < len(long_t1):
+            ordered.append(long_t1[idx])
+        if idx < len(short_t1):
+            ordered.append(short_t1[idx])
+    for idx in range(max(len(long_t2), len(short_t2))):
+        if idx < len(long_t2):
+            ordered.append(long_t2[idx])
+        if idx < len(short_t2):
+            ordered.append(short_t2[idx])
+    return ordered
+
+
+def _evaluate_short_slot(
+    slot: ActiveSlot,
+    *,
+    minute: dict | None,
+    vol_24h: float | None,
+    pump_squeeze_syms: set[str] | frozenset[str],
+    now: datetime,
+) -> tuple[ExitReason, str] | None:
+    if slot.symbol in pump_squeeze_syms:
+        return "banned", "squeeze_pump"
+
+    live_price = finite(minute.get("price")) if minute is not None else None
+    ref_high = finite(slot.snapshot.get("ref_high"))
+    entry = finite(slot.price_at_enter)
+    stop = finite(slot.snapshot.get("stop"))
+    if stop is None and positive(ref_high) and positive(entry):
+        stop = min(float(ref_high), float(entry) * (1.0 + SHORT_MAX_STOP_PCT))
+
+    if positive(live_price) and positive(stop) and float(live_price) >= float(stop):
+        detail = (
+            "new_high"
+            if positive(ref_high) and float(live_price) >= float(ref_high)
+            else "stop_20pct"
+        )
+        return "ineligible", detail
+
+    if (now - slot.entered_at) >= SHORT_HOLD:
+        return "ineligible", "time_48h"
+
+    snap = dict(slot.snapshot)
+    snap["source"] = normalize_slot_source(slot.source or snap.get("source"))
+    if positive(live_price):
+        slot.current_price = float(live_price)
+        snap["price"] = float(live_price)
+    if minute is not None:
+        funding = finite(minute.get("funding"))
+        if funding is not None:
+            snap["funding"] = funding
+            snap["funding_bps"] = round(funding * 10000.0, 2)
+        ls_val = finite(minute.get("ls"))
+        if ls_val is not None:
+            snap["ls"] = ls_val
+        tp_val = finite(minute.get("tp"))
+        if tp_val is not None:
+            snap["tp"] = tp_val
+    vol = finite(vol_24h)
+    if vol is not None:
+        snap["vol_24h_usd"] = vol
+    slot.snapshot = snap
+    return None
+
+
+def apply_unified_hysteresis(
+    active_slots: list[ActiveSlot],
+    pending_streaks: dict[tuple[str, Direction], int],
+    ranked_long: list[SlotCandidate],
+    ranked_short: list[SlotCandidate],
+    *,
+    minutes: dict[str, dict],
+    vol_24h_map: dict[str, float],
+    warnings: dict[str, str],
+    active_exits: dict[str, str] | None = None,
+    ineligible_details: dict[str, str] | None = None,
+    pump_squeeze_syms: set[str] | frozenset[str] = frozenset(),
+    now: datetime,
+) -> tuple[
+    list[ActiveSlot],
+    dict[tuple[str, Direction], int],
+    list[ActiveSlot],
+    list[tuple[ActiveSlot, ExitReason]],
+    bool,
+    bool,
+]:
+    """Manage ONE unified 8-slot pool (slot_index 1..8) for long & short entries.
+
+    - Exits are evaluated independently per direction (unchanged long & short
+      rules). A held slot is NEVER evicted to make room for the opposite side.
+    - Free indices in 1..8 are filled in priority order: Tier 1 (S1 long & T4
+      short) before Tier 2 (early/uncrowded S4 long), subject to 2-minute
+      confirmation and MAX_SHORT_IN_POOL = 4 shorts in the pool.
+    - Returns (kept, next_streaks, entered, exited, membership_changed,
+      long_membership_changed).
+    """
+    exit_map = active_exits or {}
+    ineligible_map = ineligible_details or {}
+    long_cand_by_key: dict[tuple[str, Direction], SlotCandidate] = {
+        c.key: c for c in ranked_long
+    }
+
+    kept: list[ActiveSlot] = []
+    exited: list[tuple[ActiveSlot, ExitReason]] = []
+    for slot in sorted(active_slots, key=lambda s: (s.slot_index, s.symbol)):
+        if slot.direction == "short":
+            short_exit = _evaluate_short_slot(
+                slot,
+                minute=minutes.get(slot.symbol),
+                vol_24h=vol_24h_map.get(slot.symbol),
+                pump_squeeze_syms=pump_squeeze_syms,
+                now=now,
+            )
+            if short_exit is not None:
+                reason, detail = short_exit
+                slot.snapshot = {**slot.snapshot, "exit_detail": detail}
+                exited.append((slot, reason))
+                continue
+            kept.append(slot)
+            continue
+
+        ban = check_long_hard_bans(
+            slot.symbol,
+            minute=minutes.get(slot.symbol),
+            vol_24h=vol_24h_map.get(slot.symbol),
+            warning_state=warnings.get(slot.symbol),
+            active_exit_signal=exit_map.get(slot.symbol),
+            now=now,
+        )
+        if ban is not None:
+            slot.snapshot = {**slot.snapshot, "exit_detail": ban}
+            exited.append((slot, "banned"))
+            continue
+
+        cand = long_cand_by_key.get(slot.key)
+        if cand is None:
+            detail = ineligible_map.get(slot.symbol) or "type_cleared"
+            slot.snapshot = {**slot.snapshot, "exit_detail": detail}
+            exited.append((slot, "ineligible"))
+            continue
+
+        slot.rule_tier = cand.rule_tier
+        slot.rule_sources = list(cand.rule_sources)
+        slot.rule_tags = list(cand.rule_tags)
+        slot.strength = cand.strength
+        slot.source = normalize_slot_source(cand.source)
+        slot.snapshot = {**cand.snapshot, "source": slot.source}
+        slot.current_price = cand.price
+        kept.append(slot)
+
+    active_keys = {s.key for s in kept}
+    used_indices = {s.slot_index for s in kept}
+    free_indices = [i for i in range(1, MAX_SLOTS + 1) if i not in used_indices]
+    short_count = sum(1 for s in kept if s.direction == "short")
+
+    ordered_cands = _order_unified_candidates(ranked_long, ranked_short, active_keys)
+    # Accumulate 2-minute confirmation streaks across the top MAX_SLOTS unified
+    # candidates (respecting MAX_SHORT_IN_POOL) regardless of current free slots,
+    # so waiting candidates can fill immediately when a slot frees up.
+    top_candidates: list[SlotCandidate] = []
+    short_in_top = 0
+    for cand in ordered_cands:
+        if len(top_candidates) >= MAX_SLOTS:
+            break
+        if cand.direction == "short":
+            if short_in_top >= MAX_SHORT_IN_POOL:
+                continue
+            short_in_top += 1
+        top_candidates.append(cand)
+
+    next_streaks: dict[tuple[str, Direction], int] = {}
+    for cand in top_candidates:
+        next_streaks[cand.key] = pending_streaks.get(cand.key, 0) + 1
+
+    entered: list[ActiveSlot] = []
+    for cand in top_candidates:
+        if not free_indices:
+            break
+        if cand.direction == "short" and short_count >= MAX_SHORT_IN_POOL:
+            continue
+        if next_streaks.get(cand.key, 0) < ENTER_CONSECUTIVE_MINUTES:
+            continue
+        idx = free_indices.pop(0)
+        src = normalize_slot_source(cand.source)
+        snap = {**cand.snapshot, "source": src}
+        if cand.direction == "short":
+            ref_high = finite(snap.get("ref_high"))
+            if positive(ref_high):
+                snap["ref_high"] = float(ref_high)
+                snap["stop"] = min(
+                    float(ref_high), cand.price * (1.0 + SHORT_MAX_STOP_PCT)
+                )
+            short_count += 1
+        new_slot = ActiveSlot(
+            event_id=None,
+            slot_index=idx,
+            symbol=cand.symbol,
+            direction=cand.direction,
+            entered_at=now,
+            enter_reason=",".join(cand.rule_sources),
+            rule_tier=cand.rule_tier,
+            rule_sources=list(cand.rule_sources),
+            rule_tags=list(cand.rule_tags),
+            strength=cand.strength,
+            price_at_enter=cand.price,
+            current_price=cand.price,
+            snapshot=snap,
+            source=src,
+        )
+        kept.append(new_slot)
+        entered.append(new_slot)
+        active_keys.add(cand.key)
+        next_streaks.pop(cand.key, None)
+
+    kept.sort(key=lambda s: s.slot_index)
+    membership_changed = bool(entered or exited)
+    long_membership_changed = any(s.direction == "long" for s in entered) or any(
+        s.direction == "long" for s, _ in exited
+    )
+    return (
+        kept,
+        next_streaks,
+        entered,
+        exited,
+        membership_changed,
+        long_membership_changed,
+    )
+
+
 def apply_short_hysteresis(
     active_short_slots: list[ActiveSlot],
     pending_streaks: dict[tuple[str, Direction], int],
@@ -1031,115 +1393,20 @@ def apply_short_hysteresis(
     list[tuple[ActiveSlot, ExitReason]],
     bool,
 ]:
-    """Manage the separate 4-slot SHORT pool (slot_index 1..4).
-
-    Evicts on active squeeze_pump (exit_reason='banned', exit_detail='squeeze_pump'),
-    price >= stop = min(ref_high, entry * 1.20) (exit_reason='ineligible',
-    exit_detail='new_high' or 'stop_20pct'), or 48h cap (exit_reason='ineligible',
-    exit_detail='time_48h'). Keeps held slots across the 4h entry window expiration.
-    """
+    """Compatibility wrapper running unified hysteresis for short-only callers."""
     short_only = [s for s in active_short_slots if s.direction == "short"]
-    kept: list[ActiveSlot] = []
-    exited: list[tuple[ActiveSlot, ExitReason]] = []
-
-    for slot in sorted(short_only, key=lambda s: s.slot_index):
-        if slot.symbol in pump_squeeze_syms:
-            slot.snapshot = {**slot.snapshot, "exit_detail": "squeeze_pump"}
-            exited.append((slot, "banned"))
-            continue
-
-        minute = minutes.get(slot.symbol)
-        live_price = finite(minute.get("price")) if minute is not None else None
-        ref_high = finite(slot.snapshot.get("ref_high"))
-        entry = finite(slot.price_at_enter)
-        stop = finite(slot.snapshot.get("stop"))
-        if stop is None and positive(ref_high) and positive(entry):
-            stop = min(float(ref_high), float(entry) * (1.0 + SHORT_MAX_STOP_PCT))
-
-        if positive(live_price) and positive(stop) and float(live_price) >= float(stop):
-            detail = (
-                "new_high"
-                if positive(ref_high) and float(live_price) >= float(ref_high)
-                else "stop_20pct"
-            )
-            slot.snapshot = {**slot.snapshot, "exit_detail": detail}
-            exited.append((slot, "ineligible"))
-            continue
-
-        if (now - slot.entered_at) >= SHORT_HOLD:
-            slot.snapshot = {**slot.snapshot, "exit_detail": "time_48h"}
-            exited.append((slot, "ineligible"))
-            continue
-
-        snap = dict(slot.snapshot)
-        if positive(live_price):
-            slot.current_price = float(live_price)
-            snap["price"] = float(live_price)
-        if minute is not None:
-            funding = finite(minute.get("funding"))
-            if funding is not None:
-                snap["funding"] = funding
-                snap["funding_bps"] = round(funding * 10000.0, 2)
-            ls_val = finite(minute.get("ls"))
-            if ls_val is not None:
-                snap["ls"] = ls_val
-            tp_val = finite(minute.get("tp"))
-            if tp_val is not None:
-                snap["tp"] = tp_val
-        vol = finite(vol_24h_map.get(slot.symbol))
-        if vol is not None:
-            snap["vol_24h_usd"] = vol
-        slot.snapshot = snap
-        kept.append(slot)
-
-    active_keys = {s.key for s in kept}
-    used_indices = {s.slot_index for s in kept}
-    free_indices = [i for i in range(1, MAX_SHORT_SLOTS + 1) if i not in used_indices]
-
-    top_keys = {c.key for c in ranked_short_candidates[:MAX_SHORT_SLOTS]}
-    next_streaks: dict[tuple[str, Direction], int] = {}
-    for key in top_keys:
-        if key in active_keys:
-            continue
-        next_streaks[key] = pending_streaks.get(key, 0) + 1
-
-    entered: list[ActiveSlot] = []
-    for cand in ranked_short_candidates[:MAX_SHORT_SLOTS]:
-        if not free_indices:
-            break
-        if cand.key in active_keys:
-            continue
-        if next_streaks.get(cand.key, 0) < ENTER_CONSECUTIVE_MINUTES:
-            continue
-        idx = free_indices.pop(0)
-        snap = dict(cand.snapshot)
-        ref_high = finite(snap.get("ref_high"))
-        if positive(ref_high):
-            snap["ref_high"] = float(ref_high)
-            snap["stop"] = min(float(ref_high), cand.price * (1.0 + SHORT_MAX_STOP_PCT))
-        new_slot = ActiveSlot(
-            event_id=None,
-            slot_index=idx,
-            symbol=cand.symbol,
-            direction="short",
-            entered_at=now,
-            enter_reason=",".join(cand.rule_sources),
-            rule_tier=cand.rule_tier,
-            rule_sources=list(cand.rule_sources),
-            rule_tags=list(cand.rule_tags),
-            strength=cand.strength,
-            price_at_enter=cand.price,
-            current_price=cand.price,
-            snapshot=snap,
-        )
-        kept.append(new_slot)
-        entered.append(new_slot)
-        active_keys.add(cand.key)
-        next_streaks.pop(cand.key, None)
-
-    kept.sort(key=lambda s: s.slot_index)
-    membership_changed = bool(entered or exited)
-    return kept, next_streaks, entered, exited, membership_changed
+    kept, streaks, entered, exited, changed, _ = apply_unified_hysteresis(
+        short_only,
+        pending_streaks,
+        [],
+        ranked_short_candidates,
+        minutes=minutes,
+        vol_24h_map=vol_24h_map,
+        warnings={},
+        pump_squeeze_syms=pump_squeeze_syms,
+        now=now,
+    )
+    return kept, streaks, entered, exited, changed
 
 
 def apply_hysteresis(
@@ -1160,88 +1427,21 @@ def apply_hysteresis(
     list[tuple[ActiveSlot, ExitReason]],
     bool,
 ]:
-    """Apply hard-ban / lost-condition eviction and 2-minute entry confirmation."""
-    exit_map = active_exits or {}
-    ineligible_map = ineligible_details or {}
-    cand_by_key: dict[tuple[str, Direction], SlotCandidate] = {
-        c.key: c for c in ranked_candidates
-    }
-
-    kept: list[ActiveSlot] = []
-    exited: list[tuple[ActiveSlot, ExitReason]] = []
-    long_slots = [s for s in active_slots if s.direction == "long"]
-    for slot in sorted(long_slots, key=lambda s: s.slot_index):
-        ban = check_long_hard_bans(
-            slot.symbol,
-            minute=minutes.get(slot.symbol),
-            vol_24h=vol_24h_map.get(slot.symbol),
-            warning_state=warnings.get(slot.symbol),
-            active_exit_signal=exit_map.get(slot.symbol),
-            now=now,
-        )
-        if ban is not None:
-            slot.snapshot = {**slot.snapshot, "exit_detail": ban}
-            exited.append((slot, "banned"))
-            continue
-
-        cand = cand_by_key.get(slot.key)
-        if cand is None:
-            detail = ineligible_map.get(slot.symbol) or "type_cleared"
-            slot.snapshot = {**slot.snapshot, "exit_detail": detail}
-            exited.append((slot, "ineligible"))
-            continue
-
-        slot.rule_tier = cand.rule_tier
-        slot.rule_sources = list(cand.rule_sources)
-        slot.rule_tags = list(cand.rule_tags)
-        slot.strength = cand.strength
-        slot.snapshot = dict(cand.snapshot)
-        slot.current_price = cand.price
-        kept.append(slot)
-
-    active_keys = {s.key for s in kept}
-    used_indices = {s.slot_index for s in kept}
-    free_indices = [i for i in range(1, MAX_SLOTS + 1) if i not in used_indices]
-
-    top8_keys = {c.key for c in ranked_candidates[:MAX_SLOTS]}
-    next_streaks: dict[tuple[str, Direction], int] = {}
-    for key in top8_keys:
-        if key in active_keys:
-            continue
-        next_streaks[key] = pending_streaks.get(key, 0) + 1
-
-    entered: list[ActiveSlot] = []
-    for cand in ranked_candidates[:MAX_SLOTS]:
-        if not free_indices:
-            break
-        if cand.key in active_keys:
-            continue
-        if next_streaks.get(cand.key, 0) < ENTER_CONSECUTIVE_MINUTES:
-            continue
-        idx = free_indices.pop(0)
-        new_slot = ActiveSlot(
-            event_id=None,
-            slot_index=idx,
-            symbol=cand.symbol,
-            direction=cand.direction,
-            entered_at=now,
-            enter_reason=",".join(cand.rule_sources),
-            rule_tier=cand.rule_tier,
-            rule_sources=list(cand.rule_sources),
-            rule_tags=list(cand.rule_tags),
-            strength=cand.strength,
-            price_at_enter=cand.price,
-            current_price=cand.price,
-            snapshot=dict(cand.snapshot),
-        )
-        kept.append(new_slot)
-        entered.append(new_slot)
-        active_keys.add(cand.key)
-        next_streaks.pop(cand.key, None)
-
-    kept.sort(key=lambda s: s.slot_index)
-    membership_changed = bool(entered or exited)
-    return kept, next_streaks, entered, exited, membership_changed
+    """Compatibility wrapper running unified hysteresis for long-only callers."""
+    long_only = [s for s in active_slots if s.direction == "long"]
+    kept, streaks, entered, exited, changed, _ = apply_unified_hysteresis(
+        long_only,
+        pending_streaks,
+        ranked_candidates,
+        [],
+        minutes=minutes,
+        vol_24h_map=vol_24h_map,
+        warnings=warnings,
+        active_exits=active_exits,
+        ineligible_details=ineligible_details,
+        now=now,
+    )
+    return kept, streaks, entered, exited, changed
 
 
 def compute_ret_since_entry(
@@ -1304,10 +1504,16 @@ def slot_to_item(
 ) -> SlotItem:
     pick_info = (jev_pick_map or {}).get(slot.key) if slot.direction == "long" else None
     metrics = _extract_slot_metrics(slot.snapshot)
+    src = (
+        slot.source
+        if slot.source != SLOT_SOURCE_DEFAULT
+        else normalize_slot_source(slot.snapshot.get("source"))
+    )
     return SlotItem(
         slot_index=slot.slot_index,
         symbol=slot.symbol,
         direction=slot.direction,
+        source=src,
         rule_tier=slot.rule_tier,
         rule_sources=list(slot.rule_sources),
         rule_tags=clean_slot_tags(slot.rule_tags),
@@ -1480,7 +1686,7 @@ async def run_slots_db_tick(
     warnings = {r["symbol"]: r["state"] for r in warn_rows}
 
     active_rows = await db.fetch(ACTIVE_SLOT_EVENTS_SQL)
-    current_slots = [
+    raw_current_slots = [
         ActiveSlot(
             event_id=int(r["id"]),
             slot_index=int(r["slot_index"]),
@@ -1500,8 +1706,19 @@ async def run_slots_db_tick(
         )
         for r in active_rows
     ]
-    current_long = [s for s in current_slots if s.direction == "long"]
-    current_short = [s for s in current_slots if s.direction == "short"]
+    current_slots, reindexed_slots, transition_exits = reconcile_transition_slots(
+        raw_current_slots
+    )
+    for slot in reindexed_slots:
+        if slot.event_id is not None:
+            log.info(
+                "pick_slot_reindex symbol=%s dir=%s id=%d new_slot=%d",
+                slot.symbol,
+                slot.direction,
+                slot.event_id,
+                slot.slot_index,
+            )
+            await db.execute(UPDATE_SLOT_INDEX_SQL, slot.event_id, slot.slot_index)
 
     ineligible_details: dict[str, str] = {}
     ranked_long, _banned_long = build_candidates(
@@ -1514,24 +1731,6 @@ async def run_slots_db_tick(
         now=now,
         ineligible_details=ineligible_details,
     )
-    (
-        next_long_slots,
-        next_long_streaks,
-        entered_long,
-        exited_long,
-        long_changed,
-    ) = apply_hysteresis(
-        current_long,
-        pending_streaks,
-        ranked_long,
-        minutes=minutes,
-        vol_24h_map=vol_24h_map,
-        warnings=warnings,
-        active_exits=active_exits,
-        ineligible_details=ineligible_details,
-        now=now,
-    )
-
     ranked_short, _banned_short = build_short_candidates(
         t4_events=t4_events,
         used_t4_events=used_t4_events,
@@ -1542,26 +1741,36 @@ async def run_slots_db_tick(
         now=now,
     )
     (
-        next_short_slots,
-        next_short_streaks,
-        entered_short,
-        exited_short,
-        short_changed,
-    ) = apply_short_hysteresis(
-        current_short,
+        next_slots,
+        next_streaks,
+        entered_all,
+        exited_live,
+        membership_changed,
+        long_changed,
+    ) = apply_unified_hysteresis(
+        current_slots,
         pending_streaks,
+        ranked_long,
         ranked_short,
         minutes=minutes,
         vol_24h_map=vol_24h_map,
+        warnings=warnings,
+        active_exits=active_exits,
+        ineligible_details=ineligible_details,
         pump_squeeze_syms=pump_squeeze_syms,
         now=now,
     )
 
-    mem["pending_streaks"] = {**next_long_streaks, **next_short_streaks}
+    mem["pending_streaks"] = next_streaks
 
-    exited_all = [*exited_long, *exited_short]
-    entered_all = [*entered_long, *entered_short]
-    kept_all = [*next_long_slots, *next_short_slots]
+    exited_all = [*transition_exits, *exited_live]
+    if transition_exits:
+        membership_changed = True
+        if any(s.direction == "long" for s, _ in transition_exits):
+            long_changed = True
+    short_changed = any(s.direction == "short" for s in entered_all) or any(
+        s.direction == "short" for s, _ in exited_all
+    )
 
     for slot, reason in exited_all:
         detail = slot.snapshot.get("exit_detail") or reason
@@ -1602,7 +1811,7 @@ async def run_slots_db_tick(
         slot.event_id = int(event_id)
 
     entered_ids = {s.event_id for s in entered_all}
-    for slot in kept_all:
+    for slot in next_slots:
         if slot.event_id is not None and slot.event_id not in entered_ids:
             await db.execute(
                 UPDATE_SLOT_LIVE_SQL,
@@ -1621,13 +1830,12 @@ async def run_slots_db_tick(
 
     return {
         "updated_at": now,
-        "slots": next_long_slots,
-        "short_slots": next_short_slots,
-        "entered": len(entered_long),
-        "exited": len(exited_long),
-        "short_entered": len(entered_short),
-        "short_exited": len(exited_short),
-        "membership_changed": long_changed,
+        "slots": next_slots,
+        "entered": len(entered_all),
+        "exited": len(exited_all),
+        "reindexed": len(reindexed_slots),
+        "membership_changed": membership_changed,
+        "long_membership_changed": long_changed,
         "short_membership_changed": short_changed,
         "filled_slots": filled_slots,
         "filled_x2": filled_x2,
@@ -1951,8 +2159,14 @@ async def fill_slot_x2_outcomes(
     return filled
 
 
-def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
-    """Summarize post-deploy outcomes split strictly by direction (never mix)."""
+def _row_source(row: dict) -> SlotSource:
+    snap = _parse_json(row.get("snapshot"), {})
+    if isinstance(snap, dict):
+        return normalize_slot_source(snap.get("source"))
+    return SLOT_SOURCE_DEFAULT
+
+
+def _summarize_long_x2_rows(rows: list[dict]) -> SlotX2Summary:
     x2_nets: list[float] = []
     x2_alts: list[float] = []
     x2_excesses: list[float] = []
@@ -1961,68 +2175,7 @@ def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
     time_count = 0
     x2_censored = 0
     x2_pending = 0
-
-    sh_nets: list[float] = []
-    sh_alts: list[float] = []
-    sh_excesses: list[float] = []
-    sh_sl_count = 0
-    sh_time_count = 0
-    sh_censored = 0
-    sh_pending = 0
-
-    leg_total = 0
-    leg_rets: list[float] = []
-    leg_excesses: list[float] = []
-    tp10 = 0
-    sl5 = 0
-    both = 0
-    none_touch = 0
-    leg_censored = 0
-
     for row in rows:
-        direction = row.get("direction") or "long"
-        if direction == "short":
-            reason = row.get("x2_exit_reason")
-            if reason == "pre_deploy":
-                continue
-            if row.get("x2_filled_at") is None:
-                sh_pending += 1
-                continue
-            net_val = finite(row.get("x2_net"))
-            if reason == "censored" or net_val is None:
-                sh_censored += 1
-                continue
-            sh_nets.append(net_val)
-            if reason == "sl":
-                sh_sl_count += 1
-            elif reason == "time":
-                sh_time_count += 1
-            alt_val = finite(row.get("x2_alt_net"))
-            if alt_val is not None:
-                sh_alts.append(alt_val)
-                sh_excesses.append(net_val - alt_val)
-            continue
-
-        leg_total += 1
-        if row.get("censored"):
-            leg_censored += 1
-        else:
-            r24 = finite(row.get("ret_24h"))
-            a24 = finite(row.get("alt_ret_24h"))
-            if r24 is not None:
-                leg_rets.append(r24)
-                if a24 is not None:
-                    leg_excesses.append(r24 - a24)
-            ft = row.get("first_touch")
-            if ft == "tp10":
-                tp10 += 1
-            elif ft == "sl5":
-                sl5 += 1
-            elif ft == "both":
-                both += 1
-            elif ft == "none":
-                none_touch += 1
-
         reason = row.get("x2_exit_reason")
         if reason == "pre_deploy":
             continue
@@ -2044,42 +2197,130 @@ def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
         if alt_val is not None:
             x2_alts.append(alt_val)
             x2_excesses.append(net_val - alt_val)
-
     x2_n = len(x2_nets)
     x2_insufficient = x2_n < X2_SAMPLE_MIN_N
+    return SlotX2Summary(
+        n=x2_n,
+        win_rate=sum(v > 0 for v in x2_nets) / x2_n if x2_n else None,
+        mean_net=sum(x2_nets) / x2_n if x2_n else None,
+        mean_alt_net=sum(x2_alts) / len(x2_alts) if x2_alts else None,
+        mean_excess=sum(x2_excesses) / len(x2_excesses) if x2_excesses else None,
+        sl_count=sl_count,
+        top_exit_count=top_exit_count,
+        time_count=time_count,
+        censored=x2_censored,
+        pending=x2_pending,
+        sample_insufficient=x2_insufficient,
+        badge=X2_SAMPLE_BADGE if x2_insufficient else None,
+        baseline_label=X2_BASELINE_LABEL,
+    )
+
+
+def _summarize_short_e1a_rows(rows: list[dict]) -> SlotShortE1aSummary:
+    sh_nets: list[float] = []
+    sh_alts: list[float] = []
+    sh_excesses: list[float] = []
+    sh_sl_count = 0
+    sh_time_count = 0
+    sh_censored = 0
+    sh_pending = 0
+    for row in rows:
+        reason = row.get("x2_exit_reason")
+        if reason == "pre_deploy":
+            continue
+        if row.get("x2_filled_at") is None:
+            sh_pending += 1
+            continue
+        net_val = finite(row.get("x2_net"))
+        if reason == "censored" or net_val is None:
+            sh_censored += 1
+            continue
+        sh_nets.append(net_val)
+        if reason == "sl":
+            sh_sl_count += 1
+        elif reason == "time":
+            sh_time_count += 1
+        alt_val = finite(row.get("x2_alt_net"))
+        if alt_val is not None:
+            sh_alts.append(alt_val)
+            sh_excesses.append(net_val - alt_val)
     sh_n = len(sh_nets)
     sh_insufficient = sh_n < X2_SAMPLE_MIN_N
+    return SlotShortE1aSummary(
+        n=sh_n,
+        win_rate=sum(v > 0 for v in sh_nets) / sh_n if sh_n else None,
+        mean_net=sum(sh_nets) / sh_n if sh_n else None,
+        mean_alt_net=sum(sh_alts) / len(sh_alts) if sh_alts else None,
+        mean_excess=sum(sh_excesses) / len(sh_excesses) if sh_excesses else None,
+        sl_count=sh_sl_count,
+        time_count=sh_time_count,
+        censored=sh_censored,
+        pending=sh_pending,
+        sample_insufficient=sh_insufficient,
+        badge=X2_SAMPLE_BADGE if sh_insufficient else None,
+        baseline_label=SHORT_E1A_BASELINE_LABEL,
+    )
+
+
+def summarize_slot_journal_rows(rows) -> SlotJournalSummary:
+    """Summarize post-deploy outcomes split strictly by direction and source."""
+    long_rows: list[dict] = []
+    short_rows: list[dict] = []
+    long_by_src: dict[SlotSource, list[dict]] = {src: [] for src in SLOT_SOURCES}
+    short_by_src: dict[SlotSource, list[dict]] = {src: [] for src in SLOT_SOURCES}
+
+    leg_total = 0
+    leg_rets: list[float] = []
+    leg_excesses: list[float] = []
+    tp10 = 0
+    sl5 = 0
+    both = 0
+    none_touch = 0
+    leg_censored = 0
+
+    for row in rows:
+        direction = row.get("direction") or "long"
+        src = _row_source(row)
+        if direction == "short":
+            short_rows.append(row)
+            short_by_src[src].append(row)
+            continue
+
+        long_rows.append(row)
+        long_by_src[src].append(row)
+        leg_total += 1
+        if row.get("censored"):
+            leg_censored += 1
+        else:
+            r24 = finite(row.get("ret_24h"))
+            a24 = finite(row.get("alt_ret_24h"))
+            if r24 is not None:
+                leg_rets.append(r24)
+                if a24 is not None:
+                    leg_excesses.append(r24 - a24)
+            ft = row.get("first_touch")
+            if ft == "tp10":
+                tp10 += 1
+            elif ft == "sl5":
+                sl5 += 1
+            elif ft == "both":
+                both += 1
+            elif ft == "none":
+                none_touch += 1
+
     return SlotJournalSummary(
         review_date=X2_REVIEW_DATE,
         min_n=X2_SAMPLE_MIN_N,
-        x2=SlotX2Summary(
-            n=x2_n,
-            win_rate=sum(v > 0 for v in x2_nets) / x2_n if x2_n else None,
-            mean_net=sum(x2_nets) / x2_n if x2_n else None,
-            mean_alt_net=sum(x2_alts) / len(x2_alts) if x2_alts else None,
-            mean_excess=sum(x2_excesses) / len(x2_excesses) if x2_excesses else None,
-            sl_count=sl_count,
-            top_exit_count=top_exit_count,
-            time_count=time_count,
-            censored=x2_censored,
-            pending=x2_pending,
-            sample_insufficient=x2_insufficient,
-            badge=X2_SAMPLE_BADGE if x2_insufficient else None,
-            baseline_label=X2_BASELINE_LABEL,
-        ),
-        short_e1a=SlotShortE1aSummary(
-            n=sh_n,
-            win_rate=sum(v > 0 for v in sh_nets) / sh_n if sh_n else None,
-            mean_net=sum(sh_nets) / sh_n if sh_n else None,
-            mean_alt_net=sum(sh_alts) / len(sh_alts) if sh_alts else None,
-            mean_excess=sum(sh_excesses) / len(sh_excesses) if sh_excesses else None,
-            sl_count=sh_sl_count,
-            time_count=sh_time_count,
-            censored=sh_censored,
-            pending=sh_pending,
-            sample_insufficient=sh_insufficient,
-            badge=X2_SAMPLE_BADGE if sh_insufficient else None,
-            baseline_label=SHORT_E1A_BASELINE_LABEL,
+        x2=_summarize_long_x2_rows(long_rows),
+        short_e1a=_summarize_short_e1a_rows(short_rows),
+        by_source=SlotJournalBySource(
+            long_x2={
+                src: _summarize_long_x2_rows(long_by_src[src]) for src in SLOT_SOURCES
+            },
+            short_e1a={
+                src: _summarize_short_e1a_rows(short_by_src[src])
+                for src in SLOT_SOURCES
+            },
         ),
         legacy_24h=SlotLegacy24hSummary(
             n=leg_total,
@@ -2109,23 +2350,23 @@ async def publish_slots_redis(
     redis,
     slots: list[ActiveSlot],
     *,
-    short_slots: list[ActiveSlot] | tuple[ActiveSlot, ...] = (),
     updated_at: datetime,
     sample_n: int,
     short_sample_n: int = 0,
 ) -> None:
     if redis is None:
         return
+    ordered = sorted(slots, key=lambda item: item.slot_index)
     payload = {
         "updated_at": updated_at.isoformat(),
-        "sample_n": sample_n,
-        "short_sample_n": short_sample_n,
+        "max_slots": MAX_SLOTS,
+        "max_short": MAX_SHORT_IN_POOL,
+        "sample_n": {"long": sample_n, "short": short_sample_n},
         "slots": [
-            slot_to_item(s, sample_n=sample_n).model_dump(mode="json") for s in slots
-        ],
-        "short_slots": [
-            slot_to_item(s, sample_n=short_sample_n).model_dump(mode="json")
-            for s in short_slots
+            slot_to_item(
+                s, sample_n=short_sample_n if s.direction == "short" else sample_n
+            ).model_dump(mode="json")
+            for s in ordered
         ],
     }
     await redis.set(

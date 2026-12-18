@@ -4,6 +4,7 @@ import type {
   JevBotStatusResponse,
   JevEmptyReason,
   PickSlotItem,
+  PickSlotSource,
   PickSlotsResponse,
 } from '../types';
 
@@ -81,8 +82,19 @@ function formatVolUsd(value: number): string {
   return `$${Math.round(value)}`;
 }
 
+export function slotSourceKey(source?: PickSlotSource | null): PickSlotSource {
+  if (source === 'case' || source === 'both') return source;
+  return 'feature';
+}
+
+export function slotSourceLabel(source?: PickSlotSource | null): string {
+  if (source === 'case') return '案例';
+  if (source === 'both') return '双确认';
+  return '特征';
+}
+
 export function slotTooltip(slot: PickSlotItem): string {
-  const parts: string[] = [];
+  const parts: string[] = [`来源 ${slotSourceLabel(slot.source)}`];
   if (slot.ref_high != null && Number.isFinite(slot.ref_high) && slot.ref_high > 0) {
     parts.push(`参考高点 ${slot.ref_high}`);
   }

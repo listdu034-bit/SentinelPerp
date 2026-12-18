@@ -864,12 +864,10 @@ class M2Runtime:
             return
 
         slots = tick_info["slots"]
-        short_slots = tick_info.get("short_slots") or []
         try:
             await publish_slots_redis(
                 self.redis,
                 slots,
-                short_slots=short_slots,
                 updated_at=tick_info["updated_at"],
                 sample_n=tick_info["sample_n"],
                 short_sample_n=tick_info.get("short_sample_n", 0),
@@ -877,9 +875,14 @@ class M2Runtime:
         except Exception:
             log.exception("pick_slots Redis publish failed")
 
+        # Jev stays strictly long-only; filter long slots out of the unified pool.
+        long_slots = [s for s in slots if s.direction == "long"]
+        long_changed = bool(
+            tick_info.get("long_membership_changed", tick_info["membership_changed"])
+        )
         trigger = should_run_chooser(
-            slots=slots,
-            membership_changed=tick_info["membership_changed"],
+            slots=long_slots,
+            membership_changed=long_changed,
             last_decided_at=last_decided_at,
             open_positions_count=open_jev_count,
             now=now,
@@ -894,14 +897,14 @@ class M2Runtime:
                 )
                 # HTTP call runs strictly outside any DB transaction or advisory lock.
                 result = await chooser.choose(
-                    slots, open_positions_count=open_jev_count, now=now
+                    long_slots, open_positions_count=open_jev_count, now=now
                 )
                 async with self.pool.acquire() as db:
                     decision_id, _, _ = await record_jev_decision(
                         db,
                         decided_at=now,
                         trigger_reason=trigger,
-                        slots=slots,
+                        slots=long_slots,
                         result=result,
                     )
                 if (result.picks or open_jev_count > 0) and not self.stopping:
