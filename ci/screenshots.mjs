@@ -787,6 +787,30 @@ try {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(jevBotFixture);
         }
+        if (path === '/api/exchanges/okx/bot/live-auto' && request.method() === 'GET') {
+          return reply({
+            armed: false,
+            allow_long: false,
+            allow_short: false,
+            order_source: 'rule_top2',
+            pct: 0.05,
+            max_notional_usdt: 100,
+            max_positions: 2,
+            daily_loss_pct: 0.03,
+            consecutive_errors: 0,
+            disarm_reason: null,
+            armed_at: null,
+            disarmed_at: null,
+            last_run: null,
+            key_configured: true,
+            jev_key_configured: true,
+            open_count: 0,
+            today_realized: 0,
+            unrealized_pnl: 0,
+            positions: [],
+            closed_trades: [],
+          });
+        }
         const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
           const row = rows.find(row => row.symbol === rolling[1]);
@@ -1469,6 +1493,10 @@ try {
         await page.getByRole('region', { name: '止盈止损单' }).getByText('158.4').waitFor();
         await page.getByRole('region', { name: '操作记录' }).getByText('结果未确认，请在 OKX 核对').waitFor();
         if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Live account shows demo trade history');
+        const liveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
+        await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
+        await liveAuto.getByText('未开启', { exact: true }).waitFor();
+        await liveAuto.getByRole('button', { name: '停止自动交易', exact: true }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         const liveShot = `${screenshotDir}/account-live-${width}.png`;

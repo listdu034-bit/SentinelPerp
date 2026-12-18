@@ -8,6 +8,15 @@ X2_LONG_SL_MULT = Decimal("0.90")
 E1A_SHORT_SL_MULT = Decimal("1.20")
 
 
+def contract_size_notional(notional, price, ct_val, lot, minimum):
+    if notional <= 0 or price <= 0 or ct_val <= 0 or lot <= 0 or minimum <= 0:
+        return None
+    contracts = (notional / (price * ct_val * lot)).to_integral_value(
+        rounding=ROUND_FLOOR
+    ) * lot
+    return contracts if contracts >= minimum else None
+
+
 def contract_size(available, pct, price, ct_val, lot, minimum):
     contracts = (available * pct / (price * ct_val * lot)).to_integral_value(
         rounding=ROUND_FLOOR

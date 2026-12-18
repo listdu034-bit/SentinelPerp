@@ -1,0 +1,317 @@
+/* Live auto-trading card — cold-neon style, never uses .account-card or .account-table */
+.live-auto-card {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  border-color: rgba(255, 176, 32, .38);
+}
+
+.live-auto-banner {
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px dashed rgba(255, 176, 32, .6);
+  background: rgba(255, 176, 32, .12);
+  color: var(--dn-amber, var(--sg-warn));
+  font: 600 12px/1.4 var(--sg-mono);
+  overflow-wrap: anywhere;
+}
+
+.live-auto-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.live-auto-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.live-auto-title-row h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.live-auto-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--sg-line);
+  font: 600 11px/1.3 var(--sg-mono);
+  color: var(--sg-text-2);
+  background: rgba(255, 255, 255, .04);
+}
+
+.live-auto-pill.is-armed {
+  border-color: var(--dn-green, var(--sg-up));
+  color: var(--dn-green, var(--sg-up));
+  background: rgba(0, 230, 118, .1);
+}
+
+.live-auto-pill.is-stopped {
+  border-color: rgba(255, 77, 109, .55);
+  color: var(--sg-down);
+  background: rgba(255, 77, 109, .1);
+}
+
+.live-auto-rules {
+  margin: 0;
+  padding: 6px 9px;
+  border-left: 2px solid var(--dn-cyan, #38e2ff);
+  border-radius: 3px;
+  background: rgba(56, 226, 255, .05);
+  color: var(--sg-text-2);
+  font: 400 11.5px/1.45 var(--sg-mono);
+  overflow-wrap: anywhere;
+}
+
+.live-auto-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  min-width: 0;
+}
+
+.live-auto-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-auto-label {
+  font-size: 12px;
+  color: var(--sg-text-3);
+}
+
+.live-auto-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--sg-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sg-text-2);
+  font: 600 11.5px/1.2 var(--sg-mono);
+  cursor: pointer;
+}
+
+.live-auto-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.live-auto-btn.is-active {
+  border-color: var(--dn-cyan, #38e2ff);
+  color: var(--dn-cyan, #38e2ff);
+  background: rgba(56, 226, 255, .1);
+}
+
+.live-auto-btn.is-long.is-active {
+  border-color: var(--dn-green, var(--sg-up));
+  color: var(--dn-green, var(--sg-up));
+  background: rgba(0, 230, 118, .1);
+}
+
+.live-auto-btn.is-short.is-active {
+  border-color: var(--sg-down);
+  color: var(--sg-down);
+  background: rgba(255, 77, 109, .1);
+}
+
+.live-auto-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-auto-arm-btn {
+  border-color: rgba(255, 176, 32, .65);
+  color: var(--dn-amber, var(--sg-warn));
+}
+
+.live-auto-stop-btn {
+  border-color: rgba(255, 77, 109, .55);
+  color: var(--sg-down);
+}
+
+.live-auto-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font: 400 11.5px/1.4 var(--sg-mono);
+  color: var(--sg-text-3);
+}
+
+.live-auto-muted {
+  margin: 0;
+  color: var(--sg-text-3);
+  font-size: 12px;
+}
+
+.live-auto-warn {
+  margin: 0;
+  color: var(--dn-amber, var(--sg-warn));
+  font-size: 11.5px;
+}
+
+.live-auto-ok {
+  margin: 0;
+  color: var(--dn-green, var(--sg-up));
+  font-size: 11.5px;
+}
+
+.live-auto-subhead {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sg-text-2);
+}
+
+.live-auto-table-wrap {
+  overflow-x: auto;
+}
+
+.live-auto-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font: 400 11.5px/1.4 var(--sg-mono);
+}
+
+.live-auto-table :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--sg-line);
+  white-space: nowrap;
+}
+
+.live-auto-table :is(th, td):first-child {
+  text-align: left;
+}
+
+.live-auto-table th {
+  color: var(--sg-text-3);
+  font-weight: 500;
+}
+
+.live-auto-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.live-auto-mobile-list {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 8px;
+}
+
+.live-auto-item-card {
+  padding: 8px 10px;
+  border: 1px solid var(--sg-line);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .02);
+  min-width: 0;
+}
+
+.live-auto-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font: 600 12px/1.3 var(--sg-mono);
+}
+
+.live-auto-item-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  font: 400 11.5px/1.35 var(--sg-mono);
+}
+
+.live-auto-item-grid dt {
+  color: var(--sg-text-3);
+  font-size: 10.5px;
+}
+
+.live-auto-item-grid dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.live-auto-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(2, 6, 12, .72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.live-auto-dialog {
+  width: min(440px, 100%);
+  padding: 16px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 176, 32, .55);
+  background: var(--sg-surface, #0d131d);
+  color: var(--sg-text-1, #e6edf7);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.live-auto-dialog h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.live-auto-dialog p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--sg-text-2);
+}
+
+.live-auto-dialog input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--sg-line);
+  background: rgba(0, 0, 0, .35);
+  color: inherit;
+  font: 400 13px/1.4 var(--sg-mono);
+}
+
+.live-auto-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .live-auto-table-wrap {
+    display: none;
+  }
+
+  .live-auto-mobile-list {
+    display: flex;
+    flex-direction: column;
+  }
+}

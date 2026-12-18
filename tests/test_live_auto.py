@@ -1,0 +1,1126 @@
+"""Tests for OKX live auto-trading executor, locks, runtime wiring, API, and SQL."""
+
+import json
+import os
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend.api.auth import current_user
+from backend.api.dependencies import get_db
+from backend.api.routes import exchange as exchange_route
+from backend.config.key_store import KeyStore
+from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
+from backend.exchange.okx_adapter import OkxAdapter, create_okx_client
+from backend.exchange.okx_client import WRITE_ENDPOINTS, OkxError, OkxUnavailable
+from backend.exchange.okx_keys import OkxKeys
+from backend.exchange.registry import EXCHANGES
+from backend.features import runtime as rt
+from backend.opportunities import chooser, slots
+from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
+from backend.trading import executor, manual, sizing
+
+T0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+KEYS = {
+    "api_key": "live-key-1234",
+    "secret_key": "live-secret-5678",
+    "passphrase": "live-pass-9012",
+}
+
+
+def _save_live_key(
+    tmp_path: Path, *, uid="999001", perm="read_only,trade", ip="203.0.113.9"
+) -> SavedExchangeKeys:
+    store = ExchangeKeyStore(KeyStore(tmp_path))
+    record = SavedExchangeKeys(
+        keys=KEYS,
+        perm=perm,
+        ip=ip,
+        label="live-auto-test",
+        uid=uid,
+        saved_at=T0,
+    )
+    store.save("okx", "live", record)
+    return record
+
+
+def _settings_obj(tmp_path: Path, *, jev_cfg=None):
+    return SimpleNamespace(
+        ai_store=lambda: KeyStore(tmp_path),
+        okx_rest_url="https://okx.invalid",
+        jev_config=lambda: jev_cfg,
+        legacy_library_enabled=False,
+    )
+
+
+def _live_settings_row(**overrides) -> dict:
+    base = {
+        "exchange": "okx",
+        "env": "live",
+        "enabled": False,
+        "jev_enabled": True,
+        "pct": Decimal("0.05"),
+        "max_positions": 2,
+        "jev_max_positions": 2,
+        "daily_loss_pct": Decimal("0.03"),
+        "order_source": "rule_top2",
+        "allow_long": True,
+        "allow_short": False,
+        "max_notional_usdt": Decimal("100"),
+        "consecutive_errors": 0,
+        "armed_at": T0,
+        "disarmed_at": None,
+        "disarm_reason": None,
+        "last_run": None,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_live_lock_constant_and_okx_adapter_write_allowlist(tmp_path: Path):
+    assert executor.LIVE_LOCK == 420229
+    assert executor.LIVE_LOCK != executor.LOCK
+    assert executor.LIVE_LOCK != TOP_WARNING_LOCK
+    assert executor.ENV_LOCKS == {"demo": 420217, "live": 420229}
+
+    settings = _settings_obj(tmp_path)
+    ro = create_okx_client(settings, KEYS, "live")
+    assert isinstance(ro, OkxAdapter)
+    assert ro._write_endpoints == frozenset()
+
+    rw = executor.create_live_executor_client(settings, KEYS)
+    assert isinstance(rw, OkxAdapter)
+    assert rw._write_endpoints == WRITE_ENDPOINTS
+    assert "/api/v5/trade/amend-order" not in rw._write_endpoints
+    assert "/api/v5/trade/cancel-order" not in rw._write_endpoints
+
+
+def test_contract_size_notional_cap_and_min_size():
+    # notional 100 at price 10, ctVal 1, lot 1, minSz 1 -> 10
+    got = sizing.contract_size_notional(
+        Decimal("100"), Decimal("10"), Decimal("1"), Decimal("1"), Decimal("1")
+    )
+    assert got == Decimal("10")
+    # notional 100 at price 150, ctVal 1, lot 1, minSz 1 -> None (too small)
+    too_small = sizing.contract_size_notional(
+        Decimal("100"), Decimal("150"), Decimal("1"), Decimal("1"), Decimal("1")
+    )
+    assert too_small is None
+    # floors to lot
+    floored = sizing.contract_size_notional(
+        Decimal("100"), Decimal("3"), Decimal("1"), Decimal("5"), Decimal("5")
+    )
+    assert floored == Decimal("30")
+
+
+async def test_live_disarmed_no_okx_calls_and_disarmed_active_reconciles(
+    tmp_path: Path, monkeypatch
+):
+    locks_used: list[int] = []
+
+    class FakeDB:
+        def __init__(self, *, active_rows=None, unchecked_rows=None):
+            self.active_rows = active_rows or []
+            self.unchecked_rows = unchecked_rows or []
+
+        async def fetchval(self, sql, *args, **kwargs):
+            if "pg_try_advisory_lock" in sql or "pg_advisory_lock" in sql:
+                locks_used.append(int(args[0]))
+                return True
+            if "pg_advisory_unlock" in sql:
+                return True
+            return None
+
+        async def fetchrow(self, sql, *args):
+            if "FROM trade_bot_settings" in sql:
+                return _live_settings_row(jev_enabled=False)
+            return None
+
+        async def fetch(self, sql, *args):
+            if "trigger_checked_at IS NULL" in sql:
+                return self.unchecked_rows
+            if "FROM trade_bot_trades" in sql:
+                return self.active_rows
+            return []
+
+        async def execute(self, sql, *args):
+            return None
+
+    class FakePool:
+        def __init__(self, db):
+            self.db = db
+
+        @asynccontextmanager
+        async def acquire(self):
+            yield self.db
+
+    def fail_client(*args, **kwargs):
+        raise AssertionError("No OKX client/calls allowed when idle disarmed")
+
+    monkeypatch.setattr(executor, "create_live_executor_client", fail_client)
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+
+    # 1) No key, no trades -> 0 OKX calls, uses LIVE_LOCK (420229)
+    await trader.tick_jev(FakePool(FakeDB()), env="live")
+    assert locks_used == [420229]
+
+    # 2) Key saved, disarmed, no active trades, no unchecked -> STILL 0 OKX calls!
+    _save_live_key(tmp_path)
+    await trader.tick_jev(FakePool(FakeDB()), env="live")
+    assert locks_used == [420229, 420229]
+
+    # 3) Disarmed WITH an active live trade -> reconcile runs, no new opens
+    reconcile_calls: list[str] = []
+    open_calls: list[str] = []
+
+    class FakeLiveClient:
+        async def positions(self):
+            return []
+
+    monkeypatch.setattr(
+        executor, "create_live_executor_client", lambda s, k: FakeLiveClient()
+    )
+
+    async def fake_reconcile(db, client, active, positions, now, **kw):
+        reconcile_calls.append(kw.get("env", "demo"))
+
+    async def fake_open(*args, **kwargs):
+        open_calls.append("called")
+
+    trader.reconcile = fake_reconcile
+    trader.open_jev_candidates = fake_open
+    active_trade = {
+        "id": 7,
+        "symbol": "SOL-USDT-SWAP",
+        "side": "short",
+        "status": "open",
+        "account_uid": "999001",
+        "opened_at": T0 - timedelta(hours=1),
+    }
+    await trader.tick_jev(FakePool(FakeDB(active_rows=[active_trade])), env="live")
+    assert reconcile_calls == ["live"]
+    assert open_calls == []
+
+
+async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
+    tmp_path: Path, monkeypatch
+):
+    saved = _save_live_key(tmp_path)
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    trader.catalog = {
+        "AAA-USDT-SWAP": {
+            "instId": "AAA-USDT-SWAP",
+            "state": "live",
+            "ctVal": "1",
+            "lotSz": "1",
+            "minSz": "1",
+            "tickSz": "0.01",
+        },
+        "BIG-USDT-SWAP": {
+            "instId": "BIG-USDT-SWAP",
+            "state": "live",
+            "ctVal": "1",
+            "lotSz": "1",
+            "minSz": "1",
+            "tickSz": "0.01",
+        },
+    }
+    trader.catalog_until = 9e18
+
+    updates: list[dict] = []
+    inserted: list[tuple] = []
+    lev_calls: list[tuple] = []
+    orders: list[tuple] = []
+
+    async def fake_update(db, trade_id, **fields):
+        updates.append({"id": trade_id, **fields})
+
+    monkeypatch.setattr(executor, "_update", fake_update)
+
+    class FakeClient:
+        async def balance(self):
+            # 5% of 10,000 = 500, MUST be capped to 100 USDT!
+            return {"total_eq": 10000.0, "avail_usdt": 10000.0, "upl": 0.0}
+
+        async def account_config(self):
+            return {
+                "uid": "999001",
+                "perm": "read_only,trade",
+                "ip": "203.0.113.9",
+                "pos_mode": "long_short_mode",
+            }
+
+        async def ticker(self, sym):
+            return {"last": "200" if sym == "BIG-USDT-SWAP" else "10"}
+
+        async def positions(self):
+            return []
+
+        async def set_leverage(self, sym, pos_side=None):
+            lev_calls.append((sym, pos_side))
+            return {}
+
+        async def place_order(self, *args):
+            orders.append(args)
+            return {"ordId": "live1"}
+
+        async def order(self, sym, cl_ord_id):
+            return None
+
+    class FakeDB:
+        async def fetchrow(self, sql, *args):
+            if "FROM jev_decisions" in sql:
+                return {
+                    "id": 50,
+                    "decided_at": T0,
+                    "status": "ok",
+                    "picks": "[]",
+                    "rule_top2_picks": json.dumps(
+                        [
+                            {
+                                "symbol": "SH-USDT-SWAP",
+                                "direction": "short",
+                                "ref_high": 1.2,
+                            },
+                            {"symbol": "AAA-USDT-SWAP", "direction": "long"},
+                            {"symbol": "BIG-USDT-SWAP", "direction": "long"},
+                        ]
+                    ),
+                    "slots_json": "[]",
+                }
+            return None
+
+        async def fetch(self, sql, *args):
+            return []
+
+        async def fetchval(self, sql, *args):
+            if "coalesce(sum(pnl_usdt)" in sql:
+                return Decimal("0")
+            if "INSERT INTO trade_bot_trades" in sql:
+                inserted.append(args)
+                return len(inserted) + 100
+            return None
+
+        async def execute(self, sql, *args):
+            return None
+
+    # Pre-populate cache to prove live ignores leverage cache (Advisor #4)
+    trader.leverage_by_env["live"].add(("AAA-USDT-SWAP", "long"))
+    settings = _live_settings_row(
+        allow_long=True, allow_short=False, max_notional_usdt=Decimal("100")
+    )
+    await trader.open_jev_candidates(
+        FakeDB(),
+        FakeClient(),
+        settings,
+        50,
+        [],
+        T0,
+        account_uid="999001",
+        env="live",
+        saved=saved,
+    )
+    reasons = {row[1]: row[5] for row in inserted}
+    assert reasons["SH-USDT-SWAP"] == "side_disabled"
+    assert reasons["AAA-USDT-SWAP"] is None
+    assert reasons["BIG-USDT-SWAP"] is None
+    # AAA: notional capped at 100 / price 10 = 10 contracts (NOT 50 from 5% of 10k)
+    assert len(orders) == 1
+    assert orders[0][0] == "AAA-USDT-SWAP"
+    assert orders[0][3] == Decimal("10")
+    assert orders[0][5] is None
+    assert orders[0][6] == Decimal("9.00")
+    # set_leverage was called despite being in leverage_by_env cache!
+    assert lev_calls == [("AAA-USDT-SWAP", "long")]
+    # BIG at price 200 with 100u cap -> 0 contracts -> skipped min_size
+    assert any(u.get("skip_reason") == "min_size" for u in updates)
+
+
+@pytest.mark.parametrize(
+    "bad_cfg",
+    [
+        {"uid": "888888", "perm": "read_only,trade", "ip": "203.0.113.9"},
+        {"uid": "999001", "perm": "read_only,trade,withdraw", "ip": "203.0.113.9"},
+        {"uid": "999001", "perm": "read_only", "ip": "203.0.113.9"},
+        {"uid": "999001", "perm": "read_only,trade", "ip": ""},
+    ],
+)
+async def test_live_key_check_failure_disarms_and_opens_nothing(
+    tmp_path: Path, bad_cfg
+):
+    saved = _save_live_key(tmp_path)
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    disarmed: list[str] = []
+    orders: list[tuple] = []
+
+    class FakeClient:
+        async def balance(self):
+            return {"total_eq": 1000.0, "avail_usdt": 1000.0, "upl": 0.0}
+
+        async def account_config(self):
+            return {**bad_cfg, "pos_mode": "long_short_mode"}
+
+        async def place_order(self, *args):
+            orders.append(args)
+
+    class FakeDB:
+        async def fetchrow(self, sql, *args):
+            if "FROM jev_decisions" in sql:
+                return {
+                    "id": 51,
+                    "decided_at": T0,
+                    "status": "ok",
+                    "picks": "[]",
+                    "rule_top2_picks": json.dumps(
+                        [{"symbol": "AAA-USDT-SWAP", "direction": "long"}]
+                    ),
+                    "slots_json": "[]",
+                }
+            return None
+
+        async def fetch(self, sql, *args):
+            return []
+
+        async def fetchval(self, sql, *args):
+            return Decimal("0")
+
+        async def execute(self, sql, *args):
+            if "disarm_reason = $1" in sql:
+                disarmed.append(args[0])
+
+    await trader.open_jev_candidates(
+        FakeDB(),
+        FakeClient(),
+        _live_settings_row(allow_long=True),
+        51,
+        [],
+        T0,
+        account_uid="999001",
+        env="live",
+        saved=saved,
+    )
+    assert disarmed == ["key_invalid"]
+    assert orders == []
+
+
+async def test_live_daily_stop_counts_auto_unrealized_and_fails_closed(tmp_path: Path):
+    saved = _save_live_key(tmp_path)
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    disarmed: list[str] = []
+    active_auto = [
+        {"id": 1, "symbol": "AUTO-USDT-SWAP", "side": "long", "status": "open"}
+    ]
+    # Manual position has +500 profit, AUTO has -20 loss; realized is -15 -> -35 <= -30
+    positions = [
+        {
+            "inst_id": "AUTO-USDT-SWAP",
+            "side": "long",
+            "margin_mode": "isolated",
+            "size": 10.0,
+            "upl": -20.0,
+        },
+        {
+            "inst_id": "MANUAL-USDT-SWAP",
+            "side": "long",
+            "margin_mode": "isolated",
+            "size": 10.0,
+            "upl": 500.0,
+        },
+    ]
+
+    class FakeClient:
+        def __init__(self, total_eq=1000.0):
+            self.total_eq = total_eq
+
+        async def balance(self):
+            return {"total_eq": self.total_eq, "avail_usdt": 500.0, "upl": 480.0}
+
+        async def account_config(self):
+            raise AssertionError("Should disarm before key check / orders")
+
+    class FakeDB:
+        async def fetchrow(self, sql, *args):
+            return None
+
+        async def fetch(self, sql, *args):
+            return active_auto
+
+        async def fetchval(self, sql, *args):
+            return Decimal("-15")
+
+        async def execute(self, sql, *args):
+            if "disarm_reason = $1" in sql:
+                disarmed.append(args[0])
+
+    await trader.open_jev_candidates(
+        FakeDB(),
+        FakeClient(total_eq=1000.0),
+        _live_settings_row(),
+        None,
+        positions,
+        T0,
+        account_uid="999001",
+        env="live",
+        saved=saved,
+    )
+    assert disarmed == ["daily_stop"]
+
+    # Fail closed if total_eq <= 0
+    with pytest.raises(OkxUnavailable):
+        await trader.open_jev_candidates(
+            FakeDB(),
+            FakeClient(total_eq=0.0),
+            _live_settings_row(),
+            None,
+            positions,
+            T0,
+            account_uid="999001",
+            env="live",
+            saved=saved,
+        )
+
+    # Fail closed if matched live auto position has upl is None
+    bad_positions = [{**positions[0], "upl": None}]
+    with pytest.raises(OkxUnavailable):
+        await trader.open_jev_candidates(
+            FakeDB(),
+            FakeClient(total_eq=1000.0),
+            _live_settings_row(),
+            None,
+            bad_positions,
+            T0,
+            account_uid="999001",
+            env="live",
+            saved=saved,
+        )
+
+
+async def test_live_consecutive_errors_disarm_breaks_loop_and_success_resets(
+    tmp_path: Path, monkeypatch
+):
+    saved = _save_live_key(tmp_path)
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    trader.catalog = {
+        sym: {
+            "instId": sym,
+            "state": "live",
+            "ctVal": "1",
+            "lotSz": "1",
+            "minSz": "1",
+            "tickSz": "0.01",
+        }
+        for sym in ("P1-USDT-SWAP", "P2-USDT-SWAP")
+    }
+    trader.catalog_until = 9e18
+
+    monkeypatch.setattr(executor, "_update", AsyncMock())
+    state = {"errors": 2, "disarmed": []}
+    submitted_syms: list[str] = []
+
+    class FakeDB:
+        async def fetchrow(self, sql, *args):
+            if "FROM jev_decisions" in sql:
+                return {
+                    "id": 60,
+                    "decided_at": T0,
+                    "status": "ok",
+                    "picks": "[]",
+                    "rule_top2_picks": json.dumps(
+                        [
+                            {"symbol": "P1-USDT-SWAP", "direction": "long"},
+                            {"symbol": "P2-USDT-SWAP", "direction": "long"},
+                        ]
+                    ),
+                    "slots_json": "[]",
+                }
+            return None
+
+        async def fetch(self, sql, *args):
+            return []
+
+        async def fetchval(self, sql, *args):
+            if "consecutive_errors + 1" in sql:
+                state["errors"] += 1
+                return state["errors"]
+            if "coalesce(sum(pnl_usdt)" in sql:
+                return Decimal("0")
+            if "INSERT INTO trade_bot_trades" in sql:
+                return 200 + len(submitted_syms)
+            return None
+
+        async def execute(self, sql, *args):
+            if "disarm_reason = $1" in sql:
+                state["disarmed"].append(args[0])
+            if "consecutive_errors = 0" in sql:
+                state["errors"] = 0
+
+    class FailingClient:
+        async def balance(self):
+            return {"total_eq": 1000.0, "avail_usdt": 1000.0, "upl": 0.0}
+
+        async def account_config(self):
+            return {
+                "uid": "999001",
+                "perm": "read_only,trade",
+                "ip": "203.0.113.9",
+                "pos_mode": "long_short_mode",
+            }
+
+        async def ticker(self, sym):
+            return {"last": "10"}
+
+        async def positions(self):
+            return []
+
+        async def set_leverage(self, sym, pos_side=None):
+            return {}
+
+        async def place_order(self, sym, *args):
+            submitted_syms.append(sym)
+            raise OkxError("51008", "Insufficient balance")
+
+    # P1 hits 3rd consecutive error -> disarms & breaks BEFORE submitting P2!
+    await trader.open_jev_candidates(
+        FakeDB(),
+        FailingClient(),
+        _live_settings_row(allow_long=True),
+        60,
+        [],
+        T0,
+        account_uid="999001",
+        env="live",
+        saved=saved,
+    )
+    assert submitted_syms == ["P1-USDT-SWAP"]
+    assert state["errors"] == 3
+    assert state["disarmed"] == ["exchange_errors"]
+
+    # Successful live place_order resets consecutive_errors to 0
+    class GoodClient(FailingClient):
+        async def place_order(self, sym, *args):
+            return {"ordId": "ok1"}
+
+        async def order(self, sym, cl_ord_id):
+            return None
+
+    state["errors"] = 2
+    ok = await trader._submit(
+        FakeDB(),
+        GoodClient(),
+        _live_settings_row(allow_long=True),
+        201,
+        "P1-USDT-SWAP",
+        "long",
+        "spr_live_ok",
+        T0,
+        sl_only=True,
+        env="live",
+    )
+    assert ok is True
+    assert state["errors"] == 0
+
+    # Reconcile close_position OkxError also increments consecutive_errors & disarms
+    state["errors"] = 2
+    state["disarmed"].clear()
+
+    class CloseFailClient:
+        async def positions_history(self, sym):
+            return []
+
+        async def account_config(self):
+            return {"pos_mode": "long_short_mode"}
+
+        async def close_position(self, sym, side):
+            raise OkxError("51000", "close failed")
+
+    active_expired = [
+        {
+            "id": 9,
+            "symbol": "P1-USDT-SWAP",
+            "side": "long",
+            "opened_at": T0 - timedelta(hours=50),
+            "missing_since": None,
+            "close_confirmed_at": None,
+            "close_requested_at": None,
+            "source": "rule_top2",
+        }
+    ]
+    pos = [
+        {
+            "inst_id": "P1-USDT-SWAP",
+            "side": "long",
+            "margin_mode": "isolated",
+            "size": 1.0,
+        }
+    ]
+    with pytest.raises(OkxError):
+        await trader.reconcile(
+            FakeDB(), CloseFailClient(), active_expired, pos, T0, env="live"
+        )
+    assert state["errors"] == 3
+    assert state["disarmed"] == ["exchange_errors"]
+
+
+async def test_manual_bot_lock_uses_live_lock_for_live_place_and_amend():
+    events: list[tuple[str, int]] = []
+
+    class FakeDB:
+        async def execute(self, sql, *args, **kwargs):
+            if "pg_advisory_lock" in sql:
+                events.append(("lock", int(args[0])))
+            elif "pg_advisory_unlock" in sql:
+                events.append(("unlock", int(args[0])))
+
+    db = FakeDB()
+    async with manual._bot_lock(db, "live", "place"):
+        pass
+    async with manual._bot_lock(db, "live", "amend"):
+        pass
+    async with manual._bot_lock(db, "live", "cancel"):
+        pass
+    async with manual._bot_lock(db, "demo", "place"):
+        pass
+
+    assert events == [
+        ("lock", 420229),
+        ("unlock", 420229),
+        ("lock", 420229),
+        ("unlock", 420229),
+        ("lock", 420217),
+        ("unlock", 420217),
+    ]
+
+
+async def test_runtime_live_exit_obs_chooser_cadence_and_isolated_live_tick(
+    monkeypatch,
+):
+    evaluated_syms: list[list[str]] = []
+    chooser_open_counts: list[int] = []
+    tick_calls: list[dict] = []
+
+    class FakeDB:
+        async def fetch(self, sql, *args):
+            if "FROM trade_bot_trades" in sql:
+                return [
+                    {"env": "demo", "symbol": "D1-USDT-SWAP", "side": "long"},
+                    {"env": "demo", "symbol": "D2-USDT-SWAP", "side": "long"},
+                    {"env": "live", "symbol": "LIVEL-USDT-SWAP", "side": "long"},
+                ]
+            return []
+
+        async def fetchrow(self, sql, *args):
+            if "FROM trade_bot_settings" in sql:
+                return {"jev_enabled": True}
+            return {"decided_at": T0 - timedelta(minutes=20)}
+
+    class FakePool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield FakeDB()
+
+    class FakeChooser:
+        async def choose(self, slot_list, *, open_positions_count, now):
+            chooser_open_counts.append(open_positions_count)
+            return chooser.ChooserResult(
+                chooser_kind="null",
+                status="no_key",
+                model_id=None,
+                picks=[],
+                request_json={},
+                input_hash="h",
+            )
+
+    async def fake_tick_jev(pool, *, decision_id=None, env="demo"):
+        tick_calls.append({"decision_id": decision_id, "env": env})
+        if env == "live":
+            raise RuntimeError("boom live")
+
+    async def _noop(val):
+        return val
+
+    async def fake_eval(db, syms, now):
+        evaluated_syms.append(sorted(syms))
+        return {}
+
+    slot_item = slots.ActiveSlot(
+        event_id=1,
+        slot_index=1,
+        symbol="NEW-USDT-SWAP",
+        direction="long",
+        entered_at=T0,
+        enter_reason="s1_slow",
+        rule_tier=1,
+        rule_sources=["s1_slow"],
+        rule_tags=[slots.S1_RULE_TAG],
+        strength=1.5,
+        price_at_enter=1.0,
+        current_price=1.02,
+        source="feature",
+    )
+
+    runtime = rt.M2Runtime.__new__(rt.M2Runtime)
+    runtime.stopping = False
+    runtime.running = set()
+    runtime.pool = FakePool()
+    runtime.redis = None
+    runtime.settings = SimpleNamespace(jev_config=lambda: None)
+    runtime._pick_slots_state = {}
+    runtime._jev_breaker = chooser.CircuitBreaker()
+    runtime.demo_trader = SimpleNamespace(tick_jev=fake_tick_jev)
+
+    async def fake_job(name, fn, *, with_connection=False):
+        await fn(FakeDB())
+
+    runtime._job = fake_job
+    monkeypatch.setattr(
+        rt,
+        "run_slots_db_tick",
+        lambda db, now, state=None: _noop(
+            {
+                "slots": [slot_item],
+                "updated_at": now,
+                "sample_n": 10,
+                "short_sample_n": 0,
+                "membership_changed": False,
+            }
+        ),
+    )
+    monkeypatch.setattr(rt, "evaluate_live_exit_signals", fake_eval)
+    monkeypatch.setattr(rt, "record_live_exit_observations", lambda db, s: _noop(0))
+    monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
+    monkeypatch.setattr(rt, "make_chooser", lambda cfg, breaker=None: FakeChooser())
+    pick = chooser.ChosenPick(
+        symbol="NEW-USDT-SWAP", direction="long", key="NEW-USDT-SWAP:long"
+    )
+    monkeypatch.setattr(
+        rt, "record_jev_decision", lambda db, **kw: _noop((77, [], [pick]))
+    )
+
+    await runtime.pick_slots_tick()
+    # Live open long was included in exit observations
+    assert evaluated_syms == [["D1-USDT-SWAP", "D2-USDT-SWAP", "LIVEL-USDT-SWAP"]]
+    # Demo has 2 open, live is armed with 1 open -> chooser gets min(2, 1) = 1
+    assert chooser_open_counts == [1]
+    # Both demo and live ticks ran; live error was isolated
+    assert tick_calls == [
+        {"decision_id": 77, "env": "demo"},
+        {"decision_id": 77, "env": "live"},
+    ]
+
+
+def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
+    tmp_path: Path, monkeypatch
+):
+    _save_live_key(tmp_path)
+    state = {
+        "row": _live_settings_row(
+            jev_enabled=False, allow_long=False, allow_short=False
+        ),
+        "locks": [],
+        "today_pnl": Decimal("0"),
+        "fail_positions": False,
+        "disarmed_key_change": 0,
+    }
+
+    class FakeTx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class FakeDB:
+        def transaction(self):
+            return FakeTx()
+
+        async def fetchval(self, sql, *args):
+            if "pg_advisory_xact_lock" in sql:
+                state["locks"].append(int(args[0]))
+                return None
+            if "coalesce(sum(pnl_usdt)" in sql:
+                return state["today_pnl"]
+            return None
+
+        async def fetchrow(self, sql, *args):
+            if "INSERT INTO trade_bot_settings" in sql:
+                enabled, allow_l, allow_s, src, cap = args
+                prev = state["row"]["jev_enabled"]
+                state["row"].update(
+                    jev_enabled=enabled,
+                    allow_long=allow_l,
+                    allow_short=allow_s,
+                    order_source=src,
+                    max_notional_usdt=cap,
+                )
+                if enabled and not prev:
+                    state["row"]["armed_at"] = T0
+                    state["row"]["disarm_reason"] = None
+                    state["row"]["consecutive_errors"] = 0
+                elif not enabled and prev:
+                    state["row"]["disarmed_at"] = T0
+                    state["row"]["disarm_reason"] = "user_stop"
+                return {
+                    "armed": state["row"]["jev_enabled"],
+                    "allow_long": state["row"]["allow_long"],
+                    "allow_short": state["row"]["allow_short"],
+                    "order_source": state["row"]["order_source"],
+                    "pct": state["row"]["pct"],
+                    "max_notional_usdt": state["row"]["max_notional_usdt"],
+                    "max_positions": 2,
+                    "daily_loss_pct": state["row"]["daily_loss_pct"],
+                    "consecutive_errors": state["row"]["consecutive_errors"],
+                    "disarm_reason": state["row"]["disarm_reason"],
+                    "armed_at": state["row"]["armed_at"],
+                    "disarmed_at": state["row"]["disarmed_at"],
+                }
+            if "FROM trade_bot_settings" in sql:
+                return dict(state["row"])
+            return None
+
+        async def fetch(self, sql, *args):
+            return []
+
+        async def execute(self, sql, *args):
+            if "disarm_reason = 'user_stop'" in sql:
+                state["row"]["jev_enabled"] = False
+                state["row"]["disarm_reason"] = "user_stop"
+            elif "disarm_reason = 'key_changed'" in sql:
+                state["row"]["jev_enabled"] = False
+                state["row"]["disarm_reason"] = "key_changed"
+                state["disarmed_key_change"] += 1
+
+    fake_db = FakeDB()
+
+    @asynccontextmanager
+    async def acquire(*, timeout=None):
+        yield fake_db
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v5/account/config":
+            return httpx.Response(
+                200,
+                json={
+                    "code": "0",
+                    "data": [
+                        {
+                            "uid": "999001",
+                            "acctLv": "2",
+                            "posMode": "long_short_mode",
+                            "perm": "read_only,trade",
+                            "ip": "203.0.113.9",
+                            "label": "live-auto-test",
+                        }
+                    ],
+                },
+            )
+        if request.url.path == "/api/v5/account/balance":
+            return httpx.Response(
+                200,
+                json={
+                    "code": "0",
+                    "data": [
+                        {
+                            "totalEq": "1000",
+                            "upl": "0",
+                            "details": [{"ccy": "USDT", "availBal": "1000"}],
+                        }
+                    ],
+                },
+            )
+        if request.url.path == "/api/v5/account/positions":
+            if state["fail_positions"]:
+                return httpx.Response(500, json={"code": "50000", "msg": "err"})
+            return httpx.Response(200, json={"code": "0", "data": []})
+        return httpx.Response(200, json={"code": "0", "data": []})
+
+    def factory(settings, keys, env):
+        return OkxAdapter(
+            settings.okx_rest_url,
+            OkxKeys(**keys),
+            env,
+            transport=httpx.MockTransport(respond),
+        )
+
+    monkeypatch.setitem(EXCHANGES, "okx", replace(EXCHANGES["okx"], factory=factory))
+    app = FastAPI()
+    app.state.settings = _settings_obj(tmp_path)
+    app.state.database = SimpleNamespace(pool=SimpleNamespace(acquire=acquire))
+    app.include_router(exchange_route.router, prefix="/api")
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="op")
+    app.dependency_overrides[get_db] = lambda: fake_db
+    client = TestClient(app)
+
+    # Demo bot routes still 403 for env=live
+    assert client.get("/api/exchanges/okx/bot/jev?env=live").status_code == 403
+    assert client.get("/api/exchanges/okx/bot?env=live").status_code == 403
+
+    # GET live-auto returns default OFF with Cache-Control: no-store
+    r_get = client.get("/api/exchanges/okx/bot/live-auto")
+    assert r_get.status_code == 200
+    assert r_get.headers["cache-control"] == "no-store"
+    body = r_get.json()
+    assert body["armed"] is False
+    assert body["key_configured"] is True
+    assert body["jev_key_configured"] is False
+    assert body["max_notional_usdt"] == 100.0
+
+    # Arm with no side -> 400
+    r_noside = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": False,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "confirm": "开启实盘自动交易",
+        },
+    )
+    assert r_noside.status_code == 400
+
+    # Arm without confirm phrase -> 400
+    r_noconf = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "confirm": "wrong",
+        },
+    )
+    assert r_noconf.status_code == 400
+
+    # Arm when today's loss already breaches daily stop -> 400
+    state["today_pnl"] = Decimal("-35")
+    r_daily = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "confirm": "开启实盘自动交易",
+        },
+    )
+    assert r_daily.status_code == 400
+    state["today_pnl"] = Decimal("0")
+
+    # Valid arm succeeds and uses LIVE_LOCK (420229)
+    r_arm = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "confirm": "开启实盘自动交易",
+        },
+    )
+    assert r_arm.status_code == 200
+    assert r_arm.json()["armed"] is True
+    assert 420229 in state["locks"]
+
+    # While armed, enabling allow_short without confirm -> 400 (Advisor #5)
+    r_add_short = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": True,
+            "order_source": "rule_top2",
+        },
+    )
+    assert r_add_short.status_code == 400
+
+    # Overwriting live key disarms live auto with 'key_changed' (Advisor #5)
+    r_put_key = client.put("/api/exchanges/okx/keys/live", json=KEYS)
+    assert r_put_key.status_code == 200
+    assert state["disarmed_key_change"] == 1
+    assert state["row"]["jev_enabled"] is False
+    assert state["row"]["disarm_reason"] == "key_changed"
+
+    # Re-arm then POST /stop disarms with user_stop
+    r_rearm = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "confirm": "开启实盘自动交易",
+        },
+    )
+    assert r_rearm.status_code == 200
+    r_stop = client.post("/api/exchanges/okx/bot/live-auto/stop")
+    assert r_stop.status_code == 200
+    assert r_stop.json() == {"armed": False, "disarm_reason": "user_stop"}
+
+    # Deleting live key calls disarm helper cleanly
+    assert client.delete("/api/exchanges/okx/keys/live").status_code == 204
+    assert state["disarmed_key_change"] == 2
+
+
+def test_live_auto_migration_verbatim_in_init_db():
+    init_db = (SCRIPTS / "init_db.sql").read_text()
+    migration = (SCRIPTS / "migrate_live_auto.sql").read_text().strip()
+    rollback = (SCRIPTS / "rollback_live_auto.sql").read_text().strip()
+    assert migration in init_db
+    drop_clause = "DROP CONSTRAINT IF EXISTS trade_bot_settings_max_notional_usdt_check"
+    assert drop_clause in migration
+    assert "max_notional_usdt <= 100" in migration
+    assert "allow_long" in migration and "allow_short" in migration
+    assert "ON CONFLICT (exchange, env) DO NOTHING" in migration
+    assert "DROP COLUMN IF EXISTS max_notional_usdt" in rollback
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_M2_DATABASE_URL"), reason="Requires M2 test database"
+)
+async def test_live_auto_migration_roundtrip_and_check_constraint():
+    conn = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"])
+    schema = "live_auto_" + uuid4().hex
+    try:
+        await conn.execute(f"CREATE SCHEMA {schema}")
+        await conn.execute(f"SET search_path TO {schema}")
+        await conn.execute(
+            "CREATE TABLE trade_bot_settings (LIKE public.trade_bot_settings "
+            "INCLUDING DEFAULTS INCLUDING IDENTITY "
+            "INCLUDING CONSTRAINTS INCLUDING INDEXES)"
+        )
+        mig_sql = (SCRIPTS / "migrate_live_auto.sql").read_text()
+        rb_sql = (SCRIPTS / "rollback_live_auto.sql").read_text()
+        await conn.execute(rb_sql)
+        await conn.execute(mig_sql)
+        await conn.execute(mig_sql)
+        row = await conn.fetchrow(
+            "SELECT * FROM trade_bot_settings WHERE exchange='okx' AND env='live'"
+        )
+        assert row is not None
+        assert row["enabled"] is False
+        assert row["jev_enabled"] is False
+        assert row["allow_long"] is False
+        assert row["allow_short"] is False
+        assert row["pct"] == Decimal("0.05")
+        assert row["max_notional_usdt"] == Decimal("100")
+        assert row["jev_max_positions"] == 2
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                "UPDATE trade_bot_settings SET max_notional_usdt = 101 "
+                "WHERE exchange='okx' AND env='live'"
+            )
+        await conn.execute(rb_sql)
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await conn.close()

@@ -875,25 +875,38 @@ class M2Runtime:
         now = datetime.now(timezone.utc)
         tick_info = None
         last_decided_at = None
-        open_jev_count = 0
+        open_demo_count = 0
+        open_live_count = 0
+        live_armed = False
 
         async def write(db):
-            nonlocal tick_info, last_decided_at, open_jev_count
+            nonlocal tick_info, last_decided_at
+            nonlocal open_demo_count, open_live_count, live_armed
             tick_info = await run_slots_db_tick(
                 db,
                 now,
                 state=self._pick_slots_state,
             )
-            open_jev_rows = await db.fetch(
-                "SELECT symbol, side FROM trade_bot_trades "
-                "WHERE exchange = 'okx' AND env = 'demo' "
+            open_auto_rows = await db.fetch(
+                "SELECT env, symbol, side FROM trade_bot_trades "
+                "WHERE exchange = 'okx' AND env IN ('demo', 'live') "
                 "AND source IN ('jev', 'rule_top2') "
                 "AND status IN ('pending', 'open')"
             )
-            open_jev_count = len(open_jev_rows)
+            open_demo_count = sum(
+                1 for r in open_auto_rows if dict(r).get("env", "demo") == "demo"
+            )
+            open_live_count = sum(
+                1 for r in open_auto_rows if dict(r).get("env") == "live"
+            )
+            live_row = await db.fetchrow(
+                "SELECT jev_enabled FROM trade_bot_settings "
+                "WHERE exchange = 'okx' AND env = 'live'"
+            )
+            live_armed = bool(live_row and dict(live_row).get("jev_enabled"))
             obs_syms = {
                 r["symbol"]
-                for r in open_jev_rows
+                for r in open_auto_rows
                 if dict(r).get("side", "long") == "long"
             }
             shadow_rows = await db.fetch(
@@ -942,14 +955,18 @@ class M2Runtime:
             log.exception("pick_slots Redis publish failed")
 
         # Jev v3 evaluates the full unified slot pool (long + short; direction fixed).
+        chooser_open_count = (
+            min(open_demo_count, open_live_count) if live_armed else open_demo_count
+        )
         trigger = should_run_chooser(
             slots=slots,
             membership_changed=bool(tick_info["membership_changed"]),
             last_decided_at=last_decided_at,
-            open_positions_count=open_jev_count,
+            open_positions_count=chooser_open_count,
             now=now,
         )
         decision_id = None
+        has_decision_picks = False
         if trigger is not None and not self.stopping:
             task = asyncio.current_task()
             self.running.add(task)
@@ -959,7 +976,7 @@ class M2Runtime:
                 )
                 # HTTP call runs strictly outside any DB transaction or advisory lock.
                 result = await chooser.choose(
-                    slots, open_positions_count=open_jev_count, now=now
+                    slots, open_positions_count=chooser_open_count, now=now
                 )
                 async with self.pool.acquire() as db:
                     decision_id, _, rule_top2 = await record_jev_decision(
@@ -969,9 +986,8 @@ class M2Runtime:
                         slots=slots,
                         result=result,
                     )
-                if (
-                    result.picks or rule_top2 or open_jev_count > 0
-                ) and not self.stopping:
+                has_decision_picks = bool(result.picks or rule_top2)
+                if (has_decision_picks or open_demo_count > 0) and not self.stopping:
                     await self.demo_trader.tick_jev(
                         self.pool, decision_id=decision_id, env="demo"
                     )
@@ -979,13 +995,28 @@ class M2Runtime:
                 log.exception("pick_slots chooser failed")
             finally:
                 self.running.discard(task)
-        elif (open_jev_count > 0 or now.minute % 5 == 0) and not self.stopping:
+        elif (open_demo_count > 0 or now.minute % 5 == 0) and not self.stopping:
             task = asyncio.current_task()
             self.running.add(task)
             try:
                 await self.demo_trader.tick_jev(self.pool, env="demo")
             except Exception:
                 log.exception("pick_slots demo_trader reconcile failed")
+            finally:
+                self.running.discard(task)
+
+        live_dec_id = decision_id if (decision_id and has_decision_picks) else None
+        if (
+            live_dec_id is not None or open_live_count > 0 or now.minute % 5 == 0
+        ) and not self.stopping:
+            task = asyncio.current_task()
+            self.running.add(task)
+            try:
+                await self.demo_trader.tick_jev(
+                    self.pool, decision_id=live_dec_id, env="live"
+                )
+            except Exception:
+                log.exception("pick_slots live_trader tick failed")
             finally:
                 self.running.discard(task)
 

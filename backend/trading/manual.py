@@ -108,12 +108,15 @@ async def _lock(db, key):
 
 
 @asynccontextmanager
-async def _demo_bot_lock(db, env, action):
-    if env == "demo" and action in {"place", "amend"}:
-        async with _lock(db, executor.LOCK):
+async def _bot_lock(db, env, action):
+    if action in {"place", "amend"} and env in executor.ENV_LOCKS:
+        async with _lock(db, executor.ENV_LOCKS[env]):
             yield
     else:
         yield
+
+
+_demo_bot_lock = _bot_lock
 
 
 class ManualTrading:
@@ -220,7 +223,7 @@ class ManualTrading:
 
     async def preview(self, action):
         async with _lock(self.db, LOCK_IDS[self.env]):
-            async with _demo_bot_lock(self.db, self.env, action.action):
+            async with _bot_lock(self.db, self.env, action.action):
                 saved, client, config = await self._account(write=True)
                 action_id = uuid4()
                 plan = await plan_order(
@@ -273,7 +276,7 @@ class ManualTrading:
                 return await self._finish(
                     row, "expired", error="预览已过期，请重新预览"
                 )
-            async with _demo_bot_lock(self.db, self.env, row["action"]):
+            async with _bot_lock(self.db, self.env, row["action"]):
                 return await self._confirm(row)
 
     async def _confirm(self, row):

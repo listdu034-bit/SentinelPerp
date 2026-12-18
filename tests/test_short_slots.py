@@ -1236,4 +1236,7 @@ async def test_runtime_jev_v3_passes_full_unified_pool_and_triggers_on_any_chang
     assert seen_choose_syms == [
         [("LONG1-USDT-SWAP", "long"), ("SHORT1-USDT-SWAP", "short")]
     ]
-    assert tick_jev_calls == [{"decision_id": 42, "env": "demo"}]
+    assert tick_jev_calls == [
+        {"decision_id": 42, "env": "demo"},
+        {"decision_id": 42, "env": "live"},
+    ]

@@ -352,6 +352,64 @@ export interface JevKeyStatus {
   model: string | null;
 }
 
+export interface LiveAutoPosition {
+  id: number;
+  symbol: string;
+  side: "long" | "short";
+  status: string;
+  entry_time: string | null;
+  entry_px: number | null;
+  current_px: number | null;
+  size: number | null;
+  sl_px: number | null;
+  pnl_usdt: number | null;
+  return_pct: number | null;
+  source: DemoOrderSource;
+  exit_status: "none" | "warning" | "triggered";
+  exit_signal: string | null;
+  exit_signal_label: string | null;
+}
+
+export interface LiveAutoClosedTrade {
+  id: number;
+  symbol: string;
+  side: "long" | "short";
+  entry_time: string | null;
+  closed_at: string | null;
+  entry_px: number | null;
+  exit_px: number | null;
+  sl_px: number | null;
+  exit_reason: string | null;
+  exit_signal: string | null;
+  exit_signal_label: string | null;
+  pnl_usdt: number | null;
+  return_pct: number | null;
+  source: DemoOrderSource;
+}
+
+export interface LiveAutoStatusResponse {
+  armed: boolean;
+  allow_long: boolean;
+  allow_short: boolean;
+  order_source: DemoOrderSource;
+  pct: number;
+  max_notional_usdt: number;
+  max_positions: number;
+  daily_loss_pct: number;
+  consecutive_errors: number;
+  disarm_reason: string | null;
+  armed_at: string | null;
+  disarmed_at: string | null;
+  last_run: string | null;
+  key_configured: boolean;
+  jev_key_configured: boolean;
+  open_count: number;
+  today_realized: number;
+  unrealized_pnl: number | null;
+  positions: LiveAutoPosition[];
+  closed_trades: LiveAutoClosedTrade[];
+}
+
 export type PaperShortGroupKey = "t4" | "t2_e1a" | "t2_e1b";
 
 export interface PaperShortGroup {

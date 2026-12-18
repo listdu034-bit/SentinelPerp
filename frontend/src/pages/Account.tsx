@@ -6,6 +6,7 @@ import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import ManualTrading, { type ManualDraft } from '../components/ManualTrading';
 import DemoBotCard from '../components/DemoBotCard';
+import LiveAutoCard from '../components/LiveAutoCard';
 import AccountRows, { type Column } from '../components/AccountRows';
 import { selectSignalOrderEnv } from '../signal/manualTrading';
 import { useContainerWidth } from '../signal/layout';
@@ -231,5 +232,6 @@ export default function Account() {
       </ManualTrading>
       : account && <AccountHoldings account={account} cards={cards} />}
     {selectedId === 'okx' && selectedEnv === 'demo' && <DemoBotCard />}
+    {selectedId === 'okx' && selectedEnv === 'live' && <LiveAutoCard />}
   </div>;
 }
