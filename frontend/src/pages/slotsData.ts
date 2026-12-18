@@ -43,6 +43,7 @@ export function isCandidateJevVisible(
   index: number,
   cap = DEFAULT_JEV_POOL_CAP,
 ): boolean {
+  if (slot.not_listed) return false;
   if (typeof slot.jev_visible === 'boolean') return slot.jev_visible;
   return index < cap;
 }
@@ -116,6 +117,11 @@ export function slotCaseChip(
 
 export function slotTooltip(slot: PickSlotItem): string {
   const parts: string[] = [`来源 ${slotSourceLabel(slot.source)}`];
+  if (slot.not_listed) {
+    parts.push(
+      slot.not_listed === 'live' ? '实盘账户无此合约' : '模拟盘账户无此合约',
+    );
+  }
   const caseChip = slotCaseChip(slot);
   if (caseChip) {
     parts.push(caseChip.label);
