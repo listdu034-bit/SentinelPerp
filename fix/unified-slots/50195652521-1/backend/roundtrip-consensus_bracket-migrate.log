@@ -1,0 +1,9 @@
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/migrate_consensus_bracket.sql:7: NOTICE:  column "trade_kind" of relation "consensus_signals" already exists, skipping
+psql:/task-scripts/migrate_consensus_bracket.sql:7: NOTICE:  column "trade_ret" of relation "consensus_signals" already exists, skipping
+psql:/task-scripts/migrate_consensus_bracket.sql:7: NOTICE:  column "trade_at" of relation "consensus_signals" already exists, skipping
+psql:/task-scripts/migrate_consensus_bracket.sql:11: NOTICE:  relation "idx_consensus_signals_trade_pending" already exists, skipping
+CREATE INDEX
+COMMIT
