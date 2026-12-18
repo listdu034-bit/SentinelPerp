@@ -40,9 +40,9 @@ from backend.library.case_anchors import (
     label_short_hourly_e1a,
     score_query,
 )
+from backend.opportunities.common import EXCLUDED_SYMBOLS, finite
 from backend.opportunities.cycle_watch import compute_paper_short_alt_baseline
 from backend.opportunities.exit_signals import FORCE_CUSTOM_PLAN_SQL
-from backend.opportunities.picks import EXCLUDED_SYMBOLS, finite
 from backend.opportunities.slots import X2_ALT_HOURLY_SQL, compute_long_x2_alt_baseline
 
 DEFAULT_START = "2026-11-05T00:00:00+00:00"

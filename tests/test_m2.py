@@ -270,7 +270,6 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
     defaults = Settings(_env_file=None)
     assert defaults.opportunity_score_enabled is False
     assert defaults.movers_enabled is False
-    assert defaults.coin_picks_enabled is False
     runtime = M2Runtime(
         Pool(Connection()),
         None,
@@ -279,7 +278,6 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
             legacy_library_enabled=legacy,
             opportunity_score_enabled=opp_score,
             movers_enabled=retired_jobs,
-            coin_picks_enabled=retired_jobs,
         ),
     )
     runtime.start()
@@ -299,7 +297,7 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
         "cycle_analysis",
     }
     if retired_jobs:
-        expected.update({"movers", "coin_picks"})
+        expected.add("movers")
     if opp_score:
         expected.add("opportunity_score")
     if legacy:
@@ -324,14 +322,9 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
         assert movers.max_instances == 1 and movers.coalesce
         assert movers.misfire_grace_time == 30
         assert "*/1" in str(movers.trigger) and "second='40'" in str(movers.trigger)
-        cp = jobs["coin_picks"]
-        assert cp.max_instances == 1 and cp.coalesce
-        assert cp.misfire_grace_time == 30
-        assert "minute='5,20,35,50'" in str(cp.trigger)
-        assert "second='20'" in str(cp.trigger)
     else:
         assert "movers" not in jobs
-        assert "coin_picks" not in jobs
+    assert "coin_picks" not in jobs
     watch = jobs["top_watch"]
     assert watch.max_instances == 1 and watch.coalesce
     assert "second='50'" in str(watch.trigger)

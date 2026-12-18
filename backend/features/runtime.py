@@ -39,6 +39,7 @@ from backend.opportunities.chooser import (
     OPEN_SHADOW_DECISIONS_SQL,
     CircuitBreaker,
     _parse_pick_list,
+    cap_candidates_for_jev,
     fill_jev_decision_outcomes,
     make_chooser,
     record_jev_decision,
@@ -54,15 +55,8 @@ from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
 from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
 from backend.opportunities.phase_hourly import run as run_phase
-from backend.opportunities.picks import LOCK as COIN_PICKS_LOCK
-from backend.opportunities.picks import generate_pick_reasons, record_failed_run
-from backend.opportunities.picks import run_db_tick as run_coin_picks
 from backend.opportunities.slots import LOCK as PICK_SLOTS_LOCK
-from backend.opportunities.slots import (
-    RECENT_UNFILLED_X2_SLOT_SYMS_SQL,
-    publish_slots_redis,
-    run_slots_db_tick,
-)
+from backend.opportunities.slots import publish_slots_redis, run_slots_db_tick
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.opportunities.top_warning_live import run as run_top_warning
 from backend.opportunities.top_watch import LOCK as TOP_WATCH_LOCK
@@ -197,7 +191,6 @@ class M2Runtime:
                         "top_watch": TOP_WATCH_LOCK,
                         "cycle_watch": CYCLE_WATCH_LOCK,
                         "pick_slots": PICK_SLOTS_LOCK,
-                        "coin_picks": COIN_PICKS_LOCK,
                         "phase_hourly": PHASE_HOURLY_LOCK,
                         "cycle_library": CYCLE_LIBRARY_LOCK,
                         "case_anchors": CASE_ANCHORS_LOCK,
@@ -923,12 +916,6 @@ class M2Runtime:
                             and item.get("direction", "long") == "long"
                         ):
                             obs_syms.add(item["symbol"])
-            slot_obs_rows = await db.fetch(
-                RECENT_UNFILLED_X2_SLOT_SYMS_SQL, now - timedelta(hours=49)
-            )
-            for row in slot_obs_rows:
-                if row["symbol"]:
-                    obs_syms.add(row["symbol"])
             if obs_syms:
                 live_exits = await evaluate_live_exit_signals(db, list(obs_syms), now)
                 await record_live_exit_observations(db, live_exits)
@@ -957,12 +944,13 @@ class M2Runtime:
         except Exception:
             log.exception("pick_slots Redis publish failed")
 
-        # Jev v3 evaluates the full unified slot pool (long + short; direction fixed).
+        # Jev v3 evaluates the top-12 priority candidates (long + short; fixed side).
+        jev_candidates = cap_candidates_for_jev(slots)
         chooser_open_count = (
             min(open_demo_count, open_live_count) if live_armed else open_demo_count
         )
         trigger = should_run_chooser(
-            slots=slots,
+            slots=jev_candidates,
             membership_changed=bool(tick_info["membership_changed"]),
             last_decided_at=last_decided_at,
             open_positions_count=chooser_open_count,
@@ -979,14 +967,14 @@ class M2Runtime:
                 )
                 # HTTP call runs strictly outside any DB transaction or advisory lock.
                 result = await chooser.choose(
-                    slots, open_positions_count=chooser_open_count, now=now
+                    jev_candidates, open_positions_count=chooser_open_count, now=now
                 )
                 async with self.pool.acquire() as db:
                     decision_id, _, rule_top2 = await record_jev_decision(
                         db,
                         decided_at=now,
                         trigger_reason=trigger,
-                        slots=slots,
+                        slots=jev_candidates,
                         result=result,
                     )
                 has_decision_picks = bool(result.picks or rule_top2)
@@ -1020,30 +1008,6 @@ class M2Runtime:
                 )
             except Exception:
                 log.exception("pick_slots live_trader tick failed")
-            finally:
-                self.running.discard(task)
-
-    async def coin_picks_tick(self):
-        now = datetime.now(timezone.utc)
-        new_picks = []
-
-        async def write(db):
-            nonlocal new_picks
-            new_picks = await run_coin_picks(db, now)
-
-        try:
-            await self._job("coin_picks", write, with_connection=True)
-        except Exception as exc:
-            log.exception("coin_picks_tick failed")
-            await record_failed_run(self.pool, now, f"{type(exc).__name__}: {exc}")
-            return
-        if new_picks and not self.stopping:
-            task = asyncio.current_task()
-            self.running.add(task)
-            try:
-                await generate_pick_reasons(self.pool, self.settings, new_picks)
-            except Exception:
-                log.exception("coin_picks AI reasons failed")
             finally:
                 self.running.discard(task)
 
@@ -1260,17 +1224,6 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
-            if self.settings.coin_picks_enabled:
-                self.scheduler.add_job(
-                    self.coin_picks_tick,
-                    "cron",
-                    minute="5,20,35,50",
-                    second=20,
-                    id="coin_picks",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=30,
-                )
             if self.settings.opportunity_score_enabled:
                 self.scheduler.add_job(
                     self.opportunity_score_tick,

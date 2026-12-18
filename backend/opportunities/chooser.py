@@ -1,10 +1,11 @@
 """Jev (TypeSafe AI System One) v3 long+short shadow chooser, baselines & X2/E1a.
 
-Ranks at most 2 entries across the unified 8-slot pool (long + short; each slot's
-direction is fixed by the slot and Jev never flips it) using raw httpx (no extra
-vendor package). Always fails closed to cash ("none") on missing key, HTTP errors
-(401/422/429/529), timeouts, schema drift, or open circuit breaker. NEVER holds a
-DB transaction or advisory lock during HTTP I/O.
+Ranks at most 2 entries across the live candidate pool (capped at JEV_POOL_CAP
+candidates per decision; each candidate's direction is fixed by the rule and Jev
+never flips it) using raw httpx (no extra vendor package). Always fails closed to
+cash ("none") on missing key, HTTP errors (401/422/429/529), timeouts, schema
+drift, or open circuit breaker. NEVER holds a DB transaction or advisory lock
+during HTTP I/O.
 
 Shadow outcomes for jev-v3 decisions evaluate Jev alongside deterministic rule-top-2
 and seeded random-2 from the same ``entry_bar_time = floor_minute(decided_at) + 1m``
@@ -33,17 +34,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.config.jev_key_store import JevConfig
-from backend.opportunities.cycle_watch import (
-    compute_paper_short_alt_baseline,
-    score_paper_short_e1a,
-)
-from backend.opportunities.exit_signals import (
-    FORCE_CUSTOM_PLAN_SQL,
-    ExitTrigger,
-    find_earliest_causal_exit,
-    load_historical_exit_events,
-)
-from backend.opportunities.picks import (
+from backend.opportunities.common import (
     ENTRY_MISSING_GRACE,
     ENTRY_PRICES_SQL,
     EXCLUDED_SYMBOLS,
@@ -59,8 +50,19 @@ from backend.opportunities.picks import (
     floor_minute,
     positive,
 )
+from backend.opportunities.cycle_watch import (
+    compute_paper_short_alt_baseline,
+    score_paper_short_e1a,
+)
+from backend.opportunities.exit_signals import (
+    FORCE_CUSTOM_PLAN_SQL,
+    ExitTrigger,
+    find_earliest_causal_exit,
+    load_historical_exit_events,
+)
 from backend.opportunities.slots import (
     HOUR,
+    JEV_POOL_CAP,
     SLOT_SOURCE_DEFAULT,
     X2_ALT_HOURLY_SQL,
     X2_SAMPLE_BADGE,
@@ -76,7 +78,7 @@ log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "jev-v3"
 JEV_ENDPOINT_PATH = "/v1/systemone"
-JEV_TIMEOUT_SECONDS = 5.0
+JEV_TIMEOUT_SECONDS = 10.0
 JEV_MIN_PROB_GATE = 0.20
 JEV_PNET_GATE = 0.50
 JEV_TP_GATE = JEV_PNET_GATE
@@ -84,6 +86,7 @@ JEV_MAX_PICKS = 2
 SHADOW_FEE_RATE = 0.003  # 0.30% round-trip fee deduction
 CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_SECONDS = 300.0
+SLOT_CHANGE_MIN_INTERVAL = timedelta(minutes=3)
 CADENCE_INTERVAL = timedelta(minutes=15)
 PROMOTION_MIN_N = 30
 PROMOTION_MIN_DAYS = 10
@@ -446,6 +449,14 @@ def _slot_to_chosen_pick(slot: ActiveSlot) -> ChosenPick:
     )
 
 
+def cap_candidates_for_jev(
+    slots: list[ActiveSlot], *, cap: int = JEV_POOL_CAP
+) -> list[ActiveSlot]:
+    """Return at most ``cap`` priority-ordered candidates for Jev and baselines."""
+    ordered = sorted(slots, key=lambda s: (s.slot_index, s.symbol, s.direction))
+    return ordered[: max(0, int(cap))]
+
+
 def build_jev_request(
     slots: list[ActiveSlot],
     *,
@@ -453,8 +464,8 @@ def build_jev_request(
     open_positions_count: int = 0,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, tuple[int, ActiveSlot]]]:
-    """Build typed v3 long+short market/slot Jev payload (zero account PII)."""
-    ordered = sorted(slots, key=lambda s: (s.slot_index, s.symbol, s.direction))
+    """Build typed v3 long+short candidate pool Jev payload (zero account PII)."""
+    ordered = cap_candidates_for_jev(slots)
     criteria: dict[str, str] = {}
     slot_lookup: dict[str, tuple[int, ActiveSlot]] = {}
     state_slots: list[dict[str, Any]] = []
@@ -476,7 +487,7 @@ def build_jev_request(
         )
         snap = slot.snapshot or {}
         slot_state: dict[str, Any] = {
-            "slot_num": pos_idx,
+            "candidate_rank": pos_idx,
             "symbol": slot.symbol,
             "direction": slot.direction,
             "source": src,
@@ -490,7 +501,7 @@ def build_jev_request(
             "funding": snap.get("funding"),
             "ls": snap.get("ls"),
             "tp": snap.get("tp"),
-            "time_in_slot_min": dwell_min,
+            "age_min": dwell_min,
         }
         if slot.direction == "long":
             slot_state["rise_pct"] = _slot_rise_pct(snap)
@@ -518,12 +529,12 @@ def build_jev_request(
         "best": {
             "type": "choice",
             "instructions": (
-                "Choose the single best entry among the slots in their fixed given "
-                "direction (never flip direction), net of 0.30% fees within 48h "
-                "under our exit rules (LONG = X2: stop -10%, exit at first top "
+                "Choose the single best entry among the candidates in their fixed "
+                "given direction (never flip direction), net of 0.30% fees within "
+                "48h under our exit rules (LONG = X2: stop -10%, exit at first top "
                 "signal, 48h cap, no take-profit; SHORT = E1a: stop = min(ref_high, "
-                "entry*1.20), 48h cap, no take-profit), or 'none' if no slot has "
-                "positive net edge."
+                "entry*1.20), 48h cap, no take-profit), or 'none' if no candidate "
+                "has positive net edge."
             ),
             "criteria": criteria,
         },
@@ -534,7 +545,9 @@ def build_jev_request(
         "state": {
             "schema_version": SCHEMA_VERSION,
             "directions": ["long", "short"],
-            "open_slots_available": max(0, JEV_MAX_PICKS - int(open_positions_count)),
+            "open_positions_available": max(
+                0, JEV_MAX_PICKS - int(open_positions_count)
+            ),
             "slots": state_slots,
         },
         "questions": questions,
@@ -623,10 +636,12 @@ def should_run_chooser(
     open_positions_count: int,
     now: datetime,
 ) -> TriggerReason | None:
-    """Event-driven cadence over unified pool: on change, or every 15m if pos < 2."""
+    """Event-driven cadence over top-12 pool: new entry (>=3m) or 15m if pos < 2."""
     if not slots:
         return None
-    if membership_changed:
+    if membership_changed and (
+        last_decided_at is None or (now - last_decided_at) >= SLOT_CHANGE_MIN_INTERVAL
+    ):
         return "slot_change"
     if open_positions_count < JEV_MAX_PICKS and (
         last_decided_at is None or (now - last_decided_at) >= CADENCE_INTERVAL
@@ -861,9 +876,14 @@ async def record_jev_decision(
     slots: list[ActiveSlot],
     result: ChooserResult,
 ) -> tuple[int, list[ChosenPick], list[ChosenPick]]:
-    """Persist jev_decisions row along with seeded random-2 and rule-top-2."""
+    """Persist jev_decisions row along with seeded random-2 and rule-top-2.
+
+    Caps the candidate list identically to ``build_jev_request`` (``JEV_POOL_CAP``)
+    so Jev, rule_top2, random2, and ``slots_json`` compare apples-to-apples.
+    """
     entry_bar_time = floor_minute(decided_at) + MINUTE
-    rule_top2 = rule_top2_baseline(slots)
+    capped = cap_candidates_for_jev(slots)
+    rule_top2 = rule_top2_baseline(capped)
     slots_payload = [
         {
             "slot_index": s.slot_index,
@@ -876,7 +896,7 @@ async def record_jev_decision(
             "ref_high": finite((s.snapshot or {}).get("ref_high")),
             "stop": finite((s.snapshot or {}).get("stop")),
         }
-        for s in sorted(slots, key=lambda x: x.slot_index)
+        for s in capped
     ]
     decision_id = int(
         await db.fetchval(
@@ -900,7 +920,7 @@ async def record_jev_decision(
             json.dumps([p.model_dump() for p in rule_top2]),
         )
     )
-    rand2 = deterministic_random_top2(slots, decision_id)
+    rand2 = deterministic_random_top2(capped, decision_id)
     await db.execute(
         UPDATE_DECISION_RANDOM_SQL,
         decision_id,

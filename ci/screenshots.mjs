@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { caseSignalsSummaryFixture, deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture, picksCurrentFixture, picksHistoryFixture, slotJournalSummaryFixture } from '../frontend/e2e/fixtures/desk.mjs';
+import { caseSignalsSummaryFixture, deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -792,7 +792,8 @@ try {
             armed: false,
             allow_long: false,
             allow_short: false,
-            order_source: 'rule_top2',
+            order_source: 'jev',
+            auto_leverage: 1,
             pct: 0.05,
             max_notional_usdt: 100,
             max_positions: 2,
@@ -843,10 +844,6 @@ try {
         if (path.startsWith('/api/desk/chart/')) return reply(
           deskChartFixture(path.split('/').at(-1), url.searchParams.get('bar')),
         );
-        if (path === '/api/picks/current') {
-          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
-          return reply(picksCurrentFixture);
-        }
         if (path === '/api/picks/slots') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(pickSlotsFixture);
@@ -854,22 +851,8 @@ try {
         if (path === '/api/picks/paper-short') {
           return reply(paperShortSummaryFixture);
         }
-        if (path === '/api/picks/slot-journal') {
-          return reply(slotJournalSummaryFixture);
-        }
         if (path === '/api/picks/case-signals') {
           return reply(caseSignalsSummaryFixture);
-        }
-        if (path === '/api/picks/history') {
-          const days = Number(url.searchParams.get('days') || '14');
-          const track = url.searchParams.get('track') || 'r1';
-          if (![7, 14, 30].includes(days)) {
-            return route.fulfill({ status: 422, json: { detail: 'days must be 7, 14, or 30' } });
-          }
-          if (!['r1', 's1-slow', 's3-retail-long', 'h1-funding', 'h2-squeeze', 'h3-bico'].includes(track)) {
-            return route.fulfill({ status: 422, json: { detail: 'invalid track' } });
-          }
-          return reply(picksHistoryFixture(days, track));
         }
         if (path === '/api/v1/status/pipeline') {
           const referer = new URL(request.headers().referer || origin);
@@ -962,38 +945,48 @@ try {
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
         const slotsRegion = desk.getByRole('region', { name: '选币', exact: true });
-        await slotsRegion.getByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4', { exact: true }).waitFor();
-        await slotsRegion.getByText('多 2 · 空 1 / 8', { exact: true }).waitFor();
+        await slotsRegion.getByText('◆ 候选池 · 15 个 · Jev 看前 12', { exact: true }).waitFor();
+        await slotsRegion.getByText('多 13 · 空 2', { exact: true }).waitFor();
         await slotsRegion.getByText('BTW', { exact: true }).waitFor();
-        await slotsRegion.getByText('S1 慢逼空', { exact: true }).waitFor();
-        await slotsRegion.getByText('S4 加仓拉升·未拥挤', { exact: true }).waitFor();
-        await slotsRegion.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
+        await slotsRegion.getByText('S1 慢逼空', { exact: true }).first().waitFor();
+        await slotsRegion.getByText('S4 加仓拉升·未拥挤', { exact: true }).first().waitFor();
+        await slotsRegion.getByText('T4 多头拥挤回落', { exact: true }).first().waitFor();
         await slotsRegion.getByText('EDEN', { exact: true }).waitFor();
         await slotsRegion.getByText('特征', { exact: true }).first().waitFor();
         await slotsRegion.getByText('双确认', { exact: true }).waitFor();
         await slotsRegion.getByText('案例支持', { exact: true }).waitFor();
-        await slotsRegion.getByText('空槽', { exact: true }).first().waitFor();
-        if (await slotsRegion.locator('.dn-slot-row, .dn-slot-empty').count() !== 8) {
-          throw new Error('Desk unified slot board must render exactly 8 cells');
+        await slotsRegion.getByText('Jev 未看', { exact: true }).first().waitFor();
+        if (await slotsRegion.locator('.dn-slot-row').count() !== 15) {
+          throw new Error('Desk candidate pool must render all 15 candidates without padding');
+        }
+        if (await slotsRegion.locator('.dn-slot-row.is-beyond-jev').count() !== 3) {
+          throw new Error('Desk candidate pool must dim the 3 rows beyond Jev cap 12');
+        }
+        if (await slotsRegion.locator('.dn-slot-empty').count() !== 0) {
+          throw new Error('Desk candidate pool must not render empty slot padding');
         }
         const btwSlotTitle = await slotsRegion.getByRole('button', { name: /BTW/ }).first().getAttribute('title');
         if (!btwSlotTitle || !btwSlotTitle.includes('已涨 +28.4%') || !btwSlotTitle.includes('资金费 −0.32%') || !btwSlotTitle.includes('币持仓 +84%')) {
-          throw new Error(`Expected S1 slot tooltip with rise, funding, and OI change, got: ${btwSlotTitle}`);
+          throw new Error(`Expected S1 candidate tooltip with rise, funding, and OI change, got: ${btwSlotTitle}`);
         }
         const memeSlotTitle = await slotsRegion.getByRole('button', { name: /MEME/ }).first().getAttribute('title');
         if (!memeSlotTitle || !memeSlotTitle.includes('已涨 +21.5%') || !memeSlotTitle.includes('散户多空比 0.85')) {
-          throw new Error(`Expected S4 slot tooltip with rise and retail LS, got: ${memeSlotTitle}`);
+          throw new Error(`Expected S4 candidate tooltip with rise and retail LS, got: ${memeSlotTitle}`);
         }
         if (await slotsRegion.locator('.dn-pick-tag').filter({ hasText: /负资金费|持仓 \+|资金费 |上涨模型/ }).count() !== 0) {
-          throw new Error('Slot chips must show joint-rule names only (S1/S4/T4), not standalone metrics or up-model labels');
+          throw new Error('Candidate chips must show joint-rule names only (S1/S4/T4), not standalone metrics or up-model labels');
         }
-        await desk.getByRole('region', { name: '下单', exact: true }).getByText('BTW', { exact: true }).waitFor();
-        await desk.getByRole('region', { name: '下单', exact: true }).getByText('警告：T3 高位平台', { exact: true }).waitFor();
-        await desk.getByRole('region', { name: '下单', exact: true }).getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
-        const deskArchiveLink = desk.getByRole('region', { name: '选币', exact: true }).getByRole('link', { name: '历史归档 →' });
+        const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
+        await ordersRegion.getByText('BTW', { exact: true }).waitFor();
+        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).waitFor();
+        await ordersRegion.getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
+        if (await ordersRegion.getByText(/旧版 v2/).count() !== 0) {
+          throw new Error('Desk OrdersPanel must not show legacy un-deduped v2 strip');
+        }
+        const deskArchiveLink = slotsRegion.getByRole('link', { name: '候选池与计分板 →' });
         await deskArchiveLink.waitFor();
         if (await deskArchiveLink.getAttribute('href') !== '/picks') {
-          throw new Error('Desk archive footer link must target /picks');
+          throw new Error('Desk candidate pool footer link must target /picks');
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
@@ -1076,19 +1069,14 @@ try {
         await page.goto(origin + '/picks', { waitUntil: 'domcontentloaded' });
         const picksPage = page.locator('.picks-page.desk-neon');
         await picksPage.getByRole('heading', { name: '选币记录', level: 1, exact: true }).waitFor();
-        await picksPage.getByText('上涨模型已停用 · 2026-12-17', { exact: true }).waitFor();
-        await picksPage.getByText('收益为毛收益（不含手续费和资金费）；入场价 = 选出后下一分钟的最终收盘价。', { exact: true }).waitFor();
-        await picksPage.getByText('数据不足', { exact: true }).first().waitFor();
-        const liveSlotBoard = picksPage.getByRole('region', { name: '实时进场槽位', exact: true });
-        await liveSlotBoard.getByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4', { exact: true }).waitFor();
-        await liveSlotBoard.getByText('多 2 · 空 1 / 8', { exact: true }).waitFor();
-        await liveSlotBoard.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
-        await liveSlotBoard.getByText('特征', { exact: true }).first().waitFor();
-        await liveSlotBoard.getByText('双确认', { exact: true }).waitFor();
-        await liveSlotBoard.getByText('案例支持', { exact: true }).waitFor();
-        if (await liveSlotBoard.locator('.pk-sb-cell').count() !== 8) {
-          throw new Error('Picks unified slot board must render exactly 8 cells');
-        }
+        await picksPage.getByText('CANDIDATE POOL · Jev 从全部候选中选 ≤2 个下单', { exact: true }).waitFor();
+        const poolRegion = picksPage.getByRole('region', { name: '候选池', exact: true });
+        await poolRegion.getByText('◆ 候选池 · 15 个 · Jev 看前 12', { exact: true }).waitFor();
+        await poolRegion.getByText('多 13 · 空 2 · Jev 选中 2', { exact: true }).waitFor();
+        await poolRegion.getByText('T4 多头拥挤回落', { exact: true }).first().waitFor();
+        await poolRegion.getByText('双确认', { exact: true }).waitFor();
+        await poolRegion.getByText('案例支持', { exact: true }).waitFor();
+        await poolRegion.getByText('Jev 未看', { exact: true }).first().waitFor();
         const jevBoard = picksPage.getByRole('region', { name: 'Jev 影子计分板', exact: true });
         await jevBoard.getByText('◆ Jev v3 影子计分板 · 多空分列', { exact: true }).waitFor();
         await jevBoard.getByText('T4 双确认', { exact: true }).waitFor();
@@ -1096,12 +1084,6 @@ try {
         await jevLongBoard.getByText('n=4 · 3 天', { exact: true }).waitFor();
         await jevLongBoard.getByText('去重前 38', { exact: true }).waitFor();
         await jevBoard.getByText('样本不足', { exact: true }).first().waitFor();
-        const slotJournal = picksPage.getByRole('region', { name: '做多槽位日志', exact: true });
-        await slotJournal.getByText('X2 实盘口径（部署后前瞻）', { exact: true }).waitFor();
-        await slotJournal.getByText('同小时山寨基准（−10%止损/48h，无见顶离场）', { exact: true }).waitFor();
-        await slotJournal.getByText('样本不足', { exact: true }).first().waitFor();
-        await slotJournal.getByText(/复查 2027-01-25/).waitFor();
-        await slotJournal.getByText('既有 24h / TP10·SL5 口径', { exact: true }).waitFor();
         const paperShort = picksPage.getByRole('region', { name: '纸面做空观察', exact: true });
         await paperShort.getByText('T4 多头拥挤 (主)', { exact: true }).waitFor();
         await paperShort.getByText('T2 空头拥挤 (对照 · E1a)', { exact: true }).waitFor();
@@ -1120,44 +1102,17 @@ try {
         if (await picksPage.locator('[class^="ant-"], [class*=" ant-"]').count()) throw new Error('Ant Design markup on picks page');
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks horizontal overflow');
         if (width === 390) {
-          if (await picksPage.locator('.pk-card').count() < 1) throw new Error('Phone picks should render cards');
+          if (await poolRegion.locator('.pk-card.pk-pool-card').count() !== 15) throw new Error('Phone picks should render 15 candidate cards');
+          if (await poolRegion.locator('.pk-card.is-beyond-jev').count() !== 3) throw new Error('Phone picks should dim 3 candidates beyond Jev cap');
           if (await picksPage.locator('.pk-table').count() !== 0) throw new Error('Phone picks should hide the table');
-        } else if (await picksPage.locator('.pk-table').count() !== 1) {
-          throw new Error('Desktop picks should render the table');
+        } else {
+          if (await picksPage.locator('.pk-table').count() !== 1) throw new Error('Desktop picks should render the candidate table');
+          if (await poolRegion.locator('.pk-table tbody tr').count() !== 15) throw new Error('Desktop picks table should render 15 rows');
+          if (await poolRegion.locator('.pk-table tbody tr.is-beyond-jev').count() !== 3) throw new Error('Desktop picks table should dim 3 rows beyond Jev cap');
         }
         const picksShot = `${screenshotDir}/picks-${width}.png`;
         await page.screenshot({ path: picksShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'picks', width, screenshot: picksShot });
-        await Promise.all([
-          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('days=7')),
-          picksPage.getByRole('radio', { name: '7 天', exact: true }).click(),
-        ]);
-        await Promise.all([
-          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=s1-slow')),
-          picksPage.getByRole('radio', { name: '假设 · 慢逼空(BICO型) · 已停用 · 2026-12-18', exact: true }).click(),
-        ]);
-        await page.waitForURL(url => url.searchParams.get('track') === 's1-slow');
-        await picksPage.getByText('已停用 · 2026-12-18（已由统一 8 槽位 / 纸面做空 / 案例相似替代）；保留历史记录供查看', { exact: true }).waitFor();
-        await picksPage.getByText('假设', { exact: true }).first().waitFor();
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks s1-slow horizontal overflow');
-        const picksS1Shot = `${screenshotDir}/picks-s1-${width}.png`;
-        await page.screenshot({ path: picksS1Shot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'picks', width, scenario: 's1-slow', screenshot: picksS1Shot });
-        await Promise.all([
-          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=s3-retail-long')),
-          picksPage.getByRole('radio', { name: '假设 · 负费率对照（非散户逼空） · 已停用 · 2026-12-18', exact: true }).click(),
-        ]);
-        await page.waitForURL(url => url.searchParams.get('track') === 's3-retail-long');
-        await picksPage.getByText('负费率对照', { exact: true }).waitFor();
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks s3 horizontal overflow');
-        await Promise.all([
-          page.waitForResponse(response => response.url().includes('/api/picks/history') && response.url().includes('track=h2-squeeze')),
-          picksPage.getByRole('radio', { name: '假设 · 逼空 · 已停用（并入 S1/S3）', exact: true }).click(),
-        ]);
-        await page.waitForURL(url => url.searchParams.get('track') === 'h2-squeeze');
-        await picksPage.getByText('已停用（并入 S1/S3），12-16 停用；保留已有记录供对比', { exact: true }).waitFor();
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Picks stopped h2 horizontal overflow');
         if (width === 1440) {
           for (const removedRoute of ['/rankings', '/screener', '/opportunities', '/opportunity-model']) {
             evidence.stage = `desk-redirect-${removedRoute.slice(1)}`;
@@ -1465,8 +1420,8 @@ try {
         const demoBot = page.getByRole('region', { name: '模拟盘自动下单', exact: true });
         await demoBot.getByText('模拟盘联调（策略未验证）', { exact: true }).waitFor();
         await demoBot.getByText('多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈', { exact: true }).waitFor();
-        await demoBot.getByRole('radio', { name: '规则前 2（默认）', exact: true }).waitFor();
-        await demoBot.getByRole('radio', { name: 'Jev', exact: true }).waitFor();
+        await demoBot.getByRole('radio', { name: 'Jev（默认）', exact: true }).waitFor();
+        await demoBot.getByRole('radio', { name: '规则前 2', exact: true }).waitFor();
         if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Account shows removed demo trade history');
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Account horizontal overflow');
@@ -1497,6 +1452,13 @@ try {
         await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
         await liveAuto.getByText('未开启', { exact: true }).waitFor();
         await liveAuto.getByRole('button', { name: '停止自动交易', exact: true }).waitFor();
+        const levGroup = liveAuto.getByRole('radiogroup', { name: '实盘杠杆倍数', exact: true });
+        await levGroup.getByRole('radio', { name: '1x', exact: true }).waitFor();
+        await levGroup.getByRole('radio', { name: '2x', exact: true }).waitFor();
+        await levGroup.getByRole('radio', { name: '3x', exact: true }).waitFor();
+        await levGroup.getByRole('radio', { name: '2x', exact: true }).click();
+        await liveAuto.getByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平', { exact: true }).waitFor();
+        await liveAuto.getByText(/每单保证金 min\(可用 5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         const liveShot = `${screenshotDir}/account-live-${width}.png`;

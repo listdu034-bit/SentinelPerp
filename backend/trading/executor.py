@@ -31,8 +31,11 @@ LIVE_LOCK = 420229
 ENV_LOCKS = {"demo": LOCK, "live": LIVE_LOCK}
 SLOT = "exchange = 'okx' AND env = 'demo'"
 AUTO_SOURCES = ("jev", "rule_top2")
-DEFAULT_ORDER_SOURCE = "rule_top2"
+DEFAULT_ORDER_SOURCE = "jev"
 LIVE_MAX_NOTIONAL_CEILING = Decimal("100")
+LIVE_MIN_LEVERAGE = 1
+LIVE_MAX_LEVERAGE = 3
+LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
 _REQUIRED_UID = re.compile(r"[0-9]{1,32}\Z")
 SETTINGS = f"SELECT * FROM trade_bot_settings WHERE {SLOT}"
@@ -286,6 +289,17 @@ def validate_live_key_config(saved, config: dict) -> str | None:
     if not isinstance(ip, str) or not ip.strip():
         return "实盘交易密钥必须绑定服务器 IP"
     return None
+
+
+def _parse_live_leverage(settings) -> int | None:
+    if "auto_leverage" not in settings:
+        return LIVE_MIN_LEVERAGE
+    raw = settings["auto_leverage"]
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    if not (LIVE_MIN_LEVERAGE <= raw <= LIVE_MAX_LEVERAGE):
+        return None
+    return raw
 
 
 def compute_live_auto_unrealized(active, positions) -> Decimal:
@@ -700,7 +714,15 @@ class DemoTrader:
                 value is None or value <= 0 for value in (price, ct, lot, minimum, tick)
             ):
                 raise OkxUnavailable("OKX 合约规格、价格或余额不可用")
+            lever = LIVE_MIN_LEVERAGE
             if env == "live":
+                parsed_lever = _parse_live_leverage(settings)
+                if parsed_lever is None:
+                    await _update(
+                        db, trade_id, status="skipped", skip_reason="invalid_leverage"
+                    )
+                    return False
+                lever = parsed_lever
                 raw_cap = _decimal(settings.get("max_notional_usdt"))
                 cap = (
                     min(raw_cap, LIVE_MAX_NOTIONAL_CEILING)
@@ -708,7 +730,17 @@ class DemoTrader:
                     else LIVE_MAX_NOTIONAL_CEILING
                 )
                 pct = Decimal(str(settings["pct"]))
-                notional = min(available * pct, cap)
+                margin = min(available * pct, cap)
+                notional = margin * Decimal(lever)
+                buffer = notional * LIVE_MARGIN_FEE_BUFFER_RATE
+                if margin <= 0 or available < margin + buffer:
+                    await _update(
+                        db,
+                        trade_id,
+                        status="skipped",
+                        skip_reason="insufficient_margin",
+                    )
+                    return False
                 size = contract_size_notional(notional, price, ct, lot, minimum)
             else:
                 size = contract_size(
@@ -761,8 +793,13 @@ class DemoTrader:
             mode = (await client.account_config())["pos_mode"]
             pos_side = _pos_side(mode, side)
             if env == "live":
-                # Never trust in-memory leverage cache on live; always enforce 1x iso.
-                await client.set_leverage(symbol, pos_side)
+                # Never trust in-memory leverage cache on live; always enforce iso.
+                if not (LIVE_MIN_LEVERAGE <= lever <= LIVE_MAX_LEVERAGE):
+                    await _update(
+                        db, trade_id, status="skipped", skip_reason="invalid_leverage"
+                    )
+                    return False
+                await client.set_leverage(symbol, pos_side, lever=lever)
             else:
                 leverage_key = (symbol, pos_side)
                 if leverage_key not in self.leverage_by_env["demo"]:

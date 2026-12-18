@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
-import type { DemoOrderSource, LiveAutoStatusResponse } from '../types';
+import type { DemoOrderSource, LiveAutoLeverage, LiveAutoStatusResponse } from '../types';
 import { formatUsdtSigned } from '../pages/slotsData';
 import './liveAutoCard.css';
 
@@ -11,8 +11,12 @@ export const LIVE_AUTO_QUERY_KEY = ['okx-live-auto-bot'] as const;
 export const LIVE_ARM_CONFIRM_PHRASE = '开启实盘自动交易';
 
 const BANNER_TEXT = '前瞻样本不足（2027-01-25 复查），开启即用真实资金';
-const RULES_TEXT =
-  '每单 min(可用 5%, 100 USDT) · 1 倍逐仓 · 最多 2 仓 · 日亏 3% 自动停（含浮亏） · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h';
+const LEVERAGE_OPTIONS: readonly LiveAutoLeverage[] = [1, 2, 3];
+const LEVERAGE_WARN_TEXT = '杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平';
+
+function rulesText(leverage: LiveAutoLeverage): string {
+  return `每单保证金 min(可用 5%, 100 USDT) · ${leverage} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 2 仓 · 日亏 3% 自动停（含浮亏） · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
+}
 
 const DISARM_LABELS: Record<string, string> = {
   daily_stop: '日内止损',
@@ -68,6 +72,7 @@ interface PendingConfirm {
   allowLong: boolean;
   allowShort: boolean;
   orderSource: DemoOrderSource;
+  autoLeverage: LiveAutoLeverage;
 }
 
 export default function LiveAutoCard() {
@@ -83,7 +88,8 @@ export default function LiveAutoCard() {
 
   const [draftLong, setDraftLong] = useState(false);
   const [draftShort, setDraftShort] = useState(false);
-  const [draftSource, setDraftSource] = useState<DemoOrderSource>('rule_top2');
+  const [draftSource, setDraftSource] = useState<DemoOrderSource>('jev');
+  const [draftLeverage, setDraftLeverage] = useState<LiveAutoLeverage>(1);
   const [confirmModal, setConfirmModal] = useState<PendingConfirm | null>(null);
   const [confirmInput, setConfirmInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -93,8 +99,9 @@ export default function LiveAutoCard() {
     if (!bot) return;
     setDraftLong(bot.allow_long);
     setDraftShort(bot.allow_short);
-    setDraftSource(bot.order_source === 'jev' ? 'jev' : 'rule_top2');
-  }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source]);
+    setDraftSource(bot.order_source === 'rule_top2' ? 'rule_top2' : 'jev');
+    setDraftLeverage(bot.auto_leverage === 2 || bot.auto_leverage === 3 ? bot.auto_leverage : 1);
+  }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source, bot?.auto_leverage]);
 
   const pill = statePillText(bot);
   const hasSide = draftLong || draftShort;
@@ -106,6 +113,7 @@ export default function LiveAutoCard() {
     allowLong: boolean,
     allowShort: boolean,
     orderSource: DemoOrderSource,
+    autoLeverage: LiveAutoLeverage,
     confirm?: string,
   ) {
     setBusy(true);
@@ -116,6 +124,7 @@ export default function LiveAutoCard() {
         allow_long: allowLong,
         allow_short: allowShort,
         order_source: orderSource,
+        auto_leverage: autoLeverage,
         ...(confirm !== undefined ? { confirm } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: LIVE_AUTO_QUERY_KEY });
@@ -163,10 +172,15 @@ export default function LiveAutoCard() {
     const addingSide = (side === 'long' && nextLong) || (side === 'short' && nextShort);
     if (addingSide) {
       setConfirmInput('');
-      setConfirmModal({ allowLong: nextLong, allowShort: nextShort, orderSource: draftSource });
+      setConfirmModal({
+        allowLong: nextLong,
+        allowShort: nextShort,
+        orderSource: draftSource,
+        autoLeverage: draftLeverage,
+      });
       return;
     }
-    void submitPut(true, nextLong, nextShort, draftSource);
+    void submitPut(true, nextLong, nextShort, draftSource, draftLeverage);
   }
 
   function handleSourceChange(nextSource: DemoOrderSource) {
@@ -176,12 +190,37 @@ export default function LiveAutoCard() {
       return;
     }
     setConfirmInput('');
-    setConfirmModal({ allowLong: draftLong, allowShort: draftShort, orderSource: nextSource });
+    setConfirmModal({
+      allowLong: draftLong,
+      allowShort: draftShort,
+      orderSource: nextSource,
+      autoLeverage: draftLeverage,
+    });
+  }
+
+  function handleLeverageChange(nextLeverage: LiveAutoLeverage) {
+    if (nextLeverage === draftLeverage) return;
+    if (!bot?.armed) {
+      setDraftLeverage(nextLeverage);
+      return;
+    }
+    setConfirmInput('');
+    setConfirmModal({
+      allowLong: draftLong,
+      allowShort: draftShort,
+      orderSource: draftSource,
+      autoLeverage: nextLeverage,
+    });
   }
 
   function openArmDialog() {
     setConfirmInput('');
-    setConfirmModal({ allowLong: draftLong, allowShort: draftShort, orderSource: draftSource });
+    setConfirmModal({
+      allowLong: draftLong,
+      allowShort: draftShort,
+      orderSource: draftSource,
+      autoLeverage: draftLeverage,
+    });
   }
 
   const positions = bot?.positions ?? [];
@@ -228,7 +267,12 @@ export default function LiveAutoCard() {
         )}
       </div>
 
-      <p className="live-auto-rules">{RULES_TEXT}</p>
+      <p className="live-auto-rules">{rulesText(draftLeverage)}</p>
+      {draftLeverage > 1 && (
+        <p className="live-auto-lev-note" role="note">
+          {LEVERAGE_WARN_TEXT}
+        </p>
+      )}
 
       {query.isError ? (
         <p className="live-auto-muted" role="status">
@@ -267,18 +311,25 @@ export default function LiveAutoCard() {
               </button>
             </div>
 
+            <div className="live-auto-group" role="radiogroup" aria-label="实盘杠杆倍数">
+              <span className="live-auto-label">杠杆</span>
+              {LEVERAGE_OPTIONS.map(lev => (
+                <button
+                  key={lev}
+                  type="button"
+                  role="radio"
+                  aria-checked={draftLeverage === lev}
+                  className={`live-auto-btn${draftLeverage === lev ? ' is-active' : ''}`}
+                  disabled={busy}
+                  onClick={() => handleLeverageChange(lev)}
+                >
+                  {lev}x
+                </button>
+              ))}
+            </div>
+
             <div className="live-auto-group" role="radiogroup" aria-label="实盘下单来源">
               <span className="live-auto-label">下单来源</span>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={draftSource === 'rule_top2'}
-                className={`live-auto-btn${draftSource === 'rule_top2' ? ' is-active' : ''}`}
-                disabled={busy}
-                onClick={() => handleSourceChange('rule_top2')}
-              >
-                规则前 2（默认）
-              </button>
               <button
                 type="button"
                 role="radio"
@@ -287,7 +338,17 @@ export default function LiveAutoCard() {
                 disabled={busy}
                 onClick={() => handleSourceChange('jev')}
               >
-                Jev
+                Jev（默认）
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={draftSource === 'rule_top2'}
+                className={`live-auto-btn${draftSource === 'rule_top2' ? ' is-active' : ''}`}
+                disabled={busy}
+                onClick={() => handleSourceChange('rule_top2')}
+              >
+                规则前 2
               </button>
             </div>
           </div>
@@ -457,7 +518,7 @@ export default function LiveAutoCard() {
                 .filter(Boolean)
                 .join(' / ')}
               {' · '}来源：{confirmModal.orderSource === 'jev' ? 'Jev' : '规则前 2'}
-              {' · '}每单上限 100 USDT · 1 倍逐仓
+              {' · '}每单保证金上限 100 USDT · {confirmModal.autoLeverage} 倍逐仓
             </p>
             <label htmlFor="live-auto-confirm-input">
               请输入「{LIVE_ARM_CONFIRM_PHRASE}」确认
@@ -492,6 +553,7 @@ export default function LiveAutoCard() {
                     confirmModal.allowLong,
                     confirmModal.allowShort,
                     confirmModal.orderSource,
+                    confirmModal.autoLeverage,
                     confirmInput.trim(),
                   )
                 }

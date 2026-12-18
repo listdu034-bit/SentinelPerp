@@ -17,7 +17,7 @@ export default function DemoBotCard() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string }>();
 
-  const orderSource: DemoOrderSource = bot?.order_source === 'jev' ? 'jev' : 'rule_top2';
+  const orderSource: DemoOrderSource = bot?.order_source === 'rule_top2' ? 'rule_top2' : 'jev';
   const banner = bot?.label || DEFAULT_BANNER;
   const exitsNote = bot?.exits_note || DEFAULT_EXITS_NOTE;
   const needsJevKey = orderSource === 'jev' && !bot?.key_configured;
@@ -40,7 +40,7 @@ export default function DemoBotCard() {
         { params: { env: 'demo' } },
       );
       await queryClient.invalidateQueries({ queryKey: JEV_BOT_QUERY_KEY });
-      const srcLabel = nextSource === 'jev' ? 'Jev' : '规则前 2（默认）';
+      const srcLabel = nextSource === 'jev' ? 'Jev（默认）' : '规则前 2';
       setNotice({
         kind: 'ok',
         text: `已保存：${nextEnabled ? '已开启' : '已关闭'} · 下单来源 ${srcLabel}`,
@@ -92,18 +92,6 @@ export default function DemoBotCard() {
               <button
                 type="button"
                 role="radio"
-                aria-checked={orderSource === 'rule_top2'}
-                className={`demo-bot-source-btn${orderSource === 'rule_top2' ? ' is-active' : ''}`}
-                disabled={busy}
-                onClick={() => {
-                  if (orderSource !== 'rule_top2') void save(bot.enabled, 'rule_top2');
-                }}
-              >
-                规则前 2（默认）
-              </button>
-              <button
-                type="button"
-                role="radio"
                 aria-checked={orderSource === 'jev'}
                 className={`demo-bot-source-btn${orderSource === 'jev' ? ' is-active' : ''}`}
                 disabled={busy}
@@ -111,7 +99,19 @@ export default function DemoBotCard() {
                   if (orderSource !== 'jev') void save(bot.enabled, 'jev');
                 }}
               >
-                Jev
+                Jev（默认）
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={orderSource === 'rule_top2'}
+                className={`demo-bot-source-btn${orderSource === 'rule_top2' ? ' is-active' : ''}`}
+                disabled={busy}
+                onClick={() => {
+                  if (orderSource !== 'rule_top2') void save(bot.enabled, 'rule_top2');
+                }}
+              >
+                规则前 2
               </button>
             </div>
           </div>

@@ -27,6 +27,13 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from backend.features.hourly import HOUR, floor_hour
+from backend.opportunities.common import (
+    ENTRY_PRICES_SQL,
+    EXCLUDED_SYMBOLS,
+    H48,
+    finite,
+    positive,
+)
 from backend.opportunities.cycle_watch import (
     compute_paper_short_alt_baseline,
     evaluate_squeeze_phase,
@@ -35,13 +42,6 @@ from backend.opportunities.cycle_watch import (
 from backend.opportunities.exit_signals import (
     FORCE_CUSTOM_PLAN_SQL,
     load_historical_exit_events,
-)
-from backend.opportunities.picks import (
-    ENTRY_PRICES_SQL,
-    EXCLUDED_SYMBOLS,
-    H48,
-    finite,
-    positive,
 )
 
 LOCK = 420228

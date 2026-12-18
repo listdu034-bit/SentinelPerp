@@ -197,11 +197,36 @@ const baseScoreboard = {
 
 const makeSlotsFixture = (): PickSlotsResponse => {
   const now = Date.now();
+  const extraTail = Array.from({ length: 12 }, (_, idx) => {
+    const rank = idx + 4;
+    return {
+      slot_index: rank,
+      symbol: `POOL${rank}-USDT-SWAP`,
+      direction: 'long' as const,
+      source: 'feature' as const,
+      rule_tier: 2,
+      rule_sources: ['s4_build'],
+      rule_tags: ['S4 加仓拉升·未拥挤'],
+      strength: Math.max(0.1, 0.4 - idx * 0.02),
+      badge: null,
+      sample_n: 36,
+      entered_at: new Date(now - (25 + idx * 5) * 60_000).toISOString(),
+      price_at_enter: 1.0,
+      current_price: 1.02,
+      ret_since_entry: 0.02,
+      jev_visible: rank <= 12,
+      jev_chosen: false,
+      jev_prob: null,
+      jev_tp_prob: null,
+    };
+  });
   return {
     generated_at: new Date(now).toISOString(),
     updated_at: new Date(now - 30_000).toISOString(),
-    max_slots: 8,
-    max_short: 4,
+    max_slots: null,
+    max_short: null,
+    jev_pool_cap: 12,
+    total_candidates: 15,
     sample_n: { long: 14, short: 0 },
     jev: {
       configured: true,
@@ -242,6 +267,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         ls: 0.85,
         tp: 0.92,
         vol_24h_usd: 12_400_000,
+        jev_visible: true,
         jev_chosen: true,
         jev_prob: 0.48,
         jev_tp_prob: 0.48,
@@ -267,6 +293,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         ls: 0.96,
         tp: 1.08,
         vol_24h_usd: 3_200_000,
+        jev_visible: true,
         jev_chosen: false,
         jev_prob: null,
         jev_tp_prob: null,
@@ -275,7 +302,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         slot_index: 3,
         symbol: 'EDEN-USDT-SWAP',
         direction: 'short',
-        source: 'feature',
+        source: 'both',
         rule_tier: 1,
         rule_sources: ['t4_long_crowd'],
         rule_tags: ['T4 多头拥挤回落'],
@@ -294,10 +321,12 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         vol_24h_usd: 8_400_000,
         ref_high: 0.91,
         stop_price: 0.91,
+        jev_visible: true,
         jev_chosen: false,
         jev_prob: null,
         jev_tp_prob: null,
       },
+      ...extraTail,
     ],
   };
 };
@@ -418,7 +447,7 @@ it('renders all six neon panels, header counters, paper results, and honest copy
 
   expect(screen.getByRole('heading', { level: 1, name: '交易台' })).toBeTruthy();
   expect(screen.queryByText(/SENTINEL/)).toBeNull();
-  expect(screen.getByText('LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · 只记录不下单')).toBeTruthy();
+  expect(screen.getByText('LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · Jev 从全部候选中选 ≤2 个下单')).toBeTruthy();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText('空头拥挤')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText('别碰')).toBeTruthy();
@@ -551,48 +580,64 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
   expect(css).toContain('min-height: 44px;');
 });
 
-it('renders unified 8-cell slot board with long/short colors, source chips, Jev star, and archive link', async () => {
+it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, short stop, and empty state', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
-  const slotsPanel = screen.getByRole('region', { name: '选币' });
-  expect(within(slotsPanel).getByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4')).toBeTruthy();
-  expect(within(slotsPanel).getByText('多 2 · 空 1 / 8')).toBeTruthy();
-  await within(slotsPanel).findByText('S1 慢逼空');
-  expect(within(slotsPanel).getByText('S4 加仓拉升·未拥挤')).toBeTruthy();
-  expect(within(slotsPanel).getByText('T4 多头拥挤回落')).toBeTruthy();
-  expect(within(slotsPanel).getByText('★ 48%')).toBeTruthy();
-  expect(within(slotsPanel).getAllByText('观察中 · 样本不足')).toHaveLength(2);
-  expect(within(slotsPanel).getAllByText('特征')).toHaveLength(2);
-  expect(within(slotsPanel).getByText('案例')).toBeTruthy();
-  expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(5);
-  expect(slotsPanel.querySelectorAll('.dn-slot-row, .dn-slot-empty')).toHaveLength(8);
-  const edenShortBtn = within(slotsPanel).getByRole('button', { name: /#3.*EDEN/ });
+  const poolPanel = screen.getByRole('region', { name: '选币' });
+  expect(within(poolPanel).getByText('◆ 候选池 · 15 个 · Jev 看前 12')).toBeTruthy();
+  expect(within(poolPanel).getByText('多 14 · 空 1')).toBeTruthy();
+  await within(poolPanel).findByText('S1 慢逼空');
+  expect(within(poolPanel).getAllByText('S4 加仓拉升·未拥挤').length).toBeGreaterThanOrEqual(1);
+  expect(within(poolPanel).getByText('T4 多头拥挤回落')).toBeTruthy();
+  expect(within(poolPanel).getByText('★ 48%')).toBeTruthy();
+  expect(within(poolPanel).getByText('双确认')).toBeTruthy();
+  expect(within(poolPanel).getByText('案例')).toBeTruthy();
+  expect(within(poolPanel).queryByText('空槽')).toBeNull();
+  expect(poolPanel.querySelectorAll('.dn-slot-row')).toHaveLength(15);
+  expect(poolPanel.querySelectorAll('.dn-slot-row.is-beyond-jev')).toHaveLength(3);
+  expect(within(poolPanel).getAllByText('Jev 未看')).toHaveLength(3);
+  const edenShortBtn = within(poolPanel).getByRole('button', { name: /#3.*EDEN/ });
   expect(edenShortBtn.className).toContain('is-short-slot');
+  expect(within(edenShortBtn).getByText('止损 0.91')).toBeTruthy();
   expect(edenShortBtn.getAttribute('title')).toContain('参考高点 0.91');
   expect(edenShortBtn.getAttribute('title')).toContain('止损 0.91');
-  expect(edenShortBtn.getAttribute('title')).toContain('来源 特征');
-  expect(within(slotsPanel).queryByText('负资金费')).toBeNull();
-  const memeSlotBtn = within(slotsPanel).getByRole('button', { name: /MEME/ });
+  expect(edenShortBtn.getAttribute('title')).toContain('来源 双确认');
+  expect(within(poolPanel).queryByText('负资金费')).toBeNull();
+  const memeSlotBtn = within(poolPanel).getByRole('button', { name: /MEME/ });
   expect(memeSlotBtn.className).toContain('is-long-slot');
   expect(memeSlotBtn.getAttribute('title')).toContain('已涨 +28.4%');
   expect(memeSlotBtn.getAttribute('title')).toContain('资金费 −0.41%');
   expect(memeSlotBtn.getAttribute('title')).toContain('币持仓 +104%');
   expect(memeSlotBtn.getAttribute('title')).toContain('散户多空比 0.85');
-  const otherSlotBtn = within(slotsPanel).getByRole('button', { name: /OTHER/ });
+  const otherSlotBtn = within(poolPanel).getByRole('button', { name: /OTHER/ });
   expect(otherSlotBtn.getAttribute('title')).toContain('来源 案例');
   expect(otherSlotBtn.getAttribute('title')).toContain('已涨 +21.5%');
   expect(otherSlotBtn.getAttribute('title')).toContain('资金费 −0.02%');
-  const archiveLink = within(slotsPanel).getByRole('link', { name: '历史归档 →' });
+  const archiveLink = within(poolPanel).getByRole('link', { name: '候选池与计分板 →' });
   expect(archiveLink.getAttribute('href')).toBe('/picks');
 
-  // Clicking a slot selects that coin in 选中 panel.
-  fireEvent.click(within(slotsPanel).getByRole('button', { name: /OTHER/ }));
+  // Clicking a candidate selects that coin in 选中 panel.
+  fireEvent.click(within(poolPanel).getByRole('button', { name: /OTHER/ }));
   await within(selected).findByText('◆ 选中 · OTHER');
+
+  // Empty candidate pool shows explicit empty state (no 8-slot padding).
+  cleanup();
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...makeSlotsFixture(),
+    updated_at: null,
+    total_candidates: 0,
+    slots: [],
+  });
+  renderDesk();
+  const emptyPool = await screen.findByRole('region', { name: '选币' });
+  expect(await within(emptyPool).findByText('暂无符合规则的币')).toBeTruthy();
+  expect(within(emptyPool).getByText('◆ 候选池 · 0 个 · Jev 看前 12')).toBeTruthy();
+  expect(emptyPool.querySelectorAll('.dn-slot-empty')).toHaveLength(0);
 });
 
-it('renders 下单 panel with exit-signal status, dual PnL, signal-exit vs bracket-only scoreboard, and empty states', async () => {
+it('renders 下单 panel with exit-signal status, dual PnL, no legacy v2 strip, and empty states', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
@@ -600,11 +645,9 @@ it('renders 下单 panel with exit-signal status, dual PnL, signal-exit vs brack
   const ordersPanel = screen.getByRole('region', { name: '下单' });
   expect(within(ordersPanel).getByText('◆ 下单 · Jev 2 仓')).toBeTruthy();
   expect(within(ordersPanel).getByText('模拟自动下单（未验证）')).toBeTruthy();
-  await within(ordersPanel).findByText('旧版 v2（未去重）· n=12');
-  expect(within(ordersPanel).getByText('胜率 41.7% / 38%')).toBeTruthy();
-  expect(within(ordersPanel).getByText(/信号离场 \+2\.9% vs 仅括号 \+1\.8%/)).toBeTruthy();
+  expect(within(ordersPanel).queryByText(/旧版 v2/)).toBeNull();
   expect(within(ordersPanel).getByText('警告：T3 高位平台')).toBeTruthy();
-  expect(within(ordersPanel).getByText('空仓槽位')).toBeTruthy();
+  expect(within(ordersPanel).getByText('空余仓位')).toBeTruthy();
   expect(within(ordersPanel).getByText('+4.1%')).toBeTruthy();
   expect(within(ordersPanel).getByText('+$14.20')).toBeTruthy();
   expect(within(ordersPanel).getByText('近 5 笔平仓')).toBeTruthy();

@@ -93,7 +93,7 @@ export default function JevSettings() {
         { params: { env: 'demo' } },
       );
       await queryClient.invalidateQueries({ queryKey: JEV_BOT_QUERY_KEY });
-      const srcLabel = nextSource === 'jev' ? 'Jev' : '规则前 2（默认）';
+      const srcLabel = nextSource === 'jev' ? 'Jev（默认）' : '规则前 2';
       setNotice({
         type: 'success',
         text: nextEnabled
@@ -107,7 +107,7 @@ export default function JevSettings() {
     }
   }
 
-  const orderSource: DemoOrderSource = bot?.order_source === 'jev' ? 'jev' : 'rule_top2';
+  const orderSource: DemoOrderSource = bot?.order_source === 'rule_top2' ? 'rule_top2' : 'jev';
   const needsJevKey = orderSource === 'jev' && !bot?.key_configured;
   const canEnableBot = Boolean(bot?.demo_key_configured) && !needsJevKey;
   const sb = bot?.scoreboard;
@@ -119,7 +119,7 @@ export default function JevSettings() {
     <section aria-label="Jev 选币与模拟自动下单" style={{ marginTop: 14 }}>
       <Row gutter={[10, 10]}>
         <Col xs={24} xl={15}>
-          <Card size="small" title="Jev API Key（独立加密槽位）" extra={<span className="note">仅发送市场与槽位数据</span>}>
+          <Card size="small" title="Jev API Key（独立加密槽位）" extra={<span className="note">仅发送市场与候选池数据</span>}>
             {notice && (
               <Alert
                 showIcon
@@ -129,7 +129,7 @@ export default function JevSettings() {
               />
             )}
             <Typography.Paragraph type="secondary" style={{ marginBottom: 10 }}>
-              Jev（TypeSafe AI System One，schema jev-v3）在统一 8 槽池（多空同池，方向由槽位固定）中作为影子对照评估最多 2 笔候选；仅发送市场与槽位状态，不发送账户余额或 UID，不覆盖 DeepSeek 配置。
+              Jev（TypeSafe AI System One，schema jev-v3）从全部符合规则的候选中（取前 12 个）选择最多 2 个下单；仅发送市场与候选池状态，不发送账户余额或 UID，不覆盖 DeepSeek 配置。
             </Typography.Paragraph>
             <Space.Compact style={{ width: '100%', marginBottom: 10 }}>
               <Input.Password
@@ -196,18 +196,6 @@ export default function JevSettings() {
                 <Space wrap size={6} role="radiogroup" aria-label="下单来源">
                   <Button
                     size="small"
-                    type={orderSource === 'rule_top2' ? 'primary' : 'default'}
-                    role="radio"
-                    aria-checked={orderSource === 'rule_top2'}
-                    disabled={!!busy}
-                    onClick={() => {
-                      if (orderSource !== 'rule_top2') void saveBot(bot.enabled, 'rule_top2');
-                    }}
-                  >
-                    规则前 2（默认）
-                  </Button>
-                  <Button
-                    size="small"
                     type={orderSource === 'jev' ? 'primary' : 'default'}
                     role="radio"
                     aria-checked={orderSource === 'jev'}
@@ -216,7 +204,19 @@ export default function JevSettings() {
                       if (orderSource !== 'jev') void saveBot(bot.enabled, 'jev');
                     }}
                   >
-                    Jev
+                    Jev（默认）
+                  </Button>
+                  <Button
+                    size="small"
+                    type={orderSource === 'rule_top2' ? 'primary' : 'default'}
+                    role="radio"
+                    aria-checked={orderSource === 'rule_top2'}
+                    disabled={!!busy}
+                    onClick={() => {
+                      if (orderSource !== 'rule_top2') void saveBot(bot.enabled, 'rule_top2');
+                    }}
+                  >
+                    规则前 2
                   </Button>
                 </Space>
                 <Popconfirm

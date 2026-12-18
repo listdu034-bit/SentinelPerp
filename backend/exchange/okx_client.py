@@ -313,8 +313,10 @@ class OkxClient:
         }
         return await self._get("/api/v5/trade/orders-algo-history?" + urlencode(params))
 
-    async def set_leverage(self, inst_id, pos_side=None):
-        body = {"instId": inst_id, "lever": "1", "mgnMode": "isolated"}
+    async def set_leverage(self, inst_id, pos_side=None, lever: int = 1):
+        if isinstance(lever, bool) or not isinstance(lever, int) or lever < 1:
+            raise ValueError("Invalid leverage")
+        body = {"instId": inst_id, "lever": str(lever), "mgnMode": "isolated"}
         if pos_side is not None:
             body["posSide"] = pos_side
         return await self._post("/api/v5/account/set-leverage", body)

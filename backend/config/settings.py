@@ -51,7 +51,6 @@ class Settings(BaseSettings):
     legacy_library_enabled: bool = False
     opportunity_score_enabled: bool = False
     movers_enabled: bool = False
-    coin_picks_enabled: bool = False
     mover_cases_enabled: bool = True
     mover_cases_per_run: int = Field(1, ge=1, le=20)
     feature_concurrency: int = Field(4, ge=1, le=32)
