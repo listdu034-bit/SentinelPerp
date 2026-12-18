@@ -1422,6 +1422,8 @@ try {
         await demoBot.getByText('多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈', { exact: true }).waitFor();
         await demoBot.getByRole('radio', { name: 'Jev（默认）', exact: true }).waitFor();
         await demoBot.getByRole('radio', { name: '规则前 2', exact: true }).waitFor();
+        await demoBot.getByLabel('每单比例', { exact: true }).waitFor();
+        await demoBot.getByText(/单笔 10%/).waitFor();
         if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Account shows removed demo trade history');
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Account horizontal overflow');
@@ -1458,7 +1460,9 @@ try {
         await levGroup.getByRole('radio', { name: '3x', exact: true }).waitFor();
         await levGroup.getByRole('radio', { name: '2x', exact: true }).click();
         await liveAuto.getByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平', { exact: true }).waitFor();
-        await liveAuto.getByText(/每单保证金 min\(可用 5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
+        await liveAuto.getByText('按当前可用 8,654.32 USDT：每单保证金约 100 USDT', { exact: true }).waitFor();
+        await liveAuto.getByRole('button', { name: '增加每单比例', exact: true }).click();
+        await liveAuto.getByText(/每单保证金 min\(可用 5\.5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         const liveShot = `${screenshotDir}/account-live-${width}.png`;
