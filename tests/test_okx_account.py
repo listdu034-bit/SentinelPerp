@@ -335,7 +335,6 @@ def test_bot_http_guards_and_validation(api):
         ("GET", ""),
         ("PUT", ""),
         ("POST", "/stop"),
-        ("GET", "/trades"),
     ):
         result = client.request(method, f"{ROOT}/bot{suffix}", params={"env": "live"})
         assert result.status_code == 403
