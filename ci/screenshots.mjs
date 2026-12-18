@@ -1092,8 +1092,9 @@ try {
         const jevBoard = picksPage.getByRole('region', { name: 'Jev 影子计分板', exact: true });
         await jevBoard.getByText('◆ Jev v3 影子计分板 · 多空分列', { exact: true }).waitFor();
         await jevBoard.getByText('T4 双确认', { exact: true }).waitFor();
-        await jevBoard.getByText('n=4 · 3 天', { exact: true }).waitFor();
-        await jevBoard.getByText('去重前 38', { exact: true }).waitFor();
+        const jevLongBoard = jevBoard.getByRole('article', { name: 'Jev v3 多头计分板', exact: true });
+        await jevLongBoard.getByText('n=4 · 3 天', { exact: true }).waitFor();
+        await jevLongBoard.getByText('去重前 38', { exact: true }).waitFor();
         await jevBoard.getByText('样本不足', { exact: true }).first().waitFor();
         const slotJournal = picksPage.getByRole('region', { name: '做多槽位日志', exact: true });
         await slotJournal.getByText('X2 实盘口径（部署后前瞻）', { exact: true }).waitFor();
