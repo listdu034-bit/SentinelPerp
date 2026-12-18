@@ -1089,6 +1089,10 @@ try {
         if (await liveSlotBoard.locator('.pk-sb-cell').count() !== 8) {
           throw new Error('Picks unified slot board must render exactly 8 cells');
         }
+        const jevBoard = picksPage.getByRole('region', { name: 'Jev 影子计分板', exact: true });
+        await jevBoard.getByText('◆ Jev v3 影子计分板 · 多空分列', { exact: true }).waitFor();
+        await jevBoard.getByText('T4 双确认', { exact: true }).waitFor();
+        await jevBoard.getByText('样本不足', { exact: true }).first().waitFor();
         const slotJournal = picksPage.getByRole('region', { name: '做多槽位日志', exact: true });
         await slotJournal.getByText('X2 实盘口径（部署后前瞻）', { exact: true }).waitFor();
         await slotJournal.getByText('同小时山寨基准（−10%止损/48h，无见顶离场）', { exact: true }).waitFor();
@@ -1455,6 +1459,11 @@ try {
         await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
         await page.getByText('24,872.36', { exact: true }).waitFor();
+        const demoBot = page.getByRole('region', { name: '模拟盘自动下单', exact: true });
+        await demoBot.getByText('模拟盘联调（策略未验证）', { exact: true }).waitFor();
+        await demoBot.getByText('多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈', { exact: true }).waitFor();
+        await demoBot.getByRole('radio', { name: '规则前 2（默认）', exact: true }).waitFor();
+        await demoBot.getByRole('radio', { name: 'Jev', exact: true }).waitFor();
         await page.getByText('持仓中', { exact: true }).waitFor();
         await page.getByText('已暂停：等待新的信号来源', { exact: true }).waitFor();
         if (!await page.getByRole('switch', { name: '自动交易' }).isDisabled()) throw new Error('Demo bot switch must be disabled');

@@ -178,8 +178,42 @@
 
 /* Forward paper short & slot X2 observation cards */
 .pk-paper-short,
-.pk-slot-journal {
+.pk-slot-journal,
+.pk-jev-board {
   gap: 10px;
+}
+.pk-jev-arms {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.pk-jev-arm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--dn-inner);
+  border-radius: 4px;
+  background: var(--dn-panel);
+  font: 400 11.5px/1.3 var(--dn-mono);
+  min-width: 0;
+}
+.pk-jev-arm-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--dn-strong);
+}
+.pk-jev-arm-nums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--dn-secondary);
+  font-variant-numeric: tabular-nums;
 }
 .pk-sj-grid {
   display: grid;

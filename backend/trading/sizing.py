@@ -4,6 +4,9 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from backend.library.bracket import SL, TP
 
+X2_LONG_SL_MULT = Decimal("0.90")
+E1A_SHORT_SL_MULT = Decimal("1.20")
+
 
 def contract_size(available, pct, price, ct_val, lot, minimum):
     contracts = (available * pct / (price * ct_val * lot)).to_integral_value(
@@ -22,3 +25,27 @@ def bracket_prices(price, tick, side):
         (tp / tick).to_integral_value(rounding=upper) * tick,
         (sl / tick).to_integral_value(rounding=lower) * tick,
     )
+
+
+def x2_long_stop_price(price: Decimal, tick: Decimal) -> Decimal | None:
+    """Compute X2 long SL (-10%), rounded toward entry (CEILING) so loss <= 10%."""
+    if price <= 0 or tick <= 0:
+        return None
+    raw = price * X2_LONG_SL_MULT
+    sl = (raw / tick).to_integral_value(rounding=ROUND_CEILING) * tick
+    if sl <= 0 or sl >= price:
+        return None
+    return sl
+
+
+def e1a_short_stop_price(
+    price: Decimal, tick: Decimal, ref_high: Decimal
+) -> Decimal | None:
+    """Compute E1a short SL = min(ref_high, price*1.20), rounded down to tick."""
+    if price <= 0 or tick <= 0 or ref_high <= 0 or price >= ref_high:
+        return None
+    raw = min(ref_high, price * E1A_SHORT_SL_MULT)
+    sl = (raw / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+    if sl <= price:
+        return None
+    return sl

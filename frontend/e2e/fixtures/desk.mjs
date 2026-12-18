@@ -938,6 +938,21 @@ export const pickSlotsFixture = {
       rule_top2_avg_ret_24h: 0.015,
       rule_top2_bracket_avg_ret: 0.01,
       rule_top2_signal_avg_ret: 0.019,
+      v3: {
+        schema_version: 'jev-v3',
+        min_n: 30,
+        long: {
+          jev: { n: 4, wins: 3, win_rate: 0.75, mean_net: 0.036, mean_alt_net: 0.008, mean_excess: 0.028, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+          rule_top2: { n: 6, wins: 4, win_rate: 4 / 6, mean_net: 0.029, mean_alt_net: 0.007, mean_excess: 0.022, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+          random2: { n: 6, wins: 3, win_rate: 0.5, mean_net: 0.009, mean_alt_net: 0.007, mean_excess: 0.002, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+        },
+        short: {
+          jev: { n: 2, wins: 1, win_rate: 0.5, mean_net: 0.018, mean_alt_net: -0.006, mean_excess: 0.024, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+          rule_top2: { n: 4, wins: 3, win_rate: 0.75, mean_net: 0.041, mean_alt_net: -0.005, mean_excess: 0.046, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+          random2: { n: 4, wins: 2, win_rate: 0.5, mean_net: 0.004, mean_alt_net: -0.005, mean_excess: 0.009, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+          t4_both: { n: 2, wins: 2, win_rate: 1.0, mean_net: 0.062, mean_alt_net: -0.004, mean_excess: 0.066, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+        },
+      },
     },
   },
   slots: [
@@ -1027,7 +1042,9 @@ export const pickSlotsFixture = {
 
 export const jevBotFixture = {
   enabled: false,
-  label: '模拟自动下单（未验证）',
+  order_source: 'rule_top2',
+  label: '模拟盘联调（策略未验证）',
+  exits_note: '多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈',
   env: 'demo',
   pct: 0.1,
   max_positions: 2,
@@ -1051,12 +1068,13 @@ export const jevBotFixture = {
       entry_price: 0.444,
       current_price: 0.461,
       size: 900,
-      tp_price: 0.4884,
-      sl_price: 0.4218,
+      tp_price: null,
+      sl_price: 0.3996,
       real_ret: 0.0383,
       demo_pnl_usdt: 14.2,
       demo_ret: 0.0355,
       held_minutes: 38,
+      source: 'rule_top2',
       decision_id: 501,
       exit_status: 'warning',
       exit_signal: 't3_platform',

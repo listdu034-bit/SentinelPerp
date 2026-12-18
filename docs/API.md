@@ -303,12 +303,12 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 
 | Method | Path | Authentication | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v4`，读取 `opportunities:pick_slots:v4`）；返回统一 8 槽池 `slots`（`max_slots=8`、`max_short=4`、`sample_n: { long, short }`；每项带 `direction`、`source: 'feature' | 'case' | 'both'`、`case_disagree`（做空 T4 案例未触发时为 `true`）、`case_hint: 'support' | 'unsupport' | null`（做多提示）；多头 Tier 1 `s1_slow` / Tier 2 `s4_build`，空头 `both` 双确认 T4 优先于未双确认活跃 `t4_long_crowd`，附 `ref_high`/`stop_price` 且不进入 Jev 不下单）、Jev `jev-v2-long` 最新选择与三路对照影子计分板 |
+| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v4`，读取 `opportunities:pick_slots:v4`）；返回统一 8 槽池 `slots`（`max_slots=8`、`max_short=4`、`sample_n: { long, short }`；每项带 `direction`、`source: 'feature' | 'case' | 'both'`、`case_disagree`（做空 T4 案例未触发时为 `true`）、`case_hint: 'support' | 'unsupport' | null`（做多提示）；多头 Tier 1 `s1_slow` / Tier 2 `s4_build`，空头 `both` 双确认 T4 优先于未双确认活跃 `t4_long_crowd` 并附 `ref_high`/`stop_price`）、Jev `jev-v3` 最新选择与按多/空分列的 v3 影子计分板（`scoreboard.v3`） |
 | GET | `/api/settings/jev-config/status` | Bearer session | `Cache-Control: no-store`；返回 Jev Key 配置状态与末 4 位掩码（独立于 DeepSeek） |
 | POST | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；加密保存 Jev API Key 至 `jev_config.enc` |
 | DELETE | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；204 清除 Jev Key 并写入 `jev_config.disabled` |
-| GET | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；返回 `jev_enabled`、最多 2 仓多头持仓（含实时离场信号状态 `exit_status`/`exit_signal`、真实行情收益与模拟盘盈亏）、近 5 笔平仓（含 `exit_reason`/`exit_signal`）、空仓原因与 `signal-exit` vs `bracket-only` 影子计分板 |
-| PUT | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；切换 `模拟自动下单（未验证）` 开关（默认关闭）与仓位/止损参数（`max_positions <= 2`） |
+| GET | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；返回 `enabled`、`order_source`（`'rule_top2' | 'jev'`，默认 `'rule_top2'`）、`label`（`模拟盘联调（策略未验证）`）、`exits_note`、最多 2 仓多/空持仓（含仅止损 `tp_price=null`/`sl_price`、多单实时离场信号状态、真实行情收益与模拟盘盈亏）、近 5 笔平仓（覆盖 `jev` 与 `rule_top2` 来源）、空仓原因与含 `v3` 多空分列计分板的 `scoreboard` |
+| PUT | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；切换 `模拟盘联调（策略未验证）` 开关（默认关闭）、`order_source`（`'rule_top2'` 或 `'jev'`）与仓位/止损参数（`max_positions <= 2`） |
 | POST | `/api/exchanges/okx/bot/jev/stop?env=demo` | Bearer session | 仅支持 `env=demo`；立即关闭 Jev 模拟自动下单并记为手动停止 |
 
 详见 [JEV.md](JEV.md) 与 [PICK_AGENT.md](PICK_AGENT.md)。

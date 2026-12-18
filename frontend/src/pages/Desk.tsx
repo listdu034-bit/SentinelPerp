@@ -499,7 +499,7 @@ function SlotsPanel({
               <button
                 type="button"
                 key={`${slot.slot_index}-${slot.symbol}-${slot.direction}`}
-                className={`dn-slot-row ${isShort ? 'is-short-slot' : 'is-long-slot'}${!isShort && slot.jev_chosen ? ' is-jev' : ''}`}
+                className={`dn-slot-row ${isShort ? 'is-short-slot' : 'is-long-slot'}${slot.jev_chosen ? ' is-jev' : ''}`}
                 aria-pressed={slot.symbol === symbol}
                 title={tip || undefined}
                 onClick={() => pick(slot.symbol)}
@@ -511,10 +511,10 @@ function SlotsPanel({
                       {isShort ? '空' : '多'}
                     </span>
                     <span className="dn-pick-sym">{coin(slot.symbol)}</span>
-                    {!isShort && slot.jev_chosen && (
+                    {slot.jev_chosen && (
                       <span
                         className="dn-jev-star"
-                        title={`Jev 选中 · TP10 概率 ${formatProbPct(slot.jev_tp_prob)}`}
+                        title={`Jev 选中 · 净正概率 ${formatProbPct(slot.jev_tp_prob)}`}
                       >
                         ★ {formatProbPct(jevProb)}
                       </span>
@@ -612,7 +612,7 @@ function OrdersPanel({
   return <section className="dn-panel dn-orders" aria-label="下单">
     <div className="dn-panel-head">
       <h2>◆ 下单 · Jev 2 仓</h2>
-      <span className="dn-panel-sub">{data?.label ?? '模拟自动下单（未验证）'}</span>
+      <span className="dn-panel-sub">{data?.label ?? '模拟盘联调（策略未验证）'}</span>
     </div>
     {isError ? (
       <p className="dn-empty" role="alert">模拟下单状态加载失败</p>
@@ -685,7 +685,9 @@ function OrdersPanel({
                     模拟 <strong className={retTone(pos.demo_pnl_usdt)}>{formatUsdtSigned(pos.demo_pnl_usdt)}</strong>
                   </span>
                   <span className="dn-muted">
-                    TP {price(pos.tp_price)} / SL {price(pos.sl_price)}
+                    {pos.tp_price != null
+                      ? `TP ${price(pos.tp_price)} / SL ${price(pos.sl_price)}`
+                      : `SL ${price(pos.sl_price)} · 无止盈`}
                   </span>
                 </div>
               </button>

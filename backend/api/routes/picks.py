@@ -201,19 +201,14 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                     short_sample_n = int(snap.get("short_sample_n") or 0)
                 for raw_item in snap["slots"]:
                     item = SlotItem.model_validate(raw_item)
-                    if item.direction == "short":
-                        item.jev_chosen = False
-                        item.jev_prob = None
-                        item.jev_tp_prob = None
-                    else:
-                        pick_info = jev_pick_map.get((item.symbol, item.direction))
-                        item.jev_chosen = pick_info is not None
-                        item.jev_prob = (
-                            finite(pick_info.get("prob")) if pick_info else None
-                        )
-                        item.jev_tp_prob = (
-                            finite(pick_info.get("tp_prob")) if pick_info else None
-                        )
+                    pick_info = jev_pick_map.get((item.symbol, item.direction))
+                    item.jev_chosen = pick_info is not None
+                    item.jev_prob = finite(pick_info.get("prob")) if pick_info else None
+                    item.jev_tp_prob = (
+                        finite(pick_info.get("pnet") or pick_info.get("tp_prob"))
+                        if pick_info
+                        else None
+                    )
                     slot_items.append(item)
                 loaded_from_redis = True
         except Exception:
@@ -253,16 +248,16 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
         ]
         normalized_slots, _, _ = reconcile_transition_slots(raw_slots)
         for slot in normalized_slots:
-            if slot.direction == "short":
-                slot_items.append(
-                    slot_to_item(slot, sample_n=short_sample_n, jev_pick_map=None)
+            sn = short_sample_n if slot.direction == "short" else long_sample_n
+            item = slot_to_item(slot, sample_n=sn, jev_pick_map=jev_pick_map)
+            pick_info = jev_pick_map.get((slot.symbol, slot.direction))
+            if pick_info is not None:
+                item.jev_chosen = True
+                item.jev_prob = finite(pick_info.get("prob"))
+                item.jev_tp_prob = finite(
+                    pick_info.get("pnet") or pick_info.get("tp_prob")
                 )
-            else:
-                slot_items.append(
-                    slot_to_item(
-                        slot, sample_n=long_sample_n, jev_pick_map=jev_pick_map
-                    )
-                )
+            slot_items.append(item)
         if active_rows:
             updated_at = now
 

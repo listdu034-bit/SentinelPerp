@@ -1,69 +1,32 @@
-# Jev 做多筛选器（8 槽位选 2 仓）、离场监控与模拟自动下单
+# Jev v3 多空影子评估、X2/E1a 离场与 OKX 模拟盘联调
 
-SentinelPerp 采用**进场 / 离场分离**的两段式架构：
-1. **做多进场（Entry）**：规则引擎每分钟维护最多 **8 个做多进场槽位**（`backend/opportunities/slots.py`，仅 `S1 慢逼空` 与 `r1` 做多；全部见顶/做空规则不进槽位，且带活跃离场信号禁入），由 TypeSafe AI System One（`Jev`，schema **`jev-v2-long`**）从中筛选至多 **2 笔多头候选**。
-2. **持仓离场（Exit）**：交易机器人（`backend/trading/executor.py`）每分钟监控已持仓多单，在交易所硬括号（TP +10% / SL −5% / 48h）之内，当任一见顶离场信号在 `opened_at` 之后触发时市价平仓，并记录 `exit_reason = 'signal'` 与 `exit_signal`。
+SentinelPerp 采用**进场 / 离场分离**的两段式架构（决策 39、40 分支 A）：
+1. **统一 8 槽进场池（Entry）**：规则引擎每分钟维护最多 **8 个多空共用槽位**（`backend/opportunities/slots.py`，空单上限 4），每槽方向由规则固定（多 = `S1`/`S4`，空 = `T4`）并带来源标签（`feature`/`case`/`both`）。TypeSafe AI System One（`Jev`，schema **`jev-v3`**）作为影子对照评估全部多空槽位，同时每轮必记 `rule_top2_picks` 与 `random_picks`。
+2. **仅止损持仓离场（Exit）**：交易机器人（`backend/trading/executor.py`，目前仅 `env='demo'`）按 **X2（多）** 与 **E1a（空）** 离场，交易所**仅挂止损、无止盈**（`tp_px = NULL`，`attachAlgoOrds` 不含 `tpTriggerPx`，算法历史查 `ordType='conditional'`）：
+   - **多单**：`SL = entry × 0.90` 向入场价取整（CEILING，止损距离 ≤ 10%）+ 每分钟见顶信号市价离场 + 48h。
+   - **空单**：提交前检查 `last_price < ref_high`（否则跳过 `above_ref_high`），`SL = min(ref_high, price × 1.20)` 向下取整且须 `> price` + 48h（不触发见顶信号离场）。
 
-## 1. Jev 接口协议（`schema_version = "jev-v2-long"`）
+## 1. Jev 接口协议（`schema_version = "jev-v3"`）
 
 - **模块**：`backend/opportunities/chooser.py`（`Chooser` 协议、`NullChooser`、`JevChooser`）。
 - **端点**：`POST https://api.typesafe.ai/v1/systemone`（原生 `httpx.AsyncClient`，无额外 SDK 依赖）。
 - **认证**：`Authorization: Bearer <JEV_API_KEY>`。
 - **超时与重试**：硬超时 **5 秒**，`follow_redirects=False`，**不重试**。
 - **锁与事务边界**：`pick_slots` 调度任务（每分钟第 54 秒，`cycle_watch` 之后）在 DB 锁内完成槽位更新、影子离场观测落盘与结果回填；**彻底释放 DB 锁与连接后**才发起 Jev HTTP 请求，随后再开短连接写入 `jev_decisions`。
-- **数据边界**：`state.slots` 仅包含做多候选市场与槽位快照，**绝不发送**账户余额、持仓明细、UID 或交易所密钥。
+- **数据边界**：`state.slots` 仅包含统一池多空候选市场与槽位快照（含 `direction`、`source`、多头 `rise_pct`、空头 `ref_high`/`stop`），**绝不发送**账户余额、持仓明细、UID 或交易所密钥。
 
-### 请求格式（`jev-v2-long`，仅做多）
+### 请求格式（`jev-v3`，多空统一池）
 
-```json
-{
-  "model": "jev-latest",
-  "state": {
-    "schema_version": "jev-v2-long",
-    "direction": "long",
-    "open_slots_available": 2,
-    "slots": [
-      {
-        "slot_num": 1,
-        "symbol": "ALT-USDT-SWAP",
-        "direction": "long",
-        "rule_tier": 1,
-        "rule_sources": ["s1_slow"],
-        "rule_tags": ["逼空·慢(BICO型)"],
-        "strength": 1.85,
-        "price": 0.461,
-        "price_at_enter": 0.442,
-        "vol_24h_usd": 5200000.0,
-        "funding": -0.0012,
-        "ls": 0.82,
-        "tp": 1.18,
-        "time_in_slot_min": 42.0
-      }
-    ]
-  },
-  "questions": {
-    "best": {
-      "type": "choice",
-      "instructions": "Choose the single best risk-adjusted OKX perpetual LONG entry...",
-      "criteria": {
-        "ALT-USDT-SWAP": "ALT-USDT-SWAP LONG tier=1 (...)",
-        "none": "no trade"
-      }
-    },
-    "tp_1": {
-      "type": "noul",
-      "instructions": "probability LONG entry on ALT-USDT-SWAP hits +10% TP before -5% SL within 48h"
-    }
-  }
-}
-```
+选择键格式为 `symbol:direction`（例如 `ALT-USDT-SWAP:long`、`FIL-USDT-SWAP:short`），方向由槽位固定、Jev 绝不可翻转方向。问题包含：
+- `best`（`choice`）：在各槽位固定方向下选择最佳净正收益入场或 `"none"`；
+- `pnet_k`（`noul`）：第 `k` 个槽位在我方真实离场规则（多 = X2，空 = E1a）下 48h 扣 0.30% 费后净收益为正的概率（彻底移除旧 `+10% TP / -5% SL` 措辞）。
 
-### 响应校验与安全护栏
+### 响应校验与门槛（防 `SENT 0.09` 弱选）
 
-1. **严格 Pydantic 校验**：`model` 非空，`answers.best.choice` 必为已提交做多合约或 `"none"`，有限 `confidence ∈ [0, 1]`，每个槽位均须返回 `tp_i.noul ∈ [0, 1]`。
+1. **严格 Pydantic 校验**：`model` 非空，`answers.best.choice` 必为已提交 `symbol:direction` 或 `"none"`，有限 `confidence ∈ [0, 1]`，无未知概率键，每个槽位均须返回 `pnet_k.noul ∈ [0, 1]`。
 2. **明确空仓**：`best.choice == "none"` 直接空仓（`status = "none"`，`picks = []`）。
-3. **概率门槛**：仅 `tp_i >= 0.42` 的多头槽位可入选（按 `best.probabilities` 降序取最多 2 个不同合约）。
-4. **故障默认空仓（Fail-Closed）**：未配置 Key（`NullChooser` → `no_key`）、HTTP 401/422/429/529 或其他 `>= 400`、超时、JSON/Schema 错误一律记为空仓。
+3. **三重门槛**：仅当 `prob > probabilities.get("none", 0.0)` **且** `prob >= 0.20` **且** `pnet >= 0.50` 时方可入选（按 `prob` 降序最多 2 笔、单币不重；方向严格取自槽位）。
+4. **故障默认空仓（Fail-Closed）**：未配置 Key（`NullChooser` → `no_key`）、HTTP 401/422/429/529 或其他 `>= 400`、超时、JSON/Schema 错误一律记为空仓，但 **`rule_top2_picks` 与 `random_picks` 仍照常写入决策行**。
 5. **熔断器**：连续 **3 次**错误熔断 **5 分钟**（`status = "circuit_open"`），冷却后首次成功自动复位。
 
 ## 2. 持仓离场监控（`backend/opportunities/exit_signals.py` + `executor.py`）
@@ -83,19 +46,16 @@ SentinelPerp 采用**进场 / 离场分离**的两段式架构：
 - **双平仓保护**：发送市价平仓前先查 `positions_history`（`_close_from_history(..., present=True)`），若交易所 TP/SL 已在轮询间隙成交，则直接回写平仓结果而不重复发送平仓单，杜绝意外反向开空；失败沿用 15 分钟重试退避（`close_confirmed_at`）。
 - **落盘字段**：`trade_bot_trades.exit_reason = 'signal'`、`exit_signal`、`exit_signal_at`；`_trigger_fields` 不再用算法单覆盖已确认的 `'signal'` 原因。
 
-## 3. 三路因果影子对照与计分板
+## 3. v3 影子回放（X2 / E1a）与多空分列计分板
 
-所有 `jev_decisions` 候选（`Jev ≤ 2`、按 `decision_id` 确定性随机的 `random-2`、规则分层 `rule-top-2`）均从同一 **`entry_bar_time = floor_minute(decided_at) + 1m`** 的 **final** `market_features_1m` 价格起步，扣除 **0.30%** 双边费用，满 48h + 10m 缓冲后计算三种对照（分钟覆盖 `< 95%` 标记 `censored = true` 剔除）：
+所有 `schema_version = 'jev-v3'` 决策行（`Jev`、`rule_top2`、`random2` 三臂）均从同一 **`entry_bar_time = floor_minute(decided_at) + 1m`** 的 **final** `market_features_1m` 价格起步，满 `date_trunc('hour', entry_bar_time, 'UTC') + 49h 15m` 后按 `LIMIT 2`/tick（`force_custom_plan`）写入 `v3_outcomes` JSONB：
 
-1. **`bracket_only`**：纯 `TP10 / SL5 / 48h`（衡量 Jev 选币进场质量 vs `random-2` & `rule-top-2`）。
-2. **`signal_exit`**：`TP10 / SL5 / 48h` 与首个因果离场信号（`event_at > entry_bar_time`，按 **`exit_bar_time = floor_minute(event_at) + 1m`** 的 final 收盘价成交）取最早（衡量离场信号是否优于纯括号）。
-3. **`signal_exit_uncapped`**：`SL5` + 因果离场信号 + `48h`（**不设 `+10%` 止盈上限**，检验放跑逼空利润至见顶离场的效果）。
+- **多单**：复用 `slots.simulate_long_x2`（`−10% SL`、首个因果见顶离场、`48h`、无 TP、0.30% 费、多头资金费、同小时山寨基准超额）。
+- **空单**：复用 `cycle_watch.score_paper_short_e1a`（冻结 `ref_high`、`SL = min(ref_high, entry × 1.20)`、`48h`、无 TP、0.30% 费、做空资金费、同小时山寨做空基准超额）。
+- **`rule_top2` 基线优先级**：(a) 空单 `source='both'`（`T4 双确认`）> (b) Tier 1（`S1` 多 / `T4` 空）> (c) Tier 2（早段 `S4` 多），组内按 `strength` 降序、`symbol` 升序，最多 2 笔、单币不重。
+- **计分板严格隔离**：`scoreboard.v3` 仅统计 `schema_version = 'jev-v3'` 行（绝不混入旧 `jev-v2` 行），按方向（`long` / `short`）与臂（`jev` / `rule_top2` / `random2`，空侧另列 `t4_both`「T4 双确认」）拆分，各臂 `n < 30` 标 `样本不足`。
 
-为保证即时计算的 `hint_avoid` / `past_top` 在影子回放中同样零前视，`pick_slots` 每分钟将当前开放影子与持仓币种的 `hint_avoid`/`past_top` 触发落盘至 `jev_exit_observations`，其余信号直接从持久化事件表（`top_watch_signals`、`top_warning_events`、`cycle_type_events`）按时间戳严格过滤读取。
-
-- **晋升门槛**：影子计分板展示 `n`、`胜率 / 38%`、`随机2`、`规则前2` 及 `信号离场 vs 仅括号`（含 `无上限`），需满足 `n >= 30`、`胜率 > 38%` 且高于 `random-2` 方记为 `gate_passed = true`。
-
-## 4. 独立加密密钥与模拟自动下单隔离
+## 4. 独立加密密钥与模拟盘联调隔离
 
 - **独立密钥槽位**：加密存储于 `AI_SETTINGS_DIR/jev_config.enc`（与 DeepSeek `ai_config.enc` 隔离，清除写 `jev_config.disabled`），接口均带 `Cache-Control: no-store` 且仅返回末 4 位掩码（`••••••••xxxx`）。
-- **模拟盘专用**：`trade_bot_settings.jev_enabled` 默认 **`FALSE`**，界面标注 **`模拟自动下单（未验证）`**，严格仅允许 `env = 'demo'`，最多 **2 仓**、同一 `(symbol, direction)` **24 小时冷却**、不因槽位排名变化而换仓。
+- **模拟盘专用（`env = 'demo'`）**：`trade_bot_settings.jev_enabled` 默认 **`FALSE`**，`order_source` 默认 **`'rule_top2'`**（可选 `'jev'`），界面标注 **`模拟盘联调（策略未验证）`**；最多 **2 仓**、同一 `(symbol, direction)` **24 小时冷却**与日停跨 `rule_top2`/`jev` 合并计算，绝不换仓，绝不触碰实盘。

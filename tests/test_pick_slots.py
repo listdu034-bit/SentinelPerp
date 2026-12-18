@@ -79,7 +79,7 @@ def _jev_ok_body(
     slot_list: list[slots.ActiveSlot],
     best_choice: str,
     probs: dict[str, float],
-    tp_map: dict[int, float],
+    pnet_map: dict[int, float],
     model: str = "jev-2026-12",
 ) -> dict:
     answers: dict = {
@@ -90,7 +90,7 @@ def _jev_ok_body(
         }
     }
     for i in range(1, len(slot_list) + 1):
-        answers[f"tp_{i}"] = {"noul": tp_map.get(i, 0.30)}
+        answers[f"pnet_{i}"] = {"noul": pnet_map.get(i, 0.30)}
     return {"model": model, "answers": answers}
 
 
@@ -719,7 +719,7 @@ def test_slot_to_item_sample_badge_threshold():
     assert ct_ranked[0].snapshot["funding_bps"] == pytest.approx(-18.5)
 
 
-def test_jev_v2_long_request_and_parse_gate():
+def test_jev_v3_request_and_parse_gate():
     s1 = _slot(1, "AAA-USDT-SWAP", "long", tier=1, strength=2.0)
     s2 = _slot(2, "BBB-USDT-SWAP", "long", tier=2, strength=1.2)
     req, h1, lookup = chooser.build_jev_request(
@@ -727,40 +727,49 @@ def test_jev_v2_long_request_and_parse_gate():
     )
     req2, h2, _ = chooser.build_jev_request([s2, s1], open_positions_count=0, now=T0)
     assert h1 == h2
-    assert req["state"]["schema_version"] == "jev-v2-long"
-    assert req["state"]["direction"] == "long"
+    assert req["state"]["schema_version"] == "jev-v3"
+    assert req["state"]["directions"] == ["long", "short"]
     assert set(req["questions"]["best"]["criteria"]) == {
-        "AAA-USDT-SWAP",
-        "BBB-USDT-SWAP",
+        "AAA-USDT-SWAP:long",
+        "BBB-USDT-SWAP:long",
         "none",
     }
     dumped = json.dumps(req).lower()
-    for forbidden in ("balance", "uid", "api_key", "secret", "passphrase", "equity"):
+    for forbidden in (
+        "balance",
+        "uid",
+        "api_key",
+        "secret",
+        "passphrase",
+        "equity",
+        "+10% tp",
+        "-5% sl",
+    ):
         assert forbidden not in dumped
 
     body = _jev_ok_body(
         [s1, s2],
-        "AAA-USDT-SWAP",
-        {"AAA-USDT-SWAP": 0.6, "BBB-USDT-SWAP": 0.3, "none": 0.1},
-        {1: 0.45, 2: 0.41},
+        "AAA-USDT-SWAP:long",
+        {"AAA-USDT-SWAP:long": 0.6, "BBB-USDT-SWAP:long": 0.3, "none": 0.1},
+        {1: 0.55, 2: 0.48},
     )
     model_id, picks = chooser.parse_and_select_jev_picks(body, lookup)
     assert model_id == "jev-2026-12"
     assert len(picks) == 1
     assert picks[0].symbol == "AAA-USDT-SWAP"
     assert picks[0].direction == "long"
-    assert picks[0].tp_prob == 0.45
+    assert picks[0].pnet == 0.55
 
     body_none = _jev_ok_body(
         [s1, s2],
         "none",
-        {"AAA-USDT-SWAP": 0.2, "BBB-USDT-SWAP": 0.1, "none": 0.7},
+        {"AAA-USDT-SWAP:long": 0.2, "BBB-USDT-SWAP:long": 0.1, "none": 0.7},
         {1: 0.60, 2: 0.55},
     )
     _, picks_none = chooser.parse_and_select_jev_picks(body_none, lookup)
     assert picks_none == []
 
-    bad = _jev_ok_body([s1, s2], "FAKE-USDT-SWAP", {"none": 1.0}, {1: 0.5, 2: 0.5})
+    bad = _jev_ok_body([s1, s2], "FAKE-USDT-SWAP:long", {"none": 1.0}, {1: 0.5, 2: 0.5})
     with pytest.raises(ValueError):
         chooser.parse_and_select_jev_picks(bad, lookup)
 
@@ -800,7 +809,10 @@ async def test_null_chooser_and_jev_chooser_errors_timeout_and_breaker():
 
     now_sec[0] = 450.0
     ok_body = _jev_ok_body(
-        [s1], "AAA-USDT-SWAP", {"AAA-USDT-SWAP": 0.7, "none": 0.3}, {1: 0.51}
+        [s1],
+        "AAA-USDT-SWAP:long",
+        {"AAA-USDT-SWAP:long": 0.7, "none": 0.3},
+        {1: 0.51},
     )
 
     def ok_handler(request: httpx.Request) -> httpx.Response:
@@ -1122,7 +1134,7 @@ async def _noop(val):
 
 
 @pytest.mark.asyncio
-async def test_demo_trader_jev_demo_only_long_only_max_two_and_cooldown():
+async def test_demo_trader_jev_demo_only_long_and_short_max_two_and_cooldown():
     trader = executor.DemoTrader(SimpleNamespace())
     called = {"acquire": False}
 
@@ -1147,16 +1159,21 @@ async def test_demo_trader_jev_demo_only_long_only_max_two_and_cooldown():
                     "picks": json.dumps(
                         [
                             {"symbol": "AAA-USDT-SWAP", "direction": "long"},
-                            {"symbol": "SHORT-USDT-SWAP", "direction": "short"},
+                            {
+                                "symbol": "SHORT-USDT-SWAP",
+                                "direction": "short",
+                                "ref_high": 1.1,
+                            },
                             {"symbol": "BBB-USDT-SWAP", "direction": "long"},
-                            {"symbol": "CCC-USDT-SWAP", "direction": "long"},
                         ]
                     ),
+                    "rule_top2_picks": "[]",
+                    "slots_json": "[]",
                 }
             return None
 
         async def fetch(self, sql, *args):
-            if "source = 'jev'" in sql:
+            if "IN ('jev', 'rule_top2')" in sql:
                 return [{"id": 1, "symbol": "OLD-USDT-SWAP", "side": "long"}]
             return []
 
@@ -1177,13 +1194,27 @@ async def test_demo_trader_jev_demo_only_long_only_max_two_and_cooldown():
         async def balance(self):
             return {"total_eq": "10000"}
 
-    async def fake_submit(db, client, settings, trade_id, sym, side, cl_ord_id, now):
+    async def fake_submit(
+        db,
+        client,
+        settings,
+        trade_id,
+        sym,
+        side,
+        cl_ord_id,
+        now,
+        *,
+        sl_only=False,
+        ref_high=None,
+    ):
+        assert sl_only is True
         submitted.append(f"{sym}:{side}")
         return True
 
     trader._submit = fake_submit
     settings = {
         "jev_enabled": True,
+        "order_source": "jev",
         "jev_max_positions": 2,
         "daily_loss_pct": Decimal("0.03"),
         "stopped_day": None,
@@ -1192,13 +1223,12 @@ async def test_demo_trader_jev_demo_only_long_only_max_two_and_cooldown():
     await trader.open_jev_candidates(
         FakeDB(), FakeClient(), settings, 99, [], T0, account_uid="demo-1"
     )
-    # SHORT ignored (long-only), AAA on cooldown, BBB submitted (fills 2/2), CCC full.
-    assert submitted == ["BBB-USDT-SWAP:long"]
+    # AAA on cooldown, SHORT submitted (fills 2/2), BBB skipped as full.
+    assert submitted == ["SHORT-USDT-SWAP:short"]
     reasons = {row[1]: row[5] for row in inserted}
-    assert "SHORT-USDT-SWAP" not in reasons
     assert reasons["AAA-USDT-SWAP"] == "cooldown_24h"
-    assert reasons["BBB-USDT-SWAP"] is None
-    assert reasons["CCC-USDT-SWAP"] == "full"
+    assert reasons["SHORT-USDT-SWAP"] is None
+    assert reasons["BBB-USDT-SWAP"] == "full"
 
 
 def test_jev_key_store_isolation_and_routes_masking_no_store(tmp_path: Path):
