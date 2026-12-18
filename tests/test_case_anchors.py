@@ -154,6 +154,9 @@ def test_case_anchors_migration_mirror_and_rollback():
     assert "CREATE TABLE IF NOT EXISTS case_signals" in mig
     assert "idx_case_anchors_long_uniq" in mig
     assert "idx_case_anchors_short_uniq" in mig
+    assert "idx_case_anchors_cycle_id" in mig
+    assert "idx_case_signals_cycle_id" in mig
+    assert "REFERENCES" not in mig
     assert "UNIQUE (query_kind, ref)" in mig
     assert "'hourly_backfill', '1m_live'" in mig
     assert "'anchor', 't4_candidate', 'long_candidate'" in mig
@@ -319,10 +322,8 @@ def test_hourly_backfill_labels_long_x2_and_short_e1a():
 
     # Coverage < 95% -> censored.
     sparse = [b for b in bars if b["hour"] < anchor_h + 40 * HOUR]
-    assert (
-        ca.label_short_hourly_e1a(sparse, anchor_hour=anchor_h, ref_high=1.2)["reason"]
-        == "censored"
-    )
+    censored_res = ca.label_short_hourly_e1a(sparse, anchor_hour=anchor_h, ref_high=1.2)
+    assert censored_res["reason"] == "censored"
 
 
 def test_score_query_maturity_exclusions_pool_percentiles_and_fire_rule():
@@ -1018,6 +1019,8 @@ async def test_case_anchors_migration_roundtrip_pg():
         exists = await conn.fetchval("SELECT to_regclass($1)", f"{schema}.case_anchors")
         assert exists is None
     finally:
+        if conn.is_in_transaction():
+            await conn.execute("ROLLBACK")
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await conn.close()
 

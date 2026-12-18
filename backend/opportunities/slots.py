@@ -938,9 +938,8 @@ def build_candidates(
             cscore = long_case_scores.get(f"{cid}:{primary_rule}")
             if cscore is None:
                 continue
-            cand.snapshot["case_hint"] = (
-                "support" if cscore.get("fire") else "unsupport"
-            )
+            hint: CaseHint = "support" if cscore.get("fire") else "unsupport"
+            cand.snapshot["case_hint"] = hint
             cand.snapshot["case_score"] = {
                 "fire": bool(cscore.get("fire")),
                 "win_share": finite(cscore.get("win_share")),
@@ -1571,13 +1570,13 @@ def slot_to_item(
         if slot.source != SLOT_SOURCE_DEFAULT
         else normalize_slot_source(slot.snapshot.get("source"))
     )
-    case_disagree = (
-        bool(slot.snapshot.get("case_disagree")) if slot.direction == "short" else False
-    )
+    case_disagree = False
+    if slot.direction == "short":
+        case_disagree = bool(slot.snapshot.get("case_disagree"))
     raw_hint = slot.snapshot.get("case_hint") if slot.direction == "long" else None
-    case_hint: CaseHint | None = (
-        raw_hint if raw_hint in ("support", "unsupport") else None
-    )
+    case_hint: CaseHint | None = None
+    if raw_hint in ("support", "unsupport"):
+        case_hint = raw_hint
     return SlotItem(
         slot_index=slot.slot_index,
         symbol=slot.symbol,

@@ -48,6 +48,7 @@ DEFAULT_START = "2026-11-05T00:00:00+00:00"
 DEFAULT_BATCH_SIZE = 25
 DEFAULT_SLEEP_SECONDS = 0.05
 ALT_CACHE_MAX_HOURS = 128
+AltHourlyCache = OrderedDict[datetime, dict[str, list[dict[str, Any]]]]
 
 CYCLES_BATCH_SQL = """
 SELECT id, symbol, direction, status, start_at, start_price, trigger_at,
@@ -98,7 +99,7 @@ def _parse_iso_utc(raw: str) -> datetime:
 async def _load_alt_hour(
     db: Any,
     entry_hour: datetime,
-    cache: OrderedDict[datetime, dict[str, list[dict[str, Any]]]],
+    cache: AltHourlyCache,
     excluded: list[str],
 ) -> dict[str, list[dict[str, Any]]]:
     cached = cache.get(entry_hour)
@@ -145,9 +146,7 @@ async def backfill_case_anchors(
             "signals_fired": {"long": 0, "short": 0},
         }
 
-    alt_hourly_cache: OrderedDict[datetime, dict[str, list[dict[str, Any]]]] = (
-        OrderedDict()
-    )
+    alt_hourly_cache: AltHourlyCache = OrderedDict()
     alt_long_cache: dict[datetime, float | None] = {}
     alt_short_cache: dict[datetime, float | None] = {}
 
@@ -232,9 +231,10 @@ async def backfill_case_anchors(
                             by_sym = await _load_alt_hour(
                                 db, entry_hour, alt_hourly_cache, excluded
                             )
-                            alt_short_cache[entry_hour] = (
-                                compute_paper_short_alt_baseline(by_sym, entry_hour)
+                            short_alt = compute_paper_short_alt_baseline(
+                                by_sym, entry_hour
                             )
+                            alt_short_cache[entry_hour] = short_alt
                         alt_val = alt_short_cache[entry_hour]
 
                     entry_price = finite(sim.get("entry_price"))

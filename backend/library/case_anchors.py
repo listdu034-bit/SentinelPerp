@@ -532,11 +532,7 @@ def label_long_hourly_x2(
     by_hour = {b["hour"]: b for b in ordered}
     entry_bar = by_hour.get(entry_hour)
     if entry_bar is None or not positive(entry_bar.get("open")):
-        return {
-            "entry_price": None,
-            "net": None,
-            "reason": "censored",
-        }
+        return {"entry_price": None, "net": None, "reason": "censored"}
     window = [b for b in ordered if entry_hour <= b["hour"] <= end_hour]
     if len(window) / 48.0 < MIN_COVERAGE_RATIO or end_hour not in by_hour:
         return {"entry_price": None, "net": None, "reason": "censored"}
@@ -724,11 +720,8 @@ def score_query(
     for a in matured:
         if cycle_id is not None and a["cycle_id"] == cycle_id:
             continue
-        if (
-            a["symbol"] == symbol
-            and abs((query_hour - a["anchor_hour"]).total_seconds())
-            < SAME_SYMBOL_EXCLUSION.total_seconds()
-        ):
+        gap_sec = abs((query_hour - a["anchor_hour"]).total_seconds())
+        if a["symbol"] == symbol and gap_sec < SAME_SYMBOL_EXCLUSION.total_seconds():
             continue
         af = a["features"]
         diffs: list[float] = []
