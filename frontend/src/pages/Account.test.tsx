@@ -7,12 +7,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHttp } from '../auth';
 import { EXCHANGES_ENDPOINT, exchangeAccountQuery, exchangePath, type ExchangeAccount } from '../signal/exchanges';
 import { manualPath } from '../signal/manualTrading';
-import { botPath, type BotTrade } from '../signal/trading';
+import { botPath } from '../signal/trading';
 import { exchangeList, savedKey } from '../../tests/exchanges';
 import Account from './Account';
 
 const endpoint = `${exchangePath('okx')}/account`;
-const emptyOutcome = { n: 0, tp: 0, sl: 0, time: 0, avg_ret: null };
 const empty: ExchangeAccount = {
   env: 'demo', fetched_at: '2026-12-10T08:00:00Z',
   config: { uid_tail: '1234', acct_lv: '2', pos_mode: 'long_short_mode' },
@@ -40,10 +39,6 @@ let client: QueryClient;
 beforeEach(() => {
   mock = new MockAdapter(authHttp);
   mock.onGet(EXCHANGES_ENDPOINT).reply(200, exchangeList(savedKey));
-  mock.onGet(`${botPath}/trades`).reply(200, {
-    paused: true, trades: [], summary: { n: 0, win_rate: null, avg_return: null, total_pnl: 0, tp: 0, sl: 0, time: 0,
-      real: emptyOutcome, signals: emptyOutcome },
-  });
   mock.onGet(`${botPath}/jev`).reply(200, {
     enabled: false,
     order_source: 'rule_top2',
@@ -115,17 +110,7 @@ it('renders the demo balance and all three read-only tables', async () => {
   expect(positions.getByText('+2.00%').className).toBe('sg-up');
   expect(within(screen.getByRole('table', { name: '挂单' })).getByText('待成交')).toBeTruthy();
   expect(within(screen.getByRole('table', { name: '近 7 天成交' })).getByText('-0.25 USDT')).toBeTruthy();
-  expect(screen.getByRole('region', { name: '自动交易记录' })).toBeTruthy();
-});
-
-it('shows the paused bot switch alongside demo trade history', async () => {
-  mock.onGet(endpoint).reply(200, account);
-  show();
-  expect(await screen.findByText('已暂停：等待新的信号来源')).toBeTruthy();
-  const toggle = await screen.findByRole('switch', { name: '自动交易' }) as HTMLButtonElement;
-  expect(toggle.disabled).toBe(true);
-  expect(toggle.getAttribute('aria-checked')).toBe('false');
-  expect(screen.getByRole('region', { name: '自动交易记录' })).toBeTruthy();
+  expect(screen.queryByRole('region', { name: '自动交易记录' })).toBeNull();
 });
 
 it('renders demo bot card with order_source selector, banner, and X2/E1a exits note', async () => {
@@ -159,44 +144,6 @@ it('shows independent empty states for a configured account', async () => {
   expect(await screen.findByText('暂无持仓')).toBeTruthy();
   expect(screen.getByText('暂无挂单')).toBeTruthy();
   expect(screen.getByText('近 7 天暂无成交')).toBeTruthy();
-});
-
-it.each([1440, 390])('shows the demo and real results at %dpx', async width => {
-  const closed: BotTrade = {
-    id: 1, signal_hour: empty.fetched_at, symbol: 'BTC-USDT-SWAP', side: 'long',
-    condition_name: '持仓增量', entry_px: 100, tp_px: 110, sl_px: 95, exit_px: 95,
-    exit_reason: 'tp', pnl_usdt: -50, return_pct: -0.05, ev: 0.02, tp_rate: 0.4,
-    trigger_kind: 'tp', trigger_px: 110, funding_usdt: -2.917,
-    real_kind: 'sl', real_px: 95, real_at: empty.fetched_at, real_ret: -0.051,
-    sig_trade_kind: null, sig_trade_ret: null,
-    status: 'closed', skip_reason: null, error: null,
-  };
-  mock.onGet(endpoint).reply(200, empty);
-  mock.onGet(`${botPath}/trades`).reply(200, {
-    trades: [closed, { ...closed, id: 2, status: 'skipped', skip_reason: 'full',
-      sig_trade_kind: 'time', sig_trade_ret: 0.012 }],
-    summary: { n: 1, win_rate: 0, avg_return: -0.05, total_pnl: -50, tp: 1, sl: 0, time: 0,
-      real: { ...emptyOutcome, n: 1, sl: 1, avg_ret: -0.051 },
-      signals: { ...emptyOutcome, n: 1, time: 1, avg_ret: 0.012 } },
-  });
-  show(width);
-  expect(await screen.findByText('已平仓')).toBeTruthy();
-  const history = within(screen.getByRole('region', { name: '自动交易记录' }));
-  expect(history.getAllByText('−50.00')).toHaveLength(2);
-  expect(history.getByText('每笔期望', { exact: false })).toBeTruthy();
-  const anomaly = history.getByText('模拟盘价格异常');
-  expect(anomaly.parentElement?.textContent).toContain('止盈');
-  expect(anomaly.title).toBe('触发价 110，成交价 95；真实行情未到达该价格');
-  expect(history.getByText('止损 −5.1%').title).toContain('不含资金费');
-  expect(history.getByTitle(/资金费 −2.9170 USDT/)).toBeTruthy();
-  for (const label of ['模拟盘', '真实行情', '全部信号·真实行情']) {
-    expect(history.getAllByText(label).some(element => element.tagName === 'DT')).toBe(true);
-  }
-  if (width === 1440) expect(history.getByRole('columnheader', { name: '真实行情' })).toBeTruthy();
-  const details = screen.getByText('未下单的信号 (1)').closest('details');
-  expect(details?.open).toBe(false);
-  expect(screen.getByText('仓位已满')).toBeTruthy();
-  expect(screen.getByText('到期 +1.2%')).toBeTruthy();
 });
 
 it('links to settings without requesting an account when no exchanges are connected', async () => {

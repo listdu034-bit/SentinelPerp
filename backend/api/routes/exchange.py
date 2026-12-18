@@ -430,19 +430,6 @@ async def stop_bot(adapter: BotConnection, db: DB):
     return {"enabled": False, "stopped_reason": "manual"}
 
 
-@router.get("/{exchange}/bot/trades")
-async def bot_trades(
-    adapter: BotConnection,
-    db: DB,
-    request: Request,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
-):
-    return {
-        **await read_bot_trades(db, limit),
-        "paused": not request.app.state.settings.legacy_library_enabled,
-    }
-
-
 JEV_CLOSED_TRADES_SQL = f"""
 SELECT id, symbol, side, status, size, ct_val, ref_px, entry_px, tp_px, sl_px,
        opened_at, exit_px, closed_at, exit_reason, exit_signal, exit_signal_at,
@@ -705,70 +692,6 @@ async def stop_jev_bot(adapter: BotConnection, db: DB, response: Response):
                    stopped_reason = 'manual', updated_at = now()"""
         )
     return {"enabled": False, "stopped_reason": "manual"}
-
-
-BOT_SIGNAL_JOIN = """LEFT JOIN consensus_signals s
-    ON s.condition_id = t.condition_id AND s.symbol = t.symbol
-    AND s.hour = t.signal_hour"""
-
-
-async def read_bot_trades(db, limit, *, newest=False):
-    order = (
-        "coalesce(t.closed_at, t.opened_at, t.created_at)"
-        if newest
-        else "t.signal_hour"
-    )
-    rows = await db.fetch(
-        f"""SELECT t.id, t.signal_hour, t.symbol, t.condition_id, t.side, t.status,
-                  t.skip_reason,
-                  t.size, t.ct_val, t.ref_px, t.entry_px, t.tp_px, t.sl_px, t.opened_at,
-                  t.exit_px, t.closed_at, t.exit_reason, t.pnl_usdt, t.fee_usdt,
-                  t.trigger_kind, t.trigger_px, t.funding_usdt,
-                  t.real_kind, t.real_px, t.real_at, t.real_ret,
-                  s.trade_kind AS sig_trade_kind, s.trade_ret AS sig_trade_ret,
-                  t.error, t.created_at, t.updated_at, t.cl_ord_id,
-                  c.name AS condition_name, (c.stats->>'ev')::float8 AS ev,
-                  (c.stats->>'tp_rate')::float8 AS tp_rate,
-                  t.pnl_usdt / nullif(t.size * t.ct_val * t.ref_px, 0) AS return_pct
-           FROM trade_bot_trades t
-           LEFT JOIN consensus_conditions c ON c.id = t.condition_id
-           {BOT_SIGNAL_JOIN}
-           WHERE t.exchange = 'okx' AND t.env = 'demo'
-           ORDER BY {order} DESC, t.id DESC LIMIT $1""",
-        limit,
-    )
-    summary = await db.fetchrow(
-        f"""SELECT count(*) AS n, avg((pnl_usdt > 0)::int) AS win_rate,
-                   avg(pnl_usdt / nullif(size * ct_val * ref_px, 0)) AS avg_return,
-                   coalesce(sum(pnl_usdt), 0) AS total_pnl,
-                   count(*) FILTER (WHERE exit_reason = 'tp') AS tp,
-                   count(*) FILTER (WHERE exit_reason = 'sl') AS sl,
-                   count(*) FILTER (WHERE exit_reason = 'time') AS time
-            FROM trade_bot_trades WHERE {SLOT} AND status = 'closed'"""
-    )
-    comparisons = await db.fetch(
-        f"""SELECT comparison, count(kind) AS n,
-                  avg(ret) FILTER (WHERE kind IS NOT NULL) AS avg_ret,
-                  count(*) FILTER (WHERE kind = 'tp') AS tp,
-                  count(*) FILTER (WHERE kind = 'sl') AS sl,
-                  count(*) FILTER (WHERE kind = 'time') AS time
-           FROM (VALUES ('real'), ('signals')) AS groups(comparison)
-           LEFT JOIN (
-               SELECT result.*
-               FROM trade_bot_trades t
-               {BOT_SIGNAL_JOIN}
-               CROSS JOIN LATERAL (VALUES ('real', t.real_kind, t.real_ret),
-                                          ('signals', s.trade_kind, s.trade_ret))
-                   AS result(source, kind, ret)
-               WHERE t.exchange = 'okx' AND t.env = 'demo'
-           ) AS outcomes ON source = comparison
-           GROUP BY comparison"""
-    )
-    totals = dict(summary)
-    for row in comparisons:
-        block = dict(row)
-        totals[block.pop("comparison")] = block
-    return {"trades": [dict(row) for row in rows], "summary": totals}
 
 
 async def _manual_service(
