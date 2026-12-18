@@ -6,6 +6,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import ManualTrading, { type ManualDraft } from '../components/ManualTrading';
+import DemoBotCard from '../components/DemoBotCard';
 import AccountRows, { type Column } from '../components/AccountRows';
 import { selectSignalOrderEnv } from '../signal/manualTrading';
 import { useContainerWidth } from '../signal/layout';
@@ -337,6 +338,7 @@ export default function Account() {
         {open => account && <AccountHoldings account={account} cards={cards} open={open} />}
       </ManualTrading>
       : account && <AccountHoldings account={account} cards={cards} />}
+    {selectedId === 'okx' && selectedEnv === 'demo' && <DemoBotCard />}
     {selectedId === 'okx' && selectedEnv === 'demo' && <DemoTradeHistory cards={cards} />}
   </div>;
 }

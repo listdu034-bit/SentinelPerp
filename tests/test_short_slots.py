@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -481,7 +480,7 @@ async def test_fill_slot_x2_splits_long_x2_and_short_e1a_and_journals_never_mix(
     assert summary.short_e1a.badge == slots.X2_SAMPLE_BADGE
 
 
-def test_jev_ignores_short_slots_in_prompt_and_baselines():
+def test_jev_v3_includes_both_long_and_short_slots_with_fixed_directions():
     long_slot = slots.ActiveSlot(
         event_id=1,
         slot_index=1,
@@ -495,11 +494,11 @@ def test_jev_ignores_short_slots_in_prompt_and_baselines():
         strength=1.5,
         price_at_enter=1.0,
         current_price=1.02,
-        snapshot={},
+        snapshot={"rise_pct": 22.5},
     )
     short_slot = slots.ActiveSlot(
         event_id=2,
-        slot_index=1,
+        slot_index=2,
         symbol="SHORT1-USDT-SWAP",
         direction="short",
         entered_at=T0,
@@ -512,17 +511,28 @@ def test_jev_ignores_short_slots_in_prompt_and_baselines():
         current_price=0.88,
         snapshot={"ref_high": 0.96, "stop": 0.96},
     )
-    # Request payload, rule_top2, and random2 all ignore short_slot
     req, _input_hash, lookup = chooser.build_jev_request(
         [long_slot, short_slot], open_positions_count=0, now=T0
     )
-    assert [s["symbol"] for s in req["state"]["slots"]] == ["LONG1-USDT-SWAP"]
-    assert list(lookup) == [chooser.slot_choice_key("LONG1-USDT-SWAP")]
+    assert [(s["symbol"], s["direction"]) for s in req["state"]["slots"]] == [
+        ("LONG1-USDT-SWAP", "long"),
+        ("SHORT1-USDT-SWAP", "short"),
+    ]
+    assert list(lookup) == [
+        chooser.slot_choice_key("LONG1-USDT-SWAP", "long"),
+        chooser.slot_choice_key("SHORT1-USDT-SWAP", "short"),
+    ]
     rule2 = chooser.rule_top2_baseline([long_slot, short_slot])
-    assert [p.symbol for p in rule2] == ["LONG1-USDT-SWAP"]
+    assert [(p.symbol, p.direction) for p in rule2] == [
+        ("LONG1-USDT-SWAP", "long"),
+        ("SHORT1-USDT-SWAP", "short"),
+    ]
     rand2 = chooser.deterministic_random_top2([long_slot, short_slot], 42)
-    assert [p.symbol for p in rand2] == ["LONG1-USDT-SWAP"]
-    # With ONLY short slots, Jev chooser never triggers
+    assert {(p.symbol, p.direction) for p in rand2} == {
+        ("LONG1-USDT-SWAP", "long"),
+        ("SHORT1-USDT-SWAP", "short"),
+    }
+    # Short-only slot pool triggers Jev v3 chooser on slot_change
     assert (
         chooser.should_run_chooser(
             slots=[short_slot],
@@ -531,7 +541,7 @@ def test_jev_ignores_short_slots_in_prompt_and_baselines():
             open_positions_count=0,
             now=T0,
         )
-        is None
+        == "slot_change"
     )
 
 
@@ -1113,20 +1123,29 @@ async def test_source_tag_redis_v4_and_journal_by_source_never_mixes_directions(
     assert summary.by_source.short_e1a["feature"].n == 0
 
 
-async def test_runtime_jev_filters_long_only_and_ignores_short_only_change(monkeypatch):
-    seen_choose_syms: list[list[str]] = []
+async def test_runtime_jev_v3_passes_full_unified_pool_and_triggers_on_any_change(
+    monkeypatch,
+):
+    seen_choose_syms: list[list[tuple[str, str]]] = []
 
     class FakeChooser:
         async def choose(self, slot_list, *, open_positions_count, now):
-            seen_choose_syms.append([s.symbol for s in slot_list])
-            return chooser.ChooserResult(status="ok", picks=[])
+            seen_choose_syms.append([(s.symbol, s.direction) for s in slot_list])
+            return chooser.ChooserResult(
+                chooser_kind="jev",
+                status="none",
+                model_id="jev-latest",
+                picks=[],
+                request_json={},
+                input_hash="h",
+            )
 
     class FakeDB:
         async def fetch(self, sql, *args):
             return []
 
         async def fetchrow(self, sql, *args):
-            # Recent decision (< 15m ago) so only long_membership_changed triggers Jev.
+            # Recent decision (< 15m ago) so only membership_changed triggers Jev.
             return {"decided_at": datetime.now(UTC) - timedelta(minutes=2)}
 
     class FakePool:
@@ -1178,7 +1197,12 @@ async def test_runtime_jev_filters_long_only_and_ignores_short_only_change(monke
     runtime.settings = SimpleNamespace(jev_config=lambda: None)
     runtime._pick_slots_state = {}
     runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.demo_trader = SimpleNamespace(tick_jev=lambda *a, **kw: asyncio.sleep(0))
+    tick_jev_calls: list[dict] = []
+
+    async def fake_tick_jev(pool, *, decision_id=None, env="demo"):
+        tick_jev_calls.append({"decision_id": decision_id, "env": env})
+
+    runtime.demo_trader = SimpleNamespace(tick_jev=fake_tick_jev)
 
     async def fake_job(name, fn, *, with_connection=False):
         await fn(FakeDB())
@@ -1189,10 +1213,15 @@ async def test_runtime_jev_filters_long_only_and_ignores_short_only_change(monke
     runtime._job = fake_job
     monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
     monkeypatch.setattr(rt, "make_chooser", lambda cfg, breaker=None: FakeChooser())
-    monkeypatch.setattr(rt, "record_jev_decision", lambda db, **kw: _noop((1, [], [])))
+    short_pick = chooser.ChosenPick(
+        symbol="SHORT1-USDT-SWAP", direction="short", key="SHORT1-USDT-SWAP:short"
+    )
+    monkeypatch.setattr(
+        rt, "record_jev_decision", lambda db, **kw: _noop((42, [], [short_pick]))
+    )
 
-    # Short-only membership change must NOT trigger Jev
-    async def fake_short_only(db, now, *, state=None):
+    # Short-side membership change triggers Jev v3 with full unified pool AND ticks demo
+    async def fake_short_change(db, now, *, state=None):
         return {
             "slots": [long_slot, short_slot],
             "updated_at": now,
@@ -1202,21 +1231,9 @@ async def test_runtime_jev_filters_long_only_and_ignores_short_only_change(monke
             "long_membership_changed": False,
         }
 
-    monkeypatch.setattr(rt, "run_slots_db_tick", fake_short_only)
+    monkeypatch.setattr(rt, "run_slots_db_tick", fake_short_change)
     await runtime.pick_slots_tick()
-    assert seen_choose_syms == []
-
-    # Long membership change triggers Jev with ONLY long_slot
-    async def fake_long_changed(db, now, *, state=None):
-        return {
-            "slots": [long_slot, short_slot],
-            "updated_at": now,
-            "sample_n": 10,
-            "short_sample_n": 2,
-            "membership_changed": True,
-            "long_membership_changed": True,
-        }
-
-    monkeypatch.setattr(rt, "run_slots_db_tick", fake_long_changed)
-    await runtime.pick_slots_tick()
-    assert seen_choose_syms == [["LONG1-USDT-SWAP"]]
+    assert seen_choose_syms == [
+        [("LONG1-USDT-SWAP", "long"), ("SHORT1-USDT-SWAP", "short")]
+    ]
+    assert tick_jev_calls == [{"decision_id": 42, "env": "demo"}]

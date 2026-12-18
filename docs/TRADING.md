@@ -24,6 +24,16 @@ Click **全部停止** to disable new orders. Orders already placed retain their
 
 Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server's outbound IP. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. Viewing balances, positions, open orders, recent fills, and tracked contract availability works with a read-only key. Individual contracts may still have restrictions at order time. Live and demo credentials are stored separately. The automatic trading bot and its history are available only in **模拟盘**.
 
+## OKX demo auto-bot (unified slots — `rule_top2` / `jev`, SL-only X2 & E1a)
+
+Apply `scripts/migrate_jev_v3.sql` (in addition to `migrate_pick_slots.sql`) before using the unified demo auto-bot. The bot remains **OKX demo only (`env = 'demo'`)** and starts disabled (`jev_enabled = FALSE`), labeled **模拟盘联调（策略未验证）** on the **账户** (demo) and **设置** pages.
+
+- **Order source (`order_source`)**: defaults to **`rule_top2`** (`规则前 2（默认）`, reading `rule_top2_picks` recorded on every decision even without a Jev key), with optional **`jev`** (`Jev`, reading `jev-v3` `picks`). Max 2 positions, 24h per-`(symbol, side)` cooldown, and daily loss stop count both auto sources together.
+- **SL-only brackets (no exchange TP)**: both long and short entries are allowed on demo and always attach an exchange stop-loss (`tp_px = NULL`, no `tpTriggerPx`; trigger backfill queries `ordType = "conditional"` while legacy OCO trades still query `"oco"`). Orders are skipped if a valid SL cannot be computed.
+  - **Long (X2)**: `SL = entry × 0.90` rounded toward entry (`ROUND_CEILING` to tick, so loss ≤ 10%) + live top-signal market close + 48h.
+  - **Short (E1a)**: requires `last_price < ref_high` (frozen slot reference high; otherwise skipped with `above_ref_high`), `SL = min(ref_high, price × 1.20)` rounded down to tick (`> price`) + 48h (no top-signal exit).
+- Live automatic trading is not enabled in this branch (`env = 'live'` remains manual confirmed orders only).
+
 ## Manual orders
 
 Apply `scripts/migrate_manual_trade.sql` to an existing database before using manual trading. New installations receive the tables from `scripts/init_db.sql`. The rollback drops manual settings and the order audit log.

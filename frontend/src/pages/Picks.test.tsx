@@ -437,6 +437,21 @@ beforeEach(() => {
         rule_top2_n: 0,
         rule_top2_hit_rate: null,
         rule_top2_avg_ret_24h: null,
+        v3: {
+          schema_version: 'jev-v3',
+          min_n: 30,
+          long: {
+            jev: { n: 5, wins: 3, win_rate: 0.6, mean_net: 0.032, mean_alt_net: 0.005, mean_excess: 0.027, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            rule_top2: { n: 8, wins: 5, win_rate: 0.625, mean_net: 0.028, mean_alt_net: 0.006, mean_excess: 0.022, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            random2: { n: 8, wins: 4, win_rate: 0.5, mean_net: 0.004, mean_alt_net: 0.006, mean_excess: -0.002, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+          },
+          short: {
+            jev: { n: 3, wins: 2, win_rate: 2 / 3, mean_net: 0.025, mean_alt_net: -0.005, mean_excess: 0.03, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            rule_top2: { n: 4, wins: 3, win_rate: 0.75, mean_net: 0.041, mean_alt_net: -0.004, mean_excess: 0.045, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            random2: { n: 4, wins: 2, win_rate: 0.5, mean_net: 0.002, mean_alt_net: -0.004, mean_excess: 0.006, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            t4_both: { n: 2, wins: 2, win_rate: 1.0, mean_net: 0.065, mean_alt_net: -0.003, mean_excess: 0.068, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+          },
+        },
       },
     },
   });
@@ -700,4 +715,18 @@ it('renders unified 8-cell live slot board with long/short styling and source ch
   expect(shortLink.className).toContain('is-short');
   const longLink = within(board).getByRole('link', { name: /SLOTL/ });
   expect(longLink.className).toContain('is-long');
+
+  const jevCard = screen.getByRole('region', { name: 'Jev 影子计分板' });
+  expect(within(jevCard).getByText('◆ Jev v3 影子计分板 · 多空分列')).toBeTruthy();
+  const longCard = within(jevCard).getByRole('article', { name: 'Jev v3 多头计分板' });
+  expect(within(longCard).getByText('Jev')).toBeTruthy();
+  expect(within(longCard).getByText('规则前 2')).toBeTruthy();
+  expect(within(longCard).getByText('随机 2')).toBeTruthy();
+  expect(within(longCard).getAllByText('样本不足')).toHaveLength(3);
+  const shortCard = within(jevCard).getByRole('article', { name: 'Jev v3 空头计分板' });
+  expect(within(shortCard).getByText('Jev')).toBeTruthy();
+  expect(within(shortCard).getByText('规则前 2')).toBeTruthy();
+  expect(within(shortCard).getByText('随机 2')).toBeTruthy();
+  expect(within(shortCard).getByText('T4 双确认')).toBeTruthy();
+  expect(within(shortCard).getAllByText('样本不足')).toHaveLength(4);
 });

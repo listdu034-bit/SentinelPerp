@@ -59,3 +59,116 @@
 .account-contracts { margin:0 0 14px; font-size:12px; }
 .account-contracts summary { cursor:pointer; }
 .account-contracts ul { display:flex; flex-wrap:wrap; gap:4px 12px; margin:6px 0; padding:0; list-style:none; overflow-wrap:anywhere; }
+
+/* Demo auto bot card (does not use .account-card or .account-table) */
+.demo-bot-card {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  border-color: rgba(56, 226, 255, .28);
+}
+.demo-bot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.demo-bot-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.demo-bot-title-row h2 {
+  margin: 0;
+  font-size: 14px;
+}
+.demo-bot-banner {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px dashed rgba(255, 176, 32, .5);
+  background: rgba(255, 176, 32, .1);
+  color: var(--dn-amber, var(--sg-warn));
+  font: 600 11px/1.3 var(--sg-mono);
+  white-space: nowrap;
+}
+.demo-bot-exits {
+  margin: 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--dn-cyan, #38e2ff);
+  border-radius: 3px;
+  background: rgba(56, 226, 255, .05);
+  color: var(--sg-text-2);
+  font: 400 11.5px/1.45 var(--sg-mono);
+  overflow-wrap: anywhere;
+}
+.demo-bot-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.demo-bot-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.demo-bot-label {
+  font-size: 12px;
+  color: var(--sg-text-3);
+}
+.demo-bot-source-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.demo-bot-source-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--sg-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sg-text-2);
+  font: 600 11.5px/1.2 var(--sg-mono);
+  cursor: pointer;
+}
+.demo-bot-source-btn.is-active {
+  border-color: var(--dn-cyan, #38e2ff);
+  color: var(--dn-cyan, #38e2ff);
+  background: rgba(56, 226, 255, .1);
+}
+.demo-bot-switch.is-on {
+  border-color: var(--dn-green, var(--sg-up));
+  color: var(--dn-green, var(--sg-up));
+}
+.demo-bot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font: 400 11.5px/1.4 var(--sg-mono);
+  color: var(--sg-text-3);
+}
+.demo-bot-muted {
+  margin: 0;
+  color: var(--sg-text-3);
+  font-size: 12px;
+}
+.demo-bot-warn {
+  margin: 0;
+  color: var(--dn-amber, var(--sg-warn));
+  font-size: 11.5px;
+}
+.demo-bot-ok {
+  margin: 0;
+  color: var(--dn-green, var(--sg-up));
+  font-size: 11.5px;
+}
