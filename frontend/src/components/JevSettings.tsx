@@ -186,7 +186,7 @@ export default function JevSettings() {
                   children: sb?.v3
                     ? `多 Jev n=${sb.v3.long.jev.n} / 规则前2 n=${sb.v3.long.rule_top2.n} · 空 Jev n=${sb.v3.short.jev.n} / 规则前2 n=${sb.v3.short.rule_top2.n}`
                     : sb
-                      ? `n=${sb.n} · 胜率 ${hitText}（门槛 >38% / n≥30）· 随机2 ${randHitText} · 规则前2 ${ruleHitText} · 信号离场 ${signedPercent(sb.signal_exit_avg_ret ?? null)} vs 仅括号 ${signedPercent(sb.bracket_avg_ret ?? null)}`
+                      ? `旧版 v2（未去重）· n=${sb.n} · 胜率 ${hitText}（门槛 >38% / n≥30）· 随机2 ${randHitText} · 规则前2 ${ruleHitText} · 信号离场 ${signedPercent(sb.signal_exit_avg_ret ?? null)} vs 仅括号 ${signedPercent(sb.bracket_avg_ret ?? null)}`
                       : '—',
                 },
               ]}

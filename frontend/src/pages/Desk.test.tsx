@@ -600,7 +600,7 @@ it('renders 下单 panel with exit-signal status, dual PnL, signal-exit vs brack
   const ordersPanel = screen.getByRole('region', { name: '下单' });
   expect(within(ordersPanel).getByText('◆ 下单 · Jev 2 仓')).toBeTruthy();
   expect(within(ordersPanel).getByText('模拟自动下单（未验证）')).toBeTruthy();
-  await within(ordersPanel).findByText('影子 n=12');
+  await within(ordersPanel).findByText('旧版 v2（未去重）· n=12');
   expect(within(ordersPanel).getByText('胜率 41.7% / 38%')).toBeTruthy();
   expect(within(ordersPanel).getByText(/信号离场 \+2\.9% vs 仅括号 \+1\.8%/)).toBeTruthy();
   expect(within(ordersPanel).getByText('警告：T3 高位平台')).toBeTruthy();

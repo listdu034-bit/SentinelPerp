@@ -172,6 +172,8 @@ export interface JevChosenPick {
 
 export interface JevV3ArmStats {
   n: number;
+  raw_n?: number;
+  days?: number;
   wins: number;
   win_rate: number | null;
   mean_net: number | null;

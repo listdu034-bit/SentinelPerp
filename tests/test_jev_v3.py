@@ -388,8 +388,12 @@ async def test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2():
     assert len(v3_updates) == 1
     saved = json.loads(v3_updates[0][1])
     assert saved["jev"][0]["exit_reason"] == "sl"
+    assert saved["jev"][0]["entry_bar_time"] == ebt.isoformat()
+    assert saved["jev"][0]["exit_at"] == (ebt + timedelta(minutes=31)).isoformat()
     assert saved["jev"][0]["gross"] == pytest.approx(-0.10)
     assert saved["rule_top2"][0]["direction"] == "short"
+    assert saved["rule_top2"][0]["entry_bar_time"] == ebt.isoformat()
+    assert saved["rule_top2"][0]["exit_at"] == (ebt + timedelta(minutes=21)).isoformat()
     assert saved["rule_top2"][0]["exit_reason"] == "stop"
     assert saved["rule_top2"][0]["gross"] == pytest.approx(-0.12)
     assert saved["rule_top2"][0]["net"] == pytest.approx(-0.123)
@@ -398,17 +402,31 @@ async def test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2():
     board = chooser.summarize_v3_scoreboard_rows(
         [
             {"schema_version": "jev-v2-long", "v3_outcomes": saved},
-            {"schema_version": "jev-v3", "v3_outcomes": saved},
+            {
+                "id": 1,
+                "decided_at": ebt - timedelta(minutes=1),
+                "entry_bar_time": ebt,
+                "schema_version": "jev-v3",
+                "v3_outcomes": saved,
+            },
         ]
     )
     assert board.long.jev.n == 1
+    assert board.long.jev.raw_n == 1
+    assert board.long.jev.days == 1
     assert board.long.jev.mean_net == pytest.approx(-0.103)
     assert board.long.jev.sample_insufficient is True
     assert board.long.jev.badge == "样本不足"
     assert board.short.jev.n == 0
+    assert board.short.jev.raw_n == 0
+    assert board.short.jev.days == 0
     assert board.short.rule_top2.n == 1
+    assert board.short.rule_top2.raw_n == 1
+    assert board.short.rule_top2.days == 1
     assert board.short.rule_top2.mean_net == pytest.approx(-0.123)
     assert board.short.t4_both is not None and board.short.t4_both.n == 1
+    assert board.short.t4_both.raw_n == 1
+    assert board.short.t4_both.days == 1
     assert board.short.random2.n == 1
 
 
@@ -971,3 +989,348 @@ async def test_jev_v3_migration_idempotent_and_rollback():
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await conn.close()
+
+
+def _v3_item(
+    sym: str,
+    direction: str,
+    entry_t: datetime,
+    *,
+    exit_t: datetime | None = None,
+    net: float | None = 0.05,
+    source: str = "feature",
+    censored: bool = False,
+    exit_reason: str = "time",
+    include_times: bool = True,
+) -> dict:
+    item = {
+        "symbol": sym,
+        "direction": direction,
+        "source": source,
+        "net": None if censored else net,
+        "alt_net": None if censored else 0.01,
+        "excess": None if censored or net is None else net - 0.01,
+        "exit_reason": "censored" if censored else exit_reason,
+        "censored": censored,
+    }
+    if include_times:
+        item["entry_bar_time"] = entry_t.isoformat()
+        item["exit_at"] = exit_t.isoformat() if exit_t is not None else None
+    return item
+
+
+def _v3_row(
+    row_id: int,
+    entry_t: datetime,
+    *,
+    jev: list[dict] | None = None,
+    rule_top2: list[dict] | None = None,
+    random2: list[dict] | None = None,
+) -> dict:
+    return {
+        "id": row_id,
+        "decided_at": entry_t - timedelta(minutes=1),
+        "entry_bar_time": entry_t,
+        "schema_version": "jev-v3",
+        "v3_outcomes": {
+            "jev": jev or [],
+            "rule_top2": rule_top2 or [],
+            "random2": random2 or [],
+        },
+    }
+
+
+def test_v3_scoreboard_dedup_consecutive_repeats_and_old_row_fallback():
+    base = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
+    # Same coin picked in 10 consecutive 15m decisions -> n=1, raw_n=10, days=1
+    rows = [
+        _v3_row(
+            i + 1,
+            base + timedelta(minutes=15 * i),
+            jev=[
+                _v3_item(
+                    "BICO-USDT-SWAP",
+                    "long",
+                    base + timedelta(minutes=15 * i),
+                    exit_t=base + timedelta(minutes=15 * i, hours=48),
+                    net=0.10 if i == 0 else -0.08,
+                )
+            ],
+        )
+        for i in range(10)
+    ]
+    # Pass out of order to ensure (decided_at, id) sorting works
+    board = chooser.summarize_v3_scoreboard_rows(list(reversed(rows)))
+    assert board.long.jev.n == 1
+    assert board.long.jev.raw_n == 10
+    assert board.long.jev.days == 1
+    assert board.long.jev.mean_net == pytest.approx(0.10)
+    assert "ORDER BY decided_at ASC, id ASC" in chooser.V3_SCOREBOARD_ROWS_SQL
+
+    # Old filled rows missing entry_bar_time/exit_at in v3_outcomes fall back to
+    # row.entry_bar_time and +48h.
+    old1 = _v3_item("OLD-USDT-SWAP", "long", base, net=0.06, include_times=False)
+    old2 = _v3_item(
+        "OLD-USDT-SWAP",
+        "long",
+        base + timedelta(hours=30),
+        net=-0.04,
+        include_times=False,
+    )
+    old3 = _v3_item(
+        "OLD-USDT-SWAP",
+        "long",
+        base + timedelta(hours=48),
+        net=0.02,
+        include_times=False,
+    )
+    old_rows = [
+        _v3_row(1, base, jev=[old1]),
+        _v3_row(2, base + timedelta(hours=30), jev=[old2]),
+        _v3_row(3, base + timedelta(hours=48), jev=[old3]),
+    ]
+    old_board = chooser.summarize_v3_scoreboard_rows(old_rows)
+    assert old_board.long.jev.n == 2
+    assert old_board.long.jev.raw_n == 3
+    assert old_board.long.jev.days == 2
+    assert old_board.long.jev.mean_net == pytest.approx(0.04)
+
+
+def test_v3_scoreboard_dedup_cooldown_and_open_trade_gate():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc)
+    # Trade 1 stops out quickly after 2h, but 24h cooldown blocks +10h repeat.
+    # Trade 2 enters at +24h and stays open for 36h (exits at +60h), blocking +50h
+    # even though +50h is > 24h after Trade 2's entry. Trade 3 enters at +60h.
+    rows = [
+        _v3_row(
+            1,
+            t0,
+            jev=[
+                _v3_item(
+                    "AAA-USDT-SWAP",
+                    "long",
+                    t0,
+                    exit_t=t0 + timedelta(hours=2),
+                    net=-0.10,
+                    exit_reason="sl",
+                )
+            ],
+        ),
+        _v3_row(
+            2,
+            t0 + timedelta(hours=10),
+            jev=[
+                _v3_item(
+                    "AAA-USDT-SWAP",
+                    "long",
+                    t0 + timedelta(hours=10),
+                    exit_t=t0 + timedelta(hours=12),
+                    net=0.50,
+                )
+            ],
+        ),
+        _v3_row(
+            3,
+            t0 + timedelta(hours=24),
+            jev=[
+                _v3_item(
+                    "AAA-USDT-SWAP",
+                    "long",
+                    t0 + timedelta(hours=24),
+                    exit_t=t0 + timedelta(hours=60),
+                    net=0.04,
+                )
+            ],
+        ),
+        _v3_row(
+            4,
+            t0 + timedelta(hours=50),
+            jev=[
+                _v3_item(
+                    "AAA-USDT-SWAP",
+                    "long",
+                    t0 + timedelta(hours=50),
+                    exit_t=t0 + timedelta(hours=70),
+                    net=0.90,
+                )
+            ],
+        ),
+        _v3_row(
+            5,
+            t0 + timedelta(hours=60),
+            jev=[
+                _v3_item(
+                    "AAA-USDT-SWAP",
+                    "long",
+                    t0 + timedelta(hours=60),
+                    exit_t=t0 + timedelta(hours=65),
+                    net=0.06,
+                )
+            ],
+        ),
+    ]
+    board = chooser.summarize_v3_scoreboard_rows(rows)
+    assert board.long.jev.n == 3
+    assert board.long.jev.raw_n == 5
+    assert board.long.jev.days == 3
+    assert board.long.jev.mean_net == pytest.approx((-0.10 + 0.04 + 0.06) / 3)
+
+
+def test_v3_scoreboard_dedup_arms_directions_and_t4_both_independent():
+    t0 = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    t1 = t0 + timedelta(minutes=30)
+    rows = [
+        _v3_row(
+            1,
+            t0,
+            jev=[
+                _v3_item(
+                    "COIN-USDT-SWAP",
+                    "long",
+                    t0,
+                    exit_t=t0 + timedelta(hours=48),
+                    net=0.08,
+                )
+            ],
+            rule_top2=[
+                _v3_item(
+                    "COIN-USDT-SWAP",
+                    "short",
+                    t0,
+                    exit_t=t0 + timedelta(hours=48),
+                    net=0.05,
+                    source="feature",
+                ),
+                _v3_item(
+                    "DUAL-USDT-SWAP",
+                    "short",
+                    t0,
+                    exit_t=t0 + timedelta(hours=48),
+                    net=0.09,
+                    source="both",
+                ),
+            ],
+            random2=[
+                _v3_item(
+                    "COIN-USDT-SWAP",
+                    "long",
+                    t0,
+                    exit_t=t0 + timedelta(hours=48),
+                    net=0.02,
+                )
+            ],
+        ),
+        _v3_row(
+            2,
+            t1,
+            # Same coin in opposite direction (short) for jev is independent of long!
+            jev=[
+                _v3_item(
+                    "COIN-USDT-SWAP",
+                    "short",
+                    t1,
+                    exit_t=t1 + timedelta(hours=48),
+                    net=0.04,
+                )
+            ],
+            rule_top2=[
+                # COIN long in rule_top2 is independent of jev long & rule_top2 short
+                _v3_item(
+                    "COIN-USDT-SWAP",
+                    "long",
+                    t1,
+                    exit_t=t1 + timedelta(hours=48),
+                    net=0.03,
+                ),
+                # COIN short already open in rule_top2 (entered as feature); upgrading
+                # to 'both' while open is dropped and must NOT enter t4_both
+                _v3_item(
+                    "COIN-USDT-SWAP",
+                    "short",
+                    t1,
+                    exit_t=t1 + timedelta(hours=48),
+                    net=0.20,
+                    source="both",
+                ),
+                # Repeat of already-open DUAL short with source=both is dropped too
+                _v3_item(
+                    "DUAL-USDT-SWAP",
+                    "short",
+                    t1,
+                    exit_t=t1 + timedelta(hours=48),
+                    net=-0.10,
+                    source="both",
+                ),
+            ],
+            random2=[],
+        ),
+    ]
+    board = chooser.summarize_v3_scoreboard_rows(rows)
+    assert board.long.jev.n == 1 and board.long.jev.raw_n == 1
+    assert board.short.jev.n == 1 and board.short.jev.raw_n == 1
+    assert board.long.rule_top2.n == 1 and board.long.rule_top2.raw_n == 1
+    assert board.long.random2.n == 1 and board.long.random2.raw_n == 1
+    # rule_top2 short has 2 unique trades (COIN feature + DUAL both) out of 4 raw picks
+    assert board.short.rule_top2.n == 2
+    assert board.short.rule_top2.raw_n == 4
+    # t4_both is derived strictly from deduped rule_top2 -> only DUAL counts!
+    assert board.short.t4_both is not None
+    assert board.short.t4_both.n == 1
+    assert board.short.t4_both.raw_n == 3
+    assert board.short.t4_both.mean_net == pytest.approx(0.09)
+
+
+def test_v3_scoreboard_dedup_censored_first_pick_blocks_repeats_48h():
+    t0 = datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc)
+    rows = [
+        _v3_row(
+            1,
+            t0,
+            jev=[_v3_item("GAP-USDT-SWAP", "long", t0, censored=True)],
+        ),
+        _v3_row(
+            2,
+            t0 + timedelta(hours=1),
+            jev=[
+                _v3_item(
+                    "GAP-USDT-SWAP",
+                    "long",
+                    t0 + timedelta(hours=1),
+                    exit_t=t0 + timedelta(hours=49),
+                    net=0.15,
+                )
+            ],
+        ),
+        _v3_row(
+            3,
+            t0 + timedelta(hours=47),
+            jev=[
+                _v3_item(
+                    "GAP-USDT-SWAP",
+                    "long",
+                    t0 + timedelta(hours=47),
+                    exit_t=t0 + timedelta(hours=95),
+                    net=0.25,
+                )
+            ],
+        ),
+        _v3_row(
+            4,
+            t0 + timedelta(hours=48),
+            jev=[
+                _v3_item(
+                    "GAP-USDT-SWAP",
+                    "long",
+                    t0 + timedelta(hours=48),
+                    exit_t=t0 + timedelta(hours=96),
+                    net=0.07,
+                )
+            ],
+        ),
+    ]
+    board = chooser.summarize_v3_scoreboard_rows(rows)
+    assert board.long.jev.censored == 1
+    assert board.long.jev.n == 1
+    assert board.long.jev.raw_n == 4
+    assert board.long.jev.days == 1
+    assert board.long.jev.mean_net == pytest.approx(0.07)

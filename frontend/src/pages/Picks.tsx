@@ -209,6 +209,8 @@ function JevV3ArmRow({
   stats: JevV3ArmStats;
 }) {
   const showBadge = stats.sample_insufficient || stats.n < 30;
+  const rawN = stats.raw_n ?? stats.n;
+  const days = stats.days ?? 0;
   return (
     <div className="pk-jev-arm-row">
       <div className="pk-jev-arm-name">
@@ -218,7 +220,10 @@ function JevV3ArmRow({
         )}
       </div>
       <div className="pk-jev-arm-nums">
-        <span>n={stats.n}</span>
+        <span>
+          n={stats.n} · {days} 天
+        </span>
+        <span className="pk-jev-arm-raw">去重前 {rawN}</span>
         <span>胜率 {hitRatePercent(stats.win_rate)}</span>
         <span className={retTone(stats.mean_net)}>
           净 {signedPercent(stats.mean_net)}
@@ -235,6 +240,8 @@ function JevV3ArmRow({
 
 const EMPTY_V3_ARM: JevV3ArmStats = {
   n: 0,
+  raw_n: 0,
+  days: 0,
   wins: 0,
   win_rate: null,
   mean_net: null,
@@ -271,7 +278,7 @@ function JevV3ScoreboardCard({
       <div className="dn-panel-head">
         <h2>◆ Jev v3 影子计分板 · 多空分列</h2>
         <span className="dn-panel-sub">
-          多：X2 · 空：E1a · 净收益（扣 0.30% 费）· 门槛 n ≥ {v3?.min_n ?? 30}
+          多：X2 · 空：E1a · 净收益（扣 0.30% 费）· 同币去重（持仓+24h冷却）· 门槛 n ≥ {v3?.min_n ?? 30}
         </span>
       </div>
       {isError ? (
