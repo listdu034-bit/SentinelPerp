@@ -184,9 +184,7 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                     item = SlotItem.model_validate(raw_item)
                     pick_info = jev_pick_map.get((item.symbol, item.direction))
                     item.jev_chosen = pick_info is not None
-                    item.jev_prob = (
-                        finite(pick_info.get("prob")) if pick_info else None
-                    )
+                    item.jev_prob = finite(pick_info.get("prob")) if pick_info else None
                     item.jev_tp_prob = (
                         finite(pick_info.get("pnet") or pick_info.get("tp_prob"))
                         if pick_info

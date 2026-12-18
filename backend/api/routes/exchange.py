@@ -315,11 +315,11 @@ async def contracts(
 
 
 def _bot_connection(exchange: str, env: str = "demo"):
+    if env == "live":
+        raise HTTPException(403, "实盘交易在后续步骤开放")
     adapter = _connection(exchange, env)
     if adapter.id != "okx":
         raise HTTPException(400, f"暂未支持 {adapter.name}")
-    if env == "live":
-        raise HTTPException(403, "实盘交易在后续步骤开放")
     return adapter
 
 

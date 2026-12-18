@@ -414,27 +414,29 @@ async def test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2():
 
 def test_sl_only_rounding_and_okx_place_order_body():
     # Long: 1.00 * 0.90 = 0.90; with tick=0.04, 0.90/0.04 = 22.5 -> CEILING = 0.92
-    assert sizing.x2_long_stop_price(Decimal("1.00"), Decimal("0.04")) == Decimal(
-        "0.92"
-    )
-    assert sizing.x2_long_stop_price(Decimal("1.00"), Decimal("0.01")) == Decimal(
-        "0.90"
-    )
+    sl_ceil = sizing.x2_long_stop_price(Decimal("1.00"), Decimal("0.04"))
+    assert sl_ceil == Decimal("0.92")
+    sl_exact = sizing.x2_long_stop_price(Decimal("1.00"), Decimal("0.01"))
+    assert sl_exact == Decimal("0.90")
     # Short: min(ref_high, price*1.20) rounded FLOOR to tick, must be > price
-    assert sizing.e1a_short_stop_price(
+    sh_ref = sizing.e1a_short_stop_price(
         Decimal("1.00"), Decimal("0.03"), Decimal("1.10")
-    ) == Decimal("1.08")
-    assert sizing.e1a_short_stop_price(
+    )
+    assert sh_ref == Decimal("1.08")
+    sh_cap = sizing.e1a_short_stop_price(
         Decimal("1.00"), Decimal("0.01"), Decimal("1.50")
-    ) == Decimal("1.20")
+    )
+    assert sh_cap == Decimal("1.20")
     # Price >= ref_high -> None
-    assert sizing.e1a_short_stop_price(
+    sh_ge = sizing.e1a_short_stop_price(
         Decimal("1.10"), Decimal("0.01"), Decimal("1.10")
-    ) is None
+    )
+    assert sh_ge is None
     # Rounded down to <= price -> None
-    assert sizing.e1a_short_stop_price(
+    sh_le = sizing.e1a_short_stop_price(
         Decimal("1.00"), Decimal("0.05"), Decimal("1.04")
-    ) is None
+    )
+    assert sh_le is None
 
 
 async def test_okx_client_sl_only_place_order_and_conditional_algo_history():
@@ -844,20 +846,17 @@ async def test_runtime_obs_syms_only_long_and_counts_both_auto_sources(monkeypat
         evaluated_syms.append(sorted(syms))
         return {}
 
+    async def fake_run_slots(db, now, state=None):
+        return {
+            "slots": [],
+            "updated_at": now,
+            "sample_n": 0,
+            "short_sample_n": 0,
+            "membership_changed": False,
+        }
+
     runtime._job = fake_job
-    monkeypatch.setattr(
-        rt,
-        "run_slots_db_tick",
-        lambda db, now, state=None: _noop(
-            {
-                "slots": [],
-                "updated_at": now,
-                "sample_n": 0,
-                "short_sample_n": 0,
-                "membership_changed": False,
-            }
-        ),
-    )
+    monkeypatch.setattr(rt, "run_slots_db_tick", fake_run_slots)
     monkeypatch.setattr(rt, "evaluate_live_exit_signals", fake_eval)
     monkeypatch.setattr(rt, "record_live_exit_observations", lambda db, s: _noop(0))
     monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
@@ -903,7 +902,7 @@ def test_exchange_bot_jev_route_persists_order_source_and_demo_only():
     app.state.settings = SimpleNamespace(
         jev_config=lambda: None, ai_store=lambda: Path("/tmp")
     )
-    app.include_router(exchange_route.router, prefix="/api/exchanges")
+    app.include_router(exchange_route.router, prefix="/api")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="op")
     app.dependency_overrides[get_db] = lambda: FakeDB()
 
