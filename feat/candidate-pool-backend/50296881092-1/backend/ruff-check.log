@@ -1,0 +1,64 @@
+I001 [*] Import block is un-sorted or un-formatted
+  --> scripts/backfill_case_anchors.py:16:1
+   |
+14 |   """
+15 |
+16 | / from __future__ import annotations
+17 | |
+18 | | import argparse
+19 | | import asyncio
+20 | | import json
+21 | | import os
+22 | | import sys
+23 | | from collections import OrderedDict, defaultdict
+24 | | from datetime import datetime, timezone
+25 | | from typing import Any
+26 | |
+27 | | import asyncpg
+28 | |
+29 | | from backend.features.hourly import HOUR, floor_hour
+30 | | from backend.library.case_anchors import (
+31 | |     HOURLY_TIMEOUT_SQL,
+32 | |     INSERT_CASE_SIGNAL_SQL,
+33 | |     LATEST_PUBLISHED_HOUR_SQL,
+34 | |     MATURITY_DELAY,
+35 | |     SYMBOL_HOURLY_RANGE_SQL,
+36 | |     _parse_json,
+37 | |     compute_vol_p0,
+38 | |     detect_cycle_anchors,
+39 | |     label_long_hourly_x2,
+40 | |     label_short_hourly_e1a,
+41 | |     score_query,
+42 | | )
+43 | | from backend.opportunities.cycle_watch import compute_paper_short_alt_baseline
+44 | | from backend.opportunities.exit_signals import FORCE_CUSTOM_PLAN_SQL
+45 | | from backend.opportunities.picks import EXCLUDED_SYMBOLS, finite
+46 | | from backend.opportunities.slots import X2_ALT_HOURLY_SQL, compute_long_x2_alt_baseline
+   | |_______________________________________________________________________________________^
+47 |
+48 |   DEFAULT_START = "2026-11-05T00:00:00+00:00"
+   |
+help: Organize imports
+   |
+27 | import asyncpg
+28 + from backend.opportunities.picks import EXCLUDED_SYMBOLS, finite
+29 |
+--------------------------------------------------------------------------------
+45 | from backend.opportunities.exit_signals import FORCE_CUSTOM_PLAN_SQL
+   - from backend.opportunities.picks import EXCLUDED_SYMBOLS, finite
+46 | from backend.opportunities.slots import X2_ALT_HOURLY_SQL, compute_long_x2_alt_baseline
+   |
+
+F821 Undefined name `picks`
+   --> tests/test_pick_slots.py:146:12
+    |
+144 |     )
+145 |     # picks.py keeps 5m freshness; slots & exit_signals use 10m SLOT_MINUTE_FRESHNESS.
+146 |     assert picks.MINUTE_FRESHNESS == timedelta(minutes=5)
+    |            ^^^^^
+147 |     assert slots.SLOT_MINUTE_FRESHNESS == timedelta(minutes=10)
+148 |     assert exit_signals.SLOT_MINUTE_FRESHNESS == timedelta(minutes=10)
+    |
+
+Found 2 errors.
+[*] 1 fixable with `--fix`.

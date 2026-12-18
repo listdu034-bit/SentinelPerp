@@ -1,0 +1,58 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.18.0, asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 1981 items / 1 error / 9 deselected / 1972 selected
+
+==================================== ERRORS ====================================
+_________________ ERROR collecting tests/test_case_anchors.py __________________
+ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_case_anchors.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_case_anchors.py:23: in <module>
+    from scripts import backfill_case_anchors as bca
+scripts/backfill_case_anchors.py:45: in <module>
+    from backend.opportunities.picks import EXCLUDED_SYMBOLS, finite
+E   ModuleNotFoundError: No module named 'backend.opportunities.picks'
+=============================== warnings summary ===============================
+../../../../../opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:45
+  /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:45: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+backend/library/consensus.py:39
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus.py:39: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    OUTCOME_WINDOW = pd.Timedelta(hours=bracket.HOLD + 1)
+
+backend/library/consensus.py:47
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus.py:47: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    EPISODE_GAP = pd.Timedelta(hours=24)
+
+backend/library/consensus_extraction.py:24
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus_extraction.py:24: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    HOUR = pd.Timedelta(hours=1)
+
+tests/test_consensus_v7.py:39
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_v7.py:39: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    HOUR = pd.Timedelta(hours=1)
+
+tests/test_consensus_v7.py:40
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_v7.py:40: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    DAY = pd.Timedelta(days=1)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/full/junit.xml -
+=========================== short test summary info ============================
+ERROR tests/test_case_anchors.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+================= 9 deselected, 6 warnings, 1 error in 12.47s ==================
+### full test results
+
+| Report | Pass | Fail | Error | Skip |
+|---|---:|---:|---:|---:|
+| /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/full/junit.xml | 0 | 0 | 1 | 0 |
+
