@@ -59,6 +59,10 @@ def test_api_startup_logs_integrity_info_access_and_errors():
         main.websocket.market_publisher = publisher
         app = main.create_app(settings)
 
+        @app.get("/logging-probe")
+        async def probe():
+            return {"ok": True}
+
         @app.get("/logging-error")
         async def error():
             raise RuntimeError("API logging regression probe")
@@ -79,6 +83,7 @@ def test_api_startup_logs_integrity_info_access_and_errors():
             assert logging.getLogger().level == logging.INFO
             url = "http://127.0.0.1:" + str(sock.getsockname()[1])
             assert httpx.get(url + "/health", timeout=5).status_code == 200
+            assert httpx.get(url + "/logging-probe", timeout=5).status_code == 200
             assert httpx.get(url + "/logging-error", timeout=5).status_code == 500
         finally:
             server.should_exit = True
@@ -92,7 +97,8 @@ def test_api_startup_logs_integrity_info_access_and_errors():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "integrity_summary" in result.stderr
-    assert '"GET /health HTTP/1.1" 200' in result.stdout
+    assert '"GET /health HTTP/1.1" 200' not in result.stdout
+    assert '"GET /logging-probe HTTP/1.1" 200' in result.stdout
     assert '"GET /logging-error HTTP/1.1" 500' in result.stdout
     assert "API request failed" in result.stderr
     assert "RuntimeError: API logging regression probe" in result.stderr
