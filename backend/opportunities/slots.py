@@ -177,6 +177,17 @@ FROM top_warning_live
 WHERE updated_at >= $1 AND minute_at >= $1
 """
 
+X2_MINUTE_PATH_SQL = """
+SELECT time, price_high, price_low, price_close,
+       CASE WHEN funding_status = 'VALID' THEN funding_rate END AS funding_rate
+FROM market_features_1m
+WHERE symbol = $1
+  AND time >= $2::timestamptz - interval '5 minutes'
+  AND time <= $3
+  AND is_final
+ORDER BY time
+"""
+
 X2_ALT_HOURLY_SQL = """
 SELECT symbol, hour, open, high, low, close, funding_avg
 FROM feature_hourly
