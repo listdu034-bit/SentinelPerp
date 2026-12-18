@@ -1,0 +1,19 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_filled_at" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_exit_at" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_exit_reason" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_gross" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_carry" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_censored" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_alt_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_e1b_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: ALTER TABLE
+NOTICE:  column "short_e1b_reason" of relation "cycle_type_events" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_paper_short.sql:36: NOTICE:  relation "idx_cycle_type_events_short_unfilled" already exists, skipping
+UPDATE 0
+COMMIT
