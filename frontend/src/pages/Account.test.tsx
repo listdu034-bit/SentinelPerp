@@ -71,6 +71,28 @@ beforeEach(() => {
       rule_top2_n: 0, rule_top2_hit_rate: null, rule_top2_avg_ret_24h: null,
     },
   });
+  mock.onGet(`${botPath}/live-auto`).reply(200, {
+    armed: false,
+    allow_long: false,
+    allow_short: false,
+    order_source: 'rule_top2',
+    pct: 0.05,
+    max_notional_usdt: 100,
+    max_positions: 2,
+    daily_loss_pct: 0.03,
+    consecutive_errors: 0,
+    disarm_reason: null,
+    armed_at: null,
+    disarmed_at: null,
+    last_run: null,
+    key_configured: true,
+    jev_key_configured: true,
+    open_count: 0,
+    today_realized: 0,
+    unrealized_pnl: 0,
+    positions: [],
+    closed_trades: [],
+  });
   mock.onGet(`${manualPath}/settings`).reply(200, {
     enabled: true, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
   });
@@ -140,6 +162,7 @@ it('renders demo bot card with order_source selector, banner, and X2/E1a exits n
   const botCard = await screen.findByRole('region', { name: '模拟盘自动下单' });
   const ruleRadio = await within(botCard).findByRole('radio', { name: '规则前 2（默认）' });
   expect(within(botCard).getByText('模拟盘联调（策略未验证）')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: '实盘自动下单' })).toBeNull();
   expect(
     within(botCard).getByText('多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈'),
   ).toBeTruthy();
@@ -285,6 +308,7 @@ it('switches from demo to live without displaying demo data during a slow live r
   expect(screen.queryByText('BTC-USDT-SWAP')).toBeNull();
   expect(screen.queryByText('可交易合约 1 / 3，缺 2 个')).toBeNull();
   expect(screen.queryByRole('region', { name: '自动交易记录' })).toBeNull();
+  expect(await screen.findByRole('region', { name: '实盘自动下单' })).toBeTruthy();
   finishLive([200, { ...empty, env: 'live', balance: { ...empty.balance, total_eq: 34000 } }]);
   expect(await screen.findByText('34,000.00')).toBeTruthy();
   const coverage = await screen.findByText('可交易合约 2 / 3，缺 1 个');
