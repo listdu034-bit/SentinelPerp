@@ -1272,3 +1272,75 @@ async def test_negative_cache_skips_requery_within_same_hour_and_expires_next_ho
         ("t4_candidate", "501"): t_next_hour + HOUR,
         ("long_candidate", "77:s1_slow"): t_next_hour + HOUR,
     }
+
+
+@pytest.mark.asyncio
+async def test_backfill_apply_parses_json_string_features_from_asyncpg():
+    """apply mode parses jsonb features returned as raw JSON str from asyncpg."""
+    start_at = T0 - timedelta(days=15)
+    # 31 matured anchors returned with features serialized as JSON strings (asyncpg),
+    # plus 1 later query anchor after all 31 have matured.
+    stored_anchors = []
+    for idx in range(31):
+        row = _make_pool_anchor(
+            idx,
+            side="short",
+            anchor_hour=start_at + idx * HOUR,
+        )
+        row["features"] = json.dumps(row["features"])
+        stored_anchors.append(row)
+    query_anchor = _make_pool_anchor(
+        31,
+        side="short",
+        symbol="QSTR-USDT-SWAP",
+        cycle_id=9999,
+        anchor_hour=T0,
+        matured_at=None,
+        label_net=0.0,
+        label_excess=0.0,
+    )
+    query_anchor["features"] = json.dumps(query_anchor["features"])
+    query_anchor["label_net"] = None
+    query_anchor["label_excess"] = None
+    stored_anchors.append(query_anchor)
+
+    class FakeTx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class FakeJsonStrDB:
+        def __init__(self) -> None:
+            self.inserted_signals: list[tuple] = []
+
+        def transaction(self):
+            return FakeTx()
+
+        async def execute(self, sql, *args):
+            if "INSERT INTO case_signals" in sql:
+                self.inserted_signals.append(args)
+            return "OK"
+
+        async def fetchval(self, sql, *args):
+            if "max(hour)" in sql:
+                return T0
+            return None
+
+        async def fetch(self, sql, *args):
+            if "FROM case_anchors" in sql:
+                return list(stored_anchors)
+            return []
+
+    db = FakeJsonStrDB()
+    summary = await bca.backfill_case_anchors(
+        db,
+        start=start_at - HOUR,
+        now=T0 + HOUR,
+        apply=True,
+        sleep_seconds=0.0,
+    )
+    assert summary["signals_scored"]["short"] == 1
+    assert summary["signals_fired"]["short"] == 1
+    assert len(db.inserted_signals) == 1
