@@ -33,17 +33,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.config.jev_key_store import JevConfig
-from backend.opportunities.cycle_watch import (
-    compute_paper_short_alt_baseline,
-    score_paper_short_e1a,
-)
-from backend.opportunities.exit_signals import (
-    FORCE_CUSTOM_PLAN_SQL,
-    ExitTrigger,
-    find_earliest_causal_exit,
-    load_historical_exit_events,
-)
-from backend.opportunities.picks import (
+from backend.opportunities.common import (
     ENTRY_MISSING_GRACE,
     ENTRY_PRICES_SQL,
     EXCLUDED_SYMBOLS,
@@ -58,6 +48,16 @@ from backend.opportunities.picks import (
     finite,
     floor_minute,
     positive,
+)
+from backend.opportunities.cycle_watch import (
+    compute_paper_short_alt_baseline,
+    score_paper_short_e1a,
+)
+from backend.opportunities.exit_signals import (
+    FORCE_CUSTOM_PLAN_SQL,
+    ExitTrigger,
+    find_earliest_causal_exit,
+    load_historical_exit_events,
 )
 from backend.opportunities.slots import (
     HOUR,

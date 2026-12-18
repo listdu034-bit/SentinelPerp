@@ -13,7 +13,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from backend.opportunities.picks import (
+from backend.opportunities.common import (
     MINUTE,
     finite,
     floor_minute,
