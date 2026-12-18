@@ -619,8 +619,8 @@ function OrdersPanel({
     ) : !data ? (
       <p className="dn-empty" role="status">加载模拟下单状态…</p>
     ) : <>
-      <div className="dn-order-score" title="Jev 影子计分板：需 n≥30 且胜率 >38% 并战胜随机2；对比信号离场与仅括号">
-        <span>影子 n={sb?.n ?? 0}</span>
+      <div className="dn-order-score" title="旧版 v2（未去重）影子计分板，仅作历史参考；去重后的 v3 计分板见 /picks">
+        <span>旧版 v2（未去重）· n={sb?.n ?? 0}</span>
         <span>胜率 {hitText} / 38%</span>
         <span>随机2 {randText}</span>
         <span>规则前2 {ruleText}</span>
