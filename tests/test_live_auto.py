@@ -755,17 +755,19 @@ async def test_runtime_live_exit_obs_chooser_cadence_and_isolated_live_tick(
         return {}
 
     slot_item = slots.ActiveSlot(
+        event_id=1,
         slot_index=1,
         symbol="NEW-USDT-SWAP",
         direction="long",
-        source="feature",
+        entered_at=T0,
+        enter_reason="s1_slow",
         rule_tier=1,
         rule_sources=["s1_slow"],
-        rule_tags=["S1 慢逼空"],
+        rule_tags=[slots.S1_RULE_TAG],
         strength=1.5,
-        entered_at=T0,
         price_at_enter=1.0,
         current_price=1.02,
+        source="feature",
     )
 
     runtime = rt.M2Runtime.__new__(rt.M2Runtime)
