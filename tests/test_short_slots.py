@@ -1,7 +1,8 @@
-"""Tests for T4 short slots (decision 37): separate 4-slot pool, E1a scoring, Jev."""
+"""Tests for unified 8-slot pool & T4 short slots (decisions 37 & 38)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.dependencies import get_db, get_redis
 from backend.api.routes import picks as picks_route
+from backend.features import runtime as rt
 from backend.library import rules_registry
 from backend.opportunities import chooser, slots
 
@@ -533,7 +535,7 @@ def test_jev_ignores_short_slots_in_prompt_and_baselines():
     )
 
 
-def test_api_picks_slots_exposes_separate_short_slots_without_jev():
+def test_api_picks_slots_exposes_unified_pool_with_source_and_no_jev_for_shorts():
     class FakeRedis:
         def __init__(self):
             self.store: dict[str, str] = {}
@@ -549,10 +551,15 @@ def test_api_picks_slots_exposes_separate_short_slots_without_jev():
             return None
 
         async def fetchval(self, sql, *args):
+            if "direction = 'short'" in sql:
+                return 3
+            if "direction = 'long'" in sql:
+                return 14
             return 0
 
         async def fetch(self, sql, *args):
             if "FROM pick_slot_events" in sql and "exited_at IS NULL" in sql:
+                # Simulate pre-merge DB rows colliding on slot_index=1.
                 return [
                     {
                         "id": 10,
@@ -590,24 +597,623 @@ def test_api_picks_slots_exposes_separate_short_slots_without_jev():
                 ]
             return []
 
+    redis = FakeRedis()
     app = FastAPI()
     app.state.settings = SimpleNamespace(jev_config=lambda: None)
     app.include_router(picks_route.router, prefix="/api")
     app.dependency_overrides[get_db] = lambda: FakeDB()
-    app.dependency_overrides[get_redis] = lambda: FakeRedis()
+    app.dependency_overrides[get_redis] = lambda: redis
 
     client = TestClient(app)
     resp = client.get("/api/picks/slots")
     assert resp.status_code == 200
     body = resp.json()
     assert body["max_slots"] == 8
-    assert body["max_short_slots"] == 4
-    assert [s["symbol"] for s in body["slots"]] == ["LONG1-USDT-SWAP"]
-    assert [s["symbol"] for s in body["short_slots"]] == ["SHORT1-USDT-SWAP"]
-    sh = body["short_slots"][0]
+    assert body["max_short"] == 4
+    assert body["sample_n"] == {"long": 14, "short": 3}
+    assert "short_slots" not in body
+    assert [s["symbol"] for s in body["slots"]] == [
+        "LONG1-USDT-SWAP",
+        "SHORT1-USDT-SWAP",
+    ]
+    assert [s["slot_index"] for s in body["slots"]] == [1, 2]
+    lg, sh = body["slots"]
+    assert lg["direction"] == "long"
+    assert lg["source"] == "feature"
+    assert lg["sample_n"] == 14
     assert sh["direction"] == "short"
-    assert sh["slot_index"] == 1
+    assert sh["source"] == "feature"
+    assert sh["sample_n"] == 3
     assert sh["ref_high"] == pytest.approx(0.98)
     assert sh["stop_price"] == pytest.approx(0.98)
     assert sh["ret_since_entry"] == pytest.approx(1.0 - 0.85 / 0.90)
     assert sh["jev_chosen"] is False
+    assert picks_route.SLOTS_CACHE_KEY == "api:picks:slots:v4"
+    assert picks_route.SLOTS_CACHE_KEY in redis.store
+
+
+def _long_cand(
+    symbol: str,
+    *,
+    tier: int = 1,
+    rise: float = 0.15,
+    first_at: datetime | None = None,
+    source: slots.SlotSource = "feature",
+) -> slots.SlotCandidate:
+    rule_src = "s1_slow" if tier == 1 else "s4_build"
+    tag = slots.S1_RULE_TAG if tier == 1 else slots.S4_RULE_TAG
+    return slots.SlotCandidate(
+        symbol=symbol,
+        direction="long",
+        rule_tier=tier,
+        rule_sources=[rule_src],
+        rule_tags=[tag],
+        strength=1.0,
+        price=1.0,
+        vol_24h=5e6,
+        rise_so_far=rise,
+        first_at=first_at or (T0 - timedelta(hours=1)),
+        source=source,
+        snapshot={"source": source, "rise_so_far": rise},
+    )
+
+
+def _short_cand(
+    symbol: str,
+    *,
+    first_at: datetime | None = None,
+    source: slots.SlotSource = "feature",
+) -> slots.SlotCandidate:
+    return slots.SlotCandidate(
+        symbol=symbol,
+        direction="short",
+        rule_tier=1,
+        rule_sources=["t4_long_crowd"],
+        rule_tags=[slots.T4_SHORT_RULE_TAG],
+        strength=0.07,
+        price=0.90,
+        vol_24h=5e6,
+        rise_so_far=0.40,
+        first_at=first_at or (T0 - timedelta(minutes=30)),
+        source=source,
+        snapshot={"source": source, "ref_high": 1.0, "stop": 1.0},
+    )
+
+
+def test_unified_pool_cap_priority_and_no_cross_direction_eviction():
+    # 1) Shared 1..8 pool with MAX_SHORT_IN_POOL=4: 5 shorts + 6 longs -> 4+4
+    long_syms = [f"L{i}-USDT-SWAP" for i in range(1, 7)]
+    short_syms = [f"SH{i}-USDT-SWAP" for i in range(1, 6)]
+    all_syms = long_syms + short_syms
+    minutes = {s: _minute(T0 - timedelta(seconds=30), price=0.90) for s in all_syms}
+    vols = {s: 5e6 for s in all_syms}
+    long_cands = [
+        _long_cand(s, tier=1, rise=0.10 + 0.02 * i) for i, s in enumerate(long_syms)
+    ]
+    short_cands = [
+        _short_cand(s, first_at=T0 - timedelta(minutes=5 * i))
+        for i, s in enumerate(short_syms)
+    ]
+
+    kept1, streaks1, ent1, ex1, ch1, lch1 = slots.apply_unified_hysteresis(
+        [],
+        {},
+        long_cands,
+        short_cands,
+        minutes=minutes,
+        vol_24h_map=vols,
+        warnings={},
+        now=T0,
+    )
+    assert kept1 == [] and ent1 == [] and ex1 == [] and not ch1 and not lch1
+    assert len(streaks1) == 8
+    assert sum(1 for (_, d) in streaks1 if d == "short") == slots.MAX_SHORT_IN_POOL
+    assert sum(1 for (_, d) in streaks1 if d == "long") == 4
+
+    t1 = T0 + timedelta(minutes=1)
+    m1 = {s: _minute(t1 - timedelta(seconds=10), price=0.90) for s in all_syms}
+    kept2, _, ent2, _, ch2, lch2 = slots.apply_unified_hysteresis(
+        kept1,
+        streaks1,
+        long_cands,
+        short_cands,
+        minutes=m1,
+        vol_24h_map=vols,
+        warnings={},
+        now=t1,
+    )
+    assert ch2 is True and lch2 is True
+    assert len(kept2) == 8 and len(ent2) == 8
+    assert [s.slot_index for s in kept2] == list(range(1, 9))
+    assert sum(1 for s in kept2 if s.direction == "short") == 4
+    assert sum(1 for s in kept2 if s.direction == "long") == 4
+    assert all(s.source == "feature" for s in kept2)
+
+    # 2) No cross-direction eviction: 4 held shorts stay when 8 Tier-1 longs arrive
+    extra_long_syms = [f"XL{i}-USDT-SWAP" for i in range(1, 9)]
+    held_shorts = [s for s in kept2 if s.direction == "short"]
+    m2 = {
+        s: _minute(t1 + timedelta(minutes=1), price=0.88)
+        for s in [*all_syms, *extra_long_syms]
+    }
+    vols2 = {s: 5e6 for s in [*all_syms, *extra_long_syms]}
+    extra_longs = [_long_cand(s, tier=1, rise=0.05) for s in extra_long_syms]
+    t2 = t1 + timedelta(minutes=2)
+    kept_nc, st_nc, _, ex_nc, _, _ = slots.apply_unified_hysteresis(
+        held_shorts,
+        {},
+        extra_longs,
+        [],
+        minutes=m2,
+        vol_24h_map=vols2,
+        warnings={},
+        now=t2,
+    )
+    assert ex_nc == []
+    assert [s.symbol for s in kept_nc] == [s.symbol for s in held_shorts]
+    assert len(st_nc) == 4  # only the 4 free slots accept new longs
+
+    # 3) Priority: Tier 1 (S1 long + T4 short) beat Tier 2 (S4 long) for 2 free slots
+    held6 = [
+        slots.ActiveSlot(
+            event_id=i,
+            slot_index=i,
+            symbol=f"H{i}-USDT-SWAP",
+            direction="long",
+            entered_at=T0,
+            enter_reason="s1_slow",
+            rule_tier=1,
+            rule_sources=["s1_slow"],
+            rule_tags=[slots.S1_RULE_TAG],
+            strength=1.0,
+            price_at_enter=1.0,
+            current_price=1.0,
+            snapshot={"source": "feature"},
+        )
+        for i in range(1, 7)
+    ]
+    held6_cands = [_long_cand(s.symbol, tier=1) for s in held6]
+    s1_new = _long_cand("S1NEW-USDT-SWAP", tier=1, rise=0.20)
+    s4_new = _long_cand("S4NEW-USDT-SWAP", tier=2, rise=0.10)
+    t4_new = _short_cand("T4NEW-USDT-SWAP")
+    p_syms = [s.symbol for s in held6] + [s1_new.symbol, s4_new.symbol, t4_new.symbol]
+    pm = {s: _minute(T0 - timedelta(seconds=10), price=0.90) for s in p_syms}
+    pv = {s: 5e6 for s in p_syms}
+    _, pst1, _, _, _, _ = slots.apply_unified_hysteresis(
+        held6,
+        {},
+        [*held6_cands, s1_new, s4_new],
+        [t4_new],
+        minutes=pm,
+        vol_24h_map=pv,
+        warnings={},
+        now=T0,
+    )
+    assert set(pst1.keys()) == {
+        ("S1NEW-USDT-SWAP", "long"),
+        ("T4NEW-USDT-SWAP", "short"),
+    }
+    pm2 = {s: _minute(t1 - timedelta(seconds=10), price=0.90) for s in p_syms}
+    kept_p2, _, ent_p2, _, _, _ = slots.apply_unified_hysteresis(
+        held6,
+        pst1,
+        [*held6_cands, s1_new, s4_new],
+        [t4_new],
+        minutes=pm2,
+        vol_24h_map=pv,
+        warnings={},
+        now=t1,
+    )
+    assert sorted((s.symbol, s.direction, s.slot_index) for s in ent_p2) == [
+        ("S1NEW-USDT-SWAP", "long", 7),
+        ("T4NEW-USDT-SWAP", "short", 8),
+    ]
+    assert len(kept_p2) == 8
+
+
+async def test_deploy_transition_reindexes_without_fake_events_and_handles_overflow():
+    # 1) Pure transition: colliding long #1,#2 + short #1,#2 -> shorts move to #3,#4
+    l1 = slots.ActiveSlot(
+        event_id=1,
+        slot_index=1,
+        symbol="L1-USDT-SWAP",
+        direction="long",
+        entered_at=T0 - timedelta(hours=3),
+        enter_reason="s1_slow",
+        rule_tier=1,
+        rule_sources=["s1_slow"],
+        rule_tags=[slots.S1_RULE_TAG],
+        strength=1.0,
+        price_at_enter=1.0,
+        current_price=1.0,
+    )
+    l2 = slots.ActiveSlot(
+        event_id=2,
+        slot_index=2,
+        symbol="L2-USDT-SWAP",
+        direction="long",
+        entered_at=T0 - timedelta(hours=2),
+        enter_reason="s1_slow",
+        rule_tier=1,
+        rule_sources=["s1_slow"],
+        rule_tags=[slots.S1_RULE_TAG],
+        strength=1.0,
+        price_at_enter=1.0,
+        current_price=1.0,
+    )
+    sh1 = slots.ActiveSlot(
+        event_id=3,
+        slot_index=1,
+        symbol="SH1-USDT-SWAP",
+        direction="short",
+        entered_at=T0 - timedelta(hours=1),
+        enter_reason="t4_long_crowd",
+        rule_tier=1,
+        rule_sources=["t4_long_crowd"],
+        rule_tags=[slots.T4_SHORT_RULE_TAG],
+        strength=0.08,
+        price_at_enter=0.90,
+        current_price=0.88,
+        snapshot={"ref_high": 1.0, "stop": 1.0},
+    )
+    sh2 = slots.ActiveSlot(
+        event_id=4,
+        slot_index=2,
+        symbol="SH2-USDT-SWAP",
+        direction="short",
+        entered_at=T0 - timedelta(minutes=30),
+        enter_reason="t4_long_crowd",
+        rule_tier=1,
+        rule_sources=["t4_long_crowd"],
+        rule_tags=[slots.T4_SHORT_RULE_TAG],
+        strength=0.06,
+        price_at_enter=0.90,
+        current_price=0.89,
+        snapshot={"ref_high": 1.0, "stop": 1.0},
+    )
+    norm, reindexed, overflow = slots.reconcile_transition_slots([l1, l2, sh1, sh2])
+    assert overflow == []
+    assert [(s.symbol, s.slot_index) for s in norm] == [
+        ("L1-USDT-SWAP", 1),
+        ("L2-USDT-SWAP", 2),
+        ("SH1-USDT-SWAP", 3),
+        ("SH2-USDT-SWAP", 4),
+    ]
+    assert [(s.symbol, s.slot_index) for s in reindexed] == [
+        ("SH1-USDT-SWAP", 3),
+        ("SH2-USDT-SWAP", 4),
+    ]
+
+    # 2) Defensive >8 overflow: 6 long + 4 short = 10 active -> keep earliest 8, exit 2
+    many = [
+        slots.ActiveSlot(
+            event_id=i,
+            slot_index=((i - 1) % 6) + 1,
+            symbol=f"C{i}-USDT-SWAP",
+            direction="long" if i <= 6 else "short",
+            entered_at=T0 - timedelta(minutes=20 - i),
+            enter_reason="s1_slow" if i <= 6 else "t4_long_crowd",
+            rule_tier=1,
+            rule_sources=["s1_slow" if i <= 6 else "t4_long_crowd"],
+            rule_tags=[slots.S1_RULE_TAG if i <= 6 else slots.T4_SHORT_RULE_TAG],
+            strength=1.0,
+            price_at_enter=1.0,
+            current_price=1.0,
+            snapshot={"ref_high": 1.1, "stop": 1.1} if i > 6 else {},
+        )
+        for i in range(1, 11)
+    ]
+    norm_ov, _, ov_exits = slots.reconcile_transition_slots(many)
+    assert len(norm_ov) == 8
+    assert sorted(s.slot_index for s in norm_ov) == list(range(1, 9))
+    assert len(ov_exits) == 2
+    for sl, reason in ov_exits:
+        assert reason == "rank_drop"
+        assert reason in ALLOWED_EXIT_REASONS
+        assert sl.snapshot["exit_detail"] == "pool_merge_overflow"
+        assert sl.symbol in {"C9-USDT-SWAP", "C10-USDT-SWAP"}
+
+    # 3) DB tick issues UPDATE_SLOT_INDEX_SQL without writing any exit or enter events
+    executed: list[tuple[str, tuple]] = []
+
+    class FakeTransitionDB:
+        async def execute(self, sql, *args):
+            executed.append((sql, args))
+
+        async def fetchval(self, sql, *args):
+            if "INSERT INTO pick_slot_events" in sql:
+                executed.append((sql, args))
+                return 999
+            return 0
+
+        async def fetch(self, sql, *args):
+            if "FROM cycle_type_events" in sql and "s1_slow" in sql:
+                return [
+                    {
+                        "symbol": "L1-USDT-SWAP",
+                        "cycle_id": 1,
+                        "kind": "rise",
+                        "type": "s1_slow",
+                        "first_at": T0 - timedelta(hours=3),
+                        "price_at": 1.0,
+                        "ref_high": 1.05,
+                        "metrics": "{}",
+                        "start_price": 0.8,
+                    }
+                ]
+            if "FROM market_features_1m" in sql:
+                return [
+                    {
+                        "symbol": "L1-USDT-SWAP",
+                        "time": T0 - timedelta(seconds=20),
+                        "price": 1.02,
+                        "ls": 0.85,
+                        "tp": 1.1,
+                        "funding": -0.001,
+                        "oi": 5e6,
+                    },
+                    {
+                        "symbol": "SH1-USDT-SWAP",
+                        "time": T0 - timedelta(seconds=20),
+                        "price": 0.88,
+                        "ls": 1.3,
+                        "tp": 0.9,
+                        "funding": 0.0002,
+                        "oi": 5e6,
+                    },
+                ]
+            if "FROM feature_hourly" in sql:
+                return [
+                    {"symbol": "L1-USDT-SWAP", "vol_24h": 5e6},
+                    {"symbol": "SH1-USDT-SWAP", "vol_24h": 5e6},
+                ]
+            if "FROM pick_slot_events" in sql and "exited_at IS NULL" in sql:
+                return [
+                    {
+                        "id": 10,
+                        "symbol": "L1-USDT-SWAP",
+                        "direction": "long",
+                        "slot_index": 1,
+                        "entered_at": T0 - timedelta(hours=2),
+                        "enter_reason": "s1_slow",
+                        "rule_tier": 1,
+                        "rule_sources": '["s1_slow"]',
+                        "rule_tags": '["S1 慢逼空"]',
+                        "strength": 1.0,
+                        "snapshot": "{}",
+                        "price_at_enter": 1.0,
+                    },
+                    {
+                        "id": 11,
+                        "symbol": "SH1-USDT-SWAP",
+                        "direction": "short",
+                        "slot_index": 1,
+                        "entered_at": T0 - timedelta(hours=1),
+                        "enter_reason": "t4_long_crowd",
+                        "rule_tier": 1,
+                        "rule_sources": '["t4_long_crowd"]',
+                        "rule_tags": '["T4 多头拥挤回落"]',
+                        "strength": 0.07,
+                        "snapshot": json.dumps({"ref_high": 1.0, "stop": 1.0}),
+                        "price_at_enter": 0.90,
+                    },
+                ]
+            return []
+
+    res = await slots.run_slots_db_tick(FakeTransitionDB(), T0, state={})
+    assert res["reindexed"] == 1
+    assert res["entered"] == 0 and res["exited"] == 0
+    assert [(s.symbol, s.slot_index) for s in res["slots"]] == [
+        ("L1-USDT-SWAP", 1),
+        ("SH1-USDT-SWAP", 2),
+    ]
+    reindex_calls = [args for sql, args in executed if "SET slot_index = $2" in sql]
+    assert reindex_calls == [(11, 2)]
+    assert not any("SET exited_at" in sql for sql, _ in executed)
+    assert not any("INSERT INTO pick_slot_events" in sql for sql, _ in executed)
+
+
+async def test_source_tag_redis_v4_and_journal_by_source_never_mixes_directions():
+    class FakeRedis:
+        def __init__(self):
+            self.store: dict[str, str] = {}
+
+        async def set(self, key, val, ex=None):
+            self.store[key] = val
+
+    redis = FakeRedis()
+    lg = slots.ActiveSlot(
+        event_id=1,
+        slot_index=1,
+        symbol="LONG1-USDT-SWAP",
+        direction="long",
+        entered_at=T0,
+        enter_reason="s1_slow",
+        rule_tier=1,
+        rule_sources=["s1_slow"],
+        rule_tags=[slots.S1_RULE_TAG],
+        strength=1.2,
+        price_at_enter=1.0,
+        current_price=1.05,
+        snapshot={"source": "case"},
+        source="case",
+    )
+    sh = slots.ActiveSlot(
+        event_id=2,
+        slot_index=2,
+        symbol="SHORT1-USDT-SWAP",
+        direction="short",
+        entered_at=T0,
+        enter_reason="t4_long_crowd",
+        rule_tier=1,
+        rule_sources=["t4_long_crowd"],
+        rule_tags=[slots.T4_SHORT_RULE_TAG],
+        strength=0.06,
+        price_at_enter=0.90,
+        current_price=0.87,
+        snapshot={"source": "both", "ref_high": 0.98, "stop": 0.98},
+        source="both",
+    )
+    await slots.publish_slots_redis(
+        redis, [sh, lg], updated_at=T0, sample_n=12, short_sample_n=4
+    )
+    assert slots.PICK_SLOTS_REDIS_KEY == "opportunities:pick_slots:v4"
+    payload = json.loads(redis.store[slots.PICK_SLOTS_REDIS_KEY])
+    assert payload["max_slots"] == 8
+    assert payload["max_short"] == 4
+    assert payload["sample_n"] == {"long": 12, "short": 4}
+    assert "short_slots" not in payload
+    got = [(s["slot_index"], s["direction"], s["source"]) for s in payload["slots"]]
+    assert got == [
+        (1, "long", "case"),
+        (2, "short", "both"),
+    ]
+
+    # Journal summary splits strictly by (direction, source) and never mixes directions
+    summary = slots.summarize_slot_journal_rows(
+        [
+            {
+                "direction": "long",
+                "snapshot": None,  # legacy row defaults to "feature"
+                "x2_exit_reason": "top_exit",
+                "x2_net": 0.10,
+                "x2_alt_net": 0.02,
+                "x2_filled_at": T0,
+            },
+            {
+                "direction": "long",
+                "snapshot": json.dumps({"source": "case"}),
+                "x2_exit_reason": "sl",
+                "x2_net": -0.10,
+                "x2_alt_net": 0.0,
+                "x2_filled_at": T0,
+            },
+            {
+                "direction": "short",
+                "snapshot": json.dumps({"source": "both"}),
+                "x2_exit_reason": "time",
+                "x2_net": 0.06,
+                "x2_alt_net": -0.02,
+                "x2_filled_at": T0,
+            },
+        ]
+    )
+    assert summary.x2.n == 2
+    assert summary.short_e1a.n == 1
+    assert summary.by_source.long_x2["feature"].n == 1
+    assert summary.by_source.long_x2["feature"].mean_net == pytest.approx(0.10)
+    assert summary.by_source.long_x2["case"].n == 1
+    assert summary.by_source.long_x2["case"].mean_net == pytest.approx(-0.10)
+    assert summary.by_source.long_x2["both"].n == 0
+    assert summary.by_source.short_e1a["both"].n == 1
+    assert summary.by_source.short_e1a["both"].mean_net == pytest.approx(0.06)
+    assert summary.by_source.short_e1a["feature"].n == 0
+
+
+async def test_runtime_jev_filters_long_only_and_ignores_short_only_change(monkeypatch):
+    seen_choose_syms: list[list[str]] = []
+
+    class FakeChooser:
+        async def choose(self, slot_list, *, open_positions_count, now):
+            seen_choose_syms.append([s.symbol for s in slot_list])
+            return chooser.ChooserResult(status="ok", picks=[])
+
+    class FakeDB:
+        async def fetch(self, sql, *args):
+            return []
+
+        async def fetchrow(self, sql, *args):
+            # Recent decision (< 15m ago) so only long_membership_changed triggers Jev.
+            return {"decided_at": datetime.now(UTC) - timedelta(minutes=2)}
+
+    class FakePool:
+        def acquire(self):
+            class _Ctx:
+                async def __aenter__(self_inner):
+                    return FakeDB()
+
+                async def __aexit__(self_inner, *exc):
+                    return False
+
+            return _Ctx()
+
+    long_slot = slots.ActiveSlot(
+        event_id=1,
+        slot_index=1,
+        symbol="LONG1-USDT-SWAP",
+        direction="long",
+        entered_at=T0,
+        enter_reason="s1_slow",
+        rule_tier=1,
+        rule_sources=["s1_slow"],
+        rule_tags=[slots.S1_RULE_TAG],
+        strength=1.5,
+        price_at_enter=1.0,
+        current_price=1.02,
+    )
+    short_slot = slots.ActiveSlot(
+        event_id=2,
+        slot_index=2,
+        symbol="SHORT1-USDT-SWAP",
+        direction="short",
+        entered_at=T0,
+        enter_reason="t4_long_crowd",
+        rule_tier=1,
+        rule_sources=["t4_long_crowd"],
+        rule_tags=[slots.T4_SHORT_RULE_TAG],
+        strength=0.07,
+        price_at_enter=0.90,
+        current_price=0.88,
+        snapshot={"ref_high": 0.96, "stop": 0.96},
+    )
+
+    runtime = rt.FeatureRuntime.__new__(rt.FeatureRuntime)
+    runtime.stopping = False
+    runtime.running = set()
+    runtime.pool = FakePool()
+    runtime.redis = None
+    runtime.settings = SimpleNamespace(jev_config=lambda: None)
+    runtime._pick_slots_state = {}
+    runtime._jev_breaker = chooser.CircuitBreaker()
+    runtime.demo_trader = SimpleNamespace(tick_jev=lambda *a, **kw: asyncio.sleep(0))
+
+    async def fake_job(name, fn, *, with_connection=False):
+        await fn(FakeDB())
+
+    async def _noop(val):
+        return val
+
+    runtime._job = fake_job
+    monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
+    monkeypatch.setattr(rt, "make_chooser", lambda cfg, breaker=None: FakeChooser())
+    monkeypatch.setattr(rt, "record_jev_decision", lambda db, **kw: _noop((1, [], [])))
+
+    # Short-only membership change must NOT trigger Jev
+    async def fake_short_only(db, now, *, state=None):
+        return {
+            "slots": [long_slot, short_slot],
+            "updated_at": now,
+            "sample_n": 10,
+            "short_sample_n": 2,
+            "membership_changed": True,
+            "long_membership_changed": False,
+        }
+
+    monkeypatch.setattr(rt, "run_slots_db_tick", fake_short_only)
+    await runtime.pick_slots_tick()
+    assert seen_choose_syms == []
+
+    # Long membership change triggers Jev with ONLY long_slot
+    async def fake_long_changed(db, now, *, state=None):
+        return {
+            "slots": [long_slot, short_slot],
+            "updated_at": now,
+            "sample_n": 10,
+            "short_sample_n": 2,
+            "membership_changed": True,
+            "long_membership_changed": True,
+        }
+
+    monkeypatch.setattr(rt, "run_slots_db_tick", fake_long_changed)
+    await runtime.pick_slots_tick()
+    assert seen_choose_syms == [["LONG1-USDT-SWAP"]]

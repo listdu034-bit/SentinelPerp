@@ -201,6 +201,8 @@ const makeSlotsFixture = (): PickSlotsResponse => {
     generated_at: new Date(now).toISOString(),
     updated_at: new Date(now - 30_000).toISOString(),
     max_slots: 8,
+    max_short: 4,
+    sample_n: { long: 14, short: 0 },
     jev: {
       configured: true,
       status: 'ok',
@@ -223,6 +225,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         slot_index: 1,
         symbol: 'MEME-USDT-SWAP',
         direction: 'long',
+        source: 'feature',
         rule_tier: 1,
         rule_sources: ['s1_slow'],
         rule_tags: ['S1 慢逼空'],
@@ -247,6 +250,7 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         slot_index: 2,
         symbol: 'OTHER-USDT-SWAP',
         direction: 'long',
+        source: 'case',
         rule_tier: 2,
         rule_sources: ['s4_build'],
         rule_tags: ['S4 加仓拉升·未拥挤'],
@@ -267,13 +271,11 @@ const makeSlotsFixture = (): PickSlotsResponse => {
         jev_prob: null,
         jev_tp_prob: null,
       },
-    ],
-    max_short_slots: 4,
-    short_slots: [
       {
-        slot_index: 1,
+        slot_index: 3,
         symbol: 'EDEN-USDT-SWAP',
         direction: 'short',
+        source: 'feature',
         rule_tier: 1,
         rule_sources: ['t4_long_crowd'],
         rule_tags: ['T4 多头拥挤回落'],
@@ -549,39 +551,37 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
   expect(css).toContain('min-height: 44px;');
 });
 
-it('renders 8 fixed long-entry slots with Jev star, sample badge, empty rows, and archive link', async () => {
+it('renders unified 8-cell slot board with long/short colors, source chips, Jev star, and archive link', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
   const slotsPanel = screen.getByRole('region', { name: '选币' });
-  expect(within(slotsPanel).getByText('◆ 做多进场槽位 · 最多 8 个')).toBeTruthy();
-  expect(within(slotsPanel).getByText('特征库涨法 · 2/8')).toBeTruthy();
+  expect(within(slotsPanel).getByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4')).toBeTruthy();
+  expect(within(slotsPanel).getByText('多 2 · 空 1 / 8')).toBeTruthy();
   await within(slotsPanel).findByText('S1 慢逼空');
   expect(within(slotsPanel).getByText('S4 加仓拉升·未拥挤')).toBeTruthy();
+  expect(within(slotsPanel).getByText('T4 多头拥挤回落')).toBeTruthy();
   expect(within(slotsPanel).getByText('★ 48%')).toBeTruthy();
   expect(within(slotsPanel).getAllByText('观察中 · 样本不足')).toHaveLength(2);
-  expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(9);
-  expect(
-    within(slotsPanel).getByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足'),
-  ).toBeTruthy();
-  expect(within(slotsPanel).getByText('1/4')).toBeTruthy();
-  expect(within(slotsPanel).getByText('T4 多头拥挤回落')).toBeTruthy();
-  const edenShortBtn = within(slotsPanel).getByRole('button', { name: /S#1.*EDEN/ });
+  expect(within(slotsPanel).getAllByText('特征')).toHaveLength(2);
+  expect(within(slotsPanel).getByText('案例')).toBeTruthy();
+  expect(within(slotsPanel).getAllByText('空槽')).toHaveLength(5);
+  expect(slotsPanel.querySelectorAll('.dn-slot-row, .dn-slot-empty')).toHaveLength(8);
+  const edenShortBtn = within(slotsPanel).getByRole('button', { name: /#3.*EDEN/ });
+  expect(edenShortBtn.className).toContain('is-short-slot');
   expect(edenShortBtn.getAttribute('title')).toContain('参考高点 0.91');
   expect(edenShortBtn.getAttribute('title')).toContain('止损 0.91');
-  expect(
-    within(slotsPanel).getByText(
-      '仅特征库涨法类型（S1 慢逼空 / S4 加仓拉升·未拥挤）可进槽位；不足 8 个时留空',
-    ),
-  ).toBeTruthy();
+  expect(edenShortBtn.getAttribute('title')).toContain('来源 特征');
   expect(within(slotsPanel).queryByText('负资金费')).toBeNull();
   const memeSlotBtn = within(slotsPanel).getByRole('button', { name: /MEME/ });
+  expect(memeSlotBtn.className).toContain('is-long-slot');
   expect(memeSlotBtn.getAttribute('title')).toContain('已涨 +28.4%');
   expect(memeSlotBtn.getAttribute('title')).toContain('资金费 −0.41%');
   expect(memeSlotBtn.getAttribute('title')).toContain('币持仓 +104%');
   expect(memeSlotBtn.getAttribute('title')).toContain('散户多空比 0.85');
   const otherSlotBtn = within(slotsPanel).getByRole('button', { name: /OTHER/ });
+  expect(otherSlotBtn.getAttribute('title')).toContain('来源 案例');
   expect(otherSlotBtn.getAttribute('title')).toContain('已涨 +21.5%');
   expect(otherSlotBtn.getAttribute('title')).toContain('资金费 −0.02%');
   const archiveLink = within(slotsPanel).getByRole('link', { name: '历史归档 →' });

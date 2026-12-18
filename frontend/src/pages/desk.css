@@ -643,40 +643,50 @@
   font: 400 10px/1.3 var(--dn-mono);
   white-space: nowrap;
 }
-.dn-short-slots-block {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(255, 77, 109, .32);
-  min-width: 0;
+.dn-slot-source {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid rgba(56, 226, 255, .38);
+  border-radius: 3px;
+  background: rgba(56, 226, 255, .08);
+  color: var(--dn-cyan);
+  font: 500 10px/1.3 var(--dn-mono);
+  white-space: nowrap;
 }
-.dn-short-slots-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  min-width: 0;
+.dn-slot-source.is-source-case {
+  border-color: rgba(167, 139, 250, .45);
+  background: rgba(167, 139, 250, .12);
+  color: #c4b5fd;
 }
-.dn-short-slots-title {
-  margin: 0;
-  color: var(--dn-down, #ff5d7a);
-  font: 600 11.5px/1.35 var(--dn-sans);
-  overflow-wrap: anywhere;
+.dn-slot-source.is-source-both {
+  border-color: rgba(255, 210, 63, .5);
+  background: rgba(255, 210, 63, .12);
+  color: var(--dn-yellow);
+}
+.dn-slot-row.is-long-slot {
+  border-color: rgba(0, 230, 118, .25);
+  border-left: 2px solid var(--dn-green, #00e676);
+  background: rgba(0, 230, 118, .04);
+}
+.dn-slot-row.is-long-slot.is-jev {
+  border-color: rgba(255, 210, 63, .4);
+  border-left: 2px solid var(--dn-yellow);
+  background: rgba(255, 210, 63, .06);
 }
 .dn-slot-row.is-short-slot {
-  border-color: rgba(255, 77, 109, .28);
+  border-color: rgba(255, 77, 109, .32);
+  border-left: 2px solid var(--dn-red, #ff3b6b);
   background: rgba(255, 77, 109, .05);
 }
-.dn-slot-empty.is-short-empty {
-  border-bottom-color: rgba(255, 77, 109, .18);
+.dn-pick-tag.is-long-tag {
+  border-color: rgba(0, 230, 118, .35);
+  color: var(--dn-green, #3df59b);
+  background: rgba(0, 230, 118, .08);
 }
 .dn-pick-tag.is-short-tag {
   border-color: rgba(255, 77, 109, .4);
   color: var(--dn-down, #ff7a92);
   background: rgba(255, 77, 109, .09);
-}
-.dn-slots-note.is-short-note {
-  border-color: rgba(255, 77, 109, .28);
 }
 .dn-order-score {
   display: flex;

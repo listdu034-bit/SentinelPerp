@@ -959,12 +959,18 @@ try {
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
         const slotsRegion = desk.getByRole('region', { name: '选币', exact: true });
-        await slotsRegion.getByText('◆ 做多进场槽位 · 最多 8 个', { exact: true }).waitFor();
+        await slotsRegion.getByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4', { exact: true }).waitFor();
+        await slotsRegion.getByText('多 2 · 空 1 / 8', { exact: true }).waitFor();
         await slotsRegion.getByText('BTW', { exact: true }).waitFor();
         await slotsRegion.getByText('S1 慢逼空', { exact: true }).waitFor();
         await slotsRegion.getByText('S4 加仓拉升·未拥挤', { exact: true }).waitFor();
+        await slotsRegion.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
+        await slotsRegion.getByText('EDEN', { exact: true }).waitFor();
+        await slotsRegion.getByText('特征', { exact: true }).first().waitFor();
         await slotsRegion.getByText('空槽', { exact: true }).first().waitFor();
-        await slotsRegion.getByText('仅特征库涨法类型（S1 慢逼空 / S4 加仓拉升·未拥挤）可进槽位；不足 8 个时留空', { exact: true }).waitFor();
+        if (await slotsRegion.locator('.dn-slot-row, .dn-slot-empty').count() !== 8) {
+          throw new Error('Desk unified slot board must render exactly 8 cells');
+        }
         const btwSlotTitle = await slotsRegion.getByRole('button', { name: /BTW/ }).first().getAttribute('title');
         if (!btwSlotTitle || !btwSlotTitle.includes('已涨 +28.4%') || !btwSlotTitle.includes('资金费 −0.32%') || !btwSlotTitle.includes('币持仓 +84%')) {
           throw new Error(`Expected S1 slot tooltip with rise, funding, and OI change, got: ${btwSlotTitle}`);
@@ -974,11 +980,8 @@ try {
           throw new Error(`Expected S4 slot tooltip with rise and retail LS, got: ${memeSlotTitle}`);
         }
         if (await slotsRegion.locator('.dn-pick-tag').filter({ hasText: /负资金费|持仓 \+|资金费 |上涨模型/ }).count() !== 0) {
-          throw new Error('Slot chips must show joint-rule names only (S1/S4), not standalone metrics or up-model labels');
+          throw new Error('Slot chips must show joint-rule names only (S1/S4/T4), not standalone metrics or up-model labels');
         }
-        await slotsRegion.getByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足', { exact: true }).waitFor();
-        await slotsRegion.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
-        await slotsRegion.getByText('EDEN', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('BTW', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('警告：T3 高位平台', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '下单', exact: true }).getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
@@ -1072,8 +1075,13 @@ try {
         await picksPage.getByText('收益为毛收益（不含手续费和资金费）；入场价 = 选出后下一分钟的最终收盘价。', { exact: true }).waitFor();
         await picksPage.getByText('数据不足', { exact: true }).first().waitFor();
         const liveSlotBoard = picksPage.getByRole('region', { name: '实时进场槽位', exact: true });
-        await liveSlotBoard.getByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足', { exact: true }).waitFor();
+        await liveSlotBoard.getByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4', { exact: true }).waitFor();
+        await liveSlotBoard.getByText('多 2 · 空 1 / 8', { exact: true }).waitFor();
         await liveSlotBoard.getByText('T4 多头拥挤回落', { exact: true }).waitFor();
+        await liveSlotBoard.getByText('特征', { exact: true }).first().waitFor();
+        if (await liveSlotBoard.locator('.pk-sb-cell').count() !== 8) {
+          throw new Error('Picks unified slot board must render exactly 8 cells');
+        }
         const slotJournal = picksPage.getByRole('region', { name: '做多槽位日志', exact: true });
         await slotJournal.getByText('X2 实盘口径（部署后前瞻）', { exact: true }).waitFor();
         await slotJournal.getByText('同小时山寨基准（−10%止损/48h，无见顶离场）', { exact: true }).waitFor();

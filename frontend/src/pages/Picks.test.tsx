@@ -373,11 +373,14 @@ beforeEach(() => {
     generated_at: '2026-12-17T08:00:00Z',
     updated_at: '2026-12-17T07:59:30Z',
     max_slots: 8,
+    max_short: 4,
+    sample_n: { long: 8, short: 0 },
     slots: [
       {
         slot_index: 1,
         symbol: 'SLOTL-USDT-SWAP',
         direction: 'long',
+        source: 'feature',
         rule_tier: 1,
         rule_sources: ['s1_slow'],
         rule_tags: ['S1 慢逼空'],
@@ -392,13 +395,11 @@ beforeEach(() => {
         jev_prob: null,
         jev_tp_prob: null,
       },
-    ],
-    max_short_slots: 4,
-    short_slots: [
       {
-        slot_index: 1,
+        slot_index: 2,
         symbol: 'SLOTS-USDT-SWAP',
         direction: 'short',
+        source: 'both',
         rule_tier: 1,
         rule_sources: ['t4_long_crowd'],
         rule_tags: ['T4 多头拥挤回落'],
@@ -683,12 +684,20 @@ it('renders 做多槽位日志 card with X2 metrics, baseline label, sample badg
   expect(within(legacy).getByText('sl5 4')).toBeTruthy();
 });
 
-it('renders live slot board with separate red T4 short row alongside long slots', async () => {
+it('renders unified 8-cell live slot board with long/short styling and source chips', async () => {
   renderPicks();
   const board = screen.getByRole('region', { name: '实时进场槽位' });
-  expect(await within(board).findByText('做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足')).toBeTruthy();
-  expect(within(board).getByText('多 1/8 · 空 1/4 · 仅记录不下单')).toBeTruthy();
+  expect(await within(board).findByText('◆ 进场槽位 · 多空共 8 个 · 空最多 4')).toBeTruthy();
+  expect(within(board).getByText('多 1 · 空 1 / 8')).toBeTruthy();
   expect(within(board).getByText('S1 慢逼空')).toBeTruthy();
   expect(within(board).getByText('T4 多头拥挤回落')).toBeTruthy();
-  expect(within(board).getByRole('link', { name: /SLOTS/ }).getAttribute('href')).toBe('/markets/SLOTS-USDT-SWAP');
+  expect(within(board).getByText('特征')).toBeTruthy();
+  expect(within(board).getByText('双确认')).toBeTruthy();
+  expect(within(board).getAllByText('空槽')).toHaveLength(6);
+  expect(board.querySelectorAll('.pk-sb-cell')).toHaveLength(8);
+  const shortLink = within(board).getByRole('link', { name: /SLOTS/ });
+  expect(shortLink.getAttribute('href')).toBe('/markets/SLOTS-USDT-SWAP');
+  expect(shortLink.className).toContain('is-short');
+  const longLink = within(board).getByRole('link', { name: /SLOTL/ });
+  expect(longLink.className).toContain('is-long');
 });

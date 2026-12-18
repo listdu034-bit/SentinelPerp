@@ -945,6 +945,7 @@ export const pickSlotsFixture = {
       slot_index: 1,
       symbol: symbol('BTW'),
       direction: 'long',
+      source: 'feature',
       rule_tier: 1,
       rule_sources: ['s1_slow'],
       rule_tags: ['S1 慢逼空'],
@@ -969,6 +970,7 @@ export const pickSlotsFixture = {
       slot_index: 2,
       symbol: symbol('MEME'),
       direction: 'long',
+      source: 'feature',
       rule_tier: 2,
       rule_sources: ['s4_build'],
       rule_tags: ['S4 加仓拉升·未拥挤'],
@@ -989,13 +991,11 @@ export const pickSlotsFixture = {
       jev_prob: 0.45,
       jev_tp_prob: 0.45,
     },
-  ],
-  max_short_slots: 4,
-  short_slots: [
     {
-      slot_index: 1,
+      slot_index: 3,
       symbol: symbol('EDEN'),
       direction: 'short',
+      source: 'feature',
       rule_tier: 1,
       rule_sources: ['t4_long_crowd'],
       rule_tags: ['T4 多头拥挤回落'],
@@ -1019,6 +1019,8 @@ export const pickSlotsFixture = {
       jev_tp_prob: null,
     },
   ],
+  max_short: 4,
+  sample_n: { long: 14, short: 0 },
 };
 
 export const jevBotFixture = {

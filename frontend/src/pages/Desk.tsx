@@ -16,7 +16,7 @@ import {
 import { retTone } from './picksData';
 import {
   formatHeldMinutes, formatProbPct, formatUsdtSigned, jevEmptyStateLabel,
-  padToEightSlots, slotTooltip, useJevBotStatus, usePickSlots,
+  padToEightSlots, slotSourceKey, slotSourceLabel, slotTooltip, useJevBotStatus, usePickSlots,
 } from './slotsData';
 import './desk.css';
 
@@ -460,17 +460,17 @@ function SlotsPanel({
   nowMs: number;
 }) {
   const maxSlots = data?.max_slots ?? 8;
-  const padded = padToEightSlots(data?.slots, maxSlots);
-  const filledCount = data?.slots.length ?? 0;
-  const maxShortSlots = data?.max_short_slots ?? 4;
-  const shortSlots = data?.short_slots ?? [];
-  const paddedShort = padToEightSlots(shortSlots, maxShortSlots);
-  const shortFilledCount = shortSlots.length;
+  const maxShort = data?.max_short ?? 4;
+  const slots = data?.slots ?? [];
+  const padded = padToEightSlots(slots, maxSlots);
+  const filledCount = slots.length;
+  const longCount = slots.filter(slot => slot.direction === 'long').length;
+  const shortCount = slots.filter(slot => slot.direction === 'short').length;
 
   return <section className="dn-panel dn-picks" aria-label="选币">
     <div className="dn-panel-head">
-      <h2>◆ 做多进场槽位 · 最多 8 个</h2>
-      <span className="dn-panel-sub">特征库涨法 · {filledCount}/{maxSlots}</span>
+      <h2>◆ 进场槽位 · 多空共 {maxSlots} 个 · 空最多 {maxShort}</h2>
+      <span className="dn-panel-sub">多 {longCount} · 空 {shortCount} / {maxSlots}</span>
     </div>
     {isError ? (
       <p className="dn-empty" role="alert">选币槽位加载失败</p>
@@ -489,13 +489,15 @@ function SlotsPanel({
                 </div>
               );
             }
+            const isShort = slot.direction === 'short';
+            const srcKey = slotSourceKey(slot.source);
             const jevProb = slot.jev_tp_prob ?? slot.jev_prob;
             const tip = slotTooltip(slot);
             return (
               <button
                 type="button"
                 key={`${slot.slot_index}-${slot.symbol}-${slot.direction}`}
-                className={`dn-slot-row${slot.jev_chosen ? ' is-jev' : ''}`}
+                className={`dn-slot-row ${isShort ? 'is-short-slot' : 'is-long-slot'}${!isShort && slot.jev_chosen ? ' is-jev' : ''}`}
                 aria-pressed={slot.symbol === symbol}
                 title={tip || undefined}
                 onClick={() => pick(slot.symbol)}
@@ -503,11 +505,11 @@ function SlotsPanel({
                 <div className="dn-pick-top">
                   <span className="dn-pick-id">
                     <span className="dn-slot-num">#{slot.slot_index}</span>
-                    <span className={`dn-pick-dir ${slot.direction === 'long' ? 'is-long' : 'is-short'}`}>
-                      {slot.direction === 'long' ? '多' : '空'}
+                    <span className={`dn-pick-dir ${isShort ? 'is-short' : 'is-long'}`}>
+                      {isShort ? '空' : '多'}
                     </span>
                     <span className="dn-pick-sym">{coin(slot.symbol)}</span>
-                    {slot.jev_chosen && (
+                    {!isShort && slot.jev_chosen && (
                       <span
                         className="dn-jev-star"
                         title={`Jev 选中 · TP10 概率 ${formatProbPct(slot.jev_tp_prob)}`}
@@ -525,8 +527,16 @@ function SlotsPanel({
                 </div>
                 <div className="dn-pick-tags">
                   {slot.rule_tags.map(tag => (
-                    <span key={tag} className="dn-pick-tag">{tag}</span>
+                    <span
+                      key={tag}
+                      className={`dn-pick-tag${isShort ? ' is-short-tag' : ' is-long-tag'}`}
+                    >
+                      {tag}
+                    </span>
                   ))}
+                  <span className={`dn-slot-source is-source-${srcKey}`}>
+                    {slotSourceLabel(srcKey)}
+                  </span>
                   {slot.badge && (
                     <span className="dn-slot-badge">{slot.badge}</span>
                   )}
@@ -537,69 +547,13 @@ function SlotsPanel({
         </div>
         {filledCount < maxSlots && (
           <p className="dn-slots-note">
-            仅特征库涨法类型（S1 慢逼空 / S4 加仓拉升·未拥挤）可进槽位；不足 8 个时留空
+            多空共用 {maxSlots} 槽（空最多 {maxShort}）：多 = S1 慢逼空 / S4 加仓拉升·未拥挤，空 = 活跃 T4（仅记录不下单）；不足 {maxSlots} 个留空
           </p>
         )}
-
-        <div className="dn-short-slots-block" aria-label="做空进场槽位">
-          <div className="dn-short-slots-head">
-            <h3 className="dn-short-slots-title">做空进场 · 最多 4 个 · 仅 T4 · 观察中/样本不足</h3>
-            <span className="dn-panel-sub">{shortFilledCount}/{maxShortSlots}</span>
-          </div>
-          <div className="dn-slots-list">
-            {paddedShort.map((slot, index) => {
-              const slotNum = index + 1;
-              if (!slot) {
-                return (
-                  <div key={`short-empty-${slotNum}`} className="dn-slot-empty is-short-empty">
-                    <span className="dn-slot-num">S#{slotNum}</span>
-                    <span>空槽</span>
-                  </div>
-                );
-              }
-              const tip = slotTooltip(slot);
-              return (
-                <button
-                  type="button"
-                  key={`short-${slot.slot_index}-${slot.symbol}`}
-                  className="dn-slot-row is-short-slot"
-                  aria-pressed={slot.symbol === symbol}
-                  title={tip || undefined}
-                  onClick={() => pick(slot.symbol)}
-                >
-                  <div className="dn-pick-top">
-                    <span className="dn-pick-id">
-                      <span className="dn-slot-num">S#{slot.slot_index}</span>
-                      <span className="dn-pick-dir is-short">空</span>
-                      <span className="dn-pick-sym">{coin(slot.symbol)}</span>
-                    </span>
-                    <span className="dn-pick-meta">
-                      <span className={`dn-pick-ret ${retTone(slot.ret_since_entry)}`}>
-                        {signedPercent(slot.ret_since_entry)}
-                      </span>
-                      <span className="dn-pick-age">{formatAge(slot.entered_at, nowMs) ?? '—'}</span>
-                    </span>
-                  </div>
-                  <div className="dn-pick-tags">
-                    {slot.rule_tags.map(tag => (
-                      <span key={tag} className="dn-pick-tag is-short-tag">{tag}</span>
-                    ))}
-                    {slot.badge && (
-                      <span className="dn-slot-badge">{slot.badge}</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-          <p className="dn-slots-note is-short-note">
-            仅活跃 T4（≤4h、未创新高、无逼空、费率 &gt; −5bps）可进空槽；纸面观察不下单
-          </p>
-        </div>
       </>
     )}
     <div className="dn-picks-foot">
-      <span className="dn-panel-sub">空槽留白 · 多空分池</span>
+      <span className="dn-panel-sub">空槽留白 · 多空同池</span>
       <Link className="dn-picks-more" to="/picks">历史归档 →</Link>
     </div>
   </section>;

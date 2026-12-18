@@ -188,10 +188,18 @@ export interface JevShadowScoreboard {
   rule_top2_signal_avg_ret?: number | null;
 }
 
+export type PickSlotSource = "feature" | "case" | "both";
+
+export interface PickSlotSampleCounts {
+  long: number;
+  short: number;
+}
+
 export interface PickSlotItem {
   slot_index: number;
   symbol: string;
   direction: PickDirection;
+  source?: PickSlotSource;
   rule_tier: number;
   rule_sources: string[];
   rule_tags: string[];
@@ -219,9 +227,9 @@ export interface PickSlotsResponse {
   generated_at: string;
   updated_at: string | null;
   max_slots: number;
+  max_short?: number;
+  sample_n?: PickSlotSampleCounts;
   slots: PickSlotItem[];
-  max_short_slots?: number;
-  short_slots?: PickSlotItem[];
   jev: {
     configured: boolean;
     status: string | null;
@@ -366,10 +374,16 @@ export interface SlotShortE1aSummary {
   baseline_label: string;
 }
 
+export interface SlotJournalBySource {
+  long_x2: Record<PickSlotSource, SlotX2Summary>;
+  short_e1a: Record<PickSlotSource, SlotShortE1aSummary>;
+}
+
 export interface SlotJournalSummaryResponse {
   review_date: string;
   min_n: number;
   x2: SlotX2Summary;
   short_e1a?: SlotShortE1aSummary;
+  by_source?: SlotJournalBySource;
   legacy_24h: SlotLegacy24hSummary;
 }
