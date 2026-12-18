@@ -1,0 +1,15 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_jev_v3.sql:6: NOTICE:  column "order_source" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+ALTER TABLE
+psql:/task-scripts/migrate_jev_v3.sql:25: NOTICE:  column "v3_outcomes" of relation "jev_decisions" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_jev_v3.sql:29: NOTICE:  relation "idx_jev_decisions_schema_filled" already exists, skipping
+COMMIT
