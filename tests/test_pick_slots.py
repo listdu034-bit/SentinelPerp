@@ -142,8 +142,7 @@ def test_hard_bans_long_and_short_and_active_exit_signal_entry_ban():
         )
         == "excluded_major"
     )
-    # picks.py keeps 5m freshness; slots & exit_signals use 10m SLOT_MINUTE_FRESHNESS.
-    assert picks.MINUTE_FRESHNESS == timedelta(minutes=5)
+    # Candidate pool & exit_signals use 10m SLOT_MINUTE_FRESHNESS.
     assert slots.SLOT_MINUTE_FRESHNESS == timedelta(minutes=10)
     assert exit_signals.SLOT_MINUTE_FRESHNESS == timedelta(minutes=10)
     for lag_min in (6, 9, 10):

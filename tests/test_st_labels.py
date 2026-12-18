@@ -650,7 +650,7 @@ def test_zero_live_leakage_and_unified_registry_names():
         "backend/opportunities/slots.py",
         "backend/opportunities/exit_signals.py",
         "backend/opportunities/chooser.py",
-        "backend/opportunities/picks.py",
+        "backend/opportunities/common.py",
         "backend/api/routes/desk.py",
     )
     for rel in live_files:
@@ -675,7 +675,10 @@ def test_zero_live_leakage_and_unified_registry_names():
         "T5 其他/混合见顶",
     ]
     assert len(FALL_RULES) == 5
-    assert RULES_BANNER == "规则均处于前瞻验证期，模拟自动下单已关闭"
+    expected_banner = (
+        "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），模拟自动下单已关闭"
+    )
+    assert RULES_BANNER == expected_banner
     assert HINDSIGHT_BADGE == "事后归类 · 仅看结构，非下单依据"
     assert FORWARD_BADGE == "前瞻实测 · 2026-12-16 起"
 
