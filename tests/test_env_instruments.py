@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 
 from backend.api.dependencies import get_db, get_redis
 from backend.api.routes import picks as picks_route
-from backend.exchange.key_store import ExchangeKeyStore
+from backend.config.key_store import KeyStore
+from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
 from backend.exchange.okx_client import OkxUnavailable
 from backend.features import runtime as rt
 from backend.opportunities import chooser, slots
@@ -28,23 +29,28 @@ T0 = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
 
 def _settings_obj(tmp_path: Path):
     return SimpleNamespace(
-        ai_store=lambda: tmp_path,
+        ai_store=lambda: KeyStore(tmp_path),
         okx_rest_url="https://www.okx.com",
         jev_config=lambda: None,
     )
 
 
 def _save_okx_key(tmp_path: Path, env: str, uid: str = "123456"):
-    store = ExchangeKeyStore(tmp_path)
-    return store.save(
-        "okx",
-        env,
-        api_key=f"k-{env}",
-        api_secret=f"s-{env}",
-        passphrase=f"p-{env}",
-        uid=uid,
+    store = ExchangeKeyStore(KeyStore(tmp_path))
+    record = SavedExchangeKeys(
+        keys={
+            "api_key": f"k-{env}",
+            "secret_key": f"s-{env}",
+            "passphrase": f"p-{env}",
+        },
+        perm="read_only,trade",
+        ip="203.0.113.9",
         label=f"lbl-{env}",
+        uid=uid,
+        saved_at=T0,
     )
+    store.save("okx", env, record)
+    return record
 
 
 def _slot(idx: int, symbol: str, direction: str = "long") -> slots.ActiveSlot:
@@ -158,6 +164,20 @@ async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
         async def order(self, sym, cl_ord_id):
             return None
 
+    class FakeDB:
+        async def execute(self, sql, *args):
+            return None
+
+        async def fetchval(self, sql, *args):
+            return None
+
+        async def fetchrow(self, sql, *args):
+            return None
+
+        async def fetch(self, sql, *args):
+            return []
+
+    fake_db = FakeDB()
     demo_settings = {"pct": Decimal("0.10")}
     live_settings = {
         "pct": Decimal("0.05"),
@@ -167,7 +187,7 @@ async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
 
     # 1) Demo order populates ONLY demo catalog (ctVal=10 -> 100 USDT / 100 = 1 ct).
     ok_demo = await trader._submit(
-        SimpleNamespace(),
+        fake_db,
         DemoClient(),
         demo_settings,
         1,
@@ -186,7 +206,7 @@ async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
     # 2) Live order on LIVEONLY MUST fetch live instruments (not reuse demo catalog)
     #    and use live ctVal=1 (50 USDT / 10 = 5 cts).
     ok_live1 = await trader._submit(
-        SimpleNamespace(),
+        fake_db,
         LiveClient(),
         live_settings,
         2,
@@ -204,7 +224,7 @@ async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
     # 3) Second live order on SHARED uses cached live ctVal=1 (5 cts, NOT demo ctVal=10)
     #    and does NOT call live instruments() again within 1h.
     ok_live2 = await trader._submit(
-        SimpleNamespace(),
+        fake_db,
         LiveClient(),
         live_settings,
         3,

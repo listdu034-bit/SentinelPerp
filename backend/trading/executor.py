@@ -381,11 +381,7 @@ class DemoTrader:
         now_mono = monotonic()
         if now_mono < self.catalog_until_by_env.get(env, 0.0):
             cached = self.catalog_by_env.get(env) or {}
-            return {
-                inst_id
-                for inst_id, row in cached.items()
-                if row.get("state") == "live"
-            }
+            return {k for k, v in cached.items() if v.get("state") == "live"}
         try:
             saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", env)
             if not saved:
@@ -397,11 +393,7 @@ class DemoTrader:
                 return None
             client = self._client_for(saved, env)
             catalog = await self._ensure_catalog(client, env)
-            return {
-                inst_id
-                for inst_id, row in catalog.items()
-                if row.get("state") == "live"
-            }
+            return {k for k, v in catalog.items() if v.get("state") == "live"}
         except Exception as exc:
             self._warn_tradable_once_per_hour(
                 env,
