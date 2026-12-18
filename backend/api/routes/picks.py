@@ -1,13 +1,12 @@
-"""Read-only HTTP routes for the coin pick agent journal and 8 live pick slots."""
+"""Read-only HTTP routes for the live rule candidate pool and paper journals."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from backend.api.dependencies import get_db, get_redis
-from backend.api.routes.opportunity_model import parse_days
 from backend.library.case_anchors import CaseSignalsSummary, read_case_signals_summary
 from backend.opportunities.chooser import (
     LATEST_DECISION_SQL,
@@ -16,55 +15,20 @@ from backend.opportunities.chooser import (
     _parse_pick_list,
     read_jev_scoreboard,
 )
+from backend.opportunities.common import finite
 from backend.opportunities.cycle_watch_read import (
     PaperShortSummary,
     read_paper_short_summary,
 )
-from backend.opportunities.picks import (
-    CurrentPicksResponse,
-    HistoryPicksResponse,
-    Track,
-    finite,
-    read_current_picks,
-    read_history_picks,
-)
-from backend.opportunities.slots import (
-    ACTIVE_SLOT_EVENTS_SQL,
-    MATURED_SHORT_SLOT_COUNT_SQL,
-    MATURED_SLOT_COUNT_SQL,
-    MAX_SHORT_IN_POOL,
-    MAX_SLOTS,
-    PICK_SLOTS_REDIS_KEY,
-    SLOT_MINUTE_FRESHNESS,
-    ActiveSlot,
-    SlotItem,
-    SlotJournalSummary,
-    _parse_json,
-    read_slot_journal_summary,
-    reconcile_transition_slots,
-    slot_to_item,
-)
+from backend.opportunities.slots import JEV_POOL_CAP, PICK_SLOTS_REDIS_KEY, SlotItem
 
 router = APIRouter(prefix="/picks")
-CURRENT_CACHE_PREFIX = "api:picks:current:v4"
-CURRENT_CACHE_TTL = 30
-SLOTS_CACHE_KEY = "api:picks:slots:v4"
+SLOTS_CACHE_KEY = "api:picks:slots:v5"
 SLOTS_CACHE_TTL = 10
-SLOT_JOURNAL_CACHE_KEY = "api:picks:slot_journal:v3"
-SLOT_JOURNAL_CACHE_TTL = 60
 PAPER_SHORT_CACHE_KEY = "api:picks:paper_short:v1"
 PAPER_SHORT_CACHE_TTL = 60
 CASE_SIGNALS_CACHE_KEY = "api:picks:case_signals:v1"
 CASE_SIGNALS_CACHE_TTL = 60
-
-SLOTS_LIVE_PRICES_SQL = """
-SELECT DISTINCT ON (symbol) symbol, price_close AS price
-FROM market_features_1m
-WHERE symbol = ANY($1::text[])
-  AND time >= $2
-  AND price_close > 0 AND price_close < 'Infinity'
-ORDER BY symbol, time DESC
-"""
 
 
 class JevSnapshot(BaseModel):
@@ -84,30 +48,13 @@ class SlotSampleCounts(BaseModel):
 class PickSlotsResponse(BaseModel):
     generated_at: datetime
     updated_at: datetime | None = None
-    max_slots: int = MAX_SLOTS
-    max_short: int = MAX_SHORT_IN_POOL
+    max_slots: int | None = None
+    max_short: int | None = None
+    jev_pool_cap: int = JEV_POOL_CAP
+    total_candidates: int = 0
     sample_n: SlotSampleCounts = Field(default_factory=SlotSampleCounts)
     slots: list[SlotItem] = []
     jev: JevSnapshot
-
-
-@router.get("/current", response_model=CurrentPicksResponse)
-async def current_picks(
-    track: Track = "r1", db=Depends(get_db), redis=Depends(get_redis)
-):
-    cache_key = f"{CURRENT_CACHE_PREFIX}:{track}"
-    cached = await redis.get(cache_key)
-    if cached:
-        return CurrentPicksResponse.model_validate_json(cached)
-    result = await read_current_picks(db, datetime.now(timezone.utc), track)
-    await redis.set(cache_key, result.model_dump_json(), ex=CURRENT_CACHE_TTL)
-    return result
-
-
-@router.get("/history", response_model=HistoryPicksResponse)
-async def history_picks(days: str = "7", track: Track = "r1", db=Depends(get_db)):
-    window = parse_days(days)
-    return await read_history_picks(db, datetime.now(timezone.utc), window, track)
 
 
 @router.get("/paper-short", response_model=PaperShortSummary)
@@ -122,22 +69,6 @@ async def paper_short_summary(db=Depends(get_db), redis=Depends(get_redis)):
             PAPER_SHORT_CACHE_KEY,
             result.model_dump_json(),
             ex=PAPER_SHORT_CACHE_TTL,
-        )
-    return result
-
-
-@router.get("/slot-journal", response_model=SlotJournalSummary)
-async def slot_journal_summary(db=Depends(get_db), redis=Depends(get_redis)):
-    if redis is not None:
-        cached = await redis.get(SLOT_JOURNAL_CACHE_KEY)
-        if cached:
-            return SlotJournalSummary.model_validate_json(cached)
-    result = await read_slot_journal_summary(db)
-    if redis is not None:
-        await redis.set(
-            SLOT_JOURNAL_CACHE_KEY,
-            result.model_dump_json(),
-            ex=SLOT_JOURNAL_CACHE_TTL,
         )
     return result
 
@@ -160,9 +91,10 @@ async def case_signals_summary(db=Depends(get_db), redis=Depends(get_redis)):
 
 @router.get("/slots", response_model=PickSlotsResponse)
 async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
-    cached = await redis.get(SLOTS_CACHE_KEY)
-    if cached:
-        return PickSlotsResponse.model_validate_json(cached)
+    if redis is not None:
+        cached = await redis.get(SLOTS_CACHE_KEY)
+        if cached:
+            return PickSlotsResponse.model_validate_json(cached)
 
     now = datetime.now(timezone.utc)
     configured = request.app.state.settings.jev_config() is not None
@@ -184,8 +116,7 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
     slot_items: list[SlotItem] = []
     long_sample_n = 0
     short_sample_n = 0
-    loaded_from_redis = False
-    raw_redis = await redis.get(PICK_SLOTS_REDIS_KEY)
+    raw_redis = await redis.get(PICK_SLOTS_REDIS_KEY) if redis is not None else None
     if raw_redis:
         try:
             snap = json.loads(raw_redis)
@@ -210,65 +141,24 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
                         else None
                     )
                     slot_items.append(item)
-                loaded_from_redis = True
         except Exception:
             slot_items = []
-            loaded_from_redis = False
-
-    if not loaded_from_redis:
-        active_rows = await db.fetch(ACTIVE_SLOT_EVENTS_SQL)
-        long_sample_n = int(await db.fetchval(MATURED_SLOT_COUNT_SQL) or 0)
-        short_sample_n = int(await db.fetchval(MATURED_SHORT_SLOT_COUNT_SQL) or 0)
-        prices: dict[str, float] = {}
-        if active_rows:
-            syms = sorted({r["symbol"] for r in active_rows})
-            for pr in await db.fetch(
-                SLOTS_LIVE_PRICES_SQL,
-                syms,
-                now - SLOT_MINUTE_FRESHNESS - timedelta(hours=1),
-            ):
-                prices[pr["symbol"]] = float(pr["price"])
-        raw_slots = [
-            ActiveSlot(
-                event_id=int(row["id"]),
-                slot_index=int(row["slot_index"]),
-                symbol=row["symbol"],
-                direction=row["direction"],
-                entered_at=row["entered_at"],
-                enter_reason=row["enter_reason"],
-                rule_tier=int(row["rule_tier"]),
-                rule_sources=list(_parse_json(row["rule_sources"], [])),
-                rule_tags=list(_parse_json(row["rule_tags"], [])),
-                strength=float(row["strength"]),
-                price_at_enter=finite(row["price_at_enter"]),
-                current_price=prices.get(row["symbol"], finite(row["price_at_enter"])),
-                snapshot=dict(_parse_json(row["snapshot"], {})),
-            )
-            for row in active_rows
-        ]
-        normalized_slots, _, _ = reconcile_transition_slots(raw_slots)
-        for slot in normalized_slots:
-            sn = short_sample_n if slot.direction == "short" else long_sample_n
-            item = slot_to_item(slot, sample_n=sn, jev_pick_map=jev_pick_map)
-            pick_info = jev_pick_map.get((slot.symbol, slot.direction))
-            if pick_info is not None:
-                item.jev_chosen = True
-                item.jev_prob = finite(pick_info.get("prob"))
-                item.jev_tp_prob = finite(
-                    pick_info.get("pnet") or pick_info.get("tp_prob")
-                )
-            slot_items.append(item)
-        if active_rows:
-            updated_at = now
+            updated_at = None
 
     slot_items.sort(key=lambda s: s.slot_index)
+    for idx, item in enumerate(slot_items, start=1):
+        item.slot_index = idx
+        item.jev_visible = idx <= JEV_POOL_CAP
+
     result = PickSlotsResponse(
         generated_at=now,
         updated_at=updated_at,
-        max_slots=MAX_SLOTS,
-        max_short=MAX_SHORT_IN_POOL,
+        max_slots=None,
+        max_short=None,
+        jev_pool_cap=JEV_POOL_CAP,
+        total_candidates=len(slot_items),
         sample_n=SlotSampleCounts(long=long_sample_n, short=short_sample_n),
-        slots=slot_items[:MAX_SLOTS],
+        slots=slot_items,
         jev=JevSnapshot(
             configured=configured,
             status=latest_dec["status"]
@@ -280,5 +170,6 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
             scoreboard=scoreboard,
         ),
     )
-    await redis.set(SLOTS_CACHE_KEY, result.model_dump_json(), ex=SLOTS_CACHE_TTL)
+    if redis is not None:
+        await redis.set(SLOTS_CACHE_KEY, result.model_dump_json(), ex=SLOTS_CACHE_TTL)
     return result

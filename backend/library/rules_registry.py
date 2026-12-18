@@ -16,16 +16,28 @@ from backend.opportunities.cycle_watch_read import (
 )
 from backend.opportunities.slots import X2_REVIEW_DATE, X2_SAMPLE_MIN_N
 
-LIBRARY_RULES_CACHE_KEY = "api:library:cycles:rules:v1"
+LIBRARY_RULES_CACHE_KEY = "api:library:cycles:rules:v2"
 LIBRARY_RULES_CACHE_TTL = 60
 
-RULES_BANNER = "规则均处于前瞻验证期，模拟自动下单已关闭"
+RULES_BANNER = "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），模拟自动下单已关闭"
+RULES_BANNER_DEMO_ON = (
+    "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），模拟自动下单已开启"
+)
+SLOT_X2_ARCHIVED_AT = "2026-12-18"
+SLOT_X2_ARCHIVE_NOTE = (
+    "历史 8 槽位前瞻记录已归档（2026-12-18 冻结）；新前瞻请看 Jev v3 影子计分板"
+)
 HINDSIGHT_BADGE = "事后归类 · 仅看结构，非下单依据"
 FORWARD_BADGE = "前瞻实测 · 2026-12-16 起"
 SAMPLE_INSUFFICIENT_BADGE = "样本不足"
 ROCKET_REVIEW_DATE = "2027-02"
 FORWARD_MIN_N = 30
 RULES_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
+DEMO_BOT_ENABLED_SQL = """
+SELECT jev_enabled
+FROM trade_bot_settings
+WHERE exchange = 'okx' AND env = 'demo'
+"""
 
 DENOMINATORS_SQL = """
 SELECT count(*) FILTER (WHERE st_type_basis = 'full') AS st_full,
@@ -131,9 +143,12 @@ RISE_RULES: tuple[dict[str, Any], ...] = (
             "拉升 > 6h + 资金费负压（均值 < −0.05% 或单小时 ≤ −0.10%）"
             "+ 散户多空比低点 < 1.0 + 币本位 OI ≥ +30% + 空头爆仓 > 多头爆仓"
         ),
-        "role_badge": "做多槽位 Tier 1",
+        "role_badge": "做多候选 Tier 1",
         "role_tone": "long",
-        "role_detail": "进入 8 做多进场槽位（第一梯队），同步写入实时涨法与逼空榜",
+        "role_detail": (
+            "进入候选池（全部符合规则的候选，第一梯队，由 Jev 择优 ≤2 笔），"
+            "同步写入实时涨法与逼空榜"
+        ),
         "forward_kind": "slot_x2",
         "review_date": X2_REVIEW_DATE,
     },
@@ -147,7 +162,7 @@ RISE_RULES: tuple[dict[str, Any], ...] = (
         ),
         "role_badge": "火箭回落纸面空",
         "role_tone": "paper",
-        "role_detail": "绝不进做多槽位；停顿 3h 后由 rocket_fade 做纸面做空前瞻跟踪",
+        "role_detail": "绝不进做多候选池；停顿 3h 后由 rocket_fade 做纸面做空前瞻跟踪",
         "forward_kind": "rocket_fade",
         "review_date": ROCKET_REVIEW_DATE,
     },
@@ -161,7 +176,7 @@ RISE_RULES: tuple[dict[str, Any], ...] = (
         ),
         "role_badge": "已排除 · 对照",
         "role_tone": "excluded",
-        "role_detail": "不进做多槽位，仅作 S1 慢逼空的纸面负面对照组",
+        "role_detail": "不进做多候选池，仅作 S1 慢逼空的纸面负面对照组",
         "forward_kind": "type_event",
         "review_date": X2_REVIEW_DATE,
     },
@@ -171,11 +186,14 @@ RISE_RULES: tuple[dict[str, Any], ...] = (
         "label": "S4 加仓拉升",
         "condition": (
             "无负费率挤压 + 拉升 > 6h + 币本位 OI ≥ +15%"
-            "（入槽另须早段涨幅 < +50% 且散户多空比 < 1.2）"
+            "（入候选池另须早段涨幅 < +50% 且散户多空比 < 1.2）"
         ),
-        "role_badge": "做多槽位 Tier 2",
+        "role_badge": "做多候选 Tier 2",
         "role_tone": "long",
-        "role_detail": "仅早段未拥挤子集进入 8 做多槽位（第二梯队），全量记入实时涨法",
+        "role_detail": (
+            "仅早段未拥挤子集进入候选池（全部符合规则的候选，第二梯队），"
+            "全量记入实时涨法"
+        ),
         "forward_kind": "slot_x2",
         "review_date": X2_REVIEW_DATE,
     },
@@ -186,7 +204,7 @@ RISE_RULES: tuple[dict[str, Any], ...] = (
         "condition": "完整特征口径下，不满足 S1–S4 的其余上涨周期",
         "role_badge": "兜底 · 非信号",
         "role_tone": "muted",
-        "role_detail": "仅作特征库事后结构兜底，不产生实时事件也不进槽位或下单",
+        "role_detail": "仅作特征库事后结构兜底，不产生实时事件也不进候选池或下单",
         "forward_kind": "none",
         "review_date": None,
     },
@@ -201,9 +219,9 @@ TOP_RULES: tuple[dict[str, Any], ...] = (
             "高点小时成交额 ≥ 3 倍 7 日均量 + 空头爆仓 > 多头爆仓"
             "+ 6h 内收盘或低点跌至 ≤ 0.90 × 高点"
         ),
-        "role_badge": "多单离场 + 禁入槽位",
+        "role_badge": "多单离场 + 禁入做多",
         "role_tone": "exit",
-        "role_detail": "仅触发已持仓多单离场与入槽禁令；不进纸面做空",
+        "role_detail": "仅触发已持仓多单离场与做多候选池禁令；不进纸面做空",
         "forward_kind": "top_rejected_short",
         "review_date": None,
         "forward_note": "做空回测未通过（仅作多单离场）",
@@ -247,10 +265,11 @@ TOP_RULES: tuple[dict[str, Any], ...] = (
             "高点散户多空比 ≥ 1.2 + 高点资金费 ≥ 0"
             "+ 顶后严格多头爆仓 > 空头爆仓 + 回落至 ≤ 0.95 × 高点"
         ),
-        "role_badge": "多单离场 + 纸面空（主）",
+        "role_badge": "多单离场 + 做空候选 Tier 1",
         "role_tone": "paper",
         "role_detail": (
-            "触发多单离场与禁入；前瞻纸面做空主轨道（E1a 48h / 限顶 20% 止损）"
+            "触发多单离场与做多禁入；进入候选池（第一梯队）及纸面做空主轨道"
+            "（E1a 48h / 限顶 20% 止损）"
         ),
         "forward_kind": "paper_short_t4",
         "review_date": PAPER_SHORT_REVIEW_DATE,
@@ -396,6 +415,8 @@ def summarize_slot_x2_by_source(
             "sample_insufficient": insufficient,
             "badge": SAMPLE_INSUFFICIENT_BADGE if insufficient else None,
             "review_date": X2_REVIEW_DATE,
+            "archived": True,
+            "archived_at": SLOT_X2_ARCHIVED_AT,
         }
     return out
 
@@ -481,12 +502,14 @@ def _build_forward_block(
         return {
             "kind": "slot_x2",
             "available": True,
+            "archived": True,
+            "archived_at": SLOT_X2_ARCHIVED_AT,
             "review_date": x2["review_date"],
             "min_n": x2["min_n"],
             "sample_insufficient": x2["sample_insufficient"],
             "slot_x2": x2,
             "type_events": te,
-            "note": None,
+            "note": SLOT_X2_ARCHIVE_NOTE,
         }
 
     if fwd_kind == "rocket_fade":
@@ -510,7 +533,7 @@ def _build_forward_block(
             "min_n": FORWARD_MIN_N,
             "sample_insufficient": te["n_24h"] < FORWARD_MIN_N,
             "type_events": te,
-            "note": "不进槽位，仅作实时事件对照跟踪",
+            "note": "不进候选池，仅作实时事件对照跟踪",
         }
 
     if fwd_kind == "paper_short_t4":
@@ -565,6 +588,7 @@ def build_rules_payload(
     paper_short_summary: Any,
     rocket_tally: Any,
     as_of: datetime,
+    demo_auto_enabled: bool = False,
 ) -> dict[str, Any]:
     """Assemble the /api/library/cycles/rules JSON-serializable payload."""
     den = denominators_row or {}
@@ -622,7 +646,8 @@ def build_rules_payload(
 
     return {
         "as_of": as_of.isoformat(),
-        "banner": RULES_BANNER,
+        "banner": RULES_BANNER_DEMO_ON if demo_auto_enabled else RULES_BANNER,
+        "demo_auto_enabled": demo_auto_enabled,
         "badges": {
             "hindsight": HINDSIGHT_BADGE,
             "forward": FORWARD_BADGE,
@@ -701,6 +726,8 @@ async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[st
         fall_stats = await db.fetch(FALL_STATS_SQL, excluded)
         type_events = await db.fetch(TYPE_EVENTS_FORWARD_SQL)
         slot_x2_rows = await db.fetch(SLOT_X2_BY_SOURCE_SQL)
+        demo_row = await db.fetchrow(DEMO_BOT_ENABLED_SQL)
+        demo_auto_enabled = bool(demo_row and dict(demo_row).get("jev_enabled"))
         paper_short_summary = await read_paper_short_summary(db)
         _rockets, rocket_tally, _blocked = await read_rockets(db, as_of)
     return build_rules_payload(
@@ -713,4 +740,5 @@ async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[st
         paper_short_summary=paper_short_summary,
         rocket_tally=rocket_tally,
         as_of=as_of,
+        demo_auto_enabled=demo_auto_enabled,
     )
