@@ -365,7 +365,7 @@ export interface LiveAutoPosition {
   pnl_usdt: number | null;
   return_pct: number | null;
   source: DemoOrderSource;
-  exit_status: JevExitStatus;
+  exit_status: "none" | "warning" | "triggered";
   exit_signal: string | null;
   exit_signal_label: string | null;
 }

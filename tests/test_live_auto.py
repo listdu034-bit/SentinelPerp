@@ -20,22 +20,16 @@ from fastapi.testclient import TestClient
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db
 from backend.api.routes import exchange as exchange_route
+from backend.config.key_store import KeyStore
 from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
 from backend.exchange.okx_adapter import OkxAdapter, create_okx_client
-from backend.exchange.okx_client import (
-    WRITE_ENDPOINTS,
-    OkxError,
-    OkxUnavailable,
-)
+from backend.exchange.okx_client import WRITE_ENDPOINTS, OkxError, OkxUnavailable
 from backend.exchange.okx_keys import OkxKeys
 from backend.exchange.registry import EXCHANGES
 from backend.features import runtime as rt
 from backend.opportunities import chooser, slots
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
 from backend.trading import executor, manual, sizing
-from backend.utils.key_store import KeyStore
-
-pytestmark = pytest.mark.asyncio
 
 T0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
