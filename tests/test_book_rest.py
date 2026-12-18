@@ -446,7 +446,8 @@ async def test_status_cache_failure_does_not_stop_monitor(failure):
     ):
         with pytest.raises(asyncio.CancelledError):
             await wrapper.monitor()
-    assert warning.call_count == info.call_count == 2
+    assert warning.call_count == 2
+    assert info.call_count == 1
     assert all(
         c.args == ("collector_status_cache_failed",) for c in warning.call_args_list
     )

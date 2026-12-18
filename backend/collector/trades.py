@@ -20,7 +20,7 @@ from backend.collector.trade_status import TRADE_STATUS_TTL, trade_status_key
 from backend.config.settings import get_settings
 from backend.storage.redis_client import RedisClient
 from backend.storage.timescale_client import TimescaleClient
-from backend.utils.logger import configure_logging
+from backend.utils.logger import StatusLogThrottle, configure_logging
 
 log = structlog.get_logger(__name__)
 POLL_SECONDS = 5
@@ -78,6 +78,7 @@ async def follow_symbols(wrapper, owner, symbols, index, count):
 
 async def heartbeat(redis, wrapper, owner, symbols, index, count):
     key = trade_status_key(index)
+    status_log = StatusLogThrottle()
     while True:
         wrapper.diagnostics.snapshot_interval()
         state = wrapper.connection_status()
@@ -125,7 +126,8 @@ async def heartbeat(redis, wrapper, owner, symbols, index, count):
                     )
             except Exception:
                 log.warning("trade_shard_status_cache_failed", exc_info=True)
-        log.info("trade_shard_status", **status)
+        if status_log.should_log(status):
+            log.info("trade_shard_status", **status)
         await asyncio.sleep(POLL_SECONDS)
 
 

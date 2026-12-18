@@ -646,19 +646,19 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
   const trackGroup = screen.getByRole('radiogroup', { name: '规则轨道' });
   const trackRadios = within(trackGroup).getAllByRole('radio');
   expect(trackRadios.map(el => el.textContent)).toEqual([
-    '正式规则 r1',
-    '假设 · 慢逼空(BICO型)',
-    '假设 · 负费率对照（非散户逼空）',
+    '正式规则 r1 · 已停用 · 2026-12-18',
+    '假设 · 慢逼空(BICO型) · 已停用 · 2026-12-18',
+    '假设 · 负费率对照（非散户逼空） · 已停用 · 2026-12-18',
     '假设 · 逼空 · 已停用（并入 S1/S3）',
     '假设 · BICO逼空型 · 已停用（并入 S1/S3）',
     '假设 · 负资金费（已停用）',
   ]);
-  expect(within(trackGroup).getByRole('radio', { name: '正式规则 r1', checked: true })).toBeTruthy();
-  expect(screen.queryByText(/假设 · 只记录，不参与选币和下单/)).toBeNull();
+  expect(within(trackGroup).getByRole('radio', { name: '正式规则 r1 · 已停用 · 2026-12-18', checked: true })).toBeTruthy();
+  expect(screen.getByText(/已停用 · 2026-12-18（已由统一 8 槽位/)).toBeTruthy();
   await screen.findByText('STRK');
 
-  // Active s1-slow track shows generic hypothesis note and muted 假设 chip.
-  fireEvent.click(within(trackGroup).getByRole('radio', { name: '假设 · 慢逼空(BICO型)' }));
+  // Retired s1-slow track shows 2026-12-18 stopped note and muted 假设 chip.
+  fireEvent.click(within(trackGroup).getByRole('radio', { name: '假设 · 慢逼空(BICO型) · 已停用 · 2026-12-18' }));
   await waitFor(() => {
     expect(
       mock.history.get.some(
@@ -667,7 +667,7 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
     ).toBe(true);
   });
   expect(
-    await screen.findByText('假设 · 只记录，不参与选币和下单（研究17/22，复查 ~2027-01-15）'),
+    await screen.findByText('已停用 · 2026-12-18（已由统一 8 槽位 / 纸面做空 / 案例相似替代）；保留历史记录供查看'),
   ).toBeTruthy();
   expect(screen.queryByText('上涨模型已停用 · 2026-12-17')).toBeNull();
   const table = await screen.findByRole('table', { name: '选币历史记录' });
@@ -699,7 +699,7 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
   cleanup();
   renderPicks('/picks?track=s3-retail-long');
   const s3Group = screen.getByRole('radiogroup', { name: '规则轨道' });
-  expect(within(s3Group).getByRole('radio', { name: '假设 · 负费率对照（非散户逼空）', checked: true })).toBeTruthy();
+  expect(within(s3Group).getByRole('radio', { name: '假设 · 负费率对照（非散户逼空） · 已停用 · 2026-12-18', checked: true })).toBeTruthy();
   expect(await screen.findByText('CTRL')).toBeTruthy();
   expect(screen.getByText('负费率对照')).toBeTruthy();
 
@@ -707,7 +707,7 @@ it('switches between r1 and hypothesis tracks, syncs ?track=, and displays activ
   cleanup();
   renderPicks('/picks?track=unknown');
   const fallbackGroup = screen.getByRole('radiogroup', { name: '规则轨道' });
-  expect(within(fallbackGroup).getByRole('radio', { name: '正式规则 r1', checked: true })).toBeTruthy();
+  expect(within(fallbackGroup).getByRole('radio', { name: '正式规则 r1 · 已停用 · 2026-12-18', checked: true })).toBeTruthy();
 });
 
 it('renders read-only 纸面做空观察 card with T4, T2-E1a, T2-E1b groups, sample badge, and review date', async () => {

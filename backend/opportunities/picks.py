@@ -305,16 +305,23 @@ class TrackMeta(BaseModel):
 
 
 TRACKS: tuple[TrackMeta, ...] = (
-    TrackMeta(rules_version="r1", label="正式规则 r1", kind="rule"),
+    TrackMeta(
+        rules_version="r1",
+        label="正式规则 r1 · 已停用 · 2026-12-18",
+        kind="rule",
+        active=False,
+    ),
     TrackMeta(
         rules_version="s1-slow",
-        label="假设 · 慢逼空(BICO型)",
+        label="假设 · 慢逼空(BICO型) · 已停用 · 2026-12-18",
         kind="hypothesis",
+        active=False,
     ),
     TrackMeta(
         rules_version="s3-retail-long",
-        label="假设 · 负费率对照（非散户逼空）",
+        label="假设 · 负费率对照（非散户逼空） · 已停用 · 2026-12-18",
         kind="hypothesis",
+        active=False,
     ),
     TrackMeta(
         rules_version="h2-squeeze",

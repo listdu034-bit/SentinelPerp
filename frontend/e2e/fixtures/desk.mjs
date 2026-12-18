@@ -456,9 +456,9 @@ const currentPicks = [
 ];
 
 export const pickTracksFixture = [
-  { rules_version: 'r1', label: '正式规则 r1', kind: 'rule', active: true },
-  { rules_version: 's1-slow', label: '假设 · 慢逼空(BICO型)', kind: 'hypothesis', active: true },
-  { rules_version: 's3-retail-long', label: '假设 · 负费率对照（非散户逼空）', kind: 'hypothesis', active: true },
+  { rules_version: 'r1', label: '正式规则 r1 · 已停用 · 2026-12-18', kind: 'rule', active: false },
+  { rules_version: 's1-slow', label: '假设 · 慢逼空(BICO型) · 已停用 · 2026-12-18', kind: 'hypothesis', active: false },
+  { rules_version: 's3-retail-long', label: '假设 · 负费率对照（非散户逼空） · 已停用 · 2026-12-18', kind: 'hypothesis', active: false },
   { rules_version: 'h2-squeeze', label: '假设 · 逼空 · 已停用（并入 S1/S3）', kind: 'hypothesis', active: false },
   { rules_version: 'h3-bico', label: '假设 · BICO逼空型 · 已停用（并入 S1/S3）', kind: 'hypothesis', active: false },
   { rules_version: 'h1-funding', label: '假设 · 负资金费（已停用）', kind: 'hypothesis', active: false },

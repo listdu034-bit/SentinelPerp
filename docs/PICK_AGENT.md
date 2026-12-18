@@ -1,6 +1,6 @@
-# 选币 Agent（Step 1：仅记录，不下单）
+# 选币 Agent（Step 1：仅记录，不下单；2026-12-18 起默认停用）
 
-选币 Agent（`backend/opportunities/picks.py`）每 15 分钟运行一次（API 调度器任务 `coin_picks`，在每小时第 `5, 20, 35, 50` 分钟第 `20` 秒执行，独立事务咨询锁 `LOCK = 420226`，`max_instances = 1`，`coalesce = True`），按版本化规则自动选出山寨合约多空候选并写入实盘跟踪日志，**仅记录，不下单**，不连接任何实盘或模拟交易机器人。
+选币 Agent（`backend/opportunities/picks.py`）原每 15 分钟运行一次（API 调度器任务 `coin_picks`，在每小时第 `5, 20, 35, 50` 分钟第 `20` 秒执行，独立事务咨询锁 `LOCK = 420226`，`max_instances = 1`，`coalesce = True`）。自 **2026-12-18（决策 41）** 起，因 `r1`、`s1-slow`、`s3-retail-long` 已由统一 8 槽位、纸面做空与因果案例相似替代，`COIN_PICKS_ENABLED` 默认设为 `false`（不再调度 `coin_picks`，可通过环境变量设为 `true` 恢复）；`/picks` 历史轨道全部标为 `已停用 · 2026-12-18` 只读保留。
 
 部署前应用 `scripts/migrate_coin_picks.sql` 与 `scripts/migrate_pick_hypotheses.sql`（对应回滚 `scripts/rollback_pick_hypotheses.sql`、`scripts/rollback_coin_picks.sql`），维护 `coin_pick_runs` 与 `coin_picks` 两张表。
 
