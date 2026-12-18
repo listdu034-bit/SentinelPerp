@@ -352,10 +352,9 @@ def test_bot_http_guards_and_validation(api):
         {"enabled": "true"},
     ):
         assert client.put(f"{ROOT}/bot", json=invalid).status_code == 422
-    assert client.get(f"{ROOT}/bot/trades", params={"limit": 0}).status_code == 422
 
 
-def test_bot_http_status_update_stop_and_history(api):
+def test_bot_http_status_update_and_stop(api):
     def unexpected(request):
         pytest.fail(f"Unexpected OKX request: {request.url.path}")
 
@@ -370,44 +369,6 @@ def test_bot_http_status_update_stop_and_history(api):
             return 0
 
         async def fetch(self, sql, *args):
-            if "LEFT JOIN consensus_conditions" in sql:
-                assert args == (5,)
-                return [
-                    {
-                        "id": 3,
-                        "condition_name": "持仓增量",
-                        "ev": 0.06,
-                        "tp_rate": 0.5,
-                        "trigger_kind": "tp",
-                        "trigger_px": 110,
-                        "funding_usdt": -2.917,
-                        "real_kind": "sl",
-                        "real_px": 95,
-                        "real_at": "2026-12-10T08:00:00Z",
-                        "real_ret": -0.051,
-                        "sig_trade_kind": "time",
-                        "sig_trade_ret": 0.012,
-                    }
-                ]
-            if "GROUP BY comparison" in sql:
-                return [
-                    {
-                        "comparison": "real",
-                        "n": 1,
-                        "tp": 0,
-                        "sl": 1,
-                        "time": 0,
-                        "avg_ret": -0.051,
-                    },
-                    {
-                        "comparison": "signals",
-                        "n": 2,
-                        "tp": 1,
-                        "sl": 0,
-                        "time": 1,
-                        "avg_ret": 0.04,
-                    },
-                ]
             return [{"status": "open", "account_uid": None}]
 
         async def fetchrow(self, sql, *args):
@@ -416,8 +377,6 @@ def test_bot_http_status_update_stop_and_history(api):
                     zip(("enabled", "pct", "max_positions", "daily_loss_pct"), args)
                 )
                 self.stored.update(stopped_reason=None, last_run=None)
-            if "count(*)" in sql:
-                return {"n": 1, "tp": 1, "total_pnl": 10}
             return self.stored
 
         async def execute(self, sql, *args):
@@ -436,9 +395,7 @@ def test_bot_http_status_update_stop_and_history(api):
     assert rejected.status_code == 409
     assert rejected.json() == {"detail": "模拟盘机器人已暂停：等待新的信号来源"}
     assert db.stored is None
-    history = client.get(f"{ROOT}/bot/trades", params={"limit": 5})
-    assert history.status_code == 200
-    assert history.json()["paused"] is True
+    assert client.get(f"{ROOT}/bot/trades").status_code == 404
     client.app.state.settings.legacy_library_enabled = True
     changed = client.put(
         f"{ROOT}/bot",
@@ -452,31 +409,6 @@ def test_bot_http_status_update_stop_and_history(api):
         "stopped_reason": "manual",
     }
     assert client.get(f"{ROOT}/bot").json()["open_count"] == 1
-    history = client.get(f"{ROOT}/bot/trades", params={"limit": 5})
-    assert history.status_code == 200
-    trade = history.json()["trades"][0]
-    assert trade["ev"] == 0.06
-    assert (trade["trigger_kind"], trade["trigger_px"], trade["funding_usdt"]) == (
-        "tp",
-        110,
-        -2.917,
-    )
-    assert (
-        trade["real_kind"],
-        trade["real_px"],
-        trade["real_at"],
-        trade["real_ret"],
-    ) == (
-        "sl",
-        95,
-        "2026-12-10T08:00:00Z",
-        -0.051,
-    )
-    assert (trade["sig_trade_kind"], trade["sig_trade_ret"]) == ("time", 0.012)
-    summary = history.json()["summary"]
-    assert summary["tp"] == 1
-    assert summary["real"] == {"n": 1, "tp": 0, "sl": 1, "time": 0, "avg_ret": -0.051}
-    assert summary["signals"] == {"n": 2, "tp": 1, "sl": 0, "time": 1, "avg_ret": 0.04}
 
 
 def test_exchange_list_and_unavailable_adapters(api):
