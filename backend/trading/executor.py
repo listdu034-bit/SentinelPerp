@@ -35,6 +35,8 @@ DEFAULT_ORDER_SOURCE = "jev"
 LIVE_MAX_NOTIONAL_CEILING = Decimal("100")
 LIVE_MIN_LEVERAGE = 1
 LIVE_MAX_LEVERAGE = 3
+AUTO_PCT_MIN = Decimal("0.01")
+AUTO_PCT_MAX = Decimal("0.25")
 LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
 _REQUIRED_UID = re.compile(r"[0-9]{1,32}\Z")
@@ -289,6 +291,13 @@ def validate_live_key_config(saved, config: dict) -> str | None:
     if not isinstance(ip, str) or not ip.strip():
         return "实盘交易密钥必须绑定服务器 IP"
     return None
+
+
+def _clamped_pct(raw) -> Decimal | None:
+    val = _decimal(raw)
+    if val is None or val <= 0:
+        return None
+    return min(val, AUTO_PCT_MAX)
 
 
 def _parse_live_leverage(settings) -> int | None:
@@ -715,6 +724,7 @@ class DemoTrader:
             ):
                 raise OkxUnavailable("OKX 合约规格、价格或余额不可用")
             lever = LIVE_MIN_LEVERAGE
+            pct = _clamped_pct(settings.get("pct"))
             if env == "live":
                 parsed_lever = _parse_live_leverage(settings)
                 if parsed_lever is None:
@@ -723,13 +733,17 @@ class DemoTrader:
                     )
                     return False
                 lever = parsed_lever
+                if pct is None:
+                    await _update(
+                        db, trade_id, status="skipped", skip_reason="min_size"
+                    )
+                    return False
                 raw_cap = _decimal(settings.get("max_notional_usdt"))
                 cap = (
                     min(raw_cap, LIVE_MAX_NOTIONAL_CEILING)
                     if raw_cap is not None
                     else LIVE_MAX_NOTIONAL_CEILING
                 )
-                pct = Decimal(str(settings["pct"]))
                 margin = min(available * pct, cap)
                 notional = margin * Decimal(lever)
                 buffer = notional * LIVE_MARGIN_FEE_BUFFER_RATE
@@ -743,8 +757,10 @@ class DemoTrader:
                     return False
                 size = contract_size_notional(notional, price, ct, lot, minimum)
             else:
-                size = contract_size(
-                    available, settings["pct"], price, ct, lot, minimum
+                size = (
+                    contract_size(available, pct, price, ct, lot, minimum)
+                    if pct is not None
+                    else None
                 )
             if size is None:
                 await _update(db, trade_id, status="skipped", skip_reason="min_size")

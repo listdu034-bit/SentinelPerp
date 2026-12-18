@@ -51,10 +51,10 @@ afterEach(() => {
   mock.restore();
 });
 
-function renderCard() {
+function renderCard(availUsdt?: number | null) {
   return render(
     <QueryClientProvider client={client}>
-      <LiveAutoCard />
+      <LiveAutoCard availUsdt={availUsdt} />
     </QueryClientProvider>,
   );
 }
@@ -72,6 +72,7 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
       allow_short: body.allow_short,
       order_source: body.order_source,
       auto_leverage: body.auto_leverage,
+      pct: body.pct ?? 0.05,
     });
     return [200, state];
   });
@@ -131,6 +132,7 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
       allow_short: false,
       order_source: 'jev',
       auto_leverage: 1,
+      pct: 0.05,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
   });
@@ -216,6 +218,7 @@ it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while
       allow_short: body.allow_short,
       order_source: body.order_source,
       auto_leverage: body.auto_leverage,
+      pct: body.pct ?? 0.05,
     });
     return [200, state];
   });
@@ -271,6 +274,85 @@ it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while
       allow_short: false,
       order_source: 'jev',
       auto_leverage: 3,
+      pct: 0.05,
+      confirm: LIVE_ARM_CONFIRM_PHRASE,
+    });
+  });
+});
+
+it('supports adjustable 每单比例 (1-25%, step 0.5), live avail example, and confirm while armed', async () => {
+  let state = makeStatus({ armed: false, allow_long: true, auto_leverage: 1, pct: 0.05 });
+  const putBodies: Array<Record<string, unknown>> = [];
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, state]);
+  mock.onPut(LIVE_AUTO_ENDPOINT).reply(config => {
+    const body = JSON.parse(config.data);
+    putBodies.push(body);
+    state = makeStatus({
+      armed: body.enabled,
+      allow_long: body.allow_long,
+      allow_short: body.allow_short,
+      order_source: body.order_source,
+      auto_leverage: body.auto_leverage,
+      pct: body.pct,
+    });
+    return [200, state];
+  });
+
+  // Without availUsdt, the live example line is omitted
+  renderCard();
+  const cardNoAvail = screen.getByRole('region', { name: '实盘自动下单' });
+  await within(cardNoAvail).findByLabelText('每单比例');
+  expect(within(cardNoAvail).queryByText(/按当前可用/)).toBeNull();
+  cleanup();
+
+  // With availUsdt=1000, live example reflects min(avail * pct, 100)
+  renderCard(1000);
+  const card = screen.getByRole('region', { name: '实盘自动下单' });
+  const pctInput = (await within(card).findByLabelText('每单比例')) as HTMLInputElement;
+  expect(pctInput.value).toBe('5');
+  expect(within(card).getByText('按当前可用 1,000 USDT：每单保证金约 50 USDT')).toBeTruthy();
+
+  // Step +0.5% while disarmed -> 5.5%, example 55 USDT
+  fireEvent.click(within(card).getByRole('button', { name: '增加每单比例' }));
+  expect(pctInput.value).toBe('5.5');
+  expect(
+    within(card).getByText(/每单保证金 min\(可用 5\.5%, 100 USDT\) · 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆/),
+  ).toBeTruthy();
+  expect(within(card).getByText('按当前可用 1,000 USDT：每单保证金约 55 USDT')).toBeTruthy();
+
+  // Direct input 15% -> capped at 100 USDT example
+  fireEvent.change(pctInput, { target: { value: '15' } });
+  expect(within(card).getByText('按当前可用 1,000 USDT：每单保证金约 100 USDT')).toBeTruthy();
+
+  // Arm with 15%
+  fireEvent.click(within(card).getByRole('button', { name: '开启实盘自动交易' }));
+  let dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
+  expect(within(dialog).getByText(/每单 15%/)).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
+    target: { value: LIVE_ARM_CONFIRM_PHRASE },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
+  await waitFor(() => {
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({ enabled: true, pct: 0.15 });
+  });
+  expect(await within(card).findByText('运行中')).toBeTruthy();
+
+  // While armed, stepping pct requires confirm dialog
+  const incPctBtn = within(card).getByRole('button', { name: '增加每单比例' }) as HTMLButtonElement;
+  await waitFor(() => expect(incPctBtn.disabled).toBe(false));
+  fireEvent.click(incPctBtn);
+  dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
+  expect(within(dialog).getByText(/每单 15\.5%/)).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
+    target: { value: LIVE_ARM_CONFIRM_PHRASE },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
+  await waitFor(() => {
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toMatchObject({
+      enabled: true,
+      pct: 0.155,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
   });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
@@ -9,6 +9,31 @@ const JEV_BOT_ENDPOINT = '/api/exchanges/okx/bot/jev';
 const DEFAULT_BANNER = '模拟盘联调（策略未验证）';
 const DEFAULT_EXITS_NOTE =
   '多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈';
+const PCT_MIN = 1;
+const PCT_MAX = 25;
+const PCT_STEP = 0.5;
+
+function pctRatioToDisplay(pct: number): number {
+  return Math.round(pct * 10000) / 100;
+}
+
+function percentToRatio(pctPercent: number): number {
+  return Math.round(pctPercent * 100) / 10000;
+}
+
+function formatPctNumber(pctPercent: number): string {
+  return Number(pctPercent.toFixed(2)).toString();
+}
+
+function parsePctPercent(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < PCT_MIN || num > PCT_MAX) return null;
+  const scaled = num * 100;
+  if (Math.abs(scaled - Math.round(scaled)) > 1e-6) return null;
+  return Math.round(scaled) / 100;
+}
 
 export default function DemoBotCard() {
   const queryClient = useQueryClient();
@@ -16,15 +41,25 @@ export default function DemoBotCard() {
   const bot = botQuery.data;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string }>();
+  const [pctText, setPctText] = useState<string>('10');
+
+  useEffect(() => {
+    if (!bot) return;
+    setPctText(formatPctNumber(pctRatioToDisplay(bot.pct ?? 0.1)));
+  }, [bot?.pct]);
 
   const orderSource: DemoOrderSource = bot?.order_source === 'rule_top2' ? 'rule_top2' : 'jev';
   const banner = bot?.label || DEFAULT_BANNER;
   const exitsNote = bot?.exits_note || DEFAULT_EXITS_NOTE;
   const needsJevKey = orderSource === 'jev' && !bot?.key_configured;
   const canEnable = Boolean(bot?.demo_key_configured) && !needsJevKey;
+  const savedPctDisplay = pctRatioToDisplay(bot?.pct ?? 0.1);
+  const parsedPct = parsePctPercent(pctText);
+  const pctDirty = parsedPct !== null && parsedPct !== savedPctDisplay;
 
-  async function save(nextEnabled: boolean, nextSource: DemoOrderSource) {
+  async function save(nextEnabled: boolean, nextSource: DemoOrderSource, nextPct?: number) {
     if (!bot) return;
+    const pctToSave = nextPct ?? bot.pct;
     setBusy(true);
     setNotice(undefined);
     try {
@@ -33,7 +68,7 @@ export default function DemoBotCard() {
         {
           enabled: nextEnabled,
           order_source: nextSource,
-          pct: bot.pct,
+          pct: pctToSave,
           max_positions: Math.min(2, bot.max_positions || 2),
           daily_loss_pct: bot.daily_loss_pct,
         },
@@ -43,13 +78,36 @@ export default function DemoBotCard() {
       const srcLabel = nextSource === 'jev' ? 'Jev（默认）' : '规则前 2';
       setNotice({
         kind: 'ok',
-        text: `已保存：${nextEnabled ? '已开启' : '已关闭'} · 下单来源 ${srcLabel}`,
+        text: `已保存：${nextEnabled ? '已开启' : '已关闭'} · 下单来源 ${srcLabel} · 单笔 ${formatPctNumber(pctRatioToDisplay(pctToSave))}%`,
       });
     } catch (cause) {
       setNotice({ kind: 'err', text: errorMessage(cause) });
     } finally {
       setBusy(false);
     }
+  }
+
+  function handlePctStep(delta: number) {
+    if (!bot) return;
+    const base = parsePctPercent(pctText) ?? savedPctDisplay;
+    const next = Math.min(PCT_MAX, Math.max(PCT_MIN, Math.round((base + delta) * 100) / 100));
+    if (next === savedPctDisplay) return;
+    setPctText(formatPctNumber(next));
+    void save(bot.enabled, orderSource, percentToRatio(next));
+  }
+
+  function handlePctCommit() {
+    if (!bot) return;
+    const parsed = parsePctPercent(pctText);
+    if (parsed === null) {
+      setNotice({ kind: 'err', text: '每单比例需在 1%–25% 之间（最多 2 位小数）' });
+      return;
+    }
+    if (parsed === savedPctDisplay) {
+      setPctText(formatPctNumber(parsed));
+      return;
+    }
+    void save(bot.enabled, orderSource, percentToRatio(parsed));
   }
 
   return (
@@ -114,10 +172,66 @@ export default function DemoBotCard() {
                 规则前 2
               </button>
             </div>
+
+            <div className="demo-bot-pct-group">
+              <label className="demo-bot-label" htmlFor="demo-bot-pct-input">
+                每单比例
+              </label>
+              <div className="demo-bot-pct-box">
+                <button
+                  type="button"
+                  className="demo-bot-step-btn"
+                  aria-label="减少模拟每单比例"
+                  disabled={busy || (parsedPct ?? savedPctDisplay) <= PCT_MIN}
+                  onClick={() => handlePctStep(-PCT_STEP)}
+                >
+                  −
+                </button>
+                <input
+                  id="demo-bot-pct-input"
+                  aria-label="每单比例"
+                  type="number"
+                  className="demo-bot-pct-input"
+                  min={PCT_MIN}
+                  max={PCT_MAX}
+                  step={PCT_STEP}
+                  value={pctText}
+                  disabled={busy}
+                  onChange={e => setPctText(e.target.value)}
+                  onBlur={handlePctCommit}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handlePctCommit();
+                    }
+                  }}
+                />
+                <span className="demo-bot-pct-unit">%</span>
+                <button
+                  type="button"
+                  className="demo-bot-step-btn"
+                  aria-label="增加模拟每单比例"
+                  disabled={busy || (parsedPct ?? savedPctDisplay) >= PCT_MAX}
+                  onClick={() => handlePctStep(PCT_STEP)}
+                >
+                  +
+                </button>
+              </div>
+              {pctDirty && (
+                <button
+                  type="button"
+                  className="demo-bot-source-btn is-active"
+                  disabled={busy}
+                  onClick={handlePctCommit}
+                >
+                  保存比例
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="demo-bot-meta">
-            <span>最多 {bot.max_positions} 仓 · 单笔 {Math.round(bot.pct * 100)}% · 日停 {Math.round(bot.daily_loss_pct * 100)}%</span>
+            <span>最多 {bot.max_positions} 仓 · 单笔 {formatPctNumber(savedPctDisplay)}% · 日停 {Math.round(bot.daily_loss_pct * 100)}%</span>
             <span>当前持仓 {bot.open_count}/{bot.max_positions}</span>
             <span>今日模拟盈亏 {formatUsdtSigned(bot.today_pnl)}</span>
             {needsJevKey && <span className="demo-bot-warn">未配置 Jev Key，无法以 Jev 来源开启</span>}

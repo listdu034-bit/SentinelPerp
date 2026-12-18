@@ -5,7 +5,7 @@ rule candidates with no count cap and no held-slot state machine:
 - LONG: Tier 1 = active s1_slow; Tier 2 = early (< +50%) & uncrowded (LS < 1.2)
   s4_build. Top signals (T1/T2/T3 broke/T4, 红灯, top_watch, 别碰, past_top)
   act as hard LONG entry bans.
-- SHORT: Tier 1 = uncleared post-deploy t4_long_crowd within 4h freshness,
+- SHORT: Tier 1 = uncleared post-deploy t4_long_crowd within 12h freshness,
   price < ref_high, no active pump squeeze, funding > -0.0005, not 别碰.
 - 2-minute confirmation via in-memory streaks; entered_at uses persisted rule
   start timestamps (cycle_type_events.first_at / cycle_watch_squeeze.on_at).
@@ -56,7 +56,7 @@ ENTER_CONSECUTIVE_MINUTES = 2
 MIN_VOL_24H_USD = 1_000_000.0
 S4_MAX_RISE = 0.50
 S4_MAX_RETAIL_LS = 1.2
-SHORT_T4_FRESHNESS = timedelta(hours=4)
+SHORT_T4_FRESHNESS = timedelta(hours=12)
 SHORT_MAX_STOP_PCT = 0.20
 SHORT_HOLD = H48
 SAMPLE_BADGE_MIN_N = 30
@@ -430,9 +430,6 @@ def check_hard_bans(
     )
 
 
-_MAX_DT = datetime.max.replace(tzinfo=timezone.utc)
-
-
 def _parse_dt(raw) -> datetime | None:
     if isinstance(raw, datetime):
         return raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
@@ -520,11 +517,22 @@ def _add_source(
             existing.snapshot[k] = v
 
 
+def _short_candidate_sort_key(cand: SlotCandidate) -> tuple[int, int, float, str]:
+    first_ts = -cand.first_at.timestamp() if cand.first_at is not None else float("inf")
+    return (0 if cand.source == "both" else 1, cand.rule_tier, first_ts, cand.symbol)
+
+
 def _candidate_sort_key(
     cand: SlotCandidate,
-) -> tuple[int, float, datetime, str, Direction]:
+) -> tuple[int, float, float, str, Direction]:
+    if cand.direction == "short":
+        src_key = 0.0 if cand.source == "both" else 1.0
+        first_key = (
+            -cand.first_at.timestamp() if cand.first_at is not None else float("inf")
+        )
+        return (cand.rule_tier, src_key, first_key, cand.symbol, cand.direction)
     rise_key = cand.rise_so_far if cand.rise_so_far is not None else float("inf")
-    first_key = cand.first_at if cand.first_at is not None else _MAX_DT
+    first_key = cand.first_at.timestamp() if cand.first_at is not None else float("inf")
     return (cand.rule_tier, rise_key, first_key, cand.symbol, cand.direction)
 
 
@@ -742,7 +750,7 @@ def build_short_candidates(
 ) -> tuple[list[SlotCandidate], dict[tuple[str, Direction], str]]:
     """Evaluate SHORT-entry T4 long-crowd candidates for the candidate pool.
 
-    Gates: uncleared post-deploy t4_long_crowd, now - first_at <= 4h, live
+    Gates: uncleared post-deploy t4_long_crowd, now - first_at <= 12h, live
     price < ref_high, fresh minute, 24h vol >= $1M, not BTC/ETH, no active
     pump squeeze, funding_rate > -0.0005, not hint_avoid. No pick_slot_events
     reuse ban (executor 24h cooldown and chooser dedup prevent double orders).
@@ -759,7 +767,7 @@ def build_short_candidates(
         first_at = _parse_dt(row.get("first_at"))
         if first_at is None or now < first_at or (now - first_at) > SHORT_T4_FRESHNESS:
             if ineligible_details is not None:
-                ineligible_details[sym] = "t4_stale_4h"
+                ineligible_details[sym] = "t4_stale_12h"
             continue
 
         ban = check_short_hard_bans(
@@ -803,6 +811,7 @@ def build_short_candidates(
             slot_source = SLOT_SOURCE_DEFAULT
             case_disagree = False
 
+        signal_age_h = round(max(0.0, (now - first_at).total_seconds() / 3600.0), 1)
         snap = {
             "price": price,
             "price_at": finite(row.get("price_at")),
@@ -820,6 +829,7 @@ def build_short_candidates(
             "cycle_id": row.get("cycle_id"),
             "ref_high_at": ref_high_at.isoformat() if ref_high_at is not None else None,
             "first_at": first_at.isoformat(),
+            "signal_age_h": signal_age_h,
             "start_price": start_price,
             "rise_so_far": rise_so_far,
             "rise_pct": rise_pct,
@@ -856,15 +866,7 @@ def build_short_candidates(
         ):
             bucket[key] = cand
 
-    ranked = sorted(
-        bucket.values(),
-        key=lambda c: (
-            0 if c.source == "both" else 1,
-            c.rule_tier,
-            -(c.first_at.timestamp() if c.first_at is not None else 0.0),
-            c.symbol,
-        ),
-    )
+    ranked = sorted(bucket.values(), key=_short_candidate_sort_key)
     return ranked, banned
 
 
@@ -875,16 +877,22 @@ def order_pool_candidates(
     """Order ALL candidates across directions deterministically (no count cap).
 
     Priority:
-      1) T4 short with source == 'both' (rule + case confirm)
+      1) T4 short with source == 'both' (rule + case confirm), newest first_at first
       2) Tier 1 (S1 long & remaining T4 short), interleaved by rank
       3) Tier 2 (early/uncrowded S4 long), interleaved with any Tier 2 short
     """
     long_t1 = [c for c in ranked_long if c.rule_tier == 1]
     short_t1 = [c for c in ranked_short if c.rule_tier == 1]
-    short_t1_both = [c for c in short_t1 if c.source == "both"]
-    short_t1_rest = [c for c in short_t1 if c.source != "both"]
+    short_t1_both = sorted(
+        (c for c in short_t1 if c.source == "both"), key=_short_candidate_sort_key
+    )
+    short_t1_rest = sorted(
+        (c for c in short_t1 if c.source != "both"), key=_short_candidate_sort_key
+    )
     long_t2 = [c for c in ranked_long if c.rule_tier > 1]
-    short_t2 = [c for c in ranked_short if c.rule_tier > 1]
+    short_t2 = sorted(
+        (c for c in ranked_short if c.rule_tier > 1), key=_short_candidate_sort_key
+    )
 
     ordered: list[SlotCandidate] = list(short_t1_both)
     for idx in range(max(len(long_t1), len(short_t1_rest))):

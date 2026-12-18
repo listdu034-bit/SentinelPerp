@@ -513,10 +513,14 @@ def build_jev_request(
         else:
             slot_state["ref_high"] = finite(snap.get("ref_high"))
             slot_state["stop"] = finite(snap.get("stop"))
+            slot_state["signal_age_h"] = finite(snap.get("signal_age_h"))
             pnet_instructions = (
                 f"probability SHORT entry on {slot.symbol} is net positive after "
                 "0.30% fees within 48h under E1a exit (stop = min(ref_high, "
-                "entry*1.20), 48h cap, no take-profit)"
+                "entry*1.20), 48h cap, no take-profit). "
+                "signal_age_h = hours since the T4 signal; backtest edge decays "
+                "with age (~+4.6% excess at 0h, ~+3.2% at 8h, ~+1.8% at 12h), "
+                "discount older signals."
             )
         state_slots.append(slot_state)
         questions[f"pnet_{pos_idx}"] = {

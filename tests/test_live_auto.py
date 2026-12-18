@@ -833,6 +833,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
         "today_pnl": Decimal("0"),
         "fail_positions": False,
         "disarmed_key_change": 0,
+        "demo_pct": Decimal("0.10"),
     }
 
     class FakeTx:
@@ -856,7 +857,19 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
 
         async def fetchrow(self, sql, *args):
             if "INSERT INTO trade_bot_settings" in sql:
-                enabled, allow_l, allow_s, src, cap, lev = args
+                if "'demo'" in sql:
+                    enabled, src, pct, max_pos, daily = args
+                    demo_pct = pct if pct is not None else state["demo_pct"]
+                    state["demo_pct"] = demo_pct
+                    return {
+                        "enabled": enabled,
+                        "order_source": src,
+                        "pct": demo_pct,
+                        "max_positions": max_pos,
+                        "daily_loss_pct": daily,
+                        "stopped_reason": None,
+                    }
+                enabled, allow_l, allow_s, src, cap, lev, pct = args
                 prev = state["row"]["jev_enabled"]
                 state["row"].update(
                     jev_enabled=enabled,
@@ -865,6 +878,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
                     order_source=src,
                     max_notional_usdt=cap,
                     auto_leverage=lev,
+                    pct=pct,
                 )
                 if enabled and not prev:
                     state["row"]["armed_at"] = T0
@@ -1009,6 +1023,77 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
     assert r_save_lev.json()["auto_leverage"] == 2
     assert client.get("/api/exchanges/okx/bot/live-auto").json()["auto_leverage"] == 2
 
+    # Invalid pct values on live-auto -> 422 (bounds [0.01, 0.25], max 2 pct decimals)
+    for bad_pct in (0, 0.005, 0.26, -0.05, 0.01234, True, "bad"):
+        r_bad_pct = client.put(
+            "/api/exchanges/okx/bot/live-auto",
+            json={
+                "enabled": False,
+                "allow_long": False,
+                "allow_short": False,
+                "order_source": "rule_top2",
+                "pct": bad_pct,
+            },
+        )
+        assert r_bad_pct.status_code == 422
+
+    # Valid boundary pct values (0.01, 0.075, 0.25) save cleanly while disarmed
+    for ok_pct in (0.01, 0.25, 0.075):
+        r_ok_pct = client.put(
+            "/api/exchanges/okx/bot/live-auto",
+            json={
+                "enabled": False,
+                "allow_long": False,
+                "allow_short": False,
+                "order_source": "rule_top2",
+                "auto_leverage": 2,
+                "pct": ok_pct,
+            },
+        )
+        assert r_ok_pct.status_code == 200
+        assert r_ok_pct.json()["pct"] == pytest.approx(ok_pct)
+    got_pct = client.get("/api/exchanges/okx/bot/live-auto").json()["pct"]
+    assert got_pct == pytest.approx(0.075)
+
+    # Demo /bot/jev validates the same bounds and saves pct without confirm
+    for bad_pct in (0, 0.005, 0.26, 0.01234):
+        r_demo_bad = client.put(
+            "/api/exchanges/okx/bot/jev?env=demo",
+            json={
+                "enabled": False,
+                "order_source": "jev",
+                "pct": bad_pct,
+                "max_positions": 2,
+                "daily_loss_pct": 0.03,
+            },
+        )
+        assert r_demo_bad.status_code == 422
+    for ok_pct in (0.01, 0.125, 0.25):
+        r_demo_ok = client.put(
+            "/api/exchanges/okx/bot/jev?env=demo",
+            json={
+                "enabled": False,
+                "order_source": "jev",
+                "pct": ok_pct,
+                "max_positions": 2,
+                "daily_loss_pct": 0.03,
+            },
+        )
+        assert r_demo_ok.status_code == 200
+        assert float(r_demo_ok.json()["pct"]) == pytest.approx(ok_pct)
+    # Omitting pct on demo preserves previously saved pct
+    r_demo_keep = client.put(
+        "/api/exchanges/okx/bot/jev?env=demo",
+        json={
+            "enabled": False,
+            "order_source": "jev",
+            "max_positions": 2,
+            "daily_loss_pct": 0.03,
+        },
+    )
+    assert r_demo_keep.status_code == 200
+    assert float(r_demo_keep.json()["pct"]) == pytest.approx(0.25)
+
     # Arm with no side -> 400
     r_noside = client.put(
         "/api/exchanges/okx/bot/live-auto",
@@ -1095,6 +1180,35 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
     )
     assert r_change_lev_ok.status_code == 200
     assert r_change_lev_ok.json()["auto_leverage"] == 3
+
+    # While armed, changing pct without confirm -> 400; WITH confirm -> 200
+    r_change_pct_no_conf = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "auto_leverage": 3,
+            "pct": 0.15,
+        },
+    )
+    assert r_change_pct_no_conf.status_code == 400
+    assert state["row"]["pct"] == Decimal("0.075")
+    r_change_pct_ok = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={
+            "enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "order_source": "rule_top2",
+            "auto_leverage": 3,
+            "pct": 0.15,
+            "confirm": "开启实盘自动交易",
+        },
+    )
+    assert r_change_pct_ok.status_code == 200
+    assert r_change_pct_ok.json()["pct"] == pytest.approx(0.15)
 
     # While armed, enabling allow_short without confirm -> 400 (Advisor #5)
     r_add_short = client.put(
@@ -1300,7 +1414,7 @@ async def test_live_auto_insufficient_margin_skips_before_exchange_write(
 
     class FakeClient:
         async def balance(self):
-            return {"total_eq": 50.0, "avail_usdt": 50.0, "upl": 0.0}
+            return {"total_eq": 50.0, "avail_usdt": 0.0, "upl": 0.0}
 
         async def account_config(self):
             return {"pos_mode": "long_short_mode"}
@@ -1501,3 +1615,80 @@ async def test_live_auto_leverage_migration_roundtrip_and_check_constraint():
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await conn.close()
+
+
+@pytest.mark.parametrize(
+    ("env", "avail", "pct", "lever", "expected_size"),
+    [
+        ("live", 400.0, Decimal("0.15"), 1, Decimal("6")),
+        ("live", 1000.0, Decimal("0.15"), 1, Decimal("10")),
+        ("live", 400.0, Decimal("0.15"), 2, Decimal("12")),
+        ("live", 200.0, Decimal("0.90"), 1, Decimal("5")),
+        ("demo", 1000.0, Decimal("0.20"), 1, Decimal("20")),
+        ("demo", 1000.0, Decimal("0.90"), 1, Decimal("25")),
+    ],
+)
+async def test_executor_uses_saved_pct_and_clamps_defensively(
+    tmp_path: Path, monkeypatch, env, avail, pct, lever, expected_size
+):
+    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    trader.catalog = {
+        "AAA-USDT-SWAP": {
+            "instId": "AAA-USDT-SWAP",
+            "state": "live",
+            "ctVal": "1",
+            "lotSz": "1",
+            "minSz": "1",
+            "tickSz": "0.01",
+        }
+    }
+    trader.catalog_until = 9e18
+    orders: list[tuple] = []
+
+    async def fake_update(db, trade_id, **fields):
+        return None
+
+    monkeypatch.setattr(executor, "_update", fake_update)
+
+    class FakeClient:
+        async def balance(self):
+            return {"total_eq": avail, "avail_usdt": avail, "upl": 0.0}
+
+        async def account_config(self):
+            return {"pos_mode": "long_short_mode"}
+
+        async def ticker(self, sym):
+            return {"last": "10"}
+
+        async def positions(self):
+            return []
+
+        async def set_leverage(self, sym, pos_side=None, lever=1):
+            return {}
+
+        async def place_order(self, *args):
+            orders.append(args)
+            return {"ordId": "pct-ord"}
+
+        async def order(self, sym, cl_ord_id):
+            return None
+
+    class FakeDB:
+        async def execute(self, sql, *args):
+            return None
+
+    ok = await trader._submit(
+        FakeDB(),
+        FakeClient(),
+        _live_settings_row(pct=pct, auto_leverage=lever),
+        401,
+        "AAA-USDT-SWAP",
+        "long",
+        "cl-pct",
+        T0,
+        sl_only=True,
+        env=env,
+    )
+    assert ok is True
+    assert len(orders) == 1
+    assert orders[0][3] == expected_size
