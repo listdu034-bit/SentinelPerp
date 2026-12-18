@@ -133,6 +133,55 @@
   color: var(--dn-cyan, #38e2ff);
   background: rgba(56, 226, 255, .1);
 }
+.demo-bot-pct-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.demo-bot-pct-box {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--sg-line);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, .25);
+  min-height: 32px;
+}
+.demo-bot-step-btn {
+  min-width: 28px;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--sg-text-2);
+  font: 600 13px/1 var(--sg-mono);
+  cursor: pointer;
+}
+.demo-bot-step-btn:hover:not(:disabled) {
+  color: var(--dn-cyan, #38e2ff);
+}
+.demo-bot-step-btn:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+.demo-bot-pct-input {
+  width: 50px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--sg-text-1, #e6edf7);
+  text-align: right;
+  font: 600 12px/1.2 var(--sg-mono);
+  -moz-appearance: textfield;
+}
+.demo-bot-pct-input:focus {
+  outline: none;
+}
+.demo-bot-pct-unit {
+  padding-right: 6px;
+  color: var(--sg-text-3);
+  font: 500 11.5px/1 var(--sg-mono);
+}
 .demo-bot-switch.is-on {
   border-color: var(--dn-green, var(--sg-up));
   color: var(--dn-green, var(--sg-up));

@@ -232,6 +232,6 @@ export default function Account() {
       </ManualTrading>
       : account && <AccountHoldings account={account} cards={cards} />}
     {selectedId === 'okx' && selectedEnv === 'demo' && <DemoBotCard />}
-    {selectedId === 'okx' && selectedEnv === 'live' && <LiveAutoCard />}
+    {selectedId === 'okx' && selectedEnv === 'live' && <LiveAutoCard availUsdt={account?.balance.avail_usdt} />}
   </div>;
 }
