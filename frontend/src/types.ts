@@ -189,6 +189,7 @@ export interface JevShadowScoreboard {
 }
 
 export type PickSlotSource = "feature" | "case" | "both";
+export type PickSlotCaseHint = "support" | "unsupport";
 
 export interface PickSlotSampleCounts {
   long: number;
@@ -200,6 +201,8 @@ export interface PickSlotItem {
   symbol: string;
   direction: PickDirection;
   source?: PickSlotSource;
+  case_disagree?: boolean;
+  case_hint?: PickSlotCaseHint | null;
   rule_tier: number;
   rule_sources: string[];
   rule_tags: string[];
@@ -386,4 +389,30 @@ export interface SlotJournalSummaryResponse {
   short_e1a?: SlotShortE1aSummary;
   by_source?: SlotJournalBySource;
   legacy_24h: SlotLegacy24hSummary;
+}
+
+export interface CaseBasisStats {
+  matured_fires_n: number;
+  win_rate: number | null;
+  mean_net: number | null;
+  mean_excess: number | null;
+  sample_insufficient: boolean;
+  badge: string | null;
+}
+
+export interface CaseSideSummary {
+  side: "long" | "short";
+  scored_n: number;
+  fires_n: number;
+  live_1m: CaseBasisStats;
+  hourly_backfill: CaseBasisStats;
+}
+
+export interface CaseSignalsSummaryResponse {
+  review_date: string;
+  min_n: number;
+  k: number;
+  min_pool_cycles: number;
+  long: CaseSideSummary;
+  short: CaseSideSummary;
 }

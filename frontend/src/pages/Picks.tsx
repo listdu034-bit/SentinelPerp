@@ -1,6 +1,9 @@
 import { useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type {
+  CaseBasisStats,
+  CaseSideSummary,
+  CaseSignalsSummaryResponse,
   CoinPick,
   PaperShortSummaryResponse,
   PickHistoryDays,
@@ -12,6 +15,7 @@ import type {
 import { coin, price, signedPercent } from './deskData';
 import {
   padToEightSlots,
+  slotCaseChip,
   slotSourceKey,
   slotSourceLabel,
   slotTooltip,
@@ -31,6 +35,7 @@ import {
   pickAiText,
   retTone,
   stoppedTrackNote,
+  useCaseSignalsSummary,
   usePaperShortSummary,
   usePicksHistory,
   useSlotJournalSummary,
@@ -157,6 +162,7 @@ function LiveSlotBoardCard({
             }
             const isShort = slot.direction === 'short';
             const srcKey = slotSourceKey(slot.source);
+            const caseChip = slotCaseChip(slot);
             const tip = slotTooltip(slot);
             return (
               <Link
@@ -187,6 +193,11 @@ function LiveSlotBoardCard({
                   <span className={`dn-slot-source is-source-${srcKey}`}>
                     {slotSourceLabel(srcKey)}
                   </span>
+                  {caseChip && (
+                    <span className={`dn-slot-case-chip ${caseChip.tone}`}>
+                      {caseChip.label}
+                    </span>
+                  )}
                   {slot.badge && (
                     <span className="dn-slot-badge">{slot.badge}</span>
                   )}
@@ -414,6 +425,122 @@ function PaperShortCard({
   );
 }
 
+function CaseBasisBlock({
+  label,
+  basisKey,
+  stats,
+}: {
+  label: string;
+  basisKey: '1m_live' | 'hourly_backfill';
+  stats: CaseBasisStats;
+}) {
+  return (
+    <div className="pk-cs-basis" data-basis={basisKey}>
+      <div className="pk-cs-basis-head">
+        <span className="pk-cs-basis-label">{label}</span>
+        {stats.badge && <span className="pk-ps-badge">{stats.badge}</span>}
+      </div>
+      <dl className="pk-ps-metrics">
+        <div>
+          <dt>成熟触发 (n)</dt>
+          <dd>{stats.matured_fires_n}</dd>
+        </div>
+        <div>
+          <dt>胜率</dt>
+          <dd>{hitRatePercent(stats.win_rate)}</dd>
+        </div>
+        <div>
+          <dt>净均值</dt>
+          <dd className={retTone(stats.mean_net)}>
+            {signedPercent(stats.mean_net)}
+          </dd>
+        </div>
+        <div>
+          <dt>超额</dt>
+          <dd className={retTone(stats.mean_excess)}>
+            {signedPercent(stats.mean_excess)}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+function CaseSideBlock({
+  title,
+  accentClass,
+  summary,
+}: {
+  title: string;
+  accentClass: string;
+  summary: CaseSideSummary;
+}) {
+  return (
+    <article className="pk-ps-item pk-cs-item" aria-label={`案例相似 · ${title}`}>
+      <div className="pk-ps-head">
+        <span className={`pk-ps-title ${accentClass}`}>{title}</span>
+        <span className="dn-panel-sub">
+          已评 {summary.scored_n} · 触发 {summary.fires_n}
+        </span>
+      </div>
+      <div className="pk-cs-bases">
+        <CaseBasisBlock
+          label="实盘前瞻 (1m_live)"
+          basisKey="1m_live"
+          stats={summary.live_1m}
+        />
+        <CaseBasisBlock
+          label="历史回填 (hourly_backfill)"
+          basisKey="hourly_backfill"
+          stats={summary.hourly_backfill}
+        />
+      </div>
+    </article>
+  );
+}
+
+function CaseSignalsCard({
+  data,
+  isError,
+}: {
+  data?: CaseSignalsSummaryResponse;
+  isError: boolean;
+}) {
+  return (
+    <section className="dn-panel pk-case-signals" aria-label="案例相似（影子）">
+      <div className="dn-panel-head">
+        <h2>◆ 案例相似（影子）</h2>
+        <span className="dn-panel-sub">
+          纯案例不进槽 · T4 可双确认 · k={data?.k ?? 15} · 复查{' '}
+          {data?.review_date ?? '2027-01-25'}
+        </span>
+      </div>
+      {isError ? (
+        <p className="dn-empty" role="status">
+          案例相似统计暂不可用
+        </p>
+      ) : !data ? (
+        <p className="dn-empty" role="status">
+          加载案例相似统计…
+        </p>
+      ) : (
+        <div className="pk-sj-grid">
+          <CaseSideBlock
+            title="做多 · X2 口径"
+            accentClass="dn-up"
+            summary={data.long}
+          />
+          <CaseSideBlock
+            title="做空 · E1a 口径"
+            accentClass="dn-down"
+            summary={data.short}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
 function MfeMaeCell({ pick }: { pick: CoinPick }) {
   if (pick.mfe_24h == null && pick.mae_24h == null) {
     return <span className="dn-muted">—</span>;
@@ -621,6 +748,7 @@ export default function Picks() {
   const slotsQuery = usePickSlots();
   const slotJournalQuery = useSlotJournalSummary();
   const paperShortQuery = usePaperShortSummary();
+  const caseSignalsQuery = useCaseSignalsSummary();
 
   const tracks = data?.tracks?.length ? data.tracks : PICK_TRACKS;
   const activeTrackMeta = tracks.find(item => item.rules_version === track);
@@ -743,6 +871,11 @@ export default function Picks() {
         <PaperShortCard
           data={paperShortQuery.data}
           isError={paperShortQuery.isError}
+        />
+
+        <CaseSignalsCard
+          data={caseSignalsQuery.data}
+          isError={caseSignalsQuery.isError}
         />
 
         <section className="dn-panel" aria-label="选币明细">

@@ -158,6 +158,17 @@ FROM errors;
 
 底层读取模块 `backend/opportunities/cycle_watch_read.py` 供 `/api/desk`（交易台与纸面统计）消费（原独立页面接口 `/api/opportunity-model/cycle-watch` 与 `/api/movers` 已下线，后台观察任务照常运行）。
 
+## 因果案例锚点库与相似打分（`case_anchors` / `case_signals`，决策 38）
+
+为避免事后「完整周期」画像的前视偏差，`backend/library/case_anchors.py` 在 `library_cycles`（非 `unverified`、排除 BTC/ETH 的上涨周期）之上维护两张因果表（迁移 `scripts/migrate_case_anchors.sql`，回滚 `scripts/rollback_case_anchors.sql`），由 M2 调度在每小时第 `18` 分钟（紧随 `cycle_library` 第 `16` 分钟）持事务咨询锁 `LOCK = 420228`（`SET LOCAL statement_timeout = '8s'`、`force_custom_plan`）运行：
+
+- **因果锚点（`case_anchors`）**：
+  - **做多锚点**：在 `trigger_at + {0, 6, 12, 24, 36, 48}h` 且收盘价 `>= 0.85 × running_high`、真实 `evaluate_squeeze_phase` 无顶型时生成（部分唯一索引 `(cycle_id, anchor_kind) WHERE side = 'long'`）。
+  - **做空锚点（`drop95`）**：收盘价从 `> 0.95 × running_high` 首次跌至 `<= 0.95 × running_high` 时生成，每个 `(cycle_id, ref_high_at)` 至多一次（部分唯一索引 `(cycle_id, ref_high_at) WHERE side = 'short'`）；若后续再创新高并再次回落，旧的假顶锚点完整保留不删除。
+  - **严格因果特征**：仅使用 `hour <= anchor_hour` 的 `feature_hourly` 计算 `rise`、`lhrs`、`oi_chg`（币本位 `oi_usd / close`）、`fund_bps`（24h 均值）、`ls`、`liq`（`log1p(sl) - log1p(ll)`），做空另含 `dd = close / ref_high - 1`。
+  - **成熟门控与标注口径**：锚点仅在 `anchor_hour + 49h 15m <= now` 后进入可用池；线上小时任务按 `label_basis = '1m_live'` 复用 `slots.simulate_long_x2`（做多）与 `cycle_watch.score_paper_short_e1a`（做空）结算；一次性历史回填脚本 `scripts/backfill_case_anchors.py`（默认 dry-run，加 `--apply` 写入，起始 `2026-11-05`，`ON CONFLICT DO NOTHING` 幂等）按 `label_basis = 'hourly_backfill'` 结算，报告与 `/picks` 界面始终严格拆分两种口径。
+- **锁定相似打分（`case_signals`）**：`k = 15`、同侧成熟池 `>= 30` 个不同周期、至少 `4` 个共有特征、特征百分位仅由成熟池计算、排除同周期及 72h 内同币种、每周期只取最近 1 个邻居；触发条件固定为 `win_share >= 0.60 AND mean_net > +1.0% AND mean_excess > 0`（严禁自动调参）。纯案例信号只做影子记录，绝不单独进槽；槽位联动仅用于 `T4` 做空双确认（`source = 'both'` 提权 / 否则标 `案例分歧` 不拦截）与做多提示（`案例支持` / `案例不支持` 不改优先级）。
+
 ## 交易台描述性提醒（已过顶 · 散户接盘 · 别碰）
 
 `/desk` 在读取接口内实时计算单币提醒 `hint_avoid`（不新增数据表、迁移或后台任务，不写入信号流，绝不下单），同时满足以下四项条件时触发：

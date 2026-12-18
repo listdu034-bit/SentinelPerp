@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { authHttp } from '../auth';
 import type {
+  CaseSignalsSummaryResponse,
   CoinPick,
   PaperShortSummaryResponse,
   PickHistoryDays,
@@ -128,6 +129,16 @@ export const useSlotJournalSummary = () =>
     queryKey: ['picks', 'slot-journal'],
     queryFn: async ({ signal }) =>
       (await authHttp.get<SlotJournalSummaryResponse>('/api/picks/slot-journal', { signal })).data,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+export const useCaseSignalsSummary = () =>
+  useQuery({
+    queryKey: ['picks', 'case-signals'],
+    queryFn: async ({ signal }) =>
+      (await authHttp.get<CaseSignalsSummaryResponse>('/api/picks/case-signals', { signal })).data,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     retry: false,

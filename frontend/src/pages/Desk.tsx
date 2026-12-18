@@ -16,7 +16,8 @@ import {
 import { retTone } from './picksData';
 import {
   formatHeldMinutes, formatProbPct, formatUsdtSigned, jevEmptyStateLabel,
-  padToEightSlots, slotSourceKey, slotSourceLabel, slotTooltip, useJevBotStatus, usePickSlots,
+  padToEightSlots, slotCaseChip, slotSourceKey, slotSourceLabel, slotTooltip,
+  useJevBotStatus, usePickSlots,
 } from './slotsData';
 import './desk.css';
 
@@ -491,6 +492,7 @@ function SlotsPanel({
             }
             const isShort = slot.direction === 'short';
             const srcKey = slotSourceKey(slot.source);
+            const caseChip = slotCaseChip(slot);
             const jevProb = slot.jev_tp_prob ?? slot.jev_prob;
             const tip = slotTooltip(slot);
             return (
@@ -537,6 +539,11 @@ function SlotsPanel({
                   <span className={`dn-slot-source is-source-${srcKey}`}>
                     {slotSourceLabel(srcKey)}
                   </span>
+                  {caseChip && (
+                    <span className={`dn-slot-case-chip ${caseChip.tone}`}>
+                      {caseChip.label}
+                    </span>
+                  )}
                   {slot.badge && (
                     <span className="dn-slot-badge">{slot.badge}</span>
                   )}

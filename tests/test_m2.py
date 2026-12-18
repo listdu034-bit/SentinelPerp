@@ -291,6 +291,7 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score):
         "coin_picks",
         "phase_hourly",
         "cycle_library",
+        "case_anchors",
         "cycle_analysis",
     }
     if opp_score:
@@ -366,6 +367,12 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score):
     assert "minute='14'" in str(phase.trigger)
     assert "second='10'" in str(phase.trigger)
     assert "minute='16'" in str(jobs["cycle_library"].trigger)
+    case_anchors = jobs["case_anchors"]
+    assert case_anchors.max_instances == 1 and case_anchors.coalesce
+    assert case_anchors.misfire_grace_time == 30
+    assert "minute='18'" in str(case_anchors.trigger)
+    assert "second='0'" in str(case_anchors.trigger)
+    assert '"case_anchors": CASE_ANCHORS_LOCK' in source
     assert '"opportunity_score": OPPORTUNITY_SCORE_LOCK' in source
     await runtime.close()
 

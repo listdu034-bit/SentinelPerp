@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.dependencies import get_db, get_redis
 from backend.api.routes.opportunity_model import parse_days
+from backend.library.case_anchors import CaseSignalsSummary, read_case_signals_summary
 from backend.opportunities.chooser import (
     LATEST_DECISION_SQL,
     ChosenPick,
@@ -53,6 +54,8 @@ SLOT_JOURNAL_CACHE_KEY = "api:picks:slot_journal:v3"
 SLOT_JOURNAL_CACHE_TTL = 60
 PAPER_SHORT_CACHE_KEY = "api:picks:paper_short:v1"
 PAPER_SHORT_CACHE_TTL = 60
+CASE_SIGNALS_CACHE_KEY = "api:picks:case_signals:v1"
+CASE_SIGNALS_CACHE_TTL = 60
 
 SLOTS_LIVE_PRICES_SQL = """
 SELECT DISTINCT ON (symbol) symbol, price_close AS price
@@ -135,6 +138,22 @@ async def slot_journal_summary(db=Depends(get_db), redis=Depends(get_redis)):
             SLOT_JOURNAL_CACHE_KEY,
             result.model_dump_json(),
             ex=SLOT_JOURNAL_CACHE_TTL,
+        )
+    return result
+
+
+@router.get("/case-signals", response_model=CaseSignalsSummary)
+async def case_signals_summary(db=Depends(get_db), redis=Depends(get_redis)):
+    if redis is not None:
+        cached = await redis.get(CASE_SIGNALS_CACHE_KEY)
+        if cached:
+            return CaseSignalsSummary.model_validate_json(cached)
+    result = await read_case_signals_summary(db)
+    if redis is not None:
+        await redis.set(
+            CASE_SIGNALS_CACHE_KEY,
+            result.model_dump_json(),
+            ex=CASE_SIGNALS_CACHE_TTL,
         )
     return result
 

@@ -4,7 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PaperShortSummaryResponse, PicksHistoryResponse } from '../types';
+import type {
+  CaseSignalsSummaryResponse,
+  PaperShortSummaryResponse,
+  PicksHistoryResponse,
+} from '../types';
 import { authHttp } from '../auth';
 import Picks from './Picks';
 
@@ -358,6 +362,55 @@ const slotJournalFixture = {
   },
 };
 
+const caseSignalsFixture: CaseSignalsSummaryResponse = {
+  review_date: '2027-01-25',
+  min_n: 30,
+  k: 15,
+  min_pool_cycles: 30,
+  long: {
+    side: 'long',
+    scored_n: 64,
+    fires_n: 12,
+    live_1m: {
+      matured_fires_n: 4,
+      win_rate: 0.75,
+      mean_net: 0.042,
+      mean_excess: 0.031,
+      sample_insufficient: true,
+      badge: '样本不足',
+    },
+    hourly_backfill: {
+      matured_fires_n: 38,
+      win_rate: 0.658,
+      mean_net: 0.029,
+      mean_excess: 0.022,
+      sample_insufficient: false,
+      badge: null,
+    },
+  },
+  short: {
+    side: 'short',
+    scored_n: 52,
+    fires_n: 11,
+    live_1m: {
+      matured_fires_n: 3,
+      win_rate: 0.667,
+      mean_net: 0.036,
+      mean_excess: 0.028,
+      sample_insufficient: true,
+      badge: '样本不足',
+    },
+    hourly_backfill: {
+      matured_fires_n: 34,
+      win_rate: 0.647,
+      mean_net: 0.031,
+      mean_excess: 0.024,
+      sample_insufficient: false,
+      badge: null,
+    },
+  },
+};
+
 beforeEach(() => {
   isPhone = false;
   Object.defineProperty(window, 'matchMedia', {
@@ -442,6 +495,7 @@ beforeEach(() => {
   });
   mock.onGet('/api/picks/paper-short').reply(200, paperShortFixture);
   mock.onGet('/api/picks/slot-journal').reply(200, slotJournalFixture);
+  mock.onGet('/api/picks/case-signals').reply(200, caseSignalsFixture);
   mock.onGet('/api/picks/history').reply(config => {
     const days = Number(config.params?.days ?? 14);
     const track = String(config.params?.track ?? 'r1');
@@ -700,4 +754,31 @@ it('renders unified 8-cell live slot board with long/short styling and source ch
   expect(shortLink.className).toContain('is-short');
   const longLink = within(board).getByRole('link', { name: /SLOTL/ });
   expect(longLink.className).toContain('is-long');
+});
+
+it('renders 案例相似（影子） card split by side and label_basis with sample badge and review date', async () => {
+  renderPicks();
+  const card = screen.getByRole('region', { name: '案例相似（影子）' });
+  expect(await within(card).findByText('做多 · X2 口径')).toBeTruthy();
+  expect(within(card).getByText('做空 · E1a 口径')).toBeTruthy();
+  expect(within(card).getByText(/复查 2027-01-25/)).toBeTruthy();
+
+  const longBlock = within(card).getByRole('article', { name: '案例相似 · 做多 · X2 口径' });
+  expect(within(longBlock).getByText('已评 64 · 触发 12')).toBeTruthy();
+  const longLive = longBlock.querySelector('[data-basis="1m_live"]') as HTMLElement;
+  expect(within(longLive).getByText('样本不足')).toBeTruthy();
+  expect(within(longLive).getByText('75.0%')).toBeTruthy();
+  expect(within(longLive).getByText('+4.2%')).toBeTruthy();
+  expect(within(longLive).getByText('+3.1%')).toBeTruthy();
+  const longBackfill = longBlock.querySelector('[data-basis="hourly_backfill"]') as HTMLElement;
+  expect(within(longBackfill).queryByText('样本不足')).toBeNull();
+  expect(within(longBackfill).getByText('65.8%')).toBeTruthy();
+
+  const shortBlock = within(card).getByRole('article', { name: '案例相似 · 做空 · E1a 口径' });
+  expect(within(shortBlock).getByText('已评 52 · 触发 11')).toBeTruthy();
+  const shortLive = shortBlock.querySelector('[data-basis="1m_live"]') as HTMLElement;
+  expect(within(shortLive).getByText('样本不足')).toBeTruthy();
+  const shortBackfill = shortBlock.querySelector('[data-basis="hourly_backfill"]') as HTMLElement;
+  expect(within(shortBackfill).queryByText('样本不足')).toBeNull();
+  expect(within(shortBackfill).getByText('64.7%')).toBeTruthy();
 });
