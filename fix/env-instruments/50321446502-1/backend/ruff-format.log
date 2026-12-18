@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+   --> backend/trading/executor.py:385:24
+    |
+384 |             return {
+    -                 inst_id
+    -                 for inst_id, row in cached.items()
+    -                 if row.get("state") == "live"
+385 +                 inst_id for inst_id, row in cached.items() if row.get("state") == "live"
+386 |             }
+    |
+
+1 file would be reformatted, 374 files already formatted

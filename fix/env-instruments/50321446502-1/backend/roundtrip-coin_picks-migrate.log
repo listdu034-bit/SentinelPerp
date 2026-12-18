@@ -1,0 +1,15 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_coin_picks.sql:13: NOTICE:  relation "coin_pick_runs" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_coin_picks.sql:16: NOTICE:  relation "idx_coin_pick_runs_run_at" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_coin_picks.sql:47: NOTICE:  relation "coin_picks" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_coin_picks.sql:50: NOTICE:  relation "idx_coin_picks_symbol_dir_picked" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_coin_picks.sql:52:CREATE INDEX
+ NOTICE:  relation "idx_coin_picks_picked_at" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_coin_picks.sql:54: NOTICE:  relation "idx_coin_picks_unfilled" already exists, skipping
+COMMIT
