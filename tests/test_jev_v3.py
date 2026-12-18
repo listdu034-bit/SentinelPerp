@@ -1334,3 +1334,119 @@ def test_v3_scoreboard_dedup_censored_first_pick_blocks_repeats_48h():
     assert board.long.jev.raw_n == 4
     assert board.long.jev.days == 1
     assert board.long.jev.mean_net == pytest.approx(0.07)
+
+
+def test_v3_scoreboard_dedup_skipped_does_not_block_or_inflate_raw_n():
+    t0 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    skip_item = _v3_item(
+        "HIGH-USDT-SWAP",
+        "short",
+        t0,
+        exit_t=None,
+        net=None,
+        source="both",
+        exit_reason="skipped_entry_ge_high",
+    )
+    ok_item = _v3_item(
+        "HIGH-USDT-SWAP",
+        "short",
+        t0 + timedelta(minutes=15),
+        exit_t=t0 + timedelta(hours=10),
+        net=0.06,
+        source="both",
+    )
+    repeat_item = _v3_item(
+        "HIGH-USDT-SWAP",
+        "short",
+        t0 + timedelta(minutes=30),
+        exit_t=t0 + timedelta(hours=12),
+        net=-0.04,
+        source="both",
+    )
+    rows = [
+        _v3_row(1, t0, rule_top2=[skip_item]),
+        _v3_row(2, t0 + timedelta(minutes=15), rule_top2=[ok_item]),
+        _v3_row(3, t0 + timedelta(minutes=30), rule_top2=[repeat_item]),
+    ]
+    board = chooser.summarize_v3_scoreboard_rows(rows)
+    assert board.short.rule_top2.skipped == 1
+    assert board.short.rule_top2.n == 1
+    assert board.short.rule_top2.raw_n == 2
+    assert board.short.rule_top2.days == 1
+    assert board.short.rule_top2.mean_net == pytest.approx(0.06)
+    assert board.short.t4_both is not None
+    assert board.short.t4_both.skipped == 1
+    assert board.short.t4_both.n == 1
+    assert board.short.t4_both.raw_n == 2
+    assert board.short.t4_both.n <= board.short.t4_both.raw_n
+
+
+def test_v3_scoreboard_sample_insufficient_requires_n30_and_10_days():
+    base = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    # 30 unique virtual trades across only 9 UTC days -> still insufficient!
+    rows_9d = [
+        _v3_row(
+            i + 1,
+            base + timedelta(days=i % 9, minutes=i),
+            jev=[
+                _v3_item(
+                    f"C{i}-USDT-SWAP",
+                    "long",
+                    base + timedelta(days=i % 9, minutes=i),
+                    exit_t=base + timedelta(days=i % 9, hours=4),
+                    net=0.03,
+                )
+            ],
+        )
+        for i in range(30)
+    ]
+    board_9d = chooser.summarize_v3_scoreboard_rows(rows_9d)
+    assert board_9d.min_n == 30
+    assert board_9d.min_days == 10
+    assert board_9d.long.jev.n == 30
+    assert board_9d.long.jev.days == 9
+    assert board_9d.long.jev.sample_insufficient is True
+    assert board_9d.long.jev.badge == "样本不足"
+
+    # 29 unique trades across 10 UTC days -> still insufficient!
+    rows_29 = [
+        _v3_row(
+            i + 1,
+            base + timedelta(days=i % 10, minutes=i),
+            jev=[
+                _v3_item(
+                    f"D{i}-USDT-SWAP",
+                    "long",
+                    base + timedelta(days=i % 10, minutes=i),
+                    exit_t=base + timedelta(days=i % 10, hours=4),
+                    net=0.03,
+                )
+            ],
+        )
+        for i in range(29)
+    ]
+    board_29 = chooser.summarize_v3_scoreboard_rows(rows_29)
+    assert board_29.long.jev.n == 29
+    assert board_29.long.jev.days == 10
+    assert board_29.long.jev.sample_insufficient is True
+    assert board_29.long.jev.badge == "样本不足"
+
+    # 30 unique trades across 10 UTC days -> gate clears!
+    extra = _v3_row(
+        30,
+        base + timedelta(days=9, minutes=45),
+        jev=[
+            _v3_item(
+                "D29-USDT-SWAP",
+                "long",
+                base + timedelta(days=9, minutes=45),
+                exit_t=base + timedelta(days=9, hours=4),
+                net=0.03,
+            )
+        ],
+    )
+    board_ok = chooser.summarize_v3_scoreboard_rows([*rows_29, extra])
+    assert board_ok.long.jev.n == 30
+    assert board_ok.long.jev.days == 10
+    assert board_ok.long.jev.sample_insufficient is False
+    assert board_ok.long.jev.badge is None

@@ -941,6 +941,7 @@ export const pickSlotsFixture = {
       v3: {
         schema_version: 'jev-v3',
         min_n: 30,
+        min_days: 10,
         long: {
           jev: { n: 4, raw_n: 38, days: 3, wins: 3, win_rate: 0.75, mean_net: 0.036, mean_alt_net: 0.008, mean_excess: 0.028, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
           rule_top2: { n: 6, raw_n: 54, days: 4, wins: 4, win_rate: 4 / 6, mean_net: 0.029, mean_alt_net: 0.007, mean_excess: 0.022, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },

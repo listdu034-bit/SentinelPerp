@@ -86,6 +86,7 @@ CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_SECONDS = 300.0
 CADENCE_INTERVAL = timedelta(minutes=15)
 PROMOTION_MIN_N = 30
+PROMOTION_MIN_DAYS = 10
 PROMOTION_HIT_RATE = 0.38
 V3_DEDUP_COOLDOWN = timedelta(hours=24)  # matches executor.JEV_COOLDOWN_HOURS
 _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -338,6 +339,7 @@ class V3DirectionScoreboard(BaseModel):
 class V3Scoreboard(BaseModel):
     schema_version: str = SCHEMA_VERSION
     min_n: int = PROMOTION_MIN_N
+    min_days: int = PROMOTION_MIN_DAYS
     long: V3DirectionScoreboard = Field(default_factory=V3DirectionScoreboard)
     short: V3DirectionScoreboard = Field(
         default_factory=lambda: V3DirectionScoreboard(t4_both=V3ArmStats())
@@ -1613,11 +1615,12 @@ def _summarize_v3_arm(
         if exc_val is not None:
             excesses.append(exc_val)
     n = len(nets)
-    insufficient = n < PROMOTION_MIN_N
+    days = len(entry_days)
+    insufficient = n < PROMOTION_MIN_N or days < PROMOTION_MIN_DAYS
     return V3ArmStats(
         n=n,
         raw_n=raw_n,
-        days=len(entry_days),
+        days=days,
         wins=wins,
         win_rate=wins / n if n > 0 else None,
         mean_net=sum(nets) / n if n > 0 else None,
@@ -1707,9 +1710,11 @@ def summarize_v3_scoreboard_rows(rows) -> V3Scoreboard:
                     and direction == "short"
                     and normalize_slot_source(item.get("source")) == "both"
                 )
-                raw_counts[(direction, arm)] += 1
-                if is_t4_both:
-                    raw_counts[("short", "t4_both")] += 1
+                is_skipped = _item_is_skipped(item)
+                if not is_skipped:
+                    raw_counts[(direction, arm)] += 1
+                    if is_t4_both:
+                        raw_counts[("short", "t4_both")] += 1
 
                 entry_t = _parse_dt(item.get("entry_bar_time")) or row_entry_t
                 key = (sym, direction)
@@ -1722,7 +1727,7 @@ def summarize_v3_scoreboard_rows(rows) -> V3Scoreboard:
                 if is_t4_both:
                     buckets[("short", "t4_both")].append((item, entry_t))
 
-                if sym and entry_t is not None and not _item_is_skipped(item):
+                if sym and entry_t is not None and not is_skipped:
                     if _item_is_censored(item):
                         close_t = entry_t + H48
                     else:
@@ -1737,6 +1742,7 @@ def summarize_v3_scoreboard_rows(rows) -> V3Scoreboard:
     return V3Scoreboard(
         schema_version=SCHEMA_VERSION,
         min_n=PROMOTION_MIN_N,
+        min_days=PROMOTION_MIN_DAYS,
         long=V3DirectionScoreboard(
             jev=_arm("long", "jev"),
             rule_top2=_arm("long", "rule_top2"),

@@ -440,6 +440,7 @@ beforeEach(() => {
         v3: {
           schema_version: 'jev-v3',
           min_n: 30,
+          min_days: 10,
           long: {
             jev: { n: 5, raw_n: 42, days: 4, wins: 3, win_rate: 0.6, mean_net: 0.032, mean_alt_net: 0.005, mean_excess: 0.027, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
             rule_top2: { n: 8, raw_n: 64, days: 5, wins: 5, win_rate: 0.625, mean_net: 0.028, mean_alt_net: 0.006, mean_excess: 0.022, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },

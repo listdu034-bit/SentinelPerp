@@ -204,13 +204,18 @@ function LiveSlotBoardCard({
 function JevV3ArmRow({
   label,
   stats,
+  minN = 30,
+  minDays = 10,
 }: {
   label: string;
   stats: JevV3ArmStats;
+  minN?: number;
+  minDays?: number;
 }) {
-  const showBadge = stats.sample_insufficient || stats.n < 30;
   const rawN = stats.raw_n ?? stats.n;
   const days = stats.days ?? 0;
+  const showBadge =
+    stats.sample_insufficient || stats.n < minN || days < minDays;
   return (
     <div className="pk-jev-arm-row">
       <div className="pk-jev-arm-name">
@@ -261,6 +266,8 @@ function JevV3ScoreboardCard({
   isError: boolean;
 }) {
   const v3 = data?.jev.scoreboard.v3;
+  const minN = v3?.min_n ?? 30;
+  const minDays = v3?.min_days ?? 10;
   const longArms = v3?.long ?? {
     jev: EMPTY_V3_ARM,
     rule_top2: EMPTY_V3_ARM,
@@ -278,7 +285,7 @@ function JevV3ScoreboardCard({
       <div className="dn-panel-head">
         <h2>◆ Jev v3 影子计分板 · 多空分列</h2>
         <span className="dn-panel-sub">
-          多：X2 · 空：E1a · 净收益（扣 0.30% 费）· 同币去重（持仓+24h冷却）· 门槛 n ≥ {v3?.min_n ?? 30}
+          多：X2 · 空：E1a · 净收益（扣 0.30% 费）· 同币去重（持仓+24h冷却）· 门槛 n ≥ {minN} 且 ≥ {minDays} 天
         </span>
       </div>
       {isError ? (
@@ -296,9 +303,9 @@ function JevV3ScoreboardCard({
               <span className="pk-ps-title dn-up">多 · X2（止损 −10% + 见顶 + 48h）</span>
             </div>
             <div className="pk-jev-arms">
-              <JevV3ArmRow label="Jev" stats={longArms.jev} />
-              <JevV3ArmRow label="规则前 2" stats={longArms.rule_top2} />
-              <JevV3ArmRow label="随机 2" stats={longArms.random2} />
+              <JevV3ArmRow label="Jev" stats={longArms.jev} minN={minN} minDays={minDays} />
+              <JevV3ArmRow label="规则前 2" stats={longArms.rule_top2} minN={minN} minDays={minDays} />
+              <JevV3ArmRow label="随机 2" stats={longArms.random2} minN={minN} minDays={minDays} />
             </div>
           </article>
 
@@ -307,12 +314,14 @@ function JevV3ScoreboardCard({
               <span className="pk-ps-title dn-down">空 · E1a（止损 min(高点,+20%) + 48h）</span>
             </div>
             <div className="pk-jev-arms">
-              <JevV3ArmRow label="Jev" stats={shortArms.jev} />
-              <JevV3ArmRow label="规则前 2" stats={shortArms.rule_top2} />
-              <JevV3ArmRow label="随机 2" stats={shortArms.random2} />
+              <JevV3ArmRow label="Jev" stats={shortArms.jev} minN={minN} minDays={minDays} />
+              <JevV3ArmRow label="规则前 2" stats={shortArms.rule_top2} minN={minN} minDays={minDays} />
+              <JevV3ArmRow label="随机 2" stats={shortArms.random2} minN={minN} minDays={minDays} />
               <JevV3ArmRow
                 label="T4 双确认"
                 stats={shortArms.t4_both ?? EMPTY_V3_ARM}
+                minN={minN}
+                minDays={minDays}
               />
             </div>
           </article>

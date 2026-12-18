@@ -53,7 +53,7 @@ SentinelPerp 采用**进场 / 离场分离**的两段式架构（决策 39、40 
 - **多单**：复用 `slots.simulate_long_x2`（`−10% SL`、首个因果见顶离场、`48h`、无 TP、0.30% 费、多头资金费、同小时山寨基准超额）。
 - **空单**：复用 `cycle_watch.score_paper_short_e1a`（冻结 `ref_high`、`SL = min(ref_high, entry × 1.20)`、`48h`、无 TP、0.30% 费、做空资金费、同小时山寨做空基准超额）。
 - **`rule_top2` 基线优先级**：(a) 空单 `source='both'`（`T4 双确认`）> (b) Tier 1（`S1` 多 / `T4` 空）> (c) Tier 2（早段 `S4` 多），组内按 `strength` 降序、`symbol` 升序，最多 2 笔、单币不重。
-- **计分板严格隔离与虚拟成交去重**：`scoreboard.v3` 仅统计 `schema_version = 'jev-v3'` 行（绝不混入旧 `jev-v2` 行），按 `(decided_at, id)` 顺序逐臂独立去重：同一 `(symbol, direction)` 仅在上一笔虚拟成交平仓（`exit_at`，旧行缺省回退 `entry_bar_time + 48h`）且距上次入场满 **24 小时**冷却后才计为新成交（`censored` 首笔同样阻塞重复 48h）；`t4_both` 仅从去重后的 `rule_top2` 空单中提取。各臂展示去重后 `n`、`D 天`（独立入场 UTC 天数）与小字 `去重前 N`，`n < 30` 标 `样本不足`；旧版 `jev-v2` 展示处统一标注 `旧版 v2（未去重）`。
+- **计分板严格隔离与虚拟成交去重**：`scoreboard.v3` 仅统计 `schema_version = 'jev-v3'` 行（绝不混入旧 `jev-v2` 行），按 `(decided_at, id)` 顺序逐臂独立去重：同一 `(symbol, direction)` 仅在上一笔虚拟成交平仓（`exit_at`，旧行缺省回退 `entry_bar_time + 48h`）且距上次入场满 **24 小时**冷却后才计为新成交（`censored` 首笔同样阻塞重复 48h；`skipped_entry_ge_high` 未开仓、不阻塞后续重复且不计入 `raw_n`）；`t4_both` 仅从去重后的 `rule_top2` 空单中提取。各臂展示去重后 `n`、`D 天`（独立入场 UTC 天数）与小字 `去重前 N`（全部非跳过原始选中数，恒有 `n ≤ raw_n`），仅当 `n ≥ 30` **且** `D ≥ 10` 才解除 `样本不足`；旧版 `jev-v2` 展示处统一标注 `旧版 v2（未去重）`。
 
 ## 4. 独立加密密钥与模拟盘联调隔离
 

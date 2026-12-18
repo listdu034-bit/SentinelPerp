@@ -195,6 +195,7 @@ export interface JevV3DirectionScoreboard {
 export interface JevV3Scoreboard {
   schema_version: string;
   min_n: number;
+  min_days?: number;
   long: JevV3DirectionScoreboard;
   short: JevV3DirectionScoreboard;
 }
