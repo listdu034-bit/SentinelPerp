@@ -1,6 +1,6 @@
 # OKX demo automatic trading
 
-The demo bot paused on 2026-12-14 because case consensus, its signal source, retired. The enable endpoint returns HTTP 409 and the account page still shows trade history. The pause also suspends scheduled reconciliation, timed closes, and real-price replay. Existing exchange-side brackets remain in place. Set `LEGACY_LIBRARY_ENABLED=true` to restore the backend bot schedule and enable API. The following sections describe the legacy bot and the current manual trading flow.
+The demo bot paused on 2026-12-14 because case consensus, its signal source, retired. The enable endpoint returns HTTP 409, and the legacy trade history panel (`账户 › 自动交易记录`) and `/bot/trades` endpoint have been removed from the account page (historical rows remain in `trade_bot_trades`). The pause also suspends scheduled reconciliation, timed closes, and real-price replay. Existing exchange-side brackets remain in place. Set `LEGACY_LIBRARY_ENABLED=true` to restore the backend bot schedule and enable API. The following sections describe the legacy bot and the current manual trading flow.
 
 Automatic trading starts disabled. Apply `scripts/migrate_trade_bot.sql` and then `scripts/migrate_demo_real_compare.sql` to an existing database before starting the updated API. Fresh installations receive the tables from `scripts/init_db.sql`.
 
@@ -8,7 +8,7 @@ Save an OKX demo API key with read and trade permissions under **设置 › 交�
 
 The hourly consensus scan can open one trade per symbol for a new episode from an enabled condition in the current run. Backfills are excluded. When multiple conditions qualify for the same symbol, the first by condition ID gets the attempt. An existing OKX position on the contract blocks entry. Each signal gets one durable order ID and one submission attempt.
 
-The bot uses 1× isolated market orders. It sizes down to the contract lot size and attaches take-profit at 10% and stop-loss at 5% from the last ticker price, rounded outward to the price tick. The **账户 › 自动交易记录** section compares fills and realized results with each condition’s historical bracket stats. Actual returns reflect the exchange fill and its reported realized P&L.
+The bot uses 1× isolated market orders. It sizes down to the contract lot size and attaches take-profit at 10% and stop-loss at 5% from the last ticker price, rounded outward to the price tick. Historical fills and realized results remain recorded in `trade_bot_trades` (the former account page trade history section has been removed). Actual returns reflect the exchange fill and its reported realized P&L.
 
 Every five minutes, the bot checks pending and open trades. It looks up uncertain submissions by client order ID and marks them failed if no order is found after ten minutes. It requests an exchange close after 48 hours and uses position history to record completed exits. For bracket exits, it uses the matched OKX OCO history’s TP/SL trigger and records the trigger price separately from the fill. If no trigger is available, it infers the reason from the fill. Liquidation and timed exits retain their existing rules. The bot also checks up to five previously unchecked exits from the last seven days per tick. Positions outside the bot are shown as **非自动仓位**.
 
@@ -22,7 +22,7 @@ Click **全部停止** to disable new orders. Orders already placed retain their
 
 ## OKX live account
 
-Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server's outbound IP. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. Viewing balances, positions, open orders, recent fills, and tracked contract availability works with a read-only key. Individual contracts may still have restrictions at order time. Live and demo credentials are stored separately. The automatic trading bot and its history are available only in **模拟盘**.
+Under **设置 › 交易所 › OKX › 实盘**, save a live API key and passphrase. Enable **读取** in OKX and bind the key to the server's outbound IP. The connection rejects withdrawal permission, an unbound key, or a key whose permissions OKX does not report. Viewing balances, positions, open orders, recent fills, and tracked contract availability works with a read-only key. Individual contracts may still have restrictions at order time. Live and demo credentials are stored separately. The automatic trading bot is available only in **模拟盘**.
 
 ## OKX demo auto-bot (unified slots — `rule_top2` / `jev`, SL-only X2 & E1a)
 
