@@ -16,6 +16,7 @@ function makeStatus(overrides: Partial<LiveAutoStatusResponse> = {}): LiveAutoSt
     allow_long: false,
     allow_short: false,
     order_source: 'rule_top2',
+    auto_leverage: 1,
     pct: 0.05,
     max_notional_usdt: 100,
     max_positions: 2,
@@ -70,6 +71,7 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
       allow_long: body.allow_long,
       allow_short: body.allow_short,
       order_source: body.order_source,
+      auto_leverage: body.auto_leverage,
     });
     return [200, state];
   });
@@ -81,9 +83,12 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
   ).toBeTruthy();
   expect(
     await within(card).findByText(
-      '每单 min(可用 5%, 100 USDT) · 1 倍逐仓 · 最多 2 仓 · 日亏 3% 自动停（含浮亏） · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
+      '每单保证金 min(可用 5%, 100 USDT) · 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 2 仓 · 日亏 3% 自动停（含浮亏） · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
     ),
   ).toBeTruthy();
+  expect(
+    within(card).queryByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平'),
+  ).toBeNull();
   expect(within(card).getByText('未开启')).toBeTruthy();
 
   const armBtn = (await within(card).findByRole('button', {
@@ -120,6 +125,7 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
       allow_long: true,
       allow_short: false,
       order_source: 'rule_top2',
+      auto_leverage: 1,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
   });
@@ -190,4 +196,77 @@ it('renders disarm reason pill, active/closed trades, and stop button works', as
   await waitFor(() => expect(stopCalled).toBe(1));
   expect(await within(card).findByText('已停止（手动停止）')).toBeTruthy();
   expect(within(card).getByText('已停止实盘自动交易（已有持仓不会自动平仓）')).toBeTruthy();
+});
+
+it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while armed', async () => {
+  let state = makeStatus({ armed: false, allow_long: true, auto_leverage: 1 });
+  const putBodies: Array<Record<string, unknown>> = [];
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, state]);
+  mock.onPut(LIVE_AUTO_ENDPOINT).reply(config => {
+    const body = JSON.parse(config.data);
+    putBodies.push(body);
+    state = makeStatus({
+      armed: body.enabled,
+      allow_long: body.allow_long,
+      allow_short: body.allow_short,
+      order_source: body.order_source,
+      auto_leverage: body.auto_leverage,
+    });
+    return [200, state];
+  });
+
+  renderCard();
+  const card = screen.getByRole('region', { name: '实盘自动下单' });
+  const levGroup = await within(card).findByRole('radiogroup', { name: '实盘杠杆倍数' });
+  const r1 = within(levGroup).getByRole('radio', { name: '1x' });
+  const r2 = within(levGroup).getByRole('radio', { name: '2x' });
+  const r3 = within(levGroup).getByRole('radio', { name: '3x' });
+  expect(r1.getAttribute('aria-checked')).toBe('true');
+  expect(
+    within(card).queryByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平'),
+  ).toBeNull();
+
+  // Select 2x while disarmed: updates rules line and displays amber note
+  fireEvent.click(r2);
+  expect(r2.getAttribute('aria-checked')).toBe('true');
+  expect(
+    within(card).getByText(/每单保证金 min\(可用 5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/),
+  ).toBeTruthy();
+  expect(
+    within(card).getByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平'),
+  ).toBeTruthy();
+
+  // Arm with 2x
+  fireEvent.click(within(card).getByRole('button', { name: '开启实盘自动交易' }));
+  let dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
+  expect(within(dialog).getByText(/2 倍逐仓/)).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
+    target: { value: LIVE_ARM_CONFIRM_PHRASE },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
+  await waitFor(() => {
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({ enabled: true, auto_leverage: 2 });
+  });
+  expect(await within(card).findByText('运行中')).toBeTruthy();
+
+  // While armed, clicking 3x requires confirm dialog
+  fireEvent.click(r3);
+  dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
+  expect(within(dialog).getByText(/3 倍逐仓/)).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
+    target: { value: LIVE_ARM_CONFIRM_PHRASE },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
+  await waitFor(() => {
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toEqual({
+      enabled: true,
+      allow_long: true,
+      allow_short: false,
+      order_source: 'rule_top2',
+      auto_leverage: 3,
+      confirm: LIVE_ARM_CONFIRM_PHRASE,
+    });
+  });
 });

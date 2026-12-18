@@ -793,6 +793,7 @@ try {
             allow_long: false,
             allow_short: false,
             order_source: 'rule_top2',
+            auto_leverage: 1,
             pct: 0.05,
             max_notional_usdt: 100,
             max_positions: 2,
@@ -1497,6 +1498,13 @@ try {
         await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
         await liveAuto.getByText('未开启', { exact: true }).waitFor();
         await liveAuto.getByRole('button', { name: '停止自动交易', exact: true }).waitFor();
+        const levGroup = liveAuto.getByRole('radiogroup', { name: '实盘杠杆倍数', exact: true });
+        await levGroup.getByRole('radio', { name: '1x', exact: true }).waitFor();
+        await levGroup.getByRole('radio', { name: '2x', exact: true }).waitFor();
+        await levGroup.getByRole('radio', { name: '3x', exact: true }).waitFor();
+        await levGroup.getByRole('radio', { name: '2x', exact: true }).click();
+        await liveAuto.getByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平', { exact: true }).waitFor();
+        await liveAuto.getByText(/每单保证金 min\(可用 5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         const liveShot = `${screenshotDir}/account-live-${width}.png`;

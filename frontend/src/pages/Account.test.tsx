@@ -71,6 +71,7 @@ beforeEach(() => {
     allow_long: false,
     allow_short: false,
     order_source: 'rule_top2',
+    auto_leverage: 1,
     pct: 0.05,
     max_notional_usdt: 100,
     max_positions: 2,

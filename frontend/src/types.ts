@@ -387,11 +387,14 @@ export interface LiveAutoClosedTrade {
   source: DemoOrderSource;
 }
 
+export type LiveAutoLeverage = 1 | 2 | 3;
+
 export interface LiveAutoStatusResponse {
   armed: boolean;
   allow_long: boolean;
   allow_short: boolean;
   order_source: DemoOrderSource;
+  auto_leverage: LiveAutoLeverage;
   pct: number;
   max_notional_usdt: number;
   max_positions: number;
