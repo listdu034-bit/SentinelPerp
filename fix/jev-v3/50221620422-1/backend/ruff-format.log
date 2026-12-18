@@ -1,0 +1,34 @@
+unformatted: File would be reformatted
+   --> backend/api/routes/picks.py:187:37
+    |
+186 |                     item.jev_chosen = pick_info is not None
+    -                     item.jev_prob = (
+    -                         finite(pick_info.get("prob")) if pick_info else None
+    -                     )
+187 +                     item.jev_prob = finite(pick_info.get("prob")) if pick_info else None
+188 |                     item.jev_tp_prob = (
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_jev_v3.py:431:12
+    |
+430 |     # Price >= ref_high -> None
+    -     assert sizing.e1a_short_stop_price(
+    -         Decimal("1.10"), Decimal("0.01"), Decimal("1.10")
+    -     ) is None
+431 +     assert (
+432 +         sizing.e1a_short_stop_price(Decimal("1.10"), Decimal("0.01"), Decimal("1.10"))
+433 +         is None
+434 +     )
+435 |     # Rounded down to <= price -> None
+    -     assert sizing.e1a_short_stop_price(
+    -         Decimal("1.00"), Decimal("0.05"), Decimal("1.04")
+    -     ) is None
+436 +     assert (
+437 +         sizing.e1a_short_stop_price(Decimal("1.00"), Decimal("0.05"), Decimal("1.04"))
+438 +         is None
+439 +     )
+440 |
+    |
+
+2 files would be reformatted, 367 files already formatted
