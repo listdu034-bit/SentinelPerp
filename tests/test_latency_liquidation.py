@@ -15,7 +15,7 @@ from backend.collector.cryptofeed_wrapper import PublicOKX
 from backend.collector.deduplication import DeduplicationEngine
 from backend.config.settings import Settings
 from backend.features.invalidation import affected_range, invalidate
-from backend.features.runtime import M2Runtime
+from backend.features.runtime import NONFINAL_LOOKBACK, M2Runtime
 from backend.storage.redis_client import RedisClient
 from tests.test_collector import make_wrapper, trade
 
@@ -290,6 +290,94 @@ async def test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
         dirty["first_minute"],
         5,
     )
+
+
+async def test_feature_tick_bounds_nonfinal_query_by_lookback():
+    assert NONFINAL_LOOKBACK == timedelta(hours=24)
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    symbol = "BTC-USDT-SWAP"
+    stale = now - NONFINAL_LOOKBACK - timedelta(minutes=5)
+    recent = now - timedelta(hours=1)
+    nonfinal_rows = [
+        {"symbol": symbol, "time": stale},
+        {"symbol": symbol, "time": recent},
+    ]
+    nonfinal_queries = []
+
+    async def fetch(sql, *args):
+        if "FROM collection_modes" in sql or "FROM candles c" in sql:
+            return []
+        if "AND NOT is_final" in sql:
+            nonfinal_queries.append((sql, args))
+            _, upper, limit, lower = args
+            return [r for r in nonfinal_rows if lower <= r["time"] <= upper][:limit]
+        if (
+            "FROM liquidation_feature_invalidations" in sql
+            or "FROM basis_feature_invalidations" in sql
+            or "FROM feature_invalidations_recent " in sql
+            or "FROM feature_invalidations " in sql
+        ):
+            return []
+        raise AssertionError(f"Unexpected feature-tick query: {sql}")
+
+    conn = SimpleNamespace(
+        fetch=AsyncMock(side_effect=fetch),
+        execute=AsyncMock(),
+        fetchrow=AsyncMock(
+            side_effect=[
+                dict(
+                    scanned=0,
+                    deleted=0,
+                    no_feature=0,
+                    not_in_catalog=0,
+                    cursor_time=None,
+                    cursor_symbol=None,
+                ),
+                dict(queue_size=0, oldest_pending_since=None),
+                dict(
+                    scanned=0,
+                    deleted=0,
+                    no_feature=0,
+                    not_in_catalog=0,
+                    cursor_time=None,
+                    cursor_symbol=None,
+                ),
+                dict(queue_size=0, oldest_pending_since=None),
+            ]
+        ),
+    )
+    context = AsyncMock()
+    context.__aenter__.return_value = conn
+    runtime = object.__new__(M2Runtime)
+    runtime.settings = Settings(_env_file=None)
+    runtime.pool = SimpleNamespace(acquire=lambda: context)
+    runtime.calculator = SimpleNamespace(calculate=AsyncMock())
+    runtime.instruments = AsyncMock(return_value={symbol: 1})
+    runtime._refresh_cvd_queue = AsyncMock()
+
+    async def job(name, callback):
+        await callback()
+
+    runtime._job = job
+    from backend.storage.collection_floors import CollectionFloors
+
+    runtime.floors = CollectionFloors()
+    for source in ["trades", "market_features_1m"]:
+        runtime.floors.observe(source, symbol, now - timedelta(days=2))
+    runtime.startup_cursor = now - timedelta(minutes=60)
+    runtime.startup_end = runtime.startup_cursor
+    await runtime.feature_tick()
+    assert len(nonfinal_queries) == 1
+    sql, args = nonfinal_queries[0]
+    assert "AND time <= $2" in sql
+    assert "AND time >= $4" in sql
+    assert "ORDER BY time,symbol LIMIT $3" in sql
+    assert len(args) == 4
+    assert args[1] - args[3] == NONFINAL_LOOKBACK - timedelta(minutes=7)
+    assert abs((args[3] - (now - NONFINAL_LOOKBACK)).total_seconds()) <= 60
+    scheduled = {c.args[1] for c in runtime.calculator.calculate.call_args_list}
+    assert recent in scheduled
+    assert stale not in scheduled
 
 
 async def test_dual_dedup_not_marked_before_durability_and_rollback_on_failure():

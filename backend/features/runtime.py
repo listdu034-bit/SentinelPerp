@@ -77,6 +77,7 @@ log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
 PIPELINE_HOURS_BUDGET_SECONDS = 30
 FEATURE_SUMMARY_LOG_INTERVAL_SECONDS = 900.0
+NONFINAL_LOOKBACK = timedelta(hours=24)
 # Whitelisted exact-minute queues. Each keeps its own cleanup cursor and backlog.
 EXACT_QUEUE_STATE = {
     "basis_feature_invalidations": ("basis_cleanup_cursor", "basis_backlog"),
@@ -523,10 +524,12 @@ class M2Runtime:
                         await db.fetch(
                             "SELECT symbol,time FROM market_features_1m "
                             "WHERE symbol=ANY($1::text[]) AND NOT is_final "
-                            "AND time <= $2 ORDER BY time,symbol LIMIT $3",
+                            "AND time <= $2 AND time >= $4 "
+                            "ORDER BY time,symbol LIMIT $3",
                             list(catalog),
                             now - timedelta(minutes=7),
                             cap - len(work),
+                            now - NONFINAL_LOOKBACK,
                         )
                     )
                 if len(work) < cap:
