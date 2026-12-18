@@ -93,8 +93,27 @@ export function slotSourceLabel(source?: PickSlotSource | null): string {
   return '特征';
 }
 
+export function slotCaseChip(
+  slot: PickSlotItem,
+): { label: string; tone: string } | null {
+  if (slot.direction === 'short' && slot.case_disagree) {
+    return { label: '案例分歧', tone: 'is-case-disagree' };
+  }
+  if (slot.direction === 'long' && slot.case_hint === 'support') {
+    return { label: '案例支持', tone: 'is-case-support' };
+  }
+  if (slot.direction === 'long' && slot.case_hint === 'unsupport') {
+    return { label: '案例不支持', tone: 'is-case-unsupport' };
+  }
+  return null;
+}
+
 export function slotTooltip(slot: PickSlotItem): string {
   const parts: string[] = [`来源 ${slotSourceLabel(slot.source)}`];
+  const caseChip = slotCaseChip(slot);
+  if (caseChip) {
+    parts.push(caseChip.label);
+  }
   if (slot.ref_high != null && Number.isFinite(slot.ref_high) && slot.ref_high > 0) {
     parts.push(`参考高点 ${slot.ref_high}`);
   }

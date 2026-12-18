@@ -11,15 +11,18 @@ held longs and act as hard LONG ENTRY bans. Every slot carries a source tag
 until n >= 30 matured outcomes exist per direction. Empty slots remain empty.
 """
 
+import asyncio
 import json
 import logging
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from backend.library.case_anchors import score_slot_candidates
 from backend.opportunities.cycle_watch import (
     compute_paper_short_alt_baseline,
     score_paper_short_e1a,
@@ -73,6 +76,7 @@ SHORT_USED_LOOKBACK = timedelta(days=30)
 SAMPLE_BADGE_MIN_N = 30
 SAMPLE_BADGE_TEXT = "观察中 · 样本不足"
 MAX_FILL_PER_TICK = 5
+CASE_SCORE_TIMEOUT_SECONDS = 3.0
 
 HOUR = timedelta(hours=1)
 X2_SL_PCT = 0.10
@@ -418,11 +422,16 @@ def clean_slot_tags(tags: list[str] | tuple[str, ...]) -> list[str]:
     return out
 
 
+CaseHint = Literal["support", "unsupport"]
+
+
 class SlotItem(BaseModel):
     slot_index: int
     symbol: str
     direction: Direction
     source: SlotSource = SLOT_SOURCE_DEFAULT
+    case_disagree: bool = False
+    case_hint: CaseHint | None = None
     rule_tier: int
     rule_sources: list[str]
     rule_tags: list[str]
@@ -756,6 +765,7 @@ def build_candidates(
     vol_24h_map: dict[str, float],
     warnings: dict[str, str],
     active_exits: dict[str, str] | None = None,
+    long_case_scores: dict[str, dict] | None = None,
     now: datetime,
     ineligible_details: dict[str, str] | None = None,
 ) -> tuple[list[SlotCandidate], dict[tuple[str, Direction], str]]:
@@ -919,6 +929,26 @@ def build_candidates(
             },
         )
 
+    if long_case_scores:
+        for cand in bucket.values():
+            cid = cand.snapshot.get("cycle_id")
+            primary_rule = cand.rule_sources[0] if cand.rule_sources else None
+            if cid is None or not primary_rule:
+                continue
+            cscore = long_case_scores.get(f"{cid}:{primary_rule}")
+            if cscore is None:
+                continue
+            hint: CaseHint = "support" if cscore.get("fire") else "unsupport"
+            cand.snapshot["case_hint"] = hint
+            cand.snapshot["case_score"] = {
+                "fire": bool(cscore.get("fire")),
+                "win_share": finite(cscore.get("win_share")),
+                "mean_net": finite(cscore.get("mean_net")),
+                "mean_excess": finite(cscore.get("mean_excess")),
+                "pool_cycles": cscore.get("pool_cycles"),
+                "k": cscore.get("k"),
+            }
+
     ranked = sorted(bucket.values(), key=_candidate_sort_key)
     return ranked, banned
 
@@ -956,6 +986,7 @@ def build_short_candidates(
     minutes: dict[str, dict],
     vol_24h_map: dict[str, float],
     warnings: dict[str, str],
+    t4_case_scores: dict[str, dict] | None = None,
     now: datetime,
     ineligible_details: dict[str, str] | None = None,
 ) -> tuple[list[SlotCandidate], dict[tuple[str, Direction], str]]:
@@ -1019,6 +1050,17 @@ def build_short_candidates(
         rise_pct = round(rise_so_far * 100.0, 2) if rise_so_far is not None else None
         ref_high_at = _parse_dt(row.get("ref_high_at"))
         funding = finite(minute.get("funding"))
+        cscore = (t4_case_scores or {}).get(eid) if eid is not None else None
+        if cscore is not None and cscore.get("fire"):
+            slot_source: SlotSource = "both"
+            case_disagree = False
+        elif cscore is not None:
+            slot_source = SLOT_SOURCE_DEFAULT
+            case_disagree = True
+        else:
+            slot_source = SLOT_SOURCE_DEFAULT
+            case_disagree = False
+
         snap = {
             "price": price,
             "vol_24h_usd": float(vol_24h_map[sym]),
@@ -1027,7 +1069,8 @@ def build_short_candidates(
             "ls": finite(minute.get("ls")),
             "tp": finite(minute.get("tp")),
             "oi": finite(minute.get("oi")),
-            "source": SLOT_SOURCE_DEFAULT,
+            "source": slot_source,
+            "case_disagree": case_disagree,
             "ref_high": float(ref_high),
             "stop": stop_price,
             "t4_event_id": eid,
@@ -1039,6 +1082,15 @@ def build_short_candidates(
             "rise_pct": rise_pct,
             "t4_metrics": metrics,
         }
+        if cscore is not None:
+            snap["case_score"] = {
+                "fire": bool(cscore.get("fire")),
+                "win_share": finite(cscore.get("win_share")),
+                "mean_net": finite(cscore.get("mean_net")),
+                "mean_excess": finite(cscore.get("mean_excess")),
+                "pool_cycles": cscore.get("pool_cycles"),
+                "k": cscore.get("k"),
+            }
         cand = SlotCandidate(
             symbol=sym,
             direction="short",
@@ -1050,7 +1102,7 @@ def build_short_candidates(
             vol_24h=float(vol_24h_map[sym]),
             rise_so_far=rise_so_far,
             first_at=first_at,
-            source=SLOT_SOURCE_DEFAULT,
+            source=slot_source,
             snapshot=snap,
         )
         key = (sym, "short")
@@ -1064,6 +1116,7 @@ def build_short_candidates(
     ranked = sorted(
         bucket.values(),
         key=lambda c: (
+            0 if c.source == "both" else 1,
             c.rule_tier,
             -(c.first_at.timestamp() if c.first_at is not None else 0.0),
             c.symbol,
@@ -1144,15 +1197,17 @@ def _order_unified_candidates(
     """
     long_t1 = [c for c in ranked_long if c.rule_tier == 1 and c.key not in held_keys]
     short_t1 = [c for c in ranked_short if c.rule_tier == 1 and c.key not in held_keys]
+    short_t1_both = [c for c in short_t1 if c.source == "both"]
+    short_t1_rest = [c for c in short_t1 if c.source != "both"]
     long_t2 = [c for c in ranked_long if c.rule_tier > 1 and c.key not in held_keys]
     short_t2 = [c for c in ranked_short if c.rule_tier > 1 and c.key not in held_keys]
 
-    ordered: list[SlotCandidate] = []
-    for idx in range(max(len(long_t1), len(short_t1))):
+    ordered: list[SlotCandidate] = list(short_t1_both)
+    for idx in range(max(len(long_t1), len(short_t1_rest))):
         if idx < len(long_t1):
             ordered.append(long_t1[idx])
-        if idx < len(short_t1):
-            ordered.append(short_t1[idx])
+        if idx < len(short_t1_rest):
+            ordered.append(short_t1_rest[idx])
     for idx in range(max(len(long_t2), len(short_t2))):
         if idx < len(long_t2):
             ordered.append(long_t2[idx])
@@ -1191,7 +1246,13 @@ def _evaluate_short_slot(
         return "ineligible", "time_48h"
 
     snap = dict(slot.snapshot)
-    snap["source"] = normalize_slot_source(slot.source or snap.get("source"))
+    eff_source = (
+        slot.source
+        if slot.source != SLOT_SOURCE_DEFAULT
+        else normalize_slot_source(snap.get("source"))
+    )
+    slot.source = eff_source
+    snap["source"] = eff_source
     if positive(live_price):
         slot.current_price = float(live_price)
         snap["price"] = float(live_price)
@@ -1509,11 +1570,20 @@ def slot_to_item(
         if slot.source != SLOT_SOURCE_DEFAULT
         else normalize_slot_source(slot.snapshot.get("source"))
     )
+    case_disagree = False
+    if slot.direction == "short":
+        case_disagree = bool(slot.snapshot.get("case_disagree"))
+    raw_hint = slot.snapshot.get("case_hint") if slot.direction == "long" else None
+    case_hint: CaseHint | None = None
+    if raw_hint in ("support", "unsupport"):
+        case_hint = raw_hint
     return SlotItem(
         slot_index=slot.slot_index,
         symbol=slot.symbol,
         direction=slot.direction,
         source=src,
+        case_disagree=case_disagree,
+        case_hint=case_hint,
         rule_tier=slot.rule_tier,
         rule_sources=list(slot.rule_sources),
         rule_tags=clean_slot_tags(slot.rule_tags),
@@ -1643,6 +1713,17 @@ async def fill_slot_outcomes(db, now: datetime, limit: int = MAX_FILL_PER_TICK) 
     return updated
 
 
+@asynccontextmanager
+async def _savepoint(db):
+    """Open a nested DB transaction (SAVEPOINT) when the connection supports it."""
+    tx_fn = getattr(db, "transaction", None)
+    if callable(tx_fn):
+        async with tx_fn():
+            yield
+    else:
+        yield
+
+
 async def run_slots_db_tick(
     db,
     now: datetime,
@@ -1686,26 +1767,29 @@ async def run_slots_db_tick(
     warnings = {r["symbol"]: r["state"] for r in warn_rows}
 
     active_rows = await db.fetch(ACTIVE_SLOT_EVENTS_SQL)
-    raw_current_slots = [
-        ActiveSlot(
-            event_id=int(r["id"]),
-            slot_index=int(r["slot_index"]),
-            symbol=r["symbol"],
-            direction=r["direction"],
-            entered_at=r["entered_at"],
-            enter_reason=r["enter_reason"],
-            rule_tier=int(r["rule_tier"]),
-            rule_sources=list(_parse_json(r["rule_sources"], [])),
-            rule_tags=clean_slot_tags(list(_parse_json(r["rule_tags"], []))),
-            strength=float(r["strength"]),
-            price_at_enter=finite(r["price_at_enter"]),
-            current_price=finite(
-                (minutes.get(r["symbol"]) or {}).get("price") or r["price_at_enter"]
-            ),
-            snapshot=dict(_parse_json(r["snapshot"], {})),
+    raw_current_slots = []
+    for r in active_rows:
+        snap = dict(_parse_json(r["snapshot"], {}))
+        raw_current_slots.append(
+            ActiveSlot(
+                event_id=int(r["id"]),
+                slot_index=int(r["slot_index"]),
+                symbol=r["symbol"],
+                direction=r["direction"],
+                entered_at=r["entered_at"],
+                enter_reason=r["enter_reason"],
+                rule_tier=int(r["rule_tier"]),
+                rule_sources=list(_parse_json(r["rule_sources"], [])),
+                rule_tags=clean_slot_tags(list(_parse_json(r["rule_tags"], []))),
+                strength=float(r["strength"]),
+                price_at_enter=finite(r["price_at_enter"]),
+                current_price=finite(
+                    (minutes.get(r["symbol"]) or {}).get("price") or r["price_at_enter"]
+                ),
+                snapshot=snap,
+                source=normalize_slot_source(snap.get("source")),
+            )
         )
-        for r in active_rows
-    ]
     current_slots, reindexed_slots, transition_exits = reconcile_transition_slots(
         raw_current_slots
     )
@@ -1720,6 +1804,54 @@ async def run_slots_db_tick(
             )
             await db.execute(UPDATE_SLOT_INDEX_SQL, slot.event_id, slot.slot_index)
 
+    long_score_inputs: list[dict] = []
+    for row in active_squeezes:
+        if (
+            row.get("kind") == "pump"
+            and row.get("squeeze_type") == "s1_slow"
+            and row.get("cycle_id") is not None
+        ):
+            long_score_inputs.append({"cycle_id": row["cycle_id"], "rule": "s1_slow"})
+    for row in cycle_types:
+        if (
+            row.get("kind") == "rise"
+            and row.get("type") in ("s1_slow", "s4_build")
+            and row.get("cycle_id") is not None
+        ):
+            long_score_inputs.append({"cycle_id": row["cycle_id"], "rule": row["type"]})
+    t4_score_inputs = [
+        row
+        for row in t4_events
+        if row.get("kind") == "top"
+        and row.get("type") == "t4_long_crowd"
+        and row.get("short_exit_reason") != "pre_deploy"
+        and row.get("event_id") is not None
+        and row.get("cycle_id") is not None
+    ]
+    case_neg_cache: dict[tuple[str, str], datetime] = mem.setdefault(
+        "case_negative_cache", {}
+    )
+    t4_case_scores: dict[str, dict] = {}
+    long_case_scores: dict[str, dict] = {}
+    if t4_score_inputs or long_score_inputs:
+        working_neg = dict(case_neg_cache)
+        try:
+            async with _savepoint(db):
+                async with asyncio.timeout(CASE_SCORE_TIMEOUT_SECONDS):
+                    t4_case_scores, long_case_scores = await score_slot_candidates(
+                        db,
+                        short_t4_events=t4_score_inputs,
+                        long_candidates=long_score_inputs,
+                        now=now,
+                        negative_cache=working_neg,
+                    )
+        except Exception:
+            log.exception("case scoring failed")
+            t4_case_scores, long_case_scores = {}, {}
+        else:
+            case_neg_cache.clear()
+            case_neg_cache.update(working_neg)
+
     ineligible_details: dict[str, str] = {}
     ranked_long, _banned_long = build_candidates(
         cycle_types=cycle_types,
@@ -1728,6 +1860,7 @@ async def run_slots_db_tick(
         vol_24h_map=vol_24h_map,
         warnings=warnings,
         active_exits=active_exits,
+        long_case_scores=long_case_scores,
         now=now,
         ineligible_details=ineligible_details,
     )
@@ -1738,6 +1871,7 @@ async def run_slots_db_tick(
         minutes=minutes,
         vol_24h_map=vol_24h_map,
         warnings=warnings,
+        t4_case_scores=t4_case_scores,
         now=now,
     )
     (
