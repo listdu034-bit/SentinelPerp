@@ -2,15 +2,12 @@
 
 import asyncio
 import json
-import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
 
-import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -21,7 +18,7 @@ from backend.api.auth import current_user
 from backend.api.routes import jev_settings
 from backend.config.jev_key_store import JevConfig, JevKeyStore, mask_jev_key
 from backend.config.key_store import AIConfig, KeyStore
-from backend.opportunities import chooser, exit_signals, picks, slots
+from backend.opportunities import chooser, exit_signals, slots
 from backend.trading import executor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -550,103 +547,6 @@ def test_candidate_ordering_tier_rise_and_first_at_tiebreak():
         "S4EARLY-USDT-SWAP",
         "S4LATE-USDT-SWAP",
     ]
-
-
-def test_hysteresis_confirmation_empty_slots_and_exit_reasons():
-    syms = [f"C{i:02d}-USDT-SWAP" for i in range(1, 15)]
-    minutes = {s: _minute(T0 - timedelta(minutes=1), price=2.0, ls=0.8) for s in syms}
-    vols = {s: 5_000_000.0 for s in syms}
-    few_cands = [
-        slots.SlotCandidate(
-            symbol=s,
-            direction="long",
-            rule_tier=1 if i == 1 else 2,
-            rule_sources=["s1_slow" if i == 1 else "s4_build"],
-            rule_tags=[slots.S1_RULE_TAG if i == 1 else slots.S4_RULE_TAG],
-            strength=1.0,
-            price=2.0,
-            vol_24h=5_000_000.0,
-            rise_so_far=0.10 * i,
-            first_at=T0 - timedelta(hours=2),
-        )
-        for i, s in enumerate(syms[:3], start=1)
-    ]
-
-    # Tick 1: 2-minute entry confirmation prevents immediate entry.
-    active, streaks, entered, exited, changed = slots.apply_hysteresis(
-        [], {}, few_cands, minutes=minutes, vol_24h_map=vols, warnings={}, now=T0
-    )
-    assert active == [] and entered == [] and exited == [] and not changed
-
-    # Tick 2: only the 3 qualifying coins enter; slots #4..#8 stay empty.
-    t1 = T0 + timedelta(minutes=1)
-    m1 = {s: _minute(t1 - timedelta(seconds=30), price=2.0, ls=0.8) for s in syms}
-    active, streaks, entered, exited, changed = slots.apply_hysteresis(
-        active, streaks, few_cands, minutes=m1, vol_24h_map=vols, warnings={}, now=t1
-    )
-    assert [s.symbol for s in active] == syms[:3]
-    assert [s.slot_index for s in active] == [1, 2, 3]
-    assert len(entered) == 3 and changed
-
-    # Tick 3 (10m later): 12 candidates exist and C01 drops to rank 12 — NO rank_drop!
-    # C02 loses Tier 2 LS condition -> ineligible (s4_ls_ge_1.2).
-    # C03 type cleared -> ineligible (type_cleared).
-    t2 = t1 + timedelta(minutes=10)
-    m2 = {s: _minute(t2 - timedelta(seconds=30), price=2.0, ls=0.8) for s in syms}
-    other_cands = [
-        slots.SlotCandidate(
-            symbol=s,
-            direction="long",
-            rule_tier=1,
-            rule_sources=["s1_slow"],
-            rule_tags=[slots.S1_RULE_TAG],
-            strength=1.0,
-            price=2.0,
-            vol_24h=5_000_000.0,
-            rise_so_far=0.05 * i,
-            first_at=T0 - timedelta(hours=1),
-        )
-        for i, s in enumerate(syms[3:], start=1)
-    ]
-    many_cands = other_cands + [few_cands[0]]
-    active, streaks, entered, exited, changed = slots.apply_hysteresis(
-        active,
-        streaks,
-        many_cands,
-        minutes=m2,
-        vol_24h_map=vols,
-        warnings={},
-        ineligible_details={"C02-USDT-SWAP": "s4_ls_ge_1.2"},
-        now=t2,
-    )
-    assert [s.symbol for s in active] == ["C01-USDT-SWAP"]
-    by_sym = {s.symbol: (reason, s.snapshot.get("exit_detail")) for s, reason in exited}
-    assert by_sym == {
-        "C02-USDT-SWAP": ("ineligible", "s4_ls_ge_1.2"),
-        "C03-USDT-SWAP": ("ineligible", "type_cleared"),
-    }
-
-    # Tick 4: C01 triggers an active T1 exit signal -> immediate 'banned' eviction;
-    # waiting candidates fill up to MAX_SLOTS (8).
-    t3 = t2 + timedelta(minutes=1)
-    m3 = {s: _minute(t3 - timedelta(seconds=30), price=2.0, ls=0.8) for s in syms}
-    active, streaks, entered, exited, changed = slots.apply_hysteresis(
-        active,
-        streaks,
-        other_cands,
-        minutes=m3,
-        vol_24h_map=vols,
-        warnings={},
-        active_exits={"C01-USDT-SWAP": "t1_blowoff"},
-        now=t3,
-    )
-    assert any(
-        s.symbol == "C01-USDT-SWAP"
-        and r == "banned"
-        and s.snapshot.get("exit_detail") == "exit_t1_blowoff"
-        for s, r in exited
-    )
-    assert len(active) == slots.MAX_SLOTS
 
 
 def test_slot_to_item_sample_badge_threshold():
@@ -1276,59 +1176,11 @@ def test_jev_key_store_isolation_and_routes_masking_no_store(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_r1_long_stopped_and_slots_tick_drops_r1_payload():
-    import inspect
-
-    up_hour = T0 - timedelta(hours=1)
-    up_rows = [{"symbol": "AAA-USDT-SWAP", "rank": 1, "score": 0.91}]
-    min_stats = {"AAA-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=2.0)}
-
-    # Up model stopped: select_r1_picks produces no longs and leaves eligible empty.
-    eligible_longs: list[picks.CandidatePick] = []
-    journal_picks = picks.select_r1_picks(
-        now=T0,
-        up_hour=up_hour,
-        up_rows=up_rows,
-        minute_stats=min_stats,
-        warnings={},
-        squeeze_by_sym={},
-        ref_highs={},
-        recent_picks=set(),
-        eligible_longs_out=eligible_longs,
-    )
-    assert journal_picks == []
-    assert eligible_longs == []
-
-    # Dead r1_eligible_payload plumbing removed from run_slots_db_tick.
-    sig = inspect.signature(slots.run_slots_db_tick)
-    assert "r1_eligible_payload" not in sig.parameters
-    assert not hasattr(slots, "read_r1_long_eligible_redis")
-
-    # Slots still ignore any r1_picks list passed to build_candidates.
-    t_fresh = T0 + timedelta(minutes=5)
-    m_fresh = {"AAA-USDT-SWAP": _minute(t_fresh - timedelta(seconds=30), price=2.0)}
-    vols = {"AAA-USDT-SWAP": 5_000_000.0}
-    ranked, _ = slots.build_candidates(
-        r1_picks=[{"symbol": "AAA-USDT-SWAP", "direction": "long", "rank": 1}],
-        cycle_types=[],
-        active_squeezes=[],
-        minutes=m_fresh,
-        vol_24h_map=vols,
-        warnings={},
-        now=t_fresh,
-    )
-    assert ranked == []
-
-
-@pytest.mark.asyncio
-async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_detail(
-    caplog,
-):
-    # All live DISTINCT ON queries must exclude partial NULL / non-finite price_close.
+async def test_partial_null_price_minute_falls_back_to_prev_valid():
+    # Live DISTINCT ON queries must exclude partial NULL / non-finite price_close.
     for sql in (
         slots.MINUTE_LIVE_SQL,
         exit_signals.LIVE_MINUTE_AVOID_SQL,
-        picks.MINUTE_STATS_SQL,
     ):
         assert "price_close > 0 AND price_close < 'Infinity'" in sql
 
@@ -1355,23 +1207,11 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
             "tp": 1.1,
             "oi": 50000.0,
         },
-        {
-            "symbol": "LEGACY-USDT-SWAP",
-            "time": now - timedelta(minutes=1),
-            "price": 1.5,
-            "funding": 0.0001,
-            "ls": 0.9,
-            "tp": 1.0,
-            "oi": 50000.0,
-        },
     ]
-
-    closed_updates: list[tuple] = []
 
     class FakeDB:
         async def execute(self, sql, *args):
-            if "SET exited_at = $2" in sql:
-                closed_updates.append(args)
+            return "OK"
 
         async def fetchval(self, sql, *args):
             return 0
@@ -1406,7 +1246,6 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
                     },
                 ]
             if "FROM market_features_1m" in sql:
-                # Honor the SQL filter price_close > 0 AND price_close < 'Infinity'.
                 assert "price_close > 0 AND price_close < 'Infinity'" in sql
                 valid = [
                     r for r in raw_minutes if r["price"] is not None and r["price"] > 0
@@ -1416,76 +1255,18 @@ async def test_partial_null_price_minute_falls_back_to_prev_valid_and_logs_exit_
                     latest.setdefault(row["symbol"], row)
                 return list(latest.values())
             if "FROM feature_hourly" in sql:
-                # EDGE/LEGACY have >= $1M vol; CFX drops below $1M (banned low_volume).
+                # EDGE has >= $1M vol; CFX drops below $1M (banned low_volume).
                 return [
                     {"symbol": "EDGE-USDT-SWAP", "vol_24h": 5_000_000.0},
                     {"symbol": "CFX-USDT-SWAP", "vol_24h": 200_000.0},
-                    {"symbol": "LEGACY-USDT-SWAP", "vol_24h": 5_000_000.0},
-                ]
-            if "FROM pick_slot_events" in sql and "exited_at IS NULL" in sql:
-                return [
-                    {
-                        "id": 101,
-                        "symbol": "EDGE-USDT-SWAP",
-                        "direction": "long",
-                        "slot_index": 1,
-                        "entered_at": now - timedelta(minutes=1),
-                        "enter_reason": "s1_slow",
-                        "rule_tier": 1,
-                        "rule_sources": '["s1_slow"]',
-                        "rule_tags": '["S1 慢逼空"]',
-                        "strength": 1.15,
-                        "snapshot": "{}",
-                        "price_at_enter": 2.0,
-                    },
-                    {
-                        "id": 102,
-                        "symbol": "CFX-USDT-SWAP",
-                        "direction": "long",
-                        "slot_index": 2,
-                        "entered_at": now - timedelta(minutes=1),
-                        "enter_reason": "s1_slow",
-                        "rule_tier": 1,
-                        "rule_sources": '["s1_slow"]',
-                        "rule_tags": '["S1 慢逼空"]',
-                        "strength": 1.0,
-                        "snapshot": "{}",
-                        "price_at_enter": 0.25,
-                    },
-                    {
-                        "id": 103,
-                        "symbol": "LEGACY-USDT-SWAP",
-                        "direction": "long",
-                        "slot_index": 3,
-                        "entered_at": now - timedelta(minutes=1),
-                        "enter_reason": "r1_long",
-                        "rule_tier": 2,
-                        "rule_sources": '["r1_long"]',
-                        "rule_tags": '["上涨模型第1名"]',
-                        "strength": 0.9,
-                        "snapshot": "{}",
-                        "price_at_enter": 1.5,
-                    },
                 ]
             return []
 
-    with caplog.at_level("INFO", logger=slots.log.name):
-        res = await slots.run_slots_db_tick(FakeDB(), now, state={})
-
-    # EDGE uses previous valid minute (now - 2m) and stays in slot #1 (not stale!).
+    state: dict = {"pending_streaks": {("EDGE-USDT-SWAP", "long"): 1}}
+    res = await slots.run_slots_db_tick(FakeDB(), now, state=state)
+    # EDGE falls back to previous valid minute (now - 2m) and confirms; CFX excluded.
     assert [s.symbol for s in res["slots"]] == ["EDGE-USDT-SWAP"]
-    # CFX is evicted with 'banned'/'low_volume'; LEGACY r1_long evicted 'ineligible'.
-    assert len(closed_updates) == 2
-    by_id = {
-        ev_id: (reason, json.loads(detail_json))
-        for ev_id, _exited_at, reason, detail_json in closed_updates
-    }
-    assert by_id[102] == ("banned", {"exit_detail": "low_volume"})
-    assert by_id[103] == ("ineligible", {"exit_detail": "type_cleared"})
-    assert any(
-        "CFX-USDT-SWAP" in rec.message and "low_volume" in rec.message
-        for rec in caplog.records
-    )
+    assert res["slots"][0].entered_at == now - timedelta(hours=2)
 
 
 @pytest.mark.asyncio
@@ -1532,8 +1313,8 @@ def test_slot_x2_migration_mirror_rollback_and_sql_casts():
     assert "DROP INDEX IF EXISTS idx_pick_slot_events_x2_unfilled" in rb
     assert "DROP COLUMN IF EXISTS x2_filled_at" in rb
     # Explicit ::timestamptz cast prevents asyncpg interval-parameter inference bug.
-    assert "$2::timestamptz - interval '5 minutes'" in slots.X2_MINUTE_PATH_SQL
-    assert "interval '49 hours 15 minutes' <= $1" in slots.UNFILLED_SLOT_X2_SQL
+    assert "$2::timestamptz - interval '5 minutes'" in chooser.V3_FINAL_PATHS_SQL
+    assert "interval '49 hours 15 minutes' <= $1" in chooser.UNFILLED_DECISIONS_SQL
 
 
 def _x2_bar(
@@ -1653,7 +1434,7 @@ def test_simulate_long_x2_time_exit_no_tp_and_coverage_censoring():
     assert res_missing["net"] is None
 
 
-def test_compute_long_x2_alt_baseline_and_journal_summary():
+def test_compute_long_x2_alt_baseline():
     start_hour = datetime(2026, 12, 17, 15, 0, tzinfo=timezone.utc)
     # Alt A: hits -10% SL on hour 2 (3 bars of funding +0.0008 -> long carry -0.0003).
     alt_a = [
@@ -1685,320 +1466,3 @@ def test_compute_long_x2_alt_baseline_and_journal_summary():
     net_a = -0.10 - 0.003 - (3 * 0.0008 / 8.0)
     net_b = 0.20 - 0.003 - (48 * (-0.0008) / 8.0)
     assert base == pytest.approx((net_a + net_b) / 2.0)
-
-    # Summarize rows: pre_deploy excluded from x2, kept in legacy_24h.
-    summary = slots.summarize_slot_journal_rows(
-        [
-            {
-                "ret_24h": 0.08,
-                "alt_ret_24h": 0.02,
-                "first_touch": "tp10",
-                "censored": False,
-                "filled_at": T0,
-                "x2_exit_reason": "pre_deploy",
-                "x2_net": -0.50,
-                "x2_alt_net": 0.0,
-                "x2_filled_at": T0,
-            },
-            {
-                "ret_24h": 0.05,
-                "alt_ret_24h": 0.01,
-                "first_touch": "none",
-                "censored": False,
-                "filled_at": T0,
-                "x2_exit_reason": "top_exit",
-                "x2_exit_signal": "t1_blowoff",
-                "x2_net": 0.12,
-                "x2_alt_net": 0.02,
-                "x2_filled_at": T0,
-            },
-            {
-                "ret_24h": -0.06,
-                "alt_ret_24h": -0.01,
-                "first_touch": "sl5",
-                "censored": False,
-                "filled_at": T0,
-                "x2_exit_reason": "sl",
-                "x2_exit_signal": None,
-                "x2_net": -0.103,
-                "x2_alt_net": -0.023,
-                "x2_filled_at": T0,
-            },
-            {
-                "ret_24h": None,
-                "alt_ret_24h": None,
-                "first_touch": None,
-                "censored": True,
-                "filled_at": T0,
-                "x2_exit_reason": "censored",
-                "x2_net": None,
-                "x2_alt_net": None,
-                "x2_filled_at": T0,
-            },
-            {
-                "ret_24h": None,
-                "alt_ret_24h": None,
-                "first_touch": None,
-                "censored": False,
-                "filled_at": None,
-                "x2_exit_reason": None,
-                "x2_net": None,
-                "x2_alt_net": None,
-                "x2_filled_at": None,
-            },
-        ]
-    )
-    assert summary.review_date == "2027-01-25"
-    assert summary.x2.n == 2
-    assert summary.x2.win_rate == pytest.approx(0.5)
-    assert summary.x2.mean_net == pytest.approx((0.12 - 0.103) / 2.0)
-    expected_excess = ((0.12 - 0.02) + (-0.103 - (-0.023))) / 2.0
-    assert summary.x2.mean_excess == pytest.approx(expected_excess)
-    assert summary.x2.top_exit_count == 1
-    assert summary.x2.sl_count == 1
-    assert summary.x2.time_count == 0
-    assert summary.x2.censored == 1
-    assert summary.x2.pending == 1
-    assert summary.x2.sample_insufficient is True
-    assert summary.x2.badge == "样本不足"
-    assert summary.x2.baseline_label == "同小时山寨基准（−10%止损/48h，无见顶离场）"
-    assert summary.legacy_24h.n == 5
-    assert summary.legacy_24h.n_24h == 3
-    assert summary.legacy_24h.tp10 == 1
-    assert summary.legacy_24h.sl5 == 1
-    assert summary.legacy_24h.none == 1
-    assert summary.legacy_24h.censored == 1
-
-
-@pytest.mark.asyncio
-async def test_runtime_pick_slots_tick_unions_unfilled_slots_into_obs_syms(monkeypatch):
-    from backend.features import runtime as rt
-
-    evaluated_syms: list[list[str]] = []
-    recorded_count = {"calls": 0}
-
-    class FakeDB:
-        async def fetch(self, sql, *args):
-            if "FROM pick_slot_events" in sql and "x2_filled_at IS NULL" in sql:
-                return [
-                    {"symbol": "SLOT3-USDT-SWAP"},
-                    {"symbol": "SLOT8-USDT-SWAP"},
-                ]
-            return []
-
-        async def fetchval(self, sql, *args):
-            return 0
-
-        async def fetchrow(self, sql, *args):
-            return None
-
-    runtime = rt.M2Runtime.__new__(rt.M2Runtime)
-    runtime.stopping = False
-    runtime.running = set()
-    runtime.redis = None
-    runtime.settings = SimpleNamespace(jev_config=lambda: None)
-    runtime._pick_slots_state = {}
-    runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.demo_trader = SimpleNamespace(tick_jev=lambda *a, **kw: asyncio.sleep(0))
-
-    async def fake_job(name, fn, *, with_connection=False):
-        await fn(FakeDB())
-
-    async def fake_run_slots(db, now, *, state=None):
-        return {
-            "slots": [],
-            "updated_at": now,
-            "sample_n": 0,
-            "membership_changed": False,
-        }
-
-    async def fake_eval_exits(db, syms, now):
-        evaluated_syms.append(sorted(syms))
-        return {
-            "SLOT3-USDT-SWAP": exit_signals.LiveExitState(
-                triggers=[exit_signals.ExitTrigger(signal="past_top", event_at=now)]
-            )
-        }
-
-    async def fake_record_obs(db, states):
-        recorded_count["calls"] += 1
-        return len(states)
-
-    runtime._job = fake_job
-    monkeypatch.setattr(rt, "run_slots_db_tick", fake_run_slots)
-    monkeypatch.setattr(rt, "evaluate_live_exit_signals", fake_eval_exits)
-    monkeypatch.setattr(rt, "record_live_exit_observations", fake_record_obs)
-    monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
-
-    await runtime.pick_slots_tick()
-    assert evaluated_syms == [["SLOT3-USDT-SWAP", "SLOT8-USDT-SWAP"]]
-    assert recorded_count["calls"] == 1
-
-
-@pytest.mark.asyncio
-@pytest.mark.skipif(
-    not os.getenv("TEST_M2_DATABASE_URL"), reason="Requires M2 test database"
-)
-async def test_slot_x2_db_pre_deploy_due_time_limit_and_rollback():
-    conn = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"])
-    schema = "slot_x2_" + uuid4().hex
-    try:
-        await conn.execute(f"CREATE SCHEMA {schema}")
-        await conn.execute(f"SET search_path TO {schema}")
-        for table in (
-            "pick_slot_events",
-            "jev_exit_observations",
-            "top_watch_signals",
-            "top_warning_events",
-            "cycle_type_events",
-            "market_features_1m",
-            "feature_hourly",
-        ):
-            await conn.execute(
-                f"CREATE TABLE {table} (LIKE public.{table} "
-                "INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING INDEXES)"
-            )
-
-        # Strip X2 columns to simulate pre-migration table, insert legacy row,
-        # then apply migrate_slot_x2.sql twice (idempotence + pre_deploy marking).
-        await conn.execute((SCRIPTS / "rollback_slot_x2.sql").read_text())
-        old_entry = datetime(2026, 12, 10, 14, 35, tzinfo=timezone.utc)
-        old_id = await conn.fetchval(
-            slots.INSERT_SLOT_EVENT_SQL,
-            "OLD-USDT-SWAP",
-            "long",
-            1,
-            old_entry - timedelta(minutes=1),
-            "r1_long",
-            2,
-            '["r1_long"]',
-            '["上涨模型第1名"]',
-            0.9,
-            "{}",
-            1.0,
-            old_entry,
-        )
-        await conn.execute((SCRIPTS / "migrate_slot_x2.sql").read_text())
-        await conn.execute((SCRIPTS / "migrate_slot_x2.sql").read_text())
-        old_row = await conn.fetchrow(
-            "SELECT x2_exit_reason, x2_filled_at FROM pick_slot_events WHERE id = $1",
-            old_id,
-        )
-        assert old_row["x2_exit_reason"] == "pre_deploy"
-        assert old_row["x2_filled_at"] is not None
-
-        # Insert 3 post-deploy rows entering at 14:35 -> due at 14:00 + 49h 15m.
-        entry_bar = datetime(2026, 12, 17, 14, 35, tzinfo=timezone.utc)
-        post_ids = []
-        for idx, sym in enumerate(
-            ("A1-USDT-SWAP", "A2-USDT-SWAP", "A3-USDT-SWAP"), start=1
-        ):
-            eid = await conn.fetchval(
-                slots.INSERT_SLOT_EVENT_SQL,
-                sym,
-                "long",
-                idx,
-                entry_bar - timedelta(minutes=1),
-                "s1_slow",
-                1,
-                '["s1_slow"]',
-                '["S1 慢逼空"]',
-                1.2,
-                "{}",
-                1.0,
-                entry_bar,
-            )
-            await conn.execute(
-                "UPDATE pick_slot_events SET entry_price = 1.0 WHERE id = $1", eid
-            )
-            post_ids.append(eid)
-
-        # obs_syms query returns all 3 unfilled recent slot symbols.
-        obs_rows = await conn.fetch(
-            slots.RECENT_UNFILLED_X2_SLOT_SYMS_SQL, entry_bar - timedelta(hours=1)
-        )
-        assert {r["symbol"] for r in obs_rows} == {
-            "A1-USDT-SWAP",
-            "A2-USDT-SWAP",
-            "A3-USDT-SWAP",
-        }
-
-        # Before due time (floor_hour 14:00 + 49h 14m): 0 rows filled.
-        before_due = datetime(2026, 12, 19, 15, 14, tzinfo=timezone.utc)
-        async with conn.transaction():
-            assert await slots.fill_slot_x2_outcomes(conn, before_due) == 0
-
-        # Insert a causal exit event at 14:40:10 for A1 (fills at 14:41:00) and
-        # final 1m bars for A1/A2/A3 + hourly alt bars.
-        for sym in ("A1-USDT-SWAP", "A2-USDT-SWAP", "A3-USDT-SWAP"):
-            for m in range(1, 10):
-                ts = entry_bar + timedelta(minutes=m)
-                low = 0.89 if (sym == "A2-USDT-SWAP" and m == 4) else 0.98
-                close = 1.15 if (sym == "A1-USDT-SWAP" and m == 6) else 1.02
-                await conn.execute(
-                    "INSERT INTO market_features_1m "
-                    "(time, symbol, price_high, price_low, price_close, "
-                    "funding_rate, funding_status, is_final, "
-                    "quality, coverage, age_seconds, source_flags) "
-                    "VALUES ($1, $2, $3, $4, $5, 0.0, 'VALID', TRUE, 1, 1, 0, 0)",
-                    ts,
-                    sym,
-                    max(close, 1.05),
-                    low,
-                    close,
-                )
-        await conn.execute(
-            "INSERT INTO jev_exit_observations (symbol, signal, event_at) "
-            "VALUES ($1, 'past_top', $2)",
-            "A1-USDT-SWAP",
-            entry_bar + timedelta(minutes=5, seconds=10),
-        )
-        start_h = datetime(2026, 12, 17, 15, 0, tzinfo=timezone.utc)
-        for h in range(48):
-            await conn.execute(
-                "INSERT INTO feature_hourly "
-                "(hour, symbol, open, high, low, close, funding_avg, "
-                "long_liq_usd, short_liq_usd, funding_minutes, minutes, "
-                "final_minutes, trade_minutes, oi_minutes, basis_minutes, "
-                "obi_minutes) "
-                "VALUES ($1, 'ALT-USDT-SWAP', 10.0, 10.5, 9.8, 10.2, 0.0, "
-                "0.0, 0.0, 60, 60, 60, 0, 60, 60, 0)",
-                start_h + timedelta(hours=h),
-            )
-
-        # At exact due time (15:15 UTC): LIMIT 2 fills A1 & A2, leaving A3 pending.
-        at_due = datetime(2026, 12, 19, 15, 15, tzinfo=timezone.utc)
-        async with conn.transaction():
-            filled_n = await slots.fill_slot_x2_outcomes(conn, at_due)
-        assert filled_n == 2
-
-        rows_after = {
-            r["symbol"]: dict(r)
-            for r in await conn.fetch(
-                "SELECT symbol, x2_exit_reason, x2_exit_signal, x2_net, x2_alt_net, "
-                "x2_filled_at FROM pick_slot_events"
-            )
-        }
-        assert rows_after["OLD-USDT-SWAP"]["x2_exit_reason"] == "pre_deploy"
-        assert rows_after["A1-USDT-SWAP"]["x2_exit_reason"] == "top_exit"
-        assert rows_after["A1-USDT-SWAP"]["x2_exit_signal"] == "past_top"
-        assert rows_after["A1-USDT-SWAP"]["x2_net"] == pytest.approx(0.15 - 0.003)
-        assert rows_after["A1-USDT-SWAP"]["x2_alt_net"] == pytest.approx(0.02 - 0.003)
-        assert rows_after["A2-USDT-SWAP"]["x2_exit_reason"] == "sl"
-        assert rows_after["A2-USDT-SWAP"]["x2_net"] == pytest.approx(-0.10 - 0.003)
-        assert rows_after["A3-USDT-SWAP"]["x2_filled_at"] is None
-
-        # Summary excludes pre_deploy OLD row and reports A3 as pending.
-        summary = await slots.read_slot_journal_summary(conn)
-        assert summary.x2.n == 2
-        assert summary.x2.top_exit_count == 1
-        assert summary.x2.sl_count == 1
-        assert summary.x2.pending == 1
-        assert summary.x2.badge == "样本不足"
-
-        # Rollback + re-migrate cleanly succeeds.
-        await conn.execute((SCRIPTS / "rollback_slot_x2.sql").read_text())
-        await conn.execute((SCRIPTS / "migrate_slot_x2.sql").read_text())
-    finally:
-        await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-        await conn.close()

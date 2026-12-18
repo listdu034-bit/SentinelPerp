@@ -625,23 +625,19 @@ def test_slots_t4_both_priority_disagree_not_blocked_long_hint_and_no_case_only(
     # Case-only symbol (no feature rule) NEVER enters slots!
     assert "CASEONLY-USDT-SWAP" not in {c.symbol for c in ranked_long + ranked_short}
 
-    # Unified ordering puts 'both' T4 first ahead of feature-only candidates.
-    ordered = slots._order_unified_candidates(ranked_long, ranked_short, set())
+    # Pool ordering puts 'both' T4 first ahead of feature-only candidates.
+    ordered = slots.order_pool_candidates(ranked_long, ranked_short)
     assert ordered[0].symbol == "T4FIRE-USDT-SWAP"
     assert ordered[0].source == "both"
 
     # SlotItem serialization exposes case_disagree & case_hint cleanly.
-    kept, _, entered, _, _, _ = slots.apply_unified_hysteresis(
-        [],
+    confirmed, _ = slots.confirm_candidate_pool(
         {c.key: 1 for c in ordered},
         ranked_long,
         ranked_short,
-        minutes=minutes,
-        vol_24h_map=vols,
-        warnings={},
         now=now,
     )
-    items = {s.symbol: slots.slot_to_item(s, sample_n=5) for s in entered}
+    items = {s.symbol: slots.slot_to_item(s, sample_n=5) for s in confirmed}
     assert items["T4FIRE-USDT-SWAP"].source == "both"
     assert items["T4FIRE-USDT-SWAP"].case_disagree is False
     assert items["T4DIS-USDT-SWAP"].source == "feature"
@@ -650,22 +646,6 @@ def test_slots_t4_both_priority_disagree_not_blocked_long_hint_and_no_case_only(
     assert items["S1A-USDT-SWAP"].case_hint == "unsupport"
     assert items["S1B-USDT-SWAP"].source == "feature"
     assert items["S1B-USDT-SWAP"].case_hint == "support"
-
-    # Next tick preserves 'both' on held short slot!
-    held_fire = next(s for s in kept if s.symbol == "T4FIRE-USDT-SWAP")
-    held_fire.source = "feature"  # simulate reload from DB before fix check
-    kept2, _, _, _, _, _ = slots.apply_unified_hysteresis(
-        [held_fire],
-        {},
-        [],
-        [],
-        minutes=minutes,
-        vol_24h_map=vols,
-        warnings={},
-        now=now + timedelta(minutes=1),
-    )
-    assert kept2[0].source == "both"
-    assert kept2[0].snapshot["source"] == "both"
 
 
 @pytest.mark.asyncio
@@ -1138,15 +1118,15 @@ async def test_slot_tick_isolates_case_scoring_error_and_timeout(monkeypatch, ca
 
     assert db_err.savepoints_entered == 1
     assert db_err.savepoints_rolled_back == 1
-    assert res_err["entered"] == 2
-    assert len(db_err.inserted_slots) == 2
+    assert res_err["total_candidates"] == 2
+    assert db_err.inserted_slots == []
     items_err = [slots.slot_to_item(s, sample_n=0) for s in res_err["slots"]]
     assert all(it.source == "feature" for it in items_err)
     assert all(it.case_disagree is False and it.case_hint is None for it in items_err)
     assert state_err["case_negative_cache"] == {}
     assert any("case scoring failed" in rec.message for rec in caplog.records)
 
-    # Case 2: scoring times out -> savepoint rolls back, tick still writes slots.
+    # Case 2: scoring times out -> savepoint rolls back, tick still returns pool.
     caplog.clear()
 
     async def hang(*args, **kwargs):
@@ -1167,8 +1147,8 @@ async def test_slot_tick_isolates_case_scoring_error_and_timeout(monkeypatch, ca
 
     assert db_to.savepoints_entered == 1
     assert db_to.savepoints_rolled_back == 1
-    assert res_to["entered"] == 2
-    assert len(db_to.inserted_slots) == 2
+    assert res_to["total_candidates"] == 2
+    assert db_to.inserted_slots == []
     items_to = [slots.slot_to_item(s, sample_n=0) for s in res_to["slots"]]
     assert all(it.source == "feature" for it in items_to)
     assert all(it.case_disagree is False and it.case_hint is None for it in items_to)
