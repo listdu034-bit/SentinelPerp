@@ -112,19 +112,33 @@ def test_short_eligibility_gates_and_no_live_ls_recheck():
     )
     assert ranked_pre == []
 
-    # 3) 4h freshness gate: exact 4h passes; 4h + 1s rejected
-    ranked_4h, _ = slots.build_short_candidates(
-        t4_events=[_t4_event("AAA-USDT-SWAP", first_at=T0 - timedelta(hours=4))],
+    # 3) 12h freshness gate: 11.9h & exact 12h pass; 12.1h & 12h + 1s rejected
+    ranked_119, _ = slots.build_short_candidates(
+        t4_events=[
+            _t4_event("AAA-USDT-SWAP", first_at=T0 - timedelta(hours=11, minutes=54))
+        ],
         minutes={"AAA-USDT-SWAP": fresh},
         vol_24h_map=vol_ok,
         warnings={},
         now=T0,
     )
-    assert len(ranked_4h) == 1
+    assert len(ranked_119) == 1
+    assert ranked_119[0].snapshot["signal_age_h"] == pytest.approx(11.9)
+
+    ranked_12h, _ = slots.build_short_candidates(
+        t4_events=[_t4_event("AAA-USDT-SWAP", first_at=T0 - timedelta(hours=12))],
+        minutes={"AAA-USDT-SWAP": fresh},
+        vol_24h_map=vol_ok,
+        warnings={},
+        now=T0,
+    )
+    assert len(ranked_12h) == 1
+    assert ranked_12h[0].snapshot["signal_age_h"] == pytest.approx(12.0)
+
     inel: dict[str, str] = {}
     ranked_stale, _ = slots.build_short_candidates(
         t4_events=[
-            _t4_event("AAA-USDT-SWAP", first_at=T0 - timedelta(hours=4, seconds=1))
+            _t4_event("AAA-USDT-SWAP", first_at=T0 - timedelta(hours=12, minutes=6))
         ],
         minutes={"AAA-USDT-SWAP": fresh},
         vol_24h_map=vol_ok,
@@ -133,7 +147,21 @@ def test_short_eligibility_gates_and_no_live_ls_recheck():
         ineligible_details=inel,
     )
     assert ranked_stale == []
-    assert inel["AAA-USDT-SWAP"] == "t4_stale_4h"
+    assert inel["AAA-USDT-SWAP"] == "t4_stale_12h"
+
+    inel_1s: dict[str, str] = {}
+    ranked_stale_1s, _ = slots.build_short_candidates(
+        t4_events=[
+            _t4_event("AAA-USDT-SWAP", first_at=T0 - timedelta(hours=12, seconds=1))
+        ],
+        minutes={"AAA-USDT-SWAP": fresh},
+        vol_24h_map=vol_ok,
+        warnings={},
+        now=T0,
+        ineligible_details=inel_1s,
+    )
+    assert ranked_stale_1s == []
+    assert inel_1s["AAA-USDT-SWAP"] == "t4_stale_12h"
 
     # 4) Price >= ref_high rejected
     at_high = _minute(T0 - timedelta(minutes=1), price=1.0, funding=0.0002)
@@ -261,6 +289,135 @@ def test_t4_banned_from_long_and_uncapped_short_confirmation():
     assert conf2[0].snapshot["ref_high"] == pytest.approx(1.10)
     assert conf2[0].snapshot["stop"] == pytest.approx(0.96)  # 0.80 * 1.20 < 1.10
     assert "direction = 'long'" in rules_registry.SLOT_X2_BY_SOURCE_SQL
+
+
+def test_t4_newest_first_ordering_long_order_unchanged_and_jev_signal_age_h():
+    # 1) Short ordering within same tier: 'both' ahead of feature; newest first_at
+    #    first within each group; deterministic symbol asc tie-break on equal first_at.
+    syms = [
+        "OLD-USDT-SWAP",
+        "MID-USDT-SWAP",
+        "NEWB-USDT-SWAP",
+        "NEWA-USDT-SWAP",
+        "BOTH_OLD-USDT-SWAP",
+        "BOTH_NEW-USDT-SWAP",
+    ]
+    minutes = {s: _minute(T0 - timedelta(minutes=1), price=0.88) for s in syms}
+    vols = {s: 5e6 for s in syms}
+    t4s = [
+        _t4_event("OLD-USDT-SWAP", event_id=1, first_at=T0 - timedelta(hours=11)),
+        _t4_event("MID-USDT-SWAP", event_id=2, first_at=T0 - timedelta(hours=5)),
+        _t4_event("NEWB-USDT-SWAP", event_id=3, first_at=T0 - timedelta(hours=1)),
+        _t4_event("NEWA-USDT-SWAP", event_id=4, first_at=T0 - timedelta(hours=1)),
+        _t4_event("BOTH_OLD-USDT-SWAP", event_id=5, first_at=T0 - timedelta(hours=9)),
+        _t4_event("BOTH_NEW-USDT-SWAP", event_id=6, first_at=T0 - timedelta(hours=2)),
+    ]
+    t4_scores = {
+        "5": {"fire": True, "win_share": 0.7, "mean_net": 0.06, "mean_excess": 0.04},
+        "6": {"fire": True, "win_share": 0.7, "mean_net": 0.06, "mean_excess": 0.04},
+    }
+    ranked_short, _ = slots.build_short_candidates(
+        t4_events=t4s,
+        minutes=minutes,
+        vol_24h_map=vols,
+        warnings={},
+        t4_case_scores=t4_scores,
+        now=T0,
+    )
+    expected_short_order = [
+        "BOTH_NEW-USDT-SWAP",
+        "BOTH_OLD-USDT-SWAP",
+        "NEWA-USDT-SWAP",
+        "NEWB-USDT-SWAP",
+        "MID-USDT-SWAP",
+        "OLD-USDT-SWAP",
+    ]
+    assert [c.symbol for c in ranked_short] == expected_short_order
+    # _candidate_sort_key and order_pool_candidates match even if input is reversed.
+    assert [
+        c.symbol for c in sorted(reversed(ranked_short), key=slots._candidate_sort_key)
+    ] == expected_short_order
+    assert [
+        c.symbol for c in slots.order_pool_candidates([], list(reversed(ranked_short)))
+    ] == expected_short_order
+
+    by_sym = {c.symbol: c for c in ranked_short}
+    assert by_sym["BOTH_NEW-USDT-SWAP"].snapshot["signal_age_h"] == pytest.approx(2.0)
+    assert by_sym["OLD-USDT-SWAP"].snapshot["signal_age_h"] == pytest.approx(11.0)
+
+    # 2) Long ordering stays unchanged: rise_so_far asc, then first_at asc.
+    long_syms = ["L_LATE-USDT-SWAP", "L_EARLY-USDT-SWAP", "L_HIGH-USDT-SWAP"]
+    l_minutes = {
+        "L_LATE-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.20, ls=0.8),
+        "L_EARLY-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.20, ls=0.8),
+        "L_HIGH-USDT-SWAP": _minute(T0 - timedelta(minutes=1), price=1.40, ls=0.8),
+    }
+    l_vols = {s: 5e6 for s in long_syms}
+    ranked_long, _ = slots.build_candidates(
+        cycle_types=[
+            {
+                "symbol": "L_LATE-USDT-SWAP",
+                "cycle_id": 10,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=1),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "L_EARLY-USDT-SWAP",
+                "cycle_id": 11,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=6),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+            {
+                "symbol": "L_HIGH-USDT-SWAP",
+                "cycle_id": 12,
+                "kind": "rise",
+                "type": "s1_slow",
+                "first_at": T0 - timedelta(hours=8),
+                "start_price": 1.0,
+                "metrics": {},
+            },
+        ],
+        active_squeezes=[],
+        minutes=l_minutes,
+        vol_24h_map=l_vols,
+        warnings={},
+        now=T0,
+    )
+    assert [c.symbol for c in ranked_long] == [
+        "L_EARLY-USDT-SWAP",
+        "L_LATE-USDT-SWAP",
+        "L_HIGH-USDT-SWAP",
+    ]
+    assert all("signal_age_h" not in c.snapshot for c in ranked_long)
+
+    # 3) Jev request includes signal_age_h & decay sentence for shorts only (v3 kept).
+    confirmed, _ = slots.confirm_candidate_pool(
+        {("L_EARLY-USDT-SWAP", "long"): 1, ("OLD-USDT-SWAP", "short"): 1},
+        [ranked_long[0]],
+        [by_sym["OLD-USDT-SWAP"]],
+        now=T0,
+    )
+    req, _h, lookup = chooser.build_jev_request(
+        confirmed, open_positions_count=0, now=T0
+    )
+    assert req["state"]["schema_version"] == "jev-v3"
+    state_by_sym = {s["symbol"]: s for s in req["state"]["slots"]}
+    assert "signal_age_h" not in state_by_sym["L_EARLY-USDT-SWAP"]
+    assert state_by_sym["OLD-USDT-SWAP"]["signal_age_h"] == pytest.approx(11.0)
+
+    short_pos, _ = lookup["OLD-USDT-SWAP:short"]
+    long_pos, _ = lookup["L_EARLY-USDT-SWAP:long"]
+    short_instr = req["questions"][f"pnet_{short_pos}"]["instructions"]
+    long_instr = req["questions"][f"pnet_{long_pos}"]["instructions"]
+    assert "signal_age_h = hours since the T4 signal" in short_instr
+    assert "~+4.6% excess at 0h, ~+3.2% at 8h, ~+1.8% at 12h" in short_instr
+    assert "signal_age_h" not in long_instr
 
 
 def test_jev_v3_includes_both_long_and_short_slots_with_fixed_directions():
