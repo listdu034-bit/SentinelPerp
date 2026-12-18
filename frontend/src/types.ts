@@ -77,82 +77,6 @@ export interface MarketSnapshot {
 export type Interval = "1m" | "5m" | "1h" | "1d";
 
 export type PickDirection = "long" | "short";
-export type PickAiStatus = "pending" | "ok" | "failed" | "skipped";
-export type PickFirstTouch = "tp10" | "sl5" | "both" | "none";
-export type PickHistoryDays = 7 | 14 | 30;
-export type PickTrack =
-  | "r1"
-  | "s1-slow"
-  | "s3-retail-long"
-  | "h2-squeeze"
-  | "h3-bico"
-  | "h1-funding";
-export type PickTrackKind = "rule" | "hypothesis";
-
-export interface PickTrackInfo {
-  rules_version: PickTrack;
-  label: string;
-  kind: PickTrackKind;
-  active?: boolean;
-}
-
-export interface CoinPick {
-  id: number;
-  symbol: string;
-  direction: PickDirection;
-  picked_at: string;
-  rules_version: string;
-  rank: number;
-  score: number;
-  rule_reasons: string[];
-  ai_reason: string | null;
-  ai_status: PickAiStatus;
-  price_at_pick: number | null;
-  entry_price: number | null;
-  ret_1h: number | null;
-  ret_4h: number | null;
-  ret_24h: number | null;
-  alt_ret_24h: number | null;
-  excess_24h: number | null;
-  mfe_24h: number | null;
-  mae_24h: number | null;
-  first_touch: PickFirstTouch | null;
-  censored: boolean;
-}
-
-export interface PicksCurrentResponse {
-  generated_at: string;
-  rules_version: string;
-  last_run_at: string | null;
-  last_run_status: "ok" | "failed" | null;
-  picks: CoinPick[];
-  tracks?: PickTrackInfo[];
-  hypothesis_count?: number;
-}
-
-export interface PicksSummary {
-  n: number;
-  n_24h: number;
-  hit_rate_24h: number | null;
-  avg_ret_24h: number | null;
-  avg_excess_24h: number | null;
-  tp10: number;
-  sl5: number;
-  both: number;
-  none: number;
-  censored: number;
-}
-
-export interface PicksHistoryResponse {
-  days: number;
-  summary: {
-    all: PicksSummary;
-    long: PicksSummary;
-    short: PicksSummary;
-  };
-  picks: CoinPick[];
-  tracks?: PickTrackInfo[];
-}
 
 export type DemoOrderSource = "rule_top2" | "jev";
 
@@ -259,6 +183,7 @@ export interface PickSlotItem {
   vol_24h_usd?: number | null;
   ref_high?: number | null;
   stop_price?: number | null;
+  jev_visible?: boolean;
   jev_chosen: boolean;
   jev_prob: number | null;
   jev_tp_prob: number | null;
@@ -267,8 +192,10 @@ export interface PickSlotItem {
 export interface PickSlotsResponse {
   generated_at: string;
   updated_at: string | null;
-  max_slots: number;
-  max_short?: number;
+  max_slots: number | null;
+  max_short?: number | null;
+  jev_pool_cap?: number;
+  total_candidates?: number;
   sample_n?: PickSlotSampleCounts;
   slots: PickSlotItem[];
   jev: {
@@ -433,64 +360,6 @@ export interface PaperShortSummaryResponse {
   review_date: string;
   min_n: number;
   groups: PaperShortGroup[];
-}
-
-export interface SlotX2Summary {
-  n: number;
-  win_rate: number | null;
-  mean_net: number | null;
-  mean_alt_net: number | null;
-  mean_excess: number | null;
-  sl_count: number;
-  top_exit_count: number;
-  time_count: number;
-  censored: number;
-  pending: number;
-  sample_insufficient: boolean;
-  badge: string | null;
-  baseline_label: string;
-}
-
-export interface SlotLegacy24hSummary {
-  n: number;
-  n_24h: number;
-  hit_rate_24h: number | null;
-  avg_ret_24h: number | null;
-  avg_excess_24h: number | null;
-  tp10: number;
-  sl5: number;
-  both: number;
-  none: number;
-  censored: number;
-}
-
-export interface SlotShortE1aSummary {
-  n: number;
-  win_rate: number | null;
-  mean_net: number | null;
-  mean_alt_net: number | null;
-  mean_excess: number | null;
-  sl_count: number;
-  time_count: number;
-  censored: number;
-  pending: number;
-  sample_insufficient: boolean;
-  badge: string | null;
-  baseline_label: string;
-}
-
-export interface SlotJournalBySource {
-  long_x2: Record<PickSlotSource, SlotX2Summary>;
-  short_e1a: Record<PickSlotSource, SlotShortE1aSummary>;
-}
-
-export interface SlotJournalSummaryResponse {
-  review_date: string;
-  min_n: number;
-  x2: SlotX2Summary;
-  short_e1a?: SlotShortE1aSummary;
-  by_source?: SlotJournalBySource;
-  legacy_24h: SlotLegacy24hSummary;
 }
 
 export interface CaseBasisStats {

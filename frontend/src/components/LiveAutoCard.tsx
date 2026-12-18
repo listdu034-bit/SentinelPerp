@@ -88,7 +88,7 @@ export default function LiveAutoCard() {
 
   const [draftLong, setDraftLong] = useState(false);
   const [draftShort, setDraftShort] = useState(false);
-  const [draftSource, setDraftSource] = useState<DemoOrderSource>('rule_top2');
+  const [draftSource, setDraftSource] = useState<DemoOrderSource>('jev');
   const [draftLeverage, setDraftLeverage] = useState<LiveAutoLeverage>(1);
   const [confirmModal, setConfirmModal] = useState<PendingConfirm | null>(null);
   const [confirmInput, setConfirmInput] = useState('');
@@ -99,7 +99,7 @@ export default function LiveAutoCard() {
     if (!bot) return;
     setDraftLong(bot.allow_long);
     setDraftShort(bot.allow_short);
-    setDraftSource(bot.order_source === 'jev' ? 'jev' : 'rule_top2');
+    setDraftSource(bot.order_source === 'rule_top2' ? 'rule_top2' : 'jev');
     setDraftLeverage(bot.auto_leverage === 2 || bot.auto_leverage === 3 ? bot.auto_leverage : 1);
   }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source, bot?.auto_leverage]);
 
@@ -333,22 +333,22 @@ export default function LiveAutoCard() {
               <button
                 type="button"
                 role="radio"
-                aria-checked={draftSource === 'rule_top2'}
-                className={`live-auto-btn${draftSource === 'rule_top2' ? ' is-active' : ''}`}
-                disabled={busy}
-                onClick={() => handleSourceChange('rule_top2')}
-              >
-                规则前 2（默认）
-              </button>
-              <button
-                type="button"
-                role="radio"
                 aria-checked={draftSource === 'jev'}
                 className={`live-auto-btn${draftSource === 'jev' ? ' is-active' : ''}`}
                 disabled={busy}
                 onClick={() => handleSourceChange('jev')}
               >
-                Jev
+                Jev（默认）
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={draftSource === 'rule_top2'}
+                className={`live-auto-btn${draftSource === 'rule_top2' ? ' is-active' : ''}`}
+                disabled={busy}
+                onClick={() => handleSourceChange('rule_top2')}
+              >
+                规则前 2
               </button>
             </div>
           </div>
