@@ -54,6 +54,9 @@ function exitLabel(reason: string | null, signalLabel: string | null): string {
 function statePillText(bot?: LiveAutoStatusResponse): { text: string; tone: 'armed' | 'stopped' | 'idle' } {
   if (!bot) return { text: '未开启', tone: 'idle' };
   if (bot.armed) return { text: '运行中', tone: 'armed' };
+  if (bot.disarm_reason === 'user_stop') {
+    return { text: '已停止（手动停止）', tone: 'stopped' };
+  }
   if (bot.disarm_reason) {
     const label = DISARM_LABELS[bot.disarm_reason] ?? bot.disarm_reason;
     return { text: `已自动停止（原因: ${label}）`, tone: 'stopped' };

@@ -128,55 +128,54 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
 
 it('renders disarm reason pill, active/closed trades, and stop button works', async () => {
   let stopCalled = 0;
-  mock.onGet(LIVE_AUTO_ENDPOINT).reply(
-    200,
-    makeStatus({
-      armed: false,
-      disarm_reason: 'daily_stop',
-      open_count: 1,
-      today_realized: -12.5,
-      unrealized_pnl: -18.2,
-      positions: [
-        {
-          id: 10,
-          symbol: 'SOL-USDT-SWAP',
-          side: 'long',
-          status: 'open',
-          entry_time: '2026-12-18T08:00:00Z',
-          entry_px: 168.5,
-          current_px: 165.0,
-          size: 0.5,
-          sl_px: 151.65,
-          pnl_usdt: -18.2,
-          return_pct: -0.02,
-          source: 'rule_top2',
-          exit_status: 'none',
-          exit_signal: null,
-          exit_signal_label: null,
-        },
-      ],
-      closed_trades: [
-        {
-          id: 9,
-          symbol: 'BTC-USDT-SWAP',
-          side: 'short',
-          entry_time: '2026-12-17T08:00:00Z',
-          closed_at: '2026-12-18T06:00:00Z',
-          entry_px: 98000,
-          exit_px: 99200,
-          sl_px: 100500,
-          exit_reason: 'sl',
-          exit_signal: null,
-          exit_signal_label: null,
-          pnl_usdt: -12.5,
-          return_pct: -0.125,
-          source: 'rule_top2',
-        },
-      ],
-    }),
-  );
+  let current = makeStatus({
+    armed: false,
+    disarm_reason: 'daily_stop',
+    open_count: 1,
+    today_realized: -12.5,
+    unrealized_pnl: -18.2,
+    positions: [
+      {
+        id: 10,
+        symbol: 'SOL-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: '2026-12-18T08:00:00Z',
+        entry_px: 168.5,
+        current_px: 165.0,
+        size: 0.5,
+        sl_px: 151.65,
+        pnl_usdt: -18.2,
+        return_pct: -0.02,
+        source: 'rule_top2',
+        exit_status: 'none',
+        exit_signal: null,
+        exit_signal_label: null,
+      },
+    ],
+    closed_trades: [
+      {
+        id: 9,
+        symbol: 'BTC-USDT-SWAP',
+        side: 'short',
+        entry_time: '2026-12-17T08:00:00Z',
+        closed_at: '2026-12-18T06:00:00Z',
+        entry_px: 98000,
+        exit_px: 99200,
+        sl_px: 100500,
+        exit_reason: 'sl',
+        exit_signal: null,
+        exit_signal_label: null,
+        pnl_usdt: -12.5,
+        return_pct: -0.125,
+        source: 'rule_top2',
+      },
+    ],
+  });
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, current]);
   mock.onPost(`${LIVE_AUTO_ENDPOINT}/stop`).reply(() => {
     stopCalled += 1;
+    current = { ...current, armed: false, disarm_reason: 'user_stop' };
     return [200, { armed: false, disarm_reason: 'user_stop' }];
   });
 
@@ -189,5 +188,6 @@ it('renders disarm reason pill, active/closed trades, and stop button works', as
 
   fireEvent.click(within(card).getByRole('button', { name: '停止自动交易' }));
   await waitFor(() => expect(stopCalled).toBe(1));
-  expect(await within(card).findByText('已停止实盘自动交易（已有持仓不会自动平仓）')).toBeTruthy();
+  expect(await within(card).findByText('已停止（手动停止）')).toBeTruthy();
+  expect(within(card).getByText('已停止实盘自动交易（已有持仓不会自动平仓）')).toBeTruthy();
 });
