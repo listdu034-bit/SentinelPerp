@@ -1,0 +1,1285 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.18.0, asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 9 items
+
+tests/test_book_process_integration.py F                                 [ 11%]
+tests/test_cross_section_status_integration.py FF                        [ 33%]
+tests/test_cvd_invalidation_integration.py EEEEEE                        [100%]
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_day_boundary_raw_rollup_equivalence_revisions_and_race[False] _
+
+    @pytest.fixture
+    async def cvd_db():
+        url = os.environ["TEST_DATABASE_URL"]
+        schema = "cvd_dirty_" + uuid4().hex
+>       owner = await asyncpg.connect(url)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cvd_invalidation_integration.py:32: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+_ ERROR at setup of test_day_boundary_raw_rollup_equivalence_revisions_and_race[True] _
+
+    @pytest.fixture
+    async def cvd_db():
+        url = os.environ["TEST_DATABASE_URL"]
+        schema = "cvd_dirty_" + uuid4().hex
+>       owner = await asyncpg.connect(url)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cvd_invalidation_integration.py:32: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+_ ERROR at setup of test_one_late_trade_updates_600_followers_with_one_statement _
+
+    @pytest.fixture
+    async def cvd_db():
+        url = os.environ["TEST_DATABASE_URL"]
+        schema = "cvd_dirty_" + uuid4().hex
+>       owner = await asyncpg.connect(url)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cvd_invalidation_integration.py:32: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+_ ERROR at setup of test_generation_change_mid_update_keeps_marker_and_prefix_cas _
+
+    @pytest.fixture
+    async def cvd_db():
+        url = os.environ["TEST_DATABASE_URL"]
+        schema = "cvd_dirty_" + uuid4().hex
+>       owner = await asyncpg.connect(url)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cvd_invalidation_integration.py:32: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+_ ERROR at setup of test_migration_idempotence_utc_constraint_and_lossless_rollback _
+
+    @pytest.fixture
+    async def cvd_db():
+        url = os.environ["TEST_DATABASE_URL"]
+        schema = "cvd_dirty_" + uuid4().hex
+>       owner = await asyncpg.connect(url)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cvd_invalidation_integration.py:32: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+______ ERROR at setup of test_regenerating_old_day_cannot_starve_new_day _______
+
+    @pytest.fixture
+    async def cvd_db():
+        url = os.environ["TEST_DATABASE_URL"]
+        schema = "cvd_dirty_" + uuid4().hex
+>       owner = await asyncpg.connect(url)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cvd_invalidation_integration.py:32: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+=================================== FAILURES ===================================
+________________ test_289_symbols_two_sweeps_across_lease_loss _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f60f46f1e80>
+
+    async def test_289_symbols_two_sweeps_across_lease_loss(monkeypatch):
+        settings = Settings(
+            _env_file=None,
+            database_url=os.environ["TEST_DATABASE_URL"],
+            redis_url=os.environ["TEST_REDIS_URL"],
+            book_sampler_process="separate",
+            orderbook_rest_enabled=True,
+            db_pool_size=4,
+            db_pool_min_size=1,
+            long_short_enabled=False,
+            mark_index_candles_enabled=False,
+            book_full_enabled=False,
+            book_hedge_enabled=False,
+        )
+        redis, database = RedisClient(settings), TimescaleClient(settings)
+        prefix = "BOOKCI" + uuid4().hex.upper()[:8]
+        symbols = {f"{prefix}{index}-USDT-SWAP" for index in range(288)} | {BTC}
+        feed = mock_okx_ws(monkeypatch, symbols)
+        monkeypatch.setattr(main, "get_settings", lambda: settings)
+        monkeypatch.setattr(books, "get_settings", lambda: settings)
+    
+        loop = asyncio.get_running_loop()
+        handlers = {}
+    
+        def add_handler(sig, callback):
+            handlers[asyncio.current_task().get_name(), sig] = callback
+    
+        monkeypatch.setattr(loop, "add_signal_handler", add_handler)
+        monkeypatch.setattr(loop, "remove_signal_handler", lambda _: None)
+    
+        original_refresh = BookOwner.refresh
+        owners = {}
+        frozen = set()
+    
+        async def refresh(owner):
+            owners[owner.value] = owner
+            if owner not in frozen:
+                await original_refresh(owner)
+    
+        monkeypatch.setattr(BookOwner, "refresh", refresh)
+        requests = Counter()
+    
+        async def get(client, path, priority=0):
+            assert path.startswith("/api/v5/market/books?")
+            await client.pacer.acquire(priority)
+            client.pacer.mark_started()
+            symbol = parse_qs(urlsplit(path).query)["instId"][0]
+            now = book_rest.time()
+            close = (int(now) // 60 + 1) * 60
+            requests[symbol, close] += 1
+            return [book(ts=str(int(now * 1000) - 1))]
+    
+        monkeypatch.setattr(RestClient, "get", get)
+    
+        async def wait_for(predicate, timeout):
+            async with asyncio.timeout(timeout):
+                while not await predicate():
+                    await asyncio.sleep(0.05)
+    
+        tasks = []
+        await redis.connect()
+        await database.connect()
+        connection = redis.connection()
+        keys = ["collector:status", "collector:books:status", OWNER_KEY, SYMBOLS_KEY]
+        closes = ()
+        try:
+            # Drive the real 24-second dispatch and reservation schedule with a
+            # constant epoch offset. No virtual-time jumps during active sweeps.
+            now = time()
+            origin = (int(now) // 60 + 2) * 60 + 30
+            offset = origin - now
+            monkeypatch.setattr(book_rest, "time", lambda: time() + offset)
+            first_close = int(origin) + 30
+            closes = (first_close, first_close + 60)
+            keys += [f"collector:books:close:{close}" for close in closes]
+            await connection.delete(*keys)
+    
+            tasks.append(asyncio.create_task(main.run(), name="main-under-test"))
+    
+            async def main_ready():
+                status = await connection.get("collector:status")
+                return status and json.loads(status)["orderbook_source"] == "rest-separate"
+    
+            await wait_for(main_ready, 5)
+            assert json.loads(await connection.get(SYMBOLS_KEY))["symbols"] == sorted(
+                symbols
+            )
+            assert "l2_book" not in feed.call_args.kwargs["subscription"]
+            tasks.append(asyncio.create_task(books.run(), name="books-original"))
+    
+            async def first_request():
+                return bool(requests)
+    
+            await wait_for(first_request, 15)
+            original = owners[await connection.get(OWNER_KEY)]
+            frozen.add(original)
+            # Accelerate the lease expiry into the active sweep so both the Redis
+            # ownership check and the per-close claim are exercised in this cycle.
+            await connection.pexpire(OWNER_KEY, 500)
+    
+            async def lease_expired():
+                return await connection.get(OWNER_KEY) is None
+    
+            await wait_for(lease_expired, 2)
+            tasks.append(asyncio.create_task(books.run(), name="books-replacement"))
+    
+            async def replacement_owns():
+                owner = await connection.get(OWNER_KEY)
+                return owner and owner != original.value
+    
+            await wait_for(replacement_owns, 5)
+            replacement = owners[await connection.get(OWNER_KEY)]
+            assert not await replacement.claim_sweep(first_close)
+    
+            async def both_sweeps_committed():
+                rows = await database.pool.fetch(
+                    "SELECT time, count(*) AS rows FROM orderbook_snapshots "
+                    "WHERE symbol = ANY($1::text[]) AND time = ANY($2::timestamptz[]) "
+                    "GROUP BY time ORDER BY time",
+                    sorted(symbols),
+                    [utc_timestamp(close - 0.000001) for close in closes],
+                )
+                return [row["rows"] for row in rows] == [289, 289]
+    
+>           await wait_for(both_sweeps_committed, 100)
+
+tests/test_book_process_integration.py:153: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_book_process_integration.py:85: in wait_for
+    while not await predicate():
+              ^^^^^^^^^^^^^^^^^
+tests/test_book_process_integration.py:144: in both_sweeps_committed
+    rows = await database.pool.fetch(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:745: in fetch
+    async with self.acquire() as con:
+               ^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:1182: in __aenter__
+    self.connection = await self.pool._acquire(self.timeout)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:1014: in _acquire
+    return await _acquire_impl()
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:998: in _acquire_impl
+    proxy = await ch.acquire()  # type: PoolConnectionProxy
+            ^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:189: in acquire
+    await self.connect()
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:172: in connect
+    con = await self._pool._get_new_connection()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:655: in _get_new_connection
+    con = await self._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+protocol_factory = <function __connect_addr.<locals>.<lambda> at 0x7f60e7538400>
+host = '127.0.0.1', port = 55432
+loop = <_UnixSelectorEventLoop running=False closed=False debug=False>
+ssl_context = <ssl.SSLContext object at 0x7f60e74671d0>, ssl_is_advisory = True
+retry = True
+
+    async def _create_ssl_connection(
+        # TODO: The return type is a specific combination of subclasses of
+        # asyncio.protocols.Protocol that we can't express. For now, having the
+        # return type be dependent on signature of the factory is an improvement
+        protocol_factory: Callable[[], _ProctolFactoryR],
+        host: str,
+        port: int,
+        *,
+        loop: asyncio.AbstractEventLoop,
+        ssl_context: ssl_module.SSLContext,
+        ssl_is_advisory: bool = False,
+        retry: bool = False,
+    ) -> typing.Tuple[asyncio.Transport, _ProctolFactoryR]:
+    
+        tr, pr = await loop.create_connection(
+            lambda: TLSUpgradeProto(loop, host, port,
+                                    ssl_context, ssl_is_advisory),
+            host, port)
+    
+        tr.write(struct.pack('!ll', 8, _SSL_REQUEST_CODE))  # SSLRequest message.
+    
+        try:
+>           do_ssl_upgrade = await pr.on_data
+                             ^^^^^^^^^^^^^^^^
+E           ConnectionError: unexpected connection_lost() call
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1004: ConnectionError
+
+During handling of the above exception, another exception occurred:
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f60f46f1e80>
+
+    async def test_289_symbols_two_sweeps_across_lease_loss(monkeypatch):
+        settings = Settings(
+            _env_file=None,
+            database_url=os.environ["TEST_DATABASE_URL"],
+            redis_url=os.environ["TEST_REDIS_URL"],
+            book_sampler_process="separate",
+            orderbook_rest_enabled=True,
+            db_pool_size=4,
+            db_pool_min_size=1,
+            long_short_enabled=False,
+            mark_index_candles_enabled=False,
+            book_full_enabled=False,
+            book_hedge_enabled=False,
+        )
+        redis, database = RedisClient(settings), TimescaleClient(settings)
+        prefix = "BOOKCI" + uuid4().hex.upper()[:8]
+        symbols = {f"{prefix}{index}-USDT-SWAP" for index in range(288)} | {BTC}
+        feed = mock_okx_ws(monkeypatch, symbols)
+        monkeypatch.setattr(main, "get_settings", lambda: settings)
+        monkeypatch.setattr(books, "get_settings", lambda: settings)
+    
+        loop = asyncio.get_running_loop()
+        handlers = {}
+    
+        def add_handler(sig, callback):
+            handlers[asyncio.current_task().get_name(), sig] = callback
+    
+        monkeypatch.setattr(loop, "add_signal_handler", add_handler)
+        monkeypatch.setattr(loop, "remove_signal_handler", lambda _: None)
+    
+        original_refresh = BookOwner.refresh
+        owners = {}
+        frozen = set()
+    
+        async def refresh(owner):
+            owners[owner.value] = owner
+            if owner not in frozen:
+                await original_refresh(owner)
+    
+        monkeypatch.setattr(BookOwner, "refresh", refresh)
+        requests = Counter()
+    
+        async def get(client, path, priority=0):
+            assert path.startswith("/api/v5/market/books?")
+            await client.pacer.acquire(priority)
+            client.pacer.mark_started()
+            symbol = parse_qs(urlsplit(path).query)["instId"][0]
+            now = book_rest.time()
+            close = (int(now) // 60 + 1) * 60
+            requests[symbol, close] += 1
+            return [book(ts=str(int(now * 1000) - 1))]
+    
+        monkeypatch.setattr(RestClient, "get", get)
+    
+        async def wait_for(predicate, timeout):
+            async with asyncio.timeout(timeout):
+                while not await predicate():
+                    await asyncio.sleep(0.05)
+    
+        tasks = []
+        await redis.connect()
+        await database.connect()
+        connection = redis.connection()
+        keys = ["collector:status", "collector:books:status", OWNER_KEY, SYMBOLS_KEY]
+        closes = ()
+        try:
+            # Drive the real 24-second dispatch and reservation schedule with a
+            # constant epoch offset. No virtual-time jumps during active sweeps.
+            now = time()
+            origin = (int(now) // 60 + 2) * 60 + 30
+            offset = origin - now
+            monkeypatch.setattr(book_rest, "time", lambda: time() + offset)
+            first_close = int(origin) + 30
+            closes = (first_close, first_close + 60)
+            keys += [f"collector:books:close:{close}" for close in closes]
+            await connection.delete(*keys)
+    
+            tasks.append(asyncio.create_task(main.run(), name="main-under-test"))
+    
+            async def main_ready():
+                status = await connection.get("collector:status")
+                return status and json.loads(status)["orderbook_source"] == "rest-separate"
+    
+            await wait_for(main_ready, 5)
+            assert json.loads(await connection.get(SYMBOLS_KEY))["symbols"] == sorted(
+                symbols
+            )
+            assert "l2_book" not in feed.call_args.kwargs["subscription"]
+            tasks.append(asyncio.create_task(books.run(), name="books-original"))
+    
+            async def first_request():
+                return bool(requests)
+    
+            await wait_for(first_request, 15)
+            original = owners[await connection.get(OWNER_KEY)]
+            frozen.add(original)
+            # Accelerate the lease expiry into the active sweep so both the Redis
+            # ownership check and the per-close claim are exercised in this cycle.
+            await connection.pexpire(OWNER_KEY, 500)
+    
+            async def lease_expired():
+                return await connection.get(OWNER_KEY) is None
+    
+            await wait_for(lease_expired, 2)
+            tasks.append(asyncio.create_task(books.run(), name="books-replacement"))
+    
+            async def replacement_owns():
+                owner = await connection.get(OWNER_KEY)
+                return owner and owner != original.value
+    
+            await wait_for(replacement_owns, 5)
+            replacement = owners[await connection.get(OWNER_KEY)]
+            assert not await replacement.claim_sweep(first_close)
+    
+            async def both_sweeps_committed():
+                rows = await database.pool.fetch(
+                    "SELECT time, count(*) AS rows FROM orderbook_snapshots "
+                    "WHERE symbol = ANY($1::text[]) AND time = ANY($2::timestamptz[]) "
+                    "GROUP BY time ORDER BY time",
+                    sorted(symbols),
+                    [utc_timestamp(close - 0.000001) for close in closes],
+                )
+                return [row["rows"] for row in rows] == [289, 289]
+    
+            await wait_for(both_sweeps_committed, 100)
+            assert requests == Counter(
+                {(symbol, close): 1 for symbol in symbols for close in closes}
+            )
+        finally:
+            for task in tasks:
+                stop = handlers.get((task.get_name(), main.signal.SIGTERM))
+                if stop:
+                    stop()
+                else:
+                    task.cancel()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await connection.delete(*keys)
+>               await database.pool.execute(
+                    "DELETE FROM orderbook_snapshots WHERE symbol = ANY($1::text[]) "
+                    "AND time = ANY($2::timestamptz[])",
+                    sorted(symbols),
+                    [utc_timestamp(close - 0.000001) for close in closes],
+                )
+
+tests/test_book_process_integration.py:167: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:708: in execute
+    async with self.acquire() as con:
+               ^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:1182: in __aenter__
+    self.connection = await self.pool._acquire(self.timeout)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:1014: in _acquire
+    return await _acquire_impl()
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:998: in _acquire_impl
+    proxy = await ch.acquire()  # type: PoolConnectionProxy
+            ^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:189: in acquire
+    await self.connect()
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:172: in connect
+    con = await self._pool._get_new_connection()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py:655: in _get_new_connection
+    con = await self._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+protocol_factory = <function __connect_addr.<locals>.<lambda> at 0x7f60f44900e0>
+host = '127.0.0.1', port = 55432
+loop = <_UnixSelectorEventLoop running=False closed=False debug=False>
+ssl_context = <ssl.SSLContext object at 0x7f60e74c4450>, ssl_is_advisory = True
+retry = True
+
+    async def _create_ssl_connection(
+        # TODO: The return type is a specific combination of subclasses of
+        # asyncio.protocols.Protocol that we can't express. For now, having the
+        # return type be dependent on signature of the factory is an improvement
+        protocol_factory: Callable[[], _ProctolFactoryR],
+        host: str,
+        port: int,
+        *,
+        loop: asyncio.AbstractEventLoop,
+        ssl_context: ssl_module.SSLContext,
+        ssl_is_advisory: bool = False,
+        retry: bool = False,
+    ) -> typing.Tuple[asyncio.Transport, _ProctolFactoryR]:
+    
+        tr, pr = await loop.create_connection(
+            lambda: TLSUpgradeProto(loop, host, port,
+                                    ssl_context, ssl_is_advisory),
+            host, port)
+    
+        tr.write(struct.pack('!ll', 8, _SSL_REQUEST_CODE))  # SSLRequest message.
+    
+        try:
+>           do_ssl_upgrade = await pr.on_data
+                             ^^^^^^^^^^^^^^^^
+E           ConnectionError: unexpected connection_lost() call
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1004: ConnectionError
+----------------------------- Captured stderr call -----------------------------
+{"instruments": 289, "event": "subscriptions_started", "level": "info", "timestamp": "2026-12-18T13:02:42.315978Z"}
+{"event_loop": "asyncio", "loop_health": {"loop_lag": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "interval_seconds": 0.002076532000046427, "process_cpu_percent": 93.33244081750034}, "instruments": 289, "trade_process": "inline", "discovery": {}, "open_connections": 0, "connections": 0, "last_message": {}, "liquidation_ws_replays": {"total": 0, "last_minute": 0}, "feed_connections": [], "pending_writes": 0, "write_backpressure": {"paused": false, "pause_count": 0, "queue_size": 0, "pending_writes": 0, "pressure": 0, "queue_capacity": 10000}, "source_rows_inserted": 0, "source_rows_duplicate": 0, "feed_episodes_written": 0, "feed_episode_write_failures": 0, "feed_episodes_dropped": 0, "completeness": {}, "completeness_enabled": {}, "book_sampler_process": "separate", "orderbook_source": "rest-separate", "book_rest": {}, "long_short": {}, "collection_modes": {"reference_symbols": ["BTC-USDT-SWAP"], "candles_only_symbols": [], "last_switch_time": "2026-12-18T13:02:42.315321+00:00"}, "mark_index_candles": {}, "rest": {"requests": 0, "failures": 0, "rate_limits": 0}, "trade_ingest_mode": "legacy", "trade_publish_dropped": 0, "trade_publish_failures": 0, "dedup": {"received": 0, "memory_hits": 0, "redis_hits": 0, "duplicates": 0, "dedup_rate": 0, "hit_rate": 0, "pending": 0}, "event": "collector_status", "level": "info", "timestamp": "2026-12-18T13:02:42.317405Z"}
+{"book_rest": {"sweeps": 0, "rows": 0, "rows_before_close": 0, "failures": 0, "after_close": 0, "not_reached": 0, "minutes_missed": 0, "last_sweep_seconds": 0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "rate_limits": 0, "hedges": {"books": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}, "books-full": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}}, "diagnostics": {"close": null, "hedges": {}, "pending_writes": 0, "loop_lag_max_seconds": 0.0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "endpoints": {"books": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}, "books-full": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}}}, "fetched_write_pending": 0, "write_admissions_pending": 0, "band_invalid": {}, "last_depth_sources": {}, "not_covered_10bps": [], "not_covered_10bps_count": 0, "phase_seconds": {}, "endpoint_requests": {}, "endpoint_failures": {"books": {}, "books-full": {}}, "endpoint_rate_limits": {}}, "last_message": {"orderbook": null}, "loop_health": {"loop_lag": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "interval_seconds": 0.0015503810000154772, "process_cpu_percent": 99.94917378273769}, "owner": false, "owner_holder": null, "symbols_state": "ok", "symbols_count": 289, "symbols_updated_at": 1797598962.3163016, "started_at": 1797598962.3667026, "event": "books_status", "level": "info", "timestamp": "2026-12-18T13:02:42.379912Z"}
+{"book_rest": {"sweeps": 0, "rows": 0, "rows_before_close": 0, "failures": 0, "after_close": 0, "not_reached": 0, "minutes_missed": 0, "last_sweep_seconds": 0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "rate_limits": 0, "hedges": {"books": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}, "books-full": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}}, "diagnostics": {"close": null, "hedges": {}, "pending_writes": 0, "loop_lag_max_seconds": 0.0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "endpoints": {"books": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}, "books-full": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}}}, "fetched_write_pending": 0, "write_admissions_pending": 0, "band_invalid": {}, "last_depth_sources": {}, "not_covered_10bps": [], "not_covered_10bps_count": 0, "phase_seconds": {}, "endpoint_requests": {}, "endpoint_failures": {"books": {}, "books-full": {}}, "endpoint_rate_limits": {}}, "last_message": {"orderbook": null}, "loop_health": {"loop_lag": {"count": 49, "p50_seconds": 0.0006258509999952366, "p95_seconds": 0.0007151600000270264, "max_seconds": 0.0009523520000129793, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "interval_seconds": 5.003137680999998, "process_cpu_percent": 0.5002303673361589}, "owner": true, "owner_holder": {"process": "separate", "pid": 10967, "hostname": "runnervmdxvd2", "started_at": 1797598962.3667026}, "symbols_state": "ok", "symbols_count": 289, "symbols_updated_at": 1797598962.3163016, "started_at": 1797598962.3667026, "event": "books_status", "level": "info", "timestamp": "2026-12-18T13:02:47.381197Z"}
+{"book_rest": {"sweeps": 0, "rows": 0, "rows_before_close": 0, "failures": 0, "after_close": 0, "not_reached": 0, "minutes_missed": 0, "last_sweep_seconds": 0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "rate_limits": 0, "hedges": {"books": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}, "books-full": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}}, "diagnostics": {"close": null, "hedges": {}, "pending_writes": 0, "loop_lag_max_seconds": 0.0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "endpoints": {"books": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}, "books-full": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}}}, "fetched_write_pending": 0, "write_admissions_pending": 0, "band_invalid": {}, "last_depth_sources": {}, "not_covered_10bps": [], "not_covered_10bps_count": 0, "phase_seconds": {}, "endpoint_requests": {}, "endpoint_failures": {"books": {}, "books-full": {}}, "endpoint_rate_limits": {}}, "last_message": {"orderbook": null}, "loop_health": {"loop_lag": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "interval_seconds": 0.0016601500000206215, "process_cpu_percent": 99.95831701829158}, "owner": false, "owner_holder": null, "symbols_state": "ok", "symbols_count": 289, "symbols_updated_at": 1797598967.3187685, "started_at": 1797598968.872795, "event": "books_status", "level": "info", "timestamp": "2026-12-18T13:02:48.888332Z"}
+{"book_rest": {"sweeps": 0, "rows": 0, "rows_before_close": 0, "failures": 0, "after_close": 0, "not_reached": 0, "minutes_missed": 0, "last_sweep_seconds": 0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "rate_limits": 0, "hedges": {"books": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}, "books-full": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}}, "diagnostics": {"close": null, "hedges": {}, "pending_writes": 0, "loop_lag_max_seconds": 0.0, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 0, "hot": 0, "full": 0}, "endpoints": {"books": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}, "books-full": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}}}, "fetched_write_pending": 0, "write_admissions_pending": 0, "band_invalid": {}, "last_depth_sources": {}, "not_covered_10bps": [], "not_covered_10bps_count": 0, "phase_seconds": {}, "endpoint_requests": {}, "endpoint_failures": {"books": {}, "books-full": {}}, "endpoint_rate_limits": {}}, "last_message": {"orderbook": null}, "loop_health": {"loop_lag": {"count": 49, "p50_seconds": 0.0006716579999874739, "p95_seconds": 0.001729664999970737, "max_seconds": 0.0018346389999805979, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "interval_seconds": 5.005501916000071, "process_cpu_percent": 3.264551881953526}, "owner": true, "owner_holder": {"process": "separate", "pid": 10967, "hostname": "runnervmdxvd2", "started_at": 1797598968.872795}, "symbols_state": "ok", "symbols_count": 289, "symbols_updated_at": 1797598967.3187685, "started_at": 1797598968.872795, "event": "books_status", "level": "info", "timestamp": "2026-12-18T13:02:53.889876Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1209-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005384922027588}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.320787Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1252-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005382776260376}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.321092Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1216-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005381345748901}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.321573Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C159-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005380868911743}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.321764Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1151-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005380392074585}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.322504Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1241-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005379915237427}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.322801Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1277-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005379438400269}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.322959Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C110-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00537896156311}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.323140Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C163-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005378723144531}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.323291Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1284-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005378484725952}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.323436Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1278-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005378007888794}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.323570Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1195-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005377292633057}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.323710Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1183-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005376815795898}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.323848Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C137-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00537657737732}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.323986Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C183-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005376100540161}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.324144Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C168-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005375862121582}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.324306Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1260-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005375623703003}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.324442Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1114-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005375385284424}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.324593Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1113-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005375146865845}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.324726Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C142-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005374431610107}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.324857Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1232-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005374193191528}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.324992Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C174-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00537395477295}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.325161Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1135-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005373239517212}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.325298Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1226-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005373001098633}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.325428Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1280-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005372524261475}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.325557Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1237-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005372285842896}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.325686Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1104-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005372047424316}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.325821Z"}
+{"data_type": "trade", "symbol": "BTC-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005371570587158}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.325952Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C150-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005371332168579}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.326108Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1266-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005370855331421}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.326243Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1265-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005370616912842}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.326373Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1137-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005370140075684}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.326504Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1189-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005369901657104}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.326637Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1214-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005369663238525}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.326777Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1142-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005369424819946}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.326906Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C165-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005369186401367}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327060Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1213-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005368709564209}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327200Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C123-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00536847114563}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327330Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1156-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005367994308472}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327459Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C13-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005367517471313}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327587Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1219-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005367279052734}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327722Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1133-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005367040634155}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327853Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1160-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005366563796997}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.327987Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C15-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00536584854126}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.328145Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1180-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005365371704102}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.328280Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1184-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005365133285522}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.328410Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C160-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005364894866943}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.328539Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C172-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005364656448364}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.328675Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1206-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005364418029785}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.328808Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C195-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005363941192627}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.329268Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1197-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005363464355469}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.329452Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1102-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00536322593689}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.329592Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1109-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00536298751831}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.329749Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1273-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005362749099731}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.330009Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1128-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005362510681152}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.330268Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1274-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005362272262573}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.330448Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C189-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005361795425415}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.330672Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1192-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005361557006836}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.330834Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1227-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005361318588257}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.330969Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1117-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00536060333252}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.331132Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C164-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00536036491394}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.331279Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C130-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005360126495361}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.331420Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C118-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005359888076782}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.331551Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1164-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005359649658203}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.331685Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C129-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005359172821045}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.331820Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1120-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005358934402466}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.331949Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C136-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005358695983887}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.332099Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C162-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005358457565308}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.332245Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1210-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00535798072815}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.332379Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C12-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00535774230957}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.332571Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1105-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005353450775146}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.332711Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1150-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005353212356567}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.332846Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1110-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005352973937988}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.332979Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1253-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00535249710083}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.333145Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1116-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005352258682251}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.333287Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C120-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005352020263672}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.334156Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C128-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005351543426514}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.334352Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C140-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005351305007935}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.334844Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1220-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005351066589355}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.334996Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C114-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005350828170776}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.335180Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C199-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005350112915039}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.335321Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1186-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00534987449646}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.335454Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1153-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00534963607788}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.335594Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C133-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005349159240723}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.335727Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C182-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005348920822144}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.335858Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1158-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005348682403564}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.335992Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1112-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00534725189209}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.336157Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1126-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005346775054932}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.336292Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1281-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005346536636353}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.336440Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C147-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005346298217773}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.336572Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1248-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005346059799194}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.336703Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1233-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005345582962036}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.336832Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1261-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005345344543457}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.336963Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C175-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005345106124878}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.337113Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1283-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005344867706299}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.337249Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C173-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00534439086914}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.337380Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1247-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005344152450562}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.337514Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1140-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005343914031982}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.337656Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1194-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005343198776245}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.337789Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1231-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005342960357666}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.337921Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1159-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005342721939087}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.338069Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1138-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005342483520508}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.338212Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1177-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005342245101929}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.338342Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C178-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00534176826477}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.338477Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C156-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005341529846191}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.338607Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1129-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005341291427612}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.338744Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1166-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005341053009033}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.338880Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1208-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005340814590454}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339015Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C18-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005340576171875}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339175Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C116-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005340337753296}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339306Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1190-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005339622497559}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339434Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1262-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00533938407898}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339573Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1257-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.0053391456604}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339704Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1222-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005338907241821}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339833Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C171-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005338668823242}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.339963Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C179-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005338191986084}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.340112Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1215-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005337953567505}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.340273Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C124-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005337715148926}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.340428Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1240-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005337476730347}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.340565Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C158-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005336999893188}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.340704Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1259-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00533676147461}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.340836Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C151-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005336284637451}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.340965Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1167-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005335807800293}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.341113Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1181-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005335569381714}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.341256Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1107-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005335330963135}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.341391Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1229-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005335092544556}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.341534Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C166-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005332708358765}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.341662Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1174-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005332469940186}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.341805Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1201-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005331993103027}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.341932Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C16-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005331754684448}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.342078Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C19-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00533151626587}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.342215Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1254-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00533127784729}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.342412Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C143-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005331039428711}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.342546Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1223-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005330562591553}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.342683Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C122-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005330324172974}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.342819Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1212-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005330085754395}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.342950Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1134-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005329847335815}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.343105Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1143-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005329370498657}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.343253Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1146-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005328893661499}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.343384Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1182-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00532865524292}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.343521Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1218-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00532841682434}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.343658Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1202-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005327939987183}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.343810Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C148-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005327701568604}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.343942Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1187-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005327463150024}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.344106Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1178-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005327224731445}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.344242Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1224-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005326986312866}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.344379Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C111-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005326509475708}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.344516Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1211-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005326271057129}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.344648Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1123-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00532579421997}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.344777Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C146-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005325555801392}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.344914Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C132-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005325317382812}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.345072Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C127-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005325078964233}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.345214Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C113-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005324602127075}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.345345Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1246-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005324363708496}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.345490Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1115-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005324125289917}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.345619Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1145-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005323886871338}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.345752Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1270-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00532341003418}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.345880Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1268-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.0053231716156}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346007Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1152-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005322933197021}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346169Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1170-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005322456359863}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346305Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1263-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005322217941284}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346434Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C196-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005321741104126}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346567Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1244-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005321502685547}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346694Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C191-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005321264266968}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346830Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1279-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005321025848389}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.346963Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1101-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00532054901123}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.347121Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1255-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005320310592651}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.347255Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1154-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005320072174072}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.347390Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1191-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005319833755493}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.347517Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1118-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005319356918335}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.347644Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C152-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005318880081177}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.347775Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1157-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005317211151123}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.347910Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C185-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005316972732544}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.348056Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1239-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005316495895386}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.348203Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1103-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005316257476807}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.348338Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1124-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005316019058228}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.348472Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1121-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005315780639648}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.348609Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1221-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00531530380249}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.348755Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1275-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005314826965332}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.348891Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1234-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005314588546753}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349020Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1172-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005314350128174}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349174Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1264-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005314111709595}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349309Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1165-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005313634872437}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349436Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C119-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005313396453857}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349563Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1205-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005313158035278}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349737Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1108-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.0053129196167}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349866Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1245-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00531268119812}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.349992Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C169-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005311965942383}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.350141Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1272-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005311727523804}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.350287Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1106-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005311489105225}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.350423Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1276-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005309581756592}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.350551Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C112-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005309104919434}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.350684Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1147-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005308866500854}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.350812Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1175-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005308389663696}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.350946Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1131-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005308151245117}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.351104Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C177-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005307674407959}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.351246Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1173-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00530743598938}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.351375Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1207-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.0053071975708}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.351512Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1250-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005305051803589}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.351640Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1130-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00530481338501}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.351767Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1228-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005304336547852}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.351903Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C184-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005304098129272}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352031Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1144-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005303859710693}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352205Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1286-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005303621292114}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352339Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1171-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005303382873535}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352472Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1238-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005303144454956}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352606Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1242-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005302906036377}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352733Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1230-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005302429199219}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352860Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1119-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00530219078064}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.352987Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1282-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00530195236206}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.353141Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1161-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005301475524902}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.353276Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1188-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005300998687744}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.353404Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C198-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005300760269165}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.353546Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1251-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005300521850586}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.353691Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1125-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005300283432007}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.353828Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C17-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005299806594849}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.353963Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1200-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00529956817627}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.354119Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C161-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00529932975769}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.354254Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C115-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005299091339111}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.354389Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1141-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005298852920532}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.354524Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1256-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005298137664795}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.354662Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C121-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005297899246216}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.354792Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1249-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005297660827637}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.354919Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C135-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005297422409058}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.355074Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1162-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005297183990479}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.355210Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1148-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00529670715332}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.355337Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1179-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005296468734741}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.355469Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C144-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005296230316162}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.355609Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1203-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005295991897583}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.355738Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C194-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005295753479004}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.355872Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1217-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005295276641846}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356000Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C186-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005295038223267}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356158Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C167-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005294561386108}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356288Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1139-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00529432296753}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356465Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1169-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00529408454895}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356604Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1243-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005293607711792}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356740Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C170-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005293369293213}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356868Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1199-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005293130874634}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.356995Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C125-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005292892456055}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.357160Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C180-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005292415618896}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.357300Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1100-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005292177200317}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.357429Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1225-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005291938781738}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.357565Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1258-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00529170036316}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.357702Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C149-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005291223526001}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.357836Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1163-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005290746688843}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.357963Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C157-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005290508270264}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.358116Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1198-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005290269851685}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.358252Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C134-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005289793014526}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.358396Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C14-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005289554595947}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.358525Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C131-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005289316177368}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.358658Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1204-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005289077758789}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.358785Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C154-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00528860092163}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.358923Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1176-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005288362503052}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359070Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1269-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00528621673584}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359206Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C126-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00528597831726}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359334Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1127-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005285501480103}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359460Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C11-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005285263061523}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359588Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C117-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005285024642944}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359728Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1193-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005284786224365}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359862Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C181-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005284547805786}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.359995Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1122-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005283832550049}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.360143Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C153-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00528359413147}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.360288Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1196-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00528335571289}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.360434Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C197-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005283117294312}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.360570Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C176-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005282640457153}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.360699Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1168-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005282402038574}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.360844Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C188-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005282163619995}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.360978Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C193-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005281686782837}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.361132Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C141-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005281448364258}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.361266Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1132-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005281209945679}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.361394Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1185-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00528073310852}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.361523Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1285-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005280494689941}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.361649Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1271-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005280017852783}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.361777Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1155-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005279779434204}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.361909Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1111-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005279541015625}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.362063Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1136-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005279302597046}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.362204Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1267-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005279064178467}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.362348Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C10-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005278587341309}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.362488Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C139-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00527834892273}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.362627Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C138-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00527811050415}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.362756Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C187-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005277633666992}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.362885Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C145-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005277156829834}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.363027Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1235-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005276918411255}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.363236Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C155-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005276679992676}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.363369Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1236-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005276203155518}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.363499Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1287-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005275964736938}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.363630Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C192-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.00527572631836}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.363764Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C1149-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005275249481201}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.363943Z"}
+{"data_type": "trade", "symbol": "BOOKCI514608C190-USDT-SWAP", "issue_type": "staleness", "details": {"silence_seconds": 15.005275011062622}, "event": "data_quality", "level": "warning", "timestamp": "2026-12-18T13:02:57.364104Z"}
+{"close": 1797599100, "hedges": {"books": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}, "books-full": {"started": 0, "won": 0, "original_won_after_hedge": 0, "failed": 0, "rows_saved": 0, "original_timeouts": 0}}, "pending_writes": 0, "loop_lag_max_seconds": 0.0020515049999403345, "forgiven_count": 0, "forgiven_seconds": 0.0, "max_in_flight": {"cold": 1, "hot": 1, "full": 0}, "endpoints": {"books": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 289, "p50_seconds": 0.5386246080000774, "p95_seconds": 1.0046385069999815, "max_seconds": 1.0143412420000004, "over_100ms": 260, "over_500ms": 152, "over_1s": 20}, "publish_to_commit": {"count": 289, "p50_seconds": 0.538713443000006, "p95_seconds": 1.0047326929999372, "max_seconds": 1.014757259000021, "over_100ms": 260, "over_500ms": 152, "over_1s": 20}, "admission_wait": {"count": 289, "p50_seconds": 0.00010341300003346987, "p95_seconds": 0.0001616009999452217, "max_seconds": 0.0010221080000292204, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}, "books-full": {"timings": {"dispatch_delay": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "headers": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "body": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "enqueue_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "publish_to_commit": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "admission_wait": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}, "http_incomplete": {"count": 0, "p50_seconds": null, "p95_seconds": null, "max_seconds": 0.0, "over_100ms": 0, "over_500ms": 0, "over_1s": 0}}, "reasons": {}, "writes_waited_backpressure": 0, "write_failures": 0}}, "event": "book_sweep_writes_drained", "level": "info", "timestamp": "2026-12-18T13:03:11.816025Z"}
+Failed to restore the pool connection floor; retrying
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 564, in _maintain_min_size
+    await holder.connect()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 172, in connect
+    con = await self._pool._get_new_connection()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 655, in _get_new_connection
+    con = await self._connect(
+          ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py", line 2498, in connect
+    return await connect_utils._connect(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1307, in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1278, in _connect
+    conn = await _connect_addr(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1092, in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1162, in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1004, in _create_ssl_connection
+    do_ssl_upgrade = await pr.on_data
+                     ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py", line 1013, in _read_ready__data_received
+    data = self._sock.recv(self.max_size)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+Failed to restore the pool connection floor; retrying
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 564, in _maintain_min_size
+    await holder.connect()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 172, in connect
+    con = await self._pool._get_new_connection()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 655, in _get_new_connection
+    con = await self._connect(
+          ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py", line 2498, in connect
+    return await connect_utils._connect(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1307, in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1278, in _connect
+    conn = await _connect_addr(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1092, in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1162, in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1004, in _create_ssl_connection
+    do_ssl_upgrade = await pr.on_data
+                     ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py", line 1013, in _read_ready__data_received
+    data = self._sock.recv(self.max_size)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+Failed to restore the pool connection floor; retrying
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 564, in _maintain_min_size
+    await holder.connect()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 172, in connect
+    con = await self._pool._get_new_connection()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 655, in _get_new_connection
+    con = await self._connect(
+          ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py", line 2498, in connect
+    return await connect_utils._connect(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1307, in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1278, in _connect
+    conn = await _connect_addr(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1092, in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1162, in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1004, in _create_ssl_connection
+    do_ssl_upgrade = await pr.on_data
+                     ^^^^^^^^^^^^^^^^
+ConnectionError: unexpected connection_lost() call
+Failed to restore the pool connection floor; retrying
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 564, in _maintain_min_size
+    await holder.connect()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 172, in connect
+    con = await self._pool._get_new_connection()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/pool.py", line 655, in _get_new_connection
+    con = await self._connect(
+          ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py", line 2498, in connect
+    return await connect_utils._connect(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1307, in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1278, in _connect
+    conn = await _connect_addr(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1092, in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1162, in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1004, in _create_ssl_connection
+    do_ssl_upgrade = await pr.on_data
+                     ^^^^^^^^^^^^^^^^
+ConnectionError: unexpected connection_lost() call
+{"event": "collector_stopping", "level": "info", "timestamp": "2026-12-18T13:03:39.398079Z"}
+{"event": "books_stopping", "level": "info", "timestamp": "2026-12-18T13:03:39.398952Z"}
+{"event": "books_stopping", "level": "info", "timestamp": "2026-12-18T13:03:39.399287Z"}
+______ test_unaligned_realtime_materialized_equivalence_and_revision_lag _______
+
+    async def test_unaligned_realtime_materialized_equivalence_and_revision_lag():
+>       db = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"], command_timeout=120)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cross_section_status_integration.py:55: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+___________________ test_timescaledb_2172_watermark_contract ___________________
+
+    async def test_timescaledb_2172_watermark_contract():
+>       db = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cross_section_status_integration.py:350: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connection.py:2498: in connect
+    return await connect_utils._connect(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1307: in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1278: in _connect
+    conn = await _connect_addr(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1092: in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:1162: in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/asyncpg/connect_utils.py:996: in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1132: in create_connection
+    raise exceptions[0]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1107: in create_connection
+    sock = await self._connect_sock(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:1010: in _connect_sock
+    await self.sock_connect(sock, address)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:651: in sock_connect
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <_UnixSelectorEventLoop running=False closed=False debug=False>
+fut = None, sock = <socket.socket [closed] fd=-1, family=2, type=1, proto=6>
+address = ('127.0.0.1', 55432)
+
+    def _sock_connect_cb(self, fut, sock, address):
+        if fut.done():
+            return
+    
+        try:
+            err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err != 0:
+                # Jump to any except clause below.
+>               raise OSError(err, f'Connect call failed {address}')
+E               ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/selector_events.py:691: ConnectionRefusedError
+=============================== warnings summary ===============================
+backend/library/consensus.py:39
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus.py:39: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    OUTCOME_WINDOW = pd.Timedelta(hours=bracket.HOLD + 1)
+
+backend/library/consensus.py:47
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus.py:47: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    EPISODE_GAP = pd.Timedelta(hours=24)
+
+backend/library/consensus_extraction.py:24
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/consensus_extraction.py:24: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    HOUR = pd.Timedelta(hours=1)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend/heavy/junit.xml -
+=========================== short test summary info ============================
+ERROR tests/test_cvd_invalidation_integration.py::test_day_boundary_raw_rollup_equivalence_revisions_and_race[False] - ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+ERROR tests/test_cvd_invalidation_integration.py::test_day_boundary_raw_rollup_equivalence_revisions_and_race[True] - ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+ERROR tests/test_cvd_invalidation_integration.py::test_one_late_trade_updates_600_followers_with_one_statement - ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+ERROR tests/test_cvd_invalidation_integration.py::test_generation_change_mid_update_keeps_marker_and_prefix_cas - ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+ERROR tests/test_cvd_invalidation_integration.py::test_migration_idempotence_utc_constraint_and_lossless_rollback - ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
+ERROR tests/test_cvd_invalidation_integration.py::test_regenerating_old_day_cannot_starve_new_day - ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55432)
