@@ -1078,7 +1078,7 @@ async def stop_live_auto(adapter: LiveAutoConnection, db: DB, response: Response
                )
                VALUES (
                    'okx', 'live', FALSE, FALSE, 0.05, 2,
-                   2, 0.03, 'rule_top2',
+                   2, 0.03, 'jev',
                    FALSE, FALSE, 100,
                    now(), 'user_stop'
                )

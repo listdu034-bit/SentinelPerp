@@ -31,7 +31,7 @@ LIVE_LOCK = 420229
 ENV_LOCKS = {"demo": LOCK, "live": LIVE_LOCK}
 SLOT = "exchange = 'okx' AND env = 'demo'"
 AUTO_SOURCES = ("jev", "rule_top2")
-DEFAULT_ORDER_SOURCE = "rule_top2"
+DEFAULT_ORDER_SOURCE = "jev"
 LIVE_MAX_NOTIONAL_CEILING = Decimal("100")
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
 _REQUIRED_UID = re.compile(r"[0-9]{1,32}\Z")
