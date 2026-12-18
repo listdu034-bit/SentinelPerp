@@ -1,0 +1,126 @@
+{
+  "manifest": [
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1440.png"
+    },
+    {
+      "page": "desk",
+      "width": 1440,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1024.png"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-1024.png"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-1024.png"
+    },
+    {
+      "page": "status",
+      "width": 1024,
+      "scenario": "design",
+      "actual": "/status",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/status-1024.png"
+    },
+    {
+      "page": "status",
+      "width": 1024,
+      "scenario": "separate-books",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/status-separate-books-1024.png"
+    },
+    {
+      "page": "status",
+      "width": 1024,
+      "scenario": "separate-trades",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/status-separate-trades-1024.png"
+    },
+    {
+      "page": "status",
+      "width": 1024,
+      "scenario": "partial",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/status-partial-1024.png"
+    },
+    {
+      "page": "status",
+      "width": 1024,
+      "scenario": "unavailable",
+      "actual": "/status",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/status-unavailable-1024.png"
+    },
+    {
+      "page": "quality",
+      "width": 1024,
+      "scenario": "design",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/quality-1024.png"
+    },
+    {
+      "page": "quality",
+      "width": 1024,
+      "scenario": "expanded",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/quality-expanded-1024.png"
+    },
+    {
+      "page": "quality",
+      "width": 1024,
+      "scenario": "empty",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/quality-empty-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-390.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-390.png"
+    },
+    {
+      "page": "desk",
+      "width": 390,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-390.png"
+    }
+  ],
+  "failures": [
+    {
+      "width": 1440,
+      "stage": "picks",
+      "error": "locator.waitFor: Error: strict mode violation: locator('.picks-page.desk-neon').getByRole('region', { name: 'Jev 影子计分板', exact: true }).getByText('n=4 · 3 天', { exact: true }) resolved to 3 elements:\n    1) <span>n=4 · 3 天</span> aka getByLabel('Jev v3 多头计分板').getByText('n=4 · 3 天')\n    2) <span>n=4 · 3 天</span> aka getByText('n=4 · 3 天').nth(1)\n    3) <span>n=4 · 3 天</span> aka getByText('n=4 · 3 天').nth(2)\n\nCall log:\n  - waiting for locator('.picks-page.desk-neon').getByRole('region', { name: 'Jev 影子计分板', exact: true }).getByText('n=4 · 3 天', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1088:64"
+    },
+    {
+      "width": 390,
+      "stage": "picks",
+      "error": "locator.waitFor: Error: strict mode violation: locator('.picks-page.desk-neon').getByRole('region', { name: 'Jev 影子计分板', exact: true }).getByText('n=4 · 3 天', { exact: true }) resolved to 3 elements:\n    1) <span>n=4 · 3 天</span> aka getByLabel('Jev v3 多头计分板').getByText('n=4 · 3 天')\n    2) <span>n=4 · 3 天</span> aka getByText('n=4 · 3 天').nth(1)\n    3) <span>n=4 · 3 天</span> aka getByText('n=4 · 3 天').nth(2)\n\nCall log:\n  - waiting for locator('.picks-page.desk-neon').getByRole('region', { name: 'Jev 影子计分板', exact: true }).getByText('n=4 · 3 天', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1088:64"
+    }
+  ],
+  "unexpected": [],
+  "error": "Error: 2 screenshot width(s) failed; inspect failure-*.png/html/json\n    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1574:30"
+}
