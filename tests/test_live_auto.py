@@ -1413,8 +1413,9 @@ async def test_okx_client_set_leverage_sends_requested_lever():
         OkxKeys(**KEYS),
         "live",
         transport=httpx.MockTransport(respond),
-        write_endpoints=WRITE_ENDPOINTS,
+        allow_live_writes=True,
     )
+    client._write_endpoints = WRITE_ENDPOINTS
     await client.set_leverage("BTC-USDT-SWAP", "long")
     await client.set_leverage("BTC-USDT-SWAP", "short", lever=3)
     assert seen == [
