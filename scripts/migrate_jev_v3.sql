@@ -16,7 +16,8 @@ ALTER TABLE trade_bot_trades
     ADD CONSTRAINT trade_bot_trades_source_check
     CHECK (source IN ('consensus', 'jev', 'rule_top2'));
 
-CREATE INDEX IF NOT EXISTS idx_trade_bot_trades_auto_cooldown
+DROP INDEX IF EXISTS idx_trade_bot_trades_jev_cooldown;
+CREATE INDEX IF NOT EXISTS idx_trade_bot_trades_jev_cooldown
     ON trade_bot_trades (exchange, env, symbol, side, created_at DESC)
     WHERE source IN ('jev', 'rule_top2');
 

@@ -48,7 +48,7 @@ SentinelPerp 采用**进场 / 离场分离**的两段式架构（决策 39、40 
 
 ## 3. v3 影子回放（X2 / E1a）与多空分列计分板
 
-所有 `schema_version = 'jev-v3'` 决策行（`Jev`、`rule_top2`、`random2` 三臂）均从同一 **`entry_bar_time = floor_minute(decided_at) + 1m`** 的 **final** `market_features_1m` 价格起步，满 48h + 10m 缓冲后写入 `v3_outcomes` JSONB：
+所有 `schema_version = 'jev-v3'` 决策行（`Jev`、`rule_top2`、`random2` 三臂）均从同一 **`entry_bar_time = floor_minute(decided_at) + 1m`** 的 **final** `market_features_1m` 价格起步，满 `date_trunc('hour', entry_bar_time, 'UTC') + 49h 15m` 后按 `LIMIT 2`/tick（`force_custom_plan`）写入 `v3_outcomes` JSONB：
 
 - **多单**：复用 `slots.simulate_long_x2`（`−10% SL`、首个因果见顶离场、`48h`、无 TP、0.30% 费、多头资金费、同小时山寨基准超额）。
 - **空单**：复用 `cycle_watch.score_paper_short_e1a`（冻结 `ref_high`、`SL = min(ref_high, entry × 1.20)`、`48h`、无 TP、0.30% 费、做空资金费、同小时山寨做空基准超额）。

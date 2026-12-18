@@ -87,7 +87,7 @@ CIRCUIT_COOLDOWN_SECONDS = 300.0
 CADENCE_INTERVAL = timedelta(minutes=15)
 PROMOTION_MIN_N = 30
 PROMOTION_HIT_RATE = 0.38
-MAX_DECISION_FILL_PER_TICK = 5
+MAX_DECISION_FILL_PER_TICK = 2
 FILL_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
 
 TriggerReason = Literal["slot_change", "periodic"]
@@ -130,7 +130,17 @@ SELECT id, decided_at, schema_version, entry_bar_time, slots_json,
        picks, random_picks, rule_top2_picks
 FROM jev_decisions
 WHERE filled_at IS NULL
-  AND entry_bar_time + interval '48 hours 10 minutes' <= $1
+  AND (
+      (
+          schema_version = 'jev-v3'
+          AND date_trunc('hour', entry_bar_time, 'UTC')
+              + interval '49 hours 15 minutes' <= $1
+      )
+      OR (
+          schema_version <> 'jev-v3'
+          AND entry_bar_time + interval '48 hours 10 minutes' <= $1
+      )
+  )
 ORDER BY entry_bar_time ASC, id ASC
 LIMIT $2
 """

@@ -827,19 +827,27 @@ class M2Runtime:
                 state=self._pick_slots_state,
             )
             open_jev_rows = await db.fetch(
-                "SELECT symbol FROM trade_bot_trades "
-                "WHERE exchange = 'okx' AND env = 'demo' AND source = 'jev' "
+                "SELECT symbol, side FROM trade_bot_trades "
+                "WHERE exchange = 'okx' AND env = 'demo' "
+                "AND source IN ('jev', 'rule_top2') "
                 "AND status IN ('pending', 'open')"
             )
             open_jev_count = len(open_jev_rows)
-            obs_syms = {r["symbol"] for r in open_jev_rows}
+            obs_syms = {
+                r["symbol"]
+                for r in open_jev_rows
+                if dict(r).get("side", "long") == "long"
+            }
             shadow_rows = await db.fetch(
-                OPEN_SHADOW_DECISIONS_SQL, now - timedelta(hours=49)
+                OPEN_SHADOW_DECISIONS_SQL, now - timedelta(hours=50)
             )
             for sr in shadow_rows:
                 for col in ("picks", "random_picks", "rule_top2_picks"):
                     for item in _parse_pick_list(sr[col]):
-                        if item.get("symbol"):
+                        if (
+                            item.get("symbol")
+                            and item.get("direction", "long") == "long"
+                        ):
                             obs_syms.add(item["symbol"])
             slot_obs_rows = await db.fetch(
                 RECENT_UNFILLED_X2_SLOT_SYMS_SQL, now - timedelta(hours=49)

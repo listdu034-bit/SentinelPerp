@@ -21,6 +21,7 @@ from backend.api.auth import current_user
 from backend.api.dependencies import get_db
 from backend.api.routes import exchange as exchange_route
 from backend.exchange.okx_client import OkxClient, OkxKeys
+from backend.features import runtime as rt
 from backend.opportunities import chooser, exit_signals, slots
 from backend.trading import executor, sizing
 
@@ -262,8 +263,12 @@ async def test_record_jev_decision_saves_rule_and_random_picks_on_no_key():
 
 
 async def test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2():
+    assert chooser.MAX_DECISION_FILL_PER_TICK == 2
+    assert "49 hours 15 minutes" in chooser.UNFILLED_DECISIONS_SQL
+    assert "funding_rate" in chooser.V3_FINAL_PATHS_SQL
+    assert "$2::timestamptz" in chooser.V3_FINAL_PATHS_SQL
     ebt = datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
-    now = ebt + timedelta(hours=49)
+    now = ebt + timedelta(hours=50)
     v3_updates: list[tuple] = []
 
     class FakeDB:
@@ -720,11 +725,12 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
     assert closed_syms == ["LONG1-USDT-SWAP"]
 
     # 5) Trigger backfill queries ordType="conditional" when tp_px is None
+    #    and falls back to 'sl' when actualSide is empty on conditional history.
     algo_mock = AsyncMock(
         return_value=[
             {
                 "instId": "SHORT1-USDT-SWAP",
-                "actualSide": "sl",
+                "actualSide": "",
                 "slTriggerPx": "1.08",
                 "uTime": str(int(T0.timestamp() * 1000)),
             }
@@ -746,6 +752,118 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
     assert fields["exit_reason"] == "sl"
     assert fields["trigger_kind"] == "sl"
     assert fields["trigger_px"] == Decimal("1.08")
+
+    # 6) exit_reason never labels a close 'tp' when tp_px is None
+    assert (
+        executor.exit_reason(
+            {
+                "side": "long",
+                "entry_px": Decimal("1.00"),
+                "tp_px": None,
+                "close_requested_at": None,
+            },
+            "2",
+            Decimal("1.15"),
+        )
+        == "manual"
+    )
+    assert (
+        executor.exit_reason(
+            {
+                "side": "short",
+                "entry_px": Decimal("1.00"),
+                "tp_px": None,
+                "close_requested_at": None,
+            },
+            "2",
+            Decimal("0.85"),
+        )
+        == "manual"
+    )
+    assert (
+        executor.exit_reason(
+            {
+                "side": "short",
+                "entry_px": Decimal("1.00"),
+                "tp_px": None,
+                "close_requested_at": None,
+            },
+            "2",
+            Decimal("1.15"),
+        )
+        == "sl"
+    )
+
+
+async def test_runtime_obs_syms_only_long_and_counts_both_auto_sources(monkeypatch):
+    evaluated_syms: list[list[str]] = []
+
+    class FakeDB:
+        async def fetch(self, sql, *args):
+            if "FROM trade_bot_trades" in sql:
+                assert "IN ('jev', 'rule_top2')" in sql
+                return [
+                    {"symbol": "OPENL-USDT-SWAP", "side": "long"},
+                    {"symbol": "OPENS-USDT-SWAP", "side": "short"},
+                ]
+            if "FROM jev_decisions" in sql:
+                return [
+                    {
+                        "picks": json.dumps(
+                            [
+                                {"symbol": "SHADL-USDT-SWAP", "direction": "long"},
+                                {"symbol": "SHADS-USDT-SWAP", "direction": "short"},
+                            ]
+                        ),
+                        "random_picks": "[]",
+                        "rule_top2_picks": "[]",
+                    }
+                ]
+            return []
+
+        async def fetchrow(self, sql, *args):
+            return {"decided_at": datetime.now(UTC)}
+
+    runtime = rt.M2Runtime.__new__(rt.M2Runtime)
+    runtime.stopping = False
+    runtime.running = set()
+    runtime.pool = None
+    runtime.redis = None
+    runtime.settings = SimpleNamespace(jev_config=lambda: None)
+    runtime._pick_slots_state = {}
+    runtime._jev_breaker = chooser.CircuitBreaker()
+    runtime.demo_trader = SimpleNamespace(tick_jev=AsyncMock())
+
+    async def fake_job(name, fn, *, with_connection=False):
+        await fn(FakeDB())
+
+    async def _noop(val):
+        return val
+
+    async def fake_eval(db, syms, now):
+        evaluated_syms.append(sorted(syms))
+        return {}
+
+    runtime._job = fake_job
+    monkeypatch.setattr(
+        rt,
+        "run_slots_db_tick",
+        lambda db, now, state=None: _noop(
+            {
+                "slots": [],
+                "updated_at": now,
+                "sample_n": 0,
+                "short_sample_n": 0,
+                "membership_changed": False,
+            }
+        ),
+    )
+    monkeypatch.setattr(rt, "evaluate_live_exit_signals", fake_eval)
+    monkeypatch.setattr(rt, "record_live_exit_observations", lambda db, s: _noop(0))
+    monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
+
+    await runtime.pick_slots_tick()
+    assert evaluated_syms == [["OPENL-USDT-SWAP", "SHADL-USDT-SWAP"]]
 
 
 def test_exchange_bot_jev_route_persists_order_source_and_demo_only():
@@ -815,6 +933,7 @@ def test_jev_v3_migration_verbatim_in_init_db():
     assert migration in init_db
     assert "order_source" in migration
     assert "'rule_top2'" in migration
+    assert "idx_trade_bot_trades_jev_cooldown" in migration
     assert "v3_outcomes" in migration
     assert "DROP COLUMN IF EXISTS order_source" in rollback
 
