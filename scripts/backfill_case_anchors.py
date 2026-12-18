@@ -33,6 +33,7 @@ from backend.library.case_anchors import (
     LATEST_PUBLISHED_HOUR_SQL,
     MATURITY_DELAY,
     SYMBOL_HOURLY_RANGE_SQL,
+    _parse_json,
     compute_vol_p0,
     detect_cycle_anchors,
     label_long_hourly_x2,
@@ -337,7 +338,7 @@ async def backfill_case_anchors(
                     symbol=str(anchor["symbol"]),
                     cycle_id=int(anchor["cycle_id"]),
                     query_hour=q_hour,
-                    query_features=anchor["features"] or {},
+                    query_features=_parse_json(anchor["features"], {}) or {},
                     pool_anchors=matured_pool,
                     query_time=q_hour,
                 )

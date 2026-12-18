@@ -493,16 +493,17 @@ beforeEach(() => {
         v3: {
           schema_version: 'jev-v3',
           min_n: 30,
+          min_days: 10,
           long: {
-            jev: { n: 5, wins: 3, win_rate: 0.6, mean_net: 0.032, mean_alt_net: 0.005, mean_excess: 0.027, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
-            rule_top2: { n: 8, wins: 5, win_rate: 0.625, mean_net: 0.028, mean_alt_net: 0.006, mean_excess: 0.022, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
-            random2: { n: 8, wins: 4, win_rate: 0.5, mean_net: 0.004, mean_alt_net: 0.006, mean_excess: -0.002, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            jev: { n: 5, raw_n: 42, days: 4, wins: 3, win_rate: 0.6, mean_net: 0.032, mean_alt_net: 0.005, mean_excess: 0.027, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            rule_top2: { n: 8, raw_n: 64, days: 5, wins: 5, win_rate: 0.625, mean_net: 0.028, mean_alt_net: 0.006, mean_excess: 0.022, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            random2: { n: 8, raw_n: 55, days: 5, wins: 4, win_rate: 0.5, mean_net: 0.004, mean_alt_net: 0.006, mean_excess: -0.002, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
           },
           short: {
-            jev: { n: 3, wins: 2, win_rate: 2 / 3, mean_net: 0.025, mean_alt_net: -0.005, mean_excess: 0.03, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
-            rule_top2: { n: 4, wins: 3, win_rate: 0.75, mean_net: 0.041, mean_alt_net: -0.004, mean_excess: 0.045, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
-            random2: { n: 4, wins: 2, win_rate: 0.5, mean_net: 0.002, mean_alt_net: -0.004, mean_excess: 0.006, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
-            t4_both: { n: 2, wins: 2, win_rate: 1.0, mean_net: 0.065, mean_alt_net: -0.003, mean_excess: 0.068, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            jev: { n: 3, raw_n: 19, days: 2, wins: 2, win_rate: 2 / 3, mean_net: 0.025, mean_alt_net: -0.005, mean_excess: 0.03, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            rule_top2: { n: 4, raw_n: 28, days: 3, wins: 3, win_rate: 0.75, mean_net: 0.041, mean_alt_net: -0.004, mean_excess: 0.045, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            random2: { n: 4, raw_n: 24, days: 3, wins: 2, win_rate: 0.5, mean_net: 0.002, mean_alt_net: -0.004, mean_excess: 0.006, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
+            t4_both: { n: 2, raw_n: 14, days: 2, wins: 2, win_rate: 1.0, mean_net: 0.065, mean_alt_net: -0.003, mean_excess: 0.068, censored: 0, skipped: 0, sample_insufficient: true, badge: '样本不足' },
           },
         },
       },
@@ -776,12 +777,17 @@ it('renders unified 8-cell live slot board with long/short styling and source ch
   expect(within(longCard).getByText('Jev')).toBeTruthy();
   expect(within(longCard).getByText('规则前 2')).toBeTruthy();
   expect(within(longCard).getByText('随机 2')).toBeTruthy();
+  expect(within(longCard).getByText('n=5 · 4 天')).toBeTruthy();
+  expect(within(longCard).getByText('去重前 42')).toBeTruthy();
+  expect(within(longCard).getByText('去重前 64')).toBeTruthy();
   expect(within(longCard).getAllByText('样本不足')).toHaveLength(3);
   const shortCard = within(jevCard).getByRole('article', { name: 'Jev v3 空头计分板' });
   expect(within(shortCard).getByText('Jev')).toBeTruthy();
   expect(within(shortCard).getByText('规则前 2')).toBeTruthy();
   expect(within(shortCard).getByText('随机 2')).toBeTruthy();
   expect(within(shortCard).getByText('T4 双确认')).toBeTruthy();
+  expect(within(shortCard).getByText('n=2 · 2 天')).toBeTruthy();
+  expect(within(shortCard).getByText('去重前 14')).toBeTruthy();
   expect(within(shortCard).getAllByText('样本不足')).toHaveLength(4);
 });
 

@@ -25,7 +25,7 @@ import math
 import random
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from time import monotonic
 from typing import Any, Literal, Protocol
 
@@ -86,7 +86,10 @@ CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_SECONDS = 300.0
 CADENCE_INTERVAL = timedelta(minutes=15)
 PROMOTION_MIN_N = 30
+PROMOTION_MIN_DAYS = 10
 PROMOTION_HIT_RATE = 0.38
+V3_DEDUP_COOLDOWN = timedelta(hours=24)  # matches executor.JEV_COOLDOWN_HOURS
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MAX_DECISION_FILL_PER_TICK = 2
 FILL_TIMEOUT_SQL = "SET LOCAL statement_timeout = '8s'"
 
@@ -164,11 +167,12 @@ WHERE id = $1
 """
 
 V3_SCOREBOARD_ROWS_SQL = """
-SELECT schema_version, v3_outcomes
+SELECT id, decided_at, entry_bar_time, schema_version, v3_outcomes
 FROM jev_decisions
 WHERE filled_at IS NOT NULL
   AND schema_version = 'jev-v3'
   AND v3_outcomes IS NOT NULL
+ORDER BY decided_at ASC, id ASC
 """
 
 UPDATE_DECISION_OUTCOMES_SQL = """
@@ -312,6 +316,8 @@ class ChosenPick(BaseModel):
 
 class V3ArmStats(BaseModel):
     n: int = 0
+    raw_n: int = 0
+    days: int = 0
     wins: int = 0
     win_rate: float | None = None
     mean_net: float | None = None
@@ -333,6 +339,7 @@ class V3DirectionScoreboard(BaseModel):
 class V3Scoreboard(BaseModel):
     schema_version: str = SCHEMA_VERSION
     min_n: int = PROMOTION_MIN_N
+    min_days: int = PROMOTION_MIN_DAYS
     long: V3DirectionScoreboard = Field(default_factory=V3DirectionScoreboard)
     short: V3DirectionScoreboard = Field(
         default_factory=lambda: V3DirectionScoreboard(t4_both=V3ArmStats())
@@ -1215,6 +1222,25 @@ def score_pick_group(
     }
 
 
+def _parse_dt(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            return value
+        return value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str) and value:
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return None
+
+
+def _iso_or_none(value: Any) -> str | None:
+    dt = _parse_dt(value)
+    return dt.isoformat() if dt is not None else None
+
+
 def score_v3_pick_group(
     picks: list[dict],
     entry_bar_time: datetime,
@@ -1229,6 +1255,7 @@ def score_v3_pick_group(
     """Score jev-v3 picks: long -> X2, short -> E1a (reusing slots & cycle_watch)."""
     exit_map = exit_events_by_symbol or {}
     meta_map = slots_meta or {}
+    entry_bar_iso = entry_bar_time.isoformat()
     items: list[dict[str, Any]] = []
     for p in picks:
         sym = p["symbol"]
@@ -1252,7 +1279,9 @@ def score_v3_pick_group(
                     "source": src,
                     "rule_tier": rule_tier,
                     "ref_high": ref_high,
+                    "entry_bar_time": entry_bar_iso,
                     "entry_price": None,
+                    "exit_at": None,
                     "exit_reason": "censored",
                     "exit_signal": None,
                     "gross": None,
@@ -1276,6 +1305,7 @@ def score_v3_pick_group(
                 if net_val is not None and alt_val is not None
                 else None
             )
+            is_censored = bool(e1a.get("censored") or e1a.get("reason") == "censored")
             items.append(
                 {
                     "symbol": sym,
@@ -1283,7 +1313,9 @@ def score_v3_pick_group(
                     "source": src,
                     "rule_tier": rule_tier,
                     "ref_high": ref_high,
+                    "entry_bar_time": entry_bar_iso,
                     "entry_price": ep,
+                    "exit_at": _iso_or_none(e1a.get("exit_at")),
                     "exit_reason": e1a.get("reason"),
                     "exit_signal": None,
                     "gross": finite(e1a.get("gross")),
@@ -1291,7 +1323,7 @@ def score_v3_pick_group(
                     "net": net_val,
                     "alt_net": alt_val,
                     "excess": excess_val,
-                    "censored": bool(e1a.get("censored")),
+                    "censored": is_censored,
                 }
             )
         else:
@@ -1303,6 +1335,7 @@ def score_v3_pick_group(
                 if net_val is not None and alt_val is not None
                 else None
             )
+            is_censored = bool(x2.get("censored") or x2.get("reason") == "censored")
             items.append(
                 {
                     "symbol": sym,
@@ -1310,7 +1343,9 @@ def score_v3_pick_group(
                     "source": src,
                     "rule_tier": rule_tier,
                     "ref_high": None,
+                    "entry_bar_time": entry_bar_iso,
                     "entry_price": ep,
+                    "exit_at": _iso_or_none(x2.get("exit_at")),
                     "exit_reason": x2.get("reason"),
                     "exit_signal": x2.get("exit_signal"),
                     "gross": finite(x2.get("gross")),
@@ -1318,7 +1353,7 @@ def score_v3_pick_group(
                     "net": net_val,
                     "alt_net": alt_val,
                     "excess": excess_val,
-                    "censored": bool(x2.get("censored")),
+                    "censored": is_censored,
                 }
             )
     return items
@@ -1535,15 +1570,33 @@ async def fill_jev_decision_outcomes(
     return updated
 
 
-def _summarize_v3_arm(items: list[dict[str, Any]]) -> V3ArmStats:
+def _item_is_censored(item: dict[str, Any]) -> bool:
+    return bool(item.get("censored") or item.get("exit_reason") == "censored")
+
+
+def _item_is_skipped(item: dict[str, Any]) -> bool:
+    if _item_is_censored(item):
+        return False
+    return (
+        item.get("exit_reason") == "skipped_entry_ge_high"
+        or finite(item.get("net")) is None
+    )
+
+
+def _summarize_v3_arm(
+    items: list[tuple[dict[str, Any], datetime | None]],
+    *,
+    raw_n: int = 0,
+) -> V3ArmStats:
     nets: list[float] = []
     alts: list[float] = []
     excesses: list[float] = []
+    entry_days: set[date] = set()
     wins = 0
     censored = 0
     skipped = 0
-    for item in items:
-        if item.get("censored"):
+    for item, entry_t in items:
+        if _item_is_censored(item):
             censored += 1
             continue
         net_val = finite(item.get("net"))
@@ -1551,6 +1604,8 @@ def _summarize_v3_arm(items: list[dict[str, Any]]) -> V3ArmStats:
             skipped += 1
             continue
         nets.append(net_val)
+        if entry_t is not None:
+            entry_days.add(entry_t.astimezone(timezone.utc).date())
         if net_val > 0:
             wins += 1
         alt_val = finite(item.get("alt_net"))
@@ -1560,9 +1615,12 @@ def _summarize_v3_arm(items: list[dict[str, Any]]) -> V3ArmStats:
         if exc_val is not None:
             excesses.append(exc_val)
     n = len(nets)
-    insufficient = n < PROMOTION_MIN_N
+    days = len(entry_days)
+    insufficient = n < PROMOTION_MIN_N or days < PROMOTION_MIN_DAYS
     return V3ArmStats(
         n=n,
+        raw_n=raw_n,
+        days=days,
         wins=wins,
         win_rate=wins / n if n > 0 else None,
         mean_net=sum(nets) / n if n > 0 else None,
@@ -1576,8 +1634,40 @@ def _summarize_v3_arm(items: list[dict[str, Any]]) -> V3ArmStats:
 
 
 def summarize_v3_scoreboard_rows(rows) -> V3Scoreboard:
-    """Summarize jev-v3 outcomes split strictly by direction and arm (no v2 rows)."""
-    buckets: dict[tuple[str, str], list[dict[str, Any]]] = {
+    """Summarize jev-v3 outcomes as deduped virtual trades by direction and arm.
+
+    Walks filled jev-v3 rows in (decided_at, id) order per arm independently.
+    A (symbol, direction) pick counts as a new virtual trade only after any prior
+    virtual trade on that same (symbol, direction) has closed (exit_at, fallback
+    entry_bar_time + 48h) AND at least 24h have elapsed since the prior entry.
+    Censored first picks still block repeats for 48h. t4_both is derived strictly
+    from deduped rule_top2 short items with source == 'both'.
+    """
+    indexed: list[tuple[int, dict[str, Any]]] = []
+    for idx, row in enumerate(rows):
+        row_map = dict(row)
+        schema_ver = row_map.get("schema_version")
+        if schema_ver is not None and schema_ver != SCHEMA_VERSION:
+            continue
+        indexed.append((idx, row_map))
+
+    def _sort_key(
+        pair: tuple[int, dict[str, Any]],
+    ) -> tuple[int, datetime, int, int]:
+        idx, row_map = pair
+        ts = _parse_dt(row_map.get("decided_at")) or _parse_dt(
+            row_map.get("entry_bar_time")
+        )
+        raw_id = row_map.get("id")
+        is_int_id = isinstance(raw_id, int) and not isinstance(raw_id, bool)
+        row_id = int(raw_id) if is_int_id else idx
+        if ts is None:
+            return (1, _EPOCH_UTC, row_id, idx)
+        return (0, ts, row_id, idx)
+
+    indexed.sort(key=_sort_key)
+
+    buckets: dict[tuple[str, str], list[tuple[dict[str, Any], datetime | None]]] = {
         ("long", "jev"): [],
         ("long", "rule_top2"): [],
         ("long", "random2"): [],
@@ -1586,11 +1676,14 @@ def summarize_v3_scoreboard_rows(rows) -> V3Scoreboard:
         ("short", "random2"): [],
         ("short", "t4_both"): [],
     }
-    for row in rows:
-        row_map = dict(row)
-        schema_ver = row_map.get("schema_version")
-        if schema_ver is not None and schema_ver != SCHEMA_VERSION:
-            continue
+    raw_counts: dict[tuple[str, str], int] = {k: 0 for k in buckets}
+    blocked_until: dict[str, dict[tuple[str, str], datetime]] = {
+        "jev": {},
+        "rule_top2": {},
+        "random2": {},
+    }
+
+    for _idx, row_map in indexed:
         raw = row_map.get("v3_outcomes")
         if isinstance(raw, str):
             try:
@@ -1599,36 +1692,68 @@ def summarize_v3_scoreboard_rows(rows) -> V3Scoreboard:
                 continue
         if not isinstance(raw, dict):
             continue
+        row_entry_t = _parse_dt(row_map.get("entry_bar_time")) or _parse_dt(
+            row_map.get("decided_at")
+        )
         for arm in ("jev", "rule_top2", "random2"):
             arm_items = raw.get(arm)
             if not isinstance(arm_items, list):
                 continue
+            arm_blocks = blocked_until[arm]
             for item in arm_items:
                 if not isinstance(item, dict):
                     continue
                 direction = "short" if item.get("direction") == "short" else "long"
-                buckets[(direction, arm)].append(item)
-                if (
+                sym = str(item.get("symbol") or "")
+                is_t4_both = (
                     arm == "rule_top2"
                     and direction == "short"
                     and normalize_slot_source(item.get("source")) == "both"
-                ):
-                    buckets[("short", "t4_both")].append(item)
+                )
+                is_skipped = _item_is_skipped(item)
+                if not is_skipped:
+                    raw_counts[(direction, arm)] += 1
+                    if is_t4_both:
+                        raw_counts[("short", "t4_both")] += 1
+
+                entry_t = _parse_dt(item.get("entry_bar_time")) or row_entry_t
+                key = (sym, direction)
+                if sym and entry_t is not None:
+                    unlock_at = arm_blocks.get(key)
+                    if unlock_at is not None and entry_t < unlock_at:
+                        continue
+
+                buckets[(direction, arm)].append((item, entry_t))
+                if is_t4_both:
+                    buckets[("short", "t4_both")].append((item, entry_t))
+
+                if sym and entry_t is not None and not is_skipped:
+                    if _item_is_censored(item):
+                        close_t = entry_t + H48
+                    else:
+                        exit_t = _parse_dt(item.get("exit_at"))
+                        close_t = exit_t if exit_t is not None else entry_t + H48
+                    arm_blocks[key] = max(close_t, entry_t + V3_DEDUP_COOLDOWN)
+
+    def _arm(direction: str, arm: str) -> V3ArmStats:
+        key = (direction, arm)
+        return _summarize_v3_arm(buckets[key], raw_n=raw_counts[key])
 
     return V3Scoreboard(
         schema_version=SCHEMA_VERSION,
         min_n=PROMOTION_MIN_N,
+        min_days=PROMOTION_MIN_DAYS,
         long=V3DirectionScoreboard(
-            jev=_summarize_v3_arm(buckets[("long", "jev")]),
-            rule_top2=_summarize_v3_arm(buckets[("long", "rule_top2")]),
-            random2=_summarize_v3_arm(buckets[("long", "random2")]),
+            jev=_arm("long", "jev"),
+            rule_top2=_arm("long", "rule_top2"),
+            random2=_arm("long", "random2"),
             t4_both=None,
         ),
         short=V3DirectionScoreboard(
-            jev=_summarize_v3_arm(buckets[("short", "jev")]),
-            rule_top2=_summarize_v3_arm(buckets[("short", "rule_top2")]),
-            random2=_summarize_v3_arm(buckets[("short", "random2")]),
-            t4_both=_summarize_v3_arm(buckets[("short", "t4_both")]),
+            jev=_arm("short", "jev"),
+            rule_top2=_arm("short", "rule_top2"),
+            random2=_arm("short", "random2"),
+            t4_both=_arm("short", "t4_both"),
         ),
     )
 
