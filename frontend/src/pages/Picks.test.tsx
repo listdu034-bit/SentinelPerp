@@ -417,3 +417,29 @@ it('keeps Jev v3 scoreboard, 纸面做空观察, and 案例相似（影子） ca
   expect(within(caseCard).getAllByText('实盘前瞻 (1m_live)')).toHaveLength(2);
   expect(within(caseCard).getAllByText('历史回填 (hourly_backfill)')).toHaveLength(2);
 });
+
+it('shows muted 账户无此合约 badge for not_listed candidates on desktop and phone', async () => {
+  const base = makePoolFixture();
+  const slotsWithUnlisted = base.slots.map((item, idx) =>
+    idx === 0
+      ? { ...item, symbol: 'MON-USDT-SWAP', jev_chosen: false, jev_visible: false, not_listed: 'demo' as const }
+      : item,
+  );
+  mock.onGet('/api/picks/slots').reply(200, { ...base, slots: slotsWithUnlisted });
+
+  isPhone = false;
+  renderPicks();
+  const pool = screen.getByRole('region', { name: '候选池' });
+  const table = await within(pool).findByRole('table', { name: '候选池列表' });
+  const rows = within(table).getAllByRole('row').slice(1);
+  expect(rows[0].className).toContain('is-beyond-jev');
+  expect(within(rows[0]).getByText('账户无此合约')).toBeTruthy();
+  expect(within(rows[0]).queryByText('Jev 未看')).toBeNull();
+  expect(rows[0].getAttribute('title')).toContain('模拟盘账户无此合约');
+
+  cleanup();
+  isPhone = true;
+  renderPicks();
+  const phonePool = screen.getByRole('region', { name: '候选池' });
+  expect(await within(phonePool).findByText('账户无此合约')).toBeTruthy();
+});
