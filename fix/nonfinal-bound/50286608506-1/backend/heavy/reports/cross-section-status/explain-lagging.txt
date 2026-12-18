@@ -1,0 +1,215 @@
+GroupAggregate  (cost=2739.72..5732.77 rows=200 width=343) (actual time=5.555..5.872 rows=12 loops=1)
+  Group Key: raw_partials.symbol
+  Buffers: shared hit=3607
+  CTE watermark
+    ->  Aggregate  (cost=6.09..6.12 rows=1 width=8) (actual time=0.123..0.124 rows=1 loops=1)
+          Buffers: shared hit=16
+          InitPlan 1 (returns $0)
+            ->  Hash Join  (cost=2.51..3.72 rows=1 width=64) (actual time=0.029..0.031 rows=1 loops=1)
+                  Hash Cond: (n.oid = c.relnamespace)
+                  Buffers: shared hit=4
+                  ->  Seq Scan on pg_namespace n  (cost=0.00..1.16 rows=16 width=68) (actual time=0.005..0.006 rows=17 loops=1)
+                        Buffers: shared hit=1
+                  ->  Hash  (cost=2.50..2.50 rows=1 width=4) (actual time=0.013..0.013 rows=1 loops=1)
+                        Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                        Buffers: shared hit=3
+                        ->  Index Scan using pg_class_oid_index on pg_class c  (cost=0.28..2.50 rows=1 width=4) (actual time=0.009..0.009 rows=1 loops=1)
+                              Index Cond: (oid = '68400'::oid)
+                              Buffers: shared hit=3
+          ->  Index Scan using continuous_agg_user_view_schema_user_view_name_key on continuous_agg  (cost=0.14..2.36 rows=1 width=4) (actual time=0.038..0.038 rows=1 loops=1)
+                Index Cond: ((user_view_schema = $0) AND (user_view_name = 'market_features_status_1h'::name))
+                Buffers: shared hit=6
+  ->  Sort  (cost=2733.60..2735.09 rows=596 width=85) (actual time=5.491..5.530 rows=839 loops=1)
+        Sort Key: raw_partials.symbol
+        Sort Method: quicksort  Memory: 111kB
+        Buffers: shared hit=3602
+        ->  Append  (cost=2682.03..2706.12 rows=596 width=85) (actual time=4.827..5.211 rows=839 loops=1)
+              Buffers: shared hit=3602
+              ->  Subquery Scan on raw_partials  (cost=2682.03..2693.83 rows=590 width=85) (actual time=4.827..4.852 rows=71 loops=1)
+                    Buffers: shared hit=3586
+                    ->  HashAggregate  (cost=2682.03..2687.93 rows=590 width=85) (actual time=4.826..4.846 rows=71 loops=1)
+                          Group Key: market_features_1m.symbol, (15)
+                          Batches: 1  Memory Usage: 73kB
+                          Buffers: shared hit=3586
+                          ->  Result  (cost=3.10..2401.78 rows=5900 width=87) (actual time=0.026..3.720 rows=5442 loops=1)
+                                Buffers: shared hit=3586
+                                ->  Append  (cost=3.10..2136.28 rows=5900 width=85) (actual time=0.024..2.972 rows=5442 loops=1)
+                                      Buffers: shared hit=3586
+                                      ->  Result  (cost=3.10..134.36 rows=167 width=85) (actual time=0.024..0.103 rows=168 loops=1)
+                                            Buffers: shared hit=16
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m  (cost=3.10..132.69 rows=167 width=81) (actual time=0.023..0.088 rows=168 loops=1)
+                                                  Chunks excluded during startup: 0
+                                                  Buffers: shared hit=16
+                                                  ->  Bitmap Heap Scan on _hyper_27_19_chunk  (cost=3.10..132.69 rows=167 width=81) (actual time=0.022..0.077 rows=168 loops=1)
+                                                        Recheck Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:14:00'::interval)) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '-00:01:00'::interval)))
+                                                        Heap Blocks: exact=14
+                                                        Buffers: shared hit=16
+                                                        ->  Bitmap Index Scan on _hyper_27_19_chunk_market_features_1m_time_idx  (cost=0.00..3.06 rows=167 width=0) (actual time=0.015..0.015 rows=168 loops=1)
+                                                              Index Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:14:00'::interval)) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '-00:01:00'::interval)))
+                                                              Buffers: shared hit=2
+                                      ->  Result  (cost=7.74..250.10 rows=512 width=85) (actual time=0.020..0.208 rows=511 loops=1)
+                                            Buffers: shared hit=27
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m market_features_1m_1  (cost=7.74..244.98 rows=512 width=81) (actual time=0.020..0.166 rows=511 loops=1)
+                                                  Chunks excluded during startup: 0
+                                                  Buffers: shared hit=27
+                                                  ->  Bitmap Heap Scan on _hyper_27_19_chunk _hyper_27_19_chunk_1  (cost=7.74..244.98 rows=512 width=81) (actual time=0.019..0.134 rows=511 loops=1)
+                                                        Recheck Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:59:00'::interval)) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:14:00'::interval)))
+                                                        Heap Blocks: exact=24
+                                                        Buffers: shared hit=27
+                                                        ->  Bitmap Index Scan on _hyper_27_19_chunk_market_features_1m_time_idx  (cost=0.00..7.61 rows=512 width=0) (actual time=0.015..0.015 rows=511 loops=1)
+                                                              Index Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:59:00'::interval)) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:14:00'::interval)))
+                                                              Buffers: shared hit=3
+                                      ->  Result  (cost=0.29..358.25 rows=3394 width=85) (actual time=0.009..1.551 rows=3395 loops=1)
+                                            Buffers: shared hit=3403
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m market_features_1m_2  (cost=0.29..324.31 rows=3394 width=81) (actual time=0.009..1.278 rows=3395 loops=1)
+                                                  Chunks excluded during startup: 0
+                                                  Buffers: shared hit=3403
+                                                  ->  Index Scan using _hyper_27_19_chunk_market_features_1m_time_idx on _hyper_27_19_chunk _hyper_27_19_chunk_2  (cost=0.29..324.31 rows=3394 width=81) (actual time=0.008..1.072 rows=3395 loops=1)
+                                                        Index Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:59:00'::interval)))
+                                                        Buffers: shared hit=3403
+                                      ->  Result  (cost=9.18..393.34 rows=653 width=85) (actual time=0.029..0.281 rows=656 loops=1)
+                                            Buffers: shared hit=33
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m market_features_1m_3  (cost=9.18..386.81 rows=653 width=81) (actual time=0.029..0.227 rows=656 loops=1)
+                                                  Chunks excluded during startup: 1
+                                                  Buffers: shared hit=33
+                                                  ->  Bitmap Heap Scan on _hyper_27_18_chunk  (cost=9.18..384.29 rows=652 width=81) (actual time=0.029..0.182 rows=656 loops=1)
+                                                        Recheck Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)) AND ("time" < LEAST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval))))
+                                                        Heap Blocks: exact=30
+                                                        Buffers: shared hit=33
+                                                        ->  Bitmap Index Scan on _hyper_27_18_chunk_market_features_1m_time_idx  (cost=0.00..9.02 rows=652 width=0) (actual time=0.023..0.023 rows=656 loops=1)
+                                                              Index Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)) AND ("time" < LEAST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval))))
+                                                              Buffers: shared hit=3
+                                      ->  Result  (cost=0.33..291.53 rows=278 width=85) (actual time=0.158..0.171 rows=21 loops=1)
+                                            Buffers: shared hit=39
+                                            InitPlan 15 (returns $14)
+                                              ->  CTE Scan on watermark  (cost=0.00..0.02 rows=1 width=8) (actual time=0.124..0.124 rows=1 loops=1)
+                                                    Buffers: shared hit=16
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m market_features_1m_4  (cost=0.31..288.73 rows=278 width=81) (actual time=0.029..0.039 rows=21 loops=1)
+                                                  Chunks excluded during startup: 0
+                                                  Chunks excluded during runtime: 3
+                                                  Buffers: shared hit=23
+                                                  ->  Index Scan using _hyper_27_16_chunk_market_features_1m_time_idx on _hyper_27_16_chunk  (cost=0.31..70.52 rows=68 width=81) (never executed)
+                                                        Index Cond: (("time" >= LEAST(GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $14)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval))) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)))
+                                                  ->  Index Scan using _hyper_27_17_chunk_market_features_1m_time_idx on _hyper_27_17_chunk  (cost=0.31..83.88 rows=81 width=80) (never executed)
+                                                        Index Cond: (("time" >= LEAST(GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $14)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval))) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)))
+                                                  ->  Index Scan using _hyper_27_18_chunk_market_features_1m_time_idx on _hyper_27_18_chunk _hyper_27_18_chunk_1  (cost=0.31..83.90 rows=81 width=81) (never executed)
+                                                        Index Cond: (("time" >= LEAST(GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $14)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval))) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)))
+                                                  ->  Index Scan using _hyper_27_19_chunk_market_features_1m_time_idx on _hyper_27_19_chunk _hyper_27_19_chunk_3  (cost=0.31..50.42 rows=48 width=81) (actual time=0.007..0.015 rows=21 loops=1)
+                                                        Index Cond: (("time" >= LEAST(GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $14)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval))) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)))
+                                                        Buffers: shared hit=23
+                                      ->  Result  (cost=9.18..365.85 rows=655 width=85) (actual time=0.026..0.275 rows=657 loops=1)
+                                            Buffers: shared hit=30
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m market_features_1m_5  (cost=9.18..359.30 rows=655 width=81) (actual time=0.025..0.220 rows=657 loops=1)
+                                                  Chunks excluded during startup: 3
+                                                  Buffers: shared hit=30
+                                                  ->  Bitmap Heap Scan on _hyper_27_16_chunk _hyper_27_16_chunk_1  (cost=9.18..351.74 rows=652 width=81) (actual time=0.025..0.178 rows=657 loops=1)
+                                                        Recheck Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval)) AND ("time" < LEAST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval))))
+                                                        Heap Blocks: exact=27
+                                                        Buffers: shared hit=30
+                                                        ->  Bitmap Index Scan on _hyper_27_16_chunk_market_features_1m_time_idx  (cost=0.00..9.02 rows=652 width=0) (actual time=0.020..0.020 rows=657 loops=1)
+                                                              Index Cond: (("time" >= ('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval)) AND ("time" < LEAST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval))))
+                                                              Buffers: shared hit=3
+                                      ->  Result  (cost=0.33..240.62 rows=230 width=85) (actual time=0.025..0.038 rows=23 loops=1)
+                                            Buffers: shared hit=25
+                                            InitPlan 16 (returns $15)
+                                              ->  CTE Scan on watermark watermark_1  (cost=0.00..0.02 rows=1 width=8) (actual time=0.000..0.000 rows=1 loops=1)
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m market_features_1m_6  (cost=0.31..238.30 rows=230 width=81) (actual time=0.020..0.032 rows=23 loops=1)
+                                                  Chunks excluded during startup: 0
+                                                  Chunks excluded during runtime: 2
+                                                  Buffers: shared hit=25
+                                                  ->  Index Scan using _hyper_27_16_chunk_market_features_1m_time_idx on _hyper_27_16_chunk _hyper_27_16_chunk_2  (cost=0.31..70.52 rows=68 width=81) (never executed)
+                                                        Index Cond: (("time" >= LEAST(GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $15)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval))) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)))
+                                                  ->  Index Scan using _hyper_27_17_chunk_market_features_1m_time_idx on _hyper_27_17_chunk _hyper_27_17_chunk_1  (cost=0.31..83.88 rows=81 width=80) (never executed)
+                                                        Index Cond: (("time" >= LEAST(GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $15)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval))) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)))
+                                                  ->  Index Scan using _hyper_27_18_chunk_market_features_1m_time_idx on _hyper_27_18_chunk _hyper_27_18_chunk_2  (cost=0.31..83.90 rows=81 width=81) (actual time=0.007..0.016 rows=23 loops=1)
+                                                        Index Cond: (("time" >= LEAST(GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $15)), ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval))) AND ("time" < ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)))
+                                                        Buffers: shared hit=25
+                                      ->  Result  (cost=0.29..13.74 rows=11 width=85) (actual time=0.006..0.012 rows=11 loops=1)
+                                            Buffers: shared hit=13
+                                            ->  Custom Scan (ChunkAppend) on market_features_1m market_features_1m_7  (cost=0.29..13.63 rows=11 width=81) (actual time=0.006..0.011 rows=11 loops=1)
+                                                  Chunks excluded during startup: 0
+                                                  Buffers: shared hit=13
+                                                  ->  Index Scan using _hyper_27_16_chunk_market_features_1m_time_idx on _hyper_27_16_chunk _hyper_27_16_chunk_3  (cost=0.29..13.63 rows=11 width=81) (actual time=0.006..0.009 rows=11 loops=1)
+                                                        Index Cond: (("time" >= '2026-11-06 12:01:00+00'::timestamp with time zone) AND ("time" < ('2026-11-06 12:01:00+00'::timestamp with time zone + '00:01:00'::interval)))
+                                                        Buffers: shared hit=13
+              ->  Subquery Scan on "*SELECT* 2"  (cost=1.33..4.66 rows=3 width=109) (actual time=0.024..0.095 rows=204 loops=1)
+                    Buffers: shared hit=6
+                    ->  Result  (cost=1.33..4.63 rows=3 width=109) (actual time=0.023..0.079 rows=204 loops=1)
+                          Buffers: shared hit=6
+                          InitPlan 17 (returns $16)
+                            ->  CTE Scan on watermark watermark_2  (cost=0.00..0.02 rows=1 width=8) (actual time=0.000..0.000 rows=1 loops=1)
+                          ->  Custom Scan (ChunkAppend) on _materialized_hypertable_28  (cost=1.31..4.58 rows=3 width=97) (actual time=0.021..0.060 rows=204 loops=1)
+                                Chunks excluded during startup: 0
+                                Chunks excluded during runtime: 0
+                                Buffers: shared hit=6
+                                ->  Bitmap Heap Scan on _hyper_28_20_chunk  (cost=1.31..4.58 rows=3 width=97) (actual time=0.014..0.040 rows=204 loops=1)
+                                      Recheck Cond: ((bucket >= time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval))) AND (bucket < GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $16))))
+                                      Heap Blocks: exact=5
+                                      Buffers: shared hit=6
+                                      ->  Bitmap Index Scan on _hyper_28_20_chunk__materialized_hypertable_28_bucket_idx  (cost=0.00..1.30 rows=3 width=0) (actual time=0.010..0.010 rows=204 loops=1)
+                                            Index Cond: ((bucket >= time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval))) AND (bucket < GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $16))))
+                                            Buffers: shared hit=1
+              ->  Subquery Scan on "*SELECT* 3"  (cost=1.33..4.66 rows=3 width=109) (actual time=0.022..0.210 rows=564 loops=1)
+                    Buffers: shared hit=10
+                    ->  Result  (cost=1.33..4.63 rows=3 width=109) (actual time=0.022..0.166 rows=564 loops=1)
+                          Buffers: shared hit=10
+                          InitPlan 18 (returns $17)
+                            ->  CTE Scan on watermark watermark_3  (cost=0.00..0.02 rows=1 width=8) (actual time=0.000..0.000 rows=1 loops=1)
+                          ->  Custom Scan (ChunkAppend) on _materialized_hypertable_28 _materialized_hypertable_28_1  (cost=1.31..4.58 rows=3 width=97) (actual time=0.020..0.120 rows=564 loops=1)
+                                Chunks excluded during startup: 0
+                                Chunks excluded during runtime: 0
+                                Buffers: shared hit=10
+                                ->  Bitmap Heap Scan on _hyper_28_20_chunk _hyper_28_20_chunk_1  (cost=1.31..4.58 rows=3 width=97) (actual time=0.015..0.080 rows=564 loops=1)
+                                      Recheck Cond: ((bucket >= time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval))) AND (bucket < GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $17))))
+                                      Heap Blocks: exact=9
+                                      Buffers: shared hit=10
+                                      ->  Bitmap Index Scan on _hyper_28_20_chunk__materialized_hypertable_28_bucket_idx  (cost=0.00..1.30 rows=3 width=0) (actual time=0.013..0.013 rows=564 loops=1)
+                                            Index Cond: ((bucket >= time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval))) AND (bucket < GREATEST(time_bucket('01:00:00'::interval, (('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval) + '00:59:00'::interval)), LEAST(time_bucket('01:00:00'::interval, ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)), '2026-11-09 12:00:00+00'::timestamp with time zone, $17))))
+                                            Buffers: shared hit=1
+  SubPlan 4
+    ->  Seq Scan on collection_modes cm  (cost=0.00..18.25 rows=62 width=32) (actual time=0.001..0.001 rows=0 loops=1)
+          Filter: ((valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone) AND ((valid_to IS NULL) OR ('2026-11-09 12:01:00+00'::timestamp with time zone < valid_to)))
+  SubPlan 6
+    ->  Bitmap Heap Scan on collection_modes cm_1  (cost=5.39..18.59 rows=62 width=32) (actual time=0.002..0.002 rows=0 loops=1)
+          Recheck Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+          Filter: ((valid_to IS NULL) OR (valid_to > ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:14:00'::interval)))
+          Buffers: shared hit=1
+          ->  Bitmap Index Scan on collection_modes_pkey  (cost=0.00..5.38 rows=183 width=0) (actual time=0.001..0.001 rows=0 loops=1)
+                Index Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+                Buffers: shared hit=1
+  SubPlan 8
+    ->  Bitmap Heap Scan on collection_modes cm_2  (cost=5.39..18.59 rows=62 width=32) (actual time=0.000..0.001 rows=0 loops=1)
+          Recheck Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+          Filter: ((valid_to IS NULL) OR (valid_to > ('2026-11-09 12:01:00+00'::timestamp with time zone - '00:59:00'::interval)))
+          Buffers: shared hit=1
+          ->  Bitmap Index Scan on collection_modes_pkey  (cost=0.00..5.38 rows=183 width=0) (actual time=0.000..0.000 rows=0 loops=1)
+                Index Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+                Buffers: shared hit=1
+  SubPlan 10
+    ->  Bitmap Heap Scan on collection_modes cm_3  (cost=5.39..18.59 rows=62 width=32) (actual time=0.000..0.000 rows=0 loops=1)
+          Recheck Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+          Filter: ((valid_to IS NULL) OR (valid_to > ('2026-11-09 12:01:00+00'::timestamp with time zone - '05:59:00'::interval)))
+          Buffers: shared hit=1
+          ->  Bitmap Index Scan on collection_modes_pkey  (cost=0.00..5.38 rows=183 width=0) (actual time=0.000..0.000 rows=0 loops=1)
+                Index Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+                Buffers: shared hit=1
+  SubPlan 12
+    ->  Bitmap Heap Scan on collection_modes cm_4  (cost=5.39..18.59 rows=62 width=32) (actual time=0.000..0.000 rows=0 loops=1)
+          Recheck Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+          Filter: ((valid_to IS NULL) OR (valid_to > ('2026-11-09 12:01:00+00'::timestamp with time zone - '23:59:00'::interval)))
+          Buffers: shared hit=1
+          ->  Bitmap Index Scan on collection_modes_pkey  (cost=0.00..5.38 rows=183 width=0) (actual time=0.000..0.000 rows=0 loops=1)
+                Index Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+                Buffers: shared hit=1
+  SubPlan 14
+    ->  Bitmap Heap Scan on collection_modes cm_5  (cost=5.39..18.59 rows=62 width=32) (actual time=0.000..0.000 rows=0 loops=1)
+          Recheck Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+          Filter: ((valid_to IS NULL) OR (valid_to > ('2026-11-09 12:01:00+00'::timestamp with time zone - '71:59:00'::interval)))
+          Buffers: shared hit=1
+          ->  Bitmap Index Scan on collection_modes_pkey  (cost=0.00..5.38 rows=183 width=0) (actual time=0.000..0.000 rows=0 loops=1)
+                Index Cond: (valid_from <= '2026-11-09 12:01:00+00'::timestamp with time zone)
+                Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=367
+Planning Time: 3.991 ms
+Execution Time: 6.856 ms
