@@ -41,7 +41,7 @@ beforeEach(() => {
   mock.onGet(EXCHANGES_ENDPOINT).reply(200, exchangeList(savedKey));
   mock.onGet(`${botPath}/jev`).reply(200, {
     enabled: false,
-    order_source: 'rule_top2',
+    order_source: 'jev',
     label: '模拟盘联调（策略未验证）',
     exits_note: '多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈',
     env: 'demo',
@@ -70,7 +70,7 @@ beforeEach(() => {
     armed: false,
     allow_long: false,
     allow_short: false,
-    order_source: 'rule_top2',
+    order_source: 'jev',
     auto_leverage: 1,
     pct: 0.05,
     max_notional_usdt: 100,
@@ -146,19 +146,19 @@ it('renders demo bot card with order_source selector, banner, and X2/E1a exits n
   });
   show();
   const botCard = await screen.findByRole('region', { name: '模拟盘自动下单' });
-  const ruleRadio = await within(botCard).findByRole('radio', { name: '规则前 2（默认）' });
+  const jevRadio = await within(botCard).findByRole('radio', { name: 'Jev（默认）' });
   expect(within(botCard).getByText('模拟盘联调（策略未验证）')).toBeTruthy();
   expect(screen.queryByRole('region', { name: '实盘自动下单' })).toBeNull();
   expect(
     within(botCard).getByText('多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈'),
   ).toBeTruthy();
-  const jevRadio = within(botCard).getByRole('radio', { name: 'Jev' });
-  expect(ruleRadio.getAttribute('aria-checked')).toBe('true');
-  expect(jevRadio.getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(jevRadio);
+  const ruleRadio = within(botCard).getByRole('radio', { name: '规则前 2' });
+  expect(jevRadio.getAttribute('aria-checked')).toBe('true');
+  expect(ruleRadio.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(ruleRadio);
   await waitFor(() => {
     expect(putBodies.length).toBe(1);
-    expect(putBodies[0].order_source).toBe('jev');
+    expect(putBodies[0].order_source).toBe('rule_top2');
   });
 });
 

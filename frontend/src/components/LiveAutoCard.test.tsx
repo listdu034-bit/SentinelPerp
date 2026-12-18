@@ -15,7 +15,7 @@ function makeStatus(overrides: Partial<LiveAutoStatusResponse> = {}): LiveAutoSt
     armed: false,
     allow_long: false,
     allow_short: false,
-    order_source: 'rule_top2',
+    order_source: 'jev',
     auto_leverage: 1,
     pct: 0.05,
     max_notional_usdt: 100,
@@ -101,6 +101,11 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
   expect(longToggle.getAttribute('aria-checked')).toBe('false');
   expect(shortToggle.getAttribute('aria-checked')).toBe('false');
 
+  const srcGroup = within(card).getByRole('radiogroup', { name: '实盘下单来源' });
+  const srcRadios = within(srcGroup).getAllByRole('radio');
+  expect(srcRadios.map(el => el.textContent)).toEqual(['Jev（默认）', '规则前 2']);
+  expect(srcRadios[0].getAttribute('aria-checked')).toBe('true');
+
   fireEvent.click(longToggle);
   expect(longToggle.getAttribute('aria-checked')).toBe('true');
   expect(armBtn.disabled).toBe(false);
@@ -124,7 +129,7 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
       enabled: true,
       allow_long: true,
       allow_short: false,
-      order_source: 'rule_top2',
+      order_source: 'jev',
       auto_leverage: 1,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
@@ -264,7 +269,7 @@ it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while
       enabled: true,
       allow_long: true,
       allow_short: false,
-      order_source: 'rule_top2',
+      order_source: 'jev',
       auto_leverage: 3,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
