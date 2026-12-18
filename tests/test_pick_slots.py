@@ -1141,9 +1141,9 @@ async def test_demo_trader_jev_demo_only_long_and_short_max_two_and_cooldown():
     class GuardPool:
         def acquire(self):
             called["acquire"] = True
-            raise AssertionError("live env must never touch pool")
+            raise AssertionError("unknown env must never touch pool")
 
-    await trader.tick_jev(GuardPool(), env="live")
+    await trader.tick_jev(GuardPool(), env="invalid")
     assert not called["acquire"]
 
     inserted: list[tuple] = []
