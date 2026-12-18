@@ -1,0 +1,56 @@
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests/test_live_auto.py:3:1
+   |
+ 1 |   """Tests for OKX live auto-trading executor, locks, runtime wiring, API, and SQL."""
+ 2 |
+ 3 | / import json
+ 4 | | import os
+ 5 | | from contextlib import asynccontextmanager
+ 6 | | from dataclasses import replace
+ 7 | | from datetime import UTC, datetime, timedelta
+ 8 | | from decimal import Decimal
+ 9 | | from pathlib import Path
+10 | | from types import SimpleNamespace
+11 | | from unittest.mock import AsyncMock
+12 | | from uuid import uuid4
+13 | |
+14 | | import asyncpg
+15 | | import httpx
+16 | | import pytest
+17 | | from fastapi import FastAPI
+18 | | from fastapi.testclient import TestClient
+19 | |
+20 | | from backend.api.auth import current_user
+21 | | from backend.api.dependencies import get_db
+22 | | from backend.api.routes import exchange as exchange_route
+23 | | from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
+24 | | from backend.exchange.okx_adapter import OkxAdapter, create_okx_client
+25 | | from backend.exchange.okx_client import (
+26 | |     WRITE_ENDPOINTS,
+27 | |     OkxError,
+28 | |     OkxUnavailable,
+29 | | )
+30 | | from backend.exchange.okx_keys import OkxKeys
+31 | | from backend.exchange.registry import EXCHANGES
+32 | | from backend.features import runtime as rt
+33 | | from backend.opportunities import chooser, slots
+34 | | from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
+35 | | from backend.trading import executor, manual, sizing
+36 | | from backend.utils.key_store import KeyStore
+   | |____________________________________________^
+37 |
+38 |   pytestmark = pytest.mark.asyncio
+   |
+help: Organize imports
+   |
+16 | import pytest
+17 + from backend.utils.key_store import KeyStore
+18 | from fastapi import FastAPI
+--------------------------------------------------------------------------------
+36 | from backend.trading import executor, manual, sizing
+   - from backend.utils.key_store import KeyStore
+37 |
+   |
+
+Found 1 error.
+[*] 1 fixable with `--fix`.
