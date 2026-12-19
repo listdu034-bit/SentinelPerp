@@ -50,7 +50,7 @@ function clampLeverage(raw: number | undefined, maxLeverage: number): number {
 }
 
 function leverageTicks(maxLeverage: number): number[] {
-  const ticks = BASE_LEVERAGE_TICKS.filter(t => t <= maxLeverage);
+  const ticks: number[] = BASE_LEVERAGE_TICKS.filter(t => t <= maxLeverage);
   if (ticks[ticks.length - 1] !== maxLeverage) ticks.push(maxLeverage);
   return ticks;
 }

@@ -77,11 +77,14 @@ it('renders off state, uncapped equal-split rules, leverage slider 1..20 with ti
 
   renderCard();
   const card = screen.getByRole('region', { name: '实盘自动下单' });
+  const slider = (await within(card).findByRole('slider', {
+    name: '杠杆倍数',
+  })) as HTMLInputElement;
   expect(
     within(card).getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金'),
   ).toBeTruthy();
   expect(
-    await within(card).findByText(
+    within(card).getByText(
       '每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 5 仓 · 日亏 3% 自动停（含浮亏）· 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
     ),
   ).toBeTruthy();
@@ -92,7 +95,6 @@ it('renders off state, uncapped equal-split rules, leverage slider 1..20 with ti
   expect(within(card).getByText('实际倍数不超过该币在 OKX 的上限')).toBeTruthy();
   expect(within(card).getByText('未开启')).toBeTruthy();
 
-  const slider = within(card).getByRole('slider', { name: '杠杆倍数' }) as HTMLInputElement;
   expect(slider.min).toBe('1');
   expect(slider.max).toBe('20');
   expect(slider.step).toBe('1');
@@ -102,9 +104,9 @@ it('renders off state, uncapped equal-split rules, leverage slider 1..20 with ti
   const tickTexts = Array.from(card.querySelectorAll('.live-auto-tick')).map(el => el.textContent);
   expect(tickTexts).toEqual(['1', '3', '5', '10', '20']);
 
-  const armBtn = (await within(card).findByRole('button', {
+  const armBtn = within(card).getByRole('button', {
     name: '开启实盘自动交易',
-  })) as HTMLButtonElement;
+  }) as HTMLButtonElement;
   expect(armBtn.disabled).toBe(true);
 
   const longToggle = within(card).getByRole('switch', { name: '允许做多' });
@@ -334,10 +336,12 @@ it('shows uncapped equal-split equity example (totalEq or availUsdt fallback) an
   // totalEq=1200 -> 1200 / 5 = 240 USDT (no 100 USDT cap)
   renderCard({ totalEq: 1200, availUsdt: 800 });
   const cardEq = screen.getByRole('region', { name: '实盘自动下单' });
+  await within(cardEq).findByRole('slider', { name: '杠杆倍数' });
   expect(
-    await within(cardEq).findByText('按当前权益 1,200 USDT：每仓保证金约 240 USDT'),
+    within(cardEq).getByText('按当前权益 1,200 USDT：每仓保证金约 240 USDT'),
   ).toBeTruthy();
   cleanup();
+  client.clear();
 
   // Falls back to availUsdt when totalEq is absent, and respects backend max_positions / max_leverage / safe_leverage
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(
@@ -352,15 +356,17 @@ it('shows uncapped equal-split equity example (totalEq or availUsdt fallback) an
   );
   renderCard({ availUsdt: 500 });
   const cardAvail = screen.getByRole('region', { name: '实盘自动下单' });
+  const slider = (await within(cardAvail).findByRole('slider', {
+    name: '杠杆倍数',
+  })) as HTMLInputElement;
   expect(
-    await within(cardAvail).findByText('按当前权益 500 USDT：每仓保证金约 250 USDT'),
+    within(cardAvail).getByText('按当前权益 500 USDT：每仓保证金约 250 USDT'),
   ).toBeTruthy();
   expect(
     within(cardAvail).getByText(/每仓保证金 = 总权益 ÷ 2（余额不足按可用）/),
   ).toBeTruthy();
-  const slider = within(cardAvail).getByRole('slider', { name: '杠杆倍数' }) as HTMLInputElement;
   expect(slider.max).toBe('15');
-  expect(within(cardAvail).getByRole('alert').textContent).toBe(
+  expect((await within(cardAvail).findByRole('alert')).textContent).toBe(
     '做多超过 6x：价格到止损前可能先被强平，亏掉该仓保证金',
   );
 });
