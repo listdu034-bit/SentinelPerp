@@ -1,0 +1,13 @@
+BEGIN
+psql:/task-scripts/migrate_cycle_library.sql:28: NOTICE:  relation "library_cycles" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_library.sql:31: NOTICE:  relation "library_cycles_one_open" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_library.sql:33: NOTICE:  relation "library_cycles_detector_trigger" already exists, skipping
+psql:/task-scripts/migrate_cycle_library.sql:35: NOTICE:  relation "library_cycles_recent" already exists, skipping
+CREATE INDEX
+psql:CREATE TABLE
+/task-scripts/migrate_cycle_library.sql:42: NOTICE:  relation "library_cycle_legacy_cases" already exists, skipping
+DO
+COMMIT
