@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import type { LiveAutoPosition, PickSlotsResponse } from '../types';
 import { livePhaseLabels } from '../signal/phase';
 import { coin, multiple, starTags, type DeskData, type StarCoin } from './deskData';
@@ -20,26 +29,35 @@ import {
   TORUS_MINOR_RATIO,
   TORUS_PULSE_MS,
   TORUS_REV_MS,
+  TORUS_TILT_X_RAD,
+  TORUS_VIEW_Y_RAD,
+  TORUS_VIEW_Z_RAD,
   type LinkAnimState,
   type TorusNode,
   type TorusProjected,
 } from './starMapTorus';
+import { createTorusWebGLRenderer, type TorusWebGLRenderer } from './torusWebGL';
 
-const CAMERA = computeCameraMatrix();
+export interface TorusAnchorTelemetry {
+  active: boolean;
+  throatClient: { x: number; y: number };
+  stageRect: { left: number; top: number; width: number; height: number };
+  nodeClientBySymbol: Map<string, { x: number; y: number; isFront: boolean }>;
+}
+
 const PRECOMPUTED_FIBRES = precomputeTorusFibres(generateTorusFibres());
 const SILHOUETTE = computeTorusSilhouette();
 
-// 8 back-to-front fibre depth/rim buckets:
-// 0..2 back-facing (alpha 0.05..0.08), 3..7 front-facing lavender #b9b2ef -> near-white rim (alpha 0.18..0.30).
+// Canvas 2D fallback buckets (used when WebGL is unavailable, e.g. jsdom / software headless)
 const BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
-  { stroke: 'rgba(158, 150, 223, 0.052)', width: 0.65 }, // 0: far back
-  { stroke: 'rgba(168, 160, 230, 0.066)', width: 0.7 }, // 1: mid back
-  { stroke: 'rgba(178, 171, 236, 0.080)', width: 0.75 }, // 2: near back
-  { stroke: 'rgba(185, 178, 239, 0.180)', width: 0.8 }, // 3: front base (#b9b2ef)
-  { stroke: 'rgba(196, 190, 244, 0.212)', width: 0.85 }, // 4: front mid
-  { stroke: 'rgba(211, 206, 249, 0.246)', width: 0.9 }, // 5: front bright
-  { stroke: 'rgba(229, 226, 254, 0.278)', width: 0.95 }, // 6: front near-rim
-  { stroke: 'rgba(244, 242, 255, 0.300)', width: 1.05 }, // 7: silhouette rim sheen
+  { stroke: 'rgba(158, 150, 223, 0.052)', width: 0.65 },
+  { stroke: 'rgba(168, 160, 230, 0.066)', width: 0.7 },
+  { stroke: 'rgba(178, 171, 236, 0.080)', width: 0.75 },
+  { stroke: 'rgba(185, 178, 239, 0.180)', width: 0.8 },
+  { stroke: 'rgba(196, 190, 244, 0.212)', width: 0.85 },
+  { stroke: 'rgba(211, 206, 249, 0.246)', width: 0.9 },
+  { stroke: 'rgba(229, 226, 254, 0.278)', width: 0.95 },
+  { stroke: 'rgba(244, 242, 255, 0.300)', width: 1.05 },
 ];
 
 interface AnchorPoint {
@@ -81,6 +99,26 @@ function estimateCubicLength(
     + Math.hypot(c2x - c1x, c2y - c1y)
     + Math.hypot(x1 - c2x, y1 - c2y);
   return (chord + net) * 0.5;
+}
+
+function evalCubic(
+  x0: number,
+  y0: number,
+  c1x: number,
+  c1y: number,
+  c2x: number,
+  c2y: number,
+  x1: number,
+  y1: number,
+  t: number,
+): { x: number; y: number } {
+  const mt = 1 - t;
+  const mt2 = mt * mt;
+  const t2 = t * t;
+  return {
+    x: mt2 * mt * x0 + 3 * mt2 * t * c1x + 3 * mt * t2 * c2x + t2 * t * x1,
+    y: mt2 * mt * y0 + 3 * mt2 * t * c1y + 3 * mt * t2 * c2y + t2 * t * y1,
+  };
 }
 
 function traceLoop(
@@ -128,6 +166,8 @@ export default function StarMapTorus({
   pick,
   status,
   reducedMotion,
+  anchorRef,
+  hoveredOrderSymbol,
 }: {
   data?: DeskData;
   slotsData?: PickSlotsResponse;
@@ -136,10 +176,14 @@ export default function StarMapTorus({
   pick: (sym: string) => void;
   status?: string;
   reducedMotion: boolean;
+  anchorRef?: MutableRefObject<TorusAnchorTelemetry | null>;
+  hoveredOrderSymbol?: string | null;
 }) {
   const panelRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glRendererRef = useRef<TorusWebGLRenderer | null>(null);
   const labelBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const anchorsRef = useRef<Map<string, AnchorPoint>>(new Map());
   const projectedRef = useRef<Array<{ node: TorusNode; proj: TorusProjected }>>([]);
@@ -147,9 +191,22 @@ export default function StarMapTorus({
   const animStartRef = useRef<number | null>(null);
   const isVisibleRef = useRef(true);
 
+  // Interactive 3D drag orbit offsets (smoothly damped, reset on double-click)
+  const orbitRef = useRef({
+    tiltOffset: 0,
+    viewYOffset: 0,
+    targetTiltOffset: 0,
+    targetViewYOffset: 0,
+    dragging: false,
+    moved: false,
+    lastX: 0,
+    lastY: 0,
+  });
+
   const [stageSize, setStageSize] = useState({ width: 560, height: 460 });
   const [hoveredSymbol, setHoveredSymbol] = useState<string | null>(null);
   const [linkStates, setLinkStates] = useState<LinkAnimState[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
   const hasMountedLinksRef = useRef(false);
 
   const slots = slotsData?.slots;
@@ -170,7 +227,28 @@ export default function StarMapTorus({
     [data, slots, positions, jevCap],
   );
 
-  // Diff candidate/held links for enter draw-on / exit fade-out animations.
+  // Initialize WebGL renderer once when stage mounts
+  useEffect(() => {
+    const glCanvas = glCanvasRef.current;
+    if (!glCanvas) return;
+    const renderer = createTorusWebGLRenderer(glCanvas);
+    glRendererRef.current = renderer;
+    return () => {
+      renderer?.dispose();
+      glRendererRef.current = null;
+    };
+  }, [status, nodes.length > 0]);
+
+  // Clear anchor telemetry when unmounted or inactive
+  useEffect(() => {
+    if ((status || nodes.length === 0) && anchorRef) {
+      anchorRef.current = null;
+    }
+    return () => {
+      if (anchorRef) anchorRef.current = null;
+    };
+  }, [anchorRef, status, nodes.length]);
+
   useEffect(() => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const isInitial = !hasMountedLinksRef.current;
@@ -178,7 +256,6 @@ export default function StarMapTorus({
     setLinkStates(prev => diffTorusLinks(prev, currentLinks, now, isInitial));
   }, [currentLinks]);
 
-  // Prune finished exit animations after TORUS_EXIT_MS so ghost entries disappear cleanly.
   useEffect(() => {
     if (!linkStates.some(st => st.mode === 'exit')) return;
     const timer = window.setTimeout(() => {
@@ -195,7 +272,6 @@ export default function StarMapTorus({
     ? Math.min(390, Math.max(300, Math.round(stageSize.width * 1.14)))
     : stageSize.height;
 
-  // Measure stage dimensions via ResizeObserver.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -212,7 +288,6 @@ export default function StarMapTorus({
     return () => observer.disconnect();
   }, [status, nodes.length, currentLinks.length]);
 
-  // Measure label button left-edge (desktop) or top-left (mobile) anchors for Bezier link endpoints.
   const measureAnchors = useCallback(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -241,7 +316,6 @@ export default function StarMapTorus({
     measureAnchors();
   }, [measureAnchors, stageSize, linkStates]);
 
-  // Pause rAF when panel is off-screen (IntersectionObserver).
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel || typeof IntersectionObserver === 'undefined') return;
@@ -255,7 +329,6 @@ export default function StarMapTorus({
     return () => io.disconnect();
   }, []);
 
-  // Draw one frame of the 3D torus, body fill, dark hole, fibres, nodes, and candidate Bezier links.
   const drawFrame = useCallback(
     (nowMs: number, frozen: boolean) => {
       const canvas = canvasRef.current;
@@ -282,12 +355,27 @@ export default function StarMapTorus({
       const yaw = frozen
         ? TORUS_FROZEN_YAW_RAD
         : TORUS_FROZEN_YAW_RAD + ((elapsed % TORUS_REV_MS) / TORUS_REV_MS) * Math.PI * 2;
+      const flowTime = frozen ? 1.8 : elapsed * 0.00058;
 
-      // Split: left ~66% torus stage, right ~34% label column (or full width above labels on mobile).
+      // Smoothly damp interactive 3D orbit offsets
+      const orb = orbitRef.current;
+      if (frozen) {
+        orb.tiltOffset = 0;
+        orb.viewYOffset = 0;
+      } else {
+        const lerp = orb.dragging ? 0.28 : 0.12;
+        orb.tiltOffset += (orb.targetTiltOffset - orb.tiltOffset) * lerp;
+        orb.viewYOffset += (orb.targetViewYOffset - orb.viewYOffset) * lerp;
+      }
+
+      const activeTiltX = TORUS_TILT_X_RAD + orb.tiltOffset;
+      const activeViewY = TORUS_VIEW_Y_RAD + orb.viewYOffset;
+      const activeViewZ = TORUS_VIEW_Z_RAD;
+      const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
+
       const torusStageW = isBelow ? width : Math.round(width * 0.66);
       const torusAreaH = isBelow ? torusBandHeight : height;
 
-      // Size torus so outer width is ~92% of stage width while staying cleanly inside stage height.
       const majorR = Math.min(
         (torusStageW * 0.92) / SILHOUETTE.width,
         (torusAreaH * 0.9) / SILHOUETTE.height,
@@ -300,152 +388,185 @@ export default function StarMapTorus({
       const outerHalfW = (SILHOUETTE.width * majorR) * 0.5;
       const outerHalfH = (SILHOUETTE.height * majorR) * 0.5;
 
-      // 1) Subtle radial ambient glow behind the torus.
+      const hasWebGL = Boolean(glRendererRef.current);
+
+      // 1) Render WebGL GPU flowing vortex streamlines & nebula dust on background canvas
+      if (glRendererRef.current) {
+        glRendererRef.current.render({
+          width,
+          height,
+          dpr,
+          majorR,
+          minorRatio: TORUS_MINOR_RATIO,
+          camDistRatio: TORUS_CAM_DIST_RATIO,
+          originX,
+          originY,
+          yaw,
+          flowTime,
+          camera,
+          turbulence: 0.72,
+        });
+      }
+
+      // 2) Subtle radial ambient glow + dark central vortex throat depth
       const glow = ctx.createRadialGradient(
         visCx,
         visCy,
-        majorR * 0.2,
+        majorR * 0.18,
         visCx,
         visCy,
         Math.max(outerHalfW, outerHalfH) * 1.38,
       );
-      glow.addColorStop(0, 'rgba(185, 178, 239, 0.11)');
-      glow.addColorStop(0.55, 'rgba(128, 120, 210, 0.045)');
+      glow.addColorStop(0, hasWebGL ? 'rgba(130, 125, 225, 0.08)' : 'rgba(185, 178, 239, 0.11)');
+      glow.addColorStop(0.55, 'rgba(92, 118, 210, 0.04)');
       glow.addColorStop(1, 'rgba(4, 6, 10, 0)');
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, torusStageW, torusAreaH);
 
-      // 2) Soft lavender body fill inside the torus silhouette (excluding the inner hole).
-      const bodyGrad = ctx.createLinearGradient(
-        visCx - outerHalfW,
-        visCy - outerHalfH * 0.4,
-        visCx + outerHalfW,
-        visCy + outerHalfH * 0.4,
-      );
-      bodyGrad.addColorStop(0, 'rgba(202, 196, 248, 0.12)');
-      bodyGrad.addColorStop(0.42, 'rgba(176, 168, 235, 0.085)');
-      bodyGrad.addColorStop(0.75, 'rgba(156, 148, 222, 0.095)');
-      bodyGrad.addColorStop(1, 'rgba(216, 211, 252, 0.115)');
-      ctx.save();
-      ctx.beginPath();
-      traceLoop(ctx, SILHOUETTE.outer, majorR, originX, originY);
-      traceLoop(ctx, SILHOUETTE.hole, majorR, originX, originY);
-      ctx.fillStyle = bodyGrad;
-      ctx.fill('evenodd');
-      ctx.restore();
+      // Compute hole center (matches silhouette at default angles, smoothly centers during custom orbit)
+      const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
+      const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
+      const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
+      const holeRad = Math.max(SILHOUETTE.holeWidth, SILHOUETTE.holeHeight) * majorR * 0.54;
 
-      // 3) Rotate & project ~5,024 precomputed fibres using camera matrix (zero per-segment trig).
+      // Fallback Canvas 2D torus fibres when WebGL is unavailable (jsdom / software CI)
       const buckets = bucketCoordsRef.current;
-      for (let b = 0; b < buckets.length; b++) buckets[b].length = 0;
-
-      const cosYaw = Math.cos(yaw);
-      const sinYaw = Math.sin(yaw);
-      const {
-        m00, m01, m02,
-        m10, m11, m12,
-        m20, m21, m22,
-      } = CAMERA;
-      const cam = TORUS_CAM_DIST_RATIO;
-      const maxExtent = 1 + TORUS_MINOR_RATIO;
-      const invTwoExtent = 1 / (2 * maxExtent);
-      const {
-        count,
-        cosU1, sinU1, cosV1, sinV1, ring1, z01,
-        cosU2, sinU2, cosV2, sinV2, ring2, z02,
-        tone,
-      } = PRECOMPUTED_FIBRES;
-
       const motes: number[] = [];
-      for (let i = 0; i < count; i++) {
-        const cU1 = cosU1[i] * cosYaw - sinU1[i] * sinYaw;
-        const sU1 = sinU1[i] * cosYaw + cosU1[i] * sinYaw;
-        const cv1 = cosV1[i];
-        const sv1 = sinV1[i];
-        const nz1 = m20 * (cv1 * cU1) + m21 * (cv1 * sU1) + m22 * sv1;
+      if (!hasWebGL) {
+        const bodyGrad = ctx.createLinearGradient(
+          visCx - outerHalfW,
+          visCy - outerHalfH * 0.4,
+          visCx + outerHalfW,
+          visCy + outerHalfH * 0.4,
+        );
+        bodyGrad.addColorStop(0, 'rgba(202, 196, 248, 0.12)');
+        bodyGrad.addColorStop(0.42, 'rgba(176, 168, 235, 0.085)');
+        bodyGrad.addColorStop(0.75, 'rgba(156, 148, 222, 0.095)');
+        bodyGrad.addColorStop(1, 'rgba(216, 211, 252, 0.115)');
+        ctx.save();
+        ctx.beginPath();
+        traceLoop(ctx, SILHOUETTE.outer, majorR, originX, originY);
+        traceLoop(ctx, SILHOUETTE.hole, majorR, originX, originY);
+        ctx.fillStyle = bodyGrad;
+        ctx.fill('evenodd');
+        ctx.restore();
 
-        const cU2 = cosU2[i] * cosYaw - sinU2[i] * sinYaw;
-        const sU2 = sinU2[i] * cosYaw + cosU2[i] * sinYaw;
-        const cv2 = cosV2[i];
-        const sv2 = sinV2[i];
-        const nz2 = m20 * (cv2 * cU2) + m21 * (cv2 * sU2) + m22 * sv2;
+        for (let b = 0; b < buckets.length; b++) buckets[b].length = 0;
+        const cosYaw = Math.cos(yaw);
+        const sinYaw = Math.sin(yaw);
+        const { m00, m01, m02, m10, m11, m12, m20, m21, m22 } = camera;
+        const cam = TORUS_CAM_DIST_RATIO;
+        const maxExtent = 1 + TORUS_MINOR_RATIO;
+        const invTwoExtent = 1 / (2 * maxExtent);
+        const {
+          count,
+          cosU1, sinU1, cosV1, sinV1, ring1, z01,
+          cosU2, sinU2, cosV2, sinV2, ring2, z02,
+          tone,
+        } = PRECOMPUTED_FIBRES;
 
-        const facing = (nz1 + nz2) * 0.5;
-        // Skip half of back-facing fibres for performance while keeping subtle translucent depth.
-        if (facing <= -0.05 && (i & 1) === 1) continue;
+        for (let i = 0; i < count; i++) {
+          const cU1 = cosU1[i] * cosYaw - sinU1[i] * sinYaw;
+          const sU1 = sinU1[i] * cosYaw + cosU1[i] * sinYaw;
+          const cv1 = cosV1[i];
+          const sv1 = sinV1[i];
+          const nz1 = m20 * (cv1 * cU1) + m21 * (cv1 * sU1) + m22 * sv1;
 
-        const r1 = ring1[i];
-        const x01 = r1 * cU1;
-        const y01 = r1 * sU1;
-        const z1a = z01[i];
-        const x1 = m00 * x01 + m01 * y01 + m02 * z1a;
-        const y1 = m10 * x01 + m11 * y01 + m12 * z1a;
-        const z1 = m20 * x01 + m21 * y01 + m22 * z1a;
-        const sc1 = (cam / (cam - z1)) * majorR;
-        const sx1 = originX + x1 * sc1;
-        const sy1 = originY - y1 * sc1;
+          const cU2 = cosU2[i] * cosYaw - sinU2[i] * sinYaw;
+          const sU2 = sinU2[i] * cosYaw + cosU2[i] * sinYaw;
+          const cv2 = cosV2[i];
+          const sv2 = sinV2[i];
+          const nz2 = m20 * (cv2 * cU2) + m21 * (cv2 * sU2) + m22 * sv2;
 
-        const r2 = ring2[i];
-        const x02 = r2 * cU2;
-        const y02 = r2 * sU2;
-        const z2a = z02[i];
-        const x2 = m00 * x02 + m01 * y02 + m02 * z2a;
-        const y2 = m10 * x02 + m11 * y02 + m12 * z2a;
-        const z2 = m20 * x02 + m21 * y02 + m22 * z2a;
-        const sc2 = (cam / (cam - z2)) * majorR;
-        const sx2 = originX + x2 * sc2;
-        const sy2 = originY - y2 * sc2;
+          const facing = (nz1 + nz2) * 0.5;
+          if (facing <= -0.05 && (i & 1) === 1) continue;
 
-        const zMid = (z1 + z2) * 0.5;
-        const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
+          const r1 = ring1[i];
+          const x01 = r1 * cU1;
+          const y01 = r1 * sU1;
+          const z1a = z01[i];
+          const x1 = m00 * x01 + m01 * y01 + m02 * z1a;
+          const y1 = m10 * x01 + m11 * y01 + m12 * z1a;
+          const z1 = m20 * x01 + m21 * y01 + m22 * z1a;
+          const sc1 = (cam / (cam - z1)) * majorR;
+          const sx1 = originX + x1 * sc1;
+          const sy1 = originY - y1 * sc1;
 
-        let bucketIdx: number;
-        if (facing <= -0.05) {
-          bucketIdx = depth < 0.35 ? 0 : depth < 0.58 ? 1 : 2;
-        } else {
-          // Grazing silhouette rims brighten toward near-white (#f4f2ff).
-          const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.65);
-          const lum = depth * 0.42 + rim * 0.48 + tone[i] * 0.14;
-          if (lum > 0.86) bucketIdx = 7;
-          else if (lum > 0.72) bucketIdx = 6;
-          else if (lum > 0.58) bucketIdx = 5;
-          else if (lum > 0.44) bucketIdx = 4;
-          else bucketIdx = 3;
+          const r2 = ring2[i];
+          const x02 = r2 * cU2;
+          const y02 = r2 * sU2;
+          const z2a = z02[i];
+          const x2 = m00 * x02 + m01 * y02 + m02 * z2a;
+          const y2 = m10 * x02 + m11 * y02 + m12 * z2a;
+          const z2 = m20 * x02 + m21 * y02 + m22 * z2a;
+          const sc2 = (cam / (cam - z2)) * majorR;
+          const sx2 = originX + x2 * sc2;
+          const sy2 = originY - y2 * sc2;
 
-          if ((i & 15) === 0 && depth > 0.42) {
-            motes.push((sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5);
+          const zMid = (z1 + z2) * 0.5;
+          const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
+
+          let bucketIdx: number;
+          if (facing <= -0.05) {
+            bucketIdx = depth < 0.35 ? 0 : depth < 0.58 ? 1 : 2;
+          } else {
+            const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.65);
+            const lum = depth * 0.42 + rim * 0.48 + tone[i] * 0.14;
+            if (lum > 0.86) bucketIdx = 7;
+            else if (lum > 0.72) bucketIdx = 6;
+            else if (lum > 0.58) bucketIdx = 5;
+            else if (lum > 0.44) bucketIdx = 4;
+            else bucketIdx = 3;
+
+            if ((i & 15) === 0 && depth > 0.42) {
+              motes.push((sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5);
+            }
           }
+          buckets[bucketIdx].push(sx1, sy1, sx2, sy2);
         }
-        buckets[bucketIdx].push(sx1, sy1, sx2, sy2);
+        strokeBuckets(ctx, buckets, 0, 2);
       }
 
-      // Draw back-facing fibres first (buckets 0..2, alpha 0.05..0.08).
-      strokeBuckets(ctx, buckets, 0, 2);
-
-      // 4) Darker inner hole opening + faint luminous glow ring around the hole lip.
-      const holeCx = originX + SILHOUETTE.holeCenterX * majorR;
-      const holeCy = originY + SILHOUETTE.holeCenterY * majorR;
-      const holeRad = Math.max(SILHOUETTE.holeWidth, SILHOUETTE.holeHeight) * majorR * 0.58;
-      const holeGrad = ctx.createRadialGradient(holeCx, holeCy, holeRad * 0.12, holeCx, holeCy, holeRad);
-      holeGrad.addColorStop(0, 'rgba(3, 5, 10, 0.94)');
-      holeGrad.addColorStop(0.75, 'rgba(5, 8, 15, 0.86)');
-      holeGrad.addColorStop(1, 'rgba(18, 22, 38, 0.62)');
+      // 3) Deep dark vortex core inside the torus throat (gives strong black-hole contrast)
+      const holeGrad = ctx.createRadialGradient(holeCx, holeCy, holeRad * 0.08, holeCx, holeCy, holeRad * 1.15);
+      holeGrad.addColorStop(0, hasWebGL ? 'rgba(3, 5, 10, 0.88)' : 'rgba(3, 5, 10, 0.94)');
+      holeGrad.addColorStop(0.68, hasWebGL ? 'rgba(4, 7, 14, 0.62)' : 'rgba(5, 8, 15, 0.86)');
+      holeGrad.addColorStop(1, 'rgba(6, 10, 18, 0)');
       ctx.save();
-      ctx.beginPath();
-      traceLoop(ctx, SILHOUETTE.hole, majorR, originX, originY);
-      ctx.fillStyle = holeGrad;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(185, 178, 239, 0.16)';
-      ctx.lineWidth = 6;
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(235, 231, 255, 0.34)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      if (!hasWebGL) {
+        ctx.beginPath();
+        traceLoop(ctx, SILHOUETTE.hole, majorR, originX, originY);
+        ctx.fillStyle = holeGrad;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(185, 178, 239, 0.16)';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(235, 231, 255, 0.34)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = holeGrad;
+        ctx.beginPath();
+        ctx.arc(holeCx, holeCy, holeRad * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
 
-      // 5) Project all contract nodes and sort back-to-front.
+      // 4) Project all contract nodes using the exact active camera & sort back-to-front
       const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => ({
         node,
-        proj: projectTorusPoint(node.u, node.v, majorR, minorR, yaw, originX, originY),
+        proj: projectTorusPoint(
+          node.u,
+          node.v,
+          majorR,
+          minorR,
+          yaw,
+          originX,
+          originY,
+          activeTiltX,
+          activeViewY,
+          activeViewZ,
+        ),
       }));
       projectedList.sort((a, b) => a.proj.z - b.proj.z);
       projectedRef.current = projectedList;
@@ -453,12 +574,41 @@ export default function StarMapTorus({
       const projBySymbol = new Map<string, { node: TorusNode; proj: TorusProjected }>();
       for (const entry of projectedList) projBySymbol.set(entry.node.symbol, entry);
 
-      // Draw back-side contract points before front fibres (dimmed).
+      // Emit live viewport anchor coordinates for cross-panel DeskOrderPulses (zero React re-renders)
+      if (anchorRef && stageRef.current) {
+        const sRect = stageRef.current.getBoundingClientRect();
+        const nodeClients = new Map<string, { x: number; y: number; isFront: boolean }>();
+        for (const { node, proj } of projectedList) {
+          if (node.category === 'held' || node.category === 'pool_long' || node.category === 'pool_short') {
+            nodeClients.set(node.symbol, {
+              x: sRect.left + proj.x,
+              y: sRect.top + proj.y,
+              isFront: proj.isFront,
+            });
+          }
+        }
+        anchorRef.current = {
+          active: true,
+          throatClient: {
+            x: sRect.left + holeCx,
+            y: sRect.top + holeCy,
+          },
+          stageRect: {
+            left: sRect.left,
+            top: sRect.top,
+            width: sRect.width,
+            height: sRect.height,
+          },
+          nodeClientBySymbol: nodeClients,
+        };
+      }
+
+      // Back-side contract points
       for (const { node, proj } of projectedList) {
         if (proj.isFront) continue;
         const r = Math.max(1.2, node.radius * proj.scale * 0.78);
         ctx.save();
-        ctx.globalAlpha = node.category === 'other' ? 0.2 : 0.36;
+        ctx.globalAlpha = node.category === 'other' ? 0.2 : 0.38;
         ctx.fillStyle = node.color;
         ctx.beginPath();
         ctx.arc(proj.x, proj.y, r, 0, Math.PI * 2);
@@ -466,30 +616,29 @@ export default function StarMapTorus({
         ctx.restore();
       }
 
-      // 6) Draw front-facing dense woven fibres (buckets 3..7, alpha 0.18..0.30).
-      strokeBuckets(ctx, buckets, 3, 7);
+      if (!hasWebGL) {
+        strokeBuckets(ctx, buckets, 3, 7);
+        ctx.save();
+        ctx.beginPath();
+        traceLoop(ctx, SILHOUETTE.outer, majorR, originX, originY);
+        ctx.strokeStyle = 'rgba(185, 178, 239, 0.09)';
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(234, 230, 255, 0.24)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
 
-      // Subtle near-white rim sheen on outer silhouette edge.
-      ctx.save();
-      ctx.beginPath();
-      traceLoop(ctx, SILHOUETTE.outer, majorR, originX, originY);
-      ctx.strokeStyle = 'rgba(185, 178, 239, 0.09)';
-      ctx.lineWidth = 4.5;
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(234, 230, 255, 0.24)';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.restore();
-
-      // Delicate lavender-white weave highlight motes on front dome.
-      if (motes.length > 0) {
-        ctx.fillStyle = 'rgba(236, 233, 255, 0.28)';
-        for (let k = 0; k < motes.length; k += 2) {
-          ctx.fillRect(motes[k], motes[k + 1], 1.2, 1.2);
+        if (motes.length > 0) {
+          ctx.fillStyle = 'rgba(236, 233, 255, 0.28)';
+          for (let k = 0; k < motes.length; k += 2) {
+            ctx.fillRect(motes[k], motes[k + 1], 1.2, 1.2);
+          }
         }
       }
 
-      // 7) Smooth thin Bezier links from node to label's left edge (1px normal, 1.6px held).
+      // 5) Smooth Bezier links from torus nodes to internal candidate labels (with traveling micro-sparks)
+      const effectiveHover = hoveredSymbol ?? hoveredOrderSymbol ?? null;
       const anchors = anchorsRef.current;
       for (let i = 0; i < linkStates.length; i++) {
         const st = linkStates[i];
@@ -506,20 +655,20 @@ export default function StarMapTorus({
         const anchor = anchors.get(st.key) ?? { x: fallbackX, y: fallbackY };
 
         const isActive =
-          hoveredSymbol === st.item.symbol || (hoveredSymbol === null && symbol === st.item.symbol);
-        const dimOther = hoveredSymbol !== null && hoveredSymbol !== st.item.symbol;
+          effectiveHover === st.item.symbol || (effectiveHover === null && symbol === st.item.symbol);
+        const dimOther = effectiveHover !== null && effectiveHover !== st.item.symbol;
 
         let alpha = st.item.isHeld
           ? proj.isFront
-            ? 0.9
-            : 0.38
+            ? 0.78
+            : 0.34
           : proj.isFront
             ? st.item.jevVisible
-              ? 0.72
-              : 0.38
-            : 0.24;
-        if (isActive) alpha = Math.min(1, alpha + 0.28);
-        else if (dimOther) alpha *= 0.4;
+              ? 0.58
+              : 0.32
+            : 0.2;
+        if (isActive) alpha = Math.min(1, alpha + 0.35);
+        else if (dimOther) alpha *= 0.35;
 
         let drawFraction = 1;
         if (!frozen && st.mode === 'enter') {
@@ -549,15 +698,19 @@ export default function StarMapTorus({
         }
 
         ctx.save();
-        ctx.strokeStyle = st.item.color;
+        ctx.strokeStyle = st.item.ringColor ?? st.item.color;
         ctx.globalAlpha = alpha;
         ctx.lineWidth = st.item.isHeld
           ? isActive
-            ? 2.2
-            : 1.6
+            ? 2.0
+            : 1.4
           : isActive
-            ? 1.6
-            : 1.0;
+            ? 1.5
+            : 0.95;
+        if (isActive) {
+          ctx.shadowColor = st.item.ringColor ?? st.item.color;
+          ctx.shadowBlur = 8;
+        }
         if (drawFraction < 1) {
           const approxLen = estimateCubicLength(
             proj.x,
@@ -576,10 +729,24 @@ export default function StarMapTorus({
         ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, anchor.x, anchor.y);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        // Animated micro-pulse traveling along active / held / entering internal links
+        if (!frozen && drawFraction >= 0.99 && (isActive || st.item.isHeld || i < 3)) {
+          const pulseSpeed = isActive ? 0.00072 : 0.00038;
+          const ptT = ((elapsed * pulseSpeed + i * 0.27) % 1 + 1) % 1;
+          const pt = evalCubic(proj.x, proj.y, cp1x, cp1y, cp2x, cp2y, anchor.x, anchor.y, ptT);
+          ctx.fillStyle = '#E8F1F8';
+          ctx.shadowColor = st.item.ringColor ?? st.item.color;
+          ctx.shadowBlur = 8;
+          ctx.globalAlpha = isActive ? 0.95 : 0.72;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, isActive ? 2.3 : 1.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
 
-      // 8) Draw front-side contract nodes (other = 2px @ ~0.65 alpha; candidate/held glowing).
+      // 6) Draw front-side contract nodes
       const enteringBySym = new Map<string, number>();
       if (!frozen) {
         for (const st of linkStates) {
@@ -591,13 +758,12 @@ export default function StarMapTorus({
 
       for (const { node, proj } of projectedList) {
         if (!proj.isFront) continue;
-        const isHighlighted = hoveredSymbol === node.symbol || symbol === node.symbol;
+        const isHighlighted = effectiveHover === node.symbol || symbol === node.symbol;
         const r =
           node.category === 'other'
             ? node.radius * (0.94 + proj.depthNorm * 0.12)
             : node.radius * (0.86 + proj.depthNorm * 0.24);
 
-        // Glowing radial halo for held / candidate / top_signal nodes.
         if (
           node.category === 'held'
           || node.category === 'pool_long'
@@ -606,7 +772,7 @@ export default function StarMapTorus({
         ) {
           const haloR =
             node.category === 'held'
-              ? r * 3.2
+              ? r * 3.4
               : node.category === 'top_signal'
                 ? r * 2.5
                 : r * 2.8;
@@ -615,7 +781,7 @@ export default function StarMapTorus({
           grad.addColorStop(0, haloColor);
           grad.addColorStop(1, 'rgba(4, 6, 10, 0)');
           ctx.save();
-          ctx.globalAlpha = isHighlighted ? 0.56 : node.category === 'top_signal' ? 0.3 : 0.44;
+          ctx.globalAlpha = isHighlighted ? 0.65 : node.category === 'top_signal' ? 0.32 : 0.48;
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(proj.x, proj.y, haloR, 0, Math.PI * 2);
@@ -623,7 +789,6 @@ export default function StarMapTorus({
           ctx.restore();
         }
 
-        // 3x pulse ring for newly entered candidates.
         const enterAge = enteringBySym.get(node.symbol);
         if (enterAge != null) {
           const cycleFrac = (enterAge % 600) / 600;
@@ -638,12 +803,11 @@ export default function StarMapTorus({
           ctx.restore();
         }
 
-        // Main node core.
         ctx.save();
         ctx.globalAlpha =
           node.category === 'other'
             ? 0.58 + proj.depthNorm * 0.14
-            : 0.8 + proj.depthNorm * 0.2;
+            : 0.84 + proj.depthNorm * 0.16;
         ctx.fillStyle = node.category === 'other' ? '#DCD8FA' : node.color;
         ctx.beginPath();
         ctx.arc(proj.x, proj.y, r, 0, Math.PI * 2);
@@ -657,7 +821,7 @@ export default function StarMapTorus({
           ctx.stroke();
         } else if (node.category === 'pool_long' || node.category === 'pool_short') {
           ctx.fillStyle = '#E8F1F8';
-          ctx.globalAlpha = 0.84;
+          ctx.globalAlpha = 0.86;
           ctx.beginPath();
           ctx.arc(proj.x, proj.y, Math.max(1.4, r * 0.34), 0, Math.PI * 2);
           ctx.fill();
@@ -674,10 +838,20 @@ export default function StarMapTorus({
         ctx.restore();
       }
     },
-    [hoveredSymbol, isBelow, linkStates, measureAnchors, nodes, stageSize, symbol, torusBandHeight],
+    [
+      anchorRef,
+      hoveredOrderSymbol,
+      hoveredSymbol,
+      isBelow,
+      linkStates,
+      measureAnchors,
+      nodes,
+      stageSize,
+      symbol,
+      torusBandHeight,
+    ],
   );
 
-  // Animation loop (rAF capped 60fps, paused when hidden or offscreen; single static frame when frozen).
   useEffect(() => {
     if (status || nodes.length === 0) return;
     const frozen = isMotionFrozen(reducedMotion);
@@ -710,7 +884,49 @@ export default function StarMapTorus({
     };
   }, [drawFrame, nodes.length, reducedMotion, status]);
 
+  const handlePointerDown = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.button !== 0) return;
+    const orb = orbitRef.current;
+    orb.dragging = true;
+    orb.moved = false;
+    orb.lastX = event.clientX;
+    orb.lastY = event.clientY;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore in synthetic test environments
+    }
+  }, []);
+
+  const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const orb = orbitRef.current;
+    if (!orb.dragging) return;
+    const dx = event.clientX - orb.lastX;
+    const dy = event.clientY - orb.lastY;
+    if (!orb.moved && Math.hypot(dx, dy) > 4) {
+      orb.moved = true;
+      setIsDragging(true);
+    }
+    if (orb.moved) {
+      orb.lastX = event.clientX;
+      orb.lastY = event.clientY;
+      orb.targetViewYOffset = Math.max(-0.95, Math.min(0.95, orb.targetViewYOffset + dx * 0.0065));
+      orb.targetTiltOffset = Math.max(-0.75, Math.min(0.75, orb.targetTiltOffset + dy * 0.0065));
+    }
+  }, []);
+
+  const handlePointerUp = useCallback(() => {
+    orbitRef.current.dragging = false;
+    setIsDragging(false);
+  }, []);
+
+  const handleDoubleClick = useCallback(() => {
+    orbitRef.current.targetTiltOffset = 0;
+    orbitRef.current.targetViewYOffset = 0;
+  }, []);
+
   const handleCanvasMove = useCallback((event: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (orbitRef.current.dragging) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -724,6 +940,10 @@ export default function StarMapTorus({
 
   const handleCanvasClick = useCallback(
     (event: ReactMouseEvent<HTMLCanvasElement>) => {
+      if (orbitRef.current.moved) {
+        orbitRef.current.moved = false;
+        return;
+      }
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
@@ -775,11 +995,21 @@ export default function StarMapTorus({
               </div>
             )}
             <canvas
+              ref={glCanvasRef}
+              className="dn-torus-gl"
+              aria-hidden="true"
+            />
+            <canvas
               ref={canvasRef}
               className="dn-torus-canvas"
               role="img"
               aria-label={canvasAria}
-              style={{ cursor: hoveredNode ? 'pointer' : 'default' }}
+              style={{ cursor: isDragging ? 'grabbing' : hoveredNode ? 'pointer' : 'grab' }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              onDoubleClick={handleDoubleClick}
               onMouseMove={handleCanvasMove}
               onMouseLeave={() => setHoveredSymbol(null)}
               onClick={handleCanvasClick}
@@ -794,7 +1024,7 @@ export default function StarMapTorus({
                 {visibleLabels.map(st => {
                   const item = st.item;
                   const isPressed = item.symbol === symbol;
-                  const isHover = hoveredSymbol === item.symbol;
+                  const isHover = hoveredSymbol === item.symbol || hoveredOrderSymbol === item.symbol;
                   return (
                     <button
                       key={st.key}
