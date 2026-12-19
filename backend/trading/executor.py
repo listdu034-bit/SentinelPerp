@@ -310,7 +310,21 @@ class AutoTrader:
         self.catalog: dict[str, dict] = {}
         self.catalog_until: float = 0.0
         self._tradable_warn_until: float = 0.0
+        self.last_open_position_symbols: set[str] = set()
+        self.last_open_positions_until: float = 0.0
         self.credentials = None
+
+    def known_open_position_symbols(self) -> set[str]:
+        """Return cached live OKX open position symbols without extra API calls."""
+        if monotonic() < self.last_open_positions_until:
+            return set(self.last_open_position_symbols)
+        return set()
+
+    def _remember_open_positions(self, positions) -> None:
+        self.last_open_position_symbols = {
+            p["inst_id"] for p in positions if p.get("inst_id")
+        }
+        self.last_open_positions_until = monotonic() + 360.0
 
     def _client_for(self, saved):
         return create_live_executor_client(self.settings, saved.keys)
@@ -646,6 +660,7 @@ class AutoTrader:
                 db, trade_id, size=size, ct_val=ct, ref_px=price, tp_px=tp, sl_px=sl
             )
             positions = _open_positions(await client.positions())
+            self._remember_open_positions(positions)
             if any(position["inst_id"] == symbol for position in positions):
                 await _update(
                     db, trade_id, status="skipped", skip_reason="already_open"
@@ -721,6 +736,8 @@ class AutoTrader:
         jev_enabled = bool(settings and dict(settings).get("jev_enabled"))
         saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
         if not saved:
+            self.last_open_position_symbols = set()
+            self.last_open_positions_until = 0.0
             return
         if any(
             trade["account_uid"] and trade["account_uid"] != saved.uid
@@ -739,6 +756,8 @@ class AutoTrader:
 
         if self.credentials != saved:
             self.credentials = saved
+            self.last_open_position_symbols = set()
+            self.last_open_positions_until = 0.0
         client = self._client_for(saved)
         try:
             await self._backfill_triggers(db, client, now, saved.uid, trades=unchecked)
@@ -753,6 +772,7 @@ class AutoTrader:
                 now,
             )
         positions = _open_positions(await client.positions())
+        self._remember_open_positions(positions)
         long_syms = [trade["symbol"] for trade in active if trade["side"] == "long"]
         exit_states = (
             await evaluate_live_exit_signals(db, long_syms, now) if long_syms else {}

@@ -185,6 +185,7 @@ export interface PickSlotItem {
   stop_price?: number | null;
   jev_visible?: boolean;
   not_listed?: string | null;
+  held?: boolean;
   jev_chosen: boolean;
   jev_prob: number | null;
   jev_tp_prob: number | null;
