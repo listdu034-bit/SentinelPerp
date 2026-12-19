@@ -1312,6 +1312,14 @@ it('selects WebGL renderer when available, falls back on webglcontextlost, and h
     await waitFor(() => {
       expect(stage.getAttribute('data-renderer')).toBe('webgl');
     });
+    // Normal alpha blending for crisp individual strands (no additive glow mush) and static GPU buffers built once.
+    expect(mockGl.blendFuncSeparate).toHaveBeenCalledWith(
+      mockGl.SRC_ALPHA,
+      mockGl.ONE_MINUS_SRC_ALPHA,
+      mockGl.ONE,
+      mockGl.ONE_MINUS_SRC_ALPHA,
+    );
+    expect(mockGl.bufferData).toHaveBeenCalledTimes(3);
 
     // Below 1100px -> order conduits canvas is hidden and inactive.
     const pulsesCanvas = view.container.querySelector('canvas.dn-order-pulses') as HTMLCanvasElement;

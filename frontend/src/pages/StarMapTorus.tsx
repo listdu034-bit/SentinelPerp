@@ -12,25 +12,35 @@ import type { LiveAutoPosition, PickSlotsResponse } from '../types';
 import { livePhaseLabels } from '../signal/phase';
 import { coin, multiple, starTags, type DeskData, type StarCoin } from './deskData';
 import {
+  angularDistance,
   buildTorusLinks,
   buildTorusNodes,
   computeCameraMatrix,
+  computeSpikeLengthPx,
   computeTorusSilhouette,
   diffTorusLinks,
-  generateTorusFibres,
+  generateHornStrands,
   hitTestTorusNodes,
-  precomputeTorusFibres,
+  precomputeHornStrands,
   projectTorusPoint,
+  resolveNearSidePoloidalAngle,
+  selectHighlightStrandIndices,
   TORUS_CAM_DIST_RATIO,
   TORUS_EXIT_MS,
   TORUS_FROZEN_YAW_RAD,
+  TORUS_HIGHLIGHT_BUNDLE_COUNT,
+  TORUS_HIGHLIGHT_COLOR,
   TORUS_LEGEND,
   TORUS_MINOR_RATIO,
   TORUS_PULSE_MS,
   TORUS_REV_MS,
+  TORUS_STRAND_COUNT,
+  TORUS_STRAND_FALLBACK_COUNT,
   TORUS_TILT_X_RAD,
   TORUS_VIEW_Y_RAD,
   TORUS_VIEW_Z_RAD,
+  TORUS_WOBBLE_MS,
+  TORUS_WOBBLE_RAD,
   type LinkAnimState,
   type TorusLinkItem,
   type TorusNode,
@@ -45,19 +55,19 @@ export interface TorusAnchorTelemetry {
   nodeClientBySymbol: Map<string, { x: number; y: number; isFront: boolean }>;
 }
 
-const PRECOMPUTED_FIBRES = precomputeTorusFibres(generateTorusFibres());
 const SILHOUETTE = computeTorusSilhouette();
+const FALLBACK_STRANDS = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
+const FALLBACK_PRECOMPUTED = precomputeHornStrands(FALLBACK_STRANDS, 16, TORUS_MINOR_RATIO);
+const WEBGL_HIGHLIGHT_HALF_WIDTH = (TORUS_HIGHLIGHT_BUNDLE_COUNT / TORUS_STRAND_COUNT) * Math.PI;
 
-// Canvas 2D fallback buckets (used automatically when WebGL is unavailable or context is lost)
-const BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
-  { stroke: 'rgba(158, 150, 223, 0.052)', width: 0.65 },
-  { stroke: 'rgba(168, 160, 230, 0.066)', width: 0.7 },
-  { stroke: 'rgba(178, 171, 236, 0.080)', width: 0.75 },
-  { stroke: 'rgba(185, 178, 239, 0.180)', width: 0.8 },
-  { stroke: 'rgba(196, 190, 244, 0.212)', width: 0.85 },
-  { stroke: 'rgba(211, 206, 249, 0.246)', width: 0.9 },
-  { stroke: 'rgba(229, 226, 254, 0.278)', width: 0.95 },
-  { stroke: 'rgba(244, 242, 255, 0.300)', width: 1.05 },
+// Canvas 2D fallback buckets (3D depth-shaded fine hair, normal blending, pink #ff4f9a highlight)
+const FALLBACK_BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
+  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.7 }, // 0: far side
+  { stroke: 'rgba(198, 195, 236, 0.11)', width: 0.75 }, // 1: soft right throat / fine hair
+  { stroke: 'rgba(217, 214, 245, 0.20)', width: 0.85 }, // 2: mid front (#d9d6f5)
+  { stroke: 'rgba(236, 234, 255, 0.31)', width: 0.95 }, // 3: bright front-left dome / limb
+  { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.85 }, // 4: highlighted back pink
+  { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.1 }, // 5: highlighted front pink (#ff4f9a)
 ];
 
 function isMotionFrozen(reducedMotion: boolean): boolean {
@@ -101,17 +111,16 @@ function traceLoop(
   ctx.closePath();
 }
 
-function strokeBuckets(
+function strokeFallbackBuckets(
   ctx: CanvasRenderingContext2D,
   buckets: number[][],
-  fromIdx: number,
-  toIdx: number,
+  indices: readonly number[],
 ): void {
   ctx.lineCap = 'round';
-  for (let b = fromIdx; b <= toIdx; b++) {
+  for (const b of indices) {
     const coords = buckets[b];
     if (coords.length === 0) continue;
-    const style = BUCKET_STYLES[b];
+    const style = FALLBACK_BUCKET_STYLES[b];
     ctx.strokeStyle = style.stroke;
     ctx.lineWidth = style.width;
     ctx.beginPath();
@@ -150,7 +159,7 @@ export default function StarMapTorus({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const glRendererRef = useRef<TorusWebGLRenderer | null>(null);
   const projectedRef = useRef<Array<{ node: TorusNode; proj: TorusProjected }>>([]);
-  const bucketCoordsRef = useRef<number[][]>(BUCKET_STYLES.map(() => []));
+  const bucketCoordsRef = useRef<number[][]>(FALLBACK_BUCKET_STYLES.map(() => []));
   const animStartRef = useRef<number | null>(null);
   const isVisibleRef = useRef(true);
 
@@ -308,11 +317,11 @@ export default function StarMapTorus({
 
       const { width, height } = stageSize;
       const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
-      const targetW = Math.round(width * dpr);
-      const targetH = Math.round(height * dpr);
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
+      const canvasW = Math.round(width * dpr);
+      const canvasH = Math.round(height * dpr);
+      if (canvas.width !== canvasW || canvas.height !== canvasH) {
+        canvas.width = canvasW;
+        canvas.height = canvasH;
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -320,12 +329,18 @@ export default function StarMapTorus({
 
       if (animStartRef.current === null) animStartRef.current = nowMs;
       const elapsed = nowMs - animStartRef.current;
+
+      // Slow spin (1 rev / 120 s) + very slight wobble; fixed static frame when frozen.
       const yaw = frozen
         ? TORUS_FROZEN_YAW_RAD
         : TORUS_FROZEN_YAW_RAD + ((elapsed % TORUS_REV_MS) / TORUS_REV_MS) * Math.PI * 2;
-      const flowTime = frozen ? 1.8 : elapsed * 0.00058;
+      const wobbleX = frozen
+        ? 0
+        : Math.sin((elapsed / TORUS_WOBBLE_MS) * Math.PI * 2) * TORUS_WOBBLE_RAD;
+      const wobbleY = frozen
+        ? 0
+        : Math.cos((elapsed / (TORUS_WOBBLE_MS * 1.37)) * Math.PI * 2) * (TORUS_WOBBLE_RAD * 0.75);
 
-      // Smoothly damp interactive 3D orbit offsets
       const orb = orbitRef.current;
       if (frozen) {
         orb.tiltOffset = 0;
@@ -336,28 +351,29 @@ export default function StarMapTorus({
         orb.viewYOffset += (orb.targetViewYOffset - orb.viewYOffset) * lerp;
       }
 
-      const activeTiltX = TORUS_TILT_X_RAD + orb.tiltOffset;
-      const activeViewY = TORUS_VIEW_Y_RAD + orb.viewYOffset;
+      const activeTiltX = TORUS_TILT_X_RAD + wobbleX + orb.tiltOffset;
+      const activeViewY = TORUS_VIEW_Y_RAD + wobbleY + orb.viewYOffset;
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Full-panel centered torus: ~80% stage width on desktop, ~92% on narrow/390px viewports.
-      const isNarrow = width < 520;
-      const widthFill = isNarrow ? 0.92 : 0.8;
-      const heightFill = isNarrow ? 0.92 : 0.88;
-      const majorR = Math.min(
-        (width * widthFill) / SILHOUETTE.width,
-        (height * heightFill) / SILHOUETTE.height,
-      );
+      // Horn disc fills ~80% of panel height, centred, leaving 34px spike margin so 10-30px spikes never clip.
+      const spikePad = 68;
+      const discW = Math.min(width * 0.78, Math.max(160, width - spikePad));
+      const discH = Math.min(height * 0.8, Math.max(160, height - spikePad));
+      const majorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
       const minorR = majorR * TORUS_MINOR_RATIO;
       const visCx = width * 0.5;
       const visCy = height * 0.5;
       const originX = visCx - SILHOUETTE.centerX * majorR;
       const originY = visCy - SILHOUETTE.centerY * majorR;
-      const outerHalfW = (SILHOUETTE.width * majorR) * 0.5;
-      const outerHalfH = (SILHOUETTE.height * majorR) * 0.5;
 
-      // 1) Render WebGL GPU flowing vortex streamlines & nebula dust (fall back cleanly if context lost)
+      // Active highlight coin: hovered node, hovered order card, or selected coin -> pink ~30-strand bundle.
+      const effectiveHover = hoveredSymbol ?? hoveredOrderSymbol ?? null;
+      const highlightSym = effectiveHover ?? symbol ?? null;
+      const highlightNode = highlightSym ? nodeBySymbol.get(highlightSym) : undefined;
+      const highlightU = highlightNode ? highlightNode.u : null;
+
+      // 1) Render 2,500 crisp poloidal hair strands on WebGL canvas (or fall back cleanly on context loss)
       let hasWebGL = false;
       const glRenderer = glRendererRef.current;
       if (glRenderer) {
@@ -371,9 +387,9 @@ export default function StarMapTorus({
           originX,
           originY,
           yaw,
-          flowTime,
           camera,
-          turbulence: 0.72,
+          highlightU,
+          highlightHalfWidth: highlightU != null ? WEBGL_HIGHLIGHT_HALF_WIDTH : 0,
         });
         if (rendered) {
           hasWebGL = true;
@@ -384,166 +400,139 @@ export default function StarMapTorus({
         }
       }
 
-      // 2) Subtle radial ambient glow + dark central vortex throat depth
-      const glow = ctx.createRadialGradient(
-        visCx,
-        visCy,
-        majorR * 0.18,
-        visCx,
-        visCy,
-        Math.max(outerHalfW, outerHalfH) * 1.38,
-      );
-      glow.addColorStop(0, hasWebGL ? 'rgba(130, 125, 225, 0.08)' : 'rgba(185, 178, 239, 0.11)');
-      glow.addColorStop(0.55, 'rgba(92, 118, 210, 0.04)');
-      glow.addColorStop(1, 'rgba(4, 6, 10, 0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height);
-
-      // Compute hole center (matches silhouette at default angles, smoothly centers during custom orbit)
+      // Compute pinched central slit hole coordinates.
       const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
       const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
       const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
-      const holeRad = Math.max(SILHOUETTE.holeWidth, SILHOUETTE.holeHeight) * majorR * 0.54;
 
-      // Fallback Canvas 2D torus fibres when WebGL is unavailable or lost
-      const buckets = bucketCoordsRef.current;
-      const motes: number[] = [];
+      // 2) Canvas-2D fallback: 900 horn poloidal strands with normal blending + pink highlight bundle
       if (!hasWebGL) {
-        const bodyGrad = ctx.createLinearGradient(
-          visCx - outerHalfW,
-          visCy - outerHalfH * 0.4,
-          visCx + outerHalfW,
-          visCy + outerHalfH * 0.4,
-        );
-        bodyGrad.addColorStop(0, 'rgba(202, 196, 248, 0.12)');
-        bodyGrad.addColorStop(0.42, 'rgba(176, 168, 235, 0.085)');
-        bodyGrad.addColorStop(0.75, 'rgba(156, 148, 222, 0.095)');
-        bodyGrad.addColorStop(1, 'rgba(216, 211, 252, 0.115)');
-        ctx.save();
-        ctx.beginPath();
-        traceLoop(ctx, SILHOUETTE.outer, majorR, originX, originY);
-        traceLoop(ctx, SILHOUETTE.hole, majorR, originX, originY);
-        ctx.fillStyle = bodyGrad;
-        ctx.fill('evenodd');
-        ctx.restore();
-
+        const buckets = bucketCoordsRef.current;
         for (let b = 0; b < buckets.length; b++) buckets[b].length = 0;
+
         const cosYaw = Math.cos(yaw);
         const sinYaw = Math.sin(yaw);
         const { m00, m01, m02, m10, m11, m12, m20, m21, m22 } = camera;
         const cam = TORUS_CAM_DIST_RATIO;
         const maxExtent = 1 + TORUS_MINOR_RATIO;
         const invTwoExtent = 1 / (2 * maxExtent);
+        const fallbackHiHalfW =
+          highlightU != null
+            ? selectHighlightStrandIndices(FALLBACK_STRANDS, highlightU, TORUS_HIGHLIGHT_BUNDLE_COUNT).halfWidth
+            : 0;
+
         const {
-          count,
-          cosU1, sinU1, cosV1, sinV1, ring1, z01,
-          cosU2, sinU2, cosV2, sinV2, ring2, z02,
-          tone,
-        } = PRECOMPUTED_FIBRES;
+          segCount,
+          x1, y1, z1, nx1, ny1, nz1,
+          x2, y2, z2, nx2, ny2, nz2,
+          ringMid, strandU0, tone,
+        } = FALLBACK_PRECOMPUTED;
 
-        for (let i = 0; i < count; i++) {
-          const cU1 = cosU1[i] * cosYaw - sinU1[i] * sinYaw;
-          const sU1 = sinU1[i] * cosYaw + cosU1[i] * sinYaw;
-          const cv1 = cosV1[i];
-          const sv1 = sinV1[i];
-          const nz1 = m20 * (cv1 * cU1) + m21 * (cv1 * sU1) + m22 * sv1;
+        for (let i = 0; i < segCount; i++) {
+          const sx1a = x1[i] * cosYaw - y1[i] * sinYaw;
+          const sy1a = x1[i] * sinYaw + y1[i] * cosYaw;
+          const sz1a = z1[i];
+          const snx1 = nx1[i] * cosYaw - ny1[i] * sinYaw;
+          const sny1 = nx1[i] * sinYaw + ny1[i] * cosYaw;
+          const facing1 = m20 * snx1 + m21 * sny1 + m22 * nz1[i];
 
-          const cU2 = cosU2[i] * cosYaw - sinU2[i] * sinYaw;
-          const sU2 = sinU2[i] * cosYaw + cosU2[i] * sinYaw;
-          const cv2 = cosV2[i];
-          const sv2 = sinV2[i];
-          const nz2 = m20 * (cv2 * cU2) + m21 * (cv2 * sU2) + m22 * sv2;
+          const sx2a = x2[i] * cosYaw - y2[i] * sinYaw;
+          const sy2a = x2[i] * sinYaw + y2[i] * cosYaw;
+          const sz2a = z2[i];
+          const snx2 = nx2[i] * cosYaw - ny2[i] * sinYaw;
+          const sny2 = nx2[i] * sinYaw + ny2[i] * cosYaw;
+          const facing2 = m20 * snx2 + m21 * sny2 + m22 * nz2[i];
 
-          const facing = (nz1 + nz2) * 0.5;
-          if (facing <= -0.05 && (i & 1) === 1) continue;
+          const facing = (facing1 + facing2) * 0.5;
+          const isHi =
+            highlightU != null
+            && fallbackHiHalfW > 0
+            && angularDistance(strandU0[i], highlightU) <= fallbackHiHalfW;
 
-          const r1 = ring1[i];
-          const x01 = r1 * cU1;
-          const y01 = r1 * sU1;
-          const z1a = z01[i];
-          const x1 = m00 * x01 + m01 * y01 + m02 * z1a;
-          const y1 = m10 * x01 + m11 * y01 + m12 * z1a;
-          const z1 = m20 * x01 + m21 * y01 + m22 * z1a;
-          const sc1 = (cam / (cam - z1)) * majorR;
-          const sx1 = originX + x1 * sc1;
-          const sy1 = originY - y1 * sc1;
+          // Thin back-side fallback strands lightly for fast 2D frame times while preserving translucent depth.
+          if (!isHi && facing <= -0.04 && (i & 1) === 1) continue;
 
-          const r2 = ring2[i];
-          const x02 = r2 * cU2;
-          const y02 = r2 * sU2;
-          const z2a = z02[i];
-          const x2 = m00 * x02 + m01 * y02 + m02 * z2a;
-          const y2 = m10 * x02 + m11 * y02 + m12 * z2a;
-          const z2 = m20 * x02 + m21 * y02 + m22 * z2a;
-          const sc2 = (cam / (cam - z2)) * majorR;
-          const sx2 = originX + x2 * sc2;
-          const sy2 = originY - y2 * sc2;
+          const rx1 = m00 * sx1a + m01 * sy1a + m02 * sz1a;
+          const ry1 = m10 * sx1a + m11 * sy1a + m12 * sz1a;
+          const rz1 = m20 * sx1a + m21 * sy1a + m22 * sz1a;
+          const sc1 = (cam / Math.max(0.6, cam - rz1)) * majorR;
+          const px1 = originX + rx1 * sc1;
+          const py1 = originY - ry1 * sc1;
 
-          const zMid = (z1 + z2) * 0.5;
-          const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
+          const rx2 = m00 * sx2a + m01 * sy2a + m02 * sz2a;
+          const ry2 = m10 * sx2a + m11 * sy2a + m12 * sz2a;
+          const rz2 = m20 * sx2a + m21 * sy2a + m22 * sz2a;
+          const sc2 = (cam / Math.max(0.6, cam - rz2)) * majorR;
+          const px2 = originX + rx2 * sc2;
+          const py2 = originY - ry2 * sc2;
 
           let bucketIdx: number;
-          if (facing <= -0.05) {
-            bucketIdx = depth < 0.35 ? 0 : depth < 0.58 ? 1 : 2;
+          if (isHi) {
+            bucketIdx = facing > -0.04 ? 5 : 4;
+          } else if (facing <= -0.04) {
+            bucketIdx = 0;
           } else {
-            const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.65);
-            const lum = depth * 0.42 + rim * 0.48 + tone[i] * 0.14;
-            if (lum > 0.86) bucketIdx = 7;
-            else if (lum > 0.72) bucketIdx = 6;
-            else if (lum > 0.58) bucketIdx = 5;
-            else if (lum > 0.44) bucketIdx = 4;
-            else bucketIdx = 3;
-
-            if ((i & 15) === 0 && depth > 0.42) {
-              motes.push((sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5);
-            }
+            const zMid = (rz1 + rz2) * 0.5;
+            const xMid = (rx1 + rx2) * 0.5;
+            const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
+            const leftBias = Math.max(0.22, Math.min(1, (-xMid / maxExtent) * 0.45 + 0.62));
+            const pinchGuard = Math.min(1, 0.38 + Math.max(0, ringMid[i] - 0.25) * 0.85);
+            const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.5);
+            const lum = (depth * 0.45 + rim * 0.35 + tone[i] * 0.25) * leftBias * pinchGuard;
+            bucketIdx = lum > 0.56 ? 3 : lum > 0.32 ? 2 : 1;
           }
-          buckets[bucketIdx].push(sx1, sy1, sx2, sy2);
+          buckets[bucketIdx].push(px1, py1, px2, py2);
         }
-        strokeBuckets(ctx, buckets, 0, 2);
+
+        // Draw back -> front -> pink highlight bundle cleanly.
+        strokeFallbackBuckets(ctx, buckets, [0, 1, 2, 3, 4, 5]);
       }
 
-      // 3) Deep dark vortex core inside the torus throat
-      const holeGrad = ctx.createRadialGradient(holeCx, holeCy, holeRad * 0.08, holeCx, holeCy, holeRad * 1.15);
-      holeGrad.addColorStop(0, hasWebGL ? 'rgba(3, 5, 10, 0.88)' : 'rgba(3, 5, 10, 0.94)');
-      holeGrad.addColorStop(0.68, hasWebGL ? 'rgba(4, 7, 14, 0.62)' : 'rgba(5, 8, 15, 0.86)');
-      holeGrad.addColorStop(1, 'rgba(6, 10, 18, 0)');
+      // 3) Crisp dark central slit pinhole where all strands converge & pinch
       ctx.save();
-      if (!hasWebGL) {
+      if (SILHOUETTE.hole.length >= 6 && defaultWeight > 0.7) {
         ctx.beginPath();
         traceLoop(ctx, SILHOUETTE.hole, majorR, originX, originY);
-        ctx.fillStyle = holeGrad;
+        ctx.fillStyle = 'rgba(4, 6, 10, 0.92)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(185, 178, 239, 0.16)';
-        ctx.lineWidth = 6;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(235, 231, 255, 0.34)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
       } else {
-        ctx.fillStyle = holeGrad;
+        const slitRx = Math.max(4, SILHOUETTE.holeWidth * majorR * 0.5);
+        const slitRy = Math.max(8, SILHOUETTE.holeHeight * majorR * 0.5);
+        ctx.fillStyle = 'rgba(4, 6, 10, 0.92)';
         ctx.beginPath();
-        ctx.arc(holeCx, holeCy, holeRad * 1.15, 0, Math.PI * 2);
+        ctx.ellipse(holeCx, holeCy, slitRx, slitRy, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
 
-      // 4) Project all contract nodes using the exact active camera & sort back-to-front
-      const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => ({
-        node,
-        proj: projectTorusPoint(
-          node.u,
-          node.v,
-          majorR,
-          minorR,
-          yaw,
-          originX,
-          originY,
-          activeTiltX,
-          activeViewY,
-          activeViewZ,
-        ),
-      }));
+      // 4) Project all 289 contracts with outward normal spike tips & sort back-to-front.
+      // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
+      const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
+        const isProminent =
+          node.category === 'held'
+          || node.category === 'pool_long'
+          || node.category === 'pool_short';
+        const resolvedV = isProminent
+          ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
+          : node.v;
+        const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category);
+        return {
+          node,
+          proj: projectTorusPoint(
+            node.u,
+            resolvedV,
+            majorR,
+            minorR,
+            yaw,
+            originX,
+            originY,
+            activeTiltX,
+            activeViewY,
+            activeViewZ,
+            spikeLen,
+          ),
+        };
+      });
       projectedList.sort((a, b) => a.proj.z - b.proj.z);
       projectedRef.current = projectedList;
 
@@ -554,8 +543,8 @@ export default function StarMapTorus({
         for (const { node, proj } of projectedList) {
           if (node.category === 'held' || node.category === 'pool_long' || node.category === 'pool_short') {
             nodeClients.set(node.symbol, {
-              x: sRect.left + proj.x,
-              y: sRect.top + proj.y,
+              x: sRect.left + (proj.tipX ?? proj.x),
+              y: sRect.top + (proj.tipY ?? proj.y),
               isFront: proj.isFront,
             });
           }
@@ -576,42 +565,7 @@ export default function StarMapTorus({
         };
       }
 
-      // Back-side contract points
-      for (const { node, proj } of projectedList) {
-        if (proj.isFront) continue;
-        const r = Math.max(1.2, node.radius * proj.scale * 0.78);
-        ctx.save();
-        ctx.globalAlpha = node.category === 'other' ? 0.2 : 0.38;
-        ctx.fillStyle = node.color;
-        ctx.beginPath();
-        ctx.arc(proj.x, proj.y, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      if (!hasWebGL) {
-        strokeBuckets(ctx, buckets, 3, 7);
-        ctx.save();
-        ctx.beginPath();
-        traceLoop(ctx, SILHOUETTE.outer, majorR, originX, originY);
-        ctx.strokeStyle = 'rgba(185, 178, 239, 0.09)';
-        ctx.lineWidth = 4.5;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(234, 230, 255, 0.24)';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-        ctx.restore();
-
-        if (motes.length > 0) {
-          ctx.fillStyle = 'rgba(236, 233, 255, 0.28)';
-          for (let k = 0; k < motes.length; k += 2) {
-            ctx.fillRect(motes[k], motes[k + 1], 1.2, 1.2);
-          }
-        }
-      }
-
-      // 5) Draw front-side contract nodes
-      const effectiveHover = hoveredSymbol ?? hoveredOrderSymbol ?? null;
+      // 5) Draw contract needles & tip dots (back-side needles hidden / very faint; front-side crisp hairy rim)
       const enteringBySym = new Map<string, number>();
       if (!frozen) {
         for (const st of linkStates) {
@@ -622,82 +576,118 @@ export default function StarMapTorus({
       }
 
       for (const { node, proj } of projectedList) {
-        if (!proj.isFront) continue;
-        const isHighlighted = effectiveHover === node.symbol || symbol === node.symbol;
-        const r =
-          node.category === 'other'
-            ? node.radius * (0.94 + proj.depthNorm * 0.12)
-            : node.radius * (0.86 + proj.depthNorm * 0.24);
+        const tx = proj.tipX ?? proj.x;
+        const ty = proj.tipY ?? proj.y;
 
-        if (
-          node.category === 'held'
-          || node.category === 'pool_long'
-          || node.category === 'pool_short'
-          || node.category === 'top_signal'
-        ) {
-          const haloR =
-            node.category === 'held'
-              ? r * 3.4
+        if (!proj.isFront) {
+          // Back-side needles hidden for regular coins; very faint dot only for held/candidate coins.
+          if (node.category === 'held' || node.category === 'pool_long' || node.category === 'pool_short') {
+            ctx.save();
+            ctx.globalAlpha = 0.14;
+            ctx.fillStyle = node.color;
+            ctx.beginPath();
+            ctx.arc(proj.x, proj.y, 2.0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+          continue;
+        }
+
+        const isHighlighted = effectiveHover === node.symbol || symbol === node.symbol;
+        const isHeld = node.category === 'held';
+        const isCandidate = node.category === 'pool_long' || node.category === 'pool_short';
+        const needleColor = isHighlighted && !isHeld && !isCandidate
+          ? TORUS_HIGHLIGHT_COLOR
+          : isHeld
+            ? (node.ringColor ?? node.color)
+            : node.color;
+
+        // Straight outward needle from surface point -> tip dot (10-30px, alpha ~0.60+ for crisp hairy rim)
+        ctx.save();
+        ctx.strokeStyle = needleColor;
+        ctx.globalAlpha = isHighlighted
+          ? 0.95
+          : isHeld
+            ? 0.88
+            : isCandidate
+              ? 0.84
               : node.category === 'top_signal'
-                ? r * 2.5
-                : r * 2.8;
+                ? 0.76
+                : node.category === 'avoid'
+                  ? 0.68
+                  : 0.6;
+        ctx.lineWidth = isHighlighted
+          ? 1.45
+          : isHeld || isCandidate
+            ? 1.25
+            : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(proj.x, proj.y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.restore();
+
+        const dotR = isHeld ? 5.0 : isCandidate ? 4.5 : 2.0;
+
+        // Soft halo for candidate & held tip dots
+        if (isHeld || isCandidate) {
+          const haloR = isHeld ? dotR * 3.0 : dotR * 2.6;
           const haloColor = node.ringColor ?? node.color;
-          const grad = ctx.createRadialGradient(proj.x, proj.y, r * 0.2, proj.x, proj.y, haloR);
+          const grad = ctx.createRadialGradient(tx, ty, dotR * 0.2, tx, ty, haloR);
           grad.addColorStop(0, haloColor);
           grad.addColorStop(1, 'rgba(4, 6, 10, 0)');
           ctx.save();
-          ctx.globalAlpha = isHighlighted ? 0.65 : node.category === 'top_signal' ? 0.32 : 0.48;
+          ctx.globalAlpha = isHighlighted ? 0.58 : 0.44;
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(proj.x, proj.y, haloR, 0, Math.PI * 2);
+          ctx.arc(tx, ty, haloR, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
 
+        // Entry pulse ring for newly entered candidates
         const enterAge = enteringBySym.get(node.symbol);
         if (enterAge != null) {
           const cycleFrac = (enterAge % 600) / 600;
-          const pulseR = r + 2 + cycleFrac * 14;
+          const pulseR = dotR + 2 + cycleFrac * 14;
           ctx.save();
           ctx.strokeStyle = node.ringColor ?? node.color;
-          ctx.globalAlpha = (1 - cycleFrac) * 0.85;
-          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = (1 - cycleFrac) * 0.82;
+          ctx.lineWidth = 1.3;
           ctx.beginPath();
-          ctx.arc(proj.x, proj.y, pulseR, 0, Math.PI * 2);
+          ctx.arc(tx, ty, pulseR, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
 
+        // Tip dot core
         ctx.save();
-        ctx.globalAlpha =
-          node.category === 'other'
-            ? 0.58 + proj.depthNorm * 0.14
-            : 0.84 + proj.depthNorm * 0.16;
-        ctx.fillStyle = node.category === 'other' ? '#DCD8FA' : node.color;
+        ctx.globalAlpha = isHeld || isCandidate ? 0.96 : node.category === 'other' ? 0.85 : 0.92;
+        ctx.fillStyle = isHighlighted && !isHeld && !isCandidate ? TORUS_HIGHLIGHT_COLOR : node.color;
         ctx.beginPath();
-        ctx.arc(proj.x, proj.y, r, 0, Math.PI * 2);
+        ctx.arc(tx, ty, dotR, 0, Math.PI * 2);
         ctx.fill();
 
-        if (node.category === 'held' && node.ringColor) {
+        if (isHeld && node.ringColor) {
           ctx.strokeStyle = node.ringColor;
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(proj.x, proj.y, r + 1.4, 0, Math.PI * 2);
+          ctx.arc(tx, ty, dotR + 1.4, 0, Math.PI * 2);
           ctx.stroke();
-        } else if (node.category === 'pool_long' || node.category === 'pool_short') {
+        } else if (isCandidate) {
           ctx.fillStyle = '#E8F1F8';
-          ctx.globalAlpha = 0.86;
+          ctx.globalAlpha = 0.85;
           ctx.beginPath();
-          ctx.arc(proj.x, proj.y, Math.max(1.4, r * 0.34), 0, Math.PI * 2);
+          ctx.arc(tx, ty, 1.5, 0, Math.PI * 2);
           ctx.fill();
         }
 
         if (isHighlighted) {
-          ctx.strokeStyle = '#E8F1F8';
+          ctx.strokeStyle = TORUS_HIGHLIGHT_COLOR;
           ctx.globalAlpha = 0.95;
           ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.arc(proj.x, proj.y, r + 4, 0, Math.PI * 2);
+          ctx.arc(tx, ty, dotR + 3.5, 0, Math.PI * 2);
           ctx.stroke();
         }
         ctx.restore();
@@ -708,6 +698,7 @@ export default function StarMapTorus({
       hoveredOrderSymbol,
       hoveredSymbol,
       linkStates,
+      nodeBySymbol,
       nodes,
       rendererMode,
       stageSize,

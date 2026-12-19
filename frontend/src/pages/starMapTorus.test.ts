@@ -2,29 +2,42 @@ import { describe, expect, it } from 'vitest';
 import type { LiveAutoPosition, PickSlotItem } from '../types';
 import type { DeskData, StarCoin } from './deskData';
 import {
+  angularDistance,
   buildTorusLinks,
   buildTorusNodes,
   classifyTorusCategory,
   computeCameraMatrix,
   computeConduitPulseSchedule,
+  computeSpikeLengthPx,
   computeTorusSilhouette,
   CONDUIT_MIN_VIEWPORT_PX,
   CONDUIT_PULSE_DURATION_MS,
   CONDUIT_PULSE_INTERVAL_MS,
   diffTorusLinks,
-  generateTorusFibres,
+  evalHornStrandPoint,
+  generateHornStrands,
   hashSymbol,
   hitTestTorusNodes,
-  precomputeTorusFibres,
+  precomputeHornStrands,
   projectTorusPoint,
+  resolveNearSidePoloidalAngle,
+  selectHighlightStrandIndices,
   shortRuleTag,
   shouldRenderOrderConduits,
   symbolPoloidalAngle,
   symbolToroidalAngle,
   TORUS_COLORS,
   TORUS_EXIT_MS,
+  TORUS_HELIX_MAX_RAD,
+  TORUS_HELIX_MIN_RAD,
+  TORUS_HIGHLIGHT_BUNDLE_COUNT,
   TORUS_LEGEND,
   TORUS_MINOR_RATIO,
+  TORUS_SPIKE_MAX_PX,
+  TORUS_SPIKE_MIN_PX,
+  TORUS_STRAND_COUNT,
+  TORUS_STRAND_FALLBACK_COUNT,
+  TORUS_VIEW_Y_RAD,
   torusPoint3D,
 } from './starMapTorus';
 
@@ -123,39 +136,123 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(front.depthNorm).toBeGreaterThan(back.depthNorm);
   });
 
-  it('generates 4,500–5,500 deterministic toroidal and poloidal fibre segments with precomputed buffers', () => {
-    const a = generateTorusFibres();
-    const b = generateTorusFibres();
-    expect(a.length).toBe(5024);
-    expect(a.length).toBeGreaterThanOrEqual(4500);
-    expect(a.length).toBeLessThanOrEqual(5500);
+  it('generates 2,500 helical poloidal strands (25-60 deg advance, ~70/30 sign mix) converging into the slit hole', () => {
+    const a = generateHornStrands();
+    const b = generateHornStrands();
+    expect(a.length).toBe(TORUS_STRAND_COUNT);
     expect(a[0]).toEqual(b[0]);
     expect(a[a.length - 1]).toEqual(b[b.length - 1]);
-    expect(a.filter(s => s.kind === 'toroidal').length).toBe(3360);
-    expect(a.filter(s => s.kind === 'poloidal').length).toBe(1664);
 
-    const pre = precomputeTorusFibres(a);
-    expect(pre.count).toBe(a.length);
-    expect(pre.cosU1.length).toBe(a.length);
-    expect(pre.ring1[0]).toBeGreaterThan(1 - TORUS_MINOR_RATIO - 1e-4);
-    expect(pre.ring1[0]).toBeLessThan(1 + TORUS_MINOR_RATIO + 1e-4);
+    // Every strand advances 25-60 deg toroidally over one poloidal loop, mixed ~70/30 across both directions.
+    let posCount = 0;
+    for (const s of a) {
+      const mag = Math.abs(s.helixAdvance);
+      expect(mag).toBeGreaterThanOrEqual(TORUS_HELIX_MIN_RAD - 1e-6);
+      expect(mag).toBeLessThanOrEqual(TORUS_HELIX_MAX_RAD + 1e-6);
+      if (s.helixAdvance > 0) posCount++;
+    }
+    const posShare = posCount / a.length;
+    expect(posShare).toBeGreaterThan(0.62);
+    expect(posShare).toBeLessThan(0.78);
+
+    // Every helical loop sweeps across toroidal angle (curved arc, not radial spoke) and pinches at v=pi.
+    for (let i = 0; i < 60; i++) {
+      const s = a[i * 40];
+      const startPt = evalHornStrandPoint(s, -Math.PI * 0.5, TORUS_MINOR_RATIO);
+      const endPt = evalHornStrandPoint(s, Math.PI * 1.5, TORUS_MINOR_RATIO);
+      const outer = evalHornStrandPoint(s, 0, TORUS_MINOR_RATIO);
+      const hole = evalHornStrandPoint(s, Math.PI, TORUS_MINOR_RATIO);
+      const uStart = Math.atan2(startPt.y, startPt.x);
+      const uEnd = Math.atan2(endPt.y, endPt.x);
+      const uOuter = Math.atan2(outer.y, outer.x);
+      const uHole = Math.atan2(hole.y, hole.x);
+      expect(outer.ring).toBeGreaterThan(1.65);
+      expect(hole.ring).toBeLessThan(0.32);
+      // Full 2pi poloidal loop advances toroidally by exact |helixAdvance| (25-60 deg).
+      expect(angularDistance(uStart, uEnd)).toBeCloseTo(Math.abs(s.helixAdvance), 5);
+      // Front half-arc from outer rim to slit hole curves noticeably (> 6 deg).
+      expect(angularDistance(uOuter, uHole)).toBeGreaterThan((6 * Math.PI) / 180);
+    }
+
+    const fallback = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
+    const pre = precomputeHornStrands(fallback, 16, TORUS_MINOR_RATIO);
+    expect(pre.segCount).toBe(TORUS_STRAND_FALLBACK_COUNT * 16);
+    expect(pre.ringMid.length).toBe(pre.segCount);
+    expect(pre.strandU0.length).toBe(pre.segCount);
   });
 
-  it('computes an invariant outer silhouette and clearly open dark inner hole for the camera tilt', () => {
+  it('computes a 32-38 deg tilted 3D horn silhouette with egg-shaped outline and slit hole right of centre', () => {
+    const viewYDeg = (TORUS_VIEW_Y_RAD * 180) / Math.PI;
+    expect(viewYDeg).toBeGreaterThanOrEqual(32);
+    expect(viewYDeg).toBeLessThanOrEqual(38);
+
     const cam = computeCameraMatrix();
-    // Column norms of rotation matrix must be unit length.
     expect(Math.hypot(cam.m00, cam.m10, cam.m20)).toBeCloseTo(1, 5);
     expect(Math.hypot(cam.m02, cam.m12, cam.m22)).toBeCloseTo(1, 5);
 
     const sil = computeTorusSilhouette();
     expect(sil.outer.length).toBeGreaterThanOrEqual(80);
     expect(sil.hole.length).toBeGreaterThanOrEqual(48);
-    expect(sil.width).toBeGreaterThan(2.2);
-    expect(sil.height).toBeGreaterThan(2.7);
-    // Inner hole must be clearly open (~0.56R wide x ~0.97R tall).
-    expect(sil.holeWidth).toBeGreaterThan(0.4);
-    expect(sil.holeHeight).toBeGreaterThan(0.8);
-    expect(sil.holeWidth).toBeLessThan(sil.width * 0.45);
+    // Egg-shaped vertical disc (slightly taller than wide) with vertical slit hole right of visual centre.
+    expect(sil.width / sil.height).toBeGreaterThan(0.84);
+    expect(sil.width / sil.height).toBeLessThan(0.96);
+    expect(sil.holeCenterX).toBeGreaterThan(sil.centerX + 0.15);
+    expect(sil.holeWidth).toBeGreaterThan(0.08);
+    expect(sil.holeWidth).toBeLessThan(sil.width * 0.1);
+    expect(sil.holeHeight).toBeGreaterThan(sil.holeWidth * 1.6);
+    expect(sil.holeHeight).toBeLessThan(sil.height * 0.16);
+  });
+
+  it('maps activity vol_x to clamped spike lengths (10-30 px) and projects outward normal tips', () => {
+    expect(TORUS_SPIKE_MIN_PX).toBe(10);
+    expect(TORUS_SPIKE_MAX_PX).toBe(30);
+    expect(computeSpikeLengthPx(null, 'other')).toBe(TORUS_SPIKE_MIN_PX);
+    expect(computeSpikeLengthPx(0, 'other')).toBe(TORUS_SPIKE_MIN_PX);
+    const sLow = computeSpikeLengthPx(1.5, 'other');
+    const sMid = computeSpikeLengthPx(8.0, 'other');
+    const sHigh = computeSpikeLengthPx(25.0, 'other');
+    expect(sLow).toBeGreaterThan(TORUS_SPIKE_MIN_PX);
+    expect(sMid).toBeGreaterThan(sLow);
+    expect(sHigh).toBeLessThanOrEqual(TORUS_SPIKE_MAX_PX);
+    expect(computeSpikeLengthPx(500, 'held')).toBe(TORUS_SPIKE_MAX_PX);
+
+    // Outward normal tip extends away from the surface base point.
+    const proj = projectTorusPoint(0.2, 0, 120, 120 * TORUS_MINOR_RATIO, 0, 300, 300, undefined, undefined, undefined, 22);
+    expect(Math.hypot((proj.tipX ?? proj.x) - proj.x, (proj.tipY ?? proj.y) - proj.y)).toBeGreaterThan(10);
+  });
+
+  it('keeps every candidate and held coin visible on the near side at the same toroidal angle u', () => {
+    const cam = computeCameraMatrix();
+    const majorR = 120;
+    const minorR = majorR * TORUS_MINOR_RATIO;
+    // Sweep across full (u, v, yaw) grid — every resolved angle must project on the near side (facing >= 0.14).
+    for (let iu = 0; iu < 16; iu++) {
+      const u = (iu / 16) * Math.PI * 2;
+      for (let iv = 0; iv < 8; iv++) {
+        const v = (iv / 8) * Math.PI * 2;
+        const resolvedV = resolveNearSidePoloidalAngle(u, v, 0.6, cam);
+        const proj = projectTorusPoint(u, resolvedV, majorR, minorR, 0.6, 300, 300);
+        expect(proj.isFront).toBe(true);
+        expect(proj.facing).toBeGreaterThanOrEqual(0.14 - 1e-4);
+      }
+    }
+    // Already front-facing point is left untouched.
+    const frontV = Math.PI * 0.45;
+    expect(resolveNearSidePoloidalAngle(0.4, frontV, 0, cam)).toBe(frontV);
+  });
+
+  it('selects the ~30 nearest strands around target toroidal angle u (including 0/2pi wrap)', () => {
+    const strands = generateHornStrands(TORUS_STRAND_COUNT);
+    const nearSeam = selectHighlightStrandIndices(strands, 0.01, TORUS_HIGHLIGHT_BUNDLE_COUNT);
+    expect(nearSeam.indices).toHaveLength(TORUS_HIGHLIGHT_BUNDLE_COUNT);
+    expect(nearSeam.halfWidth).toBeGreaterThan(0);
+    // Must wrap cleanly across 2pi -> includes strands with u0 near 2pi as well as near 0.
+    const pickedU = nearSeam.indices.map(idx => strands[idx].u0);
+    expect(pickedU.some(u => u > Math.PI * 1.9)).toBe(true);
+    expect(pickedU.some(u => u < 0.1)).toBe(true);
+    for (const u of pickedU) {
+      expect(angularDistance(u, 0.01)).toBeLessThanOrEqual(nearSeam.halfWidth);
+    }
   });
 
   it('produces stable symbol hashes and distinct poloidal phase bands', () => {
