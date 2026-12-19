@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
@@ -9,7 +9,8 @@ import type {
 } from '../types';
 import type { OpenCycle } from '../signal/directionalCycles';
 import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
-import StarMapTorus from './StarMapTorus';
+import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
+import DeskOrderPulses from './DeskOrderPulses';
 import {
   beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
   feedTime, formatAge, heatCellColor, lagClock, lagSource, lagTone,
@@ -370,6 +371,7 @@ function OrdersPanel({
   symbol,
   pick,
   nowMs,
+  onHoverOrder,
 }: {
   live?: LiveAutoStatusResponse;
   liveError: boolean;
@@ -380,6 +382,7 @@ function OrdersPanel({
   symbol?: string;
   pick: (sym: string) => void;
   nowMs: number;
+  onHoverOrder?: (sym: string | null) => void;
 }) {
   const maxSlots = resolveMaxPositions(live);
   const positions = (live?.positions ?? []).map(pos => normalizeLivePosition(pos, nowMs));
@@ -418,7 +421,11 @@ function OrdersPanel({
       <p className="dn-empty" role="status">加载自动下单状态…</p>
     ) : <>
       {positions.length === 0 ? (
-        <div className="dn-order-empty">
+        <div
+          className="dn-order-empty"
+          data-order-card="empty-box"
+          data-order-armed={String(Boolean(live.armed))}
+        >
           <strong>
             {live.armed
               ? '空仓观望 · 等待信号'
@@ -436,7 +443,7 @@ function OrdersPanel({
             const pos = positions[idx];
             if (!pos) {
               return (
-                <div key={`open-empty-${idx}`} className="dn-slot-empty">
+                <div key={`open-empty-${idx}`} className="dn-slot-empty" data-order-card="slot-empty">
                   <span className="dn-slot-num">仓{idx + 1}</span>
                   <span>空余仓位</span>
                 </div>
@@ -452,8 +459,16 @@ function OrdersPanel({
                 type="button"
                 key={pos.id}
                 className="dn-order-card"
+                data-order-card="position"
+                data-order-symbol={pos.symbol}
+                data-order-side={pos.side}
+                data-order-exit={pos.exitStatus ?? 'none'}
                 aria-pressed={pos.symbol === symbol}
                 onClick={() => pick(pos.symbol)}
+                onMouseEnter={() => onHoverOrder?.(pos.symbol)}
+                onMouseLeave={() => onHoverOrder?.(null)}
+                onFocus={() => onHoverOrder?.(pos.symbol)}
+                onBlur={() => onHoverOrder?.(null)}
               >
                 <div className="dn-pick-top">
                   <span className="dn-pick-id">
@@ -618,6 +633,9 @@ export default function Desk() {
   const [selection, setSelection] = useState<string>();
   const [bar, setBar] = useState<Bar>('1H');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [hoveredOrderSymbol, setHoveredOrderSymbol] = useState<string | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const torusAnchorRef = useRef<TorusAnchorTelemetry | null>(null);
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
@@ -642,12 +660,18 @@ export default function Desk() {
   const symbol = selected?.symbol;
   const chartQuery = useDeskChart(symbol, bar);
   const status = isError ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
+  const ordersKey = [
+    data?.stars.length ? 's1' : 's0',
+    liveAutoQuery.data?.armed ? '1' : '0',
+    maxPositions,
+    ...(liveAutoQuery.data?.positions ?? []).map(p => `${p.id}:${p.symbol}:${p.side}:${p.status}`),
+  ].join('|');
 
   return <div className={`desk-page desk-neon${reducedMotion ? ' is-reduced-motion' : ''}`}>
     <DeskHeader data={data} nowMs={nowMs} maxPositions={maxPositions} />
     <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
-    <div className="dn-grid">
+    <div ref={gridRef} className="dn-grid">
       <CandidatePoolPanel
         data={slotsQuery.data}
         isError={slotsQuery.isError}
@@ -664,6 +688,8 @@ export default function Desk() {
         pick={setSelection}
         status={status}
         reducedMotion={reducedMotion}
+        anchorRef={torusAnchorRef}
+        hoveredOrderSymbol={hoveredOrderSymbol}
       />
       <OrdersPanel
         live={liveAutoQuery.data}
@@ -675,6 +701,15 @@ export default function Desk() {
         symbol={symbol}
         pick={setSelection}
         nowMs={nowMs}
+        onHoverOrder={setHoveredOrderSymbol}
+      />
+      <DeskOrderPulses
+        gridRef={gridRef}
+        torusAnchorRef={torusAnchorRef}
+        selectedSymbol={symbol}
+        hoveredOrderSymbol={hoveredOrderSymbol}
+        reducedMotion={reducedMotion}
+        ordersKey={ordersKey}
       />
       <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
