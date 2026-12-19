@@ -2,8 +2,14 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
-import type { AutoOrderSource, LiveAutoLeverage, LiveAutoStatusResponse } from '../types';
+import type {
+  AutoOrderSource,
+  LiveAutoLeverage,
+  LiveAutoSafeLeverage,
+  LiveAutoStatusResponse,
+} from '../types';
 import { formatUsdtSigned } from '../pages/slotsData';
+import { resolveMaxPositions } from '../pages/orderProgress';
 import './liveAutoCard.css';
 
 export const LIVE_AUTO_ENDPOINT = '/api/exchanges/okx/bot/live-auto';
@@ -11,37 +17,59 @@ export const LIVE_AUTO_QUERY_KEY = ['okx-live-auto-bot'] as const;
 export const LIVE_ARM_CONFIRM_PHRASE = '开启实盘自动交易';
 
 const BANNER_TEXT = '前瞻样本不足（2027-01-25 复查），开启即用真实资金';
-const LEVERAGE_OPTIONS: readonly LiveAutoLeverage[] = [1, 2, 3];
-const LEVERAGE_WARN_TEXT = '杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平';
-const PCT_MIN = 1;
-const PCT_MAX = 25;
-const PCT_STEP = 0.5;
+const DEFAULT_MAX_LEVERAGE = 20;
+const DEFAULT_SAFE_LEVERAGE: LiveAutoSafeLeverage = { long: 7, short: 4 };
+const BASE_LEVERAGE_TICKS = [1, 3, 5, 10, 20] as const;
+const OKX_CAP_NOTE = '实际倍数不超过该币在 OKX 的上限';
 const usdtFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
-function pctRatioToDisplay(pct: number): number {
-  return Math.round(pct * 10000) / 100;
+function resolveMaxLeverage(bot?: LiveAutoStatusResponse): number {
+  const n = bot?.max_leverage;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 1
+    ? Math.floor(n)
+    : DEFAULT_MAX_LEVERAGE;
 }
 
-function percentToRatio(pctPercent: number): number {
-  return Math.round(pctPercent * 100) / 10000;
+function resolveSafeLeverage(bot?: LiveAutoStatusResponse): LiveAutoSafeLeverage {
+  const s = bot?.safe_leverage;
+  return {
+    long:
+      typeof s?.long === 'number' && Number.isFinite(s.long) && s.long >= 1
+        ? Math.floor(s.long)
+        : DEFAULT_SAFE_LEVERAGE.long,
+    short:
+      typeof s?.short === 'number' && Number.isFinite(s.short) && s.short >= 1
+        ? Math.floor(s.short)
+        : DEFAULT_SAFE_LEVERAGE.short,
+  };
 }
 
-function formatPctNumber(pctPercent: number): string {
-  return Number(pctPercent.toFixed(2)).toString();
+function clampLeverage(raw: number | undefined, maxLeverage: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
+  return Math.min(maxLeverage, Math.max(1, Math.round(raw)));
 }
 
-function parsePctPercent(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const num = Number(trimmed);
-  if (!Number.isFinite(num) || num < PCT_MIN || num > PCT_MAX) return null;
-  const scaled = num * 100;
-  if (Math.abs(scaled - Math.round(scaled)) > 1e-6) return null;
-  return Math.round(scaled) / 100;
+function leverageTicks(maxLeverage: number): number[] {
+  const ticks = BASE_LEVERAGE_TICKS.filter(t => t <= maxLeverage);
+  if (ticks[ticks.length - 1] !== maxLeverage) ticks.push(maxLeverage);
+  return ticks;
 }
 
-function rulesText(pctPercent: number, capUsdt: number, leverage: LiveAutoLeverage): string {
-  return `每单保证金 min(可用 ${formatPctNumber(pctPercent)}%, ${capUsdt} USDT) · ${leverage} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 2 仓 · 日亏 3% 自动停（含浮亏） · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
+function leverageWarningText(
+  leverage: number,
+  allowLong: boolean,
+  allowShort: boolean,
+  safe: LiveAutoSafeLeverage,
+): string | null {
+  const parts: string[] = [];
+  if (allowLong && leverage > safe.long) parts.push(`做多超过 ${safe.long}x`);
+  if (allowShort && leverage > safe.short) parts.push(`做空超过 ${safe.short}x`);
+  if (parts.length === 0) return null;
+  return `${parts.join('、')}：价格到止损前可能先被强平，亏掉该仓保证金`;
+}
+
+function rulesText(maxPositions: number, leverage: LiveAutoLeverage): string {
+  return `每仓保证金 = 总权益 ÷ ${maxPositions}（余额不足按可用）· ${leverage} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 ${maxPositions} 仓 · 日亏 3% 自动停（含浮亏）· 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
 }
 
 const DISARM_LABELS: Record<string, string> = {
@@ -99,10 +127,15 @@ interface PendingConfirm {
   allowShort: boolean;
   orderSource: AutoOrderSource;
   autoLeverage: LiveAutoLeverage;
-  pct: number;
 }
 
-export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null } = {}) {
+export default function LiveAutoCard({
+  totalEq,
+  availUsdt,
+}: {
+  totalEq?: number | null;
+  availUsdt?: number | null;
+} = {}) {
   const queryClient = useQueryClient();
   const query = useQuery<LiveAutoStatusResponse>({
     queryKey: LIVE_AUTO_QUERY_KEY,
@@ -117,33 +150,36 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
   const [draftShort, setDraftShort] = useState(false);
   const [draftSource, setDraftSource] = useState<AutoOrderSource>('jev');
   const [draftLeverage, setDraftLeverage] = useState<LiveAutoLeverage>(1);
-  const [draftPct, setDraftPct] = useState<number>(5);
-  const [pctText, setPctText] = useState<string>('5');
   const [confirmModal, setConfirmModal] = useState<PendingConfirm | null>(null);
   const [confirmInput, setConfirmInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string }>();
+
+  const maxLeverage = resolveMaxLeverage(bot);
+  const safeLeverage = resolveSafeLeverage(bot);
+  const savedLeverage = clampLeverage(bot?.auto_leverage, maxLeverage);
 
   useEffect(() => {
     if (!bot) return;
     setDraftLong(bot.allow_long);
     setDraftShort(bot.allow_short);
     setDraftSource(bot.order_source === 'rule_top2' ? 'rule_top2' : 'jev');
-    setDraftLeverage(bot.auto_leverage === 2 || bot.auto_leverage === 3 ? bot.auto_leverage : 1);
-    const pctNum = pctRatioToDisplay(bot.pct ?? 0.05);
-    setDraftPct(pctNum);
-    setPctText(formatPctNumber(pctNum));
-  }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source, bot?.auto_leverage, bot?.pct]);
+    setDraftLeverage(clampLeverage(bot.auto_leverage, resolveMaxLeverage(bot)));
+  }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source, bot?.auto_leverage, bot?.max_leverage]);
 
   const pill = statePillText(bot);
   const hasSide = draftLong || draftShort;
   const needsJevKey = draftSource === 'jev' && !bot?.jev_key_configured;
-  const parsedPct = parsePctPercent(pctText);
-  const pctValid = parsedPct !== null;
-  const savedPctDisplay = pctRatioToDisplay(bot?.pct ?? 0.05);
-  const pctDirty = parsedPct !== null && parsedPct !== savedPctDisplay;
-  const canArm = Boolean(bot?.key_configured) && hasSide && !needsJevKey && pctValid;
-  const capUsdt = bot?.max_notional_usdt ?? 100;
+  const canArm = Boolean(bot?.key_configured) && hasSide && !needsJevKey;
+  const maxPositions = resolveMaxPositions(bot);
+  const ticks = leverageTicks(maxLeverage);
+  const levWarning = leverageWarningText(draftLeverage, draftLong, draftShort, safeLeverage);
+  const equity =
+    totalEq != null && Number.isFinite(totalEq) && totalEq >= 0
+      ? totalEq
+      : availUsdt != null && Number.isFinite(availUsdt) && availUsdt >= 0
+        ? availUsdt
+        : null;
 
   async function submitPut(
     enabled: boolean,
@@ -151,7 +187,6 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
     allowShort: boolean,
     orderSource: AutoOrderSource,
     autoLeverage: LiveAutoLeverage,
-    pct: number,
     confirm?: string,
   ) {
     setBusy(true);
@@ -163,7 +198,6 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
         allow_short: allowShort,
         order_source: orderSource,
         auto_leverage: autoLeverage,
-        pct,
         ...(confirm !== undefined ? { confirm } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: LIVE_AUTO_QUERY_KEY });
@@ -209,7 +243,6 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
       return;
     }
     const addingSide = (side === 'long' && nextLong) || (side === 'short' && nextShort);
-    const activePct = percentToRatio(draftPct);
     if (addingSide) {
       setConfirmInput('');
       setConfirmModal({
@@ -217,11 +250,10 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
         allowShort: nextShort,
         orderSource: draftSource,
         autoLeverage: draftLeverage,
-        pct: activePct,
       });
       return;
     }
-    void submitPut(true, nextLong, nextShort, draftSource, draftLeverage, activePct);
+    void submitPut(true, nextLong, nextShort, draftSource, draftLeverage);
   }
 
   function handleSourceChange(nextSource: AutoOrderSource) {
@@ -236,92 +268,32 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
       allowShort: draftShort,
       orderSource: nextSource,
       autoLeverage: draftLeverage,
-      pct: percentToRatio(draftPct),
     });
   }
 
-  function handleLeverageChange(nextLeverage: LiveAutoLeverage) {
-    if (nextLeverage === draftLeverage) return;
-    if (!bot?.armed) {
-      setDraftLeverage(nextLeverage);
-      return;
-    }
+  function handleLeverageInput(rawValue: string) {
+    const nextLeverage = clampLeverage(Number(rawValue), maxLeverage);
+    setDraftLeverage(nextLeverage);
+  }
+
+  function commitArmedLeverage(targetLeverage = draftLeverage) {
+    if (!bot?.armed || targetLeverage === savedLeverage || confirmModal) return;
     setConfirmInput('');
     setConfirmModal({
       allowLong: draftLong,
       allowShort: draftShort,
       orderSource: draftSource,
-      autoLeverage: nextLeverage,
-      pct: percentToRatio(draftPct),
-    });
-  }
-
-  function handlePctStep(delta: number) {
-    const base = parsePctPercent(pctText) ?? draftPct;
-    const next = Math.min(PCT_MAX, Math.max(PCT_MIN, Math.round((base + delta) * 100) / 100));
-    if (next === draftPct && pctText === formatPctNumber(next)) return;
-    if (!bot?.armed) {
-      setDraftPct(next);
-      setPctText(formatPctNumber(next));
-      return;
-    }
-    setConfirmInput('');
-    setConfirmModal({
-      allowLong: draftLong,
-      allowShort: draftShort,
-      orderSource: draftSource,
-      autoLeverage: draftLeverage,
-      pct: percentToRatio(next),
-    });
-  }
-
-  function handlePctInputChange(raw: string) {
-    setPctText(raw);
-    const parsed = parsePctPercent(raw);
-    if (parsed !== null && !bot?.armed) {
-      setDraftPct(parsed);
-    }
-  }
-
-  function handlePctCommit() {
-    const parsed = parsePctPercent(pctText);
-    if (parsed === null) {
-      setNotice({ kind: 'err', text: '每单比例需在 1%–25% 之间（最多 2 位小数）' });
-      return;
-    }
-    setNotice(undefined);
-    if (!bot?.armed) {
-      setDraftPct(parsed);
-      setPctText(formatPctNumber(parsed));
-      return;
-    }
-    if (parsed === savedPctDisplay) {
-      setPctText(formatPctNumber(parsed));
-      return;
-    }
-    setConfirmInput('');
-    setConfirmModal({
-      allowLong: draftLong,
-      allowShort: draftShort,
-      orderSource: draftSource,
-      autoLeverage: draftLeverage,
-      pct: percentToRatio(parsed),
+      autoLeverage: targetLeverage,
     });
   }
 
   function openArmDialog() {
-    const parsed = parsePctPercent(pctText);
-    if (parsed === null) {
-      setNotice({ kind: 'err', text: '每单比例需在 1%–25% 之间（最多 2 位小数）' });
-      return;
-    }
     setConfirmInput('');
     setConfirmModal({
       allowLong: draftLong,
       allowShort: draftShort,
       orderSource: draftSource,
       autoLeverage: draftLeverage,
-      pct: percentToRatio(parsed),
     });
   }
 
@@ -369,16 +341,16 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
         )}
       </div>
 
-      <p className="live-auto-rules">{rulesText(parsedPct ?? draftPct, capUsdt, draftLeverage)}</p>
-      {availUsdt != null && Number.isFinite(availUsdt) && availUsdt >= 0 && (
+      <p className="live-auto-rules">{rulesText(maxPositions, draftLeverage)}</p>
+      {equity != null && (
         <p className="live-auto-example">
-          按当前可用 {usdtFormat.format(availUsdt)} USDT：每单保证金约{' '}
-          {usdtFormat.format(Math.min(availUsdt * percentToRatio(parsedPct ?? draftPct), capUsdt))} USDT
+          按当前权益 {usdtFormat.format(equity)} USDT：每仓保证金约{' '}
+          {usdtFormat.format(equity / maxPositions)} USDT
         </p>
       )}
-      {draftLeverage > 1 && (
-        <p className="live-auto-lev-note" role="note">
-          {LEVERAGE_WARN_TEXT}
+      {levWarning && (
+        <p className="live-auto-lev-warn" role="alert">
+          {levWarning}
         </p>
       )}
 
@@ -419,77 +391,56 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
               </button>
             </div>
 
-            <div className="live-auto-group" role="radiogroup" aria-label="实盘杠杆倍数">
-              <span className="live-auto-label">杠杆</span>
-              {LEVERAGE_OPTIONS.map(lev => (
-                <button
-                  key={lev}
-                  type="button"
-                  role="radio"
-                  aria-checked={draftLeverage === lev}
-                  className={`live-auto-btn${draftLeverage === lev ? ' is-active' : ''}`}
-                  disabled={busy}
-                  onClick={() => handleLeverageChange(lev)}
-                >
-                  {lev}x
-                </button>
-              ))}
-            </div>
-
-            <div className="live-auto-group">
-              <label className="live-auto-label" htmlFor="live-auto-pct-input">
-                每单比例
-              </label>
-              <div className="live-auto-pct-box">
-                <button
-                  type="button"
-                  className="live-auto-step-btn"
-                  aria-label="减少每单比例"
-                  disabled={busy || (parsedPct ?? draftPct) <= PCT_MIN}
-                  onClick={() => handlePctStep(-PCT_STEP)}
-                >
-                  −
-                </button>
+            <div className="live-auto-group live-auto-lev-group">
+              <div className="live-auto-lev-head">
+                <label className="live-auto-label" htmlFor="live-auto-lev-slider">
+                  杠杆
+                </label>
+                <span className={`live-auto-lev-badge${levWarning ? ' is-warn' : ''}`}>
+                  {draftLeverage}x
+                </span>
+                <span className="live-auto-lev-cap-note">{OKX_CAP_NOTE}</span>
+              </div>
+              <div className="live-auto-slider-wrap">
                 <input
-                  id="live-auto-pct-input"
-                  aria-label="每单比例"
-                  type="number"
-                  className="live-auto-pct-input"
-                  min={PCT_MIN}
-                  max={PCT_MAX}
-                  step={PCT_STEP}
-                  value={pctText}
+                  id="live-auto-lev-slider"
+                  type="range"
+                  className={`live-auto-slider${levWarning ? ' is-warn' : ''}`}
+                  min={1}
+                  max={maxLeverage}
+                  step={1}
+                  value={draftLeverage}
+                  aria-label="杠杆倍数"
+                  aria-valuetext={`${draftLeverage} 倍`}
                   disabled={busy}
-                  onChange={e => handlePctInputChange(e.target.value)}
-                  onBlur={handlePctCommit}
+                  onChange={e => handleLeverageInput(e.target.value)}
+                  onPointerUp={() => commitArmedLeverage()}
+                  onMouseUp={() => commitArmedLeverage()}
+                  onTouchEnd={() => commitArmedLeverage()}
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      handlePctCommit();
+                      commitArmedLeverage();
                     }
                   }}
                 />
-                <span className="live-auto-pct-unit">%</span>
-                <button
-                  type="button"
-                  className="live-auto-step-btn"
-                  aria-label="增加每单比例"
-                  disabled={busy || (parsedPct ?? draftPct) >= PCT_MAX}
-                  onClick={() => handlePctStep(PCT_STEP)}
-                >
-                  +
-                </button>
+                <div className="live-auto-ticks" aria-hidden="true">
+                  {ticks.map((tick, idx) => {
+                    const ratio = maxLeverage > 1 ? ((tick - 1) / (maxLeverage - 1)) * 100 : 0;
+                    const alignClass =
+                      idx === 0 ? ' is-first' : idx === ticks.length - 1 ? ' is-last' : '';
+                    return (
+                      <span
+                        key={tick}
+                        className={`live-auto-tick${alignClass}${draftLeverage === tick ? ' is-active' : ''}`}
+                        style={{ left: `${ratio}%` }}
+                      >
+                        {tick}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
-              {bot.armed && pctDirty && (
-                <button
-                  type="button"
-                  className="live-auto-btn is-active"
-                  disabled={busy || !pctValid}
-                  onClick={handlePctCommit}
-                >
-                  应用比例
-                </button>
-              )}
             </div>
 
             <div className="live-auto-group" role="radiogroup" aria-label="实盘下单来源">
@@ -519,7 +470,7 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
 
           <div className="live-auto-meta">
             <span>
-              当前自动持仓 {bot.open_count}/{bot.max_positions}
+              当前自动持仓 {bot.open_count}/{maxPositions}
             </span>
             <span>今日已实现 {formatUsdtSigned(bot.today_realized)}</span>
             <span>
@@ -682,7 +633,7 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
                 .filter(Boolean)
                 .join(' / ')}
               {' · '}来源：{confirmModal.orderSource === 'jev' ? 'Jev' : '规则前 2'}
-              {' · '}每单 {formatPctNumber(pctRatioToDisplay(confirmModal.pct))}%（上限 {capUsdt} USDT） · {confirmModal.autoLeverage} 倍逐仓
+              {' · '}每仓 = 总权益 ÷ {maxPositions}（余额不足按可用） · {confirmModal.autoLeverage} 倍逐仓
             </p>
             <label htmlFor="live-auto-confirm-input">
               请输入「{LIVE_ARM_CONFIRM_PHRASE}」确认
@@ -703,6 +654,7 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
                 onClick={() => {
                   setConfirmModal(null);
                   setConfirmInput('');
+                  if (bot?.armed) setDraftLeverage(savedLeverage);
                 }}
               >
                 取消
@@ -718,7 +670,6 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
                     confirmModal.allowShort,
                     confirmModal.orderSource,
                     confirmModal.autoLeverage,
-                    confirmModal.pct,
                     confirmInput.trim(),
                   )
                 }

@@ -47,7 +47,7 @@ beforeEach(() => {
     auto_leverage: 1,
     pct: 0.05,
     max_notional_usdt: 100,
-    max_positions: 2,
+    max_positions: 5,
     daily_loss_pct: 0.03,
     consecutive_errors: 0,
     disarm_reason: null,
@@ -62,10 +62,6 @@ beforeEach(() => {
     positions: [],
     closed_trades: [],
   });
-  mock.onGet(`${manualPath}/settings`).reply(200, {
-    enabled: true, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
-  });
-  mock.onGet(`${manualPath}/tpsl`).reply(200, []);
   mock.onGet(`${manualPath}/actions`).reply(200, []);
   client = new QueryClient();
   vi.stubGlobal('ResizeObserver', class {
@@ -92,7 +88,7 @@ function show(width = 1320, path = '/account') {
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Account /><Search /></MemoryRouter></QueryClientProvider>);
 }
 
-it('renders the live balance, LiveAutoCard, and all three tables without any demo UI', async () => {
+it('renders live balance, coverage, positions, actions, LiveAutoCard, and omits removed cards', async () => {
   mock.onGet(endpoint).reply(config => {
     expect(config.params).toEqual({ env: 'live' });
     return [200, account];
@@ -113,6 +109,7 @@ it('renders the live balance, LiveAutoCard, and all three tables without any dem
   expect(screen.queryByText(/模拟盘/)).toBeNull();
   expect(screen.queryByRole('region', { name: '模拟盘自动下单' })).toBeNull();
   expect(await screen.findByRole('region', { name: '实盘自动下单' })).toBeTruthy();
+  expect(screen.getByText('按当前权益 12,000 USDT：每仓保证金约 2,400 USDT')).toBeTruthy();
   expect(screen.getByTestId('account-search').textContent).toBe('?exchange=okx&env=live');
   expect(screen.getByText('−23.40').className).toBe('sg-down');
   expect(screen.getByText(/更新于 \d\d:\d\d:\d\d/)).toBeTruthy();
@@ -122,12 +119,20 @@ it('renders the live balance, LiveAutoCard, and all three tables without any dem
   const positions = within(screen.getByRole('table', { name: '持仓' }));
   expect(positions.getByText('多')).toBeTruthy();
   expect(positions.getByText('+2.00%').className).toBe('sg-up');
-  expect(within(screen.getByRole('table', { name: '挂单' })).getByText('待成交')).toBeTruthy();
-  expect(within(screen.getByRole('table', { name: '近 7 天成交' })).getByText('-0.25 USDT')).toBeTruthy();
+  expect(screen.getByRole('region', { name: '操作记录' })).toBeTruthy();
+  // Removed cards must not appear anywhere on Account.
+  expect(screen.queryByText('挂单')).toBeNull();
+  expect(screen.queryByText('近 7 天成交')).toBeNull();
+  expect(screen.queryByText('止盈止损单')).toBeNull();
+  expect(screen.queryByText('手动交易')).toBeNull();
   expect(screen.queryByRole('region', { name: '自动交易记录' })).toBeNull();
+  // Removed endpoints (/manual/settings, /manual/tpsl) must not be requested.
+  const urls = mock.history.get.map(req => req.url);
+  expect(urls).not.toContain(`${manualPath}/settings`);
+  expect(urls).not.toContain(`${manualPath}/tpsl`);
 });
 
-it('treats demo-only key as disconnected and ignores legacy env=demo order deep links', async () => {
+it('treats demo-only key as disconnected and ignores legacy env=demo deep links', async () => {
   const demoOnly = exchangeList();
   demoOnly[0].status.demo = { ...savedKey, masked_api_key: '••••demo' };
   mock.onGet(EXCHANGES_ENDPOINT).reply(200, demoOnly);
@@ -140,12 +145,13 @@ it('treats demo-only key as disconnected and ignores legacy env=demo order deep 
   expect(mock.history.get.map(request => request.url)).toEqual([EXCHANGES_ENDPOINT]);
 });
 
-it('shows independent empty states for a configured account', async () => {
+it('shows empty states for positions and actions on a configured account', async () => {
   mock.onGet(endpoint).reply(200, empty);
   show();
   expect(await screen.findByText('暂无持仓')).toBeTruthy();
-  expect(screen.getByText('暂无挂单')).toBeTruthy();
-  expect(screen.getByText('近 7 天暂无成交')).toBeTruthy();
+  expect(await screen.findByText('暂无操作记录')).toBeTruthy();
+  expect(screen.queryByText('暂无挂单')).toBeNull();
+  expect(screen.queryByText('近 7 天暂无成交')).toBeNull();
 });
 
 it('links to settings without requesting an account when no exchanges are connected', async () => {
@@ -197,34 +203,33 @@ it('restores the selection from the URL and switches only between live-connected
   expect(screen.getByTestId('account-search').textContent).toBe('?exchange=okx&env=live');
 });
 
-it('renders cards at phone width', async () => {
+it('renders cards at phone width for positions and actions only', async () => {
   mock.onGet(endpoint).reply(200, account);
+  mock.onGet(`${manualPath}/actions`).reply(200, [
+    {
+      id: 'act-1', action: 'close', symbol: 'SOL-USDT-SWAP', status: 'unknown',
+      ord_id: '17833', error: '结果未确认，请在 OKX 核对', created_at: empty.fetched_at,
+    },
+  ]);
   const view = show(390);
   expect(await screen.findByRole('heading', { name: 'BTC-USDT-SWAP' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'SOL-USDT-SWAP' })).toBeTruthy();
   expect(screen.queryByRole('table')).toBeNull();
-  expect(view.container.querySelectorAll('.account-card')).toHaveLength(3);
+  expect(view.container.querySelectorAll('.account-card')).toHaveLength(2);
 });
 
 it.each(['unknown response', 'network error', 409, 503])(
-  'requires a live preview and confirmation and prevents retry after %s', async outcome => {
-  const entries = exchangeList(savedKey);
-  entries[0].status.live = { ...savedKey, perm: 'read_only,trade', ip_bound: true };
-  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
-  mock.onGet(endpoint).reply(200, { ...empty, env: 'live' });
-  mock.onGet(`${manualPath}/contract`).reply(({ params }) => {
-    expect(params).toEqual({ env: 'live', symbol: 'SOL-USDT-SWAP' });
-    return [200, { last: '100.13', tick: '0.25', min_notional_usdt: 1, tradable: true, max_leverage: 1 }];
+  'previews and confirms isolated position close and prevents retry after %s', async outcome => {
+  mock.onGet(endpoint).reply(200, {
+    ...empty, env: 'live', config: { ...empty.config, pos_mode: 'net_mode' },
+    positions: [{ ...account.positions[0], side: 'short', margin_mode: 'isolated' }],
   });
   mock.onPost(`${manualPath}/preview`).reply(({ data, params }) => {
+    expect(JSON.parse(data)).toEqual({ action: 'close', symbol: 'BTC-USDT-SWAP', side: 'short' });
     expect(params).toEqual({ env: 'live' });
-    expect(JSON.parse(data)).toEqual({
-      action: 'place', symbol: 'SOL-USDT-SWAP', side: 'short', type: 'market',
-      notional_usdt: '12', leverage: 1, sl_px: '105.25', tp_px: '90',
-    });
     return [200, {
-      id: 'preview-fixture', expires_at: new Date(Date.now() + 60000).toISOString(),
-      summary: { symbol: 'SOL-USDT-SWAP', side: 'short', size: '1.2', sl_px: '105', tp_px: '90',
-        notional_usdt: '12', est_loss_usdt: '0.6', est_fee_usdt: '0.012', warnings: [] },
+      id: 'close-fixture', expires_at: new Date(Date.now() + 60000).toISOString(),
+      summary: { symbol: 'BTC-USDT-SWAP', side: 'short', size: '2', warnings: [] },
     }];
   });
   const confirmRequest = mock.onPost(`${manualPath}/confirm`);
@@ -238,110 +243,33 @@ it.each(['unknown response', 'network error', 409, 503])(
         : [200, { status: 'unknown', error: '结果未确认，请在 OKX 核对', ord_id: null }];
     });
   }
-  show(390, '/account?env=live&order=SOL-USDT-SWAP&side=short');
-  const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByText('实盘 · 真实资金')).toBeTruthy();
-  expect((dialog.getByLabelText('合约搜索') as HTMLInputElement).value).toBe('SOL-USDT-SWAP');
-  expect((dialog.getByLabelText('方向') as HTMLSelectElement).value).toBe('short');
-  await dialog.findByText(/最新价 100.13/);
-  expect((dialog.getByLabelText('止损价') as HTMLInputElement).value).toBe('105.25');
-  expect((dialog.getByLabelText('止盈价') as HTMLInputElement).value).toBe('90');
-  expect(mock.history.post).toHaveLength(0);
-  fireEvent.change(dialog.getByLabelText('金额 USDT'), { target: { value: '12' } });
-  fireEvent.click(dialog.getByRole('button', { name: '预览下单' }));
-  const confirm = await dialog.findByRole('button', { name: '确认实盘下单' });
-  expect(confirm.classList.contains('manual-confirm-live')).toBe(true);
-  expect(dialog.getByText('止损时约亏 0.6 USDT')).toBeTruthy();
-  expect(mock.history.post).toHaveLength(1);
-  fireEvent.click(confirm);
-  expect(await dialog.findByText('结果未确认，请在 OKX 核对')).toBeTruthy();
-  expect(mock.history.post).toHaveLength(2);
-  expect(JSON.parse(mock.history.post[1].data)).toEqual({ id: 'preview-fixture' });
-  expect(dialog.queryByRole('button', { name: '确认实盘下单' })).toBeNull();
-  expect(dialog.queryByRole('button', { name: '返回修改' })).toBeNull();
-});
-
-it('keeps emergency stop accessible while the live account read fails and hides order buttons', async () => {
-  const entries = exchangeList(savedKey);
-  entries[0].status.live = { ...savedKey, perm: 'read_only,trade', ip_bound: true };
-  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
-  mock.onGet(endpoint).reply(502, { error: { message: '余额读取失败' } });
-  show(390, '/account?env=live&order=SOL-USDT-SWAP&side=long');
-  expect((await screen.findByRole('alert')).textContent).toContain('余额读取失败');
-  const manual = within(screen.getByRole('region', { name: '手动交易' }));
-  expect(manual.getByRole('button', { name: '全部停止' })).toBeTruthy();
-  expect(await manual.findByLabelText('每个合约上限 USDT')).toBeTruthy();
-  expect(manual.queryByRole('button', { name: '下单' })).toBeNull();
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(mock.history.post).toHaveLength(0);
-});
-
-it('can preview an isolated net-mode short close in the live slot', async () => {
-  const entries = exchangeList(savedKey);
-  entries[0].status.live = { ...savedKey, perm: 'read_only,trade', ip_bound: true };
-  mock.onGet(EXCHANGES_ENDPOINT).reply(200, entries);
-  mock.onGet(endpoint).reply(200, {
-    ...empty, env: 'live', config: { ...empty.config, pos_mode: 'net_mode' },
-    positions: [{ ...account.positions[0], side: 'short', margin_mode: 'isolated' }],
-  });
-  mock.onPost(`${manualPath}/preview`).reply(({ data, params }) => {
-    expect(JSON.parse(data)).toEqual({ action: 'close', symbol: 'BTC-USDT-SWAP', side: 'short' });
-    expect(params).toEqual({ env: 'live' });
-    return [200, {
-      id: 'close-fixture', expires_at: new Date(Date.now() + 60000).toISOString(),
-      summary: { symbol: 'BTC-USDT-SWAP', side: 'short', size: '2', warnings: [] },
-    }];
-  });
   show(390, '/account?env=live');
   const positions = within(await screen.findByRole('region', { name: '持仓' }));
   fireEvent.click(positions.getByRole('button', { name: '平仓' }));
   const dialog = within(await screen.findByRole('dialog', { name: '平仓' }));
+  expect(dialog.getByText('实盘 · 真实资金')).toBeTruthy();
   fireEvent.click(dialog.getByRole('button', { name: '预览平仓' }));
-  expect(await dialog.findByRole('button', { name: '确认实盘平仓' })).toBeTruthy();
+  const confirm = await dialog.findByRole('button', { name: '确认实盘平仓' });
+  expect(confirm.classList.contains('manual-confirm-live')).toBe(true);
   expect(mock.history.post).toHaveLength(1);
+  fireEvent.click(confirm);
+  expect(await dialog.findByText('结果未确认，请在 OKX 核对')).toBeTruthy();
+  expect(mock.history.post).toHaveLength(2);
+  expect(JSON.parse(mock.history.post[1].data)).toEqual({ id: 'close-fixture' });
+  expect(dialog.queryByRole('button', { name: '确认实盘平仓' })).toBeNull();
+  expect(dialog.queryByRole('button', { name: '返回修改' })).toBeNull();
 });
 
-it.each([true, false])('separates the manual trading state from its action when enabled=%s', async enabled => {
-  mock.onGet(endpoint).reply(200, account);
-  mock.onGet(`${manualPath}/settings`).reply(200, {
-    enabled, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
-  });
-  show(390);
-  const panel = within(await screen.findByRole('region', { name: '手动交易' }));
-  const toggle = await panel.findByRole('switch', { name: enabled ? '停止开仓' : '开启手动交易', checked: enabled });
-  expect(panel.getByText(enabled ? '已开启' : '已停止')).toBeTruthy();
-  const order = (await panel.findByRole('button', { name: '下单' })) as HTMLButtonElement;
-  expect(order.disabled).toBe(!enabled);
-  expect(order.title).toBe(enabled ? '' : '请先开启手动交易');
-  expect(toggle.closest('form')).toBeTruthy();
-  expect(panel.getByRole('button', { name: '保存限制' }).nextElementSibling).toBe(toggle);
-  expect(order.parentElement).toBe(panel.getByRole('button', { name: '全部停止' }).parentElement);
-});
-
-it('leaves emergency stop available if manual settings fail to load', async () => {
-  mock.onGet(endpoint).reply(200, account);
-  mock.onGet(`${manualPath}/settings`).reply(502, { error: { message: '暂时读不到设置' } });
-  show();
-  const panel = within(await screen.findByRole('region', { name: '手动交易' }));
-  expect((await panel.findByRole('alert')).textContent).toBe('暂时读不到设置');
-  expect((panel.getByRole('button', { name: '全部停止' }) as HTMLButtonElement).disabled).toBe(false);
-  expect((panel.getByRole('button', { name: '下单' }) as HTMLButtonElement).disabled).toBe(true);
-});
-
-it('shows the cross-margin hint and actions for an isolated position and an entry order', async () => {
+it('shows cross-margin hint and 平仓 button only for isolated positions', async () => {
   mock.onGet(endpoint).reply(200, {
     ...account,
     positions: [
       account.positions[0],
       { ...account.positions[0], inst_id: 'ETH-USDT-SWAP', margin_mode: 'isolated' },
     ],
-    orders: [{ ...account.orders[0], ord_id: '17833', entry: true }],
   });
   show();
   const positions = within(await screen.findByRole('region', { name: '持仓' }));
   expect(positions.getByText('全仓，请在 OKX 操作')).toBeTruthy();
   expect(positions.getAllByRole('button', { name: '平仓' })).toHaveLength(1);
-  const orders = within(screen.getByRole('region', { name: '挂单' }));
-  expect(orders.getByRole('button', { name: '改单' })).toBeTruthy();
-  expect(orders.getByRole('button', { name: '撤单' })).toBeTruthy();
 });
