@@ -1030,6 +1030,26 @@ try {
         if (canvasNonBlank < 20) {
           throw new Error(`Desk torus canvas appears blank at ${width}px (sampled lit pixels=${canvasNonBlank})`);
         }
+        const stageBox = await starmapRegion.locator('.dn-torus-stage').boundingBox();
+        const labelsBox = await starLabels.boundingBox();
+        if (!stageBox || !labelsBox) {
+          throw new Error(`Missing torus stage/labels bounding boxes at ${width}px`);
+        }
+        if (width >= 1024) {
+          // Labels occupy the right ~34% column and must never intrude into the left 66% torus stage.
+          const minLabelLeft = stageBox.x + stageBox.width * 0.64;
+          if (labelsBox.x < minLabelLeft - 2) {
+            throw new Error(`Desk torus labels intrude into left 66% stage at ${width}px (labels.x=${labelsBox.x.toFixed(1)} < ${minLabelLeft.toFixed(1)})`);
+          }
+        } else if (width === 390) {
+          // On 390px phone, labels sit cleanly below the torus band without clipping.
+          if (labelsBox.y < stageBox.y + 260) {
+            throw new Error(`Desk 390px torus labels did not move below torus band (labels.y=${labelsBox.y.toFixed(1)}, stage.y=${stageBox.y.toFixed(1)})`);
+          }
+          if (labelsBox.x + labelsBox.width > stageBox.x + stageBox.width + 2) {
+            throw new Error(`Desk 390px torus labels overflow stage width`);
+          }
+        }
         if (width === 1440) {
           const poolBox = await slotsRegion.boundingBox();
           const starBox = await desk.getByRole('region', { name: '全市场星图', exact: true }).boundingBox();

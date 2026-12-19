@@ -5,10 +5,13 @@ import {
   buildTorusLinks,
   buildTorusNodes,
   classifyTorusCategory,
+  computeCameraMatrix,
+  computeTorusSilhouette,
   diffTorusLinks,
   generateTorusFibres,
   hashSymbol,
   hitTestTorusNodes,
+  precomputeTorusFibres,
   projectTorusPoint,
   shortRuleTag,
   symbolPoloidalAngle,
@@ -115,14 +118,39 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(front.depthNorm).toBeGreaterThan(back.depthNorm);
   });
 
-  it('generates ~2,400 deterministic toroidal and poloidal fibre segments', () => {
+  it('generates 4,500–5,500 deterministic toroidal and poloidal fibre segments with precomputed buffers', () => {
     const a = generateTorusFibres();
     const b = generateTorusFibres();
-    expect(a.length).toBe(2400);
+    expect(a.length).toBe(5024);
+    expect(a.length).toBeGreaterThanOrEqual(4500);
+    expect(a.length).toBeLessThanOrEqual(5500);
     expect(a[0]).toEqual(b[0]);
-    expect(a[2399]).toEqual(b[2399]);
-    expect(a.filter(s => s.kind === 'toroidal').length).toBe(1500);
-    expect(a.filter(s => s.kind === 'poloidal').length).toBe(900);
+    expect(a[a.length - 1]).toEqual(b[b.length - 1]);
+    expect(a.filter(s => s.kind === 'toroidal').length).toBe(3360);
+    expect(a.filter(s => s.kind === 'poloidal').length).toBe(1664);
+
+    const pre = precomputeTorusFibres(a);
+    expect(pre.count).toBe(a.length);
+    expect(pre.cosU1.length).toBe(a.length);
+    expect(pre.ring1[0]).toBeGreaterThan(1 - TORUS_MINOR_RATIO - 1e-4);
+    expect(pre.ring1[0]).toBeLessThan(1 + TORUS_MINOR_RATIO + 1e-4);
+  });
+
+  it('computes an invariant outer silhouette and clearly open dark inner hole for the camera tilt', () => {
+    const cam = computeCameraMatrix();
+    // Column norms of rotation matrix must be unit length.
+    expect(Math.hypot(cam.m00, cam.m10, cam.m20)).toBeCloseTo(1, 5);
+    expect(Math.hypot(cam.m02, cam.m12, cam.m22)).toBeCloseTo(1, 5);
+
+    const sil = computeTorusSilhouette();
+    expect(sil.outer.length).toBeGreaterThanOrEqual(80);
+    expect(sil.hole.length).toBeGreaterThanOrEqual(48);
+    expect(sil.width).toBeGreaterThan(2.2);
+    expect(sil.height).toBeGreaterThan(2.7);
+    // Inner hole must be clearly open (~0.56R wide x ~0.97R tall).
+    expect(sil.holeWidth).toBeGreaterThan(0.4);
+    expect(sil.holeHeight).toBeGreaterThan(0.8);
+    expect(sil.holeWidth).toBeLessThan(sil.width * 0.45);
   });
 
   it('produces stable symbol hashes and distinct poloidal phase bands', () => {

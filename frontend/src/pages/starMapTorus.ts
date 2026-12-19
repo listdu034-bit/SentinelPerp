@@ -2,10 +2,11 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.42;
-export const TORUS_TILT_X_RAD = (62 * Math.PI) / 180;
-export const TORUS_VIEW_Y_RAD = (-22 * Math.PI) / 180;
-export const TORUS_VIEW_Z_RAD = (-10 * Math.PI) / 180;
+export const TORUS_MINOR_RATIO = 0.45;
+export const TORUS_TILT_X_RAD = (12 * Math.PI) / 180;
+export const TORUS_VIEW_Y_RAD = (48 * Math.PI) / 180;
+export const TORUS_VIEW_Z_RAD = (-8 * Math.PI) / 180;
+export const TORUS_CAM_DIST_RATIO = 4.3;
 export const TORUS_REV_MS = 90_000;
 export const TORUS_FROZEN_YAW_RAD = (35 * Math.PI) / 180;
 export const TORUS_ENTER_MS = 900;
@@ -28,7 +29,7 @@ export const TORUS_COLORS: Record<TorusCategory, string> = {
   pool_short: '#FF3B6B',
   top_signal: '#FFB020',
   avoid: '#B794F6',
-  other: '#C9C3F2',
+  other: '#B9B2EF',
 };
 
 export interface TorusLegendItem {
@@ -72,6 +73,48 @@ export interface FibreSegment {
   v2: number;
   kind: 'toroidal' | 'poloidal';
   tone: number; // 0..1 subtle per-strand brightness variation
+}
+
+export interface CameraMatrix {
+  m00: number;
+  m01: number;
+  m02: number;
+  m10: number;
+  m11: number;
+  m12: number;
+  m20: number;
+  m21: number;
+  m22: number;
+}
+
+export interface PrecomputedFibres {
+  count: number;
+  cosU1: Float32Array;
+  sinU1: Float32Array;
+  cosV1: Float32Array;
+  sinV1: Float32Array;
+  ring1: Float32Array;
+  z01: Float32Array;
+  cosU2: Float32Array;
+  sinU2: Float32Array;
+  cosV2: Float32Array;
+  sinV2: Float32Array;
+  ring2: Float32Array;
+  z02: Float32Array;
+  tone: Float32Array;
+}
+
+export interface TorusSilhouette {
+  outer: ReadonlyArray<{ x: number; y: number }>;
+  hole: ReadonlyArray<{ x: number; y: number }>;
+  centerX: number;
+  centerY: number;
+  width: number;
+  height: number;
+  holeCenterX: number;
+  holeCenterY: number;
+  holeWidth: number;
+  holeHeight: number;
 }
 
 export interface TorusNode {
@@ -150,6 +193,31 @@ export function symbolPoloidalAngle(symbol: string, phase: LivePhaseKey): number
   return ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
 
+/** Precompute combined 3x3 rotation matrix (tiltX -> viewY -> viewZ). */
+export function computeCameraMatrix(
+  tiltX = TORUS_TILT_X_RAD,
+  viewY = TORUS_VIEW_Y_RAD,
+  viewZ = TORUS_VIEW_Z_RAD,
+): CameraMatrix {
+  const cx = Math.cos(tiltX);
+  const sx = Math.sin(tiltX);
+  const cy = Math.cos(viewY);
+  const sy = Math.sin(viewY);
+  const cz = Math.cos(viewZ);
+  const sz = Math.sin(viewZ);
+  return {
+    m00: cy * cz,
+    m01: sx * sy * cz - cx * sz,
+    m02: cx * sy * cz + sx * sz,
+    m10: cy * sz,
+    m11: sx * sy * sz + cx * cz,
+    m12: cx * sy * sz - sx * cz,
+    m20: -sy,
+    m21: sx * cy,
+    m22: cx * cy,
+  };
+}
+
 /** Compute 3D torus surface point & unit normal before camera tilt, spun by yaw around ring axis. */
 export function torusPoint3D(
   u: number,
@@ -176,31 +244,15 @@ export function torusPoint3D(
   const ny0 = cosV * sinU;
   const nz0 = sinV;
 
-  // 1. Tilt about X (~62°) so the central hole opens toward the viewer.
-  const cx = Math.cos(tiltX);
-  const sx = Math.sin(tiltX);
-  const y1 = y0 * cx - z0 * sx;
-  const z1 = y0 * sx + z0 * cx;
-  const ny1 = ny0 * cx - nz0 * sx;
-  const nz1 = ny0 * sx + nz0 * cx;
-
-  // 2. Slight turn about Y (front-left perspective matching reference).
-  const cy = Math.cos(viewY);
-  const sy = Math.sin(viewY);
-  const x2 = x0 * cy + z1 * sy;
-  const z2 = -x0 * sy + z1 * cy;
-  const nx2 = nx0 * cy + nz1 * sy;
-  const nz2 = -nx0 * sy + nz1 * cy;
-
-  // 3. Subtle roll about Z to angle the hole cleanly.
-  const cz = Math.cos(viewZ);
-  const sz = Math.sin(viewZ);
-  const x3 = x2 * cz - y1 * sz;
-  const y3 = x2 * sz + y1 * cz;
-  const nx3 = nx2 * cz - ny1 * sz;
-  const ny3 = nx2 * sz + ny1 * cz;
-
-  return { x: x3, y: y3, z: z2, nx: nx3, ny: ny3, nz: nz2 };
+  const m = computeCameraMatrix(tiltX, viewY, viewZ);
+  return {
+    x: m.m00 * x0 + m.m01 * y0 + m.m02 * z0,
+    y: m.m10 * x0 + m.m11 * y0 + m.m12 * z0,
+    z: m.m20 * x0 + m.m21 * y0 + m.m22 * z0,
+    nx: m.m00 * nx0 + m.m01 * ny0 + m.m02 * nz0,
+    ny: m.m10 * nx0 + m.m11 * ny0 + m.m12 * nz0,
+    nz: m.m20 * nx0 + m.m21 * ny0 + m.m22 * nz0,
+  };
 }
 
 /** Project a 3D torus surface point onto 2D canvas coordinates. */
@@ -217,7 +269,7 @@ export function projectTorusPoint(
   viewZ = TORUS_VIEW_Z_RAD,
 ): TorusProjected {
   const pt = torusPoint3D(u, v, majorR, minorR, yaw, tiltX, viewY, viewZ);
-  const camDist = majorR * 4.3;
+  const camDist = majorR * TORUS_CAM_DIST_RATIO;
   const denom = Math.max(majorR * 0.6, camDist - pt.z);
   const scale = camDist / denom;
   const maxExtent = majorR + minorR;
@@ -229,7 +281,134 @@ export function projectTorusPoint(
     scale,
     depthNorm,
     facing: pt.nz,
-    isFront: pt.nz > -0.08 && pt.z > -majorR * 0.18,
+    isFront: pt.nz > -0.04,
+  };
+}
+
+/**
+ * Compute exact unit-scale (majorR = 1) outer silhouette and inner hole polygons
+ * for the camera orientation. Because spinning a torus around its ring axis is
+ * rotationally symmetric, this contour is invariant across yaw frames.
+ */
+export function computeTorusSilhouette(
+  minorRatio = TORUS_MINOR_RATIO,
+  tiltX = TORUS_TILT_X_RAD,
+  viewY = TORUS_VIEW_Y_RAD,
+  viewZ = TORUS_VIEW_Z_RAD,
+): TorusSilhouette {
+  const m = computeCameraMatrix(tiltX, viewY, viewZ);
+  const cam = TORUS_CAM_DIST_RATIO;
+  const uSteps = 180;
+  const vSteps = 90;
+  const xs = new Float32Array(uSteps * vSteps);
+  const ys = new Float32Array(uSteps * vSteps);
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let idx = 0;
+
+  for (let iu = 0; iu < uSteps; iu++) {
+    const u = (iu / uSteps) * Math.PI * 2;
+    const cu = Math.cos(u);
+    const su = Math.sin(u);
+    for (let iv = 0; iv < vSteps; iv++) {
+      const v = (iv / vSteps) * Math.PI * 2;
+      const cv = Math.cos(v);
+      const sv = Math.sin(v);
+      const ring = 1 + minorRatio * cv;
+      const x0 = ring * cu;
+      const y0 = ring * su;
+      const z0 = minorRatio * sv;
+      const x3 = m.m00 * x0 + m.m01 * y0 + m.m02 * z0;
+      const y3 = m.m10 * x0 + m.m11 * y0 + m.m12 * z0;
+      const z3 = m.m20 * x0 + m.m21 * y0 + m.m22 * z0;
+      const sc = cam / (cam - z3);
+      const px = x3 * sc;
+      const py = -y3 * sc;
+      xs[idx] = px;
+      ys[idx] = py;
+      idx++;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+  }
+
+  const centerX = (minX + maxX) * 0.5;
+  const centerY = (minY + maxY) * 0.5;
+
+  const outerBins = 96;
+  const outerBestR2 = new Float64Array(outerBins).fill(-1);
+  const outerX = new Float64Array(outerBins);
+  const outerY = new Float64Array(outerBins);
+
+  const holeBins = 64;
+  const holeBestR2 = new Float64Array(holeBins).fill(Infinity);
+  const holeX = new Float64Array(holeBins);
+  const holeY = new Float64Array(holeBins);
+
+  const invTwoPi = 1 / (Math.PI * 2);
+  for (let i = 0; i < idx; i++) {
+    const px = xs[i];
+    const py = ys[i];
+
+    const dxo = px - centerX;
+    const dyo = py - centerY;
+    const angO = Math.atan2(dyo, dxo);
+    const bo = Math.floor(((angO + Math.PI) * invTwoPi) * outerBins) % outerBins;
+    const r2o = dxo * dxo + dyo * dyo;
+    if (r2o > outerBestR2[bo]) {
+      outerBestR2[bo] = r2o;
+      outerX[bo] = px;
+      outerY[bo] = py;
+    }
+
+    const angH = Math.atan2(py, px);
+    const bh = Math.floor(((angH + Math.PI) * invTwoPi) * holeBins) % holeBins;
+    const r2h = px * px + py * py;
+    if (r2h < holeBestR2[bh]) {
+      holeBestR2[bh] = r2h;
+      holeX[bh] = px;
+      holeY[bh] = py;
+    }
+  }
+
+  const outer: Array<{ x: number; y: number }> = [];
+  for (let b = 0; b < outerBins; b++) {
+    if (outerBestR2[b] >= 0) outer.push({ x: outerX[b], y: outerY[b] });
+  }
+
+  const hole: Array<{ x: number; y: number }> = [];
+  let hMinX = Infinity;
+  let hMaxX = -Infinity;
+  let hMinY = Infinity;
+  let hMaxY = -Infinity;
+  for (let b = 0; b < holeBins; b++) {
+    if (Number.isFinite(holeBestR2[b])) {
+      const hx = holeX[b];
+      const hy = holeY[b];
+      hole.push({ x: hx, y: hy });
+      if (hx < hMinX) hMinX = hx;
+      if (hx > hMaxX) hMaxX = hx;
+      if (hy < hMinY) hMinY = hy;
+      if (hy > hMaxY) hMaxY = hy;
+    }
+  }
+
+  return {
+    outer,
+    hole,
+    centerX,
+    centerY,
+    width: maxX - minX,
+    height: maxY - minY,
+    holeCenterX: Number.isFinite(hMinX) ? (hMinX + hMaxX) * 0.5 : 0,
+    holeCenterY: Number.isFinite(hMinY) ? (hMinY + hMaxY) * 0.5 : 0,
+    holeWidth: Number.isFinite(hMinX) ? hMaxX - hMinX : 0,
+    holeHeight: Number.isFinite(hMinY) ? hMaxY - hMinY : 0,
   };
 }
 
@@ -245,20 +424,20 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Generate ~2,400 deterministic woven fibre segments along helical toroidal and
- * poloidal paths on the torus surface.
+ * Generate ~5,024 deterministic woven fibre segments along helical toroidal and
+ * poloidal paths on the torus surface for a dense spun-silk surface texture.
  */
 export function generateTorusFibres(): FibreSegment[] {
   const rand = mulberry32(0x51a70f13);
   const segments: FibreSegment[] = [];
 
-  // 1) 30 helical toroidal strands x 50 segments = 1,500 segments.
-  const toroidalStrands = 30;
-  const toroidalSteps = 50;
+  // 1) 56 helical toroidal strands x 60 segments = 3,360 segments.
+  const toroidalStrands = 56;
+  const toroidalSteps = 60;
   for (let s = 0; s < toroidalStrands; s++) {
-    const baseV = (s / toroidalStrands) * Math.PI * 2 + (rand() - 0.5) * 0.14;
-    const wind = (s % 2 === 0 ? 1 : -1) * (1.8 + rand() * 1.4);
-    const wobbleAmp = 0.08 + rand() * 0.14;
+    const baseV = (s / toroidalStrands) * Math.PI * 2 + (rand() - 0.5) * 0.16;
+    const wind = (s % 2 === 0 ? 1 : -1) * (1.6 + rand() * 1.9);
+    const wobbleAmp = 0.08 + rand() * 0.16;
     const wobbleFreq = 2 + Math.floor(rand() * 4);
     const wobblePhase = rand() * Math.PI * 2;
     const tone = rand();
@@ -274,13 +453,13 @@ export function generateTorusFibres(): FibreSegment[] {
     }
   }
 
-  // 2) 45 poloidal / woven cross-ribs x 20 segments = 900 segments.
-  const poloidalLoops = 45;
-  const poloidalSteps = 20;
+  // 2) 64 poloidal / woven cross-ribs x 26 segments = 1,664 segments.
+  const poloidalLoops = 64;
+  const poloidalSteps = 26;
   for (let s = 0; s < poloidalLoops; s++) {
-    const baseU = (s / poloidalLoops) * Math.PI * 2 + (rand() - 0.5) * 0.08;
-    const skew = (rand() - 0.5) * 0.42;
-    const waveAmp = 0.05 + rand() * 0.08;
+    const baseU = (s / poloidalLoops) * Math.PI * 2 + (rand() - 0.5) * 0.1;
+    const skew = (rand() - 0.5) * 0.52;
+    const waveAmp = 0.05 + rand() * 0.1;
     const wavePhase = rand() * Math.PI * 2;
     const tone = rand();
 
@@ -294,6 +473,69 @@ export function generateTorusFibres(): FibreSegment[] {
   }
 
   return segments;
+}
+
+/**
+ * Precompute unit-torus trigonometry for all fibre segments so each frame only
+ * performs yaw rotation and 3x3 matrix projection (zero per-segment trig).
+ */
+export function precomputeTorusFibres(
+  segments: readonly FibreSegment[],
+  minorRatio = TORUS_MINOR_RATIO,
+): PrecomputedFibres {
+  const count = segments.length;
+  const cosU1 = new Float32Array(count);
+  const sinU1 = new Float32Array(count);
+  const cosV1 = new Float32Array(count);
+  const sinV1 = new Float32Array(count);
+  const ring1 = new Float32Array(count);
+  const z01 = new Float32Array(count);
+  const cosU2 = new Float32Array(count);
+  const sinU2 = new Float32Array(count);
+  const cosV2 = new Float32Array(count);
+  const sinV2 = new Float32Array(count);
+  const ring2 = new Float32Array(count);
+  const z02 = new Float32Array(count);
+  const tone = new Float32Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const seg = segments[i];
+    const cv1 = Math.cos(seg.v1);
+    const sv1 = Math.sin(seg.v1);
+    const cv2 = Math.cos(seg.v2);
+    const sv2 = Math.sin(seg.v2);
+    cosU1[i] = Math.cos(seg.u1);
+    sinU1[i] = Math.sin(seg.u1);
+    cosV1[i] = cv1;
+    sinV1[i] = sv1;
+    ring1[i] = 1 + minorRatio * cv1;
+    z01[i] = minorRatio * sv1;
+
+    cosU2[i] = Math.cos(seg.u2);
+    sinU2[i] = Math.sin(seg.u2);
+    cosV2[i] = cv2;
+    sinV2[i] = sv2;
+    ring2[i] = 1 + minorRatio * cv2;
+    z02[i] = minorRatio * sv2;
+    tone[i] = seg.tone;
+  }
+
+  return {
+    count,
+    cosU1,
+    sinU1,
+    cosV1,
+    sinV1,
+    ring1,
+    z01,
+    cosU2,
+    sinU2,
+    cosV2,
+    sinV2,
+    ring2,
+    z02,
+    tone,
+  };
 }
 
 /** Short rule tag for candidate labels (e.g. S1 / S4 / T4). */
@@ -369,10 +611,10 @@ export function buildTorusNodes(
         : category === 'pool_long' || category === 'pool_short'
           ? 5.0
           : category === 'top_signal'
-            ? 2.5
+            ? 2.6
             : category === 'avoid'
-              ? 2.2
-              : 1.7;
+              ? 2.3
+              : 2.0;
 
     nodes.push({
       symbol: sym,
