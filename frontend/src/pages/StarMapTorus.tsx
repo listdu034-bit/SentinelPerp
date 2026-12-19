@@ -26,6 +26,7 @@ import {
   precomputeHornStrands,
   projectTorusPoint,
   resolveNearSidePoloidalAngle,
+  resolveTorusVerticalCenter,
   selectHighlightStrandIndices,
   TORUS_CAM_DIST_RATIO,
   TORUS_EXIT_MS,
@@ -39,6 +40,7 @@ import {
   TORUS_STRAND_COUNT,
   TORUS_STRAND_FALLBACK_COUNT,
   TORUS_TILT_X_RAD,
+  TORUS_VERTICAL_CENTER_RATIO,
   TORUS_VIEW_Y_RAD,
   TORUS_VIEW_Z_RAD,
   TORUS_WOBBLE_MS,
@@ -64,12 +66,13 @@ const WEBGL_HIGHLIGHT_HALF_WIDTH = (TORUS_HIGHLIGHT_BUNDLE_COUNT / TORUS_STRAND_
 
 // Canvas 2D fallback buckets (perspective width 0.6->1.2px, alpha 0.05->0.40, pink #ff4f9a highlight)
 const FALLBACK_BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
-  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.6 }, // 0: far side
+  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.6 }, // 0: far side outer
   { stroke: 'rgba(198, 195, 236, 0.13)', width: 0.78 }, // 1: far-mid front
   { stroke: 'rgba(217, 214, 245, 0.25)', width: 0.98 }, // 2: mid front (#d9d6f5)
   { stroke: 'rgba(236, 234, 255, 0.39)', width: 1.2 }, // 3: near bright dome / limb
   { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.7 }, // 4: highlighted back pink
   { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.2 }, // 5: highlighted front pink (#ff4f9a)
+  { stroke: 'rgba(204, 200, 240, 0.22)', width: 0.9 }, // 6: far-side inner-throat / open-hole veil (~0.20 alpha)
 ];
 
 function isMotionFrozen(reducedMotion: boolean): boolean {
@@ -149,6 +152,9 @@ export default function StarMapTorus({
   const bucketCoordsRef = useRef<number[][]>(FALLBACK_BUCKET_STYLES.map(() => []));
   const animStartRef = useRef<number | null>(null);
   const isVisibleRef = useRef(true);
+  const drawFrameRef = useRef<(nowMs: number, frozen: boolean) => void>(() => {});
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
 
   // Interactive 3D drag orbit offsets (smoothly damped, reset on double-click)
   const orbitRef = useRef({
@@ -265,22 +271,33 @@ export default function StarMapTorus({
     return () => window.clearTimeout(timer);
   }, [linkStates]);
 
-  // Measure full-width stage dimensions via ResizeObserver.
+  // Measure live stage dimensions via a persistent ResizeObserver (never torn down mid-load) and redraw immediately in frozen mode.
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage) return;
-    const measure = () => {
+    if (!stage || !hasStars) return;
+    const measureAndSync = () => {
       const rect = stage.getBoundingClientRect();
       const w = Math.max(260, Math.round(rect.width || stage.clientWidth || 560));
       const h = Math.max(320, Math.round(rect.height || stage.clientHeight || 460));
       setStageSize(prev => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      if (isMotionFrozen(reducedMotionRef.current)) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        drawFrameRef.current(now, true);
+      }
     };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
+    measureAndSync();
+    window.addEventListener('resize', measureAndSync);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => window.removeEventListener('resize', measureAndSync);
+    }
+    const observer = new ResizeObserver(measureAndSync);
     observer.observe(stage);
-    return () => observer.disconnect();
-  }, [status, nodes.length, currentLinks.length]);
+    if (panelRef.current) observer.observe(panelRef.current);
+    return () => {
+      window.removeEventListener('resize', measureAndSync);
+      observer.disconnect();
+    };
+  }, [hasStars]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -302,13 +319,31 @@ export default function StarMapTorus({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const { width, height } = stageSize;
+      // Always read the live stage box so canvas buffer & CSS size stay 1:1 uniform (never CSS-stretched).
+      const stageEl = stageRef.current;
+      const liveRect = stageEl ? stageEl.getBoundingClientRect() : null;
+      const measuredW =
+        liveRect && liveRect.width > 0
+          ? Math.round(liveRect.width)
+          : stageEl?.clientWidth || stageSize.width;
+      const measuredH =
+        liveRect && liveRect.height > 0
+          ? Math.round(liveRect.height)
+          : stageEl?.clientHeight || stageSize.height;
+      const width = Math.max(260, measuredW);
+      const height = Math.max(320, measuredH);
       const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
-      const canvasW = Math.round(width * dpr);
-      const canvasH = Math.round(height * dpr);
+      const canvasW = Math.max(1, Math.round(width * dpr));
+      const canvasH = Math.max(1, Math.round(height * dpr));
       if (canvas.width !== canvasW || canvas.height !== canvasH) {
         canvas.width = canvasW;
         canvas.height = canvasH;
+      }
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      if (glCanvasRef.current) {
+        glCanvasRef.current.style.width = `${width}px`;
+        glCanvasRef.current.style.height = `${height}px`;
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -343,20 +378,75 @@ export default function StarMapTorus({
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Smaller centred disc (~62% height at 1440, ~78% width at 390) leaving ample margin for 18-60px curved tentacles.
+      // Compact disc (~50% height at 1440, ~68% width at 390), shifted slightly up (~44% height, 46%+ if top tentacles need 12px margin).
       const isNarrow = width < 520;
       const discW = isNarrow
-        ? width * 0.78
-        : Math.min(width * 0.76, Math.max(160, width - 124));
+        ? width * 0.68
+        : Math.min(width * 0.66, Math.max(160, width - 136));
       const discH = isNarrow
-        ? Math.min(height * 0.74, Math.max(160, height - 80))
-        : Math.min(height * 0.62, Math.max(160, height - 116));
+        ? Math.min(height * 0.64, Math.max(160, height - 120))
+        : Math.min(height * 0.50, Math.max(160, height - 136));
       const majorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
       const minorR = majorR * TORUS_MINOR_RATIO;
       const visCx = width * 0.5;
-      const visCy = height * 0.5;
+      const baseVisCy = height * TORUS_VERTICAL_CENTER_RATIO;
       const originX = visCx - SILHOUETTE.centerX * majorR;
-      const originY = visCy - SILHOUETTE.centerY * majorR;
+      const baseOriginY = baseVisCy - SILHOUETTE.centerY * majorR;
+
+      // Project all contracts first so we can guarantee >= 12 px top margin for topmost tentacles & tip dots.
+      // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
+      const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
+        const isProminent =
+          node.category === 'held'
+          || node.category === 'pool_long'
+          || node.category === 'pool_short';
+        const resolvedV = isProminent
+          ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
+          : node.v;
+        const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category);
+        return {
+          node,
+          proj: projectTorusPoint(
+            node.u,
+            resolvedV,
+            majorR,
+            minorR,
+            yaw,
+            originX,
+            baseOriginY,
+            activeTiltX,
+            activeViewY,
+            activeViewZ,
+            spikeLen,
+          ),
+        };
+      });
+      projectedList.sort((a, b) => a.proj.z - b.proj.z);
+
+      let maxTopExtent = SILHOUETTE.height * majorR * 0.5;
+      for (const { node, proj } of projectedList) {
+        const cue = computeDepthCue(proj.depthNorm);
+        const dotPad =
+          node.category === 'held'
+            ? Math.max(4.0, 5.0 * cue.dotScale) + 4
+            : node.category === 'pool_long' || node.category === 'pool_short'
+              ? Math.max(4.0, 4.5 * cue.dotScale) + 3.5
+              : 2.0 * cue.dotScale + 2;
+        const topEdge = Math.min(proj.y, proj.tipY ?? proj.y) - dotPad;
+        const extentAbove = baseVisCy - topEdge;
+        if (extentAbove > maxTopExtent) maxTopExtent = extentAbove;
+      }
+      const visCy = resolveTorusVerticalCenter(height, maxTopExtent);
+      const dyShift = visCy - baseVisCy;
+      const originY = baseOriginY + dyShift;
+      if (dyShift !== 0) {
+        for (const item of projectedList) {
+          item.proj.y += dyShift;
+          if (item.proj.tipY != null) item.proj.tipY += dyShift;
+        }
+      }
+      const minTopTipY = visCy - maxTopExtent;
+      projectedRef.current = projectedList;
 
       // Active highlight coin: hovered node, hovered order card, or selected coin -> pink ~30-strand bundle.
       const effectiveHover = hoveredSymbol ?? hoveredOrderSymbol ?? null;
@@ -391,13 +481,15 @@ export default function StarMapTorus({
         }
       }
 
-      // Compute pinched central crease coordinates and expose on stage dataset for CI sampling.
+      // Compute open central slit & vertical centre coordinates and expose on stage dataset for CI sampling.
       const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
       const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
       const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
       if (stageRef.current) {
         stageRef.current.dataset.holeX = String(Math.round(holeCx));
         stageRef.current.dataset.holeY = String(Math.round(holeCy));
+        stageRef.current.dataset.torusCy = String(Math.round(visCy));
+        stageRef.current.dataset.topTipY = String(Math.round(minTopTipY));
       }
 
       // 2) Canvas-2D fallback: 900 horn poloidal strands with normal blending + pink highlight bundle
@@ -420,7 +512,7 @@ export default function StarMapTorus({
           segCount,
           x1, y1, z1, nx1, ny1, nz1,
           x2, y2, z2, nx2, ny2, nz2,
-          ringMid, strandU0, tone,
+          ringMid, isVeil, strandU0, tone,
         } = FALLBACK_PRECOMPUTED;
 
         for (let i = 0; i < segCount; i++) {
@@ -444,8 +536,9 @@ export default function StarMapTorus({
             && fallbackHiHalfW > 0
             && angularDistance(strandU0[i], highlightU) <= fallbackHiHalfW;
 
-          const isThroat = ringMid[i] < 0.56;
-          // Thin outer far-side fallback strands lightly for speed, but keep ALL inner-throat strands so no dark hole remains.
+          const veilSeg = isVeil[i] === 1;
+          const isThroat = ringMid[i] < 0.56 || veilSeg;
+          // Thin outer far-side fallback strands lightly for speed, but keep ALL inner-throat & veil strands visible through the hole.
           if (!isHi && !isThroat && facing <= -0.04 && (i & 1) === 1) continue;
 
           const rx1 = m00 * sx1a + m01 * sy1a + m02 * sz1a;
@@ -462,15 +555,20 @@ export default function StarMapTorus({
           const px2 = originX + rx2 * sc2;
           const py2 = originY - ry2 * sc2;
 
+          const zMid = (rz1 + rz2) * 0.5;
+          const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
+
           let bucketIdx: number;
           if (isHi) {
             bucketIdx = facing > -0.04 ? 5 : 4;
+          } else if (veilSeg && ringMid[i] < 0.72) {
+            // Depth-gated far-side veil visible through the open hole regardless of concave normal sign.
+            if (depth >= 0.52) continue;
+            bucketIdx = 6;
           } else if (facing <= -0.06) {
-            bucketIdx = isThroat ? 1 : 0;
+            bucketIdx = isThroat ? 6 : 0;
           } else {
-            const zMid = (rz1 + rz2) * 0.5;
             const xMid = (rx1 + rx2) * 0.5;
-            const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
             const leftBias = Math.max(0.25, Math.min(1, (-xMid / maxExtent) * 0.42 + 0.64));
             const pinchGuard = Math.min(1, 0.42 + Math.max(0, ringMid[i] - 0.16) * 0.8);
             const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.5);
@@ -480,42 +578,11 @@ export default function StarMapTorus({
           buckets[bucketIdx].push(px1, py1, px2, py2);
         }
 
-        // Draw back -> front -> pink highlight bundle cleanly (hole forms purely from converging strands; no filled blob).
-        strokeFallbackBuckets(ctx, buckets, [0, 1, 2, 3, 4, 5]);
+        // Draw back -> far-throat veil -> front -> pink highlight bundle cleanly (hole forms purely from converging strands; no filled blob).
+        strokeFallbackBuckets(ctx, buckets, [0, 6, 1, 2, 3, 4, 5]);
       }
 
-      // 3) Project all 289 contracts with outward curved tentacle tips & sort back-to-front.
-      // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
-      const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
-        const isProminent =
-          node.category === 'held'
-          || node.category === 'pool_long'
-          || node.category === 'pool_short';
-        const resolvedV = isProminent
-          ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
-          : node.v;
-        const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category);
-        return {
-          node,
-          proj: projectTorusPoint(
-            node.u,
-            resolvedV,
-            majorR,
-            minorR,
-            yaw,
-            originX,
-            originY,
-            activeTiltX,
-            activeViewY,
-            activeViewZ,
-            spikeLen,
-          ),
-        };
-      });
-      projectedList.sort((a, b) => a.proj.z - b.proj.z);
-      projectedRef.current = projectedList;
-
-      // Emit live viewport anchor coordinates for cross-panel DeskOrderPulses (zero React re-renders)
+      // 3) Emit live viewport anchor coordinates for cross-panel DeskOrderPulses (zero React re-renders)
       if (anchorRef && stageRef.current) {
         const sRect = stageRef.current.getBoundingClientRect();
         const nodeClients = new Map<string, { x: number; y: number; isFront: boolean }>();
@@ -692,6 +759,7 @@ export default function StarMapTorus({
       symbol,
     ],
   );
+  drawFrameRef.current = drawFrame;
 
   useEffect(() => {
     if (!hasStars) return;

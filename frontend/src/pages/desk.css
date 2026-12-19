@@ -231,18 +231,16 @@
 }
 .dn-torus-gl {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: 0;
+  left: 0;
   display: block;
   pointer-events: none;
   z-index: 1;
 }
 .dn-torus-canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: 0;
+  left: 0;
   display: block;
   z-index: 2;
 }
@@ -1052,5 +1050,5 @@
   .dn-feed-row { padding: 8px 4px; }
   .dn-heat-row { padding: 6px 4px; }
   .dn-heat-cells { gap: 1px; }
-  .dn-torus-stage { min-height: 0; height: 404px; flex: 0 0 auto; }
+  .dn-torus-stage { min-height: 0; height: 436px; flex: 0 0 auto; }
 }

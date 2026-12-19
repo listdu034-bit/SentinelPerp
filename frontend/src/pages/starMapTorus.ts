@@ -2,7 +2,7 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.84;
+export const TORUS_MINOR_RATIO = 0.705;
 export const TORUS_TILT_X_RAD = (5 * Math.PI) / 180;
 export const TORUS_VIEW_Y_RAD = (35 * Math.PI) / 180;
 export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;
@@ -22,6 +22,9 @@ export const TORUS_HIGHLIGHT_COLOR = '#FF4F9A';
 export const TORUS_SPIKE_MIN_PX = 18;
 export const TORUS_SPIKE_MAX_PX = 60;
 export const TORUS_CANDIDATE_SPIKE_MIN_PX = 36;
+export const TORUS_VERTICAL_CENTER_RATIO = 0.44;
+export const TORUS_VERTICAL_CENTER_SAFE_RATIO = 0.46;
+export const TORUS_TOP_MARGIN_MIN_PX = 12;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
@@ -91,6 +94,7 @@ export interface HornStrand {
   waveFreq: number;
   wavePhase: number;
   loft: number;
+  throatLoft: number; // >0 on a wispy subset (~6%) whose far-side inner throat sweeps softly through the open hole
   tone: number; // 0..1 subtle per-strand brightness variation
 }
 
@@ -109,6 +113,7 @@ export interface PrecomputedHornStrands {
   ny2: Float32Array;
   nz2: Float32Array;
   ringMid: Float32Array;
+  isVeil: Uint8Array;
   strandU0: Float32Array;
   tone: Float32Array;
 }
@@ -313,6 +318,26 @@ export function computeSpikeLengthPx(
         ? 5
         : 0;
   return Math.max(minFloor, Math.min(TORUS_SPIKE_MAX_PX, base + boost));
+}
+
+/**
+ * Place the torus visual vertical centre at ~44% of stage height (slightly above
+ * centre). If the topmost tentacle + tip dot would come within `minTopMarginPx`
+ * (12 px) of the top edge, step down to 46% (or just enough up to 50% to preserve
+ * the 12 px top margin without clipping).
+ */
+export function resolveTorusVerticalCenter(
+  stageHeight: number,
+  topExtentAboveCenterPx: number,
+  minTopMarginPx = TORUS_TOP_MARGIN_MIN_PX,
+): number {
+  const preferred = stageHeight * TORUS_VERTICAL_CENTER_RATIO;
+  if (preferred - topExtentAboveCenterPx >= minTopMarginPx) {
+    return preferred;
+  }
+  const safe = stageHeight * TORUS_VERTICAL_CENTER_SAFE_RATIO;
+  const needed = topExtentAboveCenterPx + minTopMarginPx;
+  return Math.min(stageHeight * 0.5, Math.max(safe, needed));
 }
 
 /** Precompute combined 3x3 rotation matrix (tiltX -> viewY -> viewZ). */
@@ -646,6 +671,7 @@ export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
   const rand = mulberry32(0x48a70f29);
   const strands: HornStrand[] = [];
   const helixSpan = TORUS_HELIX_MAX_RAD - TORUS_HELIX_MIN_RAD;
+  const maxThroatGap = Math.max(0.02, 0.96 - TORUS_MINOR_RATIO);
   for (let i = 0; i < count; i++) {
     const baseU = (i / count) * Math.PI * 2;
     const jitterU = (rand() - 0.5) * ((Math.PI * 2) / count) * 1.4;
@@ -658,7 +684,9 @@ export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
     const wavePhase = rand() * Math.PI * 2;
     const loft = (rand() * 2 - 1) * 0.035;
     const tone = rand();
-    strands.push({ u0, helixAdvance, waveAmp, waveFreq, wavePhase, loft, tone });
+    // ~4.5% wispy inner-throat strands sweep softly across the far back of the open hole so it reads see-through, not solid black.
+    const throatLoft = rand() < 0.045 ? 0.04 + Math.pow(rand(), 0.7) * maxThroatGap : 0;
+    strands.push({ u0, helixAdvance, waveAmp, waveFreq, wavePhase, loft, throatLoft, tone });
   }
   return strands;
 }
@@ -684,8 +712,9 @@ export function evalHornStrandPoint(
     + Math.sin(v * strand.waveFreq + strand.wavePhase) * strand.waveAmp * outerWeight;
   const cosU = Math.cos(u);
   const sinU = Math.sin(u);
-  const r = minorRatio + strand.loft * (0.5 * (1 + cosV));
-  const ring = Math.max(0.04, 1 + r * cosV);
+  const innerW = 0.5 * (1 - cosV);
+  const r = minorRatio + strand.loft * (0.5 * (1 + cosV)) + strand.throatLoft * innerW * innerW;
+  const ring = Math.max(0.03, 1 + r * cosV);
   return {
     x: ring * cosU,
     y: ring * sinU,
@@ -720,6 +749,7 @@ export function precomputeHornStrands(
   const ny2 = new Float32Array(segCount);
   const nz2 = new Float32Array(segCount);
   const ringMid = new Float32Array(segCount);
+  const isVeil = new Uint8Array(segCount);
   const strandU0 = new Float32Array(segCount);
   const tone = new Float32Array(segCount);
 
@@ -727,6 +757,7 @@ export function precomputeHornStrands(
   let idx = 0;
   for (let s = 0; s < strands.length; s++) {
     const strand = strands[s];
+    const veilFlag = strand.throatLoft > 0 ? 1 : 0;
     for (let i = 0; i < stepsPerLoop; i++) {
       const vA = vStart + (i / stepsPerLoop) * Math.PI * 2;
       const vB = vStart + ((i + 1) / stepsPerLoop) * Math.PI * 2;
@@ -745,6 +776,7 @@ export function precomputeHornStrands(
       ny2[idx] = pB.ny;
       nz2[idx] = pB.nz;
       ringMid[idx] = (pA.ring + pB.ring) * 0.5;
+      isVeil[idx] = veilFlag;
       strandU0[idx] = strand.u0;
       tone[idx] = strand.tone;
       idx++;
@@ -766,6 +798,7 @@ export function precomputeHornStrands(
     ny2,
     nz2,
     ringMid,
+    isVeil,
     strandU0,
     tone,
   };

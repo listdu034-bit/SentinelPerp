@@ -36,7 +36,7 @@ const STRAND_VS = `
   attribute vec3 aPosA;
   attribute vec3 aPosB;
   attribute vec4 aNormU; // xyz = normal at this vertex's endpoint, w = strandU0
-  attribute vec4 aMeta;  // x = tone, y = ring, z = end (0 or 1), w = side (-1 or +1)
+  attribute vec4 aMeta;  // x = tone, y = signed ring (<0 flags far-side hole veil strand), z = end (0 or 1), w = side (-1 or +1)
 
   uniform float uCosYaw;
   uniform float uSinYaw;
@@ -57,6 +57,7 @@ const STRAND_VS = `
   varying float vSmoothDepth;
   varying float vTone;
   varying float vRing;
+  varying float vIsVeil;
   varying float vLeftBias;
   varying float vLight;
   varying float vHighlight;
@@ -123,7 +124,8 @@ const STRAND_VS = `
     vSmoothDepth = smoothD;
     vFacing = rn.z;
     vTone = aMeta.x;
-    vRing = aMeta.y;
+    vRing = abs(aMeta.y);
+    vIsVeil = step(aMeta.y, 0.0);
     vHighlight = isHi;
     vCross = side * (halfW + pad);
     vHalfW = halfW;
@@ -144,6 +146,7 @@ const STRAND_FS = `
   varying float vSmoothDepth;
   varying float vTone;
   varying float vRing;
+  varying float vIsVeil;
   varying float vLeftBias;
   varying float vLight;
   varying float vHighlight;
@@ -157,17 +160,26 @@ const STRAND_FS = `
 
     // Gentle pinch guard so converging strands form silky folds without blowing out into a white blob.
     float pinchGuard = mix(0.42, 1.0, smoothstep(0.16, 0.90, vRing));
-    // Inner-throat factor: 1.0 inside the pinched throat, 0.0 on the outer body.
-    float throatFill = 1.0 - smoothstep(0.16, 0.60, vRing);
+    // Inner-throat factor: 1.0 inside the open throat, 0.0 on the outer body.
+    float throatFill = 1.0 - smoothstep(0.16, 0.55, vRing);
 
     if (uPass < 0.5) {
-      // Far side: subtle ~0.05 on outer body, softly lifted through the inner throat so no empty black gap remains.
+      // Far side: subtle ~0.05 on outer body; inner-throat & depth-gated veil strands visible through the open hole at ~0.18-0.22 alpha.
       if (vHighlight > 0.5) discard;
+      if (vIsVeil > 0.5 && vRing < 0.72) {
+        // Depth-gated (not normal-facing-gated) so the concave far inner throat shines softly through the opening.
+        float backDepthW = 1.0 - smoothstep(0.42, 0.56, vDepth);
+        if (backDepthW <= 0.01) discard;
+        vec3 veilCol = vec3(0.80, 0.79, 0.94);
+        float veilAlpha = (0.18 + 0.04 * vTone) * backDepthW * edgeAA;
+        gl_FragColor = vec4(veilCol, veilAlpha);
+        return;
+      }
       float farWeight = 1.0 - smoothstep(-0.18, 0.14, vFacing);
       if (farWeight <= 0.01) discard;
-      vec3 backCol = mix(vec3(0.72, 0.71, 0.88), vec3(0.79, 0.78, 0.93), throatFill);
+      vec3 backCol = mix(vec3(0.72, 0.71, 0.88), vec3(0.80, 0.79, 0.94), throatFill);
       float outerBackAlpha = (0.032 + 0.034 * vSmoothDepth) * pinchGuard;
-      float throatBackAlpha = 0.14 + 0.06 * vTone;
+      float throatBackAlpha = 0.18 + 0.04 * vTone;
       float alpha = mix(outerBackAlpha, throatBackAlpha, throatFill) * farWeight * edgeAA;
       gl_FragColor = vec4(backCol, alpha);
       return;
@@ -176,6 +188,7 @@ const STRAND_FS = `
     if (uPass < 1.5) {
       // Near side: smooth ~8px alpha ramp across the throat edge (no razor-sharp silhouette cutout)
       if (vHighlight > 0.5) discard;
+      if (vIsVeil > 0.5 && vRing < 0.72) discard;
       float frontWeight = smoothstep(-0.18, 0.22, vFacing);
       if (frontWeight <= 0.01) discard;
       float rim = pow(clamp(1.0 - abs(vFacing), 0.0, 1.0), 1.55);
@@ -257,7 +270,7 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
     gl = canvas.getContext('webgl', {
       alpha: true,
       antialias: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: true,
     });
   } catch {
@@ -305,7 +318,7 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
         normUData[nPtr + 3] = strand.u0;
 
         metaData[nPtr] = strand.tone;
-        metaData[nPtr + 1] = pt.ring;
+        metaData[nPtr + 1] = strand.throatLoft > 0 ? -pt.ring : pt.ring;
         metaData[nPtr + 2] = endFlag;
         metaData[nPtr + 3] = side;
         nPtr += 4;
@@ -371,6 +384,9 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
         canvas.width = targetW;
         canvas.height = targetH;
       }
+      // Lock CSS size to exact logical size so the browser never stretches X vs Y non-uniformly.
+      canvas.style.width = `${params.width}px`;
+      canvas.style.height = `${params.height}px`;
 
       gl!.viewport(0, 0, targetW, targetH);
       gl!.clearColor(0, 0, 0, 0);
