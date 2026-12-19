@@ -1042,14 +1042,20 @@ try {
         }
         const overlaySample = await starmapRegion.locator('canvas.dn-torus-canvas').evaluate((canvas, meta) => {
           const ctx = canvas.getContext('2d');
-          if (!ctx || canvas.width === 0 || canvas.height === 0) {
-            return { total: 0, centre: 0, rimSpikes: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0 };
+          const rect = canvas.getBoundingClientRect();
+          if (!ctx || canvas.width === 0 || canvas.height === 0 || rect.width <= 0 || rect.height <= 0) {
+            return {
+              total: 0, centre: 0, rimSpikes: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0,
+              scaleAspect: 0, largestHeldDotArea: 0, largestHeldDotAspect: 0,
+              bufW: canvas.width, bufH: canvas.height, rectW: rect.width, rectH: rect.height,
+            };
           }
           const w = canvas.width;
           const h = canvas.height;
           const data = ctx.getImageData(0, 0, w, h).data;
-          const scaleX = w / meta.cssW;
-          const scaleY = h / meta.cssH;
+          const scaleX = w / rect.width;
+          const scaleY = h / rect.height;
+          const scaleAspect = scaleX / Math.max(1e-4, scaleY);
           const hx = meta.holeX * scaleX;
           const hy = meta.holeY * scaleY;
           const halfBoxX = 6 * scaleX;
@@ -1104,9 +1110,66 @@ try {
               }
             }
           }
+          // Find the largest held tip-dot core (#E8F1F8: r>=210, g>=220, b>=230, g>r+2, a>=220) and measure its rendered CSS bbox aspect.
+          const visited = new Uint8Array(w * h);
+          let largestHeldDotArea = 0;
+          let largestHeldDotAspect = 0;
+          const isHeldCore = idx => {
+            const o = idx * 4;
+            const r = data[o];
+            const g = data[o + 1];
+            const b = data[o + 2];
+            const a = data[o + 3];
+            return a >= 220 && r >= 210 && g >= 220 && b >= 230 && g > r + 2;
+          };
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const start = y * w + x;
+              if (visited[start] || !isHeldCore(start)) continue;
+              const queue = [start];
+              visited[start] = 1;
+              let head = 0;
+              let minX = x;
+              let maxX = x;
+              let minY = y;
+              let maxY = y;
+              while (head < queue.length) {
+                const cur = queue[head++];
+                const cxp = cur % w;
+                const cyp = (cur - cxp) / w;
+                if (cxp < minX) minX = cxp;
+                if (cxp > maxX) maxX = cxp;
+                if (cyp < minY) minY = cyp;
+                if (cyp > maxY) maxY = cyp;
+                if (cxp > 0) {
+                  const n = cur - 1;
+                  if (!visited[n] && isHeldCore(n)) { visited[n] = 1; queue.push(n); }
+                }
+                if (cxp + 1 < w) {
+                  const n = cur + 1;
+                  if (!visited[n] && isHeldCore(n)) { visited[n] = 1; queue.push(n); }
+                }
+                if (cyp > 0) {
+                  const n = cur - w;
+                  if (!visited[n] && isHeldCore(n)) { visited[n] = 1; queue.push(n); }
+                }
+                if (cyp + 1 < h) {
+                  const n = cur + w;
+                  if (!visited[n] && isHeldCore(n)) { visited[n] = 1; queue.push(n); }
+                }
+              }
+              const area = queue.length;
+              if (area > largestHeldDotArea) {
+                largestHeldDotArea = area;
+                const cssDotW = (maxX - minX + 1) / scaleX;
+                const cssDotH = (maxY - minY + 1) / scaleY;
+                largestHeldDotAspect = cssDotH > 0 ? cssDotW / cssDotH : 0;
+              }
+            }
+          }
           const holeMean = holeCount > 0 ? holeLumSum / holeCount : 0;
           const ringMean = ringCount > 0 ? ringLumSum / ringCount : 0;
-          // Measure horizontal slit width (CSS px) across hole centre band (dy in [-8, +8] CSS px).
+          // Measure horizontal slit width (CSS px) at ~45% valley depth (FWHM) across hole centre band (dy in [-8, +8] CSS px).
           const scanHalf = 48;
           const colLums = [];
           for (let dx = -scanHalf; dx <= scanHalf; dx++) {
@@ -1121,7 +1184,6 @@ try {
             }
             colLums.push(cnt > 0 ? sum / cnt : 0);
           }
-          const slitThresh = ringMean * 0.55;
           let minColIdx = scanHalf;
           let minColLum = Infinity;
           for (let i = scanHalf - 10; i <= scanHalf + 10; i++) {
@@ -1130,8 +1192,9 @@ try {
               minColIdx = i;
             }
           }
+          const slitThresh = minColLum + (ringMean - minColLum) * 0.45;
           let holeWidthPx = 0;
-          if (ringMean > 1 && minColLum < slitThresh) {
+          if (ringMean > 1 && minColLum < ringMean * 0.85) {
             let lo = minColIdx;
             while (lo > 0 && colLums[lo] < slitThresh) lo--;
             let hi = minColIdx;
@@ -1146,6 +1209,13 @@ try {
             holeMean,
             ringMean,
             holeWidthPx,
+            scaleAspect,
+            largestHeldDotArea,
+            largestHeldDotAspect,
+            bufW: w,
+            bufH: h,
+            rectW: rect.width,
+            rectH: rect.height,
           };
         }, stageMeta);
         if (overlaySample.total < 20) {
@@ -1157,6 +1227,12 @@ try {
         if (overlaySample.darkBlob > 0) {
           throw new Error(`Desk horn torus must not draw a solid dark centre blob at ${width}px (darkBlob=${overlaySample.darkBlob})`);
         }
+        if (Math.abs(overlaySample.scaleAspect - 1) > 0.02) {
+          throw new Error(`Desk torus 2D canvas has non-uniform X/Y scale at ${width}px (scaleAspect=${overlaySample.scaleAspect.toFixed(3)}, buf=${overlaySample.bufW}x${overlaySample.bufH}, css=${overlaySample.rectW.toFixed(1)}x${overlaySample.rectH.toFixed(1)})`);
+        }
+        if (overlaySample.largestHeldDotArea < 20 || overlaySample.largestHeldDotAspect < 0.85 || overlaySample.largestHeldDotAspect > 1.15) {
+          throw new Error(`Desk torus held tip dot is not round at ${width}px (area=${overlaySample.largestHeldDotArea}, aspect=${overlaySample.largestHeldDotAspect.toFixed(3)}, expected 0.85..1.15)`);
+        }
         let centreStrandLit = overlaySample.centre;
         let holeLumMean = overlaySample.holeMean;
         let ringLumMean = overlaySample.ringMean;
@@ -1164,15 +1240,20 @@ try {
         if (starmapRenderer === 'webgl') {
           const glSample = await starmapRegion.locator('canvas.dn-torus-gl').evaluate((canvas, meta) => {
             const gl = canvas.getContext('webgl');
-            if (!gl || canvas.width === 0 || canvas.height === 0) {
-              return { total: 0, centre: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0 };
+            const rect = canvas.getBoundingClientRect();
+            if (!gl || canvas.width === 0 || canvas.height === 0 || rect.width <= 0 || rect.height <= 0) {
+              return {
+                total: 0, centre: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0,
+                scaleAspect: 0, bufW: canvas.width, bufH: canvas.height, rectW: rect.width, rectH: rect.height,
+              };
             }
             const w = canvas.width;
             const h = canvas.height;
             const buf = new Uint8Array(w * h * 4);
             gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-            const scaleX = w / meta.cssW;
-            const scaleY = h / meta.cssH;
+            const scaleX = w / rect.width;
+            const scaleY = h / rect.height;
+            const scaleAspect = scaleX / Math.max(1e-4, scaleY);
             const hx = meta.holeX * scaleX;
             // WebGL readPixels row 0 is at the bottom of the canvas.
             const hy = (h - 1) - meta.holeY * scaleY;
@@ -1194,7 +1275,8 @@ try {
                 const g = buf[off + 1];
                 const b = buf[off + 2];
                 const a = buf[off + 3];
-                const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255);
+                // WebGL framebuffer stores premultiplied RGB (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) directly representing composited luminance.
+                const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
                 if (Math.abs(x - hx) <= halfBoxX && Math.abs(y - hy) <= halfBoxY) {
                   holeLumSum += lum;
                   holeCount++;
@@ -1220,7 +1302,7 @@ try {
             }
             const holeMean = holeCount > 0 ? holeLumSum / holeCount : 0;
             const ringMean = ringCount > 0 ? ringLumSum / ringCount : 0;
-            // Measure horizontal slit width (CSS px) across hole centre band (dy in [-8, +8] CSS px).
+            // Measure horizontal slit width (CSS px) at ~45% valley depth (FWHM) across hole centre band (dy in [-8, +8] CSS px).
             const scanHalf = 48;
             const colLums = [];
             for (let dx = -scanHalf; dx <= scanHalf; dx++) {
@@ -1230,12 +1312,11 @@ try {
               for (let dy = -8; dy <= 8; dy += 2) {
                 const sy = Math.max(0, Math.min(h - 1, Math.round(hy + dy * scaleY)));
                 const off = (sy * w + sx) * 4;
-                sum += (0.2126 * buf[off] + 0.7152 * buf[off + 1] + 0.0722 * buf[off + 2]) * (buf[off + 3] / 255);
+                sum += 0.2126 * buf[off] + 0.7152 * buf[off + 1] + 0.0722 * buf[off + 2];
                 cnt++;
               }
               colLums.push(cnt > 0 ? sum / cnt : 0);
             }
-            const slitThresh = ringMean * 0.55;
             let minColIdx = scanHalf;
             let minColLum = Infinity;
             for (let i = scanHalf - 10; i <= scanHalf + 10; i++) {
@@ -1244,8 +1325,9 @@ try {
                 minColIdx = i;
               }
             }
+            const slitThresh = minColLum + (ringMean - minColLum) * 0.45;
             let holeWidthPx = 0;
-            if (ringMean > 1 && minColLum < slitThresh) {
+            if (ringMean > 1 && minColLum < ringMean * 0.85) {
               let lo = minColIdx;
               while (lo > 0 && colLums[lo] < slitThresh) lo--;
               let hi = minColIdx;
@@ -1259,6 +1341,11 @@ try {
               holeMean,
               ringMean,
               holeWidthPx,
+              scaleAspect,
+              bufW: w,
+              bufH: h,
+              rectW: rect.width,
+              rectH: rect.height,
             };
           }, stageMeta);
           if (glSample.total < 20) {
@@ -1266,6 +1353,9 @@ try {
           }
           if (glSample.darkBlob > 0) {
             throw new Error(`Desk horn torus WebGL canvas must not draw a solid dark centre blob at ${width}px (darkBlob=${glSample.darkBlob})`);
+          }
+          if (Math.abs(glSample.scaleAspect - 1) > 0.02) {
+            throw new Error(`Desk torus WebGL canvas has non-uniform X/Y scale at ${width}px (scaleAspect=${glSample.scaleAspect.toFixed(3)}, buf=${glSample.bufW}x${glSample.bufH}, css=${glSample.rectW.toFixed(1)}x${glSample.rectH.toFixed(1)})`);
           }
           centreStrandLit = glSample.centre;
           holeLumMean = glSample.holeMean;
@@ -1275,8 +1365,8 @@ try {
         if (centreStrandLit < 20) {
           throw new Error(`Desk horn torus centre region lacks strand pixels at ${width}px (centre=${centreStrandLit}, renderer=${starmapRenderer})`);
         }
-        if (ringLumMean <= 1 || holeLumMean < ringLumMean * 0.15) {
-          throw new Error(`Desk horn torus hole centre appears as a solid dark lens at ${width}px (holeMean=${holeLumMean.toFixed(1)}, ringMean=${ringLumMean.toFixed(1)}, ratio=${(ringLumMean > 0 ? (holeLumMean / ringLumMean) * 100 : 0).toFixed(1)}% < 15%)`);
+        if (ringLumMean <= 1 || holeLumMean < ringLumMean * 0.2) {
+          throw new Error(`Desk horn torus hole centre appears as a solid dark lens at ${width}px (holeMean=${holeLumMean.toFixed(1)}, ringMean=${ringLumMean.toFixed(1)}, ratio=${(ringLumMean > 0 ? (holeLumMean / ringLumMean) * 100 : 0).toFixed(1)}% < 20%)`);
         }
         if (width === 1440 && (measuredHoleWidthPx < 16 || measuredHoleWidthPx > 34)) {
           throw new Error(`Desk horn torus hole width out of range at 1440px (measuredHoleWidthPx=${measuredHoleWidthPx}, expected 16..34px, renderer=${starmapRenderer})`);

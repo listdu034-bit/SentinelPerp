@@ -164,13 +164,22 @@ const STRAND_FS = `
     float throatFill = 1.0 - smoothstep(0.16, 0.55, vRing);
 
     if (uPass < 0.5) {
-      // Far side: subtle ~0.05 on outer body, softly visible (~0.10-0.14) through the open hole so it reads see-through, not solid black.
+      // Far side: subtle ~0.05 on outer body; inner-throat & depth-gated veil strands visible through the open hole at ~0.18-0.22 alpha.
       if (vHighlight > 0.5) discard;
+      if (vIsVeil > 0.5 && vRing < 0.72) {
+        // Depth-gated (not normal-facing-gated) so the concave far inner throat shines softly through the opening.
+        float backDepthW = 1.0 - smoothstep(0.42, 0.56, vDepth);
+        if (backDepthW <= 0.01) discard;
+        vec3 veilCol = vec3(0.80, 0.79, 0.94);
+        float veilAlpha = (0.18 + 0.04 * vTone) * backDepthW * edgeAA;
+        gl_FragColor = vec4(veilCol, veilAlpha);
+        return;
+      }
       float farWeight = 1.0 - smoothstep(-0.18, 0.14, vFacing);
       if (farWeight <= 0.01) discard;
-      vec3 backCol = mix(vec3(0.72, 0.71, 0.88), vec3(0.79, 0.78, 0.93), throatFill);
+      vec3 backCol = mix(vec3(0.72, 0.71, 0.88), vec3(0.80, 0.79, 0.94), throatFill);
       float outerBackAlpha = (0.032 + 0.034 * vSmoothDepth) * pinchGuard;
-      float throatBackAlpha = (vIsVeil > 0.5 ? 0.11 : 0.10) + 0.03 * vTone;
+      float throatBackAlpha = 0.18 + 0.04 * vTone;
       float alpha = mix(outerBackAlpha, throatBackAlpha, throatFill) * farWeight * edgeAA;
       gl_FragColor = vec4(backCol, alpha);
       return;
@@ -261,7 +270,7 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
     gl = canvas.getContext('webgl', {
       alpha: true,
       antialias: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: true,
     });
   } catch {
@@ -375,6 +384,9 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
         canvas.width = targetW;
         canvas.height = targetH;
       }
+      // Lock CSS size to exact logical size so the browser never stretches X vs Y non-uniformly.
+      canvas.style.width = `${params.width}px`;
+      canvas.style.height = `${params.height}px`;
 
       gl!.viewport(0, 0, targetW, targetH);
       gl!.clearColor(0, 0, 0, 0);

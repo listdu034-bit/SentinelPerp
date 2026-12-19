@@ -2,9 +2,9 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.675;
+export const TORUS_MINOR_RATIO = 0.705;
 export const TORUS_TILT_X_RAD = (5 * Math.PI) / 180;
-export const TORUS_VIEW_Y_RAD = (38 * Math.PI) / 180;
+export const TORUS_VIEW_Y_RAD = (35 * Math.PI) / 180;
 export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;
 export const TORUS_CAM_DIST_RATIO = 3.2;
 export const TORUS_OUTER_MAX_POLOIDAL_RAD = 0.42 * Math.PI;
@@ -684,8 +684,8 @@ export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
     const wavePhase = rand() * Math.PI * 2;
     const loft = (rand() * 2 - 1) * 0.035;
     const tone = rand();
-    // ~6% wispy inner-throat strands sweep softly across the far back of the open hole so it reads see-through, not solid black.
-    const throatLoft = rand() < 0.06 ? 0.04 + Math.pow(rand(), 0.65) * maxThroatGap : 0;
+    // ~4.5% wispy inner-throat strands sweep softly across the far back of the open hole so it reads see-through, not solid black.
+    const throatLoft = rand() < 0.045 ? 0.04 + Math.pow(rand(), 0.7) * maxThroatGap : 0;
     strands.push({ u0, helixAdvance, waveAmp, waveFreq, wavePhase, loft, throatLoft, tone });
   }
   return strands;
