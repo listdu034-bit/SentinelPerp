@@ -301,9 +301,7 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
     if opp_score:
         expected.add("opportunity_score")
     if legacy:
-        expected.update(
-            {"demo_trade_bot", "mover_cases", "consensus_daily", "consensus_backtest"}
-        )
+        expected.update({"mover_cases", "consensus_daily", "consensus_backtest"})
     assert set(jobs) == expected
     assert (runtime.consensus_recovery is not None) == legacy
     assert (runtime.case_analyses.recovery is not None) == legacy

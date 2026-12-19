@@ -1,4 +1,4 @@
-"""Tests for per-env OKX instrument catalog and tradable candidate pool filtering."""
+"""Tests for live OKX instrument catalog and tradable candidate pool filtering."""
 
 from __future__ import annotations
 
@@ -35,21 +35,21 @@ def _settings_obj(tmp_path: Path):
     )
 
 
-def _save_okx_key(tmp_path: Path, env: str, uid: str = "123456"):
+def _save_okx_key(tmp_path: Path, uid: str = "123456"):
     store = ExchangeKeyStore(KeyStore(tmp_path))
     record = SavedExchangeKeys(
         keys={
-            "api_key": f"k-{env}",
-            "secret_key": f"s-{env}",
-            "passphrase": f"p-{env}",
+            "api_key": "k-live",
+            "secret_key": "s-live",
+            "passphrase": "p-live",
         },
         perm="read_only,trade",
         ip="203.0.113.9",
-        label=f"lbl-{env}",
+        label="lbl-live",
         uid=uid,
         saved_at=T0,
     )
-    store.save("okx", env, record)
+    store.save("okx", "live", record)
     return record
 
 
@@ -71,53 +71,12 @@ def _slot(idx: int, symbol: str, direction: str = "long") -> slots.ActiveSlot:
     )
 
 
-async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
-    tmp_path: Path, monkeypatch
-):
-    trader = executor.DemoTrader(_settings_obj(tmp_path))
+async def test_live_catalog_caches_1h_and_uses_live_sizing(tmp_path: Path, monkeypatch):
+    trader = executor.AutoTrader(_settings_obj(tmp_path))
     monkeypatch.setattr(executor, "_update", lambda db, tid, **kw: asyncio.sleep(0))
 
-    demo_inst_calls = 0
     live_inst_calls = 0
-    demo_orders: list[tuple] = []
     live_orders: list[tuple] = []
-
-    class DemoClient:
-        async def instruments(self):
-            nonlocal demo_inst_calls
-            demo_inst_calls += 1
-            return [
-                {
-                    "instId": "SHARED-USDT-SWAP",
-                    "state": "live",
-                    "ctVal": "10",
-                    "lotSz": "1",
-                    "minSz": "1",
-                    "tickSz": "0.01",
-                }
-            ]
-
-        async def ticker(self, sym):
-            return {"last": "10"}
-
-        async def balance(self):
-            return {"total_eq": 1000.0, "avail_usdt": 1000.0, "upl": 0.0}
-
-        async def positions(self):
-            return []
-
-        async def account_config(self):
-            return {"pos_mode": "long_short_mode"}
-
-        async def set_leverage(self, sym, pos_side=None, lever=1):
-            return {}
-
-        async def place_order(self, *args):
-            demo_orders.append(args)
-            return {"ordId": "demo-1"}
-
-        async def order(self, sym, cl_ord_id):
-            return None
 
     class LiveClient:
         async def instruments(self):
@@ -178,33 +137,12 @@ async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
             return []
 
     fake_db = FakeDB()
-    demo_settings = {"pct": Decimal("0.10")}
     live_settings = {
         "pct": Decimal("0.05"),
         "max_notional_usdt": Decimal("100"),
         "auto_leverage": 1,
     }
 
-    # 1) Demo order populates ONLY demo catalog (ctVal=10 -> 100 USDT / 100 = 1 ct).
-    ok_demo = await trader._submit(
-        fake_db,
-        DemoClient(),
-        demo_settings,
-        1,
-        "SHARED-USDT-SWAP",
-        "long",
-        "cl-demo-1",
-        T0,
-        sl_only=True,
-        env="demo",
-    )
-    assert ok_demo is True
-    assert demo_inst_calls == 1
-    assert live_inst_calls == 0
-    assert demo_orders[0][3] == Decimal("1")
-
-    # 2) Live order on LIVEONLY MUST fetch live instruments (not reuse demo catalog)
-    #    and use live ctVal=1 (50 USDT / 10 = 5 cts).
     ok_live1 = await trader._submit(
         fake_db,
         LiveClient(),
@@ -214,15 +152,11 @@ async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
         "long",
         "cl-live-1",
         T0,
-        sl_only=True,
-        env="live",
     )
     assert ok_live1 is True
     assert live_inst_calls == 1
-    assert live_orders[0][3] == Decimal("5")
+    assert live_orders[0][3] == Decimal("20")
 
-    # 3) Second live order on SHARED uses cached live ctVal=1 (5 cts, NOT demo ctVal=10)
-    #    and does NOT call live instruments() again within 1h.
     ok_live2 = await trader._submit(
         fake_db,
         LiveClient(),
@@ -232,28 +166,30 @@ async def test_per_env_catalog_isolates_demo_and_live_and_caches_1h(
         "long",
         "cl-live-2",
         T0,
-        sl_only=True,
-        env="live",
     )
     assert ok_live2 is True
     assert live_inst_calls == 1
-    assert live_orders[1][3] == Decimal("5")
+    assert live_orders[1][3] == Decimal("20")
 
 
 async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(
     tmp_path: Path, monkeypatch, caplog
 ):
-    trader = executor.DemoTrader(_settings_obj(tmp_path))
+    trader = executor.AutoTrader(_settings_obj(tmp_path))
 
-    # 1) No saved key -> fails open (None) and warns only once per hour.
+    # 1) Non-live env returns None immediately without warning or exchange call.
+    assert await trader.tradable_symbols(None, "demo") is None
+
+    # 2) No saved live key -> fails open (None) and warns only once per hour.
     with caplog.at_level("WARNING", logger=executor.log.name):
-        assert await trader.tradable_symbols(None, "demo") is None
-        assert await trader.tradable_symbols(None, "demo") is None
-    demo_warns = [r for r in caplog.records if "tradable_symbols(demo)" in r.message]
-    assert len(demo_warns) == 1
+        assert await trader.tradable_symbols(None, "live") is None
+        assert await trader.tradable_symbols(None, "live") is None
+    missing_warns = [r for r in caplog.records if "tradable_symbols(live)" in r.message]
+    assert len(missing_warns) == 1
 
-    # 2) Saved key + failing client -> fails open (None) and warns only once per hour.
-    _save_okx_key(tmp_path, "live", uid="999")
+    # 3) Saved key + failing client -> fails open (None) and warns only once per hour.
+    _save_okx_key(tmp_path, uid="999")
+    trader._tradable_warn_until = 0.0
     err_calls = 0
 
     class FailingClient:
@@ -262,7 +198,7 @@ async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(
             err_calls += 1
             raise OkxUnavailable("boom")
 
-    monkeypatch.setattr(trader, "_client_for", lambda saved, env: FailingClient())
+    monkeypatch.setattr(trader, "_client_for", lambda saved: FailingClient())
     caplog.clear()
     with caplog.at_level("WARNING", logger=executor.log.name):
         assert await trader.tradable_symbols(None, "live") is None
@@ -271,7 +207,7 @@ async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(
     live_warns = [r for r in caplog.records if "tradable_symbols(live)" in r.message]
     assert len(live_warns) == 1
 
-    # 3) Healthy client -> returns only state=='live' instIds and caches for 1h.
+    # 4) Healthy client -> returns only state=='live' instIds and caches for 1h.
     ok_calls = 0
 
     class OkClient:
@@ -284,7 +220,7 @@ async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(
                 {"instId": "SUSP-USDT-SWAP", "state": "suspend"},
             ]
 
-    monkeypatch.setattr(trader, "_client_for", lambda saved, env: OkClient())
+    monkeypatch.setattr(trader, "_client_for", lambda saved: OkClient())
     syms1 = await trader.tradable_symbols(None, "live")
     syms2 = await trader.tradable_symbols(None, "live")
     assert syms1 == {"BTC-USDT-SWAP", "AAA-USDT-SWAP"}
@@ -292,7 +228,7 @@ async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(
     assert ok_calls == 1
 
 
-async def test_filter_before_cap_12_and_api_preserves_jev_visible_and_not_listed():
+async def test_filter_before_cap_12_api_live_and_legacy_demo_redis_cache_tolerance():
     # 15 candidates: #1 (MON) and #5 (MMT) are NOT listed; #2..#4, #6..#15 are listed.
     pool = []
     for idx in range(1, 16):
@@ -305,7 +241,6 @@ async def test_filter_before_cap_12_and_api_preserves_jev_visible_and_not_listed
 
     tradable = {f"C{idx:02d}-USDT-SWAP" for idx in range(1, 16)}
     jev_cands, vis_keys, not_listed_syms = slots.filter_jev_candidates(pool, tradable)
-    # Filter happens BEFORE cap=12 -> C13 and C14 move into top-12; C15 stays outside.
     assert len(jev_cands) == 12
     assert [s.symbol for s in jev_cands] == [
         "C02-USDT-SWAP",
@@ -346,7 +281,7 @@ async def test_filter_before_cap_12_and_api_preserves_jev_visible_and_not_listed
         pool,
         updated_at=T0,
         visible_keys=vis_keys,
-        not_listed_env="demo",
+        not_listed_env="live",
         not_listed_symbols=not_listed_syms,
     )
 
@@ -361,34 +296,52 @@ async def test_filter_before_cap_12_and_api_preserves_jev_visible_and_not_listed
     body = resp.json()
     assert body["total_candidates"] == 15
     by_sym = {row["symbol"]: row for row in body["slots"]}
-    # Unlisted rows stay in payload with jev_visible=False and not_listed='demo'.
     assert by_sym["MON-USDT-SWAP"]["jev_visible"] is False
-    assert by_sym["MON-USDT-SWAP"]["not_listed"] == "demo"
+    assert by_sym["MON-USDT-SWAP"]["not_listed"] == "live"
     assert by_sym["MMT-USDT-SWAP"]["jev_visible"] is False
-    assert by_sym["MMT-USDT-SWAP"]["not_listed"] == "demo"
-    # C13 & C14 promoted into Jev top-12 -> jev_visible=True.
+    assert by_sym["MMT-USDT-SWAP"]["not_listed"] == "live"
     assert by_sym["C13-USDT-SWAP"]["jev_visible"] is True
     assert by_sym["C13-USDT-SWAP"]["not_listed"] is None
     assert by_sym["C14-USDT-SWAP"]["jev_visible"] is True
     assert by_sym["C14-USDT-SWAP"]["not_listed"] is None
-    # C15 is beyond filtered cap 12 -> jev_visible=False, not_listed=None.
     assert by_sym["C15-USDT-SWAP"]["jev_visible"] is False
     assert by_sym["C15-USDT-SWAP"]["not_listed"] is None
 
+    # Pre-deploy Redis snapshot & cached response with legacy not_listed="demo"
+    # must NEVER 500 — coerce to None safely.
+    raw_snap = json.loads(redis.store[slots.PICK_SLOTS_REDIS_KEY])
+    raw_snap["slots"][0]["not_listed"] = "demo"
+    redis.store[slots.PICK_SLOTS_REDIS_KEY] = json.dumps(raw_snap)
+    redis.store.pop(picks_route.SLOTS_CACHE_KEY, None)
+    resp_snap = TestClient(app).get("/api/picks/slots")
+    assert resp_snap.status_code == 200
+    snap_mon = next(
+        row for row in resp_snap.json()["slots"] if row["symbol"] == "MON-USDT-SWAP"
+    )
+    assert snap_mon["not_listed"] is None
+
+    raw_cached = json.loads(redis.store[picks_route.SLOTS_CACHE_KEY])
+    raw_cached["slots"][0]["not_listed"] = "demo"
+    redis.store[picks_route.SLOTS_CACHE_KEY] = json.dumps(raw_cached)
+    resp_cached = TestClient(app).get("/api/picks/slots")
+    assert resp_cached.status_code == 200
+    cached_mon = next(
+        row for row in resp_cached.json()["slots"] if row["symbol"] == "MON-USDT-SWAP"
+    )
+    assert cached_mon["not_listed"] is None
+
 
 @pytest.mark.parametrize(
-    ("live_armed", "demo_armed", "tradable_return", "expected_env", "expected_len"),
+    ("live_armed", "tradable_return", "expected_env", "expected_len"),
     [
-        (False, False, {"C02-USDT-SWAP"}, None, 12),
-        (False, True, {f"C{i:02d}-USDT-SWAP" for i in range(2, 16)}, "demo", 12),
-        (True, True, {f"C{i:02d}-USDT-SWAP" for i in range(2, 16)}, "live", 12),
-        (True, False, None, "live", 12),
+        (False, {"C02-USDT-SWAP"}, None, 12),
+        (True, {f"C{i:02d}-USDT-SWAP" for i in range(2, 16)}, "live", 12),
+        (True, None, "live", 12),
     ],
 )
-async def test_runtime_env_precedence_shadow_unfiltered_and_fail_open(
+async def test_runtime_live_armed_filter_shadow_unfiltered_and_fail_open(
     monkeypatch,
     live_armed: bool,
-    demo_armed: bool,
     tradable_return: set[str] | None,
     expected_env: str | None,
     expected_len: int,
@@ -409,8 +362,6 @@ async def test_runtime_env_precedence_shadow_unfiltered_and_fail_open(
         async def fetchrow(self, sql, *args):
             if "FROM trade_bot_settings" in sql and "env = 'live'" in sql:
                 return {"jev_enabled": live_armed}
-            if "FROM trade_bot_settings" in sql and "env = 'demo'" in sql:
-                return {"jev_enabled": demo_armed}
             return None
 
     class FakePool:
@@ -419,7 +370,9 @@ async def test_runtime_env_precedence_shadow_unfiltered_and_fail_open(
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             chosen_pools.append([s.symbol for s in slot_list])
             return chooser.ChooserResult(
                 chooser_kind="null",
@@ -438,7 +391,7 @@ async def test_runtime_env_precedence_shadow_unfiltered_and_fail_open(
         tradable_calls.append(env)
         return tradable_return
 
-    async def fake_tick_jev(pool, *, decision_id=None, env="demo"):
+    async def fake_tick_jev(pool, *, decision_id=None):
         return None
 
     async def fake_run_slots(db, now, *, state=None):
@@ -465,7 +418,7 @@ async def test_runtime_env_precedence_shadow_unfiltered_and_fail_open(
     runtime.settings = SimpleNamespace(jev_config=lambda: None)
     runtime._pick_slots_state = {}
     runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.demo_trader = SimpleNamespace(
+    runtime.trader = SimpleNamespace(
         tradable_symbols=fake_tradable, tick_jev=fake_tick_jev
     )
 
@@ -486,7 +439,6 @@ async def test_runtime_env_precedence_shadow_unfiltered_and_fail_open(
         assert tradable_calls == [expected_env]
 
     assert len(chosen_pools) == 1 and len(chosen_pools[0]) == expected_len
-    # Jev and baseline decision recording receive the exact same capped list.
     assert chosen_pools == recorded_pools
 
     snap = json.loads(redis_store[slots.PICK_SLOTS_REDIS_KEY])
@@ -517,9 +469,6 @@ async def test_filtered_churn_guard_ignores_unlisted_entry_and_triggers_on_trada
         async def fetchrow(self, sql, *args):
             if "FROM trade_bot_settings" in sql and "env = 'live'" in sql:
                 return {"jev_enabled": True}
-            if "FROM trade_bot_settings" in sql and "env = 'demo'" in sql:
-                return {"jev_enabled": False}
-            # 5m ago (>= 3m churn guard, < 15m periodic) so only slot_change fires.
             return {"decided_at": datetime.now(UTC) - timedelta(minutes=5)}
 
     class FakePool:
@@ -528,7 +477,9 @@ async def test_filtered_churn_guard_ignores_unlisted_entry_and_triggers_on_trada
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             choose_calls.append([s.symbol for s in slot_list])
             return chooser.ChooserResult(
                 chooser_kind="null",
@@ -564,7 +515,7 @@ async def test_filtered_churn_guard_ignores_unlisted_entry_and_triggers_on_trada
         "prev_jev_top_keys": {("AAA-USDT-SWAP", "long"), ("BBB-USDT-SWAP", "long")}
     }
     runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.demo_trader = SimpleNamespace(
+    runtime.trader = SimpleNamespace(
         tradable_symbols=fake_tradable, tick_jev=lambda *a, **kw: _noop(None)
     )
 
@@ -577,7 +528,6 @@ async def test_filtered_churn_guard_ignores_unlisted_entry_and_triggers_on_trada
     monkeypatch.setattr(rt, "make_chooser", lambda cfg, breaker=None: FakeChooser())
     monkeypatch.setattr(rt, "record_jev_decision", lambda db, **kw: _noop((1, [], [])))
 
-    # Tick 1: unlisted MON enters at #1, filtered top-12 stays {AAA, BBB} -> NO call!
     tick_slots["current"] = [
         _slot(1, "MON-USDT-SWAP"),
         _slot(2, "AAA-USDT-SWAP"),
@@ -586,7 +536,6 @@ async def test_filtered_churn_guard_ignores_unlisted_entry_and_triggers_on_trada
     await runtime.pick_slots_tick()
     assert choose_calls == []
 
-    # Tick 2: tradable CCC enters filtered top-12 -> triggers chooser!
     tick_slots["current"] = [
         _slot(1, "MON-USDT-SWAP"),
         _slot(2, "AAA-USDT-SWAP"),

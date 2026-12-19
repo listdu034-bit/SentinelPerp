@@ -35,6 +35,7 @@ from backend.library.cycles import run as run_cycle_library
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.chooser import (
+    DEFAULT_MAX_POSITIONS,
     LATEST_DECISION_SQL,
     OPEN_SHADOW_DECISIONS_SQL,
     CircuitBreaker,
@@ -68,8 +69,7 @@ from backend.opportunities.top_watch import run as run_top_watch
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
-from backend.trading import real_replay
-from backend.trading.executor import DemoTrader
+from backend.trading.executor import AutoTrader
 
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
@@ -123,7 +123,7 @@ class M2Runtime:
     def __init__(self, pool, discovery, settings, redis=None):
         self.redis = redis
         self.pool, self.discovery, self.settings = pool, discovery, settings
-        self.demo_trader = DemoTrader(settings)
+        self.trader = AutoTrader(settings)
         self.calculator = MarketFeatureCalculator(pool)
         self.analysis = FeatureExtractionService(pool, settings)
         self.explanations = ExplanationService(pool, settings, self.analysis.semaphore)
@@ -875,41 +875,34 @@ class M2Runtime:
         now = datetime.now(timezone.utc)
         tick_info = None
         last_decided_at = None
-        open_demo_count = 0
         open_live_count = 0
         live_armed = False
-        demo_armed = False
+        live_max_positions = DEFAULT_MAX_POSITIONS
 
         async def write(db):
-            nonlocal tick_info, last_decided_at
-            nonlocal open_demo_count, open_live_count, live_armed, demo_armed
+            nonlocal tick_info, last_decided_at, open_live_count, live_armed
+            nonlocal live_max_positions
             tick_info = await run_slots_db_tick(
                 db,
                 now,
                 state=self._pick_slots_state,
             )
             open_auto_rows = await db.fetch(
-                "SELECT env, symbol, side FROM trade_bot_trades "
-                "WHERE exchange = 'okx' AND env IN ('demo', 'live') "
+                "SELECT symbol, side FROM trade_bot_trades "
+                "WHERE exchange = 'okx' AND env = 'live' "
                 "AND source IN ('jev', 'rule_top2') "
                 "AND status IN ('pending', 'open')"
             )
-            open_demo_count = sum(
-                1 for r in open_auto_rows if dict(r).get("env", "demo") == "demo"
-            )
-            open_live_count = sum(
-                1 for r in open_auto_rows if dict(r).get("env") == "live"
-            )
+            open_live_count = len(open_auto_rows)
             live_row = await db.fetchrow(
-                "SELECT jev_enabled FROM trade_bot_settings "
+                "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
                 "WHERE exchange = 'okx' AND env = 'live'"
             )
-            live_armed = bool(live_row and dict(live_row).get("jev_enabled"))
-            demo_row = await db.fetchrow(
-                "SELECT jev_enabled FROM trade_bot_settings "
-                "WHERE exchange = 'okx' AND env = 'demo'"
-            )
-            demo_armed = bool(demo_row and dict(demo_row).get("jev_enabled"))
+            live_map = dict(live_row) if live_row else {}
+            live_armed = bool(live_map.get("jev_enabled"))
+            raw_max = live_map.get("jev_max_positions")
+            if raw_max is not None:
+                live_max_positions = min(DEFAULT_MAX_POSITIONS, max(1, int(raw_max)))
             obs_syms = {
                 r["symbol"]
                 for r in open_auto_rows
@@ -943,16 +936,14 @@ class M2Runtime:
             return
 
         slots = tick_info["slots"]
-        filter_env: NotListedEnv | None = (
-            "live" if live_armed else ("demo" if demo_armed else None)
-        )
+        filter_env: NotListedEnv | None = "live" if live_armed else None
         tradable: set[str] | None = None
         if filter_env is not None:
-            tradable_fn = getattr(self.demo_trader, "tradable_symbols", None)
+            tradable_fn = getattr(self.trader, "tradable_symbols", None)
             if callable(tradable_fn):
                 tradable = await tradable_fn(None, filter_env)
 
-        # Filter by armed account's tradable contracts BEFORE slicing top-12.
+        # Filter by armed live account's tradable contracts BEFORE slicing top-12.
         jev_candidates, visible_keys, not_listed_syms = filter_jev_candidates(
             slots, tradable
         )
@@ -982,14 +973,13 @@ class M2Runtime:
             log.exception("pick_slots Redis publish failed")
 
         # Jev v3 evaluates the filtered top-12 tradable candidates (fixed side).
-        chooser_open_count = (
-            min(open_demo_count, open_live_count) if live_armed else open_demo_count
-        )
+        chooser_open_count = open_live_count
         trigger = should_run_chooser(
             slots=jev_candidates,
             membership_changed=membership_changed,
             last_decided_at=last_decided_at,
             open_positions_count=chooser_open_count,
+            max_positions=live_max_positions,
             now=now,
         )
         decision_id = None
@@ -1003,7 +993,10 @@ class M2Runtime:
                 )
                 # HTTP call runs strictly outside any DB transaction or advisory lock.
                 result = await chooser.choose(
-                    jev_candidates, open_positions_count=chooser_open_count, now=now
+                    jev_candidates,
+                    open_positions_count=chooser_open_count,
+                    max_positions=live_max_positions,
+                    now=now,
                 )
                 async with self.pool.acquire() as db:
                     decision_id, _, rule_top2 = await record_jev_decision(
@@ -1014,21 +1007,8 @@ class M2Runtime:
                         result=result,
                     )
                 has_decision_picks = bool(result.picks or rule_top2)
-                if (has_decision_picks or open_demo_count > 0) and not self.stopping:
-                    await self.demo_trader.tick_jev(
-                        self.pool, decision_id=decision_id, env="demo"
-                    )
             except Exception:
                 log.exception("pick_slots chooser failed")
-            finally:
-                self.running.discard(task)
-        elif (open_demo_count > 0 or now.minute % 5 == 0) and not self.stopping:
-            task = asyncio.current_task()
-            self.running.add(task)
-            try:
-                await self.demo_trader.tick_jev(self.pool, env="demo")
-            except Exception:
-                log.exception("pick_slots demo_trader reconcile failed")
             finally:
                 self.running.discard(task)
 
@@ -1039,9 +1019,7 @@ class M2Runtime:
             task = asyncio.current_task()
             self.running.add(task)
             try:
-                await self.demo_trader.tick_jev(
-                    self.pool, decision_id=live_dec_id, env="live"
-                )
+                await self.trader.tick_jev(self.pool, decision_id=live_dec_id)
             except Exception:
                 log.exception("pick_slots live_trader tick failed")
             finally:
@@ -1132,32 +1110,6 @@ class M2Runtime:
             monotonic() - began,
             summary["cpu_seconds"],
         )
-        run_id = summary.get("scan_run_id")
-        if (
-            self.settings.legacy_library_enabled
-            and run_id is not None
-            and not self.stopping
-        ):
-            await self.demo_trade_tick(hour=summary["hour"], run_id=run_id)
-
-    async def demo_trade_tick(self, *, hour=None, run_id=None):
-        if self.stopping:
-            return
-        task = asyncio.current_task()
-        self.running.add(task)
-        try:
-            # Use a separate, autocommit connection after publishing the scan.
-            try:
-                await self.demo_trader.tick(self.pool, hour=hour, run_id=run_id)
-            except Exception:
-                log.exception("demo_trade_bot failed")
-            try:
-                async with self.pool.acquire() as db:
-                    await real_replay.replay(db, datetime.now(timezone.utc))
-            except Exception:
-                log.exception("demo_trade_bot real replay failed")
-        finally:
-            self.running.discard(task)
 
     async def pipeline_hours_tick(self):
         began = monotonic()
@@ -1300,16 +1252,6 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
-            if self.settings.legacy_library_enabled:
-                self.scheduler.add_job(
-                    self.demo_trade_tick,
-                    "interval",
-                    minutes=5,
-                    id="demo_trade_bot",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=30,
-                )
             now = datetime.now(timezone.utc)
             first_warm = now.replace(second=40, microsecond=0)
             if first_warm <= now:

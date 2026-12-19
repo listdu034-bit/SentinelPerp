@@ -14,6 +14,14 @@ import { price, riseTypeLabel, signedPercent } from './deskData';
 import { elapsedMinutesSince, formatHeldMinutes } from './slotsData';
 
 const HOLD_LIMIT_MINUTES = 48 * 60;
+export const DEFAULT_MAX_POSITIONS = 5;
+
+export function resolveMaxPositions(live?: Pick<LiveAutoStatusResponse, 'max_positions'>): number {
+  const n = live?.max_positions;
+  return typeof n === 'number' && Number.isFinite(n) && n > 0
+    ? Math.floor(n)
+    : DEFAULT_MAX_POSITIONS;
+}
 
 export const useLiveAutoBotStatus = () =>
   useQuery<LiveAutoStatusResponse>({
@@ -68,9 +76,9 @@ export function disarmReasonLabel(
 }
 
 export function liveSubLabel(live: LiveAutoStatusResponse): string {
-  const pctStr = formatPctPoints((live.pct ?? 0.05) * 100);
+  const maxPos = resolveMaxPositions(live);
   const dailyStr = formatPctPoints((live.daily_loss_pct ?? 0.03) * 100);
-  const base = `实盘 · ${live.auto_leverage || 1}x · 每单 ${pctStr}% · 日亏 ${dailyStr}% 自停`;
+  const base = `实盘 · ${live.auto_leverage || 1}x · 每仓 = 总权益 ÷ ${maxPos} · 日亏 ${dailyStr}% 自停`;
   if (!live.armed && live.disarm_reason) {
     if (live.disarm_reason === 'user_stop') {
       return `${base} · 已手动停`;
@@ -211,12 +219,12 @@ export function buildPositionProgress(
 ): PositionProgressModel {
   const heldMinutes = Math.max(0, pos.heldMinutes);
   const heldRatio = Math.min(1, heldMinutes / HOLD_LIMIT_MINUTES);
-  const heldText = `持仓 ${formatHeldMinutes(heldMinutes)} / 48h`;
+  const heldText = `持仓 ${formatHeldMinutes(heldMinutes)}/48h`;
   const effectiveCurrentPx = pos.currentPx ?? cycle?.current_price ?? null;
   const slDist = formatSlDistance(effectiveCurrentPx, pos.slPx);
   const slLine = pos.side === 'long'
-    ? `止损 −10%：${price(pos.slPx)}（距现价 ${slDist}）`
-    : `止损：${price(pos.slPx)}（距现价 ${slDist}）`;
+    ? `止损 −10%：${price(pos.slPx)} (${slDist})`
+    : `止损：${price(pos.slPx)} (${slDist})`;
 
   // Stop ④ lights STRICTLY on pos.exitStatus === 'triggered' (never cycle.exit_signal).
   const isTriggered = pos.exitStatus === 'triggered';

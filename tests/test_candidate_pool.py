@@ -380,16 +380,27 @@ async def test_churn_guard_top12_only_dropout_silent_and_3min_debounce():
         )
         == "slot_change"
     )
-    # 15m periodic still triggers when open_positions_count < 2
+    # 15m periodic triggers when open_positions_count < max_positions (default 5)
+    for open_n in (1, 2, 4):
+        assert (
+            chooser.should_run_chooser(
+                slots=one,
+                membership_changed=False,
+                last_decided_at=T0 - timedelta(minutes=15),
+                open_positions_count=open_n,
+                now=T0,
+            )
+            == "periodic"
+        )
     assert (
         chooser.should_run_chooser(
             slots=one,
             membership_changed=False,
             last_decided_at=T0 - timedelta(minutes=15),
-            open_positions_count=1,
+            open_positions_count=5,
             now=T0,
         )
-        == "periodic"
+        is None
     )
     assert (
         chooser.should_run_chooser(
@@ -397,6 +408,7 @@ async def test_churn_guard_top12_only_dropout_silent_and_3min_debounce():
             membership_changed=False,
             last_decided_at=T0 - timedelta(minutes=15),
             open_positions_count=2,
+            max_positions=2,
             now=T0,
         )
         is None
@@ -502,7 +514,9 @@ async def test_runtime_obs_syms_drops_pick_slot_events_and_caps_jev_to_12(monkey
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             seen_jev_len.append(len(slot_list))
             return chooser.ChooserResult(
                 chooser_kind="null",
@@ -539,7 +553,7 @@ async def test_runtime_obs_syms_drops_pick_slot_events_and_caps_jev_to_12(monkey
     runtime.settings = SimpleNamespace(jev_config=lambda: None)
     runtime._pick_slots_state = {}
     runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.demo_trader = SimpleNamespace(tick_jev=lambda *a, **kw: asyncio.sleep(0))
+    runtime.trader = SimpleNamespace(tick_jev=lambda *a, **kw: asyncio.sleep(0))
 
     async def fake_job(name, fn, *, with_connection=False):
         await fn(FakeDB())
@@ -613,7 +627,7 @@ def test_rules_registry_candidate_pool_copy_banner_and_archived_x2():
         paper_short_summary=ps,
         rocket_tally=tally,
         as_of=T0,
-        demo_auto_enabled=False,
+        live_auto_enabled=False,
     )
     on_payload = rules_registry.build_rules_payload(
         denominators_row=None,
@@ -625,12 +639,12 @@ def test_rules_registry_candidate_pool_copy_banner_and_archived_x2():
         paper_short_summary=ps,
         rocket_tally=tally,
         as_of=T0,
-        demo_auto_enabled=True,
+        live_auto_enabled=True,
     )
     assert off_payload["banner"] == rules_registry.RULES_BANNER
-    assert off_payload["demo_auto_enabled"] is False
-    assert on_payload["banner"] == rules_registry.RULES_BANNER_DEMO_ON
-    assert on_payload["demo_auto_enabled"] is True
+    assert off_payload["live_auto_enabled"] is False
+    assert on_payload["banner"] == rules_registry.RULES_BANNER_LIVE_ON
+    assert on_payload["live_auto_enabled"] is True
 
     rise_rules = {r["key"]: r for r in off_payload["sections"][0]["rules"]}
     for key in ("s1_slow", "s4_build"):
@@ -661,9 +675,9 @@ async def test_rules_registry_banner_lookup_fails_soft_when_settings_table_missi
         async def fetchrow(self, sql, *args):
             return {"jev_enabled": True}
 
-    assert await rules_registry._read_demo_auto_enabled(NoTableDB()) is False
-    assert await rules_registry._read_demo_auto_enabled(BrokenDB()) is False
-    assert await rules_registry._read_demo_auto_enabled(EnabledDB()) is True
+    assert await rules_registry._read_live_auto_enabled(NoTableDB()) is False
+    assert await rules_registry._read_live_auto_enabled(BrokenDB()) is False
+    assert await rules_registry._read_live_auto_enabled(EnabledDB()) is True
 
 
 def test_imports_defaults_and_migration_verbatim_in_init_db():

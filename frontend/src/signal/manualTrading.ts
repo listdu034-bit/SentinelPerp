@@ -10,31 +10,10 @@ export const MANUAL_ENV = 'live' as const;
 export const manualPath = `${exchangePath('okx')}/manual`;
 export const manualKey = () => ['okx-manual', MANUAL_ENV] as const;
 
-export function signalOrderPath(symbol: string, side: ManualSide) {
-  return `/account?${new URLSearchParams({ env: MANUAL_ENV, order: symbol, side })}`;
-}
-
 export const manualActionLabels: Record<ManualAction, string> = {
   place: '下单', amend: '改单', cancel: '撤单', close: '平仓',
   amend_tpsl: '修改止盈止损', cancel_tpsl: '撤销止盈止损',
 };
-
-export interface ManualSettings {
-  enabled: boolean;
-  max_notional_usdt: string | number;
-  max_positions: number;
-  max_leverage: number;
-  daily_loss_usdt: string | number;
-}
-
-export interface ManualContract {
-  symbol: string;
-  last: string | number;
-  tick?: string | number;
-  min_notional_usdt?: string | number;
-  max_leverage?: number;
-  tradable: boolean;
-}
 
 export interface ManualPreview {
   id: string;
@@ -71,24 +50,16 @@ export interface ManualAuditItem extends ManualResult {
   created_at: string;
 }
 
-export interface ManualTPSL {
-  algo_id: string;
-  symbol: string;
-  side: ManualSide | null;
-  sl_px: string | null;
-  tp_px: string | null;
-}
-
-export function useManualQuery<T>(resource: string, symbol?: string) {
+export function useManualQuery<T>(resource: string, enabled = true) {
   return useQuery({
-    queryKey: [...manualKey(), resource, symbol],
+    queryKey: [...manualKey(), resource],
     queryFn: async ({ signal }) => (await authHttp.get<T>(`${manualPath}/${resource}`, {
-      signal, params: { env: MANUAL_ENV, symbol },
+      signal, params: { env: MANUAL_ENV },
     })).data,
-    enabled: resource !== 'contract' || !!symbol,
+    enabled,
     placeholderData: undefined,
-    refetchOnWindowFocus: resource !== 'contract',
-    refetchOnReconnect: resource !== 'contract',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     retry: false,
   });
 }

@@ -273,8 +273,7 @@ def manual_setup(tmp_path, monkeypatch):
         uid="456",
         saved_at=datetime.now(UTC),
     )
-    for env in ("demo", "live"):
-        store.save("okx", env, saved)
+    store.save("okx", "live", saved)
     remote = Exchange()
     invalidations = []
 
@@ -362,7 +361,8 @@ async def test_live_preview_is_exact_single_use_and_durable_before_post(
 
     monkeypatch.setattr(manual.OkxClient, "_request", inspect_intent)
     remote.last = "100.01"
-    assert await factory(db, "demo").confirm(preview["id"]) is None
+    with pytest.raises(ValueError, match="Invalid OKX environment"):
+        factory(db, "demo")
     restart = factory(db)
     first = await restart.confirm(preview["id"])
     assert first == {"status": "ok", "ord_id": "80", "error": None}
@@ -511,16 +511,15 @@ async def test_cancel_close_and_stop_work_disarmed_and_preserve_exits(manual_set
     ]
 
 
-async def test_demo_checks_bot_and_live_does_not(manual_setup):
+async def test_live_manual_blocks_collision_with_live_auto_bot(manual_setup):
     factory, remote, _ = manual_setup
     db = MemoryDB()
     db.bot_active = True
-    demo = factory(db, "demo")
-    await demo.save_settings(ManualSettings(enabled=True))
-    with pytest.raises(ManualRejected, match="自动交易正在使用"):
-        await demo.preview(Place(**PLACE))
     live = factory(db)
     await live.save_settings(ManualSettings(enabled=True))
+    with pytest.raises(ManualRejected, match="实盘自动交易正在使用此合约"):
+        await live.preview(Place(**PLACE))
+    db.bot_active = False
     assert await live.preview(Place(**PLACE))
     assert not remote.posts
 
@@ -553,6 +552,7 @@ async def test_postgres_restart_and_concurrent_confirm(manual_setup):
         await owner.execute(f'CREATE SCHEMA "{schema}"')
         await owner.execute(f'SET search_path TO "{schema}"')
         scripts = Path(__file__).resolve().parents[1] / "scripts"
+        await owner.execute((scripts / "migrate_trade_bot.sql").read_text())
         await owner.execute((scripts / "migrate_manual_trade.sql").read_text())
         service = factory(owner)
         await service.save_settings(ManualSettings(enabled=True))
@@ -604,8 +604,9 @@ def test_manual_http_validation_auth_and_operations(manual_setup):
     live = {"env": "live"}
     assert api.get(root + "/settings", params=live).status_code == 401
     app.dependency_overrides[current_user] = lambda: {"sub": "fixture"}
-    assert api.get(root + "/settings").status_code == 422
+    assert api.get(root + "/settings", params={"env": "demo"}).status_code == 422
     assert api.get(root + "/settings", params={"env": "other"}).status_code == 422
+    assert api.get(root + "/settings").json()["enabled"] is False
     assert api.get(root + "/settings", params=live).json()["enabled"] is False
     assert (
         api.get(root + "/contract", params={**live, "symbol": "BTC"}).status_code == 422
@@ -639,7 +640,7 @@ def test_manual_http_validation_auth_and_operations(manual_setup):
     )
     assert (
         api.post(root + "/confirm", params={"env": "demo"}, json=intent).status_code
-        == 404
+        == 422
     )
     response = api.post(root + "/confirm", params=live, json=intent)
     assert response.json() == {"status": "ok", "ord_id": "80", "error": None}

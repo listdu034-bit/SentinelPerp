@@ -18,7 +18,7 @@ QUIET_APSCHEDULER_LOGGERS: tuple[str, ...] = (
 
 COLLECTOR_STATUS_LOG_INTERVAL_SECONDS = 60.0
 
-_JEV_BOT_PATH_RE = re.compile(r"^/api/exchanges/[^/]+/bot/jev$")
+_LIVE_AUTO_BOT_PATH_RE = re.compile(r"^/api/exchanges/[^/]+/bot/live-auto$")
 _ACCESS_MSG_RE = re.compile(r'"([A-Z]+)\s+(\S+)\s+HTTP/[^"]+"\s+(\d{3})\b')
 
 _STATUS_TOP_KEYS: tuple[str, ...] = (
@@ -81,7 +81,7 @@ def is_polling_access_path(raw_path: str) -> bool:
         return True
     if path == "/api/v1/status" or path.startswith("/api/v1/status/"):
         return True
-    return bool(_JEV_BOT_PATH_RE.match(path))
+    return bool(_LIVE_AUTO_BOT_PATH_RE.match(path))
 
 
 def _extract_access_fields(record: logging.LogRecord) -> tuple[str, str, int] | None:

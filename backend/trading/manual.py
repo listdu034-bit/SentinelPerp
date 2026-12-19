@@ -27,7 +27,7 @@ from backend.trading.manual_orders import (
     plan_order,
 )
 
-LOCK_IDS = {"demo": 420218, "live": 420219}
+LOCK_IDS = {"live": 420219}
 _SETTINGS = "SELECT * FROM manual_trade_settings WHERE exchange = 'okx' AND env = $1"
 _ACTION = (
     "SELECT * FROM manual_trade_actions WHERE id = $1 AND exchange = 'okx' AND env = $2"
@@ -52,7 +52,6 @@ def _client(settings, saved, env, *, write=False):
         OkxKeys(**saved.keys),
         env,
         allow_live_writes=write and env == "live",
-        allow_manual_demo_writes=write and env == "demo",
     )
 
 
@@ -109,18 +108,17 @@ async def _lock(db, key):
 
 @asynccontextmanager
 async def _bot_lock(db, env, action):
-    if action in {"place", "amend"} and env in executor.ENV_LOCKS:
-        async with _lock(db, executor.ENV_LOCKS[env]):
+    if action in {"place", "amend"} and env == "live":
+        async with _lock(db, executor.LIVE_LOCK):
             yield
     else:
         yield
 
 
-_demo_bot_lock = _bot_lock
-
-
 class ManualTrading:
     def __init__(self, db, settings, env, invalidate_account):
+        if env != "live":
+            raise ValueError("Invalid OKX environment")
         self.db = db
         self.settings = settings
         self.env = env

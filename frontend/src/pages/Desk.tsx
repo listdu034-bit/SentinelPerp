@@ -9,14 +9,12 @@ import type {
 } from '../types';
 import type { OpenCycle } from '../signal/directionalCycles';
 import { livePhaseLabels } from '../signal/phase';
-import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
+import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
 import {
-  beijing, beijingClock, botChipState, bpsPercent, buildTickerItems, coin, feedKindMeta,
-  feedTime, formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
-  mergeLiveCoin, multiple, number, price, resolveCoin, signedPercent, squeezeChipMeta,
-  squeezeMetricsTooltip, starColorHex, starRings, starTags, topChipMeta, utcClock,
-  type Bar, type Bucket, type DeskData, type FeedItem, type HeatRow, type LiveCoinData,
-  type PaperResults, type StarCoin,
+  beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
+  feedTime, formatAge, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
+  multiple, price, resolveCoin, signedPercent, starColorHex, starRings, starTags,
+  utcClock, type Bar, type DeskData, type FeedItem, type HeatRow, type StarCoin,
 } from './deskData';
 import { retTone } from './picksData';
 import {
@@ -26,7 +24,7 @@ import {
 } from './slotsData';
 import {
   buildPositionProgress, disarmReasonLabel, liveSubLabel,
-  normalizeLiveClosed, normalizeLivePosition,
+  normalizeLiveClosed, normalizeLivePosition, resolveMaxPositions,
   useLiveAutoBotStatus, useOpenCyclesForPositions,
   type NormalizedOrderPosition,
 } from './orderProgress';
@@ -49,7 +47,13 @@ function useReducedMotion() {
   return reduced;
 }
 
-function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
+function DeskHeader({
+  data, nowMs, maxPositions,
+}: {
+  data?: DeskData;
+  nowMs: number;
+  maxPositions: number;
+}) {
   const header = data?.header;
   const bot = botChipState(header);
   const lagAt = lagSource(header);
@@ -60,7 +64,7 @@ function DeskHeader({ data, nowMs }: { data?: DeskData; nowMs: number }) {
       <div className="dn-logo" aria-hidden="true">SP</div>
       <div>
         <h1 className="dn-title">交易台</h1>
-        <div className="dn-subtitle">LIVE TERMINAL · 单币筹码 · 逼空 → 见顶 → 出货 · Jev 从全部候选中选 ≤2 个下单</div>
+        <div className="dn-subtitle">LIVE TERMINAL · 候选池 · 逼空 → 见顶 → 出货 · Jev 从全部候选中选 ≤{maxPositions} 个下单</div>
       </div>
     </div>
     <div className="dn-counters">
@@ -126,229 +130,6 @@ function LiveTicker({ feed, reducedMotion }: { feed: FeedItem[]; reducedMotion: 
       )}
     </div>
   </div>;
-}
-
-function SelectedSparkline({
-  buckets, change24h, bar, symbol,
-}: {
-  buckets?: Bucket[];
-  change24h: number | null;
-  bar: Bar;
-  symbol: string;
-}) {
-  if (!buckets?.length) return null;
-  const slice = bar === '1H' ? buckets.slice(-24) : buckets;
-  const closes = slice.map(item => item.close);
-  const known = closes.filter((value): value is number => value != null);
-  if (known.length < 2) return null;
-  const lo = Math.min(...known);
-  const hi = Math.max(...known);
-  const w = 260;
-  const h = 60;
-  const step = w / Math.max(1, closes.length - 1);
-  const path = linePath(closes, index => index * step, 6, h - 6);
-  const stroke = (change24h ?? 0) < 0 ? '#FF3B6B' : '#39FF88';
-  const label = bar === '1H' ? '◆ 24h 价格走势' : `◆ 走势概览 · ${bar}`;
-  return <div className="dn-spark-box">
-    <div className="dn-panel-head">
-      <span>{label}</span>
-      <span className={(change24h ?? 0) < 0 ? 'dn-down' : 'dn-up'}>{signedPercent(change24h)}</span>
-    </div>
-    <svg className="dn-spark-svg" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img"
-      aria-label={`${coin(symbol)} 迷你价格走势`}>
-      <path d={path} fill="none" stroke={stroke} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
-    </svg>
-    <div className="dn-spark-range">
-      <span>低 {price(lo)}</span>
-      <span>高 {price(hi)}</span>
-    </div>
-  </div>;
-}
-
-function SelectedPanel({
-  selected, live, marketMinuteAt, nowMs, paper, bar, buckets, status,
-}: {
-  selected?: StarCoin;
-  live?: LiveCoinData;
-  marketMinuteAt?: string | null;
-  nowMs: number;
-  paper?: PaperResults;
-  bar: Bar;
-  buckets?: Bucket[];
-  status?: string;
-}) {
-  const heroTone = selected?.change_24h == null || selected.change_24h === 0
-    ? ''
-    : selected.change_24h > 0 ? 'is-up' : 'is-down';
-  const riseValue = selected?.has_open_cycle && selected.cycle_rise != null
-    ? selected.cycle_rise
-    : selected?.change_24h ?? null;
-  const riseLabel = selected?.has_open_cycle && selected.cycle_rise != null ? '本轮涨幅' : '24h 涨跌';
-  const riseTone = riseValue == null || riseValue === 0 ? '' : riseValue > 0 ? 'dn-up' : 'dn-down';
-  const fundingTone = selected?.funding == null ? '' : selected.funding < -0.0005 ? 'dn-down' : selected.funding > 0.0005 ? 'dn-up' : '';
-  const tw = paper?.top_watch;
-  const rk = paper?.rocket;
-
-  const showDrawdown = (selected?.has_open_cycle || selected?.is_past_top)
-    && selected.drawdown_from_high != null
-    && selected.drawdown_from_high <= -0.10;
-  const squeezeKind = selected?.squeeze_kind
-    ?? (selected?.squeeze_funding_bps != null ? 'pump' : null);
-  const isAvoid = Boolean(selected?.hint_avoid);
-  const topType = selected?.top_type ?? null;
-  const riseType = selected?.rise_type
-    ?? (squeezeKind === 'pump' ? selected?.squeeze_type ?? null : null);
-  const riseMetrics = selected?.rise_metrics ?? selected?.squeeze_metrics ?? null;
-  const avoidFallBps = selected?.fall_funding_bps
-    ?? (squeezeKind === 'fall' ? selected?.squeeze_funding_bps ?? null : null);
-  const redLightText = selected?.is_lit ? '亮' : selected?.is_past_top ? '已过顶' : '未亮';
-  const quoteAge = formatAge(live?.price_at ?? live?.as_of ?? marketMinuteAt, nowMs);
-  const lsAge = formatAge(live?.ls_at, nowMs);
-
-  return <section className="dn-panel dn-selected" aria-label="选中">
-    <div className="dn-panel-head">
-      <h2>◆ 选中 · {selected ? coin(selected.symbol) : '—'}</h2>
-      <span className="dn-up">{bar}</span>
-    </div>
-    {status ? (
-      <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
-    ) : !selected ? (
-      <p className="dn-empty">暂无选中币种</p>
-    ) : <>
-      <div className={`dn-hero-price ${heroTone}`}>{price(selected.price)}</div>
-      <div className="dn-hero-sub">
-        {riseLabel} <span className={riseTone}>{signedPercent(riseValue)}</span>
-        {showDrawdown && (
-          <>
-            {' · '}距高点 <span className="dn-down">{signedPercent(selected.drawdown_from_high ?? null, 0)}</span>
-          </>
-        )}
-        {' · '}持仓量（币）<span className="dn-cyan">{multiple(selected.oi_coins_multiple)}</span>
-      </div>
-      {quoteAge && (
-        <div className="dn-fresh-bar">
-          <span>行情 {quoteAge}</span>
-          {lsAge && <><span>·</span><span>多空比 {lsAge}（5m 更新）</span></>}
-        </div>
-      )}
-      {isAvoid ? (
-        <div className="dn-avoid-chip">
-          <strong>已过顶 · 散户接盘 · 别碰</strong>
-          {avoidFallBps != null && (
-            <div>高点后资金费平均 {bpsPercent(avoidFallBps)}</div>
-          )}
-          <div className="dn-avoid-sub">
-            别追空（空头拥挤），也别抄底（回落期多继续跌）。2026-11–12 观察 15 次（10 币），3 天后多数更低、中位约 −13%，资金费抵不了跌幅；样本小，仅作提醒。
-          </div>
-        </div>
-      ) : topType != null ? (() => {
-        const chip = topChipMeta(topType, selected.top_metrics, riseType, riseMetrics);
-        return (
-          <div className={chip.className} title={chip.tooltip || undefined}>
-            <strong>{chip.title}</strong>
-            {chip.body}
-          </div>
-        );
-      })() : squeezeKind === 'pump' && (selected.squeeze_funding_bps != null || selected.squeeze_type != null) ? (() => {
-        const chip = squeezeChipMeta(
-          selected.squeeze_type,
-          selected.squeeze_funding_bps,
-          selected.squeeze_metrics,
-        );
-        return (
-          <div className={chip.className} title={chip.tooltip || undefined}>
-            <strong>{chip.title}</strong>
-            {chip.body}
-          </div>
-        );
-      })() : squeezeKind === 'fall' && selected.squeeze_funding_bps != null ? (
-        <div className="dn-fall-chip">
-          <strong>空头拥挤 · 禁追空</strong>
-          高点后资金费平均 {bpsPercent(selected.squeeze_funding_bps)}，回落期空头拥挤，谨慎追空
-        </div>
-      ) : riseType === 's4_build' ? (
-        <div
-          className="dn-s4-label"
-          title={squeezeMetricsTooltip(riseMetrics, selected.pump_funding_bps) || undefined}
-        >
-          <span className="dn-s4-tag">涨法 · 加仓拉升</span>
-          {riseMetrics?.oi_chg_pct != null && (
-            <span>币持仓 {riseMetrics.oi_chg_pct >= 0 ? '+' : '−'}{Math.abs(riseMetrics.oi_chg_pct).toFixed(0)}%</span>
-          )}
-        </div>
-      ) : null}
-      <dl className="dn-metrics">
-        <div>
-          <dt>资金费（最新）</dt>
-          <dd className={fundingTone}>{fundingPercent(selected.funding, 3)}</dd>
-        </div>
-        <div>
-          <dt>拉升期资金费平均</dt>
-          <dd className={(selected.pump_funding_bps ?? 0) < -5 ? 'dn-down' : ''}>
-            {bpsPercent(selected.pump_funding_bps ?? null, 2)}
-          </dd>
-        </div>
-        <div>
-          <dt>高点后资金费平均</dt>
-          <dd className={(selected.fall_funding_bps ?? 0) < -5 ? 'dn-amber' : ''}>
-            {bpsPercent(selected.fall_funding_bps ?? null, 2)}
-          </dd>
-        </div>
-        <div>
-          <dt>散户多空比</dt>
-          <dd>{number(selected.ls, 2)}</dd>
-        </div>
-        <div>
-          <dt>大户持仓比</dt>
-          <dd>{number(selected.tp, 2)}</dd>
-        </div>
-        <div>
-          <dt>见顶观察</dt>
-          <dd className={selected.top_watch_at ? 'dn-yellow' : 'dn-muted'}>
-            {selected.top_watch_at ? `${beijing(selected.top_watch_at)} 已触发` : '未触发'}
-          </dd>
-        </div>
-        <div>
-          <dt>红灯</dt>
-          <dd className={selected.is_lit ? 'dn-amber' : 'dn-muted'}>
-            {redLightText}
-          </dd>
-        </div>
-      </dl>
-      {tw && rk && (
-        <div className="dn-paper">
-          <div className="dn-panel-head"><span>◆ 纸面结果</span></div>
-          <div className="dn-paper-row">
-            <div className="dn-paper-top">
-              <span>见顶观察（近 {tw.window_days} 天）</span>
-              <span>{tw.n} 条 · 已结算 {tw.settled}</span>
-            </div>
-            <div className="dn-paper-sub">
-              {tw.settled > 0
-                ? `胜 ${tw.win} / 负 ${tw.lose} · 24h 做空均值 ${signedPercent(tw.mean_short_return_24h)}（不含费用）`
-                : '等待结算（不含费用）'}
-            </div>
-          </div>
-          <div className="dn-paper-row">
-            <div className="dn-paper-top">
-              <span>火箭回落（近 {rk.window_days} 天）</span>
-              <span>{rk.n} 条 · 已结算 {rk.settled}</span>
-            </div>
-            <div className="dn-paper-sub">
-              {rk.settled > 0
-                ? `止损/72h ${signedPercent(rk.mean_x1)}（对照 ${signedPercent(rk.mean_rand_x1)}） · 48h ${signedPercent(rk.mean_x2)}（对照 ${signedPercent(rk.mean_rand_x2)}）`
-                : '等待结算'}
-            </div>
-            {rk.blocked_n > 0 && (
-              <div className="dn-paper-sub">被逼空拦下 {rk.blocked_n}</div>
-            )}
-          </div>
-          <div className="dn-paper-note">2027-02 前不做结论 · 对照为随机做空</div>
-        </div>
-      )}
-      <SelectedSparkline buckets={buckets} change24h={selected.change_24h} bar={bar} symbol={selected.symbol} />
-    </>}
-  </section>;
 }
 
 function StarMapPanel({
@@ -463,13 +244,14 @@ function StarMapPanel({
 }
 
 function CandidatePoolPanel({
-  data, isError, symbol, pick, nowMs,
+  data, isError, symbol, pick, nowMs, maxPositions,
 }: {
   data?: PickSlotsResponse;
   isError: boolean;
   symbol?: string;
   pick: (sym: string) => void;
   nowMs: number;
+  maxPositions: number;
 }) {
   const jevCap = data?.jev_pool_cap ?? DEFAULT_JEV_POOL_CAP;
   const slots = data?.slots ?? [];
@@ -567,7 +349,7 @@ function CandidatePoolPanel({
       </div>
     )}
     <div className="dn-picks-foot">
-      <span className="dn-panel-sub">Jev 从全部候选中选 ≤2 个下单</span>
+      <span className="dn-panel-sub">Jev 从全部候选中选 ≤{maxPositions} 个下单</span>
       <Link className="dn-picks-more" to="/picks">候选池与计分板 →</Link>
     </div>
   </section>;
@@ -661,11 +443,7 @@ function RuleProgressBar({
                 key={stop.key}
                 className={`dn-prog-stop is-${stop.state}${stop.isExitEnd ? ' is-exit-end' : ''}`}
               >
-                <span className="dn-prog-stop-title">{stop.badge} {stop.title}</span>
-                <span className="dn-prog-stop-detail">{stop.detail}</span>
-                {stop.detailSub && (
-                  <span className="dn-prog-stop-detail">{stop.detailSub}</span>
-                )}
+                <span className="dn-prog-stop-title">{stop.title}</span>
               </div>
             ))}
           </div>
@@ -675,16 +453,17 @@ function RuleProgressBar({
         </div>
       )}
       <div className="dn-prog-meta">
-        <div className="dn-hold-row">
+        <div className="dn-prog-meta-line">
           <span className="dn-hold-text">{model.heldText}</span>
-          <span className="dn-hold-meter" aria-hidden="true">
-            <span
-              className="dn-hold-meter-fill"
-              style={{ width: `${Math.round(model.heldRatio * 100)}%` }}
-            />
-          </span>
+          <span aria-hidden="true">·</span>
+          <span className="dn-prog-sl">{model.slLine}</span>
         </div>
-        <div className="dn-prog-sl">{model.slLine}</div>
+        <span className="dn-hold-meter" aria-hidden="true">
+          <span
+            className="dn-hold-meter-fill"
+            style={{ width: `${Math.round(model.heldRatio * 100)}%` }}
+          />
+        </span>
       </div>
     </div>
   );
@@ -711,8 +490,10 @@ function OrdersPanel({
   pick: (sym: string) => void;
   nowMs: number;
 }) {
+  const maxSlots = resolveMaxPositions(live);
   const positions = (live?.positions ?? []).map(pos => normalizeLivePosition(pos, nowMs));
   const closed = (live?.closed_trades ?? []).map(normalizeLiveClosed);
+  const slotCount = Math.max(maxSlots, positions.length);
 
   const cycleBySymbol = useMemo(() => {
     const map = new Map<string, OpenCycle>();
@@ -733,7 +514,7 @@ function OrdersPanel({
   return <section className="dn-panel dn-orders" aria-label="下单">
     <div className="dn-panel-head">
       <div className="dn-orders-title">
-        <h2>◆ 下单 · Jev 2 仓</h2>
+        <h2>◆ 下单 · Jev {maxSlots} 仓</h2>
         <span className="dn-acct-chip is-live">实盘</span>
       </div>
       <span className="dn-panel-sub">
@@ -755,12 +536,12 @@ function OrdersPanel({
                 : '实盘自动交易未开启 · 在账户页开启'}
           </strong>
           <span className="dn-empty-sub">
-            Jev 从候选池前 12 中选 ≤2 个下单 · 实盘
+            Jev 从候选池前 12 中选 ≤{maxSlots} 个下单 · 实盘
           </span>
         </div>
       ) : (
         <div className="dn-order-slots">
-          {[0, 1].map(idx => {
+          {Array.from({ length: slotCount }, (_, idx) => {
             const pos = positions[idx];
             if (!pos) {
               return (
@@ -798,16 +579,12 @@ function OrdersPanel({
                 </div>
                 <div className="dn-order-line">
                   <span>入场 {price(pos.entryPx)}</span>
-                  <span>{pos.entryTime ? beijing(pos.entryTime, true) : '—'}</span>
-                  <span>张数 {pos.size != null ? pos.size : '—'}</span>
-                </div>
-                <div className="dn-order-line">
                   <span>
                     浮盈 <strong className={retTone(pos.pnlUsdt)}>{formatUsdtSigned(pos.pnlUsdt)}</strong>
                     {' '}
                     <strong className={retTone(pos.returnPct)}>{signedPercent(pos.returnPct)}</strong>
                   </span>
-                  <span className="dn-muted">SL {price(pos.slPx)} · 无止盈</span>
+                  <span className="dn-muted">SL {price(pos.slPx)}</span>
                 </div>
                 <RuleProgressBar
                   pos={pos}
@@ -966,50 +743,29 @@ export default function Desk() {
   });
   const slotsQuery = usePickSlots();
   const liveAutoQuery = useLiveAutoBotStatus();
+  const maxPositions = resolveMaxPositions(liveAutoQuery.data);
   const hasOpenOrderPositions = (liveAutoQuery.data?.positions.length ?? 0) > 0;
   const openCyclesQuery = useOpenCyclesForPositions(hasOpenOrderPositions);
 
-  const baseSelected = resolveCoin(data, selection);
-  const symbol = baseSelected?.symbol;
-  const liveQuery = useQuery({
-    queryKey: ['desk-live', symbol],
-    queryFn: async ({ signal }) => (await authHttp.get<LiveCoinData>(
-      `/api/desk/live/${encodeURIComponent(symbol ?? '')}`,
-      { signal },
-    )).data,
-    enabled: Boolean(symbol),
-    refetchInterval: 5_000,
-    refetchIntervalInBackground: false,
-    retry: false,
-  });
-  const activeLive = liveQuery.data?.symbol === symbol ? liveQuery.data : undefined;
-  const selected = mergeLiveCoin(baseSelected, activeLive);
+  const selected = resolveCoin(data, selection);
+  const symbol = selected?.symbol;
   const chartQuery = useDeskChart(symbol, bar);
   const status = isError ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
 
   return <div className={`desk-page desk-neon${reducedMotion ? ' is-reduced-motion' : ''}`}>
-    <DeskHeader data={data} nowMs={nowMs} />
+    <DeskHeader data={data} nowMs={nowMs} maxPositions={maxPositions} />
     <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div className="dn-grid">
-      <SelectedPanel
-        selected={selected}
-        live={activeLive}
-        marketMinuteAt={data?.market_minute_at ?? data?.generated_at}
-        nowMs={nowMs}
-        paper={data?.paper}
-        bar={bar}
-        buckets={chartQuery.data?.buckets}
-        status={status}
-      />
-      <StarMapPanel data={data} symbol={symbol} pick={setSelection} status={status} />
       <CandidatePoolPanel
         data={slotsQuery.data}
         isError={slotsQuery.isError}
         symbol={symbol}
         pick={setSelection}
         nowMs={nowMs}
+        maxPositions={maxPositions}
       />
+      <StarMapPanel data={data} symbol={symbol} pick={setSelection} status={status} />
       <OrdersPanel
         live={liveAutoQuery.data}
         liveError={liveAutoQuery.isError}

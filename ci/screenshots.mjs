@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { caseSignalsSummaryFixture, deskBtwOpenCycle, deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskTime, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
+import { caseSignalsSummaryFixture, deskBtwOpenCycle, deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskMemeOpenCycle, deskTime, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -688,7 +688,7 @@ try {
         }
         if (path === '/api/library/cycles/open') {
           const openPool = evidence.stage === 'desk'
-            ? [...directionalOpenCycles.cycles, deskBtwOpenCycle]
+            ? [...directionalOpenCycles.cycles, deskBtwOpenCycle, deskMemeOpenCycle]
             : directionalOpenCycles.cycles;
           const symFilter = (url.searchParams.get('symbol') || '').trim().toUpperCase();
           const filtered = symFilter
@@ -783,9 +783,11 @@ try {
             allow_short: false,
             order_source: 'jev',
             auto_leverage: 1,
+            max_leverage: 20,
+            safe_leverage: { long: 7, short: 4 },
+            sizing_mode: 'equal_split',
             pct: 0.05,
-            max_notional_usdt: 100,
-            max_positions: 2,
+            max_positions: 5,
             daily_loss_pct: 0.03,
             consecutive_errors: 0,
             disarm_reason: null,
@@ -922,7 +924,7 @@ try {
       ]);
       if (authResponse.status() !== 200) throw new Error(`Fixture authentication returned ${authResponse.status()}`);
       await page.waitForURL(origin + '/status');
-      if (width === 1440 || width === 390) {
+      if (width === 1440 || width === 1024 || width === 390) {
         evidence.stage = 'desk';
         await page.clock.setFixedTime(new Date(deskTime));
         await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
@@ -930,9 +932,11 @@ try {
         const desk = page.locator('.desk-page.desk-neon');
         await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
         await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
-        await desk.getByText('行情 3 秒前', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
+        if (await desk.getByRole('region', { name: '选中', exact: true }).count() !== 0) {
+          throw new Error('Desk must not render removed SelectedPanel');
+        }
         const slotsRegion = desk.getByRole('region', { name: '选币', exact: true });
         await slotsRegion.getByText('◆ 候选池 · 15 个 · Jev 看前 12', { exact: true }).waitFor();
         await slotsRegion.getByText('多 13 · 空 2', { exact: true }).waitFor();
@@ -966,12 +970,23 @@ try {
           throw new Error('Candidate chips must show joint-rule names only (S1/S4/T4), not standalone metrics or up-model labels');
         }
         const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
+        await ordersRegion.getByText('◆ 下单 · Jev 5 仓', { exact: true }).waitFor();
         await ordersRegion.getByText('实盘', { exact: true }).waitFor();
         await ordersRegion.getByText('BTW', { exact: true }).waitFor();
         await ordersRegion.getByText('EDEN', { exact: true }).waitFor();
-        await ordersRegion.getByText('见顶离场').waitFor();
-        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).first().waitFor();
+        await ordersRegion.getByText('MEME', { exact: true }).waitFor();
+        await ordersRegion.getByText('见顶离场', { exact: true }).first().waitFor();
+        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).waitFor();
         await ordersRegion.getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
+        if (await ordersRegion.locator('.dn-order-card').count() !== 3) {
+          throw new Error('Desk OrdersPanel should render 3 live position cards');
+        }
+        if (await ordersRegion.locator('.dn-slot-empty').count() !== 2) {
+          throw new Error('Desk OrdersPanel should render 2 empty slot placeholders for 5-slot panel');
+        }
+        if (await ordersRegion.locator('.dn-prog-stop-detail').count() !== 0) {
+          throw new Error('Desk progress bar must render stop titles only, with no detail lines');
+        }
         if (await ordersRegion.getByText(/旧版 v2/).count() !== 0) {
           throw new Error('Desk OrdersPanel must not show legacy un-deduped v2 strip');
         }
@@ -985,6 +1000,18 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        if (width === 1440) {
+          const poolBox = await slotsRegion.boundingBox();
+          const starBox = await desk.getByRole('region', { name: '全市场星图', exact: true }).boundingBox();
+          const ordersBox = await ordersRegion.boundingBox();
+          if (!poolBox || !starBox || !ordersBox) throw new Error('Missing Desk panel bounding boxes at 1440');
+          if (poolBox.x + poolBox.width > starBox.x + 2) {
+            throw new Error(`Desk candidate pool must be left of StarMap at 1440 (pool right=${poolBox.x + poolBox.width}, star left=${starBox.x})`);
+          }
+          if (starBox.x + starBox.width > ordersBox.x + 2) {
+            throw new Error(`Desk StarMap must be left of OrdersPanel at 1440 (star right=${starBox.x + starBox.width}, orders left=${ordersBox.x})`);
+          }
+        }
         const poolRowCheck = await slotsRegion.locator('.dn-slot-row').evaluateAll(rows => {
           const rects = rows.map(row => row.getBoundingClientRect());
           for (let i = 0; i < rows.length; i++) {
@@ -1008,6 +1035,23 @@ try {
         if (poolRowCheck) {
           throw new Error(`Desk candidate pool rows overlap at ${width}px: ${poolRowCheck}`);
         }
+        const progRowCheck = await ordersRegion.locator('.dn-prog-labels').evaluateAll(groups => {
+          for (let g = 0; g < groups.length; g++) {
+            const stops = [...groups[g].querySelectorAll('.dn-prog-stop')];
+            if (stops.length < 2) continue;
+            const firstTop = stops[0].getBoundingClientRect().top;
+            for (const s of stops) {
+              const r = s.getBoundingClientRect();
+              if (Math.abs(r.top - firstTop) > 2) {
+                return `Progress bar #${g + 1} stop "${s.textContent}" wrapped to another row (${r.top.toFixed(1)} vs ${firstTop.toFixed(1)})`;
+              }
+            }
+          }
+          return null;
+        });
+        if (progRowCheck) {
+          throw new Error(`Desk progress bar labels did not stay on one row at ${width}px: ${progRowCheck}`);
+        }
         const tickerBox = await desk.locator('.dn-ticker').boundingBox();
         if (!tickerBox || tickerBox.height >= 40) {
           throw new Error(`Desk LIVE ticker must be a single line (< 40px), got ${tickerBox?.height}`);
@@ -1016,7 +1060,7 @@ try {
           const order = await desk.locator('section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '选中|选币|下单|信号流|全市场星图|选中币图|爆仓热力|周期相位') {
+          if (order.join('|') !== '下单|选币|全市场星图|信号流|选中币图|爆仓热力|周期相位') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           if (await desk.locator('button').evaluateAll(elements =>
@@ -1027,63 +1071,22 @@ try {
         const deskShot = `${screenshotDir}/desk-${width}.png`;
         await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'desk', width, screenshot: deskShot });
-        const selected = desk.getByRole('region', { name: '选中', exact: true });
+        const chartRegion = desk.getByRole('region', { name: '选中币图', exact: true });
         await desk.locator('.dn-legend').getByText('见顶形态(T1–T4)').waitFor();
-        await desk.getByRole('region', { name: '选币', exact: true }).getByRole('button', { name: /BTW/ }).first().click();
-        await selected.getByText('◆ 选中 · BTW', { exact: true }).waitFor();
-        await selected.getByText('涨法 · 加仓拉升', { exact: true }).waitFor();
-        if (await selected.locator('.dn-squeeze-chip, .dn-top-chip').count() !== 0) {
-          throw new Error('S4 coin must render subtle label only, not a loud chip');
-        }
-        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /APE/ }).first().click();
-        await selected.getByText('◆ 选中 · APE', { exact: true }).waitFor();
-        await selected.getByText('爆空尖顶', { exact: true }).waitFor();
-        if (await selected.locator('.dn-squeeze-chip').count() !== 0) {
-          throw new Error('Top type chip must take precedence over squeeze chip');
-        }
-        const apeTitle = await selected.locator('.dn-top-chip').getAttribute('title');
-        if (!apeTitle || !apeTitle.includes('涨法：逼空·火箭')) {
-          throw new Error(`Expected prior rise type in top chip tooltip, got: ${apeTitle}`);
-        }
-        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /SAPIEN/ }).first().click();
-        await selected.getByText('◆ 选中 · SAPIEN', { exact: true }).waitFor();
-        await selected.getByText('高位平台(派发中)', { exact: true }).waitFor();
-        if (await selected.locator('.dn-squeeze-chip').count() !== 0) {
-          throw new Error('T3 platform chip must not stack with squeeze chip');
-        }
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
-          throw new Error('Desk horizontal overflow on top type coin');
-        }
-        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /MEME/ }).first().click();
-        await selected.getByText('◆ 选中 · MEME', { exact: true }).waitFor();
-        await selected.getByText(/逼空·慢\(BICO型\)/).waitFor();
-        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /NES/ }).first().click();
-        await selected.getByText('◆ 选中 · NES', { exact: true }).waitFor();
-        await selected.getByText(/逼空·火箭/).waitFor();
-        await selected.getByText(/爆空占优 · 涨 \+61% · 用时 3h/).waitFor();
-        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /VANA/ }).first().click();
-        await selected.getByText('◆ 选中 · VANA', { exact: true }).waitFor();
-        await selected.getByText('已过顶 · 散户接盘 · 别碰', { exact: true }).waitFor();
-        if (await selected.locator('.dn-fall-chip').count() !== 0) {
-          throw new Error('Desk avoid warning must merge fall squeeze instead of stacking two boxes');
-        }
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
-          throw new Error('Desk horizontal overflow on avoid coin');
-        }
-        await desk.getByRole('region', { name: '信号流' }).getByRole('button', { name: /TRUTH/ }).first().click();
-        await selected.getByText('◆ 选中 · TRUTH', { exact: true }).waitFor();
+        await slotsRegion.getByRole('button', { name: /BTW/ }).first().click();
+        await chartRegion.getByText('◆ BTW · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
         await desk.getByRole('region', { name: '全市场星图' }).getByRole('button', { name: /^BARD$/ }).click();
-        await selected.getByText('◆ 选中 · BARD', { exact: true }).waitFor();
-        await selected.getByText(/负费率·散户偏多/).waitFor();
+        await chartRegion.getByText('◆ BARD · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
         await Promise.all([
           page.waitForResponse(response => response.url().endsWith('/BARD-USDT-SWAP?bar=4H')),
           desk.getByRole('button', { name: '4H', exact: true }).click(),
         ]);
-        evidence.stage = 'desk-error';
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await desk.getByRole('alert').first().waitFor();
+        if (width === 1440 || width === 390) {
+          evidence.stage = 'desk-error';
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await desk.getByRole('alert').first().waitFor();
 
-        evidence.stage = 'picks';
+          evidence.stage = 'picks';
         await page.goto(origin + '/picks', { waitUntil: 'domcontentloaded' });
         const picksPage = page.locator('.picks-page.desk-neon');
         await picksPage.getByRole('heading', { name: '选币记录', level: 1, exact: true }).waitFor();
@@ -1138,6 +1141,7 @@ try {
             await page.waitForURL(origin + '/desk');
             await page.locator('.desk-page.desk-neon').getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
           }
+        }
         }
         await page.clock.setFixedTime(new Date(profile.now));
       }
@@ -1443,56 +1447,42 @@ try {
         const coverage = page.getByText('可交易合约 285 / 287，缺 2 个', { exact: true });
         await coverage.click();
         await page.getByText('ADA', { exact: true }).waitFor();
-        const liveOrders = page.getByRole('region', { name: '挂单', exact: true });
-        await liveOrders.getByRole('button', { name: '改单' }).waitFor();
-        await liveOrders.getByRole('button', { name: '撤单' }).waitFor();
+        for (const removedLabel of ['挂单', '近 7 天成交', '止盈止损单', '手动交易']) {
+          if (await page.getByText(removedLabel, { exact: true }).count() !== 0) {
+            throw new Error(`Account must not show removed "${removedLabel}" card`);
+          }
+        }
         const livePositions = page.getByRole('region', { name: '持仓', exact: true });
         await livePositions.getByText('全仓，请在 OKX 操作').waitFor();
         await livePositions.getByRole('button', { name: '平仓' }).waitFor();
-        await page.getByRole('region', { name: '止盈止损单' }).getByText('158.4').waitFor();
         await page.getByRole('region', { name: '操作记录' }).getByText('结果未确认，请在 OKX 核对').waitFor();
         const liveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
         await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
         await liveAuto.getByText('未开启', { exact: true }).waitFor();
         await liveAuto.getByRole('button', { name: '停止自动交易', exact: true }).waitFor();
-        const levGroup = liveAuto.getByRole('radiogroup', { name: '实盘杠杆倍数', exact: true });
-        await levGroup.getByRole('radio', { name: '1x', exact: true }).waitFor();
-        await levGroup.getByRole('radio', { name: '2x', exact: true }).waitFor();
-        await levGroup.getByRole('radio', { name: '3x', exact: true }).waitFor();
-        await levGroup.getByRole('radio', { name: '2x', exact: true }).click();
-        await liveAuto.getByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平', { exact: true }).waitFor();
-        await liveAuto.getByText('按当前可用 8,654.32 USDT：每单保证金约 100 USDT', { exact: true }).waitFor();
-        await liveAuto.getByRole('button', { name: '增加每单比例', exact: true }).click();
-        await liveAuto.getByText(/每单保证金 min\(可用 5\.5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
+        if (await liveAuto.getByLabel('每单比例').count() !== 0) {
+          throw new Error('LiveAutoCard must not render removed 每单比例 control');
+        }
+        if (await liveAuto.getByText(/3 倍以内不会先于止损强平/).count() !== 0) {
+          throw new Error('LiveAutoCard must not show old 3x copy');
+        }
+        await liveAuto.getByText('实际倍数不超过该币在 OKX 的上限', { exact: true }).waitFor();
+        await liveAuto.getByText('按当前权益 12,345.67 USDT：每仓保证金约 2,469.13 USDT', { exact: true }).waitFor();
+        await liveAuto.getByRole('switch', { name: '允许做多', exact: true }).click();
+        await liveAuto.getByRole('switch', { name: '允许做空', exact: true }).click();
+        const levSlider = liveAuto.getByRole('slider', { name: '杠杆倍数', exact: true });
+        await levSlider.fill('10');
+        await liveAuto.getByText('10x', { exact: true }).waitFor();
+        await liveAuto.getByText('做多超过 7x、做空超过 4x：价格到止损前可能先被强平，亏掉该仓保证金', { exact: true }).waitFor();
+        await liveAuto.getByText(/每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 10 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         if (width === 390) {
-          if (await page.locator('.account-card').count() !== 8 || await page.locator('.account-table').count() !== 0) throw new Error('Phone live account should show eight cards');
-        } else if (await page.locator('.account-table').count() !== 5) throw new Error('Desktop live account should show five tables');
+          if (await page.locator('.account-card').count() !== 3 || await page.locator('.account-table').count() !== 0) throw new Error('Phone live account should show three cards (2 positions + 1 action)');
+        } else if (await page.locator('.account-table').count() !== 2) throw new Error('Desktop live account should show two tables (positions + actions)');
         const liveShot = `${screenshotDir}/account-live-${width}.png`;
         await page.screenshot({ path: liveShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'account', width, scenario: 'live', screenshot: liveShot });
-
-        evidence.stage = 'account-live-order';
-        await page.getByRole('region', { name: '手动交易' }).getByRole('button', { name: '下单', exact: true }).click();
-        const dialog = page.getByRole('dialog', { name: '下单' });
-        await dialog.getByLabel('合约搜索').fill('SOL');
-        await dialog.getByRole('button', { name: '查找合约' }).click();
-        await dialog.getByText(/最新价 168.8/).waitFor();
-        await dialog.getByLabel('金额 USDT').fill('17');
-        await paint(page);
-        if (await dialog.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error('Manual order dialog horizontal overflow');
-        const orderShot = `${screenshotDir}/account-live-order-${width}.png`;
-        await page.screenshot({ path: orderShot, animations: 'disabled' });
-        manifest.push({ page: 'account', width, scenario: 'live-order', screenshot: orderShot });
-        await dialog.getByRole('button', { name: '预览下单' }).click();
-        await dialog.getByRole('button', { name: '确认实盘下单' }).waitFor();
-        await dialog.getByText('实盘 · 真实资金', { exact: true }).waitFor();
-        await dialog.getByText(/止损时约亏/).waitFor();
-        await paint(page);
-        const confirmShot = `${screenshotDir}/account-live-confirm-${width}.png`;
-        await page.screenshot({ path: confirmShot, animations: 'disabled' });
-        manifest.push({ page: 'account', width, scenario: 'live-confirm', screenshot: confirmShot });
 
       }
       if (width === 1440) {

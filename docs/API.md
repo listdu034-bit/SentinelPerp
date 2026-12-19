@@ -299,16 +299,16 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 - `GET /api/picks/slot-journal` 返回按方向与来源严格拆分的槽位日志汇总 `{ review_date, min_n, x2, short_e1a, by_source, legacy_24h }`：`x2` 与 `legacy_24h` 仅统计做多槽位（`direction='long'`，`x2` 排除 `pre_deploy`，`baseline_label` = `同小时山寨基准（−10%止损/48h，无见顶离场）`）；`short_e1a` 独立统计做空 T4 槽位（`direction='short'`，复用 `cycle_watch` E1a 计分器与 `+20%止损/48h` 山寨做空基准，绝不与做多混算）；`by_source` 按 `feature`/`case`/`both` 分别拆分 `long_x2` 与 `short_e1a`，复查日期 `2027-01-25`。
 - `GET /api/picks/case-signals` 返回因果案例相似打分影子汇总 `{ review_date, min_n, k, min_pool_cycles, long, short }`，每侧提供 `scored_n`、`fires_n` 及严格拆分的 `live_1m`（`1m_live` 实盘前瞻）与 `hourly_backfill`（历史回填）成熟触发统计（`matured_fires_n`、`win_rate`、`mean_net`、`mean_excess`、`sample_insufficient`、`badge`，`n < 30` 标 `样本不足`），复查日期 `2027-01-25`。
 
-## 统一 8 进场槽位（空最多 4）、Jev 密钥与模拟自动下单
+## 候选池、Jev 密钥与 OKX 实盘自动交易
 
 | Method | Path | Authentication | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v4`，读取 `opportunities:pick_slots:v4`）；返回统一 8 槽池 `slots`（`max_slots=8`、`max_short=4`、`sample_n: { long, short }`；每项带 `direction`、`source: 'feature' | 'case' | 'both'`、`case_disagree`（做空 T4 案例未触发时为 `true`）、`case_hint: 'support' | 'unsupport' | null`（做多提示）；多头 Tier 1 `s1_slow` / Tier 2 `s4_build`，空头 `both` 双确认 T4 优先于未双确认活跃 `t4_long_crowd` 并附 `ref_high`/`stop_price`）、Jev `jev-v3` 最新选择与按多/空分列的 v3 影子计分板（`scoreboard.v3`） |
+| GET | `/api/picks/slots` | Bearer session | 10 s Redis 缓存（`api:picks:slots:v5`）；返回候选池 `slots`（含 `direction`、`source`、`case_disagree`、`case_hint`、`jev_visible`、`not_listed`）、Jev `jev-v3` 最新选择与按多/空分列的 v3 影子计分板（`scoreboard.v3`） |
 | GET | `/api/settings/jev-config/status` | Bearer session | `Cache-Control: no-store`；返回 Jev Key 配置状态与末 4 位掩码（独立于 DeepSeek） |
 | POST | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；加密保存 Jev API Key 至 `jev_config.enc` |
 | DELETE | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；204 清除 Jev Key 并写入 `jev_config.disabled` |
-| GET | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；返回 `enabled`、`order_source`（`'rule_top2' | 'jev'`，默认 `'rule_top2'`）、`label`（`模拟盘联调（策略未验证）`）、`exits_note`、最多 2 仓多/空持仓（含仅止损 `tp_price=null`/`sl_price`、多单实时离场信号状态、真实行情收益与模拟盘盈亏）、近 5 笔平仓（覆盖 `jev` 与 `rule_top2` 来源）、空仓原因与含 `v3` 多空分列计分板的 `scoreboard` |
-| PUT | `/api/exchanges/okx/bot/jev?env=demo` | Bearer session | 仅支持 `env=demo`；切换 `模拟盘联调（策略未验证）` 开关（默认关闭）、`order_source`（`'rule_top2'` 或 `'jev'`）与仓位/止损参数（`max_positions <= 2`） |
-| POST | `/api/exchanges/okx/bot/jev/stop?env=demo` | Bearer session | 仅支持 `env=demo`；立即关闭 Jev 模拟自动下单并记为手动停止 |
+| GET | `/api/exchanges/okx/bot/live-auto` | Bearer session | 仅支持 OKX 实盘（`env='live'`）；返回 `armed`、多空方向开关、`order_source`（`'jev' \| 'rule_top2'`，默认 `'jev'`）、`auto_leverage`（`1..20`）、`max_leverage`（`20`）、`safe_leverage`（`{"long": 7, "short": 4}`）、`sizing_mode`（`"equal_split"`）、`max_positions`（默认 `5`）、`pct` / `max_notional_usdt`（兼容字段，实盘下单忽略，无 100U 上限）、最多 5 仓实盘持仓（仅止损 `sl_px`，多单实时离场信号状态）与近 10 笔已平仓记录（原 `/bot`、`/bot/jev` 模拟盘接口已移除并返回 404；`env=demo` 在密钥/账户/手动交易接口返回 422） |
+| PUT | `/api/exchanges/okx/bot/live-auto` | Bearer session | 切换实盘自动交易开关、多空方向、`order_source`、`auto_leverage`（`1..20`）与兼容字段 `pct`（开启或运行中新增方向/切换来源/修改杠杆需确认口令 `开启实盘自动交易`） |
+| POST | `/api/exchanges/okx/bot/live-auto/stop` | Bearer session | 立即停止实盘自动交易（`disarm_reason='user_stop'`），保留交易所端已有止损单与平仓对账 |
 
 详见 [JEV.md](JEV.md) 与 [PICK_AGENT.md](PICK_AGENT.md)。

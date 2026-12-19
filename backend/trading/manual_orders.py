@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 
 from backend.exchange.okx_client import OkxUnavailable, _order_number
-from backend.trading.executor import SLOT, day_start
+from backend.trading.executor import day_start
 from backend.trading.manual_models import (
     Amend,
     Cancel,
@@ -266,14 +266,15 @@ async def _risk(
         current += remaining * ct * price
     if current + notional > settings.max_notional_usdt:
         raise ManualRejected("本合约持仓和开仓挂单合计超过金额上限")
-    if env == "demo" and opening:
+    if env == "live" and opening:
         bot_active = await db.fetchval(
-            f"""SELECT EXISTS(SELECT 1 FROM trade_bot_trades
-            WHERE {SLOT} AND symbol = $1 AND status IN ('pending','open'))""",
+            """SELECT EXISTS(SELECT 1 FROM trade_bot_trades
+            WHERE exchange = 'okx' AND env = 'live'
+              AND symbol = $1 AND status IN ('pending','open'))""",
             symbol,
         )
         if bot_active:
-            raise ManualRejected("模拟盘自动交易正在使用此合约")
+            raise ManualRejected("实盘自动交易正在使用此合约")
 
 
 def _find(rows, key, value, error):

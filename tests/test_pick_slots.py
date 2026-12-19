@@ -810,7 +810,7 @@ def test_three_shadow_counterfactuals_causal_exit_bar_and_uncapped():
 
 @pytest.mark.asyncio
 async def test_reconcile_exit_signal_double_close_guard_and_t3_warning():
-    trader = executor.DemoTrader(SimpleNamespace())
+    trader = executor.AutoTrader(SimpleNamespace())
     opened = T0 - timedelta(minutes=30)
     trade = {
         "id": 501,
@@ -957,7 +957,9 @@ async def test_pick_slots_tick_never_holds_db_lock_during_jev_http(monkeypatch):
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             assert not lock_held["active"], "DB lock held during Jev HTTP!"
             events.append("http_choose")
             return chooser.ChooserResult(
@@ -977,7 +979,7 @@ async def test_pick_slots_tick_never_holds_db_lock_during_jev_http(monkeypatch):
     runtime.settings = SimpleNamespace(jev_config=lambda: None)
     runtime._pick_slots_state = {}
     runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.demo_trader = SimpleNamespace(tick_jev=lambda *a, **kw: asyncio.sleep(0))
+    runtime.trader = SimpleNamespace(tick_jev=lambda *a, **kw: asyncio.sleep(0))
 
     async def fake_job(name, fn, *, with_connection=False):
         lock_held["active"] = True
@@ -1015,17 +1017,12 @@ async def _noop(val):
 
 
 @pytest.mark.asyncio
-async def test_demo_trader_jev_demo_only_long_and_short_max_two_and_cooldown():
-    trader = executor.DemoTrader(SimpleNamespace())
-    called = {"acquire": False}
+async def test_auto_trader_live_long_and_short_max_two_and_cooldown():
+    from backend.exchange.key_store import SavedExchangeKeys
 
-    class GuardPool:
-        def acquire(self):
-            called["acquire"] = True
-            raise AssertionError("unknown env must never touch pool")
-
-    await trader.tick_jev(GuardPool(), env="invalid")
-    assert not called["acquire"]
+    trader = executor.AutoTrader(SimpleNamespace())
+    with pytest.raises(ValueError, match="live"):
+        executor.jev_client_order_id(99, "AAA-USDT-SWAP", "long", env="demo")
 
     inserted: list[tuple] = []
     submitted: list[str] = []
@@ -1075,6 +1072,13 @@ async def test_demo_trader_jev_demo_only_long_and_short_max_two_and_cooldown():
         async def balance(self):
             return {"total_eq": "10000"}
 
+        async def account_config(self):
+            return {
+                "uid": "123456",
+                "perm": "read_only,trade",
+                "ip": "203.0.113.1",
+            }
+
     async def fake_submit(
         db,
         client,
@@ -1085,16 +1089,28 @@ async def test_demo_trader_jev_demo_only_long_and_short_max_two_and_cooldown():
         cl_ord_id,
         now,
         *,
-        sl_only=False,
         ref_high=None,
+        error_state=None,
     ):
-        assert sl_only is True
         submitted.append(f"{sym}:{side}")
         return True
 
+    saved_live = SavedExchangeKeys(
+        keys={
+            "api_key": "k-live",
+            "secret_key": "s-live",
+            "passphrase": "p-live",
+        },
+        perm="read_only,trade",
+        ip="203.0.113.1",
+        uid="123456",
+        saved_at=T0,
+    )
     trader._submit = fake_submit
     settings = {
         "jev_enabled": True,
+        "allow_long": True,
+        "allow_short": True,
         "order_source": "jev",
         "jev_max_positions": 2,
         "daily_loss_pct": Decimal("0.03"),
@@ -1102,7 +1118,14 @@ async def test_demo_trader_jev_demo_only_long_and_short_max_two_and_cooldown():
         "pct": Decimal("0.1"),
     }
     await trader.open_jev_candidates(
-        FakeDB(), FakeClient(), settings, 99, [], T0, account_uid="demo-1"
+        FakeDB(),
+        FakeClient(),
+        settings,
+        99,
+        [],
+        T0,
+        account_uid="123456",
+        saved=saved_live,
     )
     # AAA on cooldown, SHORT submitted (fills 2/2), BBB skipped as full.
     assert submitted == ["SHORT-USDT-SWAP:short"]

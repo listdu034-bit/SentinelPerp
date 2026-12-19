@@ -66,11 +66,11 @@
   - **空槽优先级**：`both`（`双确认`）T4（空）优先于未双确认 T4 与常规 Tier 1；Tier 1 = `s1_slow`（多）与未双确认 `t4_long_crowd`（空），同层内保持各方向原有排序并确定性交替；Tier 2 = 早段未拥挤 `s4_build`（多）。
   - **来源与案例相似联动（决策 38）**：每槽标记 `snapshot.source`（`'feature' | 'case' | 'both'` → UI `特征`/`案例`/`双确认`）。新 `T4` 候选由 `backend/library/case_anchors.py:score_slot_candidates` 评一次并落盘 `case_signals`（`query_kind='t4_candidate'`）：触发 `fire=true` 升级为 `source='both'`（`双确认`）并排在未触发 `T4` 之前；`fire=false` 保持 `source='feature'` 并展示 `案例分歧` 徽章（不拦截入槽）；未达池门槛（`< 30` 周期）保持 `特征`。多头候选按 `(cycle_id, rule)` 评一次（`query_kind='long_candidate'`），仅附小提示 `案例支持` / `案例不支持`（`snapshot.case_hint`），不改 `source` 与优先级。**纯案例信号（无特征规则）绝不进槽**，仅记录在影子表 `case_signals` 中，通过 `/picks`「案例相似（影子）」卡片（`GET /api/picks/case-signals`）按 `1m_live` 与 `hourly_backfill` 严格拆分展示，复查日期 `2027-01-25`。
   - **平滑部署切换**：合并旧分池的首个 tick 若出现冲突 `slot_index`，原地 `UPDATE pick_slot_events SET slot_index = $2` 重排至空闲位而不写假进出事件；若防御性超出 8 条则保留最早 8 条，溢出按 `exit_reason='rank_drop'`（`pool_merge_overflow`）关闭。
-  - **进离场分离与计分隔离**：做多与做空各自保留原有入/出槽门槛与前瞻计分（做多 X2 / 做空 E1a），按方向和来源（`by_source`）严格拆分绝不混算；Jev v3 同时评估统一池内多空槽位（方向固定由槽位决定），每轮均记录 `rule_top2_picks` 与 `random_picks`，模拟盘执行器默认 `order_source='rule_top2'`（可选 `'jev'`），多空仅挂止损（无止盈），仅允许 `env='demo'`。
+  - **进离场分离与计分隔离**：做多与做空各自保留原有入/出槽门槛与前瞻计分（做多 X2 / 做空 E1a），按方向和来源（`by_source`）严格拆分绝不混算；Jev v3 同时评估统一池内多空候选（方向固定由规则决定），每轮均记录 `rule_top2_picks` 与 `random_picks`，OKX 实盘自动执行器（`AutoTrader`，仅 `env='live'`）默认 `order_source='jev'`（可选 `'rule_top2'`），多空仅挂止损（无止盈）。
 - **数据库迁移**：部署前应用 `scripts/migrate_pick_slots.sql`、`scripts/migrate_slot_x2.sql`、`scripts/migrate_jev_v3.sql` 与 `scripts/migrate_case_anchors.sql`（对应回滚 `scripts/rollback_case_anchors.sql`、`scripts/rollback_jev_v3.sql` 等），因果案例锚点一次性历史回填使用 `scripts/backfill_case_anchors.py`（默认 dry-run，加 `--apply` 写入）。
 - **交易台、账户页与 `/picks` 面板**：交易台「选币」面板与 `/picks`「实时进场槽位」卡片均展示统一的 8 格看板 **「◆ 进场槽位 · 多空共 8 个 · 空最多 4」**（计数器 `多 n · 空 m / 8`，做多绿格、做空红格、带来源徽章 `特征`/`案例`/`双确认` 及案例提示 `案例分歧`/`案例支持`/`案例不支持`）；`/picks` 展示「Jev v3 影子计分板」（按方向与臂分列，空侧含 `T4 双确认`）、「案例相似（影子）」卡片（按 `1m_live` 与 `hourly_backfill` 拆分）并保留「纸面做空观察」作为 `2027-01-25` 前向权威评估口径；账户页（模拟盘）展示「模拟盘自动下单」卡片（下单来源 `规则前 2（默认）` / `Jev`、`模拟盘联调（策略未验证）` 与 X2/E1a 离场说明）。
 - **历史归档入口**：`/picks` 从顶部主导航移出，保留为路由并在交易台「选币」面板底部提供静默链接 `历史归档 →`，原有数据库历史与轨道回填完全不受影响。
-- **Jev v3 协议、X2/E1a 离场、影子计分板与模拟盘护栏**：详见 [JEV.md](JEV.md) 与 [RULES.md](RULES.md)。
+- **Jev v3 协议、X2/E1a 离场、影子计分板与实盘护栏**：详见 [JEV.md](JEV.md) 与 [RULES.md](RULES.md)。
 
 ## 复核节点
 

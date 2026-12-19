@@ -251,7 +251,12 @@ export interface LiveAutoClosedTrade {
   source: AutoOrderSource;
 }
 
-export type LiveAutoLeverage = 1 | 2 | 3;
+export type LiveAutoLeverage = number;
+
+export interface LiveAutoSafeLeverage {
+  long: number;
+  short: number;
+}
 
 export interface LiveAutoStatusResponse {
   armed: boolean;
@@ -259,9 +264,12 @@ export interface LiveAutoStatusResponse {
   allow_short: boolean;
   order_source: AutoOrderSource;
   auto_leverage: LiveAutoLeverage;
+  max_leverage?: number;
+  safe_leverage?: LiveAutoSafeLeverage;
+  sizing_mode?: "equal_split" | string;
   pct: number;
-  max_notional_usdt: number;
-  max_positions: number;
+  max_notional_usdt?: number | null;
+  max_positions?: number;
   daily_loss_pct: number;
   consecutive_errors: number;
   disarm_reason: string | null;

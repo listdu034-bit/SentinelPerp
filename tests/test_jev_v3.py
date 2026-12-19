@@ -473,8 +473,9 @@ async def test_okx_client_sl_only_place_order_and_conditional_algo_history():
     client = OkxClient(
         "https://okx.invalid",
         OkxKeys(**KEYS),
-        "demo",
+        "live",
         transport=httpx.MockTransport(respond),
+        allow_live_writes=True,
     )
     await client.place_order(
         "AAA-USDT-SWAP", "buy", "long", Decimal("10"), "spr1", None, Decimal("0.90")
@@ -508,8 +509,10 @@ async def test_okx_client_sl_only_place_order_and_conditional_algo_history():
 async def test_executor_order_source_routing_short_above_ref_high_and_signal_exits(
     monkeypatch,
 ):
-    trader = executor.DemoTrader(SimpleNamespace())
-    trader.catalog_by_env["demo"] = {
+    from backend.exchange.key_store import SavedExchangeKeys
+
+    trader = executor.AutoTrader(SimpleNamespace())
+    trader.catalog = {
         "SHORT1-USDT-SWAP": {
             "instId": "SHORT1-USDT-SWAP",
             "state": "live",
@@ -527,7 +530,7 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
             "tickSz": "0.01",
         },
     }
-    trader.catalog_until_by_env["demo"] = 9e18
+    trader.catalog_until = 9e18
 
     # 1) Short skipped with 'above_ref_high' when ticker price >= ref_high
     updates: list[dict] = []
@@ -549,9 +552,14 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
             return []
 
         async def account_config(self):
-            return {"pos_mode": "long_short_mode"}
+            return {
+                "pos_mode": "long_short_mode",
+                "uid": "123456",
+                "perm": "read_only,trade",
+                "ip": "203.0.113.1",
+            }
 
-        async def set_leverage(self, sym, pos_side=None):
+        async def set_leverage(self, sym, pos_side=None, lever=1):
             return {}
 
         async def place_order(self, *args):
@@ -561,16 +569,23 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
         async def order(self, sym, cl_ord_id):
             return None
 
+    class NoopDB:
+        async def execute(self, sql, *args):
+            return None
+
     ok_short = await trader._submit(
-        None,
+        NoopDB(),
         FakeClient(),
-        {"pct": Decimal("0.1")},
+        {
+            "pct": Decimal("0.1"),
+            "max_notional_usdt": Decimal("100"),
+            "auto_leverage": 1,
+        },
         1,
         "SHORT1-USDT-SWAP",
         "short",
         "spr_short",
         T0,
-        sl_only=True,
         ref_high=Decimal("1.10"),
     )
     assert ok_short is False
@@ -579,15 +594,18 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
 
     # 2) Long SL-only submission attaches tp=None, sl=0.90 (and stores tp_px=None)
     ok_long = await trader._submit(
-        None,
+        NoopDB(),
         FakeClient(),
-        {"pct": Decimal("0.1")},
+        {
+            "pct": Decimal("0.1"),
+            "max_notional_usdt": Decimal("100"),
+            "auto_leverage": 1,
+        },
         2,
         "LONG1-USDT-SWAP",
         "long",
         "spr_long",
         T0,
-        sl_only=True,
     )
     assert ok_long is True
     assert place_calls[0][5] is None
@@ -642,18 +660,27 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
         cl_ord_id,
         now,
         *,
-        sl_only=False,
         ref_high=None,
+        error_state=None,
     ):
-        submitted_meta.append((sym, side, cl_ord_id, sl_only, ref_high))
+        submitted_meta.append((sym, side, cl_ord_id, ref_high))
         return True
 
+    saved_live = SavedExchangeKeys(
+        keys=KEYS,
+        perm="read_only,trade",
+        ip="203.0.113.1",
+        uid="123456",
+        saved_at=T0,
+    )
     trader._submit = capture_submit
     await trader.open_jev_candidates(
         FakeRouteDB(),
         FakeClient(),
         {
             "jev_enabled": True,
+            "allow_long": True,
+            "allow_short": True,
             "order_source": "rule_top2",
             "jev_max_positions": 2,
             "daily_loss_pct": Decimal("0.03"),
@@ -663,15 +690,15 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
         88,
         [],
         T0,
-        account_uid="demo-1",
+        account_uid="123456",
+        saved=saved_live,
     )
     assert len(inserted_rows) == 1
     assert inserted_rows[0][7] == "rule_top2"  # source column
     assert submitted_meta[0][0] == "SHORT1-USDT-SWAP"
     assert submitted_meta[0][1] == "short"
     assert submitted_meta[0][2].startswith("spr")
-    assert submitted_meta[0][3] is True
-    assert submitted_meta[0][4] == Decimal("1.15")
+    assert submitted_meta[0][3] == Decimal("1.15")
 
     # 4) Reconcile: long (source='rule_top2') closed by top signal; short NOT closed
     closed_syms: list[str] = []
@@ -735,7 +762,7 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
         ),
     }
     await trader.reconcile(
-        None,
+        NoopDB(),
         FakeRecClient(),
         [long_trade, short_trade],
         positions,
@@ -852,7 +879,7 @@ async def test_runtime_obs_syms_only_long_and_counts_both_auto_sources(monkeypat
     runtime.settings = SimpleNamespace(jev_config=lambda: None)
     runtime._pick_slots_state = {}
     runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.demo_trader = SimpleNamespace(tick_jev=AsyncMock())
+    runtime.trader = SimpleNamespace(tick_jev=AsyncMock())
 
     async def fake_job(name, fn, *, with_connection=False):
         await fn(FakeDB())
@@ -883,64 +910,20 @@ async def test_runtime_obs_syms_only_long_and_counts_both_auto_sources(monkeypat
     assert evaluated_syms == [["OPENL-USDT-SWAP", "SHADL-USDT-SWAP"]]
 
 
-def test_exchange_bot_jev_route_persists_order_source_and_demo_only():
-    saved_args: list[tuple] = []
-
-    class FakeTx:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-    class FakeDB:
-        def transaction(self):
-            return FakeTx()
-
-        async def fetchval(self, sql, *args):
-            return 0
-
-        async def fetch(self, sql, *args):
-            return []
-
-        async def fetchrow(self, sql, *args):
-            if "INSERT INTO trade_bot_settings" in sql:
-                saved_args.append(args)
-                return {
-                    "enabled": args[0],
-                    "order_source": args[1],
-                    "pct": args[2],
-                    "max_positions": args[3],
-                    "daily_loss_pct": args[4],
-                    "stopped_reason": None,
-                }
-            return None
-
+def test_exchange_bot_jev_route_removed_returns_404():
     app = FastAPI()
     app.state.settings = SimpleNamespace(
         jev_config=lambda: None, ai_store=lambda: Path("/tmp")
     )
     app.include_router(exchange_route.router, prefix="/api")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="op")
-    app.dependency_overrides[get_db] = lambda: FakeDB()
+    app.dependency_overrides[get_db] = lambda: object()
 
     client = TestClient(app)
-    res_live = client.get("/api/exchanges/okx/bot/jev?env=live")
-    assert res_live.status_code == 403
-
-    res_put = client.put(
-        "/api/exchanges/okx/bot/jev?env=demo",
-        json={
-            "enabled": False,
-            "order_source": "rule_top2",
-            "pct": 0.1,
-            "max_positions": 2,
-            "daily_loss_pct": 0.03,
-        },
-    )
-    assert res_put.status_code == 200
-    assert res_put.json()["order_source"] == "rule_top2"
-    assert saved_args[0][1] == "rule_top2"
+    assert client.get("/api/exchanges/okx/bot/jev?env=live").status_code == 404
+    assert client.get("/api/exchanges/okx/bot/jev?env=demo").status_code == 404
+    assert client.put("/api/exchanges/okx/bot/jev?env=demo", json={}).status_code == 404
+    assert client.post("/api/exchanges/okx/bot/jev/stop?env=demo").status_code == 404
 
 
 def test_jev_v3_migration_verbatim_in_init_db():

@@ -19,9 +19,9 @@ from backend.opportunities.slots import X2_REVIEW_DATE, X2_SAMPLE_MIN_N
 LIBRARY_RULES_CACHE_KEY = "api:library:cycles:rules:v2"
 LIBRARY_RULES_CACHE_TTL = 60
 
-RULES_BANNER = "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），模拟自动下单已关闭"
-RULES_BANNER_DEMO_ON = (
-    "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），模拟自动下单已开启"
+RULES_BANNER = "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），实盘自动交易未开启"
+RULES_BANNER_LIVE_ON = (
+    "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），实盘自动交易已开启"
 )
 SLOT_X2_ARCHIVED_AT = "2026-12-18"
 SLOT_X2_ARCHIVE_NOTE = (
@@ -33,11 +33,11 @@ SAMPLE_INSUFFICIENT_BADGE = "样本不足"
 ROCKET_REVIEW_DATE = "2027-02"
 FORWARD_MIN_N = 30
 RULES_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
-DEMO_BOT_TABLE_SQL = "SELECT to_regclass('trade_bot_settings') IS NOT NULL"
-DEMO_BOT_ENABLED_SQL = """
+LIVE_BOT_TABLE_SQL = "SELECT to_regclass('trade_bot_settings') IS NOT NULL"
+LIVE_BOT_ENABLED_SQL = """
 SELECT jev_enabled
 FROM trade_bot_settings
-WHERE exchange = 'okx' AND env = 'demo'
+WHERE exchange = 'okx' AND env = 'live'
 """
 
 DENOMINATORS_SQL = """
@@ -589,7 +589,7 @@ def build_rules_payload(
     paper_short_summary: Any,
     rocket_tally: Any,
     as_of: datetime,
-    demo_auto_enabled: bool = False,
+    live_auto_enabled: bool = False,
 ) -> dict[str, Any]:
     """Assemble the /api/library/cycles/rules JSON-serializable payload."""
     den = denominators_row or {}
@@ -647,8 +647,8 @@ def build_rules_payload(
 
     return {
         "as_of": as_of.isoformat(),
-        "banner": RULES_BANNER_DEMO_ON if demo_auto_enabled else RULES_BANNER,
-        "demo_auto_enabled": demo_auto_enabled,
+        "banner": RULES_BANNER_LIVE_ON if live_auto_enabled else RULES_BANNER,
+        "live_auto_enabled": live_auto_enabled,
         "badges": {
             "hindsight": HINDSIGHT_BADGE,
             "forward": FORWARD_BADGE,
@@ -715,15 +715,15 @@ def build_rules_payload(
     }
 
 
-async def _read_demo_auto_enabled(db: Any) -> bool:
-    """Read OKX demo auto-bot state, failing soft to False if table is absent."""
+async def _read_live_auto_enabled(db: Any) -> bool:
+    """Read OKX live auto-bot state, failing soft to False if table is absent."""
     try:
-        if not await db.fetchval(DEMO_BOT_TABLE_SQL):
+        if not await db.fetchval(LIVE_BOT_TABLE_SQL):
             return False
-        demo_row = await db.fetchrow(DEMO_BOT_ENABLED_SQL)
+        live_row = await db.fetchrow(LIVE_BOT_ENABLED_SQL)
     except Exception:
         return False
-    return bool(demo_row and dict(demo_row).get("jev_enabled"))
+    return bool(live_row and dict(live_row).get("jev_enabled"))
 
 
 async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[str, Any]:
@@ -738,7 +738,7 @@ async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[st
         fall_stats = await db.fetch(FALL_STATS_SQL, excluded)
         type_events = await db.fetch(TYPE_EVENTS_FORWARD_SQL)
         slot_x2_rows = await db.fetch(SLOT_X2_BY_SOURCE_SQL)
-        demo_auto_enabled = await _read_demo_auto_enabled(db)
+        live_auto_enabled = await _read_live_auto_enabled(db)
         paper_short_summary = await read_paper_short_summary(db)
         _rockets, rocket_tally, _blocked = await read_rockets(db, as_of)
     return build_rules_payload(
@@ -751,5 +751,5 @@ async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[st
         paper_short_summary=paper_short_summary,
         rocket_tally=rocket_tally,
         as_of=as_of,
-        demo_auto_enabled=demo_auto_enabled,
+        live_auto_enabled=live_auto_enabled,
     )
