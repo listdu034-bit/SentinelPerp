@@ -222,9 +222,12 @@
   min-width: 0;
 }
 .dn-torus-stage.is-below {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   min-height: 300px;
-  overflow: visible;
+  overflow: hidden;
 }
 .dn-torus-canvas {
   position: absolute;

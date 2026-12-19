@@ -371,6 +371,7 @@ let reducedMotion = false;
 
 beforeEach(() => {
   reducedMotion = false;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
@@ -396,6 +397,7 @@ afterEach(() => {
   cleanup();
   mock.restore();
   m2Mock.restore();
+  vi.restoreAllMocks();
 });
 
 function renderDesk() {

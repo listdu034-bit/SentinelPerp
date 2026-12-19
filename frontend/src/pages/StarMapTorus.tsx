@@ -230,7 +230,7 @@ export default function StarMapTorus({
         ? TORUS_FROZEN_YAW_RAD
         : TORUS_FROZEN_YAW_RAD + ((elapsed % TORUS_REV_MS) / TORUS_REV_MS) * Math.PI * 2;
 
-      const labelColWidth = isBelow ? 0 : Math.min(176, Math.max(142, Math.round(width * 0.27)));
+      const labelColWidth = isBelow ? 0 : Math.min(182, Math.max(164, Math.round(width * 0.27)));
       const torusAreaW = isBelow ? width : Math.max(220, width - labelColWidth);
       const torusAreaH = isBelow ? torusBandHeight : height;
       const centerX = torusAreaW * 0.5;
@@ -680,7 +680,7 @@ export default function StarMapTorus({
                 >
                   ●
                 </span>{' '}
-                {entry.label}
+                <span>{entry.label}</span>
               </span>
             ))}
           </div>

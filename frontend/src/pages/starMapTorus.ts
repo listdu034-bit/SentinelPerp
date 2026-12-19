@@ -1,5 +1,5 @@
 import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
-import type { LivePhase } from '../signal/phase';
+import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
 export const TORUS_MINOR_RATIO = 0.42;
@@ -78,7 +78,7 @@ export interface TorusNode {
   symbol: string;
   coin: string;
   star?: StarCoin;
-  phase: LivePhase;
+  phase: LivePhaseKey;
   u: number;
   v: number;
   category: TorusCategory;
@@ -126,7 +126,7 @@ export function symbolToroidalAngle(symbol: string): number {
   return (hashSymbol(symbol) / 0x100000000) * Math.PI * 2;
 }
 
-const PHASE_BAND_INDEX: Record<LivePhase, number> = {
+const PHASE_BAND_INDEX: Record<LivePhaseKey, number> = {
   launch: 0,
   rally: 1,
   pullback: 2,
@@ -140,7 +140,7 @@ const PHASE_BAND_INDEX: Record<LivePhase, number> = {
  * Stable poloidal angle v in [0, 2π) grouped by live phase band so phases form
  * distinct ribbons around the torus tube.
  */
-export function symbolPoloidalAngle(symbol: string, phase: LivePhase): number {
+export function symbolPoloidalAngle(symbol: string, phase: LivePhaseKey): number {
   const band = PHASE_BAND_INDEX[phase] ?? 4;
   const bandWidth = (Math.PI * 2) / 5;
   const bandCenter = band * bandWidth;
@@ -354,7 +354,7 @@ export function buildTorusNodes(
     const star = starMap.get(sym);
     const poolSlot = poolMap.get(sym);
     const heldPos = heldMap.get(sym);
-    const phase: LivePhase = star?.live_phase ?? (heldPos || poolSlot ? 'rally' : 'range');
+    const phase: LivePhaseKey = star?.live_phase ?? (heldPos || poolSlot ? 'rally' : 'range');
     const category = classifyTorusCategory(star, poolSlot, heldPos);
     const color = TORUS_COLORS[category];
     const ringColor =
