@@ -12,6 +12,8 @@ export const TORUS_FROZEN_YAW_RAD = (35 * Math.PI) / 180;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
+export const TORUS_HELD_PULSE_INTERVAL_MS = 5000;
+export const TORUS_HELD_PULSE_DURATION_MS = 1200;
 export const TORUS_MAX_POOL_LINKS = 15;
 export const TORUS_HIT_RADIUS_PX = 12;
 
@@ -152,6 +154,15 @@ export interface LinkAnimState {
   item: TorusLinkItem;
   mode: 'enter' | 'steady' | 'exit';
   startedAt: number;
+}
+
+export interface HeldPulseState {
+  /** Zero-based index in the ordered held-link list currently lit, or -1 when idle. */
+  activeIndex: number;
+  /** Travel progress in [0, 1] from torus centre (0) to held node (1). */
+  progress: number;
+  /** Smooth bell intensity in [0, 1] peaking mid-flight and fading to 0 at edges. */
+  intensity: number;
 }
 
 /** Deterministic FNV-1a 32-bit hash -> unsigned 32-bit integer. */
@@ -659,8 +670,21 @@ export function buildTorusLinks(
   const items: TorusLinkItem[] = [];
   const heldSymDirs = new Set<string>();
 
-  for (let i = 0; i < (positions ?? []).length; i++) {
-    const pos = positions![i];
+  // Sort held positions in a stable order: open time ascending, else symbol ascending.
+  const orderedPositions = [...(positions ?? [])].sort((a, b) => {
+    const ta = a.entry_time ? Date.parse(a.entry_time) : Number.NaN;
+    const tb = b.entry_time ? Date.parse(b.entry_time) : Number.NaN;
+    const validA = Number.isFinite(ta);
+    const validB = Number.isFinite(tb);
+    if (validA && validB && ta !== tb) return ta - tb;
+    if (validA !== validB) return validA ? -1 : 1;
+    const symCmp = a.symbol.localeCompare(b.symbol);
+    if (symCmp !== 0) return symCmp;
+    return a.side.localeCompare(b.side);
+  });
+
+  for (let i = 0; i < orderedPositions.length; i++) {
+    const pos = orderedPositions[i];
     const symDir = `${pos.symbol}:${pos.side}`;
     heldSymDirs.add(symDir);
     const matchingSlot = slotBySymDir.get(symDir);
@@ -773,6 +797,33 @@ export function diffTorusLinks(
   }
 
   return result;
+}
+
+/**
+ * Sequential held-link pulse schedule: only ONE held link lights at a time,
+ * travelling from torus centre to node over `durationMs` (~1.2 s), with each
+ * subsequent held link starting `intervalMs` (5 s) after the previous one started.
+ */
+export function computeHeldPulseSchedule(
+  heldCount: number,
+  elapsedMs: number,
+  intervalMs = TORUS_HELD_PULSE_INTERVAL_MS,
+  durationMs = TORUS_HELD_PULSE_DURATION_MS,
+): HeldPulseState {
+  if (heldCount <= 0 || intervalMs <= 0 || durationMs <= 0) {
+    return { activeIndex: -1, progress: 0, intensity: 0 };
+  }
+  const safeElapsed = Math.max(0, elapsedMs);
+  const cycleMs = heldCount * intervalMs;
+  const inCycle = safeElapsed % cycleMs;
+  const slotIndex = Math.floor(inCycle / intervalMs);
+  const slotOffset = inCycle - slotIndex * intervalMs;
+  if (slotOffset >= durationMs) {
+    return { activeIndex: -1, progress: 0, intensity: 0 };
+  }
+  const progress = slotOffset / durationMs;
+  const intensity = Math.sin(progress * Math.PI);
+  return { activeIndex: slotIndex, progress, intensity };
 }
 
 /** Find the closest projected node within `hitRadius` px, favouring front/important nodes. */

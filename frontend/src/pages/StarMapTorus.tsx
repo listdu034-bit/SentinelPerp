@@ -6,6 +6,7 @@ import {
   buildTorusLinks,
   buildTorusNodes,
   computeCameraMatrix,
+  computeHeldPulseSchedule,
   computeTorusSilhouette,
   diffTorusLinks,
   generateTorusFibres,
@@ -21,6 +22,7 @@ import {
   TORUS_PULSE_MS,
   TORUS_REV_MS,
   type LinkAnimState,
+  type TorusLinkItem,
   type TorusNode,
   type TorusProjected,
 } from './starMapTorus';
@@ -42,11 +44,6 @@ const BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
   { stroke: 'rgba(244, 242, 255, 0.300)', width: 1.05 }, // 7: silhouette rim sheen
 ];
 
-interface AnchorPoint {
-  x: number;
-  y: number;
-}
-
 function isMotionFrozen(reducedMotion: boolean): boolean {
   if (reducedMotion) return true;
   if (
@@ -58,11 +55,19 @@ function isMotionFrozen(reducedMotion: boolean): boolean {
   return false;
 }
 
-function formatTooltip(item: StarCoin | undefined, fallbackSym: string, fallbackPhase?: string): string {
+function formatTooltip(
+  item: StarCoin | undefined,
+  fallbackSym: string,
+  fallbackPhase?: string,
+  linkItem?: TorusLinkItem,
+): string {
+  const head = linkItem?.label ?? coin(item?.symbol ?? fallbackSym);
   if (!item) {
-    return `${coin(fallbackSym)}${fallbackPhase ? ` · ${fallbackPhase}` : ''}`;
+    return `${head}${fallbackPhase ? ` · ${fallbackPhase}` : ''}`;
   }
-  return `${coin(item.symbol)} · ${livePhaseLabels[item.live_phase]} · ${starTags(item).join(' / ')} · 1h 成交 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`;
+  const tags = starTags(item);
+  const tagSegment = linkItem ? '' : ` · ${tags.join(' / ')}`;
+  return `${head} · ${livePhaseLabels[item.live_phase]}${tagSegment} · 1h 成交 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`;
 }
 
 function estimateCubicLength(
@@ -81,6 +86,17 @@ function estimateCubicLength(
     + Math.hypot(c2x - c1x, c2y - c1y)
     + Math.hypot(x1 - c2x, y1 - c2y);
   return (chord + net) * 0.5;
+}
+
+function evalCubic(
+  t: number,
+  p0: number,
+  p1: number,
+  p2: number,
+  p3: number,
+): number {
+  const mt = 1 - t;
+  return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3;
 }
 
 function traceLoop(
@@ -140,8 +156,6 @@ export default function StarMapTorus({
   const panelRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const labelBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const anchorsRef = useRef<Map<string, AnchorPoint>>(new Map());
   const projectedRef = useRef<Array<{ node: TorusNode; proj: TorusProjected }>>([]);
   const bucketCoordsRef = useRef<number[][]>(BUCKET_STYLES.map(() => []));
   const animStartRef = useRef<number | null>(null);
@@ -170,6 +184,14 @@ export default function StarMapTorus({
     [data, slots, positions, jevCap],
   );
 
+  const linkBySymbol = useMemo(() => {
+    const map = new Map<string, TorusLinkItem>();
+    for (const item of currentLinks) {
+      if (!map.has(item.symbol)) map.set(item.symbol, item);
+    }
+    return map;
+  }, [currentLinks]);
+
   // Diff candidate/held links for enter draw-on / exit fade-out animations.
   useEffect(() => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -190,12 +212,7 @@ export default function StarMapTorus({
     return () => window.clearTimeout(timer);
   }, [linkStates]);
 
-  const isBelow = stageSize.width < 520;
-  const torusBandHeight = isBelow
-    ? Math.min(390, Math.max(300, Math.round(stageSize.width * 1.14)))
-    : stageSize.height;
-
-  // Measure stage dimensions via ResizeObserver.
+  // Measure full-width stage dimensions via ResizeObserver.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -212,35 +229,6 @@ export default function StarMapTorus({
     return () => observer.disconnect();
   }, [status, nodes.length, currentLinks.length]);
 
-  // Measure label button left-edge (desktop) or top-left (mobile) anchors for Bezier link endpoints.
-  const measureAnchors = useCallback(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const stageRect = stage.getBoundingClientRect();
-    const below = stageRect.width > 0 ? stageRect.width < 520 : isBelow;
-    const next = new Map<string, AnchorPoint>();
-    for (const [key, btnEl] of labelBtnRefs.current.entries()) {
-      const btnRect = btnEl.getBoundingClientRect();
-      next.set(
-        key,
-        below
-          ? {
-              x: btnRect.left - stageRect.left + 12,
-              y: btnRect.top - stageRect.top,
-            }
-          : {
-              x: btnRect.left - stageRect.left,
-              y: btnRect.top - stageRect.top + btnRect.height * 0.5,
-            },
-      );
-    }
-    anchorsRef.current = next;
-  }, [isBelow]);
-
-  useEffect(() => {
-    measureAnchors();
-  }, [measureAnchors, stageSize, linkStates]);
-
   // Pause rAF when panel is off-screen (IntersectionObserver).
   useEffect(() => {
     const panel = panelRef.current;
@@ -255,15 +243,13 @@ export default function StarMapTorus({
     return () => io.disconnect();
   }, []);
 
-  // Draw one frame of the 3D torus, body fill, dark hole, fibres, nodes, and candidate Bezier links.
+  // Draw one frame of the centered 3D torus, body fill, dark hole, fibres, centre-to-node links, and nodes.
   const drawFrame = useCallback(
     (nowMs: number, frozen: boolean) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-
-      measureAnchors();
 
       const { width, height } = stageSize;
       const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
@@ -283,18 +269,17 @@ export default function StarMapTorus({
         ? TORUS_FROZEN_YAW_RAD
         : TORUS_FROZEN_YAW_RAD + ((elapsed % TORUS_REV_MS) / TORUS_REV_MS) * Math.PI * 2;
 
-      // Split: left ~66% torus stage, right ~34% label column (or full width above labels on mobile).
-      const torusStageW = isBelow ? width : Math.round(width * 0.66);
-      const torusAreaH = isBelow ? torusBandHeight : height;
-
-      // Size torus so outer width is ~92% of stage width while staying cleanly inside stage height.
+      // Full-panel centered torus: ~80% stage width on desktop, ~92% on narrow/390px viewports.
+      const isNarrow = width < 520;
+      const widthFill = isNarrow ? 0.92 : 0.8;
+      const heightFill = isNarrow ? 0.92 : 0.88;
       const majorR = Math.min(
-        (torusStageW * 0.92) / SILHOUETTE.width,
-        (torusAreaH * 0.9) / SILHOUETTE.height,
+        (width * widthFill) / SILHOUETTE.width,
+        (height * heightFill) / SILHOUETTE.height,
       );
       const minorR = majorR * TORUS_MINOR_RATIO;
-      const visCx = torusStageW * 0.5;
-      const visCy = torusAreaH * 0.5;
+      const visCx = width * 0.5;
+      const visCy = height * 0.5;
       const originX = visCx - SILHOUETTE.centerX * majorR;
       const originY = visCy - SILHOUETTE.centerY * majorR;
       const outerHalfW = (SILHOUETTE.width * majorR) * 0.5;
@@ -313,7 +298,7 @@ export default function StarMapTorus({
       glow.addColorStop(0.55, 'rgba(128, 120, 210, 0.045)');
       glow.addColorStop(1, 'rgba(4, 6, 10, 0)');
       ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, torusStageW, torusAreaH);
+      ctx.fillRect(0, 0, width, height);
 
       // 2) Soft lavender body fill inside the torus silhouette (excluding the inner hole).
       const bodyGrad = ctx.createLinearGradient(
@@ -370,7 +355,6 @@ export default function StarMapTorus({
         const nz2 = m20 * (cv2 * cU2) + m21 * (cv2 * sU2) + m22 * sv2;
 
         const facing = (nz1 + nz2) * 0.5;
-        // Skip half of back-facing fibres for performance while keeping subtle translucent depth.
         if (facing <= -0.05 && (i & 1) === 1) continue;
 
         const r1 = ring1[i];
@@ -402,7 +386,6 @@ export default function StarMapTorus({
         if (facing <= -0.05) {
           bucketIdx = depth < 0.35 ? 0 : depth < 0.58 ? 1 : 2;
         } else {
-          // Grazing silhouette rims brighten toward near-white (#f4f2ff).
           const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.65);
           const lum = depth * 0.42 + rim * 0.48 + tone[i] * 0.14;
           if (lum > 0.86) bucketIdx = 7;
@@ -489,21 +472,35 @@ export default function StarMapTorus({
         }
       }
 
-      // 7) Smooth thin Bezier links from node to label's left edge (1px normal, 1.6px held).
-      const anchors = anchorsRef.current;
+      // 7) Thin curved threads from torus hole centre to each held and candidate node.
+      const activeHeldLinks = linkStates.filter(st => st.item.isHeld && st.mode !== 'exit');
+      const pulse = frozen
+        ? { activeIndex: -1, progress: 0, intensity: 0 }
+        : computeHeldPulseSchedule(activeHeldLinks.length, elapsed);
+      const heldIndexByKey = new Map<string, number>();
+      for (let h = 0; h < activeHeldLinks.length; h++) {
+        heldIndexByKey.set(activeHeldLinks[h].key, h);
+      }
+
       for (let i = 0; i < linkStates.length; i++) {
         const st = linkStates[i];
         const entry = projBySymbol.get(st.item.symbol);
         if (!entry) continue;
         const { proj } = entry;
 
-        const fallbackX = isBelow
-          ? ((i % 2) * 0.5 + 0.08) * width
-          : torusStageW + 16;
-        const fallbackY = isBelow
-          ? torusBandHeight + 12 + Math.floor(i / 2) * 50
-          : 28 + i * 26;
-        const anchor = anchors.get(st.key) ?? { x: fallbackX, y: fallbackY };
+        const dx = proj.x - holeCx;
+        const dy = proj.y - holeCy;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 1) continue;
+
+        // Gentle outward-bowing Bezier from hole centre to node (swirling consistently with torus).
+        const px = -dy / dist;
+        const py = dx / dist;
+        const bow = Math.min(44, dist * 0.24);
+        const cp1x = holeCx + dx * 0.34 + px * bow * 0.9;
+        const cp1y = holeCy + dy * 0.34 + py * bow * 0.9;
+        const cp2x = holeCx + dx * 0.72 + px * bow * 0.55;
+        const cp2y = holeCy + dy * 0.72 + py * bow * 0.55;
 
         const isActive =
           hoveredSymbol === st.item.symbol || (hoveredSymbol === null && symbol === st.item.symbol);
@@ -511,15 +508,24 @@ export default function StarMapTorus({
 
         let alpha = st.item.isHeld
           ? proj.isFront
-            ? 0.9
-            : 0.38
+            ? 0.18
+            : 0.08
           : proj.isFront
             ? st.item.jevVisible
-              ? 0.72
-              : 0.38
-            : 0.24;
-        if (isActive) alpha = Math.min(1, alpha + 0.28);
-        else if (dimOther) alpha *= 0.4;
+              ? 0.1
+              : 0.06
+            : 0.04;
+        if (isActive) {
+          alpha = st.item.isHeld
+            ? proj.isFront
+              ? 0.38
+              : 0.18
+            : proj.isFront
+              ? 0.28
+              : 0.12;
+        } else if (dimOther) {
+          alpha *= 0.5;
+        }
 
         let drawFraction = 1;
         if (!frozen && st.mode === 'enter') {
@@ -527,56 +533,77 @@ export default function StarMapTorus({
         } else if (st.mode === 'exit') {
           const exitRatio = Math.max(0, 1 - (nowMs - st.startedAt) / TORUS_EXIT_MS);
           alpha *= frozen ? 0 : exitRatio;
-          if (alpha <= 0.01) continue;
-        }
-
-        let cp1x: number;
-        let cp1y: number;
-        let cp2x: number;
-        let cp2y: number;
-        if (isBelow) {
-          const dy = Math.max(32, anchor.y - proj.y);
-          cp1x = proj.x;
-          cp1y = proj.y + dy * 0.46;
-          cp2x = anchor.x;
-          cp2y = anchor.y - dy * 0.36;
-        } else {
-          const dx = Math.max(36, anchor.x - proj.x);
-          cp1x = proj.x + dx * 0.45;
-          cp1y = proj.y + (anchor.y - proj.y) * 0.08;
-          cp2x = anchor.x - Math.min(76, dx * 0.38);
-          cp2y = anchor.y;
+          if (alpha <= 0.005) continue;
         }
 
         ctx.save();
-        ctx.strokeStyle = st.item.color;
+        ctx.strokeStyle = st.item.isHeld ? '#D8E4F0' : st.item.color;
         ctx.globalAlpha = alpha;
         ctx.lineWidth = st.item.isHeld
           ? isActive
-            ? 2.2
-            : 1.6
+            ? 1.1
+            : 0.8
           : isActive
-            ? 1.6
-            : 1.0;
+            ? 1.0
+            : 0.6;
         if (drawFraction < 1) {
           const approxLen = estimateCubicLength(
-            proj.x,
-            proj.y,
+            holeCx,
+            holeCy,
             cp1x,
             cp1y,
             cp2x,
             cp2y,
-            anchor.x,
-            anchor.y,
+            proj.x,
+            proj.y,
           );
           ctx.setLineDash([approxLen * drawFraction, approxLen + 8]);
         }
         ctx.beginPath();
-        ctx.moveTo(proj.x, proj.y);
-        ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, anchor.x, anchor.y);
+        ctx.moveTo(holeCx, holeCy);
+        ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, proj.x, proj.y);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
+
+        // Sequential travelling glow pulse on the ONE active held link (every 5s, ~1.2s travel).
+        const heldIdx = st.item.isHeld ? heldIndexByKey.get(st.key) : undefined;
+        if (
+          !frozen
+          && heldIdx !== undefined
+          && heldIdx === pulse.activeIndex
+          && pulse.intensity > 0.01
+        ) {
+          const t0 = Math.max(0, pulse.progress - 0.2);
+          const t1 = Math.min(1, pulse.progress + 0.14);
+          if (t1 > t0 + 0.005) {
+            const xStart = evalCubic(t0, holeCx, cp1x, cp2x, proj.x);
+            const yStart = evalCubic(t0, holeCy, cp1y, cp2y, proj.y);
+            const xEnd = evalCubic(t1, holeCx, cp1x, cp2x, proj.x);
+            const yEnd = evalCubic(t1, holeCy, cp1y, cp2y, proj.y);
+            const peakAlpha = (proj.isFront ? 0.55 : 0.24) * pulse.intensity;
+            const pulseGrad = ctx.createLinearGradient(xStart, yStart, xEnd, yEnd);
+            pulseGrad.addColorStop(0, 'rgba(226, 238, 250, 0)');
+            pulseGrad.addColorStop(0.55, `rgba(226, 238, 250, ${peakAlpha.toFixed(3)})`);
+            pulseGrad.addColorStop(1, 'rgba(226, 238, 250, 0)');
+
+            ctx.save();
+            ctx.strokeStyle = pulseGrad;
+            ctx.lineWidth = 0.8 + 0.4 * pulse.intensity;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            const steps = 14;
+            for (let s = 0; s <= steps; s++) {
+              const tt = t0 + ((t1 - t0) * s) / steps;
+              const bx = evalCubic(tt, holeCx, cp1x, cp2x, proj.x);
+              const by = evalCubic(tt, holeCy, cp1y, cp2y, proj.y);
+              if (s === 0) ctx.moveTo(bx, by);
+              else ctx.lineTo(bx, by);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
       }
 
       // 8) Draw front-side contract nodes (other = 2px @ ~0.65 alpha; candidate/held glowing).
@@ -674,7 +701,7 @@ export default function StarMapTorus({
         ctx.restore();
       }
     },
-    [hoveredSymbol, isBelow, linkStates, measureAnchors, nodes, stageSize, symbol, torusBandHeight],
+    [hoveredSymbol, linkStates, nodes, stageSize, symbol],
   );
 
   // Animation loop (rAF capped 60fps, paused when hidden or offscreen; single static frame when frozen).
@@ -742,7 +769,8 @@ export default function StarMapTorus({
   const heldCount = positions?.length ?? 0;
 
   const hoveredNode = hoveredSymbol ? nodeBySymbol.get(hoveredSymbol) : undefined;
-  const visibleLabels = linkStates.filter(st => st.mode !== 'exit');
+  const hoveredLink = hoveredSymbol ? linkBySymbol.get(hoveredSymbol) : undefined;
+  const srLinks = linkStates.filter(st => st.mode !== 'exit');
   const canvasAria = `全市场星图：${contractCount} 合约，候选 ${candidateCount}，持仓 ${heldCount}`;
 
   return (
@@ -761,16 +789,14 @@ export default function StarMapTorus({
         <p className="dn-empty">暂无合约数据</p>
       ) : (
         <>
-          <div
-            ref={stageRef}
-            className={`dn-torus-stage${isBelow ? ' is-below' : ''}`}
-          >
+          <div ref={stageRef} className="dn-torus-stage">
             {hoveredNode && (
               <div className="dn-star-tooltip">
                 {formatTooltip(
                   hoveredNode.star,
                   hoveredNode.symbol,
                   livePhaseLabels[hoveredNode.phase],
+                  hoveredLink,
                 )}
               </div>
             )}
@@ -784,43 +810,24 @@ export default function StarMapTorus({
               onMouseLeave={() => setHoveredSymbol(null)}
               onClick={handleCanvasClick}
             />
-            {visibleLabels.length > 0 && (
+            {srLinks.length > 0 && (
               <div
-                className={`dn-torus-labels${isBelow ? ' is-below' : ''}`}
+                className="dn-sr-only"
                 role="group"
                 aria-label="星图候选连线"
-                style={isBelow ? { marginTop: `${torusBandHeight}px` } : undefined}
               >
-                {visibleLabels.map(st => {
+                {srLinks.map(st => {
                   const item = st.item;
-                  const isPressed = item.symbol === symbol;
-                  const isHover = hoveredSymbol === item.symbol;
                   return (
                     <button
                       key={st.key}
-                      ref={el => {
-                        if (el) labelBtnRefs.current.set(st.key, el);
-                        else labelBtnRefs.current.delete(st.key);
-                      }}
                       type="button"
-                      className={`dn-torus-label-btn${item.isHeld ? ' is-held' : ''}${st.mode === 'enter' ? ' is-entering' : ''}${isHover ? ' is-hovered' : ''}`}
-                      aria-pressed={isPressed}
-                      title={formatTooltip(item.star, item.symbol)}
+                      aria-pressed={item.symbol === symbol}
                       onClick={() => pick(item.symbol)}
-                      onMouseEnter={() => setHoveredSymbol(item.symbol)}
-                      onMouseLeave={() => setHoveredSymbol(cur => (cur === item.symbol ? null : cur))}
                       onFocus={() => setHoveredSymbol(item.symbol)}
                       onBlur={() => setHoveredSymbol(cur => (cur === item.symbol ? null : cur))}
                     >
-                      <span
-                        className={`dn-torus-dot${item.isHeld ? ' is-held' : ''}`}
-                        style={{
-                          backgroundColor: item.color,
-                          borderColor: item.ringColor ?? item.color,
-                        }}
-                        aria-hidden="true"
-                      />
-                      <span className="dn-torus-label-text">{item.label}</span>
+                      {item.label}
                     </button>
                   );
                 })}
