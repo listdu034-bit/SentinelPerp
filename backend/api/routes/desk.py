@@ -79,7 +79,7 @@ DESK_SLOW_CACHE_KEY = "api:desk:slow:v2"
 DESK_SLOW_CACHE_TTL = 60
 DESK_LIVE_CACHE_TTL = 2
 BOT_ENABLED_SQL = (
-    "SELECT enabled FROM trade_bot_settings WHERE exchange='okx' AND env='demo'"
+    "SELECT jev_enabled FROM trade_bot_settings WHERE exchange='okx' AND env='live'"
 )
 
 MINUTE_STATS_SQL = """

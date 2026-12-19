@@ -264,7 +264,7 @@ def clean_slot_tags(tags: list[str] | tuple[str, ...]) -> list[str]:
 
 
 CaseHint = Literal["support", "unsupport"]
-NotListedEnv = Literal["demo", "live"]
+NotListedEnv = Literal["live"]
 
 
 class SlotItem(BaseModel):
@@ -302,6 +302,11 @@ class SlotItem(BaseModel):
     @classmethod
     def _normalize_source(cls, value: object) -> SlotSource:
         return normalize_slot_source(value)
+
+    @field_validator("not_listed", mode="before")
+    @classmethod
+    def _normalize_not_listed(cls, value: object) -> NotListedEnv | None:
+        return "live" if value == "live" else None
 
     @field_validator("rule_tags", mode="after")
     @classmethod
