@@ -8,13 +8,13 @@ import type {
   PickSlotsResponse,
 } from '../types';
 import type { OpenCycle } from '../signal/directionalCycles';
-import { livePhaseLabels } from '../signal/phase';
 import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
+import StarMapTorus from './StarMapTorus';
 import {
   beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
-  feedTime, formatAge, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
-  multiple, price, resolveCoin, signedPercent, starColorHex, starRings, starTags,
-  utcClock, type Bar, type DeskData, type FeedItem, type HeatRow, type StarCoin,
+  feedTime, formatAge, heatCellColor, lagClock, lagSource, lagTone,
+  price, resolveCoin, signedPercent, utcClock,
+  type Bar, type DeskData, type FeedItem, type HeatRow,
 } from './deskData';
 import { retTone } from './picksData';
 import {
@@ -130,117 +130,6 @@ function LiveTicker({ feed, reducedMotion }: { feed: FeedItem[]; reducedMotion: 
       )}
     </div>
   </div>;
-}
-
-function StarMapPanel({
-  data, symbol, pick, status,
-}: {
-  data?: DeskData;
-  symbol?: string;
-  pick: (sym: string) => void;
-  status?: string;
-}) {
-  const [hovered, setHovered] = useState<StarCoin | null>(null);
-  const { dust, active } = useMemo(
-    () => layoutStars(data?.stars ?? [], symbol),
-    [data?.stars, symbol],
-  );
-  const tooltipText = (item: StarCoin) =>
-    `${coin(item.symbol)} · ${livePhaseLabels[item.live_phase]} · ${starTags(item).join(' / ')} · 1h 成交 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`;
-
-  return <section className="dn-panel dn-starmap" aria-label="全市场星图">
-    <div className="dn-panel-head">
-      <h2>◆ 全市场星图 · {data?.header.contracts ?? '—'} 合约</h2>
-      <span className="dn-panel-sub">外→内：横盘 · 下跌 · 起爆 · 拉升 · 回调</span>
-    </div>
-    {status ? (
-      <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
-    ) : !data?.stars.length ? (
-      <p className="dn-empty">暂无合约数据</p>
-    ) : <>
-      <div className="dn-star-wrap">
-        {hovered && <div className="dn-star-tooltip">{tooltipText(hovered)}</div>}
-        <svg className="dn-star-svg" viewBox="0 0 520 520" role="img" aria-label="全市场合约按周期阶段分布">
-          {starRings.map(ring => (
-            <circle key={ring.r} cx="260" cy="260" r={ring.r} fill="none" stroke="#123044" strokeDasharray="2 6" />
-          ))}
-          <g className="dn-orbit">
-            {dust.map(pt => (
-              <circle key={pt.coin.symbol} cx={pt.x} cy={pt.y} r={pt.r} fill={pt.color} opacity={pt.opacity}>
-                <title>{tooltipText(pt.coin)}</title>
-              </circle>
-            ))}
-          </g>
-          {active.map(pt => {
-            const isSelected = pt.coin.symbol === symbol;
-            const name = coin(pt.coin.symbol);
-            const tip = tooltipText(pt.coin);
-            return (
-              <g
-                key={pt.coin.symbol}
-                className="dn-star-node"
-                role="button"
-                tabIndex={0}
-                aria-label={tip}
-                aria-pressed={isSelected}
-                onClick={() => pick(pt.coin.symbol)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    pick(pt.coin.symbol);
-                  }
-                }}
-                onMouseEnter={() => setHovered(pt.coin)}
-                onMouseLeave={() => setHovered(cur => cur?.symbol === pt.coin.symbol ? null : cur)}
-                onFocus={() => setHovered(pt.coin)}
-                onBlur={() => setHovered(cur => cur?.symbol === pt.coin.symbol ? null : cur)}
-              >
-                <title>{tip}</title>
-                <line x1="260" y1="260" x2={pt.x} y2={pt.y} stroke={pt.color} strokeOpacity={isSelected ? '.5' : '.18'} />
-                <circle cx={pt.x} cy={pt.y} r={pt.glow} fill={pt.color} opacity={isSelected ? '.32' : '.18'} />
-                <circle className="dn-star-hit" cx={pt.x} cy={pt.y} r={Math.max(12, pt.r + 6)} fill="transparent" />
-                <circle cx={pt.x} cy={pt.y} r={pt.r} fill={pt.color} stroke={isSelected ? '#E8F1F8' : undefined} strokeWidth={isSelected ? '1.8' : undefined} />
-                {pt.showLabel && (
-                  <text x={pt.tx} y={pt.ty} fill={pt.color} fontSize="10.5" fontFamily="JetBrains Mono,monospace">
-                    {name}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-          <circle cx="260" cy="260" r="4.5" fill="#E8F1F8" />
-        </svg>
-      </div>
-      <div className="dn-legend">
-        <span><span style={{ color: starColorHex.lit }}>●</span> 红灯亮</span>
-        <span><span style={{ color: starColorHex.top_signal }}>●</span> 见顶形态(T1–T4)</span>
-        <span><span style={{ color: starColorHex.squeeze }}>●</span> 逼空·慢(BICO型)</span>
-        <span><span style={{ color: starColorHex.squeeze_rocket }}>●</span> 逼空·火箭</span>
-        <span><span style={{ color: starColorHex.squeeze_s3 }}>●</span> 负费率·散户偏多</span>
-        <span><span style={{ color: starColorHex.avoid }}>●</span> 别碰</span>
-        <span><span style={{ color: starColorHex.squeeze_fall }}>●</span> 空头拥挤</span>
-        <span><span style={{ color: starColorHex.top_watch }}>●</span> 见顶观察</span>
-        <span><span style={{ color: starColorHex.rally }}>●</span> 拉升中</span>
-        <span><span style={{ color: starColorHex.other }}>·</span> 其他合约</span>
-      </div>
-      {active.length > 0 && (
-        <div className="dn-star-pills" aria-label="星图快捷选择">
-          {active.slice(0, 12).map(pt => (
-            <button
-              type="button"
-              key={pt.coin.symbol}
-              className="dn-star-pill"
-              aria-pressed={pt.coin.symbol === symbol}
-              onClick={() => pick(pt.coin.symbol)}
-            >
-              <span style={{ color: pt.color }} aria-hidden="true">●</span>
-              {coin(pt.coin.symbol)}
-            </button>
-          ))}
-        </div>
-      )}
-    </>}
-  </section>;
 }
 
 function CandidatePoolPanel({
@@ -765,7 +654,15 @@ export default function Desk() {
         nowMs={nowMs}
         maxPositions={maxPositions}
       />
-      <StarMapPanel data={data} symbol={symbol} pick={setSelection} status={status} />
+      <StarMapTorus
+        data={data}
+        slotsData={slotsQuery.data}
+        positions={liveAutoQuery.data?.positions}
+        symbol={symbol}
+        pick={setSelection}
+        status={status}
+        reducedMotion={reducedMotion}
+      />
       <OrdersPanel
         live={liveAutoQuery.data}
         liveError={liveAutoQuery.isError}
