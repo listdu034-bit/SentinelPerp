@@ -876,12 +876,13 @@ class M2Runtime:
         tick_info = None
         last_decided_at = None
         open_live_count = 0
+        held_syms: set[str] = set()
         live_armed = False
         live_max_positions = DEFAULT_MAX_POSITIONS
 
         async def write(db):
             nonlocal tick_info, last_decided_at, open_live_count, live_armed
-            nonlocal live_max_positions
+            nonlocal live_max_positions, held_syms
             tick_info = await run_slots_db_tick(
                 db,
                 now,
@@ -894,6 +895,7 @@ class M2Runtime:
                 "AND status IN ('pending', 'open')"
             )
             open_live_count = len(open_auto_rows)
+            held_syms = {r["symbol"] for r in open_auto_rows if dict(r).get("symbol")}
             live_row = await db.fetchrow(
                 "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
                 "WHERE exchange = 'okx' AND env = 'live'"
@@ -943,20 +945,30 @@ class M2Runtime:
             if callable(tradable_fn):
                 tradable = await tradable_fn(None, filter_env)
 
-        # Filter by armed live account's tradable contracts BEFORE slicing top-12.
+        known_pos_fn = getattr(self.trader, "known_open_position_symbols", None)
+        if callable(known_pos_fn):
+            held_syms |= set(known_pos_fn() or ())
+
+        # Exclude held and unlisted contracts BEFORE slicing top-12 for Jev.
         jev_candidates, visible_keys, not_listed_syms = filter_jev_candidates(
-            slots, tradable
+            slots, tradable, exclude_symbols=held_syms
         )
         active_not_listed_env: NotListedEnv | None = (
             filter_env if tradable is not None else None
         )
         curr_jev_keys = {s.key for s in jev_candidates}
-        if tradable is not None:
-            prev_jev_keys = set(self._pick_slots_state.get("prev_jev_top_keys") or ())
-            membership_changed = bool(curr_jev_keys - prev_jev_keys)
+        has_prev_jev = "prev_jev_top_keys" in self._pick_slots_state
+        prev_jev_keys = set(self._pick_slots_state.get("prev_jev_top_keys") or ())
+        prev_held_syms = set(self._pick_slots_state.get("prev_held_syms") or ())
+        held_left_jev = any(sym in held_syms for sym, _ in prev_jev_keys)
+        held_shrank = bool(prev_held_syms - held_syms)
+        if tradable is not None or has_prev_jev:
+            jev_added = bool(curr_jev_keys - prev_jev_keys)
         else:
-            membership_changed = bool(tick_info["membership_changed"])
+            jev_added = bool(tick_info["membership_changed"])
+        membership_changed = jev_added or held_left_jev or held_shrank
         self._pick_slots_state["prev_jev_top_keys"] = curr_jev_keys
+        self._pick_slots_state["prev_held_syms"] = set(held_syms)
 
         try:
             await publish_slots_redis(
@@ -968,6 +980,7 @@ class M2Runtime:
                 visible_keys=visible_keys,
                 not_listed_env=active_not_listed_env,
                 not_listed_symbols=not_listed_syms,
+                held_symbols=held_syms,
             )
         except Exception:
             log.exception("pick_slots Redis publish failed")

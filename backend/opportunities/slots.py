@@ -294,6 +294,7 @@ class SlotItem(BaseModel):
     stop_price: float | None = None
     jev_visible: bool = False
     not_listed: NotListedEnv | None = None
+    held: bool = False
     jev_chosen: bool = False
     jev_prob: float | None = None
     jev_tp_prob: float | None = None
@@ -1025,21 +1026,24 @@ def filter_jev_candidates(
     slots: list[ActiveSlot],
     tradable: set[str] | frozenset[str] | None,
     *,
+    exclude_symbols: set[str] | frozenset[str] | None = None,
     cap: int = JEV_POOL_CAP,
 ) -> tuple[list[ActiveSlot], set[tuple[str, Direction]], set[str]]:
-    """Filter candidates by tradable symbols BEFORE slicing top-cap for Jev.
+    """Filter candidates by tradable and excluded symbols BEFORE slicing top-cap.
 
     Returns ``(jev_candidates, visible_keys, not_listed_symbols)``.
-    When ``tradable is None`` (shadow-only or fail-open), all candidates remain
-    eligible and ``not_listed_symbols`` is empty.
+    When ``tradable is None`` (shadow-only or fail-open), all non-excluded
+    candidates remain eligible and ``not_listed_symbols`` is empty.
     """
     ordered = sorted(slots, key=lambda s: (s.slot_index, s.symbol, s.direction))
     limit = max(0, int(cap))
+    excluded = set(exclude_symbols) if exclude_symbols else set()
     if tradable is None:
-        jev_cands = ordered[:limit]
+        eligible = [s for s in ordered if s.symbol not in excluded]
+        jev_cands = eligible[:limit]
         return jev_cands, {s.key for s in jev_cands}, set()
-    eligible = [s for s in ordered if s.symbol in tradable]
     not_listed = {s.symbol for s in ordered if s.symbol not in tradable}
+    eligible = [s for s in ordered if s.symbol in tradable and s.symbol not in excluded]
     jev_cands = eligible[:limit]
     return jev_cands, {s.key for s in jev_cands}, not_listed
 
@@ -1051,6 +1055,7 @@ def slot_to_item(
     jev_pick_map: dict[tuple[str, Direction], dict] | None = None,
     jev_visible: bool | None = None,
     not_listed: NotListedEnv | None = None,
+    held: bool = False,
 ) -> SlotItem:
     pick_info = (jev_pick_map or {}).get(slot.key)
     metrics = _extract_slot_metrics(slot.snapshot)
@@ -1068,7 +1073,7 @@ def slot_to_item(
         case_hint = raw_hint
     is_visible = (
         False
-        if not_listed is not None
+        if not_listed is not None or held
         else (
             jev_visible if jev_visible is not None else slot.slot_index <= JEV_POOL_CAP
         )
@@ -1102,6 +1107,7 @@ def slot_to_item(
         stop_price=metrics["stop_price"],
         jev_visible=is_visible,
         not_listed=not_listed,
+        held=held,
         jev_chosen=pick_info is not None,
         jev_prob=finite(pick_info.get("prob")) if pick_info else None,
         jev_tp_prob=(
@@ -1437,6 +1443,7 @@ async def publish_slots_redis(
     ) = None,
     not_listed_env: NotListedEnv | None = None,
     not_listed_symbols: set[str] | frozenset[str] = frozenset(),
+    held_symbols: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     if redis is None:
         return
@@ -1448,7 +1455,8 @@ async def publish_slots_redis(
             if not_listed_env is not None and s.symbol in not_listed_symbols
             else None
         )
-        if unlisted_env is not None:
+        is_held = s.symbol in held_symbols
+        if unlisted_env is not None or is_held:
             is_vis = False
         elif visible_keys is not None:
             is_vis = s.key in visible_keys
@@ -1460,6 +1468,7 @@ async def publish_slots_redis(
                 sample_n=short_sample_n if s.direction == "short" else sample_n,
                 jev_visible=is_vis,
                 not_listed=unlisted_env,
+                held=is_held,
             ).model_dump(mode="json")
         )
     payload = {

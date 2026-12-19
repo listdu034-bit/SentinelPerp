@@ -571,6 +571,22 @@ it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, sho
   expect(within(monBtn).getByText('账户无此合约')).toBeTruthy();
   expect(monBtn.getAttribute('title')).toContain('实盘账户无此合约');
 
+  // Held candidate shows muted 已持仓 badge and tooltip.
+  cleanup();
+  const heldSlots = baseSlots.slots.map((item, idx) =>
+    idx === 0
+      ? { ...item, symbol: 'MON-USDT-SWAP', jev_chosen: false, jev_visible: false, held: true }
+      : item,
+  );
+  mock.onGet('/api/picks/slots').reply(200, { ...baseSlots, slots: heldSlots });
+  renderDesk();
+  const heldPool = await screen.findByRole('region', { name: '选币' });
+  const heldMonBtn = await within(heldPool).findByRole('button', { name: /#1.*MON/ });
+  expect(heldMonBtn.className).toContain('is-beyond-jev');
+  expect(within(heldMonBtn).getByText('已持仓')).toBeTruthy();
+  expect(within(heldMonBtn).queryByText('Jev 未看')).toBeNull();
+  expect(heldMonBtn.getAttribute('title')).toContain('实盘已持仓');
+
   // Empty candidate pool shows explicit empty state (no slot padding).
   cleanup();
   mock.onGet('/api/picks/slots').reply(200, {
