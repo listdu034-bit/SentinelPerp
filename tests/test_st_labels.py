@@ -676,7 +676,7 @@ def test_zero_live_leakage_and_unified_registry_names():
     ]
     assert len(FALL_RULES) == 5
     expected_banner = (
-        "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），模拟自动下单已关闭"
+        "规则处于前瞻验证期，候选池由 Jev 择优选单（≤2 笔），实盘自动交易未开启"
     )
     assert RULES_BANNER == expected_banner
     assert HINDSIGHT_BADGE == "事后归类 · 仅看结构，非下单依据"

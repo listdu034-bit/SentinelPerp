@@ -1,32 +1,15 @@
-"""Pure demo trading rules and scheduler failure isolation."""
+"""Pure auto-trading sizing, trigger matching, and reconciliation tests."""
 
-import hashlib
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID
 
 import pytest
 
-from backend.features import runtime as runtime_module
-from backend.trading.executor import _matching_algo, client_order_id
+from backend.trading import executor
+from backend.trading.executor import _matching_algo
 from backend.trading.sizing import bracket_prices, contract_size
-
-
-def test_client_order_id_is_stable():
-    hour = datetime(2026, 12, 10, 8, tzinfo=UTC)
-    symbol = "SOL-USDT-SWAP"
-    condition = UUID(int=123)
-    key = f"{hour}|{symbol}|{condition}|demo".encode()
-    assert (
-        client_order_id(hour, symbol, condition)
-        == "sp" + hashlib.sha256(key).hexdigest()[:30]
-    )
-    assert client_order_id(hour, symbol, condition) != client_order_id(
-        hour, symbol, UUID(int=124)
-    )
 
 
 @pytest.mark.parametrize(
@@ -42,59 +25,6 @@ def test_contract_size_rounds_down_and_enforces_minimum():
     args = tuple(map(Decimal, ("1000", "0.1", "12", "1", "0.5")))
     assert contract_size(*args, Decimal("8")) == Decimal("8")
     assert contract_size(*args, Decimal("8.5")) is None
-
-
-async def test_okx_failure_leaves_hourly_scoring_committed(monkeypatch, caplog):
-    hour = datetime(2026, 12, 10, 8, tzinfo=UTC)
-    run_id = UUID(int=123)
-    phases = []
-    runtime = runtime_module.M2Runtime.__new__(runtime_module.M2Runtime)
-    runtime.settings = SimpleNamespace(legacy_library_enabled=True)
-    runtime.stopping = False
-    runtime.running = set()
-    db = object()
-
-    @asynccontextmanager
-    async def acquire():
-        yield db
-
-    runtime.pool = SimpleNamespace(acquire=acquire)
-    replay = AsyncMock()
-    monkeypatch.setattr(runtime_module.real_replay, "replay", replay)
-    monkeypatch.setattr(
-        runtime_module,
-        "score_hour",
-        AsyncMock(
-            return_value={
-                "skipped": False,
-                "hour": hour,
-                "models": [],
-                "symbols": 0,
-                "eligible": 0,
-                "filled": 0,
-                "cpu_seconds": 0,
-                "scan_run_id": run_id,
-            }
-        ),
-    )
-
-    async def job(name, callback, *, with_connection):
-        await callback(object())
-        phases.append("score committed")
-
-    async def client_call(*args, **kwargs):
-        assert kwargs == {"hour": hour, "run_id": run_id}
-        phases.append("OKX failure")
-        raise RuntimeError("fake OKX client is down")
-
-    runtime._job = job
-    runtime.demo_trader = SimpleNamespace(tick=client_call)
-    await runtime.opportunity_score_tick()
-    assert phases == ["score committed", "OKX failure"]
-    assert "demo_trade_bot failed" in caplog.text
-    replay.assert_awaited_once()
-    assert replay.call_args.args[0] is db
-    assert not runtime.running
 
 
 def test_prefer_linked_algo_over_price_and_time_match():
@@ -119,8 +49,6 @@ def test_prefer_linked_algo_over_price_and_time_match():
 
 
 async def test_close_with_failed_trigger_lookup_is_retried_by_backfill(monkeypatch):
-    from backend.trading import executor
-
     stamp = datetime(2026, 12, 10, 8, tzinfo=UTC)
     trade = {
         "id": 1,
@@ -147,7 +75,7 @@ async def test_close_with_failed_trigger_lookup_is_retried_by_backfill(monkeypat
     )
     update = AsyncMock()
     monkeypatch.setattr(executor, "_update", update)
-    trader = executor.DemoTrader(None)
+    trader = executor.AutoTrader(None)
     now = stamp + timedelta(minutes=5)
     db = AsyncMock()
     assert await trader._close_from_history(db, client, trade, now)
@@ -203,62 +131,7 @@ def test_algo_falls_back_when_history_and_entry_ids_differ(actual_side):
     assert _matching_algo(trade, [{**row, "slTriggerPx": "0.1"}], order, stamp) is None
 
 
-async def test_demo_trader_cannot_use_a_saved_live_key(tmp_path, monkeypatch):
-    from backend.config.key_store import KeyStore
-    from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
-    from backend.trading import executor
-
-    key_store = KeyStore(tmp_path)
-    store = ExchangeKeyStore(key_store)
-    store.save(
-        "okx",
-        "live",
-        SavedExchangeKeys(
-            keys={
-                "api_key": "fixture-live",
-                "secret_key": "fixture-secret",
-                "passphrase": "fixture-pass",
-            },
-            perm="read_only",
-            ip="203.0.113.1",
-            saved_at=datetime.now(UTC),
-        ),
-    )
-    loads = []
-    original_load = ExchangeKeyStore.load
-
-    def load(self, exchange, env):
-        loads.append((exchange, env))
-        return original_load(self, exchange, env)
-
-    def unexpected(*args):
-        pytest.fail("Demo trader created a client with only live keys saved")
-
-    monkeypatch.setattr(ExchangeKeyStore, "load", load)
-    monkeypatch.setattr(executor, "create_okx_client", unexpected)
-    db = SimpleNamespace(
-        execute=AsyncMock(),
-        fetchrow=AsyncMock(return_value={"enabled": True}),
-        fetch=AsyncMock(return_value=[]),
-        fetchval=AsyncMock(return_value=True),
-    )
-
-    @asynccontextmanager
-    async def acquire():
-        yield db
-
-    trader = executor.DemoTrader(SimpleNamespace(ai_store=lambda: key_store))
-    pool = SimpleNamespace(acquire=acquire)
-    await trader.tick(pool, env="live", hour=datetime.now(UTC))
-    assert loads == []
-    await trader.tick(pool, hour=datetime.now(UTC))
-    assert loads == [("okx", "demo")]
-    assert trader.credentials is None
-
-
-async def test_demo_bot_reconciles_ambiguous_placement_without_retry(monkeypatch):
-    from backend.trading import executor
-
+async def test_auto_trader_reconciles_ambiguous_placement_without_retry(monkeypatch):
     stamp = datetime.now(UTC)
     symbol = "SOL-USDT-SWAP"
     client = SimpleNamespace(
@@ -292,11 +165,22 @@ async def test_demo_bot_reconciles_ambiguous_placement_without_retry(monkeypatch
     )
     update = AsyncMock()
     monkeypatch.setattr(executor, "_update", update)
-    trader = executor.DemoTrader(None)
-    db = object()
+    trader = executor.AutoTrader(None)
+    db = SimpleNamespace(execute=AsyncMock(), fetchval=AsyncMock())
     with pytest.raises(executor.OkxUnavailable):
         await trader._submit(
-            db, client, {"pct": Decimal("0.1")}, 1, symbol, "long", "spid", stamp
+            db,
+            client,
+            {
+                "pct": Decimal("0.1"),
+                "max_notional_usdt": Decimal("100"),
+                "auto_leverage": 1,
+            },
+            1,
+            symbol,
+            "long",
+            "spid",
+            stamp,
         )
     assert not any(
         call.kwargs.get("status") == "failed" for call in update.await_args_list

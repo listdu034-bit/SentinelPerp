@@ -653,10 +653,10 @@ async def test_runtime_jev_v3_passes_full_unified_pool_and_triggers_on_any_chang
     runtime._jev_breaker = chooser.CircuitBreaker()
     tick_jev_calls: list[dict] = []
 
-    async def fake_tick_jev(pool, *, decision_id=None, env="demo"):
-        tick_jev_calls.append({"decision_id": decision_id, "env": env})
+    async def fake_tick_jev(pool, *, decision_id=None):
+        tick_jev_calls.append({"decision_id": decision_id})
 
-    runtime.demo_trader = SimpleNamespace(tick_jev=fake_tick_jev)
+    runtime.trader = SimpleNamespace(tick_jev=fake_tick_jev)
 
     async def fake_job(name, fn, *, with_connection=False):
         await fn(FakeDB())
@@ -688,7 +688,4 @@ async def test_runtime_jev_v3_passes_full_unified_pool_and_triggers_on_any_chang
     assert seen_choose_syms == [
         [("LONG1-USDT-SWAP", "long"), ("SHORT1-USDT-SWAP", "short")]
     ]
-    assert tick_jev_calls == [
-        {"decision_id": 42, "env": "demo"},
-        {"decision_id": 42, "env": "live"},
-    ]
+    assert tick_jev_calls == [{"decision_id": 42}]

@@ -953,8 +953,8 @@ async def seed_market_signals(db, cycle_id):
     )
     await db.execute(
         """
-        INSERT INTO trade_bot_settings (exchange, env, enabled)
-        VALUES ('okx', 'demo', true)
+        INSERT INTO trade_bot_settings (exchange, env, jev_enabled)
+        VALUES ('okx', 'live', true)
         ON CONFLICT (exchange, env) DO UPDATE SET enabled = EXCLUDED.enabled
         """
     )
