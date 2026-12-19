@@ -661,11 +661,7 @@ function RuleProgressBar({
                 key={stop.key}
                 className={`dn-prog-stop is-${stop.state}${stop.isExitEnd ? ' is-exit-end' : ''}`}
               >
-                <span className="dn-prog-stop-title">{stop.badge} {stop.title}</span>
-                <span className="dn-prog-stop-detail">{stop.detail}</span>
-                {stop.detailSub && (
-                  <span className="dn-prog-stop-detail">{stop.detailSub}</span>
-                )}
+                <span className="dn-prog-stop-title">{stop.title}</span>
               </div>
             ))}
           </div>

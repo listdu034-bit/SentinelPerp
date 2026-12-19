@@ -1066,12 +1066,8 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   expect(within(ordersPanel).queryByText('模拟盘')).toBeNull();
   expect(within(ordersPanel).getByText('实盘 · 2x · 每单 5% · 日亏 3% 自停')).toBeTruthy();
 
-  // Wait for /library/cycles/open data to render on the long card.
-  await within(ordersPanel).findByText('周期 +32.5%');
-  // Unit check: rise_now_pct is already percentage points (must NOT multiply by 100).
-  expect(within(ordersPanel).queryByText(/3250/)).toBeNull();
-  // Exact symbol match: BTW2-USDT-SWAP must not leak into BTW.
-  expect(within(ordersPanel).queryByText(/99\.0%/)).toBeNull();
+  // Wait for /library/cycles/open data to render the 4-stop long progress bar.
+  await within(ordersPanel).findByText('上涨中');
 
   // Live position numbers & closed list.
   expect(within(ordersPanel).getByText('+$18.50')).toBeTruthy();
@@ -1083,25 +1079,33 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   expect(within(ordersPanel).getByText('+8.1%')).toBeTruthy();
 
   // Long progress bar: stop ② (上涨中) active, stop ④ (见顶离场) NOT lit despite cycle.exit_signal.
+  // Only clean stop titles are rendered visually; rich details stay in aria-label.
   const bars = within(ordersPanel).getAllByRole('progressbar');
   expect(bars).toHaveLength(2);
   expect(bars[0].getAttribute('aria-valuenow')).toBe('2');
   expect(bars[0].getAttribute('aria-valuemax')).toBe('4');
-  expect(bars[0].getAttribute('aria-label')).toContain('阶段：上涨中');
-  expect(bars[0].getAttribute('aria-label')).toContain('离场条件：见顶信号');
-  expect(within(bars[0]).getAllByText('S4 加仓拉升').length).toBeGreaterThanOrEqual(1);
-  expect(within(bars[0]).getByText('周期 +32.5%')).toBeTruthy();
-  expect(within(bars[0]).getByText('④ 见顶离场')).toBeTruthy();
-  expect(within(bars[0]).getByText('见顶信号 → 卖出')).toBeTruthy();
+  const longAria = bars[0].getAttribute('aria-label') ?? '';
+  expect(longAria).toContain('阶段：上涨中');
+  expect(longAria).toContain('S4 加仓拉升');
+  expect(longAria).toContain('周期 +32.5%');
+  expect(longAria).toContain('离场条件：见顶信号');
+  // Unit check & exact symbol match in aria-label: rise_now_pct not 100x, BTW2 not leaked.
+  expect(longAria).not.toContain('3250');
+  expect(longAria).not.toContain('99.0%');
+  const longStopTexts = Array.from(bars[0].querySelectorAll('.dn-prog-stop')).map(el => el.textContent);
+  expect(longStopTexts).toEqual(['进场', '上涨中', '见顶预警', '见顶离场']);
+  expect(bars[0].querySelectorAll('.dn-prog-stop-detail')).toHaveLength(0);
+  expect(within(bars[0]).queryByText(/①|②|③|④|周期|见顶信号/)).toBeNull();
   expect(bars[0].querySelector('.dn-prog-seg.is-exit-end.is-current')).toBeNull();
 
-  // Short progress bar: stop ② (下跌中) active.
+  // Short progress bar: stop ② (下跌中) active, titles only.
   expect(bars[1].getAttribute('aria-valuenow')).toBe('2');
   expect(bars[1].getAttribute('aria-valuemax')).toBe('4');
-  expect(within(bars[1]).getByText('T4 多头拥挤见顶')).toBeTruthy();
-  expect(within(bars[1]).getByText('② 下跌中')).toBeTruthy();
-  expect(within(bars[1]).getByText('④ 离场')).toBeTruthy();
-  expect(within(bars[1]).getByText('止损 / 48h')).toBeTruthy();
+  expect(bars[1].getAttribute('aria-label')).toContain('阶段：下跌中');
+  const shortStopTexts = Array.from(bars[1].querySelectorAll('.dn-prog-stop')).map(el => el.textContent);
+  expect(shortStopTexts).toEqual(['进场', '下跌中', '接近止损', '离场']);
+  expect(bars[1].querySelectorAll('.dn-prog-stop-detail')).toHaveLength(0);
+  expect(within(bars[1]).queryByText(/T4 多头拥挤|止损 \/ 48h|较入场/)).toBeNull();
 
   // Single GET /api/library/cycles/open call (no per-symbol fan-out).
   const openCalls = m2Mock.history.get.filter(req => req.url === '/library/cycles/open');
@@ -1266,12 +1270,13 @@ it('lights LONG warning/triggered stops and SHORT near-stop/triggered stops accu
 
   renderDesk();
   const ordersWarn = await screen.findByRole('region', { name: '下单' });
-  await within(ordersWarn).findByText('距高点 −12.4%');
+  await within(ordersWarn).findByText('见顶预警');
   const warnBars = within(ordersWarn).getAllByRole('progressbar');
   expect(warnBars[0].getAttribute('aria-valuenow')).toBe('3');
-  expect(within(warnBars[0]).getByText('③ 见顶预警')).toBeTruthy();
+  expect(warnBars[0].getAttribute('aria-label')).toContain('距高点 −12.4%');
+  expect(within(warnBars[0]).getByText('见顶预警')).toBeTruthy();
   expect(warnBars[1].getAttribute('aria-valuenow')).toBe('3');
-  expect(within(warnBars[1]).getByText('③ 接近止损')).toBeTruthy();
+  expect(within(warnBars[1]).getByText('接近止损')).toBeTruthy();
 
   // Case B: LONG triggered + SHORT triggered -> stop ④ lit on both.
   cleanup();
@@ -1317,12 +1322,15 @@ it('lights LONG warning/triggered stops and SHORT near-stop/triggered stops accu
   }));
   renderDesk();
   const ordersTrig = await screen.findByRole('region', { name: '下单' });
-  await within(ordersTrig).findByText('触发：T1 爆空尖顶 · 平仓中');
+  await within(ordersTrig).findByText('见顶预警');
   const trigBars = within(ordersTrig).getAllByRole('progressbar');
   expect(trigBars[0].getAttribute('aria-valuenow')).toBe('4');
+  expect(trigBars[0].getAttribute('aria-label')).toContain('触发：T1 爆空尖顶 · 平仓中');
   expect(trigBars[0].querySelector('.dn-prog-seg.is-exit-end.is-current')).not.toBeNull();
+  expect(within(ordersTrig).getByText('触发：T1 爆空尖顶')).toBeTruthy();
   expect(trigBars[1].getAttribute('aria-valuenow')).toBe('4');
-  expect(within(trigBars[1]).getByText('触发：止损 · 平仓中')).toBeTruthy();
+  expect(trigBars[1].getAttribute('aria-label')).toContain('触发：止损 · 平仓中');
+  expect(within(ordersTrig).getByText('触发：止损')).toBeTruthy();
 });
 
 it('handles no-cycle fallback with null prices and open-cycles error state without breaking the card', async () => {
@@ -1357,8 +1365,8 @@ it('handles no-cycle fallback with null prices and open-cycles error state witho
   await within(ordersNoCycle).findByText('无进行中周期数据');
   const bar = within(ordersNoCycle).getByRole('progressbar');
   expect(bar.getAttribute('aria-valuemax')).toBe('2');
-  expect(within(bar).getByText('① 进场')).toBeTruthy();
-  expect(within(bar).getByText('④ 见顶离场')).toBeTruthy();
+  expect(within(bar).getByText('进场')).toBeTruthy();
+  expect(within(bar).getByText('见顶离场')).toBeTruthy();
   expect(within(ordersNoCycle).getByText('止损 −10%：—（距现价 —）')).toBeTruthy();
 
   // Open-cycles API failure -> muted fallback text, card remains intact.

@@ -969,9 +969,12 @@ try {
         await ordersRegion.getByText('实盘', { exact: true }).waitFor();
         await ordersRegion.getByText('BTW', { exact: true }).waitFor();
         await ordersRegion.getByText('EDEN', { exact: true }).waitFor();
-        await ordersRegion.getByText('见顶离场').waitFor();
-        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).first().waitFor();
+        await ordersRegion.getByText('见顶离场', { exact: true }).waitFor();
+        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).waitFor();
         await ordersRegion.getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
+        if (await ordersRegion.locator('.dn-prog-stop-detail').count() !== 0) {
+          throw new Error('Desk progress bar must render stop titles only, with no detail lines');
+        }
         if (await ordersRegion.getByText(/旧版 v2/).count() !== 0) {
           throw new Error('Desk OrdersPanel must not show legacy un-deduped v2 strip');
         }
@@ -1007,6 +1010,23 @@ try {
         });
         if (poolRowCheck) {
           throw new Error(`Desk candidate pool rows overlap at ${width}px: ${poolRowCheck}`);
+        }
+        const progRowCheck = await ordersRegion.locator('.dn-prog-labels').evaluateAll(groups => {
+          for (let g = 0; g < groups.length; g++) {
+            const stops = [...groups[g].querySelectorAll('.dn-prog-stop')];
+            if (stops.length < 2) continue;
+            const firstTop = stops[0].getBoundingClientRect().top;
+            for (const s of stops) {
+              const r = s.getBoundingClientRect();
+              if (Math.abs(r.top - firstTop) > 2) {
+                return `Progress bar #${g + 1} stop "${s.textContent}" wrapped to another row (${r.top.toFixed(1)} vs ${firstTop.toFixed(1)})`;
+              }
+            }
+          }
+          return null;
+        });
+        if (progRowCheck) {
+          throw new Error(`Desk progress bar labels did not stay on one row at ${width}px: ${progRowCheck}`);
         }
         const tickerBox = await desk.locator('.dn-ticker').boundingBox();
         if (!tickerBox || tickerBox.height >= 40) {
