@@ -1482,7 +1482,7 @@ def test_live_auto_leverage_migration_verbatim_in_init_db():
     rollback = (SCRIPTS / "rollback_live_auto_leverage.sql").read_text().strip()
     assert migration in init_db
     assert "auto_leverage INTEGER NOT NULL DEFAULT 1" in migration
-    assert "CHECK (auto_leverage BETWEEN 1 AND 3)" in migration
+    assert "CHECK (auto_leverage BETWEEN 1 AND 20)" in migration
     assert "DROP COLUMN IF EXISTS auto_leverage" in rollback
 
 
@@ -1523,13 +1523,13 @@ async def test_live_auto_leverage_migration_roundtrip_and_check_constraint():
         )
         assert row is not None
         assert row["auto_leverage"] == 1
-        for valid in (1, 2, 3):
+        for valid in (1, 2, 3, 20):
             await conn.execute(
                 "UPDATE trade_bot_settings SET auto_leverage = $1 "
                 "WHERE exchange='okx' AND env='live'",
                 valid,
             )
-        for bad in (0, 4):
+        for bad in (0, 21):
             with pytest.raises(asyncpg.CheckViolationError):
                 await conn.execute(
                     "UPDATE trade_bot_settings SET auto_leverage = $1 "

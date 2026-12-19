@@ -1538,7 +1538,7 @@ ALTER TABLE trade_bot_settings
     DROP CONSTRAINT IF EXISTS trade_bot_settings_jev_max_positions_check;
 ALTER TABLE trade_bot_settings
     ADD CONSTRAINT trade_bot_settings_jev_max_positions_check
-    CHECK (jev_max_positions BETWEEN 1 AND 2);
+    CHECK (jev_max_positions BETWEEN 1 AND 5);
 
 ALTER TABLE trade_bot_trades
     ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'consensus',
@@ -1881,7 +1881,7 @@ ALTER TABLE trade_bot_settings
     DROP CONSTRAINT IF EXISTS trade_bot_settings_auto_leverage_check;
 ALTER TABLE trade_bot_settings
     ADD CONSTRAINT trade_bot_settings_auto_leverage_check
-    CHECK (auto_leverage BETWEEN 1 AND 3);
+    CHECK (auto_leverage BETWEEN 1 AND 20);
 
 COMMIT;
 
