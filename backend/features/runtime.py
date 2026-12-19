@@ -35,6 +35,7 @@ from backend.library.cycles import run as run_cycle_library
 from backend.library.mover_cases import prepare_mover_cases, request_queued_case
 from backend.movers.live import run_tick
 from backend.opportunities.chooser import (
+    DEFAULT_MAX_POSITIONS,
     LATEST_DECISION_SQL,
     OPEN_SHADOW_DECISIONS_SQL,
     CircuitBreaker,
@@ -876,9 +877,11 @@ class M2Runtime:
         last_decided_at = None
         open_live_count = 0
         live_armed = False
+        live_max_positions = DEFAULT_MAX_POSITIONS
 
         async def write(db):
             nonlocal tick_info, last_decided_at, open_live_count, live_armed
+            nonlocal live_max_positions
             tick_info = await run_slots_db_tick(
                 db,
                 now,
@@ -892,10 +895,14 @@ class M2Runtime:
             )
             open_live_count = len(open_auto_rows)
             live_row = await db.fetchrow(
-                "SELECT jev_enabled FROM trade_bot_settings "
+                "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
                 "WHERE exchange = 'okx' AND env = 'live'"
             )
-            live_armed = bool(live_row and dict(live_row).get("jev_enabled"))
+            live_map = dict(live_row) if live_row else {}
+            live_armed = bool(live_map.get("jev_enabled"))
+            raw_max = live_map.get("jev_max_positions")
+            if raw_max is not None:
+                live_max_positions = min(DEFAULT_MAX_POSITIONS, max(1, int(raw_max)))
             obs_syms = {
                 r["symbol"]
                 for r in open_auto_rows
@@ -972,6 +979,7 @@ class M2Runtime:
             membership_changed=membership_changed,
             last_decided_at=last_decided_at,
             open_positions_count=chooser_open_count,
+            max_positions=live_max_positions,
             now=now,
         )
         decision_id = None
@@ -985,7 +993,10 @@ class M2Runtime:
                 )
                 # HTTP call runs strictly outside any DB transaction or advisory lock.
                 result = await chooser.choose(
-                    jev_candidates, open_positions_count=chooser_open_count, now=now
+                    jev_candidates,
+                    open_positions_count=chooser_open_count,
+                    max_positions=live_max_positions,
+                    now=now,
                 )
                 async with self.pool.acquire() as db:
                     decision_id, _, rule_top2 = await record_jev_decision(

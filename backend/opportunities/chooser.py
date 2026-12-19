@@ -83,6 +83,7 @@ JEV_MIN_PROB_GATE = 0.20
 JEV_PNET_GATE = 0.50
 JEV_TP_GATE = JEV_PNET_GATE
 JEV_MAX_PICKS = 2
+DEFAULT_MAX_POSITIONS = 5  # matches executor.JEV_MAX_POSITIONS
 SHADOW_FEE_RATE = 0.003  # 0.30% round-trip fee deduction
 CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_SECONDS = 300.0
@@ -462,6 +463,7 @@ def build_jev_request(
     *,
     model: str = "jev-latest",
     open_positions_count: int = 0,
+    max_positions: int = DEFAULT_MAX_POSITIONS,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, tuple[int, ActiveSlot]]]:
     """Build typed v3 long+short candidate pool Jev payload (zero account PII)."""
@@ -550,7 +552,7 @@ def build_jev_request(
             "schema_version": SCHEMA_VERSION,
             "directions": ["long", "short"],
             "open_positions_available": max(
-                0, JEV_MAX_PICKS - int(open_positions_count)
+                0, int(max_positions) - int(open_positions_count)
             ),
             "slots": state_slots,
         },
@@ -639,15 +641,16 @@ def should_run_chooser(
     last_decided_at: datetime | None,
     open_positions_count: int,
     now: datetime,
+    max_positions: int = DEFAULT_MAX_POSITIONS,
 ) -> TriggerReason | None:
-    """Event-driven cadence over top-12 pool: new entry (>=3m) or 15m if pos < 2."""
+    """Event-driven cadence over top-12 pool: new entry (>=3m) or 15m if pos < max."""
     if not slots:
         return None
     if membership_changed and (
         last_decided_at is None or (now - last_decided_at) >= SLOT_CHANGE_MIN_INTERVAL
     ):
         return "slot_change"
-    if open_positions_count < JEV_MAX_PICKS and (
+    if open_positions_count < max_positions and (
         last_decided_at is None or (now - last_decided_at) >= CADENCE_INTERVAL
     ):
         return "periodic"
@@ -715,6 +718,7 @@ class Chooser(Protocol):
         *,
         open_positions_count: int,
         now: datetime,
+        max_positions: int = DEFAULT_MAX_POSITIONS,
     ) -> ChooserResult: ...
 
 
@@ -727,9 +731,13 @@ class NullChooser:
         *,
         open_positions_count: int,
         now: datetime,
+        max_positions: int = DEFAULT_MAX_POSITIONS,
     ) -> ChooserResult:
         req, input_hash, _ = build_jev_request(
-            slots, open_positions_count=open_positions_count, now=now
+            slots,
+            open_positions_count=open_positions_count,
+            max_positions=max_positions,
+            now=now,
         )
         return ChooserResult(
             chooser_kind="null",
@@ -761,11 +769,13 @@ class JevChooser:
         *,
         open_positions_count: int,
         now: datetime,
+        max_positions: int = DEFAULT_MAX_POSITIONS,
     ) -> ChooserResult:
         req, input_hash, lookup = build_jev_request(
             slots,
             model=self.config.model,
             open_positions_count=open_positions_count,
+            max_positions=max_positions,
             now=now,
         )
         if not lookup:
