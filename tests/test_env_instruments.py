@@ -155,7 +155,7 @@ async def test_live_catalog_caches_1h_and_uses_live_sizing(tmp_path: Path, monke
     )
     assert ok_live1 is True
     assert live_inst_calls == 1
-    assert live_orders[0][3] == Decimal("5")
+    assert live_orders[0][3] == Decimal("20")
 
     ok_live2 = await trader._submit(
         fake_db,
@@ -169,7 +169,7 @@ async def test_live_catalog_caches_1h_and_uses_live_sizing(tmp_path: Path, monke
     )
     assert ok_live2 is True
     assert live_inst_calls == 1
-    assert live_orders[1][3] == Decimal("5")
+    assert live_orders[1][3] == Decimal("20")
 
 
 async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(

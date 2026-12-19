@@ -27,7 +27,6 @@ log = logging.getLogger(__name__)
 LIVE_LOCK = 420229
 AUTO_SOURCES = ("jev", "rule_top2")
 DEFAULT_ORDER_SOURCE = "jev"
-LIVE_MAX_NOTIONAL_CEILING = Decimal("100")
 LIVE_MIN_LEVERAGE = 1
 LIVE_MAX_LEVERAGE = 20
 LIVE_SAFE_LEVERAGE = {"long": 7, "short": 4}
@@ -444,9 +443,7 @@ class AutoTrader:
         )
         await _update(db, trade_id, status="open", entry_px=entry, opened_at=opened)
 
-    async def reconcile(
-        self, db, client, active, positions, now, *, exit_signals=None
-    ):
+    async def reconcile(self, db, client, active, positions, now, *, exit_signals=None):
         for trade in active:
             trade_id = trade["id"]
             opened = trade["opened_at"]
@@ -602,19 +599,13 @@ class AutoTrader:
                 JEV_MAX_POSITIONS,
                 max(1, int(settings.get("jev_max_positions") or JEV_MAX_POSITIONS)),
             )
-            raw_cap = _decimal(settings.get("max_notional_usdt"))
-            cap = (
-                min(raw_cap, LIVE_MAX_NOTIONAL_CEILING)
-                if raw_cap is not None
-                else LIVE_MAX_NOTIONAL_CEILING
-            )
             fee_denom = (
                 Decimal("1") + Decimal(effective_lever) * LIVE_MARGIN_FEE_BUFFER_RATE
             )
             max_affordable = (available / fee_denom).quantize(
                 Decimal("0.00000001"), rounding=ROUND_DOWN
             )
-            margin = min(total_eq / Decimal(max_pos), max_affordable, cap)
+            margin = min(total_eq / Decimal(max_pos), max_affordable)
             notional = margin * Decimal(effective_lever)
             buffer = notional * LIVE_MARGIN_FEE_BUFFER_RATE
             if margin <= 0 or available < margin + buffer:

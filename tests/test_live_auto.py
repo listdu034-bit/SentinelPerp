@@ -215,7 +215,7 @@ async def test_live_disarmed_no_okx_calls_and_disarmed_active_reconciles(
     assert open_calls == []
 
 
-async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
+async def test_live_armed_side_filter_equal_split_min_size_and_always_set_leverage(
     tmp_path: Path, monkeypatch
 ):
     saved = _save_live_key(tmp_path)
@@ -252,8 +252,8 @@ async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
 
     class FakeClient:
         async def balance(self):
-            # 5% of 10,000 = 500, MUST be capped to 100 USDT!
-            return {"total_eq": 10000.0, "avail_usdt": 10000.0, "upl": 0.0}
+            # 1000 / 5 = 200 USDT margin per slot (no 100 USDT cap)
+            return {"total_eq": 1000.0, "avail_usdt": 1000.0, "upl": 0.0}
 
         async def account_config(self):
             return {
@@ -264,7 +264,7 @@ async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
             }
 
         async def ticker(self, sym):
-            return {"last": "200" if sym == "BIG-USDT-SWAP" else "10"}
+            return {"last": "250" if sym == "BIG-USDT-SWAP" else "10"}
 
         async def positions(self):
             return []
@@ -334,15 +334,15 @@ async def test_live_armed_side_filter_cap_100_min_size_and_always_set_leverage(
     assert reasons["SH-USDT-SWAP"] == "side_disabled"
     assert reasons["AAA-USDT-SWAP"] is None
     assert reasons["BIG-USDT-SWAP"] is None
-    # AAA: notional capped at 100 / price 10 = 10 contracts (NOT 50 from 5% of 10k)
+    # AAA: equal split 1000 / 5 = 200 / price 10 = 20 contracts (no 100 USDT cap)
     assert len(orders) == 1
     assert orders[0][0] == "AAA-USDT-SWAP"
-    assert orders[0][3] == Decimal("10")
+    assert orders[0][3] == Decimal("20")
     assert orders[0][5] is None
     assert orders[0][6] == Decimal("9.00")
     # set_leverage is always called on live (no in-memory leverage cache)
     assert lev_calls == [("AAA-USDT-SWAP", "long", 1)]
-    # BIG at price 200 with 100u cap -> 0 contracts -> skipped min_size
+    # BIG at price 250 with 200u margin -> 0 contracts -> skipped min_size
     assert any(u.get("skip_reason") == "min_size" for u in updates)
 
 
@@ -837,14 +837,13 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
 
         async def fetchrow(self, sql, *args):
             if "INSERT INTO trade_bot_settings" in sql:
-                enabled, allow_l, allow_s, src, cap, lev, pct, max_pos = args
+                enabled, allow_l, allow_s, src, lev, pct, max_pos = args
                 prev = state["row"]["jev_enabled"]
                 state["row"].update(
                     jev_enabled=enabled,
                     allow_long=allow_l,
                     allow_short=allow_s,
                     order_source=src,
-                    max_notional_usdt=cap,
                     auto_leverage=lev,
                     pct=pct,
                     max_positions=max_pos,
@@ -1232,18 +1231,18 @@ async def test_live_auto_migration_roundtrip_and_check_constraint():
 @pytest.mark.parametrize(
     ("total_eq", "avail", "lever", "expected_size"),
     [
-        # total_eq=10000 -> share=2000 -> capped at 100 margin
-        (10000.0, 10000.0, 1, Decimal("10")),
-        (10000.0, 10000.0, 2, Decimal("20")),
-        (10000.0, 10000.0, 3, Decimal("30")),
-        (10000.0, 10000.0, 20, Decimal("200")),
-        # total_eq=1000 -> share=200 -> capped at 100 margin
-        (1000.0, 1000.0, 1, Decimal("10")),
-        (1000.0, 1000.0, 5, Decimal("50")),
-        # total_eq=400 -> share=80 (under 100 cap)
-        (400.0, 400.0, 1, Decimal("8")),
-        (400.0, 400.0, 5, Decimal("40")),
-        # total_eq=92 -> share=18.4, price=10 -> 1x=1 (18.4/10), 5x=9 (92/10)
+        # total_eq=10000 -> margin=2000 (uncapped)
+        (10000.0, 10000.0, 1, Decimal("200")),
+        (10000.0, 10000.0, 2, Decimal("400")),
+        (10000.0, 10000.0, 3, Decimal("600")),
+        (10000.0, 10000.0, 20, Decimal("4000")),
+        # total_eq=1000 -> margin=200 (uncapped)
+        (1000.0, 1000.0, 1, Decimal("20")),
+        (1000.0, 1000.0, 5, Decimal("100")),
+        # total_eq=120 -> margin=24
+        (120.0, 120.0, 1, Decimal("2")),
+        (120.0, 120.0, 5, Decimal("12")),
+        # total_eq=92 -> margin=18.4, price=10 -> 1x=1 (18.4/10), 5x=9 (92/10)
         (92.0, 92.0, 1, Decimal("1")),
         (92.0, 92.0, 5, Decimal("9")),
     ],
@@ -1546,17 +1545,19 @@ async def test_live_auto_leverage_migration_roundtrip_and_check_constraint():
 @pytest.mark.parametrize(
     ("total_eq", "avail", "pct", "lever", "expected_size"),
     [
-        # eq=92, 5 slots -> share=18.4 margin (pct ignored)
+        # eq=1000, 5 slots -> margin=200 (no 100 USDT cap, max_notional_usdt ignored)
+        (1000.0, 1000.0, Decimal("0.05"), 1, Decimal("200.0")),
+        # eq=120, 5 slots -> margin=24
+        (120.0, 120.0, Decimal("0.05"), 1, Decimal("24.0")),
+        # eq=92, 5 slots -> margin=18.4 (pct ignored)
         (92.0, 92.0, Decimal("0.01"), 1, Decimal("18.4")),
         (92.0, 92.0, Decimal("0.25"), 1, Decimal("18.4")),
-        # eq=1000, 5 slots -> share=200 capped at 100
-        (1000.0, 1000.0, Decimal("0.05"), 1, Decimal("100.0")),
         # 5th slot: available (18.0) < share (18.4) -> 18 / (1 + 20 * 0.002) = 17.3076..
         # notional = 17.3076923 * 20 = 346.1538.. -> floored to lot 0.1 = 346.1
         (92.0, 18.0, Decimal("0.05"), 20, Decimal("346.1")),
     ],
 )
-async def test_executor_equal_split_ignores_pct_caps_100_and_handles_fifth_slot(
+async def test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot(
     tmp_path: Path, monkeypatch, total_eq, avail, pct, lever, expected_size
 ):
     trader = executor.AutoTrader(_settings_obj(tmp_path))

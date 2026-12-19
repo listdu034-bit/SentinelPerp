@@ -42,7 +42,6 @@ from backend.trading.executor import (
     JEV_MAX_POSITIONS,
     LIVE_LOCK,
     LIVE_MAX_LEVERAGE,
-    LIVE_MAX_NOTIONAL_CEILING,
     LIVE_MIN_LEVERAGE,
     LIVE_SAFE_LEVERAGE,
     LIVE_SIZING_MODE,
@@ -712,9 +711,9 @@ async def save_live_auto_settings(
                    consecutive_errors, armed_at, disarmed_at, disarm_reason
                )
                VALUES (
-                   'okx', 'live', FALSE, $1, $7, $8,
-                   $8, 0.03, $4,
-                   $2, $3, $5, $6,
+                   'okx', 'live', FALSE, $1, $6, $7,
+                   $7, 0.03, $4,
+                   $2, $3, 100, $5,
                    0,
                    CASE WHEN $1 THEN now() ELSE NULL END,
                    NULL,
@@ -750,7 +749,6 @@ async def save_live_auto_settings(
             settings.allow_long,
             settings.allow_short,
             settings.order_source,
-            LIVE_MAX_NOTIONAL_CEILING,
             settings.auto_leverage,
             effective_pct,
             JEV_MAX_POSITIONS,
