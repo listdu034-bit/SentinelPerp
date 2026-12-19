@@ -78,7 +78,7 @@ export type Interval = "1m" | "5m" | "1h" | "1d";
 
 export type PickDirection = "long" | "short";
 
-export type DemoOrderSource = "rule_top2" | "jev";
+export type AutoOrderSource = "rule_top2" | "jev";
 
 export interface JevChosenPick {
   symbol: string;
@@ -184,7 +184,7 @@ export interface PickSlotItem {
   ref_high?: number | null;
   stop_price?: number | null;
   jev_visible?: boolean;
-  not_listed?: 'demo' | 'live' | null;
+  not_listed?: string | null;
   jev_chosen: boolean;
   jev_prob: number | null;
   jev_tp_prob: number | null;
@@ -209,70 +209,6 @@ export interface PickSlotsResponse {
   };
 }
 
-export interface JevBotPosition {
-  id: number;
-  symbol: string;
-  direction: PickDirection;
-  status: string;
-  entry_time: string | null;
-  entry_price: number | null;
-  current_price: number | null;
-  size: number | null;
-  tp_price: number | null;
-  sl_price: number | null;
-  real_ret: number | null;
-  demo_pnl_usdt: number | null;
-  demo_ret: number | null;
-  held_minutes: number;
-  source?: string;
-  decision_id: number | null;
-  exit_status?: "none" | "warning" | "triggered";
-  exit_signal?: string | null;
-  exit_signal_label?: string | null;
-}
-
-export interface JevBotClosedTrade {
-  id: number;
-  symbol: string;
-  direction: PickDirection;
-  entry_time: string | null;
-  closed_at: string | null;
-  entry_price: number | null;
-  exit_price: number | null;
-  exit_reason: string | null;
-  exit_signal?: string | null;
-  exit_signal_label?: string | null;
-  real_ret: number | null;
-  real_kind: string | null;
-  demo_pnl_usdt: number | null;
-  demo_ret: number | null;
-}
-
-export type JevEmptyReason = "no_jev_key" | "bot_disabled" | "below_threshold" | null;
-
-export interface JevBotStatusResponse {
-  enabled: boolean;
-  order_source?: DemoOrderSource;
-  label: string;
-  exits_note?: string;
-  env: "demo";
-  pct: number;
-  max_positions: number;
-  daily_loss_pct: number;
-  stopped_reason: string | null;
-  last_run: string | null;
-  open_count: number;
-  today_pnl: number;
-  key_configured: boolean;
-  demo_key_configured: boolean;
-  empty_reason: JevEmptyReason;
-  last_decision_status: string | null;
-  last_decision_at: string | null;
-  positions: JevBotPosition[];
-  closed_trades: JevBotClosedTrade[];
-  scoreboard: JevShadowScoreboard;
-}
-
 export interface JevKeyStatus {
   configured: boolean;
   masked_api_key: string | null;
@@ -292,7 +228,7 @@ export interface LiveAutoPosition {
   sl_px: number | null;
   pnl_usdt: number | null;
   return_pct: number | null;
-  source: DemoOrderSource;
+  source: AutoOrderSource;
   exit_status: "none" | "warning" | "triggered";
   exit_signal: string | null;
   exit_signal_label: string | null;
@@ -312,7 +248,7 @@ export interface LiveAutoClosedTrade {
   exit_signal_label: string | null;
   pnl_usdt: number | null;
   return_pct: number | null;
-  source: DemoOrderSource;
+  source: AutoOrderSource;
 }
 
 export type LiveAutoLeverage = 1 | 2 | 3;
@@ -321,7 +257,7 @@ export interface LiveAutoStatusResponse {
   armed: boolean;
   allow_long: boolean;
   allow_short: boolean;
-  order_source: DemoOrderSource;
+  order_source: AutoOrderSource;
   auto_leverage: LiveAutoLeverage;
   pct: number;
   max_notional_usdt: number;

@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
 import type {
-  JevBotStatusResponse,
   LiveAutoStatusResponse,
   PickSlotItem,
   PickSlotsResponse,
@@ -22,12 +21,12 @@ import {
 import { retTone } from './picksData';
 import {
   DEFAULT_JEV_POOL_CAP, elapsedMinutesSince, formatHeldMinutes, formatProbPct,
-  formatUsdtSigned, isCandidateJevVisible, jevEmptyStateLabel, slotCaseChip,
-  slotSourceKey, slotSourceLabel, slotTooltip, useJevBotStatus, usePickSlots,
+  formatUsdtSigned, isCandidateJevVisible, slotCaseChip,
+  slotSourceKey, slotSourceLabel, slotTooltip, usePickSlots,
 } from './slotsData';
 import {
-  buildPositionProgress, disarmReasonLabel, liveSubLabel, normalizeDemoClosed,
-  normalizeDemoPosition, normalizeLiveClosed, normalizeLivePosition, selectOrdersAccount,
+  buildPositionProgress, disarmReasonLabel, liveSubLabel,
+  normalizeLiveClosed, normalizeLivePosition,
   useLiveAutoBotStatus, useOpenCyclesForPositions,
   type NormalizedOrderPosition,
 } from './orderProgress';
@@ -694,8 +693,6 @@ function RuleProgressBar({
 function OrdersPanel({
   live,
   liveError,
-  demo,
-  demoError,
   slots,
   openCycles,
   openCyclesLoading,
@@ -706,8 +703,6 @@ function OrdersPanel({
 }: {
   live?: LiveAutoStatusResponse;
   liveError: boolean;
-  demo?: JevBotStatusResponse;
-  demoError: boolean;
   slots?: PickSlotItem[];
   openCycles?: OpenCycle[];
   openCyclesLoading: boolean;
@@ -716,14 +711,8 @@ function OrdersPanel({
   pick: (sym: string) => void;
   nowMs: number;
 }) {
-  const mode = selectOrdersAccount(live, demo);
-  const isLive = mode === 'live' && Boolean(live);
-  const positions = isLive && live
-    ? live.positions.map(pos => normalizeLivePosition(pos, nowMs))
-    : (demo?.positions ?? []).map(pos => normalizeDemoPosition(pos, nowMs));
-  const closed = isLive && live
-    ? live.closed_trades.map(normalizeLiveClosed)
-    : (demo?.closed_trades ?? []).map(normalizeDemoClosed);
+  const positions = (live?.positions ?? []).map(pos => normalizeLivePosition(pos, nowMs));
+  const closed = (live?.closed_trades ?? []).map(normalizeLiveClosed);
 
   const cycleBySymbol = useMemo(() => {
     const map = new Map<string, OpenCycle>();
@@ -741,46 +730,32 @@ function OrdersPanel({
     return map;
   }, [slots]);
 
-  const liveSettled = Boolean(live) || liveError;
-  const bothLoading = !liveSettled && !demo && !demoError;
-  const activeError = isLive ? false : (liveSettled && !demo && demoError);
-
   return <section className="dn-panel dn-orders" aria-label="下单">
     <div className="dn-panel-head">
       <div className="dn-orders-title">
         <h2>◆ 下单 · Jev 2 仓</h2>
-        {(isLive || (liveSettled && Boolean(demo))) && (
-          <span className={`dn-acct-chip ${isLive ? 'is-live' : 'is-demo'}`}>
-            {isLive ? '实盘' : '模拟盘'}
-          </span>
-        )}
+        <span className="dn-acct-chip is-live">实盘</span>
       </div>
       <span className="dn-panel-sub">
-        {isLive && live
-          ? liveSubLabel(live)
-          : (demo?.label ?? '模拟盘联调（策略未验证）')}
+        {live ? liveSubLabel(live) : '实盘自动交易'}
       </span>
     </div>
-    {activeError ? (
+    {liveError ? (
       <p className="dn-empty" role="alert">自动下单状态加载失败</p>
-    ) : bothLoading || (!isLive && (!liveSettled || !demo)) ? (
+    ) : !live ? (
       <p className="dn-empty" role="status">加载自动下单状态…</p>
     ) : <>
       {positions.length === 0 ? (
         <div className="dn-order-empty">
           <strong>
-            {isLive && live
-              ? live.armed
-                ? '空仓观望 · 等待信号'
-                : live.disarm_reason && live.disarm_reason !== 'user_stop'
-                  ? `已自动停：${disarmReasonLabel(live.disarm_reason, live.daily_loss_pct)}`
-                  : '实盘自动下单未开启'
-              : jevEmptyStateLabel(demo?.empty_reason ?? null)}
+            {live.armed
+              ? '空仓观望 · 等待信号'
+              : live.disarm_reason && live.disarm_reason !== 'user_stop'
+                ? `已自动停：${disarmReasonLabel(live.disarm_reason, live.daily_loss_pct)}`
+                : '实盘自动交易未开启 · 在账户页开启'}
           </strong>
           <span className="dn-empty-sub">
-            {isLive
-              ? 'Jev 从候选池前 12 中选 ≤2 个下单 · 实盘'
-              : 'Jev 从全部候选中选 ≤2 个下单 · 仅 OKX 模拟盘 · 进场+离场信号监控'}
+            Jev 从候选池前 12 中选 ≤2 个下单 · 实盘
           </span>
         </div>
       ) : (
@@ -827,30 +802,12 @@ function OrdersPanel({
                   <span>张数 {pos.size != null ? pos.size : '—'}</span>
                 </div>
                 <div className="dn-order-line">
-                  {isLive ? (
-                    <>
-                      <span>
-                        浮盈 <strong className={retTone(pos.pnlUsdt)}>{formatUsdtSigned(pos.pnlUsdt)}</strong>
-                        {' '}
-                        <strong className={retTone(pos.returnPct)}>{signedPercent(pos.returnPct)}</strong>
-                      </span>
-                      <span className="dn-muted">SL {price(pos.slPx)} · 无止盈</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>
-                        实盘 <strong className={retTone(pos.realRet)}>{signedPercent(pos.realRet)}</strong>
-                      </span>
-                      <span>
-                        模拟 <strong className={retTone(pos.demoPnlUsdt)}>{formatUsdtSigned(pos.demoPnlUsdt)}</strong>
-                      </span>
-                      <span className="dn-muted">
-                        {pos.tpPx != null
-                          ? `TP ${price(pos.tpPx)} / SL ${price(pos.slPx)}`
-                          : `SL ${price(pos.slPx)} · 无止盈`}
-                      </span>
-                    </>
-                  )}
+                  <span>
+                    浮盈 <strong className={retTone(pos.pnlUsdt)}>{formatUsdtSigned(pos.pnlUsdt)}</strong>
+                    {' '}
+                    <strong className={retTone(pos.returnPct)}>{signedPercent(pos.returnPct)}</strong>
+                  </span>
+                  <span className="dn-muted">SL {price(pos.slPx)} · 无止盈</span>
                 </div>
                 <RuleProgressBar
                   pos={pos}
@@ -883,17 +840,8 @@ function OrdersPanel({
                 <span className="dn-muted">
                   {formatClosedReason(tr.exitReason, tr.exitSignalLabel, tr.exitSignal)}
                 </span>
-                {isLive ? (
-                  <>
-                    <span className={retTone(tr.pnlUsdt)}>{formatUsdtSigned(tr.pnlUsdt)}</span>
-                    <span className={retTone(tr.returnPct)}>{signedPercent(tr.returnPct)}</span>
-                  </>
-                ) : (
-                  <>
-                    <span className={retTone(tr.realRet)}>实 {signedPercent(tr.realRet)}</span>
-                    <span className={retTone(tr.demoPnlUsdt)}>模 {formatUsdtSigned(tr.demoPnlUsdt)}</span>
-                  </>
-                )}
+                <span className={retTone(tr.pnlUsdt)}>{formatUsdtSigned(tr.pnlUsdt)}</span>
+                <span className={retTone(tr.returnPct)}>{signedPercent(tr.returnPct)}</span>
               </button>
             ))}
           </div>
@@ -1017,14 +965,8 @@ export default function Desk() {
     retry: false,
   });
   const slotsQuery = usePickSlots();
-  const jevBotQuery = useJevBotStatus();
   const liveAutoQuery = useLiveAutoBotStatus();
-  const ordersMode = selectOrdersAccount(liveAutoQuery.data, jevBotQuery.data);
-  const liveAutoSettled = liveAutoQuery.isSuccess || liveAutoQuery.isError;
-  const hasOpenOrderPositions =
-    ordersMode === 'live'
-      ? (liveAutoQuery.data?.positions.length ?? 0) > 0
-      : liveAutoSettled && (jevBotQuery.data?.positions.length ?? 0) > 0;
+  const hasOpenOrderPositions = (liveAutoQuery.data?.positions.length ?? 0) > 0;
   const openCyclesQuery = useOpenCyclesForPositions(hasOpenOrderPositions);
 
   const baseSelected = resolveCoin(data, selection);
@@ -1071,8 +1013,6 @@ export default function Desk() {
       <OrdersPanel
         live={liveAutoQuery.data}
         liveError={liveAutoQuery.isError}
-        demo={jevBotQuery.data}
-        demoError={jevBotQuery.isError}
         slots={slotsQuery.data?.slots}
         openCycles={openCyclesQuery.data?.cycles}
         openCyclesLoading={openCyclesQuery.isLoading}

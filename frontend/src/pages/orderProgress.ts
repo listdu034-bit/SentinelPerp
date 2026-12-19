@@ -2,9 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { authHttp } from '../auth';
 import { LIVE_AUTO_ENDPOINT, LIVE_AUTO_QUERY_KEY } from '../components/LiveAutoCard';
 import type {
-  JevBotClosedTrade,
-  JevBotPosition,
-  JevBotStatusResponse,
   LiveAutoClosedTrade,
   LiveAutoPosition,
   LiveAutoStatusResponse,
@@ -37,20 +34,6 @@ export const useOpenCyclesForPositions = (enabled: boolean) =>
     refetchIntervalInBackground: false,
     retry: false,
   });
-
-export type OrdersAccountMode = 'live' | 'demo';
-
-export function selectOrdersAccount(
-  live?: LiveAutoStatusResponse,
-  demo?: JevBotStatusResponse,
-): OrdersAccountMode {
-  if (!live) return 'demo';
-  if (live.armed || live.positions.length > 0) return 'live';
-  if (live.disarm_reason && live.disarm_reason !== 'user_stop') return 'live';
-  const demoInactiveEmpty = !demo?.enabled && (demo?.positions.length ?? 0) === 0;
-  if (demoInactiveEmpty && live.closed_trades.length > 0) return 'live';
-  return 'demo';
-}
 
 export function formatPctPoints(value: number): string {
   return Number(value.toFixed(2)).toString();
@@ -106,13 +89,10 @@ export interface NormalizedOrderPosition {
   entryPx: number | null;
   currentPx: number | null;
   size: number | null;
-  tpPx: number | null;
   slPx: number | null;
   heldMinutes: number;
   pnlUsdt: number | null;
   returnPct: number | null;
-  realRet: number | null;
-  demoPnlUsdt: number | null;
   exitStatus: 'none' | 'warning' | 'triggered';
   exitSignal: string | null;
   exitSignalLabel: string | null;
@@ -127,8 +107,6 @@ export interface NormalizedClosedTrade {
   exitSignalLabel: string | null;
   pnlUsdt: number | null;
   returnPct: number | null;
-  realRet: number | null;
-  demoPnlUsdt: number | null;
 }
 
 export function normalizeLivePosition(
@@ -144,41 +122,10 @@ export function normalizeLivePosition(
     entryPx: pos.entry_px,
     currentPx: pos.current_px,
     size: pos.size,
-    tpPx: null,
     slPx: pos.sl_px,
     heldMinutes: elapsedMinutesSince(pos.entry_time, nowMs),
     pnlUsdt: pos.pnl_usdt,
     returnPct: pos.return_pct,
-    realRet: null,
-    demoPnlUsdt: null,
-    exitStatus: pos.exit_status ?? 'none',
-    exitSignal: pos.exit_signal ?? null,
-    exitSignalLabel: pos.exit_signal_label ?? null,
-  };
-}
-
-export function normalizeDemoPosition(
-  pos: JevBotPosition,
-  nowMs: number,
-): NormalizedOrderPosition {
-  return {
-    id: pos.id,
-    symbol: pos.symbol,
-    side: pos.direction,
-    status: pos.status,
-    entryTime: pos.entry_time,
-    entryPx: pos.entry_price,
-    currentPx: pos.current_price,
-    size: pos.size,
-    tpPx: pos.tp_price,
-    slPx: pos.sl_price,
-    heldMinutes: Number.isFinite(pos.held_minutes)
-      ? Math.max(0, pos.held_minutes)
-      : elapsedMinutesSince(pos.entry_time, nowMs),
-    pnlUsdt: null,
-    returnPct: null,
-    realRet: pos.real_ret,
-    demoPnlUsdt: pos.demo_pnl_usdt,
     exitStatus: pos.exit_status ?? 'none',
     exitSignal: pos.exit_signal ?? null,
     exitSignalLabel: pos.exit_signal_label ?? null,
@@ -195,23 +142,6 @@ export function normalizeLiveClosed(tr: LiveAutoClosedTrade): NormalizedClosedTr
     exitSignalLabel: tr.exit_signal_label ?? null,
     pnlUsdt: tr.pnl_usdt,
     returnPct: tr.return_pct,
-    realRet: null,
-    demoPnlUsdt: null,
-  };
-}
-
-export function normalizeDemoClosed(tr: JevBotClosedTrade): NormalizedClosedTrade {
-  return {
-    id: tr.id,
-    symbol: tr.symbol,
-    side: tr.direction,
-    exitReason: tr.exit_reason,
-    exitSignal: tr.exit_signal ?? null,
-    exitSignalLabel: tr.exit_signal_label ?? null,
-    pnlUsdt: null,
-    returnPct: null,
-    realRet: tr.real_ret,
-    demoPnlUsdt: tr.demo_pnl_usdt,
   };
 }
 
