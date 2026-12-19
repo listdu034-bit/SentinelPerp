@@ -9,7 +9,7 @@ Positive = Annotated[Decimal, Field(gt=0, max_digits=24, decimal_places=12)]
 Symbol = Annotated[str, Field(pattern=r"^[A-Z0-9]+-USDT-SWAP$", max_length=80)]
 OrderID = Annotated[str, Field(pattern=r"^[0-9]{1,32}$")]
 Side = Literal["long", "short"]
-Env = Literal["demo", "live"]
+Env = Literal["live"]
 
 
 class ManualModel(BaseModel):

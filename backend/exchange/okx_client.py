@@ -34,7 +34,6 @@ LIVE_WRITE_ENDPOINTS = WRITE_ENDPOINTS | frozenset(
         "/api/v5/trade/cancel-algos",
     }
 )
-_MANUAL_DEMO_ENDPOINTS = LIVE_WRITE_ENDPOINTS - WRITE_ENDPOINTS
 
 
 class _SignedRequestFilter(logging.Filter):
@@ -81,23 +80,20 @@ class OkxClient:
         self,
         base_url: str,
         keys: OkxKeys,
-        env: OkxEnv,
+        env: OkxEnv = "live",
         *,
         transport=None,
         allow_live_writes=False,
-        allow_manual_demo_writes=False,
     ):
+        if env != "live":
+            raise ValueError("Invalid OKX environment")
         self._base_url = base_url
         self._keys = keys
         self._env = env
         self._transport = transport
-        self._write_endpoints = frozenset()
-        if env == "demo":
-            self._write_endpoints = WRITE_ENDPOINTS
-            if allow_manual_demo_writes is True:
-                self._write_endpoints |= _MANUAL_DEMO_ENDPOINTS
-        elif env == "live" and allow_live_writes is True:
-            self._write_endpoints = LIVE_WRITE_ENDPOINTS
+        self._write_endpoints = (
+            LIVE_WRITE_ENDPOINTS if allow_live_writes is True else frozenset()
+        )
 
     def _headers(
         self, path: str, timestamp: str, method="GET", body=""
@@ -107,15 +103,12 @@ class OkxClient:
             (timestamp + method + path + body).encode(),
             hashlib.sha256,
         ).digest()
-        headers = {
+        return {
             "OK-ACCESS-KEY": self._keys.api_key.get_secret_value(),
             "OK-ACCESS-PASSPHRASE": self._keys.passphrase.get_secret_value(),
             "OK-ACCESS-TIMESTAMP": timestamp,
             "OK-ACCESS-SIGN": base64.b64encode(signature).decode(),
         }
-        if self._env == "demo":
-            headers["x-simulated-trading"] = "1"
-        return headers
 
     def _redact(self, value: str, signature: str) -> str:
         secrets = [

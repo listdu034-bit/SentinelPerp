@@ -33,7 +33,7 @@ _API_KEYS = (
     CredentialField("secret_key", "Secret Key"),
 )
 _PASSPHRASE = CredentialField("passphrase", "Passphrase")
-_ENVS = ("demo", "live")
+_ENVS = ("live",)
 
 EXCHANGES = {
     adapter.id: adapter

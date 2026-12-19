@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from backend.exchange.key_store import Credential
 
-OkxEnv = Literal["demo", "live"]
+OkxEnv = Literal["live"]
 
 
 class OkxKeys(BaseModel):

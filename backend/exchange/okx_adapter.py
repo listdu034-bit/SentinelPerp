@@ -135,7 +135,7 @@ class OkxAdapter(OkxClient):
         return [_fill(row) for row in await super().fills(days)]
 
 
-def create_okx_client(settings, keys: Credentials, env: str) -> OkxAdapter:
-    if env != "demo" and env != "live":
+def create_okx_client(settings, keys: Credentials, env: str = "live") -> OkxAdapter:
+    if env != "live":
         raise ValueError("Invalid OKX environment")
     return OkxAdapter(settings.okx_rest_url, OkxKeys(**keys), env)
