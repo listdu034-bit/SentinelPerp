@@ -552,6 +552,7 @@ async def test_postgres_restart_and_concurrent_confirm(manual_setup):
         await owner.execute(f'CREATE SCHEMA "{schema}"')
         await owner.execute(f'SET search_path TO "{schema}"')
         scripts = Path(__file__).resolve().parents[1] / "scripts"
+        await owner.execute((scripts / "migrate_trade_bot.sql").read_text())
         await owner.execute((scripts / "migrate_manual_trade.sql").read_text())
         service = factory(owner)
         await service.save_settings(ManualSettings(enabled=True))
