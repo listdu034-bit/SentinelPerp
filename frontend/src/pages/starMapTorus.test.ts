@@ -167,17 +167,23 @@ describe('starMapTorus pure geometry & projection', () => {
 
     // Every strand advances 25-60 deg toroidally over one poloidal loop, mixed ~70/30 across both directions.
     let posCount = 0;
+    let veilCount = 0;
     for (const s of a) {
       const mag = Math.abs(s.helixAdvance);
       expect(mag).toBeGreaterThanOrEqual(TORUS_HELIX_MIN_RAD - 1e-6);
       expect(mag).toBeLessThanOrEqual(TORUS_HELIX_MAX_RAD + 1e-6);
       if (s.helixAdvance > 0) posCount++;
+      if (s.throatLoft > 0) veilCount++;
     }
     const posShare = posCount / a.length;
     expect(posShare).toBeGreaterThan(0.62);
     expect(posShare).toBeLessThan(0.78);
+    // A sparse wispy subset (~6%) sweeps across the far-side open hole while ~94% form the crisp open shell.
+    const veilShare = veilCount / a.length;
+    expect(veilShare).toBeGreaterThan(0.03);
+    expect(veilShare).toBeLessThan(0.1);
 
-    // Every helical loop sweeps across toroidal angle (curved arc, not radial spoke) and pinches at v=pi.
+    // Every helical loop sweeps across toroidal angle (curved arc, not radial spoke) and converges into the open slit at v=pi.
     for (let i = 0; i < 60; i++) {
       const s = a[i * 40];
       const startPt = evalHornStrandPoint(s, -Math.PI * 0.5, TORUS_MINOR_RATIO);
@@ -188,8 +194,8 @@ describe('starMapTorus pure geometry & projection', () => {
       const uEnd = Math.atan2(endPt.y, endPt.x);
       const uOuter = Math.atan2(outer.y, outer.x);
       const uHole = Math.atan2(hole.y, hole.x);
-      expect(outer.ring).toBeGreaterThan(1.65);
-      expect(hole.ring).toBeLessThan(0.32);
+      expect(outer.ring).toBeGreaterThan(1.6);
+      expect(hole.ring).toBeLessThan(0.38);
       // Full 2pi poloidal loop advances toroidally by exact |helixAdvance| (25-60 deg).
       expect(angularDistance(uStart, uEnd)).toBeCloseTo(Math.abs(s.helixAdvance), 5);
       // Front half-arc from outer rim to slit hole curves noticeably (> 6 deg).
@@ -200,10 +206,11 @@ describe('starMapTorus pure geometry & projection', () => {
     const pre = precomputeHornStrands(fallback, 16, TORUS_MINOR_RATIO);
     expect(pre.segCount).toBe(TORUS_STRAND_FALLBACK_COUNT * 16);
     expect(pre.ringMid.length).toBe(pre.segCount);
+    expect(pre.isVeil.length).toBe(pre.segCount);
     expect(pre.strandU0.length).toBe(pre.segCount);
   });
 
-  it('computes a 32-38 deg tilted 3D horn silhouette with egg-shaped outline and nearly closed pinch throat right of centre', () => {
+  it('computes a 32-38 deg tilted 3D horn silhouette with egg-shaped outline and visible vertical slit right of centre', () => {
     const viewYDeg = (TORUS_VIEW_Y_RAD * 180) / Math.PI;
     expect(viewYDeg).toBeGreaterThanOrEqual(32);
     expect(viewYDeg).toBeLessThanOrEqual(38);
@@ -215,13 +222,16 @@ describe('starMapTorus pure geometry & projection', () => {
     const sil = computeTorusSilhouette();
     expect(sil.outer.length).toBeGreaterThanOrEqual(80);
     expect(sil.hole.length).toBeGreaterThanOrEqual(48);
-    // Egg-shaped vertical disc (slightly taller than wide) with nearly closed pinch right of visual centre.
+    // Egg-shaped vertical disc (slightly taller than wide) with open vertical almond slit right of visual centre.
     expect(sil.width / sil.height).toBeGreaterThan(0.84);
     expect(sil.width / sil.height).toBeLessThan(0.96);
     expect(sil.holeCenterX).toBeGreaterThan(sil.centerX + 0.2);
-    // Nearly closed pinch throat (at most ~4-6 px wide at 1440).
-    expect(sil.holeWidth).toBeLessThan(sil.width * 0.05);
-    expect(sil.holeHeight).toBeLessThan(sil.height * 0.06);
+    // Clearly visible vertical almond slit (~26-34 px wide x ~90-110 px tall at 1440, proportional on 390).
+    expect(sil.holeWidth).toBeGreaterThan(sil.width * 0.06);
+    expect(sil.holeWidth).toBeLessThan(sil.width * 0.11);
+    expect(sil.holeHeight).toBeGreaterThan(sil.holeWidth * 1.8);
+    expect(sil.holeHeight).toBeGreaterThan(sil.height * 0.13);
+    expect(sil.holeHeight).toBeLessThan(sil.height * 0.22);
   });
 
   it('maps activity vol_x to longer clamped tentacle lengths (18-60 px, candidates/held >= 36 px) and outward tips', () => {

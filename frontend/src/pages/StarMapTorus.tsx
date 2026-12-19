@@ -391,7 +391,7 @@ export default function StarMapTorus({
         }
       }
 
-      // Compute pinched central crease coordinates and expose on stage dataset for CI sampling.
+      // Compute open central slit coordinates and expose on stage dataset for CI sampling.
       const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
       const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
       const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
@@ -420,7 +420,7 @@ export default function StarMapTorus({
           segCount,
           x1, y1, z1, nx1, ny1, nz1,
           x2, y2, z2, nx2, ny2, nz2,
-          ringMid, strandU0, tone,
+          ringMid, isVeil, strandU0, tone,
         } = FALLBACK_PRECOMPUTED;
 
         for (let i = 0; i < segCount; i++) {
@@ -444,8 +444,12 @@ export default function StarMapTorus({
             && fallbackHiHalfW > 0
             && angularDistance(strandU0[i], highlightU) <= fallbackHiHalfW;
 
-          const isThroat = ringMid[i] < 0.56;
-          // Thin outer far-side fallback strands lightly for speed, but keep ALL inner-throat strands so no dark hole remains.
+          const veilSeg = isVeil[i] === 1;
+          // Keep veil strands strictly on the far side behind the open slit so they never close the opening from the front.
+          if (!isHi && veilSeg && facing > -0.06 && ringMid[i] < 0.72) continue;
+
+          const isThroat = ringMid[i] < 0.56 || veilSeg;
+          // Thin outer far-side fallback strands lightly for speed, but keep ALL inner-throat & veil strands visible through the hole.
           if (!isHi && !isThroat && facing <= -0.04 && (i & 1) === 1) continue;
 
           const rx1 = m00 * sx1a + m01 * sy1a + m02 * sz1a;

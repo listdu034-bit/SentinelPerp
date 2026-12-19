@@ -1041,7 +1041,7 @@ try {
         const overlaySample = await starmapRegion.locator('canvas.dn-torus-canvas').evaluate((canvas, meta) => {
           const ctx = canvas.getContext('2d');
           if (!ctx || canvas.width === 0 || canvas.height === 0) {
-            return { total: 0, centre: 0, rimSpikes: 0, darkBlob: 0, holeMean: 0, ringMean: 0 };
+            return { total: 0, centre: 0, rimSpikes: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0 };
           }
           const w = canvas.width;
           const h = canvas.height;
@@ -1052,8 +1052,8 @@ try {
           const hy = meta.holeY * scaleY;
           const halfBoxX = 6 * scaleX;
           const halfBoxY = 6 * scaleY;
-          const ringIn2 = (20 * scaleX) ** 2;
-          const ringOut2 = (56 * scaleX) ** 2;
+          const ringIn2 = (24 * scaleX) ** 2;
+          const ringOut2 = (60 * scaleX) ** 2;
           const cx = w * 0.5;
           const cy = h * 0.5;
           const minDim = Math.min(w, h);
@@ -1102,13 +1102,48 @@ try {
               }
             }
           }
+          const holeMean = holeCount > 0 ? holeLumSum / holeCount : 0;
+          const ringMean = ringCount > 0 ? ringLumSum / ringCount : 0;
+          // Measure horizontal slit width (CSS px) across hole centre band (dy in [-8, +8] CSS px).
+          const scanHalf = 48;
+          const colLums = [];
+          for (let dx = -scanHalf; dx <= scanHalf; dx++) {
+            const sx = Math.max(0, Math.min(w - 1, Math.round(hx + dx * scaleX)));
+            let sum = 0;
+            let cnt = 0;
+            for (let dy = -8; dy <= 8; dy += 2) {
+              const sy = Math.max(0, Math.min(h - 1, Math.round(hy + dy * scaleY)));
+              const off = (sy * w + sx) * 4;
+              sum += (0.2126 * data[off] + 0.7152 * data[off + 1] + 0.0722 * data[off + 2]) * (data[off + 3] / 255);
+              cnt++;
+            }
+            colLums.push(cnt > 0 ? sum / cnt : 0);
+          }
+          const slitThresh = ringMean * 0.55;
+          let minColIdx = scanHalf;
+          let minColLum = Infinity;
+          for (let i = scanHalf - 10; i <= scanHalf + 10; i++) {
+            if (colLums[i] < minColLum) {
+              minColLum = colLums[i];
+              minColIdx = i;
+            }
+          }
+          let holeWidthPx = 0;
+          if (ringMean > 1 && minColLum < slitThresh) {
+            let lo = minColIdx;
+            while (lo > 0 && colLums[lo] < slitThresh) lo--;
+            let hi = minColIdx;
+            while (hi < colLums.length - 1 && colLums[hi] < slitThresh) hi++;
+            holeWidthPx = hi - lo - 1;
+          }
           return {
             total,
             centre,
             rimSpikes,
             darkBlob,
-            holeMean: holeCount > 0 ? holeLumSum / holeCount : 0,
-            ringMean: ringCount > 0 ? ringLumSum / ringCount : 0,
+            holeMean,
+            ringMean,
+            holeWidthPx,
           };
         }, stageMeta);
         if (overlaySample.total < 20) {
@@ -1123,11 +1158,12 @@ try {
         let centreStrandLit = overlaySample.centre;
         let holeLumMean = overlaySample.holeMean;
         let ringLumMean = overlaySample.ringMean;
+        let measuredHoleWidthPx = overlaySample.holeWidthPx;
         if (starmapRenderer === 'webgl') {
           const glSample = await starmapRegion.locator('canvas.dn-torus-gl').evaluate((canvas, meta) => {
             const gl = canvas.getContext('webgl');
             if (!gl || canvas.width === 0 || canvas.height === 0) {
-              return { total: 0, centre: 0, darkBlob: 0, holeMean: 0, ringMean: 0 };
+              return { total: 0, centre: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0 };
             }
             const w = canvas.width;
             const h = canvas.height;
@@ -1140,8 +1176,8 @@ try {
             const hy = (h - 1) - meta.holeY * scaleY;
             const halfBoxX = 6 * scaleX;
             const halfBoxY = 6 * scaleY;
-            const ringIn2 = (20 * scaleX) ** 2;
-            const ringOut2 = (56 * scaleX) ** 2;
+            const ringIn2 = (24 * scaleX) ** 2;
+            const ringOut2 = (60 * scaleX) ** 2;
             let total = 0;
             let centre = 0;
             let darkBlob = 0;
@@ -1180,12 +1216,47 @@ try {
                 }
               }
             }
+            const holeMean = holeCount > 0 ? holeLumSum / holeCount : 0;
+            const ringMean = ringCount > 0 ? ringLumSum / ringCount : 0;
+            // Measure horizontal slit width (CSS px) across hole centre band (dy in [-8, +8] CSS px).
+            const scanHalf = 48;
+            const colLums = [];
+            for (let dx = -scanHalf; dx <= scanHalf; dx++) {
+              const sx = Math.max(0, Math.min(w - 1, Math.round(hx + dx * scaleX)));
+              let sum = 0;
+              let cnt = 0;
+              for (let dy = -8; dy <= 8; dy += 2) {
+                const sy = Math.max(0, Math.min(h - 1, Math.round(hy + dy * scaleY)));
+                const off = (sy * w + sx) * 4;
+                sum += (0.2126 * buf[off] + 0.7152 * buf[off + 1] + 0.0722 * buf[off + 2]) * (buf[off + 3] / 255);
+                cnt++;
+              }
+              colLums.push(cnt > 0 ? sum / cnt : 0);
+            }
+            const slitThresh = ringMean * 0.55;
+            let minColIdx = scanHalf;
+            let minColLum = Infinity;
+            for (let i = scanHalf - 10; i <= scanHalf + 10; i++) {
+              if (colLums[i] < minColLum) {
+                minColLum = colLums[i];
+                minColIdx = i;
+              }
+            }
+            let holeWidthPx = 0;
+            if (ringMean > 1 && minColLum < slitThresh) {
+              let lo = minColIdx;
+              while (lo > 0 && colLums[lo] < slitThresh) lo--;
+              let hi = minColIdx;
+              while (hi < colLums.length - 1 && colLums[hi] < slitThresh) hi++;
+              holeWidthPx = hi - lo - 1;
+            }
             return {
               total,
               centre,
               darkBlob,
-              holeMean: holeCount > 0 ? holeLumSum / holeCount : 0,
-              ringMean: ringCount > 0 ? ringLumSum / ringCount : 0,
+              holeMean,
+              ringMean,
+              holeWidthPx,
             };
           }, stageMeta);
           if (glSample.total < 20) {
@@ -1197,12 +1268,16 @@ try {
           centreStrandLit = glSample.centre;
           holeLumMean = glSample.holeMean;
           ringLumMean = glSample.ringMean;
+          measuredHoleWidthPx = glSample.holeWidthPx;
         }
         if (centreStrandLit < 20) {
           throw new Error(`Desk horn torus centre region lacks strand pixels at ${width}px (centre=${centreStrandLit}, renderer=${starmapRenderer})`);
         }
-        if (ringLumMean <= 1 || holeLumMean < ringLumMean * 0.4) {
-          throw new Error(`Desk horn torus hole centre appears as a dark empty lens at ${width}px (holeMean=${holeLumMean.toFixed(1)}, ringMean=${ringLumMean.toFixed(1)}, ratio=${(ringLumMean > 0 ? (holeLumMean / ringLumMean) * 100 : 0).toFixed(1)}% < 40%)`);
+        if (ringLumMean <= 1 || holeLumMean < ringLumMean * 0.15) {
+          throw new Error(`Desk horn torus hole centre appears as a solid dark lens at ${width}px (holeMean=${holeLumMean.toFixed(1)}, ringMean=${ringLumMean.toFixed(1)}, ratio=${(ringLumMean > 0 ? (holeLumMean / ringLumMean) * 100 : 0).toFixed(1)}% < 15%)`);
+        }
+        if (width === 1440 && (measuredHoleWidthPx < 20 || measuredHoleWidthPx > 40)) {
+          throw new Error(`Desk horn torus hole width out of range at 1440px (measuredHoleWidthPx=${measuredHoleWidthPx}, expected 20..40px, renderer=${starmapRenderer})`);
         }
         const srBox = await starSrList.evaluate(el => {
           const r = el.getBoundingClientRect();
