@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject, type RefObject } fr
 import {
   computeConduitPulseSchedule,
   CONDUIT_MIN_VIEWPORT_PX,
+  resolveConduitStartPoint,
   shouldRenderOrderConduits,
 } from './starMapTorus';
 import type { TorusAnchorTelemetry } from './StarMapTorus';
@@ -151,17 +152,18 @@ export default function DeskOrderPulses({
       if (startRef.current === null) startRef.current = nowMs;
       const elapsed = frozen ? 0 : nowMs - startRef.current;
 
-      // Recompute throat offset cleanly against live stage rect so scroll never produces stale spots.
+      // Live stage rect so scroll/resize never leaves stale conduit anchors.
       const liveStageEl = grid.querySelector<HTMLElement>('.dn-torus-stage');
-      let originX = telemetry.throatClient.x - gridRect.left;
-      let originY = telemetry.throatClient.y - gridRect.top;
-      if (liveStageEl) {
-        const liveStageRect = liveStageEl.getBoundingClientRect();
-        const relX = telemetry.throatClient.x - telemetry.stageRect.left;
-        const relY = telemetry.throatClient.y - telemetry.stageRect.top;
-        originX = liveStageRect.left + relX - gridRect.left;
-        originY = liveStageRect.top + relY - gridRect.top;
-      }
+      const liveStageRect = liveStageEl ? liveStageEl.getBoundingClientRect() : null;
+      const fallbackStart = resolveConduitStartPoint(
+        undefined,
+        telemetry.throatClient,
+        telemetry.stageRect,
+        liveStageRect,
+        gridRect,
+      );
+      const originX = fallbackStart.x;
+      const originY = fallbackStart.y;
 
       // Position cards in stable order-card DOM order for sequential 1-at-a-time pulsing (5s interval, 1.2s travel).
       const positionTargets = targets.filter(el => el.dataset.orderCard === 'position');
@@ -171,15 +173,6 @@ export default function DeskOrderPulses({
       const pulse = frozen
         ? { activeIndex: -1, progress: 0, intensity: 0 }
         : computeConduitPulseSchedule(positionTargets.length, elapsed);
-
-      // Faint neutral emission dot inside torus throat
-      const auraGrad = ctx.createRadialGradient(originX, originY, 1, originX, originY, 16);
-      auraGrad.addColorStop(0, 'rgba(202, 196, 248, 0.16)');
-      auraGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
-      ctx.fillStyle = auraGrad;
-      ctx.beginPath();
-      ctx.arc(originX, originY, 16, 0, Math.PI * 2);
-      ctx.fill();
 
       targets.forEach((el, idx) => {
         const kind = el.dataset.orderCard;
@@ -235,7 +228,7 @@ export default function DeskOrderPulses({
           return;
         }
 
-        // Active order card ('position')
+        // Active order card ('position'): starts directly from the held coin's tentacle TIP dot.
         const sym = el.dataset.orderSymbol ?? '';
         const side = el.dataset.orderSide ?? null;
         const exitStatus = el.dataset.orderExit ?? null;
@@ -245,47 +238,34 @@ export default function DeskOrderPulses({
         const isHighlighted = isHovered || isSelected;
         const isDimmed = hoveredOrderSymbol != null && hoveredOrderSymbol !== sym;
 
-        const spread = (idx - (targets.length - 1) * 0.5) * 18;
-        const c1x = originX + dx * 0.44;
-        const c1y = originY + spread * 0.72;
-        const c2x = targetX - dx * 0.36;
+        const start = resolveConduitStartPoint(
+          sym ? telemetry.nodeClientBySymbol.get(sym) : undefined,
+          telemetry.throatClient,
+          telemetry.stageRect,
+          liveStageRect,
+          gridRect,
+        );
+        const sx = start.x;
+        const sy = start.y;
+        const farMul = start.isFront ? 1.0 : 0.48;
+        const cdx = Math.max(60, targetX - sx);
+        const c1x = sx + cdx * 0.42;
+        const c1y = sy + (targetY - sy) * 0.14;
+        const c2x = targetX - cdx * 0.36;
         const c2y = targetY;
 
-        // 1) Subtle inner-torus feeder arc from held coin's surface node to throat
-        const nodeClient = sym ? telemetry.nodeClientBySymbol.get(sym) : undefined;
-        if (nodeClient) {
-          let nx = nodeClient.x - gridRect.left;
-          let ny = nodeClient.y - gridRect.top;
-          if (liveStageEl) {
-            const liveStageRect = liveStageEl.getBoundingClientRect();
-            nx = liveStageRect.left + (nodeClient.x - telemetry.stageRect.left) - gridRect.left;
-            ny = liveStageRect.top + (nodeClient.y - telemetry.stageRect.top) - gridRect.top;
-          }
-          const midX = (nx + originX) * 0.5;
-          const midY = (ny + originY) * 0.5 - 10;
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(nx, ny);
-          ctx.quadraticCurveTo(midX, midY, originX, originY);
-          ctx.strokeStyle = color;
-          ctx.globalAlpha = isHighlighted ? 0.24 : isDimmed ? 0.06 : 0.11;
-          ctx.lineWidth = 0.7;
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // 2) Thin quiet base conduit: 0.8 CSS px, alpha ~0.16 at rest (moderate on hover, no bright glow)
+        // 1) Thin quiet base conduit: 0.8 CSS px, alpha ~0.16 at rest (dimmer when tip is on far side)
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(originX, originY);
+        ctx.moveTo(sx, sy);
         ctx.bezierCurveTo(c1x, c1y, c2x, c2y, targetX, targetY);
         ctx.strokeStyle = color;
-        ctx.globalAlpha = isHovered ? 0.36 : isSelected ? 0.26 : isDimmed ? 0.08 : 0.16;
+        ctx.globalAlpha = (isHovered ? 0.36 : isSelected ? 0.26 : isDimmed ? 0.08 : 0.16) * farMul;
         ctx.lineWidth = isHovered ? 1.05 : 0.8;
         ctx.stroke();
         ctx.restore();
 
-        // 3) Sequential soft pulse on the ONE active conduit (torus -> card over 1.2s, every 5s)
+        // 2) Sequential soft pulse on the ONE active conduit (tentacle tip -> card over 1.2s, every 5s)
         const posIdx = posIndexByEl.get(el);
         const isPulsing =
           !frozen
@@ -301,9 +281,9 @@ export default function DeskOrderPulses({
           const t0 = Math.max(0, pulse.progress - 0.18);
           const t1 = Math.min(1, pulse.progress + 0.12);
           if (t1 > t0 + 0.005) {
-            const pStart = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, t0);
-            const pEnd = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, t1);
-            const peakAlpha = (isDimmed ? 0.22 : 0.5) * pulse.intensity;
+            const pStart = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, t0);
+            const pEnd = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, t1);
+            const peakAlpha = (isDimmed ? 0.22 : 0.5) * farMul * pulse.intensity;
             const pulseGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
             pulseGrad.addColorStop(0, hexToRgba(color, 0));
             pulseGrad.addColorStop(0.55, hexToRgba(color, peakAlpha));
@@ -319,7 +299,7 @@ export default function DeskOrderPulses({
             const steps = 14;
             for (let s = 0; s <= steps; s++) {
               const tt = t0 + ((t1 - t0) * s) / steps;
-              const pt = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, tt);
+              const pt = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, tt);
               if (s === 0) ctx.moveTo(pt.x, pt.y);
               else ctx.lineTo(pt.x, pt.y);
             }
@@ -328,11 +308,11 @@ export default function DeskOrderPulses({
           }
         }
 
-        // 4) Subtle anchor pin on left edge of order card
+        // 3) Subtle anchor pin on left edge of order card
         const pinR = (isHighlighted ? 2.2 : 1.7) + arrivalBoost * 0.7;
         ctx.save();
         ctx.fillStyle = color;
-        ctx.globalAlpha = Math.min(0.65, (isHighlighted ? 0.48 : isDimmed ? 0.14 : 0.28) + arrivalBoost * 0.3);
+        ctx.globalAlpha = Math.min(0.65, ((isHighlighted ? 0.48 : isDimmed ? 0.14 : 0.28) + arrivalBoost * 0.3) * farMul);
         ctx.beginPath();
         ctx.arc(targetX, targetY, pinR, 0, Math.PI * 2);
         ctx.fill();
