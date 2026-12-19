@@ -3,12 +3,10 @@ import { Popconfirm } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
-import DemoBotSettings from './DemoBotSettings';
 import {
   EXCHANGES_QUERY, envLabel, exchangeAccountQuery, exchangeContractsQuery, exchangePath, useExchanges,
   type ExchangeConnection, type ExchangeKeyStatus,
 } from '../signal/exchanges';
-import { botQuery } from '../signal/trading';
 import '../signal/signal.css';
 import '../signal/exchangeSettings.css';
 
@@ -43,7 +41,6 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
       ));
       client.removeQueries({ queryKey: exchangeAccountQuery(exchange.id, env), exact: true });
       client.removeQueries({ queryKey: exchangeContractsQuery(exchange.id, env), exact: true });
-      if (exchange.id === 'okx' && env === 'demo') await client.invalidateQueries({ queryKey: botQuery });
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -85,15 +82,12 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
         <button className="sg-button" type="button" disabled={!!busy}>{busy === 'delete' ? '删除中…' : '删除'}</button>
       </Popconfirm>
     </> : <form onSubmit={save} autoComplete="off" className="exchange-key-form">
-      <p className="sg-muted">{live
-        ? '查看账户只需勾选"读取"；手动下单另需"交易"；不要勾选"提现"；必须绑定服务器出口 IP'
-        : '只勾选"读取"和"交易"，不要勾选"提现"；绑定服务器出口 IP'}</p>
+      <p className="sg-muted">查看账户只需勾选"读取"；手动与自动下单另需"交易"；不要勾选"提现"；必须绑定服务器出口 IP</p>
       {exchange.fields.map(field => <label key={field.id}>
         {field.label}<input type="password" name={field.id} autoComplete="off" required maxLength={128} disabled={!!busy} />
       </label>)}
       <button className="sg-button exchange-save-button" type="submit" disabled={!!busy}>{busy === 'save' ? '验证中…' : '验证并保存'}</button>
     </form>}
-    {exchange.id === 'okx' && env === 'demo' && <DemoBotSettings configured={status.configured} />}
   </section>;
 }
 
@@ -121,7 +115,7 @@ export default function ExchangeSettings() {
         <h3>{exchange.name}</h3>
         {exchange.supported ? (
           <div className="exchange-slots">
-            {exchange.envs.map(env => <KeySlot key={env} exchange={exchange} env={env} />)}
+            {exchange.envs.filter(env => env === 'live').map(env => <KeySlot key={env} exchange={exchange} env={env} />)}
           </div>
         ) : <span className="sg-tag">暂未支持</span>}
       </section>)}

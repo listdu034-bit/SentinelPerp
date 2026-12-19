@@ -1,36 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { authHttp } from '../auth';
 import type {
-  JevBotStatusResponse,
-  JevEmptyReason,
   PickSlotItem,
   PickSlotSource,
   PickSlotsResponse,
 } from '../types';
 
 export const PICK_SLOTS_QUERY_KEY = ['picks', 'slots'] as const;
-export const JEV_BOT_QUERY_KEY = ['exchanges', 'okx', 'bot', 'jev'] as const;
 
 export const usePickSlots = () =>
   useQuery({
     queryKey: PICK_SLOTS_QUERY_KEY,
     queryFn: async ({ signal }) =>
       (await authHttp.get<PickSlotsResponse>('/api/picks/slots', { signal })).data,
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
-    retry: false,
-  });
-
-export const useJevBotStatus = () =>
-  useQuery({
-    queryKey: JEV_BOT_QUERY_KEY,
-    queryFn: async ({ signal }) =>
-      (
-        await authHttp.get<JevBotStatusResponse>('/api/exchanges/okx/bot/jev', {
-          signal,
-          params: { env: 'demo' },
-        })
-      ).data,
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,
     retry: false,
@@ -69,12 +51,6 @@ export function formatHeldMinutes(minutes: number): string {
 export function formatProbPct(prob: number | null | undefined): string {
   if (prob == null || !Number.isFinite(prob)) return '—';
   return `${(prob * 100).toFixed(0)}%`;
-}
-
-export function jevEmptyStateLabel(reason: JevEmptyReason): string {
-  if (reason === 'no_jev_key') return '空仓观望 · Jev 未接入';
-  if (reason === 'bot_disabled') return '空仓观望 · 自动下单关闭';
-  return '空仓观望 · 未达标';
 }
 
 export function formatUsdtSigned(value: number | null | undefined): string {
@@ -118,9 +94,7 @@ export function slotCaseChip(
 export function slotTooltip(slot: PickSlotItem): string {
   const parts: string[] = [`来源 ${slotSourceLabel(slot.source)}`];
   if (slot.not_listed) {
-    parts.push(
-      slot.not_listed === 'live' ? '实盘账户无此合约' : '模拟盘账户无此合约',
-    );
+    parts.push('实盘账户无此合约');
   }
   const caseChip = slotCaseChip(slot);
   if (caseChip) {

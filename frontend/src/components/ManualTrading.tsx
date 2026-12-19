@@ -8,7 +8,7 @@ import { errorMessage } from '../api';
 import AccountRows, { type Column } from './AccountRows';
 import { exchangeAccountQuery } from '../signal/exchanges';
 import {
-  manualActionLabels, manualKey, manualPath, useManualQuery,
+  MANUAL_ENV, manualActionLabels, manualKey, manualPath, useManualQuery,
   type ManualAction, type ManualAuditItem, type ManualContract, type ManualPreview, type ManualResult,
   type ManualSettings, type ManualSide, type ManualTPSL,
 } from '../signal/manualTrading';
@@ -34,8 +34,8 @@ const directionLabel = (side: ManualSide | null | undefined) => side === 'long' 
 const format = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 });
 const show = (value: string | number | undefined) => value == null ? '—' : format.format(Number(value));
 
-function ManualPanel({ env, settings, settingsError, refresh, openOrder }: {
-  env: string; settings?: ManualSettings; settingsError: unknown; refresh: () => void; openOrder?: () => void;
+function ManualPanel({ settings, settingsError, refresh, openOrder }: {
+  settings?: ManualSettings; settingsError: unknown; refresh: () => void; openOrder?: () => void;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const inFlight = useRef(false);
@@ -56,7 +56,7 @@ function ManualPanel({ env, settings, settingsError, refresh, openOrder }: {
     try {
       if (stop) {
         const { data } = await authHttp.post<{ cancelled: string[]; failed: { ord_id: string | null; error: string }[] }>(
-          `${manualPath}/stop`, undefined, { params: { env } },
+          `${manualPath}/stop`, undefined, { params: { env: MANUAL_ENV } },
         );
         setNotice(`手动交易已停止，已提交 ${data.cancelled.length} 笔开仓挂单的撤单请求`);
         if (data.failed.length) {
@@ -70,7 +70,7 @@ function ManualPanel({ env, settings, settingsError, refresh, openOrder }: {
           max_positions: Number(fields.get('max_positions')),
           max_leverage: Number(fields.get('max_leverage')),
           daily_loss_usdt: fields.get('daily_loss_usdt'),
-        }, { params: { env } });
+        }, { params: { env: MANUAL_ENV } });
       }
       refresh();
     } catch (cause) {
@@ -109,7 +109,7 @@ function ManualPanel({ env, settings, settingsError, refresh, openOrder }: {
         <label>当日亏损上限 USDT<input name="daily_loss_usdt" type="number" min="0.01" step="any" required defaultValue={settings.daily_loss_usdt} /></label>
         <div className="manual-limit-actions">
           <button className="sg-button" type="submit" disabled={busy || stopping}>保存限制</button>
-          <Popconfirm title={settings.enabled ? '停止新开仓？' : `开启${env === 'live' ? '实盘' : '模拟盘'}手动交易？`}
+          <Popconfirm title={settings.enabled ? '停止新开仓？' : '开启实盘手动交易？'}
             okText="确认" cancelText="取消" onConfirm={() => update(!settings.enabled)} disabled={busy || stopping}>
             <button className="sg-button" type="button" role="switch" aria-checked={settings.enabled}
               disabled={busy || stopping}>{settings.enabled ? '停止开仓' : '开启手动交易'}</button>
@@ -160,8 +160,8 @@ function defaultTrigger(price: number, tick: string | number | undefined, roundU
   return (aligned * step).toFixed(places).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
 }
 
-function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
-  env: string; draft: ManualDraft; maxLeverage: number; close: () => void; refresh: (previewOnly?: boolean) => void;
+function ManualDialog({ draft, maxLeverage, close, refresh }: {
+  draft: ManualDraft; maxLeverage: number; close: () => void; refresh: (previewOnly?: boolean) => void;
 }) {
   const [symbolInput, setSymbolInput] = useState(draft.symbol ?? '');
   const [symbol, setSymbol] = useState(draft.symbol ?? '');
@@ -176,8 +176,7 @@ function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
   const [previewedSettings, setPreviewedSettings] = useState<FormData>();
   const action = draft.action;
   const place = action === 'place';
-  const live = env === 'live';
-  const contract = useManualQuery<ManualContract>(env, 'contract', place ? symbol : '');
+  const contract = useManualQuery<ManualContract>('contract', place ? symbol : '');
   const validPrice = (Number(contract.data?.last) || 0) > 0 && contract.data?.tradable;
   const limit = Math.min(maxLeverage, contract.data?.max_leverage ?? maxLeverage);
   const last = Number(contract.data?.last);
@@ -232,7 +231,7 @@ function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
     setError('');
     setBusy(true);
     try {
-      const { data } = await authHttp.post<ManualPreview>(`${manualPath}/preview`, body, { params: { env } });
+      const { data } = await authHttp.post<ManualPreview>(`${manualPath}/preview`, body, { params: { env: MANUAL_ENV } });
       setPreviewedSettings(fields);
       setSeconds(Math.max(0, Math.ceil((Date.parse(data.expires_at) - Date.now()) / 1000)));
       setPreview(data);
@@ -251,7 +250,7 @@ function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
     setError('');
     setBusy(true);
     try {
-      const { data } = await authHttp.post<ManualResult>(`${manualPath}/confirm`, { id: preview.id }, { params: { env } });
+      const { data } = await authHttp.post<ManualResult>(`${manualPath}/confirm`, { id: preview.id }, { params: { env: MANUAL_ENV } });
       setResult(data);
       refresh();
     } catch (cause) {
@@ -273,8 +272,8 @@ function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
       <Dialog.Overlay className="manual-overlay" />
       <Dialog.Content className="sg manual-dialog">
         <Dialog.Title>{manualActionLabels[action]}</Dialog.Title>
-        <Dialog.Description className={live ? 'manual-danger' : 'sg-tag-warning'}>
-          {live ? '实盘 · 真实资金' : '模拟盘'}
+        <Dialog.Description className="manual-danger">
+          实盘 · 真实资金
         </Dialog.Description>
         {error && <p className="sg-inline-error" role="alert">{error}</p>}
         {result ? <>
@@ -286,9 +285,9 @@ function ManualDialog({ env, draft, maxLeverage, close, refresh }: {
           <p className="sg-muted">{seconds ? `确认倒计时 ${seconds} 秒` : '预览已过期，请重新预览'}</p>
           <div className="manual-buttons">
             <button type="button" className="sg-button" disabled={busy} onClick={() => { setPreview(undefined); setError(''); }}>返回修改</button>
-            <button type="button" className={`sg-button${live ? ' manual-confirm-live' : ''}`}
+            <button type="button" className="sg-button manual-confirm-live"
               disabled={busy || seconds <= 0} onClick={() => void confirm()}>
-              确认{live ? '实盘' : '模拟'}{manualActionLabels[action]}
+              确认实盘{manualActionLabels[action]}
             </button>
           </div>
         </> : <form className="manual-fields" onSubmit={requestPreview}>
@@ -345,30 +344,29 @@ const auditColumns: Column<ManualAuditItem>[] = [
   </> },
 ];
 
-export default function ManualTrading({ env, cards, canOrder, initial, clearInitial, children }: {
-  env: string;
+export default function ManualTrading({ cards, canOrder, initial, clearInitial, children }: {
   cards: boolean;
   canOrder: boolean;
   initial?: ManualDraft;
   clearInitial: () => void;
   children: (open?: (draft: ManualDraft) => void) => ReactNode;
 }) {
-  const settings = useManualQuery<ManualSettings>(env, 'settings');
-  const tpsl = useManualQuery<ManualTPSL[]>(env, 'tpsl');
-  const audit = useManualQuery<ManualAuditItem[]>(env, 'actions');
+  const settings = useManualQuery<ManualSettings>('settings');
+  const tpsl = useManualQuery<ManualTPSL[]>('tpsl');
+  const audit = useManualQuery<ManualAuditItem[]>('actions');
   const client = useQueryClient();
   const [draft, setDraft] = useState(initial);
   function refresh(previewOnly = false) {
-    const queryKey = previewOnly ? [...manualKey(env), 'actions'] : manualKey(env);
+    const queryKey = previewOnly ? [...manualKey(), 'actions'] : manualKey();
     void client.invalidateQueries({ queryKey });
-    if (!previewOnly) void client.invalidateQueries({ queryKey: exchangeAccountQuery('okx', env), exact: true });
+    if (!previewOnly) void client.invalidateQueries({ queryKey: exchangeAccountQuery('okx', MANUAL_ENV), exact: true });
   }
   function close() {
     setDraft(undefined);
     if (initial) clearInitial();
   }
   return <>
-    <ManualPanel env={env} settings={settings.data} settingsError={settings.error} refresh={refresh}
+    <ManualPanel settings={settings.data} settingsError={settings.error} refresh={refresh}
       openOrder={canOrder ? () => setDraft({ action: 'place' }) : undefined} />
     {children(canOrder ? setDraft : undefined)}
     <AccountRows title="止盈止损单" empty="暂无止盈止损单" rows={tpsl.data ?? []} cards={cards} columns={[
@@ -392,6 +390,6 @@ export default function ManualTrading({ env, cards, canOrder, initial, clearInit
       {audit.error && <p role="alert" className="sg-inline-error">{errorMessage(audit.error)}</p>}
       {audit.isPending && <p role="status" className="account-table-empty">正在读取操作记录…</p>}
     </AccountRows>
-    {draft && canOrder && <ManualDialog env={env} draft={draft} maxLeverage={settings.data?.max_leverage ?? 1} close={close} refresh={refresh} />}
+    {draft && canOrder && <ManualDialog draft={draft} maxLeverage={settings.data?.max_leverage ?? 1} close={close} refresh={refresh} />}
   </>;
 }

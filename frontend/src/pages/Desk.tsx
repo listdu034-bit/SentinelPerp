@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
-import type { JevBotStatusResponse, PickSlotsResponse } from '../types';
+import type {
+  LiveAutoStatusResponse,
+  PickSlotItem,
+  PickSlotsResponse,
+} from '../types';
+import type { OpenCycle } from '../signal/directionalCycles';
 import { livePhaseLabels } from '../signal/phase';
 import { DeskChartPanel, PhasePortraitPanel, linePath, useDeskChart } from './DeskChart';
 import {
@@ -16,9 +21,15 @@ import {
 import { retTone } from './picksData';
 import {
   DEFAULT_JEV_POOL_CAP, elapsedMinutesSince, formatHeldMinutes, formatProbPct,
-  formatUsdtSigned, isCandidateJevVisible, jevEmptyStateLabel, slotCaseChip,
-  slotSourceKey, slotSourceLabel, slotTooltip, useJevBotStatus, usePickSlots,
+  formatUsdtSigned, isCandidateJevVisible, slotCaseChip,
+  slotSourceKey, slotSourceLabel, slotTooltip, usePickSlots,
 } from './slotsData';
+import {
+  buildPositionProgress, disarmReasonLabel, liveSubLabel,
+  normalizeLiveClosed, normalizeLivePosition,
+  useLiveAutoBotStatus, useOpenCyclesForPositions,
+  type NormalizedOrderPosition,
+} from './orderProgress';
 import './desk.css';
 
 function useReducedMotion() {
@@ -590,31 +601,162 @@ function formatPositionExitStatus(
   return { text: '离场信号：无', tone: 'is-clear' };
 }
 
-function OrdersPanel({
-  data, isError, symbol, pick,
+function RuleProgressBar({
+  pos,
+  cycle,
+  poolSlot,
+  loading,
+  isError,
 }: {
-  data?: JevBotStatusResponse;
+  pos: NormalizedOrderPosition;
+  cycle?: OpenCycle;
+  poolSlot?: PickSlotItem;
+  loading: boolean;
   isError: boolean;
+}) {
+  const model = buildPositionProgress(pos, cycle, poolSlot);
+  const showCycleLoading = pos.side === 'long' && loading && !cycle;
+  const showCycleError = pos.side === 'long' && isError && !cycle;
+
+  return (
+    <div className={`dn-prog-wrap is-${model.side}`}>
+      {showCycleLoading ? (
+        <div className="dn-prog is-skeleton" aria-label="阶段数据加载中">
+          <div className="dn-prog-track" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+            {[0, 1, 2, 3].map(idx => (
+              <span key={idx} className="dn-prog-seg is-skeleton" />
+            ))}
+          </div>
+          <div className="dn-prog-fallback">加载阶段数据…</div>
+        </div>
+      ) : showCycleError ? (
+        <div className="dn-prog-fallback">阶段数据加载失败</div>
+      ) : (
+        <div
+          className={`dn-prog is-${model.side}`}
+          role="progressbar"
+          aria-label={model.ariaLabel}
+          aria-valuemin={1}
+          aria-valuemax={model.stops.length}
+          aria-valuenow={model.activeIndex + 1}
+        >
+          <div
+            className="dn-prog-track"
+            style={{ gridTemplateColumns: `repeat(${model.stops.length}, minmax(0, 1fr))` }}
+          >
+            {model.stops.map(stop => (
+              <span
+                key={stop.key}
+                className={`dn-prog-seg is-${stop.state}${stop.isExitEnd ? ' is-exit-end' : ''}${stop.key === 'warn' && stop.state === 'current' ? ' is-warn' : ''}`}
+              >
+                {stop.state === 'current' && <span className="dn-prog-dot" aria-hidden="true" />}
+              </span>
+            ))}
+          </div>
+          <div
+            className={`dn-prog-labels${model.stops.length === 2 ? ' is-two' : ''}`}
+          >
+            {model.stops.map(stop => (
+              <div
+                key={stop.key}
+                className={`dn-prog-stop is-${stop.state}${stop.isExitEnd ? ' is-exit-end' : ''}`}
+              >
+                <span className="dn-prog-stop-title">{stop.badge} {stop.title}</span>
+                <span className="dn-prog-stop-detail">{stop.detail}</span>
+                {stop.detailSub && (
+                  <span className="dn-prog-stop-detail">{stop.detailSub}</span>
+                )}
+              </div>
+            ))}
+          </div>
+          {model.noCycleNote && (
+            <div className="dn-prog-fallback">{model.noCycleNote}</div>
+          )}
+        </div>
+      )}
+      <div className="dn-prog-meta">
+        <div className="dn-hold-row">
+          <span className="dn-hold-text">{model.heldText}</span>
+          <span className="dn-hold-meter" aria-hidden="true">
+            <span
+              className="dn-hold-meter-fill"
+              style={{ width: `${Math.round(model.heldRatio * 100)}%` }}
+            />
+          </span>
+        </div>
+        <div className="dn-prog-sl">{model.slLine}</div>
+      </div>
+    </div>
+  );
+}
+
+function OrdersPanel({
+  live,
+  liveError,
+  slots,
+  openCycles,
+  openCyclesLoading,
+  openCyclesError,
+  symbol,
+  pick,
+  nowMs,
+}: {
+  live?: LiveAutoStatusResponse;
+  liveError: boolean;
+  slots?: PickSlotItem[];
+  openCycles?: OpenCycle[];
+  openCyclesLoading: boolean;
+  openCyclesError: boolean;
   symbol?: string;
   pick: (sym: string) => void;
+  nowMs: number;
 }) {
-  const positions = data?.positions ?? [];
-  const closed = data?.closed_trades ?? [];
+  const positions = (live?.positions ?? []).map(pos => normalizeLivePosition(pos, nowMs));
+  const closed = (live?.closed_trades ?? []).map(normalizeLiveClosed);
+
+  const cycleBySymbol = useMemo(() => {
+    const map = new Map<string, OpenCycle>();
+    for (const c of openCycles ?? []) {
+      if (!map.has(c.symbol)) map.set(c.symbol, c);
+    }
+    return map;
+  }, [openCycles]);
+
+  const slotByKey = useMemo(() => {
+    const map = new Map<string, PickSlotItem>();
+    for (const item of slots ?? []) {
+      map.set(`${item.symbol}:${item.direction}`, item);
+    }
+    return map;
+  }, [slots]);
 
   return <section className="dn-panel dn-orders" aria-label="下单">
     <div className="dn-panel-head">
-      <h2>◆ 下单 · Jev 2 仓</h2>
-      <span className="dn-panel-sub">{data?.label ?? '模拟盘联调（策略未验证）'}</span>
+      <div className="dn-orders-title">
+        <h2>◆ 下单 · Jev 2 仓</h2>
+        <span className="dn-acct-chip is-live">实盘</span>
+      </div>
+      <span className="dn-panel-sub">
+        {live ? liveSubLabel(live) : '实盘自动交易'}
+      </span>
     </div>
-    {isError ? (
-      <p className="dn-empty" role="alert">模拟下单状态加载失败</p>
-    ) : !data ? (
-      <p className="dn-empty" role="status">加载模拟下单状态…</p>
+    {liveError ? (
+      <p className="dn-empty" role="alert">自动下单状态加载失败</p>
+    ) : !live ? (
+      <p className="dn-empty" role="status">加载自动下单状态…</p>
     ) : <>
       {positions.length === 0 ? (
         <div className="dn-order-empty">
-          <strong>{jevEmptyStateLabel(data.empty_reason)}</strong>
-          <span className="dn-empty-sub">Jev 从全部候选中选 ≤2 个下单 · 仅 OKX 模拟盘 · 进场+离场信号监控</span>
+          <strong>
+            {live.armed
+              ? '空仓观望 · 等待信号'
+              : live.disarm_reason && live.disarm_reason !== 'user_stop'
+                ? `已自动停：${disarmReasonLabel(live.disarm_reason, live.daily_loss_pct)}`
+                : '实盘自动交易未开启 · 在账户页开启'}
+          </strong>
+          <span className="dn-empty-sub">
+            Jev 从候选池前 12 中选 ≤2 个下单 · 实盘
+          </span>
         </div>
       ) : (
         <div className="dn-order-slots">
@@ -629,9 +771,9 @@ function OrdersPanel({
               );
             }
             const exitBadge = formatPositionExitStatus(
-              pos.exit_status,
-              pos.exit_signal_label,
-              pos.exit_signal,
+              pos.exitStatus,
+              pos.exitSignalLabel,
+              pos.exitSignal,
             );
             return (
               <button
@@ -643,35 +785,37 @@ function OrdersPanel({
               >
                 <div className="dn-pick-top">
                   <span className="dn-pick-id">
-                    <span className={`dn-pick-dir ${pos.direction === 'long' ? 'is-long' : 'is-short'}`}>
-                      {pos.direction === 'long' ? '多' : '空'}
+                    <span className={`dn-pick-dir ${pos.side === 'long' ? 'is-long' : 'is-short'}`}>
+                      {pos.side === 'long' ? '多' : '空'}
                     </span>
                     <span className="dn-pick-sym">{coin(pos.symbol)}</span>
                     <span className="dn-order-status">{pos.status === 'open' ? '持仓中' : '挂单中'}</span>
                   </span>
                   <span className="dn-pick-meta">
                     <span className={`dn-exit-pill ${exitBadge.tone}`}>{exitBadge.text}</span>
-                    <span>{formatHeldMinutes(pos.held_minutes)}</span>
+                    <span>{formatHeldMinutes(pos.heldMinutes)}</span>
                   </span>
                 </div>
                 <div className="dn-order-line">
-                  <span>入场 {price(pos.entry_price)}</span>
-                  <span>{pos.entry_time ? beijing(pos.entry_time, true) : '—'}</span>
+                  <span>入场 {price(pos.entryPx)}</span>
+                  <span>{pos.entryTime ? beijing(pos.entryTime, true) : '—'}</span>
                   <span>张数 {pos.size != null ? pos.size : '—'}</span>
                 </div>
                 <div className="dn-order-line">
                   <span>
-                    实盘 <strong className={retTone(pos.real_ret)}>{signedPercent(pos.real_ret)}</strong>
+                    浮盈 <strong className={retTone(pos.pnlUsdt)}>{formatUsdtSigned(pos.pnlUsdt)}</strong>
+                    {' '}
+                    <strong className={retTone(pos.returnPct)}>{signedPercent(pos.returnPct)}</strong>
                   </span>
-                  <span>
-                    模拟 <strong className={retTone(pos.demo_pnl_usdt)}>{formatUsdtSigned(pos.demo_pnl_usdt)}</strong>
-                  </span>
-                  <span className="dn-muted">
-                    {pos.tp_price != null
-                      ? `TP ${price(pos.tp_price)} / SL ${price(pos.sl_price)}`
-                      : `SL ${price(pos.sl_price)} · 无止盈`}
-                  </span>
+                  <span className="dn-muted">SL {price(pos.slPx)} · 无止盈</span>
                 </div>
+                <RuleProgressBar
+                  pos={pos}
+                  cycle={cycleBySymbol.get(pos.symbol)}
+                  poolSlot={slotByKey.get(`${pos.symbol}:${pos.side}`)}
+                  loading={openCyclesLoading}
+                  isError={openCyclesError}
+                />
               </button>
             );
           })}
@@ -689,15 +833,15 @@ function OrdersPanel({
                 aria-pressed={tr.symbol === symbol}
                 onClick={() => pick(tr.symbol)}
               >
-                <span className={`dn-pick-dir ${tr.direction === 'long' ? 'is-long' : 'is-short'}`}>
-                  {tr.direction === 'long' ? '多' : '空'}
+                <span className={`dn-pick-dir ${tr.side === 'long' ? 'is-long' : 'is-short'}`}>
+                  {tr.side === 'long' ? '多' : '空'}
                 </span>
                 <span className="dn-feed-sym">{coin(tr.symbol)}</span>
                 <span className="dn-muted">
-                  {formatClosedReason(tr.exit_reason, tr.exit_signal_label, tr.exit_signal)}
+                  {formatClosedReason(tr.exitReason, tr.exitSignalLabel, tr.exitSignal)}
                 </span>
-                <span className={retTone(tr.real_ret)}>实 {signedPercent(tr.real_ret)}</span>
-                <span className={retTone(tr.demo_pnl_usdt)}>模 {formatUsdtSigned(tr.demo_pnl_usdt)}</span>
+                <span className={retTone(tr.pnlUsdt)}>{formatUsdtSigned(tr.pnlUsdt)}</span>
+                <span className={retTone(tr.returnPct)}>{signedPercent(tr.returnPct)}</span>
               </button>
             ))}
           </div>
@@ -821,7 +965,9 @@ export default function Desk() {
     retry: false,
   });
   const slotsQuery = usePickSlots();
-  const jevBotQuery = useJevBotStatus();
+  const liveAutoQuery = useLiveAutoBotStatus();
+  const hasOpenOrderPositions = (liveAutoQuery.data?.positions.length ?? 0) > 0;
+  const openCyclesQuery = useOpenCyclesForPositions(hasOpenOrderPositions);
 
   const baseSelected = resolveCoin(data, selection);
   const symbol = baseSelected?.symbol;
@@ -865,10 +1011,15 @@ export default function Desk() {
         nowMs={nowMs}
       />
       <OrdersPanel
-        data={jevBotQuery.data}
-        isError={jevBotQuery.isError}
+        live={liveAutoQuery.data}
+        liveError={liveAutoQuery.isError}
+        slots={slotsQuery.data?.slots}
+        openCycles={openCyclesQuery.data?.cycles}
+        openCyclesLoading={openCyclesQuery.isLoading}
+        openCyclesError={openCyclesQuery.isError}
         symbol={symbol}
         pick={setSelection}
+        nowMs={nowMs}
       />
       <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />

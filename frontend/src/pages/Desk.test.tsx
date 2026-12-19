@@ -6,8 +6,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { JevBotStatusResponse, PickSlotsResponse } from '../types';
+import type {
+  LiveAutoStatusResponse,
+  PickSlotsResponse,
+} from '../types';
 import { authHttp } from '../auth';
+import { m2Http } from '../m2';
+import { LIVE_AUTO_ENDPOINT } from '../components/LiveAutoCard';
+import type { OpenCycle } from '../signal/directionalCycles';
 import Desk from './Desk';
 import type { ChartData, DeskData, LiveCoinData } from './deskData';
 
@@ -331,70 +337,59 @@ const makeSlotsFixture = (): PickSlotsResponse => {
   };
 };
 
-const makeJevBotFixture = (overrides: Partial<JevBotStatusResponse> = {}): JevBotStatusResponse => {
-  const now = Date.now();
-  return {
-    enabled: false,
-    label: '模拟自动下单（未验证）',
-    env: 'demo',
-    pct: 0.1,
-    max_positions: 2,
-    daily_loss_pct: 0.03,
-    stopped_reason: null,
-    last_run: new Date(now - 60_000).toISOString(),
-    open_count: 1,
-    today_pnl: 14.2,
-    key_configured: true,
-    demo_key_configured: true,
-    empty_reason: null,
-    last_decision_status: 'ok',
-    last_decision_at: new Date(now - 120_000).toISOString(),
-    positions: [
-      {
-        id: 901,
-        symbol: 'MEME-USDT-SWAP',
-        direction: 'long',
-        status: 'open',
-        entry_time: new Date(now - 45 * 60_000).toISOString(),
-        entry_price: 0.00037,
-        current_price: 0.000385,
-        size: 1000,
-        tp_price: 0.000407,
-        sl_price: 0.0003515,
-        real_ret: 0.041,
-        demo_pnl_usdt: 14.2,
-        demo_ret: 0.0355,
-        held_minutes: 45,
-        decision_id: 501,
-        exit_status: 'warning',
-        exit_signal: 't3_platform',
-        exit_signal_label: 'T3 高位平台',
-      },
-    ],
-    closed_trades: [
-      {
-        id: 890,
-        symbol: 'OTHER-USDT-SWAP',
-        direction: 'long',
-        entry_time: new Date(now - 10 * 3_600_000).toISOString(),
-        closed_at: new Date(now - 2 * 3_600_000).toISOString(),
-        entry_price: 1.125,
-        exit_price: 1.25,
-        exit_reason: 'signal',
-        exit_signal: 't1_blowoff',
-        exit_signal_label: 'T1 爆空尖顶',
-        real_ret: 0.1,
-        real_kind: 'tp',
-        demo_pnl_usdt: 38.4,
-        demo_ret: 0.096,
-      },
-    ],
-    scoreboard: baseScoreboard,
-    ...overrides,
-  };
-};
+const makeLiveAutoFixture = (
+  overrides: Partial<LiveAutoStatusResponse> = {},
+): LiveAutoStatusResponse => ({
+  armed: false,
+  allow_long: false,
+  allow_short: false,
+  order_source: 'jev',
+  auto_leverage: 2,
+  pct: 0.05,
+  max_notional_usdt: 100,
+  max_positions: 2,
+  daily_loss_pct: 0.03,
+  consecutive_errors: 0,
+  disarm_reason: null,
+  armed_at: null,
+  disarmed_at: null,
+  last_run: null,
+  key_configured: true,
+  jev_key_configured: true,
+  open_count: 0,
+  today_realized: 0,
+  unrealized_pnl: 0,
+  positions: [],
+  closed_trades: [],
+  ...overrides,
+});
+
+const makeOpenCycle = (overrides: Partial<OpenCycle> = {}): OpenCycle => ({
+  id: 401,
+  symbol: 'BTW-USDT-SWAP',
+  start_at: '2026-12-15T00:00:00Z',
+  start_price: 0.35,
+  trigger_at: '2026-12-15T02:00:00Z',
+  extreme_at: '2026-12-15T13:00:00Z',
+  extreme_price: 0.48,
+  running_high: 0.48,
+  current_price: 0.461,
+  price_at: nowIso,
+  rise_now_pct: 32.5,
+  drawdown_from_high_pct: -3.2,
+  hours_since_trigger: 12.5,
+  rise_type: 's4_build',
+  top_type: null,
+  top_clear_reason: null,
+  exit_signal: null,
+  exit_signal_label: null,
+  exit_signal_at: null,
+  t3_platform_warning: false,
+  ...overrides,
+});
 
 let mock: MockAdapter;
+let m2Mock: MockAdapter;
 let reducedMotion = false;
 let liveOverrides: Record<string, Partial<LiveCoinData>> = {};
 
@@ -410,9 +405,11 @@ beforeEach(() => {
     })),
   });
   mock = new MockAdapter(authHttp);
+  m2Mock = new MockAdapter(m2Http);
   mock.onGet('/api/desk').reply(200, deskFixture);
   mock.onGet('/api/picks/slots').reply(200, makeSlotsFixture());
-  mock.onGet('/api/exchanges/okx/bot/jev').reply(200, makeJevBotFixture());
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture());
+  m2Mock.onGet('/library/cycles/open').reply(200, { cycles: [], total: 0, as_of: nowIso });
   mock.onGet(/\/api\/desk\/live\/.+/).reply(config => {
     const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
     return [200, makeLive(sym, liveOverrides[sym])];
@@ -427,6 +424,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   mock.restore();
+  m2Mock.restore();
 });
 
 function renderDesk() {
@@ -578,6 +576,7 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
   expect(css).toContain('.dn-heat { grid-column: auto; grid-row: auto; order: 7; }');
   expect(css).toContain('.dn-phase { grid-column: auto; grid-row: auto; order: 8; }');
   expect(css).toContain('min-height: 44px;');
+  expect(css).toMatch(/\.dn-slot-row\s*\{[^}]*flex:\s*0 0 auto/);
 });
 
 it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, short stop, and empty state', async () => {
@@ -653,42 +652,86 @@ it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, sho
   expect(emptyPool.querySelectorAll('.dn-slot-empty')).toHaveLength(0);
 });
 
-it('renders 下单 panel with exit-signal status, dual PnL, no legacy v2 strip, and empty states', async () => {
+it('renders 下单 panel live-only (disarmed empty state, live position click, and error state)', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
   const ordersPanel = screen.getByRole('region', { name: '下单' });
   expect(within(ordersPanel).getByText('◆ 下单 · Jev 2 仓')).toBeTruthy();
-  expect(within(ordersPanel).getByText('模拟自动下单（未验证）')).toBeTruthy();
+  await within(ordersPanel).findByText('实盘');
+  expect(within(ordersPanel).queryByText(/模拟盘/)).toBeNull();
   expect(within(ordersPanel).queryByText(/旧版 v2/)).toBeNull();
-  expect(within(ordersPanel).getByText('警告：T3 高位平台')).toBeTruthy();
-  expect(within(ordersPanel).getByText('空余仓位')).toBeTruthy();
-  expect(within(ordersPanel).getByText('+4.1%')).toBeTruthy();
-  expect(within(ordersPanel).getByText('+$14.20')).toBeTruthy();
-  expect(within(ordersPanel).getByText('近 5 笔平仓')).toBeTruthy();
-  expect(within(ordersPanel).getByText('信号·T1 爆空尖顶')).toBeTruthy();
-  expect(within(ordersPanel).getByText('实 +10.0%')).toBeTruthy();
-  expect(within(ordersPanel).getByText('模 +$38.40')).toBeTruthy();
+  expect(within(ordersPanel).getByText('实盘自动交易未开启 · 在账户页开启')).toBeTruthy();
+  expect(within(ordersPanel).getByText('Jev 从候选池前 12 中选 ≤2 个下单 · 实盘')).toBeTruthy();
 
-  // Clicking an open order selects that coin.
-  fireEvent.click(within(ordersPanel).getByRole('button', { name: /MEME/ }));
-  await within(selected).findByText('◆ 选中 · MEME');
+  // Clicking a live open position selects that coin and shows warning badge + empty slot.
+  cleanup();
+  const now = Date.now();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: true,
+    allow_long: true,
+    open_count: 1,
+    positions: [
+      {
+        id: 901,
+        symbol: 'MEME-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: new Date(now - 45 * 60_000).toISOString(),
+        entry_px: 0.00037,
+        current_px: 0.000385,
+        size: 1000,
+        sl_px: 0.000333,
+        pnl_usdt: 14.2,
+        return_pct: 0.041,
+        source: 'jev',
+        exit_status: 'warning',
+        exit_signal: 't3_platform',
+        exit_signal_label: 'T3 高位平台',
+      },
+    ],
+    closed_trades: [
+      {
+        id: 890,
+        symbol: 'OTHER-USDT-SWAP',
+        side: 'long',
+        entry_time: new Date(now - 10 * 3_600_000).toISOString(),
+        closed_at: new Date(now - 2 * 3_600_000).toISOString(),
+        entry_px: 1.125,
+        exit_px: 1.25,
+        sl_px: 1.0125,
+        exit_reason: 'signal',
+        exit_signal: 't1_blowoff',
+        exit_signal_label: 'T1 爆空尖顶',
+        pnl_usdt: 38.4,
+        return_pct: 0.1,
+        source: 'jev',
+      },
+    ],
+  }));
+  renderDesk();
+  const selected2 = await screen.findByRole('region', { name: '选中' });
+  await within(selected2).findByText('◆ 选中 · EDEN');
+  const orders2 = screen.getByRole('region', { name: '下单' });
+  await within(orders2).findByText('警告：T3 高位平台');
+  await within(orders2).findByText('无进行中周期数据');
+  expect(within(orders2).getByText('空余仓位')).toBeTruthy();
+  expect(within(orders2).getByText('+4.1%')).toBeTruthy();
+  expect(within(orders2).getByText('+$14.20')).toBeTruthy();
+  expect(within(orders2).getByText('近 5 笔平仓')).toBeTruthy();
+  expect(within(orders2).getByText('信号·T1 爆空尖顶')).toBeTruthy();
+  expect(within(orders2).getByText('+10.0%')).toBeTruthy();
+  expect(within(orders2).getByText('+$38.40')).toBeTruthy();
+  fireEvent.click(within(orders2).getByRole('button', { name: /MEME/ }));
+  await within(selected2).findByText('◆ 选中 · MEME');
 
-  for (const [reason, expected] of [
-    ['no_jev_key', '空仓观望 · Jev 未接入'],
-    ['below_threshold', '空仓观望 · 未达标'],
-    ['bot_disabled', '空仓观望 · 自动下单关闭'],
-  ] as const) {
-    cleanup();
-    mock.onGet('/api/exchanges/okx/bot/jev').reply(
-      200,
-      makeJevBotFixture({ positions: [], open_count: 0, empty_reason: reason }),
-    );
-    renderDesk();
-    const emptyOrders = await screen.findByRole('region', { name: '下单' });
-    await within(emptyOrders).findByText(expected);
-  }
+  // Error state when live-auto endpoint fails.
+  cleanup();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(503, { detail: 'unavailable' });
+  renderDesk();
+  const errOrders = await screen.findByRole('region', { name: '下单' });
+  await within(errOrders).findByText('自动下单状态加载失败');
 });
 
 it('shows role=alert on desk error and explicit empty states when lists are empty', async () => {
@@ -924,4 +967,405 @@ it('renders slot case chips (双确认, 案例分歧, 案例支持, 案例不支
   expect(within(slots).getByText('案例分歧')).toBeTruthy();
   expect(within(slots).getByText('案例支持')).toBeTruthy();
   expect(within(slots).getByText('案例不支持')).toBeTruthy();
+});
+
+it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symbol match, and strict stop ④ gating', async () => {
+  const now = Date.now();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: true,
+    allow_long: true,
+    allow_short: true,
+    auto_leverage: 2,
+    pct: 0.05,
+    daily_loss_pct: 0.03,
+    open_count: 2,
+    positions: [
+      {
+        id: 1001,
+        symbol: 'BTW-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: new Date(now - 95 * 60_000).toISOString(),
+        entry_px: 0.444,
+        current_px: 0.461,
+        size: 120,
+        sl_px: 0.3996,
+        pnl_usdt: 18.5,
+        return_pct: 0.042,
+        source: 'jev',
+        exit_status: 'none',
+        exit_signal: null,
+        exit_signal_label: null,
+      },
+      {
+        id: 1002,
+        symbol: 'EDEN-USDT-SWAP',
+        side: 'short',
+        status: 'open',
+        entry_time: new Date(now - 30 * 60_000).toISOString(),
+        entry_px: 0.842,
+        current_px: 0.819,
+        size: 60,
+        sl_px: 0.903,
+        pnl_usdt: 9.2,
+        return_pct: 0.027,
+        source: 'jev',
+        exit_status: 'none',
+        exit_signal: null,
+        exit_signal_label: null,
+      },
+    ],
+    closed_trades: [
+      {
+        id: 990,
+        symbol: 'TRUTH-USDT-SWAP',
+        side: 'long',
+        entry_time: new Date(now - 18 * 3_600_000).toISOString(),
+        closed_at: new Date(now - 2 * 3_600_000).toISOString(),
+        entry_px: 0.25,
+        exit_px: 0.27,
+        sl_px: 0.225,
+        exit_reason: 'signal',
+        exit_signal: 't1_blowoff',
+        exit_signal_label: 'T1 爆空尖顶',
+        pnl_usdt: 24.5,
+        return_pct: 0.081,
+        source: 'jev',
+      },
+    ],
+  }));
+  // BTW open cycle has cycle.exit_signal='top_watch' (from before entry), while pos.exit_status='none'.
+  // Stop ④ MUST stay unlit; also BTW2 must NOT collide with BTW.
+  m2Mock.onGet('/library/cycles/open').reply(200, {
+    cycles: [
+      makeOpenCycle({
+        id: 500,
+        symbol: 'BTW2-USDT-SWAP',
+        rise_type: 's1_slow',
+        rise_now_pct: 99.0,
+        drawdown_from_high_pct: -18.0,
+      }),
+      makeOpenCycle({
+        id: 501,
+        symbol: 'BTW-USDT-SWAP',
+        rise_type: 's4_build',
+        rise_now_pct: 32.5,
+        drawdown_from_high_pct: -3.2,
+        exit_signal: 'top_watch',
+        exit_signal_label: '见顶观察',
+        t3_platform_warning: false,
+      }),
+    ],
+    total: 2,
+    as_of: nowIso,
+  });
+
+  renderDesk();
+  const ordersPanel = await screen.findByRole('region', { name: '下单' });
+  await within(ordersPanel).findByText('实盘');
+  expect(within(ordersPanel).queryByText('模拟盘')).toBeNull();
+  expect(within(ordersPanel).getByText('实盘 · 2x · 每单 5% · 日亏 3% 自停')).toBeTruthy();
+
+  // Wait for /library/cycles/open data to render on the long card.
+  await within(ordersPanel).findByText('周期 +32.5%');
+  // Unit check: rise_now_pct is already percentage points (must NOT multiply by 100).
+  expect(within(ordersPanel).queryByText(/3250/)).toBeNull();
+  // Exact symbol match: BTW2-USDT-SWAP must not leak into BTW.
+  expect(within(ordersPanel).queryByText(/99\.0%/)).toBeNull();
+
+  // Live position numbers & closed list.
+  expect(within(ordersPanel).getByText('+$18.50')).toBeTruthy();
+  expect(within(ordersPanel).getByText('+4.2%')).toBeTruthy();
+  expect(within(ordersPanel).getByText('SL 0.3996 · 无止盈')).toBeTruthy();
+  expect(within(ordersPanel).getByText('止损 −10%：0.3996（距现价 −13.3%）')).toBeTruthy();
+  expect(within(ordersPanel).getByText('信号·T1 爆空尖顶')).toBeTruthy();
+  expect(within(ordersPanel).getByText('+$24.50')).toBeTruthy();
+  expect(within(ordersPanel).getByText('+8.1%')).toBeTruthy();
+
+  // Long progress bar: stop ② (上涨中) active, stop ④ (见顶离场) NOT lit despite cycle.exit_signal.
+  const bars = within(ordersPanel).getAllByRole('progressbar');
+  expect(bars).toHaveLength(2);
+  expect(bars[0].getAttribute('aria-valuenow')).toBe('2');
+  expect(bars[0].getAttribute('aria-valuemax')).toBe('4');
+  expect(bars[0].getAttribute('aria-label')).toContain('阶段：上涨中');
+  expect(bars[0].getAttribute('aria-label')).toContain('离场条件：见顶信号');
+  expect(within(bars[0]).getAllByText('S4 加仓拉升').length).toBeGreaterThanOrEqual(1);
+  expect(within(bars[0]).getByText('周期 +32.5%')).toBeTruthy();
+  expect(within(bars[0]).getByText('④ 见顶离场')).toBeTruthy();
+  expect(within(bars[0]).getByText('见顶信号 → 卖出')).toBeTruthy();
+  expect(bars[0].querySelector('.dn-prog-seg.is-exit-end.is-current')).toBeNull();
+
+  // Short progress bar: stop ② (下跌中) active.
+  expect(bars[1].getAttribute('aria-valuenow')).toBe('2');
+  expect(bars[1].getAttribute('aria-valuemax')).toBe('4');
+  expect(within(bars[1]).getByText('T4 多头拥挤见顶')).toBeTruthy();
+  expect(within(bars[1]).getByText('② 下跌中')).toBeTruthy();
+  expect(within(bars[1]).getByText('④ 离场')).toBeTruthy();
+  expect(within(bars[1]).getByText('止损 / 48h')).toBeTruthy();
+
+  // Single GET /api/library/cycles/open call (no per-symbol fan-out).
+  const openCalls = m2Mock.history.get.filter(req => req.url === '/library/cycles/open');
+  expect(openCalls).toHaveLength(1);
+
+  // Also shows LIVE when disarmed if live still has open positions.
+  cleanup();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: false,
+    disarm_reason: 'user_stop',
+    open_count: 1,
+    positions: [
+      {
+        id: 1003,
+        symbol: 'BTW-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: new Date(now - 20 * 60_000).toISOString(),
+        entry_px: 0.45,
+        current_px: 0.46,
+        size: 100,
+        sl_px: 0.405,
+        pnl_usdt: 4.5,
+        return_pct: 0.022,
+        source: 'jev',
+        exit_status: 'none',
+        exit_signal: null,
+        exit_signal_label: null,
+      },
+    ],
+  }));
+  renderDesk();
+  const disarmedHolding = await screen.findByRole('region', { name: '下单' });
+  await within(disarmedHolding).findByText('实盘');
+  expect(within(disarmedHolding).getByText(/已手动停/)).toBeTruthy();
+});
+
+it('handles LIVE empty state, auto-disarm visibility, and disarmed live-closed history', async () => {
+  const now = Date.now();
+  // 1) Armed with 0 positions -> shows LIVE empty copy & skips /cycles/open.
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: true,
+    allow_long: true,
+    auto_leverage: 2,
+    pct: 0.1,
+    daily_loss_pct: 0.03,
+    positions: [],
+    closed_trades: [],
+  }));
+  renderDesk();
+  const ordersArmedEmpty = await screen.findByRole('region', { name: '下单' });
+  await within(ordersArmedEmpty).findByText('实盘');
+  expect(within(ordersArmedEmpty).getByText('空仓观望 · 等待信号')).toBeTruthy();
+  expect(within(ordersArmedEmpty).getByText('Jev 从候选池前 12 中选 ≤2 个下单 · 实盘')).toBeTruthy();
+  expect(within(ordersArmedEmpty).queryByText(/模拟盘/)).toBeNull();
+  expect(m2Mock.history.get.filter(req => req.url === '/library/cycles/open')).toHaveLength(0);
+
+  // 2) Auto-disarmed (daily_stop != user_stop) with 0 positions -> still shows LIVE + disarm warning.
+  cleanup();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: false,
+    disarm_reason: 'daily_stop',
+    daily_loss_pct: 0.03,
+    positions: [],
+    closed_trades: [],
+  }));
+  renderDesk();
+  const ordersDisarmed = await screen.findByRole('region', { name: '下单' });
+  await within(ordersDisarmed).findByText('实盘');
+  expect(within(ordersDisarmed).getByText('已自动停：日亏 3%')).toBeTruthy();
+  expect(within(ordersDisarmed).getByText(/已自动停：日亏 3% · 实盘/)).toBeTruthy();
+
+  // 3) Live user_stop with closed_trades -> shows disarmed empty copy + LIVE closed history.
+  cleanup();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: false,
+    disarm_reason: 'user_stop',
+    positions: [],
+    closed_trades: [
+      {
+        id: 777,
+        symbol: 'TRUTH-USDT-SWAP',
+        side: 'long',
+        entry_time: new Date(now - 5 * 3_600_000).toISOString(),
+        closed_at: new Date(now - 3_600_000).toISOString(),
+        entry_px: 0.25,
+        exit_px: 0.28,
+        sl_px: 0.225,
+        exit_reason: 'time',
+        exit_signal: null,
+        exit_signal_label: null,
+        pnl_usdt: 12.0,
+        return_pct: 0.12,
+        source: 'jev',
+      },
+    ],
+  }));
+  renderDesk();
+  const ordersLiveClosed = await screen.findByRole('region', { name: '下单' });
+  await within(ordersLiveClosed).findByText('实盘');
+  expect(within(ordersLiveClosed).getByText('实盘自动交易未开启 · 在账户页开启')).toBeTruthy();
+  expect(within(ordersLiveClosed).getByText('TRUTH')).toBeTruthy();
+  expect(within(ordersLiveClosed).getByText('+$12.00')).toBeTruthy();
+});
+
+it('lights LONG warning/triggered stops and SHORT near-stop/triggered stops accurately', async () => {
+  const now = Date.now();
+  // Case A: LONG warning via drawdown <= -10% + SHORT near stop (current_px >= sl_px * 0.95).
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: true,
+    open_count: 2,
+    positions: [
+      {
+        id: 2001,
+        symbol: 'BTW-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: new Date(now - 60 * 60_000).toISOString(),
+        entry_px: 0.44,
+        current_px: 0.42,
+        size: 100,
+        sl_px: 0.396,
+        pnl_usdt: -4.5,
+        return_pct: -0.045,
+        source: 'jev',
+        exit_status: 'none',
+        exit_signal: null,
+        exit_signal_label: null,
+      },
+      {
+        id: 2002,
+        symbol: 'EDEN-USDT-SWAP',
+        side: 'short',
+        status: 'open',
+        entry_time: new Date(now - 40 * 60_000).toISOString(),
+        entry_px: 0.84,
+        current_px: 0.87,
+        size: 50,
+        sl_px: 0.9,
+        pnl_usdt: -3.2,
+        return_pct: -0.036,
+        source: 'jev',
+        exit_status: 'none',
+        exit_signal: null,
+        exit_signal_label: null,
+      },
+    ],
+  }));
+  m2Mock.onGet('/library/cycles/open').reply(200, {
+    cycles: [
+      makeOpenCycle({
+        symbol: 'BTW-USDT-SWAP',
+        rise_type: 's1_slow',
+        rise_now_pct: 41.2,
+        drawdown_from_high_pct: -12.4,
+        t3_platform_warning: false,
+      }),
+    ],
+    total: 1,
+    as_of: nowIso,
+  });
+
+  renderDesk();
+  const ordersWarn = await screen.findByRole('region', { name: '下单' });
+  await within(ordersWarn).findByText('距高点 −12.4%');
+  const warnBars = within(ordersWarn).getAllByRole('progressbar');
+  expect(warnBars[0].getAttribute('aria-valuenow')).toBe('3');
+  expect(within(warnBars[0]).getByText('③ 见顶预警')).toBeTruthy();
+  expect(warnBars[1].getAttribute('aria-valuenow')).toBe('3');
+  expect(within(warnBars[1]).getByText('③ 接近止损')).toBeTruthy();
+
+  // Case B: LONG triggered + SHORT triggered -> stop ④ lit on both.
+  cleanup();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: true,
+    open_count: 2,
+    positions: [
+      {
+        id: 2003,
+        symbol: 'BTW-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: new Date(now - 120 * 60_000).toISOString(),
+        entry_px: 0.44,
+        current_px: 0.51,
+        size: 100,
+        sl_px: 0.396,
+        pnl_usdt: 15.9,
+        return_pct: 0.159,
+        source: 'jev',
+        exit_status: 'triggered',
+        exit_signal: 't1_blowoff',
+        exit_signal_label: 'T1 爆空尖顶',
+      },
+      {
+        id: 2004,
+        symbol: 'EDEN-USDT-SWAP',
+        side: 'short',
+        status: 'open',
+        entry_time: new Date(now - 90 * 60_000).toISOString(),
+        entry_px: 0.84,
+        current_px: 0.905,
+        size: 50,
+        sl_px: 0.9,
+        pnl_usdt: -7.7,
+        return_pct: -0.077,
+        source: 'jev',
+        exit_status: 'triggered',
+        exit_signal: 'sl',
+        exit_signal_label: '止损',
+      },
+    ],
+  }));
+  renderDesk();
+  const ordersTrig = await screen.findByRole('region', { name: '下单' });
+  await within(ordersTrig).findByText('触发：T1 爆空尖顶 · 平仓中');
+  const trigBars = within(ordersTrig).getAllByRole('progressbar');
+  expect(trigBars[0].getAttribute('aria-valuenow')).toBe('4');
+  expect(trigBars[0].querySelector('.dn-prog-seg.is-exit-end.is-current')).not.toBeNull();
+  expect(trigBars[1].getAttribute('aria-valuenow')).toBe('4');
+  expect(within(trigBars[1]).getByText('触发：止损 · 平仓中')).toBeTruthy();
+});
+
+it('handles no-cycle fallback with null prices and open-cycles error state without breaking the card', async () => {
+  const now = Date.now();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: true,
+    open_count: 1,
+    positions: [
+      {
+        id: 3001,
+        symbol: 'MON-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: new Date(now - 15 * 60_000).toISOString(),
+        entry_px: 1.25,
+        current_px: null,
+        size: 40,
+        sl_px: null,
+        pnl_usdt: null,
+        return_pct: null,
+        source: 'jev',
+        exit_status: 'none',
+        exit_signal: null,
+        exit_signal_label: null,
+      },
+    ],
+  }));
+  m2Mock.onGet('/library/cycles/open').reply(200, { cycles: [], total: 0, as_of: nowIso });
+
+  renderDesk();
+  const ordersNoCycle = await screen.findByRole('region', { name: '下单' });
+  await within(ordersNoCycle).findByText('无进行中周期数据');
+  const bar = within(ordersNoCycle).getByRole('progressbar');
+  expect(bar.getAttribute('aria-valuemax')).toBe('2');
+  expect(within(bar).getByText('① 进场')).toBeTruthy();
+  expect(within(bar).getByText('④ 见顶离场')).toBeTruthy();
+  expect(within(ordersNoCycle).getByText('止损 −10%：—（距现价 —）')).toBeTruthy();
+
+  // Open-cycles API failure -> muted fallback text, card remains intact.
+  cleanup();
+  m2Mock.onGet('/library/cycles/open').reply(503, { detail: 'unavailable' });
+  renderDesk();
+  const ordersErr = await screen.findByRole('region', { name: '下单' });
+  await within(ordersErr).findByText('阶段数据加载失败');
+  expect(within(ordersErr).getByText('MON')).toBeTruthy();
 });

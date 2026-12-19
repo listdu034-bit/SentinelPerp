@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
-import type { DemoOrderSource, LiveAutoLeverage, LiveAutoStatusResponse } from '../types';
+import type { AutoOrderSource, LiveAutoLeverage, LiveAutoStatusResponse } from '../types';
 import { formatUsdtSigned } from '../pages/slotsData';
 import './liveAutoCard.css';
 
@@ -97,7 +97,7 @@ function statePillText(bot?: LiveAutoStatusResponse): { text: string; tone: 'arm
 interface PendingConfirm {
   allowLong: boolean;
   allowShort: boolean;
-  orderSource: DemoOrderSource;
+  orderSource: AutoOrderSource;
   autoLeverage: LiveAutoLeverage;
   pct: number;
 }
@@ -115,7 +115,7 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
 
   const [draftLong, setDraftLong] = useState(false);
   const [draftShort, setDraftShort] = useState(false);
-  const [draftSource, setDraftSource] = useState<DemoOrderSource>('jev');
+  const [draftSource, setDraftSource] = useState<AutoOrderSource>('jev');
   const [draftLeverage, setDraftLeverage] = useState<LiveAutoLeverage>(1);
   const [draftPct, setDraftPct] = useState<number>(5);
   const [pctText, setPctText] = useState<string>('5');
@@ -149,7 +149,7 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
     enabled: boolean,
     allowLong: boolean,
     allowShort: boolean,
-    orderSource: DemoOrderSource,
+    orderSource: AutoOrderSource,
     autoLeverage: LiveAutoLeverage,
     pct: number,
     confirm?: string,
@@ -224,7 +224,7 @@ export default function LiveAutoCard({ availUsdt }: { availUsdt?: number | null 
     void submitPut(true, nextLong, nextShort, draftSource, draftLeverage, activePct);
   }
 
-  function handleSourceChange(nextSource: DemoOrderSource) {
+  function handleSourceChange(nextSource: AutoOrderSource) {
     if (nextSource === draftSource) return;
     if (!bot?.armed) {
       setDraftSource(nextSource);

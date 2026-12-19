@@ -6,7 +6,7 @@ export const EXCHANGES_QUERY = ['exchanges'] as const;
 export const exchangeAccountQuery = (exchange: string, env: string) => ['exchange-account', exchange, env] as const;
 export const exchangeContractsQuery = (exchange: string, env: string) => ['exchange-contracts', exchange, env] as const;
 export const exchangePath = (exchange: string) => `${EXCHANGES_ENDPOINT}/${encodeURIComponent(exchange)}`;
-export const envLabel = (env: string) => env === 'demo' ? '模拟盘' : env === 'live' ? '实盘' : env;
+export const envLabel = (env: string) => env === 'live' ? '实盘' : env;
 
 export interface ExchangeKeyStatus {
   configured: boolean;

@@ -422,7 +422,7 @@ it('shows muted 账户无此合约 badge for not_listed candidates on desktop an
   const base = makePoolFixture();
   const slotsWithUnlisted = base.slots.map((item, idx) =>
     idx === 0
-      ? { ...item, symbol: 'MON-USDT-SWAP', jev_chosen: false, jev_visible: false, not_listed: 'demo' as const }
+      ? { ...item, symbol: 'MON-USDT-SWAP', jev_chosen: false, jev_visible: false, not_listed: 'live' as const }
       : item,
   );
   mock.onGet('/api/picks/slots').reply(200, { ...base, slots: slotsWithUnlisted });
@@ -435,7 +435,7 @@ it('shows muted 账户无此合约 badge for not_listed candidates on desktop an
   expect(rows[0].className).toContain('is-beyond-jev');
   expect(within(rows[0]).getByText('账户无此合约')).toBeTruthy();
   expect(within(rows[0]).queryByText('Jev 未看')).toBeNull();
-  expect(rows[0].getAttribute('title')).toContain('模拟盘账户无此合约');
+  expect(rows[0].getAttribute('title')).toContain('实盘账户无此合约');
 
   cleanup();
   isPhone = true;

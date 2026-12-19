@@ -241,20 +241,6 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
   authMock.onGet('/api/settings/jev-config/status').reply(200, {
     configured: false, masked_api_key: null, base_url: null, model: null,
   });
-  authMock.onGet('/api/exchanges/okx/bot/jev').reply(200, {
-    enabled: false, label: '模拟自动下单（未验证）', env: 'demo',
-    pct: 0.1, max_positions: 2, daily_loss_pct: 0.03, stopped_reason: null,
-    last_run: null, open_count: 0, today_pnl: 0,
-    key_configured: false, demo_key_configured: false,
-    empty_reason: 'no_jev_key', last_decision_status: null, last_decision_at: null,
-    positions: [], closed_trades: [],
-    scoreboard: {
-      n: 0, tp10: 0, hit_rate: null, avg_ret_24h: null,
-      gate_hit_rate: 0.38, gate_min_n: 30, gate_passed: false,
-      random_n: 0, random_hit_rate: null, random_avg_ret_24h: null,
-      rule_top2_n: 0, rule_top2_hit_rate: null, rule_top2_avg_ret_24h: null,
-    },
-  });
   authMock.onPost(endpoint).reply(200, {
     configured: true, masked_api_key: "sk-***aaa", ai_enabled: true,
     provider: "openai", model: "gpt-4o-mini", base_url: "https://api.openai.com/v1",

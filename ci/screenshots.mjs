@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { caseSignalsSummaryFixture, deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
+import { caseSignalsSummaryFixture, deskBtwOpenCycle, deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskTime, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -22,9 +22,9 @@ const [profile, rows, minutes, candles, loginFixture] = await Promise.all([
 ]);
 const accountTime = Date.parse(profile.now);
 const okxAccount = {
-  env: 'demo', fetched_at: profile.now,
+  env: 'live', fetched_at: profile.now,
   config: { uid_tail: '4821', acct_lv: '2', pos_mode: 'long_short_mode' },
-  balance: { total_eq: 24872.36, avail_usdt: 18421.70, upl: 142.18 },
+  balance: { total_eq: 12345.67, avail_usdt: 8654.32, upl: -38.42 },
   positions: [
     { inst_id: 'BTC-USDT-SWAP', side: 'long', size: 12, notional_usd: 11710.08,
       avg_px: 96001.20, mark_px: 97584.00, upl: 189.94, upl_ratio: 0.0495,
@@ -45,22 +45,15 @@ const okxAccount = {
   ],
 };
 const emptyOkxSlot = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
-const botStatus = {
-  paused: true, enabled: true, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
-  stopped_reason: null, last_run: profile.now, open_count: 1, today_pnl: 67.50,
-  non_bot_positions: [okxAccount.positions[0]],
-};
 function exchangeFixture(connected) {
   const apiFields = [{ id: 'api_key', label: 'API Key' }, { id: 'secret_key', label: 'Secret Key' }];
   const passphrase = { id: 'passphrase', label: 'Passphrase' };
   const envs = ['demo', 'live'];
   const status = { demo: emptyOkxSlot, live: emptyOkxSlot };
-  const demo = connected ? { configured: true, masked_api_key: '••••7f2a', perm: 'read,trade',
-    ip_bound: false, label: 'CI 模拟盘', saved_at: new Date(accountTime - 86400000).toISOString() } : emptyOkxSlot;
-  const live = connected ? { ...demo, masked_api_key: '••••8d3b', perm: 'read_only,trade',
-    ip_bound: true, label: 'CI 实盘' } : emptyOkxSlot;
+  const live = connected ? { configured: true, masked_api_key: '••••8d3b', perm: 'read_only,trade',
+    ip_bound: true, label: 'CI 实盘', saved_at: new Date(accountTime - 86400000).toISOString() } : emptyOkxSlot;
   return [
-    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { demo, live } },
+    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { demo: emptyOkxSlot, live } },
     { id: 'binance', name: 'Binance', supported: false, envs, fields: apiFields, status },
     { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status },
     { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status },
@@ -694,10 +687,13 @@ try {
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
         }
         if (path === '/api/library/cycles/open') {
+          const openPool = evidence.stage === 'desk'
+            ? [...directionalOpenCycles.cycles, deskBtwOpenCycle]
+            : directionalOpenCycles.cycles;
           const symFilter = (url.searchParams.get('symbol') || '').trim().toUpperCase();
           const filtered = symFilter
-            ? directionalOpenCycles.cycles.filter(item => item.symbol.toUpperCase().includes(symFilter))
-            : directionalOpenCycles.cycles;
+            ? openPool.filter(item => item.symbol.toUpperCase().includes(symFilter))
+            : openPool;
           return reply({ cycles: filtered, total: filtered.length, as_of: directionalOpenCycles.as_of });
         }
         if (path === '/api/library/cycles/rules') return reply(directionalRules);
@@ -747,34 +743,30 @@ try {
         if (path === '/api/settings/ai-config/status') return reply({configured:true,ai_enabled:true,provider:'deepseek',model:'deepseek-v4-pro',base_url:'https://api.deepseek.com/v1',masked_api_key:'••••demo',embeddings_enabled:false});
         if (path === '/api/settings/jev-config/status') return reply({configured:true,masked_api_key:'••••jev1',base_url:'https://api.typesafe.ai/v1/systemone',model:'jev-latest'});
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
-        if (path === '/api/exchanges/okx/account' && request.method() === 'GET') {
-          return reply(url.searchParams.get('env') === 'live'
-            ? { ...okxAccount, env: 'live', balance: { total_eq: 12345.67, avail_usdt: 8654.32, upl: -38.42 } }
-            : okxAccount);
+        if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
+          return reply(okxAccount);
         }
-        if (path === '/api/exchanges/okx/contracts' && request.method() === 'GET') {
-          const env = url.searchParams.get('env');
-          const missing = env === 'live' ? ['ADA-USDT-SWAP', 'XRP-USDT-SWAP'] : ['ADA-USDT-SWAP'];
-          return reply({ env, fetched_at: profile.now, tracked: 287, tradable: 287 - missing.length, missing });
+        if (path === '/api/exchanges/okx/contracts' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
+          const missing = ['ADA-USDT-SWAP', 'XRP-USDT-SWAP'];
+          return reply({ env: 'live', fetched_at: profile.now, tracked: 287, tradable: 287 - missing.length, missing });
         }
-        if (path.startsWith('/api/exchanges/okx/manual/')) {
-          const env = url.searchParams.get('env');
+        if (path.startsWith('/api/exchanges/okx/manual/') && url.searchParams.get('env') === 'live') {
           const resource = path.split('/').at(-1);
           if (resource === 'settings' && request.method() === 'GET') return reply({
             enabled: true, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
           });
-          if (resource === 'tpsl' && request.method() === 'GET') return reply(env === 'live' ? [
+          if (resource === 'tpsl' && request.method() === 'GET') return reply([
             { algo_id: '18451', symbol: 'SOL-USDT-SWAP', side: 'long', sl_px: '158.4', tp_px: '183.4' },
-          ] : []);
-          if (resource === 'actions' && request.method() === 'GET') return reply(env === 'live' ? [
+          ]);
+          if (resource === 'actions' && request.method() === 'GET') return reply([
             { id: 'fixture-unknown', action: 'amend', symbol: 'SOL-USDT-SWAP', status: 'unknown',
               ord_id: '17833', error: '结果未确认，请在 OKX 核对', created_at: profile.now },
-          ] : []);
+          ]);
           if (resource === 'contract' && request.method() === 'GET') return reply({
             symbol: 'SOL-USDT-SWAP', last: '168.8', tick: '0.01', lot: '0.01', min_size: '0.01',
             min_notional_usdt: '1.688', ct_val: '1', max_leverage: 5, tradable: true,
           });
-          if (resource === 'preview' && request.method() === 'POST' && env === 'live') return reply({
+          if (resource === 'preview' && request.method() === 'POST') return reply({
             id: 'fixture-preview', expires_at: new Date(accountTime + 60000).toISOString(),
             summary: { symbol: 'SOL-USDT-SWAP', side: 'long', size: '0.1', notional_usdt: '16.88',
               price: '168.8', est_fee_usdt: '0.01688', margin_usdt: '16.88', leverage: 1,
@@ -782,12 +774,9 @@ try {
               est_loss_usdt: '0.844', est_profit_usdt: '1.688', warnings: ['手续费按 0.1% 估算，实际成交价和费用可能变化'] },
           });
         }
-        if (path === '/api/exchanges/okx/bot' && request.method() === 'GET') return reply(botStatus);
-        if (path === '/api/exchanges/okx/bot/jev' && request.method() === 'GET') {
-          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
-          return reply(jevBotFixture);
-        }
         if (path === '/api/exchanges/okx/bot/live-auto' && request.method() === 'GET') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          if (evidence.stage === 'desk') return reply(deskLiveAutoFixture);
           return reply({
             armed: false,
             allow_long: false,
@@ -977,11 +966,17 @@ try {
           throw new Error('Candidate chips must show joint-rule names only (S1/S4/T4), not standalone metrics or up-model labels');
         }
         const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
+        await ordersRegion.getByText('实盘', { exact: true }).waitFor();
         await ordersRegion.getByText('BTW', { exact: true }).waitFor();
-        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).waitFor();
+        await ordersRegion.getByText('EDEN', { exact: true }).waitFor();
+        await ordersRegion.getByText('见顶离场').waitFor();
+        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).first().waitFor();
         await ordersRegion.getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
         if (await ordersRegion.getByText(/旧版 v2/).count() !== 0) {
           throw new Error('Desk OrdersPanel must not show legacy un-deduped v2 strip');
+        }
+        if (await desk.getByText(/模拟盘/).count() !== 0) {
+          throw new Error('Desk must not display demo (模拟盘) text');
         }
         const deskArchiveLink = slotsRegion.getByRole('link', { name: '候选池与计分板 →' });
         await deskArchiveLink.waitFor();
@@ -990,6 +985,29 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const poolRowCheck = await slotsRegion.locator('.dn-slot-row').evaluateAll(rows => {
+          const rects = rows.map(row => row.getBoundingClientRect());
+          for (let i = 0; i < rows.length; i++) {
+            const row = rows[i];
+            const r = rects[i];
+            if (row.scrollHeight > row.clientHeight + 1) {
+              return `Row #${i + 1} content overflows its box (${row.scrollHeight} > ${row.clientHeight})`;
+            }
+            for (const child of row.children) {
+              const cr = child.getBoundingClientRect();
+              if (cr.bottom > r.bottom + 1) {
+                return `Row #${i + 1} child overflows bottom (${cr.bottom.toFixed(1)} > ${r.bottom.toFixed(1)})`;
+              }
+            }
+            if (i > 0 && rects[i - 1].bottom > r.top + 0.5) {
+              return `Row #${i} bottom (${rects[i - 1].bottom.toFixed(1)}) overlaps row #${i + 1} top (${r.top.toFixed(1)})`;
+            }
+          }
+          return null;
+        });
+        if (poolRowCheck) {
+          throw new Error(`Desk candidate pool rows overlap at ${width}px: ${poolRowCheck}`);
+        }
         const tickerBox = await desk.locator('.dn-ticker').boundingBox();
         if (!tickerBox || tickerBox.height >= 40) {
           throw new Error(`Desk LIVE ticker must be a single line (< 40px), got ${tickerBox?.height}`);
@@ -1413,31 +1431,15 @@ try {
       }
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));
-        evidence.stage = 'account';
+        evidence.stage = 'account-live';
         await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
         await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
-        await page.getByText('24,872.36', { exact: true }).waitFor();
-        const demoBot = page.getByRole('region', { name: '模拟盘自动下单', exact: true });
-        await demoBot.getByText('模拟盘联调（策略未验证）', { exact: true }).waitFor();
-        await demoBot.getByText('多：止损 −10% + 见顶离场 + 48h；空：止损 min(参考高点, +20%) + 48h；无止盈', { exact: true }).waitFor();
-        await demoBot.getByRole('radio', { name: 'Jev（默认）', exact: true }).waitFor();
-        await demoBot.getByRole('radio', { name: '规则前 2', exact: true }).waitFor();
-        await demoBot.getByLabel('每单比例', { exact: true }).waitFor();
-        await demoBot.getByText('最多 2 仓 · 单笔 10% · 日停 3%', { exact: true }).waitFor();
-        if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Account shows removed demo trade history');
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Account horizontal overflow');
-        if (width === 390) {
-          if (await page.locator('.account-card').count() !== 6 || await page.locator('.account-table').count() !== 0) throw new Error('Phone account should show six cards');
-        } else if (await page.locator('.account-table').count() !== 3) throw new Error('Desktop account should show three tables');
-        const accountShot = `${screenshotDir}/account-${width}.png`;
-        await page.screenshot({ path: accountShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'account', width, scenario: 'demo', screenshot: accountShot });
-
-        evidence.stage = 'account-live';
-        await page.getByRole('radiogroup', { name: '交易环境' }).getByText('实盘', { exact: true }).click();
         await page.waitForURL(url => url.searchParams.get('env') === 'live');
         await page.getByText('12,345.67', { exact: true }).waitFor();
+        if (await page.getByRole('radiogroup', { name: '交易环境' }).count()) throw new Error('Account must not show demo/live environment switcher');
+        if (await page.getByRole('region', { name: '模拟盘自动下单' }).count()) throw new Error('Account must not show removed DemoBotCard');
+        if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Live account shows removed demo trade history');
+        if (await page.getByText(/模拟盘/).count()) throw new Error('Account must not contain demo (模拟盘) copy');
         const coverage = page.getByText('可交易合约 285 / 287，缺 2 个', { exact: true });
         await coverage.click();
         await page.getByText('ADA', { exact: true }).waitFor();
@@ -1449,7 +1451,6 @@ try {
         await livePositions.getByRole('button', { name: '平仓' }).waitFor();
         await page.getByRole('region', { name: '止盈止损单' }).getByText('158.4').waitFor();
         await page.getByRole('region', { name: '操作记录' }).getByText('结果未确认，请在 OKX 核对').waitFor();
-        if (await page.getByRole('region', { name: '自动交易记录' }).count()) throw new Error('Live account shows demo trade history');
         const liveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
         await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
         await liveAuto.getByText('未开启', { exact: true }).waitFor();
@@ -1465,6 +1466,9 @@ try {
         await liveAuto.getByText(/每单保证金 min\(可用 5\.5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
+        if (width === 390) {
+          if (await page.locator('.account-card').count() !== 8 || await page.locator('.account-table').count() !== 0) throw new Error('Phone live account should show eight cards');
+        } else if (await page.locator('.account-table').count() !== 5) throw new Error('Desktop live account should show five tables');
         const liveShot = `${screenshotDir}/account-live-${width}.png`;
         await page.screenshot({ path: liveShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'account', width, scenario: 'live', screenshot: liveShot });
@@ -1509,11 +1513,17 @@ try {
       }
       if (width === 1440 || width === 390) {
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
-        await exchanges.getByRole('region', { name: 'OKX' }).getByText(/未绑定 IP/).waitFor();
-        await exchanges.getByRole('switch', { name: '自动交易', checked: false }).waitFor();
         const liveSlot = exchanges.getByRole('region', { name: '实盘' });
         await liveSlot.getByText('••••8d3b', { exact: true }).waitFor();
         await liveSlot.getByText('交易权限仅用于你确认的手动操作', { exact: true }).waitFor();
+        if (await exchanges.getByRole('region', { name: '模拟盘' }).count() !== 0) {
+          throw new Error('Exchange settings must not render demo slot');
+        }
+        const jevSection = page.getByRole('region', { name: 'Jev 实盘自动选单配置', exact: true });
+        await jevSection.getByText('请在「账户」页开启与配置实盘自动交易', { exact: true }).waitFor();
+        if (await page.getByText(/模拟盘/).count() !== 0) {
+          throw new Error('Settings must not contain demo (模拟盘) copy');
+        }
         for (const name of ['Binance', 'Bybit', 'Bitget']) {
           await exchanges.getByRole('region', { name }).getByText('暂未支持').waitFor();
         }

@@ -32,24 +32,6 @@ async function start(status: Record<string,unknown> = { configured: false, ai_en
         configured: false, masked_api_key: null, base_url: null, model: null,
     });
     mock.onGet("/api/exchanges").reply(200, exchanges);
-    mock.onGet("/api/exchanges/okx/bot").reply(200, {
-        enabled: false, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
-        stopped_reason: null, last_run: null, open_count: 0, today_pnl: 0, non_bot_positions: [],
-    });
-    mock.onGet("/api/exchanges/okx/bot/jev").reply(200, {
-        enabled: false, label: "模拟自动下单（未验证）", env: "demo",
-        pct: 0.1, max_positions: 2, daily_loss_pct: 0.03, stopped_reason: null,
-        last_run: null, open_count: 0, today_pnl: 0,
-        key_configured: false, demo_key_configured: true,
-        empty_reason: "no_jev_key", last_decision_status: null, last_decision_at: null,
-        positions: [], closed_trades: [],
-        scoreboard: {
-            n: 0, tp10: 0, hit_rate: null, avg_ret_24h: null,
-            gate_hit_rate: 0.38, gate_min_n: 30, gate_passed: false,
-            random_n: 0, random_hit_rate: null, random_avg_ret_24h: null,
-            rule_top2_n: 0, rule_top2_hit_rate: null, rule_top2_avg_ret_24h: null,
-        },
-    });
     render(<QueryClientProvider client={queryClient}><ConfigProvider theme={{ token: { motion: false } }}><Settings /></ConfigProvider></QueryClientProvider>);
     await waitFor(() => expect((screen.getByRole("button", { name: /保存配置/ }) as HTMLButtonElement).disabled).toBe(false));
 }
@@ -128,74 +110,6 @@ it("restores saved DeepSeek settings with its common models and status label", a
     expect(await screen.findByRole("option", { name: "deepseek-flash" })).toBeTruthy();
 });
 
-it('validates demo credentials, displays the API error and shows only the masked key after saving', async () => {
-    await start(undefined, exchangeList());
-    const exchange = within(screen.getByRole('region', { name: '交易所' }));
-    const okx = within(await exchange.findByRole('region', { name: 'OKX' }));
-    const demo = within(okx.getByRole('region', { name: '模拟盘' }));
-    const live = within(okx.getByRole('region', { name: '实盘' }));
-    expect(live.getByText('实盘手动交易需要在账户页开启并逐笔确认')).toBeTruthy();
-    for (const [label, value] of [['API Key', 'fixture-demo'], ['Secret Key', 'fixture-secret'], ['Passphrase', 'fixture-passphrase']]) {
-        const input = await demo.findByLabelText(label);
-        expect(input.getAttribute('type')).toBe('password');
-        expect(input.getAttribute('autocomplete')).toBe('off');
-        fireEvent.change(input, { target: { value } });
-    }
-    mock.onPut('/api/exchanges/okx/keys/demo').replyOnce(400, { error: { message: 'OKX 拒绝了这个密钥：密钥无效' } });
-    mock.onPut('/api/exchanges/okx/keys/demo').reply(config => {
-        expect(JSON.parse(config.data)).toEqual({ api_key: 'fixture-demo', secret_key: 'fixture-secret', passphrase: 'fixture-passphrase' });
-        return [200, savedKey];
-    });
-    fireEvent.click(demo.getByRole('button', { name: '验证并保存' }));
-    expect((await demo.findByRole('alert')).textContent).toContain('OKX 拒绝了这个密钥：密钥无效');
-    fireEvent.click(demo.getByRole('button', { name: '验证并保存' }));
-    expect(await demo.findByText('••••demo')).toBeTruthy();
-    expect(demo.getByText('读取')).toBeTruthy();
-    expect(demo.getByText('交易')).toBeTruthy();
-    expect(demo.getByText(/未绑定 IP/)).toBeTruthy();
-    expect(demo.queryByLabelText('Passphrase')).toBeNull();
-});
-
-it('requires confirmation before deleting the saved demo key', async () => {
-    await start(undefined, exchangeList({ ...savedKey, ip_bound: true }));
-    expect(await screen.findByText('已绑定')).toBeTruthy();
-    mock.onDelete('/api/exchanges/okx/keys/demo').reply(204);
-    fireEvent.click(screen.getByRole('button', { name: '删除' }));
-    expect(mock.history.delete).toHaveLength(0);
-    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
-    const demo = within(screen.getByRole('region', { name: '模拟盘' }));
-    expect(await demo.findByRole('button', { name: '验证并保存' })).toBeTruthy();
-    expect(mock.history.delete).toHaveLength(1);
-});
-
-it('confirms enabling demo orders and stops new orders immediately', async () => {
-    await start();
-    const endpoint = '/api/exchanges/okx/bot';
-    let data = {
-        enabled: false, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03,
-        stopped_reason: null as string | null, last_run: null, open_count: 1, today_pnl: -12, non_bot_positions: [],
-    };
-    mock.onGet(endpoint).reply(() => [200, data]);
-    mock.onPut(endpoint).reply(config => {
-        expect(config.params).toEqual({ env: 'demo' });
-        expect(JSON.parse(config.data)).toEqual({ enabled: true, pct: 0.1, max_positions: 5, daily_loss_pct: 0.03 });
-        data = { ...data, enabled: true };
-        return [200, data];
-    });
-    mock.onPost(`${endpoint}/stop`).reply(() => {
-        data = { ...data, enabled: false, stopped_reason: 'manual' };
-        return [200, data];
-    });
-    fireEvent.click(await screen.findByRole('switch', { name: '自动交易' }));
-    expect(await screen.findByText('将按已启用的共识条件在模拟盘自动下单')).toBeTruthy();
-    expect(mock.history.put).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: '确认开启' }));
-    await waitFor(() => expect(screen.getByRole('switch', { name: '自动交易' }).getAttribute('aria-checked')).toBe('true'));
-    fireEvent.click(screen.getByRole('button', { name: '全部停止' }));
-    expect(await screen.findByText('手动停止')).toBeTruthy();
-    expect(screen.getByText('当前持仓 1/5')).toBeTruthy();
-});
-
 it('shows unsupported cards without credential forms', async () => {
     await start();
     const exchanges = within(screen.getByRole('region', { name: '交易所' }));
@@ -207,30 +121,39 @@ it('shows unsupported cards without credential forms', async () => {
     }
 });
 
-it('builds the form from the selected exchange credential fields', async () => {
+it('builds the form from the selected exchange credential fields (live only)', async () => {
     const exchanges = exchangeList().map(exchange => exchange.id === 'bybit'
         ? { ...exchange, supported: true, fields: [{ id: 'token', label: 'Connection Token' }] }
         : exchange);
     await start(undefined, exchanges);
     const bybit = within(await screen.findByRole('region', { name: 'Bybit' }));
     expect(bybit.queryByLabelText('API Key')).toBeNull();
-    const demo = within(bybit.getByRole('region', { name: '模拟盘' }));
-    fireEvent.change(demo.getByLabelText('Connection Token'), { target: { value: 'test-token' } });
-    mock.onPut('/api/exchanges/bybit/keys/demo').reply(config => {
+    expect(bybit.queryByRole('region', { name: '模拟盘' })).toBeNull();
+    const live = within(bybit.getByRole('region', { name: '实盘' }));
+    fireEvent.change(live.getByLabelText('Connection Token'), { target: { value: 'test-token' } });
+    mock.onPut('/api/exchanges/bybit/keys/live').reply(config => {
         expect(JSON.parse(config.data)).toEqual({ token: 'test-token' });
         return [200, { ...savedKey, masked_api_key: '••••oken' }];
     });
-    fireEvent.click(demo.getByRole('button', { name: '验证并保存' }));
+    fireEvent.click(live.getByRole('button', { name: '验证并保存' }));
     expect(await bybit.findByText('••••oken')).toBeTruthy();
 });
 
-it('shows live key rejections, saves a masked key and keeps all bot controls out of the live slot', async () => {
-    await start();
-    const live = within(await screen.findByRole('region', { name: '实盘' }));
+it('shows live key rejections, saves/deletes a masked live key, and renders no demo slot or bot switch', async () => {
+    await start(undefined, exchangeList());
+    const exchange = within(screen.getByRole('region', { name: '交易所' }));
+    const okx = within(await exchange.findByRole('region', { name: 'OKX' }));
+    expect(okx.queryByRole('region', { name: '模拟盘' })).toBeNull();
+    expect(screen.queryByText(/模拟盘/)).toBeNull();
+    const live = within(okx.getByRole('region', { name: '实盘' }));
+    expect(live.getByText('实盘手动交易需要在账户页开启并逐笔确认')).toBeTruthy();
     expect(live.getByText(/查看账户只需勾选"读取"/)).toBeTruthy();
     expect(live.queryByRole('switch')).toBeNull();
     for (const label of ['API Key', 'Secret Key', 'Passphrase']) {
-        fireEvent.change(live.getByLabelText(label), { target: { value: `fixture-${label}` } });
+        const input = live.getByLabelText(label);
+        expect(input.getAttribute('type')).toBe('password');
+        expect(input.getAttribute('autocomplete')).toBe('off');
+        fireEvent.change(input, { target: { value: `fixture-${label}` } });
     }
     const endpoint = '/api/exchanges/okx/keys/live';
     for (const message of [
@@ -252,6 +175,7 @@ it('shows live key rejections, saves a masked key and keeps all bot controls out
     expect(await live.findByText('••••live')).toBeTruthy();
     expect(live.getByText('读取')).toBeTruthy();
     expect(live.getByText('交易')).toBeTruthy();
+    expect(live.getByText('已绑定')).toBeTruthy();
     expect(live.getByText('交易权限仅用于你确认的手动操作')).toBeTruthy();
     expect(live.queryByRole('switch')).toBeNull();
     expect(live.queryByLabelText('Secret Key')).toBeNull();
@@ -261,42 +185,20 @@ it('shows live key rejections, saves a masked key and keeps all bot controls out
     expect(mock.history.delete).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
     expect(await live.findByRole('button', { name: '验证并保存' })).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: '模拟盘' })).getByText('••••demo')).toBeTruthy();
+    expect(mock.history.delete).toHaveLength(1);
 });
 
-it('saves and clears Jev API key independently and toggles demo-only Jev bot', async () => {
+it('saves and clears Jev API key independently and points live auto controls to Account without demo switch', async () => {
     await start({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••deep', embeddings_enabled: false });
-    const jevSection = within(screen.getByRole('region', { name: 'Jev 选币与模拟自动下单' }));
+    const jevSection = within(screen.getByRole('region', { name: 'Jev 实盘自动选单配置' }));
     expect(jevSection.getByText('Jev 未接入')).toBeTruthy();
+    expect(jevSection.getByText('请在「账户」页开启与配置实盘自动交易')).toBeTruthy();
+    expect(jevSection.queryByRole('switch')).toBeNull();
+    expect(jevSection.queryByText(/模拟/)).toBeNull();
 
-    let botData = {
-        enabled: false, label: '模拟自动下单（未验证）', env: 'demo' as const,
-        pct: 0.1, max_positions: 2, daily_loss_pct: 0.03, stopped_reason: null,
-        last_run: null, open_count: 0, today_pnl: 0,
-        key_configured: false, demo_key_configured: true,
-        empty_reason: 'no_jev_key' as 'no_jev_key' | 'bot_disabled' | 'below_threshold' | null,
-        last_decision_status: null, last_decision_at: null,
-        positions: [], closed_trades: [],
-        scoreboard: {
-            n: 8, tp10: 3, hit_rate: 0.375, avg_ret_24h: 0.02,
-            gate_hit_rate: 0.38, gate_min_n: 30, gate_passed: false,
-            random_n: 8, random_hit_rate: 0.31, random_avg_ret_24h: 0.005,
-            rule_top2_n: 8, rule_top2_hit_rate: 0.34, rule_top2_avg_ret_24h: 0.01,
-        },
-    };
-    mock.onGet('/api/exchanges/okx/bot/jev').reply(() => [200, botData]);
     mock.onPost('/api/settings/jev-config').reply(config => {
         expect(JSON.parse(config.data)).toEqual({ api_key: 'jev-secret-token-9876' });
-        botData = { ...botData, key_configured: true, empty_reason: 'bot_disabled' };
         return [200, { configured: true, masked_api_key: '••••9876', base_url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest' }];
-    });
-    mock.onPut('/api/exchanges/okx/bot/jev').reply(config => {
-        expect(config.params).toEqual({ env: 'demo' });
-        const body = JSON.parse(config.data);
-        expect(body.enabled).toBe(true);
-        expect(body.max_positions).toBe(2);
-        botData = { ...botData, enabled: true };
-        return [200, botData];
     });
     mock.onDelete('/api/settings/jev-config').reply(204);
 
@@ -304,17 +206,9 @@ it('saves and clears Jev API key independently and toggles demo-only Jev bot', a
     fireEvent.change(keyInput, { target: { value: 'jev-secret-token-9876' } });
     fireEvent.click(jevSection.getByRole('button', { name: '保存 Jev Key' }));
     expect(await jevSection.findByText('••••9876')).toBeTruthy();
+    expect(jevSection.getByText('Jev 已接入')).toBeTruthy();
     expect(keyInput.value).toBe('');
     expect(screen.getByText('••••deep')).toBeTruthy();
-
-    await waitFor(() => {
-        expect((jevSection.getByRole('switch', { name: '模拟自动下单（未验证）' }) as HTMLButtonElement).disabled).toBe(false);
-    });
-    fireEvent.click(jevSection.getByRole('switch', { name: '模拟自动下单（未验证）' }));
-    fireEvent.click(await screen.findByRole('button', { name: '确认开启' }));
-    await waitFor(() => {
-        expect(jevSection.getByRole('switch', { name: '模拟自动下单（未验证）' }).getAttribute('aria-checked')).toBe('true');
-    });
 
     fireEvent.click(jevSection.getByRole('button', { name: '清除 Jev Key' }));
     fireEvent.click(await screen.findByRole('button', { name: '确认清除' }));
