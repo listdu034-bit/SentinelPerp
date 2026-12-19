@@ -1,4 +1,4 @@
-"""Persist demo/live order intent before touching the exchange."""
+"""Persist live auto order intent before touching the exchange."""
 
 import hashlib
 import json
@@ -9,7 +9,7 @@ from decimal import Decimal
 from time import monotonic
 
 from backend.exchange.key_store import ExchangeKeyStore
-from backend.exchange.okx_adapter import OkxAdapter, create_okx_client
+from backend.exchange.okx_adapter import OkxAdapter
 from backend.exchange.okx_client import WRITE_ENDPOINTS, OkxError, OkxUnavailable
 from backend.exchange.okx_keys import OkxKeys
 from backend.library.bracket import HOLD
@@ -18,18 +18,13 @@ from backend.opportunities.exit_signals import (
     pick_highest_priority_exit,
 )
 from backend.trading.sizing import (
-    bracket_prices,
-    contract_size,
     contract_size_notional,
     e1a_short_stop_price,
     x2_long_stop_price,
 )
 
 log = logging.getLogger(__name__)
-LOCK = 420217
 LIVE_LOCK = 420229
-ENV_LOCKS = {"demo": LOCK, "live": LIVE_LOCK}
-SLOT = "exchange = 'okx' AND env = 'demo'"
 AUTO_SOURCES = ("jev", "rule_top2")
 DEFAULT_ORDER_SOURCE = "jev"
 LIVE_MAX_NOTIONAL_CEILING = Decimal("100")
@@ -41,27 +36,13 @@ LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
 CATALOG_TTL_SECONDS = 3600.0
 _REQUIRED_UID = re.compile(r"[0-9]{1,32}\Z")
-SETTINGS = f"SELECT * FROM trade_bot_settings WHERE {SLOT}"
 SETTINGS_ENV = "SELECT * FROM trade_bot_settings WHERE exchange = 'okx' AND env = $1"
-ACTIVE = (
-    f"SELECT * FROM trade_bot_trades WHERE {SLOT} AND status IN ('pending', 'open')"
-)
-ACTIVE_ENV = (
-    "SELECT * FROM trade_bot_trades "
-    "WHERE exchange = 'okx' AND env = $1 AND status IN ('pending', 'open')"
-)
-ACTIVE_AUTO = (
-    f"SELECT * FROM trade_bot_trades WHERE {SLOT} "
-    "AND source IN ('jev', 'rule_top2') "
-    "AND status IN ('pending', 'open')"
-)
 ACTIVE_AUTO_ENV = (
     "SELECT * FROM trade_bot_trades "
     "WHERE exchange = 'okx' AND env = $1 "
     "AND source IN ('jev', 'rule_top2') "
     "AND status IN ('pending', 'open')"
 )
-ACTIVE_JEV = ACTIVE_AUTO
 JEV_MAX_POSITIONS = 2
 JEV_COOLDOWN_HOURS = 24
 JEV_DECISION_BY_ID = """
@@ -76,13 +57,6 @@ JEV_LATEST_DECISION = """
     ORDER BY decided_at DESC, id DESC
     LIMIT 1
 """
-JEV_COOLDOWN_CHECK = f"""
-    SELECT 1 FROM trade_bot_trades
-    WHERE {SLOT} AND source IN ('jev', 'rule_top2') AND symbol = $1 AND side = $2
-      AND status IN ('pending', 'open', 'closed')
-      AND created_at > $3
-    LIMIT 1
-"""
 JEV_COOLDOWN_CHECK_ENV = """
     SELECT 1 FROM trade_bot_trades
     WHERE exchange = 'okx' AND env = $4 AND source IN ('jev', 'rule_top2')
@@ -91,12 +65,6 @@ JEV_COOLDOWN_CHECK_ENV = """
       AND created_at > $3
     LIMIT 1
 """
-UNCHECKED = f"""
-    SELECT * FROM trade_bot_trades
-    WHERE {SLOT} AND status = 'closed' AND trigger_checked_at IS NULL
-        AND closed_at > $1 AND (account_uid IS NULL OR account_uid = $2)
-    ORDER BY closed_at DESC, id DESC LIMIT 5
-"""
 UNCHECKED_ENV = """
     SELECT * FROM trade_bot_trades
     WHERE exchange = 'okx' AND env = $3 AND status = 'closed'
@@ -104,35 +72,18 @@ UNCHECKED_ENV = """
         AND closed_at > $1 AND (account_uid IS NULL OR account_uid = $2)
     ORDER BY closed_at DESC, id DESC LIMIT 5
 """
-TODAY_PNL = f"""
-    SELECT coalesce(sum(pnl_usdt), 0) FROM trade_bot_trades
-    WHERE {SLOT} AND status = 'closed' AND closed_at >= $1::timestamptz
-        AND closed_at < $1::timestamptz + interval '24 hours'
-"""
 TODAY_AUTO_PNL_ENV = """
     SELECT coalesce(sum(pnl_usdt), 0) FROM trade_bot_trades
     WHERE exchange = 'okx' AND env = $2 AND source IN ('jev', 'rule_top2')
         AND status = 'closed' AND closed_at >= $1::timestamptz
         AND closed_at < $1::timestamptz + interval '24 hours'
 """
-CANDIDATES = """
-    SELECT s.hour, s.symbol, s.condition_id, s.side
-    FROM consensus_signals s
-    JOIN consensus_conditions c ON c.id = s.condition_id
-    JOIN consensus_runs r ON r.id = s.run_id
-    WHERE s.hour = $1 AND s.run_id = $2 AND r.is_current AND c.enabled
-        AND s.episode_start AND NOT s.backfill
-    ORDER BY s.symbol, s.condition_id
-"""
 
 
-def client_order_id(hour, symbol, condition_id):
-    key = f"{hour.astimezone(UTC)}|{symbol}|{condition_id}|demo"
-    return "sp" + hashlib.sha256(key.encode()).hexdigest()[:30]
-
-
-def jev_client_order_id(decision_id, symbol, side, *, env="demo", source="jev"):
-    key = f"{source}|{decision_id}|{symbol}|{side}|{env}"
+def jev_client_order_id(decision_id, symbol, side, *, env="live", source="jev"):
+    if env != "live":
+        raise ValueError("Only env='live' is supported")
+    key = f"{source}|{decision_id}|{symbol}|{side}|live"
     prefix = "spr" if source == "rule_top2" else "spj"
     return prefix + hashlib.sha256(key.encode()).hexdigest()[:29]
 
@@ -342,63 +293,51 @@ async def disarm_live(db, reason: str) -> None:
     log.warning("live_trade_bot disarmed reason=%s", reason)
 
 
-class DemoTrader:
+class AutoTrader:
     def __init__(self, settings):
         self.settings = settings
-        self.catalog_by_env: dict[str, dict[str, dict]] = {"demo": {}, "live": {}}
-        self.catalog_until_by_env: dict[str, float] = {"demo": 0.0, "live": 0.0}
-        self._tradable_warn_until_by_env: dict[str, float] = {"demo": 0.0, "live": 0.0}
-        self.leverage = set()
+        self.catalog: dict[str, dict] = {}
+        self.catalog_until: float = 0.0
+        self._tradable_warn_until: float = 0.0
         self.credentials = None
-        self.leverage_by_env = {"demo": self.leverage, "live": set()}
-        self.credentials_by_env = {"demo": None, "live": None}
 
-    def _client_for(self, saved, env: str):
-        if env == "live":
-            return create_live_executor_client(self.settings, saved.keys)
-        return create_okx_client(self.settings, saved.keys, "demo")
+    def _client_for(self, saved):
+        return create_live_executor_client(self.settings, saved.keys)
 
-    def _warn_tradable_once_per_hour(self, env: str, msg: str, *args) -> None:
+    def _warn_tradable_once_per_hour(self, msg: str, *args) -> None:
         now_mono = monotonic()
-        if now_mono >= self._tradable_warn_until_by_env.get(env, 0.0):
-            self._tradable_warn_until_by_env[env] = now_mono + CATALOG_TTL_SECONDS
+        if now_mono >= self._tradable_warn_until:
+            self._tradable_warn_until = now_mono + CATALOG_TTL_SECONDS
             log.warning(msg, *args)
 
-    async def _ensure_catalog(self, client, env: str) -> dict[str, dict]:
-        if env not in ("demo", "live"):
-            raise ValueError(f"Unsupported env: {env}")
+    async def _ensure_catalog(self, client) -> dict[str, dict]:
         now_mono = monotonic()
-        if now_mono >= self.catalog_until_by_env.get(env, 0.0):
+        if now_mono >= self.catalog_until:
             rows = await client.instruments()
-            self.catalog_by_env[env] = {row["instId"]: row for row in rows}
-            self.catalog_until_by_env[env] = now_mono + CATALOG_TTL_SECONDS
-        return self.catalog_by_env[env]
+            self.catalog = {row["instId"]: row for row in rows}
+            self.catalog_until = now_mono + CATALOG_TTL_SECONDS
+        return self.catalog
 
-    async def tradable_symbols(self, db, env: str) -> set[str] | None:
-        """Return state=='live' instIds for env via per-env 1h cache (fail-open)."""
-        if env not in ("demo", "live"):
+    async def tradable_symbols(self, db, env: str = "live") -> set[str] | None:
+        """Return state=='live' instIds for live OKX via 1h cache (fail-open)."""
+        if env != "live":
             return None
         now_mono = monotonic()
-        if now_mono < self.catalog_until_by_env.get(env, 0.0):
-            cached = self.catalog_by_env.get(env) or {}
-            return {k for k, v in cached.items() if v.get("state") == "live"}
+        if now_mono < self.catalog_until:
+            return {k for k, v in self.catalog.items() if v.get("state") == "live"}
         try:
-            saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", env)
+            saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
             if not saved:
                 self._warn_tradable_once_per_hour(
-                    env,
-                    "tradable_symbols(%s): no saved OKX key; skipping pool filter",
-                    env,
+                    "tradable_symbols(live): no saved OKX key; skipping pool filter",
                 )
                 return None
-            client = self._client_for(saved, env)
-            catalog = await self._ensure_catalog(client, env)
+            client = self._client_for(saved)
+            catalog = await self._ensure_catalog(client)
             return {k for k, v in catalog.items() if v.get("state") == "live"}
         except Exception as exc:
             self._warn_tradable_once_per_hour(
-                env,
-                "tradable_symbols(%s) failed (%s); failing open without pool filter",
-                env,
+                "tradable_symbols(live) failed (%s); failing open without pool filter",
                 type(exc).__name__,
             )
             return None
@@ -425,76 +364,6 @@ class DemoTrader:
                  AND consecutive_errors <> 0"""
         )
 
-    async def tick(self, pool, *, hour=None, run_id=None, env="demo"):
-        if env != "demo":
-            return
-        try:
-            async with pool.acquire() as db:
-                if hour is not None:
-                    await db.fetchval(
-                        "SELECT pg_advisory_lock($1::bigint)", LOCK, timeout=60
-                    )
-                elif not await db.fetchval(
-                    "SELECT pg_try_advisory_lock($1::bigint)", LOCK
-                ):
-                    return
-                try:
-                    await self._tick_locked(db, hour, run_id)
-                finally:
-                    await db.fetchval("SELECT pg_advisory_unlock($1::bigint)", LOCK)
-        except Exception:
-            log.exception("demo_trade_bot failed")
-
-    async def _tick_locked(self, db, hour, run_id):
-        now = datetime.now(UTC)
-        await db.execute(
-            f"""UPDATE trade_bot_settings SET stopped_reason = NULL, stopped_day = NULL,
-                updated_at = now() WHERE {SLOT} AND stopped_reason = 'daily_stop'
-                AND stopped_day < $1""",
-            now.date(),
-        )
-        settings = await db.fetchrow(SETTINGS)
-        active = await db.fetch(ACTIVE)
-        opening = bool(hour is not None and settings and settings["enabled"])
-        saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "demo")
-        if not saved:
-            return
-        if any(
-            trade["account_uid"] and trade["account_uid"] != saved.uid
-            for trade in active
-        ):
-            log.warning(
-                "demo_trade_bot requires the original demo account for active trades"
-            )
-            return
-        if self.credentials != saved:
-            self.leverage.clear()
-            self.credentials = saved
-        client = create_okx_client(self.settings, saved.keys, "demo")
-        try:
-            await self._backfill_triggers(db, client, now, saved.uid)
-        except Exception:
-            log.exception("demo_trade_bot trigger backfill failed")
-        if not opening and not active:
-            return
-        if opening:
-            await db.execute(
-                f"UPDATE trade_bot_settings SET last_run = $1 WHERE {SLOT}", now
-            )
-        positions = _open_positions(await client.positions())
-        await self.reconcile(db, client, active, positions, now)
-        if opening:
-            await self.open_candidates(
-                db,
-                client,
-                settings,
-                hour,
-                run_id,
-                positions,
-                now,
-                account_uid=saved.uid,
-            )
-
     async def _trigger_fields(self, client, trade, closed_at, kind, now):
         fields = {"trigger_checked_at": now, "exit_reason": kind}
         if kind in {"liquidation", "time", "signal"}:
@@ -509,7 +378,7 @@ class DemoTrader:
         try:
             order = await client.order(trade["symbol"], trade["cl_ord_id"])
         except (OkxError, OkxUnavailable):
-            log.warning("Could not read demo entry order id=%s", trade["id"])
+            log.warning("Could not read live entry order id=%s", trade["id"])
             order = None
         algo = _matching_algo(trade, rows, order or {}, closed_at)
         if algo:
@@ -522,16 +391,11 @@ class DemoTrader:
                 )
         return fields
 
-    async def _backfill_triggers(
-        self, db, client, now, account_uid, *, env="demo", trades=None
-    ):
+    async def _backfill_triggers(self, db, client, now, account_uid, *, trades=None):
         if trades is None:
-            if env == "demo":
-                trades = await db.fetch(UNCHECKED, now - timedelta(days=7), account_uid)
-            else:
-                trades = await db.fetch(
-                    UNCHECKED_ENV, now - timedelta(days=7), account_uid, env
-                )
+            trades = await db.fetch(
+                UNCHECKED_ENV, now - timedelta(days=7), account_uid, "live"
+            )
         for trade in trades:
             try:
                 fields = await self._trigger_fields(
@@ -545,7 +409,7 @@ class DemoTrader:
                 await _update(db, trade["id"], **fields)
             except Exception:
                 log.exception(
-                    "%s_trade_bot trigger backfill failed id=%s", env, trade["id"]
+                    "live_trade_bot trigger backfill failed id=%s", trade["id"]
                 )
 
     async def _read_order(self, db, client, trade, now):
@@ -569,7 +433,7 @@ class DemoTrader:
         await _update(db, trade_id, status="open", entry_px=entry, opened_at=opened)
 
     async def reconcile(
-        self, db, client, active, positions, now, *, exit_signals=None, env="demo"
+        self, db, client, active, positions, now, *, exit_signals=None
     ):
         for trade in active:
             trade_id = trade["id"]
@@ -621,11 +485,9 @@ class DemoTrader:
                                 revert["exit_signal"] = None
                                 revert["exit_signal_at"] = None
                             await _update(db, trade_id, **revert)
-                        if env == "live":
-                            await self._record_live_error(db)
+                        await self._record_live_error(db)
                         raise
-                    if env == "live":
-                        await self._reset_live_errors(db)
+                    await self._reset_live_errors(db)
                     await _update(db, trade_id, close_confirmed_at=now)
                 continue
             if trade["missing_since"] is None:
@@ -644,7 +506,7 @@ class DemoTrader:
                     client, trade, stamp, kind, now
                 )
             except Exception:
-                log.exception("demo_trade_bot trigger lookup failed id=%s", trade["id"])
+                log.exception("live_trade_bot trigger lookup failed id=%s", trade["id"])
                 trigger_fields = {"exit_reason": kind, "trigger_checked_at": None}
             await _update(
                 db,
@@ -673,66 +535,6 @@ class DemoTrader:
             return True
         return False
 
-    async def open_candidates(
-        self, db, client, settings, hour, run_id, positions, now, *, account_uid=None
-    ):
-        signals = await db.fetch(CANDIDATES, hour, run_id)
-        if not signals:
-            return
-        active = await db.fetch(ACTIVE)
-        taken = {trade["symbol"] for trade in active} | {
-            position["inst_id"] for position in positions
-        }
-        count = len(active)
-        stopped = settings["stopped_day"] == now.date()
-        if not stopped:
-            pnl = await db.fetchval(TODAY_PNL, day_start(now))
-            equity = _decimal((await client.balance())["total_eq"])
-            if equity is None:
-                raise OkxUnavailable("OKX 未返回账户权益")
-            stopped = pnl <= -settings["daily_loss_pct"] * equity
-            if stopped:
-                await db.execute(
-                    f"""UPDATE trade_bot_settings SET stopped_reason = 'daily_stop',
-                        stopped_day = $1, updated_at = now() WHERE {SLOT}""",
-                    now.date(),
-                )
-        seen = set()
-        for signal in signals:
-            symbol, side = signal["symbol"], signal["side"]
-            duplicate = symbol in seen
-            seen.add(symbol)
-            reason = (
-                "daily_stop"
-                if stopped
-                else "full"
-                if count >= settings["max_positions"]
-                else "already_open"
-                if duplicate or symbol in taken
-                else None
-            )
-            cl_ord_id = client_order_id(hour, symbol, signal["condition_id"])
-            trade_id = await db.fetchval(
-                """INSERT INTO trade_bot_trades
-                   (exchange, env, signal_hour, symbol, condition_id, side,
-                    cl_ord_id, status, skip_reason, account_uid)
-                   VALUES ('okx', 'demo', $1, $2, $3, $4, $5, $6, $7, $8)
-                   ON CONFLICT DO NOTHING RETURNING id""",
-                hour,
-                symbol,
-                signal["condition_id"],
-                side,
-                cl_ord_id,
-                "skipped" if reason else "pending",
-                reason,
-                account_uid,
-            )
-            if trade_id is not None and not reason:
-                if await self._submit(
-                    db, client, settings, trade_id, symbol, side, cl_ord_id, now
-                ):
-                    count += 1
-
     async def _submit(
         self,
         db,
@@ -744,13 +546,11 @@ class DemoTrader:
         cl_ord_id,
         now,
         *,
-        sl_only: bool = False,
         ref_high: Decimal | None = None,
-        env: str = "demo",
         error_state: dict | None = None,
     ):
         try:
-            catalog = await self._ensure_catalog(client, env)
+            catalog = await self._ensure_catalog(client)
             inst = catalog.get(symbol)
             if not inst or inst.get("state") != "live":
                 await _update(
@@ -766,80 +566,59 @@ class DemoTrader:
                 value is None or value <= 0 for value in (price, ct, lot, minimum, tick)
             ):
                 raise OkxUnavailable("OKX 合约规格、价格或余额不可用")
-            lever = LIVE_MIN_LEVERAGE
-            pct = _clamped_pct(settings.get("pct"))
-            if env == "live":
-                parsed_lever = _parse_live_leverage(settings)
-                if parsed_lever is None:
-                    await _update(
-                        db, trade_id, status="skipped", skip_reason="invalid_leverage"
-                    )
-                    return False
-                lever = parsed_lever
-                if pct is None:
-                    await _update(
-                        db, trade_id, status="skipped", skip_reason="min_size"
-                    )
-                    return False
-                raw_cap = _decimal(settings.get("max_notional_usdt"))
-                cap = (
-                    min(raw_cap, LIVE_MAX_NOTIONAL_CEILING)
-                    if raw_cap is not None
-                    else LIVE_MAX_NOTIONAL_CEILING
+            lever = _parse_live_leverage(settings)
+            if lever is None:
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="invalid_leverage"
                 )
-                margin = min(available * pct, cap)
-                notional = margin * Decimal(lever)
-                buffer = notional * LIVE_MARGIN_FEE_BUFFER_RATE
-                if margin <= 0 or available < margin + buffer:
+                return False
+            pct = _clamped_pct(settings.get("pct"))
+            if pct is None:
+                await _update(db, trade_id, status="skipped", skip_reason="min_size")
+                return False
+            raw_cap = _decimal(settings.get("max_notional_usdt"))
+            cap = (
+                min(raw_cap, LIVE_MAX_NOTIONAL_CEILING)
+                if raw_cap is not None
+                else LIVE_MAX_NOTIONAL_CEILING
+            )
+            margin = min(available * pct, cap)
+            notional = margin * Decimal(lever)
+            buffer = notional * LIVE_MARGIN_FEE_BUFFER_RATE
+            if margin <= 0 or available < margin + buffer:
+                await _update(
+                    db,
+                    trade_id,
+                    status="skipped",
+                    skip_reason="insufficient_margin",
+                )
+                return False
+            size = contract_size_notional(notional, price, ct, lot, minimum)
+            if size is None:
+                await _update(db, trade_id, status="skipped", skip_reason="min_size")
+                return False
+            tp = None
+            if side == "short":
+                if ref_high is None or ref_high <= 0:
+                    await _update(
+                        db, trade_id, status="skipped", skip_reason="missing_sl"
+                    )
+                    return False
+                if price >= ref_high:
                     await _update(
                         db,
                         trade_id,
                         status="skipped",
-                        skip_reason="insufficient_margin",
+                        skip_reason="above_ref_high",
+                        ref_px=price,
                     )
                     return False
-                size = contract_size_notional(notional, price, ct, lot, minimum)
+                sl = e1a_short_stop_price(price, tick, ref_high)
             else:
-                size = (
-                    contract_size(available, pct, price, ct, lot, minimum)
-                    if pct is not None
-                    else None
-                )
-            if size is None:
-                await _update(db, trade_id, status="skipped", skip_reason="min_size")
+                sl = x2_long_stop_price(price, tick)
+            if sl is None or sl <= 0:
+                await _update(db, trade_id, status="skipped", skip_reason="invalid_sl")
                 return False
-            if sl_only:
-                tp = None
-                if side == "short":
-                    if ref_high is None or ref_high <= 0:
-                        await _update(
-                            db, trade_id, status="skipped", skip_reason="missing_sl"
-                        )
-                        return False
-                    if price >= ref_high:
-                        await _update(
-                            db,
-                            trade_id,
-                            status="skipped",
-                            skip_reason="above_ref_high",
-                            ref_px=price,
-                        )
-                        return False
-                    sl = e1a_short_stop_price(price, tick, ref_high)
-                else:
-                    sl = x2_long_stop_price(price, tick)
-                if sl is None or sl <= 0:
-                    await _update(
-                        db, trade_id, status="skipped", skip_reason="invalid_sl"
-                    )
-                    return False
-            else:
-                tp, sl = bracket_prices(price, tick, side)
-                if min(tp, sl) <= 0:
-                    await _update(
-                        db, trade_id, status="skipped", skip_reason="no_instrument"
-                    )
-                    return False
             await _update(
                 db, trade_id, size=size, ct_val=ct, ref_px=price, tp_px=tp, sl_px=sl
             )
@@ -851,19 +630,13 @@ class DemoTrader:
                 return False
             mode = (await client.account_config())["pos_mode"]
             pos_side = _pos_side(mode, side)
-            if env == "live":
-                # Never trust in-memory leverage cache on live; always enforce iso.
-                if not (LIVE_MIN_LEVERAGE <= lever <= LIVE_MAX_LEVERAGE):
-                    await _update(
-                        db, trade_id, status="skipped", skip_reason="invalid_leverage"
-                    )
-                    return False
-                await client.set_leverage(symbol, pos_side, lever=lever)
-            else:
-                leverage_key = (symbol, pos_side)
-                if leverage_key not in self.leverage_by_env["demo"]:
-                    await client.set_leverage(symbol, pos_side)
-                    self.leverage_by_env["demo"].add(leverage_key)
+            # Never trust in-memory leverage cache on live; always enforce iso.
+            if not (LIVE_MIN_LEVERAGE <= lever <= LIVE_MAX_LEVERAGE):
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="invalid_leverage"
+                )
+                return False
+            await client.set_leverage(symbol, pos_side, lever=lever)
             await client.place_order(
                 symbol,
                 "buy" if side == "long" else "sell",
@@ -875,18 +648,14 @@ class DemoTrader:
             )
         except OkxError as exc:
             await _update(db, trade_id, status="failed", error=str(exc))
-            if env == "live":
-                disarmed = await self._record_live_error(db)
-                if disarmed and error_state is not None:
-                    error_state["disarmed"] = True
+            disarmed = await self._record_live_error(db)
+            if disarmed and error_state is not None:
+                error_state["disarmed"] = True
             return False
         except OkxUnavailable:
-            log.warning(
-                "%s_trade_bot awaiting order reconciliation id=%s", env, trade_id
-            )
+            log.warning("live_trade_bot awaiting order reconciliation id=%s", trade_id)
             raise
-        if env == "live":
-            await self._reset_live_errors(db)
+        await self._reset_live_errors(db)
         await _update(db, trade_id, status="open")
         await self._read_order(
             db,
@@ -901,81 +670,64 @@ class DemoTrader:
         )
         return True
 
-    async def tick_jev(self, pool, *, decision_id=None, env="demo"):
-        """Execute auto-selected picks on OKX demo or live (separate locks)."""
-        if env not in ENV_LOCKS:
-            return
-        lock_id = ENV_LOCKS[env]
+    async def tick_jev(self, pool, *, decision_id=None):
+        """Execute auto-selected picks on OKX live under LIVE_LOCK."""
         try:
             async with pool.acquire() as db:
                 if decision_id is not None:
                     await db.fetchval(
-                        "SELECT pg_advisory_lock($1::bigint)", lock_id, timeout=60
+                        "SELECT pg_advisory_lock($1::bigint)", LIVE_LOCK, timeout=60
                     )
                 elif not await db.fetchval(
-                    "SELECT pg_try_advisory_lock($1::bigint)", lock_id
+                    "SELECT pg_try_advisory_lock($1::bigint)", LIVE_LOCK
                 ):
                     return
                 try:
-                    await self._tick_jev_locked(db, decision_id, env=env)
+                    await self._tick_jev_locked(db, decision_id)
                 finally:
-                    await db.fetchval("SELECT pg_advisory_unlock($1::bigint)", lock_id)
+                    await db.fetchval(
+                        "SELECT pg_advisory_unlock($1::bigint)", LIVE_LOCK
+                    )
         except Exception:
-            log.exception("%s_trade_bot_jev failed", env)
+            log.exception("live_trade_bot_jev failed")
 
-    async def _tick_jev_locked(self, db, decision_id, *, env="demo"):
+    async def _tick_jev_locked(self, db, decision_id):
         now = datetime.now(UTC)
-        if env == "demo":
-            await db.execute(
-                f"""UPDATE trade_bot_settings SET stopped_reason = NULL,
-                    stopped_day = NULL, updated_at = now()
-                    WHERE {SLOT} AND stopped_reason = 'daily_stop'
-                    AND stopped_day < $1""",
-                now.date(),
-            )
-        settings = await db.fetchrow(SETTINGS_ENV, env)
-        active = await db.fetch(ACTIVE_AUTO_ENV, env)
+        settings = await db.fetchrow(SETTINGS_ENV, "live")
+        active = await db.fetch(ACTIVE_AUTO_ENV, "live")
         jev_enabled = bool(settings and dict(settings).get("jev_enabled"))
-        saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", env)
+        saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
         if not saved:
             return
         if any(
             trade["account_uid"] and trade["account_uid"] != saved.uid
             for trade in active
         ):
-            log.warning(
-                "%s_trade_bot_jev requires the original account for active", env
-            )
+            log.warning("live_trade_bot_jev requires the original account for active")
             return
 
         unchecked = None
-        if env == "live" and not jev_enabled and not active:
+        if not jev_enabled and not active:
             unchecked = await db.fetch(
                 UNCHECKED_ENV, now - timedelta(days=7), saved.uid, "live"
             )
             if not unchecked:
                 return
 
-        if self.credentials_by_env.get(env) != saved:
-            self.leverage_by_env[env].clear()
-            self.credentials_by_env[env] = saved
-            if env == "demo":
-                self.credentials = saved
-        client = self._client_for(saved, env)
+        if self.credentials != saved:
+            self.credentials = saved
+        client = self._client_for(saved)
         try:
-            await self._backfill_triggers(
-                db, client, now, saved.uid, env=env, trades=unchecked
-            )
+            await self._backfill_triggers(db, client, now, saved.uid, trades=unchecked)
         except Exception:
-            log.exception("%s_trade_bot_jev trigger backfill failed", env)
+            log.exception("live_trade_bot_jev trigger backfill failed")
         if not jev_enabled and not active:
             return
         if jev_enabled:
             await db.execute(
                 "UPDATE trade_bot_settings SET last_run = $1 "
-                "WHERE exchange = 'okx' AND env = $2",
+                "WHERE exchange = 'okx' AND env = 'live'",
                 now,
-                env,
             )
         positions = _open_positions(await client.positions())
         long_syms = [trade["symbol"] for trade in active if trade["side"] == "long"]
@@ -984,7 +736,7 @@ class DemoTrader:
         )
         # Never swap an open position; longs use signal + SL + 48h, shorts SL + 48h.
         await self.reconcile(
-            db, client, active, positions, now, exit_signals=exit_states, env=env
+            db, client, active, positions, now, exit_signals=exit_states
         )
         if jev_enabled:
             await self.open_jev_candidates(
@@ -995,7 +747,6 @@ class DemoTrader:
                 positions,
                 now,
                 account_uid=saved.uid,
-                env=env,
                 saved=saved,
             )
 
@@ -1009,10 +760,9 @@ class DemoTrader:
         now,
         *,
         account_uid=None,
-        env="demo",
         saved=None,
     ):
-        """Open up to max 2 picks (rule_top2 or jev) with SL-only X2/E1a exits."""
+        """Open up to 2 live picks (rule_top2 or jev) with SL-only X2/E1a exits."""
         settings_map = dict(settings)
         order_source = settings_map.get("order_source") or DEFAULT_ORDER_SOURCE
         if order_source not in AUTO_SOURCES:
@@ -1033,36 +783,31 @@ class DemoTrader:
             else:
                 picks = _parse_jev_picks(dec_map.get("rule_top2_picks"))
 
-        if env == "demo":
-            if not picks or dec_map is None:
-                return
-            active = await db.fetch(ACTIVE_AUTO)
-        else:
-            active = await db.fetch(ACTIVE_AUTO_ENV, "live")
-            if not active and not picks:
-                return
-            realized = Decimal(
-                str(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live") or 0)
-            )
-            unrealized = compute_live_auto_unrealized(active, positions)
-            equity = _decimal((await client.balance())["total_eq"])
-            if equity is None or equity <= 0:
-                raise OkxUnavailable("OKX 未返回有效账户权益")
-            daily_pct = Decimal(str(settings_map["daily_loss_pct"]))
-            if realized + unrealized <= -daily_pct * equity:
-                await disarm_live(db, "daily_stop")
-                return
-            if not picks or dec_map is None:
-                return
-            if saved is None:
-                saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
-            if saved is None:
-                await disarm_live(db, "key_invalid")
-                return
-            key_cfg = await client.account_config()
-            if validate_live_key_config(saved, key_cfg) is not None:
-                await disarm_live(db, "key_invalid")
-                return
+        active = await db.fetch(ACTIVE_AUTO_ENV, "live")
+        if not active and not picks:
+            return
+        realized = Decimal(
+            str(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live") or 0)
+        )
+        unrealized = compute_live_auto_unrealized(active, positions)
+        equity = _decimal((await client.balance())["total_eq"])
+        if equity is None or equity <= 0:
+            raise OkxUnavailable("OKX 未返回有效账户权益")
+        daily_pct = Decimal(str(settings_map["daily_loss_pct"]))
+        if realized + unrealized <= -daily_pct * equity:
+            await disarm_live(db, "daily_stop")
+            return
+        if not picks or dec_map is None:
+            return
+        if saved is None:
+            saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
+        if saved is None:
+            await disarm_live(db, "key_invalid")
+            return
+        key_cfg = await client.account_config()
+        if validate_live_key_config(saved, key_cfg) is not None:
+            await disarm_live(db, "key_invalid")
+            return
 
         slot_meta = {
             (item["symbol"], item.get("direction", "long")): item
@@ -1078,21 +823,6 @@ class DemoTrader:
             JEV_MAX_POSITIONS,
             int(settings_map.get("jev_max_positions") or JEV_MAX_POSITIONS),
         )
-        stopped = False
-        if env == "demo":
-            stopped = settings_map.get("stopped_day") == now.date()
-            if not stopped:
-                pnl = await db.fetchval(TODAY_PNL, day_start(now))
-                equity = _decimal((await client.balance())["total_eq"])
-                if equity is None:
-                    raise OkxUnavailable("OKX 未返回账户权益")
-                stopped = pnl <= -settings_map["daily_loss_pct"] * equity
-                if stopped:
-                    await db.execute(
-                        f"""UPDATE trade_bot_settings SET stopped_reason = 'daily_stop',
-                            stopped_day = $1, updated_at = now() WHERE {SLOT}""",
-                        now.date(),
-                    )
 
         dec_id = int(dec_map["id"])
         dec_at = dec_map["decided_at"]
@@ -1105,26 +835,17 @@ class DemoTrader:
                 continue
             duplicate = symbol in seen
             seen.add(symbol)
-            if env == "demo":
-                cooldown_row = await db.fetchval(
-                    JEV_COOLDOWN_CHECK, symbol, side, cooldown_cutoff
-                )
-                on_cooldown = cooldown_row is not None
-                side_disabled = False
-            else:
-                cooldown_row = await db.fetchval(
-                    JEV_COOLDOWN_CHECK_ENV, symbol, side, cooldown_cutoff, "live"
-                )
-                on_cooldown = cooldown_row is not None
-                side_disabled = not bool(
-                    settings_map.get("allow_long")
-                    if side == "long"
-                    else settings_map.get("allow_short")
-                )
+            cooldown_row = await db.fetchval(
+                JEV_COOLDOWN_CHECK_ENV, symbol, side, cooldown_cutoff, "live"
+            )
+            on_cooldown = cooldown_row is not None
+            side_disabled = not bool(
+                settings_map.get("allow_long")
+                if side == "long"
+                else settings_map.get("allow_short")
+            )
             reason = (
-                "daily_stop"
-                if stopped
-                else "side_disabled"
+                "side_disabled"
                 if side_disabled
                 else "full"
                 if count >= max_pos
@@ -1135,7 +856,7 @@ class DemoTrader:
                 else None
             )
             cl_ord_id = jev_client_order_id(
-                dec_id, symbol, side, env=env, source=order_source
+                dec_id, symbol, side, env="live", source=order_source
             )
             raw_ref_high = pick.get("ref_high")
             if raw_ref_high is None:
@@ -1145,7 +866,7 @@ class DemoTrader:
                 """INSERT INTO trade_bot_trades
                    (exchange, env, signal_hour, symbol, condition_id, side,
                     cl_ord_id, status, skip_reason, account_uid, source, decision_id)
-                   VALUES ('okx', $10, $1, $2, NULL, $3, $4, $5, $6, $7, $8, $9)
+                   VALUES ('okx', 'live', $1, $2, NULL, $3, $4, $5, $6, $7, $8, $9)
                    ON CONFLICT DO NOTHING RETURNING id""",
                 dec_at,
                 symbol,
@@ -1156,31 +877,10 @@ class DemoTrader:
                 account_uid,
                 order_source,
                 dec_id,
-                env,
             )
             if trade_id is not None and not reason:
-                if env == "live":
-                    error_state = {"disarmed": False}
-                    opened = await self._submit(
-                        db,
-                        client,
-                        settings_map,
-                        trade_id,
-                        symbol,
-                        side,
-                        cl_ord_id,
-                        now,
-                        sl_only=True,
-                        ref_high=ref_high,
-                        env="live",
-                        error_state=error_state,
-                    )
-                    if opened:
-                        count += 1
-                        taken.add(symbol)
-                    if error_state["disarmed"]:
-                        break
-                elif await self._submit(
+                error_state = {"disarmed": False}
+                opened = await self._submit(
                     db,
                     client,
                     settings_map,
@@ -1189,11 +889,14 @@ class DemoTrader:
                     side,
                     cl_ord_id,
                     now,
-                    sl_only=True,
                     ref_high=ref_high,
-                ):
+                    error_state=error_state,
+                )
+                if opened:
                     count += 1
                     taken.add(symbol)
+                if error_state["disarmed"]:
+                    break
 
 
 def exit_reason(trade, history_type, price):
