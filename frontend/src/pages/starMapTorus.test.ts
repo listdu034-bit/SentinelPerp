@@ -23,6 +23,7 @@ import {
   projectTorusPoint,
   resolveConduitStartPoint,
   resolveNearSidePoloidalAngle,
+  resolveTorusVerticalCenter,
   selectHighlightStrandIndices,
   shortRuleTag,
   shouldRenderOrderConduits,
@@ -41,6 +42,9 @@ import {
   TORUS_SPIKE_MIN_PX,
   TORUS_STRAND_COUNT,
   TORUS_STRAND_FALLBACK_COUNT,
+  TORUS_TOP_MARGIN_MIN_PX,
+  TORUS_VERTICAL_CENTER_RATIO,
+  TORUS_VERTICAL_CENTER_SAFE_RATIO,
   TORUS_VIEW_Y_RAD,
   torusPoint3D,
 } from './starMapTorus';
@@ -226,12 +230,37 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(sil.width / sil.height).toBeGreaterThan(0.84);
     expect(sil.width / sil.height).toBeLessThan(0.96);
     expect(sil.holeCenterX).toBeGreaterThan(sil.centerX + 0.2);
-    // Clearly visible vertical almond slit (~26-34 px wide x ~90-110 px tall at 1440, proportional on 390).
+    // Clearly visible vertical almond slit (scales proportionally with shrunk ~50% height disc: ~22-28 px wide at 1440).
     expect(sil.holeWidth).toBeGreaterThan(sil.width * 0.06);
     expect(sil.holeWidth).toBeLessThan(sil.width * 0.11);
     expect(sil.holeHeight).toBeGreaterThan(sil.holeWidth * 1.8);
     expect(sil.holeHeight).toBeGreaterThan(sil.height * 0.13);
     expect(sil.holeHeight).toBeLessThan(sil.height * 0.22);
+  });
+
+  it('places the torus vertical centre at 44% of stage height and falls back to 46%+ when top tentacles need 12px margin', () => {
+    expect(TORUS_VERTICAL_CENTER_RATIO).toBeCloseTo(0.44, 5);
+    expect(TORUS_VERTICAL_CENTER_SAFE_RATIO).toBeCloseTo(0.46, 5);
+    expect(TORUS_TOP_MARGIN_MIN_PX).toBe(12);
+
+    // Desktop 1440 (840px tall stage, ~50% disc + 60px top tentacle => 276px top reach): stays at 44% with ample margin.
+    const deskCy = resolveTorusVerticalCenter(840, 276);
+    expect(deskCy).toBeCloseTo(840 * 0.44, 5);
+    expect(deskCy - 276).toBeGreaterThanOrEqual(12);
+
+    // Mobile 390 (436px tall stage): 175px reach fits cleanly at 44% (191.8 - 175 = 16.8 >= 12).
+    expect(resolveTorusVerticalCenter(436, 175)).toBeCloseTo(436 * 0.44, 5);
+
+    // When 44% would dip below 12px margin (185px reach -> 191.8 - 185 = 6.8 < 12), uses 46% (200.6 - 185 = 15.6 >= 12).
+    const safeCy = resolveTorusVerticalCenter(436, 185);
+    expect(safeCy).toBeCloseTo(436 * 0.46, 5);
+    expect(safeCy - 185).toBeGreaterThanOrEqual(12);
+
+    // Extreme top tentacle nudges just enough (capped at 50%) to avoid clipping.
+    const nudgedCy = resolveTorusVerticalCenter(436, 195);
+    expect(nudgedCy).toBeCloseTo(207, 5);
+    expect(nudgedCy).toBeLessThanOrEqual(436 * 0.5);
+    expect(nudgedCy - 195).toBeGreaterThanOrEqual(12);
   });
 
   it('maps activity vol_x to longer clamped tentacle lengths (18-60 px, candidates/held >= 36 px) and outward tips', () => {

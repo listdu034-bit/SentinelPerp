@@ -1029,7 +1029,9 @@ try {
           return {
             renderer: el.getAttribute('data-renderer'),
             holeX: Number(el.dataset.holeX ?? r.width * 0.5),
-            holeY: Number(el.dataset.holeY ?? r.height * 0.5),
+            holeY: Number(el.dataset.holeY ?? r.height * 0.44),
+            torusCy: Number(el.dataset.torusCy ?? r.height * 0.44),
+            topTipY: Number(el.dataset.topTipY ?? 12),
             cssW: r.width || 1,
             cssH: r.height || 1,
           };
@@ -1052,8 +1054,8 @@ try {
           const hy = meta.holeY * scaleY;
           const halfBoxX = 6 * scaleX;
           const halfBoxY = 6 * scaleY;
-          const ringIn2 = (24 * scaleX) ** 2;
-          const ringOut2 = (60 * scaleX) ** 2;
+          const ringIn2 = (20 * scaleX) ** 2;
+          const ringOut2 = (52 * scaleX) ** 2;
           const cx = w * 0.5;
           const cy = h * 0.5;
           const minDim = Math.min(w, h);
@@ -1176,8 +1178,8 @@ try {
             const hy = (h - 1) - meta.holeY * scaleY;
             const halfBoxX = 6 * scaleX;
             const halfBoxY = 6 * scaleY;
-            const ringIn2 = (24 * scaleX) ** 2;
-            const ringOut2 = (60 * scaleX) ** 2;
+            const ringIn2 = (20 * scaleX) ** 2;
+            const ringOut2 = (52 * scaleX) ** 2;
             let total = 0;
             let centre = 0;
             let darkBlob = 0;
@@ -1276,8 +1278,14 @@ try {
         if (ringLumMean <= 1 || holeLumMean < ringLumMean * 0.15) {
           throw new Error(`Desk horn torus hole centre appears as a solid dark lens at ${width}px (holeMean=${holeLumMean.toFixed(1)}, ringMean=${ringLumMean.toFixed(1)}, ratio=${(ringLumMean > 0 ? (holeLumMean / ringLumMean) * 100 : 0).toFixed(1)}% < 15%)`);
         }
-        if (width === 1440 && (measuredHoleWidthPx < 20 || measuredHoleWidthPx > 40)) {
-          throw new Error(`Desk horn torus hole width out of range at 1440px (measuredHoleWidthPx=${measuredHoleWidthPx}, expected 20..40px, renderer=${starmapRenderer})`);
+        if (width === 1440 && (measuredHoleWidthPx < 16 || measuredHoleWidthPx > 34)) {
+          throw new Error(`Desk horn torus hole width out of range at 1440px (measuredHoleWidthPx=${measuredHoleWidthPx}, expected 16..34px, renderer=${starmapRenderer})`);
+        }
+        if (stageMeta.torusCy > stageMeta.cssH * 0.48 + 1) {
+          throw new Error(`Desk horn torus should sit slightly above vertical centre at ${width}px (torusCy=${stageMeta.torusCy}, cssH=${stageMeta.cssH})`);
+        }
+        if (stageMeta.topTipY < 11) {
+          throw new Error(`Desk horn torus top tentacle clips near panel top at ${width}px (topTipY=${stageMeta.topTipY} < 12)`);
         }
         const srBox = await starSrList.evaluate(el => {
           const r = el.getBoundingClientRect();

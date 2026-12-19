@@ -22,6 +22,9 @@ export const TORUS_HIGHLIGHT_COLOR = '#FF4F9A';
 export const TORUS_SPIKE_MIN_PX = 18;
 export const TORUS_SPIKE_MAX_PX = 60;
 export const TORUS_CANDIDATE_SPIKE_MIN_PX = 36;
+export const TORUS_VERTICAL_CENTER_RATIO = 0.44;
+export const TORUS_VERTICAL_CENTER_SAFE_RATIO = 0.46;
+export const TORUS_TOP_MARGIN_MIN_PX = 12;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
@@ -315,6 +318,26 @@ export function computeSpikeLengthPx(
         ? 5
         : 0;
   return Math.max(minFloor, Math.min(TORUS_SPIKE_MAX_PX, base + boost));
+}
+
+/**
+ * Place the torus visual vertical centre at ~44% of stage height (slightly above
+ * centre). If the topmost tentacle + tip dot would come within `minTopMarginPx`
+ * (12 px) of the top edge, step down to 46% (or just enough up to 50% to preserve
+ * the 12 px top margin without clipping).
+ */
+export function resolveTorusVerticalCenter(
+  stageHeight: number,
+  topExtentAboveCenterPx: number,
+  minTopMarginPx = TORUS_TOP_MARGIN_MIN_PX,
+): number {
+  const preferred = stageHeight * TORUS_VERTICAL_CENTER_RATIO;
+  if (preferred - topExtentAboveCenterPx >= minTopMarginPx) {
+    return preferred;
+  }
+  const safe = stageHeight * TORUS_VERTICAL_CENTER_SAFE_RATIO;
+  const needed = topExtentAboveCenterPx + minTopMarginPx;
+  return Math.min(stageHeight * 0.5, Math.max(safe, needed));
 }
 
 /** Precompute combined 3x3 rotation matrix (tiltX -> viewY -> viewZ). */

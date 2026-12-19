@@ -26,6 +26,7 @@ import {
   precomputeHornStrands,
   projectTorusPoint,
   resolveNearSidePoloidalAngle,
+  resolveTorusVerticalCenter,
   selectHighlightStrandIndices,
   TORUS_CAM_DIST_RATIO,
   TORUS_EXIT_MS,
@@ -39,6 +40,7 @@ import {
   TORUS_STRAND_COUNT,
   TORUS_STRAND_FALLBACK_COUNT,
   TORUS_TILT_X_RAD,
+  TORUS_VERTICAL_CENTER_RATIO,
   TORUS_VIEW_Y_RAD,
   TORUS_VIEW_Z_RAD,
   TORUS_WOBBLE_MS,
@@ -343,20 +345,75 @@ export default function StarMapTorus({
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Smaller centred disc (~62% height at 1440, ~78% width at 390) leaving ample margin for 18-60px curved tentacles.
+      // Compact disc (~50% height at 1440, ~68% width at 390), shifted slightly up (~44% height, 46%+ if top tentacles need 12px margin).
       const isNarrow = width < 520;
       const discW = isNarrow
-        ? width * 0.78
-        : Math.min(width * 0.76, Math.max(160, width - 124));
+        ? width * 0.68
+        : Math.min(width * 0.66, Math.max(160, width - 136));
       const discH = isNarrow
-        ? Math.min(height * 0.74, Math.max(160, height - 80))
-        : Math.min(height * 0.62, Math.max(160, height - 116));
+        ? Math.min(height * 0.64, Math.max(160, height - 120))
+        : Math.min(height * 0.50, Math.max(160, height - 136));
       const majorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
       const minorR = majorR * TORUS_MINOR_RATIO;
       const visCx = width * 0.5;
-      const visCy = height * 0.5;
+      const baseVisCy = height * TORUS_VERTICAL_CENTER_RATIO;
       const originX = visCx - SILHOUETTE.centerX * majorR;
-      const originY = visCy - SILHOUETTE.centerY * majorR;
+      const baseOriginY = baseVisCy - SILHOUETTE.centerY * majorR;
+
+      // Project all contracts first so we can guarantee >= 12 px top margin for topmost tentacles & tip dots.
+      // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
+      const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
+        const isProminent =
+          node.category === 'held'
+          || node.category === 'pool_long'
+          || node.category === 'pool_short';
+        const resolvedV = isProminent
+          ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
+          : node.v;
+        const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category);
+        return {
+          node,
+          proj: projectTorusPoint(
+            node.u,
+            resolvedV,
+            majorR,
+            minorR,
+            yaw,
+            originX,
+            baseOriginY,
+            activeTiltX,
+            activeViewY,
+            activeViewZ,
+            spikeLen,
+          ),
+        };
+      });
+      projectedList.sort((a, b) => a.proj.z - b.proj.z);
+
+      let maxTopExtent = SILHOUETTE.height * majorR * 0.5;
+      for (const { node, proj } of projectedList) {
+        const cue = computeDepthCue(proj.depthNorm);
+        const dotPad =
+          node.category === 'held'
+            ? Math.max(4.0, 5.0 * cue.dotScale) + 4
+            : node.category === 'pool_long' || node.category === 'pool_short'
+              ? Math.max(4.0, 4.5 * cue.dotScale) + 3.5
+              : 2.0 * cue.dotScale + 2;
+        const topEdge = Math.min(proj.y, proj.tipY ?? proj.y) - dotPad;
+        const extentAbove = baseVisCy - topEdge;
+        if (extentAbove > maxTopExtent) maxTopExtent = extentAbove;
+      }
+      const visCy = resolveTorusVerticalCenter(height, maxTopExtent);
+      const dyShift = visCy - baseVisCy;
+      const originY = baseOriginY + dyShift;
+      if (dyShift !== 0) {
+        for (const item of projectedList) {
+          item.proj.y += dyShift;
+          if (item.proj.tipY != null) item.proj.tipY += dyShift;
+        }
+      }
+      const minTopTipY = visCy - maxTopExtent;
+      projectedRef.current = projectedList;
 
       // Active highlight coin: hovered node, hovered order card, or selected coin -> pink ~30-strand bundle.
       const effectiveHover = hoveredSymbol ?? hoveredOrderSymbol ?? null;
@@ -391,13 +448,15 @@ export default function StarMapTorus({
         }
       }
 
-      // Compute open central slit coordinates and expose on stage dataset for CI sampling.
+      // Compute open central slit & vertical centre coordinates and expose on stage dataset for CI sampling.
       const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
       const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
       const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
       if (stageRef.current) {
         stageRef.current.dataset.holeX = String(Math.round(holeCx));
         stageRef.current.dataset.holeY = String(Math.round(holeCy));
+        stageRef.current.dataset.torusCy = String(Math.round(visCy));
+        stageRef.current.dataset.topTipY = String(Math.round(minTopTipY));
       }
 
       // 2) Canvas-2D fallback: 900 horn poloidal strands with normal blending + pink highlight bundle
@@ -488,38 +547,7 @@ export default function StarMapTorus({
         strokeFallbackBuckets(ctx, buckets, [0, 1, 2, 3, 4, 5]);
       }
 
-      // 3) Project all 289 contracts with outward curved tentacle tips & sort back-to-front.
-      // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
-      const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
-        const isProminent =
-          node.category === 'held'
-          || node.category === 'pool_long'
-          || node.category === 'pool_short';
-        const resolvedV = isProminent
-          ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
-          : node.v;
-        const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category);
-        return {
-          node,
-          proj: projectTorusPoint(
-            node.u,
-            resolvedV,
-            majorR,
-            minorR,
-            yaw,
-            originX,
-            originY,
-            activeTiltX,
-            activeViewY,
-            activeViewZ,
-            spikeLen,
-          ),
-        };
-      });
-      projectedList.sort((a, b) => a.proj.z - b.proj.z);
-      projectedRef.current = projectedList;
-
-      // Emit live viewport anchor coordinates for cross-panel DeskOrderPulses (zero React re-renders)
+      // 3) Emit live viewport anchor coordinates for cross-panel DeskOrderPulses (zero React re-renders)
       if (anchorRef && stageRef.current) {
         const sRect = stageRef.current.getBoundingClientRect();
         const nodeClients = new Map<string, { x: number; y: number; isFront: boolean }>();
