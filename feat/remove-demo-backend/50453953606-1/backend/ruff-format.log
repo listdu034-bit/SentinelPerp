@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+   --> backend/trading/executor.py:435:25
+    |
+434 |
+    -     async def reconcile(
+    -         self, db, client, active, positions, now, *, exit_signals=None
+    -     ):
+435 +     async def reconcile(self, db, client, active, positions, now, *, exit_signals=None):
+436 |         for trade in active:
+    |
+
+1 file would be reformatted, 372 files already formatted
