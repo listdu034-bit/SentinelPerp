@@ -8,6 +8,7 @@ import {
   classifyTorusCategory,
   computeCameraMatrix,
   computeConduitPulseSchedule,
+  computeDepthCue,
   computeSpikeLengthPx,
   computeTorusSilhouette,
   CONDUIT_MIN_VIEWPORT_PX,
@@ -20,12 +21,15 @@ import {
   hitTestTorusNodes,
   precomputeHornStrands,
   projectTorusPoint,
+  resolveConduitStartPoint,
   resolveNearSidePoloidalAngle,
   selectHighlightStrandIndices,
   shortRuleTag,
   shouldRenderOrderConduits,
   symbolPoloidalAngle,
   symbolToroidalAngle,
+  TORUS_CAM_DIST_RATIO,
+  TORUS_CANDIDATE_SPIKE_MIN_PX,
   TORUS_COLORS,
   TORUS_EXIT_MS,
   TORUS_HELIX_MAX_RAD,
@@ -126,14 +130,32 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(proj0.depthNorm).toBeLessThanOrEqual(1);
     expect(Math.hypot(proj1.x - proj0.x, proj1.y - proj0.y)).toBeGreaterThan(5);
 
-    // Front-most point scales larger than farthest back point.
+    // Real perspective (~3.2x camera distance): near half is visibly larger than far half.
+    expect(TORUS_CAM_DIST_RATIO).toBeCloseTo(3.2, 2);
     const samples = Array.from({ length: 32 }, (_, i) =>
       projectTorusPoint((i / 32) * Math.PI * 2, 0, majorR, minorR, 0.5, 260, 220),
     );
     const front = samples.reduce((a, b) => (b.z > a.z ? b : a));
     const back = samples.reduce((a, b) => (b.z < a.z ? b : a));
-    expect(front.scale).toBeGreaterThan(back.scale);
+    expect(front.scale).toBeGreaterThan(back.scale * 1.6);
     expect(front.depthNorm).toBeGreaterThan(back.depthNorm);
+  });
+
+  it('computes smooth perspective depth cue ramp (alpha 0.05-0.40, width 0.6-1.2 px, dot scale 0.6-1.4x)', () => {
+    const farCue = computeDepthCue(0);
+    const midCue = computeDepthCue(0.5);
+    const nearCue = computeDepthCue(1);
+    expect(farCue.strandAlpha).toBeCloseTo(0.05, 5);
+    expect(nearCue.strandAlpha).toBeCloseTo(0.4, 5);
+    expect(midCue.strandAlpha).toBeGreaterThan(farCue.strandAlpha);
+    expect(midCue.strandAlpha).toBeLessThan(nearCue.strandAlpha);
+
+    expect(farCue.strandWidth).toBeCloseTo(0.6, 5);
+    expect(nearCue.strandWidth).toBeCloseTo(1.2, 5);
+    expect(farCue.dotScale).toBeCloseTo(0.6, 5);
+    expect(nearCue.dotScale).toBeCloseTo(1.4, 5);
+    expect(farCue.spikeAlpha).toBeCloseTo(0.25, 5);
+    expect(nearCue.spikeAlpha).toBeCloseTo(1.0, 5);
   });
 
   it('generates 2,500 helical poloidal strands (25-60 deg advance, ~70/30 sign mix) converging into the slit hole', () => {
@@ -203,11 +225,15 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(sil.holeHeight).toBeLessThan(sil.height * 0.16);
   });
 
-  it('maps activity vol_x to clamped spike lengths (10-30 px) and projects outward normal tips', () => {
-    expect(TORUS_SPIKE_MIN_PX).toBe(10);
-    expect(TORUS_SPIKE_MAX_PX).toBe(30);
+  it('maps activity vol_x to longer clamped tentacle lengths (18-60 px, candidates/held >= 36 px) and outward tips', () => {
+    expect(TORUS_SPIKE_MIN_PX).toBe(18);
+    expect(TORUS_SPIKE_MAX_PX).toBe(60);
+    expect(TORUS_CANDIDATE_SPIKE_MIN_PX).toBe(36);
     expect(computeSpikeLengthPx(null, 'other')).toBe(TORUS_SPIKE_MIN_PX);
     expect(computeSpikeLengthPx(0, 'other')).toBe(TORUS_SPIKE_MIN_PX);
+    expect(computeSpikeLengthPx(0, 'pool_long')).toBeGreaterThanOrEqual(TORUS_CANDIDATE_SPIKE_MIN_PX);
+    expect(computeSpikeLengthPx(null, 'pool_short')).toBeGreaterThanOrEqual(TORUS_CANDIDATE_SPIKE_MIN_PX);
+    expect(computeSpikeLengthPx(null, 'held')).toBeGreaterThanOrEqual(TORUS_CANDIDATE_SPIKE_MIN_PX);
     const sLow = computeSpikeLengthPx(1.5, 'other');
     const sMid = computeSpikeLengthPx(8.0, 'other');
     const sHigh = computeSpikeLengthPx(25.0, 'other');
@@ -217,8 +243,8 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(computeSpikeLengthPx(500, 'held')).toBe(TORUS_SPIKE_MAX_PX);
 
     // Outward normal tip extends away from the surface base point.
-    const proj = projectTorusPoint(0.2, 0, 120, 120 * TORUS_MINOR_RATIO, 0, 300, 300, undefined, undefined, undefined, 22);
-    expect(Math.hypot((proj.tipX ?? proj.x) - proj.x, (proj.tipY ?? proj.y) - proj.y)).toBeGreaterThan(10);
+    const proj = projectTorusPoint(0.2, 0, 120, 120 * TORUS_MINOR_RATIO, 0, 300, 300, undefined, undefined, undefined, 42);
+    expect(Math.hypot((proj.tipX ?? proj.x) - proj.x, (proj.tipY ?? proj.y) - proj.y)).toBeGreaterThan(20);
   });
 
   it('keeps every candidate and held coin visible on the near side at the same toroidal angle u', () => {
@@ -426,5 +452,44 @@ describe('starMapTorus category mapping, legend, links, and diffing', () => {
     // Stacked layout on wide screen -> hidden.
     expect(shouldRenderOrderConduits(1440, 960, 400, 340)).toBe(false);
     expect(shouldRenderOrderConduits(1440, 960, 974, 0)).toBe(false);
+  });
+
+  it('starts order conduits directly at the held coin tentacle tip dot (even when far side)', () => {
+    const telemetryStage = { left: 320, top: 120 };
+    const liveStageScrolled = { left: 320, top: 80 }; // scrolled up 40px
+    const gridRect = { left: 20, top: 40 };
+    const fallbackCentre = { x: 600, y: 400 };
+
+    // Near-side tip -> starts at exact projected tip adjusted for live scroll.
+    const nearTip = resolveConduitStartPoint(
+      { x: 510, y: 270, isFront: true },
+      fallbackCentre,
+      telemetryStage,
+      liveStageScrolled,
+      gridRect,
+    );
+    expect(nearTip).toEqual({ x: 490, y: 190, isFront: true, fromTip: true });
+
+    // Far-side tip -> still starts at tip, flagged isFront=false for dimmer rendering.
+    const farTip = resolveConduitStartPoint(
+      { x: 480, y: 310, isFront: false },
+      fallbackCentre,
+      telemetryStage,
+      liveStageScrolled,
+      gridRect,
+    );
+    expect(farTip).toEqual({ x: 460, y: 230, isFront: false, fromTip: true });
+
+    // Missing tip telemetry -> falls back cleanly.
+    const fallback = resolveConduitStartPoint(
+      undefined,
+      fallbackCentre,
+      telemetryStage,
+      liveStageScrolled,
+      gridRect,
+    );
+    expect(fallback.fromTip).toBe(false);
+    expect(fallback.x).toBe(580);
+    expect(fallback.y).toBe(320);
   });
 });

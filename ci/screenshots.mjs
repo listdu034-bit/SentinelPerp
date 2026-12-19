@@ -1030,25 +1030,37 @@ try {
         }
         const overlaySample = await starmapRegion.locator('canvas.dn-torus-canvas').evaluate(canvas => {
           const ctx = canvas.getContext('2d');
-          if (!ctx || canvas.width === 0 || canvas.height === 0) return { total: 0, centre: 0, rimSpikes: 0 };
+          if (!ctx || canvas.width === 0 || canvas.height === 0) return { total: 0, centre: 0, rimSpikes: 0, darkBlob: 0 };
           const w = canvas.width;
           const h = canvas.height;
           const data = ctx.getImageData(0, 0, w, h).data;
           const cx = w * 0.5;
           const cy = h * 0.5;
-          const discR = Math.min(w, h) * 0.42;
-          const rMin2 = (discR * 0.68) ** 2;
-          const rMax2 = (discR * 1.22) ** 2;
+          const minDim = Math.min(w, h);
+          const rMin2 = (minDim * 0.22) ** 2;
+          const rMax2 = (minDim * 0.5) ** 2;
           let total = 0;
           let centre = 0;
           let rimSpikes = 0;
+          let darkBlob = 0;
           for (let y = 0; y < h; y += 3) {
             for (let x = 0; x < w; x += 3) {
-              const a = data[(y * w + x) * 4 + 3];
+              const off = (y * w + x) * 4;
+              const r = data[off];
+              const g = data[off + 1];
+              const b = data[off + 2];
+              const a = data[off + 3];
               if (a <= 10) continue;
               total++;
               if (x >= w * 0.25 && x <= w * 0.75 && y >= h * 0.25 && y <= h * 0.75) {
                 centre++;
+              }
+              if (
+                x >= w * 0.35 && x <= w * 0.65
+                && y >= h * 0.35 && y <= h * 0.65
+                && a > 140 && r < 25 && g < 30 && b < 40
+              ) {
+                darkBlob++;
               }
               const d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
               if (d2 >= rMin2 && d2 <= rMax2) {
@@ -1056,39 +1068,57 @@ try {
               }
             }
           }
-          return { total, centre, rimSpikes };
+          return { total, centre, rimSpikes, darkBlob };
         });
         if (overlaySample.total < 20) {
           throw new Error(`Desk torus 2D overlay appears blank at ${width}px (sampled lit=${overlaySample.total})`);
         }
         if (overlaySample.rimSpikes < 15) {
-          throw new Error(`Desk horn torus rim spikes missing at ${width}px (sampled rimSpikes=${overlaySample.rimSpikes})`);
+          throw new Error(`Desk horn torus rim tentacles missing at ${width}px (sampled rimSpikes=${overlaySample.rimSpikes})`);
+        }
+        if (overlaySample.darkBlob > 0) {
+          throw new Error(`Desk horn torus must not draw a solid dark centre blob at ${width}px (darkBlob=${overlaySample.darkBlob})`);
         }
         let centreStrandLit = overlaySample.centre;
         if (starmapRenderer === 'webgl') {
           const glSample = await starmapRegion.locator('canvas.dn-torus-gl').evaluate(canvas => {
             const gl = canvas.getContext('webgl');
-            if (!gl || canvas.width === 0 || canvas.height === 0) return { total: 0, centre: 0 };
+            if (!gl || canvas.width === 0 || canvas.height === 0) return { total: 0, centre: 0, darkBlob: 0 };
             const w = canvas.width;
             const h = canvas.height;
             const buf = new Uint8Array(w * h * 4);
             gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
             let total = 0;
             let centre = 0;
+            let darkBlob = 0;
             for (let y = 0; y < h; y += 3) {
               for (let x = 0; x < w; x += 3) {
-                const a = buf[(y * w + x) * 4 + 3];
+                const off = (y * w + x) * 4;
+                const r = buf[off];
+                const g = buf[off + 1];
+                const b = buf[off + 2];
+                const a = buf[off + 3];
                 if (a <= 10) continue;
                 total++;
                 if (x >= w * 0.25 && x <= w * 0.75 && y >= h * 0.25 && y <= h * 0.75) {
                   centre++;
                 }
+                if (
+                  x >= w * 0.35 && x <= w * 0.65
+                  && y >= h * 0.35 && y <= h * 0.65
+                  && a > 140 && r < 25 && g < 30 && b < 40
+                ) {
+                  darkBlob++;
+                }
               }
             }
-            return { total, centre };
+            return { total, centre, darkBlob };
           });
           if (glSample.total < 20) {
             throw new Error(`Desk torus WebGL canvas appears blank at ${width}px (sampled lit=${glSample.total})`);
+          }
+          if (glSample.darkBlob > 0) {
+            throw new Error(`Desk horn torus WebGL canvas must not draw a solid dark centre blob at ${width}px (darkBlob=${glSample.darkBlob})`);
           }
           centreStrandLit = glSample.centre;
         }
