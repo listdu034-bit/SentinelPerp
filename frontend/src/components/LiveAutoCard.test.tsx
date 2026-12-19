@@ -19,7 +19,7 @@ function makeStatus(overrides: Partial<LiveAutoStatusResponse> = {}): LiveAutoSt
     auto_leverage: 1,
     pct: 0.05,
     max_notional_usdt: 100,
-    max_positions: 2,
+    max_positions: 5,
     daily_loss_pct: 0.03,
     consecutive_errors: 0,
     disarm_reason: null,
@@ -51,15 +51,15 @@ afterEach(() => {
   mock.restore();
 });
 
-function renderCard(availUsdt?: number | null) {
+function renderCard(props: { totalEq?: number | null; availUsdt?: number | null } = {}) {
   return render(
     <QueryClientProvider client={client}>
-      <LiveAutoCard availUsdt={availUsdt} />
+      <LiveAutoCard {...props} />
     </QueryClientProvider>,
   );
 }
 
-it('renders off state, amber banner, fixed rules, and requires exact confirm text to arm', async () => {
+it('renders off state, amber banner, equal-split 5-slot rules, and arms without sending pct', async () => {
   let state = makeStatus();
   const putBodies: Array<Record<string, unknown>> = [];
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, state]);
@@ -72,7 +72,6 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
       allow_short: body.allow_short,
       order_source: body.order_source,
       auto_leverage: body.auto_leverage,
-      pct: body.pct ?? 0.05,
     });
     return [200, state];
   });
@@ -84,9 +83,11 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
   ).toBeTruthy();
   expect(
     await within(card).findByText(
-      '每单保证金 min(可用 5%, 100 USDT) · 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 2 仓 · 日亏 3% 自动停（含浮亏） · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
+      '每仓保证金 = 总权益 ÷ 5（最多 100 USDT）· 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 5 仓 · 日亏 3% 自动停（含浮亏）· 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
     ),
   ).toBeTruthy();
+  expect(within(card).queryByLabelText('每单比例')).toBeNull();
+  expect(within(card).queryByText(/按当前权益/)).toBeNull();
   expect(
     within(card).queryByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平'),
   ).toBeNull();
@@ -113,6 +114,7 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
 
   fireEvent.click(armBtn);
   const dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
+  expect(within(dialog).getByText(/每仓 = 总权益 ÷ 5/)).toBeTruthy();
   const confirmBtn = within(dialog).getByRole('button', { name: '确认开启' }) as HTMLButtonElement;
   expect(confirmBtn.disabled).toBe(true);
 
@@ -132,9 +134,9 @@ it('renders off state, amber banner, fixed rules, and requires exact confirm tex
       allow_short: false,
       order_source: 'jev',
       auto_leverage: 1,
-      pct: 0.05,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
+    expect('pct' in putBodies[0]).toBe(false);
   });
   expect(await within(card).findByText('运行中')).toBeTruthy();
 });
@@ -195,6 +197,7 @@ it('renders disarm reason pill, active/closed trades, and stop button works', as
   renderCard();
   const card = screen.getByRole('region', { name: '实盘自动下单' });
   expect(await within(card).findByText('已自动停止（原因: 日内止损）')).toBeTruthy();
+  expect(within(card).getByText('当前自动持仓 1/5')).toBeTruthy();
   expect(within(card).getAllByText('SOL').length).toBeGreaterThan(0);
   expect(within(card).getAllByText('BTC').length).toBeGreaterThan(0);
   expect(within(card).getAllByText('止损').length).toBeGreaterThan(0);
@@ -218,7 +221,6 @@ it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while
       allow_short: body.allow_short,
       order_source: body.order_source,
       auto_leverage: body.auto_leverage,
-      pct: body.pct ?? 0.05,
     });
     return [200, state];
   });
@@ -238,7 +240,7 @@ it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while
   fireEvent.click(r2);
   expect(r2.getAttribute('aria-checked')).toBe('true');
   expect(
-    within(card).getByText(/每单保证金 min\(可用 5%, 100 USDT\) · 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/),
+    within(card).getByText(/每仓保证金 = 总权益 ÷ 5（最多 100 USDT）· 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/),
   ).toBeTruthy();
   expect(
     within(card).getByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平'),
@@ -255,6 +257,7 @@ it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while
   await waitFor(() => {
     expect(putBodies).toHaveLength(1);
     expect(putBodies[0]).toMatchObject({ enabled: true, auto_leverage: 2 });
+    expect('pct' in putBodies[0]).toBe(false);
   });
   expect(await within(card).findByText('运行中')).toBeTruthy();
 
@@ -274,86 +277,38 @@ it('supports 1x/2x/3x leverage selection, amber note when >1x, and confirm while
       allow_short: false,
       order_source: 'jev',
       auto_leverage: 3,
-      pct: 0.05,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
   });
 });
 
-it('supports adjustable 每单比例 (1-25%, step 0.5), live avail example, and confirm while armed', async () => {
-  let state = makeStatus({ armed: false, allow_long: true, auto_leverage: 1, pct: 0.05 });
-  const putBodies: Array<Record<string, unknown>> = [];
-  mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, state]);
-  mock.onPut(LIVE_AUTO_ENDPOINT).reply(config => {
-    const body = JSON.parse(config.data);
-    putBodies.push(body);
-    state = makeStatus({
-      armed: body.enabled,
-      allow_long: body.allow_long,
-      allow_short: body.allow_short,
-      order_source: body.order_source,
-      auto_leverage: body.auto_leverage,
-      pct: body.pct,
-    });
-    return [200, state];
-  });
+it('shows equal-split equity example using totalEq (falling back to availUsdt) and respects API max_positions', async () => {
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeStatus({ max_positions: 5, max_notional_usdt: 100 }));
 
-  // Without availUsdt, the live example line is omitted
-  renderCard();
-  const cardNoAvail = screen.getByRole('region', { name: '实盘自动下单' });
-  await within(cardNoAvail).findByLabelText('每单比例');
-  expect(within(cardNoAvail).queryByText(/按当前可用/)).toBeNull();
+  // totalEq=300 -> 300 / 5 = 60 USDT (below 100 cap)
+  renderCard({ totalEq: 300, availUsdt: 150 });
+  const cardEq = screen.getByRole('region', { name: '实盘自动下单' });
+  expect(
+    await within(cardEq).findByText('按当前权益 300 USDT：每仓保证金约 60 USDT'),
+  ).toBeTruthy();
   cleanup();
 
-  // With availUsdt=1000, live example reflects min(avail * pct, 100)
-  renderCard(1000);
-  const card = screen.getByRole('region', { name: '实盘自动下单' });
-  const pctInput = (await within(card).findByLabelText('每单比例')) as HTMLInputElement;
-  expect(pctInput.value).toBe('5');
-  expect(within(card).getByText('按当前可用 1,000 USDT：每单保证金约 50 USDT')).toBeTruthy();
-
-  // Step +0.5% while disarmed -> 5.5%, example 55 USDT
-  fireEvent.click(within(card).getByRole('button', { name: '增加每单比例' }));
-  expect(pctInput.value).toBe('5.5');
+  // totalEq=1200 -> min(1200 / 5, 100) = 100 USDT (capped)
+  renderCard({ totalEq: 1200, availUsdt: 800 });
+  const cardCap = screen.getByRole('region', { name: '实盘自动下单' });
   expect(
-    within(card).getByText(/每单保证金 min\(可用 5\.5%, 100 USDT\) · 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆/),
+    await within(cardCap).findByText('按当前权益 1,200 USDT：每仓保证金约 100 USDT'),
   ).toBeTruthy();
-  expect(within(card).getByText('按当前可用 1,000 USDT：每单保证金约 55 USDT')).toBeTruthy();
+  cleanup();
 
-  // Direct input 15% -> capped at 100 USDT example
-  fireEvent.change(pctInput, { target: { value: '15' } });
-  expect(within(card).getByText('按当前可用 1,000 USDT：每单保证金约 100 USDT')).toBeTruthy();
-
-  // Arm with 15%
-  fireEvent.click(within(card).getByRole('button', { name: '开启实盘自动交易' }));
-  let dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
-  expect(within(dialog).getByText(/每单 15%/)).toBeTruthy();
-  fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
-    target: { value: LIVE_ARM_CONFIRM_PHRASE },
-  });
-  fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
-  await waitFor(() => {
-    expect(putBodies).toHaveLength(1);
-    expect(putBodies[0]).toMatchObject({ enabled: true, pct: 0.15 });
-  });
-  expect(await within(card).findByText('运行中')).toBeTruthy();
-
-  // While armed, stepping pct requires confirm dialog
-  const incPctBtn = within(card).getByRole('button', { name: '增加每单比例' }) as HTMLButtonElement;
-  await waitFor(() => expect(incPctBtn.disabled).toBe(false));
-  fireEvent.click(incPctBtn);
-  dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
-  expect(within(dialog).getByText(/每单 15\.5%/)).toBeTruthy();
-  fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
-    target: { value: LIVE_ARM_CONFIRM_PHRASE },
-  });
-  fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
-  await waitFor(() => {
-    expect(putBodies).toHaveLength(2);
-    expect(putBodies[1]).toMatchObject({
-      enabled: true,
-      pct: 0.155,
-      confirm: LIVE_ARM_CONFIRM_PHRASE,
-    });
-  });
+  // Falls back to availUsdt when totalEq is absent, and respects backend max_positions=2
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeStatus({ max_positions: 2, max_notional_usdt: 100 }));
+  renderCard({ availUsdt: 160 });
+  const cardAvail = screen.getByRole('region', { name: '实盘自动下单' });
+  expect(
+    await within(cardAvail).findByText('按当前权益 160 USDT：每仓保证金约 80 USDT'),
+  ).toBeTruthy();
+  expect(
+    within(cardAvail).getByText(/每仓保证金 = 总权益 ÷ 2（最多 100 USDT）/),
+  ).toBeTruthy();
 });
