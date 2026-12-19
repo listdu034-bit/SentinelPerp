@@ -7,7 +7,6 @@ import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type {
-  JevBotStatusResponse,
   LiveAutoStatusResponse,
   PickSlotsResponse,
 } from '../types';
@@ -338,69 +337,6 @@ const makeSlotsFixture = (): PickSlotsResponse => {
   };
 };
 
-const makeJevBotFixture = (overrides: Partial<JevBotStatusResponse> = {}): JevBotStatusResponse => {
-  const now = Date.now();
-  return {
-    enabled: false,
-    label: '模拟自动下单（未验证）',
-    env: 'demo',
-    pct: 0.1,
-    max_positions: 2,
-    daily_loss_pct: 0.03,
-    stopped_reason: null,
-    last_run: new Date(now - 60_000).toISOString(),
-    open_count: 1,
-    today_pnl: 14.2,
-    key_configured: true,
-    demo_key_configured: true,
-    empty_reason: null,
-    last_decision_status: 'ok',
-    last_decision_at: new Date(now - 120_000).toISOString(),
-    positions: [
-      {
-        id: 901,
-        symbol: 'MEME-USDT-SWAP',
-        direction: 'long',
-        status: 'open',
-        entry_time: new Date(now - 45 * 60_000).toISOString(),
-        entry_price: 0.00037,
-        current_price: 0.000385,
-        size: 1000,
-        tp_price: 0.000407,
-        sl_price: 0.0003515,
-        real_ret: 0.041,
-        demo_pnl_usdt: 14.2,
-        demo_ret: 0.0355,
-        held_minutes: 45,
-        decision_id: 501,
-        exit_status: 'warning',
-        exit_signal: 't3_platform',
-        exit_signal_label: 'T3 高位平台',
-      },
-    ],
-    closed_trades: [
-      {
-        id: 890,
-        symbol: 'OTHER-USDT-SWAP',
-        direction: 'long',
-        entry_time: new Date(now - 10 * 3_600_000).toISOString(),
-        closed_at: new Date(now - 2 * 3_600_000).toISOString(),
-        entry_price: 1.125,
-        exit_price: 1.25,
-        exit_reason: 'signal',
-        exit_signal: 't1_blowoff',
-        exit_signal_label: 'T1 爆空尖顶',
-        real_ret: 0.1,
-        real_kind: 'tp',
-        demo_pnl_usdt: 38.4,
-        demo_ret: 0.096,
-      },
-    ],
-    scoreboard: baseScoreboard,
-    ...overrides,
-  };
-};
-
 const makeLiveAutoFixture = (
   overrides: Partial<LiveAutoStatusResponse> = {},
 ): LiveAutoStatusResponse => ({
@@ -472,7 +408,6 @@ beforeEach(() => {
   m2Mock = new MockAdapter(m2Http);
   mock.onGet('/api/desk').reply(200, deskFixture);
   mock.onGet('/api/picks/slots').reply(200, makeSlotsFixture());
-  mock.onGet('/api/exchanges/okx/bot/jev').reply(200, makeJevBotFixture());
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture());
   m2Mock.onGet('/library/cycles/open').reply(200, { cycles: [], total: 0, as_of: nowIso });
   mock.onGet(/\/api\/desk\/live\/.+/).reply(config => {
@@ -717,44 +652,86 @@ it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, sho
   expect(emptyPool.querySelectorAll('.dn-slot-empty')).toHaveLength(0);
 });
 
-it('renders 下单 panel with exit-signal status, dual PnL, no legacy v2 strip, and empty states', async () => {
+it('renders 下单 panel live-only (disarmed empty state, live position click, and error state)', async () => {
   renderDesk();
   const selected = await screen.findByRole('region', { name: '选中' });
   await within(selected).findByText('◆ 选中 · EDEN');
 
   const ordersPanel = screen.getByRole('region', { name: '下单' });
   expect(within(ordersPanel).getByText('◆ 下单 · Jev 2 仓')).toBeTruthy();
-  await within(ordersPanel).findByText('模拟盘');
-  expect(within(ordersPanel).getByText('模拟自动下单（未验证）')).toBeTruthy();
+  await within(ordersPanel).findByText('实盘');
+  expect(within(ordersPanel).queryByText(/模拟盘/)).toBeNull();
   expect(within(ordersPanel).queryByText(/旧版 v2/)).toBeNull();
-  expect(within(ordersPanel).getByText('警告：T3 高位平台')).toBeTruthy();
-  await within(ordersPanel).findByText('无进行中周期数据');
-  expect(within(ordersPanel).getByText('空余仓位')).toBeTruthy();
-  expect(within(ordersPanel).getByText('+4.1%')).toBeTruthy();
-  expect(within(ordersPanel).getByText('+$14.20')).toBeTruthy();
-  expect(within(ordersPanel).getByText('近 5 笔平仓')).toBeTruthy();
-  expect(within(ordersPanel).getByText('信号·T1 爆空尖顶')).toBeTruthy();
-  expect(within(ordersPanel).getByText('实 +10.0%')).toBeTruthy();
-  expect(within(ordersPanel).getByText('模 +$38.40')).toBeTruthy();
+  expect(within(ordersPanel).getByText('实盘自动交易未开启 · 在账户页开启')).toBeTruthy();
+  expect(within(ordersPanel).getByText('Jev 从候选池前 12 中选 ≤2 个下单 · 实盘')).toBeTruthy();
 
-  // Clicking an open order selects that coin.
-  fireEvent.click(within(ordersPanel).getByRole('button', { name: /MEME/ }));
-  await within(selected).findByText('◆ 选中 · MEME');
+  // Clicking a live open position selects that coin and shows warning badge + empty slot.
+  cleanup();
+  const now = Date.now();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    armed: true,
+    allow_long: true,
+    open_count: 1,
+    positions: [
+      {
+        id: 901,
+        symbol: 'MEME-USDT-SWAP',
+        side: 'long',
+        status: 'open',
+        entry_time: new Date(now - 45 * 60_000).toISOString(),
+        entry_px: 0.00037,
+        current_px: 0.000385,
+        size: 1000,
+        sl_px: 0.000333,
+        pnl_usdt: 14.2,
+        return_pct: 0.041,
+        source: 'jev',
+        exit_status: 'warning',
+        exit_signal: 't3_platform',
+        exit_signal_label: 'T3 高位平台',
+      },
+    ],
+    closed_trades: [
+      {
+        id: 890,
+        symbol: 'OTHER-USDT-SWAP',
+        side: 'long',
+        entry_time: new Date(now - 10 * 3_600_000).toISOString(),
+        closed_at: new Date(now - 2 * 3_600_000).toISOString(),
+        entry_px: 1.125,
+        exit_px: 1.25,
+        sl_px: 1.0125,
+        exit_reason: 'signal',
+        exit_signal: 't1_blowoff',
+        exit_signal_label: 'T1 爆空尖顶',
+        pnl_usdt: 38.4,
+        return_pct: 0.1,
+        source: 'jev',
+      },
+    ],
+  }));
+  renderDesk();
+  const selected2 = await screen.findByRole('region', { name: '选中' });
+  await within(selected2).findByText('◆ 选中 · EDEN');
+  const orders2 = screen.getByRole('region', { name: '下单' });
+  await within(orders2).findByText('警告：T3 高位平台');
+  await within(orders2).findByText('无进行中周期数据');
+  expect(within(orders2).getByText('空余仓位')).toBeTruthy();
+  expect(within(orders2).getByText('+4.1%')).toBeTruthy();
+  expect(within(orders2).getByText('+$14.20')).toBeTruthy();
+  expect(within(orders2).getByText('近 5 笔平仓')).toBeTruthy();
+  expect(within(orders2).getByText('信号·T1 爆空尖顶')).toBeTruthy();
+  expect(within(orders2).getByText('+10.0%')).toBeTruthy();
+  expect(within(orders2).getByText('+$38.40')).toBeTruthy();
+  fireEvent.click(within(orders2).getByRole('button', { name: /MEME/ }));
+  await within(selected2).findByText('◆ 选中 · MEME');
 
-  for (const [reason, expected] of [
-    ['no_jev_key', '空仓观望 · Jev 未接入'],
-    ['below_threshold', '空仓观望 · 未达标'],
-    ['bot_disabled', '空仓观望 · 自动下单关闭'],
-  ] as const) {
-    cleanup();
-    mock.onGet('/api/exchanges/okx/bot/jev').reply(
-      200,
-      makeJevBotFixture({ positions: [], open_count: 0, empty_reason: reason }),
-    );
-    renderDesk();
-    const emptyOrders = await screen.findByRole('region', { name: '下单' });
-    await within(emptyOrders).findByText(expected);
-  }
+  // Error state when live-auto endpoint fails.
+  cleanup();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(503, { detail: 'unavailable' });
+  renderDesk();
+  const errOrders = await screen.findByRole('region', { name: '下单' });
+  await within(errOrders).findByText('自动下单状态加载失败');
 });
 
 it('shows role=alert on desk error and explicit empty states when lists are empty', async () => {
@@ -1162,9 +1139,9 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   expect(within(disarmedHolding).getByText(/已手动停/)).toBeTruthy();
 });
 
-it('handles LIVE empty state, auto-disarm visibility, and demo-idle live-closed fallback', async () => {
+it('handles LIVE empty state, auto-disarm visibility, and disarmed live-closed history', async () => {
   const now = Date.now();
-  // 1) Armed with 0 positions -> shows LIVE empty copy (never 仅 OKX 模拟盘) & skips /cycles/open.
+  // 1) Armed with 0 positions -> shows LIVE empty copy & skips /cycles/open.
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
     armed: true,
     allow_long: true,
@@ -1179,7 +1156,7 @@ it('handles LIVE empty state, auto-disarm visibility, and demo-idle live-closed 
   await within(ordersArmedEmpty).findByText('实盘');
   expect(within(ordersArmedEmpty).getByText('空仓观望 · 等待信号')).toBeTruthy();
   expect(within(ordersArmedEmpty).getByText('Jev 从候选池前 12 中选 ≤2 个下单 · 实盘')).toBeTruthy();
-  expect(within(ordersArmedEmpty).queryByText(/仅 OKX 模拟盘/)).toBeNull();
+  expect(within(ordersArmedEmpty).queryByText(/模拟盘/)).toBeNull();
   expect(m2Mock.history.get.filter(req => req.url === '/library/cycles/open')).toHaveLength(0);
 
   // 2) Auto-disarmed (daily_stop != user_stop) with 0 positions -> still shows LIVE + disarm warning.
@@ -1197,12 +1174,8 @@ it('handles LIVE empty state, auto-disarm visibility, and demo-idle live-closed 
   expect(within(ordersDisarmed).getByText('已自动停：日亏 3%')).toBeTruthy();
   expect(within(ordersDisarmed).getByText(/已自动停：日亏 3% · 实盘/)).toBeTruthy();
 
-  // 3) Demo disabled & empty + live user_stop with closed_trades -> shows LIVE closed history.
+  // 3) Live user_stop with closed_trades -> shows disarmed empty copy + LIVE closed history.
   cleanup();
-  mock.onGet('/api/exchanges/okx/bot/jev').reply(
-    200,
-    makeJevBotFixture({ enabled: false, positions: [], open_count: 0, closed_trades: [] }),
-  );
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
     armed: false,
     disarm_reason: 'user_stop',
@@ -1229,7 +1202,7 @@ it('handles LIVE empty state, auto-disarm visibility, and demo-idle live-closed 
   renderDesk();
   const ordersLiveClosed = await screen.findByRole('region', { name: '下单' });
   await within(ordersLiveClosed).findByText('实盘');
-  expect(within(ordersLiveClosed).getByText('实盘自动下单未开启')).toBeTruthy();
+  expect(within(ordersLiveClosed).getByText('实盘自动交易未开启 · 在账户页开启')).toBeTruthy();
   expect(within(ordersLiveClosed).getByText('TRUTH')).toBeTruthy();
   expect(within(ordersLiveClosed).getByText('+$12.00')).toBeTruthy();
 });
