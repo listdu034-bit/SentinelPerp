@@ -6,17 +6,12 @@ export type ManualSide = 'long' | 'short';
 export type ManualAction = 'place' | 'amend' | 'cancel' | 'close' | 'amend_tpsl' | 'cancel_tpsl';
 export type ManualStatus = 'preview' | 'ok' | 'rejected' | 'unknown' | 'expired' | 'sending';
 
+export const MANUAL_ENV = 'live' as const;
 export const manualPath = `${exchangePath('okx')}/manual`;
-export const manualKey = (env: string) => ['okx-manual', env] as const;
-const signalEnvKey = 'sentinel-consensus-order-env';
-
-export function selectSignalOrderEnv(env: string) {
-  sessionStorage.setItem(signalEnvKey, env);
-}
+export const manualKey = () => ['okx-manual', MANUAL_ENV] as const;
 
 export function signalOrderPath(symbol: string, side: ManualSide) {
-  const env = sessionStorage.getItem(signalEnvKey) === 'live' ? 'live' : 'demo';
-  return `/account?${new URLSearchParams({ env, order: symbol, side })}`;
+  return `/account?${new URLSearchParams({ env: MANUAL_ENV, order: symbol, side })}`;
 }
 
 export const manualActionLabels: Record<ManualAction, string> = {
@@ -84,11 +79,11 @@ export interface ManualTPSL {
   tp_px: string | null;
 }
 
-export function useManualQuery<T>(env: string, resource: string, symbol?: string) {
+export function useManualQuery<T>(resource: string, symbol?: string) {
   return useQuery({
-    queryKey: [...manualKey(env), resource, symbol],
+    queryKey: [...manualKey(), resource, symbol],
     queryFn: async ({ signal }) => (await authHttp.get<T>(`${manualPath}/${resource}`, {
-      signal, params: { env, symbol },
+      signal, params: { env: MANUAL_ENV, symbol },
     })).data,
     enabled: resource !== 'contract' || !!symbol,
     placeholderData: undefined,

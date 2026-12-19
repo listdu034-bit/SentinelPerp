@@ -5,13 +5,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import ManualTrading, { type ManualDraft } from '../components/ManualTrading';
-import DemoBotCard from '../components/DemoBotCard';
 import LiveAutoCard from '../components/LiveAutoCard';
 import AccountRows, { type Column } from '../components/AccountRows';
-import { selectSignalOrderEnv } from '../signal/manualTrading';
 import { useContainerWidth } from '../signal/layout';
 import {
-  envLabel, exchangeAccountQuery, exchangePath, useExchangeContracts, useExchanges,
+  exchangeAccountQuery, exchangePath, useExchangeContracts, useExchanges,
   type ExchangeAccount, type ExchangeFill, type ExchangeOrder, type ExchangePosition,
 } from '../signal/exchanges';
 import '../signal/signal.css';
@@ -111,9 +109,11 @@ function AccountHoldings({ account, cards, open }: {
   </>;
 }
 
-function ContractCoverage({ exchange, env }: { exchange: string; env: string }) {
-  const { data } = useExchangeContracts(exchange, env);
-  if (data?.env !== env) return null;
+const LIVE_ENV = 'live' as const;
+
+function ContractCoverage({ exchange }: { exchange: string }) {
+  const { data } = useExchangeContracts(exchange, LIVE_ENV);
+  if (data?.env !== LIVE_ENV) return null;
   const summary = `可交易合约 ${data.tradable} / ${data.tracked}，缺 ${data.missing.length} 个`;
   return <div className="account-contracts">
     {data.missing.length ? <details>
@@ -124,41 +124,36 @@ function ContractCoverage({ exchange, env }: { exchange: string; env: string }) 
   </div>;
 }
 
-function environmentTag(env: string) {
-  return env === 'live' ? 'sg-tag sg-tag-danger' : 'sg-tag sg-tag-warning';
-}
-
 export default function Account() {
   const { containerRef, width } = useContainerWidth();
   const cards = width != null && width < 760;
   const [params, setParams] = useSearchParams();
   const exchanges = useExchanges();
-  const connected = (exchanges.data ?? []).flatMap(exchange => {
-    const envs = exchange.envs.filter(env => exchange.status[env]?.configured);
-    return exchange.supported && envs.length ? [{ id: exchange.id, name: exchange.name, envs }] : [];
-  });
+  const connected = (exchanges.data ?? []).flatMap(exchange => (
+    exchange.supported && exchange.envs.includes(LIVE_ENV) && exchange.status[LIVE_ENV]?.configured
+      ? [{ id: exchange.id, name: exchange.name }]
+      : []
+  ));
   const selected = connected.find(exchange => exchange.id === params.get('exchange')) ?? connected[0];
   const requestedEnv = params.get('env');
-  const selectedEnv = selected?.envs.find(env => env === requestedEnv)
-    ?? selected?.envs.find(env => env === 'demo') ?? selected?.envs[0] ?? '';
   const selectedId = selected?.id ?? '';
 
   useEffect(() => {
-    if (!selectedId || (params.get('exchange') === selectedId && params.get('env') === selectedEnv)) return;
+    if (!selectedId || (params.get('exchange') === selectedId && params.get('env') === LIVE_ENV)) return;
     const next = new URLSearchParams(params);
     next.set('exchange', selectedId);
-    next.set('env', selectedEnv);
-    if (requestedEnv && requestedEnv !== selectedEnv) {
+    next.set('env', LIVE_ENV);
+    if (requestedEnv && requestedEnv !== LIVE_ENV) {
       next.delete('order');
       next.delete('side');
     }
     setParams(next, { replace: true });
-  }, [params, requestedEnv, selectedId, selectedEnv, setParams]);
+  }, [params, requestedEnv, selectedId, setParams]);
 
   const { data, error, isPending } = useQuery({
-    queryKey: exchangeAccountQuery(selectedId, selectedEnv),
+    queryKey: exchangeAccountQuery(selectedId, LIVE_ENV),
     queryFn: async ({ signal }) => (await authHttp.get<ExchangeAccount>(`${exchangePath(selectedId)}/account`, {
-      signal, params: { env: selectedEnv },
+      signal, params: { env: LIVE_ENV },
     })).data,
     enabled: !!selected,
     placeholderData: undefined,
@@ -171,7 +166,7 @@ export default function Account() {
   const account = selected && !missingAccount ? data : undefined;
   const symbol = params.get('order');
   const side = params.get('side');
-  const initial: ManualDraft | undefined = requestedEnv === selectedEnv && symbol
+  const initial: ManualDraft | undefined = (!requestedEnv || requestedEnv === LIVE_ENV) && symbol
     && /^[A-Z0-9]+-USDT-SWAP$/.test(symbol) && symbol.length <= 80
     ? { action: 'place', symbol, side: side === 'short' ? 'short' : 'long' } : undefined;
   function clearInitial() {
@@ -189,22 +184,13 @@ export default function Account() {
             <input className="sg-sr-only" type="radio" name="account-exchange" checked={exchange.id === selectedId} onChange={() => {
               const next = new URLSearchParams(params);
               next.set('exchange', exchange.id);
-              next.set('env', exchange.envs.includes(selectedEnv) ? selectedEnv : exchange.envs[0]);
+              next.set('env', LIVE_ENV);
               setParams(next);
             }} />
             <span>{exchange.name}</span>
           </label>)}
         </div> : selected && <span className="sg-tag">{selected.name}</span>}
-        {selected && (selected.envs.length > 1 ? <div className="account-switcher account-env-switcher" role="radiogroup" aria-label="交易环境">
-          {selected.envs.map(env => <label key={env}>
-            <input className="sg-sr-only" type="radio" name="account-env" checked={env === selectedEnv} onChange={() => {
-              const next = new URLSearchParams(params);
-              next.set('env', env);
-              setParams(next);
-            }} />
-            <span className={environmentTag(env)}>{envLabel(env)}</span>
-          </label>)}
-        </div> : <span className={environmentTag(selectedEnv)}>{envLabel(selectedEnv)}</span>)}
+        {selected && <span className="sg-tag sg-tag-danger">实盘</span>}
       </div>
       {account && <time className="sg-muted sg-number" dateTime={account.fetched_at}>更新于 {clock.format(new Date(account.fetched_at))}</time>}
     </header>
@@ -224,14 +210,13 @@ export default function Account() {
         <div><dt>可用 USDT</dt><dd>{numberText(account.balance.avail_usdt, money)}</dd></div>
         <div><dt>未实现盈亏 <span>USD</span></dt><dd>{signed(account.balance.upl)}</dd></div>
       </dl>
-      <ContractCoverage exchange={selectedId} env={selectedEnv} />
+      <ContractCoverage exchange={selectedId} />
     </>}
     {selectedId === 'okx' && !missingAccount
-      ? <ManualTrading key={selectedEnv} env={selectedEnv} cards={cards} canOrder={!!account && !error} initial={initial} clearInitial={clearInitial}>
+      ? <ManualTrading cards={cards} canOrder={!!account && !error} initial={initial} clearInitial={clearInitial}>
         {open => account && <AccountHoldings account={account} cards={cards} open={open} />}
       </ManualTrading>
       : account && <AccountHoldings account={account} cards={cards} />}
-    {selectedId === 'okx' && selectedEnv === 'demo' && <DemoBotCard />}
-    {selectedId === 'okx' && selectedEnv === 'live' && <LiveAutoCard availUsdt={account?.balance.avail_usdt} />}
+    {selectedId === 'okx' && <LiveAutoCard availUsdt={account?.balance.avail_usdt} />}
   </div>;
 }
