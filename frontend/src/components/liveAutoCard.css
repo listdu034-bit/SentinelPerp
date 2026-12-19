@@ -83,15 +83,106 @@
   overflow-wrap: anywhere;
 }
 
-.live-auto-lev-note {
+.live-auto-lev-warn {
   margin: 0;
-  padding: 5px 9px;
+  padding: 6px 9px;
   border-radius: 4px;
-  border: 1px solid rgba(255, 176, 32, .45);
-  background: rgba(255, 176, 32, .08);
-  color: var(--dn-amber, var(--sg-warn));
-  font: 400 11.5px/1.45 var(--sg-mono);
+  border: 1px solid rgba(255, 59, 107, .55);
+  background: rgba(255, 59, 107, .12);
+  color: var(--dn-red, var(--sg-down));
+  font: 600 11.5px/1.45 var(--sg-mono);
   overflow-wrap: anywhere;
+}
+
+.live-auto-lev-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  flex: 1 1 240px;
+  max-width: 340px;
+  min-width: 0;
+}
+
+.live-auto-lev-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.live-auto-lev-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--dn-cyan, #38e2ff);
+  background: rgba(56, 226, 255, .12);
+  color: var(--dn-cyan, #38e2ff);
+  font: 700 12px/1.3 var(--sg-mono);
+}
+
+.live-auto-lev-badge.is-warn {
+  border-color: rgba(255, 59, 107, .65);
+  background: rgba(255, 59, 107, .14);
+  color: var(--dn-red, var(--sg-down));
+}
+
+.live-auto-lev-cap-note {
+  font: 400 11px/1.3 var(--sg-mono);
+  color: var(--sg-text-3);
+}
+
+.live-auto-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.live-auto-slider {
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--dn-cyan, #38e2ff);
+  cursor: pointer;
+}
+
+.live-auto-slider.is-warn {
+  accent-color: var(--dn-red, var(--sg-down));
+}
+
+.live-auto-slider:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.live-auto-ticks {
+  position: relative;
+  height: 15px;
+  font: 400 10.5px/1.2 var(--sg-mono);
+  color: var(--sg-text-3);
+}
+
+.live-auto-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.live-auto-tick.is-first {
+  transform: none;
+}
+
+.live-auto-tick.is-last {
+  transform: translateX(-100%);
+}
+
+.live-auto-tick.is-active {
+  color: var(--dn-cyan, #38e2ff);
+  font-weight: 700;
 }
 
 .live-auto-controls {
@@ -325,6 +416,11 @@
 }
 
 @media (max-width: 720px) {
+  .live-auto-lev-group {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
   .live-auto-table-wrap {
     display: none;
   }

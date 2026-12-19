@@ -783,8 +783,10 @@ try {
             allow_short: false,
             order_source: 'jev',
             auto_leverage: 1,
+            max_leverage: 20,
+            safe_leverage: { long: 7, short: 4 },
+            sizing_mode: 'equal_split',
             pct: 0.05,
-            max_notional_usdt: 100,
             max_positions: 5,
             daily_loss_pct: 0.03,
             consecutive_errors: 0,
@@ -1461,14 +1463,18 @@ try {
         if (await liveAuto.getByLabel('每单比例').count() !== 0) {
           throw new Error('LiveAutoCard must not render removed 每单比例 control');
         }
-        const levGroup = liveAuto.getByRole('radiogroup', { name: '实盘杠杆倍数', exact: true });
-        await levGroup.getByRole('radio', { name: '1x', exact: true }).waitFor();
-        await levGroup.getByRole('radio', { name: '2x', exact: true }).waitFor();
-        await levGroup.getByRole('radio', { name: '3x', exact: true }).waitFor();
-        await levGroup.getByRole('radio', { name: '2x', exact: true }).click();
-        await liveAuto.getByText('杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平', { exact: true }).waitFor();
-        await liveAuto.getByText('按当前权益 12,345.67 USDT：每仓保证金约 100 USDT', { exact: true }).waitFor();
-        await liveAuto.getByText(/每仓保证金 = 总权益 ÷ 5（最多 100 USDT）· 2 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
+        if (await liveAuto.getByText(/3 倍以内不会先于止损强平/).count() !== 0) {
+          throw new Error('LiveAutoCard must not show old 3x copy');
+        }
+        await liveAuto.getByText('实际倍数不超过该币在 OKX 的上限', { exact: true }).waitFor();
+        await liveAuto.getByText('按当前权益 12,345.67 USDT：每仓保证金约 2,469.13 USDT', { exact: true }).waitFor();
+        await liveAuto.getByRole('switch', { name: '允许做多', exact: true }).click();
+        await liveAuto.getByRole('switch', { name: '允许做空', exact: true }).click();
+        const levSlider = liveAuto.getByRole('slider', { name: '杠杆倍数', exact: true });
+        await levSlider.fill('10');
+        await liveAuto.getByText('10x', { exact: true }).waitFor();
+        await liveAuto.getByText('做多超过 7x、做空超过 4x：价格到止损前可能先被强平，亏掉该仓保证金', { exact: true }).waitFor();
+        await liveAuto.getByText(/每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 10 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         if (width === 390) {

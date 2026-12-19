@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
-import type { AutoOrderSource, LiveAutoLeverage, LiveAutoStatusResponse } from '../types';
+import type {
+  AutoOrderSource,
+  LiveAutoLeverage,
+  LiveAutoSafeLeverage,
+  LiveAutoStatusResponse,
+} from '../types';
 import { formatUsdtSigned } from '../pages/slotsData';
 import { resolveMaxPositions } from '../pages/orderProgress';
 import './liveAutoCard.css';
@@ -12,12 +17,59 @@ export const LIVE_AUTO_QUERY_KEY = ['okx-live-auto-bot'] as const;
 export const LIVE_ARM_CONFIRM_PHRASE = '开启实盘自动交易';
 
 const BANNER_TEXT = '前瞻样本不足（2027-01-25 复查），开启即用真实资金';
-const LEVERAGE_OPTIONS: readonly LiveAutoLeverage[] = [1, 2, 3];
-const LEVERAGE_WARN_TEXT = '杠杆放大盈亏；做空止损最远 +20%，3 倍以内不会先于止损强平';
+const DEFAULT_MAX_LEVERAGE = 20;
+const DEFAULT_SAFE_LEVERAGE: LiveAutoSafeLeverage = { long: 7, short: 4 };
+const BASE_LEVERAGE_TICKS = [1, 3, 5, 10, 20] as const;
+const OKX_CAP_NOTE = '实际倍数不超过该币在 OKX 的上限';
 const usdtFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
-function rulesText(maxPositions: number, capUsdt: number, leverage: LiveAutoLeverage): string {
-  return `每仓保证金 = 总权益 ÷ ${maxPositions}（最多 ${capUsdt} USDT）· ${leverage} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 ${maxPositions} 仓 · 日亏 3% 自动停（含浮亏）· 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
+function resolveMaxLeverage(bot?: LiveAutoStatusResponse): number {
+  const n = bot?.max_leverage;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 1
+    ? Math.floor(n)
+    : DEFAULT_MAX_LEVERAGE;
+}
+
+function resolveSafeLeverage(bot?: LiveAutoStatusResponse): LiveAutoSafeLeverage {
+  const s = bot?.safe_leverage;
+  return {
+    long:
+      typeof s?.long === 'number' && Number.isFinite(s.long) && s.long >= 1
+        ? Math.floor(s.long)
+        : DEFAULT_SAFE_LEVERAGE.long,
+    short:
+      typeof s?.short === 'number' && Number.isFinite(s.short) && s.short >= 1
+        ? Math.floor(s.short)
+        : DEFAULT_SAFE_LEVERAGE.short,
+  };
+}
+
+function clampLeverage(raw: number | undefined, maxLeverage: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
+  return Math.min(maxLeverage, Math.max(1, Math.round(raw)));
+}
+
+function leverageTicks(maxLeverage: number): number[] {
+  const ticks = BASE_LEVERAGE_TICKS.filter(t => t <= maxLeverage);
+  if (ticks[ticks.length - 1] !== maxLeverage) ticks.push(maxLeverage);
+  return ticks;
+}
+
+function leverageWarningText(
+  leverage: number,
+  allowLong: boolean,
+  allowShort: boolean,
+  safe: LiveAutoSafeLeverage,
+): string | null {
+  const parts: string[] = [];
+  if (allowLong && leverage > safe.long) parts.push(`做多超过 ${safe.long}x`);
+  if (allowShort && leverage > safe.short) parts.push(`做空超过 ${safe.short}x`);
+  if (parts.length === 0) return null;
+  return `${parts.join('、')}：价格到止损前可能先被强平，亏掉该仓保证金`;
+}
+
+function rulesText(maxPositions: number, leverage: LiveAutoLeverage): string {
+  return `每仓保证金 = 总权益 ÷ ${maxPositions}（余额不足按可用）· ${leverage} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 ${maxPositions} 仓 · 日亏 3% 自动停（含浮亏）· 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
 }
 
 const DISARM_LABELS: Record<string, string> = {
@@ -103,20 +155,25 @@ export default function LiveAutoCard({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string }>();
 
+  const maxLeverage = resolveMaxLeverage(bot);
+  const safeLeverage = resolveSafeLeverage(bot);
+  const savedLeverage = clampLeverage(bot?.auto_leverage, maxLeverage);
+
   useEffect(() => {
     if (!bot) return;
     setDraftLong(bot.allow_long);
     setDraftShort(bot.allow_short);
     setDraftSource(bot.order_source === 'rule_top2' ? 'rule_top2' : 'jev');
-    setDraftLeverage(bot.auto_leverage === 2 || bot.auto_leverage === 3 ? bot.auto_leverage : 1);
-  }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source, bot?.auto_leverage]);
+    setDraftLeverage(clampLeverage(bot.auto_leverage, resolveMaxLeverage(bot)));
+  }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source, bot?.auto_leverage, bot?.max_leverage]);
 
   const pill = statePillText(bot);
   const hasSide = draftLong || draftShort;
   const needsJevKey = draftSource === 'jev' && !bot?.jev_key_configured;
   const canArm = Boolean(bot?.key_configured) && hasSide && !needsJevKey;
-  const capUsdt = bot?.max_notional_usdt ?? 100;
   const maxPositions = resolveMaxPositions(bot);
+  const ticks = leverageTicks(maxLeverage);
+  const levWarning = leverageWarningText(draftLeverage, draftLong, draftShort, safeLeverage);
   const equity =
     totalEq != null && Number.isFinite(totalEq) && totalEq >= 0
       ? totalEq
@@ -214,18 +271,19 @@ export default function LiveAutoCard({
     });
   }
 
-  function handleLeverageChange(nextLeverage: LiveAutoLeverage) {
-    if (nextLeverage === draftLeverage) return;
-    if (!bot?.armed) {
-      setDraftLeverage(nextLeverage);
-      return;
-    }
+  function handleLeverageInput(rawValue: string) {
+    const nextLeverage = clampLeverage(Number(rawValue), maxLeverage);
+    setDraftLeverage(nextLeverage);
+  }
+
+  function commitArmedLeverage(targetLeverage = draftLeverage) {
+    if (!bot?.armed || targetLeverage === savedLeverage || confirmModal) return;
     setConfirmInput('');
     setConfirmModal({
       allowLong: draftLong,
       allowShort: draftShort,
       orderSource: draftSource,
-      autoLeverage: nextLeverage,
+      autoLeverage: targetLeverage,
     });
   }
 
@@ -283,16 +341,16 @@ export default function LiveAutoCard({
         )}
       </div>
 
-      <p className="live-auto-rules">{rulesText(maxPositions, capUsdt, draftLeverage)}</p>
+      <p className="live-auto-rules">{rulesText(maxPositions, draftLeverage)}</p>
       {equity != null && (
         <p className="live-auto-example">
           按当前权益 {usdtFormat.format(equity)} USDT：每仓保证金约{' '}
-          {usdtFormat.format(Math.min(equity / maxPositions, capUsdt))} USDT
+          {usdtFormat.format(equity / maxPositions)} USDT
         </p>
       )}
-      {draftLeverage > 1 && (
-        <p className="live-auto-lev-note" role="note">
-          {LEVERAGE_WARN_TEXT}
+      {levWarning && (
+        <p className="live-auto-lev-warn" role="alert">
+          {levWarning}
         </p>
       )}
 
@@ -333,21 +391,56 @@ export default function LiveAutoCard({
               </button>
             </div>
 
-            <div className="live-auto-group" role="radiogroup" aria-label="实盘杠杆倍数">
-              <span className="live-auto-label">杠杆</span>
-              {LEVERAGE_OPTIONS.map(lev => (
-                <button
-                  key={lev}
-                  type="button"
-                  role="radio"
-                  aria-checked={draftLeverage === lev}
-                  className={`live-auto-btn${draftLeverage === lev ? ' is-active' : ''}`}
+            <div className="live-auto-group live-auto-lev-group">
+              <div className="live-auto-lev-head">
+                <label className="live-auto-label" htmlFor="live-auto-lev-slider">
+                  杠杆
+                </label>
+                <span className={`live-auto-lev-badge${levWarning ? ' is-warn' : ''}`}>
+                  {draftLeverage}x
+                </span>
+                <span className="live-auto-lev-cap-note">{OKX_CAP_NOTE}</span>
+              </div>
+              <div className="live-auto-slider-wrap">
+                <input
+                  id="live-auto-lev-slider"
+                  type="range"
+                  className={`live-auto-slider${levWarning ? ' is-warn' : ''}`}
+                  min={1}
+                  max={maxLeverage}
+                  step={1}
+                  value={draftLeverage}
+                  aria-label="杠杆倍数"
+                  aria-valuetext={`${draftLeverage} 倍`}
                   disabled={busy}
-                  onClick={() => handleLeverageChange(lev)}
-                >
-                  {lev}x
-                </button>
-              ))}
+                  onChange={e => handleLeverageInput(e.target.value)}
+                  onPointerUp={() => commitArmedLeverage()}
+                  onMouseUp={() => commitArmedLeverage()}
+                  onTouchEnd={() => commitArmedLeverage()}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitArmedLeverage();
+                    }
+                  }}
+                />
+                <div className="live-auto-ticks" aria-hidden="true">
+                  {ticks.map((tick, idx) => {
+                    const ratio = maxLeverage > 1 ? ((tick - 1) / (maxLeverage - 1)) * 100 : 0;
+                    const alignClass =
+                      idx === 0 ? ' is-first' : idx === ticks.length - 1 ? ' is-last' : '';
+                    return (
+                      <span
+                        key={tick}
+                        className={`live-auto-tick${alignClass}${draftLeverage === tick ? ' is-active' : ''}`}
+                        style={{ left: `${ratio}%` }}
+                      >
+                        {tick}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="live-auto-group" role="radiogroup" aria-label="实盘下单来源">
@@ -540,7 +633,7 @@ export default function LiveAutoCard({
                 .filter(Boolean)
                 .join(' / ')}
               {' · '}来源：{confirmModal.orderSource === 'jev' ? 'Jev' : '规则前 2'}
-              {' · '}每仓 = 总权益 ÷ {maxPositions}（上限 {capUsdt} USDT） · {confirmModal.autoLeverage} 倍逐仓
+              {' · '}每仓 = 总权益 ÷ {maxPositions}（余额不足按可用） · {confirmModal.autoLeverage} 倍逐仓
             </p>
             <label htmlFor="live-auto-confirm-input">
               请输入「{LIVE_ARM_CONFIRM_PHRASE}」确认
@@ -561,6 +654,7 @@ export default function LiveAutoCard({
                 onClick={() => {
                   setConfirmModal(null);
                   setConfirmInput('');
+                  if (bot?.armed) setDraftLeverage(savedLeverage);
                 }}
               >
                 取消

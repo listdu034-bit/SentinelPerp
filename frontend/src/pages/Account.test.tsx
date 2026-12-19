@@ -109,7 +109,7 @@ it('renders live balance, coverage, positions, actions, LiveAutoCard, and omits 
   expect(screen.queryByText(/模拟盘/)).toBeNull();
   expect(screen.queryByRole('region', { name: '模拟盘自动下单' })).toBeNull();
   expect(await screen.findByRole('region', { name: '实盘自动下单' })).toBeTruthy();
-  expect(screen.getByText('按当前权益 12,000 USDT：每仓保证金约 100 USDT')).toBeTruthy();
+  expect(screen.getByText('按当前权益 12,000 USDT：每仓保证金约 2,400 USDT')).toBeTruthy();
   expect(screen.getByTestId('account-search').textContent).toBe('?exchange=okx&env=live');
   expect(screen.getByText('−23.40').className).toBe('sg-down');
   expect(screen.getByText(/更新于 \d\d:\d\d:\d\d/)).toBeTruthy();
