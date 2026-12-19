@@ -16,10 +16,12 @@ import {
   buildTorusLinks,
   buildTorusNodes,
   computeCameraMatrix,
+  computeDepthCue,
   computeSpikeLengthPx,
   computeTorusSilhouette,
   diffTorusLinks,
   generateHornStrands,
+  hashSymbol,
   hitTestTorusNodes,
   precomputeHornStrands,
   projectTorusPoint,
@@ -60,14 +62,14 @@ const FALLBACK_STRANDS = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
 const FALLBACK_PRECOMPUTED = precomputeHornStrands(FALLBACK_STRANDS, 16, TORUS_MINOR_RATIO);
 const WEBGL_HIGHLIGHT_HALF_WIDTH = (TORUS_HIGHLIGHT_BUNDLE_COUNT / TORUS_STRAND_COUNT) * Math.PI;
 
-// Canvas 2D fallback buckets (3D depth-shaded fine hair, normal blending, pink #ff4f9a highlight)
+// Canvas 2D fallback buckets (perspective width 0.6->1.2px, alpha 0.05->0.40, pink #ff4f9a highlight)
 const FALLBACK_BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
-  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.7 }, // 0: far side
-  { stroke: 'rgba(198, 195, 236, 0.11)', width: 0.75 }, // 1: soft right throat / fine hair
-  { stroke: 'rgba(217, 214, 245, 0.20)', width: 0.85 }, // 2: mid front (#d9d6f5)
-  { stroke: 'rgba(236, 234, 255, 0.31)', width: 0.95 }, // 3: bright front-left dome / limb
-  { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.85 }, // 4: highlighted back pink
-  { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.1 }, // 5: highlighted front pink (#ff4f9a)
+  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.6 }, // 0: far side
+  { stroke: 'rgba(198, 195, 236, 0.13)', width: 0.78 }, // 1: far-mid front
+  { stroke: 'rgba(217, 214, 245, 0.25)', width: 0.98 }, // 2: mid front (#d9d6f5)
+  { stroke: 'rgba(236, 234, 255, 0.39)', width: 1.2 }, // 3: near bright dome / limb
+  { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.7 }, // 4: highlighted back pink
+  { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.2 }, // 5: highlighted front pink (#ff4f9a)
 ];
 
 function isMotionFrozen(reducedMotion: boolean): boolean {
@@ -94,21 +96,6 @@ function formatTooltip(
   const tags = starTags(item);
   const tagSegment = linkItem ? '' : ` · ${tags.join(' / ')}`;
   return `${head} · ${livePhaseLabels[item.live_phase]}${tagSegment} · 1h 成交 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`;
-}
-
-function traceLoop(
-  ctx: CanvasRenderingContext2D,
-  pts: ReadonlyArray<{ x: number; y: number }>,
-  scale: number,
-  originX: number,
-  originY: number,
-): void {
-  if (pts.length === 0) return;
-  ctx.moveTo(originX + pts[0].x * scale, originY + pts[0].y * scale);
-  for (let i = 1; i < pts.length; i++) {
-    ctx.lineTo(originX + pts[i].x * scale, originY + pts[i].y * scale);
-  }
-  ctx.closePath();
 }
 
 function strokeFallbackBuckets(
@@ -356,10 +343,14 @@ export default function StarMapTorus({
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Horn disc fills ~80% of panel height, centred, leaving 34px spike margin so 10-30px spikes never clip.
-      const spikePad = 68;
-      const discW = Math.min(width * 0.78, Math.max(160, width - spikePad));
-      const discH = Math.min(height * 0.8, Math.max(160, height - spikePad));
+      // Smaller centred disc (~62% height at 1440, ~78% width at 390) leaving ample margin for 18-60px curved tentacles.
+      const isNarrow = width < 520;
+      const discW = isNarrow
+        ? width * 0.78
+        : Math.min(width * 0.76, Math.max(160, width - 124));
+      const discH = isNarrow
+        ? Math.min(height * 0.74, Math.max(160, height - 80))
+        : Math.min(height * 0.62, Math.max(160, height - 116));
       const majorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
       const minorR = majorR * TORUS_MINOR_RATIO;
       const visCx = width * 0.5;
@@ -484,28 +475,11 @@ export default function StarMapTorus({
           buckets[bucketIdx].push(px1, py1, px2, py2);
         }
 
-        // Draw back -> front -> pink highlight bundle cleanly.
+        // Draw back -> front -> pink highlight bundle cleanly (hole forms purely from converging strands; no filled blob).
         strokeFallbackBuckets(ctx, buckets, [0, 1, 2, 3, 4, 5]);
       }
 
-      // 3) Crisp dark central slit pinhole where all strands converge & pinch
-      ctx.save();
-      if (SILHOUETTE.hole.length >= 6 && defaultWeight > 0.7) {
-        ctx.beginPath();
-        traceLoop(ctx, SILHOUETTE.hole, majorR, originX, originY);
-        ctx.fillStyle = 'rgba(4, 6, 10, 0.92)';
-        ctx.fill();
-      } else {
-        const slitRx = Math.max(4, SILHOUETTE.holeWidth * majorR * 0.5);
-        const slitRy = Math.max(8, SILHOUETTE.holeHeight * majorR * 0.5);
-        ctx.fillStyle = 'rgba(4, 6, 10, 0.92)';
-        ctx.beginPath();
-        ctx.ellipse(holeCx, holeCy, slitRx, slitRy, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // 4) Project all 289 contracts with outward normal spike tips & sort back-to-front.
+      // 3) Project all 289 contracts with outward curved tentacle tips & sort back-to-front.
       // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
       const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
         const isProminent =
@@ -565,7 +539,7 @@ export default function StarMapTorus({
         };
       }
 
-      // 5) Draw contract needles & tip dots (back-side needles hidden / very faint; front-side crisp hairy rim)
+      // 4) Draw depth-scaled curved tentacles (18-60px, candidates/held >=36px) & tip dots
       const enteringBySym = new Map<string, number>();
       if (!frozen) {
         for (const st of linkStates) {
@@ -578,66 +552,73 @@ export default function StarMapTorus({
       for (const { node, proj } of projectedList) {
         const tx = proj.tipX ?? proj.x;
         const ty = proj.tipY ?? proj.y;
-
-        if (!proj.isFront) {
-          // Back-side needles hidden for regular coins; very faint dot only for held/candidate coins.
-          if (node.category === 'held' || node.category === 'pool_long' || node.category === 'pool_short') {
-            ctx.save();
-            ctx.globalAlpha = 0.14;
-            ctx.fillStyle = node.color;
-            ctx.beginPath();
-            ctx.arc(proj.x, proj.y, 2.0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-          continue;
-        }
-
+        const cue = computeDepthCue(proj.depthNorm);
         const isHighlighted = effectiveHover === node.symbol || symbol === node.symbol;
         const isHeld = node.category === 'held';
         const isCandidate = node.category === 'pool_long' || node.category === 'pool_short';
+
+        const dx = tx - proj.x;
+        const dy = ty - proj.y;
+        const segLen = Math.hypot(dx, dy);
+        // Gentle quadratic outward curve per contract.
+        const bendDir = (hashSymbol(node.symbol) & 1) === 0 ? 1 : -1;
+        const bend = segLen * 0.16 * bendDir;
+        const cpx = segLen > 0.5 ? (proj.x + tx) * 0.5 + (-dy / segLen) * bend : tx;
+        const cpy = segLen > 0.5 ? (proj.y + ty) * 0.5 + (dx / segLen) * bend : ty;
+
         const needleColor = isHighlighted && !isHeld && !isCandidate
           ? TORUS_HIGHLIGHT_COLOR
           : isHeld
             ? (node.ringColor ?? node.color)
             : node.color;
 
-        // Straight outward needle from surface point -> tip dot (10-30px, alpha ~0.60+ for crisp hairy rim)
+        const farFactor = proj.isFront ? 1.0 : 0.25;
+        const depthAlpha = cue.spikeAlpha * farFactor;
+
+        // Curved outward tentacle from surface point -> tip dot
+        const baseNeedleAlpha = isHighlighted
+          ? 0.94
+          : isHeld
+            ? 0.86
+            : isCandidate
+              ? 0.82
+              : node.category === 'top_signal'
+                ? 0.74
+                : node.category === 'avoid'
+                  ? 0.66
+                  : 0.58;
         ctx.save();
         ctx.strokeStyle = needleColor;
-        ctx.globalAlpha = isHighlighted
-          ? 0.95
-          : isHeld
-            ? 0.88
-            : isCandidate
-              ? 0.84
-              : node.category === 'top_signal'
-                ? 0.76
-                : node.category === 'avoid'
-                  ? 0.68
-                  : 0.6;
-        ctx.lineWidth = isHighlighted
-          ? 1.45
-          : isHeld || isCandidate
-            ? 1.25
-            : 0.9;
+        ctx.globalAlpha = Math.max(0.06, baseNeedleAlpha * depthAlpha);
+        ctx.lineWidth = (
+          isHighlighted
+            ? 1.45
+            : isHeld || isCandidate
+              ? 1.2
+              : 0.88
+        ) * (0.68 + 0.44 * proj.depthNorm);
         ctx.beginPath();
         ctx.moveTo(proj.x, proj.y);
-        ctx.lineTo(tx, ty);
+        ctx.quadraticCurveTo(cpx, cpy, tx, ty);
         ctx.stroke();
         ctx.restore();
 
-        const dotR = isHeld ? 5.0 : isCandidate ? 4.5 : 2.0;
+        // Depth-scaled tip dot (near 1.4x, far 0.6x); candidate/held keep min 4px for clickability.
+        const dotR = isHeld
+          ? Math.max(4.0, 5.0 * cue.dotScale)
+          : isCandidate
+            ? Math.max(4.0, 4.5 * cue.dotScale)
+            : 2.0 * cue.dotScale;
 
         // Soft halo for candidate & held tip dots
         if (isHeld || isCandidate) {
-          const haloR = isHeld ? dotR * 3.0 : dotR * 2.6;
+          const haloR = isHeld ? dotR * 2.9 : dotR * 2.5;
           const haloColor = node.ringColor ?? node.color;
           const grad = ctx.createRadialGradient(tx, ty, dotR * 0.2, tx, ty, haloR);
           grad.addColorStop(0, haloColor);
           grad.addColorStop(1, 'rgba(4, 6, 10, 0)');
           ctx.save();
-          ctx.globalAlpha = isHighlighted ? 0.58 : 0.44;
+          ctx.globalAlpha = (isHighlighted ? 0.58 : 0.42) * farFactor;
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(tx, ty, haloR, 0, Math.PI * 2);
@@ -647,7 +628,7 @@ export default function StarMapTorus({
 
         // Entry pulse ring for newly entered candidates
         const enterAge = enteringBySym.get(node.symbol);
-        if (enterAge != null) {
+        if (enterAge != null && proj.isFront) {
           const cycleFrac = (enterAge % 600) / 600;
           const pulseR = dotR + 2 + cycleFrac * 14;
           ctx.save();
@@ -661,8 +642,9 @@ export default function StarMapTorus({
         }
 
         // Tip dot core
+        const baseDotAlpha = isHeld || isCandidate ? 0.96 : node.category === 'other' ? 0.85 : 0.92;
         ctx.save();
-        ctx.globalAlpha = isHeld || isCandidate ? 0.96 : node.category === 'other' ? 0.85 : 0.92;
+        ctx.globalAlpha = Math.max(0.14, baseDotAlpha * (isHeld || isCandidate ? (proj.isFront ? 1.0 : 0.42) : depthAlpha));
         ctx.fillStyle = isHighlighted && !isHeld && !isCandidate ? TORUS_HIGHLIGHT_COLOR : node.color;
         ctx.beginPath();
         ctx.arc(tx, ty, dotR, 0, Math.PI * 2);
@@ -670,13 +652,13 @@ export default function StarMapTorus({
 
         if (isHeld && node.ringColor) {
           ctx.strokeStyle = node.ringColor;
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.arc(tx, ty, dotR + 1.4, 0, Math.PI * 2);
           ctx.stroke();
         } else if (isCandidate) {
           ctx.fillStyle = '#E8F1F8';
-          ctx.globalAlpha = 0.85;
+          ctx.globalAlpha = proj.isFront ? 0.85 : 0.35;
           ctx.beginPath();
           ctx.arc(tx, ty, 1.5, 0, Math.PI * 2);
           ctx.fill();
