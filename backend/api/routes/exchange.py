@@ -44,6 +44,8 @@ from backend.trading.executor import (
     LIVE_MAX_LEVERAGE,
     LIVE_MAX_NOTIONAL_CEILING,
     LIVE_MIN_LEVERAGE,
+    LIVE_SAFE_LEVERAGE,
+    LIVE_SIZING_MODE,
     SETTINGS_ENV,
     TODAY_AUTO_PNL_ENV,
     compute_live_auto_unrealized,
@@ -578,6 +580,9 @@ async def live_auto_status(
         "allow_short": bool(stored_map.get("allow_short")),
         "order_source": order_source,
         "auto_leverage": auto_leverage,
+        "max_leverage": LIVE_MAX_LEVERAGE,
+        "safe_leverage": dict(LIVE_SAFE_LEVERAGE),
+        "sizing_mode": LIVE_SIZING_MODE,
         "pct": pct_val if pct_val is not None else 0.05,
         "max_notional_usdt": cap_val if cap_val is not None else 100.0,
         "max_positions": max_positions,
@@ -643,17 +648,12 @@ async def save_live_auto_settings(
             )
             changing_source = settings.order_source != prev_src
             changing_leverage = settings.auto_leverage != prev_lev
-            changing_pct = settings.pct is not None and settings.pct != prev_pct
             if (
-                enabling_new_side
-                or changing_source
-                or changing_leverage
-                or changing_pct
+                enabling_new_side or changing_source or changing_leverage
             ) and settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
                 raise HTTPException(
                     400,
-                    "运行中新增方向、切换来源、修改杠杆或修改每单比例"
-                    "需先停止或重新输入确认口令",
+                    "运行中新增方向、切换来源或修改杠杆需先停止或重新输入确认口令",
                 )
 
         # Run OKX key and daily-stop checks strictly outside any DB transaction.
@@ -712,8 +712,8 @@ async def save_live_auto_settings(
                    consecutive_errors, armed_at, disarmed_at, disarm_reason
                )
                VALUES (
-                   'okx', 'live', FALSE, $1, $7, 2,
-                   2, 0.03, $4,
+                   'okx', 'live', FALSE, $1, $7, $8,
+                   $8, 0.03, $4,
                    $2, $3, $5, $6,
                    0,
                    CASE WHEN $1 THEN now() ELSE NULL END,
@@ -753,6 +753,7 @@ async def save_live_auto_settings(
             LIVE_MAX_NOTIONAL_CEILING,
             settings.auto_leverage,
             effective_pct,
+            JEV_MAX_POSITIONS,
         )
     out = dict(row)
     out["auto_leverage"] = int(out.get("auto_leverage") or LIVE_MIN_LEVERAGE)
@@ -777,8 +778,8 @@ async def stop_live_auto(adapter: LiveAutoConnection, db: DB, response: Response
                    disarmed_at, disarm_reason
                )
                VALUES (
-                   'okx', 'live', FALSE, FALSE, 0.05, 2,
-                   2, 0.03, 'jev',
+                   'okx', 'live', FALSE, FALSE, 0.05, $1,
+                   $1, 0.03, 'jev',
                    FALSE, FALSE, 100,
                    now(), 'user_stop'
                )
@@ -786,7 +787,8 @@ async def stop_live_auto(adapter: LiveAutoConnection, db: DB, response: Response
                    jev_enabled = FALSE,
                    disarmed_at = now(),
                    disarm_reason = 'user_stop',
-                   updated_at = now()"""
+                   updated_at = now()""",
+            JEV_MAX_POSITIONS,
         )
     return {"armed": False, "disarm_reason": "user_stop"}
 
