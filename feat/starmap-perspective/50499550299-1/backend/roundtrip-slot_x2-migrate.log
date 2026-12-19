@@ -1,0 +1,17 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_exit_at" of relation "pick_slot_events" already exists, skipping
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_exit_reason" of relation "pick_slot_events" already exists, skipping
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_exit_signal" of relation "pick_slot_events" already exists, skipping
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_gross" of relation "pick_slot_events" already exists, skipping
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_carry" of relation "pick_slot_events" already exists, skipping
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_net" of relation "pick_slot_events" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_alt_net" of relation "pick_slot_events" already exists, skipping
+psql:/task-scripts/migrate_slot_x2.sql:13: NOTICE:  column "x2_filled_at" of relation "pick_slot_events" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_slot_x2.sql:26: NOTICE:  relation "idx_pick_slot_events_x2_unfilled" already exists, skipping
+CREATE INDEX
+UPDATE 0
+COMMIT
