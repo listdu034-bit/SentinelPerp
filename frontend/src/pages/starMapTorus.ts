@@ -12,6 +12,9 @@ export const TORUS_FROZEN_YAW_RAD = (35 * Math.PI) / 180;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
+export const CONDUIT_PULSE_INTERVAL_MS = 5000;
+export const CONDUIT_PULSE_DURATION_MS = 1200;
+export const CONDUIT_MIN_VIEWPORT_PX = 1100;
 export const TORUS_MAX_POOL_LINKS = 15;
 export const TORUS_HIT_RADIUS_PX = 12;
 
@@ -152,6 +155,15 @@ export interface LinkAnimState {
   item: TorusLinkItem;
   mode: 'enter' | 'steady' | 'exit';
   startedAt: number;
+}
+
+export interface ConduitPulseState {
+  /** Zero-based index of the single order conduit currently pulsing, or -1 when idle. */
+  activeIndex: number;
+  /** Normalized travel progress in [0, 1] from torus centre (0) to order card (1). */
+  progress: number;
+  /** Smooth bell envelope intensity in [0, 1] peaking mid-flight and fading cleanly. */
+  intensity: number;
 }
 
 /** Deterministic FNV-1a 32-bit hash -> unsigned 32-bit integer. */
@@ -773,6 +785,49 @@ export function diffTorusLinks(
   }
 
   return result;
+}
+
+/**
+ * Sequential order-conduit pulse schedule: only ONE conduit lights at a time,
+ * travelling torus -> card over `durationMs` (~1.2 s), with the next conduit
+ * starting `intervalMs` (5 s) after the previous one started.
+ */
+export function computeConduitPulseSchedule(
+  conduitCount: number,
+  elapsedMs: number,
+  intervalMs = CONDUIT_PULSE_INTERVAL_MS,
+  durationMs = CONDUIT_PULSE_DURATION_MS,
+): ConduitPulseState {
+  if (conduitCount <= 0 || intervalMs <= 0 || durationMs <= 0) {
+    return { activeIndex: -1, progress: 0, intensity: 0 };
+  }
+  const safeElapsed = Math.max(0, elapsedMs);
+  const cycleMs = conduitCount * intervalMs;
+  const inCycle = safeElapsed % cycleMs;
+  const slotIndex = Math.floor(inCycle / intervalMs);
+  const slotOffset = inCycle - slotIndex * intervalMs;
+  if (slotOffset >= durationMs) {
+    return { activeIndex: -1, progress: 0, intensity: 0 };
+  }
+  const progress = slotOffset / durationMs;
+  const intensity = Math.sin(progress * Math.PI);
+  return { activeIndex: slotIndex, progress, intensity };
+}
+
+/**
+ * Conduits only render on wide desktop layouts (>= 1100 px) where OrdersPanel
+ * sits beside the StarMap rather than stacked below/above it.
+ */
+export function shouldRenderOrderConduits(
+  viewportWidth: number,
+  starmapRight: number,
+  ordersLeft: number,
+  ordersWidth: number,
+  minViewportPx = CONDUIT_MIN_VIEWPORT_PX,
+): boolean {
+  if (viewportWidth < minViewportPx) return false;
+  if (ordersWidth <= 0) return false;
+  return ordersLeft >= starmapRight - 24;
 }
 
 /** Find the closest projected node within `hitRadius` px, favouring front/important nodes. */

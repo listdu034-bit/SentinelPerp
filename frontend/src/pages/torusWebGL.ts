@@ -16,7 +16,8 @@ export interface TorusWebGLRenderParams {
 }
 
 export interface TorusWebGLRenderer {
-  render: (params: TorusWebGLRenderParams) => void;
+  render: (params: TorusWebGLRenderParams) => boolean;
+  isContextLost: () => boolean;
   dispose: () => void;
 }
 
@@ -395,8 +396,14 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.disable(gl.DEPTH_TEST);
 
+  let disposed = false;
+
   return {
-    render(params: TorusWebGLRenderParams) {
+    isContextLost() {
+      return disposed || gl!.isContextLost();
+    },
+    render(params: TorusWebGLRenderParams): boolean {
+      if (disposed || gl!.isContextLost()) return false;
       const targetW = Math.max(1, Math.round(params.width * params.dpr));
       const targetH = Math.max(1, Math.round(params.height * params.dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -428,13 +435,16 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
       gl!.useProgram(lineProg);
       bindSharedUniforms(lineLoc);
 
-      gl!.bindBuffer(gl!.ARRAY_BUFFER, lineSeedBuf);
-      gl!.enableVertexAttribArray(lineLoc.aSeed);
-      gl!.vertexAttribPointer(lineLoc.aSeed, 4, gl!.FLOAT, false, 0, 0);
-
-      gl!.bindBuffer(gl!.ARRAY_BUFFER, lineMetaBuf);
-      gl!.enableVertexAttribArray(lineLoc.aMeta);
-      gl!.vertexAttribPointer(lineLoc.aMeta, 4, gl!.FLOAT, false, 0, 0);
+      if (lineLoc.aSeed >= 0) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, lineSeedBuf);
+        gl!.enableVertexAttribArray(lineLoc.aSeed);
+        gl!.vertexAttribPointer(lineLoc.aSeed, 4, gl!.FLOAT, false, 0, 0);
+      }
+      if (lineLoc.aMeta >= 0) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, lineMetaBuf);
+        gl!.enableVertexAttribArray(lineLoc.aMeta);
+        gl!.vertexAttribPointer(lineLoc.aMeta, 4, gl!.FLOAT, false, 0, 0);
+      }
 
       gl!.drawArrays(gl!.LINES, 0, lineVertCount);
 
@@ -442,17 +452,26 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
       bindSharedUniforms(ptLoc);
       gl!.uniform1f(ptLoc.uDpr, params.dpr);
 
-      gl!.bindBuffer(gl!.ARRAY_BUFFER, ptSeedBuf);
-      gl!.enableVertexAttribArray(ptLoc.aSeed);
-      gl!.vertexAttribPointer(ptLoc.aSeed, 4, gl!.FLOAT, false, 0, 0);
-
-      gl!.bindBuffer(gl!.ARRAY_BUFFER, ptMetaBuf);
-      gl!.enableVertexAttribArray(ptLoc.aMeta);
-      gl!.vertexAttribPointer(ptLoc.aMeta, 4, gl!.FLOAT, false, 0, 0);
+      if (ptLoc.aSeed >= 0) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, ptSeedBuf);
+        gl!.enableVertexAttribArray(ptLoc.aSeed);
+        gl!.vertexAttribPointer(ptLoc.aSeed, 4, gl!.FLOAT, false, 0, 0);
+      }
+      if (ptLoc.aMeta >= 0) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, ptMetaBuf);
+        gl!.enableVertexAttribArray(ptLoc.aMeta);
+        gl!.vertexAttribPointer(ptLoc.aMeta, 4, gl!.FLOAT, false, 0, 0);
+      }
 
       gl!.drawArrays(gl!.POINTS, 0, POINT_COUNT);
+      return true;
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (gl!.isContextLost()) return;
+      gl!.bindBuffer(gl!.ARRAY_BUFFER, null);
+      gl!.useProgram(null);
       gl!.deleteBuffer(lineSeedBuf);
       gl!.deleteBuffer(lineMetaBuf);
       gl!.deleteBuffer(ptSeedBuf);

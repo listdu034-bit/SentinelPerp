@@ -205,7 +205,7 @@
   grid-column: 4 / 10;
   grid-row: 1 / 3;
   min-height: 0;
-  background: radial-gradient(circle at 42% 50%, #0A1420 0%, #04060A 72%);
+  background: radial-gradient(circle at 50% 50%, #0A1420 0%, #04060A 72%);
 }
 .dn-orders { grid-column: 10 / 13; grid-row: 1; }
 .dn-feed { grid-column: 10 / 13; grid-row: 2; }
@@ -226,19 +226,8 @@
   width: 100%;
   flex: 1 1 auto;
   min-height: 460px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
   overflow: hidden;
   min-width: 0;
-}
-.dn-torus-stage.is-below {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  min-height: 300px;
-  overflow: hidden;
 }
 .dn-torus-gl {
   position: absolute;
@@ -257,73 +246,19 @@
   display: block;
   z-index: 2;
 }
-.dn-torus-labels {
-  position: relative;
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 34%;
-  max-width: 240px;
-  min-width: 152px;
-  box-sizing: border-box;
-  padding: 8px 2px 8px 16px;
-}
-.dn-torus-labels.is-below {
-  width: 100%;
-  max-width: none;
-  min-width: 0;
-  padding: 6px 0 2px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-.dn-torus-label-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 4px 7px;
-  border: 1px solid var(--dn-inner);
-  border-radius: 3px;
-  background: rgba(7, 11, 17, .88);
-  color: var(--dn-text);
-  font: 400 11px/1.25 var(--dn-mono);
-  text-align: left;
-  cursor: pointer;
-  min-width: 0;
-}
-.dn-torus-label-btn.is-held {
-  border-color: rgba(232, 241, 248, .28);
-  color: var(--dn-strong);
-}
-.dn-torus-label-btn.is-entering {
-  animation: dn-fade-in .45s ease-out;
-}
-.dn-torus-label-btn:hover,
-.dn-torus-label-btn.is-hovered,
-.dn-torus-label-btn[aria-pressed='true'] {
-  border-color: var(--dn-cyan);
-  color: var(--dn-strong);
-  background: rgba(14, 26, 36, .94);
-}
-.dn-torus-dot {
-  flex: none;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  border: 1px solid transparent;
-}
-.dn-torus-dot.is-held {
-  width: 6px;
-  height: 6px;
-  border-width: 1.5px;
-}
-.dn-torus-label-text {
+.dn-sr-only {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
-  min-width: 0;
+  border: 0;
 }
 .dn-star-tooltip {
   position: absolute;
@@ -1061,7 +996,6 @@
   .desk-neon .dn-tape,
   .desk-neon .dn-live-dot,
   .desk-neon .dn-feed-row,
-  .desk-neon .dn-torus-label-btn.is-entering,
   .desk-neon .dn-prog-seg.is-skeleton {
     animation: none !important;
   }
@@ -1069,7 +1003,6 @@
 .desk-neon.is-reduced-motion .dn-tape,
 .desk-neon.is-reduced-motion .dn-live-dot,
 .desk-neon.is-reduced-motion .dn-feed-row,
-.desk-neon.is-reduced-motion .dn-torus-label-btn.is-entering,
 .desk-neon.is-reduced-motion .dn-prog-seg.is-skeleton {
   animation: none !important;
 }
@@ -1119,5 +1052,5 @@
   .dn-feed-row { padding: 8px 4px; }
   .dn-heat-row { padding: 6px 4px; }
   .dn-heat-cells { gap: 1px; }
-  .dn-torus-label-btn { padding: 8px 8px; }
+  .dn-torus-stage { min-height: 0; height: 404px; flex: 0 0 auto; }
 }
