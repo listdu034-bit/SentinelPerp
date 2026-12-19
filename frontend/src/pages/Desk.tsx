@@ -661,6 +661,7 @@ export default function Desk() {
   const chartQuery = useDeskChart(symbol, bar);
   const status = isError ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
   const ordersKey = [
+    data?.stars.length ? 's1' : 's0',
     liveAutoQuery.data?.armed ? '1' : '0',
     maxPositions,
     ...(liveAutoQuery.data?.positions ?? []).map(p => `${p.id}:${p.symbol}:${p.side}:${p.status}`),

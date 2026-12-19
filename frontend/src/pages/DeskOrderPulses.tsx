@@ -1,4 +1,9 @@
-import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import {
+  computeConduitPulseSchedule,
+  CONDUIT_MIN_VIEWPORT_PX,
+  shouldRenderOrderConduits,
+} from './starMapTorus';
 import type { TorusAnchorTelemetry } from './StarMapTorus';
 
 function isMotionFrozen(reducedMotion: boolean): boolean {
@@ -32,11 +37,19 @@ function evalCubic(
   };
 }
 
-function orderConduitColor(side: string | null, exitStatus: string | null): string {
+export function orderConduitColor(side: string | null, exitStatus: string | null): string {
   if (exitStatus === 'triggered') return '#FF3B6B';
   if (exitStatus === 'warning') return '#FFB020';
   if (side === 'short') return '#FF3B6B';
   return '#39FF88';
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
 }
 
 export default function DeskOrderPulses({
@@ -56,11 +69,32 @@ export default function DeskOrderPulses({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const startRef = useRef<number | null>(null);
+  const isVisibleRef = useRef(true);
+  const [isWideViewport, setIsWideViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= CONDUIT_MIN_VIEWPORT_PX : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setIsWideViewport(window.innerWidth >= CONDUIT_MIN_VIEWPORT_PX);
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const grid = gridRef.current;
     if (!canvas || !grid) return;
+
+    if (!isWideViewport) {
+      canvas.dataset.conduitsActive = 'false';
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
 
     const frozen = isMotionFrozen(reducedMotion);
 
@@ -69,7 +103,10 @@ export default function DeskOrderPulses({
       if (!ctx) return;
 
       const gridRect = grid.getBoundingClientRect();
-      if (gridRect.width <= 0 || gridRect.height <= 0) return;
+      if (gridRect.width <= 0 || gridRect.height <= 0) {
+        canvas.dataset.conduitsActive = 'false';
+        return;
+      }
 
       const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
       const targetW = Math.max(1, Math.round(gridRect.width * dpr));
@@ -83,36 +120,65 @@ export default function DeskOrderPulses({
       ctx.clearRect(0, 0, gridRect.width, gridRect.height);
 
       const telemetry = torusAnchorRef.current;
-      if (!telemetry || !telemetry.active) return;
-
       const ordersSection = grid.querySelector<HTMLElement>('.dn-orders');
-      if (!ordersSection) return;
-      const ordersRect = ordersSection.getBoundingClientRect();
+      if (!telemetry || !telemetry.active || !ordersSection) {
+        canvas.dataset.conduitsActive = 'false';
+        return;
+      }
 
-      // Only draw cross-panel conduits on desktop where OrdersPanel sits to the right of StarMapTorus
-      const starmapRight = telemetry.stageRect.left + telemetry.stageRect.width;
-      if (ordersRect.width <= 0 || ordersRect.left < starmapRight - 24) return;
+      const ordersRect = ordersSection.getBoundingClientRect();
+      const starmapEl = grid.querySelector<HTMLElement>('.dn-starmap');
+      const starmapRight = starmapEl
+        ? starmapEl.getBoundingClientRect().right
+        : telemetry.stageRect.left + telemetry.stageRect.width;
+      const viewportW = typeof window !== 'undefined' ? window.innerWidth : gridRect.width;
+
+      if (!shouldRenderOrderConduits(viewportW, starmapRight, ordersRect.left, ordersRect.width)) {
+        canvas.dataset.conduitsActive = 'false';
+        return;
+      }
 
       const targets = Array.from(
         ordersSection.querySelectorAll<HTMLElement>('[data-order-card]'),
       );
-      if (targets.length === 0) return;
+      if (targets.length === 0) {
+        canvas.dataset.conduitsActive = 'false';
+        return;
+      }
+
+      canvas.dataset.conduitsActive = 'true';
 
       if (startRef.current === null) startRef.current = nowMs;
-      const elapsed = frozen ? 2400 : nowMs - startRef.current;
+      const elapsed = frozen ? 0 : nowMs - startRef.current;
 
-      const originX = telemetry.throatClient.x - gridRect.left;
-      const originY = telemetry.throatClient.y - gridRect.top;
+      // Recompute throat offset cleanly against live stage rect so scroll never produces stale spots.
+      const liveStageEl = grid.querySelector<HTMLElement>('.dn-torus-stage');
+      let originX = telemetry.throatClient.x - gridRect.left;
+      let originY = telemetry.throatClient.y - gridRect.top;
+      if (liveStageEl) {
+        const liveStageRect = liveStageEl.getBoundingClientRect();
+        const relX = telemetry.throatClient.x - telemetry.stageRect.left;
+        const relY = telemetry.throatClient.y - telemetry.stageRect.top;
+        originX = liveStageRect.left + relX - gridRect.left;
+        originY = liveStageRect.top + relY - gridRect.top;
+      }
 
-      // Subtle glowing emission aura inside the torus dark vortex throat
-      const hasPositions = targets.some(el => el.dataset.orderCard === 'position');
-      const auraGrad = ctx.createRadialGradient(originX, originY, 1, originX, originY, 24);
-      auraGrad.addColorStop(0, hasPositions ? 'rgba(232, 241, 248, 0.34)' : 'rgba(46, 230, 214, 0.22)');
-      auraGrad.addColorStop(0.55, hasPositions ? 'rgba(185, 178, 239, 0.14)' : 'rgba(46, 230, 214, 0.08)');
+      // Position cards in stable order-card DOM order for sequential 1-at-a-time pulsing (5s interval, 1.2s travel).
+      const positionTargets = targets.filter(el => el.dataset.orderCard === 'position');
+      const posIndexByEl = new Map<HTMLElement, number>();
+      positionTargets.forEach((el, pIdx) => posIndexByEl.set(el, pIdx));
+
+      const pulse = frozen
+        ? { activeIndex: -1, progress: 0, intensity: 0 }
+        : computeConduitPulseSchedule(positionTargets.length, elapsed);
+
+      // Faint neutral emission dot inside torus throat
+      const auraGrad = ctx.createRadialGradient(originX, originY, 1, originX, originY, 16);
+      auraGrad.addColorStop(0, 'rgba(202, 196, 248, 0.16)');
       auraGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
       ctx.fillStyle = auraGrad;
       ctx.beginPath();
-      ctx.arc(originX, originY, 24, 0, Math.PI * 2);
+      ctx.arc(originX, originY, 16, 0, Math.PI * 2);
       ctx.fill();
 
       targets.forEach((el, idx) => {
@@ -125,14 +191,13 @@ export default function DeskOrderPulses({
         const dx = Math.max(60, targetX - originX);
 
         if (kind === 'empty-box') {
-          // Draw 2 sleek converging standby radar filaments when flat (空仓观望)
           const armed = el.dataset.orderArmed === 'true';
           const color = armed ? '#2EE6D6' : '#8B85C6';
-          const offsets = [-12, 12];
+          const offsets = [-10, 10];
           offsets.forEach((yOff, k) => {
             const ty = targetY + yOff;
             const c1x = originX + dx * 0.44;
-            const c1y = originY + (k === 0 ? -18 : 18);
+            const c1y = originY + (k === 0 ? -14 : 14);
             const c2x = targetX - dx * 0.34;
             const c2y = ty;
 
@@ -141,32 +206,19 @@ export default function DeskOrderPulses({
             ctx.moveTo(originX, originY);
             ctx.bezierCurveTo(c1x, c1y, c2x, c2y, targetX, ty);
             ctx.strokeStyle = color;
-            ctx.globalAlpha = armed ? 0.34 : 0.2;
-            ctx.lineWidth = armed ? 1.25 : 1.0;
-            ctx.setLineDash([4, 4]);
+            ctx.globalAlpha = armed ? 0.14 : 0.09;
+            ctx.lineWidth = 0.8;
+            ctx.setLineDash([3, 5]);
             ctx.stroke();
             ctx.setLineDash([]);
-
-            if (!frozen && armed) {
-              const t = ((elapsed * 0.00034 + k * 0.5) % 1 + 1) % 1;
-              const pt = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, ty, t);
-              ctx.fillStyle = '#E8F1F8';
-              ctx.shadowColor = color;
-              ctx.shadowBlur = 10;
-              ctx.globalAlpha = 0.78;
-              ctx.beginPath();
-              ctx.arc(pt.x, pt.y, 2.1, 0, Math.PI * 2);
-              ctx.fill();
-            }
             ctx.restore();
           });
           return;
         }
 
         if (kind === 'slot-empty') {
-          // Subtle translucent standby conduit for open empty slot
           const c1x = originX + dx * 0.42;
-          const c1y = originY + (idx - (targets.length - 1) * 0.5) * 14;
+          const c1y = originY + (idx - (targets.length - 1) * 0.5) * 12;
           const c2x = targetX - dx * 0.32;
           const c2y = targetY;
 
@@ -174,16 +226,11 @@ export default function DeskOrderPulses({
           ctx.beginPath();
           ctx.moveTo(originX, originY);
           ctx.bezierCurveTo(c1x, c1y, c2x, c2y, targetX, targetY);
-          ctx.strokeStyle = 'rgba(140, 160, 179, 0.22)';
-          ctx.lineWidth = 1.0;
+          ctx.strokeStyle = 'rgba(140, 160, 179, 0.12)';
+          ctx.lineWidth = 0.7;
           ctx.setLineDash([3, 5]);
           ctx.stroke();
           ctx.setLineDash([]);
-
-          ctx.fillStyle = 'rgba(140, 160, 179, 0.45)';
-          ctx.beginPath();
-          ctx.arc(targetX, targetY, 2.2, 0, Math.PI * 2);
-          ctx.fill();
           ctx.restore();
           return;
         }
@@ -193,154 +240,186 @@ export default function DeskOrderPulses({
         const side = el.dataset.orderSide ?? null;
         const exitStatus = el.dataset.orderExit ?? null;
         const color = orderConduitColor(side, exitStatus);
-        const isHighlighted =
-          (hoveredOrderSymbol != null && hoveredOrderSymbol === sym)
-          || (hoveredOrderSymbol == null && selectedSymbol === sym);
+        const isHovered = hoveredOrderSymbol != null && hoveredOrderSymbol === sym;
+        const isSelected = hoveredOrderSymbol == null && selectedSymbol === sym;
+        const isHighlighted = isHovered || isSelected;
         const isDimmed = hoveredOrderSymbol != null && hoveredOrderSymbol !== sym;
 
-        const spread = (idx - (targets.length - 1) * 0.5) * 20;
+        const spread = (idx - (targets.length - 1) * 0.5) * 18;
         const c1x = originX + dx * 0.44;
-        const c1y = originY + spread * 0.75;
+        const c1y = originY + spread * 0.72;
         const c2x = targetX - dx * 0.36;
         const c2y = targetY;
 
-        // 1) Optional inner-torus feeder arc from held coin's 3D surface node into the central throat
+        // 1) Subtle inner-torus feeder arc from held coin's surface node to throat
         const nodeClient = sym ? telemetry.nodeClientBySymbol.get(sym) : undefined;
         if (nodeClient) {
-          const nx = nodeClient.x - gridRect.left;
-          const ny = nodeClient.y - gridRect.top;
+          let nx = nodeClient.x - gridRect.left;
+          let ny = nodeClient.y - gridRect.top;
+          if (liveStageEl) {
+            const liveStageRect = liveStageEl.getBoundingClientRect();
+            nx = liveStageRect.left + (nodeClient.x - telemetry.stageRect.left) - gridRect.left;
+            ny = liveStageRect.top + (nodeClient.y - telemetry.stageRect.top) - gridRect.top;
+          }
           const midX = (nx + originX) * 0.5;
-          const midY = (ny + originY) * 0.5 - 12;
+          const midY = (ny + originY) * 0.5 - 10;
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(nx, ny);
           ctx.quadraticCurveTo(midX, midY, originX, originY);
           ctx.strokeStyle = color;
-          ctx.globalAlpha = isHighlighted ? 0.58 : isDimmed ? 0.14 : 0.32;
-          ctx.lineWidth = isHighlighted ? 1.4 : 1.0;
+          ctx.globalAlpha = isHighlighted ? 0.24 : isDimmed ? 0.06 : 0.11;
+          ctx.lineWidth = 0.7;
           ctx.stroke();
           ctx.restore();
         }
 
-        // 2) Main glowing Bezier conduit from torus throat -> left border of right-hand order card
+        // 2) Thin quiet base conduit: 0.8 CSS px, alpha ~0.16 at rest (moderate on hover, no bright glow)
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(originX, originY);
         ctx.bezierCurveTo(c1x, c1y, c2x, c2y, targetX, targetY);
-
-        // Soft outer bloom stroke
         ctx.strokeStyle = color;
-        ctx.shadowColor = color;
-        ctx.shadowBlur = isHighlighted ? 16 : 9;
-        ctx.globalAlpha = isHighlighted ? 0.46 : isDimmed ? 0.12 : 0.28;
-        ctx.lineWidth = isHighlighted ? 4.2 : 2.8;
-        ctx.stroke();
-
-        // Crisp inner energy wire
-        ctx.shadowBlur = isHighlighted ? 10 : 5;
-        ctx.globalAlpha = isHighlighted ? 0.96 : isDimmed ? 0.28 : 0.76;
-        ctx.lineWidth = isHighlighted ? 2.0 : 1.35;
+        ctx.globalAlpha = isHovered ? 0.36 : isSelected ? 0.26 : isDimmed ? 0.08 : 0.16;
+        ctx.lineWidth = isHovered ? 1.05 : 0.8;
         ctx.stroke();
         ctx.restore();
 
-        // 3) Luminous traveling comet energy pulses racing into the order card
-        const pulseSpeed =
-          exitStatus === 'triggered'
-            ? 0.00095
-            : isHighlighted
-              ? 0.00078
-              : 0.00052;
-        const pulseCount = isHighlighted || exitStatus === 'triggered' ? 3 : 2;
-        let impactBoost = 0;
+        // 3) Sequential soft pulse on the ONE active conduit (torus -> card over 1.2s, every 5s)
+        const posIdx = posIndexByEl.get(el);
+        const isPulsing =
+          !frozen
+          && posIdx !== undefined
+          && posIdx === pulse.activeIndex
+          && pulse.intensity > 0.01;
+        let arrivalBoost = 0;
 
-        if (!frozen) {
-          for (let p = 0; p < pulseCount; p++) {
-            const phase = (elapsed * pulseSpeed + idx * 0.29 + p / pulseCount) % 1;
-            if (phase > 0.86) {
-              impactBoost = Math.max(impactBoost, (phase - 0.86) / 0.14);
-            }
-            const tailSteps = 6;
-            for (let s = 0; s < tailSteps; s++) {
-              const st = Math.max(0, phase - s * 0.018);
-              const pt = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, st);
-              const frac = 1 - s / tailSteps;
-              ctx.save();
-              ctx.beginPath();
-              ctx.fillStyle = s === 0 ? '#FFFFFF' : color;
-              ctx.shadowColor = color;
-              ctx.shadowBlur = s === 0 ? 14 : 7;
-              ctx.globalAlpha = (isDimmed ? 0.35 : 0.96) * frac;
-              ctx.arc(pt.x, pt.y, (isHighlighted ? 3.2 : 2.6) * frac, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.restore();
-            }
+        if (isPulsing) {
+          if (pulse.progress > 0.84) {
+            arrivalBoost = ((pulse.progress - 0.84) / 0.16) * pulse.intensity;
           }
-        } else {
-          // Crisp static pulse bead at midpoint when motion is frozen (reducedMotion / CI)
-          const pt = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, 0.58);
-          ctx.save();
-          ctx.fillStyle = '#FFFFFF';
-          ctx.shadowColor = color;
-          ctx.shadowBlur = 10;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 2.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
+          const t0 = Math.max(0, pulse.progress - 0.18);
+          const t1 = Math.min(1, pulse.progress + 0.12);
+          if (t1 > t0 + 0.005) {
+            const pStart = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, t0);
+            const pEnd = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, t1);
+            const peakAlpha = (isDimmed ? 0.22 : 0.5) * pulse.intensity;
+            const pulseGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+            pulseGrad.addColorStop(0, hexToRgba(color, 0));
+            pulseGrad.addColorStop(0.55, hexToRgba(color, peakAlpha));
+            pulseGrad.addColorStop(1, hexToRgba(color, 0));
+
+            ctx.save();
+            ctx.strokeStyle = pulseGrad;
+            ctx.lineWidth = 0.8 + 0.4 * pulse.intensity;
+            ctx.lineCap = 'round';
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 4 * pulse.intensity;
+            ctx.beginPath();
+            const steps = 14;
+            for (let s = 0; s <= steps; s++) {
+              const tt = t0 + ((t1 - t0) * s) / steps;
+              const pt = evalCubic(originX, originY, c1x, c1y, c2x, c2y, targetX, targetY, tt);
+              if (s === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
         }
 
-        // 4) Glowing anchor terminal pin on the left edge of the order card
-        const pinR = (isHighlighted ? 3.6 : 3.0) + impactBoost * 1.4;
+        // 4) Subtle anchor pin on left edge of order card
+        const pinR = (isHighlighted ? 2.2 : 1.7) + arrivalBoost * 0.7;
         ctx.save();
         ctx.fillStyle = color;
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 10 + impactBoost * 10;
-        ctx.globalAlpha = isDimmed ? 0.4 : 0.95;
+        ctx.globalAlpha = Math.min(0.65, (isHighlighted ? 0.48 : isDimmed ? 0.14 : 0.28) + arrivalBoost * 0.3);
         ctx.beginPath();
         ctx.arc(targetX, targetY, pinR, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.globalAlpha = isDimmed ? 0.45 : 0.92;
-        ctx.beginPath();
-        ctx.arc(targetX, targetY, Math.max(1.2, pinR * 0.42), 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       });
     };
 
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    // Draw once on next animation frame so StarMapTorus has populated torusAnchorRef
-    let initRaf = window.requestAnimationFrame(ts => draw(ts || now));
-    if (frozen) {
-      const onResize = () => draw(performance.now());
-      window.addEventListener('resize', onResize);
-      return () => {
-        window.cancelAnimationFrame(initRaf);
-        window.removeEventListener('resize', onResize);
-      };
+    draw(now);
+    const initRaf = window.requestAnimationFrame(ts => draw(ts || now));
+
+    // Recompute anchors cleanly on resize, scroll, and container size changes.
+    let pendingLayoutRaf = 0;
+    const scheduleRedraw = () => {
+      if (pendingLayoutRaf) return;
+      pendingLayoutRaf = window.requestAnimationFrame(ts => {
+        pendingLayoutRaf = 0;
+        draw(ts || performance.now());
+      });
+    };
+
+    const observers: ResizeObserver[] = [];
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(scheduleRedraw);
+      ro.observe(grid);
+      const ordersEl = grid.querySelector<HTMLElement>('.dn-orders');
+      const starmapEl = grid.querySelector<HTMLElement>('.dn-starmap');
+      if (ordersEl) ro.observe(ordersEl);
+      if (starmapEl) ro.observe(starmapEl);
+      observers.push(ro);
     }
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        entries => {
+          isVisibleRef.current = entries.some(e => e.isIntersecting);
+          if (isVisibleRef.current) scheduleRedraw();
+        },
+        { threshold: 0.02 },
+      );
+      io.observe(grid);
+    }
+
+    window.addEventListener('resize', scheduleRedraw);
+    window.addEventListener('scroll', scheduleRedraw, { passive: true, capture: true });
 
     let rafId = 0;
     let lastDraw = now;
-    const tick = (ts: number) => {
-      rafId = window.requestAnimationFrame(tick);
-      if (document.hidden) return;
-      if (ts - lastDraw < 16) return;
-      lastDraw = ts;
-      draw(ts);
+    const onVisibility = () => {
+      if (!document.hidden && isVisibleRef.current) {
+        const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        lastDraw = t;
+        draw(t);
+      }
     };
-    rafId = window.requestAnimationFrame(tick);
+
+    if (!frozen) {
+      const tick = (ts: number) => {
+        rafId = window.requestAnimationFrame(tick);
+        if (document.hidden || !isVisibleRef.current) return;
+        if (ts - lastDraw < 16) return;
+        lastDraw = ts;
+        draw(ts);
+      };
+      rafId = window.requestAnimationFrame(tick);
+      document.addEventListener('visibilitychange', onVisibility);
+    }
 
     return () => {
       window.cancelAnimationFrame(initRaf);
-      window.cancelAnimationFrame(rafId);
+      if (pendingLayoutRaf) window.cancelAnimationFrame(pendingLayoutRaf);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      for (const ro of observers) ro.disconnect();
+      io?.disconnect();
+      window.removeEventListener('resize', scheduleRedraw);
+      window.removeEventListener('scroll', scheduleRedraw, { capture: true });
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [gridRef, hoveredOrderSymbol, ordersKey, reducedMotion, selectedSymbol, torusAnchorRef]);
+  }, [gridRef, hoveredOrderSymbol, isWideViewport, ordersKey, reducedMotion, selectedSymbol, torusAnchorRef]);
 
   return (
     <canvas
       ref={canvasRef}
       className="dn-order-pulses"
+      data-conduits-active={isWideViewport ? undefined : 'false'}
+      style={isWideViewport ? undefined : { display: 'none' }}
       aria-hidden="true"
     />
   );
