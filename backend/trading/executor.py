@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from time import monotonic
 
 from backend.exchange.key_store import ExchangeKeyStore
@@ -29,7 +29,9 @@ AUTO_SOURCES = ("jev", "rule_top2")
 DEFAULT_ORDER_SOURCE = "jev"
 LIVE_MAX_NOTIONAL_CEILING = Decimal("100")
 LIVE_MIN_LEVERAGE = 1
-LIVE_MAX_LEVERAGE = 3
+LIVE_MAX_LEVERAGE = 20
+LIVE_SAFE_LEVERAGE = {"long": 7, "short": 4}
+LIVE_SIZING_MODE = "equal_split"
 AUTO_PCT_MIN = Decimal("0.01")
 AUTO_PCT_MAX = Decimal("0.25")
 LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
@@ -43,7 +45,7 @@ ACTIVE_AUTO_ENV = (
     "AND source IN ('jev', 'rule_top2') "
     "AND status IN ('pending', 'open')"
 )
-JEV_MAX_POSITIONS = 2
+JEV_MAX_POSITIONS = 5
 JEV_COOLDOWN_HOURS = 24
 JEV_DECISION_BY_ID = """
     SELECT id, decided_at, status, picks, rule_top2_picks, slots_json
@@ -245,11 +247,21 @@ def validate_live_key_config(saved, config: dict) -> str | None:
     return None
 
 
-def _clamped_pct(raw) -> Decimal | None:
-    val = _decimal(raw)
-    if val is None or val <= 0:
+def _effective_live_leverage(lever: int, inst: dict) -> int | None:
+    """Clamp requested live leverage to the instrument's OKX max lever when present."""
+    raw_inst_lever = inst.get("lever")
+    if raw_inst_lever in (None, ""):
+        return lever
+    try:
+        inst_dec = _decimal(raw_inst_lever)
+    except InvalidOperation:
+        return lever
+    if inst_dec is None:
+        return lever
+    inst_max = int(inst_dec)
+    if inst_max < LIVE_MIN_LEVERAGE:
         return None
-    return min(val, AUTO_PCT_MAX)
+    return min(lever, inst_max)
 
 
 def _parse_live_leverage(settings) -> int | None:
@@ -561,9 +573,17 @@ class AutoTrader:
             ct, lot, minimum, tick = (
                 _decimal(inst[key]) for key in ("ctVal", "lotSz", "minSz", "tickSz")
             )
-            available = _decimal((await client.balance())["avail_usdt"])
-            if available is None or any(
-                value is None or value <= 0 for value in (price, ct, lot, minimum, tick)
+            bal = await client.balance()
+            total_eq = _decimal(bal.get("total_eq"))
+            available = _decimal(bal.get("avail_usdt"))
+            if (
+                total_eq is None
+                or total_eq <= 0
+                or available is None
+                or any(
+                    value is None or value <= 0
+                    for value in (price, ct, lot, minimum, tick)
+                )
             ):
                 raise OkxUnavailable("OKX 合约规格、价格或余额不可用")
             lever = _parse_live_leverage(settings)
@@ -572,18 +592,30 @@ class AutoTrader:
                     db, trade_id, status="skipped", skip_reason="invalid_leverage"
                 )
                 return False
-            pct = _clamped_pct(settings.get("pct"))
-            if pct is None:
-                await _update(db, trade_id, status="skipped", skip_reason="min_size")
+            effective_lever = _effective_live_leverage(lever, inst)
+            if effective_lever is None:
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="invalid_leverage"
+                )
                 return False
+            max_pos = min(
+                JEV_MAX_POSITIONS,
+                max(1, int(settings.get("jev_max_positions") or JEV_MAX_POSITIONS)),
+            )
             raw_cap = _decimal(settings.get("max_notional_usdt"))
             cap = (
                 min(raw_cap, LIVE_MAX_NOTIONAL_CEILING)
                 if raw_cap is not None
                 else LIVE_MAX_NOTIONAL_CEILING
             )
-            margin = min(available * pct, cap)
-            notional = margin * Decimal(lever)
+            fee_denom = (
+                Decimal("1") + Decimal(effective_lever) * LIVE_MARGIN_FEE_BUFFER_RATE
+            )
+            max_affordable = (available / fee_denom).quantize(
+                Decimal("0.00000001"), rounding=ROUND_DOWN
+            )
+            margin = min(total_eq / Decimal(max_pos), max_affordable, cap)
+            notional = margin * Decimal(effective_lever)
             buffer = notional * LIVE_MARGIN_FEE_BUFFER_RATE
             if margin <= 0 or available < margin + buffer:
                 await _update(
@@ -631,12 +663,12 @@ class AutoTrader:
             mode = (await client.account_config())["pos_mode"]
             pos_side = _pos_side(mode, side)
             # Never trust in-memory leverage cache on live; always enforce iso.
-            if not (LIVE_MIN_LEVERAGE <= lever <= LIVE_MAX_LEVERAGE):
+            if not (LIVE_MIN_LEVERAGE <= effective_lever <= LIVE_MAX_LEVERAGE):
                 await _update(
                     db, trade_id, status="skipped", skip_reason="invalid_leverage"
                 )
                 return False
-            await client.set_leverage(symbol, pos_side, lever=lever)
+            await client.set_leverage(symbol, pos_side, lever=effective_lever)
             await client.place_order(
                 symbol,
                 "buy" if side == "long" else "sell",
@@ -762,7 +794,7 @@ class AutoTrader:
         account_uid=None,
         saved=None,
     ):
-        """Open up to 2 live picks (rule_top2 or jev) with SL-only X2/E1a exits."""
+        """Open up to 5 live picks (rule_top2 or jev) with SL-only X2/E1a exits."""
         settings_map = dict(settings)
         order_source = settings_map.get("order_source") or DEFAULT_ORDER_SOURCE
         if order_source not in AUTO_SOURCES:
