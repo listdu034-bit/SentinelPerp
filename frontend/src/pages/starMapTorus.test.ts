@@ -1,0 +1,273 @@
+import { describe, expect, it } from 'vitest';
+import type { LiveAutoPosition, PickSlotItem } from '../types';
+import type { DeskData, StarCoin } from './deskData';
+import {
+  buildTorusLinks,
+  buildTorusNodes,
+  classifyTorusCategory,
+  computeCameraMatrix,
+  computeTorusSilhouette,
+  diffTorusLinks,
+  generateTorusFibres,
+  hashSymbol,
+  hitTestTorusNodes,
+  precomputeTorusFibres,
+  projectTorusPoint,
+  shortRuleTag,
+  symbolPoloidalAngle,
+  symbolToroidalAngle,
+  TORUS_COLORS,
+  TORUS_EXIT_MS,
+  TORUS_LEGEND,
+  TORUS_MINOR_RATIO,
+  torusPoint3D,
+} from './starMapTorus';
+
+function makeStar(overrides: Partial<StarCoin> = {}): StarCoin {
+  return {
+    symbol: 'TEST-USDT-SWAP',
+    live_phase: 'rally',
+    color_band: 'other',
+    vol_x: 5.0,
+    rank: null,
+    price: 1.0,
+    change_24h: 0.1,
+    cycle_rise: 0.2,
+    oi_coins_multiple: 1.2,
+    ls: 1.0,
+    tp: 1.0,
+    funding: 0.0001,
+    oi: 1_000_000,
+    oi_coins: 1_000_000,
+    squeeze_funding_bps: null,
+    top_watch_at: null,
+    is_lit: false,
+    has_open_cycle: true,
+    ...overrides,
+  };
+}
+
+function makeSlot(overrides: Partial<PickSlotItem> = {}): PickSlotItem {
+  return {
+    slot_index: 1,
+    symbol: 'BTW-USDT-SWAP',
+    direction: 'long',
+    source: 'feature',
+    rule_tier: 1,
+    rule_sources: ['s1_slow'],
+    rule_tags: ['S1 慢逼空'],
+    strength: 1.5,
+    badge: null,
+    sample_n: 20,
+    entered_at: '2026-12-15T14:00:00Z',
+    price_at_enter: 0.44,
+    current_price: 0.46,
+    ret_since_entry: 0.045,
+    jev_visible: true,
+    jev_chosen: false,
+    jev_prob: null,
+    jev_tp_prob: null,
+    ...overrides,
+  };
+}
+
+function makePos(overrides: Partial<LiveAutoPosition> = {}): LiveAutoPosition {
+  return {
+    id: 1,
+    symbol: 'BTW-USDT-SWAP',
+    side: 'long',
+    status: 'open',
+    entry_time: '2026-12-15T13:00:00Z',
+    entry_px: 0.44,
+    current_px: 0.46,
+    size: 500,
+    sl_px: 0.396,
+    pnl_usdt: 12.0,
+    return_pct: 0.045,
+    source: 'jev',
+    exit_status: 'none',
+    exit_signal: null,
+    exit_signal_label: null,
+    ...overrides,
+  };
+}
+
+describe('starMapTorus pure geometry & projection', () => {
+  it('computes unit surface normals and finite perspective projections that respond to yaw', () => {
+    const majorR = 140;
+    const minorR = majorR * TORUS_MINOR_RATIO;
+    const pA = torusPoint3D(0.5, 1.1, majorR, minorR, 0);
+    const nLen = Math.hypot(pA.nx, pA.ny, pA.nz);
+    expect(nLen).toBeCloseTo(1, 5);
+
+    const proj0 = projectTorusPoint(0.5, 1.1, majorR, minorR, 0, 260, 220);
+    const proj1 = projectTorusPoint(0.5, 1.1, majorR, minorR, 0.8, 260, 220);
+    expect(Number.isFinite(proj0.x)).toBe(true);
+    expect(Number.isFinite(proj0.y)).toBe(true);
+    expect(proj0.depthNorm).toBeGreaterThanOrEqual(0);
+    expect(proj0.depthNorm).toBeLessThanOrEqual(1);
+    expect(Math.hypot(proj1.x - proj0.x, proj1.y - proj0.y)).toBeGreaterThan(5);
+
+    // Front-most point scales larger than farthest back point.
+    const samples = Array.from({ length: 32 }, (_, i) =>
+      projectTorusPoint((i / 32) * Math.PI * 2, 0, majorR, minorR, 0.5, 260, 220),
+    );
+    const front = samples.reduce((a, b) => (b.z > a.z ? b : a));
+    const back = samples.reduce((a, b) => (b.z < a.z ? b : a));
+    expect(front.scale).toBeGreaterThan(back.scale);
+    expect(front.depthNorm).toBeGreaterThan(back.depthNorm);
+  });
+
+  it('generates 4,500–5,500 deterministic toroidal and poloidal fibre segments with precomputed buffers', () => {
+    const a = generateTorusFibres();
+    const b = generateTorusFibres();
+    expect(a.length).toBe(5024);
+    expect(a.length).toBeGreaterThanOrEqual(4500);
+    expect(a.length).toBeLessThanOrEqual(5500);
+    expect(a[0]).toEqual(b[0]);
+    expect(a[a.length - 1]).toEqual(b[b.length - 1]);
+    expect(a.filter(s => s.kind === 'toroidal').length).toBe(3360);
+    expect(a.filter(s => s.kind === 'poloidal').length).toBe(1664);
+
+    const pre = precomputeTorusFibres(a);
+    expect(pre.count).toBe(a.length);
+    expect(pre.cosU1.length).toBe(a.length);
+    expect(pre.ring1[0]).toBeGreaterThan(1 - TORUS_MINOR_RATIO - 1e-4);
+    expect(pre.ring1[0]).toBeLessThan(1 + TORUS_MINOR_RATIO + 1e-4);
+  });
+
+  it('computes an invariant outer silhouette and clearly open dark inner hole for the camera tilt', () => {
+    const cam = computeCameraMatrix();
+    // Column norms of rotation matrix must be unit length.
+    expect(Math.hypot(cam.m00, cam.m10, cam.m20)).toBeCloseTo(1, 5);
+    expect(Math.hypot(cam.m02, cam.m12, cam.m22)).toBeCloseTo(1, 5);
+
+    const sil = computeTorusSilhouette();
+    expect(sil.outer.length).toBeGreaterThanOrEqual(80);
+    expect(sil.hole.length).toBeGreaterThanOrEqual(48);
+    expect(sil.width).toBeGreaterThan(2.2);
+    expect(sil.height).toBeGreaterThan(2.7);
+    // Inner hole must be clearly open (~0.56R wide x ~0.97R tall).
+    expect(sil.holeWidth).toBeGreaterThan(0.4);
+    expect(sil.holeHeight).toBeGreaterThan(0.8);
+    expect(sil.holeWidth).toBeLessThan(sil.width * 0.45);
+  });
+
+  it('produces stable symbol hashes and distinct poloidal phase bands', () => {
+    const h1 = hashSymbol('BTW-USDT-SWAP');
+    const h2 = hashSymbol('BTW-USDT-SWAP');
+    const h3 = hashSymbol('EDEN-USDT-SWAP');
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
+
+    const u = symbolToroidalAngle('BTW-USDT-SWAP');
+    expect(u).toBe(symbolToroidalAngle('BTW-USDT-SWAP'));
+    expect(u).toBeGreaterThanOrEqual(0);
+    expect(u).toBeLessThan(Math.PI * 2);
+
+    const vLaunch = symbolPoloidalAngle('BTC-USDT-SWAP', 'launch');
+    const vRally = symbolPoloidalAngle('BTC-USDT-SWAP', 'rally');
+    const vPullback = symbolPoloidalAngle('BTC-USDT-SWAP', 'pullback');
+    const vDecline = symbolPoloidalAngle('BTC-USDT-SWAP', 'decline');
+    const vRange = symbolPoloidalAngle('BTC-USDT-SWAP', 'range');
+    const uniqueBands = new Set([vLaunch, vRally, vPullback, vDecline, vRange]);
+    expect(uniqueBands.size).toBe(5);
+  });
+});
+
+describe('starMapTorus category mapping, legend, links, and diffing', () => {
+  it('enforces current-rules category precedence and exposes only the 6 current legend items', () => {
+    const starTopAndAvoid = makeStar({ top_type: 't1_blowoff', hint_avoid: true, is_lit: true });
+    expect(classifyTorusCategory(starTopAndAvoid, makeSlot(), makePos())).toBe('held');
+    expect(classifyTorusCategory(starTopAndAvoid, makeSlot({ direction: 'long' }), undefined)).toBe('pool_long');
+    expect(classifyTorusCategory(starTopAndAvoid, makeSlot({ direction: 'short' }), undefined)).toBe('pool_short');
+    expect(classifyTorusCategory(starTopAndAvoid, undefined, undefined)).toBe('top_signal');
+    expect(classifyTorusCategory(makeStar({ is_lit: true }), undefined, undefined)).toBe('top_signal');
+    expect(classifyTorusCategory(makeStar({ hint_avoid: true }), undefined, undefined)).toBe('avoid');
+    expect(classifyTorusCategory(makeStar(), undefined, undefined)).toBe('other');
+
+    const legendLabels = TORUS_LEGEND.map(item => item.label);
+    expect(legendLabels).toEqual(['持仓', '候选·做多', '候选·做空', '见顶信号', '别碰', '其他']);
+    expect(legendLabels.join('|')).not.toMatch(/逼空·火箭|负费率·散户偏多|空头拥挤/);
+  });
+
+  it('builds nodes including held/pool coins absent from stars and prioritises jev_visible up to 15', () => {
+    const data = {
+      stars: [makeStar({ symbol: 'BTW-USDT-SWAP', live_phase: 'rally' })],
+      extra_coins: {},
+    } as unknown as DeskData;
+    const slots: PickSlotItem[] = Array.from({ length: 18 }, (_, i) =>
+      makeSlot({
+        slot_index: i + 1,
+        symbol: i === 0 ? 'BTW-USDT-SWAP' : `C${i + 1}-USDT-SWAP`,
+        direction: i === 1 ? 'short' : 'long',
+        rule_sources: i === 1 ? ['t4_long_crowd'] : i === 0 ? ['s1_slow'] : ['s4_build'],
+        rule_tags: i === 1 ? ['T4 多头拥挤回落'] : i === 0 ? ['S1 慢逼空'] : ['S4 加仓拉升·未拥挤'],
+        jev_visible: i < 12,
+      }),
+    );
+    const positions = [makePos({ symbol: 'BTW-USDT-SWAP', side: 'long' }), makePos({ id: 2, symbol: 'NEW-USDT-SWAP', side: 'short' })];
+
+    const nodes = buildTorusNodes(data, slots, positions);
+    expect(nodes.find(n => n.symbol === 'NEW-USDT-SWAP')?.category).toBe('held');
+    expect(nodes.find(n => n.symbol === 'NEW-USDT-SWAP')?.ringColor).toBe(TORUS_COLORS.pool_short);
+    expect(nodes.find(n => n.symbol === 'C2-USDT-SWAP')?.category).toBe('pool_short');
+
+    const links = buildTorusLinks(data, slots, positions, 12, 15);
+    // 2 held + 15 pool (BTW long is deduplicated into its held link).
+    expect(links.filter(l => l.isHeld)).toHaveLength(2);
+    expect(links.filter(l => !l.isHeld)).toHaveLength(15);
+    expect(links[0].label).toBe('持仓 BTW 多 S1');
+    expect(links[1].label).toBe('持仓 NEW 空');
+    expect(links[2].label).toBe('C2 空 T4');
+    expect(shortRuleTag(slots[2])).toBe('S4');
+  });
+
+  it('diffs added and removed candidate links with enter/steady/exit animation states', () => {
+    const slotA = makeSlot({ symbol: 'A-USDT-SWAP', direction: 'long', slot_index: 1 });
+    const slotB = makeSlot({ symbol: 'B-USDT-SWAP', direction: 'short', slot_index: 2, rule_sources: ['t4_long_crowd'] });
+    const slotC = makeSlot({ symbol: 'C-USDT-SWAP', direction: 'long', slot_index: 3 });
+
+    const list1 = buildTorusLinks(undefined, [slotA, slotB], undefined);
+    const s0 = diffTorusLinks([], list1, 1000, true);
+    expect(s0.map(s => [s.key, s.mode])).toEqual([
+      ['A-USDT-SWAP:long', 'steady'],
+      ['B-USDT-SWAP:short', 'steady'],
+    ]);
+
+    // B removed, C added at t=2000 -> A steady, C enter, B exit.
+    const list2 = buildTorusLinks(undefined, [slotA, slotC], undefined);
+    const s1 = diffTorusLinks(s0, list2, 2000, false);
+    expect(s1.find(s => s.key === 'A-USDT-SWAP:long')?.mode).toBe('steady');
+    expect(s1.find(s => s.key === 'C-USDT-SWAP:long')?.mode).toBe('enter');
+    expect(s1.find(s => s.key === 'B-USDT-SWAP:short')?.mode).toBe('exit');
+
+    // After exit duration elapses, B is pruned; re-adding B restarts enter.
+    const s2 = diffTorusLinks(s1, list2, 2000 + TORUS_EXIT_MS + 10, false);
+    expect(s2.find(s => s.key === 'B-USDT-SWAP:short')).toBeUndefined();
+    const s3 = diffTorusLinks(s1, [list1[0], list1[1]], 2200, false);
+    expect(s3.find(s => s.key === 'B-USDT-SWAP:short')?.mode).toBe('enter');
+  });
+
+  it('hit-tests closest projected nodes within hit radius and favours front/candidate nodes', () => {
+    const nodes = buildTorusNodes(
+      { stars: [makeStar({ symbol: 'OTHER-USDT-SWAP' }), makeStar({ symbol: 'BTW-USDT-SWAP' })] } as unknown as DeskData,
+      [makeSlot({ symbol: 'BTW-USDT-SWAP', direction: 'long' })],
+      undefined,
+    );
+    const otherNode = nodes.find(n => n.symbol === 'OTHER-USDT-SWAP')!;
+    const poolNode = nodes.find(n => n.symbol === 'BTW-USDT-SWAP')!;
+    const projected = [
+      {
+        node: otherNode,
+        proj: { x: 100, y: 100, z: -20, scale: 0.9, depthNorm: 0.3, facing: -0.5, isFront: false },
+      },
+      {
+        node: poolNode,
+        proj: { x: 102, y: 100, z: 40, scale: 1.1, depthNorm: 0.8, facing: 0.8, isFront: true },
+      },
+    ];
+    expect(hitTestTorusNodes(101, 100, projected, 12)?.symbol).toBe('BTW-USDT-SWAP');
+    expect(hitTestTorusNodes(200, 200, projected, 12)).toBeNull();
+  });
+});

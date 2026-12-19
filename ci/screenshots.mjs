@@ -644,6 +644,7 @@ try {
         reducedMotion: 'reduce', serviceWorkers: 'block',
       });
       await context.addInitScript(({ origin, sessionKey, token }) => {
+        window.__CI_FREEZE_MOTION__ = true;
         if (location.origin === origin && location.pathname !== '/login') sessionStorage.setItem(sessionKey, token);
       }, { origin, sessionKey, token });
       await context.routeWebSocket('**/ws/**', socket => {
@@ -933,7 +934,23 @@ try {
         await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
         await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
-        await desk.getByRole('img', { name: '全市场合约按周期阶段分布' }).waitFor();
+        const starmapRegion = desk.getByRole('region', { name: '全市场星图', exact: true });
+        await starmapRegion.getByText('289 合约 · 候选 15 · 持仓 3', { exact: true }).waitFor();
+        await starmapRegion.getByRole('img', { name: '全市场星图：289 合约，候选 15，持仓 3' }).waitFor();
+        const starLegend = starmapRegion.locator('.dn-legend');
+        await starLegend.getByText('持仓', { exact: true }).waitFor();
+        await starLegend.getByText('候选·做多', { exact: true }).waitFor();
+        await starLegend.getByText('候选·做空', { exact: true }).waitFor();
+        await starLegend.getByText('见顶信号', { exact: true }).waitFor();
+        for (const retired of ['逼空·火箭', '负费率·散户偏多', '空头拥挤']) {
+          if (await starLegend.getByText(retired).count() !== 0) {
+            throw new Error(`StarMap legend must not contain retired category "${retired}"`);
+          }
+        }
+        const starLabels = starmapRegion.getByRole('group', { name: '星图候选连线', exact: true });
+        await starLabels.getByRole('button', { name: '持仓 BTW 多 S1', exact: true }).waitFor();
+        await starLabels.getByRole('button', { name: '持仓 EDEN 空 T4', exact: true }).waitFor();
+        await starLabels.getByRole('button', { name: 'BARD 多 S4', exact: true }).waitFor();
         if (await desk.getByRole('region', { name: '选中', exact: true }).count() !== 0) {
           throw new Error('Desk must not render removed SelectedPanel');
         }
@@ -1000,6 +1017,39 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const canvasNonBlank = await starmapRegion.locator('canvas.dn-torus-canvas').evaluate(canvas => {
+          const ctx = canvas.getContext('2d');
+          if (!ctx || canvas.width === 0 || canvas.height === 0) return 0;
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let lit = 0;
+          for (let i = 3; i < data.length; i += 64) {
+            if (data[i] > 10) lit++;
+          }
+          return lit;
+        });
+        if (canvasNonBlank < 20) {
+          throw new Error(`Desk torus canvas appears blank at ${width}px (sampled lit pixels=${canvasNonBlank})`);
+        }
+        const stageBox = await starmapRegion.locator('.dn-torus-stage').boundingBox();
+        const labelsBox = await starLabels.boundingBox();
+        if (!stageBox || !labelsBox) {
+          throw new Error(`Missing torus stage/labels bounding boxes at ${width}px`);
+        }
+        if (width >= 1024) {
+          // Labels occupy the right ~34% column and must never intrude into the left 66% torus stage.
+          const minLabelLeft = stageBox.x + stageBox.width * 0.64;
+          if (labelsBox.x < minLabelLeft - 2) {
+            throw new Error(`Desk torus labels intrude into left 66% stage at ${width}px (labels.x=${labelsBox.x.toFixed(1)} < ${minLabelLeft.toFixed(1)})`);
+          }
+        } else if (width === 390) {
+          // On 390px phone, labels sit cleanly below the torus band without clipping.
+          if (labelsBox.y < stageBox.y + 260) {
+            throw new Error(`Desk 390px torus labels did not move below torus band (labels.y=${labelsBox.y.toFixed(1)}, stage.y=${stageBox.y.toFixed(1)})`);
+          }
+          if (labelsBox.x + labelsBox.width > stageBox.x + stageBox.width + 2) {
+            throw new Error(`Desk 390px torus labels overflow stage width`);
+          }
+        }
         if (width === 1440) {
           const poolBox = await slotsRegion.boundingBox();
           const starBox = await desk.getByRole('region', { name: '全市场星图', exact: true }).boundingBox();
@@ -1072,10 +1122,9 @@ try {
         await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'desk', width, screenshot: deskShot });
         const chartRegion = desk.getByRole('region', { name: '选中币图', exact: true });
-        await desk.locator('.dn-legend').getByText('见顶形态(T1–T4)').waitFor();
         await slotsRegion.getByRole('button', { name: /BTW/ }).first().click();
         await chartRegion.getByText('◆ BTW · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
-        await desk.getByRole('region', { name: '全市场星图' }).getByRole('button', { name: /^BARD$/ }).click();
+        await starLabels.getByRole('button', { name: 'BARD 多 S4', exact: true }).click();
         await chartRegion.getByText('◆ BARD · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
         await Promise.all([
           page.waitForResponse(response => response.url().endsWith('/BARD-USDT-SWAP?bar=4H')),

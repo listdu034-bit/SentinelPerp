@@ -371,6 +371,7 @@ let reducedMotion = false;
 
 beforeEach(() => {
   reducedMotion = false;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
@@ -396,6 +397,7 @@ afterEach(() => {
   cleanup();
   mock.restore();
   m2Mock.restore();
+  vi.restoreAllMocks();
 });
 
 function renderDesk() {
@@ -421,10 +423,20 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText('空头拥挤')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText('别碰')).toBeTruthy();
-  const legend = screen.getByRole('region', { name: '全市场星图' }).querySelector('.dn-legend') as HTMLElement;
+  const starmap = screen.getByRole('region', { name: '全市场星图' });
+  await within(starmap).findByText('5 合约 · 候选 15 · 持仓 0');
+  expect(within(starmap).getByRole('img', { name: '全市场星图：5 合约，候选 15，持仓 0' })).toBeTruthy();
+  const legend = starmap.querySelector('.dn-legend') as HTMLElement;
   expect(legend).not.toBeNull();
+  expect(within(legend).getByText('持仓')).toBeTruthy();
+  expect(within(legend).getByText('候选·做多')).toBeTruthy();
+  expect(within(legend).getByText('候选·做空')).toBeTruthy();
+  expect(within(legend).getByText('见顶信号')).toBeTruthy();
   expect(within(legend).getByText('别碰')).toBeTruthy();
-  expect(within(legend).getByText('见顶形态(T1–T4)')).toBeTruthy();
+  expect(within(legend).getByText('其他')).toBeTruthy();
+  expect(within(legend).queryByText('逼空·火箭')).toBeNull();
+  expect(within(legend).queryByText('负费率·散户偏多')).toBeNull();
+  expect(within(legend).queryByText('空头拥挤')).toBeNull();
   expect(screen.getByText('71')).toBeTruthy();
   expect(within(screen.getByRole('banner')).getByText(/^全市场 /)).toBeTruthy();
 
@@ -439,7 +451,7 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   await within(chart).findByRole('img', { name: '价格 K 线与持仓资金费' });
 });
 
-it('selects coins from 信号流 (including extra_coins), 星图 keyboard, and 爆仓热力 to drive bottom panels', async () => {
+it('selects coins from 信号流 (including extra_coins), 星图候选连线, and 爆仓热力 to drive bottom panels', async () => {
   renderDesk();
   const chart = await screen.findByRole('region', { name: '选中币图' });
   await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
@@ -449,10 +461,13 @@ it('selects coins from 信号流 (including extra_coins), 星图 keyboard, and �
   fireEvent.click(within(feed).getAllByRole('button', { name: /MEME/ })[0]);
   await within(chart).findByText('◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h');
 
-  // Click ROCKET pill in 星图 -> drives chart heading
+  // Click OTHER candidate label button in 星图 -> drives chart heading & tooltip on hover
   const starmap = screen.getByRole('region', { name: '全市场星图' });
-  fireEvent.click(within(starmap).getByRole('button', { name: /^ROCKET$/ }));
-  await within(chart).findByText('◆ ROCKET · 价格 / 持仓量（币） / 资金费 · 36h');
+  const otherLabelBtn = await within(starmap).findByRole('button', { name: 'OTHER 多 S4' });
+  fireEvent.mouseEnter(otherLabelBtn);
+  expect(starmap.querySelector('.dn-star-tooltip')).not.toBeNull();
+  fireEvent.click(otherLabelBtn);
+  await within(chart).findByText('◆ OTHER · 价格 / 持仓量（币） / 资金费 · 36h');
 
   // Click arbitrary symbol EXTRA from 信号流 (only in extra_coins) -> resolves cleanly & shows empty phase state
   fireEvent.click(within(feed).getByRole('button', { name: /EXTRA.*已拦截·逼空中/ }));
@@ -460,14 +475,8 @@ it('selects coins from 信号流 (including extra_coins), 星图 keyboard, and �
   const phase = screen.getByRole('region', { name: '周期相位' });
   await within(phase).findByText('近 7 天暂无上涨周期相位数据');
 
-  // Keyboard Enter on star map SVG dot selects AVOID
-  const avoidStar = within(starmap).getByRole('button', { name: /^AVOID · 下跌 · 别碰 \/ 空头拥挤 · / });
-  fireEvent.keyDown(avoidStar, { key: 'Enter' });
-  await within(chart).findByText('◆ AVOID · 价格 / 持仓量（币） / 资金费 · 36h');
-
-  // Keyboard Enter on star map SVG dot selects EDEN
-  const edenStar = within(starmap).getByRole('button', { name: /^EDEN · / });
-  fireEvent.keyDown(edenStar, { key: 'Enter' });
+  // Click EDEN short candidate label in 星图 -> selects EDEN
+  fireEvent.click(within(starmap).getByRole('button', { name: 'EDEN 空 T4' }));
   await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
 
   // Click MEME row in 爆仓热力 selects MEME
