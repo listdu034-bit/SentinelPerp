@@ -307,8 +307,8 @@ Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/
 | GET | `/api/settings/jev-config/status` | Bearer session | `Cache-Control: no-store`；返回 Jev Key 配置状态与末 4 位掩码（独立于 DeepSeek） |
 | POST | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；加密保存 Jev API Key 至 `jev_config.enc` |
 | DELETE | `/api/settings/jev-config` | Bearer session | `Cache-Control: no-store`；204 清除 Jev Key 并写入 `jev_config.disabled` |
-| GET | `/api/exchanges/okx/bot/live-auto` | Bearer session | 仅支持 OKX 实盘（`env='live'`）；返回 `armed`、多空方向开关、`order_source`（`'jev' | 'rule_top2'`，默认 `'jev'`）、`auto_leverage`（`1..3`）、`pct`、最多 2 仓实盘持仓（仅止损 `sl_px`，多单实时离场信号状态）与近 10 笔已平仓记录（原 `/bot`、`/bot/jev` 模拟盘接口已移除并返回 404；`env=demo` 在密钥/账户/手动交易接口返回 422） |
-| PUT | `/api/exchanges/okx/bot/live-auto` | Bearer session | 切换实盘自动交易开关、多空方向、`order_source`、`auto_leverage`（`1..3`）与每单比例 `pct`（开启或运行中提高风险需确认口令 `开启实盘自动交易`） |
+| GET | `/api/exchanges/okx/bot/live-auto` | Bearer session | 仅支持 OKX 实盘（`env='live'`）；返回 `armed`、多空方向开关、`order_source`（`'jev' \| 'rule_top2'`，默认 `'jev'`）、`auto_leverage`（`1..20`）、`max_leverage`（`20`）、`safe_leverage`（`{"long": 7, "short": 4}`）、`sizing_mode`（`"equal_split"`）、`max_positions`（默认 `5`）、`pct`（兼容字段，实盘下单忽略）、最多 5 仓实盘持仓（仅止损 `sl_px`，多单实时离场信号状态）与近 10 笔已平仓记录（原 `/bot`、`/bot/jev` 模拟盘接口已移除并返回 404；`env=demo` 在密钥/账户/手动交易接口返回 422） |
+| PUT | `/api/exchanges/okx/bot/live-auto` | Bearer session | 切换实盘自动交易开关、多空方向、`order_source`、`auto_leverage`（`1..20`）与兼容字段 `pct`（开启或运行中新增方向/切换来源/修改杠杆需确认口令 `开启实盘自动交易`） |
 | POST | `/api/exchanges/okx/bot/live-auto/stop` | Bearer session | 立即停止实盘自动交易（`disarm_reason='user_stop'`），保留交易所端已有止损单与平仓对账 |
 
 详见 [JEV.md](JEV.md) 与 [PICK_AGENT.md](PICK_AGENT.md)。

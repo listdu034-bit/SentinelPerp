@@ -370,7 +370,9 @@ async def test_runtime_live_armed_filter_shadow_unfiltered_and_fail_open(
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             chosen_pools.append([s.symbol for s in slot_list])
             return chooser.ChooserResult(
                 chooser_kind="null",
@@ -475,7 +477,9 @@ async def test_filtered_churn_guard_ignores_unlisted_entry_and_triggers_on_trada
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             choose_calls.append([s.symbol for s in slot_list])
             return chooser.ChooserResult(
                 chooser_kind="null",

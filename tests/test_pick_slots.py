@@ -957,7 +957,9 @@ async def test_pick_slots_tick_never_holds_db_lock_during_jev_http(monkeypatch):
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             assert not lock_held["active"], "DB lock held during Jev HTTP!"
             events.append("http_choose")
             return chooser.ChooserResult(

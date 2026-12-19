@@ -583,7 +583,9 @@ async def test_runtime_jev_v3_passes_full_unified_pool_and_triggers_on_any_chang
     seen_choose_syms: list[list[tuple[str, str]]] = []
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             seen_choose_syms.append([(s.symbol, s.direction) for s in slot_list])
             return chooser.ChooserResult(
                 chooser_kind="jev",

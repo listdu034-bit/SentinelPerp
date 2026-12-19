@@ -380,16 +380,27 @@ async def test_churn_guard_top12_only_dropout_silent_and_3min_debounce():
         )
         == "slot_change"
     )
-    # 15m periodic still triggers when open_positions_count < 2
+    # 15m periodic triggers when open_positions_count < max_positions (default 5)
+    for open_n in (1, 2, 4):
+        assert (
+            chooser.should_run_chooser(
+                slots=one,
+                membership_changed=False,
+                last_decided_at=T0 - timedelta(minutes=15),
+                open_positions_count=open_n,
+                now=T0,
+            )
+            == "periodic"
+        )
     assert (
         chooser.should_run_chooser(
             slots=one,
             membership_changed=False,
             last_decided_at=T0 - timedelta(minutes=15),
-            open_positions_count=1,
+            open_positions_count=5,
             now=T0,
         )
-        == "periodic"
+        is None
     )
     assert (
         chooser.should_run_chooser(
@@ -397,6 +408,7 @@ async def test_churn_guard_top12_only_dropout_silent_and_3min_debounce():
             membership_changed=False,
             last_decided_at=T0 - timedelta(minutes=15),
             open_positions_count=2,
+            max_positions=2,
             now=T0,
         )
         is None
@@ -502,7 +514,9 @@ async def test_runtime_obs_syms_drops_pick_slot_events_and_caps_jev_to_12(monkey
             yield FakeDB()
 
     class FakeChooser:
-        async def choose(self, slot_list, *, open_positions_count, now):
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
             seen_jev_len.append(len(slot_list))
             return chooser.ChooserResult(
                 chooser_kind="null",

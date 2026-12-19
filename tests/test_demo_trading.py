@@ -148,7 +148,7 @@ async def test_auto_trader_reconciles_ambiguous_placement_without_retry(monkeypa
             ]
         ),
         ticker=AsyncMock(return_value={"last": "100"}),
-        balance=AsyncMock(return_value={"avail_usdt": "1000"}),
+        balance=AsyncMock(return_value={"total_eq": "1000", "avail_usdt": "1000"}),
         positions=AsyncMock(return_value=[]),
         account_config=AsyncMock(return_value={"pos_mode": "net_mode"}),
         set_leverage=AsyncMock(),
