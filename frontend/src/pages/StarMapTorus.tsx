@@ -316,11 +316,11 @@ export default function StarMapTorus({
 
       const { width, height } = stageSize;
       const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
-      const targetW = Math.round(width * dpr);
-      const targetH = Math.round(height * dpr);
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
+      const canvasW = Math.round(width * dpr);
+      const canvasH = Math.round(height * dpr);
+      if (canvas.width !== canvasW || canvas.height !== canvasH) {
+        canvas.width = canvasW;
+        canvas.height = canvasH;
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -357,9 +357,9 @@ export default function StarMapTorus({
 
       // Horn disc fills ~85% of panel height, centred, leaving 28px spike margin so rim needles never clip.
       const spikePad = 56;
-      const targetW = Math.min(width * 0.85, Math.max(160, width - spikePad));
-      const targetH = Math.min(height * 0.85, Math.max(160, height - spikePad));
-      const majorR = Math.min(targetW / SILHOUETTE.width, targetH / SILHOUETTE.height);
+      const discW = Math.min(width * 0.85, Math.max(160, width - spikePad));
+      const discH = Math.min(height * 0.85, Math.max(160, height - spikePad));
+      const majorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
       const minorR = majorR * TORUS_MINOR_RATIO;
       const visCx = width * 0.5;
       const visCy = height * 0.5;
