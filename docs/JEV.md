@@ -1,8 +1,8 @@
-# Jev v3 多空影子评估、X2/E1a 离场与 OKX 模拟盘联调
+# Jev v3 多空影子评估、X2/E1a 离场与 OKX 实盘自动执行
 
 SentinelPerp 采用**进场 / 离场分离**的两段式架构（决策 39、40 分支 A）：
 1. **统一 8 槽进场池（Entry）**：规则引擎每分钟维护最多 **8 个多空共用槽位**（`backend/opportunities/slots.py`，空单上限 4），每槽方向由规则固定（多 = `S1`/`S4`，空 = `T4`）并带来源标签（`feature`/`case`/`both`）。TypeSafe AI System One（`Jev`，schema **`jev-v3`**）作为影子对照评估全部多空槽位，同时每轮必记 `rule_top2_picks` 与 `random_picks`。
-2. **仅止损持仓离场（Exit）**：交易机器人（`backend/trading/executor.py`，目前仅 `env='demo'`）按 **X2（多）** 与 **E1a（空）** 离场，交易所**仅挂止损、无止盈**（`tp_px = NULL`，`attachAlgoOrds` 不含 `tpTriggerPx`，算法历史查 `ordType='conditional'`）：
+2. **仅止损持仓离场（Exit）**：实盘自动交易执行器（`backend/trading/executor.py` `AutoTrader`，仅 `env='live'`，`LIVE_LOCK = 420229`）按 **X2（多）** 与 **E1a（空）** 离场，交易所**仅挂止损、无止盈**（`tp_px = NULL`，`attachAlgoOrds` 不含 `tpTriggerPx`，算法历史查 `ordType='conditional'`）：
    - **多单**：`SL = entry × 0.90` 向入场价取整（CEILING，止损距离 ≤ 10%）+ 每分钟见顶信号市价离场 + 48h。
    - **空单**：提交前检查 `last_price < ref_high`（否则跳过 `above_ref_high`），`SL = min(ref_high, price × 1.20)` 向下取整且须 `> price` + 48h（不触发见顶信号离场）。
 
@@ -31,7 +31,7 @@ SentinelPerp 采用**进场 / 离场分离**的两段式架构（决策 39、40 
 
 ## 2. 持仓离场监控（`backend/opportunities/exit_signals.py` + `executor.py`）
 
-- **执行频率**：存在活跃 Jev 持仓时，每分钟在 `pick_slots` 任务结束后触发 `DemoTrader.tick_jev(..., env="demo")` 执行 `reconcile()`。
+- **执行频率**：存在活跃实盘自动持仓时，每分钟在 `pick_slots` 任务结束后触发 `AutoTrader.tick_jev(pool)` 执行 `reconcile()`。
 - **离场优先级**（位于交易所 `TP10 / SL5` 之后、`48h` 到期之前）：
   1. `top_watch`（见顶观察）
   2. `lit`（红灯）
@@ -55,7 +55,7 @@ SentinelPerp 采用**进场 / 离场分离**的两段式架构（决策 39、40 
 - **`rule_top2` 基线优先级**：(a) 空单 `source='both'`（`T4 双确认`）> (b) Tier 1（`S1` 多 / `T4` 空）> (c) Tier 2（早段 `S4` 多），组内按 `strength` 降序、`symbol` 升序，最多 2 笔、单币不重。
 - **计分板严格隔离与虚拟成交去重**：`scoreboard.v3` 仅统计 `schema_version = 'jev-v3'` 行（绝不混入旧 `jev-v2` 行），按 `(decided_at, id)` 顺序逐臂独立去重：同一 `(symbol, direction)` 仅在上一笔虚拟成交平仓（`exit_at`，旧行缺省回退 `entry_bar_time + 48h`）且距上次入场满 **24 小时**冷却后才计为新成交（`censored` 首笔同样阻塞重复 48h；`skipped_entry_ge_high` 未开仓、不阻塞后续重复且不计入 `raw_n`）；`t4_both` 仅从去重后的 `rule_top2` 空单中提取。各臂展示去重后 `n`、`D 天`（独立入场 UTC 天数）与小字 `去重前 N`（全部非跳过原始选中数，恒有 `n ≤ raw_n`），仅当 `n ≥ 30` **且** `D ≥ 10` 才解除 `样本不足`；旧版 `jev-v2` 展示处统一标注 `旧版 v2（未去重）`。
 
-## 4. 独立加密密钥与模拟盘联调隔离
+## 4. 独立加密密钥与实盘护栏
 
 - **独立密钥槽位**：加密存储于 `AI_SETTINGS_DIR/jev_config.enc`（与 DeepSeek `ai_config.enc` 隔离，清除写 `jev_config.disabled`），接口均带 `Cache-Control: no-store` 且仅返回末 4 位掩码（`••••••••xxxx`）。
-- **模拟盘专用（`env = 'demo'`）**：`trade_bot_settings.jev_enabled` 默认 **`FALSE`**，`order_source` 默认 **`'rule_top2'`**（可选 `'jev'`），界面标注 **`模拟盘联调（策略未验证）`**；最多 **2 仓**、同一 `(symbol, direction)` **24 小时冷却**与日停跨 `rule_top2`/`jev` 合并计算，绝不换仓，绝不触碰实盘。
+- **OKX 实盘专用（`env = 'live'`，模拟盘代码已移除）**：`trade_bot_settings.jev_enabled` 默认 **`FALSE`**，`order_source` 默认 **`'jev'`**（可选 `'rule_top2'`），开启需输入确认口令并校验绑定 IP 的交易密钥；最多 **2 仓**、同一 `(symbol, direction)` **24 小时冷却**与 3% 权益日停（含浮亏）跨 `jev`/`rule_top2` 合并计算，绝不换仓。
