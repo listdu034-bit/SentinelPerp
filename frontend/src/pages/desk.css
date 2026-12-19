@@ -453,7 +453,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: 0 0 auto;
   width: 100%;
+  height: auto;
   padding: 7px 6px;
   border: 0;
   border-bottom: 1px solid var(--dn-inner);
@@ -593,8 +595,11 @@
 .dn-slot-row {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 4px;
+  flex: 0 0 auto;
   width: 100%;
+  height: auto;
   padding: 6px 6px;
   border: 1px solid transparent;
   border-bottom-color: var(--dn-inner);
@@ -1026,6 +1031,7 @@
   grid-template-columns: 42px 58px auto minmax(0, 1fr);
   gap: 6px;
   align-items: center;
+  flex: 0 0 auto;
   width: 100%;
   padding: 6px 4px;
   min-height: 32px;

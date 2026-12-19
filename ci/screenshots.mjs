@@ -998,6 +998,29 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const poolRowCheck = await slotsRegion.locator('.dn-slot-row').evaluateAll(rows => {
+          const rects = rows.map(row => row.getBoundingClientRect());
+          for (let i = 0; i < rows.length; i++) {
+            const row = rows[i];
+            const r = rects[i];
+            if (row.scrollHeight > row.clientHeight + 1) {
+              return `Row #${i + 1} content overflows its box (${row.scrollHeight} > ${row.clientHeight})`;
+            }
+            for (const child of row.children) {
+              const cr = child.getBoundingClientRect();
+              if (cr.bottom > r.bottom + 1) {
+                return `Row #${i + 1} child overflows bottom (${cr.bottom.toFixed(1)} > ${r.bottom.toFixed(1)})`;
+              }
+            }
+            if (i > 0 && rects[i - 1].bottom > r.top + 0.5) {
+              return `Row #${i} bottom (${rects[i - 1].bottom.toFixed(1)}) overlaps row #${i + 1} top (${r.top.toFixed(1)})`;
+            }
+          }
+          return null;
+        });
+        if (poolRowCheck) {
+          throw new Error(`Desk candidate pool rows overlap at ${width}px: ${poolRowCheck}`);
+        }
         const tickerBox = await desk.locator('.dn-ticker').boundingBox();
         if (!tickerBox || tickerBox.height >= 40) {
           throw new Error(`Desk LIVE ticker must be a single line (< 40px), got ${tickerBox?.height}`);

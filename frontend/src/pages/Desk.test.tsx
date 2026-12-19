@@ -641,6 +641,7 @@ it('disables motion classes under prefers-reduced-motion and locks mobile phone 
   expect(css).toContain('.dn-heat { grid-column: auto; grid-row: auto; order: 7; }');
   expect(css).toContain('.dn-phase { grid-column: auto; grid-row: auto; order: 8; }');
   expect(css).toContain('min-height: 44px;');
+  expect(css).toMatch(/\.dn-slot-row\s*\{[^}]*flex:\s*0 0 auto/);
 });
 
 it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, short stop, and empty state', async () => {
@@ -1089,7 +1090,7 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   expect(within(ordersPanel).getByText('实盘 · 2x · 每单 5% · 日亏 3% 自停')).toBeTruthy();
 
   // Wait for /library/cycles/open data to render on the long card.
-  await within(ordersPanel).findByText('S4 加仓拉升 · 周期 +32.5%');
+  await within(ordersPanel).findByText('周期 +32.5%');
   // Unit check: rise_now_pct is already percentage points (must NOT multiply by 100).
   expect(within(ordersPanel).queryByText(/3250/)).toBeNull();
   // Exact symbol match: BTW2-USDT-SWAP must not leak into BTW.
@@ -1111,8 +1112,10 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   expect(bars[0].getAttribute('aria-valuemax')).toBe('4');
   expect(bars[0].getAttribute('aria-label')).toContain('阶段：上涨中');
   expect(bars[0].getAttribute('aria-label')).toContain('离场条件：见顶信号');
+  expect(within(bars[0]).getAllByText('S4 加仓拉升').length).toBeGreaterThanOrEqual(1);
+  expect(within(bars[0]).getByText('周期 +32.5%')).toBeTruthy();
   expect(within(bars[0]).getByText('④ 见顶离场')).toBeTruthy();
-  expect(within(bars[0]).getByText('T1/T2/T3 破位/T4 → 卖出')).toBeTruthy();
+  expect(within(bars[0]).getByText('见顶信号 → 卖出')).toBeTruthy();
   expect(bars[0].querySelector('.dn-prog-seg.is-exit-end.is-current')).toBeNull();
 
   // Short progress bar: stop ② (下跌中) active.
@@ -1121,7 +1124,7 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   expect(within(bars[1]).getByText('T4 多头拥挤见顶')).toBeTruthy();
   expect(within(bars[1]).getByText('② 下跌中')).toBeTruthy();
   expect(within(bars[1]).getByText('④ 离场')).toBeTruthy();
-  expect(within(bars[1]).getByText('止损 min(前高, +20%) / 48h')).toBeTruthy();
+  expect(within(bars[1]).getByText('止损 / 48h')).toBeTruthy();
 
   // Single GET /api/library/cycles/open call (no per-symbol fan-out).
   const openCalls = m2Mock.history.get.filter(req => req.url === '/library/cycles/open');

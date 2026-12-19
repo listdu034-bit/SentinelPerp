@@ -242,6 +242,7 @@ export interface ProgressStop {
   badge: string;
   title: string;
   detail: string;
+  detailSub?: string;
   state: 'passed' | 'current' | 'future';
   isExitEnd?: boolean;
 }
@@ -305,7 +306,7 @@ export function buildPositionProgress(
     const moveText = moveRatio != null ? signedPercent(moveRatio) : '—';
     const stopDetail = isTriggered
       ? `触发：${trigLabel} · 平仓中`
-      : '止损 min(前高, +20%) / 48h';
+      : '止损 / 48h';
     const rawStops: Omit<ProgressStop, 'state'>[] = [
       { key: 'entry', badge: '①', title: '进场', detail: 'T4 多头拥挤见顶' },
       { key: 'move', badge: '②', title: '下跌中', detail: `较入场 ${moveText}` },
@@ -337,7 +338,7 @@ export function buildPositionProgress(
   const entryRule = ruleStageLabel(cycle?.rise_type, poolSlot);
   const exitDetail = isTriggered
     ? `触发：${trigLabel} · 平仓中`
-    : 'T1/T2/T3 破位/T4 → 卖出';
+    : '见顶信号 → 卖出';
 
   if (!cycle) {
     const activeIndex = isTriggered ? 1 : 0;
@@ -378,10 +379,10 @@ export function buildPositionProgress(
   const activeIndex = isTriggered ? 3 : isWarning ? 2 : 1;
 
   const currentRiseLabel = ruleStageLabel(cycle.rise_type);
-  const riseDetail =
+  const riseGainSub =
     cycle.rise_now_pct != null
-      ? `${currentRiseLabel} · 周期 ${formatSignedPctPoints(cycle.rise_now_pct)}`
-      : currentRiseLabel;
+      ? `周期 ${formatSignedPctPoints(cycle.rise_now_pct)}`
+      : undefined;
 
   let warnDetail = '见顶预警';
   if (pos.exitStatus === 'warning' && (pos.exitSignalLabel || pos.exitSignal)) {
@@ -394,7 +395,7 @@ export function buildPositionProgress(
 
   const rawStops: Omit<ProgressStop, 'state'>[] = [
     { key: 'entry', badge: '①', title: '进场', detail: entryRule },
-    { key: 'rise', badge: '②', title: '上涨中', detail: riseDetail },
+    { key: 'rise', badge: '②', title: '上涨中', detail: currentRiseLabel, detailSub: riseGainSub },
     { key: 'warn', badge: '③', title: '见顶预警', detail: warnDetail },
     { key: 'exit', badge: '④', title: '见顶离场', detail: exitDetail, isExitEnd: true },
   ];
@@ -403,11 +404,12 @@ export function buildPositionProgress(
     state: idx < activeIndex ? 'passed' : idx === activeIndex ? 'current' : 'future',
   }));
   const cur = stops[activeIndex];
+  const curDetail = cur.detailSub ? `${cur.detail}，${cur.detailSub}` : cur.detail;
   return {
     side: 'long',
     stops,
     activeIndex,
-    ariaLabel: `阶段：${cur.title}（${cur.detail}），离场条件：见顶信号`,
+    ariaLabel: `阶段：${cur.title}（${curDetail}），离场条件：见顶信号`,
     heldText,
     heldRatio,
     slLine,

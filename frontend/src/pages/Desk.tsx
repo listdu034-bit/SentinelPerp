@@ -664,6 +664,9 @@ function RuleProgressBar({
               >
                 <span className="dn-prog-stop-title">{stop.badge} {stop.title}</span>
                 <span className="dn-prog-stop-detail">{stop.detail}</span>
+                {stop.detailSub && (
+                  <span className="dn-prog-stop-detail">{stop.detailSub}</span>
+                )}
               </div>
             ))}
           </div>
