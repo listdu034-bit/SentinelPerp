@@ -35,7 +35,7 @@ const STRAND_VS = `
   precision highp float;
   attribute vec3 aPos;
   attribute vec3 aNormal;
-  attribute vec2 aMeta; // x=strandU0, y=tone
+  attribute vec3 aMeta; // x=strandU0, y=tone, z=ring
 
   uniform float uCosYaw;
   uniform float uSinYaw;
@@ -53,6 +53,9 @@ const STRAND_VS = `
   varying float vFacing;
   varying float vDepth;
   varying float vTone;
+  varying float vRing;
+  varying float vLeftBias;
+  varying float vLight;
   varying float vHighlight;
 
   vec3 applyCamera(vec3 p) {
@@ -60,7 +63,7 @@ const STRAND_VS = `
   }
 
   void main() {
-    // Spin static horn-torus strand around its ring axis (Z) using uniforms only.
+    // Spin static helical horn-torus strand around its ring axis (Z) using uniforms only.
     vec3 sp = vec3(
       aPos.x * uCosYaw - aPos.y * uSinYaw,
       aPos.x * uSinYaw + aPos.y * uCosYaw,
@@ -87,6 +90,12 @@ const STRAND_VS = `
     vDepth = clamp((rp.z + maxExt) / (2.0 * maxExt), 0.0, 1.0);
     vFacing = rn.z;
     vTone = aMeta.y;
+    vRing = aMeta.z;
+
+    // 3D volume shading: left bulging dome & left limb catch stronger light, right inner throat recedes softer.
+    vLeftBias = clamp((-rp.x / maxExt) * 0.45 + 0.62, 0.22, 1.0);
+    vec3 lightDir = normalize(vec3(-0.55, 0.24, 0.80));
+    vLight = clamp(dot(normalize(rn), lightDir), 0.0, 1.0);
 
     float isHi = 0.0;
     if (uHighlightU >= -1.0 && uHighlightHalfWidth > 0.0) {
@@ -105,34 +114,47 @@ const STRAND_FS = `
   varying float vFacing;
   varying float vDepth;
   varying float vTone;
+  varying float vRing;
+  varying float vLeftBias;
+  varying float vLight;
   varying float vHighlight;
 
   void main() {
+    // Attenuate individual strand alpha slightly at the dense pinch so strands form silky folds, not a white blob.
+    float pinchGuard = mix(0.34, 1.0, smoothstep(0.25, 0.95, vRing));
+
     if (uPass < 0.5) {
-      // Back-facing normal strands: faint translucent far side (~0.06 alpha)
+      // Far side: subtle translucent depth (~0.05 alpha)
       if (vHighlight > 0.5 || vFacing > -0.04) discard;
-      vec3 backCol = vec3(0.75, 0.74, 0.90);
-      float alpha = 0.048 + 0.024 * vDepth;
+      vec3 backCol = vec3(0.72, 0.71, 0.88);
+      float alpha = (0.032 + 0.024 * vDepth) * pinchGuard;
       gl_FragColor = vec4(backCol, alpha);
       return;
     }
 
     if (uPass < 1.5) {
-      // Front-facing normal strands: crisp individual pale lavender-white (#d9d6f5) curves (~0.22-0.35 alpha)
+      // Near side: 3D depth-shaded individual fine hair curves (#d9d6f5), darker background peeking through outer half
       if (vHighlight > 0.5 || vFacing <= -0.04) discard;
-      float rim = pow(clamp(1.0 - abs(vFacing), 0.0, 1.0), 1.4);
-      vec3 baseLavender = vec3(0.851, 0.839, 0.961); // #d9d6f5
-      vec3 rimWhite     = vec3(0.96, 0.955, 1.0);
-      vec3 col = mix(baseLavender * (0.86 + 0.14 * vTone), rimWhite, rim * 0.45);
-      float alpha = 0.21 + 0.09 * vDepth + 0.06 * rim + 0.03 * vTone;
-      gl_FragColor = vec4(col, clamp(alpha, 0.20, 0.36));
+      float rim = pow(clamp(1.0 - abs(vFacing), 0.0, 1.0), 1.55);
+      // Vary per-strand weight so ~30% read as crisp hero hairs and ~70% as fine delicate hairs
+      float hairWeight = mix(0.42, 1.18, pow(vTone, 1.45));
+      float volume = (0.32 + 0.42 * vDepth + 0.26 * vLight) * vLeftBias;
+
+      vec3 deepLavender = vec3(0.70, 0.69, 0.88);
+      vec3 paleLavender = vec3(0.851, 0.839, 0.961); // #d9d6f5
+      vec3 rimWhite     = vec3(0.95, 0.95, 1.0);
+      vec3 col = mix(deepLavender, paleLavender, clamp(volume, 0.0, 1.0));
+      col = mix(col, rimWhite, rim * vLeftBias * 0.48);
+
+      float rawAlpha = (0.08 + 0.22 * volume + 0.09 * rim * vLeftBias) * hairWeight * pinchGuard;
+      gl_FragColor = vec4(col, clamp(rawAlpha, 0.04, 0.35));
       return;
     }
 
-    // Highlighted coin strand bundle (~30 strands in accent pink #ff4f9a, alpha ~0.60 front)
+    // Highlighted coin helical strand bundle (~30 strands in accent pink #ff4f9a, alpha ~0.60 front)
     if (vHighlight < 0.5) discard;
     vec3 pink = vec3(1.0, 0.310, 0.604); // #ff4f9a
-    float alpha = vFacing > -0.04 ? 0.60 : 0.18;
+    float alpha = vFacing > -0.04 ? (0.58 * mix(0.65, 1.0, pinchGuard)) : 0.14;
     gl_FragColor = vec4(pink, alpha);
   }
 `;
@@ -192,20 +214,21 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
   const prog = linkProgram(gl, STRAND_VS, STRAND_FS);
   if (!prog) return null;
 
-  // Build static horn-torus poloidal strand geometry ONCE into GPU buffers.
+  // Build static helical horn-torus strand geometry ONCE into GPU buffers (seam tucked on dim back at -pi/2).
   const strands = generateHornStrands(TORUS_STRAND_COUNT);
   const vertCount = strands.length * STEPS_PER_STRAND * 2;
   const posData = new Float32Array(vertCount * 3);
   const normData = new Float32Array(vertCount * 3);
-  const metaData = new Float32Array(vertCount * 2);
+  const metaData = new Float32Array(vertCount * 3);
 
+  const vStart = -Math.PI * 0.5;
   let pPtr = 0;
   let mPtr = 0;
   for (let s = 0; s < strands.length; s++) {
     const strand = strands[s];
-    let prev = evalHornStrandPoint(strand, 0, TORUS_MINOR_RATIO);
+    let prev = evalHornStrandPoint(strand, vStart, TORUS_MINOR_RATIO);
     for (let i = 1; i <= STEPS_PER_STRAND; i++) {
-      const v = (i / STEPS_PER_STRAND) * Math.PI * 2;
+      const v = vStart + (i / STEPS_PER_STRAND) * Math.PI * 2;
       const curr = evalHornStrandPoint(strand, v, TORUS_MINOR_RATIO);
 
       posData[pPtr] = prev.x;
@@ -226,9 +249,13 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
 
       metaData[mPtr] = strand.u0;
       metaData[mPtr + 1] = strand.tone;
-      metaData[mPtr + 2] = strand.u0;
-      metaData[mPtr + 3] = strand.tone;
-      mPtr += 4;
+      metaData[mPtr + 2] = prev.ring;
+      mPtr += 3;
+
+      metaData[mPtr] = strand.u0;
+      metaData[mPtr + 1] = strand.tone;
+      metaData[mPtr + 2] = curr.ring;
+      mPtr += 3;
 
       prev = curr;
     }
@@ -265,7 +292,7 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
     uPass: gl.getUniformLocation(prog, 'uPass'),
   };
 
-  // Normal alpha blending (crisp individual strands, no additive glow mush).
+  // Normal alpha blending (crisp individual hair arcs, no additive glow mush).
   gl.enable(gl.BLEND);
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.disable(gl.DEPTH_TEST);
@@ -320,18 +347,18 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
       if (loc.aMeta >= 0) {
         gl!.bindBuffer(gl!.ARRAY_BUFFER, metaBuf);
         gl!.enableVertexAttribArray(loc.aMeta);
-        gl!.vertexAttribPointer(loc.aMeta, 2, gl!.FLOAT, false, 0, 0);
+        gl!.vertexAttribPointer(loc.aMeta, 3, gl!.FLOAT, false, 0, 0);
       }
 
-      // Pass 0: back-facing strands (faint translucent far side)
+      // Pass 0: far-side strands (~0.05 alpha)
       gl!.uniform1f(loc.uPass, 0.0);
       gl!.drawArrays(gl!.LINES, 0, vertCount);
 
-      // Pass 1: front-facing strands (crisp pale lavender-white #d9d6f5 hair loops)
+      // Pass 1: near-side 3D depth-shaded helical strands (#d9d6f5, up to ~0.35 alpha)
       gl!.uniform1f(loc.uPass, 1.0);
       gl!.drawArrays(gl!.LINES, 0, vertCount);
 
-      // Pass 2: highlighted ~30-strand bundle in accent pink #ff4f9a
+      // Pass 2: highlighted ~30-strand helical bundle in accent pink #ff4f9a
       if (hiU >= -1.0 && hiW > 0) {
         gl!.uniform1f(loc.uPass, 2.0);
         gl!.drawArrays(gl!.LINES, 0, vertCount);

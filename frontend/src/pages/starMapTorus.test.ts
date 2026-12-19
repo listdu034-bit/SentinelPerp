@@ -20,6 +20,7 @@ import {
   hitTestTorusNodes,
   precomputeHornStrands,
   projectTorusPoint,
+  resolveNearSidePoloidalAngle,
   selectHighlightStrandIndices,
   shortRuleTag,
   shouldRenderOrderConduits,
@@ -27,6 +28,8 @@ import {
   symbolToroidalAngle,
   TORUS_COLORS,
   TORUS_EXIT_MS,
+  TORUS_HELIX_MAX_RAD,
+  TORUS_HELIX_MIN_RAD,
   TORUS_HIGHLIGHT_BUNDLE_COUNT,
   TORUS_LEGEND,
   TORUS_MINOR_RATIO,
@@ -34,6 +37,7 @@ import {
   TORUS_SPIKE_MIN_PX,
   TORUS_STRAND_COUNT,
   TORUS_STRAND_FALLBACK_COUNT,
+  TORUS_VIEW_Y_RAD,
   torusPoint3D,
 } from './starMapTorus';
 
@@ -132,32 +136,56 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(front.depthNorm).toBeGreaterThan(back.depthNorm);
   });
 
-  it('generates 2,500 horn poloidal strands that converge through the central hole and precomputes 900 fallback strands', () => {
-    expect(TORUS_MINOR_RATIO).toBeGreaterThanOrEqual(0.92);
-    expect(TORUS_MINOR_RATIO).toBeLessThanOrEqual(0.98);
-
+  it('generates 2,500 helical poloidal strands (25-60 deg advance, ~70/30 sign mix) converging into the slit hole', () => {
     const a = generateHornStrands();
     const b = generateHornStrands();
     expect(a.length).toBe(TORUS_STRAND_COUNT);
     expect(a[0]).toEqual(b[0]);
     expect(a[a.length - 1]).toEqual(b[b.length - 1]);
 
-    // Every poloidal loop starts on the outer rim (v=0) and passes through the tiny central hole (v=pi).
+    // Every strand advances 25-60 deg toroidally over one poloidal loop, mixed ~70/30 across both directions.
+    let posCount = 0;
+    for (const s of a) {
+      const mag = Math.abs(s.helixAdvance);
+      expect(mag).toBeGreaterThanOrEqual(TORUS_HELIX_MIN_RAD - 1e-6);
+      expect(mag).toBeLessThanOrEqual(TORUS_HELIX_MAX_RAD + 1e-6);
+      if (s.helixAdvance > 0) posCount++;
+    }
+    const posShare = posCount / a.length;
+    expect(posShare).toBeGreaterThan(0.62);
+    expect(posShare).toBeLessThan(0.78);
+
+    // Every helical loop sweeps across toroidal angle (curved arc, not radial spoke) and pinches at v=pi.
     for (let i = 0; i < 60; i++) {
       const s = a[i * 40];
+      const startPt = evalHornStrandPoint(s, -Math.PI * 0.5, TORUS_MINOR_RATIO);
+      const endPt = evalHornStrandPoint(s, Math.PI * 1.5, TORUS_MINOR_RATIO);
       const outer = evalHornStrandPoint(s, 0, TORUS_MINOR_RATIO);
       const hole = evalHornStrandPoint(s, Math.PI, TORUS_MINOR_RATIO);
-      expect(outer.ring).toBeGreaterThan(1.85);
-      expect(hole.ring).toBeLessThan(0.15);
+      const uStart = Math.atan2(startPt.y, startPt.x);
+      const uEnd = Math.atan2(endPt.y, endPt.x);
+      const uOuter = Math.atan2(outer.y, outer.x);
+      const uHole = Math.atan2(hole.y, hole.x);
+      expect(outer.ring).toBeGreaterThan(1.65);
+      expect(hole.ring).toBeLessThan(0.32);
+      // Full 2pi poloidal loop advances toroidally by exact |helixAdvance| (25-60 deg).
+      expect(angularDistance(uStart, uEnd)).toBeCloseTo(Math.abs(s.helixAdvance), 5);
+      // Front half-arc from outer rim to slit hole curves noticeably (> 6 deg).
+      expect(angularDistance(uOuter, uHole)).toBeGreaterThan((6 * Math.PI) / 180);
     }
 
     const fallback = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
-    const pre = precomputeHornStrands(fallback, 14, TORUS_MINOR_RATIO);
-    expect(pre.segCount).toBe(TORUS_STRAND_FALLBACK_COUNT * 14);
+    const pre = precomputeHornStrands(fallback, 16, TORUS_MINOR_RATIO);
+    expect(pre.segCount).toBe(TORUS_STRAND_FALLBACK_COUNT * 16);
+    expect(pre.ringMid.length).toBe(pre.segCount);
     expect(pre.strandU0.length).toBe(pre.segCount);
   });
 
-  it('computes a face-on horn torus silhouette with a small vertical pinched slit hole', () => {
+  it('computes a 32-38 deg tilted 3D horn silhouette with egg-shaped outline and slit hole right of centre', () => {
+    const viewYDeg = (TORUS_VIEW_Y_RAD * 180) / Math.PI;
+    expect(viewYDeg).toBeGreaterThanOrEqual(32);
+    expect(viewYDeg).toBeLessThanOrEqual(38);
+
     const cam = computeCameraMatrix();
     expect(Math.hypot(cam.m00, cam.m10, cam.m20)).toBeCloseTo(1, 5);
     expect(Math.hypot(cam.m02, cam.m12, cam.m22)).toBeCloseTo(1, 5);
@@ -165,17 +193,19 @@ describe('starMapTorus pure geometry & projection', () => {
     const sil = computeTorusSilhouette();
     expect(sil.outer.length).toBeGreaterThanOrEqual(80);
     expect(sil.hole.length).toBeGreaterThanOrEqual(48);
-    expect(sil.width).toBeGreaterThan(3.6);
-    expect(sil.height).toBeGreaterThan(3.8);
-    // Nearly circular outer disc with a tiny vertical pinched hole.
-    expect(sil.width / sil.height).toBeGreaterThan(0.9);
-    expect(sil.holeWidth).toBeGreaterThan(0.02);
+    // Egg-shaped vertical disc (slightly taller than wide) with vertical slit hole right of visual centre.
+    expect(sil.width / sil.height).toBeGreaterThan(0.84);
+    expect(sil.width / sil.height).toBeLessThan(0.96);
+    expect(sil.holeCenterX).toBeGreaterThan(sil.centerX + 0.15);
+    expect(sil.holeWidth).toBeGreaterThan(0.08);
     expect(sil.holeWidth).toBeLessThan(sil.width * 0.1);
-    expect(sil.holeHeight).toBeGreaterThan(sil.holeWidth);
-    expect(sil.holeHeight).toBeLessThan(sil.height * 0.12);
+    expect(sil.holeHeight).toBeGreaterThan(sil.holeWidth * 1.6);
+    expect(sil.holeHeight).toBeLessThan(sil.height * 0.16);
   });
 
-  it('maps activity vol_x to clamped spike lengths (8-28 px) and projects outward normal tips', () => {
+  it('maps activity vol_x to clamped spike lengths (10-30 px) and projects outward normal tips', () => {
+    expect(TORUS_SPIKE_MIN_PX).toBe(10);
+    expect(TORUS_SPIKE_MAX_PX).toBe(30);
     expect(computeSpikeLengthPx(null, 'other')).toBe(TORUS_SPIKE_MIN_PX);
     expect(computeSpikeLengthPx(0, 'other')).toBe(TORUS_SPIKE_MIN_PX);
     const sLow = computeSpikeLengthPx(1.5, 'other');
@@ -187,8 +217,28 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(computeSpikeLengthPx(500, 'held')).toBe(TORUS_SPIKE_MAX_PX);
 
     // Outward normal tip extends away from the surface base point.
-    const proj = projectTorusPoint(0.2, 0, 120, 120 * TORUS_MINOR_RATIO, 0, 300, 300, undefined, undefined, undefined, 20);
+    const proj = projectTorusPoint(0.2, 0, 120, 120 * TORUS_MINOR_RATIO, 0, 300, 300, undefined, undefined, undefined, 22);
     expect(Math.hypot((proj.tipX ?? proj.x) - proj.x, (proj.tipY ?? proj.y) - proj.y)).toBeGreaterThan(10);
+  });
+
+  it('keeps every candidate and held coin visible on the near side at the same toroidal angle u', () => {
+    const cam = computeCameraMatrix();
+    const majorR = 120;
+    const minorR = majorR * TORUS_MINOR_RATIO;
+    // Sweep across full (u, v, yaw) grid — every resolved angle must project on the near side (facing >= 0.14).
+    for (let iu = 0; iu < 16; iu++) {
+      const u = (iu / 16) * Math.PI * 2;
+      for (let iv = 0; iv < 8; iv++) {
+        const v = (iv / 8) * Math.PI * 2;
+        const resolvedV = resolveNearSidePoloidalAngle(u, v, 0.6, cam);
+        const proj = projectTorusPoint(u, resolvedV, majorR, minorR, 0.6, 300, 300);
+        expect(proj.isFront).toBe(true);
+        expect(proj.facing).toBeGreaterThanOrEqual(0.14 - 1e-4);
+      }
+    }
+    // Already front-facing point is left untouched.
+    const frontV = Math.PI * 0.45;
+    expect(resolveNearSidePoloidalAngle(0.4, frontV, 0, cam)).toBe(frontV);
   });
 
   it('selects the ~30 nearest strands around target toroidal angle u (including 0/2pi wrap)', () => {

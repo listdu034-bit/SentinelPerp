@@ -23,6 +23,7 @@ import {
   hitTestTorusNodes,
   precomputeHornStrands,
   projectTorusPoint,
+  resolveNearSidePoloidalAngle,
   selectHighlightStrandIndices,
   TORUS_CAM_DIST_RATIO,
   TORUS_EXIT_MS,
@@ -56,17 +57,17 @@ export interface TorusAnchorTelemetry {
 
 const SILHOUETTE = computeTorusSilhouette();
 const FALLBACK_STRANDS = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
-const FALLBACK_PRECOMPUTED = precomputeHornStrands(FALLBACK_STRANDS, 14, TORUS_MINOR_RATIO);
+const FALLBACK_PRECOMPUTED = precomputeHornStrands(FALLBACK_STRANDS, 16, TORUS_MINOR_RATIO);
 const WEBGL_HIGHLIGHT_HALF_WIDTH = (TORUS_HIGHLIGHT_BUNDLE_COUNT / TORUS_STRAND_COUNT) * Math.PI;
 
-// Canvas 2D fallback buckets (normal blending, pale lavender-white #d9d6f5 + pink #ff4f9a highlight)
+// Canvas 2D fallback buckets (3D depth-shaded fine hair, normal blending, pink #ff4f9a highlight)
 const FALLBACK_BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
-  { stroke: 'rgba(191, 188, 230, 0.06)', width: 0.75 }, // 0: back strands
-  { stroke: 'rgba(217, 214, 245, 0.22)', width: 0.85 }, // 1: front base (#d9d6f5)
-  { stroke: 'rgba(227, 224, 250, 0.28)', width: 0.9 }, // 2: front mid
-  { stroke: 'rgba(241, 239, 255, 0.34)', width: 0.95 }, // 3: front rim
-  { stroke: 'rgba(255, 79, 154, 0.18)', width: 0.9 }, // 4: highlighted back pink
-  { stroke: 'rgba(255, 79, 154, 0.60)', width: 1.1 }, // 5: highlighted front pink (#ff4f9a)
+  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.7 }, // 0: far side
+  { stroke: 'rgba(198, 195, 236, 0.11)', width: 0.75 }, // 1: soft right throat / fine hair
+  { stroke: 'rgba(217, 214, 245, 0.20)', width: 0.85 }, // 2: mid front (#d9d6f5)
+  { stroke: 'rgba(236, 234, 255, 0.31)', width: 0.95 }, // 3: bright front-left dome / limb
+  { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.85 }, // 4: highlighted back pink
+  { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.1 }, // 5: highlighted front pink (#ff4f9a)
 ];
 
 function isMotionFrozen(reducedMotion: boolean): boolean {
@@ -355,10 +356,10 @@ export default function StarMapTorus({
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Horn disc fills ~85% of panel height, centred, leaving 28px spike margin so rim needles never clip.
-      const spikePad = 56;
-      const discW = Math.min(width * 0.85, Math.max(160, width - spikePad));
-      const discH = Math.min(height * 0.85, Math.max(160, height - spikePad));
+      // Horn disc fills ~80% of panel height, centred, leaving 34px spike margin so 10-30px spikes never clip.
+      const spikePad = 68;
+      const discW = Math.min(width * 0.78, Math.max(160, width - spikePad));
+      const discH = Math.min(height * 0.8, Math.max(160, height - spikePad));
       const majorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
       const minorR = majorR * TORUS_MINOR_RATIO;
       const visCx = width * 0.5;
@@ -424,7 +425,7 @@ export default function StarMapTorus({
           segCount,
           x1, y1, z1, nx1, ny1, nz1,
           x2, y2, z2, nx2, ny2, nz2,
-          strandU0, tone,
+          ringMid, strandU0, tone,
         } = FALLBACK_PRECOMPUTED;
 
         for (let i = 0; i < segCount; i++) {
@@ -472,10 +473,13 @@ export default function StarMapTorus({
             bucketIdx = 0;
           } else {
             const zMid = (rz1 + rz2) * 0.5;
+            const xMid = (rx1 + rx2) * 0.5;
             const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
-            const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.4);
-            const lum = depth * 0.5 + rim * 0.4 + tone[i] * 0.14;
-            bucketIdx = lum > 0.72 ? 3 : lum > 0.48 ? 2 : 1;
+            const leftBias = Math.max(0.22, Math.min(1, (-xMid / maxExtent) * 0.45 + 0.62));
+            const pinchGuard = Math.min(1, 0.38 + Math.max(0, ringMid[i] - 0.25) * 0.85);
+            const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.5);
+            const lum = (depth * 0.45 + rim * 0.35 + tone[i] * 0.25) * leftBias * pinchGuard;
+            bucketIdx = lum > 0.56 ? 3 : lum > 0.32 ? 2 : 1;
           }
           buckets[bucketIdx].push(px1, py1, px2, py2);
         }
@@ -501,14 +505,22 @@ export default function StarMapTorus({
       }
       ctx.restore();
 
-      // 4) Project all 289 contracts with outward normal spike tips & sort back-to-front
+      // 4) Project all 289 contracts with outward normal spike tips & sort back-to-front.
+      // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
       const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
+        const isProminent =
+          node.category === 'held'
+          || node.category === 'pool_long'
+          || node.category === 'pool_short';
+        const resolvedV = isProminent
+          ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
+          : node.v;
         const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category);
         return {
           node,
           proj: projectTorusPoint(
             node.u,
-            node.v,
+            resolvedV,
             majorR,
             minorR,
             yaw,
@@ -590,25 +602,25 @@ export default function StarMapTorus({
             ? (node.ringColor ?? node.color)
             : node.color;
 
-        // Straight outward needle from surface point -> tip dot
+        // Straight outward needle from surface point -> tip dot (10-30px, alpha ~0.60+ for crisp hairy rim)
         ctx.save();
         ctx.strokeStyle = needleColor;
         ctx.globalAlpha = isHighlighted
-          ? 0.92
+          ? 0.95
           : isHeld
-            ? 0.82
+            ? 0.88
             : isCandidate
-              ? 0.74
+              ? 0.84
               : node.category === 'top_signal'
-                ? 0.65
+                ? 0.76
                 : node.category === 'avoid'
-                  ? 0.54
-                  : 0.42;
+                  ? 0.68
+                  : 0.6;
         ctx.lineWidth = isHighlighted
-          ? 1.35
+          ? 1.45
           : isHeld || isCandidate
-            ? 1.1
-            : 0.75;
+            ? 1.25
+            : 0.9;
         ctx.beginPath();
         ctx.moveTo(proj.x, proj.y);
         ctx.lineTo(tx, ty);
@@ -625,7 +637,7 @@ export default function StarMapTorus({
           grad.addColorStop(0, haloColor);
           grad.addColorStop(1, 'rgba(4, 6, 10, 0)');
           ctx.save();
-          ctx.globalAlpha = isHighlighted ? 0.58 : 0.42;
+          ctx.globalAlpha = isHighlighted ? 0.58 : 0.44;
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(tx, ty, haloR, 0, Math.PI * 2);
@@ -650,7 +662,7 @@ export default function StarMapTorus({
 
         // Tip dot core
         ctx.save();
-        ctx.globalAlpha = isHeld || isCandidate ? 0.96 : node.category === 'other' ? 0.78 : 0.9;
+        ctx.globalAlpha = isHeld || isCandidate ? 0.96 : node.category === 'other' ? 0.85 : 0.92;
         ctx.fillStyle = isHighlighted && !isHeld && !isCandidate ? TORUS_HIGHLIGHT_COLOR : node.color;
         ctx.beginPath();
         ctx.arc(tx, ty, dotR, 0, Math.PI * 2);

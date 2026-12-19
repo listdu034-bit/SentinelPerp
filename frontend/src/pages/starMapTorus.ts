@@ -2,22 +2,24 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.92;
-export const TORUS_TILT_X_RAD = (4 * Math.PI) / 180;
-export const TORUS_VIEW_Y_RAD = (18 * Math.PI) / 180;
+export const TORUS_MINOR_RATIO = 0.75;
+export const TORUS_TILT_X_RAD = (5 * Math.PI) / 180;
+export const TORUS_VIEW_Y_RAD = (35 * Math.PI) / 180;
 export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;
 export const TORUS_CAM_DIST_RATIO = 3.8;
 export const TORUS_REV_MS = 120_000;
 export const TORUS_WOBBLE_MS = 24_000;
-export const TORUS_WOBBLE_RAD = (2.2 * Math.PI) / 180;
+export const TORUS_WOBBLE_RAD = (2.0 * Math.PI) / 180;
 export const TORUS_FROZEN_YAW_RAD = (35 * Math.PI) / 180;
 export const TORUS_STRAND_COUNT = 2500;
 export const TORUS_STRAND_FALLBACK_COUNT = 900;
+export const TORUS_HELIX_MIN_RAD = (25 * Math.PI) / 180;
+export const TORUS_HELIX_MAX_RAD = (60 * Math.PI) / 180;
 export const TORUS_HIGHLIGHT_BUNDLE_COUNT = 30;
 export const TORUS_STRAND_COLOR = '#D9D6F5';
 export const TORUS_HIGHLIGHT_COLOR = '#FF4F9A';
-export const TORUS_SPIKE_MIN_PX = 8;
-export const TORUS_SPIKE_MAX_PX = 28;
+export const TORUS_SPIKE_MIN_PX = 10;
+export const TORUS_SPIKE_MAX_PX = 30;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
@@ -82,8 +84,7 @@ export interface TorusProjected {
 
 export interface HornStrand {
   u0: number;
-  vPhase: number;
-  twist: number; // +-12 deg random cross twist
+  helixAdvance: number; // +-25..60 deg toroidal advance over one full 2pi poloidal loop (~70/30 sign mix)
   waveAmp: number;
   waveFreq: number;
   wavePhase: number;
@@ -105,6 +106,7 @@ export interface PrecomputedHornStrands {
   nx2: Float32Array;
   ny2: Float32Array;
   nz2: Float32Array;
+  ringMid: Float32Array;
   strandU0: Float32Array;
   tone: Float32Array;
 }
@@ -374,7 +376,7 @@ export function projectTorusPoint(
     const dy = sy - y;
     const d2 = Math.hypot(dx, dy);
     const radialSin = Math.hypot(pt.nx, pt.ny);
-    const effLen = spikeLenPx * (0.38 + 0.62 * radialSin);
+    const effLen = spikeLenPx * (0.45 + 0.55 * radialSin);
     if (d2 > 1e-4) {
       tipX = x + (dx / d2) * effLen;
       tipY = y + (dy / d2) * effLen;
@@ -539,33 +541,68 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Generate deterministic long poloidal loops for the horn torus: each strand wraps
- * from the outer rim, over the front face, INTO the central pinched hole (v = π),
- * and back around, with ±12° random twist and slight organic waviness.
+ * Ensure a candidate or held coin lands on the visible near side of the torus
+ * while keeping its exact toroidal angle `u`. If its natural poloidal angle `v`
+ * faces away from the viewer (`facing < minFacing`), clamp `v` to the nearest
+ * visible near-side poloidal angle on the same toroidal circle.
+ */
+export function resolveNearSidePoloidalAngle(
+  u: number,
+  v: number,
+  yaw: number,
+  camera: CameraMatrix,
+  minFacing = 0.14,
+  targetFacing = 0.24,
+): number {
+  const uu = u + yaw;
+  const a = camera.m20 * Math.cos(uu) + camera.m21 * Math.sin(uu);
+  const b = camera.m22;
+  const facing = a * Math.cos(v) + b * Math.sin(v);
+  if (facing >= minFacing) return v;
+
+  const amp = Math.hypot(a, b);
+  if (amp < 1e-5) return v;
+  const vMax = Math.atan2(b, a);
+  const clampedTarget = Math.min(0.95, targetFacing / amp);
+  const maxDelta = Math.acos(clampedTarget);
+  const delta = Math.atan2(Math.sin(v - vMax), Math.cos(v - vMax));
+  const clampedDelta = Math.max(-maxDelta, Math.min(maxDelta, delta));
+  const resolved = vMax + clampedDelta;
+  return ((resolved % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+}
+
+/**
+ * Generate deterministic helical poloidal strands for the 3D horn torus:
+ * each strand wraps once around the tube (poloidal -pi/2 .. +3pi/2, seam tucked on
+ * the dim far back) while advancing in toroidal angle by 25-60 deg (random per
+ * strand, mixed ~70/30 in both directions) plus slight waviness so strands form
+ * sweeping crossing arcs converging into the slit-shaped hole.
  */
 export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
   const rand = mulberry32(0x48a70f29);
   const strands: HornStrand[] = [];
-  const maxTwist = (12 * Math.PI) / 180;
+  const helixSpan = TORUS_HELIX_MAX_RAD - TORUS_HELIX_MIN_RAD;
   for (let i = 0; i < count; i++) {
     const baseU = (i / count) * Math.PI * 2;
     const jitterU = (rand() - 0.5) * ((Math.PI * 2) / count) * 1.4;
     const u0 = ((baseU + jitterU) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
-    const vPhase = rand() * Math.PI * 2;
-    const twist = (rand() * 2 - 1) * maxTwist;
-    const waveAmp = 0.03 + rand() * 0.085;
+    const mag = TORUS_HELIX_MIN_RAD + rand() * helixSpan;
+    const dir = rand() < 0.7 ? 1 : -1;
+    const helixAdvance = dir * mag;
+    const waveAmp = 0.025 + rand() * 0.07;
     const waveFreq = 2 + Math.floor(rand() * 3);
     const wavePhase = rand() * Math.PI * 2;
-    const loft = (rand() * 2 - 1) * 0.03;
+    const loft = (rand() * 2 - 1) * 0.035;
     const tone = rand();
-    strands.push({ u0, vPhase, twist, waveAmp, waveFreq, wavePhase, loft, tone });
+    strands.push({ u0, helixAdvance, waveAmp, waveFreq, wavePhase, loft, tone });
   }
   return strands;
 }
 
 /**
- * Evaluate a unit-scale (majorR = 1) 3D surface point & normal along a horn strand
- * at poloidal angle `v`. At v = π, cos(v) = -1 so ring = 1 - minorRatio (pinched hole).
+ * Evaluate a unit-scale (majorR = 1) 3D surface point & normal along a helical horn
+ * strand at poloidal angle `v` (canonical range [-pi/2, +3pi/2] so the open seam
+ * hides on the far back while the outer rim, front dome, and slit hole are seamless).
  */
 export function evalHornStrandPoint(
   strand: HornStrand,
@@ -574,17 +611,17 @@ export function evalHornStrandPoint(
 ): TorusPoint3D & { ring: number } {
   const cosV = Math.cos(v);
   const sinV = Math.sin(v);
-  // Pinch twist & waviness smoothly toward the hole while letting outer hair cross organically.
-  const outerWeight = 0.35 + 0.65 * (0.5 * (1 + cosV));
+  // t in [0, 1] over [-pi/2, +3pi/2]; t = 0.5 on the front crown (v = +pi/2).
+  const t = (v + Math.PI * 0.5) / (Math.PI * 2);
+  const outerWeight = 0.3 + 0.7 * (0.5 * (1 + cosV));
   const u =
     strand.u0
-    + strand.twist * Math.sin(v + strand.vPhase * 0.25)
-    + strand.twist * 0.45 * cosV
+    + strand.helixAdvance * (t - 0.5)
     + Math.sin(v * strand.waveFreq + strand.wavePhase) * strand.waveAmp * outerWeight;
   const cosU = Math.cos(u);
   const sinU = Math.sin(u);
   const r = minorRatio + strand.loft * (0.5 * (1 + cosV));
-  const ring = Math.max(0.03, 1 + r * cosV);
+  const ring = Math.max(0.04, 1 + r * cosV);
   return {
     x: ring * cosU,
     y: ring * sinU,
@@ -597,12 +634,12 @@ export function evalHornStrandPoint(
 }
 
 /**
- * Precompute static 3D horn-strand line segments into Float32Arrays for fast
+ * Precompute static 3D helical horn-strand line segments into Float32Arrays for fast
  * zero-trig per-frame projection (used by the Canvas-2D fallback renderer).
  */
 export function precomputeHornStrands(
   strands: readonly HornStrand[],
-  stepsPerLoop = 14,
+  stepsPerLoop = 16,
   minorRatio = TORUS_MINOR_RATIO,
 ): PrecomputedHornStrands {
   const segCount = strands.length * stepsPerLoop;
@@ -618,15 +655,17 @@ export function precomputeHornStrands(
   const nx2 = new Float32Array(segCount);
   const ny2 = new Float32Array(segCount);
   const nz2 = new Float32Array(segCount);
+  const ringMid = new Float32Array(segCount);
   const strandU0 = new Float32Array(segCount);
   const tone = new Float32Array(segCount);
 
+  const vStart = -Math.PI * 0.5;
   let idx = 0;
   for (let s = 0; s < strands.length; s++) {
     const strand = strands[s];
     for (let i = 0; i < stepsPerLoop; i++) {
-      const vA = (i / stepsPerLoop) * Math.PI * 2;
-      const vB = ((i + 1) / stepsPerLoop) * Math.PI * 2;
+      const vA = vStart + (i / stepsPerLoop) * Math.PI * 2;
+      const vB = vStart + ((i + 1) / stepsPerLoop) * Math.PI * 2;
       const pA = evalHornStrandPoint(strand, vA, minorRatio);
       const pB = evalHornStrandPoint(strand, vB, minorRatio);
       x1[idx] = pA.x;
@@ -641,6 +680,7 @@ export function precomputeHornStrands(
       nx2[idx] = pB.nx;
       ny2[idx] = pB.ny;
       nz2[idx] = pB.nz;
+      ringMid[idx] = (pA.ring + pB.ring) * 0.5;
       strandU0[idx] = strand.u0;
       tone[idx] = strand.tone;
       idx++;
@@ -661,6 +701,7 @@ export function precomputeHornStrands(
     nx2,
     ny2,
     nz2,
+    ringMid,
     strandU0,
     tone,
   };
