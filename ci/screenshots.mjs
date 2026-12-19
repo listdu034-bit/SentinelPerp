@@ -623,7 +623,10 @@ try {
     await delay(100);
   }
   if (!ready) throw new Error('vite preview readiness timeout');
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
   for (const width of [1440, 1024, 390]) {
     let context;
     let page;
@@ -947,10 +950,14 @@ try {
             throw new Error(`StarMap legend must not contain retired category "${retired}"`);
           }
         }
-        const starLabels = starmapRegion.getByRole('group', { name: '星图候选连线', exact: true });
-        await starLabels.getByRole('button', { name: '持仓 BTW 多 S1', exact: true }).waitFor();
-        await starLabels.getByRole('button', { name: '持仓 EDEN 空 T4', exact: true }).waitFor();
-        await starLabels.getByRole('button', { name: 'BARD 多 S4', exact: true }).waitFor();
+        if (await starmapRegion.locator('.dn-torus-labels').count() !== 0) {
+          throw new Error(`Desk torus must not render a visible label column at ${width}px`);
+        }
+        const starSrList = starmapRegion.locator('.dn-sr-only[role="group"][aria-label="星图候选连线"]');
+        await starSrList.waitFor({ state: 'attached' });
+        await starSrList.getByRole('button', { name: '持仓 BTW 多 S1', exact: true }).waitFor({ state: 'attached' });
+        await starSrList.getByRole('button', { name: '持仓 EDEN 空 T4', exact: true }).waitFor({ state: 'attached' });
+        await starSrList.getByRole('button', { name: 'BARD 多 S4', exact: true }).waitFor({ state: 'attached' });
         if (await desk.getByRole('region', { name: '选中', exact: true }).count() !== 0) {
           throw new Error('Desk must not render removed SelectedPanel');
         }
@@ -1017,6 +1024,10 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
+        const starmapRenderer = await starmapRegion.locator('.dn-torus-stage').getAttribute('data-renderer');
+        if (starmapRenderer !== 'webgl' && starmapRenderer !== 'canvas') {
+          throw new Error(`Desk torus stage missing valid data-renderer at ${width}px (got ${starmapRenderer})`);
+        }
         const canvasNonBlank = await starmapRegion.locator('canvas.dn-torus-canvas').evaluate(canvas => {
           const ctx = canvas.getContext('2d');
           if (!ctx || canvas.width === 0 || canvas.height === 0) return 0;
@@ -1028,27 +1039,37 @@ try {
           return lit;
         });
         if (canvasNonBlank < 20) {
-          throw new Error(`Desk torus canvas appears blank at ${width}px (sampled lit pixels=${canvasNonBlank})`);
+          throw new Error(`Desk torus 2D canvas appears blank at ${width}px (sampled lit pixels=${canvasNonBlank})`);
         }
-        const stageBox = await starmapRegion.locator('.dn-torus-stage').boundingBox();
-        const labelsBox = await starLabels.boundingBox();
-        if (!stageBox || !labelsBox) {
-          throw new Error(`Missing torus stage/labels bounding boxes at ${width}px`);
+        if (starmapRenderer === 'webgl') {
+          const glNonBlank = await starmapRegion.locator('canvas.dn-torus-gl').evaluate(canvas => {
+            const gl = canvas.getContext('webgl');
+            if (!gl || canvas.width === 0 || canvas.height === 0) return 0;
+            const buf = new Uint8Array(canvas.width * canvas.height * 4);
+            gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+            let lit = 0;
+            for (let i = 3; i < buf.length; i += 64) {
+              if (buf[i] > 10) lit++;
+            }
+            return lit;
+          });
+          if (glNonBlank < 20) {
+            throw new Error(`Desk torus WebGL canvas appears blank at ${width}px (sampled lit pixels=${glNonBlank})`);
+          }
         }
-        if (width >= 1024) {
-          // Labels occupy the right ~34% column and must never intrude into the left 66% torus stage.
-          const minLabelLeft = stageBox.x + stageBox.width * 0.64;
-          if (labelsBox.x < minLabelLeft - 2) {
-            throw new Error(`Desk torus labels intrude into left 66% stage at ${width}px (labels.x=${labelsBox.x.toFixed(1)} < ${minLabelLeft.toFixed(1)})`);
-          }
-        } else if (width === 390) {
-          // On 390px phone, labels sit cleanly below the torus band without clipping.
-          if (labelsBox.y < stageBox.y + 260) {
-            throw new Error(`Desk 390px torus labels did not move below torus band (labels.y=${labelsBox.y.toFixed(1)}, stage.y=${stageBox.y.toFixed(1)})`);
-          }
-          if (labelsBox.x + labelsBox.width > stageBox.x + stageBox.width + 2) {
-            throw new Error(`Desk 390px torus labels overflow stage width`);
-          }
+        const srBox = await starSrList.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return { width: r.width, height: r.height };
+        });
+        if (srBox.width > 2 || srBox.height > 2) {
+          throw new Error(`Desk torus sr-only list must be visually hidden at ${width}px (got ${srBox.width}x${srBox.height})`);
+        }
+        const conduitsActive = await desk.locator('canvas.dn-order-pulses').getAttribute('data-conduits-active');
+        if (width < 1100 && conduitsActive !== 'false') {
+          throw new Error(`Desk order conduits must be hidden below 1100px (width=${width}, active=${conduitsActive})`);
+        }
+        if (width >= 1100 && conduitsActive !== 'true') {
+          throw new Error(`Desk order conduits must be active on wide desktop layout (width=${width}, active=${conduitsActive})`);
         }
         if (width === 1440) {
           const poolBox = await slotsRegion.boundingBox();
@@ -1120,11 +1141,11 @@ try {
         }
         const deskShot = `${screenshotDir}/desk-${width}.png`;
         await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'desk', width, screenshot: deskShot });
+        manifest.push({ page: 'desk', width, screenshot: deskShot, starmapRenderer });
         const chartRegion = desk.getByRole('region', { name: '选中币图', exact: true });
         await slotsRegion.getByRole('button', { name: /BTW/ }).first().click();
         await chartRegion.getByText('◆ BTW · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
-        await starLabels.getByRole('button', { name: 'BARD 多 S4', exact: true }).click();
+        await starSrList.getByRole('button', { name: 'BARD 多 S4', exact: true }).evaluate(el => el.click());
         await chartRegion.getByText('◆ BARD · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
         await Promise.all([
           page.waitForResponse(response => response.url().endsWith('/BARD-USDT-SWAP?bar=4H')),

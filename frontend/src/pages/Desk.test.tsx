@@ -426,6 +426,12 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   const starmap = screen.getByRole('region', { name: '全市场星图' });
   await within(starmap).findByText('5 合约 · 候选 15 · 持仓 0');
   expect(within(starmap).getByRole('img', { name: '全市场星图：5 合约，候选 15，持仓 0' })).toBeTruthy();
+  // WebGL is mocked null in jsdom -> falls back to Canvas 2D and exposes data-renderer="canvas".
+  const stage = starmap.querySelector('.dn-torus-stage');
+  expect(stage?.getAttribute('data-renderer')).toBe('canvas');
+  // No visible right/bottom label tray; keyboard/a11y buttons live in visually-hidden sr-only group.
+  expect(starmap.querySelector('.dn-torus-labels')).toBeNull();
+  expect(starmap.querySelector('.dn-sr-only[role="group"]')).not.toBeNull();
   const legend = starmap.querySelector('.dn-legend') as HTMLElement;
   expect(legend).not.toBeNull();
   expect(within(legend).getByText('持仓')).toBeTruthy();
@@ -461,11 +467,13 @@ it('selects coins from 信号流 (including extra_coins), 星图候选连线, an
   fireEvent.click(within(feed).getAllByRole('button', { name: /MEME/ })[0]);
   await within(chart).findByText('◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h');
 
-  // Click OTHER candidate label button in 星图 -> drives chart heading & tooltip on hover
+  // Focus & click OTHER sr-only button in 星图 -> shows tooltip with coin+direction+rule tag & drives chart
   const starmap = screen.getByRole('region', { name: '全市场星图' });
   const otherLabelBtn = await within(starmap).findByRole('button', { name: 'OTHER 多 S4' });
-  fireEvent.mouseEnter(otherLabelBtn);
-  expect(starmap.querySelector('.dn-star-tooltip')).not.toBeNull();
+  fireEvent.focus(otherLabelBtn);
+  const tooltip = starmap.querySelector('.dn-star-tooltip');
+  expect(tooltip).not.toBeNull();
+  expect(tooltip?.textContent).toContain('OTHER 多 S4');
   fireEvent.click(otherLabelBtn);
   await within(chart).findByText('◆ OTHER · 价格 / 持仓量（币） / 资金费 · 36h');
 
@@ -1237,4 +1245,91 @@ it('handles no-cycle fallback with null prices and open-cycles error state witho
   const ordersErr = await screen.findByRole('region', { name: '下单' });
   await within(ordersErr).findByText('阶段数据加载失败');
   expect(within(ordersErr).getByText('MON')).toBeTruthy();
+});
+
+it('selects WebGL renderer when available, falls back on webglcontextlost, and hides order conduits below 1100px', async () => {
+  const prevWidth = window.innerWidth;
+  let lost = false;
+  const mockGl = {
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    COMPILE_STATUS: 0x8b81,
+    LINK_STATUS: 0x8b82,
+    ARRAY_BUFFER: 0x8892,
+    STATIC_DRAW: 0x88e4,
+    BLEND: 0x0be2,
+    SRC_ALPHA: 0x0302,
+    ONE: 1,
+    ONE_MINUS_SRC_ALPHA: 0x0303,
+    DEPTH_TEST: 0x0b71,
+    COLOR_BUFFER_BIT: 0x4000,
+    FLOAT: 0x1406,
+    LINES: 0x0001,
+    POINTS: 0x0000,
+    createShader: vi.fn(() => ({})),
+    shaderSource: vi.fn(),
+    compileShader: vi.fn(),
+    getShaderParameter: vi.fn(() => true),
+    deleteShader: vi.fn(),
+    createProgram: vi.fn(() => ({})),
+    attachShader: vi.fn(),
+    linkProgram: vi.fn(),
+    getProgramParameter: vi.fn(() => true),
+    deleteProgram: vi.fn(),
+    createBuffer: vi.fn(() => ({})),
+    bindBuffer: vi.fn(),
+    bufferData: vi.fn(),
+    deleteBuffer: vi.fn(),
+    getAttribLocation: vi.fn(() => 0),
+    getUniformLocation: vi.fn(() => ({})),
+    enable: vi.fn(),
+    blendFuncSeparate: vi.fn(),
+    disable: vi.fn(),
+    isContextLost: vi.fn(() => lost),
+    viewport: vi.fn(),
+    clearColor: vi.fn(),
+    clear: vi.fn(),
+    useProgram: vi.fn(),
+    uniform1f: vi.fn(),
+    uniform2f: vi.fn(),
+    uniform3f: vi.fn(),
+    enableVertexAttribArray: vi.fn(),
+    vertexAttribPointer: vi.fn(),
+    drawArrays: vi.fn(),
+  };
+
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+  const getCtxSpy = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockImplementation(((contextId: string) => (contextId === 'webgl' ? mockGl : null)) as unknown as HTMLCanvasElement['getContext']);
+
+  try {
+    const view = renderDesk();
+    const starmap = await screen.findByRole('region', { name: '全市场星图' });
+    await within(starmap).findByText('5 合约 · 候选 15 · 持仓 0');
+
+    const stage = starmap.querySelector('.dn-torus-stage') as HTMLElement;
+    await waitFor(() => {
+      expect(stage.getAttribute('data-renderer')).toBe('webgl');
+    });
+
+    // Below 1100px -> order conduits canvas is hidden and inactive.
+    const pulsesCanvas = view.container.querySelector('canvas.dn-order-pulses') as HTMLCanvasElement;
+    expect(pulsesCanvas).not.toBeNull();
+    expect(pulsesCanvas.getAttribute('data-conduits-active')).toBe('false');
+    expect(pulsesCanvas.style.display).toBe('none');
+
+    // Simulate webglcontextlost -> preventDefault called and automatic fallback to Canvas 2D.
+    const glCanvas = starmap.querySelector('canvas.dn-torus-gl') as HTMLCanvasElement;
+    lost = true;
+    const lostEvent = new Event('webglcontextlost', { cancelable: true });
+    glCanvas.dispatchEvent(lostEvent);
+    expect(lostEvent.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(stage.getAttribute('data-renderer')).toBe('canvas');
+    });
+  } finally {
+    getCtxSpy.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevWidth });
+  }
 });

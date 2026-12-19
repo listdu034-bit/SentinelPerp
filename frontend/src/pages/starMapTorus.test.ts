@@ -6,7 +6,11 @@ import {
   buildTorusNodes,
   classifyTorusCategory,
   computeCameraMatrix,
+  computeConduitPulseSchedule,
   computeTorusSilhouette,
+  CONDUIT_MIN_VIEWPORT_PX,
+  CONDUIT_PULSE_DURATION_MS,
+  CONDUIT_PULSE_INTERVAL_MS,
   diffTorusLinks,
   generateTorusFibres,
   hashSymbol,
@@ -14,6 +18,7 @@ import {
   precomputeTorusFibres,
   projectTorusPoint,
   shortRuleTag,
+  shouldRenderOrderConduits,
   symbolPoloidalAngle,
   symbolToroidalAngle,
   TORUS_COLORS,
@@ -269,5 +274,60 @@ describe('starMapTorus category mapping, legend, links, and diffing', () => {
     ];
     expect(hitTestTorusNodes(101, 100, projected, 12)?.symbol).toBe('BTW-USDT-SWAP');
     expect(hitTestTorusNodes(200, 200, projected, 12)).toBeNull();
+  });
+
+  it('schedules sequential order-conduit pulses one at a time (5 s spacing, 1.2 s travel)', () => {
+    expect(CONDUIT_PULSE_INTERVAL_MS).toBe(5000);
+    expect(CONDUIT_PULSE_DURATION_MS).toBe(1200);
+
+    // Zero conduits -> always idle.
+    expect(computeConduitPulseSchedule(0, 600)).toEqual({ activeIndex: -1, progress: 0, intensity: 0 });
+
+    // Single conduit -> pulses every 5 s for 1.2 s, idle in between.
+    const singleMid = computeConduitPulseSchedule(1, 600);
+    expect(singleMid.activeIndex).toBe(0);
+    expect(singleMid.progress).toBeCloseTo(0.5, 5);
+    expect(singleMid.intensity).toBeCloseTo(1, 5);
+    expect(computeConduitPulseSchedule(1, 1200).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(1, 4999).activeIndex).toBe(-1);
+    const singleRepeat = computeConduitPulseSchedule(1, 5600);
+    expect(singleRepeat.activeIndex).toBe(0);
+    expect(singleRepeat.progress).toBeCloseTo(0.5, 5);
+
+    // Three conduits -> #0 in [0, 1.2s), quiet [1.2s, 5s), #1 in [5s, 6.2s), #2 in [10s, 11.2s), wraps at 15s.
+    expect(computeConduitPulseSchedule(3, 0).activeIndex).toBe(0);
+    expect(computeConduitPulseSchedule(3, 1199).activeIndex).toBe(0);
+    expect(computeConduitPulseSchedule(3, 1200).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(3, 4999).activeIndex).toBe(-1);
+
+    const secondStart = computeConduitPulseSchedule(3, 5000);
+    expect(secondStart.activeIndex).toBe(1);
+    expect(secondStart.progress).toBeCloseTo(0, 5);
+    expect(computeConduitPulseSchedule(3, 5600).intensity).toBeCloseTo(1, 5);
+    expect(computeConduitPulseSchedule(3, 6200).activeIndex).toBe(-1);
+
+    const thirdQuarter = computeConduitPulseSchedule(3, 10300);
+    expect(thirdQuarter.activeIndex).toBe(2);
+    expect(thirdQuarter.progress).toBeCloseTo(0.25, 5);
+    expect(thirdQuarter.intensity).toBeGreaterThan(0.5);
+    expect(computeConduitPulseSchedule(3, 11200).activeIndex).toBe(-1);
+
+    // Wraps cleanly back to #0 at 15,000 ms.
+    const wrapped = computeConduitPulseSchedule(3, 15600);
+    expect(wrapped.activeIndex).toBe(0);
+    expect(wrapped.progress).toBeCloseTo(0.5, 5);
+  });
+
+  it('gates order conduits to wide desktop layouts (>= 1100 px) with OrdersPanel beside StarMap', () => {
+    expect(CONDUIT_MIN_VIEWPORT_PX).toBe(1100);
+    expect(shouldRenderOrderConduits(1440, 960, 974, 340)).toBe(true);
+    expect(shouldRenderOrderConduits(1100, 720, 734, 300)).toBe(true);
+    // Below 1100 px -> always hidden, even if orders were beside starmap.
+    expect(shouldRenderOrderConduits(1099, 720, 734, 300)).toBe(false);
+    expect(shouldRenderOrderConduits(1024, 600, 620, 320)).toBe(false);
+    expect(shouldRenderOrderConduits(390, 360, 14, 362)).toBe(false);
+    // Stacked layout on wide screen -> hidden.
+    expect(shouldRenderOrderConduits(1440, 960, 400, 340)).toBe(false);
+    expect(shouldRenderOrderConduits(1440, 960, 974, 0)).toBe(false);
   });
 });
