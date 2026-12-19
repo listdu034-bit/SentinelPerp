@@ -2,13 +2,22 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.45;
-export const TORUS_TILT_X_RAD = (12 * Math.PI) / 180;
-export const TORUS_VIEW_Y_RAD = (48 * Math.PI) / 180;
-export const TORUS_VIEW_Z_RAD = (-8 * Math.PI) / 180;
-export const TORUS_CAM_DIST_RATIO = 4.3;
-export const TORUS_REV_MS = 90_000;
+export const TORUS_MINOR_RATIO = 0.92;
+export const TORUS_TILT_X_RAD = (4 * Math.PI) / 180;
+export const TORUS_VIEW_Y_RAD = (18 * Math.PI) / 180;
+export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;
+export const TORUS_CAM_DIST_RATIO = 3.8;
+export const TORUS_REV_MS = 120_000;
+export const TORUS_WOBBLE_MS = 24_000;
+export const TORUS_WOBBLE_RAD = (2.2 * Math.PI) / 180;
 export const TORUS_FROZEN_YAW_RAD = (35 * Math.PI) / 180;
+export const TORUS_STRAND_COUNT = 2500;
+export const TORUS_STRAND_FALLBACK_COUNT = 900;
+export const TORUS_HIGHLIGHT_BUNDLE_COUNT = 30;
+export const TORUS_STRAND_COLOR = '#D9D6F5';
+export const TORUS_HIGHLIGHT_COLOR = '#FF4F9A';
+export const TORUS_SPIKE_MIN_PX = 8;
+export const TORUS_SPIKE_MAX_PX = 28;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
@@ -32,7 +41,7 @@ export const TORUS_COLORS: Record<TorusCategory, string> = {
   pool_short: '#FF3B6B',
   top_signal: '#FFB020',
   avoid: '#B794F6',
-  other: '#B9B2EF',
+  other: '#B9BCC9',
 };
 
 export interface TorusLegendItem {
@@ -67,6 +76,42 @@ export interface TorusProjected {
   depthNorm: number; // 0 (far back) -> 1 (closest front)
   facing: number; // surface normal dot view (+1 facing viewer, -1 facing away)
   isFront: boolean;
+  tipX?: number;
+  tipY?: number;
+}
+
+export interface HornStrand {
+  u0: number;
+  vPhase: number;
+  twist: number; // +-12 deg random cross twist
+  waveAmp: number;
+  waveFreq: number;
+  wavePhase: number;
+  loft: number;
+  tone: number; // 0..1 subtle per-strand brightness variation
+}
+
+export interface PrecomputedHornStrands {
+  segCount: number;
+  x1: Float32Array;
+  y1: Float32Array;
+  z1: Float32Array;
+  nx1: Float32Array;
+  ny1: Float32Array;
+  nz1: Float32Array;
+  x2: Float32Array;
+  y2: Float32Array;
+  z2: Float32Array;
+  nx2: Float32Array;
+  ny2: Float32Array;
+  nz2: Float32Array;
+  strandU0: Float32Array;
+  tone: Float32Array;
+}
+
+export interface HighlightBundleSelection {
+  indices: number[];
+  halfWidth: number;
 }
 
 export interface FibreSegment {
@@ -192,17 +237,42 @@ const PHASE_BAND_INDEX: Record<LivePhaseKey, number> = {
 };
 
 /**
- * Stable poloidal angle v in [0, 2π) grouped by live phase band so phases form
- * distinct ribbons around the torus tube.
+ * Stable poloidal angle v grouped by live phase band across the visible outer
+ * crown of the horn torus ([-0.56π, +0.56π], normalized to [0, 2π)) so contract
+ * spikes bristle cleanly around the outer rim and front dome without disappearing
+ * into the pinched central slit at v = π.
  */
 export function symbolPoloidalAngle(symbol: string, phase: LivePhaseKey): number {
   const band = PHASE_BAND_INDEX[phase] ?? 4;
-  const bandWidth = (Math.PI * 2) / 5;
-  const bandCenter = band * bandWidth;
-  // Secondary deterministic hash spreads contracts cleanly inside their phase band.
+  // Spread 5 bands across [-0.56π, +0.56π] with range/other near the outer rim (v ≈ 0).
+  const bandCenters = [-0.44, -0.22, 0.22, 0.44, 0.0];
+  const bandHalf = 0.14 * Math.PI;
+  const center = bandCenters[band] * Math.PI;
   const frac = (hashSymbol(`${symbol}:v`) / 0x100000000) - 0.5;
-  const angle = bandCenter + frac * bandWidth * 0.74;
+  const angle = center + frac * 2 * bandHalf;
   return ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+}
+
+/** Shortest circular angular distance in [0, π]. */
+export function angularDistance(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+}
+
+/** Map contract activity (vol_x) to outward spike needle length clamped to [8, 28] px. */
+export function computeSpikeLengthPx(
+  volX: number | null | undefined,
+  category: TorusCategory = 'other',
+): number {
+  const v = volX != null && Number.isFinite(volX) && volX > 0 ? volX : 0;
+  const norm = Math.min(1, Math.log1p(v) / Math.log1p(25));
+  const base = TORUS_SPIKE_MIN_PX + norm * (TORUS_SPIKE_MAX_PX - TORUS_SPIKE_MIN_PX);
+  const boost =
+    category === 'held'
+      ? 4
+      : category === 'pool_long' || category === 'pool_short'
+        ? 3
+        : 0;
+  return Math.max(TORUS_SPIKE_MIN_PX, Math.min(TORUS_SPIKE_MAX_PX, base + boost));
 }
 
 /** Precompute combined 3x3 rotation matrix (tiltX -> viewY -> viewZ). */
@@ -267,7 +337,7 @@ export function torusPoint3D(
   };
 }
 
-/** Project a 3D torus surface point onto 2D canvas coordinates. */
+/** Project a 3D torus surface point onto 2D canvas coordinates, plus optional outward spike tip. */
 export function projectTorusPoint(
   u: number,
   v: number,
@@ -279,6 +349,7 @@ export function projectTorusPoint(
   tiltX = TORUS_TILT_X_RAD,
   viewY = TORUS_VIEW_Y_RAD,
   viewZ = TORUS_VIEW_Z_RAD,
+  spikeLenPx = 0,
 ): TorusProjected {
   const pt = torusPoint3D(u, v, majorR, minorR, yaw, tiltX, viewY, viewZ);
   const camDist = majorR * TORUS_CAM_DIST_RATIO;
@@ -286,14 +357,46 @@ export function projectTorusPoint(
   const scale = camDist / denom;
   const maxExtent = majorR + minorR;
   const depthNorm = Math.max(0, Math.min(1, (pt.z + maxExtent) / (2 * maxExtent)));
+  const x = centerX + pt.x * scale;
+  const y = centerY - pt.y * scale;
+
+  let tipX = x;
+  let tipY = y;
+  if (spikeLenPx > 0) {
+    const eps = Math.max(1, majorR * 0.08);
+    const qx = pt.x + pt.nx * eps;
+    const qy = pt.y + pt.ny * eps;
+    const qz = pt.z + pt.nz * eps;
+    const qScale = camDist / Math.max(majorR * 0.6, camDist - qz);
+    const sx = centerX + qx * qScale;
+    const sy = centerY - qy * qScale;
+    const dx = sx - x;
+    const dy = sy - y;
+    const d2 = Math.hypot(dx, dy);
+    const radialSin = Math.hypot(pt.nx, pt.ny);
+    const effLen = spikeLenPx * (0.38 + 0.62 * radialSin);
+    if (d2 > 1e-4) {
+      tipX = x + (dx / d2) * effLen;
+      tipY = y + (dy / d2) * effLen;
+    } else {
+      const rx = x - centerX;
+      const ry = y - centerY;
+      const rLen = Math.hypot(rx, ry) || 1;
+      tipX = x + (rx / rLen) * effLen;
+      tipY = y + (ry / rLen) * effLen;
+    }
+  }
+
   return {
-    x: centerX + pt.x * scale,
-    y: centerY - pt.y * scale,
+    x,
+    y,
     z: pt.z,
     scale,
     depthNorm,
     facing: pt.nz,
-    isFront: pt.nz > -0.04,
+    isFront: pt.nz > -0.05,
+    tipX,
+    tipY,
   };
 }
 
@@ -432,6 +535,158 @@ function mulberry32(seed: number): () => number {
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Generate deterministic long poloidal loops for the horn torus: each strand wraps
+ * from the outer rim, over the front face, INTO the central pinched hole (v = π),
+ * and back around, with ±12° random twist and slight organic waviness.
+ */
+export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
+  const rand = mulberry32(0x48a70f29);
+  const strands: HornStrand[] = [];
+  const maxTwist = (12 * Math.PI) / 180;
+  for (let i = 0; i < count; i++) {
+    const baseU = (i / count) * Math.PI * 2;
+    const jitterU = (rand() - 0.5) * ((Math.PI * 2) / count) * 1.4;
+    const u0 = ((baseU + jitterU) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    const vPhase = rand() * Math.PI * 2;
+    const twist = (rand() * 2 - 1) * maxTwist;
+    const waveAmp = 0.03 + rand() * 0.085;
+    const waveFreq = 2 + Math.floor(rand() * 3);
+    const wavePhase = rand() * Math.PI * 2;
+    const loft = (rand() * 2 - 1) * 0.03;
+    const tone = rand();
+    strands.push({ u0, vPhase, twist, waveAmp, waveFreq, wavePhase, loft, tone });
+  }
+  return strands;
+}
+
+/**
+ * Evaluate a unit-scale (majorR = 1) 3D surface point & normal along a horn strand
+ * at poloidal angle `v`. At v = π, cos(v) = -1 so ring = 1 - minorRatio (pinched hole).
+ */
+export function evalHornStrandPoint(
+  strand: HornStrand,
+  v: number,
+  minorRatio = TORUS_MINOR_RATIO,
+): TorusPoint3D & { ring: number } {
+  const cosV = Math.cos(v);
+  const sinV = Math.sin(v);
+  // Pinch twist & waviness smoothly toward the hole while letting outer hair cross organically.
+  const outerWeight = 0.35 + 0.65 * (0.5 * (1 + cosV));
+  const u =
+    strand.u0
+    + strand.twist * Math.sin(v + strand.vPhase * 0.25)
+    + strand.twist * 0.45 * cosV
+    + Math.sin(v * strand.waveFreq + strand.wavePhase) * strand.waveAmp * outerWeight;
+  const cosU = Math.cos(u);
+  const sinU = Math.sin(u);
+  const r = minorRatio + strand.loft * (0.5 * (1 + cosV));
+  const ring = Math.max(0.03, 1 + r * cosV);
+  return {
+    x: ring * cosU,
+    y: ring * sinU,
+    z: r * sinV,
+    nx: cosV * cosU,
+    ny: cosV * sinU,
+    nz: sinV,
+    ring,
+  };
+}
+
+/**
+ * Precompute static 3D horn-strand line segments into Float32Arrays for fast
+ * zero-trig per-frame projection (used by the Canvas-2D fallback renderer).
+ */
+export function precomputeHornStrands(
+  strands: readonly HornStrand[],
+  stepsPerLoop = 14,
+  minorRatio = TORUS_MINOR_RATIO,
+): PrecomputedHornStrands {
+  const segCount = strands.length * stepsPerLoop;
+  const x1 = new Float32Array(segCount);
+  const y1 = new Float32Array(segCount);
+  const z1 = new Float32Array(segCount);
+  const nx1 = new Float32Array(segCount);
+  const ny1 = new Float32Array(segCount);
+  const nz1 = new Float32Array(segCount);
+  const x2 = new Float32Array(segCount);
+  const y2 = new Float32Array(segCount);
+  const z2 = new Float32Array(segCount);
+  const nx2 = new Float32Array(segCount);
+  const ny2 = new Float32Array(segCount);
+  const nz2 = new Float32Array(segCount);
+  const strandU0 = new Float32Array(segCount);
+  const tone = new Float32Array(segCount);
+
+  let idx = 0;
+  for (let s = 0; s < strands.length; s++) {
+    const strand = strands[s];
+    for (let i = 0; i < stepsPerLoop; i++) {
+      const vA = (i / stepsPerLoop) * Math.PI * 2;
+      const vB = ((i + 1) / stepsPerLoop) * Math.PI * 2;
+      const pA = evalHornStrandPoint(strand, vA, minorRatio);
+      const pB = evalHornStrandPoint(strand, vB, minorRatio);
+      x1[idx] = pA.x;
+      y1[idx] = pA.y;
+      z1[idx] = pA.z;
+      nx1[idx] = pA.nx;
+      ny1[idx] = pA.ny;
+      nz1[idx] = pA.nz;
+      x2[idx] = pB.x;
+      y2[idx] = pB.y;
+      z2[idx] = pB.z;
+      nx2[idx] = pB.nx;
+      ny2[idx] = pB.ny;
+      nz2[idx] = pB.nz;
+      strandU0[idx] = strand.u0;
+      tone[idx] = strand.tone;
+      idx++;
+    }
+  }
+
+  return {
+    segCount,
+    x1,
+    y1,
+    z1,
+    nx1,
+    ny1,
+    nz1,
+    x2,
+    y2,
+    z2,
+    nx2,
+    ny2,
+    nz2,
+    strandU0,
+    tone,
+  };
+}
+
+/**
+ * Select the `bundleCount` (~30) strands nearest to `targetU` around the toroidal
+ * ring for accent-pink bundle highlighting of the hovered/selected coin.
+ */
+export function selectHighlightStrandIndices(
+  strands: readonly HornStrand[],
+  targetU: number,
+  bundleCount = TORUS_HIGHLIGHT_BUNDLE_COUNT,
+): HighlightBundleSelection {
+  if (strands.length === 0 || bundleCount <= 0) {
+    return { indices: [], halfWidth: 0 };
+  }
+  const ranked = strands.map((s, idx) => ({
+    idx,
+    dist: angularDistance(s.u0, targetU),
+  }));
+  ranked.sort((a, b) => a.dist - b.dist);
+  const picked = ranked.slice(0, Math.min(bundleCount, ranked.length));
+  return {
+    indices: picked.map(p => p.idx),
+    halfWidth: picked.length > 0 ? picked[picked.length - 1].dist + 1e-4 : 0,
   };
 }
 
@@ -619,14 +874,10 @@ export function buildTorusNodes(
         : undefined;
     const radius =
       category === 'held'
-        ? 5.5
+        ? 5.0
         : category === 'pool_long' || category === 'pool_short'
-          ? 5.0
-          : category === 'top_signal'
-            ? 2.6
-            : category === 'avoid'
-              ? 2.3
-              : 2.0;
+          ? 4.5
+          : 2.0;
 
     nodes.push({
       symbol: sym,
@@ -840,8 +1091,10 @@ export function hitTestTorusNodes(
   let best: { node: TorusNode; score: number } | null = null;
   const r2 = hitRadius * hitRadius;
   for (const { node, proj } of projected) {
-    const dx = pointerX - proj.x;
-    const dy = pointerY - proj.y;
+    const px = proj.tipX ?? proj.x;
+    const py = proj.tipY ?? proj.y;
+    const dx = pointerX - px;
+    const dy = pointerY - py;
     const dist2 = dx * dx + dy * dy;
     if (dist2 > r2) continue;
     // Prioritize closer pointer hits, with a tie-break bonus for held/pool and front-side nodes.
