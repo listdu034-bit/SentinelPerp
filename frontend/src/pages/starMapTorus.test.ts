@@ -6,6 +6,7 @@ import {
   buildTorusNodes,
   classifyTorusCategory,
   computeCameraMatrix,
+  computeHeldPulseSchedule,
   computeTorusSilhouette,
   diffTorusLinks,
   generateTorusFibres,
@@ -18,6 +19,8 @@ import {
   symbolToroidalAngle,
   TORUS_COLORS,
   TORUS_EXIT_MS,
+  TORUS_HELD_PULSE_DURATION_MS,
+  TORUS_HELD_PULSE_INTERVAL_MS,
   TORUS_LEGEND,
   TORUS_MINOR_RATIO,
   torusPoint3D,
@@ -269,5 +272,65 @@ describe('starMapTorus category mapping, legend, links, and diffing', () => {
     ];
     expect(hitTestTorusNodes(101, 100, projected, 12)?.symbol).toBe('BTW-USDT-SWAP');
     expect(hitTestTorusNodes(200, 200, projected, 12)).toBeNull();
+  });
+
+  it('orders held links stably by position open time, falling back to symbol', () => {
+    const positions = [
+      makePos({ id: 3, symbol: 'ZZZ-USDT-SWAP', entry_time: '2026-12-15T14:00:00Z' }),
+      makePos({ id: 1, symbol: 'MMM-USDT-SWAP', entry_time: '2026-12-15T12:00:00Z' }),
+      makePos({ id: 2, symbol: 'AAA-USDT-SWAP', entry_time: '2026-12-15T12:00:00Z' }),
+      makePos({ id: 4, symbol: 'BBB-USDT-SWAP', entry_time: null }),
+    ];
+    const links = buildTorusLinks(undefined, undefined, positions);
+    expect(links.map(l => l.symbol)).toEqual([
+      'AAA-USDT-SWAP',
+      'MMM-USDT-SWAP',
+      'ZZZ-USDT-SWAP',
+      'BBB-USDT-SWAP',
+    ]);
+  });
+
+  it('schedules sequential held-link pulses one at a time (5 s spacing, 1.2 s duration)', () => {
+    expect(TORUS_HELD_PULSE_INTERVAL_MS).toBe(5000);
+    expect(TORUS_HELD_PULSE_DURATION_MS).toBe(1200);
+
+    // Zero held links -> always idle.
+    expect(computeHeldPulseSchedule(0, 600)).toEqual({ activeIndex: -1, progress: 0, intensity: 0 });
+
+    // Single held link -> pulses every 5 s for 1.2 s, idle in between.
+    const singleMid = computeHeldPulseSchedule(1, 600);
+    expect(singleMid.activeIndex).toBe(0);
+    expect(singleMid.progress).toBeCloseTo(0.5, 5);
+    expect(singleMid.intensity).toBeCloseTo(1, 5);
+    expect(computeHeldPulseSchedule(1, 1200).activeIndex).toBe(-1);
+    expect(computeHeldPulseSchedule(1, 4999).activeIndex).toBe(-1);
+    const singleRepeat = computeHeldPulseSchedule(1, 5600);
+    expect(singleRepeat.activeIndex).toBe(0);
+    expect(singleRepeat.progress).toBeCloseTo(0.5, 5);
+
+    // Three held links -> link 0 at 0..1.2s, idle 1.2..5s, link 1 at 5..6.2s, link 2 at 10..11.2s, wraps at 15s.
+    expect(computeHeldPulseSchedule(3, 0).activeIndex).toBe(0);
+    expect(computeHeldPulseSchedule(3, 1199).activeIndex).toBe(0);
+    expect(computeHeldPulseSchedule(3, 1200).activeIndex).toBe(-1);
+    expect(computeHeldPulseSchedule(3, 4999).activeIndex).toBe(-1);
+
+    const secondStart = computeHeldPulseSchedule(3, 5000);
+    expect(secondStart.activeIndex).toBe(1);
+    expect(secondStart.progress).toBeCloseTo(0, 5);
+    const secondMid = computeHeldPulseSchedule(3, 5600);
+    expect(secondMid.activeIndex).toBe(1);
+    expect(secondMid.intensity).toBeCloseTo(1, 5);
+    expect(computeHeldPulseSchedule(3, 6200).activeIndex).toBe(-1);
+
+    const thirdQuarter = computeHeldPulseSchedule(3, 10300);
+    expect(thirdQuarter.activeIndex).toBe(2);
+    expect(thirdQuarter.progress).toBeCloseTo(0.25, 5);
+    expect(thirdQuarter.intensity).toBeGreaterThan(0.5);
+    expect(computeHeldPulseSchedule(3, 11200).activeIndex).toBe(-1);
+
+    // Full cycle wraps cleanly back to link 0 at 15,000 ms.
+    const wrapped = computeHeldPulseSchedule(3, 15600);
+    expect(wrapped.activeIndex).toBe(0);
+    expect(wrapped.progress).toBeCloseTo(0.5, 5);
   });
 });

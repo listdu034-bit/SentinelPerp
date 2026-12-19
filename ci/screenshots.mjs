@@ -947,10 +947,14 @@ try {
             throw new Error(`StarMap legend must not contain retired category "${retired}"`);
           }
         }
-        const starLabels = starmapRegion.getByRole('group', { name: '星图候选连线', exact: true });
-        await starLabels.getByRole('button', { name: '持仓 BTW 多 S1', exact: true }).waitFor();
-        await starLabels.getByRole('button', { name: '持仓 EDEN 空 T4', exact: true }).waitFor();
-        await starLabels.getByRole('button', { name: 'BARD 多 S4', exact: true }).waitFor();
+        if (await starmapRegion.locator('.dn-torus-labels').count() !== 0) {
+          throw new Error(`Desk torus must not render a visible label column at ${width}px`);
+        }
+        const starSrList = starmapRegion.locator('.dn-sr-only[role="group"][aria-label="星图候选连线"]');
+        await starSrList.waitFor({ state: 'attached' });
+        await starSrList.getByRole('button', { name: '持仓 BTW 多 S1', exact: true }).waitFor({ state: 'attached' });
+        await starSrList.getByRole('button', { name: '持仓 EDEN 空 T4', exact: true }).waitFor({ state: 'attached' });
+        await starSrList.getByRole('button', { name: 'BARD 多 S4', exact: true }).waitFor({ state: 'attached' });
         if (await desk.getByRole('region', { name: '选中', exact: true }).count() !== 0) {
           throw new Error('Desk must not render removed SelectedPanel');
         }
@@ -1030,25 +1034,12 @@ try {
         if (canvasNonBlank < 20) {
           throw new Error(`Desk torus canvas appears blank at ${width}px (sampled lit pixels=${canvasNonBlank})`);
         }
-        const stageBox = await starmapRegion.locator('.dn-torus-stage').boundingBox();
-        const labelsBox = await starLabels.boundingBox();
-        if (!stageBox || !labelsBox) {
-          throw new Error(`Missing torus stage/labels bounding boxes at ${width}px`);
-        }
-        if (width >= 1024) {
-          // Labels occupy the right ~34% column and must never intrude into the left 66% torus stage.
-          const minLabelLeft = stageBox.x + stageBox.width * 0.64;
-          if (labelsBox.x < minLabelLeft - 2) {
-            throw new Error(`Desk torus labels intrude into left 66% stage at ${width}px (labels.x=${labelsBox.x.toFixed(1)} < ${minLabelLeft.toFixed(1)})`);
-          }
-        } else if (width === 390) {
-          // On 390px phone, labels sit cleanly below the torus band without clipping.
-          if (labelsBox.y < stageBox.y + 260) {
-            throw new Error(`Desk 390px torus labels did not move below torus band (labels.y=${labelsBox.y.toFixed(1)}, stage.y=${stageBox.y.toFixed(1)})`);
-          }
-          if (labelsBox.x + labelsBox.width > stageBox.x + stageBox.width + 2) {
-            throw new Error(`Desk 390px torus labels overflow stage width`);
-          }
+        const srBox = await starSrList.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return { width: r.width, height: r.height };
+        });
+        if (srBox.width > 2 || srBox.height > 2) {
+          throw new Error(`Desk torus sr-only list must be visually hidden at ${width}px (got ${srBox.width}x${srBox.height})`);
         }
         if (width === 1440) {
           const poolBox = await slotsRegion.boundingBox();
@@ -1124,7 +1115,7 @@ try {
         const chartRegion = desk.getByRole('region', { name: '选中币图', exact: true });
         await slotsRegion.getByRole('button', { name: /BTW/ }).first().click();
         await chartRegion.getByText('◆ BTW · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
-        await starLabels.getByRole('button', { name: 'BARD 多 S4', exact: true }).click();
+        await starSrList.getByRole('button', { name: 'BARD 多 S4', exact: true }).evaluate(el => el.click());
         await chartRegion.getByText('◆ BARD · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
         await Promise.all([
           page.waitForResponse(response => response.url().endsWith('/BARD-USDT-SWAP?bar=4H')),

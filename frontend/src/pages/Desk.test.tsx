@@ -426,6 +426,9 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   const starmap = screen.getByRole('region', { name: '全市场星图' });
   await within(starmap).findByText('5 合约 · 候选 15 · 持仓 0');
   expect(within(starmap).getByRole('img', { name: '全市场星图：5 合约，候选 15，持仓 0' })).toBeTruthy();
+  // No visible right/bottom label tray; keyboard/a11y buttons live inside visually-hidden sr-only group.
+  expect(starmap.querySelector('.dn-torus-labels')).toBeNull();
+  expect(starmap.querySelector('.dn-sr-only[role="group"]')).not.toBeNull();
   const legend = starmap.querySelector('.dn-legend') as HTMLElement;
   expect(legend).not.toBeNull();
   expect(within(legend).getByText('持仓')).toBeTruthy();
@@ -461,11 +464,13 @@ it('selects coins from 信号流 (including extra_coins), 星图候选连线, an
   fireEvent.click(within(feed).getAllByRole('button', { name: /MEME/ })[0]);
   await within(chart).findByText('◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h');
 
-  // Click OTHER candidate label button in 星图 -> drives chart heading & tooltip on hover
+  // Focus & click OTHER sr-only button in 星图 -> shows tooltip with coin+direction+rule tag & drives chart
   const starmap = screen.getByRole('region', { name: '全市场星图' });
   const otherLabelBtn = await within(starmap).findByRole('button', { name: 'OTHER 多 S4' });
-  fireEvent.mouseEnter(otherLabelBtn);
-  expect(starmap.querySelector('.dn-star-tooltip')).not.toBeNull();
+  fireEvent.focus(otherLabelBtn);
+  const tooltip = starmap.querySelector('.dn-star-tooltip');
+  expect(tooltip).not.toBeNull();
+  expect(tooltip?.textContent).toContain('OTHER 多 S4');
   fireEvent.click(otherLabelBtn);
   await within(chart).findByText('◆ OTHER · 价格 / 持仓量（币） / 资金费 · 36h');
 
