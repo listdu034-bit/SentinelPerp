@@ -738,16 +738,19 @@ function OrdersPanel({
     return map;
   }, [slots]);
 
-  const bothLoading = !live && !liveError && !demo && !demoError;
-  const activeError = isLive ? false : (!demo && demoError);
+  const liveSettled = Boolean(live) || liveError;
+  const bothLoading = !liveSettled && !demo && !demoError;
+  const activeError = isLive ? false : (liveSettled && !demo && demoError);
 
   return <section className="dn-panel dn-orders" aria-label="下单">
     <div className="dn-panel-head">
       <div className="dn-orders-title">
         <h2>◆ 下单 · Jev 2 仓</h2>
-        <span className={`dn-acct-chip ${isLive ? 'is-live' : 'is-demo'}`}>
-          {isLive ? '实盘' : '模拟盘'}
-        </span>
+        {(isLive || (liveSettled && Boolean(demo))) && (
+          <span className={`dn-acct-chip ${isLive ? 'is-live' : 'is-demo'}`}>
+            {isLive ? '实盘' : '模拟盘'}
+          </span>
+        )}
       </div>
       <span className="dn-panel-sub">
         {isLive && live
@@ -757,7 +760,7 @@ function OrdersPanel({
     </div>
     {activeError ? (
       <p className="dn-empty" role="alert">自动下单状态加载失败</p>
-    ) : bothLoading || (!isLive && !demo) ? (
+    ) : bothLoading || (!isLive && (!liveSettled || !demo)) ? (
       <p className="dn-empty" role="status">加载自动下单状态…</p>
     ) : <>
       {positions.length === 0 ? (
@@ -1014,10 +1017,11 @@ export default function Desk() {
   const jevBotQuery = useJevBotStatus();
   const liveAutoQuery = useLiveAutoBotStatus();
   const ordersMode = selectOrdersAccount(liveAutoQuery.data, jevBotQuery.data);
+  const liveAutoSettled = liveAutoQuery.isSuccess || liveAutoQuery.isError;
   const hasOpenOrderPositions =
     ordersMode === 'live'
       ? (liveAutoQuery.data?.positions.length ?? 0) > 0
-      : (jevBotQuery.data?.positions.length ?? 0) > 0;
+      : liveAutoSettled && (jevBotQuery.data?.positions.length ?? 0) > 0;
   const openCyclesQuery = useOpenCyclesForPositions(hasOpenOrderPositions);
 
   const baseSelected = resolveCoin(data, selection);
