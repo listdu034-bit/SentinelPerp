@@ -148,56 +148,6 @@
   background: rgba(255, 77, 109, .1);
 }
 
-.live-auto-pct-box {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--sg-line);
-  border-radius: 4px;
-  background: rgba(0, 0, 0, .25);
-  min-height: 32px;
-}
-
-.live-auto-step-btn {
-  min-width: 28px;
-  min-height: 30px;
-  padding: 0 6px;
-  border: 0;
-  background: transparent;
-  color: var(--sg-text-2);
-  font: 600 13px/1 var(--sg-mono);
-  cursor: pointer;
-}
-
-.live-auto-step-btn:hover:not(:disabled) {
-  color: var(--dn-cyan, #38e2ff);
-}
-
-.live-auto-step-btn:disabled {
-  opacity: .4;
-  cursor: not-allowed;
-}
-
-.live-auto-pct-input {
-  width: 50px;
-  padding: 4px 2px;
-  border: 0;
-  background: transparent;
-  color: var(--sg-text-1, #e6edf7);
-  text-align: right;
-  font: 600 12px/1.2 var(--sg-mono);
-  -moz-appearance: textfield;
-}
-
-.live-auto-pct-input:focus {
-  outline: none;
-}
-
-.live-auto-pct-unit {
-  padding-right: 6px;
-  color: var(--sg-text-3);
-  font: 500 11.5px/1 var(--sg-mono);
-}
-
 .live-auto-actions {
   display: flex;
   flex-wrap: wrap;
