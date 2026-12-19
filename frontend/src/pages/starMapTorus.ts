@@ -2,11 +2,12 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.75;
+export const TORUS_MINOR_RATIO = 0.84;
 export const TORUS_TILT_X_RAD = (5 * Math.PI) / 180;
 export const TORUS_VIEW_Y_RAD = (35 * Math.PI) / 180;
 export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;
-export const TORUS_CAM_DIST_RATIO = 3.8;
+export const TORUS_CAM_DIST_RATIO = 3.2;
+export const TORUS_OUTER_MAX_POLOIDAL_RAD = 0.42 * Math.PI;
 export const TORUS_REV_MS = 120_000;
 export const TORUS_WOBBLE_MS = 24_000;
 export const TORUS_WOBBLE_RAD = (2.0 * Math.PI) / 180;
@@ -18,8 +19,9 @@ export const TORUS_HELIX_MAX_RAD = (60 * Math.PI) / 180;
 export const TORUS_HIGHLIGHT_BUNDLE_COUNT = 30;
 export const TORUS_STRAND_COLOR = '#D9D6F5';
 export const TORUS_HIGHLIGHT_COLOR = '#FF4F9A';
-export const TORUS_SPIKE_MIN_PX = 10;
-export const TORUS_SPIKE_MAX_PX = 30;
+export const TORUS_SPIKE_MIN_PX = 18;
+export const TORUS_SPIKE_MAX_PX = 60;
+export const TORUS_CANDIDATE_SPIKE_MIN_PX = 36;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
@@ -207,10 +209,28 @@ export interface LinkAnimState {
 export interface ConduitPulseState {
   /** Zero-based index of the single order conduit currently pulsing, or -1 when idle. */
   activeIndex: number;
-  /** Normalized travel progress in [0, 1] from torus centre (0) to order card (1). */
+  /** Normalized travel progress in [0, 1] from tentacle tip (0) to order card (1). */
   progress: number;
   /** Smooth bell envelope intensity in [0, 1] peaking mid-flight and fading cleanly. */
   intensity: number;
+}
+
+export interface DepthCue {
+  /** Smoothly ramped strand alpha: ~0.05 far -> ~0.40 near. */
+  strandAlpha: number;
+  /** Smoothly ramped strand width (CSS px): 0.6 far -> 1.2 near. */
+  strandWidth: number;
+  /** Depth-scaled tip dot multiplier: 0.6 far -> 1.4 near. */
+  dotScale: number;
+  /** Depth-scaled spike/dot alpha multiplier: 0.25 far -> 1.0 near. */
+  spikeAlpha: number;
+}
+
+export interface ConduitStartPoint {
+  x: number;
+  y: number;
+  isFront: boolean;
+  fromTip: boolean;
 }
 
 /** Deterministic FNV-1a 32-bit hash -> unsigned 32-bit integer. */
@@ -239,20 +259,22 @@ const PHASE_BAND_INDEX: Record<LivePhaseKey, number> = {
 };
 
 /**
- * Stable poloidal angle v grouped by live phase band across the visible outer
- * crown of the horn torus ([-0.56π, +0.56π], normalized to [0, 2π)) so contract
- * spikes bristle cleanly around the outer rim and front dome without disappearing
- * into the pinched central slit at v = π.
+ * Stable poloidal angle v grouped by live phase band strictly inside the outer
+ * half of the horn tube ([-0.40π, +0.40π], cos(v) >= 0.30, normalized to [0, 2π))
+ * so nodes never sit inside or near the inner throat and tentacles always point
+ * outward beyond the rim or across the face.
  */
 export function symbolPoloidalAngle(symbol: string, phase: LivePhaseKey): number {
   const band = PHASE_BAND_INDEX[phase] ?? 4;
-  // Spread 5 bands across [-0.56π, +0.56π] with range/other near the outer rim (v ≈ 0).
-  const bandCenters = [-0.44, -0.22, 0.22, 0.44, 0.0];
-  const bandHalf = 0.14 * Math.PI;
+  const bandCenters = [-0.3, -0.15, 0.15, 0.3, 0.0];
+  const bandHalf = 0.1 * Math.PI;
   const center = bandCenters[band] * Math.PI;
   const frac = (hashSymbol(`${symbol}:v`) / 0x100000000) - 0.5;
-  const angle = center + frac * 2 * bandHalf;
-  return ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const clamped = Math.max(
+    -TORUS_OUTER_MAX_POLOIDAL_RAD,
+    Math.min(TORUS_OUTER_MAX_POLOIDAL_RAD, center + frac * 2 * bandHalf),
+  );
+  return ((clamped % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
 
 /** Shortest circular angular distance in [0, π]. */
@@ -260,7 +282,19 @@ export function angularDistance(a: number, b: number): number {
   return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 }
 
-/** Map contract activity (vol_x) to outward spike needle length clamped to [8, 28] px. */
+/** Smooth perspective depth cue ("near big/solid, far small/faint") for strands, spikes, and tip dots. */
+export function computeDepthCue(depthNorm: number): DepthCue {
+  const d = Math.max(0, Math.min(1, Number.isFinite(depthNorm) ? depthNorm : 0.5));
+  const s = d * d * (3 - 2 * d);
+  return {
+    strandAlpha: 0.05 + 0.35 * s,
+    strandWidth: 0.6 + 0.6 * s,
+    dotScale: 0.6 + 0.8 * s,
+    spikeAlpha: 0.25 + 0.75 * s,
+  };
+}
+
+/** Map contract activity (vol_x) to outward tentacle length clamped to [18, 60] px (>= 36 px for candidates/held). */
 export function computeSpikeLengthPx(
   volX: number | null | undefined,
   category: TorusCategory = 'other',
@@ -268,13 +302,17 @@ export function computeSpikeLengthPx(
   const v = volX != null && Number.isFinite(volX) && volX > 0 ? volX : 0;
   const norm = Math.min(1, Math.log1p(v) / Math.log1p(25));
   const base = TORUS_SPIKE_MIN_PX + norm * (TORUS_SPIKE_MAX_PX - TORUS_SPIKE_MIN_PX);
+  const minFloor =
+    category === 'held' || category === 'pool_long' || category === 'pool_short'
+      ? TORUS_CANDIDATE_SPIKE_MIN_PX
+      : TORUS_SPIKE_MIN_PX;
   const boost =
     category === 'held'
-      ? 4
+      ? 8
       : category === 'pool_long' || category === 'pool_short'
-        ? 3
+        ? 5
         : 0;
-  return Math.max(TORUS_SPIKE_MIN_PX, Math.min(TORUS_SPIKE_MAX_PX, base + boost));
+  return Math.max(minFloor, Math.min(TORUS_SPIKE_MAX_PX, base + boost));
 }
 
 /** Precompute combined 3x3 rotation matrix (tiltX -> viewY -> viewZ). */
@@ -376,7 +414,8 @@ export function projectTorusPoint(
     const dy = sy - y;
     const d2 = Math.hypot(dx, dy);
     const radialSin = Math.hypot(pt.nx, pt.ny);
-    const effLen = spikeLenPx * (0.45 + 0.55 * radialSin);
+    const depthScale = 0.72 + 0.42 * depthNorm;
+    const effLen = spikeLenPx * depthScale * (0.46 + 0.54 * radialSin);
     if (d2 > 1e-4) {
       tipX = x + (dx / d2) * effLen;
       tipY = y + (dy / d2) * effLen;
@@ -541,10 +580,9 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Ensure a candidate or held coin lands on the visible near side of the torus
- * while keeping its exact toroidal angle `u`. If its natural poloidal angle `v`
- * faces away from the viewer (`facing < minFacing`), clamp `v` to the nearest
- * visible near-side poloidal angle on the same toroidal circle.
+ * Ensure a contract (especially candidates/held) sits strictly on the outer half of
+ * the tube (cos(v) > 0, normal pointing away from the torus axis, never inside or
+ * near the throat) AND on the visible near side at the exact same toroidal angle `u`.
  */
 export function resolveNearSidePoloidalAngle(
   u: number,
@@ -554,21 +592,47 @@ export function resolveNearSidePoloidalAngle(
   minFacing = 0.14,
   targetFacing = 0.24,
 ): number {
+  const maxOuter = TORUS_OUTER_MAX_POLOIDAL_RAD;
+  const vSigned = Math.atan2(Math.sin(v), Math.cos(v));
+  const vOuter = Math.max(-maxOuter, Math.min(maxOuter, vSigned));
+
   const uu = u + yaw;
   const a = camera.m20 * Math.cos(uu) + camera.m21 * Math.sin(uu);
   const b = camera.m22;
-  const facing = a * Math.cos(v) + b * Math.sin(v);
-  if (facing >= minFacing) return v;
+  if (a * Math.cos(vOuter) + b * Math.sin(vOuter) >= minFacing) {
+    return ((vOuter % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  }
 
   const amp = Math.hypot(a, b);
-  if (amp < 1e-5) return v;
+  if (amp < 1e-5) {
+    return ((vOuter % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  }
   const vMax = Math.atan2(b, a);
-  const clampedTarget = Math.min(0.95, targetFacing / amp);
-  const maxDelta = Math.acos(clampedTarget);
-  const delta = Math.atan2(Math.sin(v - vMax), Math.cos(v - vMax));
-  const clampedDelta = Math.max(-maxDelta, Math.min(maxDelta, delta));
-  const resolved = vMax + clampedDelta;
-  return ((resolved % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const maxDelta = Math.acos(Math.min(0.95, targetFacing / amp));
+
+  // Intersect the near-side arc around vMax with the outer-half domain [-maxOuter, +maxOuter].
+  let best = vOuter;
+  let found = false;
+  let bestDist = Infinity;
+  for (const shift of [0, -Math.PI * 2, Math.PI * 2]) {
+    const lo = Math.max(-maxOuter, vMax + shift - maxDelta);
+    const hi = Math.min(maxOuter, vMax + shift + maxDelta);
+    if (lo <= hi) {
+      const cand = Math.max(lo, Math.min(hi, vOuter));
+      const d = Math.abs(cand - vOuter);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cand;
+        found = true;
+      }
+    }
+  }
+  if (!found) {
+    const fLo = a * Math.cos(-maxOuter) + b * Math.sin(-maxOuter);
+    const fHi = a * Math.cos(maxOuter) + b * Math.sin(maxOuter);
+    best = fHi >= fLo ? maxOuter : -maxOuter;
+  }
+  return ((best % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
 
 /**
@@ -1120,6 +1184,36 @@ export function shouldRenderOrderConduits(
   if (viewportWidth < minViewportPx) return false;
   if (ordersWidth <= 0) return false;
   return ordersLeft >= starmapRight - 24;
+}
+
+/**
+ * Resolve the start point of a held position's order conduit in grid coordinates:
+ * always starts from the held coin's projected tentacle TIP dot (even if far side,
+ * marked isFront=false so the conduit draws dimmer); falls back only if no tip telemetry exists.
+ */
+export function resolveConduitStartPoint(
+  tipClient: { x: number; y: number; isFront: boolean } | undefined,
+  fallbackClient: { x: number; y: number },
+  telemetryStageRect: { left: number; top: number },
+  liveStageRect: { left: number; top: number } | null,
+  gridRect: { left: number; top: number },
+): ConduitStartPoint {
+  const baseLeft = liveStageRect ? liveStageRect.left : telemetryStageRect.left;
+  const baseTop = liveStageRect ? liveStageRect.top : telemetryStageRect.top;
+  if (tipClient) {
+    return {
+      x: baseLeft + (tipClient.x - telemetryStageRect.left) - gridRect.left,
+      y: baseTop + (tipClient.y - telemetryStageRect.top) - gridRect.top,
+      isFront: tipClient.isFront,
+      fromTip: true,
+    };
+  }
+  return {
+    x: baseLeft + (fallbackClient.x - telemetryStageRect.left) - gridRect.left,
+    y: baseTop + (fallbackClient.y - telemetryStageRect.top) - gridRect.top,
+    isFront: true,
+    fromTip: false,
+  };
 }
 
 /** Find the closest projected node within `hitRadius` px, favouring front/important nodes. */

@@ -1024,31 +1024,77 @@ try {
         }
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desk horizontal overflow');
-        const starmapRenderer = await starmapRegion.locator('.dn-torus-stage').getAttribute('data-renderer');
+        const stageMeta = await starmapRegion.locator('.dn-torus-stage').evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return {
+            renderer: el.getAttribute('data-renderer'),
+            holeX: Number(el.dataset.holeX ?? r.width * 0.5),
+            holeY: Number(el.dataset.holeY ?? r.height * 0.5),
+            cssW: r.width || 1,
+            cssH: r.height || 1,
+          };
+        });
+        const starmapRenderer = stageMeta.renderer;
         if (starmapRenderer !== 'webgl' && starmapRenderer !== 'canvas') {
           throw new Error(`Desk torus stage missing valid data-renderer at ${width}px (got ${starmapRenderer})`);
         }
-        const overlaySample = await starmapRegion.locator('canvas.dn-torus-canvas').evaluate(canvas => {
+        const overlaySample = await starmapRegion.locator('canvas.dn-torus-canvas').evaluate((canvas, meta) => {
           const ctx = canvas.getContext('2d');
-          if (!ctx || canvas.width === 0 || canvas.height === 0) return { total: 0, centre: 0, rimSpikes: 0 };
+          if (!ctx || canvas.width === 0 || canvas.height === 0) {
+            return { total: 0, centre: 0, rimSpikes: 0, darkBlob: 0, holeMean: 0, ringMean: 0 };
+          }
           const w = canvas.width;
           const h = canvas.height;
           const data = ctx.getImageData(0, 0, w, h).data;
+          const scaleX = w / meta.cssW;
+          const scaleY = h / meta.cssH;
+          const hx = meta.holeX * scaleX;
+          const hy = meta.holeY * scaleY;
+          const halfBoxX = 6 * scaleX;
+          const halfBoxY = 6 * scaleY;
+          const ringIn2 = (20 * scaleX) ** 2;
+          const ringOut2 = (56 * scaleX) ** 2;
           const cx = w * 0.5;
           const cy = h * 0.5;
-          const discR = Math.min(w, h) * 0.42;
-          const rMin2 = (discR * 0.68) ** 2;
-          const rMax2 = (discR * 1.22) ** 2;
+          const minDim = Math.min(w, h);
+          const rMin2 = (minDim * 0.22) ** 2;
+          const rMax2 = (minDim * 0.5) ** 2;
           let total = 0;
           let centre = 0;
           let rimSpikes = 0;
-          for (let y = 0; y < h; y += 3) {
-            for (let x = 0; x < w; x += 3) {
-              const a = data[(y * w + x) * 4 + 3];
+          let darkBlob = 0;
+          let holeLumSum = 0;
+          let holeCount = 0;
+          let ringLumSum = 0;
+          let ringCount = 0;
+          for (let y = 0; y < h; y += 2) {
+            for (let x = 0; x < w; x += 2) {
+              const off = (y * w + x) * 4;
+              const r = data[off];
+              const g = data[off + 1];
+              const b = data[off + 2];
+              const a = data[off + 3];
+              const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255);
+              if (Math.abs(x - hx) <= halfBoxX && Math.abs(y - hy) <= halfBoxY) {
+                holeLumSum += lum;
+                holeCount++;
+              }
+              const hd2 = (x - hx) * (x - hx) + (y - hy) * (y - hy);
+              if (hd2 >= ringIn2 && hd2 <= ringOut2) {
+                ringLumSum += lum;
+                ringCount++;
+              }
               if (a <= 10) continue;
               total++;
               if (x >= w * 0.25 && x <= w * 0.75 && y >= h * 0.25 && y <= h * 0.75) {
                 centre++;
+              }
+              if (
+                x >= w * 0.35 && x <= w * 0.65
+                && y >= h * 0.35 && y <= h * 0.65
+                && a > 140 && r < 25 && g < 30 && b < 40
+              ) {
+                darkBlob++;
               }
               const d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
               if (d2 >= rMin2 && d2 <= rMax2) {
@@ -1056,44 +1102,107 @@ try {
               }
             }
           }
-          return { total, centre, rimSpikes };
-        });
+          return {
+            total,
+            centre,
+            rimSpikes,
+            darkBlob,
+            holeMean: holeCount > 0 ? holeLumSum / holeCount : 0,
+            ringMean: ringCount > 0 ? ringLumSum / ringCount : 0,
+          };
+        }, stageMeta);
         if (overlaySample.total < 20) {
           throw new Error(`Desk torus 2D overlay appears blank at ${width}px (sampled lit=${overlaySample.total})`);
         }
         if (overlaySample.rimSpikes < 15) {
-          throw new Error(`Desk horn torus rim spikes missing at ${width}px (sampled rimSpikes=${overlaySample.rimSpikes})`);
+          throw new Error(`Desk horn torus rim tentacles missing at ${width}px (sampled rimSpikes=${overlaySample.rimSpikes})`);
+        }
+        if (overlaySample.darkBlob > 0) {
+          throw new Error(`Desk horn torus must not draw a solid dark centre blob at ${width}px (darkBlob=${overlaySample.darkBlob})`);
         }
         let centreStrandLit = overlaySample.centre;
+        let holeLumMean = overlaySample.holeMean;
+        let ringLumMean = overlaySample.ringMean;
         if (starmapRenderer === 'webgl') {
-          const glSample = await starmapRegion.locator('canvas.dn-torus-gl').evaluate(canvas => {
+          const glSample = await starmapRegion.locator('canvas.dn-torus-gl').evaluate((canvas, meta) => {
             const gl = canvas.getContext('webgl');
-            if (!gl || canvas.width === 0 || canvas.height === 0) return { total: 0, centre: 0 };
+            if (!gl || canvas.width === 0 || canvas.height === 0) {
+              return { total: 0, centre: 0, darkBlob: 0, holeMean: 0, ringMean: 0 };
+            }
             const w = canvas.width;
             const h = canvas.height;
             const buf = new Uint8Array(w * h * 4);
             gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+            const scaleX = w / meta.cssW;
+            const scaleY = h / meta.cssH;
+            const hx = meta.holeX * scaleX;
+            // WebGL readPixels row 0 is at the bottom of the canvas.
+            const hy = (h - 1) - meta.holeY * scaleY;
+            const halfBoxX = 6 * scaleX;
+            const halfBoxY = 6 * scaleY;
+            const ringIn2 = (20 * scaleX) ** 2;
+            const ringOut2 = (56 * scaleX) ** 2;
             let total = 0;
             let centre = 0;
-            for (let y = 0; y < h; y += 3) {
-              for (let x = 0; x < w; x += 3) {
-                const a = buf[(y * w + x) * 4 + 3];
+            let darkBlob = 0;
+            let holeLumSum = 0;
+            let holeCount = 0;
+            let ringLumSum = 0;
+            let ringCount = 0;
+            for (let y = 0; y < h; y += 2) {
+              for (let x = 0; x < w; x += 2) {
+                const off = (y * w + x) * 4;
+                const r = buf[off];
+                const g = buf[off + 1];
+                const b = buf[off + 2];
+                const a = buf[off + 3];
+                const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255);
+                if (Math.abs(x - hx) <= halfBoxX && Math.abs(y - hy) <= halfBoxY) {
+                  holeLumSum += lum;
+                  holeCount++;
+                }
+                const hd2 = (x - hx) * (x - hx) + (y - hy) * (y - hy);
+                if (hd2 >= ringIn2 && hd2 <= ringOut2) {
+                  ringLumSum += lum;
+                  ringCount++;
+                }
                 if (a <= 10) continue;
                 total++;
                 if (x >= w * 0.25 && x <= w * 0.75 && y >= h * 0.25 && y <= h * 0.75) {
                   centre++;
                 }
+                if (
+                  x >= w * 0.35 && x <= w * 0.65
+                  && y >= h * 0.35 && y <= h * 0.65
+                  && a > 140 && r < 25 && g < 30 && b < 40
+                ) {
+                  darkBlob++;
+                }
               }
             }
-            return { total, centre };
-          });
+            return {
+              total,
+              centre,
+              darkBlob,
+              holeMean: holeCount > 0 ? holeLumSum / holeCount : 0,
+              ringMean: ringCount > 0 ? ringLumSum / ringCount : 0,
+            };
+          }, stageMeta);
           if (glSample.total < 20) {
             throw new Error(`Desk torus WebGL canvas appears blank at ${width}px (sampled lit=${glSample.total})`);
           }
+          if (glSample.darkBlob > 0) {
+            throw new Error(`Desk horn torus WebGL canvas must not draw a solid dark centre blob at ${width}px (darkBlob=${glSample.darkBlob})`);
+          }
           centreStrandLit = glSample.centre;
+          holeLumMean = glSample.holeMean;
+          ringLumMean = glSample.ringMean;
         }
         if (centreStrandLit < 20) {
           throw new Error(`Desk horn torus centre region lacks strand pixels at ${width}px (centre=${centreStrandLit}, renderer=${starmapRenderer})`);
+        }
+        if (ringLumMean <= 1 || holeLumMean < ringLumMean * 0.4) {
+          throw new Error(`Desk horn torus hole centre appears as a dark empty lens at ${width}px (holeMean=${holeLumMean.toFixed(1)}, ringMean=${ringLumMean.toFixed(1)}, ratio=${(ringLumMean > 0 ? (holeLumMean / ringLumMean) * 100 : 0).toFixed(1)}% < 40%)`);
         }
         const srBox = await starSrList.evaluate(el => {
           const r = el.getBoundingClientRect();

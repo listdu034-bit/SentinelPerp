@@ -1265,6 +1265,7 @@ it('selects WebGL renderer when available, falls back on webglcontextlost, and h
     COLOR_BUFFER_BIT: 0x4000,
     FLOAT: 0x1406,
     LINES: 0x0001,
+    TRIANGLES: 0x0004,
     POINTS: 0x0000,
     createShader: vi.fn(() => ({})),
     shaderSource: vi.fn(),
@@ -1312,14 +1313,14 @@ it('selects WebGL renderer when available, falls back on webglcontextlost, and h
     await waitFor(() => {
       expect(stage.getAttribute('data-renderer')).toBe('webgl');
     });
-    // Normal alpha blending for crisp individual strands (no additive glow mush) and static GPU buffers built once.
+    // Normal alpha blending for crisp individual ribbon strands and 4 static GPU buffers built once.
     expect(mockGl.blendFuncSeparate).toHaveBeenCalledWith(
       mockGl.SRC_ALPHA,
       mockGl.ONE_MINUS_SRC_ALPHA,
       mockGl.ONE,
       mockGl.ONE_MINUS_SRC_ALPHA,
     );
-    expect(mockGl.bufferData).toHaveBeenCalledTimes(3);
+    expect(mockGl.bufferData).toHaveBeenCalledTimes(4);
 
     // Below 1100px -> order conduits canvas is hidden and inactive.
     const pulsesCanvas = view.container.querySelector('canvas.dn-order-pulses') as HTMLCanvasElement;

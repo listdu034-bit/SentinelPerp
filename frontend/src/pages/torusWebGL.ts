@@ -29,19 +29,21 @@ export interface TorusWebGLRenderer {
   dispose: () => void;
 }
 
-const STEPS_PER_STRAND = 36;
+const STEPS_PER_STRAND = 20;
 
 const STRAND_VS = `
   precision highp float;
-  attribute vec3 aPos;
-  attribute vec3 aNormal;
-  attribute vec3 aMeta; // x=strandU0, y=tone, z=ring
+  attribute vec3 aPosA;
+  attribute vec3 aPosB;
+  attribute vec4 aNormU; // xyz = normal at this vertex's endpoint, w = strandU0
+  attribute vec4 aMeta;  // x = tone, y = ring, z = end (0 or 1), w = side (-1 or +1)
 
   uniform float uCosYaw;
   uniform float uSinYaw;
   uniform float uCamDist;
   uniform float uMajorR;
   uniform float uMinorRatio;
+  uniform float uDpr;
   uniform vec2 uOrigin;
   uniform vec2 uViewport;
   uniform vec3 uCamRow0;
@@ -52,109 +54,151 @@ const STRAND_VS = `
 
   varying float vFacing;
   varying float vDepth;
+  varying float vSmoothDepth;
   varying float vTone;
   varying float vRing;
   varying float vLeftBias;
   varying float vLight;
   varying float vHighlight;
+  varying float vCross;
+  varying float vHalfW;
+  varying float vPad;
+
+  vec3 spinZ(vec3 p) {
+    return vec3(
+      p.x * uCosYaw - p.y * uSinYaw,
+      p.x * uSinYaw + p.y * uCosYaw,
+      p.z
+    );
+  }
 
   vec3 applyCamera(vec3 p) {
     return vec3(dot(uCamRow0, p), dot(uCamRow1, p), dot(uCamRow2, p));
   }
 
   void main() {
-    // Spin static helical horn-torus strand around its ring axis (Z) using uniforms only.
-    vec3 sp = vec3(
-      aPos.x * uCosYaw - aPos.y * uSinYaw,
-      aPos.x * uSinYaw + aPos.y * uCosYaw,
-      aPos.z
-    );
-    vec3 sn = vec3(
-      aNormal.x * uCosYaw - aNormal.y * uSinYaw,
-      aNormal.x * uSinYaw + aNormal.y * uCosYaw,
-      aNormal.z
-    );
+    vec3 rpA = applyCamera(spinZ(aPosA));
+    vec3 rpB = applyCamera(spinZ(aPosB));
+    vec3 rn  = applyCamera(spinZ(aNormU.xyz));
 
-    vec3 rp = applyCamera(sp);
-    vec3 rn = applyCamera(sn);
+    float scA = (uCamDist / max(0.6, uCamDist - rpA.z)) * uMajorR;
+    float scB = (uCamDist / max(0.6, uCamDist - rpB.z)) * uMajorR;
+    vec2 pA = vec2(uOrigin.x + rpA.x * scA, uOrigin.y - rpA.y * scA);
+    vec2 pB = vec2(uOrigin.x + rpB.x * scB, uOrigin.y - rpB.y * scB);
 
-    float sc = (uCamDist / max(0.6, uCamDist - rp.z)) * uMajorR;
-    float sx = uOrigin.x + rp.x * sc;
-    float sy = uOrigin.y - rp.y * sc;
-
-    float ndcX = (sx / max(1.0, uViewport.x)) * 2.0 - 1.0;
-    float ndcY = 1.0 - (sy / max(1.0, uViewport.y)) * 2.0;
-    gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
+    float endFlag = aMeta.z;
+    float side = aMeta.w;
+    vec2 p = mix(pA, pB, endFlag);
+    vec3 rp = mix(rpA, rpB, endFlag);
 
     float maxExt = 1.0 + uMinorRatio;
-    vDepth = clamp((rp.z + maxExt) / (2.0 * maxExt), 0.0, 1.0);
-    vFacing = rn.z;
-    vTone = aMeta.y;
-    vRing = aMeta.z;
-
-    // 3D volume shading: left bulging dome & left limb catch stronger light, right inner throat recedes softer.
-    vLeftBias = clamp((-rp.x / maxExt) * 0.45 + 0.62, 0.22, 1.0);
-    vec3 lightDir = normalize(vec3(-0.55, 0.24, 0.80));
-    vLight = clamp(dot(normalize(rn), lightDir), 0.0, 1.0);
+    float depth = clamp((rp.z + maxExt) / (2.0 * maxExt), 0.0, 1.0);
+    float smoothD = depth * depth * (3.0 - 2.0 * depth);
 
     float isHi = 0.0;
     if (uHighlightU >= -1.0 && uHighlightHalfWidth > 0.0) {
-      float rawD = abs(aMeta.x - uHighlightU);
+      float rawD = abs(aNormU.w - uHighlightU);
       float dU = min(rawD, 6.2831853 - rawD);
       isHi = step(dU, uHighlightHalfWidth);
     }
+
+    // Per-vertex perspective width ramp: 0.6 px far -> 1.2 px near (CSS px, immune to gl.lineWidth clamp).
+    float cssWidth = 0.6 + 0.6 * smoothD;
+    if (isHi > 0.5) {
+      cssWidth = max(cssWidth, 1.15);
+    }
+    float halfW = cssWidth * 0.5;
+    float pad = 0.55 / max(1.0, uDpr);
+
+    vec2 seg = pB - pA;
+    float segLen = max(0.001, length(seg));
+    vec2 perp = vec2(-seg.y, seg.x) / segLen;
+    vec2 screenPos = p + perp * (side * (halfW + pad));
+
+    float ndcX = (screenPos.x / max(1.0, uViewport.x)) * 2.0 - 1.0;
+    float ndcY = 1.0 - (screenPos.y / max(1.0, uViewport.y)) * 2.0;
+    gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
+
+    vDepth = depth;
+    vSmoothDepth = smoothD;
+    vFacing = rn.z;
+    vTone = aMeta.x;
+    vRing = aMeta.y;
     vHighlight = isHi;
+    vCross = side * (halfW + pad);
+    vHalfW = halfW;
+    vPad = pad;
+
+    vLeftBias = clamp((-rp.x / maxExt) * 0.42 + 0.64, 0.25, 1.0);
+    vec3 lightDir = normalize(vec3(-0.55, 0.24, 0.80));
+    vLight = clamp(dot(normalize(rn), lightDir), 0.0, 1.0);
   }
 `;
 
 const STRAND_FS = `
   precision mediump float;
-  uniform float uPass; // 0 = back strands, 1 = front strands, 2 = highlighted pink bundle
+  uniform float uPass; // 0 = far strands, 1 = near strands, 2 = highlighted pink bundle
 
   varying float vFacing;
   varying float vDepth;
+  varying float vSmoothDepth;
   varying float vTone;
   varying float vRing;
   varying float vLeftBias;
   varying float vLight;
   varying float vHighlight;
+  varying float vCross;
+  varying float vHalfW;
+  varying float vPad;
 
   void main() {
-    // Attenuate individual strand alpha slightly at the dense pinch so strands form silky folds, not a white blob.
-    float pinchGuard = mix(0.34, 1.0, smoothstep(0.25, 0.95, vRing));
+    float edgeAA = 1.0 - smoothstep(max(0.0, vHalfW - 0.12), vHalfW + vPad, abs(vCross));
+    if (edgeAA <= 0.01) discard;
+
+    // Gentle pinch guard so converging strands form silky folds without blowing out into a white blob.
+    float pinchGuard = mix(0.42, 1.0, smoothstep(0.16, 0.90, vRing));
+    // Inner-throat factor: 1.0 inside the pinched throat, 0.0 on the outer body.
+    float throatFill = 1.0 - smoothstep(0.16, 0.60, vRing);
 
     if (uPass < 0.5) {
-      // Far side: subtle translucent depth (~0.05 alpha)
-      if (vHighlight > 0.5 || vFacing > -0.04) discard;
-      vec3 backCol = vec3(0.72, 0.71, 0.88);
-      float alpha = (0.032 + 0.024 * vDepth) * pinchGuard;
+      // Far side: subtle ~0.05 on outer body, softly lifted through the inner throat so no empty black gap remains.
+      if (vHighlight > 0.5) discard;
+      float farWeight = 1.0 - smoothstep(-0.18, 0.14, vFacing);
+      if (farWeight <= 0.01) discard;
+      vec3 backCol = mix(vec3(0.72, 0.71, 0.88), vec3(0.79, 0.78, 0.93), throatFill);
+      float outerBackAlpha = (0.032 + 0.034 * vSmoothDepth) * pinchGuard;
+      float throatBackAlpha = 0.14 + 0.06 * vTone;
+      float alpha = mix(outerBackAlpha, throatBackAlpha, throatFill) * farWeight * edgeAA;
       gl_FragColor = vec4(backCol, alpha);
       return;
     }
 
     if (uPass < 1.5) {
-      // Near side: 3D depth-shaded individual fine hair curves (#d9d6f5), darker background peeking through outer half
-      if (vHighlight > 0.5 || vFacing <= -0.04) discard;
+      // Near side: smooth ~8px alpha ramp across the throat edge (no razor-sharp silhouette cutout)
+      if (vHighlight > 0.5) discard;
+      float frontWeight = smoothstep(-0.18, 0.22, vFacing);
+      if (frontWeight <= 0.01) discard;
       float rim = pow(clamp(1.0 - abs(vFacing), 0.0, 1.0), 1.55);
-      // Vary per-strand weight so ~30% read as crisp hero hairs and ~70% as fine delicate hairs
-      float hairWeight = mix(0.42, 1.18, pow(vTone, 1.45));
-      float volume = (0.32 + 0.42 * vDepth + 0.26 * vLight) * vLeftBias;
+      float hairWeight = mix(0.42, 1.15, pow(vTone, 1.4));
+      float depthRamp = 0.05 + 0.35 * vSmoothDepth;
+      float volume = (0.42 + 0.36 * vDepth + 0.22 * vLight) * vLeftBias;
 
-      vec3 deepLavender = vec3(0.70, 0.69, 0.88);
+      vec3 deepLavender = vec3(0.68, 0.67, 0.86);
       vec3 paleLavender = vec3(0.851, 0.839, 0.961); // #d9d6f5
-      vec3 rimWhite     = vec3(0.95, 0.95, 1.0);
+      vec3 rimWhite     = vec3(0.96, 0.96, 1.0);
       vec3 col = mix(deepLavender, paleLavender, clamp(volume, 0.0, 1.0));
-      col = mix(col, rimWhite, rim * vLeftBias * 0.48);
+      col = mix(col, rimWhite, rim * vLeftBias * 0.45);
 
-      float rawAlpha = (0.08 + 0.22 * volume + 0.09 * rim * vLeftBias) * hairWeight * pinchGuard;
-      gl_FragColor = vec4(col, clamp(rawAlpha, 0.04, 0.35));
+      float rawAlpha = (depthRamp * (0.45 + 0.75 * volume) + 0.07 * rim * vLeftBias) * hairWeight * pinchGuard;
+      gl_FragColor = vec4(col, clamp(rawAlpha, 0.04, 0.40) * frontWeight * edgeAA);
       return;
     }
 
-    // Highlighted coin helical strand bundle (~30 strands in accent pink #ff4f9a, alpha ~0.60 front)
+    // Highlighted coin helical strand bundle (~30 strands in accent pink #ff4f9a)
     if (vHighlight < 0.5) discard;
     vec3 pink = vec3(1.0, 0.310, 0.604); // #ff4f9a
-    float alpha = vFacing > -0.04 ? (0.58 * mix(0.65, 1.0, pinchGuard)) : 0.14;
+    float hiWeight = mix(0.24, 1.0, smoothstep(-0.18, 0.20, vFacing));
+    float alpha = 0.58 * mix(0.65, 1.0, pinchGuard) * hiWeight * edgeAA;
     gl_FragColor = vec4(pink, alpha);
   }
 `;
@@ -197,6 +241,16 @@ function linkProgram(gl: WebGLRenderingContext, vsSrc: string, fsSrc: string): W
   return prog;
 }
 
+// 2 triangles (6 vertices) per ribbon segment: (endFlag, side)
+const QUAD_CORNERS: ReadonlyArray<[number, number]> = [
+  [0, -1],
+  [0, 1],
+  [1, 1],
+  [0, -1],
+  [1, 1],
+  [1, -1],
+];
+
 export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLRenderer | null {
   let gl: WebGLRenderingContext | null = null;
   try {
@@ -214,16 +268,17 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
   const prog = linkProgram(gl, STRAND_VS, STRAND_FS);
   if (!prog) return null;
 
-  // Build static helical horn-torus strand geometry ONCE into GPU buffers (seam tucked on dim back at -pi/2).
+  // Build static helical horn-torus ribbon geometry ONCE into GPU buffers (seam tucked on dim back at -pi/2).
   const strands = generateHornStrands(TORUS_STRAND_COUNT);
-  const vertCount = strands.length * STEPS_PER_STRAND * 2;
-  const posData = new Float32Array(vertCount * 3);
-  const normData = new Float32Array(vertCount * 3);
-  const metaData = new Float32Array(vertCount * 3);
+  const vertCount = strands.length * STEPS_PER_STRAND * 6;
+  const posAData = new Float32Array(vertCount * 3);
+  const posBData = new Float32Array(vertCount * 3);
+  const normUData = new Float32Array(vertCount * 4);
+  const metaData = new Float32Array(vertCount * 4);
 
   const vStart = -Math.PI * 0.5;
   let pPtr = 0;
-  let mPtr = 0;
+  let nPtr = 0;
   for (let s = 0; s < strands.length; s++) {
     const strand = strands[s];
     let prev = evalHornStrandPoint(strand, vStart, TORUS_MINOR_RATIO);
@@ -231,57 +286,62 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
       const v = vStart + (i / STEPS_PER_STRAND) * Math.PI * 2;
       const curr = evalHornStrandPoint(strand, v, TORUS_MINOR_RATIO);
 
-      posData[pPtr] = prev.x;
-      posData[pPtr + 1] = prev.y;
-      posData[pPtr + 2] = prev.z;
-      normData[pPtr] = prev.nx;
-      normData[pPtr + 1] = prev.ny;
-      normData[pPtr + 2] = prev.nz;
-      pPtr += 3;
+      for (let c = 0; c < 6; c++) {
+        const [endFlag, side] = QUAD_CORNERS[c];
+        const pt = endFlag === 0 ? prev : curr;
 
-      posData[pPtr] = curr.x;
-      posData[pPtr + 1] = curr.y;
-      posData[pPtr + 2] = curr.z;
-      normData[pPtr] = curr.nx;
-      normData[pPtr + 1] = curr.ny;
-      normData[pPtr + 2] = curr.nz;
-      pPtr += 3;
+        posAData[pPtr] = prev.x;
+        posAData[pPtr + 1] = prev.y;
+        posAData[pPtr + 2] = prev.z;
 
-      metaData[mPtr] = strand.u0;
-      metaData[mPtr + 1] = strand.tone;
-      metaData[mPtr + 2] = prev.ring;
-      mPtr += 3;
+        posBData[pPtr] = curr.x;
+        posBData[pPtr + 1] = curr.y;
+        posBData[pPtr + 2] = curr.z;
+        pPtr += 3;
 
-      metaData[mPtr] = strand.u0;
-      metaData[mPtr + 1] = strand.tone;
-      metaData[mPtr + 2] = curr.ring;
-      mPtr += 3;
+        normUData[nPtr] = pt.nx;
+        normUData[nPtr + 1] = pt.ny;
+        normUData[nPtr + 2] = pt.nz;
+        normUData[nPtr + 3] = strand.u0;
+
+        metaData[nPtr] = strand.tone;
+        metaData[nPtr + 1] = pt.ring;
+        metaData[nPtr + 2] = endFlag;
+        metaData[nPtr + 3] = side;
+        nPtr += 4;
+      }
 
       prev = curr;
     }
   }
 
-  const posBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, posData, gl.STATIC_DRAW);
+  const posABuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posABuf);
+  gl.bufferData(gl.ARRAY_BUFFER, posAData, gl.STATIC_DRAW);
 
-  const normBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, normData, gl.STATIC_DRAW);
+  const posBBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, posBData, gl.STATIC_DRAW);
+
+  const normUBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, normUBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, normUData, gl.STATIC_DRAW);
 
   const metaBuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, metaBuf);
   gl.bufferData(gl.ARRAY_BUFFER, metaData, gl.STATIC_DRAW);
 
   const loc = {
-    aPos: gl.getAttribLocation(prog, 'aPos'),
-    aNormal: gl.getAttribLocation(prog, 'aNormal'),
+    aPosA: gl.getAttribLocation(prog, 'aPosA'),
+    aPosB: gl.getAttribLocation(prog, 'aPosB'),
+    aNormU: gl.getAttribLocation(prog, 'aNormU'),
     aMeta: gl.getAttribLocation(prog, 'aMeta'),
     uCosYaw: gl.getUniformLocation(prog, 'uCosYaw'),
     uSinYaw: gl.getUniformLocation(prog, 'uSinYaw'),
     uCamDist: gl.getUniformLocation(prog, 'uCamDist'),
     uMajorR: gl.getUniformLocation(prog, 'uMajorR'),
     uMinorRatio: gl.getUniformLocation(prog, 'uMinorRatio'),
+    uDpr: gl.getUniformLocation(prog, 'uDpr'),
     uOrigin: gl.getUniformLocation(prog, 'uOrigin'),
     uViewport: gl.getUniformLocation(prog, 'uViewport'),
     uCamRow0: gl.getUniformLocation(prog, 'uCamRow0'),
@@ -292,7 +352,7 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
     uPass: gl.getUniformLocation(prog, 'uPass'),
   };
 
-  // Normal alpha blending (crisp individual hair arcs, no additive glow mush).
+  // Normal alpha blending (crisp individual depth-ramped hair ribbons, no additive glow mush).
   gl.enable(gl.BLEND);
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.disable(gl.DEPTH_TEST);
@@ -326,6 +386,7 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
       gl!.uniform1f(loc.uCamDist, params.camDistRatio);
       gl!.uniform1f(loc.uMajorR, params.majorR);
       gl!.uniform1f(loc.uMinorRatio, params.minorRatio);
+      gl!.uniform1f(loc.uDpr, params.dpr);
       gl!.uniform2f(loc.uOrigin, params.originX, params.originY);
       gl!.uniform2f(loc.uViewport, params.width, params.height);
       gl!.uniform3f(loc.uCamRow0, m.m00, m.m01, m.m02);
@@ -334,34 +395,39 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
       gl!.uniform1f(loc.uHighlightU, hiU);
       gl!.uniform1f(loc.uHighlightHalfWidth, hiW);
 
-      if (loc.aPos >= 0) {
-        gl!.bindBuffer(gl!.ARRAY_BUFFER, posBuf);
-        gl!.enableVertexAttribArray(loc.aPos);
-        gl!.vertexAttribPointer(loc.aPos, 3, gl!.FLOAT, false, 0, 0);
+      if (loc.aPosA >= 0) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, posABuf);
+        gl!.enableVertexAttribArray(loc.aPosA);
+        gl!.vertexAttribPointer(loc.aPosA, 3, gl!.FLOAT, false, 0, 0);
       }
-      if (loc.aNormal >= 0) {
-        gl!.bindBuffer(gl!.ARRAY_BUFFER, normBuf);
-        gl!.enableVertexAttribArray(loc.aNormal);
-        gl!.vertexAttribPointer(loc.aNormal, 3, gl!.FLOAT, false, 0, 0);
+      if (loc.aPosB >= 0) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, posBBuf);
+        gl!.enableVertexAttribArray(loc.aPosB);
+        gl!.vertexAttribPointer(loc.aPosB, 3, gl!.FLOAT, false, 0, 0);
+      }
+      if (loc.aNormU >= 0) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, normUBuf);
+        gl!.enableVertexAttribArray(loc.aNormU);
+        gl!.vertexAttribPointer(loc.aNormU, 4, gl!.FLOAT, false, 0, 0);
       }
       if (loc.aMeta >= 0) {
         gl!.bindBuffer(gl!.ARRAY_BUFFER, metaBuf);
         gl!.enableVertexAttribArray(loc.aMeta);
-        gl!.vertexAttribPointer(loc.aMeta, 3, gl!.FLOAT, false, 0, 0);
+        gl!.vertexAttribPointer(loc.aMeta, 4, gl!.FLOAT, false, 0, 0);
       }
 
-      // Pass 0: far-side strands (~0.05 alpha)
+      // Pass 0: far-side strands (~0.05 alpha, ~0.6 px width)
       gl!.uniform1f(loc.uPass, 0.0);
-      gl!.drawArrays(gl!.LINES, 0, vertCount);
+      gl!.drawArrays(gl!.TRIANGLES, 0, vertCount);
 
-      // Pass 1: near-side 3D depth-shaded helical strands (#d9d6f5, up to ~0.35 alpha)
+      // Pass 1: near-side depth-ramped helical strands (up to ~0.40 alpha, 1.2 px width)
       gl!.uniform1f(loc.uPass, 1.0);
-      gl!.drawArrays(gl!.LINES, 0, vertCount);
+      gl!.drawArrays(gl!.TRIANGLES, 0, vertCount);
 
       // Pass 2: highlighted ~30-strand helical bundle in accent pink #ff4f9a
       if (hiU >= -1.0 && hiW > 0) {
         gl!.uniform1f(loc.uPass, 2.0);
-        gl!.drawArrays(gl!.LINES, 0, vertCount);
+        gl!.drawArrays(gl!.TRIANGLES, 0, vertCount);
       }
       return true;
     },
@@ -371,8 +437,9 @@ export function createTorusWebGLRenderer(canvas: HTMLCanvasElement): TorusWebGLR
       if (gl!.isContextLost()) return;
       gl!.bindBuffer(gl!.ARRAY_BUFFER, null);
       gl!.useProgram(null);
-      gl!.deleteBuffer(posBuf);
-      gl!.deleteBuffer(normBuf);
+      gl!.deleteBuffer(posABuf);
+      gl!.deleteBuffer(posBBuf);
+      gl!.deleteBuffer(normUBuf);
       gl!.deleteBuffer(metaBuf);
       gl!.deleteProgram(prog);
     },
