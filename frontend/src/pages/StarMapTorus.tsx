@@ -391,10 +391,14 @@ export default function StarMapTorus({
         }
       }
 
-      // Compute pinched central slit hole coordinates.
+      // Compute pinched central crease coordinates and expose on stage dataset for CI sampling.
       const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
       const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
       const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
+      if (stageRef.current) {
+        stageRef.current.dataset.holeX = String(Math.round(holeCx));
+        stageRef.current.dataset.holeY = String(Math.round(holeCy));
+      }
 
       // 2) Canvas-2D fallback: 900 horn poloidal strands with normal blending + pink highlight bundle
       if (!hasWebGL) {
@@ -440,8 +444,9 @@ export default function StarMapTorus({
             && fallbackHiHalfW > 0
             && angularDistance(strandU0[i], highlightU) <= fallbackHiHalfW;
 
-          // Thin back-side fallback strands lightly for fast 2D frame times while preserving translucent depth.
-          if (!isHi && facing <= -0.04 && (i & 1) === 1) continue;
+          const isThroat = ringMid[i] < 0.56;
+          // Thin outer far-side fallback strands lightly for speed, but keep ALL inner-throat strands so no dark hole remains.
+          if (!isHi && !isThroat && facing <= -0.04 && (i & 1) === 1) continue;
 
           const rx1 = m00 * sx1a + m01 * sy1a + m02 * sz1a;
           const ry1 = m10 * sx1a + m11 * sy1a + m12 * sz1a;
@@ -460,14 +465,14 @@ export default function StarMapTorus({
           let bucketIdx: number;
           if (isHi) {
             bucketIdx = facing > -0.04 ? 5 : 4;
-          } else if (facing <= -0.04) {
-            bucketIdx = 0;
+          } else if (facing <= -0.06) {
+            bucketIdx = isThroat ? 1 : 0;
           } else {
             const zMid = (rz1 + rz2) * 0.5;
             const xMid = (rx1 + rx2) * 0.5;
             const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
-            const leftBias = Math.max(0.22, Math.min(1, (-xMid / maxExtent) * 0.45 + 0.62));
-            const pinchGuard = Math.min(1, 0.38 + Math.max(0, ringMid[i] - 0.25) * 0.85);
+            const leftBias = Math.max(0.25, Math.min(1, (-xMid / maxExtent) * 0.42 + 0.64));
+            const pinchGuard = Math.min(1, 0.42 + Math.max(0, ringMid[i] - 0.16) * 0.8);
             const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.5);
             const lum = (depth * 0.45 + rim * 0.35 + tone[i] * 0.25) * leftBias * pinchGuard;
             bucketIdx = lum > 0.56 ? 3 : lum > 0.32 ? 2 : 1;

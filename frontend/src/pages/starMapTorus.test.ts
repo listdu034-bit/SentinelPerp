@@ -203,7 +203,7 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(pre.strandU0.length).toBe(pre.segCount);
   });
 
-  it('computes a 32-38 deg tilted 3D horn silhouette with egg-shaped outline and slit hole right of centre', () => {
+  it('computes a 32-38 deg tilted 3D horn silhouette with egg-shaped outline and nearly closed pinch throat right of centre', () => {
     const viewYDeg = (TORUS_VIEW_Y_RAD * 180) / Math.PI;
     expect(viewYDeg).toBeGreaterThanOrEqual(32);
     expect(viewYDeg).toBeLessThanOrEqual(38);
@@ -215,14 +215,13 @@ describe('starMapTorus pure geometry & projection', () => {
     const sil = computeTorusSilhouette();
     expect(sil.outer.length).toBeGreaterThanOrEqual(80);
     expect(sil.hole.length).toBeGreaterThanOrEqual(48);
-    // Egg-shaped vertical disc (slightly taller than wide) with vertical slit hole right of visual centre.
+    // Egg-shaped vertical disc (slightly taller than wide) with nearly closed pinch right of visual centre.
     expect(sil.width / sil.height).toBeGreaterThan(0.84);
     expect(sil.width / sil.height).toBeLessThan(0.96);
-    expect(sil.holeCenterX).toBeGreaterThan(sil.centerX + 0.15);
-    expect(sil.holeWidth).toBeGreaterThan(0.08);
-    expect(sil.holeWidth).toBeLessThan(sil.width * 0.1);
-    expect(sil.holeHeight).toBeGreaterThan(sil.holeWidth * 1.6);
-    expect(sil.holeHeight).toBeLessThan(sil.height * 0.16);
+    expect(sil.holeCenterX).toBeGreaterThan(sil.centerX + 0.2);
+    // Nearly closed pinch throat (at most ~4-6 px wide at 1440).
+    expect(sil.holeWidth).toBeLessThan(sil.width * 0.05);
+    expect(sil.holeHeight).toBeLessThan(sil.height * 0.06);
   });
 
   it('maps activity vol_x to longer clamped tentacle lengths (18-60 px, candidates/held >= 36 px) and outward tips', () => {
@@ -247,23 +246,31 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(Math.hypot((proj.tipX ?? proj.x) - proj.x, (proj.tipY ?? proj.y) - proj.y)).toBeGreaterThan(20);
   });
 
-  it('keeps every candidate and held coin visible on the near side at the same toroidal angle u', () => {
+  it('clamps all contract tentacles to the outer half of the tube (cos(v) > 0, never in throat) and keeps candidates/held near-side', () => {
     const cam = computeCameraMatrix();
     const majorR = 120;
     const minorR = majorR * TORUS_MINOR_RATIO;
-    // Sweep across full (u, v, yaw) grid — every resolved angle must project on the near side (facing >= 0.14).
+    // All natural phase bands land strictly on the outer half (normal pointing away from axis, cos(v) > 0.2).
+    for (const ph of ['launch', 'rally', 'pullback', 'decline', 'range'] as const) {
+      for (const sym of ['BTW-USDT-SWAP', 'EDEN-USDT-SWAP', 'MEME-USDT-SWAP', 'BARD-USDT-SWAP']) {
+        const v = symbolPoloidalAngle(sym, ph);
+        expect(Math.cos(v)).toBeGreaterThan(0.2);
+      }
+    }
+    // Sweep across full (u, v, yaw) grid — every resolved angle must be BOTH near-side AND on the outer half (never in throat).
     for (let iu = 0; iu < 16; iu++) {
       const u = (iu / 16) * Math.PI * 2;
       for (let iv = 0; iv < 8; iv++) {
         const v = (iv / 8) * Math.PI * 2;
         const resolvedV = resolveNearSidePoloidalAngle(u, v, 0.6, cam);
         const proj = projectTorusPoint(u, resolvedV, majorR, minorR, 0.6, 300, 300);
+        expect(Math.cos(resolvedV)).toBeGreaterThan(0.2);
         expect(proj.isFront).toBe(true);
         expect(proj.facing).toBeGreaterThanOrEqual(0.14 - 1e-4);
       }
     }
-    // Already front-facing point is left untouched.
-    const frontV = Math.PI * 0.45;
+    // Already front-facing outer-half point is left untouched.
+    const frontV = Math.PI * 0.25;
     expect(resolveNearSidePoloidalAngle(0.4, frontV, 0, cam)).toBe(frontV);
   });
 

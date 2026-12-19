@@ -156,20 +156,28 @@ const STRAND_FS = `
     if (edgeAA <= 0.01) discard;
 
     // Gentle pinch guard so converging strands form silky folds without blowing out into a white blob.
-    float pinchGuard = mix(0.36, 1.0, smoothstep(0.25, 0.95, vRing));
+    float pinchGuard = mix(0.42, 1.0, smoothstep(0.16, 0.90, vRing));
+    // Inner-throat factor: 1.0 inside the pinched throat, 0.0 on the outer body.
+    float throatFill = 1.0 - smoothstep(0.16, 0.60, vRing);
 
     if (uPass < 0.5) {
-      // Far side: faint translucent depth (~0.05 alpha)
-      if (vHighlight > 0.5 || vFacing > -0.04) discard;
-      vec3 backCol = vec3(0.72, 0.71, 0.88);
-      float alpha = (0.032 + 0.036 * vSmoothDepth) * pinchGuard * edgeAA;
+      // Far side: subtle ~0.05 on outer body, softly lifted through the inner throat so no empty black gap remains.
+      if (vHighlight > 0.5) discard;
+      float farWeight = 1.0 - smoothstep(-0.18, 0.14, vFacing);
+      if (farWeight <= 0.01) discard;
+      vec3 backCol = mix(vec3(0.72, 0.71, 0.88), vec3(0.79, 0.78, 0.93), throatFill);
+      float outerBackAlpha = (0.032 + 0.034 * vSmoothDepth) * pinchGuard;
+      float throatBackAlpha = 0.14 + 0.06 * vTone;
+      float alpha = mix(outerBackAlpha, throatBackAlpha, throatFill) * farWeight * edgeAA;
       gl_FragColor = vec4(backCol, alpha);
       return;
     }
 
     if (uPass < 1.5) {
-      // Near side: smooth depth cue ramp (0.05 far -> 0.40 near) with 3D volume shading & fine hair contrast
-      if (vHighlight > 0.5 || vFacing <= -0.04) discard;
+      // Near side: smooth ~8px alpha ramp across the throat edge (no razor-sharp silhouette cutout)
+      if (vHighlight > 0.5) discard;
+      float frontWeight = smoothstep(-0.18, 0.22, vFacing);
+      if (frontWeight <= 0.01) discard;
       float rim = pow(clamp(1.0 - abs(vFacing), 0.0, 1.0), 1.55);
       float hairWeight = mix(0.42, 1.15, pow(vTone, 1.4));
       float depthRamp = 0.05 + 0.35 * vSmoothDepth;
@@ -182,14 +190,15 @@ const STRAND_FS = `
       col = mix(col, rimWhite, rim * vLeftBias * 0.45);
 
       float rawAlpha = (depthRamp * (0.45 + 0.75 * volume) + 0.07 * rim * vLeftBias) * hairWeight * pinchGuard;
-      gl_FragColor = vec4(col, clamp(rawAlpha, 0.04, 0.40) * edgeAA);
+      gl_FragColor = vec4(col, clamp(rawAlpha, 0.04, 0.40) * frontWeight * edgeAA);
       return;
     }
 
     // Highlighted coin helical strand bundle (~30 strands in accent pink #ff4f9a)
     if (vHighlight < 0.5) discard;
     vec3 pink = vec3(1.0, 0.310, 0.604); // #ff4f9a
-    float alpha = (vFacing > -0.04 ? (0.58 * mix(0.65, 1.0, pinchGuard)) : 0.14) * edgeAA;
+    float hiWeight = mix(0.24, 1.0, smoothstep(-0.18, 0.20, vFacing));
+    float alpha = 0.58 * mix(0.65, 1.0, pinchGuard) * hiWeight * edgeAA;
     gl_FragColor = vec4(pink, alpha);
   }
 `;

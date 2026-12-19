@@ -2,11 +2,12 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.75;
+export const TORUS_MINOR_RATIO = 0.84;
 export const TORUS_TILT_X_RAD = (5 * Math.PI) / 180;
 export const TORUS_VIEW_Y_RAD = (35 * Math.PI) / 180;
 export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;
 export const TORUS_CAM_DIST_RATIO = 3.2;
+export const TORUS_OUTER_MAX_POLOIDAL_RAD = 0.42 * Math.PI;
 export const TORUS_REV_MS = 120_000;
 export const TORUS_WOBBLE_MS = 24_000;
 export const TORUS_WOBBLE_RAD = (2.0 * Math.PI) / 180;
@@ -258,20 +259,22 @@ const PHASE_BAND_INDEX: Record<LivePhaseKey, number> = {
 };
 
 /**
- * Stable poloidal angle v grouped by live phase band across the visible outer
- * crown of the horn torus ([-0.56π, +0.56π], normalized to [0, 2π)) so contract
- * spikes bristle cleanly around the outer rim and front dome without disappearing
- * into the pinched central slit at v = π.
+ * Stable poloidal angle v grouped by live phase band strictly inside the outer
+ * half of the horn tube ([-0.40π, +0.40π], cos(v) >= 0.30, normalized to [0, 2π))
+ * so nodes never sit inside or near the inner throat and tentacles always point
+ * outward beyond the rim or across the face.
  */
 export function symbolPoloidalAngle(symbol: string, phase: LivePhaseKey): number {
   const band = PHASE_BAND_INDEX[phase] ?? 4;
-  // Spread 5 bands across [-0.56π, +0.56π] with range/other near the outer rim (v ≈ 0).
-  const bandCenters = [-0.44, -0.22, 0.22, 0.44, 0.0];
-  const bandHalf = 0.14 * Math.PI;
+  const bandCenters = [-0.3, -0.15, 0.15, 0.3, 0.0];
+  const bandHalf = 0.1 * Math.PI;
   const center = bandCenters[band] * Math.PI;
   const frac = (hashSymbol(`${symbol}:v`) / 0x100000000) - 0.5;
-  const angle = center + frac * 2 * bandHalf;
-  return ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const clamped = Math.max(
+    -TORUS_OUTER_MAX_POLOIDAL_RAD,
+    Math.min(TORUS_OUTER_MAX_POLOIDAL_RAD, center + frac * 2 * bandHalf),
+  );
+  return ((clamped % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
 
 /** Shortest circular angular distance in [0, π]. */
@@ -577,10 +580,9 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Ensure a candidate or held coin lands on the visible near side of the torus
- * while keeping its exact toroidal angle `u`. If its natural poloidal angle `v`
- * faces away from the viewer (`facing < minFacing`), clamp `v` to the nearest
- * visible near-side poloidal angle on the same toroidal circle.
+ * Ensure a contract (especially candidates/held) sits strictly on the outer half of
+ * the tube (cos(v) > 0, normal pointing away from the torus axis, never inside or
+ * near the throat) AND on the visible near side at the exact same toroidal angle `u`.
  */
 export function resolveNearSidePoloidalAngle(
   u: number,
@@ -590,21 +592,47 @@ export function resolveNearSidePoloidalAngle(
   minFacing = 0.14,
   targetFacing = 0.24,
 ): number {
+  const maxOuter = TORUS_OUTER_MAX_POLOIDAL_RAD;
+  const vSigned = Math.atan2(Math.sin(v), Math.cos(v));
+  const vOuter = Math.max(-maxOuter, Math.min(maxOuter, vSigned));
+
   const uu = u + yaw;
   const a = camera.m20 * Math.cos(uu) + camera.m21 * Math.sin(uu);
   const b = camera.m22;
-  const facing = a * Math.cos(v) + b * Math.sin(v);
-  if (facing >= minFacing) return v;
+  if (a * Math.cos(vOuter) + b * Math.sin(vOuter) >= minFacing) {
+    return ((vOuter % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  }
 
   const amp = Math.hypot(a, b);
-  if (amp < 1e-5) return v;
+  if (amp < 1e-5) {
+    return ((vOuter % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  }
   const vMax = Math.atan2(b, a);
-  const clampedTarget = Math.min(0.95, targetFacing / amp);
-  const maxDelta = Math.acos(clampedTarget);
-  const delta = Math.atan2(Math.sin(v - vMax), Math.cos(v - vMax));
-  const clampedDelta = Math.max(-maxDelta, Math.min(maxDelta, delta));
-  const resolved = vMax + clampedDelta;
-  return ((resolved % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const maxDelta = Math.acos(Math.min(0.95, targetFacing / amp));
+
+  // Intersect the near-side arc around vMax with the outer-half domain [-maxOuter, +maxOuter].
+  let best = vOuter;
+  let found = false;
+  let bestDist = Infinity;
+  for (const shift of [0, -Math.PI * 2, Math.PI * 2]) {
+    const lo = Math.max(-maxOuter, vMax + shift - maxDelta);
+    const hi = Math.min(maxOuter, vMax + shift + maxDelta);
+    if (lo <= hi) {
+      const cand = Math.max(lo, Math.min(hi, vOuter));
+      const d = Math.abs(cand - vOuter);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cand;
+        found = true;
+      }
+    }
+  }
+  if (!found) {
+    const fLo = a * Math.cos(-maxOuter) + b * Math.sin(-maxOuter);
+    const fHi = a * Math.cos(maxOuter) + b * Math.sin(maxOuter);
+    best = fHi >= fLo ? maxOuter : -maxOuter;
+  }
+  return ((best % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
 
 /**
