@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
-import { caseSignalsSummaryFixture, deskChartFixture, deskFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
+import { caseSignalsSummaryFixture, deskBtwOpenCycle, deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskTime, jevBotFixture, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
@@ -694,10 +694,13 @@ try {
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
         }
         if (path === '/api/library/cycles/open') {
+          const openPool = evidence.stage === 'desk'
+            ? [...directionalOpenCycles.cycles, deskBtwOpenCycle]
+            : directionalOpenCycles.cycles;
           const symFilter = (url.searchParams.get('symbol') || '').trim().toUpperCase();
           const filtered = symFilter
-            ? directionalOpenCycles.cycles.filter(item => item.symbol.toUpperCase().includes(symFilter))
-            : directionalOpenCycles.cycles;
+            ? openPool.filter(item => item.symbol.toUpperCase().includes(symFilter))
+            : openPool;
           return reply({ cycles: filtered, total: filtered.length, as_of: directionalOpenCycles.as_of });
         }
         if (path === '/api/library/cycles/rules') return reply(directionalRules);
@@ -788,6 +791,8 @@ try {
           return reply(jevBotFixture);
         }
         if (path === '/api/exchanges/okx/bot/live-auto' && request.method() === 'GET') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          if (evidence.stage === 'desk') return reply(deskLiveAutoFixture);
           return reply({
             armed: false,
             allow_long: false,
@@ -977,8 +982,11 @@ try {
           throw new Error('Candidate chips must show joint-rule names only (S1/S4/T4), not standalone metrics or up-model labels');
         }
         const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
+        await ordersRegion.getByText('实盘', { exact: true }).waitFor();
         await ordersRegion.getByText('BTW', { exact: true }).waitFor();
-        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).waitFor();
+        await ordersRegion.getByText('EDEN', { exact: true }).waitFor();
+        await ordersRegion.getByText('见顶离场').waitFor();
+        await ordersRegion.getByText('警告：T3 高位平台', { exact: true }).first().waitFor();
         await ordersRegion.getByText('信号·T1 爆空尖顶', { exact: true }).waitFor();
         if (await ordersRegion.getByText(/旧版 v2/).count() !== 0) {
           throw new Error('Desk OrdersPanel must not show legacy un-deduped v2 strip');
