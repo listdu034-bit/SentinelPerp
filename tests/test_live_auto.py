@@ -29,7 +29,7 @@ from backend.exchange.registry import EXCHANGES
 from backend.features import runtime as rt
 from backend.opportunities import chooser, slots
 from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
-from backend.trading import executor, manual, sizing
+from backend.trading import executor, sizing
 
 T0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -661,32 +661,6 @@ async def test_live_consecutive_errors_disarm_breaks_loop_and_success_resets(
         await trader.reconcile(FakeDB(), CloseFailClient(), active_expired, pos, T0)
     assert state["errors"] == 3
     assert state["disarmed"] == ["exchange_errors"]
-
-
-async def test_manual_bot_lock_uses_live_lock_for_live_place_and_amend():
-    events: list[tuple[str, int]] = []
-
-    class FakeDB:
-        async def execute(self, sql, *args, **kwargs):
-            if "pg_advisory_lock" in sql:
-                events.append(("lock", int(args[0])))
-            elif "pg_advisory_unlock" in sql:
-                events.append(("unlock", int(args[0])))
-
-    db = FakeDB()
-    async with manual._bot_lock(db, "live", "place"):
-        pass
-    async with manual._bot_lock(db, "live", "amend"):
-        pass
-    async with manual._bot_lock(db, "live", "cancel"):
-        pass
-
-    assert events == [
-        ("lock", 420229),
-        ("unlock", 420229),
-        ("lock", 420229),
-        ("unlock", 420229),
-    ]
 
 
 async def test_runtime_live_exit_obs_chooser_cadence_and_isolated_live_tick(

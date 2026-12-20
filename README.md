@@ -86,7 +86,7 @@ GitHub Actions 的重型测试对 `feat/**`、`fix/**` 与 `ci/**` 的推送触�
 - [LOGIN_SIGNAL.md](docs/LOGIN_SIGNAL.md) · Signal Terminal 登录页设计与验收
 - [SECURITY_CONFIG.md](docs/SECURITY_CONFIG.md) · 部署配置与安全边界
 - [EXCHANGE_ACCOUNTS.md](docs/EXCHANGE_ACCOUNTS.md) · 交易所凭据与账户查询
-- [TRADING.md](docs/TRADING.md) · 模拟盘机器人和实盘手动交易
+- [TRADING.md](docs/TRADING.md) · OKX 实盘自动交易与密钥权限
 
 ### 信号、分析与研究
 
