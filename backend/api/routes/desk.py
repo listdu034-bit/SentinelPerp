@@ -3,7 +3,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from math import isfinite
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -78,8 +78,9 @@ DESK_CACHE_TTL = 10
 DESK_SLOW_CACHE_KEY = "api:desk:slow:v2"
 DESK_SLOW_CACHE_TTL = 60
 DESK_LIVE_CACHE_TTL = 2
-BOT_ENABLED_SQL = (
-    "SELECT jev_enabled FROM trade_bot_settings WHERE exchange='okx' AND env='live'"
+BOT_STATUS_SQL = (
+    "SELECT jev_enabled, allow_long, allow_short, disarm_reason "
+    "FROM trade_bot_settings WHERE exchange = 'okx' AND env = 'live'"
 )
 
 MINUTE_STATS_SQL = """
@@ -383,6 +384,41 @@ class SlowSnapshot(BaseModel):
     phase_base: list[PhaseRow]
 
 
+BotState = Literal["running", "paused", "disarmed"]
+BotDirections = Literal["多空", "只做多", "只做空"]
+
+
+def derive_bot_header_status(
+    row: Any,
+) -> tuple[BotState, BotDirections | None, str | None]:
+    """Derive desk header bot status from the OKX live trade_bot_settings row."""
+    if not row:
+        return "paused", None, None
+    data = dict(row)
+    jev_enabled = bool(data.get("jev_enabled"))
+    allow_long = bool(data.get("allow_long"))
+    allow_short = bool(data.get("allow_short"))
+    raw_reason = data.get("disarm_reason")
+    reason = str(raw_reason).strip() if raw_reason is not None else ""
+    disarm_reason = reason or None
+
+    directions: BotDirections | None
+    if allow_long and allow_short:
+        directions = "多空"
+    elif allow_long:
+        directions = "只做多"
+    elif allow_short:
+        directions = "只做空"
+    else:
+        directions = None
+
+    if jev_enabled and (allow_long or allow_short) and disarm_reason is None:
+        return "running", directions, None
+    if disarm_reason is not None and disarm_reason != "user_stop":
+        return "disarmed", directions, disarm_reason
+    return "paused", directions, None
+
+
 class Header(BaseModel):
     contracts: int
     latest_final_minute: datetime | None
@@ -394,6 +430,9 @@ class Header(BaseModel):
     top_watch_24h_count: int
     bot_enabled: bool
     bot_paused: bool
+    bot_state: BotState = "paused"
+    bot_directions: BotDirections | None = None
+    bot_disarm_reason: str | None = None
     pipeline: PipelineStatusResponse
 
 
@@ -1055,7 +1094,7 @@ async def _read_slow_snapshot(db, redis, now) -> SlowSnapshot:
     return snapshot
 
 
-async def read_desk(db, redis, now, *, bot_paused: bool = True):
+async def read_desk(db, redis, now):
     pipeline = await pipeline_status(db, redis, now)
     warnings = await read_top_warnings(db, now, include_history=False)
     slow = await _read_slow_snapshot(db, redis, now)
@@ -1080,7 +1119,7 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
             ref_highs.update(await read_low30_highs(db, now, fallback_syms, timeout=4))
         squeeze_events = await db.fetch(SQUEEZE_EVENTS_SQL, since_7d, timeout=4)
         warning_events = await db.fetch(WARNING_EVENTS_SQL, since_7d, timeout=4)
-        enabled = await db.fetchval(BOT_ENABLED_SQL, timeout=4)
+        bot_row = await db.fetchrow(BOT_STATUS_SQL, timeout=4)
 
         market_minute_at = (
             max((st.time for st in stats.values() if st.time is not None), default=None)
@@ -1192,6 +1231,9 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
     tw_tally = top_watch.tally
     rk_tally = slow.rocket_tally
 
+    bot_state, bot_directions, bot_disarm_reason = derive_bot_header_status(bot_row)
+    bot_running = bot_state == "running"
+
     return DeskResponse(
         header=Header(
             contracts=len(stats),
@@ -1202,8 +1244,11 @@ async def read_desk(db, redis, now, *, bot_paused: bool = True):
             avoid_count=len(avoid_coins),
             lit_count=len(warnings.lit),
             top_watch_24h_count=top_watch_24h_count,
-            bot_enabled=bool(enabled) and not bot_paused,
-            bot_paused=bot_paused,
+            bot_enabled=bot_running,
+            bot_paused=not bot_running,
+            bot_state=bot_state,
+            bot_directions=bot_directions,
+            bot_disarm_reason=bot_disarm_reason,
             pipeline=pipeline.model_copy(update={"minutes": None, "hours": None}),
         ),
         generated_at=now,
@@ -1410,15 +1455,11 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 
 @router.get("", response_model=DeskResponse)
-async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
+async def desk(db=Depends(get_db), redis=Depends(get_redis)):
     cached = await redis.get(DESK_CACHE_KEY)
     if cached:
         return DeskResponse.model_validate_json(cached)
-    settings = getattr(request.app.state, "settings", None)
-    bot_paused = not bool(getattr(settings, "legacy_library_enabled", False))
-    result = await read_desk(
-        db, redis, datetime.now(timezone.utc), bot_paused=bot_paused
-    )
+    result = await read_desk(db, redis, datetime.now(timezone.utc))
     await redis.set(DESK_CACHE_KEY, result.model_dump_json(), ex=DESK_CACHE_TTL)
     return result
 
