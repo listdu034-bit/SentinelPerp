@@ -608,6 +608,22 @@ it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, sho
   expect(within(heldMonBtn).queryByText('Jev 未看')).toBeNull();
   expect(heldMonBtn.getAttribute('title')).toContain('实盘已持仓');
 
+  // Thin-book candidate shows muted 盘口太薄 badge and tooltip.
+  cleanup();
+  const thinSlots = baseSlots.slots.map((item, idx) =>
+    idx === 0
+      ? { ...item, symbol: 'MON-USDT-SWAP', jev_chosen: false, jev_visible: false, thin_book: true }
+      : item,
+  );
+  mock.onGet('/api/picks/slots').reply(200, { ...baseSlots, slots: thinSlots });
+  renderDesk();
+  const thinPool = await screen.findByRole('region', { name: '选币' });
+  const thinMonBtn = await within(thinPool).findByRole('button', { name: /#1.*MON/ });
+  expect(thinMonBtn.className).toContain('is-beyond-jev');
+  expect(within(thinMonBtn).getByText('盘口太薄')).toBeTruthy();
+  expect(within(thinMonBtn).queryByText('Jev 未看')).toBeNull();
+  expect(thinMonBtn.getAttribute('title')).toContain('盘口太薄');
+
   // Empty candidate pool shows explicit empty state (no slot padding).
   cleanup();
   mock.onGet('/api/picks/slots').reply(200, {

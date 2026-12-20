@@ -62,7 +62,7 @@ from backend.opportunities.top_watch import run as run_top_watch
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
-from backend.trading.executor import AutoTrader
+from backend.trading.executor import THIN_BOOK_EXCLUDE_MINUTES, AutoTrader
 
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
@@ -813,25 +813,40 @@ class M2Runtime:
         last_decided_at = None
         open_live_count = 0
         held_syms: set[str] = set()
+        thin_book_keys: set[tuple[str, str]] = set()
         live_armed = False
         live_max_positions = DEFAULT_MAX_POSITIONS
 
         async def write(db):
             nonlocal tick_info, last_decided_at, open_live_count, live_armed
-            nonlocal live_max_positions, held_syms
+            nonlocal live_max_positions, held_syms, thin_book_keys
             tick_info = await run_slots_db_tick(
                 db,
                 now,
                 state=self._pick_slots_state,
             )
-            open_auto_rows = await db.fetch(
-                "SELECT symbol, side FROM trade_bot_trades "
+            trade_rows = await db.fetch(
+                "SELECT symbol, side, status, skip_reason FROM trade_bot_trades "
                 "WHERE exchange = 'okx' AND env = 'live' "
-                "AND source IN ('jev', 'rule_top2') "
-                "AND status IN ('pending', 'open')"
+                "AND ("
+                "(source IN ('jev', 'rule_top2') AND status IN ('pending', 'open')) "
+                "OR (status = 'skipped' AND skip_reason = 'thin_book' "
+                "AND created_at >= $1)"
+                ")",
+                now - timedelta(minutes=THIN_BOOK_EXCLUDE_MINUTES),
             )
+            open_auto_rows = [
+                r for r in trade_rows if dict(r).get("skip_reason") != "thin_book"
+            ]
             open_live_count = len(open_auto_rows)
             held_syms = {r["symbol"] for r in open_auto_rows if dict(r).get("symbol")}
+            thin_book_keys = {
+                (r["symbol"], r["side"])
+                for r in trade_rows
+                if dict(r).get("skip_reason") == "thin_book"
+                and dict(r).get("symbol")
+                and dict(r).get("side") in {"long", "short"}
+            }
             live_row = await db.fetchrow(
                 "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
                 "WHERE exchange = 'okx' AND env = 'live'"
@@ -885,9 +900,12 @@ class M2Runtime:
         if callable(known_pos_fn):
             held_syms |= set(known_pos_fn() or ())
 
-        # Exclude held and unlisted contracts BEFORE slicing top-12 for Jev.
+        # Exclude held, thin-book (30m, by (symbol, side)), and unlisted BEFORE cap-12.
         jev_candidates, visible_keys, not_listed_syms = filter_jev_candidates(
-            slots, tradable, exclude_symbols=held_syms
+            slots,
+            tradable,
+            exclude_symbols=held_syms,
+            exclude_keys=thin_book_keys,
         )
         active_not_listed_env: NotListedEnv | None = (
             filter_env if tradable is not None else None
@@ -896,15 +914,18 @@ class M2Runtime:
         has_prev_jev = "prev_jev_top_keys" in self._pick_slots_state
         prev_jev_keys = set(self._pick_slots_state.get("prev_jev_top_keys") or ())
         prev_held_syms = set(self._pick_slots_state.get("prev_held_syms") or ())
+        prev_thin_keys = set(self._pick_slots_state.get("prev_thin_book_keys") or ())
         held_left_jev = any(sym in held_syms for sym, _ in prev_jev_keys)
         held_shrank = bool(prev_held_syms - held_syms)
+        thin_changed = has_prev_jev and (thin_book_keys != prev_thin_keys)
         if tradable is not None or has_prev_jev:
             jev_added = bool(curr_jev_keys - prev_jev_keys)
         else:
             jev_added = bool(tick_info["membership_changed"])
-        membership_changed = jev_added or held_left_jev or held_shrank
+        membership_changed = jev_added or held_left_jev or held_shrank or thin_changed
         self._pick_slots_state["prev_jev_top_keys"] = curr_jev_keys
         self._pick_slots_state["prev_held_syms"] = set(held_syms)
+        self._pick_slots_state["prev_thin_book_keys"] = set(thin_book_keys)
 
         try:
             await publish_slots_redis(
@@ -917,6 +938,7 @@ class M2Runtime:
                 not_listed_env=active_not_listed_env,
                 not_listed_symbols=not_listed_syms,
                 held_symbols=held_syms,
+                thin_book_keys=thin_book_keys,
             )
         except Exception:
             log.exception("pick_slots Redis publish failed")
