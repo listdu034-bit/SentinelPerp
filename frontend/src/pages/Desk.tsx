@@ -63,7 +63,7 @@ function DeskHeader({
   const lagAt = lagSource(header);
   const lagClass = lagTone(lagAt, nowMs);
   const marketAge = formatAge(data?.market_minute_at ?? data?.generated_at ?? lagAt, nowMs);
-  return <header className="dn-header">
+  return <div className="dn-header" role="region" aria-label="交易台概览">
     <div className="dn-brand">
       <div className="dn-logo" aria-hidden="true">SP</div>
       <div>
@@ -111,7 +111,7 @@ function DeskHeader({
         </div>
       </div>
     </div>
-  </header>;
+  </div>;
 }
 
 function LiveTicker({ feed, reducedMotion }: { feed: FeedItem[]; reducedMotion: boolean }) {

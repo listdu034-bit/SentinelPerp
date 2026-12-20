@@ -518,8 +518,8 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   expect(screen.queryByText(/SENTINEL/)).toBeNull();
   expect(screen.getByText('LIVE TERMINAL · 候选池 · 逼空 → 见顶 → 出货 · Jev 从全部候选中选 ≤5 个下单')).toBeTruthy();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
-  expect(within(screen.getByRole('banner')).getByText('空头拥挤')).toBeTruthy();
-  expect(within(screen.getByRole('banner')).getByText('别碰')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText('空头拥挤')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText('别碰')).toBeTruthy();
   const starmap = screen.getByRole('region', { name: '全市场星图' });
   await within(starmap).findByText('5 合约 · 候选 15 · 持仓 0');
   expect(within(starmap).getByRole('img', { name: '全市场星图：5 合约，候选 15，持仓 0' })).toBeTruthy();
@@ -541,7 +541,7 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   expect(within(legend).queryByText('负费率·散户偏多')).toBeNull();
   expect(within(legend).queryByText('空头拥挤')).toBeNull();
   expect(screen.getByText('71')).toBeTruthy();
-  expect(within(screen.getByRole('banner')).getByText(/^全市场 /)).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText(/^全市场 /)).toBeTruthy();
 
   const heat = screen.getByRole('region', { name: '爆仓热力' });
   expect(within(heat).getByText('−30m')).toBeTruthy();
@@ -1459,7 +1459,7 @@ it('selects WebGL renderer when available, falls back on webglcontextlost, and h
 it('renders header bot chip text and tone for running, paused, and disarmed states', async () => {
   // 1) Default paused
   renderDesk();
-  const pausedChip = await within(screen.getByRole('banner')).findByText('自动交易 已暂停');
+  const pausedChip = await within(screen.getByRole('region', { name: '交易台概览' })).findByText('自动交易 已暂停');
   expect(pausedChip.className).toContain('is-paused');
 
   // 2) Running with directions
@@ -1476,7 +1476,7 @@ it('renders header bot chip text and tone for running, paused, and disarmed stat
     },
   });
   renderDesk();
-  const runningChip = await within(screen.getByRole('banner')).findByText('自动交易 运行中 · 多空');
+  const runningChip = await within(screen.getByRole('region', { name: '交易台概览' })).findByText('自动交易 运行中 · 多空');
   expect(runningChip.className).toContain('is-running');
 
   // 3) Disarmed with mapped reason
@@ -1493,7 +1493,7 @@ it('renders header bot chip text and tone for running, paused, and disarmed stat
     },
   });
   renderDesk();
-  const disarmedChip = await within(screen.getByRole('banner')).findByText('自动停止 · 日亏停机');
+  const disarmedChip = await within(screen.getByRole('region', { name: '交易台概览' })).findByText('自动停止 · 日亏停机');
   expect(disarmedChip.className).toContain('is-disarmed');
 });
 
@@ -1687,7 +1687,7 @@ it('renders Desk header system health chip and opens 360px popover with pipeline
     }));
 
     renderDesk();
-    const banner = screen.getByRole('banner');
+    const banner = screen.getByRole('region', { name: '交易台概览' });
     const chip = await within(banner).findByRole('button', { name: '系统 异常' });
     expect(chip.getAttribute('data-health-level')).toBe('bad');
     expect(chip.getAttribute('title')).toContain('缺失 K 线');
@@ -1723,7 +1723,7 @@ it('opens system health as a bottom sheet on 390px narrow viewports', async () =
   narrowViewport = true;
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse(nowIso));
   renderDesk();
-  const chip = await within(screen.getByRole('banner')).findByRole('button', { name: '系统 正常' });
+  const chip = await within(screen.getByRole('region', { name: '交易台概览' })).findByRole('button', { name: '系统 正常' });
   fireEvent.click(chip);
   const sheet = await screen.findByRole('dialog', { name: '系统健康' });
   expect(sheet.getAttribute('data-desk-health')).toBe('sheet');

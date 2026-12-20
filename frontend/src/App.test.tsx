@@ -61,6 +61,33 @@ beforeEach(() => {
     username: "operator",
     expires_at: Math.floor(Date.now() / 1000) + 3600,
   });
+  authMock.onGet("/api/desk").reply(200, {
+    generated_at: "2026-12-15T14:35:12Z",
+    market_minute_at: "2026-12-15T14:34:00Z",
+    slow_cached_at: "2026-12-15T14:34:50Z",
+    header: {
+      contracts: 0, latest_final_minute: "2026-12-15T14:32:00Z",
+      open_up_cycles: 0, squeeze_count: 0, fall_squeeze_count: 0,
+      avoid_count: 0, lit_count: 0, top_watch_24h_count: 0,
+      bot_enabled: false, bot_paused: true,
+    },
+    stars: [], feed: [], heat: [], heat_mode: "top_liq",
+  });
+  authMock.onGet("/api/picks/slots").reply(200, {
+    updated_at: "2026-12-15T14:34:00Z",
+    slots: [], long_count: 0, short_count: 0, total_candidates: 0,
+    jev_pool_cap: 12,
+    sample_n: { long: 0, short: 0 },
+  });
+  authMock.onGet("/api/exchanges/okx/bot/live-auto").reply(200, {
+    armed: false, allow_long: false, allow_short: false,
+    order_source: "jev", auto_leverage: 1, pct: 0.05, max_positions: 5,
+    daily_loss_pct: 0.03, consecutive_errors: 0, disarm_reason: null,
+    armed_at: null, disarmed_at: null, last_run: null,
+    key_configured: false, jev_key_configured: false,
+    open_count: 0, today_realized: 0, unrealized_pnl: 0,
+    positions: [], closed_trades: [],
+  });
 });
 afterEach(() => {
   cleanup();

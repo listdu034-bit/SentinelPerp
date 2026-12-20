@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import ConnectionStatus from '../components/ConnectionStatus';
 import './tokens.css';
 import './shell.css';
@@ -43,12 +43,18 @@ export default function Shell({ username, loggingOut, logoutError, onLogout, chi
   username: string; loggingOut: boolean; logoutError: string; onLogout: () => Promise<void>; children: ReactNode;
 }) {
   const { pathname } = useLocation();
+  const navType = useNavigationType();
   const wide = useSyncExternalStore(subscribe, getWide, () => true);
   const [menuOpen, setMenuOpen] = useState(false), [accountOpen, setAccountOpen] = useState(false);
-  useEffect(() => { setMenuOpen(false); setAccountOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (navType !== 'REPLACE') {
+      setMenuOpen(false);
+      setAccountOpen(false);
+    }
+  }, [pathname, navType]);
   useEffect(() => { if (wide) setMenuOpen(false); }, [wide]);
   const current = primary.find(item => activePath(item.path, pathname));
-  const closeNavigation = () => { setMenuOpen(false); };
+  const closeNavigation = () => { setMenuOpen(false); setAccountOpen(false); };
   const navLink = (item: typeof primary[number], full = false) => <Link key={item.path} to={item.path} aria-current={activePath(item.path, pathname) ? 'page' : undefined} onClick={closeNavigation} className={full ? 'shell-sheet-link' : 'shell-nav-link'}>{full ? item.title : item.label}</Link>;
   const logoutButton = <button className="shell-action" aria-label="退出登录" aria-busy={loggingOut} disabled={loggingOut} onClick={() => void onLogout()}>{loggingOut ? '退出中…' : '退出登录'}</button>;
   const error = logoutError ? <div className="shell-logout-error" role="alert"><strong>退出登录失败</strong><span>{logoutError}</span></div> : null;
