@@ -295,6 +295,7 @@ class SlotItem(BaseModel):
     jev_visible: bool = False
     not_listed: NotListedEnv | None = None
     held: bool = False
+    thin_book: bool = False
     jev_chosen: bool = False
     jev_prob: float | None = None
     jev_tp_prob: float | None = None
@@ -1056,6 +1057,7 @@ def slot_to_item(
     jev_visible: bool | None = None,
     not_listed: NotListedEnv | None = None,
     held: bool = False,
+    thin_book: bool = False,
 ) -> SlotItem:
     pick_info = (jev_pick_map or {}).get(slot.key)
     metrics = _extract_slot_metrics(slot.snapshot)
@@ -1073,7 +1075,7 @@ def slot_to_item(
         case_hint = raw_hint
     is_visible = (
         False
-        if not_listed is not None or held
+        if not_listed is not None or held or thin_book
         else (
             jev_visible if jev_visible is not None else slot.slot_index <= JEV_POOL_CAP
         )
@@ -1108,6 +1110,7 @@ def slot_to_item(
         jev_visible=is_visible,
         not_listed=not_listed,
         held=held,
+        thin_book=thin_book,
         jev_chosen=pick_info is not None,
         jev_prob=finite(pick_info.get("prob")) if pick_info else None,
         jev_tp_prob=(
@@ -1444,6 +1447,7 @@ async def publish_slots_redis(
     not_listed_env: NotListedEnv | None = None,
     not_listed_symbols: set[str] | frozenset[str] = frozenset(),
     held_symbols: set[str] | frozenset[str] = frozenset(),
+    thin_book_symbols: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     if redis is None:
         return
@@ -1456,7 +1460,8 @@ async def publish_slots_redis(
             else None
         )
         is_held = s.symbol in held_symbols
-        if unlisted_env is not None or is_held:
+        is_thin_book = (not is_held) and (s.symbol in thin_book_symbols)
+        if unlisted_env is not None or is_held or is_thin_book:
             is_vis = False
         elif visible_keys is not None:
             is_vis = s.key in visible_keys
@@ -1469,6 +1474,7 @@ async def publish_slots_redis(
                 jev_visible=is_vis,
                 not_listed=unlisted_env,
                 held=is_held,
+                thin_book=is_thin_book,
             ).model_dump(mode="json")
         )
     payload = {

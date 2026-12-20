@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from time import monotonic
@@ -43,6 +44,10 @@ AUTO_PCT_MAX = Decimal("0.25")
 LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
 LIVE_AVAILABLE_HEADROOM = Decimal("0.97")
 LIVE_RETRY_SIZE_FACTOR = Decimal("0.95")
+LIVE_BOOK_MAX_SPREAD_BPS = Decimal("50")
+LIVE_BOOK_MAX_IMPACT_BPS = Decimal("50")
+LIVE_BOOK_LEVELS = 50
+THIN_BOOK_EXCLUDE_MINUTES = 30
 INSUFFICIENT_BALANCE_CODES = frozenset({"51008", "51004", "51131"})
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
 CATALOG_TTL_SECONDS = 3600.0
@@ -104,6 +109,100 @@ def jev_client_order_id(
 def _retry_client_order_id(cl_ord_id: str) -> str:
     prefix = cl_ord_id[:3] if cl_ord_id[:3] in {"spj", "spr"} else "spj"
     return prefix + hashlib.sha256(f"{cl_ord_id}|retry1".encode()).hexdigest()[:29]
+
+
+@dataclass(frozen=True)
+class BookGateResult:
+    available: bool
+    spread_bps: Decimal | None = None
+    impact_bps: Decimal | None = None
+    can_fill: bool = False
+    thin: bool = False
+
+    @property
+    def spread_bps_rounded(self) -> Decimal | None:
+        if self.spread_bps is None:
+            return None
+        return self.spread_bps.quantize(Decimal("0.01"))
+
+    @property
+    def impact_bps_rounded(self) -> Decimal | None:
+        if self.impact_bps is None:
+            return None
+        return self.impact_bps.quantize(Decimal("0.01"))
+
+
+def _coerce_book_levels(raw_levels, *, reverse: bool) -> list[tuple[Decimal, Decimal]]:
+    levels: list[tuple[Decimal, Decimal]] = []
+    if not isinstance(raw_levels, (list, tuple)):
+        return levels
+    for entry in raw_levels:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            continue
+        try:
+            px = Decimal(str(entry[0]))
+            sz = Decimal(str(entry[1]))
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+        if px > 0 and sz > 0:
+            levels.append((px, sz))
+    levels.sort(key=lambda item: item[0], reverse=reverse)
+    return levels
+
+
+def evaluate_order_book(book: dict | None, side: str, size: Decimal) -> BookGateResult:
+    """Compute spread_bps and taker VWAP impact_bps for ``size`` contracts."""
+    if not isinstance(book, dict) or size <= 0:
+        return BookGateResult(available=False)
+    bids = _coerce_book_levels(book.get("bids"), reverse=True)
+    asks = _coerce_book_levels(book.get("asks"), reverse=False)
+    if not bids or not asks:
+        return BookGateResult(available=False)
+    best_bid = bids[0][0]
+    best_ask = asks[0][0]
+    if best_bid <= 0 or best_ask <= 0 or best_ask < best_bid:
+        return BookGateResult(available=False)
+    mid = (best_bid + best_ask) / Decimal("2")
+    if mid <= 0:
+        return BookGateResult(available=False)
+    spread_bps = (best_ask - best_bid) / mid * Decimal("10000")
+
+    levels = asks if side == "long" else bids
+    remaining = size
+    cost = Decimal("0")
+    for lvl_px, lvl_sz in levels:
+        take = min(remaining, lvl_sz)
+        cost += take * lvl_px
+        remaining -= take
+        if remaining <= 0:
+            break
+    if remaining > 0:
+        return BookGateResult(
+            available=True,
+            spread_bps=spread_bps,
+            impact_bps=None,
+            can_fill=False,
+            thin=True,
+        )
+    vwap = cost / size
+    impact_bps = abs(vwap / mid - Decimal("1")) * Decimal("10000")
+    thin = (
+        spread_bps > LIVE_BOOK_MAX_SPREAD_BPS or impact_bps > LIVE_BOOK_MAX_IMPACT_BPS
+    )
+    return BookGateResult(
+        available=True,
+        spread_bps=spread_bps,
+        impact_bps=impact_bps,
+        can_fill=True,
+        thin=thin,
+    )
+
+
+def _format_book_gate_error(res: BookGateResult) -> str:
+    sp = f"{res.spread_bps:.2f}" if res.spread_bps is not None else "n/a"
+    if res.impact_bps is None:
+        return f"book spread {sp} bps impact unfilled"
+    return f"book spread {sp} bps impact {res.impact_bps:.2f} bps"
 
 
 def _is_insufficient_balance_error(exc: OkxError) -> bool:
@@ -721,6 +820,56 @@ class AutoTrader:
                     db, trade_id, status="skipped", skip_reason="invalid_leverage"
                 )
                 return False
+            book_data = None
+            book_note: str | None = None
+            entry_spread_bps: Decimal | None = None
+            entry_impact_bps: Decimal | None = None
+            books_fn = getattr(client, "books", None)
+            if callable(books_fn):
+                try:
+                    book_data = await books_fn(symbol, sz=LIVE_BOOK_LEVELS)
+                except Exception as exc:
+                    log.warning(
+                        "live_trade_bot book fetch failed (fail-open) "
+                        "id=%s symbol=%s err=%s",
+                        trade_id,
+                        symbol,
+                        exc,
+                    )
+                    book_note = "book_unavailable"
+                else:
+                    book_res = evaluate_order_book(book_data, side, size)
+                    if not book_res.available:
+                        log.warning(
+                            "live_trade_bot empty/invalid book (fail-open) "
+                            "id=%s symbol=%s",
+                            trade_id,
+                            symbol,
+                        )
+                        book_note = "book_unavailable"
+                    elif book_res.thin:
+                        await _update(
+                            db,
+                            trade_id,
+                            status="skipped",
+                            skip_reason="thin_book",
+                            error=_format_book_gate_error(book_res),
+                            entry_spread_bps=book_res.spread_bps_rounded,
+                            entry_impact_bps=book_res.impact_bps_rounded,
+                        )
+                        return False
+                    else:
+                        entry_spread_bps = book_res.spread_bps_rounded
+                        entry_impact_bps = book_res.impact_bps_rounded
+            if entry_spread_bps is not None or entry_impact_bps is not None:
+                await _update(
+                    db,
+                    trade_id,
+                    entry_spread_bps=entry_spread_bps,
+                    entry_impact_bps=entry_impact_bps,
+                )
+            elif book_note is not None:
+                await _update(db, trade_id, error=book_note)
             await client.set_leverage(symbol, pos_side, lever=effective_lever)
             order_side = "buy" if side == "long" else "sell"
             final_cl_ord_id = cl_ord_id
@@ -778,15 +927,22 @@ class AutoTrader:
                             error=f"retry1_min_size: {first_exc}",
                         )
                         return False
+                    if book_data is not None:
+                        retry_book = evaluate_order_book(book_data, side, retry_size)
+                        if retry_book.available:
+                            entry_spread_bps = retry_book.spread_bps_rounded
+                            entry_impact_bps = retry_book.impact_bps_rounded
                     alt_cl_ord_id = retry_cl_ord_id or _retry_client_order_id(cl_ord_id)
                     retry_note = f"retry1_insufficient_balance: {size}->{retry_size}"
-                    await _update(
-                        db,
-                        trade_id,
-                        cl_ord_id=alt_cl_ord_id,
-                        size=retry_size,
-                        error=retry_note,
-                    )
+                    pre_retry_fields: dict = {
+                        "cl_ord_id": alt_cl_ord_id,
+                        "size": retry_size,
+                        "error": retry_note,
+                    }
+                    if entry_spread_bps is not None or entry_impact_bps is not None:
+                        pre_retry_fields["entry_spread_bps"] = entry_spread_bps
+                        pre_retry_fields["entry_impact_bps"] = entry_impact_bps
+                    await _update(db, trade_id, **pre_retry_fields)
                     await client.place_order(
                         symbol,
                         order_side,
@@ -809,8 +965,12 @@ class AutoTrader:
             raise
         await self._reset_live_errors(db)
         open_fields: dict = {"status": "open", "size": final_size}
-        if retry_note is not None:
-            open_fields["error"] = retry_note
+        final_note = "; ".join(part for part in (retry_note, book_note) if part)
+        if final_note:
+            open_fields["error"] = final_note
+        if entry_spread_bps is not None or entry_impact_bps is not None:
+            open_fields["entry_spread_bps"] = entry_spread_bps
+            open_fields["entry_impact_bps"] = entry_impact_bps
         await _update(db, trade_id, **open_fields)
         await self._read_order(
             db,

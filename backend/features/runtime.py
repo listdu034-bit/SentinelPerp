@@ -62,7 +62,7 @@ from backend.opportunities.top_watch import run as run_top_watch
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
-from backend.trading.executor import AutoTrader
+from backend.trading.executor import THIN_BOOK_EXCLUDE_MINUTES, AutoTrader
 
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
@@ -813,25 +813,38 @@ class M2Runtime:
         last_decided_at = None
         open_live_count = 0
         held_syms: set[str] = set()
+        thin_book_syms: set[str] = set()
         live_armed = False
         live_max_positions = DEFAULT_MAX_POSITIONS
 
         async def write(db):
             nonlocal tick_info, last_decided_at, open_live_count, live_armed
-            nonlocal live_max_positions, held_syms
+            nonlocal live_max_positions, held_syms, thin_book_syms
             tick_info = await run_slots_db_tick(
                 db,
                 now,
                 state=self._pick_slots_state,
             )
-            open_auto_rows = await db.fetch(
-                "SELECT symbol, side FROM trade_bot_trades "
+            trade_rows = await db.fetch(
+                "SELECT symbol, side, status, skip_reason FROM trade_bot_trades "
                 "WHERE exchange = 'okx' AND env = 'live' "
-                "AND source IN ('jev', 'rule_top2') "
-                "AND status IN ('pending', 'open')"
+                "AND ("
+                "(source IN ('jev', 'rule_top2') AND status IN ('pending', 'open')) "
+                "OR (status = 'skipped' AND skip_reason = 'thin_book' "
+                "AND created_at >= $1)"
+                ")",
+                now - timedelta(minutes=THIN_BOOK_EXCLUDE_MINUTES),
             )
+            open_auto_rows = [
+                r for r in trade_rows if dict(r).get("skip_reason") != "thin_book"
+            ]
             open_live_count = len(open_auto_rows)
             held_syms = {r["symbol"] for r in open_auto_rows if dict(r).get("symbol")}
+            thin_book_syms = {
+                r["symbol"]
+                for r in trade_rows
+                if dict(r).get("skip_reason") == "thin_book" and dict(r).get("symbol")
+            }
             live_row = await db.fetchrow(
                 "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
                 "WHERE exchange = 'okx' AND env = 'live'"
@@ -885,9 +898,9 @@ class M2Runtime:
         if callable(known_pos_fn):
             held_syms |= set(known_pos_fn() or ())
 
-        # Exclude held and unlisted contracts BEFORE slicing top-12 for Jev.
+        # Exclude held, thin-book (30m), and unlisted contracts BEFORE cap-12.
         jev_candidates, visible_keys, not_listed_syms = filter_jev_candidates(
-            slots, tradable, exclude_symbols=held_syms
+            slots, tradable, exclude_symbols=held_syms | thin_book_syms
         )
         active_not_listed_env: NotListedEnv | None = (
             filter_env if tradable is not None else None
@@ -917,6 +930,7 @@ class M2Runtime:
                 not_listed_env=active_not_listed_env,
                 not_listed_symbols=not_listed_syms,
                 held_symbols=held_syms,
+                thin_book_symbols=thin_book_syms,
             )
         except Exception:
             log.exception("pick_slots Redis publish failed")
