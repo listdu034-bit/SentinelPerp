@@ -144,7 +144,7 @@ async def test_live_disarmed_no_okx_calls_and_disarmed_active_reconciles(
                 return True
             return None
 
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "FROM trade_bot_settings" in sql:
                 return _live_settings_row(jev_enabled=False)
             return None
@@ -281,7 +281,7 @@ async def test_live_armed_side_filter_equal_split_min_size_and_always_set_levera
             return None
 
     class FakeDB:
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "FROM jev_decisions" in sql:
                 return {
                     "id": 50,
@@ -374,7 +374,7 @@ async def test_live_key_check_failure_disarms_and_opens_nothing(
             orders.append(args)
 
     class FakeDB:
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "FROM jev_decisions" in sql:
                 return {
                     "id": 51,
@@ -448,7 +448,7 @@ async def test_live_daily_stop_counts_auto_unrealized_and_fails_closed(tmp_path:
             raise AssertionError("Should disarm before key check / orders")
 
     class FakeDB:
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             return None
 
         async def fetch(self, sql, *args):
@@ -524,7 +524,7 @@ async def test_live_consecutive_errors_disarm_breaks_loop_and_success_resets(
     submitted_syms: list[str] = []
 
     class FakeDB:
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "FROM jev_decisions" in sql:
                 return {
                     "id": 60,
@@ -704,7 +704,7 @@ async def test_runtime_live_exit_obs_chooser_cadence_and_isolated_live_tick(
                 ]
             return []
 
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "FROM trade_bot_settings" in sql:
                 return {"jev_enabled": True}
             return {"decided_at": T0 - timedelta(minutes=20)}
@@ -835,7 +835,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
                 return state["today_pnl"]
             return None
 
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "INSERT INTO trade_bot_settings" in sql:
                 enabled, allow_l, allow_s, src, lev, pct, max_pos = args
                 prev = state["row"]["jev_enabled"]
@@ -1799,7 +1799,7 @@ async def test_live_auto_five_positions_cap_opens_fifth_skips_sixth(
             }
 
     class FakeDB:
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "FROM jev_decisions" in sql:
                 return {
                     "id": 70,
@@ -2035,7 +2035,7 @@ async def test_live_invariants_cl_ord_id_byte_identity_and_minute_reconcile(
                 ]
             return []
 
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, timeout=None):
             if "FROM trade_bot_settings" in sql:
                 return {"jev_enabled": True}
             return {"decided_at": fixed_now - timedelta(minutes=1)}
@@ -2106,3 +2106,260 @@ async def test_live_invariants_cl_ord_id_byte_identity_and_minute_reconcile(
     assert seen_open_counts == [2]
     assert seen_max_positions == [5]
     assert reconcile_calls == [{"decision_id": None}]
+
+
+def _build_perf_client(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    perf_row: dict | None,
+    active_trades: list[dict],
+    today_pnl: Decimal,
+    okx_positions: list[dict],
+    okx_total_eq: str | None,
+    save_key: bool = True,
+):
+    if save_key:
+        _save_live_key(tmp_path)
+    calls = {"positions": 0, "balance": 0, "perf_queries": []}
+
+    class FakeDB:
+        async def fetchrow(self, sql, *args, timeout=None):
+            if "FROM trade_bot_settings" in sql:
+                return _live_settings_row(jev_enabled=True, allow_long=True)
+            if "AS total_realized" in sql:
+                calls["perf_queries"].append(
+                    {"sql": sql, "args": args, "timeout": timeout}
+                )
+                return perf_row
+            return None
+
+        async def fetch(self, sql, *args):
+            if "status IN ('pending', 'open')" in sql:
+                return active_trades
+            return []
+
+        async def fetchval(self, sql, *args):
+            if "coalesce(sum(pnl_usdt), 0)" in sql:
+                return today_pnl
+            return None
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v5/account/positions":
+            calls["positions"] += 1
+            return httpx.Response(200, json={"code": "0", "data": okx_positions})
+        if request.url.path == "/api/v5/account/balance":
+            calls["balance"] += 1
+            if okx_total_eq is None:
+                return httpx.Response(500, json={"code": "50000", "msg": "err"})
+            return httpx.Response(
+                200,
+                json={
+                    "code": "0",
+                    "data": [
+                        {
+                            "totalEq": okx_total_eq,
+                            "upl": "0",
+                            "details": [{"ccy": "USDT", "availBal": okx_total_eq}],
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(200, json={"code": "0", "data": []})
+
+    def factory(settings, keys, env):
+        return OkxAdapter(
+            settings.okx_rest_url,
+            OkxKeys(**keys),
+            env,
+            transport=httpx.MockTransport(respond),
+        )
+
+    monkeypatch.setitem(EXCHANGES, "okx", replace(EXCHANGES["okx"], factory=factory))
+    fake_db = FakeDB()
+    app = FastAPI()
+    app.state.settings = _settings_obj(tmp_path)
+    app.include_router(exchange_route.router, prefix="/api")
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="op")
+    app.dependency_overrides[get_db] = lambda: fake_db
+    return TestClient(app), calls
+
+
+def test_live_auto_performance_aggregate_and_cache(tmp_path: Path, monkeypatch):
+    since = T0 - timedelta(days=2)
+    active = [
+        {
+            "id": 101,
+            "symbol": "SOL-USDT-SWAP",
+            "side": "long",
+            "status": "open",
+            "size": Decimal("10"),
+            "ct_val": Decimal("1"),
+            "ref_px": Decimal("100"),
+            "entry_px": Decimal("100"),
+            "sl_px": Decimal("90"),
+            "opened_at": T0,
+            "created_at": T0,
+            "source": "jev",
+        },
+        {
+            "id": 102,
+            "symbol": "DOGE-USDT-SWAP",
+            "side": "short",
+            "status": "open",
+            "size": Decimal("20"),
+            "ct_val": Decimal("10"),
+            "ref_px": Decimal("0.2"),
+            "entry_px": Decimal("0.2"),
+            "sl_px": Decimal("0.22"),
+            "opened_at": T0,
+            "created_at": T0,
+            "source": "jev",
+        },
+    ]
+    okx_positions = [
+        {
+            "instId": "SOL-USDT-SWAP",
+            "posSide": "long",
+            "mgnMode": "isolated",
+            "pos": "10",
+            "avgPx": "100",
+            "upl": "4.00",
+            "uplRatio": "0.04",
+        },
+        {
+            "instId": "DOGE-USDT-SWAP",
+            "posSide": "short",
+            "mgnMode": "isolated",
+            "pos": "20",
+            "avgPx": "0.2",
+            "upl": "2.27",
+            "uplRatio": "0.05",
+        },
+    ]
+    perf_row = {
+        "total_realized": Decimal("24.73"),
+        "closed_count": 4,
+        "wins": 3,
+        "losses": 1,
+        "fees_funding": Decimal("-0.29"),
+        "since": since,
+    }
+    monkeypatch.setattr(
+        exchange_route, "evaluate_live_exit_signals", AsyncMock(return_value={})
+    )
+    client, calls = _build_perf_client(
+        tmp_path,
+        monkeypatch,
+        perf_row=perf_row,
+        active_trades=active,
+        today_pnl=Decimal("16.01"),
+        okx_positions=okx_positions,
+        okx_total_eq="331.0",
+    )
+
+    r1 = client.get("/api/exchanges/okx/bot/live-auto")
+    assert r1.status_code == 200
+    perf = r1.json()["performance"]
+    assert perf["total_realized"] == pytest.approx(24.73)
+    assert perf["closed_count"] == 4
+    assert perf["wins"] == 3
+    assert perf["losses"] == 1
+    assert perf["win_rate"] == pytest.approx(0.75)
+    assert perf["unrealized"] == pytest.approx(6.27)
+    assert perf["total"] == pytest.approx(31.0)
+    assert perf["today_realized"] == pytest.approx(16.01)
+    assert perf["fees_funding"] == pytest.approx(-0.29)
+    assert perf["since"] == since.isoformat()
+    assert perf["equity"] == pytest.approx(331.0)
+    assert perf["total_pct"] == pytest.approx(31.0 / 300.0)
+
+    assert len(calls["perf_queries"]) == 1
+    q = calls["perf_queries"][0]
+    assert q["args"] == ("live",)
+    assert q["timeout"] == 4
+    assert "env = $1" in q["sql"]
+    assert calls["positions"] == 1
+    assert calls["balance"] == 1
+
+    # Second immediate poll hits the 5 s in-process OKX cache (no extra exchange calls)
+    r2 = client.get("/api/exchanges/okx/bot/live-auto")
+    assert r2.status_code == 200
+    assert r2.json()["performance"]["total"] == pytest.approx(31.0)
+    assert calls["positions"] == 1
+    assert calls["balance"] == 1
+
+
+def test_live_auto_performance_zero_closed_and_total_pct_guard(
+    tmp_path: Path, monkeypatch
+):
+    # 1) Zero closed trades -> win_rate is None, total_pct is 0.0 when equity > 0
+    client0, _ = _build_perf_client(
+        tmp_path,
+        monkeypatch,
+        perf_row={
+            "total_realized": Decimal("0"),
+            "closed_count": 0,
+            "wins": 0,
+            "losses": 0,
+            "fees_funding": Decimal("0"),
+            "since": None,
+        },
+        active_trades=[],
+        today_pnl=Decimal("0"),
+        okx_positions=[],
+        okx_total_eq="100.0",
+    )
+    perf0 = client0.get("/api/exchanges/okx/bot/live-auto").json()["performance"]
+    assert perf0["closed_count"] == 0
+    assert perf0["wins"] == 0
+    assert perf0["losses"] == 0
+    assert perf0["win_rate"] is None
+    assert perf0["unrealized"] == 0.0
+    assert perf0["total"] == 0.0
+    assert perf0["total_pct"] == 0.0
+    assert perf0["since"] is None
+
+    # 2) Denominator equity - total <= 0 -> total_pct is None
+    client_neg, _ = _build_perf_client(
+        tmp_path,
+        monkeypatch,
+        perf_row={
+            "total_realized": Decimal("25.0"),
+            "closed_count": 2,
+            "wins": 2,
+            "losses": 0,
+            "fees_funding": Decimal("-0.10"),
+            "since": T0,
+        },
+        active_trades=[],
+        today_pnl=Decimal("25.0"),
+        okx_positions=[],
+        okx_total_eq="20.0",
+    )
+    perf_neg = client_neg.get("/api/exchanges/okx/bot/live-auto").json()["performance"]
+    assert perf_neg["total"] == pytest.approx(25.0)
+    assert perf_neg["equity"] == pytest.approx(20.0)
+    assert perf_neg["total_pct"] is None
+
+    # 3) Zero equity -> denominator == 0 -> total_pct is None
+    client_zero_eq, _ = _build_perf_client(
+        tmp_path,
+        monkeypatch,
+        perf_row={
+            "total_realized": Decimal("0"),
+            "closed_count": 0,
+            "wins": 0,
+            "losses": 0,
+            "fees_funding": Decimal("0"),
+            "since": None,
+        },
+        active_trades=[],
+        today_pnl=Decimal("0"),
+        okx_positions=[],
+        okx_total_eq="0",
+    )
+    perf_zero_eq = client_zero_eq.get("/api/exchanges/okx/bot/live-auto").json()[
+        "performance"
+    ]
+    assert perf_zero_eq["total_pct"] is None
