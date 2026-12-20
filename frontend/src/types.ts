@@ -259,6 +259,21 @@ export interface LiveAutoSafeLeverage {
   short: number;
 }
 
+export interface LiveAutoPerformance {
+  total_realized: number;
+  closed_count: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  unrealized: number | null;
+  total: number | null;
+  today_realized: number;
+  fees_funding: number;
+  since: string | null;
+  equity: number | null;
+  total_pct: number | null;
+}
+
 export interface LiveAutoStatusResponse {
   armed: boolean;
   allow_long: boolean;
@@ -286,6 +301,7 @@ export interface LiveAutoStatusResponse {
   open_count: number;
   today_realized: number;
   unrealized_pnl: number | null;
+  performance?: LiveAutoPerformance;
   positions: LiveAutoPosition[];
   closed_trades: LiveAutoClosedTrade[];
 }

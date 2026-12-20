@@ -440,6 +440,20 @@ try {
             open_count: 0,
             today_realized: 0,
             unrealized_pnl: 0,
+            performance: {
+              total_realized: 0,
+              closed_count: 0,
+              wins: 0,
+              losses: 0,
+              win_rate: null,
+              unrealized: 0,
+              total: 0,
+              today_realized: 0,
+              fees_funding: 0,
+              since: null,
+              equity: 500,
+              total_pct: 0,
+            },
             positions: [],
             closed_trades: [],
           });
@@ -633,6 +647,33 @@ try {
         const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
         await ordersRegion.getByText('◆ 下单 · Jev 5 仓', { exact: true }).waitFor();
         await ordersRegion.getByText('实盘', { exact: true }).waitFor();
+        const perfStrip = ordersRegion.locator('[data-desk-perf="strip"]');
+        await perfStrip.waitFor();
+        await perfStrip.getByText('总收益', { exact: true }).waitFor();
+        await perfStrip.getByText('+63.60 U', { exact: true }).waitFor();
+        await perfStrip.getByText('+11.7%', { exact: true }).waitFor();
+        await perfStrip.getByText('75%', { exact: true }).waitFor();
+        await perfStrip.getByText('3/4', { exact: true }).waitFor();
+        await perfStrip.getByText('+24.50 U', { exact: true }).waitFor();
+        await perfStrip.getByText('+39.10 U', { exact: true }).waitFor();
+        await perfStrip.getByText('自 12-18 起 · 已平 4 笔 · 手续费+资金费 −0.42 U · 样本少', { exact: true }).waitFor();
+        if (width === 390) {
+          const perfLayout = await perfStrip.evaluate(strip => {
+            const cells = [...strip.querySelectorAll('.dn-perf-cell')].map(el => el.getBoundingClientRect());
+            if (cells.length !== 4) return { ok: false, reason: `expected 4 cells, got ${cells.length}` };
+            const [c0, c1, c2, c3] = cells;
+            const row1Aligned = Math.abs(c0.top - c1.top) <= 2 && c1.left >= c0.right - 2;
+            const row2Aligned = Math.abs(c2.top - c3.top) <= 2 && c3.left >= c2.right - 2;
+            const twoRows = c2.top >= c0.bottom - 2 && c3.top >= c1.bottom - 2;
+            return {
+              ok: row1Aligned && row2Aligned && twoRows,
+              reason: `c0=(${c0.left.toFixed(0)},${c0.top.toFixed(0)}) c1=(${c1.left.toFixed(0)},${c1.top.toFixed(0)}) c2=(${c2.left.toFixed(0)},${c2.top.toFixed(0)}) c3=(${c3.left.toFixed(0)},${c3.top.toFixed(0)})`,
+            };
+          });
+          if (!perfLayout.ok) {
+            throw new Error(`Desk performance strip must be a 2x2 grid at 390px (${perfLayout.reason})`);
+          }
+        }
         await ordersRegion.getByText('BTW', { exact: true }).waitFor();
         await ordersRegion.getByText('EDEN', { exact: true }).waitFor();
         await ordersRegion.getByText('MEME', { exact: true }).waitFor();

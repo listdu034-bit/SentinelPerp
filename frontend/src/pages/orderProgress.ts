@@ -3,6 +3,7 @@ import { authHttp } from '../auth';
 import { LIVE_AUTO_ENDPOINT, LIVE_AUTO_QUERY_KEY } from '../components/LiveAutoCard';
 import type {
   LiveAutoClosedTrade,
+  LiveAutoPerformance,
   LiveAutoPosition,
   LiveAutoStatusResponse,
   PickDirection,
@@ -10,11 +11,13 @@ import type {
 } from '../types';
 import type { OpenCycle, OpenCyclesResponse } from '../signal/directionalCycles';
 import { libraryGet } from '../signal/library';
-import { price, riseTypeLabel, signedPercent } from './deskData';
+import { beijing, price, riseTypeLabel, signedPercent } from './deskData';
 import { elapsedMinutesSince, formatHeldMinutes } from './slotsData';
 
 const HOLD_LIMIT_MINUTES = 48 * 60;
 export const DEFAULT_MAX_POSITIONS = 5;
+export const LIVE_AUTO_REFETCH_MS = 5_000;
+export const PERF_SAMPLE_MIN = 30;
 
 export function resolveMaxPositions(live?: Pick<LiveAutoStatusResponse, 'max_positions'>): number {
   const n = live?.max_positions;
@@ -28,10 +31,49 @@ export const useLiveAutoBotStatus = () =>
     queryKey: LIVE_AUTO_QUERY_KEY,
     queryFn: async ({ signal }) =>
       (await authHttp.get<LiveAutoStatusResponse>(LIVE_AUTO_ENDPOINT, { signal })).data,
-    refetchInterval: 15_000,
+    refetchInterval: LIVE_AUTO_REFETCH_MS,
     refetchIntervalInBackground: false,
     retry: false,
   });
+
+export function perfSignedTone(value: number | null | undefined): 'dn-up' | 'dn-down' | '' {
+  if (value == null || !Number.isFinite(value) || Math.abs(value) < 0.005) return '';
+  return value > 0 ? 'dn-up' : 'dn-down';
+}
+
+export function formatPerfUsdt(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (Math.abs(value) < 0.005) return '0.00 U';
+  const sign = value > 0 ? '+' : '−';
+  return `${sign}${Math.abs(value).toFixed(2)} U`;
+}
+
+export function formatPerfPct(ratio: number | null | undefined): string | null {
+  if (ratio == null || !Number.isFinite(ratio)) return null;
+  const pct = ratio * 100;
+  if (Math.abs(pct) < 0.05) return '0.0%';
+  const sign = pct > 0 ? '+' : '−';
+  return `${sign}${Math.abs(pct).toFixed(1)}%`;
+}
+
+export function formatPerfWinRate(winRate: number | null | undefined): string {
+  if (winRate == null || !Number.isFinite(winRate)) return '—';
+  return `${Math.round(winRate * 100)}%`;
+}
+
+export function formatPerfMetaLine(perf: LiveAutoPerformance): string {
+  const parts: string[] = [];
+  if (perf.since) {
+    const md = beijing(perf.since, true).slice(0, 5);
+    if (md && md !== '—') parts.push(`自 ${md} 起`);
+  }
+  parts.push(`已平 ${perf.closed_count} 笔`);
+  parts.push(`手续费+资金费 ${formatPerfUsdt(perf.fees_funding)}`);
+  if (perf.closed_count < PERF_SAMPLE_MIN) {
+    parts.push('样本少');
+  }
+  return parts.join(' · ');
+}
 
 export const useOpenCyclesForPositions = (enabled: boolean) =>
   useQuery<OpenCyclesResponse>({

@@ -16,6 +16,7 @@ import { LIVE_AUTO_ENDPOINT } from '../components/LiveAutoCard';
 import type { OpenCycle } from '../signal/directionalCycles';
 import Desk from './Desk';
 import type { ChartData, DeskData } from './deskData';
+import { LIVE_AUTO_REFETCH_MS } from './orderProgress';
 
 const nowIso = '2026-12-15T14:35:12Z';
 
@@ -1385,4 +1386,101 @@ it('renders header bot chip text and tone for running, paused, and disarmed stat
   renderDesk();
   const disarmedChip = await within(screen.getByRole('banner')).findByText('自动停止 · 日亏停机');
   expect(disarmedChip.className).toContain('is-disarmed');
+});
+
+it('renders real-time performance strip with signed number colours, sample-size note, and 5s poll', async () => {
+  expect(LIVE_AUTO_REFETCH_MS).toBe(5_000);
+
+  // 1) Positive total, negative today, zero unrealized, < 30 closed trades -> "样本少"
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(
+    200,
+    makeLiveAutoFixture({
+      armed: true,
+      today_realized: -1.25,
+      unrealized_pnl: 0,
+      performance: {
+        total_realized: 12.34,
+        closed_count: 4,
+        wins: 3,
+        losses: 1,
+        win_rate: 0.75,
+        unrealized: 0,
+        total: 12.34,
+        today_realized: -1.25,
+        fees_funding: -0.42,
+        since: '2026-12-18T10:00:00Z',
+        equity: 117.8,
+        total_pct: 12.34 / (117.8 - 12.34),
+      },
+    }),
+  );
+
+  renderDesk();
+  const orders = screen.getByRole('region', { name: '下单' });
+  const strip = await within(orders).findByLabelText('实盘实时收益');
+
+  const totalCell = strip.querySelector('[data-perf-metric="total"]') as HTMLElement;
+  const winCell = strip.querySelector('[data-perf-metric="win-rate"]') as HTMLElement;
+  const todayCell = strip.querySelector('[data-perf-metric="today"]') as HTMLElement;
+  const uplCell = strip.querySelector('[data-perf-metric="unrealized"]') as HTMLElement;
+
+  const totalNum = within(totalCell).getByText('+12.34 U');
+  expect(totalNum.className).toContain('dn-up');
+  const totalPct = within(totalCell).getByText('+11.7%');
+  expect(totalPct.className).not.toContain('dn-up');
+  expect(totalPct.className).not.toContain('dn-down');
+
+  const winNum = within(winCell).getByText('75%');
+  expect(winNum.className).not.toContain('dn-up');
+  expect(winNum.className).not.toContain('dn-down');
+  expect(within(winCell).getByText('3/4')).toBeTruthy();
+
+  const todayNum = within(todayCell).getByText('−1.25 U');
+  expect(todayNum.className).toContain('dn-down');
+
+  const uplNum = within(uplCell).getByText('0.00 U');
+  expect(uplNum.className).not.toContain('dn-up');
+  expect(uplNum.className).not.toContain('dn-down');
+
+  expect(
+    within(strip).getByText('自 12-18 起 · 已平 4 笔 · 手续费+资金费 −0.42 U · 样本少'),
+  ).toBeTruthy();
+
+  // 2) >= 30 closed trades omits "样本少"; null win_rate / total_pct handled cleanly
+  cleanup();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(
+    200,
+    makeLiveAutoFixture({
+      armed: true,
+      today_realized: 5.5,
+      unrealized_pnl: -2.1,
+      performance: {
+        total_realized: -10,
+        closed_count: 30,
+        wins: 18,
+        losses: 12,
+        win_rate: 0.6,
+        unrealized: -2.1,
+        total: -12.1,
+        today_realized: 5.5,
+        fees_funding: -3.8,
+        since: '2026-12-01T02:00:00Z',
+        equity: 500,
+        total_pct: null,
+      },
+    }),
+  );
+  renderDesk();
+  const strip30 = await within(screen.getByRole('region', { name: '下单' })).findByLabelText(
+    '实盘实时收益',
+  );
+  expect(within(strip30).getByText('−12.10 U').className).toContain('dn-down');
+  expect(within(strip30).getByText('60%')).toBeTruthy();
+  expect(within(strip30).getByText('18/30')).toBeTruthy();
+  expect(within(strip30).getByText('+5.50 U').className).toContain('dn-up');
+  expect(within(strip30).getByText('−2.10 U').className).toContain('dn-down');
+  expect(
+    within(strip30).getByText('自 12-01 起 · 已平 30 笔 · 手续费+资金费 −3.80 U'),
+  ).toBeTruthy();
+  expect(within(strip30).queryByText(/样本少/)).toBeNull();
 });

@@ -99,18 +99,27 @@ _EMPTY_STATUS = {
 }
 
 
+LIVE_AUTO_EXCHANGE_TTL = 5.0
+LIVE_AUTO_PERF_TIMEOUT = 4
+
+
 class _AccountCache:
     def __init__(self):
         self.locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
         self.contract_locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(
             asyncio.Lock
         )
+        self.live_auto_locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(
+            asyncio.Lock
+        )
         self.entries: dict[tuple[str, str], tuple[float, dict]] = {}
         self.contracts: dict[tuple[str, str], tuple[float, dict]] = {}
+        self.live_auto: dict[tuple[str, str], tuple[float, dict]] = {}
 
     def invalidate(self, slot: tuple[str, str]):
         self.entries.pop(slot, None)
         self.contracts.pop(slot, None)
+        self.live_auto.pop(slot, None)
 
 
 def _cache(request: Request) -> _AccountCache:
@@ -423,6 +432,62 @@ WHERE exchange = 'okx' AND env = 'live'
 ORDER BY closed_at DESC, id DESC
 LIMIT 10
 """
+# OKX positions-history realizedPnl (stored in pnl_usdt by
+# executor._close_from_history) is already NET of fee_usdt and funding_usdt
+# (see backend/trading/manual_orders.py). fees_funding is summed separately
+# for display and must not be subtracted again from total_realized.
+LIVE_AUTO_PERF_SQL = """
+SELECT
+    coalesce(sum(pnl_usdt) FILTER (WHERE status = 'closed'), 0) AS total_realized,
+    count(*) FILTER (WHERE status = 'closed') AS closed_count,
+    count(*) FILTER (WHERE status = 'closed' AND pnl_usdt > 0) AS wins,
+    count(*) FILTER (WHERE status = 'closed' AND pnl_usdt < 0) AS losses,
+    coalesce(
+        sum(coalesce(fee_usdt, 0) + coalesce(funding_usdt, 0))
+        FILTER (WHERE status = 'closed'),
+        0
+    ) AS fees_funding,
+    min(opened_at) FILTER (WHERE status IN ('open', 'closed')) AS since
+FROM trade_bot_trades
+WHERE exchange = 'okx' AND env = $1 AND source IN ('jev', 'rule_top2')
+"""
+
+
+async def _read_live_auto_exchange(
+    request: Request, adapter: ExchangeAdapter, keys: Credentials
+) -> dict:
+    """Fetch OKX positions and total equity with a 5 s in-process cache."""
+    cache = _cache(request)
+    slot = (adapter.id, "live")
+    cached = cache.live_auto.get(slot)
+    if cached is not None and monotonic() - cached[0] < LIVE_AUTO_EXCHANGE_TTL:
+        return cached[1]
+    async with cache.live_auto_locks[slot]:
+        cached = cache.live_auto.get(slot)
+        if cached is not None and monotonic() - cached[0] < LIVE_AUTO_EXCHANGE_TTL:
+            return cached[1]
+        client = _client(request, adapter, keys, "live")
+        pos_res, bal_res = await asyncio.gather(
+            client.positions(), client.balance(), return_exceptions=True
+        )
+        if isinstance(pos_res, BaseException) and not isinstance(
+            pos_res, (ExchangeError, ExchangeUnavailable)
+        ):
+            raise pos_res
+        if isinstance(bal_res, BaseException) and not isinstance(
+            bal_res, (ExchangeError, ExchangeUnavailable)
+        ):
+            raise bal_res
+        raw_positions = None if isinstance(pos_res, BaseException) else pos_res
+        equity = (
+            None
+            if isinstance(bal_res, BaseException)
+            else _float_or_none(bal_res.get("total_eq"))
+        )
+        snapshot = {"positions": raw_positions, "equity": equity}
+        if raw_positions is not None and equity is not None:
+            cache.live_auto[slot] = (monotonic(), snapshot)
+        return snapshot
 
 
 def _live_auto_connection(exchange: str) -> ExchangeAdapter:
@@ -520,6 +585,9 @@ async def live_auto_status(
     stored = await db.fetchrow(SETTINGS_ENV, "live")
     active = await db.fetch(ACTIVE_AUTO_ENV, "live")
     closed = await db.fetch(LIVE_AUTO_CLOSED_TRADES_SQL)
+    perf_row = await db.fetchrow(
+        LIVE_AUTO_PERF_SQL, "live", timeout=LIVE_AUTO_PERF_TIMEOUT
+    )
     today_realized = (
         _float_or_none(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live"))
         or 0.0
@@ -531,18 +599,20 @@ async def live_auto_status(
 
     live_pos_map: dict[tuple[str, str], dict] = {}
     unrealized_pnl: float | None = 0.0 if not active else None
-    if saved and active:
-        try:
-            raw_positions = await _client(
-                request, adapter, saved.keys, "live"
-            ).positions()
+    equity: float | None = None
+    if saved:
+        ex_snap = await _read_live_auto_exchange(request, adapter, saved.keys)
+        equity = ex_snap["equity"]
+        raw_positions = ex_snap["positions"]
+        if active and raw_positions is not None:
             open_pos = [p for p in raw_positions if p["size"]]
             for pos in open_pos:
                 if pos.get("margin_mode") == "isolated":
                     live_pos_map[(pos["inst_id"], pos["side"])] = pos
-            unrealized_pnl = float(compute_live_auto_unrealized(active, open_pos))
-        except (ExchangeError, ExchangeUnavailable):
-            unrealized_pnl = None
+            try:
+                unrealized_pnl = float(compute_live_auto_unrealized(active, open_pos))
+            except (ExchangeError, ExchangeUnavailable):
+                unrealized_pnl = None
 
     live_prices: dict[str, float] = {}
     live_exits = {}
@@ -628,6 +698,34 @@ async def live_auto_status(
         for r in closed
     ]
 
+    perf_map = dict(perf_row) if perf_row else {}
+    total_realized = _float_or_none(perf_map.get("total_realized")) or 0.0
+    closed_count = int(perf_map.get("closed_count") or 0)
+    wins = int(perf_map.get("wins") or 0)
+    losses = int(perf_map.get("losses") or 0)
+    win_rate = (wins / closed_count) if closed_count > 0 else None
+    fees_funding = _float_or_none(perf_map.get("fees_funding")) or 0.0
+    total_pnl = total_realized + unrealized_pnl if unrealized_pnl is not None else None
+    total_pct: float | None = None
+    if equity is not None and total_pnl is not None:
+        base_equity = equity - total_pnl
+        if base_equity > 0:
+            total_pct = total_pnl / base_equity
+    performance = {
+        "total_realized": total_realized,
+        "closed_count": closed_count,
+        "wins": wins,
+        "losses": losses,
+        "win_rate": win_rate,
+        "unrealized": unrealized_pnl,
+        "total": total_pnl,
+        "today_realized": today_realized,
+        "fees_funding": fees_funding,
+        "since": _iso_or_none(perf_map.get("since")),
+        "equity": equity,
+        "total_pct": total_pct,
+    }
+
     stored_map = dict(stored) if stored else {}
     order_source = stored_map.get("order_source") or DEFAULT_ORDER_SOURCE
     max_positions = min(
@@ -684,6 +782,7 @@ async def live_auto_status(
         "open_count": len(positions_out),
         "today_realized": today_realized,
         "unrealized_pnl": unrealized_pnl,
+        "performance": performance,
         "positions": positions_out,
         "closed_trades": closed_out,
     }
