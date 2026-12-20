@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import Shell, { MissingPage } from './Shell';
 import { LegacyFeatureAnalysisRedirect } from '../App';
 import { layoutForWidth } from './layout';
@@ -71,7 +72,7 @@ it('renders the brand mark image in the top nav and links favicon assets in inde
   const img = brandLink.querySelector('img');
   expect(img?.getAttribute('src')).toBe('/brand/mark-128.png');
   expect(img?.getAttribute('alt')).toBe('');
-  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const html = readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
   expect(html).toContain('<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />');
   expect(html).toContain('<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />');
 });
