@@ -60,6 +60,9 @@ export type FeedKind =
   | 'liq_burst';
 export type PhaseSegment = 'pre' | 'rise' | 'after_top';
 
+export type DeskBotState = 'running' | 'paused' | 'disarmed';
+export type DeskBotDirections = '多空' | '只做多' | '只做空';
+
 export interface DeskHeaderData {
   contracts: number;
   latest_final_minute: string | null;
@@ -71,6 +74,9 @@ export interface DeskHeaderData {
   top_watch_24h_count: number;
   bot_enabled: boolean;
   bot_paused: boolean;
+  bot_state?: DeskBotState;
+  bot_directions?: DeskBotDirections | null;
+  bot_disarm_reason?: string | null;
   pipeline?: Partial<PipelineStatus>;
 }
 
@@ -822,10 +828,35 @@ export function buildTickerItems(feed: FeedItem[]): TickerEntry[] {
   });
 }
 
-export function botChipState(header: DeskHeaderData | undefined): { label: string; active: boolean } {
-  if (!header) return { label: '自动交易 —', active: false };
-  if (header.bot_paused) return { label: '自动交易 已暂停', active: false };
-  return header.bot_enabled
-    ? { label: '自动交易 开', active: true }
-    : { label: '自动交易 关', active: false };
+const BOT_DISARM_REASON_LABELS: Record<string, string> = {
+  daily_stop: '日亏停机',
+  exchange_errors: '交易所连续报错',
+  key_invalid: '密钥失效',
+};
+
+export interface BotChipDisplay {
+  label: string;
+  tone: DeskBotState;
+  active: boolean;
+}
+
+export function botChipState(header: DeskHeaderData | undefined): BotChipDisplay {
+  if (!header) return { label: '自动交易 —', tone: 'paused', active: false };
+  const state: DeskBotState =
+    header.bot_state ??
+    (header.bot_paused ? 'paused' : header.bot_enabled ? 'running' : 'paused');
+  if (state === 'running') {
+    const dir = header.bot_directions;
+    return {
+      label: dir ? `自动交易 运行中 · ${dir}` : '自动交易 运行中',
+      tone: 'running',
+      active: true,
+    };
+  }
+  if (state === 'disarmed') {
+    const raw = header.bot_disarm_reason?.trim() ?? '';
+    const reason = raw ? (BOT_DISARM_REASON_LABELS[raw] ?? raw) : '异常';
+    return { label: `自动停止 · ${reason}`, tone: 'disarmed', active: false };
+  }
+  return { label: '自动交易 已暂停', tone: 'paused', active: false };
 }

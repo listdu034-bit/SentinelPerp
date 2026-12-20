@@ -245,6 +245,9 @@ export const deskFixture = {
     top_watch_24h_count: 5,
     bot_enabled: false,
     bot_paused: true,
+    bot_state: 'paused',
+    bot_directions: null,
+    bot_disarm_reason: null,
     pipeline: {
       time: deskTime,
       latest_minute: stamp(-161_000),
