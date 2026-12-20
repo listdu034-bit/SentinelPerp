@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import Shell, { MissingPage } from './Shell';
 import { LegacyFeatureAnalysisRedirect } from '../App';
 import { layoutForWidth } from './layout';
@@ -64,6 +65,16 @@ it('uses the narrow sheet below 900 without retired status/quality links and clo
 it('links MissingPage back to /desk', () => {
   render(<MemoryRouter><MissingPage /></MemoryRouter>);
   expect(screen.getByRole('link', {name:'返回交易台'}).getAttribute('href')).toBe('/desk');
+});
+it('renders the brand mark image in the top nav and links favicon assets in index.html', () => {
+  show('/desk');
+  const brandLink = screen.getByRole('link', { name: 'SENTINEL/PERP' });
+  const img = brandLink.querySelector('img');
+  expect(img?.getAttribute('src')).toBe('/brand/mark-128.png');
+  expect(img?.getAttribute('alt')).toBe('');
+  const html = readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  expect(html).toContain('<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />');
+  expect(html).toContain('<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />');
 });
 it('shows the desktop navigation at exactly 900px and contains no Ant Design shell imports', () => {
   width = 900;

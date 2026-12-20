@@ -37,7 +37,7 @@ export function MissingPage() {
   return <section className="shell-missing"><h2>页面不存在</h2><Link to="/desk">返回交易台</Link></section>;
 }
 function Wordmark({ navigate }: { navigate?: () => void }) {
-  return <Link to="/desk" className="shell-wordmark" aria-label="SENTINEL/PERP" onClick={navigate}>SENTINEL<span>/PERP</span></Link>;
+  return <Link to="/desk" className="shell-wordmark" aria-label="SENTINEL/PERP" onClick={navigate}><img src="/brand/mark-128.png" alt="" width={20} height={20} className="shell-brand-mark" />SENTINEL<span>/PERP</span></Link>;
 }
 export default function Shell({ username, loggingOut, logoutError, onLogout, children }: {
   username: string; loggingOut: boolean; logoutError: string; onLogout: () => Promise<void>; children: ReactNode;
