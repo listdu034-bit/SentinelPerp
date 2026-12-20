@@ -32,6 +32,12 @@ LIVE_MIN_LEVERAGE = 1
 LIVE_MAX_LEVERAGE = 20
 LIVE_SAFE_LEVERAGE = {"long": 7, "short": 4}
 LIVE_SIZING_MODE = "equal_split"
+LIVE_MIN_POSITIONS = 1
+LIVE_DAILY_LOSS_PCT_MIN = Decimal("0.01")
+LIVE_DAILY_LOSS_PCT_MAX = Decimal("0.20")
+LIVE_DAILY_LOSS_PCT_DEFAULT = Decimal("0.03")
+LIVE_COOLDOWN_HOURS_MIN = 1
+LIVE_COOLDOWN_HOURS_MAX = 168
 AUTO_PCT_MIN = Decimal("0.01")
 AUTO_PCT_MAX = Decimal("0.25")
 LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
@@ -281,15 +287,40 @@ def _effective_live_leverage(lever: int, inst: dict) -> int | None:
     return min(lever, inst_max)
 
 
-def _parse_live_leverage(settings) -> int | None:
-    if "auto_leverage" not in settings:
+def _parse_live_leverage(settings, side: str = "long") -> int | None:
+    side_key = "short_leverage" if side == "short" else "long_leverage"
+    if side_key in settings and settings[side_key] is not None:
+        raw = settings[side_key]
+    elif "auto_leverage" in settings:
+        raw = settings["auto_leverage"]
+    else:
         return LIVE_MIN_LEVERAGE
-    raw = settings["auto_leverage"]
     if isinstance(raw, bool) or not isinstance(raw, int):
         return None
     if not (LIVE_MIN_LEVERAGE <= raw <= LIVE_MAX_LEVERAGE):
         return None
     return raw
+
+
+def _parse_live_max_positions(settings) -> int:
+    raw = settings.get("jev_max_positions")
+    if raw is None:
+        return JEV_MAX_POSITIONS
+    return min(JEV_MAX_POSITIONS, max(LIVE_MIN_POSITIONS, int(raw)))
+
+
+def _parse_live_daily_loss_pct(settings) -> Decimal:
+    val = _decimal(settings.get("daily_loss_pct"))
+    if val is None:
+        return LIVE_DAILY_LOSS_PCT_DEFAULT
+    return min(LIVE_DAILY_LOSS_PCT_MAX, max(LIVE_DAILY_LOSS_PCT_MIN, val))
+
+
+def _parse_live_cooldown_hours(settings) -> int:
+    raw = settings.get("cooldown_hours")
+    if raw is None:
+        return JEV_COOLDOWN_HOURS
+    return min(LIVE_COOLDOWN_HOURS_MAX, max(LIVE_COOLDOWN_HOURS_MIN, int(raw)))
 
 
 def compute_live_auto_unrealized(active, positions) -> Decimal:
@@ -616,7 +647,7 @@ class AutoTrader:
                 )
             ):
                 raise OkxUnavailable("OKX 合约规格、价格或余额不可用")
-            lever = _parse_live_leverage(settings)
+            lever = _parse_live_leverage(settings, side)
             if lever is None:
                 await _update(
                     db, trade_id, status="skipped", skip_reason="invalid_leverage"
@@ -628,10 +659,7 @@ class AutoTrader:
                     db, trade_id, status="skipped", skip_reason="invalid_leverage"
                 )
                 return False
-            max_pos = min(
-                JEV_MAX_POSITIONS,
-                max(1, int(settings.get("jev_max_positions") or JEV_MAX_POSITIONS)),
-            )
+            max_pos = _parse_live_max_positions(settings)
             fee_denom = (
                 Decimal("1") + Decimal(effective_lever) * LIVE_MARGIN_FEE_BUFFER_RATE
             )
@@ -925,7 +953,7 @@ class AutoTrader:
         equity = _decimal((await client.balance())["total_eq"])
         if equity is None or equity <= 0:
             raise OkxUnavailable("OKX 未返回有效账户权益")
-        daily_pct = Decimal(str(settings_map["daily_loss_pct"]))
+        daily_pct = _parse_live_daily_loss_pct(settings_map)
         if realized + unrealized <= -daily_pct * equity:
             await disarm_live(db, "daily_stop")
             return
@@ -951,14 +979,12 @@ class AutoTrader:
             position["inst_id"] for position in positions
         }
         count = len(active)
-        max_pos = min(
-            JEV_MAX_POSITIONS,
-            int(settings_map.get("jev_max_positions") or JEV_MAX_POSITIONS),
-        )
+        max_pos = _parse_live_max_positions(settings_map)
 
         dec_id = int(dec_map["id"])
         dec_at = dec_map["decided_at"]
-        cooldown_cutoff = now - timedelta(hours=JEV_COOLDOWN_HOURS)
+        cooldown_hours = _parse_live_cooldown_hours(settings_map)
+        cooldown_cutoff = now - timedelta(hours=cooldown_hours)
         seen = set()
         for pick in picks:
             symbol = pick.get("symbol")
