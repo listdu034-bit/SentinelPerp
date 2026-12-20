@@ -34,6 +34,9 @@ const deskFixture: DeskData = {
     top_watch_24h_count: 2,
     bot_enabled: false,
     bot_paused: true,
+    bot_state: 'paused' as const,
+    bot_directions: null,
+    bot_disarm_reason: null,
     pipeline: { time: nowIso, latest_final_minute: '2026-12-15T14:32:31Z' },
   },
   default_symbol: 'EDEN-USDT-SWAP',
@@ -1341,4 +1344,45 @@ it('selects WebGL renderer when available, falls back on webglcontextlost, and h
     getCtxSpy.mockRestore();
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevWidth });
   }
+});
+
+it('renders header bot chip text and tone for running, paused, and disarmed states', async () => {
+  // 1) Default paused
+  renderDesk();
+  const pausedChip = await within(screen.getByRole('banner')).findByText('自动交易 已暂停');
+  expect(pausedChip.className).toContain('is-paused');
+
+  // 2) Running with directions
+  cleanup();
+  mock.onGet('/api/desk').reply(200, {
+    ...deskFixture,
+    header: {
+      ...deskFixture.header,
+      bot_enabled: true,
+      bot_paused: false,
+      bot_state: 'running',
+      bot_directions: '多空',
+      bot_disarm_reason: null,
+    },
+  });
+  renderDesk();
+  const runningChip = await within(screen.getByRole('banner')).findByText('自动交易 运行中 · 多空');
+  expect(runningChip.className).toContain('is-running');
+
+  // 3) Disarmed with mapped reason
+  cleanup();
+  mock.onGet('/api/desk').reply(200, {
+    ...deskFixture,
+    header: {
+      ...deskFixture.header,
+      bot_enabled: false,
+      bot_paused: true,
+      bot_state: 'disarmed',
+      bot_directions: '多空',
+      bot_disarm_reason: 'daily_stop',
+    },
+  });
+  renderDesk();
+  const disarmedChip = await within(screen.getByRole('banner')).findByText('自动停止 · 日亏停机');
+  expect(disarmedChip.className).toContain('is-disarmed');
 });

@@ -43,8 +43,13 @@ class MemoryCache:
 
 
 def _empty_desk_response(
-    now: datetime, *, bot_paused: bool = True
+    now: datetime,
+    *,
+    bot_state: desk.BotState = "paused",
+    bot_directions: desk.BotDirections | None = None,
+    bot_disarm_reason: str | None = None,
 ) -> desk.DeskResponse:
+    running = bot_state == "running"
     return desk.DeskResponse(
         header=desk.Header(
             contracts=0,
@@ -53,8 +58,11 @@ def _empty_desk_response(
             squeeze_count=0,
             lit_count=0,
             top_watch_24h_count=0,
-            bot_enabled=False,
-            bot_paused=bot_paused,
+            bot_enabled=running,
+            bot_paused=not running,
+            bot_state=bot_state,
+            bot_directions=bot_directions,
+            bot_disarm_reason=bot_disarm_reason,
             pipeline=PipelineStatusResponse(time=now),
         ),
         default_symbol=None,
@@ -95,11 +103,11 @@ def test_desk_http(monkeypatch):
     cache = MemoryCache()
     app.dependency_overrides[get_db] = lambda: None
     app.dependency_overrides[get_redis] = lambda: cache
-    seen_paused = []
+    seen_calls = []
 
-    async def snapshot(db, redis, now, *, bot_paused=True):
-        seen_paused.append(bot_paused)
-        return _empty_desk_response(now, bot_paused=bot_paused)
+    async def snapshot(db, redis, now):
+        seen_calls.append(now)
+        return _empty_desk_response(now)
 
     async def warnings(db, now, *, include_history):
         assert not include_history
@@ -144,10 +152,13 @@ def test_desk_http(monkeypatch):
         body = response.json()
         assert body["header"]["bot_paused"] is True
         assert body["header"]["bot_enabled"] is False
+        assert body["header"]["bot_state"] == "paused"
+        assert body["header"]["bot_directions"] is None
+        assert body["header"]["bot_disarm_reason"] is None
         assert body["stars"] == []
         assert body["feed"] == []
         assert client.get("/api/desk").json() == body
-        assert seen_paused == [True]
+        assert len(seen_calls) == 1
         assert client.get(path, params={"bar": "1m"}).status_code == 422
         response = client.get(path, params={"bar": "4H"})
         assert response.status_code == 200
@@ -698,6 +709,97 @@ def test_build_heat_rows_bounds():
     assert result[1].total == 0.0
 
 
+def test_derive_bot_header_status_three_states():
+    # Missing row or disabled without disarm_reason -> paused
+    assert desk.derive_bot_header_status(None) == ("paused", None, None)
+    assert desk.derive_bot_header_status(
+        {
+            "jev_enabled": False,
+            "allow_long": True,
+            "allow_short": True,
+            "disarm_reason": None,
+        }
+    ) == ("paused", "多空", None)
+    assert desk.derive_bot_header_status(
+        {
+            "jev_enabled": False,
+            "allow_long": True,
+            "allow_short": False,
+            "disarm_reason": "user_stop",
+        }
+    ) == ("paused", "只做多", None)
+    # Armed without any side enabled -> paused
+    assert desk.derive_bot_header_status(
+        {
+            "jev_enabled": True,
+            "allow_long": False,
+            "allow_short": False,
+            "disarm_reason": None,
+        }
+    ) == ("paused", None, None)
+
+    # Running with both / long-only / short-only
+    assert desk.derive_bot_header_status(
+        {
+            "jev_enabled": True,
+            "allow_long": True,
+            "allow_short": True,
+            "disarm_reason": None,
+        }
+    ) == ("running", "多空", None)
+    assert desk.derive_bot_header_status(
+        {
+            "jev_enabled": True,
+            "allow_long": True,
+            "allow_short": False,
+            "disarm_reason": None,
+        }
+    ) == ("running", "只做多", None)
+    assert desk.derive_bot_header_status(
+        {
+            "jev_enabled": True,
+            "allow_long": False,
+            "allow_short": True,
+            "disarm_reason": None,
+        }
+    ) == ("running", "只做空", None)
+
+    # Disarmed (circuit breakers / key issues, even if jev_enabled were True)
+    for reason in ("daily_stop", "exchange_errors", "key_invalid", "custom_err"):
+        assert desk.derive_bot_header_status(
+            {
+                "jev_enabled": False,
+                "allow_long": True,
+                "allow_short": True,
+                "disarm_reason": reason,
+            }
+        ) == ("disarmed", "多空", reason)
+    assert desk.derive_bot_header_status(
+        {
+            "jev_enabled": True,
+            "allow_long": True,
+            "allow_short": True,
+            "disarm_reason": "daily_stop",
+        }
+    ) == ("disarmed", "多空", "daily_stop")
+
+    # Header payload serializes all 3 states with bot_paused = not running
+    for state, dirs, reason, exp_paused in (
+        ("running", "多空", None, False),
+        ("paused", None, None, True),
+        ("disarmed", "多空", "daily_stop", True),
+    ):
+        resp = _empty_desk_response(
+            NOW, bot_state=state, bot_directions=dirs, bot_disarm_reason=reason
+        )
+        hdr = resp.header.model_dump()
+        assert hdr["bot_state"] == state
+        assert hdr["bot_directions"] == dirs
+        assert hdr["bot_disarm_reason"] == reason
+        assert hdr["bot_paused"] is exp_paused
+        assert hdr["bot_enabled"] is (not exp_paused)
+
+
 async def seed_features(db):
     heat_end = (NOW - timedelta(minutes=3)).replace(second=0, microsecond=0)
     await db.execute(
@@ -953,9 +1055,15 @@ async def seed_market_signals(db, cycle_id):
     )
     await db.execute(
         """
-        INSERT INTO trade_bot_settings (exchange, env, jev_enabled)
-        VALUES ('okx', 'live', true)
-        ON CONFLICT (exchange, env) DO UPDATE SET jev_enabled = EXCLUDED.jev_enabled
+        INSERT INTO trade_bot_settings (
+            exchange, env, jev_enabled, allow_long, allow_short, disarm_reason
+        )
+        VALUES ('okx', 'live', true, true, true, NULL)
+        ON CONFLICT (exchange, env) DO UPDATE SET
+            jev_enabled = EXCLUDED.jev_enabled,
+            allow_long = EXCLUDED.allow_long,
+            allow_short = EXCLUDED.allow_short,
+            disarm_reason = EXCLUDED.disarm_reason
         """
     )
 
@@ -1010,7 +1118,7 @@ async def test_desk_queries(monkeypatch):
             ).model_dump_json(),
             ex=30,
         )
-        data = await desk.read_desk(db, cache, NOW, bot_paused=True)
+        data = await desk.read_desk(db, cache, NOW)
         assert cache.ttls[desk.DESK_SLOW_CACHE_KEY] == 60
         assert data.generated_at == NOW
         assert data.market_minute_at == NOW
@@ -1023,9 +1131,11 @@ async def test_desk_queries(monkeypatch):
         assert data.header.avoid_count == 1
         assert data.header.lit_count == 1
         assert data.header.top_watch_24h_count == 1
-        # Even though DB enabled=true, bot_paused=True forces bot_enabled=False.
-        assert data.header.bot_paused is True
-        assert data.header.bot_enabled is False
+        assert data.header.bot_state == "running"
+        assert data.header.bot_directions == "多空"
+        assert data.header.bot_disarm_reason is None
+        assert data.header.bot_paused is False
+        assert data.header.bot_enabled is True
         assert data.default_symbol == LIT_SYMBOL
 
         stars = {row.symbol: row for row in data.stars}
@@ -1217,9 +1327,15 @@ async def test_desk_queries(monkeypatch):
             "UPDATE cycle_watch_squeeze SET off_at = $1 WHERE off_at IS NULL",
             NOW - timedelta(minutes=1),
         )
-        fallback = await desk.read_desk(db, cache, NOW, bot_paused=False)
-        assert fallback.header.bot_paused is False
-        assert fallback.header.bot_enabled is True
+        await db.execute(
+            "UPDATE trade_bot_settings SET jev_enabled = false, "
+            "disarm_reason = 'daily_stop' WHERE exchange = 'okx' AND env = 'live'"
+        )
+        fallback = await desk.read_desk(db, cache, NOW)
+        assert fallback.header.bot_state == "disarmed"
+        assert fallback.header.bot_disarm_reason == "daily_stop"
+        assert fallback.header.bot_paused is True
+        assert fallback.header.bot_enabled is False
         assert fallback.heat_mode == "top_liq"
         assert [row.symbol for row in fallback.heat] == [SYMBOL]
         assert fallback.heat[0].total == pytest.approx(1600.0)
