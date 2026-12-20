@@ -117,10 +117,20 @@ export function disarmReasonLabel(
   return map[reason] ?? reason;
 }
 
+export function formatLiveLeverageLabel(
+  live: Pick<LiveAutoStatusResponse, 'auto_leverage' | 'long_leverage' | 'short_leverage'>,
+): string {
+  const fallback = live.auto_leverage && live.auto_leverage > 0 ? live.auto_leverage : 1;
+  const longLev = live.long_leverage && live.long_leverage > 0 ? live.long_leverage : fallback;
+  const shortLev = live.short_leverage && live.short_leverage > 0 ? live.short_leverage : fallback;
+  return longLev === shortLev ? `${longLev}x` : `多 ${longLev}x · 空 ${shortLev}x`;
+}
+
 export function liveSubLabel(live: LiveAutoStatusResponse): string {
   const maxPos = resolveMaxPositions(live);
   const dailyStr = formatPctPoints((live.daily_loss_pct ?? 0.03) * 100);
-  const base = `实盘 · ${live.auto_leverage || 1}x · 每仓 = 总权益 ÷ ${maxPos} · 日亏 ${dailyStr}% 自停`;
+  const levLabel = formatLiveLeverageLabel(live);
+  const base = `实盘 · ${levLabel} · 每仓 = 总权益 ÷ ${maxPos} · 日亏 ${dailyStr}% 自停`;
   if (!live.armed && live.disarm_reason) {
     if (live.disarm_reason === 'user_stop') {
       return `${base} · 已手动停`;

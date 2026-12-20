@@ -2,7 +2,7 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.695;
+export const TORUS_MINOR_RATIO = 0.67;
 export const TORUS_TILT_X_RAD = (5 * Math.PI) / 180;
 export const TORUS_VIEW_Y_RAD = (35 * Math.PI) / 180;
 export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;

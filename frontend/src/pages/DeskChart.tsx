@@ -129,7 +129,10 @@ export function DeskChartPanel({
   const spanLabel = bar === '1H' ? '36h' : bar === '4H' ? '6d' : '36d';
   return <section className="dn-panel dn-chart" aria-label="选中币图">
     <div className="dn-panel-head">
-      <h2>◆ {symbol ? coin(symbol) : '选中币图'} · 价格 / 持仓量（币） / 资金费 · {spanLabel}</h2>
+      <h2>
+        ◆ {symbol ? coin(symbol) : '选中币图'}{' '}
+        <span className="dn-panel-head-sub">· 价格 / 持仓量（币） / 资金费 · {spanLabel}</span>
+      </h2>
       <div className="dn-bar-group">
         {chartBars.map(value => (
           <button type="button" key={value} className="dn-bar-btn" aria-pressed={bar === value}
@@ -139,9 +142,11 @@ export function DeskChartPanel({
         ))}
       </div>
     </div>
-    {query.isError ? <p className="dn-empty" role="alert">走势图加载失败</p> :
-      query.data ? <CandlesAndOverlays data={query.data} /> :
-      <p className="dn-empty" role="status">{deskStatus ?? (symbol ? '加载走势…' : '暂无选中币种')}</p>}
+    <div className="dn-panel-body dn-chart-body">
+      {query.isError ? <p className="dn-empty" role="alert">走势图加载失败</p> :
+        query.data ? <CandlesAndOverlays data={query.data} /> :
+        <p className="dn-empty" role="status">{deskStatus ?? (symbol ? '加载走势…' : '暂无选中币种')}</p>}
+    </div>
   </section>;
 }
 
@@ -202,12 +207,14 @@ export function PhasePortraitPanel({
   const portrait = query.data?.phase_portrait ?? null;
   return <section className="dn-panel dn-phase" aria-label="周期相位">
     <div className="dn-panel-head">
-      <h2>◆ 周期相位 · {symbol ? coin(symbol) : '—'}</h2>
+      <h2>◆ 周期相位 <span className="dn-panel-head-sub">· {symbol ? coin(symbol) : '—'}</span></h2>
       {portrait && <span className="dn-panel-sub">{portrait.status === 'open' ? '进行中' : '近 7 天'}</span>}
     </div>
-    {query.isError ? <p className="dn-empty" role="alert">相位数据加载失败</p> :
-      !query.data ? <p className="dn-empty" role="status">{deskStatus ?? (symbol ? '加载相位…' : '暂无选中币种')}</p> :
-      portrait && portrait.points.length > 0 && symbol ? <PortraitPlot portrait={portrait} symbol={symbol} /> :
-      <p className="dn-empty">近 7 天暂无上涨周期相位数据</p>}
+    <div className="dn-panel-body dn-phase-body">
+      {query.isError ? <p className="dn-empty" role="alert">相位数据加载失败</p> :
+        !query.data ? <p className="dn-empty" role="status">{deskStatus ?? (symbol ? '加载相位…' : '暂无选中币种')}</p> :
+        portrait && portrait.points.length > 0 && symbol ? <PortraitPlot portrait={portrait} symbol={symbol} /> :
+        <p className="dn-empty">近 7 天暂无上涨周期相位数据</p>}
+    </div>
   </section>;
 }

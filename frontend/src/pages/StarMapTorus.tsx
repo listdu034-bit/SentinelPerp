@@ -25,11 +25,8 @@ import {
   hitTestTorusNodes,
   precomputeHornStrands,
   projectTorusPoint,
-  resolveAlignedTorusLayout,
   resolveNearSidePoloidalAngle,
-  resolveTorusVerticalCenter,
   selectHighlightStrandIndices,
-  shouldRenderOrderConduits,
   TORUS_CAM_DIST_RATIO,
   TORUS_EXIT_MS,
   TORUS_FROZEN_YAW_RAD,
@@ -42,7 +39,6 @@ import {
   TORUS_STRAND_COUNT,
   TORUS_STRAND_FALLBACK_COUNT,
   TORUS_TILT_X_RAD,
-  TORUS_VERTICAL_CENTER_RATIO,
   TORUS_VIEW_Y_RAD,
   TORUS_VIEW_Z_RAD,
   TORUS_WOBBLE_MS,
@@ -280,7 +276,7 @@ export default function StarMapTorus({
     const measureAndSync = () => {
       const rect = stage.getBoundingClientRect();
       const w = Math.max(260, Math.round(rect.width || stage.clientWidth || 560));
-      const h = Math.max(320, Math.round(rect.height || stage.clientHeight || 460));
+      const h = Math.max(220, Math.round(rect.height || stage.clientHeight || 460));
       setStageSize(prev => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
       if (isMotionFrozen(reducedMotionRef.current)) {
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -297,29 +293,21 @@ export default function StarMapTorus({
     measureAndSync();
     scheduleSync();
     window.addEventListener('resize', scheduleSync);
-    window.addEventListener('scroll', scheduleSync, { passive: true, capture: true });
     if (typeof ResizeObserver === 'undefined') {
       return () => {
         if (rafSync) window.cancelAnimationFrame(rafSync);
         window.removeEventListener('resize', scheduleSync);
-        window.removeEventListener('scroll', scheduleSync, { capture: true });
       };
     }
     const observer = new ResizeObserver(scheduleSync);
     observer.observe(stage);
     if (panelRef.current) observer.observe(panelRef.current);
-    const gridEl = stage.closest<HTMLElement>('.dn-grid');
-    const ordersEl = gridEl?.querySelector<HTMLElement>('.dn-orders');
-    if (ordersEl) observer.observe(ordersEl);
-    const slot2El = ordersEl?.querySelector<HTMLElement>('[data-order-slot-index="1"]');
-    if (slot2El) observer.observe(slot2El);
     return () => {
       if (rafSync) window.cancelAnimationFrame(rafSync);
       window.removeEventListener('resize', scheduleSync);
-      window.removeEventListener('scroll', scheduleSync, { capture: true });
       observer.disconnect();
     };
-  }, [hasStars, positions?.length]);
+  }, [hasStars]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -353,7 +341,7 @@ export default function StarMapTorus({
           ? Math.round(liveRect.height)
           : stageEl?.clientHeight || stageSize.height;
       const width = Math.max(260, measuredW);
-      const height = Math.max(320, measuredH);
+      const height = Math.max(220, measuredH);
       const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
       const canvasW = Math.max(1, Math.round(width * dpr));
       const canvasH = Math.max(1, Math.round(height * dpr));
@@ -400,17 +388,24 @@ export default function StarMapTorus({
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Compact disc (~50% height at 1440, ~68% width at 390).
-      // Wide layouts (>=1100 px with OrdersPanel beside StarMap) align the TOP of the torus silhouette with the 2nd order slot card.
+      // Size torus relative to its panel so it fills the stage cleanly without clipping tentacles.
+      // Keep a minimum hole-safe major radius on compact (390px) panels so the central slit stays crisp and strand-free.
       const isNarrow = width < 520;
+      const padPx = isNarrow ? 34 : 68;
       const discW = isNarrow
-        ? width * 0.68
-        : Math.min(width * 0.66, Math.max(160, width - 136));
+        ? Math.min(width * 0.78, Math.max(180, width - padPx * 2))
+        : Math.min(width * 0.72, Math.max(160, width - padPx * 2));
       const discH = isNarrow
-        ? Math.min(height * 0.64, Math.max(160, height - 120))
-        : Math.min(height * 0.50, Math.max(160, height - 136));
-      const baseMajorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
-      const visCx = width * 0.5;
+        ? Math.min(height * 0.80, Math.max(180, height - 44))
+        : Math.min(height * 0.64, Math.max(160, height - padPx * 2));
+      const minHoleSafeMajorR = width >= 280 && height >= 260 ? 66 : 0;
+      const baseMajorR = Math.max(
+        minHoleSafeMajorR,
+        Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height),
+      );
+      // Compensate optical left-bulge of the 35° perspective tilt so the torus reads centred horizontally in the panel.
+      const opticalShiftX = 0.24 * baseMajorR;
+      const visCx = width * 0.5 + opticalShiftX;
 
       const projectAllNodes = (
         activeMajorR: number,
@@ -421,6 +416,7 @@ export default function StarMapTorus({
         originX: number;
         originY: number;
         minTopEdge: number;
+        maxBottomEdge: number;
       } => {
         const activeMinorR = activeMajorR * TORUS_MINOR_RATIO;
         const ox = visCx - SILHOUETTE.centerX * activeMajorR;
@@ -454,6 +450,7 @@ export default function StarMapTorus({
         list.sort((a, b) => a.proj.z - b.proj.z);
 
         let minTopEdge = activeVisCy - SILHOUETTE.height * activeMajorR * 0.5;
+        let maxBottomEdge = activeVisCy + SILHOUETTE.height * activeMajorR * 0.5;
         for (const { node, proj } of list) {
           const cue = computeDepthCue(proj.depthNorm);
           const dotPad =
@@ -463,85 +460,75 @@ export default function StarMapTorus({
                 ? Math.max(4.0, 4.5 * cue.dotScale) + 3.5
                 : 2.0 * cue.dotScale + 2;
           const topEdge = Math.min(proj.y, proj.tipY ?? proj.y) - dotPad;
+          const bottomEdge = Math.max(proj.y, proj.tipY ?? proj.y) + dotPad;
           if (topEdge < minTopEdge) minTopEdge = topEdge;
+          if (bottomEdge > maxBottomEdge) maxBottomEdge = bottomEdge;
         }
-        return { list, originX: ox, originY: oy, minTopEdge };
+        return { list, originX: ox, originY: oy, minTopEdge, maxBottomEdge };
       };
 
-      const gridEl = stageEl?.closest<HTMLElement>('.dn-grid') ?? null;
-      const ordersEl = gridEl?.querySelector<HTMLElement>('.dn-orders') ?? null;
-      const slot2El = ordersEl?.querySelector<HTMLElement>('[data-order-slot-index="1"]') ?? null;
-      const starmapRect = panelRef.current?.getBoundingClientRect() ?? liveRect;
-      const ordersRect = ordersEl?.getBoundingClientRect() ?? null;
-      const viewportW = typeof window !== 'undefined' ? window.innerWidth : width;
-      const canAlignToSlot2 = Boolean(
-        liveRect
-        && liveRect.height > 0
-        && starmapRect
-        && ordersRect
-        && slot2El
-        && shouldRenderOrderConduits(viewportW, starmapRect.right, ordersRect.left, ordersRect.width),
-      );
-
+      const edgeMargin = isNarrow ? 9 : 12;
       let majorR = baseMajorR;
-      let visCy = height * TORUS_VERTICAL_CENTER_RATIO;
-      let discTopY = visCy - SILHOUETTE.height * majorR * 0.5;
-      let alignedSlotTopY: number | null = null;
+      let visCy = height * 0.5;
       let projectedList: Array<{ node: TorusNode; proj: TorusProjected }>;
       let originX: number;
       let originY: number;
       let minTopTipY: number;
+      let maxBottomTipY: number;
 
-      if (canAlignToSlot2 && slot2El && liveRect) {
-        const targetDiscTopY = slot2El.getBoundingClientRect().top - liveRect.top;
-        alignedSlotTopY = targetDiscTopY;
-        const tentativeVisCy = targetDiscTopY + SILHOUETTE.height * baseMajorR * 0.5;
-        const firstPass = projectAllNodes(baseMajorR, tentativeVisCy, 1);
-        const topOverhang = Math.max(0, targetDiscTopY - firstPass.minTopEdge);
-        const aligned = resolveAlignedTorusLayout(
-          height,
-          baseMajorR,
-          SILHOUETTE.height,
-          targetDiscTopY,
-          topOverhang,
-        );
-        majorR = aligned.majorR;
-        visCy = aligned.visCy;
-        discTopY = aligned.discTopY;
-        if (
-          aligned.majorR !== baseMajorR
-          || aligned.tentacleScale !== 1
-          || Math.abs(aligned.visCy - tentativeVisCy) > 0.25
-        ) {
-          const secondPass = projectAllNodes(aligned.majorR, aligned.visCy, aligned.tentacleScale);
+      const firstPass = projectAllNodes(baseMajorR, visCy, 1);
+      const topOverhang = Math.max(0, edgeMargin - firstPass.minTopEdge);
+      const bottomOverhang = Math.max(0, firstPass.maxBottomEdge - (height - edgeMargin));
+      if (topOverhang > 0 || bottomOverhang > 0) {
+        const maxShift = height * 0.05;
+        const rawShift = topOverhang - bottomOverhang;
+        const shiftY = Math.max(-maxShift, Math.min(maxShift, rawShift));
+        const shiftedMinTop = firstPass.minTopEdge + shiftY;
+        const shiftedMaxBottom = firstPass.maxBottomEdge + shiftY;
+        const remTop = Math.max(0, edgeMargin - shiftedMinTop);
+        const remBottom = Math.max(0, shiftedMaxBottom - (height - edgeMargin));
+        const maxRem = Math.max(remTop, remBottom);
+        if (maxRem > 0.25) {
+          const discHalfH = SILHOUETTE.height * baseMajorR * 0.5;
+          const availHalf = Math.max(40, height * 0.5 - edgeMargin);
+          const tentacleReach = Math.max(
+            12,
+            Math.max(visCy - firstPass.minTopEdge, firstPass.maxBottomEdge - visCy) - discHalfH,
+          );
+          const neededScale = Math.max(
+            0.15,
+            Math.min(1, (availHalf - discHalfH - 10) / tentacleReach),
+          );
+          const shrinkDisc =
+            availHalf < discHalfH + 18 ? Math.max(0.84, (availHalf - 18) / discHalfH) : 1;
+          majorR = Math.max(minHoleSafeMajorR, baseMajorR * shrinkDisc);
+          visCy = height * 0.5;
+          const secondPass = projectAllNodes(majorR, visCy, neededScale);
           projectedList = secondPass.list;
           originX = secondPass.originX;
           originY = secondPass.originY;
           minTopTipY = secondPass.minTopEdge;
+          maxBottomTipY = secondPass.maxBottomEdge;
         } else {
-          projectedList = firstPass.list;
+          visCy = height * 0.5 + shiftY;
           originX = firstPass.originX;
-          originY = firstPass.originY;
-          minTopTipY = firstPass.minTopEdge;
+          originY = firstPass.originY + shiftY;
+          projectedList = firstPass.list;
+          for (const item of projectedList) {
+            item.proj.y += shiftY;
+            if (item.proj.tipY != null) item.proj.tipY += shiftY;
+          }
+          minTopTipY = shiftedMinTop;
+          maxBottomTipY = shiftedMaxBottom;
         }
       } else {
-        const baseVisCy = height * TORUS_VERTICAL_CENTER_RATIO;
-        const firstPass = projectAllNodes(baseMajorR, baseVisCy, 1);
-        const maxTopExtent = Math.max(SILHOUETTE.height * baseMajorR * 0.5, baseVisCy - firstPass.minTopEdge);
-        visCy = resolveTorusVerticalCenter(height, maxTopExtent);
-        const dyShift = visCy - baseVisCy;
-        originX = firstPass.originX;
-        originY = firstPass.originY + dyShift;
         projectedList = firstPass.list;
-        if (dyShift !== 0) {
-          for (const item of projectedList) {
-            item.proj.y += dyShift;
-            if (item.proj.tipY != null) item.proj.tipY += dyShift;
-          }
-        }
-        discTopY = visCy - SILHOUETTE.height * majorR * 0.5;
-        minTopTipY = visCy - maxTopExtent;
+        originX = firstPass.originX;
+        originY = firstPass.originY;
+        minTopTipY = firstPass.minTopEdge;
+        maxBottomTipY = firstPass.maxBottomEdge;
       }
+      const discTopY = visCy - SILHOUETTE.height * majorR * 0.5;
       projectedRef.current = projectedList;
 
       // Active highlight coin: hovered node, hovered order card, or selected coin -> pink ~30-strand bundle.
@@ -584,15 +571,13 @@ export default function StarMapTorus({
       if (stageRef.current) {
         stageRef.current.dataset.holeX = String(Math.round(holeCx));
         stageRef.current.dataset.holeY = String(Math.round(holeCy));
+        stageRef.current.dataset.torusCx = String(Math.round(visCx));
         stageRef.current.dataset.torusCy = String(Math.round(visCy));
         stageRef.current.dataset.discTopY = String(Math.round(discTopY));
         stageRef.current.dataset.topTipY = String(Math.round(minTopTipY));
-        stageRef.current.dataset.aligned = alignedSlotTopY != null ? 'true' : 'false';
-        if (alignedSlotTopY != null) {
-          stageRef.current.dataset.alignedSlotTopY = String(Math.round(alignedSlotTopY));
-        } else {
-          delete stageRef.current.dataset.alignedSlotTopY;
-        }
+        stageRef.current.dataset.bottomTipY = String(Math.round(maxBottomTipY));
+        stageRef.current.dataset.aligned = 'false';
+        delete stageRef.current.dataset.alignedSlotTopY;
       }
 
       // 2) Canvas-2D fallback: 900 horn poloidal strands with normal blending + pink highlight bundle
@@ -978,89 +963,91 @@ export default function StarMapTorus({
           {contractCount} 合约 · 候选 {candidateCount} · 持仓 {heldCount}
         </span>
       </div>
-      {status ? (
-        <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>
-          {status}
-        </p>
-      ) : !data?.stars.length ? (
-        <p className="dn-empty">暂无合约数据</p>
-      ) : (
-        <>
-          <div
-            ref={stageRef}
-            className="dn-torus-stage"
-            data-renderer={rendererMode}
-          >
-            {hoveredNode && (
-              <div className="dn-star-tooltip">
-                {formatTooltip(
-                  hoveredNode.star,
-                  hoveredNode.symbol,
-                  livePhaseLabels[hoveredNode.phase],
-                  hoveredLink,
-                )}
-              </div>
-            )}
-            <canvas
-              ref={glCanvasRef}
-              className="dn-torus-gl"
-              aria-hidden="true"
-            />
-            <canvas
-              ref={canvasRef}
-              className="dn-torus-canvas"
-              role="img"
-              aria-label={canvasAria}
-              style={{ cursor: isDragging ? 'grabbing' : hoveredNode ? 'pointer' : 'grab' }}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              onDoubleClick={handleDoubleClick}
-              onMouseMove={handleCanvasMove}
-              onMouseLeave={() => setHoveredSymbol(null)}
-              onClick={handleCanvasClick}
-            />
-            {srLinks.length > 0 && (
-              <div
-                className="dn-sr-only"
-                role="group"
-                aria-label="星图候选连线"
-              >
-                {srLinks.map(st => {
-                  const item = st.item;
-                  return (
-                    <button
-                      key={st.key}
-                      type="button"
-                      aria-pressed={item.symbol === symbol}
-                      onClick={() => pick(item.symbol)}
-                      onFocus={() => setHoveredSymbol(item.symbol)}
-                      onBlur={() => setHoveredSymbol(cur => (cur === item.symbol ? null : cur))}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-          <div className="dn-legend">
-            {TORUS_LEGEND.map(entry => (
-              <span key={entry.key}>
-                <span
-                  className={`dn-legend-dot${entry.key === 'held' ? ' is-held' : ''}`}
-                  style={{ color: entry.color }}
-                  aria-hidden="true"
+      <div className="dn-panel-body dn-starmap-body">
+        {status ? (
+          <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>
+            {status}
+          </p>
+        ) : !data?.stars.length ? (
+          <p className="dn-empty">暂无合约数据</p>
+        ) : (
+          <>
+            <div
+              ref={stageRef}
+              className="dn-torus-stage"
+              data-renderer={rendererMode}
+            >
+              {hoveredNode && (
+                <div className="dn-star-tooltip">
+                  {formatTooltip(
+                    hoveredNode.star,
+                    hoveredNode.symbol,
+                    livePhaseLabels[hoveredNode.phase],
+                    hoveredLink,
+                  )}
+                </div>
+              )}
+              <canvas
+                ref={glCanvasRef}
+                className="dn-torus-gl"
+                aria-hidden="true"
+              />
+              <canvas
+                ref={canvasRef}
+                className="dn-torus-canvas"
+                role="img"
+                aria-label={canvasAria}
+                style={{ cursor: isDragging ? 'grabbing' : hoveredNode ? 'pointer' : 'grab' }}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                onDoubleClick={handleDoubleClick}
+                onMouseMove={handleCanvasMove}
+                onMouseLeave={() => setHoveredSymbol(null)}
+                onClick={handleCanvasClick}
+              />
+              {srLinks.length > 0 && (
+                <div
+                  className="dn-sr-only"
+                  role="group"
+                  aria-label="星图候选连线"
                 >
-                  ●
-                </span>{' '}
-                <span>{entry.label}</span>
-              </span>
-            ))}
-          </div>
-        </>
-      )}
+                  {srLinks.map(st => {
+                    const item = st.item;
+                    return (
+                      <button
+                        key={st.key}
+                        type="button"
+                        aria-pressed={item.symbol === symbol}
+                        onClick={() => pick(item.symbol)}
+                        onFocus={() => setHoveredSymbol(item.symbol)}
+                        onBlur={() => setHoveredSymbol(cur => (cur === item.symbol ? null : cur))}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="dn-legend">
+              {TORUS_LEGEND.map(entry => (
+                <span key={entry.key}>
+                  <span
+                    className={`dn-legend-dot${entry.key === 'held' ? ' is-held' : ''}`}
+                    style={{ color: entry.color }}
+                    aria-hidden="true"
+                  >
+                    ●
+                  </span>{' '}
+                  <span>{entry.label}</span>
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
     </section>
   );
 }
