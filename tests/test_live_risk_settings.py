@@ -551,7 +551,7 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
         async def fetch(self, sql, *args):
             return []
 
-        async def fetchrow(self, sql, *args):
+        async def fetchrow(self, sql, *args, **kwargs):
             if "INSERT INTO trade_bot_settings" in sql:
                 (
                     enabled,
