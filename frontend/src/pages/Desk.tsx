@@ -103,7 +103,7 @@ function DeskHeader({
           <span>北京 {beijingClock(nowMs)}</span>
           {marketAge && <><span>·</span><span>全市场 {marketAge}</span></>}
           <span>·</span>
-          <span className={`dn-bot-chip ${bot.active ? 'is-on' : ''}`}>{bot.label}</span>
+          <span className={`dn-bot-chip is-${bot.tone}${bot.active ? ' is-on' : ''}`}>{bot.label}</span>
         </div>
       </div>
     </div>

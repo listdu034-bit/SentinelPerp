@@ -76,17 +76,50 @@ describe('desk neon data helpers', () => {
     expect(feedTime('2026-12-14T06:30:00Z', Date.parse('2026-12-15T10:00:00Z'))).toBe('12-14');
   });
 
-  it('shows paused state whenever bot_paused is true even if enabled is true', () => {
+  it('formats bot chip for running, paused, and disarmed states', () => {
     const base = {
       contracts: 10, latest_final_minute: null, open_up_cycles: 0, squeeze_count: 0,
       lit_count: 0, top_watch_24h_count: 0, pipeline: { time: '2026-12-15T00:00:00Z' },
     };
-    expect(botChipState({ ...base, bot_enabled: true, bot_paused: true }))
-      .toEqual({ label: '自动交易 已暂停', active: false });
+    expect(botChipState(undefined))
+      .toEqual({ label: '自动交易 —', tone: 'paused', active: false });
+    expect(botChipState({
+      ...base, bot_enabled: true, bot_paused: false,
+      bot_state: 'running', bot_directions: '多空', bot_disarm_reason: null,
+    })).toEqual({ label: '自动交易 运行中 · 多空', tone: 'running', active: true });
+    expect(botChipState({
+      ...base, bot_enabled: true, bot_paused: false,
+      bot_state: 'running', bot_directions: '只做多', bot_disarm_reason: null,
+    })).toEqual({ label: '自动交易 运行中 · 只做多', tone: 'running', active: true });
+    expect(botChipState({
+      ...base, bot_enabled: true, bot_paused: false,
+      bot_state: 'running', bot_directions: '只做空', bot_disarm_reason: null,
+    })).toEqual({ label: '自动交易 运行中 · 只做空', tone: 'running', active: true });
+    expect(botChipState({
+      ...base, bot_enabled: false, bot_paused: true,
+      bot_state: 'paused', bot_directions: null, bot_disarm_reason: null,
+    })).toEqual({ label: '自动交易 已暂停', tone: 'paused', active: false });
+    expect(botChipState({
+      ...base, bot_enabled: false, bot_paused: true,
+      bot_state: 'disarmed', bot_directions: '多空', bot_disarm_reason: 'daily_stop',
+    })).toEqual({ label: '自动停止 · 日亏停机', tone: 'disarmed', active: false });
+    expect(botChipState({
+      ...base, bot_enabled: false, bot_paused: true,
+      bot_state: 'disarmed', bot_directions: '多空', bot_disarm_reason: 'exchange_errors',
+    })).toEqual({ label: '自动停止 · 交易所连续报错', tone: 'disarmed', active: false });
+    expect(botChipState({
+      ...base, bot_enabled: false, bot_paused: true,
+      bot_state: 'disarmed', bot_directions: '多空', bot_disarm_reason: 'key_invalid',
+    })).toEqual({ label: '自动停止 · 密钥失效', tone: 'disarmed', active: false });
+    expect(botChipState({
+      ...base, bot_enabled: false, bot_paused: true,
+      bot_state: 'disarmed', bot_directions: '多空', bot_disarm_reason: 'custom_halt',
+    })).toEqual({ label: '自动停止 · custom_halt', tone: 'disarmed', active: false });
+    // Legacy payloads without bot_state fall back cleanly.
+    expect(botChipState({ ...base, bot_enabled: false, bot_paused: true }))
+      .toEqual({ label: '自动交易 已暂停', tone: 'paused', active: false });
     expect(botChipState({ ...base, bot_enabled: true, bot_paused: false }))
-      .toEqual({ label: '自动交易 开', active: true });
-    expect(botChipState({ ...base, bot_enabled: false, bot_paused: false }))
-      .toEqual({ label: '自动交易 关', active: false });
+      .toEqual({ label: '自动交易 运行中', tone: 'running', active: true });
   });
 
   it('lays out stars deterministically, caps labels at 16, and prevents label overlaps', () => {
