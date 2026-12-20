@@ -13,6 +13,7 @@ import {
   computeTorusSilhouette,
   CONDUIT_MIN_VIEWPORT_PX,
   CONDUIT_PULSE_DURATION_MS,
+  CONDUIT_PULSE_FADE_MS,
   CONDUIT_PULSE_INTERVAL_MS,
   diffTorusLinks,
   evalHornStrandPoint,
@@ -21,6 +22,7 @@ import {
   hitTestTorusNodes,
   precomputeHornStrands,
   projectTorusPoint,
+  resolveAlignedTorusLayout,
   resolveConduitStartPoint,
   resolveNearSidePoloidalAngle,
   resolveTorusVerticalCenter,
@@ -29,6 +31,7 @@ import {
   shouldRenderOrderConduits,
   symbolPoloidalAngle,
   symbolToroidalAngle,
+  TORUS_ALIGNED_TOP_MARGIN_MIN_PX,
   TORUS_CAM_DIST_RATIO,
   TORUS_CANDIDATE_SPIKE_MIN_PX,
   TORUS_COLORS,
@@ -171,23 +174,18 @@ describe('starMapTorus pure geometry & projection', () => {
 
     // Every strand advances 25-60 deg toroidally over one poloidal loop, mixed ~70/30 across both directions.
     let posCount = 0;
-    let veilCount = 0;
     for (const s of a) {
       const mag = Math.abs(s.helixAdvance);
       expect(mag).toBeGreaterThanOrEqual(TORUS_HELIX_MIN_RAD - 1e-6);
       expect(mag).toBeLessThanOrEqual(TORUS_HELIX_MAX_RAD + 1e-6);
       if (s.helixAdvance > 0) posCount++;
-      if (s.throatLoft > 0) veilCount++;
     }
     const posShare = posCount / a.length;
     expect(posShare).toBeGreaterThan(0.62);
     expect(posShare).toBeLessThan(0.78);
-    // A sparse wispy subset (~6%) sweeps across the far-side open hole while ~94% form the crisp open shell.
-    const veilShare = veilCount / a.length;
-    expect(veilShare).toBeGreaterThan(0.03);
-    expect(veilShare).toBeLessThan(0.1);
 
-    // Every helical loop sweeps across toroidal angle (curved arc, not radial spoke) and converges into the open slit at v=pi.
+    // Every helical loop sweeps across toroidal angle (curved arc, not radial spoke) and stops cleanly at the inner throat (none crossing the opening).
+    const innerRingFloor = 1 - TORUS_MINOR_RATIO;
     for (let i = 0; i < 60; i++) {
       const s = a[i * 40];
       const startPt = evalHornStrandPoint(s, -Math.PI * 0.5, TORUS_MINOR_RATIO);
@@ -199,7 +197,8 @@ describe('starMapTorus pure geometry & projection', () => {
       const uOuter = Math.atan2(outer.y, outer.x);
       const uHole = Math.atan2(hole.y, hole.x);
       expect(outer.ring).toBeGreaterThan(1.6);
-      expect(hole.ring).toBeLessThan(0.38);
+      // Inner throat sits strictly on the torus surface (ring == 1 - TORUS_MINOR_RATIO), never crossing into the hole.
+      expect(hole.ring).toBeCloseTo(innerRingFloor, 5);
       // Full 2pi poloidal loop advances toroidally by exact |helixAdvance| (25-60 deg).
       expect(angularDistance(uStart, uEnd)).toBeCloseTo(Math.abs(s.helixAdvance), 5);
       // Front half-arc from outer rim to slit hole curves noticeably (> 6 deg).
@@ -207,10 +206,9 @@ describe('starMapTorus pure geometry & projection', () => {
     }
 
     const fallback = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
-    const pre = precomputeHornStrands(fallback, 16, TORUS_MINOR_RATIO);
-    expect(pre.segCount).toBe(TORUS_STRAND_FALLBACK_COUNT * 16);
+    const pre = precomputeHornStrands(fallback, 20, TORUS_MINOR_RATIO);
+    expect(pre.segCount).toBe(TORUS_STRAND_FALLBACK_COUNT * 20);
     expect(pre.ringMid.length).toBe(pre.segCount);
-    expect(pre.isVeil.length).toBe(pre.segCount);
     expect(pre.strandU0.length).toBe(pre.segCount);
   });
 
@@ -261,6 +259,38 @@ describe('starMapTorus pure geometry & projection', () => {
     expect(nudgedCy).toBeCloseTo(207, 5);
     expect(nudgedCy).toBeLessThanOrEqual(436 * 0.5);
     expect(nudgedCy - 195).toBeGreaterThanOrEqual(12);
+  });
+
+  it('aligns top of torus silhouette with 2nd order slot card on wide layouts and shrinks disc rather than misaligning when tentacles are tight', () => {
+    expect(TORUS_ALIGNED_TOP_MARGIN_MIN_PX).toBe(8);
+    const silH = 3.7;
+
+    // Normal wide layout: slot 2 top is 128 px below stage top, top tentacles stick 56 px above disc -> exact alignment, no shrink.
+    const normal = resolveAlignedTorusLayout(900, 120, silH, 128, 56);
+    expect(normal.aligned).toBe(true);
+    expect(normal.discTopY).toBeCloseTo(128, 5);
+    expect(normal.majorR).toBeCloseTo(120, 5);
+    expect(normal.tentacleScale).toBeCloseTo(1, 5);
+    expect(normal.visCy - (normal.majorR * silH) * 0.5).toBeCloseTo(128, 5);
+    expect(normal.discTopY - 56 * normal.tentacleScale).toBeGreaterThanOrEqual(8);
+
+    // Tight top clearance: slot 2 top is 50 px, top tentacles stick 60 px above disc -> shrinks disc & tentacles rather than misaligning.
+    const tight = resolveAlignedTorusLayout(900, 120, silH, 50, 60);
+    expect(tight.discTopY).toBeCloseTo(50, 5);
+    expect(tight.majorR).toBeLessThan(120);
+    expect(tight.tentacleScale).toBeCloseTo((50 - 8) / 60, 5);
+    expect(tight.discTopY - 60 * tight.tentacleScale).toBeGreaterThanOrEqual(8 - 1e-6);
+
+    // Tight bottom clearance: short stage -> shrinks majorR while keeping top edge aligned to slot 2.
+    const shortBottom = resolveAlignedTorusLayout(560, 120, silH, 130, 55);
+    expect(shortBottom.discTopY).toBeCloseTo(130, 5);
+    expect(shortBottom.majorR).toBeLessThan(120);
+    expect(shortBottom.discTopY + shortBottom.majorR * silH).toBeLessThanOrEqual(560 - 64 - 8 + 1e-4);
+
+    // Degenerate tiny target top (20 px) -> clamps discTopY after shrinking so top tentacles never clip (< 8 px).
+    const extreme = resolveAlignedTorusLayout(900, 120, silH, 20, 60);
+    expect(extreme.majorR).toBeLessThan(120);
+    expect(extreme.discTopY - 60 * extreme.tentacleScale).toBeGreaterThanOrEqual(8 - 1e-6);
   });
 
   it('maps activity vol_x to longer clamped tentacle lengths (18-60 px, candidates/held >= 36 px) and outward tips', () => {
@@ -445,46 +475,83 @@ describe('starMapTorus category mapping, legend, links, and diffing', () => {
     expect(hitTestTorusNodes(200, 200, projected, 12)).toBeNull();
   });
 
-  it('schedules sequential order-conduit pulses one at a time (5 s spacing, 1.2 s travel)', () => {
+  it('schedules sequential order-conduit pulses (1.2 s draw-on, 0.4 s fade-out, alpha=0 at rest, 5 s spacing)', () => {
     expect(CONDUIT_PULSE_INTERVAL_MS).toBe(5000);
     expect(CONDUIT_PULSE_DURATION_MS).toBe(1200);
+    expect(CONDUIT_PULSE_FADE_MS).toBe(400);
 
-    // Zero conduits -> always idle.
-    expect(computeConduitPulseSchedule(0, 600)).toEqual({ activeIndex: -1, progress: 0, intensity: 0 });
+    // Zero conduits -> always idle and completely invisible (lineAlpha = 0).
+    expect(computeConduitPulseSchedule(0, 600)).toEqual({
+      activeIndex: -1,
+      progress: 0,
+      intensity: 0,
+      drawFraction: 0,
+      lineAlpha: 0,
+    });
 
-    // Single conduit -> pulses every 5 s for 1.2 s, idle in between.
+    // Single conduit -> draws on [0, 1.2s), fades out [1.2s, 1.6s), completely invisible [1.6s, 5s).
     const singleMid = computeConduitPulseSchedule(1, 600);
     expect(singleMid.activeIndex).toBe(0);
     expect(singleMid.progress).toBeCloseTo(0.5, 5);
+    expect(singleMid.drawFraction).toBeCloseTo(0.5, 5);
     expect(singleMid.intensity).toBeCloseTo(1, 5);
-    expect(computeConduitPulseSchedule(1, 1200).activeIndex).toBe(-1);
-    expect(computeConduitPulseSchedule(1, 4999).activeIndex).toBe(-1);
+    expect(singleMid.lineAlpha).toBeCloseTo(1, 5);
+
+    // Fade-out window [1200, 1600): full line drawn, glow gone, lineAlpha fades smoothly to 0.
+    const fadeStart = computeConduitPulseSchedule(1, 1200);
+    expect(fadeStart.activeIndex).toBe(0);
+    expect(fadeStart.drawFraction).toBe(1);
+    expect(fadeStart.intensity).toBe(0);
+    expect(fadeStart.lineAlpha).toBeCloseTo(1, 5);
+    const fadeMid = computeConduitPulseSchedule(1, 1400);
+    expect(fadeMid.activeIndex).toBe(0);
+    expect(fadeMid.drawFraction).toBe(1);
+    expect(fadeMid.intensity).toBe(0);
+    expect(fadeMid.lineAlpha).toBeCloseTo(0.25, 5);
+
+    // Outside pulse+fade window -> strictly invisible (lineAlpha = 0, activeIndex = -1).
+    const idleAfterFade = computeConduitPulseSchedule(1, 1600);
+    expect(idleAfterFade.activeIndex).toBe(-1);
+    expect(idleAfterFade.lineAlpha).toBe(0);
+    expect(idleAfterFade.intensity).toBe(0);
+    expect(idleAfterFade.drawFraction).toBe(0);
+    expect(computeConduitPulseSchedule(1, 4999).lineAlpha).toBe(0);
+
     const singleRepeat = computeConduitPulseSchedule(1, 5600);
     expect(singleRepeat.activeIndex).toBe(0);
     expect(singleRepeat.progress).toBeCloseTo(0.5, 5);
+    expect(singleRepeat.lineAlpha).toBeCloseTo(1, 5);
 
-    // Three conduits -> #0 in [0, 1.2s), quiet [1.2s, 5s), #1 in [5s, 6.2s), #2 in [10s, 11.2s), wraps at 15s.
+    // Three conduits -> #0 in [0, 1.6s), quiet [1.6s, 5s), #1 in [5s, 6.6s), #2 in [10s, 11.6s), wraps at 15s.
     expect(computeConduitPulseSchedule(3, 0).activeIndex).toBe(0);
     expect(computeConduitPulseSchedule(3, 1199).activeIndex).toBe(0);
-    expect(computeConduitPulseSchedule(3, 1200).activeIndex).toBe(-1);
-    expect(computeConduitPulseSchedule(3, 4999).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(3, 1599).activeIndex).toBe(0);
+    expect(computeConduitPulseSchedule(3, 1599).lineAlpha).toBeGreaterThan(0);
+    expect(computeConduitPulseSchedule(3, 1600).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(3, 1600).lineAlpha).toBe(0);
+    expect(computeConduitPulseSchedule(3, 4999).lineAlpha).toBe(0);
 
     const secondStart = computeConduitPulseSchedule(3, 5000);
     expect(secondStart.activeIndex).toBe(1);
     expect(secondStart.progress).toBeCloseTo(0, 5);
+    expect(secondStart.drawFraction).toBeCloseTo(0, 5);
     expect(computeConduitPulseSchedule(3, 5600).intensity).toBeCloseTo(1, 5);
-    expect(computeConduitPulseSchedule(3, 6200).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(3, 6600).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(3, 6600).lineAlpha).toBe(0);
 
     const thirdQuarter = computeConduitPulseSchedule(3, 10300);
     expect(thirdQuarter.activeIndex).toBe(2);
     expect(thirdQuarter.progress).toBeCloseTo(0.25, 5);
+    expect(thirdQuarter.drawFraction).toBeCloseTo(0.25, 5);
     expect(thirdQuarter.intensity).toBeGreaterThan(0.5);
-    expect(computeConduitPulseSchedule(3, 11200).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(3, 11600).activeIndex).toBe(-1);
+    expect(computeConduitPulseSchedule(3, 11600).lineAlpha).toBe(0);
 
     // Wraps cleanly back to #0 at 15,000 ms.
     const wrapped = computeConduitPulseSchedule(3, 15600);
     expect(wrapped.activeIndex).toBe(0);
     expect(wrapped.progress).toBeCloseTo(0.5, 5);
+    expect(wrapped.lineAlpha).toBeCloseTo(1, 5);
   });
 
   it('gates order conduits to wide desktop layouts (>= 1100 px) with OrdersPanel beside StarMap', () => {

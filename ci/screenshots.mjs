@@ -1031,7 +1031,11 @@ try {
             holeX: Number(el.dataset.holeX ?? r.width * 0.5),
             holeY: Number(el.dataset.holeY ?? r.height * 0.44),
             torusCy: Number(el.dataset.torusCy ?? r.height * 0.44),
+            discTopY: Number(el.dataset.discTopY ?? 0),
             topTipY: Number(el.dataset.topTipY ?? 12),
+            aligned: el.dataset.aligned ?? 'false',
+            alignedSlotTopY: el.dataset.alignedSlotTopY != null ? Number(el.dataset.alignedSlotTopY) : null,
+            stageTop: r.top,
             cssW: r.width || 1,
             cssH: r.height || 1,
           };
@@ -1045,7 +1049,8 @@ try {
           const rect = canvas.getBoundingClientRect();
           if (!ctx || canvas.width === 0 || canvas.height === 0 || rect.width <= 0 || rect.height <= 0) {
             return {
-              total: 0, centre: 0, rimSpikes: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0,
+              total: 0, centre: 0, rimSpikes: 0, darkBlob: 0, holeMean: 0, bgMean: 0,
+              holeStrandPixels: 0, holeDarkFillPixels: 0, ringMean: 0, holeWidthPx: 0,
               scaleAspect: 0, largestHeldDotArea: 0, largestHeldDotAspect: 0,
               bufW: canvas.width, bufH: canvas.height, rectW: rect.width, rectH: rect.height,
             };
@@ -1058,8 +1063,6 @@ try {
           const scaleAspect = scaleX / Math.max(1e-4, scaleY);
           const hx = meta.holeX * scaleX;
           const hy = meta.holeY * scaleY;
-          const halfBoxX = 6 * scaleX;
-          const halfBoxY = 6 * scaleY;
           const ringIn2 = (20 * scaleX) ** 2;
           const ringOut2 = (52 * scaleX) ** 2;
           const cx = w * 0.5;
@@ -1071,8 +1074,6 @@ try {
           let centre = 0;
           let rimSpikes = 0;
           let darkBlob = 0;
-          let holeLumSum = 0;
-          let holeCount = 0;
           let ringLumSum = 0;
           let ringCount = 0;
           for (let y = 0; y < h; y += 2) {
@@ -1083,10 +1084,6 @@ try {
               const b = data[off + 2];
               const a = data[off + 3];
               const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255);
-              if (Math.abs(x - hx) <= halfBoxX && Math.abs(y - hy) <= halfBoxY) {
-                holeLumSum += lum;
-                holeCount++;
-              }
               const hd2 = (x - hx) * (x - hx) + (y - hy) * (y - hy);
               if (hd2 >= ringIn2 && hd2 <= ringOut2) {
                 ringLumSum += lum;
@@ -1108,6 +1105,40 @@ try {
               if (d2 >= rMin2 && d2 <= rMax2) {
                 rimSpikes++;
               }
+            }
+          }
+          // Sample 10x10 panel-bg box outside the torus (top-left margin) & 10x10 box at hole centre (every pixel).
+          let bgLumSum = 0;
+          let bgCount = 0;
+          const bgX0 = Math.max(0, Math.round(16 * scaleX));
+          const bgX1 = Math.min(w, Math.round(26 * scaleX));
+          const bgY0 = Math.max(0, Math.round(16 * scaleY));
+          const bgY1 = Math.min(h, Math.round(26 * scaleY));
+          for (let y = bgY0; y < bgY1; y++) {
+            for (let x = bgX0; x < bgX1; x++) {
+              const off = (y * w + x) * 4;
+              bgLumSum += (0.2126 * data[off] + 0.7152 * data[off + 1] + 0.0722 * data[off + 2]) * (data[off + 3] / 255);
+              bgCount++;
+            }
+          }
+          const bgMean = bgCount > 0 ? bgLumSum / bgCount : 0;
+          let holeLumSum = 0;
+          let holeCount = 0;
+          let holeStrandPixels = 0;
+          let holeDarkFillPixels = 0;
+          const hX0 = Math.max(0, Math.round(hx - 5 * scaleX));
+          const hX1 = Math.min(w, Math.round(hx + 5 * scaleX));
+          const hY0 = Math.max(0, Math.round(hy - 5 * scaleY));
+          const hY1 = Math.min(h, Math.round(hy + 5 * scaleY));
+          for (let y = hY0; y < hY1; y++) {
+            for (let x = hX0; x < hX1; x++) {
+              const off = (y * w + x) * 4;
+              const a = data[off + 3];
+              const lum = (0.2126 * data[off] + 0.7152 * data[off + 1] + 0.0722 * data[off + 2]) * (a / 255);
+              holeLumSum += lum;
+              holeCount++;
+              if (lum > bgMean + 30) holeStrandPixels++;
+              if (a > 10 && lum < 25) holeDarkFillPixels++;
             }
           }
           // Find the largest held tip-dot core (#E8F1F8: r>=210, g>=220, b>=230, g>r+2, a>=220) and measure its rendered CSS bbox aspect.
@@ -1207,6 +1238,9 @@ try {
             rimSpikes,
             darkBlob,
             holeMean,
+            bgMean,
+            holeStrandPixels,
+            holeDarkFillPixels,
             ringMean,
             holeWidthPx,
             scaleAspect,
@@ -1233,9 +1267,14 @@ try {
         if (overlaySample.largestHeldDotArea < 20 || overlaySample.largestHeldDotAspect < 0.85 || overlaySample.largestHeldDotAspect > 1.15) {
           throw new Error(`Desk torus held tip dot is not round at ${width}px (area=${overlaySample.largestHeldDotArea}, aspect=${overlaySample.largestHeldDotAspect.toFixed(3)}, expected 0.85..1.15)`);
         }
+        if (Math.abs(overlaySample.holeMean - overlaySample.bgMean) > 8 || overlaySample.holeStrandPixels > 0 || overlaySample.holeDarkFillPixels > 0) {
+          throw new Error(`Desk horn torus 2D overlay has pixels inside 10x10 hole centre at ${width}px (holeMean=${overlaySample.holeMean.toFixed(1)}, bgMean=${overlaySample.bgMean.toFixed(1)}, strandPx=${overlaySample.holeStrandPixels}, darkFillPx=${overlaySample.holeDarkFillPixels})`);
+        }
         let centreStrandLit = overlaySample.centre;
         let holeLumMean = overlaySample.holeMean;
-        let ringLumMean = overlaySample.ringMean;
+        let bgLumMean = overlaySample.bgMean;
+        let holeStrandCount = overlaySample.holeStrandPixels;
+        let holeDarkFillCount = overlaySample.holeDarkFillPixels;
         let measuredHoleWidthPx = overlaySample.holeWidthPx;
         if (starmapRenderer === 'webgl') {
           const glSample = await starmapRegion.locator('canvas.dn-torus-gl').evaluate((canvas, meta) => {
@@ -1243,7 +1282,8 @@ try {
             const rect = canvas.getBoundingClientRect();
             if (!gl || canvas.width === 0 || canvas.height === 0 || rect.width <= 0 || rect.height <= 0) {
               return {
-                total: 0, centre: 0, darkBlob: 0, holeMean: 0, ringMean: 0, holeWidthPx: 0,
+                total: 0, centre: 0, darkBlob: 0, holeMean: 0, bgMean: 0,
+                holeStrandPixels: 0, holeDarkFillPixels: 0, ringMean: 0, holeWidthPx: 0,
                 scaleAspect: 0, bufW: canvas.width, bufH: canvas.height, rectW: rect.width, rectH: rect.height,
               };
             }
@@ -1257,15 +1297,11 @@ try {
             const hx = meta.holeX * scaleX;
             // WebGL readPixels row 0 is at the bottom of the canvas.
             const hy = (h - 1) - meta.holeY * scaleY;
-            const halfBoxX = 6 * scaleX;
-            const halfBoxY = 6 * scaleY;
             const ringIn2 = (20 * scaleX) ** 2;
             const ringOut2 = (52 * scaleX) ** 2;
             let total = 0;
             let centre = 0;
             let darkBlob = 0;
-            let holeLumSum = 0;
-            let holeCount = 0;
             let ringLumSum = 0;
             let ringCount = 0;
             for (let y = 0; y < h; y += 2) {
@@ -1275,12 +1311,7 @@ try {
                 const g = buf[off + 1];
                 const b = buf[off + 2];
                 const a = buf[off + 3];
-                // WebGL framebuffer stores premultiplied RGB (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) directly representing composited luminance.
                 const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                if (Math.abs(x - hx) <= halfBoxX && Math.abs(y - hy) <= halfBoxY) {
-                  holeLumSum += lum;
-                  holeCount++;
-                }
                 const hd2 = (x - hx) * (x - hx) + (y - hy) * (y - hy);
                 if (hd2 >= ringIn2 && hd2 <= ringOut2) {
                   ringLumSum += lum;
@@ -1298,6 +1329,40 @@ try {
                 ) {
                   darkBlob++;
                 }
+              }
+            }
+            // Sample 10x10 panel-bg box outside the torus (top-left margin) & 10x10 box at hole centre (every pixel).
+            let bgLumSum = 0;
+            let bgCount = 0;
+            const bgX0 = Math.max(0, Math.round(16 * scaleX));
+            const bgX1 = Math.min(w, Math.round(26 * scaleX));
+            const bgY0 = Math.max(0, Math.round(h - 26 * scaleY));
+            const bgY1 = Math.min(h, Math.round(h - 16 * scaleY));
+            for (let y = bgY0; y < bgY1; y++) {
+              for (let x = bgX0; x < bgX1; x++) {
+                const off = (y * w + x) * 4;
+                bgLumSum += 0.2126 * buf[off] + 0.7152 * buf[off + 1] + 0.0722 * buf[off + 2];
+                bgCount++;
+              }
+            }
+            const bgMean = bgCount > 0 ? bgLumSum / bgCount : 0;
+            let holeLumSum = 0;
+            let holeCount = 0;
+            let holeStrandPixels = 0;
+            let holeDarkFillPixels = 0;
+            const hX0 = Math.max(0, Math.round(hx - 5 * scaleX));
+            const hX1 = Math.min(w, Math.round(hx + 5 * scaleX));
+            const hY0 = Math.max(0, Math.round(hy - 5 * scaleY));
+            const hY1 = Math.min(h, Math.round(hy + 5 * scaleY));
+            for (let y = hY0; y < hY1; y++) {
+              for (let x = hX0; x < hX1; x++) {
+                const off = (y * w + x) * 4;
+                const a = buf[off + 3];
+                const lum = 0.2126 * buf[off] + 0.7152 * buf[off + 1] + 0.0722 * buf[off + 2];
+                holeLumSum += lum;
+                holeCount++;
+                if (lum > bgMean + 30) holeStrandPixels++;
+                if (a > 10 && lum < 25) holeDarkFillPixels++;
               }
             }
             const holeMean = holeCount > 0 ? holeLumSum / holeCount : 0;
@@ -1339,6 +1404,9 @@ try {
               centre,
               darkBlob,
               holeMean,
+              bgMean,
+              holeStrandPixels,
+              holeDarkFillPixels,
               ringMean,
               holeWidthPx,
               scaleAspect,
@@ -1359,23 +1427,44 @@ try {
           }
           centreStrandLit = glSample.centre;
           holeLumMean = glSample.holeMean;
-          ringLumMean = glSample.ringMean;
+          bgLumMean = glSample.bgMean;
+          holeStrandCount = glSample.holeStrandPixels;
+          holeDarkFillCount = glSample.holeDarkFillPixels;
           measuredHoleWidthPx = glSample.holeWidthPx;
         }
         if (centreStrandLit < 20) {
           throw new Error(`Desk horn torus centre region lacks strand pixels at ${width}px (centre=${centreStrandLit}, renderer=${starmapRenderer})`);
         }
-        if (ringLumMean <= 1 || holeLumMean < ringLumMean * 0.2) {
-          throw new Error(`Desk horn torus hole centre appears as a solid dark lens at ${width}px (holeMean=${holeLumMean.toFixed(1)}, ringMean=${ringLumMean.toFixed(1)}, ratio=${(ringLumMean > 0 ? (holeLumMean / ringLumMean) * 100 : 0).toFixed(1)}% < 20%)`);
+        if (Math.abs(holeLumMean - bgLumMean) > 8 || holeStrandCount > 0 || holeDarkFillCount > 0) {
+          throw new Error(`Desk horn torus 10x10 hole centre must match clean panel bg with no crossing strands at ${width}px (holeMean=${holeLumMean.toFixed(1)}, bgMean=${bgLumMean.toFixed(1)}, strandPx=${holeStrandCount}, darkFillPx=${holeDarkFillCount}, renderer=${starmapRenderer})`);
         }
         if (width === 1440 && (measuredHoleWidthPx < 16 || measuredHoleWidthPx > 34)) {
           throw new Error(`Desk horn torus hole width out of range at 1440px (measuredHoleWidthPx=${measuredHoleWidthPx}, expected 16..34px, renderer=${starmapRenderer})`);
         }
-        if (stageMeta.torusCy > stageMeta.cssH * 0.48 + 1) {
-          throw new Error(`Desk horn torus should sit slightly above vertical centre at ${width}px (torusCy=${stageMeta.torusCy}, cssH=${stageMeta.cssH})`);
-        }
-        if (stageMeta.topTipY < 11) {
-          throw new Error(`Desk horn torus top tentacle clips near panel top at ${width}px (topTipY=${stageMeta.topTipY} < 12)`);
+        if (width >= 1100) {
+          const expectedDiscTopY = await desk.evaluate(() => {
+            const stage = document.querySelector('.dn-torus-stage');
+            const slot2 = document.querySelector('.dn-orders [data-order-slot-index="1"]');
+            if (!stage || !slot2) return null;
+            return Math.round(slot2.getBoundingClientRect().top - stage.getBoundingClientRect().top);
+          });
+          if (expectedDiscTopY == null) throw new Error(`Missing 2nd order slot card for torus top alignment at ${width}px`);
+          if (stageMeta.aligned !== 'true' || Math.abs(stageMeta.discTopY - expectedDiscTopY) > 3) {
+            throw new Error(`Desk horn torus silhouette top must align with 2nd order slot card at ${width}px (discTopY=${stageMeta.discTopY}, slot2Top=${expectedDiscTopY}, aligned=${stageMeta.aligned})`);
+          }
+          if (stageMeta.topTipY < 7) {
+            throw new Error(`Desk horn torus top tentacle clips near panel top at ${width}px (topTipY=${stageMeta.topTipY} < 8)`);
+          }
+        } else {
+          if (stageMeta.aligned !== 'false') {
+            throw new Error(`Desk horn torus must keep narrow centring below 1100px (width=${width}, aligned=${stageMeta.aligned})`);
+          }
+          if (stageMeta.torusCy > stageMeta.cssH * 0.48 + 1) {
+            throw new Error(`Desk horn torus should sit slightly above vertical centre at ${width}px (torusCy=${stageMeta.torusCy}, cssH=${stageMeta.cssH})`);
+          }
+          if (stageMeta.topTipY < 11) {
+            throw new Error(`Desk horn torus top tentacle clips near panel top at ${width}px (topTipY=${stageMeta.topTipY} < 12)`);
+          }
         }
         const srBox = await starSrList.evaluate(el => {
           const r = el.getBoundingClientRect();
@@ -1384,12 +1473,23 @@ try {
         if (srBox.width > 2 || srBox.height > 2) {
           throw new Error(`Desk torus sr-only list must be visually hidden at ${width}px (got ${srBox.width}x${srBox.height})`);
         }
+        // Under CI freeze / reduced-motion, order conduits must be completely invisible (no resting or static lines).
         const conduitsActive = await desk.locator('canvas.dn-order-pulses').getAttribute('data-conduits-active');
-        if (width < 1100 && conduitsActive !== 'false') {
-          throw new Error(`Desk order conduits must be hidden below 1100px (width=${width}, active=${conduitsActive})`);
+        if (conduitsActive !== 'false') {
+          throw new Error(`Desk order conduits must be inactive under reduced-motion/CI freeze at ${width}px (active=${conduitsActive})`);
         }
-        if (width >= 1100 && conduitsActive !== 'true') {
-          throw new Error(`Desk order conduits must be active on wide desktop layout (width=${width}, active=${conduitsActive})`);
+        const conduitLitPixels = await desk.locator('canvas.dn-order-pulses').evaluate(canvas => {
+          const ctx = canvas.getContext('2d');
+          if (!ctx || canvas.width === 0 || canvas.height === 0) return 0;
+          const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let lit = 0;
+          for (let i = 3; i < pixels.length; i += 16) {
+            if (pixels[i] > 5) lit++;
+          }
+          return lit;
+        });
+        if (conduitLitPixels > 0) {
+          throw new Error(`Desk order conduits must draw zero pixels under reduced-motion/CI freeze at ${width}px (lit=${conduitLitPixels})`);
         }
         if (width === 1440) {
           const poolBox = await slotsRegion.boundingBox();
