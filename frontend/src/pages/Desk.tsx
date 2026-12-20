@@ -12,6 +12,7 @@ import type { OpenCycle } from '../signal/directionalCycles';
 import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
 import DeskOrderPulses from './DeskOrderPulses';
+import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
   feedTime, formatAge, heatCellColor, lagClock, lagSource, lagTone,
@@ -99,6 +100,7 @@ function DeskHeader({
         <div className="dn-counter-label">采集延迟</div>
         <div className={`dn-counter-value${lagClass ? ` ${lagClass}` : ''}`}>{lagClock(lagAt, nowMs)}</div>
       </div>
+      <DeskSystemHealth nowMs={nowMs} />
       <div className="dn-clock-box">
         <div className="dn-utc">{utcClock(nowMs)}</div>
         <div className="dn-clock-sub">
