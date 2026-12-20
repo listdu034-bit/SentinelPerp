@@ -469,3 +469,29 @@ it('shows muted 已持仓 badge for held candidates on desktop and phone', async
   const phonePool = screen.getByRole('region', { name: '候选池' });
   expect(await within(phonePool).findByText('已持仓')).toBeTruthy();
 });
+
+it('shows muted 盘口太薄 badge for thin_book candidates on desktop and phone', async () => {
+  const base = makePoolFixture();
+  const slotsWithThin = base.slots.map((item, idx) =>
+    idx === 0
+      ? { ...item, symbol: 'MON-USDT-SWAP', jev_chosen: false, jev_visible: false, thin_book: true }
+      : item,
+  );
+  mock.onGet('/api/picks/slots').reply(200, { ...base, slots: slotsWithThin });
+
+  isPhone = false;
+  renderPicks();
+  const pool = screen.getByRole('region', { name: '候选池' });
+  const table = await within(pool).findByRole('table', { name: '候选池列表' });
+  const rows = within(table).getAllByRole('row').slice(1);
+  expect(rows[0].className).toContain('is-beyond-jev');
+  expect(within(rows[0]).getByText('盘口太薄')).toBeTruthy();
+  expect(within(rows[0]).queryByText('Jev 未看')).toBeNull();
+  expect(rows[0].getAttribute('title')).toContain('盘口太薄');
+
+  cleanup();
+  isPhone = true;
+  renderPicks();
+  const phonePool = screen.getByRole('region', { name: '候选池' });
+  expect(await within(phonePool).findByText('盘口太薄')).toBeTruthy();
+});
