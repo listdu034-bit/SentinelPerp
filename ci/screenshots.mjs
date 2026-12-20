@@ -65,46 +65,40 @@ if (!(expiryDelay > 0 && expiryDelay <= 86400000)) {
 }
 const appSource = await readFile('frontend/src/App.tsx', 'utf8');
 const hasMarket = /path\s*=\s*["']\/markets\/:symbol["']/.test(appSource);
-const hasStatus = /path\s*=\s*["']\/status["']/.test(appSource);
-const [pipelineFixture, unavailablePipeline, storageFixture, partialPipeline] = hasStatus
-  ? await Promise.all([load('pipeline'), load('pipeline-unavailable'), load('status-storage'), load('pipeline-partial')])
-  : [null, null, null, null];
-const separateBooksPipeline = pipelineFixture && {
+const [pipelineFixture, qualityFixture] = await Promise.all([load('pipeline'), load('quality-overview')]);
+const deskTimeMs = Date.parse(deskTime);
+const deskIso = offsetMs => new Date(deskTimeMs + offsetMs).toISOString();
+const deskPipelineFixture = {
   ...pipelineFixture,
-  collector: {
+  time: deskTime,
+  latest_minute: deskIso(-60_000),
+  latest_final_minute: deskIso(-7 * 60_000),
+  window: { start: deskIso(-66 * 60_000), end: deskIso(-7 * 60_000), minutes: 60 },
+  collector: pipelineFixture.collector && {
     ...pipelineFixture.collector,
-    book_rest: { ...pipelineFixture.collector.book_rest, forgiven_count: 2, forgiven_seconds: 0.53 },
-    book_process: {
-      mode: 'separate', heartbeat_age_seconds: 3, owner: true, symbols_state: 'ok',
-      loop: { process_cpu_percent: 14, lag_p95_seconds: 0.018, lag_max_seconds: 0.047 },
-    },
+    streams: pipelineFixture.collector.streams
+      ? Object.fromEntries(Object.keys(pipelineFixture.collector.streams).map(k => [k, deskTimeMs / 1000 - 5]))
+      : null,
   },
 };
-const separateTradesPipeline = pipelineFixture && {
-  ...pipelineFixture,
-  collector: {
-    ...pipelineFixture.collector,
-    trade_process: 'separate',
-    trade_shards: [
-      {
-        shard_index: 0, event_loop: 'uvloop', heartbeat_age_seconds: 3, stale: false, symbols_count: 143,
-        loop: { process_cpu_percent: 42, lag_p95_seconds: 0.012, lag_max_seconds: 0.028 },
-        write: { pending_writes: 200, queue_size: 140, queue_capacity: 10000, pause_count: 0 },
-        below_max_inserted: 0, last_trade: Date.parse(pipelineFixture.time) / 1000 - 4,
-      },
-      {
-        shard_index: 1, event_loop: 'uvloop', heartbeat_age_seconds: 121, stale: true, symbols_count: 146,
-        loop: { process_cpu_percent: 51, lag_p95_seconds: 0.041, lag_max_seconds: 0.097 },
-        write: { pending_writes: 8000, queue_size: 7800, queue_capacity: 10000, pause_count: 3 },
-        below_max_inserted: 2, last_trade: Date.parse(pipelineFixture.time) / 1000 - 130,
-      },
-    ],
+const deskLatestIntegrity = {
+  ...qualityFixture.integrity.runs[0],
+  time: deskIso(-10 * 60_000),
+  finished: deskIso(-9 * 60_000 - 24_000),
+};
+const deskQualityFixture = {
+  ...qualityFixture,
+  time: deskTime,
+  integrity: {
+    runs: [deskLatestIntegrity],
+    latest: deskLatestIntegrity,
+  },
+  queue: {
+    feature: { symbols: 3, minutes: 42, oldest_minute: deskIso(-35 * 60_000), oldest_pending_since: deskIso(-18 * 60_000) },
+    basis: { rows: 0, oldest: null },
+    cvd: { rows: 0, oldest_day: null },
   },
 };
-const hasQuality = /path\s*=\s*["']\/quality["']/.test(appSource);
-const [qualityFixture, emptyQuality, qualityLogs, qualityPipeline] = hasQuality
-  ? await Promise.all([load('quality-overview'), load('quality-overview-empty'), load('quality-logs'), load('quality-pipeline')])
-  : [null, null, [], null];
 const opportunityModel = await load('opportunity-model');
 const oppHour = '2026-11-09T11:00:00Z';
 const oppPrev = '2026-11-09T10:00:00Z';
@@ -477,39 +471,16 @@ try {
           return reply(caseSignalsSummaryFixture);
         }
         if (path === '/api/v1/status/pipeline') {
-          const referer = new URL(request.headers().referer || origin);
-          if (referer.pathname === '/quality') return reply(qualityPipeline);
-          const scenario = referer.searchParams.get('scenario');
-          if (scenario === 'separate-books') return reply(separateBooksPipeline);
-          if (scenario === 'separate-trades') return reply(separateTradesPipeline);
-          return reply(scenario === 'unavailable' ? unavailablePipeline : scenario === 'partial' ? partialPipeline : pipelineFixture);
+          return reply(deskPipelineFixture);
         }
-        if (path === '/api/v1/status') return reply(
-          new URL(request.headers().referer || origin).pathname === '/status'
-            ? storageFixture : profile.market.status,
-        );
+        if (path === '/api/v1/status') return reply(profile.market.status);
         if (path === '/api/v1/quality/summary') return reply({ by_symbol: {}, by_issue_type: {} });
         if (path === '/api/v1/quality/overview') {
-          const scenario = new URL(request.headers().referer || origin).searchParams.get('scenario');
-          return reply(scenario === 'empty' ? emptyQuality : qualityFixture);
+          return reply(deskQualityFixture);
         }
         if (path.startsWith('/api/opportunity-model/phases/')) {
           const symbol = path.split('/').at(-1);
           return reply(url.searchParams.get('days') === '60' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
-        }
-        if (path === '/api/v1/quality/logs') {
-          const params = url.searchParams;
-          const filtered = qualityLogs.filter(row =>
-            (!params.get('data_type') || row.data_type === params.get('data_type')) &&
-            (!params.get('issue_type') || row.issue_type === params.get('issue_type')) &&
-            (!params.get('severity') || row.severity === params.get('severity')) &&
-            (!params.get('symbol') || row.symbol === params.get('symbol')) &&
-            (!params.get('start_time') || Date.parse(row.time) >= Date.parse(params.get('start_time'))) &&
-            (!params.get('end_time') || Date.parse(row.time) < Date.parse(params.get('end_time'))) &&
-            !(params.get('hide_trade_silence') === 'true' && row.data_type === 'trade' && row.issue_type === 'staleness' && 'silence_seconds' in row.details),
-          );
-          const page = Number(params.get('page') || 1), size = 20;
-          return reply({ items: filtered.slice((page - 1) * size, page * size), total: filtered.length, page, size, pages: Math.ceil(filtered.length / size) });
         }
         if (/^\/(api|users|auth)(\/|$)/.test(path)) {
           unexpectedRequest(`Unmapped API: ${request.method()} ${path}`);
@@ -554,7 +525,7 @@ try {
         page.getByRole('button', { name: '登录', exact: true }).click(),
       ]);
       if (authResponse.status() !== 200) throw new Error(`Fixture authentication returned ${authResponse.status()}`);
-      await page.waitForURL(origin + '/status');
+      await page.waitForURL(origin + '/desk');
       if (width === 1440 || width === 1024 || width === 390) {
         evidence.stage = 'desk';
         await page.clock.setFixedTime(new Date(deskTime));
@@ -1216,6 +1187,57 @@ try {
         const deskShot = `${screenshotDir}/desk-${width}.png`;
         await page.screenshot({ path: deskShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'desk', width, screenshot: deskShot, starmapRenderer });
+        if (width === 1440) {
+          const primaryNav = page.getByRole('navigation', { name: '主导航', exact: true });
+          await primaryNav.getByRole('link', { name: '设置', exact: true }).waitFor();
+          if (await primaryNav.getByRole('button', { name: '系统', exact: true }).count() !== 0) {
+            throw new Error('Desktop nav must promote 设置 to top level instead of a 系统 dropdown');
+          }
+        }
+        if (width === 1440 || width === 390) {
+          evidence.stage = 'desk-health';
+          const healthChip = desk.locator('[data-desk-health="chip"]');
+          await healthChip.waitFor();
+          if (await healthChip.getAttribute('data-health-level') !== 'bad') {
+            throw new Error(`Expected Desk system health chip level "bad" (worse of pipeline warn and quality bad) at ${width}px`);
+          }
+          if (width === 390) {
+            const reasonHidden = await healthChip.locator('.dn-health-reason').evaluate(el => getComputedStyle(el).display === 'none');
+            if (!reasonHidden) throw new Error('Desk health chip must hide reason text at 390px (dot + word only)');
+          }
+          await healthChip.click();
+          const healthSurface = width === 390
+            ? page.locator('[data-desk-health="sheet"]')
+            : page.locator('[data-desk-health="popover"]');
+          await healthSurface.waitFor();
+          await healthSurface.getByRole('region', { name: '数据管线', exact: true }).waitFor();
+          await healthSurface.getByRole('region', { name: '数据质量', exact: true }).waitFor();
+          await healthSurface.getByText('齐全', { exact: true }).waitFor();
+          await healthSurface.getByText('缺失 1m K 线、重算积压', { exact: true }).waitFor();
+          await healthSurface.getByText(/每 30 秒刷新 · 快照/).waitFor();
+          if (await healthSurface.locator('.dn-health-sources .dn-health-dot').count() !== 10) {
+            throw new Error(`Desk health popover must show 10 source dots at ${width}px`);
+          }
+          const surfaceBox = await healthSurface.boundingBox();
+          if (!surfaceBox) throw new Error(`Missing Desk health surface box at ${width}px`);
+          if (width === 1440 && Math.abs(surfaceBox.width - 360) > 4) {
+            throw new Error(`Desk health popover must be ~360px wide at 1440px (got ${surfaceBox.width.toFixed(1)})`);
+          }
+          if (width === 390 && (surfaceBox.width < 386 || surfaceBox.x > 2)) {
+            throw new Error(`Desk health bottom sheet must be full width at 390px (x=${surfaceBox.x.toFixed(1)}, w=${surfaceBox.width.toFixed(1)})`);
+          }
+          await paint(page);
+          const healthShot = `${screenshotDir}/desk-health-${width}.png`;
+          await page.screenshot({ path: healthShot, fullPage: false, animations: 'disabled' });
+          manifest.push({ page: 'desk', width, scenario: 'health', screenshot: healthShot });
+          if (width === 390) {
+            await healthSurface.getByRole('button', { name: '关闭系统健康', exact: true }).click();
+          } else {
+            await page.keyboard.press('Escape');
+          }
+          await healthSurface.waitFor({ state: 'detached' });
+          evidence.stage = 'desk';
+        }
         const chartRegion = desk.getByRole('region', { name: '选中币图', exact: true });
         await slotsRegion.getByRole('button', { name: /BTW/ }).first().click();
         await chartRegion.getByText('◆ BTW · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
@@ -1331,97 +1353,6 @@ try {
       } else {
         manifest.push({ page: 'market', width, applicable: false, reason: 'Market route absent from checkout' });
       }
-      if (hasStatus) {
-        evidence.stage = 'status';
-        // Keep the design snapshot clock and auth expiry consistent. The other
-        // pages retain their original November 9 fixture clock.
-        await page.clock.setFixedTime(new Date(pipelineFixture.time));
-        await page.goto(origin + '/status', { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '系统状态', exact: true }).waitFor();
-        await page.locator('.st-verdict').getByText('注意', { exact: true }).waitFor();
-        await page.locator('.st-kpi').first().waitFor();
-        await paint(page);
-        const collectionPanel = page.getByRole('region', { name: '采集范围' });
-        const btcMode = collectionPanel.getByRole('listitem').filter({
-          has: page.locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }),
-        });
-        await btcMode.getByText('参考模式', { exact: true }).waitFor();
-        await btcMode.getByRole('button', { name: '恢复采集成交 BTC-USDT-SWAP', exact: true }).waitFor();
-        const screenshot = `${screenshotDir}/status-${width}.png`;
-        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'status', width, scenario: 'design', actual: new URL(page.url()).pathname, screenshot });
-        // Source names must remain single-line without page overflow at all tiers.
-        const sourceLayout = await page.locator('.st-source-name>small').evaluateAll(labels => labels.every(label => {
-          const style = getComputedStyle(label);
-          return style.display === 'none' || (style.whiteSpace === 'nowrap' && !!label.title);
-        }));
-        if (!sourceLayout || await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Status source layout overflow');
-        evidence.stage = 'status-separate-books';
-        await page.goto(origin + '/status?scenario=separate-books', { waitUntil: 'domcontentloaded' });
-        if (width < 700) await page.locator('details.st-collector').evaluate(element => { element.open = true; });
-        await page.locator('.st-collector').getByRole('heading', { name: '盘口 REST（独立进程）' }).waitFor();
-        await paint(page);
-        const booksScreenshot = `${screenshotDir}/status-separate-books-${width}.png`;
-        await page.screenshot({ path: booksScreenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'status', width, scenario: 'separate-books', screenshot: booksScreenshot });
-        evidence.stage = 'status-separate-trades';
-        await page.goto(origin + '/status?scenario=separate-trades', { waitUntil: 'domcontentloaded' });
-        if (width < 700) await page.locator('details.st-collector').evaluate(element => { element.open = true; });
-        const tradeShards = page.getByRole('region', { name: '成交分片（独立进程）' });
-        await tradeShards.locator('.st-bad').filter({ hasText: '121s' }).waitFor();
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Trade shard layout overflow');
-        const tradesScreenshot = `${screenshotDir}/status-separate-trades-${width}.png`;
-        await page.screenshot({ path: tradesScreenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'status', width, scenario: 'separate-trades', screenshot: tradesScreenshot });
-        evidence.stage = 'status-partial';
-        await page.goto(origin + '/status?scenario=partial', { waitUntil: 'domcontentloaded' });
-        await page.locator('.st-heat-cell.st-cell-unknown').filter({ hasText: '—' }).first().waitFor();
-        await paint(page);
-        const partialScreenshot = `${screenshotDir}/status-partial-${width}.png`;
-        await page.screenshot({ path: partialScreenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'status', width, scenario: 'partial', screenshot: partialScreenshot });
-        evidence.stage = 'status-unavailable';
-        await page.goto(origin + '/status?scenario=unavailable', { waitUntil: 'domcontentloaded' });
-        await page.getByText('24 小时统计暂不可用（统计超时）', { exact: true }).waitFor();
-        if (width < 700) await page.locator('details.st-collector').evaluate(element => { element.open = true; });
-        await page.locator('.st-collector').getByText('采集器无心跳', { exact: true }).waitFor();
-        await paint(page);
-        const unavailableScreenshot = `${screenshotDir}/status-unavailable-${width}.png`;
-        await page.screenshot({ path: unavailableScreenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'status', width, scenario: 'unavailable', actual: new URL(page.url()).pathname, screenshot: unavailableScreenshot });
-      } else {
-        manifest.push({ page: 'status', width, applicable: false, reason: 'Status route absent from checkout' });
-      }
-      if (hasQuality) {
-        evidence.stage = 'quality';
-        await page.clock.setFixedTime(new Date(qualityFixture.time));
-        await page.goto(origin + '/quality', { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '数据质量', exact: true }).waitFor();
-        await page.locator('[data-check="missing_candles"]').getByText('发现 120', { exact: true }).waitFor();
-        await page.locator('.q-silence').waitFor();
-        await page.locator('.q-log-row').first().waitFor();
-        await paint(page);
-        const screenshot = `${screenshotDir}/quality-${width}.png`;
-        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'quality', width, scenario: 'design', screenshot });
-        evidence.stage = 'quality-expanded';
-        await page.getByRole('button', { name: '展开详情 quality-snapshot-5', exact: true }).click();
-        await page.locator('.q-log-expanded').getByText('数量', { exact: true }).waitFor();
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Quality expanded detail layout overflow');
-        const expandedScreenshot = `${screenshotDir}/quality-expanded-${width}.png`;
-        await page.screenshot({ path: expandedScreenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'quality', width, scenario: 'expanded', screenshot: expandedScreenshot });
-        evidence.stage = 'quality-empty';
-        await page.goto(origin + '/quality?scenario=empty', { waitUntil: 'domcontentloaded' });
-        await page.locator('.q-panel').getByText('部署或 Redis 重启后尚无检查记录，下次检查在 :00/:15/:30/:45', { exact: true }).waitFor();
-        await page.getByText('采集事件统计暂不可用（统计超时）', { exact: true }).waitFor();
-        await paint(page);
-        const emptyScreenshot = `${screenshotDir}/quality-empty-${width}.png`;
-        await page.screenshot({ path: emptyScreenshot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'quality', width, scenario: 'empty', screenshot: emptyScreenshot });
-      }
 
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));
@@ -1517,6 +1448,8 @@ try {
         }
         evidence.stage = 'library-redirects';
         for (const [path, target] of [
+          ['/status', '/desk'],
+          ['/quality', '/desk'],
           ['/movers', '/library?tab=open'],
           ['/library/cases', '/library'],
           ['/library/cases/new', '/library'],
@@ -1666,6 +1599,12 @@ try {
         for (const name of ['Binance', 'Bybit', 'Bitget']) {
           await exchanges.getByRole('region', { name }).getByText('暂未支持').waitFor();
         }
+        const collectionPanel = page.getByRole('region', { name: '采集范围', exact: true });
+        const btcMode = collectionPanel.getByRole('listitem').filter({
+          has: page.locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }),
+        });
+        await btcMode.getByText('参考模式', { exact: true }).waitFor();
+        await btcMode.getByRole('button', { name: '恢复采集成交 BTC-USDT-SWAP', exact: true }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Exchange settings horizontal overflow');
         const settingsShot = `${screenshotDir}/settings-exchanges-${width}.png`;

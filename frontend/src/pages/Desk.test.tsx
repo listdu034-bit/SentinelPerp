@@ -11,10 +11,14 @@ import type {
   PickSlotsResponse,
 } from '../types';
 import { authHttp } from '../auth';
+import { http } from '../api';
 import { m2Http } from '../m2';
 import { LIVE_AUTO_ENDPOINT } from '../components/LiveAutoCard';
 import type { OpenCycle } from '../signal/directionalCycles';
+import type { PipelineStatus } from '../signal/pipeline';
+import type { QualityOverview } from '../signal/quality';
 import Desk from './Desk';
+import { combineHealthVerdicts } from './DeskSystemHealth';
 import type { ChartData, DeskData } from './deskData';
 import { LIVE_AUTO_REFETCH_MS } from './orderProgress';
 
@@ -369,26 +373,114 @@ const makeOpenCycle = (overrides: Partial<OpenCycle> = {}): OpenCycle => ({
   ...overrides,
 });
 
+const makePipelineFixture = (overrides: Partial<PipelineStatus> = {}): PipelineStatus => ({
+  time: nowIso,
+  expected_symbols: 289,
+  latest_minute: '2026-12-15T14:34:00Z',
+  latest_final_minute: '2026-12-15T14:28:00Z',
+  provisional_rows: 1445,
+  window: { start: '2026-12-15T13:29:00Z', end: '2026-12-15T14:28:00Z', minutes: 60 },
+  window_rows: 17340,
+  window_final_rows: 17340,
+  quality_avg: 1.0,
+  sources: {
+    trade: { VALID: 16200, ZERO: 1140 },
+    book: { VALID: 17340 },
+    obi: { VALID: 17000, ZERO: 340 },
+    oi: { VALID: 17340 },
+    funding: { VALID: 17340 },
+    basis: { VALID: 17340 },
+    liq: { NONE_OBSERVED: 17250, OBSERVED: 90 },
+    als: { VALID: 17340 },
+    tls: { VALID: 17340 },
+    tps: { VALID: 17340 },
+  },
+  minutes: [],
+  hours: [],
+  collector: {
+    heartbeat_age_seconds: 5,
+    instruments: 289,
+    streams: null,
+    write: { paused: false, pause_count: 0, queue_size: 120, queue_capacity: 10000, pending_writes: 120 },
+    loop: null,
+    book_rest: null,
+    mark_index: null,
+    long_short: null,
+    completeness: null,
+  },
+  degraded: false,
+  ...overrides,
+});
+
+const makeQualityFixture = (overrides: Partial<QualityOverview> = {}): QualityOverview => ({
+  time: nowIso,
+  integrity: {
+    runs: [
+      {
+        time: '2026-12-15T14:30:00Z',
+        finished: '2026-12-15T14:30:20Z',
+        failures: {},
+        errors: {},
+        durations_ms: {},
+        checks: ['missing_candles', 'missing_features', 'oldest_invalidation'],
+        queue: null,
+      },
+    ],
+    latest: {
+      time: '2026-12-15T14:30:00Z',
+      finished: '2026-12-15T14:30:20Z',
+      failures: {},
+      errors: {},
+      durations_ms: {},
+      checks: ['missing_candles', 'missing_features', 'oldest_invalidation'],
+      queue: null,
+    },
+  },
+  queue: {
+    feature: { symbols: 0, minutes: 0, oldest_minute: null, oldest_pending_since: null },
+    basis: { rows: 0, oldest: null },
+    cvd: { rows: 0, oldest_day: null },
+    liquidation: { rows: 0, oldest_pending_since: null },
+  },
+  events: {
+    start: '2026-12-14T14:35:00Z',
+    end: nowIso,
+    groups: [],
+  },
+  degraded: false,
+  ...overrides,
+});
+
 let mock: MockAdapter;
+let apiMock: MockAdapter;
 let m2Mock: MockAdapter;
 let reducedMotion = false;
+let narrowViewport = false;
 
 beforeEach(() => {
   reducedMotion = false;
+  narrowViewport = false;
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
-      matches: query.includes('prefers-reduced-motion') ? reducedMotion : false,
+      matches: query.includes('prefers-reduced-motion')
+        ? reducedMotion
+        : query.includes('max-width: 640px')
+          ? narrowViewport
+          : false,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     })),
   });
   mock = new MockAdapter(authHttp);
+  apiMock = new MockAdapter(http);
   m2Mock = new MockAdapter(m2Http);
   mock.onGet('/api/desk').reply(200, deskFixture);
   mock.onGet('/api/picks/slots').reply(200, makeSlotsFixture());
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture());
+  apiMock.onGet('/status/pipeline').reply(200, makePipelineFixture());
+  apiMock.onGet('/quality/overview').reply(200, makeQualityFixture());
   m2Mock.onGet('/library/cycles/open').reply(200, { cycles: [], total: 0, as_of: nowIso });
   mock.onGet(/\/api\/desk\/chart\/.+/).reply(config => {
     const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
@@ -400,6 +492,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   mock.restore();
+  apiMock.restore();
   m2Mock.restore();
   vi.restoreAllMocks();
 });
@@ -425,8 +518,8 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   expect(screen.queryByText(/SENTINEL/)).toBeNull();
   expect(screen.getByText('LIVE TERMINAL · 候选池 · 逼空 → 见顶 → 出货 · Jev 从全部候选中选 ≤5 个下单')).toBeTruthy();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
-  expect(within(screen.getByRole('banner')).getByText('空头拥挤')).toBeTruthy();
-  expect(within(screen.getByRole('banner')).getByText('别碰')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText('空头拥挤')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText('别碰')).toBeTruthy();
   const starmap = screen.getByRole('region', { name: '全市场星图' });
   await within(starmap).findByText('5 合约 · 候选 15 · 持仓 0');
   expect(within(starmap).getByRole('img', { name: '全市场星图：5 合约，候选 15，持仓 0' })).toBeTruthy();
@@ -448,7 +541,7 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   expect(within(legend).queryByText('负费率·散户偏多')).toBeNull();
   expect(within(legend).queryByText('空头拥挤')).toBeNull();
   expect(screen.getByText('71')).toBeTruthy();
-  expect(within(screen.getByRole('banner')).getByText(/^全市场 /)).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText(/^全市场 /)).toBeTruthy();
 
   const heat = screen.getByRole('region', { name: '爆仓热力' });
   expect(within(heat).getByText('−30m')).toBeTruthy();
@@ -1366,7 +1459,7 @@ it('selects WebGL renderer when available, falls back on webglcontextlost, and h
 it('renders header bot chip text and tone for running, paused, and disarmed states', async () => {
   // 1) Default paused
   renderDesk();
-  const pausedChip = await within(screen.getByRole('banner')).findByText('自动交易 已暂停');
+  const pausedChip = await within(screen.getByRole('region', { name: '交易台概览' })).findByText('自动交易 已暂停');
   expect(pausedChip.className).toContain('is-paused');
 
   // 2) Running with directions
@@ -1383,7 +1476,7 @@ it('renders header bot chip text and tone for running, paused, and disarmed stat
     },
   });
   renderDesk();
-  const runningChip = await within(screen.getByRole('banner')).findByText('自动交易 运行中 · 多空');
+  const runningChip = await within(screen.getByRole('region', { name: '交易台概览' })).findByText('自动交易 运行中 · 多空');
   expect(runningChip.className).toContain('is-running');
 
   // 3) Disarmed with mapped reason
@@ -1400,7 +1493,7 @@ it('renders header bot chip text and tone for running, paused, and disarmed stat
     },
   });
   renderDesk();
-  const disarmedChip = await within(screen.getByRole('banner')).findByText('自动停止 · 日亏停机');
+  const disarmedChip = await within(screen.getByRole('region', { name: '交易台概览' })).findByText('自动停止 · 日亏停机');
   expect(disarmedChip.className).toContain('is-disarmed');
 });
 
@@ -1499,4 +1592,143 @@ it('renders real-time performance strip with signed number colours, sample-size 
     within(strip30).getByText('自 12-01 起 · 已平 30 笔 · 手续费+资金费 −3.80 U'),
   ).toBeTruthy();
   expect(within(strip30).queryByText(/样本少/)).toBeNull();
+});
+
+it('computes combined system health verdict as the worse of pipeline and quality', () => {
+  const now = Date.parse(nowIso);
+  const okPipe = makePipelineFixture();
+  const warnPipe = makePipelineFixture({ degraded: true });
+  const badPipe = makePipelineFixture({
+    collector: { ...okPipe.collector!, heartbeat_age_seconds: 180 },
+  });
+  const okQual = makeQualityFixture();
+  const warnQual = makeQualityFixture({ degraded: true });
+  const badQual = makeQualityFixture({
+    integrity: {
+      runs: [{
+        time: '2026-12-15T14:30:00Z',
+        finished: '2026-12-15T14:30:20Z',
+        failures: { missing_candles: { count: 12, symbols: ['SOL-USDT-SWAP'] } },
+        errors: {},
+        durations_ms: {},
+        checks: ['missing_candles'],
+        queue: null,
+      }],
+      latest: {
+        time: '2026-12-15T14:30:00Z',
+        finished: '2026-12-15T14:30:20Z',
+        failures: { missing_candles: { count: 12, symbols: ['SOL-USDT-SWAP'] } },
+        errors: {},
+        durations_ms: {},
+        checks: ['missing_candles'],
+        queue: null,
+      },
+    },
+  });
+
+  expect(combineHealthVerdicts(okPipe, okQual, now).level).toBe('ok');
+  expect(combineHealthVerdicts(okPipe, warnQual, now).level).toBe('warn');
+  expect(combineHealthVerdicts(warnPipe, badQual, now).level).toBe('bad');
+  expect(combineHealthVerdicts(badPipe, okQual, now).level).toBe('bad');
+  expect(combineHealthVerdicts(undefined, undefined, now, { pipelineError: true }).level).toBe('unknown');
+  expect(combineHealthVerdicts(okPipe, undefined, now, { qualityError: true }).level).toBe('unknown');
+});
+
+it('renders Desk header system health chip and opens 360px popover with pipeline and quality rows', async () => {
+  const realNow = Date.now;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(nowIso));
+  try {
+    apiMock.onGet('/status/pipeline').reply(200, makePipelineFixture({
+      sources: {
+        ...makePipelineFixture().sources!,
+        book: { VALID: 17325, MISSING: 15 },
+      },
+    }));
+    apiMock.onGet('/quality/overview').reply(200, makeQualityFixture({
+      integrity: {
+        runs: [{
+          time: '2026-12-15T14:30:00Z',
+          finished: '2026-12-15T14:30:20Z',
+          failures: {
+            missing_candles: { count: 12, symbols: ['JCT-USDT-SWAP'] },
+            oldest_invalidation: { count: 1, symbols: ['AKE-USDT-SWAP'] },
+          },
+          errors: {},
+          durations_ms: {},
+          checks: ['missing_candles', 'oldest_invalidation'],
+          queue: null,
+        }],
+        latest: {
+          time: '2026-12-15T14:30:00Z',
+          finished: '2026-12-15T14:30:20Z',
+          failures: {
+            missing_candles: { count: 12, symbols: ['JCT-USDT-SWAP'] },
+            oldest_invalidation: { count: 1, symbols: ['AKE-USDT-SWAP'] },
+          },
+          errors: {},
+          durations_ms: {},
+          checks: ['missing_candles', 'oldest_invalidation'],
+          queue: null,
+        },
+      },
+      queue: {
+        feature: { symbols: 3, minutes: 42, oldest_minute: '2026-12-15T14:00:00Z', oldest_pending_since: '2026-12-15T14:15:12Z' },
+        basis: { rows: 5, oldest: null },
+        cvd: { rows: 1, oldest_day: null },
+      },
+      events: {
+        start: '2026-12-14T14:35:00Z',
+        end: nowIso,
+        groups: [
+          { data_type: 'trade', issue_type: 'staleness', kind: 'silence', severity: 'warning', count: 120, suppressed: 0, symbols: 10, last_time: nowIso, hours: [] },
+          { data_type: 'orderbook', issue_type: 'staleness', kind: null, severity: 'error', count: 3, suppressed: 0, symbols: 1, last_time: nowIso, hours: [] },
+        ],
+      },
+    }));
+
+    renderDesk();
+    const banner = screen.getByRole('region', { name: '交易台概览' });
+    const chip = await within(banner).findByRole('button', { name: '系统 异常' });
+    expect(chip.getAttribute('data-health-level')).toBe('bad');
+    expect(chip.getAttribute('title')).toContain('缺失 K 线');
+
+    fireEvent.click(chip);
+    const popover = await screen.findByLabelText('系统健康');
+    expect(popover.getAttribute('data-desk-health')).toBe('popover');
+
+    const pipeSec = within(popover).getByRole('region', { name: '数据管线' });
+    expect(within(pipeSec).getByText('最新最终分钟')).toBeTruthy();
+    expect(within(pipeSec).getByText(/落后 7\.2 分钟，预期约 7/)).toBeTruthy();
+    expect(within(pipeSec).getByText('齐全')).toBeTruthy();
+    expect(within(pipeSec).getByText('1,445')).toBeTruthy();
+    expect(within(pipeSec).getByText('1.000')).toBeTruthy();
+    expect(within(pipeSec).getByText('队列 120/10,000 · 暂停 0 次')).toBeTruthy();
+    const sourcesGroup = within(pipeSec).getByLabelText('10 个数据源状态');
+    expect(sourcesGroup.querySelectorAll('.dn-health-dot')).toHaveLength(10);
+    expect(within(sourcesGroup).getByLabelText('盘口 注意')).toBeTruthy();
+
+    const qualSec = within(popover).getByRole('region', { name: '数据质量' });
+    expect(within(qualSec).getByText(/2 项异常/)).toBeTruthy();
+    expect(within(qualSec).getByText('缺失 1m K 线、重算积压')).toBeTruthy();
+    expect(within(qualSec).getByText('48 · 最久 20 分')).toBeTruthy();
+    expect(within(qualSec).getByText('错误 3 · 警告 120')).toBeTruthy();
+
+    expect(within(popover).getByText(/每 30 秒刷新 · 快照/)).toBeTruthy();
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+it('opens system health as a bottom sheet on 390px narrow viewports', async () => {
+  narrowViewport = true;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(nowIso));
+  renderDesk();
+  const chip = await within(screen.getByRole('region', { name: '交易台概览' })).findByRole('button', { name: '系统 正常' });
+  fireEvent.click(chip);
+  const sheet = await screen.findByRole('dialog', { name: '系统健康' });
+  expect(sheet.getAttribute('data-desk-health')).toBe('sheet');
+  expect(within(sheet).getByRole('region', { name: '数据管线' })).toBeTruthy();
+  expect(within(sheet).getByRole('region', { name: '数据质量' })).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole('button', { name: '关闭系统健康' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '系统健康' })).toBeNull());
 });

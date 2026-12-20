@@ -50,6 +50,7 @@ beforeEach(() => {
   modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   modesMock.onGet('/status').reply(200,{time:'2026-01-01T00:00:00Z',collection:{},redis:{},database:{},quality_score:100});
   modesMock.onGet('/status/pipeline').reply(200,pipelineFixture);
+  modesMock.onGet('/quality/overview').reply(200,qualityFixture);
   viewportWidth = 1440;
   setToken("test-token");
   authMock = new MockAdapter(authHttp);
@@ -59,6 +60,33 @@ beforeEach(() => {
   authMock.onGet("/users/me").reply(200, {
     username: "operator",
     expires_at: Math.floor(Date.now() / 1000) + 3600,
+  });
+  authMock.onGet("/api/desk").reply(200, {
+    generated_at: "2026-12-15T14:35:12Z",
+    market_minute_at: "2026-12-15T14:34:00Z",
+    slow_cached_at: "2026-12-15T14:34:50Z",
+    header: {
+      contracts: 0, latest_final_minute: "2026-12-15T14:32:00Z",
+      open_up_cycles: 0, squeeze_count: 0, fall_squeeze_count: 0,
+      avoid_count: 0, lit_count: 0, top_watch_24h_count: 0,
+      bot_enabled: false, bot_paused: true,
+    },
+    stars: [], feed: [], heat: [], heat_mode: "top_liq",
+  });
+  authMock.onGet("/api/picks/slots").reply(200, {
+    updated_at: "2026-12-15T14:34:00Z",
+    slots: [], long_count: 0, short_count: 0, total_candidates: 0,
+    jev_pool_cap: 12,
+    sample_n: { long: 0, short: 0 },
+  });
+  authMock.onGet("/api/exchanges/okx/bot/live-auto").reply(200, {
+    armed: false, allow_long: false, allow_short: false,
+    order_source: "jev", auto_leverage: 1, pct: 0.05, max_positions: 5,
+    daily_loss_pct: 0.03, consecutive_errors: 0, disarm_reason: null,
+    armed_at: null, disarmed_at: null, last_run: null,
+    key_configured: false, jev_key_configured: false,
+    open_count: 0, today_realized: 0, unrealized_pnl: 0,
+    positions: [], closed_trades: [],
   });
 });
 afterEach(() => {
@@ -108,28 +136,10 @@ it("restores a session and clears the token after logout", async () => {
 });
 it.each([
   [
-    "/status",
-    "系统状态",
-    "/status",
-    {
-      time: "2026-01-01T00:00:00Z",
-      collection: {},
-      redis: {},
-      database: {},
-      quality_score: 100,
-    },
-  ],
-  [
     "/markets/BTC-USDT-SWAP",
     "BTC-USDT-SWAP",
     "/candles/BTC-USDT-SWAP",
     { items: [], total: 0 },
-  ],
-  [
-    "/quality",
-    "数据质量",
-    "/quality/overview",
-    qualityFixture,
   ],
 ])(
   "renders route %s with API contract fixtures",
@@ -193,8 +203,7 @@ it.each(["/login", "/quality?window=24h"])("completes fresh login from %s and op
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
     expect(await screen.findByText("admin")).toBeTruthy();
     expect(getToken()).toBe("new-token");
-    expect(await screen.findByRole("heading", { name: path === "/login" ? "系统状态" : "数据质量" })).toBeTruthy();
-    expect(authMock.history.get).toHaveLength(1);
+    expect(await screen.findByRole("heading", { name: "交易台" })).toBeTruthy();
     expect(mock.history.get[0]?.headers?.Authorization).toBe("Bearer new-token");
   } finally {
     client.clear();
@@ -293,14 +302,14 @@ it('places mobile navigation and account in a drawer and closes it after navigat
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('operator')).toBeTruthy();
     expect(within(drawer).getByRole('button', {name:'退出登录'})).toBeTruthy();
-    fireEvent.click(within(drawer).getByRole('link', {name:'数据质量'}));
-    expect(await screen.findByRole('heading', {name:'数据质量',level:1})).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole('link', {name:'特征库'}));
+    expect(await screen.findByRole('heading', {name:'特征库',level:1})).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   } finally { client.clear(); mock.restore(); }
 }, 30000);
 
 
-it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model'])(
+it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model', '/status', '/quality'])(
   'redirects removed route %s to /desk with updated primary nav',
   async (oldPath) => {
     const client = renderRoute(oldPath);
@@ -308,8 +317,9 @@ it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model'])(
       expect(await screen.findByRole('heading', { name: '交易台', level: 1 }, { timeout: 15000 })).toBeTruthy();
       const links = within(screen.getByRole('navigation', { name: '主导航' })).getAllByRole('link');
       expect(links.map(link => link.getAttribute('href'))).toEqual([
-        '/desk', '/library', '/picks', '/account',
+        '/desk', '/library', '/picks', '/account', '/settings',
       ]);
+      expect(within(screen.getByRole('navigation', { name: '主导航' })).queryByRole('button', { name: '系统' })).toBeNull();
     } finally { client.clear(); }
   },
   30000,

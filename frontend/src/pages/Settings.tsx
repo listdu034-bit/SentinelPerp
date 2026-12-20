@@ -7,6 +7,7 @@ import { authHttp } from "../auth";
 import { errorMessage } from "../api";
 import ExchangeSettings from "../components/ExchangeSettings";
 import JevSettings from "../components/JevSettings";
+import { CollectionModes } from "../signal/CollectionModes";
 type Provider = "openai" | "claude" | "deepseek";
 const defaults = { openai: "https://api.openai.com/v1", claude: "https://api.anthropic.com", deepseek: "https://api.deepseek.com/v1" };
 const common = { openai: ["gpt-4o-mini", "gpt-4o", "gpt-4-turbo"], claude: ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-opus-20240229"], deepseek: ["deepseek-v4-pro", "deepseek-flash"] };
@@ -150,5 +151,8 @@ export default function Settings() {
     </Row></Skeleton>
     <ExchangeSettings />
     <JevSettings />
+    <div className="sg">
+      <CollectionModes />
+    </div>
   </div>;
 }

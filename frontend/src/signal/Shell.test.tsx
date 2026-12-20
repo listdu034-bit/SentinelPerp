@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
-import Shell from './Shell';
+import Shell, { MissingPage } from './Shell';
 import { LegacyFeatureAnalysisRedirect } from '../App';
 import { layoutForWidth } from './layout';
 vi.mock('../components/ConnectionStatus', () => ({ default: ({showClock}: {showClock:boolean}) => <span>{showClock ? 'clock' : 'short'}</span> }));
@@ -12,33 +12,21 @@ beforeEach(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({matches:width >= 900, addEventListener:vi.fn(),removeEventListener:vi.fn()}));
 });
 afterEach(() => { cleanup(); width = 1440; });
-function RouteContent() { const {pathname}=useLocation();return pathname === '/quality' ? <h1>数据质量</h1> : <p>page</p>; }
-function show(path = '/quality', child = <RouteContent />) {
+function RouteContent() { const {pathname}=useLocation();return pathname === '/desk' ? <h1>交易台</h1> : <p>page</p>; }
+function show(path = '/settings', child = <RouteContent />) {
   return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
 }
-it('orders the primary links and supports keyboard navigation in the system menu', async () => {
-  show();
+it('orders top-level primary links with 设置 promoted out of the retired system menu', () => {
+  show('/settings');
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/library', '/picks', '/account',
+    '/desk', '/library', '/picks', '/account', '/settings',
   ]);
+  expect(within(nav).queryByRole('button', {name:'系统'})).toBeNull();
   expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
   expect(within(nav).getByRole('link', {name:'选币记录'}).getAttribute('href')).toBe('/picks');
-  const trigger = within(nav).getByRole('button', {name:'系统'});
-  expect(trigger.getAttribute('aria-current')).toBe('page');
-  fireEvent.keyDown(trigger, {key:'ArrowDown'});
-  const menu = await screen.findByRole('menu', {name:'系统导航'});
-  const items = within(menu).getAllByRole('menuitem');
-  expect(items.map(item => item.getAttribute('href'))).toEqual(['/status','/quality','/settings']);
-  expect(within(menu).getByRole('menuitem', {name:'设置'})).toBeTruthy();
-  await waitFor(() => expect(document.activeElement).toBe(items[0]));
-  fireEvent.keyDown(items[0], {key:'ArrowDown'});
-  expect(document.activeElement).toBe(items[1]);
-  fireEvent.keyDown(items[1], {key:'End'});
-  expect(document.activeElement).toBe(items[2]);
-  fireEvent.keyDown(items[2], {key:'Escape'});
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-  expect(screen.getByRole('heading', {level:1}).textContent).toBe('数据质量');
+  expect(within(nav).getByRole('link', {name:'设置'}).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('设置');
 });
 it('activates the picks link in primary nav and leaves its title to the page', () => {
   show('/picks', <h1>选币记录</h1>);
@@ -51,9 +39,9 @@ it('leaves the market detail title to the page without listing it in primary nav
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
   expect(screen.queryByRole('link', {name:'合约'})).toBeNull();
 });
-it('uses the narrow sheet below 900 and closes it after Escape or library navigation', async () => {
+it('uses the narrow sheet below 900 without retired status/quality links and closes after navigation', async () => {
   width = 899;
-  show();
+  show('/settings');
   expect(screen.queryByRole('navigation', {name:'主导航'})).toBeNull();
   expect(screen.getByText('short')).toBeTruthy();
   const trigger = screen.getByRole('button', {name:'打开导航'});
@@ -61,7 +49,7 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/library', '/picks', '/account', '/status', '/quality', '/settings',
+    '/desk', '/library', '/picks', '/account', '/settings',
   ]);
   for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
@@ -72,6 +60,10 @@ it('uses the narrow sheet below 900 and closes it after Escape or library naviga
   fireEvent.click(within(reopened).getByRole('link', {name:'特征库'}));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('特征库');
+});
+it('links MissingPage back to /desk', () => {
+  render(<MemoryRouter><MissingPage /></MemoryRouter>);
+  expect(screen.getByRole('link', {name:'返回交易台'}).getAttribute('href')).toBe('/desk');
 });
 it('shows the desktop navigation at exactly 900px and contains no Ant Design shell imports', () => {
   width = 900;

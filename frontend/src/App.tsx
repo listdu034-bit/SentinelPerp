@@ -11,11 +11,9 @@ const Picks = lazy(() => import("./pages/Picks"));
 import { resolveMarket } from "./signal/marketData";
 const Settings = lazy(() => import("./pages/Settings"));
 const Account = lazy(() => import("./pages/Account"));
-const Status = lazy(() => import("./pages/Status"));
 const Market = lazy(() => import("./pages/Market"));
 const DirectionalCycles = lazy(() => import("./pages/DirectionalCycles"));
 const DirectionalCycleDetail = lazy(() => import("./pages/DirectionalCycleDetail"));
-const Quality = lazy(() => import("./pages/Quality"));
 
 export default function App() {
   return <AuthProvider><AuthenticatedApp /></AuthProvider>;
@@ -42,7 +40,7 @@ function AuthenticatedApp() {
               <Route path="/picks" element={<Picks />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/account" element={<Account />} />
-              <Route path="/status" element={<Status />} />
+              <Route path="/status" element={<Navigate to="/desk" replace />} />
               <Route path="/screener" element={<Navigate to="/desk" replace />} />
               <Route path="/rankings" element={<Navigate to="/desk" replace />} />
               <Route path="/movers" element={<Navigate to="/library?tab=open" replace />} />
@@ -61,7 +59,7 @@ function AuthenticatedApp() {
               <Route path="/library/:id" element={<LegacyCaseRedirect />} />
               <Route path="/opportunities" element={<Navigate to="/desk" replace />} />
               <Route path="/opportunity-model" element={<Navigate to="/desk" replace />} />
-              <Route path="/quality" element={<Quality />} />
+              <Route path="/quality" element={<Navigate to="/desk" replace />} />
               <Route
                 path="*"
                 element={

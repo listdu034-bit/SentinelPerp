@@ -12,6 +12,7 @@ import type { OpenCycle } from '../signal/directionalCycles';
 import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
 import DeskOrderPulses from './DeskOrderPulses';
+import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
   feedTime, formatAge, heatCellColor, lagClock, lagSource, lagTone,
@@ -62,7 +63,7 @@ function DeskHeader({
   const lagAt = lagSource(header);
   const lagClass = lagTone(lagAt, nowMs);
   const marketAge = formatAge(data?.market_minute_at ?? data?.generated_at ?? lagAt, nowMs);
-  return <header className="dn-header">
+  return <div className="dn-header" role="region" aria-label="交易台概览">
     <div className="dn-brand">
       <div className="dn-logo" aria-hidden="true">SP</div>
       <div>
@@ -99,6 +100,7 @@ function DeskHeader({
         <div className="dn-counter-label">采集延迟</div>
         <div className={`dn-counter-value${lagClass ? ` ${lagClass}` : ''}`}>{lagClock(lagAt, nowMs)}</div>
       </div>
+      <DeskSystemHealth nowMs={nowMs} />
       <div className="dn-clock-box">
         <div className="dn-utc">{utcClock(nowMs)}</div>
         <div className="dn-clock-sub">
@@ -109,7 +111,7 @@ function DeskHeader({
         </div>
       </div>
     </div>
-  </header>;
+  </div>;
 }
 
 function LiveTicker({ feed, reducedMotion }: { feed: FeedItem[]; reducedMotion: boolean }) {
