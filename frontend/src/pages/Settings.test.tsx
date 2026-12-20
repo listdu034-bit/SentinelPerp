@@ -146,7 +146,7 @@ it('shows live key rejections, saves/deletes a masked live key, and renders no d
     expect(okx.queryByRole('region', { name: '模拟盘' })).toBeNull();
     expect(screen.queryByText(/模拟盘/)).toBeNull();
     const live = within(okx.getByRole('region', { name: '实盘' }));
-    expect(live.getByText('实盘手动交易需要在账户页开启并逐笔确认')).toBeTruthy();
+    expect(live.getByText('实盘自动交易需要在账户页确认开启')).toBeTruthy();
     expect(live.getByText(/查看账户只需勾选"读取"/)).toBeTruthy();
     expect(live.queryByRole('switch')).toBeNull();
     for (const label of ['API Key', 'Secret Key', 'Passphrase']) {
@@ -176,7 +176,7 @@ it('shows live key rejections, saves/deletes a masked live key, and renders no d
     expect(live.getByText('读取')).toBeTruthy();
     expect(live.getByText('交易')).toBeTruthy();
     expect(live.getByText('已绑定')).toBeTruthy();
-    expect(live.getByText('交易权限仅用于你确认的手动操作')).toBeTruthy();
+    expect(live.getByText('交易权限仅用于已开启的实盘自动下单')).toBeTruthy();
     expect(live.queryByRole('switch')).toBeNull();
     expect(live.queryByLabelText('Secret Key')).toBeNull();
     mock.onDelete(endpoint).reply(204);
