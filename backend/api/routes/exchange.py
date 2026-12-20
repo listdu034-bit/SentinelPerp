@@ -8,10 +8,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import Annotated, Literal
-from uuid import UUID
 
-from asyncpg import LockNotAvailableError, PostgresError
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from asyncpg import PostgresError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import (
     BaseModel,
@@ -65,15 +64,6 @@ from backend.trading.executor import (
     day_start,
     validate_live_key_config,
 )
-from backend.trading.manual import ManualTrading
-from backend.trading.manual_models import (
-    Action,
-    Env,
-    ManualModel,
-    ManualSettings,
-    Symbol,
-)
-from backend.trading.manual_orders import ManualRejected
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
@@ -433,9 +423,10 @@ ORDER BY closed_at DESC, id DESC
 LIMIT 10
 """
 # OKX positions-history realizedPnl (stored in pnl_usdt by
-# executor._close_from_history) is already NET of fee_usdt and funding_usdt
-# (see backend/trading/manual_orders.py). fees_funding is summed separately
-# for display and must not be subtracted again from total_realized.
+# executor._close_from_history) already includes fees, funding, and liquidation
+# penalties, so pnl_usdt is already NET of fee_usdt and funding_usdt.
+# fees_funding is summed separately for display and must not be subtracted
+# again from total_realized.
 LIVE_AUTO_PERF_SQL = """
 SELECT
     coalesce(sum(pnl_usdt) FILTER (WHERE status = 'closed'), 0) AS total_realized,
@@ -1065,89 +1056,3 @@ async def stop_live_auto(adapter: LiveAutoConnection, db: DB, response: Response
             JEV_MAX_POSITIONS,
         )
     return {"armed": False, "disarm_reason": "user_stop"}
-
-
-async def _manual_service(
-    exchange: str,
-    db: DB,
-    request: Request,
-    response: Response,
-    env: Env = "live",
-):
-    _connection(exchange, env)
-    if exchange != "okx":
-        raise HTTPException(400, "暂未支持此交易所的手动交易")
-    response.headers["Cache-Control"] = "no-store"
-
-    async def invalidate_account():
-        cache = _cache(request)
-        slot = (exchange, env)
-        async with cache.locks[slot]:
-            cache.entries.pop(slot, None)
-
-    return ManualTrading(db, request.app.state.settings, env, invalidate_account)
-
-
-ManualService = Annotated[ManualTrading, Depends(_manual_service)]
-
-
-async def _manual_call(operation):
-    try:
-        return await operation
-    except (TimeoutError, LockNotAvailableError):
-        raise HTTPException(409, "上一笔操作还在处理，请稍后查看记录") from None
-    except ManualRejected as exc:
-        raise HTTPException(400, str(exc)) from None
-    except ExchangeError as exc:
-        raise HTTPException(400 if exc.auth_error else 502, str(exc)) from None
-    except ExchangeUnavailable as exc:
-        raise HTTPException(502, str(exc)) from None
-
-
-class ManualConfirmation(ManualModel):
-    id: UUID
-
-
-@router.get("/{exchange}/manual/settings")
-async def manual_settings(service: ManualService):
-    return await service.read_settings()
-
-
-@router.put("/{exchange}/manual/settings")
-async def update_manual_settings(service: ManualService, settings: ManualSettings):
-    return await _manual_call(service.save_settings(settings))
-
-
-@router.post("/{exchange}/manual/stop")
-async def manual_stop(service: ManualService):
-    return await _manual_call(service.stop())
-
-
-@router.get("/{exchange}/manual/contract")
-async def manual_contract(service: ManualService, symbol: Annotated[Symbol, Query()]):
-    return await _manual_call(service.contract(symbol))
-
-
-@router.post("/{exchange}/manual/preview")
-async def manual_preview(service: ManualService, action: Action):
-    return await _manual_call(service.preview(action))
-
-
-@router.post("/{exchange}/manual/confirm")
-async def manual_confirm(service: ManualService, confirmation: ManualConfirmation):
-    result = await _manual_call(service.confirm(confirmation.id))
-    if result is None:
-        raise HTTPException(404, "找不到此交易环境的订单预览")
-    return result
-
-
-@router.get("/{exchange}/manual/actions")
-async def manual_actions(
-    service: ManualService, limit: Annotated[int, Query(ge=1, le=100)] = 30
-):
-    return await service.actions(limit)
-
-
-@router.get("/{exchange}/manual/tpsl")
-async def manual_tpsl(service: ManualService):
-    return await _manual_call(service.tpsl())

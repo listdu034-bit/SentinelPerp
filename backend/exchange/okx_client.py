@@ -26,15 +26,6 @@ WRITE_ENDPOINTS = frozenset(
     }
 )
 
-LIVE_WRITE_ENDPOINTS = WRITE_ENDPOINTS | frozenset(
-    {
-        "/api/v5/trade/amend-order",
-        "/api/v5/trade/cancel-order",
-        "/api/v5/trade/amend-algos",
-        "/api/v5/trade/cancel-algos",
-    }
-)
-
 
 class _SignedRequestFilter(logging.Filter):
     def filter(self, record):
@@ -92,7 +83,7 @@ class OkxClient:
         self._env = env
         self._transport = transport
         self._write_endpoints = (
-            LIVE_WRITE_ENDPOINTS if allow_live_writes is True else frozenset()
+            WRITE_ENDPOINTS if allow_live_writes is True else frozenset()
         )
 
     def _headers(
@@ -256,46 +247,6 @@ class OkxClient:
         if inst_id is not None:
             params["instId"] = inst_id
         return await self._get("/api/v5/account/positions-history?" + urlencode(params))
-
-    async def paged_swap_rows(self, path, cursor, *, since=None, **filters):
-        params = {"instType": "SWAP", "limit": "100", **filters}
-        rows = []
-        for _ in range(20):
-            page = await self._get(path + "?" + urlencode(params))
-            if since is not None:
-                if any(not str(row.get("uTime", "")).isdigit() for row in page):
-                    raise OkxUnavailable("OKX 未返回有效成交时间")
-                rows.extend(row for row in page if int(row["uTime"]) >= since)
-                if page and int(page[-1]["uTime"]) < since:
-                    return rows
-            else:
-                rows.extend(page)
-            if len(page) < 100:
-                return rows
-            after = page[-1].get(cursor)
-            if not isinstance(after, str) or not after or after == params.get("after"):
-                break
-            params["after"] = after
-        raise OkxUnavailable("无法完整读取 OKX 列表")
-
-    async def manual_pending_orders(self):
-        return await self.paged_swap_rows("/api/v5/trade/orders-pending", "ordId")
-
-    async def pending_algos(self, order_type):
-        return await self.paged_swap_rows(
-            "/api/v5/trade/orders-algo-pending", "algoId", ordType=order_type
-        )
-
-    async def daily_positions_history(self, since):
-        return await self.paged_swap_rows(
-            "/api/v5/account/positions-history", "uTime", since=since
-        )
-
-    async def algo_order(self, algo_id):
-        rows = await self._get(
-            "/api/v5/trade/order-algo?" + urlencode({"algoId": algo_id})
-        )
-        return rows[0] if rows else None
 
     async def algo_history(self, inst_id, *, ord_type="oco"):
         params = {
