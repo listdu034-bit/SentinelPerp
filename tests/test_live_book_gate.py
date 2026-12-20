@@ -343,12 +343,16 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
         )
         assert ok_fail_open is True
         assert len(fail_open_client.place_calls) == 1
-        assert any(
-            u["id"] == idx and u.get("error") == "book_unavailable" for u in updates
-        )
+        fail_open_notes = [
+            u
+            for u in updates
+            if u["id"] == idx and u.get("error") == "book_unavailable"
+        ]
+        assert len(fail_open_notes) == 1
+        assert fail_open_notes[0]["status"] == "open"
     assert errors_recorded == 0
 
-    # 3) Fail-open on empty book -> records book_unavailable, places order
+    # 3) Fail-open on empty book -> records book_unavailable once with status=open
     empty_client = BookClient(lambda sym, sz: {"bids": [], "asks": []})
     ok_empty = await trader._submit(
         FakeDB(),
@@ -362,7 +366,11 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
     )
     assert ok_empty is True
     assert len(empty_client.place_calls) == 1
-    assert any(u["id"] == 105 and u.get("error") == "book_unavailable" for u in updates)
+    empty_notes = [
+        u for u in updates if u["id"] == 105 and u.get("error") == "book_unavailable"
+    ]
+    assert len(empty_notes) == 1
+    assert empty_notes[0]["status"] == "open"
     assert errors_recorded == 0
 
     # 3b) Books sz is in CONTRACTS (ctVal=10 -> 10 contracts, NOT 100 notional/px)
@@ -418,10 +426,10 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
         FakeDB(),
         retry_client,
         _live_settings(long_leverage=5),
-        104,
+        107,
         "AAA-USDT-SWAP",
         "long",
-        "spjretrybk0000000000000000000004",
+        "spjretrybk0000000000000000000007",
         T0,
     )
     assert ok_retry is True
@@ -429,10 +437,16 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
     assert len(retry_client.place_calls) == 2
     assert retry_client.place_calls[0][3] == Decimal("100")
     assert retry_client.place_calls[1][3] == Decimal("95")
-    open_104 = [u for u in updates if u["id"] == 104 and u.get("status") == "open"]
-    assert len(open_104) == 1
-    assert open_104[0]["entry_spread_bps"] == Decimal("10.00")
-    assert open_104[0]["entry_impact_bps"] == Decimal("12.89")
+    open_107 = [
+        u
+        for u in updates
+        if u["id"] == 107
+        and u.get("status") == "open"
+        and "entry_impact_bps" in u
+    ]
+    assert len(open_107) == 1
+    assert open_107[0]["entry_spread_bps"] == Decimal("10.00")
+    assert open_107[0]["entry_impact_bps"] == Decimal("12.89")
 
 
 async def test_runtime_excludes_thin_book_30m_from_jev_and_never_triggers_cooldown(

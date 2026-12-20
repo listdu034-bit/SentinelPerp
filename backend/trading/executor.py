@@ -871,8 +871,6 @@ class AutoTrader:
                     entry_spread_bps=entry_spread_bps,
                     entry_impact_bps=entry_impact_bps,
                 )
-            elif book_note is not None:
-                await _update(db, trade_id, error=book_note)
             await client.set_leverage(symbol, pos_side, lever=effective_lever)
             order_side = "buy" if side == "long" else "sell"
             final_cl_ord_id = cl_ord_id

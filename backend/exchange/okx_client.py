@@ -145,44 +145,61 @@ class OkxClient:
         pattern = "|".join(map(re.escape, sorted(secrets, key=len, reverse=True)))
         return re.sub(pattern, "••••", value)
 
-    async def _get(
-        self, path: str, *, timeout: float = 10, auth: bool = True
-    ) -> list[dict]:
-        return await self._request("GET", path, timeout=timeout, auth=auth)
+    async def _get(self, path: str) -> list[dict]:
+        return await self._request("GET", path)
 
     async def _post(self, path: str, body: dict | list[dict]) -> list[dict]:
         return await self._request(
             "POST", path, json.dumps(body, separators=(",", ":"))
         )
 
-    async def _request(
-        self,
-        method: str,
-        path: str,
-        body="",
-        *,
-        timeout: float = 10,
-        auth: bool = True,
-    ) -> list[dict]:
+    async def _get_public(self, path: str, *, timeout: float = 2.0) -> list[dict]:
+        """Execute an unauthenticated public GET with an explicit timeout."""
+        try:
+            async with httpx.AsyncClient(
+                base_url=self._base_url, timeout=timeout, transport=self._transport
+            ) as client:
+                response = await client.request("GET", path)
+            payload = response.json()
+        except (httpx.HTTPError, ValueError):
+            pass
+        else:
+            if isinstance(payload, dict):
+                code = payload.get("code")
+                if isinstance(code, str):
+                    data = payload.get("data")
+                    if code != "0":
+                        msg = payload.get("msg")
+                        safe_msg = (
+                            self._redact(msg, "") if isinstance(msg, str) else ""
+                        )
+                        safe_code = (
+                            code if code in _AUTH_CODES else self._redact(code, "")
+                        )
+                        raise OkxError(safe_code, safe_msg or "OKX 请求失败")
+                    if (
+                        response.is_success
+                        and isinstance(data, list)
+                        and all(isinstance(row, dict) for row in data)
+                    ):
+                        return data
+        raise OkxUnavailable("无法读取 OKX 响应")
+
+    async def _request(self, method: str, path: str, body="") -> list[dict]:
         if method != "GET" and (method != "POST" or path not in self._write_endpoints):
             raise ValueError(
                 "OKX write is restricted to approved endpoints for this client"
             )
-        if auth:
-            timestamp = (
-                datetime.now(UTC)
-                .isoformat(timespec="milliseconds")
-                .replace("+00:00", "Z")
-            )
-            headers = self._headers(path, timestamp, method, body)
-        else:
-            headers = {}
+        timestamp = (
+            datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        )
+        headers = self._headers(path, timestamp, method, body)
         if method == "POST":
             headers["Content-Type"] = "application/json"
-        token = _signed_request.set(auth)
+        token = _signed_request.set(True)
         try:
             async with httpx.AsyncClient(
-                base_url=self._base_url, timeout=timeout, transport=self._transport
+                base_url=self._base_url, timeout=10, transport=self._transport
             ) as client:
                 response = await client.request(
                     method, path, headers=headers, content=body or None
@@ -194,7 +211,7 @@ class OkxClient:
             if isinstance(payload, dict):
                 code = payload.get("code")
                 if isinstance(code, str):
-                    signature = headers.get("OK-ACCESS-SIGN", "")
+                    signature = headers["OK-ACCESS-SIGN"]
                     data = payload.get("data")
                     if method == "POST":
                         self._check_post_availability(
@@ -282,10 +299,9 @@ class OkxClient:
 
     async def books(self, inst_id: str, sz: int = 50) -> dict:
         """Fetch public L2 order book (read-only, no auth, 2s timeout)."""
-        rows = await self._get(
+        rows = await self._get_public(
             "/api/v5/market/books?" + urlencode({"instId": inst_id, "sz": str(sz)}),
             timeout=2.0,
-            auth=False,
         )
         if not rows:
             raise OkxUnavailable("OKX 未返回盘口深度")
