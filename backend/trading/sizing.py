@@ -8,6 +8,13 @@ X2_LONG_SL_MULT = Decimal("0.90")
 E1A_SHORT_SL_MULT = Decimal("1.20")
 
 
+def floor_size_to_lot(size, lot, minimum):
+    if size <= 0 or lot <= 0 or minimum <= 0:
+        return None
+    contracts = (size / lot).to_integral_value(rounding=ROUND_FLOOR) * lot
+    return contracts if contracts >= minimum else None
+
+
 def contract_size_notional(notional, price, ct_val, lot, minimum):
     if notional <= 0 or price <= 0 or ct_val <= 0 or lot <= 0 or minimum <= 0:
         return None

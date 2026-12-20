@@ -20,6 +20,7 @@ from backend.opportunities.exit_signals import (
 from backend.trading.sizing import (
     contract_size_notional,
     e1a_short_stop_price,
+    floor_size_to_lot,
     x2_long_stop_price,
 )
 
@@ -34,6 +35,9 @@ LIVE_SIZING_MODE = "equal_split"
 AUTO_PCT_MIN = Decimal("0.01")
 AUTO_PCT_MAX = Decimal("0.25")
 LIVE_MARGIN_FEE_BUFFER_RATE = Decimal("0.002")
+LIVE_AVAILABLE_HEADROOM = Decimal("0.97")
+LIVE_RETRY_SIZE_FACTOR = Decimal("0.95")
+INSUFFICIENT_BALANCE_CODES = frozenset({"51008", "51004", "51131"})
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
 CATALOG_TTL_SECONDS = 3600.0
 _REQUIRED_UID = re.compile(r"[0-9]{1,32}\Z")
@@ -81,12 +85,26 @@ TODAY_AUTO_PNL_ENV = """
 """
 
 
-def jev_client_order_id(decision_id, symbol, side, *, env="live", source="jev"):
+def jev_client_order_id(
+    decision_id, symbol, side, *, env="live", source="jev", suffix=""
+):
     if env != "live":
         raise ValueError("Only env='live' is supported")
-    key = f"{source}|{decision_id}|{symbol}|{side}|live"
+    key = f"{source}|{decision_id}|{symbol}|{side}|live{suffix}"
     prefix = "spr" if source == "rule_top2" else "spj"
     return prefix + hashlib.sha256(key.encode()).hexdigest()[:29]
+
+
+def _retry_client_order_id(cl_ord_id: str) -> str:
+    prefix = cl_ord_id[:3] if cl_ord_id[:3] in {"spj", "spr"} else "spj"
+    return prefix + hashlib.sha256(f"{cl_ord_id}|retry1".encode()).hexdigest()[:29]
+
+
+def _is_insufficient_balance_error(exc: OkxError) -> bool:
+    if str(getattr(exc, "code", "") or "") in INSUFFICIENT_BALANCE_CODES:
+        return True
+    msg = (getattr(exc, "msg", "") or str(exc) or "").lower()
+    return "balance is insufficient" in msg
 
 
 def _parse_jev_picks(raw):
@@ -571,6 +589,7 @@ class AutoTrader:
         *,
         ref_high: Decimal | None = None,
         error_state: dict | None = None,
+        retry_cl_ord_id: str | None = None,
     ):
         try:
             catalog = await self._ensure_catalog(client)
@@ -616,7 +635,7 @@ class AutoTrader:
             fee_denom = (
                 Decimal("1") + Decimal(effective_lever) * LIVE_MARGIN_FEE_BUFFER_RATE
             )
-            max_affordable = (available / fee_denom).quantize(
+            max_affordable = (available * LIVE_AVAILABLE_HEADROOM / fee_denom).quantize(
                 Decimal("0.00000001"), rounding=ROUND_DOWN
             )
             margin = min(total_eq / Decimal(max_pos), max_affordable)
@@ -675,15 +694,82 @@ class AutoTrader:
                 )
                 return False
             await client.set_leverage(symbol, pos_side, lever=effective_lever)
-            await client.place_order(
-                symbol,
-                "buy" if side == "long" else "sell",
-                pos_side,
-                size,
-                cl_ord_id,
-                tp,
-                sl,
-            )
+            order_side = "buy" if side == "long" else "sell"
+            final_cl_ord_id = cl_ord_id
+            final_size = size
+            retry_note: str | None = None
+            try:
+                await client.place_order(
+                    symbol,
+                    order_side,
+                    pos_side,
+                    size,
+                    cl_ord_id,
+                    tp,
+                    sl,
+                )
+            except OkxError as first_exc:
+                if not _is_insufficient_balance_error(first_exc):
+                    raise
+                existing_order = await client.order(symbol, cl_ord_id)
+                if existing_order is not None:
+                    log.warning(
+                        "live_trade_bot skipping retry; first clOrdId exists "
+                        "id=%s symbol=%s cl_ord_id=%s state=%s",
+                        trade_id,
+                        symbol,
+                        cl_ord_id,
+                        existing_order.get("state"),
+                    )
+                    canceled = existing_order.get("state") in {
+                        "canceled",
+                        "mmp_canceled",
+                    }
+                    if canceled and not _decimal(existing_order.get("avgPx")):
+                        raise
+                else:
+                    cur_positions = _open_positions(await client.positions())
+                    self._remember_open_positions(cur_positions)
+                    if any(pos["inst_id"] == symbol for pos in cur_positions):
+                        await _update(
+                            db,
+                            trade_id,
+                            status="skipped",
+                            skip_reason="already_open",
+                        )
+                        return False
+                    retry_size = floor_size_to_lot(
+                        size * LIVE_RETRY_SIZE_FACTOR, lot, minimum
+                    )
+                    if retry_size is None:
+                        await _update(
+                            db,
+                            trade_id,
+                            status="skipped",
+                            skip_reason="insufficient_margin",
+                            error=f"retry1_min_size: {first_exc}",
+                        )
+                        return False
+                    alt_cl_ord_id = retry_cl_ord_id or _retry_client_order_id(cl_ord_id)
+                    retry_note = f"retry1_insufficient_balance: {size}->{retry_size}"
+                    await _update(
+                        db,
+                        trade_id,
+                        cl_ord_id=alt_cl_ord_id,
+                        size=retry_size,
+                        error=retry_note,
+                    )
+                    await client.place_order(
+                        symbol,
+                        order_side,
+                        pos_side,
+                        retry_size,
+                        alt_cl_ord_id,
+                        tp,
+                        sl,
+                    )
+                    final_cl_ord_id = alt_cl_ord_id
+                    final_size = retry_size
         except OkxError as exc:
             await _update(db, trade_id, status="failed", error=str(exc))
             disarmed = await self._record_live_error(db)
@@ -694,14 +780,17 @@ class AutoTrader:
             log.warning("live_trade_bot awaiting order reconciliation id=%s", trade_id)
             raise
         await self._reset_live_errors(db)
-        await _update(db, trade_id, status="open")
+        open_fields: dict = {"status": "open", "size": final_size}
+        if retry_note is not None:
+            open_fields["error"] = retry_note
+        await _update(db, trade_id, **open_fields)
         await self._read_order(
             db,
             client,
             {
                 "id": trade_id,
                 "symbol": symbol,
-                "cl_ord_id": cl_ord_id,
+                "cl_ord_id": final_cl_ord_id,
                 "status": "open",
             },
             now,
@@ -923,6 +1012,14 @@ class AutoTrader:
             )
             if trade_id is not None and not reason:
                 error_state = {"disarmed": False}
+                retry_id = jev_client_order_id(
+                    dec_id,
+                    symbol,
+                    side,
+                    env="live",
+                    source=order_source,
+                    suffix="|retry1",
+                )
                 opened = await self._submit(
                     db,
                     client,
@@ -934,6 +1031,7 @@ class AutoTrader:
                     now,
                     ref_high=ref_high,
                     error_state=error_state,
+                    retry_cl_ord_id=retry_id,
                 )
                 if opened:
                     count += 1
