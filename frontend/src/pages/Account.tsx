@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import * as Dialog from '@radix-ui/react-dialog';
+import { useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
@@ -12,29 +11,15 @@ import {
   exchangeAccountQuery, exchangePath, useExchangeContracts, useExchanges,
   type ExchangeAccount, type ExchangePosition,
 } from '../signal/exchanges';
-import {
-  MANUAL_ENV, manualActionLabels, manualKey, manualPath, useManualQuery,
-  type ManualAuditItem, type ManualPreview, type ManualResult, type ManualSide,
-} from '../signal/manualTrading';
 import '../signal/signal.css';
 import '../signal/account.css';
-import '../signal/manualTrading.css';
 
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 });
 const money = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 
-const statusLabels = {
-  preview: '待确认', ok: '已提交', rejected: '已拒绝', expired: '已过期',
-  unknown: '结果未确认，请在 OKX 核对', sending: '结果未确认，请在 OKX 核对',
-};
-
 function numberText(value: number | null, format = amount) {
   return value == null ? '—' : format.format(value);
-}
-
-function showNum(value: string | number | undefined) {
-  return value == null ? '—' : amount.format(Number(value));
 }
 
 function signed(value: number | null, percent = false) {
@@ -52,10 +37,6 @@ function direction(value: string | null) {
   return value ?? '—';
 }
 
-function sideLabel(side: ManualSide | null | undefined) {
-  return side === 'long' ? '做多' : side === 'short' ? '做空' : '—';
-}
-
 const positionColumns: Column<ExchangePosition>[] = [
   { label: '合约', render: row => row.inst_id },
   { label: '方向', render: row => direction(row.side) },
@@ -67,140 +48,6 @@ const positionColumns: Column<ExchangePosition>[] = [
   { label: '杠杆', render: row => row.lever == null ? '—' : `${row.lever}×` },
   { label: '强平价', render: row => numberText(row.liq_px) },
 ];
-
-const auditColumns: Column<ManualAuditItem>[] = [
-  { label: '合约', render: item => item.symbol },
-  { label: '时间', render: item => <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('zh-CN', { hour12: false })}</time> },
-  { label: '操作', render: item => manualActionLabels[item.action] },
-  { label: '状态', render: item => <>
-    {statusLabels[item.status]}
-    {item.error && item.error !== statusLabels[item.status] && <small className="account-trade-history">{item.error}</small>}
-  </> },
-];
-
-interface CloseTarget {
-  symbol: string;
-  side: ManualSide;
-}
-
-function ClosePositionDialog({
-  target, close, refresh,
-}: {
-  target: CloseTarget;
-  close: () => void;
-  refresh: (previewOnly?: boolean) => void;
-}) {
-  const [preview, setPreview] = useState<ManualPreview>();
-  const [result, setResult] = useState<ManualResult>();
-  const [seconds, setSeconds] = useState(60);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
-
-  useEffect(() => {
-    if (!preview) return;
-    const updateTime = () => setSeconds(Math.max(0, Math.ceil((Date.parse(preview.expires_at) - Date.now()) / 1000)));
-    updateTime();
-    const timer = window.setInterval(updateTime, 250);
-    return () => window.clearInterval(timer);
-  }, [preview]);
-
-  async function requestPreview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setError('');
-    setBusy(true);
-    try {
-      const { data } = await authHttp.post<ManualPreview>(
-        `${manualPath}/preview`,
-        { action: 'close', symbol: target.symbol, side: target.side },
-        { params: { env: MANUAL_ENV } },
-      );
-      setSeconds(Math.max(0, Math.ceil((Date.parse(data.expires_at) - Date.now()) / 1000)));
-      setPreview(data);
-      refresh(true);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-      inFlight.current = false;
-    }
-  }
-
-  async function confirm() {
-    if (!preview || result || seconds <= 0 || inFlight.current) return;
-    inFlight.current = true;
-    setError('');
-    setBusy(true);
-    try {
-      const { data } = await authHttp.post<ManualResult>(
-        `${manualPath}/confirm`,
-        { id: preview.id },
-        { params: { env: MANUAL_ENV } },
-      );
-      setResult(data);
-      refresh();
-    } catch (cause) {
-      const status = isAxiosError(cause) ? cause.response?.status : undefined;
-      if (status == null || status === 409 || status >= 500) {
-        setResult({ status: 'unknown', ord_id: null, error: null });
-      } else {
-        setResult({ status: 'rejected', ord_id: null, error: errorMessage(cause) });
-      }
-      refresh();
-    } finally {
-      setBusy(false);
-      inFlight.current = false;
-    }
-  }
-
-  return <Dialog.Root open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <Dialog.Portal>
-      <Dialog.Overlay className="manual-overlay" />
-      <Dialog.Content className="sg manual-dialog">
-        <Dialog.Title>平仓</Dialog.Title>
-        <Dialog.Description className="manual-danger">
-          实盘 · 真实资金
-        </Dialog.Description>
-        {error && <p className="sg-inline-error" role="alert">{error}</p>}
-        {result ? <>
-          <p role="status">{statusLabels[result.status]}</p>
-          {result.error && result.error !== statusLabels[result.status] && <p className="sg-inline-error">{result.error}</p>}
-          <button className="sg-button" type="button" onClick={close}>关闭</button>
-        </> : preview ? <>
-          <dl className="manual-numbers">
-            <div><dt>合约</dt><dd>{preview.summary.symbol}</dd></div>
-            <div><dt>方向</dt><dd>{sideLabel(preview.summary.side)}</dd></div>
-            {([
-              ['数量（张）', preview.summary.size],
-              ['参考价格', preview.summary.price],
-              ['名义金额 USDT', preview.summary.notional_usdt],
-              ['预计手续费 USDT', preview.summary.est_fee_usdt],
-            ] as const).filter(([, value]) => value != null).map(([label, value]) => (
-              <div key={label}><dt>{label}</dt><dd>{showNum(value)}</dd></div>
-            ))}
-          </dl>
-          {preview.summary.warnings.map(warning => <p className="sg-muted" key={warning}>{warning}</p>)}
-          <p className="sg-muted">{seconds ? `确认倒计时 ${seconds} 秒` : '预览已过期，请重新预览'}</p>
-          <div className="manual-buttons">
-            <button type="button" className="sg-button" disabled={busy} onClick={() => { setPreview(undefined); setError(''); }}>返回修改</button>
-            <button type="button" className="sg-button manual-confirm-live"
-              disabled={busy || seconds <= 0} onClick={() => void confirm()}>
-              确认实盘平仓
-            </button>
-          </div>
-        </> : <form className="manual-fields" onSubmit={requestPreview}>
-          <p>{target.symbol} {sideLabel(target.side)}</p>
-          <div className="manual-buttons">
-            <button type="button" className="sg-button" disabled={busy} onClick={close}>取消</button>
-            <button type="submit" className="sg-button" disabled={busy}>预览平仓</button>
-          </div>
-        </form>}
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>;
-}
 
 const LIVE_ENV = 'live' as const;
 
@@ -221,8 +68,6 @@ export default function Account() {
   const { containerRef, width } = useContainerWidth();
   const cards = width != null && width < 760;
   const [params, setParams] = useSearchParams();
-  const queryClient = useQueryClient();
-  const [closeTarget, setCloseTarget] = useState<CloseTarget>();
   const exchanges = useExchanges();
   const connected = (exchanges.data ?? []).flatMap(exchange => (
     exchange.supported && exchange.envs.includes(LIVE_ENV) && exchange.status[LIVE_ENV]?.configured
@@ -256,28 +101,6 @@ export default function Account() {
   const missingAccount = isAxiosError(error) && error.response?.status === 404;
   const notConfigured = (exchanges.data && !selected) || missingAccount;
   const account = selected && !missingAccount ? data : undefined;
-  const okxActive = selectedId === 'okx' && !missingAccount;
-  const audit = useManualQuery<ManualAuditItem[]>('actions', okxActive);
-
-  function refreshAfterClose(previewOnly = false) {
-    const queryKey = previewOnly ? [...manualKey(), 'actions'] : manualKey();
-    void queryClient.invalidateQueries({ queryKey });
-    if (!previewOnly) {
-      void queryClient.invalidateQueries({ queryKey: exchangeAccountQuery('okx', LIVE_ENV), exact: true });
-    }
-  }
-
-  const canClose = okxActive && !!account && !error;
-  const positionsCols: Column<ExchangePosition>[] = canClose ? [...positionColumns, {
-    label: '操作',
-    render: row => {
-      const { inst_id: symbol, side } = row;
-      if (!symbol?.endsWith('-USDT-SWAP') || (side !== 'long' && side !== 'short') || !row.size) return '—';
-      if (row.margin_mode === 'cross') return <span className="sg-muted">全仓，请在 OKX 操作</span>;
-      if (row.margin_mode !== 'isolated') return '—';
-      return <button type="button" className="sg-button" onClick={() => setCloseTarget({ symbol, side })}>平仓</button>;
-    },
-  }] : positionColumns;
 
   return <div className="sg sg-page account-page" ref={containerRef}>
     <header className="sg-title-row">
@@ -315,23 +138,10 @@ export default function Account() {
         <div><dt>未实现盈亏 <span>USD</span></dt><dd>{signed(account.balance.upl)}</dd></div>
       </dl>
       <ContractCoverage exchange={selectedId} />
-      <AccountRows title="持仓" empty="暂无持仓" rows={account.positions} columns={positionsCols} cards={cards} />
+      <AccountRows title="持仓" empty="暂无持仓" rows={account.positions} columns={positionColumns} cards={cards} />
     </>}
-    {okxActive && (
-      <AccountRows title="操作记录" empty="暂无操作记录" rows={audit.data ?? []} cards={cards} columns={auditColumns}>
-        {audit.error && <p role="alert" className="sg-inline-error">{errorMessage(audit.error)}</p>}
-        {audit.isPending && <p role="status" className="account-table-empty">正在读取操作记录…</p>}
-      </AccountRows>
-    )}
     {selectedId === 'okx' && (
       <LiveAutoCard totalEq={account?.balance.total_eq} availUsdt={account?.balance.avail_usdt} />
-    )}
-    {closeTarget && canClose && (
-      <ClosePositionDialog
-        target={closeTarget}
-        close={() => setCloseTarget(undefined)}
-        refresh={refreshAfterClose}
-      />
     )}
   </div>;
 }

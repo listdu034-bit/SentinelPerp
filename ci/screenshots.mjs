@@ -387,30 +387,6 @@ try {
           const missing = ['ADA-USDT-SWAP', 'XRP-USDT-SWAP'];
           return reply({ env: 'live', fetched_at: profile.now, tracked: 287, tradable: 287 - missing.length, missing });
         }
-        if (path.startsWith('/api/exchanges/okx/manual/') && url.searchParams.get('env') === 'live') {
-          const resource = path.split('/').at(-1);
-          if (resource === 'settings' && request.method() === 'GET') return reply({
-            enabled: true, max_notional_usdt: '20', max_positions: 2, max_leverage: 1, daily_loss_usdt: '10',
-          });
-          if (resource === 'tpsl' && request.method() === 'GET') return reply([
-            { algo_id: '18451', symbol: 'SOL-USDT-SWAP', side: 'long', sl_px: '158.4', tp_px: '183.4' },
-          ]);
-          if (resource === 'actions' && request.method() === 'GET') return reply([
-            { id: 'fixture-unknown', action: 'amend', symbol: 'SOL-USDT-SWAP', status: 'unknown',
-              ord_id: '17833', error: '结果未确认，请在 OKX 核对', created_at: profile.now },
-          ]);
-          if (resource === 'contract' && request.method() === 'GET') return reply({
-            symbol: 'SOL-USDT-SWAP', last: '168.8', tick: '0.01', lot: '0.01', min_size: '0.01',
-            min_notional_usdt: '1.688', ct_val: '1', max_leverage: 5, tradable: true,
-          });
-          if (resource === 'preview' && request.method() === 'POST') return reply({
-            id: 'fixture-preview', expires_at: new Date(accountTime + 60000).toISOString(),
-            summary: { symbol: 'SOL-USDT-SWAP', side: 'long', size: '0.1', notional_usdt: '16.88',
-              price: '168.8', est_fee_usdt: '0.01688', margin_usdt: '16.88', leverage: 1,
-              sl_px: '160.36', tp_px: '185.68', sl_distance_pct: '5', tp_distance_pct: '10',
-              est_loss_usdt: '0.844', est_profit_usdt: '1.688', warnings: ['手续费按 0.1% 估算，实际成交价和费用可能变化'] },
-          });
-        }
         if (path === '/api/exchanges/okx/bot/live-auto' && request.method() === 'GET') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           if (evidence.stage === 'desk') return reply(deskLiveAutoFixture);
@@ -1615,15 +1591,16 @@ try {
         const coverage = page.getByText('可交易合约 285 / 287，缺 2 个', { exact: true });
         await coverage.click();
         await page.getByText('ADA', { exact: true }).waitFor();
-        for (const removedLabel of ['挂单', '近 7 天成交', '止盈止损单', '手动交易']) {
+        for (const removedLabel of ['挂单', '近 7 天成交', '止盈止损单', '手动交易', '操作记录']) {
           if (await page.getByText(removedLabel, { exact: true }).count() !== 0) {
             throw new Error(`Account must not show removed "${removedLabel}" card`);
           }
         }
         const livePositions = page.getByRole('region', { name: '持仓', exact: true });
-        await livePositions.getByText('全仓，请在 OKX 操作').waitFor();
-        await livePositions.getByRole('button', { name: '平仓' }).waitFor();
-        await page.getByRole('region', { name: '操作记录' }).getByText('结果未确认，请在 OKX 核对').waitFor();
+        await livePositions.waitFor();
+        if (await livePositions.getByRole('button', { name: '平仓' }).count() !== 0) {
+          throw new Error('Account positions must not render removed manual close button');
+        }
         const liveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
         await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
         await liveAuto.getByText('未开启', { exact: true }).waitFor();
@@ -1650,8 +1627,8 @@ try {
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         if (width === 390) {
-          if (await page.locator('.account-card').count() !== 3 || await page.locator('.account-table').count() !== 0) throw new Error('Phone live account should show three cards (2 positions + 1 action)');
-        } else if (await page.locator('.account-table').count() !== 2) throw new Error('Desktop live account should show two tables (positions + actions)');
+          if (await page.locator('.account-card').count() !== 2 || await page.locator('.account-table').count() !== 0) throw new Error('Phone live account should show two position cards only');
+        } else if (await page.locator('.account-table').count() !== 1) throw new Error('Desktop live account should show one positions table');
         const liveShot = `${screenshotDir}/account-live-${width}.png`;
         await page.screenshot({ path: liveShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'account', width, scenario: 'live', screenshot: liveShot });
@@ -1677,7 +1654,7 @@ try {
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
         const liveSlot = exchanges.getByRole('region', { name: '实盘' });
         await liveSlot.getByText('••••8d3b', { exact: true }).waitFor();
-        await liveSlot.getByText('交易权限仅用于你确认的手动操作', { exact: true }).waitFor();
+        await liveSlot.getByText('交易权限仅用于已开启的实盘自动下单', { exact: true }).waitFor();
         if (await exchanges.getByRole('region', { name: '模拟盘' }).count() !== 0) {
           throw new Error('Exchange settings must not render demo slot');
         }
