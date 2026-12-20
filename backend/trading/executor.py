@@ -185,7 +185,10 @@ def evaluate_order_book(book: dict | None, side: str, size: Decimal) -> BookGate
             thin=True,
         )
     vwap = cost / size
-    impact_bps = abs(vwap / mid - Decimal("1")) * Decimal("10000")
+    if side == "long":
+        impact_bps = (vwap - mid) / mid * Decimal("10000")
+    else:
+        impact_bps = (mid - vwap) / mid * Decimal("10000")
     thin = (
         spread_bps > LIVE_BOOK_MAX_SPREAD_BPS or impact_bps > LIVE_BOOK_MAX_IMPACT_BPS
     )
@@ -828,7 +831,7 @@ class AutoTrader:
             if callable(books_fn):
                 try:
                     book_data = await books_fn(symbol, sz=LIVE_BOOK_LEVELS)
-                except Exception as exc:
+                except (OkxError, OkxUnavailable, TimeoutError) as exc:
                     log.warning(
                         "live_trade_bot book fetch failed (fail-open) "
                         "id=%s symbol=%s err=%s",

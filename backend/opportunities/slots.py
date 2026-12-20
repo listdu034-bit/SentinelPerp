@@ -1028,9 +1028,12 @@ def filter_jev_candidates(
     tradable: set[str] | frozenset[str] | None,
     *,
     exclude_symbols: set[str] | frozenset[str] | None = None,
+    exclude_keys: (
+        set[tuple[str, Direction]] | frozenset[tuple[str, Direction]] | None
+    ) = None,
     cap: int = JEV_POOL_CAP,
 ) -> tuple[list[ActiveSlot], set[tuple[str, Direction]], set[str]]:
-    """Filter candidates by tradable and excluded symbols BEFORE slicing top-cap.
+    """Filter candidates by tradable and excluded symbols/keys BEFORE slicing top-cap.
 
     Returns ``(jev_candidates, visible_keys, not_listed_symbols)``.
     When ``tradable is None`` (shadow-only or fail-open), all non-excluded
@@ -1039,12 +1042,23 @@ def filter_jev_candidates(
     ordered = sorted(slots, key=lambda s: (s.slot_index, s.symbol, s.direction))
     limit = max(0, int(cap))
     excluded = set(exclude_symbols) if exclude_symbols else set()
+    excluded_keys = set(exclude_keys) if exclude_keys else set()
     if tradable is None:
-        eligible = [s for s in ordered if s.symbol not in excluded]
+        eligible = [
+            s
+            for s in ordered
+            if s.symbol not in excluded and s.key not in excluded_keys
+        ]
         jev_cands = eligible[:limit]
         return jev_cands, {s.key for s in jev_cands}, set()
     not_listed = {s.symbol for s in ordered if s.symbol not in tradable}
-    eligible = [s for s in ordered if s.symbol in tradable and s.symbol not in excluded]
+    eligible = [
+        s
+        for s in ordered
+        if s.symbol in tradable
+        and s.symbol not in excluded
+        and s.key not in excluded_keys
+    ]
     jev_cands = eligible[:limit]
     return jev_cands, {s.key for s in jev_cands}, not_listed
 
@@ -1448,6 +1462,9 @@ async def publish_slots_redis(
     not_listed_symbols: set[str] | frozenset[str] = frozenset(),
     held_symbols: set[str] | frozenset[str] = frozenset(),
     thin_book_symbols: set[str] | frozenset[str] = frozenset(),
+    thin_book_keys: (
+        set[tuple[str, Direction]] | frozenset[tuple[str, Direction]]
+    ) = frozenset(),
 ) -> None:
     if redis is None:
         return
@@ -1460,7 +1477,9 @@ async def publish_slots_redis(
             else None
         )
         is_held = s.symbol in held_symbols
-        is_thin_book = (not is_held) and (s.symbol in thin_book_symbols)
+        is_thin_book = (not is_held) and (
+            s.key in thin_book_keys or s.symbol in thin_book_symbols
+        )
         if unlisted_env is not None or is_held or is_thin_book:
             is_vis = False
         elif visible_keys is not None:

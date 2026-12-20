@@ -277,8 +277,15 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
                 "fillTime": str(int(T0.timestamp() * 1000)),
             }
 
-    # 1) Thin book -> skipped thin_book, columns written, zero place_order, no error
-    thin_client = BookClient(
+    # 1) Thin book -> skipped BEFORE set_leverage/place_order, columns written, 0 errors
+    lev_calls_thin: list[tuple] = []
+
+    class TrackingBookClient(BookClient):
+        async def set_leverage(self, sym, pos_side=None, lever=1):
+            lev_calls_thin.append((sym, pos_side, lever))
+            return {}
+
+    thin_client = TrackingBookClient(
         lambda sym, sz: {
             "bids": [(Decimal("9.99"), Decimal("1000"))],
             "asks": [
@@ -299,6 +306,7 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
     )
     assert ok_thin is False
     assert thin_client.books_calls == 1
+    assert lev_calls_thin == []
     assert thin_client.place_calls == []
     assert errors_recorded == 0
     thin_upd = [
@@ -309,24 +317,36 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
     assert thin_upd[0]["entry_impact_bps"] > Decimal("50")
     assert "book spread 20.00 bps impact" in thin_upd[0]["error"]
 
-    # 2) Fail-open on book fetch error -> warns, logs book_unavailable, places order
-    def _boom(sym, sz):
-        raise OkxUnavailable("timeout")
+    # 2) Fail-open on OkxError / OkxUnavailable / TimeoutError -> 0 errors, places order
+    for idx, exc_obj in enumerate(
+        (
+            OkxError("50001", "book error"),
+            OkxUnavailable("timeout"),
+            TimeoutError("book timed out"),
+        ),
+        start=102,
+    ):
 
-    fail_open_client = BookClient(_boom)
-    ok_fail_open = await trader._submit(
-        FakeDB(),
-        fail_open_client,
-        _live_settings(long_leverage=5),
-        102,
-        "AAA-USDT-SWAP",
-        "long",
-        "spjfailopen000000000000000000002",
-        T0,
-    )
-    assert ok_fail_open is True
-    assert len(fail_open_client.place_calls) == 1
-    assert any(u["id"] == 102 and u.get("error") == "book_unavailable" for u in updates)
+        def _raise_exc(sym, sz, _e=exc_obj):
+            raise _e
+
+        fail_open_client = BookClient(_raise_exc)
+        ok_fail_open = await trader._submit(
+            FakeDB(),
+            fail_open_client,
+            _live_settings(long_leverage=5),
+            idx,
+            "AAA-USDT-SWAP",
+            "long",
+            f"spjfailopen000000000000000000{idx}",
+            T0,
+        )
+        assert ok_fail_open is True
+        assert len(fail_open_client.place_calls) == 1
+        assert any(
+            u["id"] == idx and u.get("error") == "book_unavailable" for u in updates
+        )
+    assert errors_recorded == 0
 
     # 3) Fail-open on empty book -> records book_unavailable, places order
     empty_client = BookClient(lambda sym, sz: {"bids": [], "asks": []})
@@ -334,15 +354,52 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
         FakeDB(),
         empty_client,
         _live_settings(long_leverage=5),
-        103,
+        105,
         "AAA-USDT-SWAP",
         "long",
-        "spjempty000000000000000000000003",
+        "spjempty000000000000000000000005",
         T0,
     )
     assert ok_empty is True
     assert len(empty_client.place_calls) == 1
-    assert any(u["id"] == 103 and u.get("error") == "book_unavailable" for u in updates)
+    assert any(u["id"] == 105 and u.get("error") == "book_unavailable" for u in updates)
+    assert errors_recorded == 0
+
+    # 3b) Books sz is in CONTRACTS (ctVal=10 -> 10 contracts, NOT 100 notional/px)
+    trader.catalog["BIGCT-USDT-SWAP"] = {
+        "instId": "BIGCT-USDT-SWAP",
+        "state": "live",
+        "ctVal": "10",
+        "lotSz": "1",
+        "minSz": "1",
+        "tickSz": "0.01",
+        "lever": "20",
+    }
+    ct_client = BookClient(
+        lambda sym, sz: {
+            "bids": [(Decimal("9.995"), Decimal("10"))],
+            # Only 10 contracts at top ask: fills 10 contracts, would FAIL if 100!
+            "asks": [(Decimal("10.005"), Decimal("10"))],
+        }
+    )
+    ok_ct = await trader._submit(
+        FakeDB(),
+        ct_client,
+        _live_settings(long_leverage=5),
+        106,
+        "BIGCT-USDT-SWAP",
+        "long",
+        "spjbigct000000000000000000000006",
+        T0,
+    )
+    assert ok_ct is True
+    assert ct_client.place_calls[0][3] == Decimal("10")
+    assert any(
+        u["id"] == 106
+        and u.get("status") == "open"
+        and u.get("entry_impact_bps") == Decimal("5.00")
+        for u in updates
+    )
 
     # 4) 51008 retry reuses cached book (1 fetch total) & recomputes smaller-size impact
     # size=100: 80 @ 10.005 + 20 @ 10.055 -> mid=10.00, vwap=10.015, impact=15.00 bps
@@ -436,26 +493,30 @@ async def test_runtime_excludes_thin_book_30m_from_jev_and_never_triggers_cooldo
                 input_hash="h",
             )
 
-    def _slot(rank: int, sym: str) -> slots.ActiveSlot:
+    def _slot(rank: int, sym: str, direction: str = "long") -> slots.ActiveSlot:
         return slots.ActiveSlot(
             event_id=rank,
             slot_index=rank,
             symbol=sym,
-            direction="long",
+            direction=direction,
             entered_at=T0 - timedelta(minutes=15),
-            enter_reason="s1_slow",
+            enter_reason="s1_slow" if direction == "long" else "t4_long_crowd",
             rule_tier=1,
-            rule_sources=["s1_slow"],
-            rule_tags=[slots.S1_RULE_TAG],
+            rule_sources=["s1_slow" if direction == "long" else "t4_long_crowd"],
+            rule_tags=[
+                slots.S1_RULE_TAG if direction == "long" else slots.T4_SHORT_RULE_TAG
+            ],
             strength=2.0 - rank * 0.05,
             price_at_enter=1.0,
             current_price=1.02,
             source="feature",
         )
 
-    pool = [_slot(1, "THIN-USDT-SWAP")] + [
-        _slot(i, f"C{i:02d}-USDT-SWAP") for i in range(2, 14)
-    ]
+    # Both (THIN, long) and (THIN, short) in pool; ONLY (THIN, long) is thin_book!
+    pool = [
+        _slot(1, "THIN-USDT-SWAP", "long"),
+        _slot(2, "THIN-USDT-SWAP", "short"),
+    ] + [_slot(i, f"C{i:02d}-USDT-SWAP") for i in range(3, 14)]
 
     async def _noop(val):
         return val
@@ -485,7 +546,7 @@ async def test_runtime_excludes_thin_book_30m_from_jev_and_never_triggers_cooldo
                 "slots": pool,
                 "updated_at": now,
                 "sample_n": 10,
-                "short_sample_n": 0,
+                "short_sample_n": 1,
                 "membership_changed": True,
             }
         ),
@@ -499,7 +560,9 @@ async def test_runtime_excludes_thin_book_30m_from_jev_and_never_triggers_cooldo
     await runtime.pick_slots_tick()
 
     assert len(seen_cutoffs) == 1
-    assert chosen_lists == [[f"C{i:02d}-USDT-SWAP" for i in range(2, 14)]]
+    assert chosen_lists == [
+        ["THIN-USDT-SWAP"] + [f"C{i:02d}-USDT-SWAP" for i in range(3, 14)]
+    ]
 
     app = FastAPI()
     app.state.settings = SimpleNamespace(jev_config=lambda: None)
@@ -508,12 +571,153 @@ async def test_runtime_excludes_thin_book_30m_from_jev_and_never_triggers_cooldo
     app.dependency_overrides[get_redis] = lambda: runtime.redis
     resp = TestClient(app).get("/api/picks/slots")
     assert resp.status_code == 200
-    by_sym = {row["symbol"]: row for row in resp.json()["slots"]}
-    assert by_sym["THIN-USDT-SWAP"]["thin_book"] is True
-    assert by_sym["THIN-USDT-SWAP"]["held"] is False
-    assert by_sym["THIN-USDT-SWAP"]["jev_visible"] is False
-    assert by_sym["C13-USDT-SWAP"]["thin_book"] is False
-    assert by_sym["C13-USDT-SWAP"]["jev_visible"] is True
+    by_key = {(row["symbol"], row["direction"]): row for row in resp.json()["slots"]}
+    # Full pool still shown; ONLY (THIN, long) marked thin_book + unseen!
+    assert len(by_key) == 13
+    assert by_key[("THIN-USDT-SWAP", "long")]["thin_book"] is True
+    assert by_key[("THIN-USDT-SWAP", "long")]["held"] is False
+    assert by_key[("THIN-USDT-SWAP", "long")]["jev_visible"] is False
+    assert by_key[("THIN-USDT-SWAP", "short")]["thin_book"] is False
+    assert by_key[("THIN-USDT-SWAP", "short")]["jev_visible"] is True
+    assert by_key[("C13-USDT-SWAP", "long")]["thin_book"] is False
+    assert by_key[("C13-USDT-SWAP", "long")]["jev_visible"] is True
+
+
+async def test_thin_book_exclusion_add_and_remove_trigger_membership_change(
+    monkeypatch,
+):
+    triggers: list[tuple[str, list[tuple[str, str]]]] = []
+    state = {"thin_rows": []}
+
+    class FakeDB:
+        async def fetch(self, sql, *args):
+            if "FROM trade_bot_trades" in sql:
+                return list(state["thin_rows"])
+            return []
+
+        async def fetchrow(self, sql, *args):
+            if "FROM trade_bot_settings" in sql:
+                return {"jev_enabled": False, "jev_max_positions": 5}
+            return {"decided_at": datetime.now(UTC) - timedelta(minutes=5)}
+
+    class FakePool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield FakeDB()
+
+    class FakeChooser:
+        async def choose(
+            self, slot_list, *, open_positions_count, now, max_positions=5
+        ):
+            return chooser.ChooserResult(
+                chooser_kind="null",
+                status="no_key",
+                model_id=None,
+                picks=[],
+                request_json={},
+                input_hash="h",
+            )
+
+    pool = [
+        slots.ActiveSlot(
+            event_id=1,
+            slot_index=1,
+            symbol="THIN-USDT-SWAP",
+            direction="long",
+            entered_at=T0 - timedelta(minutes=15),
+            enter_reason="s1_slow",
+            rule_tier=1,
+            rule_sources=["s1_slow"],
+            rule_tags=[slots.S1_RULE_TAG],
+            strength=2.0,
+            price_at_enter=1.0,
+            current_price=1.02,
+            source="feature",
+        ),
+        slots.ActiveSlot(
+            event_id=2,
+            slot_index=2,
+            symbol="AAA-USDT-SWAP",
+            direction="long",
+            entered_at=T0 - timedelta(minutes=15),
+            enter_reason="s1_slow",
+            rule_tier=1,
+            rule_sources=["s1_slow"],
+            rule_tags=[slots.S1_RULE_TAG],
+            strength=1.5,
+            price_at_enter=1.0,
+            current_price=1.02,
+            source="feature",
+        ),
+    ]
+
+    async def fake_record(db, *, decided_at, trigger_reason, slots, result):
+        triggers.append((trigger_reason, [(s.symbol, s.direction) for s in slots]))
+        return 1, [], []
+
+    async def _noop(val):
+        return val
+
+    runtime = rt.M2Runtime.__new__(rt.M2Runtime)
+    runtime.stopping = False
+    runtime.running = set()
+    runtime.pool = FakePool()
+    runtime.redis = None
+    runtime.settings = SimpleNamespace(jev_config=lambda: None)
+    runtime._pick_slots_state = {}
+    runtime._jev_breaker = chooser.CircuitBreaker()
+    runtime.trader = SimpleNamespace(tick_jev=lambda *a, **kw: _noop(None))
+
+    async def fake_job(name, fn, *, with_connection=False):
+        await fn(FakeDB())
+
+    runtime._job = fake_job
+    monkeypatch.setattr(
+        rt,
+        "run_slots_db_tick",
+        lambda db, now, state=None: _noop(
+            {
+                "slots": pool,
+                "updated_at": now,
+                "sample_n": 10,
+                "short_sample_n": 0,
+                "membership_changed": False,
+            }
+        ),
+    )
+    monkeypatch.setattr(rt, "evaluate_live_exit_signals", lambda db, s, n: _noop({}))
+    monkeypatch.setattr(rt, "record_live_exit_observations", lambda db, s: _noop(0))
+    monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
+    monkeypatch.setattr(rt, "make_chooser", lambda cfg, breaker=None: FakeChooser())
+    monkeypatch.setattr(rt, "record_jev_decision", fake_record)
+
+    # Tick 1: baseline seed -> no trigger
+    await runtime.pick_slots_tick()
+    assert triggers == []
+
+    # Tick 2: (THIN, long) added to 30m thin_book exclusion -> triggers slot_change!
+    state["thin_rows"] = [
+        {
+            "symbol": "THIN-USDT-SWAP",
+            "side": "long",
+            "status": "skipped",
+            "skip_reason": "thin_book",
+        }
+    ]
+    await runtime.pick_slots_tick()
+    assert triggers == [("slot_change", [("AAA-USDT-SWAP", "long")])]
+
+    # Tick 3: steady exclusion -> silent
+    await runtime.pick_slots_tick()
+    assert len(triggers) == 1
+
+    # Tick 4: 30m exclusion expires -> removed -> triggers slot_change!
+    state["thin_rows"] = []
+    await runtime.pick_slots_tick()
+    assert triggers[-1] == (
+        "slot_change",
+        [("THIN-USDT-SWAP", "long"), ("AAA-USDT-SWAP", "long")],
+    )
 
 
 def test_live_book_gate_migration_verbatim_in_init_db_and_ci():
