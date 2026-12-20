@@ -1,0 +1,173 @@
+{
+  "requested_since": "2026-12-20 04:06:00+00:00",
+  "requested_until": "2026-12-20 04:07:00+00:00",
+  "retention_floor": "2026-12-13 07:00:03.699965+00:00",
+  "cause_evidence": "late-source candidates after scheduled C+6m, not causal proof",
+  "since": "2026-12-20 04:06:00+00:00",
+  "until": "2026-12-20 04:07:00+00:00",
+  "seed": 0,
+  "requested_sample": 1,
+  "checked": 1,
+  "identical": 0,
+  "different": 1,
+  "skips": {},
+  "columns": {
+    "obi_10bps_status": {
+      "count": 1,
+      "examples": [
+        {
+          "symbol": "OBI906CD075CDB54D87A278903222CE39F5-USDT-SWAP",
+          "minute": "2026-12-20 04:06:00+00:00",
+          "stored": "INVALID",
+          "recomputed": "VALID",
+          "causes": [
+            "book"
+          ],
+          "evidence": {
+            "book": {
+              "late_count": 1,
+              "first_source_time": "2026-12-20 04:06:59.999999+00:00",
+              "last_source_time": "2026-12-20 04:06:59.999999+00:00",
+              "latest_receipt": "2026-12-20 06:00:03.663462+00:00",
+              "window": "book",
+              "latest_commit": "2026-12-20 06:00:03.663867+00:00",
+              "examples": [
+                {
+                  "time": "2026-12-20 04:06:59.999999+00:00",
+                  "received": "2026-12-20 06:00:03.663462+00:00",
+                  "committed": "2026-12-20 06:00:03.663867+00:00",
+                  "source_row": {
+                    "mid": 100,
+                    "asks": [
+                      [
+                        101,
+                        3
+                      ]
+                    ],
+                    "bids": [
+                      [
+                        99,
+                        2
+                      ]
+                    ],
+                    "time": "2026-12-20T04:06:59.999999+00:00",
+                    "symbol": "OBI906CD075CDB54D87A278903222CE39F5-USDT-SWAP",
+                    "exchange": "OKX",
+                    "received": "2026-12-20T06:00:03.663462+00:00",
+                    "committed": "2026-12-20T06:00:03.663867+00:00",
+                    "depth_source": "books:400",
+                    "ask_exhausted": false,
+                    "bid_exhausted": false,
+                    "book_timestamp": "2026-12-20T04:06:59+00:00",
+                    "ask_covered_bps": null,
+                    "ask_qty_px_5bps": null,
+                    "bid_covered_bps": null,
+                    "bid_qty_px_5bps": null,
+                    "ask_qty_px_10bps": 200,
+                    "ask_qty_px_25bps": null,
+                    "bid_qty_px_10bps": 100,
+                    "bid_qty_px_25bps": null,
+                    "receipt_timestamp": "2026-12-20T06:00:03.663462+00:00"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "differences": [
+    {
+      "symbol": "OBI906CD075CDB54D87A278903222CE39F5-USDT-SWAP",
+      "minute": "2026-12-20 04:06:00+00:00",
+      "columns": {
+        "obi_10bps_status": {
+          "symbol": "OBI906CD075CDB54D87A278903222CE39F5-USDT-SWAP",
+          "minute": "2026-12-20 04:06:00+00:00",
+          "stored": "INVALID",
+          "recomputed": "VALID",
+          "causes": [
+            "book"
+          ],
+          "evidence": {
+            "book": {
+              "late_count": 1,
+              "first_source_time": "2026-12-20 04:06:59.999999+00:00",
+              "last_source_time": "2026-12-20 04:06:59.999999+00:00",
+              "latest_receipt": "2026-12-20 06:00:03.663462+00:00",
+              "window": "book",
+              "latest_commit": "2026-12-20 06:00:03.663867+00:00",
+              "examples": [
+                {
+                  "time": "2026-12-20 04:06:59.999999+00:00",
+                  "received": "2026-12-20 06:00:03.663462+00:00",
+                  "committed": "2026-12-20 06:00:03.663867+00:00",
+                  "source_row": {
+                    "mid": 100,
+                    "asks": [
+                      [
+                        101,
+                        3
+                      ]
+                    ],
+                    "bids": [
+                      [
+                        99,
+                        2
+                      ]
+                    ],
+                    "time": "2026-12-20T04:06:59.999999+00:00",
+                    "symbol": "OBI906CD075CDB54D87A278903222CE39F5-USDT-SWAP",
+                    "exchange": "OKX",
+                    "received": "2026-12-20T06:00:03.663462+00:00",
+                    "committed": "2026-12-20T06:00:03.663867+00:00",
+                    "depth_source": "books:400",
+                    "ask_exhausted": false,
+                    "bid_exhausted": false,
+                    "book_timestamp": "2026-12-20T04:06:59+00:00",
+                    "ask_covered_bps": null,
+                    "ask_qty_px_5bps": null,
+                    "bid_covered_bps": null,
+                    "bid_qty_px_5bps": null,
+                    "ask_qty_px_10bps": 200,
+                    "ask_qty_px_25bps": null,
+                    "bid_qty_px_10bps": 100,
+                    "bid_qty_px_25bps": null,
+                    "receipt_timestamp": "2026-12-20T06:00:03.663462+00:00"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "causes": {
+    "book": 1
+  },
+  "stopped": "complete",
+  "float_relative_tolerance": 1e-09,
+  "float_absolute_tolerance": 1e-08,
+  "ignored_columns": {
+    "revision_count": "recompute write counter, not a source value"
+  },
+  "insert_evidence": "xmin commit timestamp when retained; receipt otherwise",
+  "queries_per_row": [
+    19
+  ],
+  "sample_keys": [
+    {
+      "symbol": "OBI906CD075CDB54D87A278903222CE39F5-USDT-SWAP",
+      "time": "2026-12-20 04:06:00+00:00"
+    }
+  ],
+  "draw_limit": 20,
+  "selection_seconds": 4.0491000049769355e-05,
+  "sampled": 1,
+  "wall_seconds": 0.01050463999990825,
+  "db_seconds": 0.009028995999756262,
+  "queries": 21,
+  "db_time_definition": "SQL await time including transport; no transaction control"
+}
