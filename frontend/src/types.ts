@@ -265,13 +265,17 @@ export interface LiveAutoStatusResponse {
   allow_short: boolean;
   order_source: AutoOrderSource;
   auto_leverage: LiveAutoLeverage;
+  long_leverage?: LiveAutoLeverage;
+  short_leverage?: LiveAutoLeverage;
   max_leverage?: number;
   safe_leverage?: LiveAutoSafeLeverage;
   sizing_mode?: "equal_split" | string;
   pct: number;
   max_notional_usdt?: number | null;
   max_positions?: number;
+  jev_max_positions?: number;
   daily_loss_pct: number;
+  cooldown_hours?: number;
   consecutive_errors: number;
   disarm_reason: string | null;
   armed_at: string | null;
