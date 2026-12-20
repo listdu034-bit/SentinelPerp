@@ -8,6 +8,7 @@ import logging
 import re
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 import httpx
@@ -75,6 +76,24 @@ def _order_number(value):
     return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
 
 
+def _parse_book_levels(raw_levels, *, reverse: bool) -> list[tuple[Decimal, Decimal]]:
+    levels: list[tuple[Decimal, Decimal]] = []
+    if not isinstance(raw_levels, list):
+        return levels
+    for entry in raw_levels:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            continue
+        try:
+            px = Decimal(str(entry[0]))
+            sz = Decimal(str(entry[1]))
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+        if px > 0 and sz > 0:
+            levels.append((px, sz))
+    levels.sort(key=lambda item: item[0], reverse=reverse)
+    return levels
+
+
 class OkxClient:
     def __init__(
         self,
@@ -112,11 +131,17 @@ class OkxClient:
 
     def _redact(self, value: str, signature: str) -> str:
         secrets = [
-            self._keys.api_key.get_secret_value(),
-            self._keys.passphrase.get_secret_value(),
-            self._keys.secret_key.get_secret_value(),
-            signature,
+            secret
+            for secret in (
+                self._keys.api_key.get_secret_value(),
+                self._keys.passphrase.get_secret_value(),
+                self._keys.secret_key.get_secret_value(),
+                signature,
+            )
+            if secret
         ]
+        if not secrets:
+            return value
         pattern = "|".join(map(re.escape, sorted(secrets, key=len, reverse=True)))
         return re.sub(pattern, "••••", value)
 
@@ -127,6 +152,36 @@ class OkxClient:
         return await self._request(
             "POST", path, json.dumps(body, separators=(",", ":"))
         )
+
+    async def _get_public(self, path: str, *, timeout: float = 2.0) -> list[dict]:
+        """Execute an unauthenticated public GET with an explicit timeout."""
+        try:
+            async with httpx.AsyncClient(
+                base_url=self._base_url, timeout=timeout, transport=self._transport
+            ) as client:
+                response = await client.request("GET", path)
+            payload = response.json()
+        except (httpx.HTTPError, ValueError):
+            pass
+        else:
+            if isinstance(payload, dict):
+                code = payload.get("code")
+                if isinstance(code, str):
+                    data = payload.get("data")
+                    if code != "0":
+                        msg = payload.get("msg")
+                        safe_msg = self._redact(msg, "") if isinstance(msg, str) else ""
+                        safe_code = (
+                            code if code in _AUTH_CODES else self._redact(code, "")
+                        )
+                        raise OkxError(safe_code, safe_msg or "OKX 请求失败")
+                    if (
+                        response.is_success
+                        and isinstance(data, list)
+                        and all(isinstance(row, dict) for row in data)
+                    ):
+                        return data
+        raise OkxUnavailable("无法读取 OKX 响应")
 
     async def _request(self, method: str, path: str, body="") -> list[dict]:
         if method != "GET" and (method != "POST" or path not in self._write_endpoints):
@@ -239,6 +294,26 @@ class OkxClient:
         if not rows:
             raise OkxUnavailable("OKX 未返回最新价格")
         return rows[0]
+
+    async def books(self, inst_id: str, sz: int = 50) -> dict:
+        """Fetch public L2 order book (read-only, no auth, 2s timeout)."""
+        rows = await self._get_public(
+            "/api/v5/market/books?" + urlencode({"instId": inst_id, "sz": str(sz)}),
+            timeout=2.0,
+        )
+        if not rows:
+            raise OkxUnavailable("OKX 未返回盘口深度")
+        row = rows[0]
+        bids = _parse_book_levels(row.get("bids"), reverse=True)
+        asks = _parse_book_levels(row.get("asks"), reverse=False)
+        return {
+            "inst_id": inst_id,
+            "best_bid": bids[0][0] if bids else None,
+            "best_ask": asks[0][0] if asks else None,
+            "bids": bids,
+            "asks": asks,
+            "ts": row.get("ts"),
+        }
 
     async def order(self, inst_id, cl_ord_id=None, *, ord_id=None):
         reference = {"ordId": ord_id} if ord_id is not None else {"clOrdId": cl_ord_id}

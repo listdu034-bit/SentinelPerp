@@ -150,7 +150,7 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
     slot_items: list[SlotItem] = []
     for idx, (item, has_vis) in enumerate(slot_entries, start=1):
         item.slot_index = idx
-        if item.not_listed is not None or item.held:
+        if item.not_listed is not None or item.held or item.thin_book:
             item.jev_visible = False
         elif not has_vis:
             item.jev_visible = idx <= JEV_POOL_CAP

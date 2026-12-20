@@ -20,12 +20,21 @@ export const usePickSlots = () =>
 
 export const DEFAULT_JEV_POOL_CAP = 12;
 
+export const SKIP_REASON_LABELS: Record<string, string> = {
+  thin_book: '盘口太薄',
+};
+
+export function skipReasonLabel(reason: string | null | undefined): string {
+  if (!reason) return '—';
+  return SKIP_REASON_LABELS[reason] ?? reason;
+}
+
 export function isCandidateJevVisible(
   slot: PickSlotItem,
   index: number,
   cap = DEFAULT_JEV_POOL_CAP,
 ): boolean {
-  if (slot.not_listed || slot.held) return false;
+  if (slot.not_listed || slot.held || slot.thin_book) return false;
   if (typeof slot.jev_visible === 'boolean') return slot.jev_visible;
   return index < cap;
 }
@@ -95,6 +104,9 @@ export function slotTooltip(slot: PickSlotItem): string {
   const parts: string[] = [`来源 ${slotSourceLabel(slot.source)}`];
   if (slot.held) {
     parts.push('实盘已持仓，Jev 跳过');
+  }
+  if (slot.thin_book) {
+    parts.push('盘口太薄，30 分钟内 Jev 跳过');
   }
   if (slot.not_listed) {
     parts.push('实盘账户无此合约');

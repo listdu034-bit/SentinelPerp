@@ -199,6 +199,8 @@ function CandidatePoolPanel({
                   )}
                   {slot.held ? (
                     <span className="dn-jev-unseen">已持仓</span>
+                  ) : slot.thin_book ? (
+                    <span className="dn-jev-unseen">盘口太薄</span>
                   ) : slot.not_listed ? (
                     <span className="dn-jev-unseen">账户无此合约</span>
                   ) : !jevVisible ? (
