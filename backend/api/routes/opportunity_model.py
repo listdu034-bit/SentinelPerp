@@ -1,4 +1,4 @@
-"""Per-symbol phase history endpoint and shared day-window parser."""
+"""Per-symbol phase history endpoint."""
 
 import json
 from typing import Annotated
@@ -8,27 +8,9 @@ from redis.exceptions import RedisError
 
 from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.opportunities.phase_read import PhaseHistory, read_history
-from backend.opportunities.report import ALLOWED_DAYS
 
 router = APIRouter(prefix="/opportunity-model")
 DB = Annotated[object, Depends(get_db)]
-DAY_MESSAGE = "天数只接受 7、14 或 30。"
-
-
-def parse_days(value):
-    """Query values arrive as strings. ``Literal`` ints do not coerce them."""
-    if isinstance(value, bool):
-        raise HTTPException(422, DAY_MESSAGE)
-    if isinstance(value, int):
-        days = value
-    else:
-        try:
-            days = int(str(value).strip())
-        except (TypeError, ValueError):
-            raise HTTPException(422, DAY_MESSAGE) from None
-    if days not in ALLOWED_DAYS:
-        raise HTTPException(422, DAY_MESSAGE)
-    return days
 
 
 async def _cache_get(redis, key, model):

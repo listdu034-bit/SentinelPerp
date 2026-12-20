@@ -2,13 +2,12 @@
 
 import json
 from dataclasses import fields
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from itertools import batched, chain, groupby
 from time import perf_counter
 
 from backend.features.hourly import CYCLE_HISTORY_SQL, HOUR, floor_hour
 from backend.features.invalidation import FEATURE_FINAL_DELAY
-from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
 from backend.library.cycle_matches import record_matches
 from backend.library.cycle_profiles import REFERENCES, profile
@@ -16,6 +15,7 @@ from backend.library.fall_labels import compute_and_store_fall_label
 from backend.library.st_labels import compute_and_store_st_labels
 
 LOCK = 420223
+MINUTE = timedelta(minutes=1)
 SNAPSHOT_TAIL = 48 * HOUR
 FIELDS = tuple(field.name for field in fields(Cycle) if field.name != "id")
 VALUE_COLUMNS = (
@@ -276,6 +276,15 @@ async def finish_snapshot(
             cycle["id"],
         )
     return profile_seconds
+
+
+async def feature_columns(db, table):
+    return await db.fetch(
+        "SELECT attname, quote_ident(attname) AS ident FROM pg_attribute "
+        "WHERE attrelid=$1::text::regclass AND attnum>0 AND NOT attisdropped "
+        "ORDER BY attnum",
+        table,
+    )
 
 
 async def minute_columns(db):

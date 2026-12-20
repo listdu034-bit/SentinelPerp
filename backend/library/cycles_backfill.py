@@ -12,15 +12,16 @@ from time import perf_counter
 import asyncpg
 
 from backend.features.hourly import floor_hour
-from backend.library.cases import MINUTE, feature_columns
 from backend.library.cycle_detector import DAY, detect
 from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycles import (
     HOURS_SQL,
     LOCK,
+    MINUTE,
     copy_minutes,
     copy_reference_windows,
     coverage,
+    feature_columns,
     final_minute,
     finish_snapshot,
     merged_windows,
