@@ -511,7 +511,7 @@ function renderDesk() {
 it('renders neon desk panels without SelectedPanel, header counters, and honest copy', async () => {
   renderDesk();
   const chart = await screen.findByRole('region', { name: '选中币图' });
-  await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   expect(screen.queryByRole('region', { name: '选中' })).toBeNull();
   const deskHeader = screen.getByRole('region', { name: '交易台概览' });
@@ -562,12 +562,12 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
 it('selects coins from 信号流 (including extra_coins), 星图候选连线, and 爆仓热力 to drive bottom panels', async () => {
   renderDesk();
   const chart = await screen.findByRole('region', { name: '选中币图' });
-  await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Click MEME in 信号流 -> drives chart heading
   const feed = screen.getByRole('region', { name: '信号流' });
   fireEvent.click(within(feed).getAllByRole('button', { name: /MEME/ })[0]);
-  await within(chart).findByText('◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Focus & click OTHER sr-only button in 星图 -> shows tooltip with coin+direction+rule tag & drives chart
   const starmap = screen.getByRole('region', { name: '全市场星图' });
@@ -577,22 +577,22 @@ it('selects coins from 信号流 (including extra_coins), 星图候选连线, an
   expect(tooltip).not.toBeNull();
   expect(tooltip?.textContent).toContain('OTHER 多 S4');
   fireEvent.click(otherLabelBtn);
-  await within(chart).findByText('◆ OTHER · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ OTHER · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Click arbitrary symbol EXTRA from 信号流 (only in extra_coins) -> resolves cleanly & shows empty phase state
   fireEvent.click(within(feed).getByRole('button', { name: /EXTRA.*已拦截·逼空中/ }));
-  await within(chart).findByText('◆ EXTRA · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ EXTRA · 价格 / 持仓量（币） / 资金费 · 36h' });
   const phase = screen.getByRole('region', { name: '周期相位' });
   await within(phase).findByText('近 7 天暂无上涨周期相位数据');
 
   // Click EDEN short candidate label in 星图 -> selects EDEN
   fireEvent.click(within(starmap).getByRole('button', { name: 'EDEN 空 T4' }));
-  await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Click MEME row in 爆仓热力 selects MEME
   const heat = screen.getByRole('region', { name: '爆仓热力' });
   fireEvent.click(within(heat).getByRole('button', { name: /MEME/ }));
-  await within(chart).findByText('◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Switch chart bar to 4H
   fireEvent.click(screen.getByRole('button', { name: '4H' }));
@@ -604,7 +604,7 @@ it('selects coins from 信号流 (including extra_coins), 星图候选连线, an
 it('disables motion classes under prefers-reduced-motion and locks desktop/mobile layout in CSS', async () => {
   reducedMotion = true;
   const view = renderDesk();
-  await screen.findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await screen.findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
   const root = view.container.querySelector('.desk-page.desk-neon');
   expect(root?.className).toContain('is-reduced-motion');
   // Duplicate aria-hidden ticker items are omitted when reduced-motion is enabled.
@@ -628,7 +628,7 @@ it('disables motion classes under prefers-reduced-motion and locks desktop/mobil
   expect(css).not.toContain('.dn-selected');
   expect(css).toContain('.dn-hero { grid-column: auto; grid-row: auto; order: 1; }');
   expect(css).toContain('.dn-orders { grid-column: auto; grid-row: auto; order: 2; }');
-  expect(css).toContain('.dn-starmap { grid-column: auto; grid-row: auto; order: 3; height: 360px; }');
+  expect(css).toContain('.dn-starmap { grid-column: auto; grid-row: auto; order: 3; height: 376px; }');
   expect(css).toContain('.dn-picks { grid-column: auto; grid-row: auto; order: 4; }');
   expect(css).toContain('.dn-chart { grid-column: auto; grid-row: auto; order: 5; }');
   expect(css).toContain('.dn-phase { grid-column: auto; grid-row: auto; order: 6; }');
@@ -655,10 +655,10 @@ it('disables motion classes under prefers-reduced-motion and locks desktop/mobil
 it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, short stop, and empty state', async () => {
   renderDesk();
   const chart = await screen.findByRole('region', { name: '选中币图' });
-  await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   const poolPanel = screen.getByRole('region', { name: '选币' });
-  expect(within(poolPanel).getByText('◆ 候选池 · 15 个 · Jev 看前 12')).toBeTruthy();
+  expect(within(poolPanel).getByRole('heading', { level: 2, name: '◆ 候选池 · 15 · Jev 前 12' })).toBeTruthy();
   expect(within(poolPanel).getByText('多 14 · 空 1')).toBeTruthy();
   await within(poolPanel).findByText('S1 慢逼空');
   expect(within(poolPanel).getAllByText('S4 加仓拉升·未拥挤').length).toBeGreaterThanOrEqual(1);
@@ -692,7 +692,7 @@ it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, sho
 
   // Clicking a candidate selects that coin in the bottom chart panel.
   fireEvent.click(within(poolPanel).getByRole('button', { name: /OTHER/ }));
-  await within(chart).findByText('◆ OTHER · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ OTHER · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Unlisted candidate shows muted 账户无此合约 badge and env tooltip.
   cleanup();
@@ -753,21 +753,21 @@ it('renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, sho
   renderDesk();
   const emptyPool = await screen.findByRole('region', { name: '选币' });
   expect(await within(emptyPool).findByText('暂无符合规则的币')).toBeTruthy();
-  expect(within(emptyPool).getByText('◆ 候选池 · 0 个 · Jev 看前 12')).toBeTruthy();
+  expect(within(emptyPool).getByRole('heading', { level: 2, name: '◆ 候选池 · 0 · Jev 前 12' })).toBeTruthy();
   expect(emptyPool.querySelectorAll('.dn-slot-empty')).toHaveLength(0);
 });
 
 it('renders 下单 panel live-only with 5 slots (disarmed empty state, live position click, and error state)', async () => {
   renderDesk();
   const chart = await screen.findByRole('region', { name: '选中币图' });
-  await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart).findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   const heroPanel = screen.getByRole('region', { name: '实盘绩效' });
-  expect(within(heroPanel).getByText('◆ 实盘 · Jev 5 仓')).toBeTruthy();
+  expect(within(heroPanel).getByRole('heading', { level: 2, name: '◆ 实盘 · Jev 5 仓' })).toBeTruthy();
   await within(heroPanel).findByText('实盘');
 
   const ordersPanel = screen.getByRole('region', { name: '下单' });
-  expect(within(ordersPanel).getByText('◆ 持仓 · Jev 5 仓')).toBeTruthy();
+  expect(within(ordersPanel).getByRole('heading', { level: 2, name: '◆ 持仓 · Jev 5 仓' })).toBeTruthy();
   expect(within(ordersPanel).queryByText(/模拟盘/)).toBeNull();
   expect(within(ordersPanel).queryByText(/旧版 v2/)).toBeNull();
   expect(within(ordersPanel).getByText('实盘自动交易未开启 · 在账户页开启')).toBeTruthy();
@@ -821,7 +821,7 @@ it('renders 下单 panel live-only with 5 slots (disarmed empty state, live posi
   }));
   renderDesk();
   const chart2 = await screen.findByRole('region', { name: '选中币图' });
-  await within(chart2).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart2).findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
   const orders2 = screen.getByRole('region', { name: '下单' });
   await within(orders2).findByText('警告：T3 高位平台');
   await within(orders2).findByText('无进行中周期数据');
@@ -833,7 +833,7 @@ it('renders 下单 panel live-only with 5 slots (disarmed empty state, live posi
   expect(within(orders2).getByText('+10.0%')).toBeTruthy();
   expect(within(orders2).getByText('+$38.40')).toBeTruthy();
   fireEvent.click(within(orders2).getByRole('button', { name: /MEME/ }));
-  await within(chart2).findByText('◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h');
+  await within(chart2).findByRole('heading', { level: 2, name: '◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Error state when live-auto endpoint fails.
   cleanup();
@@ -880,7 +880,7 @@ it('uses pipeline.latest_minute for 采集延迟 with tooltip and severity colou
 
   // Normal <= 5m: uses latest_minute (2m) instead of latest_final_minute (9m).
   mountWithLag(new Date(now - 120_000).toISOString(), new Date(now - 540_000).toISOString());
-  await screen.findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await screen.findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
   const counter = screen.getByText('采集延迟').closest('.dn-counter') as HTMLElement;
   expect(counter.getAttribute('title')).toBe('最新分钟数据距现在的时间（正常 2–3 分钟）');
   const normalValue = counter.querySelector('.dn-counter-value')!;
@@ -889,13 +889,13 @@ it('uses pipeline.latest_minute for 采集延迟 with tooltip and severity colou
 
   // Amber 5-10m: falls back to latest_final_minute (7m) when latest_minute is null.
   mountWithLag(null, new Date(now - 420_000).toISOString());
-  await screen.findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await screen.findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
   const amberValue = screen.getByText('采集延迟').closest('.dn-counter')!.querySelector('.dn-counter-value')!;
   expect(amberValue.className).toContain('dn-counter-amber');
 
   // Red > 10m.
   mountWithLag(new Date(now - 720_000).toISOString(), new Date(now - 900_000).toISOString());
-  await screen.findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
+  await screen.findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
   const redValue = screen.getByText('采集延迟').closest('.dn-counter')!.querySelector('.dn-counter-value')!;
   expect(redValue.className).toContain('dn-counter-red');
 });
@@ -1071,12 +1071,12 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   renderDesk();
   const heroPanel = await screen.findByRole('region', { name: '实盘绩效' });
   await within(heroPanel).findByText('实盘');
-  expect(within(heroPanel).getByText('◆ 实盘 · Jev 5 仓')).toBeTruthy();
+  expect(within(heroPanel).getByRole('heading', { level: 2, name: '◆ 实盘 · Jev 5 仓' })).toBeTruthy();
   expect(within(heroPanel).getByText('实盘 · 2x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停')).toBeTruthy();
 
   const ordersPanel = await screen.findByRole('region', { name: '下单' });
   expect(within(ordersPanel).queryByText('模拟盘')).toBeNull();
-  expect(within(ordersPanel).getByText('◆ 持仓 · Jev 5 仓')).toBeTruthy();
+  expect(within(ordersPanel).getByRole('heading', { level: 2, name: '◆ 持仓 · Jev 5 仓' })).toBeTruthy();
   expect(within(ordersPanel).getByText('2/5 持仓')).toBeTruthy();
 
   // Wait for /library/cycles/open data to render the 4-stop long progress bar.
@@ -1563,7 +1563,7 @@ it('renders real-time performance strip with signed number colours, sample-size 
 
   renderDesk();
   const hero = screen.getByRole('region', { name: '实盘绩效' });
-  expect(within(hero).getByText('◆ 实盘 · Jev 5 仓')).toBeTruthy();
+  expect(within(hero).getByRole('heading', { level: 2, name: '◆ 实盘 · Jev 5 仓' })).toBeTruthy();
   const strip = await within(hero).findByLabelText('实盘实时收益');
   expect(within(screen.getByRole('region', { name: '下单' })).queryByLabelText('实盘实时收益')).toBeNull();
 

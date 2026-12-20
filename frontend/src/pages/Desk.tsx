@@ -151,7 +151,7 @@ function CandidatePoolPanel({
 
   return <section className="dn-panel dn-picks" aria-label="选币">
     <div className="dn-panel-head">
-      <h2>◆ 候选池 <span className="dn-panel-head-sub">· {totalCount} 个 · Jev 看前 {jevCap}</span></h2>
+      <h2>◆ 候选池 <span className="dn-panel-head-sub">· {totalCount} · Jev 前 {jevCap}</span></h2>
       <span className="dn-panel-sub">多 {longCount} · 空 {shortCount}</span>
     </div>
     <div className="dn-panel-body dn-picks-body">

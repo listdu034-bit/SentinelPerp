@@ -276,7 +276,7 @@ export default function StarMapTorus({
     const measureAndSync = () => {
       const rect = stage.getBoundingClientRect();
       const w = Math.max(260, Math.round(rect.width || stage.clientWidth || 560));
-      const h = Math.max(320, Math.round(rect.height || stage.clientHeight || 460));
+      const h = Math.max(220, Math.round(rect.height || stage.clientHeight || 460));
       setStageSize(prev => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
       if (isMotionFrozen(reducedMotionRef.current)) {
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -389,16 +389,23 @@ export default function StarMapTorus({
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
       // Size torus relative to its panel so it fills the stage cleanly without clipping tentacles.
+      // Keep a minimum hole-safe major radius on compact (390px) panels so the central slit stays crisp and strand-free.
       const isNarrow = width < 520;
-      const padPx = isNarrow ? 50 : 68;
+      const padPx = isNarrow ? 34 : 68;
       const discW = isNarrow
-        ? Math.min(width * 0.68, Math.max(120, width - padPx * 2))
+        ? Math.min(width * 0.78, Math.max(180, width - padPx * 2))
         : Math.min(width * 0.72, Math.max(160, width - padPx * 2));
       const discH = isNarrow
-        ? Math.min(height * 0.62, Math.max(120, height - padPx * 2))
+        ? Math.min(height * 0.80, Math.max(180, height - 44))
         : Math.min(height * 0.64, Math.max(160, height - padPx * 2));
-      const baseMajorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
-      const visCx = width * 0.5;
+      const minHoleSafeMajorR = width >= 280 && height >= 260 ? 66 : 0;
+      const baseMajorR = Math.max(
+        minHoleSafeMajorR,
+        Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height),
+      );
+      // Compensate optical left-bulge of the 35° perspective tilt so the torus reads centred horizontally in the panel.
+      const opticalShiftX = 0.24 * baseMajorR;
+      const visCx = width * 0.5 + opticalShiftX;
 
       const projectAllNodes = (
         activeMajorR: number,
@@ -460,7 +467,7 @@ export default function StarMapTorus({
         return { list, originX: ox, originY: oy, minTopEdge, maxBottomEdge };
       };
 
-      const edgeMargin = isNarrow ? 10 : 12;
+      const edgeMargin = isNarrow ? 9 : 12;
       let majorR = baseMajorR;
       let visCy = height * 0.5;
       let projectedList: Array<{ node: TorusNode; proj: TorusProjected }>;
@@ -489,12 +496,12 @@ export default function StarMapTorus({
             Math.max(visCy - firstPass.minTopEdge, firstPass.maxBottomEdge - visCy) - discHalfH,
           );
           const neededScale = Math.max(
-            0.42,
+            0.15,
             Math.min(1, (availHalf - discHalfH - 10) / tentacleReach),
           );
           const shrinkDisc =
-            availHalf < discHalfH + 22 ? Math.max(0.74, (availHalf - 22) / discHalfH) : 1;
-          majorR = baseMajorR * shrinkDisc;
+            availHalf < discHalfH + 18 ? Math.max(0.84, (availHalf - 18) / discHalfH) : 1;
+          majorR = Math.max(minHoleSafeMajorR, baseMajorR * shrinkDisc);
           visCy = height * 0.5;
           const secondPass = projectAllNodes(majorR, visCy, neededScale);
           projectedList = secondPass.list;
@@ -564,6 +571,7 @@ export default function StarMapTorus({
       if (stageRef.current) {
         stageRef.current.dataset.holeX = String(Math.round(holeCx));
         stageRef.current.dataset.holeY = String(Math.round(holeCy));
+        stageRef.current.dataset.torusCx = String(Math.round(visCx));
         stageRef.current.dataset.torusCy = String(Math.round(visCy));
         stageRef.current.dataset.discTopY = String(Math.round(discTopY));
         stageRef.current.dataset.topTipY = String(Math.round(minTopTipY));

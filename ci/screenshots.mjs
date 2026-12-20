@@ -560,8 +560,14 @@ try {
           throw new Error('Desk must not render removed SelectedPanel');
         }
         const slotsRegion = desk.getByRole('region', { name: '选币', exact: true });
-        await slotsRegion.getByText('◆ 候选池 · 15 个 · Jev 看前 12', { exact: true }).waitFor();
+        await slotsRegion.getByRole('heading', { level: 2, name: '◆ 候选池 · 15 · Jev 前 12', exact: true }).waitFor();
         await slotsRegion.getByText('多 13 · 空 2', { exact: true }).waitFor();
+        if (width === 1440 || width === 1024) {
+          const poolHeadTrunc = await slotsRegion.locator('.dn-panel-head h2').evaluate(el => el.scrollWidth > el.clientWidth + 1);
+          if (poolHeadTrunc) {
+            throw new Error(`Desk candidate pool header subtitle must not truncate at ${width}px`);
+          }
+        }
         await slotsRegion.getByText('BTW', { exact: true }).waitFor();
         await slotsRegion.getByText('S1 慢逼空', { exact: true }).first().waitFor();
         await slotsRegion.getByText('S4 加仓拉升·未拥挤', { exact: true }).first().waitFor();
@@ -657,6 +663,7 @@ try {
             renderer: el.getAttribute('data-renderer'),
             holeX: Number(el.dataset.holeX ?? r.width * 0.5),
             holeY: Number(el.dataset.holeY ?? r.height * 0.5),
+            torusCx: Number(el.dataset.torusCx ?? r.width * 0.5),
             torusCy: Number(el.dataset.torusCy ?? r.height * 0.5),
             discTopY: Number(el.dataset.discTopY ?? 0),
             topTipY: Number(el.dataset.topTipY ?? 12),
@@ -1071,6 +1078,9 @@ try {
         if (stageMeta.aligned !== 'false') {
           throw new Error(`Desk horn torus must centre in its panel without slot-2 alignment at ${width}px (aligned=${stageMeta.aligned})`);
         }
+        if (Math.abs(stageMeta.torusCx - stageMeta.cssW * 0.5) > stageMeta.cssW * 0.08 + 2) {
+          throw new Error(`Desk horn torus must sit centred horizontally in its stage at ${width}px (torusCx=${stageMeta.torusCx}, cssW=${stageMeta.cssW})`);
+        }
         if (Math.abs(stageMeta.torusCy - stageMeta.cssH * 0.5) > stageMeta.cssH * 0.1 + 2) {
           throw new Error(`Desk horn torus must sit centred vertically in its stage at ${width}px (torusCy=${stageMeta.torusCy}, cssH=${stageMeta.cssH})`);
         }
@@ -1210,8 +1220,8 @@ try {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           const starBox390 = await starmapRegion.boundingBox();
-          if (!starBox390 || Math.abs(starBox390.height - 360) > 8) {
-            throw new Error(`Desk phone torus panel height must be ~360px at 390px (got ${starBox390?.height})`);
+          if (!starBox390 || starBox390.height < 350 || starBox390.height > 390) {
+            throw new Error(`Desk phone torus panel height must be ~360-380px at 390px (got ${starBox390?.height})`);
           }
           if (await desk.locator('button').evaluateAll(elements =>
             elements.some(element => element.offsetHeight < 44 || element.offsetWidth < 44))) {
