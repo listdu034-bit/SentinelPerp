@@ -983,7 +983,9 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
     armed: true,
     allow_long: true,
     allow_short: true,
-    auto_leverage: 2,
+    auto_leverage: 6,
+    long_leverage: 6,
+    short_leverage: 4,
     pct: 0.05,
     daily_loss_pct: 0.03,
     open_count: 2,
@@ -1072,7 +1074,7 @@ it('shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symb
   const heroPanel = await screen.findByRole('region', { name: '实盘绩效' });
   await within(heroPanel).findByText('实盘');
   expect(within(heroPanel).getByRole('heading', { level: 2, name: '◆ 实盘 · Jev 5 仓' })).toBeTruthy();
-  expect(within(heroPanel).getByText('实盘 · 2x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停')).toBeTruthy();
+  expect(within(heroPanel).getByText('实盘 · 多 6x · 空 4x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停')).toBeTruthy();
 
   const ordersPanel = await screen.findByRole('region', { name: '下单' });
   expect(within(ordersPanel).queryByText('模拟盘')).toBeNull();
@@ -1542,6 +1544,9 @@ it('renders real-time performance strip with signed number colours, sample-size 
     200,
     makeLiveAutoFixture({
       armed: true,
+      auto_leverage: 5,
+      long_leverage: 5,
+      short_leverage: 5,
       today_realized: -1.25,
       unrealized_pnl: 0,
       performance: {
@@ -1594,14 +1599,17 @@ it('renders real-time performance strip with signed number colours, sample-size 
   expect(
     within(strip).getByText('自 12-18 起 · 已平 4 笔 · 手续费+资金费 −0.42 U · 样本少'),
   ).toBeTruthy();
-  expect(within(strip).getByText(/实盘 · 1x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停/)).toBeTruthy();
+  expect(within(strip).getByText('实盘 · 5x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停')).toBeTruthy();
 
-  // 2) >= 30 closed trades omits "样本少"; null win_rate / total_pct handled cleanly
+  // 2) >= 30 closed trades omits "样本少"; distinct long/short leverages show both sides; null total_pct handled cleanly
   cleanup();
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(
     200,
     makeLiveAutoFixture({
       armed: true,
+      auto_leverage: 7,
+      long_leverage: 7,
+      short_leverage: 4,
       today_realized: 5.5,
       unrealized_pnl: -2.1,
       performance: {
@@ -1629,6 +1637,7 @@ it('renders real-time performance strip with signed number colours, sample-size 
   expect(within(strip30).getByText('18/30')).toBeTruthy();
   expect(within(strip30).getByText('+5.50 U').className).toContain('dn-up');
   expect(within(strip30).getByText('−2.10 U').className).toContain('dn-down');
+  expect(within(strip30).getByText('实盘 · 多 7x · 空 4x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停')).toBeTruthy();
   expect(
     within(strip30).getByText('自 12-01 起 · 已平 30 笔 · 手续费+资金费 −3.80 U'),
   ).toBeTruthy();
