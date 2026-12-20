@@ -41,8 +41,8 @@ OKX 公开行情（REST / WebSocket）
 - 见顶红灯在每分钟第 45 秒计算滚动条件并更新亮灯事件。[见顶红灯](docs/TOP_WARNING.md)
 - 见顶观察在每分钟第 50 秒记录模拟信号，满 24 小时后按路径评分，仅供观察。[见顶观察](docs/TOP_WATCH.md)
 - 周期特征库在每小时第 16 分保存上涨周期（起涨→见顶→下跌），可在特征库页面查看。[周期特征库](docs/CYCLE_LIBRARY.md)
-- 小时机会模型按大幅波动概率排序。交易表现未超过同小时山寨币对照，排名用于观察清单。[机会](docs/OPPORTUNITIES.md)
-- 旧案例库和案例共识已于 2026-12-14 退役，历史数据与读取接口保留至第 3b 步。[旧案例库](docs/CASE_LIBRARY.md) · [共识](docs/CONSENSUS.md)
+- 多空候选池（无上限，Jev 看前 12）与 Jev v3 / OKX 实盘自动交易（最多 5 仓、总权益均分 1/5、1–20x 逐仓杠杆、仅止损离场）详见 [线上规则总表](docs/RULES.md) 与 [Jev 文档](docs/JEV.md)。
+- 旧手动案例库、案例共识、异动任务与小时机会模型打分已退役，历史表只读保留；阶段历史接口 `GET /api/opportunity-model/phases/{symbol}` 保持在线。
 
 阶段、红灯和见顶观察均由小时或分钟数据驱动。旧 OKX 日线阶段和红灯任务已退出调度，历史表保留。
 
@@ -50,14 +50,14 @@ OKX 公开行情（REST / WebSocket）
 
 | 分组 | 页面 |
 | --- | --- |
-| 市场 | 交易台 `/desk`（登录后默认首页）、截面 `/screener`、榜单 `/rankings`、异动 `/movers`、合约 `/markets/:symbol` |
-| 分析 | 特征库 `/library`、机会 `/opportunities`、回测 `/opportunity-model` |
+| 市场 | 交易台 `/desk`（登录后默认首页）、截面 `/screener`、榜单 `/rankings`、合约 `/markets/:symbol` |
+| 分析 | 特征库 `/library`、候选池与计分板 `/picks` |
 | 交易 | 账户 `/account` |
 | 系统 | 系统状态 `/status`、数据质量 `/quality`、设置 `/settings` |
 
-旧的 `/feature-analysis?symbol=...` 书签会转到对应合约详情。
+旧的 `/feature-analysis?symbol=...`、`/movers`、`/library/cases*` 书签会自动重定向到新页面。
 
-机会页有上涨、大波动、见顶红灯和阶段四个标签。OKX 模拟盘机器人已暂停，等待新的信号来源。账户仍提供模拟盘历史和手动交易。交易默认关闭，实盘手动操作需显式确认。通过控制台设置录入 OKX API 凭据，仅授予所需权限，禁止提现权限。参见 [交易](docs/TRADING.md) 和 [账户接入](docs/EXCHANGE_ACCOUNTS.md)。
+自动交易仅支持 OKX 实盘（模拟盘已移除）：最多持有 5 仓（单次 Jev 决策至多 2 笔），每仓保证金按总权益 ÷ 5（上限为可用余额 97%，余额不足以 95% 重试一次），支持 1–20x 用户可调逐仓杠杆（安全参考多 ≤ 7x / 空 ≤ 4x），仅挂止损（多 −10% + 见顶离场 + 48h；空 min(前高, +20%) + 48h）。交易默认关闭，开启实盘自动交易或实盘手动操作均需显式确认。通过控制台设置录入 OKX API 凭据，仅授予所需权限，禁止提现权限。参见 [线上规则总表](docs/RULES.md)、[Jev 文档](docs/JEV.md)、[交易](docs/TRADING.md) 和 [账户接入](docs/EXCHANGE_ACCOUNTS.md)。
 
 ## 快速启动
 

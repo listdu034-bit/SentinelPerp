@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import math
-from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 
@@ -25,15 +24,11 @@ from backend.features.invalidation import (
     queue_table,
 )
 from backend.features.quality_state import queue_snapshot
-from backend.library.analysis import CaseAnalysisService
 from backend.library.case_anchors import LOCK as CASE_ANCHORS_LOCK
 from backend.library.case_anchors import run_case_anchors_hourly
-from backend.library.consensus_service import ConsensusService
 from backend.library.cycle_analysis import run_pending as run_cycle_analysis
 from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
-from backend.library.mover_cases import prepare_mover_cases, request_queued_case
-from backend.movers.live import run_tick
 from backend.opportunities.chooser import (
     DEFAULT_MAX_POSITIONS,
     LATEST_DECISION_SQL,
@@ -51,8 +46,6 @@ from backend.opportunities.exit_signals import (
     evaluate_live_exit_signals,
     record_live_exit_observations,
 )
-from backend.opportunities.live import OPPORTUNITY_SCORE_LOCK
-from backend.opportunities.live import run as score_hour
 from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
 from backend.opportunities.phase_hourly import run as run_phase
 from backend.opportunities.slots import LOCK as PICK_SLOTS_LOCK
@@ -127,11 +120,6 @@ class M2Runtime:
         self.calculator = MarketFeatureCalculator(pool)
         self.analysis = FeatureExtractionService(pool, settings)
         self.explanations = ExplanationService(pool, settings, self.analysis.semaphore)
-        self.case_analyses = CaseAnalysisService(
-            pool, settings, self.analysis.semaphore
-        )
-        self.consensus = ConsensusService(pool, settings, self.analysis.semaphore)
-        self.consensus_recovery = None
         self.embeddings = EmbeddingService(settings)
         self.cases = CaseService(pool, self.embeddings, settings.openai_embedding_model)
         self.scheduler = AsyncIOScheduler(timezone="UTC")
@@ -148,8 +136,6 @@ class M2Runtime:
         self.basis_backlog = {}
         self.liquidation_cleanup_cursor = None
         self.liquidation_backlog = {}
-        self.mover_failures = 0
-        self.mover_case_attempts = {}
         self._cycle_watch_state = {}
         self._pick_slots_state = {}
         self._jev_breaker = CircuitBreaker()
@@ -189,7 +175,6 @@ class M2Runtime:
                         "features": 420210,
                         "integrity": 420212,
                         "pipeline_hours": 420213,
-                        "movers": 420214,
                         "hourly": HOURLY_LOCK,
                         "top_warning": TOP_WARNING_LOCK,
                         "top_watch": TOP_WATCH_LOCK,
@@ -198,7 +183,6 @@ class M2Runtime:
                         "phase_hourly": PHASE_HOURLY_LOCK,
                         "cycle_library": CYCLE_LIBRARY_LOCK,
                         "case_anchors": CASE_ANCHORS_LOCK,
-                        "opportunity_score": OPPORTUNITY_SCORE_LOCK,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
@@ -768,54 +752,6 @@ class M2Runtime:
             # Observation history must never break a completed integrity job.
             log.exception("Cannot persist integrity run history")
 
-    async def _mover_tick(self, db):
-        await db.execute("SET LOCAL statement_timeout = '4s'")
-        await run_tick(db, datetime.now(timezone.utc))
-
-    async def mover_tick(self):
-        try:
-            await self._job("movers", self._mover_tick, with_connection=True)
-        except Exception:
-            self.mover_failures += 1
-            log.exception("mover_tick failed")
-
-    async def mover_cases_tick(self):
-        # Not an advisory-lock job: SKIP LOCKED plus one scheduler instance
-        # is the race control. A database-wide lock would collide in CI.
-        if self.stopping or not self.settings.mover_cases_enabled:
-            return
-        task = asyncio.current_task()
-        self.running.add(task)
-        began = monotonic()
-        result = {"created": 0, "skipped": 0, "analysed": 0, "pending_events": 0}
-        try:
-            # The provider call waits 15-60s. Return the connection before it.
-            async with self.pool.acquire() as db:
-                prepared = await prepare_mover_cases(
-                    db,
-                    self.settings,
-                    self.case_analyses,
-                    self.mover_case_attempts,
-                )
-            case_id = prepared.pop("queued_case_id")
-            prepared["analysed"] = await request_queued_case(
-                self.case_analyses, case_id
-            )
-            result = prepared
-        except Exception:
-            log.exception("mover_cases failed")
-        finally:
-            self.running.discard(task)
-            log.info(
-                "mover_cases created=%d skipped=%d analysed=%d "
-                "pending_events=%d duration=%.3f",
-                result["created"],
-                result["skipped"],
-                result["analysed"],
-                result["pending_events"],
-                monotonic() - began,
-            )
-
     async def hourly_tick(self):
         # Features are final six minutes after the minute. At :12 the previous
         # hour is complete; the bucket that contains now is left unwritten.
@@ -1093,37 +1029,6 @@ class M2Runtime:
         finally:
             self.running.discard(task)
 
-    async def opportunity_score_tick(self):
-        # At :13, T is the previous hour: floor(now) - 1h. Hourly at :12 has
-        # rewritten that hour. The hour that contains now is still open.
-        began = monotonic()
-        summary = None
-
-        async def write(db):
-            nonlocal summary
-            summary = await score_hour(
-                db, scan_consensus=self.settings.legacy_library_enabled
-            )
-
-        try:
-            await self._job("opportunity_score", write, with_connection=True)
-        except Exception:
-            log.exception("opportunity_score failed")
-            return
-        if summary is None or summary.get("skipped"):
-            return
-        log.info(
-            "opportunity_score hour=%s models=%s symbols=%d eligible=%d "
-            "filled=%d duration_seconds=%.3f cpu_seconds=%.3f",
-            summary["hour"].isoformat(),
-            ",".join(summary["models"]),
-            summary["symbols"],
-            summary["eligible"],
-            summary["filled"],
-            monotonic() - began,
-            summary["cpu_seconds"],
-        )
-
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -1166,33 +1071,10 @@ class M2Runtime:
                     monotonic() - began,
                 )
 
-    async def consensus_daily(self):
-        if self.stopping:
-            return
-        try:
-            await self.consensus.maybe_daily()
-        except Exception:
-            log.exception("consensus_daily failed")
-
-    async def consensus_backtest(self):
-        if self.stopping:
-            return
-        try:
-            await self.consensus.refresh_backtest()
-        except Exception:
-            log.exception("consensus_backtest failed")
-
     def start(self):
         self.analysis.start()
         self.explanations.start()
-        if self.settings.legacy_library_enabled:
-            self.case_analyses.start()
-            # The loop is running: lifespan and the scheduler test both call start
-            # from a coroutine. A crashed pending row must not 409 the next boot.
-            self.consensus_recovery = asyncio.create_task(self.consensus.recover())
         if self.settings.m2_scheduler_enabled:
-            # Movers runs at second 40 when enabled, after the feature tick at
-            # second 10 has rewritten finality.
             periodic = [
                 ("features", self.feature_tick, 1, 10),
                 ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
@@ -1202,8 +1084,6 @@ class M2Runtime:
                 ("pick_slots", self.pick_slots_tick, 1, 54),
                 ("integrity", self.integrity_tick, 15, 10),
             ]
-            if self.settings.movers_enabled:
-                periodic.append(("movers", self.mover_tick, 1, 40))
             for identifier, callback, minutes, second in periodic:
                 self.scheduler.add_job(
                     callback,
@@ -1225,17 +1105,6 @@ class M2Runtime:
                 coalesce=True,
                 misfire_grace_time=30,
             )
-            if self.settings.opportunity_score_enabled:
-                self.scheduler.add_job(
-                    self.opportunity_score_tick,
-                    "cron",
-                    minute=13,
-                    second=30,
-                    id="opportunity_score",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=30,
-                )
             self.scheduler.add_job(
                 self.phase_tick,
                 "cron",
@@ -1280,48 +1149,10 @@ class M2Runtime:
                 misfire_grace_time=30,
                 next_run_time=first_warm,
             )
-            if self.settings.legacy_library_enabled:
-                if self.settings.mover_cases_enabled:
-                    self.scheduler.add_job(
-                        self.mover_cases_tick,
-                        "cron",
-                        minute="*/2",
-                        second=50,
-                        id="mover_cases",
-                        max_instances=1,
-                        coalesce=True,
-                        misfire_grace_time=30,
-                    )
-                self.scheduler.add_job(
-                    self.consensus_daily,
-                    "cron",
-                    hour=2,
-                    minute=40,
-                    second=0,
-                    id="consensus_daily",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=3600,
-                )
-                self.scheduler.add_job(
-                    self.consensus_backtest,
-                    "cron",
-                    hour=2,
-                    minute=50,
-                    second=0,
-                    id="consensus_backtest",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=3600,
-                )
             self.scheduler.start()
 
     async def close(self):
         self.stopping = True
-        recovery = self.consensus_recovery
-        if recovery is not None:
-            with suppress(Exception):
-                await recovery
         if self.scheduler.running:
             self.scheduler.pause()
         for task in list(self.running):
@@ -1329,8 +1160,6 @@ class M2Runtime:
         await asyncio.gather(*list(self.running), return_exceptions=True)
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
-        await self.consensus.close()
-        await self.case_analyses.close()
         await self.explanations.close()
         await self.analysis.close()
         await self.embeddings.close()

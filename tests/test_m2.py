@@ -263,22 +263,11 @@ async def test_search_filters_model_representation_container_and_threshold():
     assert args[1:] == ["test-model", "market-window-v1", container, 0.8, 5]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.parametrize("opp_score", [False, True])
-@pytest.mark.parametrize("retired_jobs", [False, True])
-async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retired_jobs):
-    defaults = Settings(_env_file=None)
-    assert defaults.opportunity_score_enabled is False
-    assert defaults.movers_enabled is False
+async def test_scheduler_job_registration_and_shutdown():
     runtime = M2Runtime(
         Pool(Connection()),
         None,
-        Settings(
-            _env_file=None,
-            legacy_library_enabled=legacy,
-            opportunity_score_enabled=opp_score,
-            movers_enabled=retired_jobs,
-        ),
+        Settings(_env_file=None),
     )
     runtime.start()
     jobs = {job.id: job for job in runtime.scheduler.get_jobs()}
@@ -296,15 +285,7 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
         "case_anchors",
         "cycle_analysis",
     }
-    if retired_jobs:
-        expected.add("movers")
-    if opp_score:
-        expected.add("opportunity_score")
-    if legacy:
-        expected.update({"mover_cases", "consensus_daily", "consensus_backtest"})
     assert set(jobs) == expected
-    assert (runtime.consensus_recovery is not None) == legacy
-    assert (runtime.case_analyses.recovery is not None) == legacy
     source = (
         Path(__file__).parents[1].joinpath("backend/features/runtime.py").read_text()
     )
@@ -315,14 +296,15 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
     assert "second='10'" in str(jobs["features"].trigger)
     assert jobs["integrity"].max_instances == 1
     assert "*/15" in str(jobs["integrity"].trigger)
-    if retired_jobs:
-        movers = jobs["movers"]
-        assert movers.max_instances == 1 and movers.coalesce
-        assert movers.misfire_grace_time == 30
-        assert "*/1" in str(movers.trigger) and "second='40'" in str(movers.trigger)
-    else:
-        assert "movers" not in jobs
-    assert "coin_picks" not in jobs
+    for retired in (
+        "movers",
+        "mover_cases",
+        "opportunity_score",
+        "consensus_daily",
+        "consensus_backtest",
+        "coin_picks",
+    ):
+        assert retired not in jobs
     watch = jobs["top_watch"]
     assert watch.max_instances == 1 and watch.coalesce
     assert "second='50'" in str(watch.trigger)
@@ -335,38 +317,12 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
     assert "minute='12'" in str(hourly.trigger)
     assert "second='10'" in str(hourly.trigger)
     assert "*/12" not in str(hourly.trigger)
-    if opp_score:
-        score = jobs["opportunity_score"]
-        assert score.max_instances == 1 and score.coalesce
-        assert score.misfire_grace_time == 30
-        assert "minute='13'" in str(score.trigger)
-        assert "second='30'" in str(score.trigger)
-    else:
-        assert "opportunity_score" not in jobs
-    if legacy:
-        cases = jobs["mover_cases"]
-        assert cases.max_instances == 1 and cases.coalesce
-        assert cases.misfire_grace_time == 30
-        assert "*/2" in str(cases.trigger) and "second='50'" in str(cases.trigger)
     warm = jobs["pipeline_hours"]
     assert warm.max_instances == 1 and warm.coalesce
     assert warm.misfire_grace_time == 30
     assert "*/5" in str(warm.trigger) and "second='40'" in str(warm.trigger)
     assert warm.next_run_time.second == 40
     assert 0 < (warm.next_run_time - datetime.now(timezone.utc)).total_seconds() <= 60
-    if legacy:
-        daily = jobs["consensus_daily"]
-        assert daily.max_instances == 1 and daily.coalesce
-        assert daily.misfire_grace_time == 3600
-        assert "hour='2'" in str(daily.trigger)
-        assert "minute='40'" in str(daily.trigger)
-        assert "second='0'" in str(daily.trigger)
-        backtest = jobs["consensus_backtest"]
-        assert backtest.max_instances == 1 and backtest.coalesce
-        assert backtest.misfire_grace_time == 3600
-        assert "hour='2'" in str(backtest.trigger)
-        assert "minute='50'" in str(backtest.trigger)
-        assert "second='0'" in str(backtest.trigger)
     phase = jobs["phase_hourly"]
     assert phase.max_instances == 1 and phase.coalesce
     assert phase.misfire_grace_time == 30
@@ -379,7 +335,6 @@ async def test_scheduler_job_registration_and_shutdown(legacy, opp_score, retire
     assert "minute='18'" in str(case_anchors.trigger)
     assert "second='0'" in str(case_anchors.trigger)
     assert '"case_anchors": CASE_ANCHORS_LOCK' in source
-    assert '"opportunity_score": OPPORTUNITY_SCORE_LOCK' in source
     await runtime.close()
 
 
