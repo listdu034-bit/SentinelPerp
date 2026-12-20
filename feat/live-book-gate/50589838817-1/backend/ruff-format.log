@@ -1,0 +1,23 @@
+unformatted: File would be reformatted
+   --> backend/exchange/okx_client.py:173:36
+    |
+172 |                         msg = payload.get("msg")
+    -                         safe_msg = (
+    -                             self._redact(msg, "") if isinstance(msg, str) else ""
+    -                         )
+173 +                         safe_msg = self._redact(msg, "") if isinstance(msg, str) else ""
+174 |                         safe_code = (
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_live_book_gate.py:443:26
+    |
+442 |         for u in updates
+    -         if u["id"] == 107
+    -         and u.get("status") == "open"
+    -         and "entry_impact_bps" in u
+443 +         if u["id"] == 107 and u.get("status") == "open" and "entry_impact_bps" in u
+444 |     ]
+    |
+
+2 files would be reformatted, 318 files already formatted
