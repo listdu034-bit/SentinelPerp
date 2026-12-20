@@ -50,6 +50,7 @@ beforeEach(() => {
   modesMock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   modesMock.onGet('/status').reply(200,{time:'2026-01-01T00:00:00Z',collection:{},redis:{},database:{},quality_score:100});
   modesMock.onGet('/status/pipeline').reply(200,pipelineFixture);
+  modesMock.onGet('/quality/overview').reply(200,qualityFixture);
   viewportWidth = 1440;
   setToken("test-token");
   authMock = new MockAdapter(authHttp);
@@ -108,28 +109,10 @@ it("restores a session and clears the token after logout", async () => {
 });
 it.each([
   [
-    "/status",
-    "系统状态",
-    "/status",
-    {
-      time: "2026-01-01T00:00:00Z",
-      collection: {},
-      redis: {},
-      database: {},
-      quality_score: 100,
-    },
-  ],
-  [
     "/markets/BTC-USDT-SWAP",
     "BTC-USDT-SWAP",
     "/candles/BTC-USDT-SWAP",
     { items: [], total: 0 },
-  ],
-  [
-    "/quality",
-    "数据质量",
-    "/quality/overview",
-    qualityFixture,
   ],
 ])(
   "renders route %s with API contract fixtures",
@@ -193,8 +176,7 @@ it.each(["/login", "/quality?window=24h"])("completes fresh login from %s and op
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
     expect(await screen.findByText("admin")).toBeTruthy();
     expect(getToken()).toBe("new-token");
-    expect(await screen.findByRole("heading", { name: path === "/login" ? "系统状态" : "数据质量" })).toBeTruthy();
-    expect(authMock.history.get).toHaveLength(1);
+    expect(await screen.findByRole("heading", { name: "交易台" })).toBeTruthy();
     expect(mock.history.get[0]?.headers?.Authorization).toBe("Bearer new-token");
   } finally {
     client.clear();
@@ -293,14 +275,14 @@ it('places mobile navigation and account in a drawer and closes it after navigat
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('operator')).toBeTruthy();
     expect(within(drawer).getByRole('button', {name:'退出登录'})).toBeTruthy();
-    fireEvent.click(within(drawer).getByRole('link', {name:'数据质量'}));
-    expect(await screen.findByRole('heading', {name:'数据质量',level:1})).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole('link', {name:'特征库'}));
+    expect(await screen.findByRole('heading', {name:'特征库',level:1})).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   } finally { client.clear(); mock.restore(); }
 }, 30000);
 
 
-it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model'])(
+it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model', '/status', '/quality'])(
   'redirects removed route %s to /desk with updated primary nav',
   async (oldPath) => {
     const client = renderRoute(oldPath);
@@ -308,8 +290,9 @@ it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model'])(
       expect(await screen.findByRole('heading', { name: '交易台', level: 1 }, { timeout: 15000 })).toBeTruthy();
       const links = within(screen.getByRole('navigation', { name: '主导航' })).getAllByRole('link');
       expect(links.map(link => link.getAttribute('href'))).toEqual([
-        '/desk', '/library', '/picks', '/account',
+        '/desk', '/library', '/picks', '/account', '/settings',
       ]);
+      expect(within(screen.getByRole('navigation', { name: '主导航' })).queryByRole('button', { name: '系统' })).toBeNull();
     } finally { client.clear(); }
   },
   30000,

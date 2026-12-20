@@ -6,6 +6,7 @@ import { ConfigProvider } from "antd";
 import MockAdapter from "axios-mock-adapter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Settings from "./Settings";
+import { http } from "../api";
 import { authHttp } from "../auth";
 import { exchangeList, savedKey } from "../../tests/exchanges";
 vi.mock("@ant-design/icons", () => ({ ApiOutlined: () => null, ReloadOutlined: () => null, SaveOutlined: () => null, CheckCircleOutlined:()=>null,ClockCircleOutlined:()=>null,ExclamationCircleFilled:()=>null,WarningOutlined:()=>null }));
@@ -22,16 +23,25 @@ beforeAll(() => {
     window.getComputedStyle = element => original(element);
 });
 let mock: MockAdapter;
+let apiMock: MockAdapter;
 let queryClient: QueryClient;
-afterEach(() => { cleanup(); queryClient.clear(); mock.restore(); });
+afterEach(() => { cleanup(); queryClient.clear(); mock.restore(); apiMock.restore(); });
 async function start(status: Record<string,unknown> = { configured: false, ai_enabled: false }, exchanges = exchangeList(savedKey)) {
     mock = new MockAdapter(authHttp);
+    apiMock = new MockAdapter(http);
     queryClient = new QueryClient();
     mock.onGet("/api/settings/ai-config/status").reply(200, status);
     mock.onGet("/api/settings/jev-config/status").reply(200, {
         configured: false, masked_api_key: null, base_url: null, model: null,
     });
     mock.onGet("/api/exchanges").reply(200, exchanges);
+    apiMock.onGet("/collection/modes").reply(200, {
+        time: "2026-12-20T00:00:00Z",
+        reference_symbols: ["BTC-USDT-SWAP"],
+        candles_only_symbols: [],
+        current: [{ symbol: "BTC-USDT-SWAP", mode: "reference", valid_from: "2026-11-10T00:00:00Z", valid_to: null, note: null }],
+        history: [{ symbol: "BTC-USDT-SWAP", mode: "reference", valid_from: "2026-11-10T00:00:00Z", valid_to: null, note: null }],
+    });
     render(<QueryClientProvider client={queryClient}><ConfigProvider theme={{ token: { motion: false } }}><Settings /></ConfigProvider></QueryClientProvider>);
     await waitFor(() => expect((screen.getByRole("button", { name: /保存配置/ }) as HTMLButtonElement).disabled).toBe(false));
 }
@@ -213,4 +223,13 @@ it('saves and clears Jev API key independently and points live auto controls to 
     fireEvent.click(jevSection.getByRole('button', { name: '清除 Jev Key' }));
     fireEvent.click(await screen.findByRole('button', { name: '确认清除' }));
     expect(await jevSection.findByText('Jev 未接入')).toBeTruthy();
+});
+
+it('renders CollectionModes control section on the Settings page', async () => {
+    await start();
+    const section = within(screen.getByRole('region', { name: '采集范围' }));
+    expect(await section.findByText('BTC-USDT-SWAP')).toBeTruthy();
+    expect(section.getByText('参考模式')).toBeTruthy();
+    expect(section.getByRole('button', { name: '恢复采集成交 BTC-USDT-SWAP' })).toBeTruthy();
+    expect(section.getByLabelText('新增参考币')).toBeTruthy();
 });
