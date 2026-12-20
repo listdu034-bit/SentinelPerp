@@ -1,0 +1,10 @@
+BEGIN
+psql:/task-scripts/migrate_top_watch.sql:9: NOTICE:  relation "top_watch_state" already exists, skipping
+CREATE TABLE
+psql:CREATE TABLE
+/task-scripts/migrate_top_watch.sql:33: NOTICE:  relation "top_watch_signals" already exists, skipping
+psql:/task-scripts/migrate_top_watch.sql:36: NOTICE:  relation "idx_top_watch_signals_at" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_top_watch.sql:38: NOTICE:  relation "idx_top_watch_pending" already exists, skipping
+CREATE INDEX
+COMMIT
