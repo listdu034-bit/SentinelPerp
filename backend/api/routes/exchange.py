@@ -13,7 +13,14 @@ from uuid import UUID
 from asyncpg import LockNotAvailableError, PostgresError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db
@@ -39,10 +46,17 @@ from backend.trading.executor import (
     AUTO_PCT_MAX,
     AUTO_PCT_MIN,
     DEFAULT_ORDER_SOURCE,
+    JEV_COOLDOWN_HOURS,
     JEV_MAX_POSITIONS,
+    LIVE_COOLDOWN_HOURS_MAX,
+    LIVE_COOLDOWN_HOURS_MIN,
+    LIVE_DAILY_LOSS_PCT_DEFAULT,
+    LIVE_DAILY_LOSS_PCT_MAX,
+    LIVE_DAILY_LOSS_PCT_MIN,
     LIVE_LOCK,
     LIVE_MAX_LEVERAGE,
     LIVE_MIN_LEVERAGE,
+    LIVE_MIN_POSITIONS,
     LIVE_SAFE_LEVERAGE,
     LIVE_SIZING_MODE,
     SETTINGS_ENV,
@@ -486,6 +500,36 @@ def _live_auto_connection(exchange: str) -> ExchangeAdapter:
 LiveAutoConnection = Annotated[ExchangeAdapter, Depends(_live_auto_connection)]
 
 
+def _validate_daily_loss_pct(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise ValueError("日亏停机比例格式无效")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("日亏停机比例格式无效")
+    try:
+        dec = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("日亏停机比例格式无效") from exc
+    if dec < LIVE_DAILY_LOSS_PCT_MIN or dec > LIVE_DAILY_LOSS_PCT_MAX:
+        raise ValueError("日亏停机比例须在 1%–20% 之间")
+    pct_scaled = dec * Decimal("100")
+    if pct_scaled != pct_scaled.quantize(Decimal("0.01")):
+        raise ValueError("日亏停机比例最多两位小数")
+    return dec.quantize(Decimal("0.0001"))
+
+
+LiveLeverageInt = Annotated[
+    int, Field(strict=True, ge=LIVE_MIN_LEVERAGE, le=LIVE_MAX_LEVERAGE)
+]
+LivePositionsInt = Annotated[
+    int, Field(strict=True, ge=LIVE_MIN_POSITIONS, le=JEV_MAX_POSITIONS)
+]
+LiveCooldownInt = Annotated[
+    int, Field(strict=True, ge=LIVE_COOLDOWN_HOURS_MIN, le=LIVE_COOLDOWN_HOURS_MAX)
+]
+
+
 class LiveAutoSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -493,9 +537,12 @@ class LiveAutoSettings(BaseModel):
     allow_long: Annotated[bool, Field(strict=True)] = False
     allow_short: Annotated[bool, Field(strict=True)] = False
     order_source: Literal["rule_top2", "jev"] = DEFAULT_ORDER_SOURCE
-    auto_leverage: Annotated[
-        int, Field(strict=True, ge=LIVE_MIN_LEVERAGE, le=LIVE_MAX_LEVERAGE)
-    ] = LIVE_MIN_LEVERAGE
+    auto_leverage: LiveLeverageInt | None = None
+    long_leverage: LiveLeverageInt | None = None
+    short_leverage: LiveLeverageInt | None = None
+    jev_max_positions: LivePositionsInt | None = None
+    daily_loss_pct: Decimal | None = None
+    cooldown_hours: LiveCooldownInt | None = None
     pct: Decimal | None = None
     confirm: str | None = None
 
@@ -503,6 +550,25 @@ class LiveAutoSettings(BaseModel):
     @classmethod
     def _check_pct(cls, value: object) -> Decimal | None:
         return _validate_auto_pct(value)
+
+    @field_validator("daily_loss_pct", mode="before")
+    @classmethod
+    def _check_daily_loss_pct(cls, value: object) -> Decimal | None:
+        return _validate_daily_loss_pct(value)
+
+    @model_validator(mode="after")
+    def _reject_explicit_null_risk_fields(self) -> "LiveAutoSettings":
+        for name in (
+            "auto_leverage",
+            "long_leverage",
+            "short_leverage",
+            "jev_max_positions",
+            "daily_loss_pct",
+            "cooldown_hours",
+        ):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
 
 
 def _iso_or_none(value) -> str | None:
@@ -664,26 +730,48 @@ async def live_auto_status(
     order_source = stored_map.get("order_source") or DEFAULT_ORDER_SOURCE
     max_positions = min(
         JEV_MAX_POSITIONS,
-        int(stored_map.get("jev_max_positions") or JEV_MAX_POSITIONS),
+        max(
+            LIVE_MIN_POSITIONS,
+            int(stored_map.get("jev_max_positions") or JEV_MAX_POSITIONS),
+        ),
     )
     pct_val = _float_or_none(stored_map.get("pct"))
     cap_val = _float_or_none(stored_map.get("max_notional_usdt"))
     daily_val = _float_or_none(stored_map.get("daily_loss_pct"))
     raw_lev = stored_map.get("auto_leverage")
-    auto_leverage = int(raw_lev) if raw_lev is not None else LIVE_MIN_LEVERAGE
+    fallback_lev = int(raw_lev) if raw_lev is not None else LIVE_MIN_LEVERAGE
+    raw_long_lev = stored_map.get("long_leverage")
+    raw_short_lev = stored_map.get("short_leverage")
+    long_leverage = int(raw_long_lev) if raw_long_lev is not None else fallback_lev
+    short_leverage = int(raw_short_lev) if raw_short_lev is not None else fallback_lev
+    raw_cd = stored_map.get("cooldown_hours")
+    cooldown_hours = (
+        min(
+            LIVE_COOLDOWN_HOURS_MAX,
+            max(LIVE_COOLDOWN_HOURS_MIN, int(raw_cd)),
+        )
+        if raw_cd is not None
+        else JEV_COOLDOWN_HOURS
+    )
     return {
         "armed": bool(stored_map.get("jev_enabled")),
         "allow_long": bool(stored_map.get("allow_long")),
         "allow_short": bool(stored_map.get("allow_short")),
         "order_source": order_source,
-        "auto_leverage": auto_leverage,
+        "auto_leverage": long_leverage,
+        "long_leverage": long_leverage,
+        "short_leverage": short_leverage,
         "max_leverage": LIVE_MAX_LEVERAGE,
         "safe_leverage": dict(LIVE_SAFE_LEVERAGE),
         "sizing_mode": LIVE_SIZING_MODE,
         "pct": pct_val if pct_val is not None else 0.05,
         "max_notional_usdt": cap_val if cap_val is not None else 100.0,
         "max_positions": max_positions,
-        "daily_loss_pct": daily_val if daily_val is not None else 0.03,
+        "jev_max_positions": max_positions,
+        "daily_loss_pct": (
+            daily_val if daily_val is not None else float(LIVE_DAILY_LOSS_PCT_DEFAULT)
+        ),
+        "cooldown_hours": cooldown_hours,
         "consecutive_errors": int(stored_map.get("consecutive_errors") or 0),
         "disarm_reason": stored_map.get("disarm_reason"),
         "armed_at": _iso_or_none(stored_map.get("armed_at")),
@@ -721,6 +809,72 @@ async def save_live_auto_settings(
     )
     effective_pct = settings.pct if settings.pct is not None else prev_pct
 
+    raw_prev_auto = existing_map.get("auto_leverage")
+    prev_fallback_lev = (
+        int(raw_prev_auto) if raw_prev_auto is not None else LIVE_MIN_LEVERAGE
+    )
+    prev_long_lev = (
+        int(existing_map["long_leverage"])
+        if existing_map.get("long_leverage") is not None
+        else prev_fallback_lev
+    )
+    prev_short_lev = (
+        int(existing_map["short_leverage"])
+        if existing_map.get("short_leverage") is not None
+        else prev_fallback_lev
+    )
+    prev_max_pos = min(
+        JEV_MAX_POSITIONS,
+        max(
+            LIVE_MIN_POSITIONS,
+            int(existing_map.get("jev_max_positions") or JEV_MAX_POSITIONS),
+        ),
+    )
+    raw_prev_daily = existing_map.get("daily_loss_pct")
+    prev_daily_loss = (
+        Decimal(str(raw_prev_daily))
+        if raw_prev_daily is not None
+        else LIVE_DAILY_LOSS_PCT_DEFAULT
+    )
+    raw_prev_cd = existing_map.get("cooldown_hours")
+    prev_cooldown_hours = (
+        int(raw_prev_cd) if raw_prev_cd is not None else JEV_COOLDOWN_HOURS
+    )
+
+    eff_long_lev = (
+        settings.long_leverage
+        if settings.long_leverage is not None
+        else (
+            settings.auto_leverage
+            if settings.auto_leverage is not None
+            else prev_long_lev
+        )
+    )
+    eff_short_lev = (
+        settings.short_leverage
+        if settings.short_leverage is not None
+        else (
+            settings.auto_leverage
+            if settings.auto_leverage is not None
+            else prev_short_lev
+        )
+    )
+    eff_max_pos = (
+        settings.jev_max_positions
+        if settings.jev_max_positions is not None
+        else prev_max_pos
+    )
+    eff_daily_loss = (
+        settings.daily_loss_pct
+        if settings.daily_loss_pct is not None
+        else prev_daily_loss
+    )
+    eff_cooldown_hours = (
+        settings.cooldown_hours
+        if settings.cooldown_hours is not None
+        else prev_cooldown_hours
+    )
+
     if settings.enabled:
         if not settings.allow_long and not settings.allow_short:
             raise HTTPException(400, "请至少开启做多或做空中的一个方向")
@@ -736,22 +890,24 @@ async def save_live_auto_settings(
             prev_long = bool(existing_map.get("allow_long"))
             prev_short = bool(existing_map.get("allow_short"))
             prev_src = existing_map.get("order_source") or DEFAULT_ORDER_SOURCE
-            prev_lev = (
-                int(existing_map["auto_leverage"])
-                if existing_map.get("auto_leverage") is not None
-                else LIVE_MIN_LEVERAGE
-            )
             enabling_new_side = (settings.allow_long and not prev_long) or (
                 settings.allow_short and not prev_short
             )
             changing_source = settings.order_source != prev_src
-            changing_leverage = settings.auto_leverage != prev_lev
-            if (
-                enabling_new_side or changing_source or changing_leverage
-            ) and settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
+            risk_increased = (
+                enabling_new_side
+                or changing_source
+                or eff_long_lev > prev_long_lev
+                or eff_short_lev > prev_short_lev
+                or eff_max_pos > prev_max_pos
+                or eff_daily_loss > prev_daily_loss
+                or eff_cooldown_hours < prev_cooldown_hours
+            )
+            if risk_increased and settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
                 raise HTTPException(
                     400,
-                    "运行中新增方向、切换来源或修改杠杆需先停止或重新输入确认口令",
+                    "运行中提高风险（新增方向、切换来源、提高杠杆/持仓数/"
+                    "日亏上限或缩短冷却）需先停止或重新输入确认口令",
                 )
 
         # Run OKX key and daily-stop checks strictly outside any DB transaction.
@@ -789,11 +945,7 @@ async def save_live_auto_settings(
             realized = Decimal(
                 str(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live") or 0)
             )
-            raw_daily = existing_map.get("daily_loss_pct")
-            daily_pct = (
-                Decimal(str(raw_daily)) if raw_daily is not None else Decimal("0.03")
-            )
-            if realized + unrealized <= -daily_pct * equity:
+            if realized + unrealized <= -eff_daily_loss * equity:
                 raise HTTPException(
                     400,
                     "今日实盘自动交易亏损（含浮亏）已触及日内止损上限，"
@@ -805,14 +957,16 @@ async def save_live_auto_settings(
         row = await db.fetchrow(
             """INSERT INTO trade_bot_settings AS s (
                    exchange, env, enabled, jev_enabled, pct, max_positions,
-                   jev_max_positions, daily_loss_pct, order_source,
-                   allow_long, allow_short, max_notional_usdt, auto_leverage,
+                   jev_max_positions, daily_loss_pct, cooldown_hours, order_source,
+                   allow_long, allow_short, max_notional_usdt,
+                   auto_leverage, long_leverage, short_leverage,
                    consecutive_errors, armed_at, disarmed_at, disarm_reason
                )
                VALUES (
-                   'okx', 'live', FALSE, $1, $6, $7,
-                   $7, 0.03, $4,
-                   $2, $3, 100, $5,
+                   'okx', 'live', FALSE, $1, $8, $9,
+                   $9, $10, $11, $4,
+                   $2, $3, 100,
+                   $5, $6, $7,
                    0,
                    CASE WHEN $1 THEN now() ELSE NULL END,
                    NULL,
@@ -821,10 +975,16 @@ async def save_live_auto_settings(
                ON CONFLICT (exchange, env) DO UPDATE SET
                    jev_enabled = EXCLUDED.jev_enabled,
                    pct = EXCLUDED.pct,
+                   max_positions = EXCLUDED.max_positions,
+                   jev_max_positions = EXCLUDED.jev_max_positions,
+                   daily_loss_pct = EXCLUDED.daily_loss_pct,
+                   cooldown_hours = EXCLUDED.cooldown_hours,
                    allow_long = EXCLUDED.allow_long,
                    allow_short = EXCLUDED.allow_short,
                    order_source = EXCLUDED.order_source,
                    auto_leverage = EXCLUDED.auto_leverage,
+                   long_leverage = EXCLUDED.long_leverage,
+                   short_leverage = EXCLUDED.short_leverage,
                    armed_at = CASE
                        WHEN EXCLUDED.jev_enabled AND NOT s.jev_enabled THEN now()
                        ELSE s.armed_at END,
@@ -840,20 +1000,37 @@ async def save_live_auto_settings(
                        ELSE s.consecutive_errors END,
                    updated_at = now()
                RETURNING jev_enabled AS armed, allow_long, allow_short, order_source,
-                         auto_leverage, pct, max_notional_usdt,
+                         auto_leverage, long_leverage, short_leverage, pct,
+                         max_notional_usdt,
                          jev_max_positions AS max_positions,
-                         daily_loss_pct, consecutive_errors, disarm_reason,
-                         armed_at, disarmed_at""",
+                         jev_max_positions,
+                         daily_loss_pct, cooldown_hours, consecutive_errors,
+                         disarm_reason, armed_at, disarmed_at""",
             settings.enabled,
             settings.allow_long,
             settings.allow_short,
             settings.order_source,
-            settings.auto_leverage,
+            eff_long_lev,
+            eff_long_lev,
+            eff_short_lev,
             effective_pct,
-            JEV_MAX_POSITIONS,
+            eff_max_pos,
+            eff_daily_loss,
+            eff_cooldown_hours,
         )
     out = dict(row)
-    out["auto_leverage"] = int(out.get("auto_leverage") or LIVE_MIN_LEVERAGE)
+    long_lev_out = int(
+        out.get("long_leverage") or out.get("auto_leverage") or LIVE_MIN_LEVERAGE
+    )
+    short_lev_out = int(out.get("short_leverage") or long_lev_out)
+    out["auto_leverage"] = long_lev_out
+    out["long_leverage"] = long_lev_out
+    out["short_leverage"] = short_lev_out
+    out["jev_max_positions"] = int(
+        out.get("jev_max_positions") or out.get("max_positions") or JEV_MAX_POSITIONS
+    )
+    out["max_positions"] = out["jev_max_positions"]
+    out["cooldown_hours"] = int(out.get("cooldown_hours") or JEV_COOLDOWN_HOURS)
     out["pct"] = _float_or_none(out.get("pct"))
     out["max_notional_usdt"] = _float_or_none(out.get("max_notional_usdt"))
     out["daily_loss_pct"] = _float_or_none(out.get("daily_loss_pct"))

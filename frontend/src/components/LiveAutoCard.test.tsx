@@ -17,9 +17,13 @@ function makeStatus(overrides: Partial<LiveAutoStatusResponse> = {}): LiveAutoSt
     allow_short: false,
     order_source: 'jev',
     auto_leverage: 1,
+    long_leverage: 1,
+    short_leverage: 1,
     pct: 0.05,
     max_positions: 5,
+    jev_max_positions: 5,
     daily_loss_pct: 0.03,
+    cooldown_hours: 24,
     consecutive_errors: 0,
     disarm_reason: null,
     armed_at: null,
@@ -58,7 +62,7 @@ function renderCard(props: { totalEq?: number | null; availUsdt?: number | null 
   );
 }
 
-it('renders off state, uncapped equal-split rules, leverage slider 1..20 with ticks, and arms without pct', async () => {
+it('renders off state, dual long/short leverage sliders, three risk steppers, live rules text, and arms', async () => {
   let state = makeStatus();
   const putBodies: Array<Record<string, unknown>> = [];
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, state]);
@@ -70,72 +74,82 @@ it('renders off state, uncapped equal-split rules, leverage slider 1..20 with ti
       allow_long: body.allow_long,
       allow_short: body.allow_short,
       order_source: body.order_source,
-      auto_leverage: body.auto_leverage,
+      auto_leverage: body.long_leverage,
+      long_leverage: body.long_leverage,
+      short_leverage: body.short_leverage,
+      max_positions: body.jev_max_positions,
+      jev_max_positions: body.jev_max_positions,
+      daily_loss_pct: body.daily_loss_pct,
+      cooldown_hours: body.cooldown_hours,
     });
     return [200, state];
   });
 
-  renderCard();
+  renderCard({ totalEq: 1200 });
   const card = screen.getByRole('region', { name: '实盘自动下单' });
-  const slider = (await within(card).findByRole('slider', {
-    name: '杠杆倍数',
+  const longSlider = (await within(card).findByRole('slider', {
+    name: '做多杠杆',
   })) as HTMLInputElement;
+  const shortSlider = within(card).getByRole('slider', {
+    name: '做空杠杆',
+  }) as HTMLInputElement;
+
+  expect(within(card).queryByRole('slider', { name: '杠杆倍数' })).toBeNull();
+  expect(within(card).queryByLabelText('每单比例')).toBeNull();
   expect(
     within(card).getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金'),
   ).toBeTruthy();
   expect(
     within(card).getByText(
-      '每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 5 仓 · 日亏 3% 自动停（含浮亏）· 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
+      '每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 做多 1 倍 / 做空 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 5 仓 · 日亏 3% 自动停（含浮亏）· 冷却 24h · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
     ),
   ).toBeTruthy();
-  expect(within(card).queryByLabelText('每单比例')).toBeNull();
-  expect(within(card).queryByText(/最多 100 USDT/)).toBeNull();
-  expect(within(card).queryByText(/3 倍以内不会先于止损强平/)).toBeNull();
-  expect(within(card).queryByText(/按当前权益/)).toBeNull();
+  expect(
+    within(card).getByText('按当前权益 1,200 USDT：每仓保证金约 240 USDT'),
+  ).toBeTruthy();
   expect(within(card).getByText('实际倍数不超过该币在 OKX 的上限')).toBeTruthy();
   expect(within(card).getByText('未开启')).toBeTruthy();
 
-  expect(slider.min).toBe('1');
-  expect(slider.max).toBe('20');
-  expect(slider.step).toBe('1');
-  expect(slider.value).toBe('1');
-  expect(slider.getAttribute('aria-valuetext')).toBe('1 倍');
-  expect(within(card).getByText('1x')).toBeTruthy();
-  const tickTexts = Array.from(card.querySelectorAll('.live-auto-tick')).map(el => el.textContent);
-  expect(tickTexts).toEqual(['1', '3', '5', '10', '20']);
+  expect(longSlider.min).toBe('1');
+  expect(longSlider.max).toBe('20');
+  expect(shortSlider.min).toBe('1');
+  expect(shortSlider.max).toBe('20');
+  expect(longSlider.value).toBe('1');
+  expect(shortSlider.value).toBe('1');
+
+  // Adjust steppers disarmed -> rules text and equity split update live
+  fireEvent.click(within(card).getByRole('button', { name: '减少最多持仓' }));
+  fireEvent.click(within(card).getByRole('button', { name: '减少最多持仓' }));
+  fireEvent.click(within(card).getByRole('button', { name: '增加日亏停机' }));
+  fireEvent.click(within(card).getByRole('button', { name: '减少冷却' }));
+  expect(
+    within(card).getByText('按当前权益 1,200 USDT：每仓保证金约 400 USDT'),
+  ).toBeTruthy();
+  expect(
+    within(card).getByText(
+      /每仓保证金 = 总权益 ÷ 3（余额不足按可用）· 做多 1 倍 \/ 做空 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 3 仓 · 日亏 4% 自动停（含浮亏）· 冷却 23h/,
+    ),
+  ).toBeTruthy();
 
   const armBtn = within(card).getByRole('button', {
     name: '开启实盘自动交易',
   }) as HTMLButtonElement;
   expect(armBtn.disabled).toBe(true);
 
-  const longToggle = within(card).getByRole('switch', { name: '允许做多' });
-  const shortToggle = within(card).getByRole('switch', { name: '允许做空' });
-  expect(longToggle.getAttribute('aria-checked')).toBe('false');
-  expect(shortToggle.getAttribute('aria-checked')).toBe('false');
-
-  const srcGroup = within(card).getByRole('radiogroup', { name: '实盘下单来源' });
-  const srcRadios = within(srcGroup).getAllByRole('radio');
-  expect(srcRadios.map(el => el.textContent)).toEqual(['Jev（默认）', '规则前 2']);
-  expect(srcRadios[0].getAttribute('aria-checked')).toBe('true');
-
-  fireEvent.click(longToggle);
-  expect(longToggle.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(within(card).getByRole('switch', { name: '允许做多' }));
+  fireEvent.change(longSlider, { target: { value: '7' } });
+  fireEvent.change(shortSlider, { target: { value: '4' } });
   expect(armBtn.disabled).toBe(false);
 
   fireEvent.click(armBtn);
   const dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
-  expect(within(dialog).getByText(/每仓 = 总权益 ÷ 5（余额不足按可用）/)).toBeTruthy();
+  expect(within(dialog).getByText(/每仓 = 总权益 ÷ 3/)).toBeTruthy();
+  expect(within(dialog).getByText(/做多 7 倍 \/ 做空 4 倍逐仓/)).toBeTruthy();
   const confirmBtn = within(dialog).getByRole('button', { name: '确认开启' }) as HTMLButtonElement;
   expect(confirmBtn.disabled).toBe(true);
 
   const input = within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`);
-  fireEvent.change(input, { target: { value: '错误口令' } });
-  expect(confirmBtn.disabled).toBe(true);
-
   fireEvent.change(input, { target: { value: LIVE_ARM_CONFIRM_PHRASE } });
-  expect(confirmBtn.disabled).toBe(false);
-
   fireEvent.click(confirmBtn);
   await waitFor(() => {
     expect(putBodies).toHaveLength(1);
@@ -144,7 +158,11 @@ it('renders off state, uncapped equal-split rules, leverage slider 1..20 with ti
       allow_long: true,
       allow_short: false,
       order_source: 'jev',
-      auto_leverage: 1,
+      long_leverage: 7,
+      short_leverage: 4,
+      jev_max_positions: 3,
+      daily_loss_pct: 0.04,
+      cooldown_hours: 23,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
     expect('pct' in putBodies[0]).toBe(false);
@@ -219,15 +237,20 @@ it('renders disarm reason pill, active/closed trades, and stop button works', as
   expect(within(card).getByText('已停止实盘自动交易（已有持仓不会自动平仓）')).toBeTruthy();
 });
 
-it('shows side-specific or combined red liquidation warnings and commits slider changes on release / Enter while armed', async () => {
+it('shows per-slider safe warnings and requires confirm ONLY on risk increases while armed', async () => {
   let state = makeStatus({
-    armed: false,
+    armed: true,
     allow_long: true,
-    allow_short: false,
-    auto_leverage: 1,
+    allow_short: true,
+    long_leverage: 6,
+    short_leverage: 4,
+    auto_leverage: 6,
+    max_positions: 4,
+    jev_max_positions: 4,
+    daily_loss_pct: 0.05,
+    cooldown_hours: 24,
     max_leverage: 20,
     safe_leverage: { long: 7, short: 4 },
-    sizing_mode: 'equal_split',
   });
   const putBodies: Array<Record<string, unknown>> = [];
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, state]);
@@ -240,133 +263,123 @@ it('shows side-specific or combined red liquidation warnings and commits slider 
       allow_long: body.allow_long,
       allow_short: body.allow_short,
       order_source: body.order_source,
-      auto_leverage: body.auto_leverage,
+      auto_leverage: body.long_leverage,
+      long_leverage: body.long_leverage,
+      short_leverage: body.short_leverage,
+      max_positions: body.jev_max_positions,
+      jev_max_positions: body.jev_max_positions,
+      daily_loss_pct: body.daily_loss_pct,
+      cooldown_hours: body.cooldown_hours,
     };
     return [200, state];
   });
 
   renderCard();
   const card = screen.getByRole('region', { name: '实盘自动下单' });
-  const slider = (await within(card).findByRole('slider', { name: '杠杆倍数' })) as HTMLInputElement;
+  const longSlider = (await within(card).findByRole('slider', {
+    name: '做多杠杆',
+  })) as HTMLInputElement;
+  const shortSlider = within(card).getByRole('slider', {
+    name: '做空杠杆',
+  }) as HTMLInputElement;
 
-  // Long only at 7x -> safe, no warning
-  fireEvent.change(slider, { target: { value: '7' } });
-  expect(within(card).getByText('7x')).toBeTruthy();
-  expect(slider.getAttribute('aria-valuetext')).toBe('7 倍');
+  // Initially 6x long / 4x short -> no warnings
   expect(within(card).queryByRole('alert')).toBeNull();
 
-  // Long only at 8x -> long warning only
-  fireEvent.change(slider, { target: { value: '8' } });
+  // Raising long slider above 7x while armed -> red warning + confirm on release
+  fireEvent.change(longSlider, { target: { value: '10' } });
   expect(within(card).getByRole('alert').textContent).toBe(
     '做多超过 7x：价格到止损前可能先被强平，亏掉该仓保证金',
   );
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.mouseUp(longSlider);
+  let dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(longSlider.value).toBe('6');
 
-  // Enable short too at 10x -> single combined warning line
-  fireEvent.click(within(card).getByRole('switch', { name: '允许做空' }));
-  fireEvent.change(slider, { target: { value: '10' } });
-  expect(within(card).getByRole('alert').textContent).toBe(
-    '做多超过 7x、做空超过 4x：价格到止损前可能先被强平，亏掉该仓保证金',
-  );
-
-  // Disable long at 5x -> short warning only (> 4x)
-  fireEvent.click(within(card).getByRole('switch', { name: '允许做多' }));
-  fireEvent.change(slider, { target: { value: '5' } });
+  // Raising short slider above 4x while armed -> red warning + confirm on Enter
+  fireEvent.change(shortSlider, { target: { value: '6' } });
   expect(within(card).getByRole('alert').textContent).toBe(
     '做空超过 4x：价格到止损前可能先被强平，亏掉该仓保证金',
   );
-
-  // At 4x with short only -> safe, no warning
-  fireEvent.change(slider, { target: { value: '4' } });
-  expect(within(card).queryByRole('alert')).toBeNull();
-
-  // Arm with 4x
-  fireEvent.click(within(card).getByRole('button', { name: '开启实盘自动交易' }));
-  let dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
-  expect(within(dialog).getByText(/4 倍逐仓/)).toBeTruthy();
+  fireEvent.keyDown(shortSlider, { key: 'Enter' });
+  dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
   fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
     target: { value: LIVE_ARM_CONFIRM_PHRASE },
   });
   fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
   await waitFor(() => {
     expect(putBodies).toHaveLength(1);
-    expect(putBodies[0]).toMatchObject({ enabled: true, auto_leverage: 4 });
-  });
-  expect(await within(card).findByText('运行中')).toBeTruthy();
-
-  // While armed, dragging across multiple ticks does NOT open dialog until release
-  fireEvent.change(slider, { target: { value: '6' } });
-  fireEvent.change(slider, { target: { value: '10' } });
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(within(card).getByText('10x')).toBeTruthy();
-
-  // Pointer release opens confirm dialog once; Cancel snaps slider back to saved 4x
-  fireEvent.mouseUp(slider);
-  dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
-  expect(within(dialog).getByText(/10 倍逐仓/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(slider.value).toBe('4');
-
-  // Keyboard change + Enter commits while armed
-  fireEvent.change(slider, { target: { value: '12' } });
-  expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.keyDown(slider, { key: 'Enter' });
-  dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
-  expect(within(dialog).getByText(/12 倍逐仓/)).toBeTruthy();
-  fireEvent.change(within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`), {
-    target: { value: LIVE_ARM_CONFIRM_PHRASE },
-  });
-  fireEvent.click(within(dialog).getByRole('button', { name: '确认开启' }));
-  await waitFor(() => {
-    expect(putBodies).toHaveLength(2);
-    expect(putBodies[1]).toEqual({
-      enabled: true,
-      allow_long: false,
-      allow_short: true,
-      order_source: 'jev',
-      auto_leverage: 12,
+    expect(putBodies[0]).toMatchObject({
+      long_leverage: 6,
+      short_leverage: 6,
       confirm: LIVE_ARM_CONFIRM_PHRASE,
     });
   });
+
+  // Risk DECREASES while armed need NO confirm dialog:
+  // 1) Lower short leverage 6 -> 3
+  fireEvent.change(shortSlider, { target: { value: '3' } });
+  fireEvent.mouseUp(shortSlider);
+  await waitFor(() => {
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toMatchObject({ short_leverage: 3 });
+    expect('confirm' in putBodies[1]).toBe(false);
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  // 2) Lower max positions 4 -> 3 (no confirm)
+  fireEvent.click(within(card).getByRole('button', { name: '减少最多持仓' }));
+  await waitFor(() => {
+    expect(putBodies).toHaveLength(3);
+    expect(putBodies[2]).toMatchObject({ jev_max_positions: 3 });
+    expect('confirm' in putBodies[2]).toBe(false);
+  });
+
+  // 3) Raise cooldown 24 -> 25 (less risk -> no confirm)
+  fireEvent.click(within(card).getByRole('button', { name: '增加冷却' }));
+  await waitFor(() => {
+    expect(putBodies).toHaveLength(4);
+    expect(putBodies[3]).toMatchObject({ cooldown_hours: 25 });
+    expect('confirm' in putBodies[3]).toBe(false);
+  });
+
+  // 4) Lower cooldown 25 -> 24 (more risk -> opens confirm!)
+  fireEvent.click(within(card).getByRole('button', { name: '减少冷却' }));
+  dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
+  expect(within(dialog).getByText(/冷却 24h/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
 });
 
-it('shows uncapped equal-split equity example (totalEq or availUsdt fallback) and respects backend fallbacks/overrides', async () => {
-  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeStatus({ max_positions: 5 }));
-
-  // totalEq=1200 -> 1200 / 5 = 240 USDT (no 100 USDT cap)
-  renderCard({ totalEq: 1200, availUsdt: 800 });
-  const cardEq = screen.getByRole('region', { name: '实盘自动下单' });
-  await within(cardEq).findByRole('slider', { name: '杠杆倍数' });
-  expect(
-    within(cardEq).getByText('按当前权益 1,200 USDT：每仓保证金约 240 USDT'),
-  ).toBeTruthy();
-  cleanup();
-  client.clear();
-
-  // Falls back to availUsdt when totalEq is absent, and respects backend max_positions / max_leverage / safe_leverage
+it('falls back to availUsdt and respects backend overrides for safe_leverage and max_leverage', async () => {
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(
     200,
     makeStatus({
       allow_long: true,
-      auto_leverage: 7,
+      long_leverage: 7,
+      short_leverage: 4,
       max_positions: 2,
+      jev_max_positions: 2,
       max_leverage: 15,
       safe_leverage: { long: 6, short: 3 },
     }),
   );
   renderCard({ availUsdt: 500 });
-  const cardAvail = screen.getByRole('region', { name: '实盘自动下单' });
-  const slider = (await within(cardAvail).findByRole('slider', {
-    name: '杠杆倍数',
+  const card = screen.getByRole('region', { name: '实盘自动下单' });
+  const longSlider = (await within(card).findByRole('slider', {
+    name: '做多杠杆',
   })) as HTMLInputElement;
   expect(
-    within(cardAvail).getByText('按当前权益 500 USDT：每仓保证金约 250 USDT'),
+    within(card).getByText('按当前权益 500 USDT：每仓保证金约 250 USDT'),
   ).toBeTruthy();
   expect(
-    within(cardAvail).getByText(/每仓保证金 = 总权益 ÷ 2（余额不足按可用）/),
+    within(card).getByText(/每仓保证金 = 总权益 ÷ 2（余额不足按可用）/),
   ).toBeTruthy();
-  expect(slider.max).toBe('15');
-  expect((await within(cardAvail).findByRole('alert')).textContent).toBe(
+  expect(longSlider.max).toBe('15');
+  const alerts = within(card).getAllByRole('alert');
+  expect(alerts.map(a => a.textContent)).toEqual([
     '做多超过 6x：价格到止损前可能先被强平，亏掉该仓保证金',
-  );
+    '做空超过 3x：价格到止损前可能先被强平，亏掉该仓保证金',
+  ]);
 });

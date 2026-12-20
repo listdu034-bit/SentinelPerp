@@ -420,12 +420,16 @@ try {
             allow_short: false,
             order_source: 'jev',
             auto_leverage: 1,
+            long_leverage: 1,
+            short_leverage: 1,
             max_leverage: 20,
             safe_leverage: { long: 7, short: 4 },
             sizing_mode: 'equal_split',
             pct: 0.05,
             max_positions: 5,
+            jev_max_positions: 5,
             daily_loss_pct: 0.03,
+            cooldown_hours: 24,
             consecutive_errors: 0,
             disarm_reason: null,
             armed_at: null,
@@ -1634,11 +1638,15 @@ try {
         await liveAuto.getByText('按当前权益 12,345.67 USDT：每仓保证金约 2,469.13 USDT', { exact: true }).waitFor();
         await liveAuto.getByRole('switch', { name: '允许做多', exact: true }).click();
         await liveAuto.getByRole('switch', { name: '允许做空', exact: true }).click();
-        const levSlider = liveAuto.getByRole('slider', { name: '杠杆倍数', exact: true });
-        await levSlider.fill('10');
+        const longSlider = liveAuto.getByRole('slider', { name: '做多杠杆', exact: true });
+        const shortSlider = liveAuto.getByRole('slider', { name: '做空杠杆', exact: true });
+        await longSlider.fill('10');
+        await shortSlider.fill('6');
         await liveAuto.getByText('10x', { exact: true }).waitFor();
-        await liveAuto.getByText('做多超过 7x、做空超过 4x：价格到止损前可能先被强平，亏掉该仓保证金', { exact: true }).waitFor();
-        await liveAuto.getByText(/每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 10 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
+        await liveAuto.getByText('6x', { exact: true }).waitFor();
+        await liveAuto.getByText('做多超过 7x：价格到止损前可能先被强平，亏掉该仓保证金', { exact: true }).waitFor();
+        await liveAuto.getByText('做空超过 4x：价格到止损前可能先被强平，亏掉该仓保证金', { exact: true }).waitFor();
+        await liveAuto.getByText(/每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 做多 10 倍 \/ 做空 6 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
         if (width === 390) {

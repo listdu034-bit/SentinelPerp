@@ -75,6 +75,7 @@ def _live_settings_row(**overrides) -> dict:
         "max_positions": 5,
         "jev_max_positions": 5,
         "daily_loss_pct": Decimal("0.03"),
+        "cooldown_hours": 24,
         "order_source": "rule_top2",
         "allow_long": True,
         "allow_short": False,
@@ -837,17 +838,33 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
 
         async def fetchrow(self, sql, *args, timeout=None):
             if "INSERT INTO trade_bot_settings" in sql:
-                enabled, allow_l, allow_s, src, lev, pct, max_pos = args
+                (
+                    enabled,
+                    allow_l,
+                    allow_s,
+                    src,
+                    auto_lev,
+                    long_lev,
+                    short_lev,
+                    pct,
+                    max_pos,
+                    daily_loss,
+                    cooldown_h,
+                ) = args
                 prev = state["row"]["jev_enabled"]
                 state["row"].update(
                     jev_enabled=enabled,
                     allow_long=allow_l,
                     allow_short=allow_s,
                     order_source=src,
-                    auto_leverage=lev,
+                    auto_leverage=auto_lev,
+                    long_leverage=long_lev,
+                    short_leverage=short_lev,
                     pct=pct,
                     max_positions=max_pos,
                     jev_max_positions=max_pos,
+                    daily_loss_pct=daily_loss,
+                    cooldown_hours=cooldown_h,
                 )
                 if enabled and not prev:
                     state["row"]["armed_at"] = T0
@@ -862,10 +879,14 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
                     "allow_short": state["row"]["allow_short"],
                     "order_source": state["row"]["order_source"],
                     "auto_leverage": state["row"]["auto_leverage"],
+                    "long_leverage": state["row"]["long_leverage"],
+                    "short_leverage": state["row"]["short_leverage"],
                     "pct": state["row"]["pct"],
                     "max_notional_usdt": state["row"]["max_notional_usdt"],
                     "max_positions": state["row"]["jev_max_positions"],
+                    "jev_max_positions": state["row"]["jev_max_positions"],
                     "daily_loss_pct": state["row"]["daily_loss_pct"],
+                    "cooldown_hours": state["row"]["cooldown_hours"],
                     "consecutive_errors": state["row"]["consecutive_errors"],
                     "disarm_reason": state["row"]["disarm_reason"],
                     "armed_at": state["row"]["armed_at"],
