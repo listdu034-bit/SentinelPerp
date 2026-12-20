@@ -51,7 +51,7 @@ export default function Login() {
   return (
     <main className="sg sl-page">
       <section className="sl-panel" aria-labelledby="login-title">
-        <div className="sl-wordmark" aria-label="SENTINEL/PERP">SENTINEL<span>/PERP</span></div>
+        <div className="sl-wordmark" aria-label="SENTINEL/PERP"><img src="/brand/mark-128.png" alt="" width={22} height={22} className="sl-brand-mark" />SENTINEL<span>/PERP</span></div>
         <h1 id="login-title">登录</h1>
         <p className="sl-subtitle">永续合约市场分析工作台</p>
         {error && <div className="sl-error" role="alert"><span className="sl-error-marker" aria-hidden="true">!</span><span>{error}</span></div>}

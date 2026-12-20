@@ -3,7 +3,7 @@
 .sg-shell :is(a,button):focus-visible,.shell-popover :is(a,button):focus-visible,.shell-sheet :is(a,button):focus-visible { outline:2px solid var(--sg-accent); outline-offset:2px; }
 .shell-bar { position:sticky; top:0; z-index:100; height:52px; background:var(--sg-bg); border-bottom:1px solid var(--sg-line); }
 .shell-bar-inner { height:100%; width:100%; display:flex; align-items:center; gap:28px; padding:0 24px; }
-.shell-wordmark { display:inline-flex; align-items:baseline; flex:none; color:var(--sg-text); text-decoration:none; font:600 13px var(--sg-mono); letter-spacing:.08em; white-space:nowrap; }.shell-wordmark span { color:var(--sg-text-3); }.shell-wordmark:hover { color:var(--sg-text); }
+.shell-wordmark { display:inline-flex; align-items:center; gap:8px; flex:none; color:var(--sg-text); text-decoration:none; font:600 13px/1 var(--sg-mono); letter-spacing:.08em; white-space:nowrap; }.shell-wordmark span { color:var(--sg-text-3); }.shell-wordmark:hover { color:var(--sg-text); }.shell-brand-mark { width:20px; height:20px; display:block; flex:none; }
 .shell-primary { display:flex; align-self:stretch; align-items:stretch; gap:22px; height:52px; margin-bottom:-1px; }
 .shell-nav-link { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:5px; height:52px; padding:16px 0; border:0; border-bottom:2px solid transparent; background:none; color:var(--sg-text-2); font:400 13px/18px var(--sg-font); white-space:nowrap; text-decoration:none; cursor:pointer; }
 .shell-nav-link:hover { color:var(--sg-text); }.shell-primary>.shell-nav-link[aria-current="page"],.shell-primary .shell-nav-link.is-active { color:var(--sg-text); font-weight:500; border-bottom-color:var(--sg-accent); }

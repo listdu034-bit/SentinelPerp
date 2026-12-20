@@ -52,11 +52,10 @@ function useReducedMotion() {
 }
 
 function DeskHeader({
-  data, nowMs, maxPositions,
+  data, nowMs,
 }: {
   data?: DeskData;
   nowMs: number;
-  maxPositions: number;
 }) {
   const header = data?.header;
   const bot = botChipState(header);
@@ -65,11 +64,8 @@ function DeskHeader({
   const marketAge = formatAge(data?.market_minute_at ?? data?.generated_at ?? lagAt, nowMs);
   return <div className="dn-header" role="region" aria-label="交易台概览">
     <div className="dn-brand">
-      <div className="dn-logo" aria-hidden="true">SP</div>
-      <div>
-        <h1 className="dn-title">交易台</h1>
-        <div className="dn-subtitle">LIVE TERMINAL · 候选池 · 逼空 → 见顶 → 出货 · Jev 从全部候选中选 ≤{maxPositions} 个下单</div>
-      </div>
+      <img src="/brand/mark-128.png" alt="" width={36} height={36} className="dn-brand-mark" />
+      <h1 className="dn-title">交易台</h1>
     </div>
     <div className="dn-counters">
       <div className="dn-counter" title="特征库进行中上涨周期">
@@ -727,7 +723,7 @@ export default function Desk() {
   ].join('|');
 
   return <div className={`desk-page desk-neon${reducedMotion ? ' is-reduced-motion' : ''}`}>
-    <DeskHeader data={data} nowMs={nowMs} maxPositions={maxPositions} />
+    <DeskHeader data={data} nowMs={nowMs} />
     <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div ref={gridRef} className="dn-grid">

@@ -514,9 +514,14 @@ it('renders neon desk panels without SelectedPanel, header counters, and honest 
   await within(chart).findByText('◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h');
 
   expect(screen.queryByRole('region', { name: '选中' })).toBeNull();
-  expect(screen.getByRole('heading', { level: 1, name: '交易台' })).toBeTruthy();
+  const deskHeader = screen.getByRole('region', { name: '交易台概览' });
+  expect(within(deskHeader).getByRole('heading', { level: 1, name: '交易台' })).toBeTruthy();
+  const deskBrandImg = deskHeader.querySelector('img.dn-brand-mark') as HTMLImageElement | null;
+  expect(deskBrandImg?.getAttribute('src')).toBe('/brand/mark-128.png');
+  expect(deskBrandImg?.getAttribute('alt')).toBe('');
+  expect(within(deskHeader).queryByText('SP')).toBeNull();
   expect(screen.queryByText(/SENTINEL/)).toBeNull();
-  expect(screen.getByText('LIVE TERMINAL · 候选池 · 逼空 → 见顶 → 出货 · Jev 从全部候选中选 ≤5 个下单')).toBeTruthy();
+  expect(screen.queryByText(/LIVE TERMINAL/)).toBeNull();
   expect(screen.getByText('自动交易 已暂停')).toBeTruthy();
   expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText('空头拥挤')).toBeTruthy();
   expect(within(screen.getByRole('region', { name: '交易台概览' })).getByText('别碰')).toBeTruthy();
