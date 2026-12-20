@@ -443,7 +443,12 @@ function OrdersPanel({
             const pos = positions[idx];
             if (!pos) {
               return (
-                <div key={`open-empty-${idx}`} className="dn-slot-empty" data-order-card="slot-empty">
+                <div
+                  key={`open-empty-${idx}`}
+                  className="dn-slot-empty"
+                  data-order-card="slot-empty"
+                  data-order-slot-index={idx}
+                >
                   <span className="dn-slot-num">仓{idx + 1}</span>
                   <span>空余仓位</span>
                 </div>
@@ -460,6 +465,7 @@ function OrdersPanel({
                 key={pos.id}
                 className="dn-order-card"
                 data-order-card="position"
+                data-order-slot-index={idx}
                 data-order-symbol={pos.symbol}
                 data-order-side={pos.side}
                 data-order-exit={pos.exitStatus ?? 'none'}

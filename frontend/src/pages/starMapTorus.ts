@@ -2,7 +2,7 @@ import type { LiveAutoPosition, PickDirection, PickSlotItem } from '../types';
 import type { LivePhaseKey } from '../signal/phase';
 import { coin, type DeskData, type StarCoin } from './deskData';
 
-export const TORUS_MINOR_RATIO = 0.705;
+export const TORUS_MINOR_RATIO = 0.695;
 export const TORUS_TILT_X_RAD = (5 * Math.PI) / 180;
 export const TORUS_VIEW_Y_RAD = (35 * Math.PI) / 180;
 export const TORUS_VIEW_Z_RAD = (-4 * Math.PI) / 180;
@@ -25,11 +25,13 @@ export const TORUS_CANDIDATE_SPIKE_MIN_PX = 36;
 export const TORUS_VERTICAL_CENTER_RATIO = 0.44;
 export const TORUS_VERTICAL_CENTER_SAFE_RATIO = 0.46;
 export const TORUS_TOP_MARGIN_MIN_PX = 12;
+export const TORUS_ALIGNED_TOP_MARGIN_MIN_PX = 8;
 export const TORUS_ENTER_MS = 900;
 export const TORUS_PULSE_MS = 1800;
 export const TORUS_EXIT_MS = 600;
 export const CONDUIT_PULSE_INTERVAL_MS = 5000;
 export const CONDUIT_PULSE_DURATION_MS = 1200;
+export const CONDUIT_PULSE_FADE_MS = 400;
 export const CONDUIT_MIN_VIEWPORT_PX = 1100;
 export const TORUS_MAX_POOL_LINKS = 15;
 export const TORUS_HIT_RADIUS_PX = 12;
@@ -94,7 +96,6 @@ export interface HornStrand {
   waveFreq: number;
   wavePhase: number;
   loft: number;
-  throatLoft: number; // >0 on a wispy subset (~6%) whose far-side inner throat sweeps softly through the open hole
   tone: number; // 0..1 subtle per-strand brightness variation
 }
 
@@ -113,7 +114,6 @@ export interface PrecomputedHornStrands {
   ny2: Float32Array;
   nz2: Float32Array;
   ringMid: Float32Array;
-  isVeil: Uint8Array;
   strandU0: Float32Array;
   tone: Float32Array;
 }
@@ -212,12 +212,24 @@ export interface LinkAnimState {
 }
 
 export interface ConduitPulseState {
-  /** Zero-based index of the single order conduit currently pulsing, or -1 when idle. */
+  /** Zero-based index of the single order conduit currently pulsing or fading, or -1 when idle. */
   activeIndex: number;
   /** Normalized travel progress in [0, 1] from tentacle tip (0) to order card (1). */
   progress: number;
-  /** Smooth bell envelope intensity in [0, 1] peaking mid-flight and fading cleanly. */
+  /** Smooth bell envelope intensity in [0, 1] for the travelling glow during the ~1.2 s draw-on phase (0 during fade/idle). */
   intensity: number;
+  /** Fraction of the conduit line currently drawn from tip (0) to card (1). */
+  drawFraction: number;
+  /** Overall conduit line visibility alpha multiplier in [0, 1] (strictly 0 outside the pulse+fade window). */
+  lineAlpha: number;
+}
+
+export interface AlignedTorusLayout {
+  majorR: number;
+  discTopY: number;
+  visCy: number;
+  tentacleScale: number;
+  aligned: boolean;
 }
 
 export interface DepthCue {
@@ -338,6 +350,52 @@ export function resolveTorusVerticalCenter(
   const safe = stageHeight * TORUS_VERTICAL_CENTER_SAFE_RATIO;
   const needed = topExtentAboveCenterPx + minTopMarginPx;
   return Math.min(stageHeight * 0.5, Math.max(safe, needed));
+}
+
+/**
+ * Align the TOP of the torus silhouette (disc outline, not tentacles) with
+ * `targetDiscTopY` (top edge of the 2nd order slot card relative to stage top)
+ * on wide layouts. Keeps at least `minTopMarginPx` (8 px) above the topmost
+ * tentacle + tip dot; if top tentacles would clip or the disc would overflow
+ * the stage bottom, shrinks the disc slightly rather than misaligning.
+ */
+export function resolveAlignedTorusLayout(
+  stageHeight: number,
+  baseMajorR: number,
+  silhouetteHeight: number,
+  targetDiscTopY: number,
+  topTentacleOverhangPx: number,
+  bottomTentacleOverhangPx = 64,
+  minTopMarginPx = TORUS_ALIGNED_TOP_MARGIN_MIN_PX,
+): AlignedTorusLayout {
+  const safeSilH = Math.max(0.1, silhouetteHeight);
+  let majorR = baseMajorR;
+  let tentacleScale = 1;
+  let discTopY = targetDiscTopY;
+
+  // 1) Fit bottom of disc + bottom tentacles inside stage by shrinking majorR while keeping discTopY aligned.
+  const availForDiscBottom = stageHeight - discTopY - bottomTentacleOverhangPx - minTopMarginPx;
+  if (availForDiscBottom > 120 && majorR * safeSilH > availForDiscBottom) {
+    majorR = Math.max(baseMajorR * 0.65, availForDiscBottom / safeSilH);
+  }
+
+  // 2) Keep >= minTopMarginPx above topmost tentacle + tip dot; shrink disc slightly before misaligning.
+  const availAboveDisc = discTopY - minTopMarginPx;
+  if (topTentacleOverhangPx > 0 && availAboveDisc < topTentacleOverhangPx) {
+    if (availAboveDisc >= topTentacleOverhangPx * 0.55) {
+      const shrink = Math.max(0.65, availAboveDisc / topTentacleOverhangPx);
+      majorR = Math.min(majorR, baseMajorR * shrink);
+      tentacleScale = shrink;
+    } else {
+      const shrink = 0.65;
+      majorR = Math.min(majorR, baseMajorR * shrink);
+      tentacleScale = shrink;
+      discTopY = Math.max(discTopY, minTopMarginPx + topTentacleOverhangPx * shrink);
+    }
+  }
+
+  const visCy = discTopY + majorR * safeSilH * 0.5;
+  return { majorR, discTopY, visCy, tentacleScale, aligned: true };
 }
 
 /** Precompute combined 3x3 rotation matrix (tiltX -> viewY -> viewZ). */
@@ -671,7 +729,6 @@ export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
   const rand = mulberry32(0x48a70f29);
   const strands: HornStrand[] = [];
   const helixSpan = TORUS_HELIX_MAX_RAD - TORUS_HELIX_MIN_RAD;
-  const maxThroatGap = Math.max(0.02, 0.96 - TORUS_MINOR_RATIO);
   for (let i = 0; i < count; i++) {
     const baseU = (i / count) * Math.PI * 2;
     const jitterU = (rand() - 0.5) * ((Math.PI * 2) / count) * 1.4;
@@ -684,9 +741,7 @@ export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
     const wavePhase = rand() * Math.PI * 2;
     const loft = (rand() * 2 - 1) * 0.035;
     const tone = rand();
-    // ~4.5% wispy inner-throat strands sweep softly across the far back of the open hole so it reads see-through, not solid black.
-    const throatLoft = rand() < 0.045 ? 0.04 + Math.pow(rand(), 0.7) * maxThroatGap : 0;
-    strands.push({ u0, helixAdvance, waveAmp, waveFreq, wavePhase, loft, throatLoft, tone });
+    strands.push({ u0, helixAdvance, waveAmp, waveFreq, wavePhase, loft, tone });
   }
   return strands;
 }
@@ -695,6 +750,7 @@ export function generateHornStrands(count = TORUS_STRAND_COUNT): HornStrand[] {
  * Evaluate a unit-scale (majorR = 1) 3D surface point & normal along a helical horn
  * strand at poloidal angle `v` (canonical range [-pi/2, +3pi/2] so the open seam
  * hides on the far back while the outer rim, front dome, and slit hole are seamless).
+ * At the inner throat (v = pi, cos(v) = -1), loft vanishes so no strand crosses the opening.
  */
 export function evalHornStrandPoint(
   strand: HornStrand,
@@ -712,8 +768,7 @@ export function evalHornStrandPoint(
     + Math.sin(v * strand.waveFreq + strand.wavePhase) * strand.waveAmp * outerWeight;
   const cosU = Math.cos(u);
   const sinU = Math.sin(u);
-  const innerW = 0.5 * (1 - cosV);
-  const r = minorRatio + strand.loft * (0.5 * (1 + cosV)) + strand.throatLoft * innerW * innerW;
+  const r = minorRatio + strand.loft * (0.5 * (1 + cosV));
   const ring = Math.max(0.03, 1 + r * cosV);
   return {
     x: ring * cosU,
@@ -732,7 +787,7 @@ export function evalHornStrandPoint(
  */
 export function precomputeHornStrands(
   strands: readonly HornStrand[],
-  stepsPerLoop = 16,
+  stepsPerLoop = 20,
   minorRatio = TORUS_MINOR_RATIO,
 ): PrecomputedHornStrands {
   const segCount = strands.length * stepsPerLoop;
@@ -749,7 +804,6 @@ export function precomputeHornStrands(
   const ny2 = new Float32Array(segCount);
   const nz2 = new Float32Array(segCount);
   const ringMid = new Float32Array(segCount);
-  const isVeil = new Uint8Array(segCount);
   const strandU0 = new Float32Array(segCount);
   const tone = new Float32Array(segCount);
 
@@ -757,7 +811,6 @@ export function precomputeHornStrands(
   let idx = 0;
   for (let s = 0; s < strands.length; s++) {
     const strand = strands[s];
-    const veilFlag = strand.throatLoft > 0 ? 1 : 0;
     for (let i = 0; i < stepsPerLoop; i++) {
       const vA = vStart + (i / stepsPerLoop) * Math.PI * 2;
       const vB = vStart + ((i + 1) / stepsPerLoop) * Math.PI * 2;
@@ -776,7 +829,6 @@ export function precomputeHornStrands(
       ny2[idx] = pB.ny;
       nz2[idx] = pB.nz;
       ringMid[idx] = (pA.ring + pB.ring) * 0.5;
-      isVeil[idx] = veilFlag;
       strandU0[idx] = strand.u0;
       tone[idx] = strand.tone;
       idx++;
@@ -798,7 +850,6 @@ export function precomputeHornStrands(
     ny2,
     nz2,
     ringMid,
-    isVeil,
     strandU0,
     tone,
   };
@@ -1177,30 +1228,53 @@ export function diffTorusLinks(
 }
 
 /**
- * Sequential order-conduit pulse schedule: only ONE conduit lights at a time,
- * travelling torus -> card over `durationMs` (~1.2 s), with the next conduit
- * starting `intervalMs` (5 s) after the previous one started.
+ * Sequential order-conduit pulse schedule: conduits are INVISIBLE at rest
+ * (lineAlpha = 0). Only ONE conduit appears at a time: the line draws on from
+ * tentacle tip -> card together with its travelling glow over `durationMs`
+ * (~1.2 s), then fades out completely over `fadeMs` (~0.4 s); the next conduit
+ * starts `intervalMs` (5 s) after the previous started.
  */
 export function computeConduitPulseSchedule(
   conduitCount: number,
   elapsedMs: number,
   intervalMs = CONDUIT_PULSE_INTERVAL_MS,
   durationMs = CONDUIT_PULSE_DURATION_MS,
+  fadeMs = CONDUIT_PULSE_FADE_MS,
 ): ConduitPulseState {
   if (conduitCount <= 0 || intervalMs <= 0 || durationMs <= 0) {
-    return { activeIndex: -1, progress: 0, intensity: 0 };
+    return { activeIndex: -1, progress: 0, intensity: 0, drawFraction: 0, lineAlpha: 0 };
   }
+  const safeFade = Math.max(0, fadeMs);
+  const totalWindow = durationMs + safeFade;
   const safeElapsed = Math.max(0, elapsedMs);
   const cycleMs = conduitCount * intervalMs;
   const inCycle = safeElapsed % cycleMs;
   const slotIndex = Math.floor(inCycle / intervalMs);
   const slotOffset = inCycle - slotIndex * intervalMs;
-  if (slotOffset >= durationMs) {
-    return { activeIndex: -1, progress: 0, intensity: 0 };
+  if (slotOffset >= totalWindow) {
+    return { activeIndex: -1, progress: 0, intensity: 0, drawFraction: 0, lineAlpha: 0 };
   }
-  const progress = slotOffset / durationMs;
-  const intensity = Math.sin(progress * Math.PI);
-  return { activeIndex: slotIndex, progress, intensity };
+  if (slotOffset < durationMs) {
+    const progress = slotOffset / durationMs;
+    const intensity = Math.sin(progress * Math.PI);
+    const lineAlpha = Math.min(1, progress / 0.12);
+    return {
+      activeIndex: slotIndex,
+      progress,
+      intensity,
+      drawFraction: progress,
+      lineAlpha,
+    };
+  }
+  const fadeT = safeFade > 0 ? (slotOffset - durationMs) / safeFade : 1;
+  const remain = Math.max(0, 1 - fadeT);
+  return {
+    activeIndex: slotIndex,
+    progress: 1,
+    intensity: 0,
+    drawFraction: 1,
+    lineAlpha: remain * remain,
+  };
 }
 
 /**

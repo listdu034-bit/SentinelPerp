@@ -56,8 +56,6 @@ function hexToRgba(hex: string, alpha: number): string {
 export default function DeskOrderPulses({
   gridRef,
   torusAnchorRef,
-  selectedSymbol,
-  hoveredOrderSymbol,
   reducedMotion,
   ordersKey,
 }: {
@@ -98,6 +96,12 @@ export default function DeskOrderPulses({
     }
 
     const frozen = isMotionFrozen(reducedMotion);
+    if (frozen) {
+      canvas.dataset.conduitsActive = 'false';
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
 
     const draw = (nowMs: number) => {
       const ctx = canvas.getContext('2d');
@@ -139,185 +143,130 @@ export default function DeskOrderPulses({
         return;
       }
 
-      const targets = Array.from(
-        ordersSection.querySelectorAll<HTMLElement>('[data-order-card]'),
+      const positionTargets = Array.from(
+        ordersSection.querySelectorAll<HTMLElement>('[data-order-card="position"]'),
       );
-      if (targets.length === 0) {
+      if (positionTargets.length === 0) {
+        canvas.dataset.conduitsActive = 'false';
+        return;
+      }
+
+      if (startRef.current === null) startRef.current = nowMs;
+      const elapsed = nowMs - startRef.current;
+
+      // Conduits are INVISIBLE at rest; only ONE appears while its pulse draws on (~1.2 s) and fades out (~0.4 s).
+      const pulse = computeConduitPulseSchedule(positionTargets.length, elapsed);
+      if (pulse.activeIndex < 0 || pulse.lineAlpha <= 0.005) {
+        canvas.dataset.conduitsActive = 'false';
+        return;
+      }
+
+      const el = positionTargets[pulse.activeIndex];
+      if (!el) {
+        canvas.dataset.conduitsActive = 'false';
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
         canvas.dataset.conduitsActive = 'false';
         return;
       }
 
       canvas.dataset.conduitsActive = 'true';
 
-      if (startRef.current === null) startRef.current = nowMs;
-      const elapsed = frozen ? 0 : nowMs - startRef.current;
-
       // Live stage rect so scroll/resize never leaves stale conduit anchors.
       const liveStageEl = grid.querySelector<HTMLElement>('.dn-torus-stage');
       const liveStageRect = liveStageEl ? liveStageEl.getBoundingClientRect() : null;
-      const fallbackStart = resolveConduitStartPoint(
-        undefined,
+
+      const sym = el.dataset.orderSymbol ?? '';
+      const side = el.dataset.orderSide ?? null;
+      const exitStatus = el.dataset.orderExit ?? null;
+      const color = orderConduitColor(side, exitStatus);
+
+      const start = resolveConduitStartPoint(
+        sym ? telemetry.nodeClientBySymbol.get(sym) : undefined,
         telemetry.throatClient,
         telemetry.stageRect,
         liveStageRect,
         gridRect,
       );
-      const originX = fallbackStart.x;
-      const originY = fallbackStart.y;
+      const sx = start.x;
+      const sy = start.y;
+      const farMul = start.isFront ? 1.0 : 0.48;
+      const targetX = rect.left - gridRect.left + 1;
+      const targetY = rect.top - gridRect.top + rect.height * 0.5;
+      const cdx = Math.max(60, targetX - sx);
+      const c1x = sx + cdx * 0.42;
+      const c1y = sy + (targetY - sy) * 0.14;
+      const c2x = targetX - cdx * 0.36;
+      const c2y = targetY;
 
-      // Position cards in stable order-card DOM order for sequential 1-at-a-time pulsing (5s interval, 1.2s travel).
-      const positionTargets = targets.filter(el => el.dataset.orderCard === 'position');
-      const posIndexByEl = new Map<HTMLElement, number>();
-      positionTargets.forEach((el, pIdx) => posIndexByEl.set(el, pIdx));
-
-      const pulse = frozen
-        ? { activeIndex: -1, progress: 0, intensity: 0 }
-        : computeConduitPulseSchedule(positionTargets.length, elapsed);
-
-      targets.forEach((el, idx) => {
-        const kind = el.dataset.orderCard;
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-
-        const targetX = rect.left - gridRect.left + 1;
-        const targetY = rect.top - gridRect.top + rect.height * 0.5;
-        const dx = Math.max(60, targetX - originX);
-
-        if (kind === 'empty-box') {
-          const armed = el.dataset.orderArmed === 'true';
-          const color = armed ? '#2EE6D6' : '#8B85C6';
-          const offsets = [-10, 10];
-          offsets.forEach((yOff, k) => {
-            const ty = targetY + yOff;
-            const c1x = originX + dx * 0.44;
-            const c1y = originY + (k === 0 ? -14 : 14);
-            const c2x = targetX - dx * 0.34;
-            const c2y = ty;
-
-            ctx.save();
-            ctx.beginPath();
-            ctx.moveTo(originX, originY);
-            ctx.bezierCurveTo(c1x, c1y, c2x, c2y, targetX, ty);
-            ctx.strokeStyle = color;
-            ctx.globalAlpha = armed ? 0.14 : 0.09;
-            ctx.lineWidth = 0.8;
-            ctx.setLineDash([3, 5]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.restore();
-          });
-          return;
-        }
-
-        if (kind === 'slot-empty') {
-          const c1x = originX + dx * 0.42;
-          const c1y = originY + (idx - (targets.length - 1) * 0.5) * 12;
-          const c2x = targetX - dx * 0.32;
-          const c2y = targetY;
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(originX, originY);
-          ctx.bezierCurveTo(c1x, c1y, c2x, c2y, targetX, targetY);
-          ctx.strokeStyle = 'rgba(140, 160, 179, 0.12)';
-          ctx.lineWidth = 0.7;
-          ctx.setLineDash([3, 5]);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.restore();
-          return;
-        }
-
-        // Active order card ('position'): starts directly from the held coin's tentacle TIP dot.
-        const sym = el.dataset.orderSymbol ?? '';
-        const side = el.dataset.orderSide ?? null;
-        const exitStatus = el.dataset.orderExit ?? null;
-        const color = orderConduitColor(side, exitStatus);
-        const isHovered = hoveredOrderSymbol != null && hoveredOrderSymbol === sym;
-        const isSelected = hoveredOrderSymbol == null && selectedSymbol === sym;
-        const isHighlighted = isHovered || isSelected;
-        const isDimmed = hoveredOrderSymbol != null && hoveredOrderSymbol !== sym;
-
-        const start = resolveConduitStartPoint(
-          sym ? telemetry.nodeClientBySymbol.get(sym) : undefined,
-          telemetry.throatClient,
-          telemetry.stageRect,
-          liveStageRect,
-          gridRect,
-        );
-        const sx = start.x;
-        const sy = start.y;
-        const farMul = start.isFront ? 1.0 : 0.48;
-        const cdx = Math.max(60, targetX - sx);
-        const c1x = sx + cdx * 0.42;
-        const c1y = sy + (targetY - sy) * 0.14;
-        const c2x = targetX - cdx * 0.36;
-        const c2y = targetY;
-
-        // 1) Thin quiet base conduit: 0.8 CSS px, alpha ~0.16 at rest (dimmer when tip is on far side)
+      // 1) Conduit line draws on from tip (0) to pulse.drawFraction (1), then fades out smoothly over ~0.4 s.
+      const drawEnd = Math.max(0, Math.min(1, pulse.drawFraction));
+      if (drawEnd > 0.005) {
+        const lineSteps = Math.max(8, Math.round(drawEnd * 28));
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.bezierCurveTo(c1x, c1y, c2x, c2y, targetX, targetY);
+        for (let s = 0; s <= lineSteps; s++) {
+          const tt = (drawEnd * s) / lineSteps;
+          const pt = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, tt);
+          if (s === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
         ctx.strokeStyle = color;
-        ctx.globalAlpha = (isHovered ? 0.36 : isSelected ? 0.26 : isDimmed ? 0.08 : 0.16) * farMul;
-        ctx.lineWidth = isHovered ? 1.05 : 0.8;
+        ctx.globalAlpha = 0.28 * farMul * pulse.lineAlpha;
+        ctx.lineWidth = 0.9;
+        ctx.lineCap = 'round';
         ctx.stroke();
         ctx.restore();
+      }
 
-        // 2) Sequential soft pulse on the ONE active conduit (tentacle tip -> card over 1.2s, every 5s)
-        const posIdx = posIndexByEl.get(el);
-        const isPulsing =
-          !frozen
-          && posIdx !== undefined
-          && posIdx === pulse.activeIndex
-          && pulse.intensity > 0.01;
-        let arrivalBoost = 0;
+      // 2) Travelling glow head riding the tip of the drawing-on conduit (~1.2 s)
+      if (pulse.intensity > 0.01) {
+        const t0 = Math.max(0, pulse.progress - 0.18);
+        const t1 = Math.min(drawEnd, pulse.progress + 0.06);
+        if (t1 > t0 + 0.005) {
+          const pStart = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, t0);
+          const pEnd = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, t1);
+          const peakAlpha = 0.58 * farMul * pulse.intensity;
+          const pulseGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+          pulseGrad.addColorStop(0, hexToRgba(color, 0));
+          pulseGrad.addColorStop(0.6, hexToRgba(color, peakAlpha));
+          pulseGrad.addColorStop(1, hexToRgba(color, 0));
 
-        if (isPulsing) {
-          if (pulse.progress > 0.84) {
-            arrivalBoost = ((pulse.progress - 0.84) / 0.16) * pulse.intensity;
+          ctx.save();
+          ctx.strokeStyle = pulseGrad;
+          ctx.lineWidth = 0.9 + 0.45 * pulse.intensity;
+          ctx.lineCap = 'round';
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 4 * pulse.intensity;
+          ctx.beginPath();
+          const steps = 14;
+          for (let s = 0; s <= steps; s++) {
+            const tt = t0 + ((t1 - t0) * s) / steps;
+            const pt = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, tt);
+            if (s === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
           }
-          const t0 = Math.max(0, pulse.progress - 0.18);
-          const t1 = Math.min(1, pulse.progress + 0.12);
-          if (t1 > t0 + 0.005) {
-            const pStart = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, t0);
-            const pEnd = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, t1);
-            const peakAlpha = (isDimmed ? 0.22 : 0.5) * farMul * pulse.intensity;
-            const pulseGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
-            pulseGrad.addColorStop(0, hexToRgba(color, 0));
-            pulseGrad.addColorStop(0.55, hexToRgba(color, peakAlpha));
-            pulseGrad.addColorStop(1, hexToRgba(color, 0));
-
-            ctx.save();
-            ctx.strokeStyle = pulseGrad;
-            ctx.lineWidth = 0.8 + 0.4 * pulse.intensity;
-            ctx.lineCap = 'round';
-            ctx.shadowColor = color;
-            ctx.shadowBlur = 4 * pulse.intensity;
-            ctx.beginPath();
-            const steps = 14;
-            for (let s = 0; s <= steps; s++) {
-              const tt = t0 + ((t1 - t0) * s) / steps;
-              const pt = evalCubic(sx, sy, c1x, c1y, c2x, c2y, targetX, targetY, tt);
-              if (s === 0) ctx.moveTo(pt.x, pt.y);
-              else ctx.lineTo(pt.x, pt.y);
-            }
-            ctx.stroke();
-            ctx.restore();
-          }
+          ctx.stroke();
+          ctx.restore();
         }
+      }
 
-        // 3) Subtle anchor pin on left edge of order card
-        const pinR = (isHighlighted ? 2.2 : 1.7) + arrivalBoost * 0.7;
-        ctx.save();
-        ctx.fillStyle = color;
-        ctx.globalAlpha = Math.min(0.65, ((isHighlighted ? 0.48 : isDimmed ? 0.14 : 0.28) + arrivalBoost * 0.3) * farMul);
-        ctx.beginPath();
-        ctx.arc(targetX, targetY, pinR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      });
+      // 3) Transient arrival pin on left edge of order card (only while arriving / fading, never at rest)
+      if (pulse.progress > 0.84) {
+        const arriveRamp = Math.min(1, (pulse.progress - 0.84) / 0.16);
+        const pinAlpha = Math.min(0.65, 0.45 * arriveRamp * farMul * pulse.lineAlpha);
+        if (pinAlpha > 0.01) {
+          ctx.save();
+          ctx.fillStyle = color;
+          ctx.globalAlpha = pinAlpha;
+          ctx.beginPath();
+          ctx.arc(targetX, targetY, 2.0 + 0.6 * arriveRamp * pulse.lineAlpha, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
     };
 
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -370,17 +319,15 @@ export default function DeskOrderPulses({
       }
     };
 
-    if (!frozen) {
-      const tick = (ts: number) => {
-        rafId = window.requestAnimationFrame(tick);
-        if (document.hidden || !isVisibleRef.current) return;
-        if (ts - lastDraw < 16) return;
-        lastDraw = ts;
-        draw(ts);
-      };
+    const tick = (ts: number) => {
       rafId = window.requestAnimationFrame(tick);
-      document.addEventListener('visibilitychange', onVisibility);
-    }
+      if (document.hidden || !isVisibleRef.current) return;
+      if (ts - lastDraw < 16) return;
+      lastDraw = ts;
+      draw(ts);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       window.cancelAnimationFrame(initRaf);
@@ -392,13 +339,13 @@ export default function DeskOrderPulses({
       window.removeEventListener('scroll', scheduleRedraw, { capture: true });
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [gridRef, hoveredOrderSymbol, isWideViewport, ordersKey, reducedMotion, selectedSymbol, torusAnchorRef]);
+  }, [gridRef, isWideViewport, ordersKey, reducedMotion, torusAnchorRef]);
 
   return (
     <canvas
       ref={canvasRef}
       className="dn-order-pulses"
-      data-conduits-active={isWideViewport ? undefined : 'false'}
+      data-conduits-active={isWideViewport && !isMotionFrozen(reducedMotion) ? undefined : 'false'}
       style={isWideViewport ? undefined : { display: 'none' }}
       aria-hidden="true"
     />

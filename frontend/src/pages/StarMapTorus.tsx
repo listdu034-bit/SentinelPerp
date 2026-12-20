@@ -25,9 +25,11 @@ import {
   hitTestTorusNodes,
   precomputeHornStrands,
   projectTorusPoint,
+  resolveAlignedTorusLayout,
   resolveNearSidePoloidalAngle,
   resolveTorusVerticalCenter,
   selectHighlightStrandIndices,
+  shouldRenderOrderConduits,
   TORUS_CAM_DIST_RATIO,
   TORUS_EXIT_MS,
   TORUS_FROZEN_YAW_RAD,
@@ -61,18 +63,17 @@ export interface TorusAnchorTelemetry {
 
 const SILHOUETTE = computeTorusSilhouette();
 const FALLBACK_STRANDS = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
-const FALLBACK_PRECOMPUTED = precomputeHornStrands(FALLBACK_STRANDS, 16, TORUS_MINOR_RATIO);
+const FALLBACK_PRECOMPUTED = precomputeHornStrands(FALLBACK_STRANDS, 20, TORUS_MINOR_RATIO);
 const WEBGL_HIGHLIGHT_HALF_WIDTH = (TORUS_HIGHLIGHT_BUNDLE_COUNT / TORUS_STRAND_COUNT) * Math.PI;
 
 // Canvas 2D fallback buckets (perspective width 0.6->1.2px, alpha 0.05->0.40, pink #ff4f9a highlight)
 const FALLBACK_BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
-  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.6 }, // 0: far side outer
+  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.6 }, // 0: far side
   { stroke: 'rgba(198, 195, 236, 0.13)', width: 0.78 }, // 1: far-mid front
   { stroke: 'rgba(217, 214, 245, 0.25)', width: 0.98 }, // 2: mid front (#d9d6f5)
   { stroke: 'rgba(236, 234, 255, 0.39)', width: 1.2 }, // 3: near bright dome / limb
   { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.7 }, // 4: highlighted back pink
   { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.2 }, // 5: highlighted front pink (#ff4f9a)
-  { stroke: 'rgba(204, 200, 240, 0.22)', width: 0.9 }, // 6: far-side inner-throat / open-hole veil (~0.20 alpha)
 ];
 
 function isMotionFrozen(reducedMotion: boolean): boolean {
@@ -271,10 +272,11 @@ export default function StarMapTorus({
     return () => window.clearTimeout(timer);
   }, [linkStates]);
 
-  // Measure live stage dimensions via a persistent ResizeObserver (never torn down mid-load) and redraw immediately in frozen mode.
+  // Measure live stage & adjacent 2nd order slot card via ResizeObserver + scroll + resize, redrawing immediately in frozen mode.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || !hasStars) return;
+    let rafSync = 0;
     const measureAndSync = () => {
       const rect = stage.getBoundingClientRect();
       const w = Math.max(260, Math.round(rect.width || stage.clientWidth || 560));
@@ -285,19 +287,39 @@ export default function StarMapTorus({
         drawFrameRef.current(now, true);
       }
     };
+    const scheduleSync = () => {
+      if (rafSync) return;
+      rafSync = window.requestAnimationFrame(() => {
+        rafSync = 0;
+        measureAndSync();
+      });
+    };
     measureAndSync();
-    window.addEventListener('resize', measureAndSync);
+    scheduleSync();
+    window.addEventListener('resize', scheduleSync);
+    window.addEventListener('scroll', scheduleSync, { passive: true, capture: true });
     if (typeof ResizeObserver === 'undefined') {
-      return () => window.removeEventListener('resize', measureAndSync);
+      return () => {
+        if (rafSync) window.cancelAnimationFrame(rafSync);
+        window.removeEventListener('resize', scheduleSync);
+        window.removeEventListener('scroll', scheduleSync, { capture: true });
+      };
     }
-    const observer = new ResizeObserver(measureAndSync);
+    const observer = new ResizeObserver(scheduleSync);
     observer.observe(stage);
     if (panelRef.current) observer.observe(panelRef.current);
+    const gridEl = stage.closest<HTMLElement>('.dn-grid');
+    const ordersEl = gridEl?.querySelector<HTMLElement>('.dn-orders');
+    if (ordersEl) observer.observe(ordersEl);
+    const slot2El = ordersEl?.querySelector<HTMLElement>('[data-order-slot-index="1"]');
+    if (slot2El) observer.observe(slot2El);
     return () => {
-      window.removeEventListener('resize', measureAndSync);
+      if (rafSync) window.cancelAnimationFrame(rafSync);
+      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync, { capture: true });
       observer.disconnect();
     };
-  }, [hasStars]);
+  }, [hasStars, positions?.length]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -378,7 +400,8 @@ export default function StarMapTorus({
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Compact disc (~50% height at 1440, ~68% width at 390), shifted slightly up (~44% height, 46%+ if top tentacles need 12px margin).
+      // Compact disc (~50% height at 1440, ~68% width at 390).
+      // Wide layouts (>=1100 px with OrdersPanel beside StarMap) align the TOP of the torus silhouette with the 2nd order slot card.
       const isNarrow = width < 520;
       const discW = isNarrow
         ? width * 0.68
@@ -386,66 +409,139 @@ export default function StarMapTorus({
       const discH = isNarrow
         ? Math.min(height * 0.64, Math.max(160, height - 120))
         : Math.min(height * 0.50, Math.max(160, height - 136));
-      const majorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
-      const minorR = majorR * TORUS_MINOR_RATIO;
+      const baseMajorR = Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height);
       const visCx = width * 0.5;
-      const baseVisCy = height * TORUS_VERTICAL_CENTER_RATIO;
-      const originX = visCx - SILHOUETTE.centerX * majorR;
-      const baseOriginY = baseVisCy - SILHOUETTE.centerY * majorR;
 
-      // Project all contracts first so we can guarantee >= 12 px top margin for topmost tentacles & tip dots.
-      // Candidates & held positions are guaranteed to land on the nearest visible near-side poloidal angle.
-      const projectedList: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
-        const isProminent =
-          node.category === 'held'
-          || node.category === 'pool_long'
-          || node.category === 'pool_short';
-        const resolvedV = isProminent
-          ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
-          : node.v;
-        const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category);
-        return {
-          node,
-          proj: projectTorusPoint(
-            node.u,
-            resolvedV,
-            majorR,
-            minorR,
-            yaw,
-            originX,
-            baseOriginY,
-            activeTiltX,
-            activeViewY,
-            activeViewZ,
-            spikeLen,
-          ),
-        };
-      });
-      projectedList.sort((a, b) => a.proj.z - b.proj.z);
+      const projectAllNodes = (
+        activeMajorR: number,
+        activeVisCy: number,
+        tentacleScale: number,
+      ): {
+        list: Array<{ node: TorusNode; proj: TorusProjected }>;
+        originX: number;
+        originY: number;
+        minTopEdge: number;
+      } => {
+        const activeMinorR = activeMajorR * TORUS_MINOR_RATIO;
+        const ox = visCx - SILHOUETTE.centerX * activeMajorR;
+        const oy = activeVisCy - SILHOUETTE.centerY * activeMajorR;
+        const list: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
+          const isProminent =
+            node.category === 'held'
+            || node.category === 'pool_long'
+            || node.category === 'pool_short';
+          const resolvedV = isProminent
+            ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
+            : node.v;
+          const spikeLen = computeSpikeLengthPx(node.star?.vol_x, node.category) * tentacleScale;
+          return {
+            node,
+            proj: projectTorusPoint(
+              node.u,
+              resolvedV,
+              activeMajorR,
+              activeMinorR,
+              yaw,
+              ox,
+              oy,
+              activeTiltX,
+              activeViewY,
+              activeViewZ,
+              spikeLen,
+            ),
+          };
+        });
+        list.sort((a, b) => a.proj.z - b.proj.z);
 
-      let maxTopExtent = SILHOUETTE.height * majorR * 0.5;
-      for (const { node, proj } of projectedList) {
-        const cue = computeDepthCue(proj.depthNorm);
-        const dotPad =
-          node.category === 'held'
-            ? Math.max(4.0, 5.0 * cue.dotScale) + 4
-            : node.category === 'pool_long' || node.category === 'pool_short'
-              ? Math.max(4.0, 4.5 * cue.dotScale) + 3.5
-              : 2.0 * cue.dotScale + 2;
-        const topEdge = Math.min(proj.y, proj.tipY ?? proj.y) - dotPad;
-        const extentAbove = baseVisCy - topEdge;
-        if (extentAbove > maxTopExtent) maxTopExtent = extentAbove;
-      }
-      const visCy = resolveTorusVerticalCenter(height, maxTopExtent);
-      const dyShift = visCy - baseVisCy;
-      const originY = baseOriginY + dyShift;
-      if (dyShift !== 0) {
-        for (const item of projectedList) {
-          item.proj.y += dyShift;
-          if (item.proj.tipY != null) item.proj.tipY += dyShift;
+        let minTopEdge = activeVisCy - SILHOUETTE.height * activeMajorR * 0.5;
+        for (const { node, proj } of list) {
+          const cue = computeDepthCue(proj.depthNorm);
+          const dotPad =
+            node.category === 'held'
+              ? Math.max(4.0, 5.0 * cue.dotScale) + 4
+              : node.category === 'pool_long' || node.category === 'pool_short'
+                ? Math.max(4.0, 4.5 * cue.dotScale) + 3.5
+                : 2.0 * cue.dotScale + 2;
+          const topEdge = Math.min(proj.y, proj.tipY ?? proj.y) - dotPad;
+          if (topEdge < minTopEdge) minTopEdge = topEdge;
         }
+        return { list, originX: ox, originY: oy, minTopEdge };
+      };
+
+      const gridEl = stageEl?.closest<HTMLElement>('.dn-grid') ?? null;
+      const ordersEl = gridEl?.querySelector<HTMLElement>('.dn-orders') ?? null;
+      const slot2El = ordersEl?.querySelector<HTMLElement>('[data-order-slot-index="1"]') ?? null;
+      const starmapRect = panelRef.current?.getBoundingClientRect() ?? liveRect;
+      const ordersRect = ordersEl?.getBoundingClientRect() ?? null;
+      const viewportW = typeof window !== 'undefined' ? window.innerWidth : width;
+      const canAlignToSlot2 = Boolean(
+        liveRect
+        && liveRect.height > 0
+        && starmapRect
+        && ordersRect
+        && slot2El
+        && shouldRenderOrderConduits(viewportW, starmapRect.right, ordersRect.left, ordersRect.width),
+      );
+
+      let majorR = baseMajorR;
+      let visCy = height * TORUS_VERTICAL_CENTER_RATIO;
+      let discTopY = visCy - SILHOUETTE.height * majorR * 0.5;
+      let alignedSlotTopY: number | null = null;
+      let projectedList: Array<{ node: TorusNode; proj: TorusProjected }>;
+      let originX: number;
+      let originY: number;
+      let minTopTipY: number;
+
+      if (canAlignToSlot2 && slot2El && liveRect) {
+        const targetDiscTopY = slot2El.getBoundingClientRect().top - liveRect.top;
+        alignedSlotTopY = targetDiscTopY;
+        const tentativeVisCy = targetDiscTopY + SILHOUETTE.height * baseMajorR * 0.5;
+        const firstPass = projectAllNodes(baseMajorR, tentativeVisCy, 1);
+        const topOverhang = Math.max(0, targetDiscTopY - firstPass.minTopEdge);
+        const aligned = resolveAlignedTorusLayout(
+          height,
+          baseMajorR,
+          SILHOUETTE.height,
+          targetDiscTopY,
+          topOverhang,
+        );
+        majorR = aligned.majorR;
+        visCy = aligned.visCy;
+        discTopY = aligned.discTopY;
+        if (
+          aligned.majorR !== baseMajorR
+          || aligned.tentacleScale !== 1
+          || Math.abs(aligned.visCy - tentativeVisCy) > 0.25
+        ) {
+          const secondPass = projectAllNodes(aligned.majorR, aligned.visCy, aligned.tentacleScale);
+          projectedList = secondPass.list;
+          originX = secondPass.originX;
+          originY = secondPass.originY;
+          minTopTipY = secondPass.minTopEdge;
+        } else {
+          projectedList = firstPass.list;
+          originX = firstPass.originX;
+          originY = firstPass.originY;
+          minTopTipY = firstPass.minTopEdge;
+        }
+      } else {
+        const baseVisCy = height * TORUS_VERTICAL_CENTER_RATIO;
+        const firstPass = projectAllNodes(baseMajorR, baseVisCy, 1);
+        const maxTopExtent = Math.max(SILHOUETTE.height * baseMajorR * 0.5, baseVisCy - firstPass.minTopEdge);
+        visCy = resolveTorusVerticalCenter(height, maxTopExtent);
+        const dyShift = visCy - baseVisCy;
+        originX = firstPass.originX;
+        originY = firstPass.originY + dyShift;
+        projectedList = firstPass.list;
+        if (dyShift !== 0) {
+          for (const item of projectedList) {
+            item.proj.y += dyShift;
+            if (item.proj.tipY != null) item.proj.tipY += dyShift;
+          }
+        }
+        discTopY = visCy - SILHOUETTE.height * majorR * 0.5;
+        minTopTipY = visCy - maxTopExtent;
       }
-      const minTopTipY = visCy - maxTopExtent;
       projectedRef.current = projectedList;
 
       // Active highlight coin: hovered node, hovered order card, or selected coin -> pink ~30-strand bundle.
@@ -481,7 +577,7 @@ export default function StarMapTorus({
         }
       }
 
-      // Compute open central slit & vertical centre coordinates and expose on stage dataset for CI sampling.
+      // Compute open central slit & silhouette alignment telemetry and expose on stage dataset for CI verification.
       const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
       const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
       const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
@@ -489,7 +585,14 @@ export default function StarMapTorus({
         stageRef.current.dataset.holeX = String(Math.round(holeCx));
         stageRef.current.dataset.holeY = String(Math.round(holeCy));
         stageRef.current.dataset.torusCy = String(Math.round(visCy));
+        stageRef.current.dataset.discTopY = String(Math.round(discTopY));
         stageRef.current.dataset.topTipY = String(Math.round(minTopTipY));
+        stageRef.current.dataset.aligned = alignedSlotTopY != null ? 'true' : 'false';
+        if (alignedSlotTopY != null) {
+          stageRef.current.dataset.alignedSlotTopY = String(Math.round(alignedSlotTopY));
+        } else {
+          delete stageRef.current.dataset.alignedSlotTopY;
+        }
       }
 
       // 2) Canvas-2D fallback: 900 horn poloidal strands with normal blending + pink highlight bundle
@@ -512,7 +615,7 @@ export default function StarMapTorus({
           segCount,
           x1, y1, z1, nx1, ny1, nz1,
           x2, y2, z2, nx2, ny2, nz2,
-          ringMid, isVeil, strandU0, tone,
+          ringMid, strandU0, tone,
         } = FALLBACK_PRECOMPUTED;
 
         for (let i = 0; i < segCount; i++) {
@@ -536,10 +639,7 @@ export default function StarMapTorus({
             && fallbackHiHalfW > 0
             && angularDistance(strandU0[i], highlightU) <= fallbackHiHalfW;
 
-          const veilSeg = isVeil[i] === 1;
-          const isThroat = ringMid[i] < 0.56 || veilSeg;
-          // Thin outer far-side fallback strands lightly for speed, but keep ALL inner-throat & veil strands visible through the hole.
-          if (!isHi && !isThroat && facing <= -0.04 && (i & 1) === 1) continue;
+          if (!isHi && facing <= -0.04 && (i & 1) === 1) continue;
 
           const rx1 = m00 * sx1a + m01 * sy1a + m02 * sz1a;
           const ry1 = m10 * sx1a + m11 * sy1a + m12 * sz1a;
@@ -555,20 +655,15 @@ export default function StarMapTorus({
           const px2 = originX + rx2 * sc2;
           const py2 = originY - ry2 * sc2;
 
-          const zMid = (rz1 + rz2) * 0.5;
-          const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
-
           let bucketIdx: number;
           if (isHi) {
             bucketIdx = facing > -0.04 ? 5 : 4;
-          } else if (veilSeg && ringMid[i] < 0.72) {
-            // Depth-gated far-side veil visible through the open hole regardless of concave normal sign.
-            if (depth >= 0.52) continue;
-            bucketIdx = 6;
           } else if (facing <= -0.06) {
-            bucketIdx = isThroat ? 6 : 0;
+            bucketIdx = 0;
           } else {
+            const zMid = (rz1 + rz2) * 0.5;
             const xMid = (rx1 + rx2) * 0.5;
+            const depth = Math.max(0, Math.min(1, (zMid + maxExtent) * invTwoExtent));
             const leftBias = Math.max(0.25, Math.min(1, (-xMid / maxExtent) * 0.42 + 0.64));
             const pinchGuard = Math.min(1, 0.42 + Math.max(0, ringMid[i] - 0.16) * 0.8);
             const rim = Math.pow(Math.max(0, 1 - Math.abs(facing)), 1.5);
@@ -578,8 +673,8 @@ export default function StarMapTorus({
           buckets[bucketIdx].push(px1, py1, px2, py2);
         }
 
-        // Draw back -> far-throat veil -> front -> pink highlight bundle cleanly (hole forms purely from converging strands; no filled blob).
-        strokeFallbackBuckets(ctx, buckets, [0, 6, 1, 2, 3, 4, 5]);
+        // Draw back -> front -> pink highlight bundle cleanly (hole shows pure panel bg; no filled blob, no crossing strands).
+        strokeFallbackBuckets(ctx, buckets, [0, 1, 2, 3, 4, 5]);
       }
 
       // 3) Emit live viewport anchor coordinates for cross-panel DeskOrderPulses (zero React re-renders)
