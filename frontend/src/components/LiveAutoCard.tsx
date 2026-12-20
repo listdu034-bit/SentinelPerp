@@ -9,7 +9,6 @@ import type {
   LiveAutoStatusResponse,
 } from '../types';
 import { formatUsdtSigned } from '../pages/slotsData';
-import { resolveMaxPositions } from '../pages/orderProgress';
 import './liveAutoCard.css';
 
 export const LIVE_AUTO_ENDPOINT = '/api/exchanges/okx/bot/live-auto';
@@ -21,7 +20,20 @@ const DEFAULT_MAX_LEVERAGE = 20;
 const DEFAULT_SAFE_LEVERAGE: LiveAutoSafeLeverage = { long: 7, short: 4 };
 const BASE_LEVERAGE_TICKS = [1, 3, 5, 10, 20] as const;
 const OKX_CAP_NOTE = '实际倍数不超过该币在 OKX 的上限';
+const MIN_POSITIONS = 1;
+const MAX_POSITIONS = 5;
+const MIN_DAILY_LOSS_PCT = 1;
+const MAX_DAILY_LOSS_PCT = 20;
+const DEFAULT_DAILY_LOSS_PCT = 3;
+const MIN_COOLDOWN_HOURS = 1;
+const MAX_COOLDOWN_HOURS = 168;
+const DEFAULT_COOLDOWN_HOURS = 24;
 const usdtFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+function clampInt(raw: number | undefined, min: number, max: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(raw)));
+}
 
 function resolveMaxLeverage(bot?: LiveAutoStatusResponse): number {
   const n = bot?.max_leverage;
@@ -45,8 +57,7 @@ function resolveSafeLeverage(bot?: LiveAutoStatusResponse): LiveAutoSafeLeverage
 }
 
 function clampLeverage(raw: number | undefined, maxLeverage: number): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
-  return Math.min(maxLeverage, Math.max(1, Math.round(raw)));
+  return clampInt(raw, 1, maxLeverage, 1);
 }
 
 function leverageTicks(maxLeverage: number): number[] {
@@ -55,21 +66,24 @@ function leverageTicks(maxLeverage: number): number[] {
   return ticks;
 }
 
-function leverageWarningText(
+function sideLeverageWarning(
+  side: 'long' | 'short',
   leverage: number,
-  allowLong: boolean,
-  allowShort: boolean,
-  safe: LiveAutoSafeLeverage,
+  safeLimit: number,
 ): string | null {
-  const parts: string[] = [];
-  if (allowLong && leverage > safe.long) parts.push(`做多超过 ${safe.long}x`);
-  if (allowShort && leverage > safe.short) parts.push(`做空超过 ${safe.short}x`);
-  if (parts.length === 0) return null;
-  return `${parts.join('、')}：价格到止损前可能先被强平，亏掉该仓保证金`;
+  if (leverage <= safeLimit) return null;
+  const label = side === 'long' ? '做多' : '做空';
+  return `${label}超过 ${safeLimit}x：价格到止损前可能先被强平，亏掉该仓保证金`;
 }
 
-function rulesText(maxPositions: number, leverage: LiveAutoLeverage): string {
-  return `每仓保证金 = 总权益 ÷ ${maxPositions}（余额不足按可用）· ${leverage} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 ${maxPositions} 仓 · 日亏 3% 自动停（含浮亏）· 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
+function rulesText(
+  maxPositions: number,
+  longLev: LiveAutoLeverage,
+  shortLev: LiveAutoLeverage,
+  dailyLossPctInt: number,
+  cooldownHours: number,
+): string {
+  return `每仓保证金 = 总权益 ÷ ${maxPositions}（余额不足按可用）· 做多 ${longLev} 倍 / 做空 ${shortLev} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 ${maxPositions} 仓 · 日亏 ${dailyLossPctInt}% 自动停（含浮亏）· 冷却 ${cooldownHours}h · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
 }
 
 const DISARM_LABELS: Record<string, string> = {
@@ -122,11 +136,15 @@ function statePillText(bot?: LiveAutoStatusResponse): { text: string; tone: 'arm
   return { text: '未开启', tone: 'idle' };
 }
 
-interface PendingConfirm {
+interface PendingSettings {
   allowLong: boolean;
   allowShort: boolean;
   orderSource: AutoOrderSource;
-  autoLeverage: LiveAutoLeverage;
+  longLeverage: LiveAutoLeverage;
+  shortLeverage: LiveAutoLeverage;
+  maxPositions: number;
+  dailyLossPctInt: number;
+  cooldownHours: number;
 }
 
 export default function LiveAutoCard({
@@ -149,31 +167,84 @@ export default function LiveAutoCard({
   const [draftLong, setDraftLong] = useState(false);
   const [draftShort, setDraftShort] = useState(false);
   const [draftSource, setDraftSource] = useState<AutoOrderSource>('jev');
-  const [draftLeverage, setDraftLeverage] = useState<LiveAutoLeverage>(1);
-  const [confirmModal, setConfirmModal] = useState<PendingConfirm | null>(null);
+  const [draftLongLev, setDraftLongLev] = useState<LiveAutoLeverage>(1);
+  const [draftShortLev, setDraftShortLev] = useState<LiveAutoLeverage>(1);
+  const [draftMaxPositions, setDraftMaxPositions] = useState<number>(MAX_POSITIONS);
+  const [draftDailyLossPctInt, setDraftDailyLossPctInt] = useState<number>(DEFAULT_DAILY_LOSS_PCT);
+  const [draftCooldownHours, setDraftCooldownHours] = useState<number>(DEFAULT_COOLDOWN_HOURS);
+  const [confirmModal, setConfirmModal] = useState<PendingSettings | null>(null);
   const [confirmInput, setConfirmInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string }>();
 
   const maxLeverage = resolveMaxLeverage(bot);
   const safeLeverage = resolveSafeLeverage(bot);
-  const savedLeverage = clampLeverage(bot?.auto_leverage, maxLeverage);
+  const savedSource: AutoOrderSource = bot?.order_source === 'rule_top2' ? 'rule_top2' : 'jev';
+  const savedLongLev = clampLeverage(bot?.long_leverage ?? bot?.auto_leverage, maxLeverage);
+  const savedShortLev = clampLeverage(bot?.short_leverage ?? bot?.auto_leverage, maxLeverage);
+  const savedMaxPositions = clampInt(
+    bot?.jev_max_positions ?? bot?.max_positions,
+    MIN_POSITIONS,
+    MAX_POSITIONS,
+    MAX_POSITIONS,
+  );
+  const savedDailyLossPctInt = clampInt(
+    bot?.daily_loss_pct != null ? Math.round(bot.daily_loss_pct * 100) : undefined,
+    MIN_DAILY_LOSS_PCT,
+    MAX_DAILY_LOSS_PCT,
+    DEFAULT_DAILY_LOSS_PCT,
+  );
+  const savedCooldownHours = clampInt(
+    bot?.cooldown_hours,
+    MIN_COOLDOWN_HOURS,
+    MAX_COOLDOWN_HOURS,
+    DEFAULT_COOLDOWN_HOURS,
+  );
 
   useEffect(() => {
     if (!bot) return;
+    const cap = resolveMaxLeverage(bot);
     setDraftLong(bot.allow_long);
     setDraftShort(bot.allow_short);
     setDraftSource(bot.order_source === 'rule_top2' ? 'rule_top2' : 'jev');
-    setDraftLeverage(clampLeverage(bot.auto_leverage, resolveMaxLeverage(bot)));
-  }, [bot?.armed, bot?.allow_long, bot?.allow_short, bot?.order_source, bot?.auto_leverage, bot?.max_leverage]);
+    setDraftLongLev(clampLeverage(bot.long_leverage ?? bot.auto_leverage, cap));
+    setDraftShortLev(clampLeverage(bot.short_leverage ?? bot.auto_leverage, cap));
+    setDraftMaxPositions(
+      clampInt(bot.jev_max_positions ?? bot.max_positions, MIN_POSITIONS, MAX_POSITIONS, MAX_POSITIONS),
+    );
+    setDraftDailyLossPctInt(
+      clampInt(
+        bot.daily_loss_pct != null ? Math.round(bot.daily_loss_pct * 100) : undefined,
+        MIN_DAILY_LOSS_PCT,
+        MAX_DAILY_LOSS_PCT,
+        DEFAULT_DAILY_LOSS_PCT,
+      ),
+    );
+    setDraftCooldownHours(
+      clampInt(bot.cooldown_hours, MIN_COOLDOWN_HOURS, MAX_COOLDOWN_HOURS, DEFAULT_COOLDOWN_HOURS),
+    );
+  }, [
+    bot?.armed,
+    bot?.allow_long,
+    bot?.allow_short,
+    bot?.order_source,
+    bot?.auto_leverage,
+    bot?.long_leverage,
+    bot?.short_leverage,
+    bot?.max_leverage,
+    bot?.max_positions,
+    bot?.jev_max_positions,
+    bot?.daily_loss_pct,
+    bot?.cooldown_hours,
+  ]);
 
   const pill = statePillText(bot);
   const hasSide = draftLong || draftShort;
   const needsJevKey = draftSource === 'jev' && !bot?.jev_key_configured;
   const canArm = Boolean(bot?.key_configured) && hasSide && !needsJevKey;
-  const maxPositions = resolveMaxPositions(bot);
   const ticks = leverageTicks(maxLeverage);
-  const levWarning = leverageWarningText(draftLeverage, draftLong, draftShort, safeLeverage);
+  const longLevWarn = sideLeverageWarning('long', draftLongLev, safeLeverage.long);
+  const shortLevWarn = sideLeverageWarning('short', draftShortLev, safeLeverage.short);
   const equity =
     totalEq != null && Number.isFinite(totalEq) && totalEq >= 0
       ? totalEq
@@ -181,23 +252,76 @@ export default function LiveAutoCard({
         ? availUsdt
         : null;
 
-  async function submitPut(
-    enabled: boolean,
-    allowLong: boolean,
-    allowShort: boolean,
-    orderSource: AutoOrderSource,
-    autoLeverage: LiveAutoLeverage,
-    confirm?: string,
-  ) {
+  function currentDraft(overrides: Partial<PendingSettings> = {}): PendingSettings {
+    return {
+      allowLong: draftLong,
+      allowShort: draftShort,
+      orderSource: draftSource,
+      longLeverage: draftLongLev,
+      shortLeverage: draftShortLev,
+      maxPositions: draftMaxPositions,
+      dailyLossPctInt: draftDailyLossPctInt,
+      cooldownHours: draftCooldownHours,
+      ...overrides,
+    };
+  }
+
+  function resetDraftToSaved() {
+    if (!bot) return;
+    setDraftLong(bot.allow_long);
+    setDraftShort(bot.allow_short);
+    setDraftSource(savedSource);
+    setDraftLongLev(savedLongLev);
+    setDraftShortLev(savedShortLev);
+    setDraftMaxPositions(savedMaxPositions);
+    setDraftDailyLossPctInt(savedDailyLossPctInt);
+    setDraftCooldownHours(savedCooldownHours);
+  }
+
+  function hasArmedDiff(next: PendingSettings): boolean {
+    if (!bot) return false;
+    return (
+      next.allowLong !== bot.allow_long ||
+      next.allowShort !== bot.allow_short ||
+      next.orderSource !== savedSource ||
+      next.longLeverage !== savedLongLev ||
+      next.shortLeverage !== savedShortLev ||
+      next.maxPositions !== savedMaxPositions ||
+      next.dailyLossPctInt !== savedDailyLossPctInt ||
+      next.cooldownHours !== savedCooldownHours
+    );
+  }
+
+  function isRiskIncrease(next: PendingSettings): boolean {
+    if (!bot?.armed) return false;
+    const addingSide =
+      (next.allowLong && !bot.allow_long) || (next.allowShort && !bot.allow_short);
+    const changingSource = next.orderSource !== savedSource;
+    return (
+      addingSide ||
+      changingSource ||
+      next.longLeverage > savedLongLev ||
+      next.shortLeverage > savedShortLev ||
+      next.maxPositions > savedMaxPositions ||
+      next.dailyLossPctInt > savedDailyLossPctInt ||
+      next.cooldownHours < savedCooldownHours
+    );
+  }
+
+  async function submitPut(enabled: boolean, next: PendingSettings, confirm?: string) {
     setBusy(true);
     setNotice(undefined);
     try {
       await authHttp.put(LIVE_AUTO_ENDPOINT, {
         enabled,
-        allow_long: allowLong,
-        allow_short: allowShort,
-        order_source: orderSource,
-        auto_leverage: autoLeverage,
+        allow_long: next.allowLong,
+        allow_short: next.allowShort,
+        order_source: next.orderSource,
+        long_leverage: next.longLeverage,
+        short_leverage: next.shortLeverage,
+        jev_max_positions: next.maxPositions,
+        daily_loss_pct: Number((next.dailyLossPctInt / 100).toFixed(2)),
+        cooldown_hours: next.cooldownHours,
         ...(confirm !== undefined ? { confirm } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: LIVE_AUTO_QUERY_KEY });
@@ -212,6 +336,16 @@ export default function LiveAutoCard({
     } finally {
       setBusy(false);
     }
+  }
+
+  function applyArmedChange(next: PendingSettings) {
+    if (!bot?.armed || confirmModal || !hasArmedDiff(next)) return;
+    if (isRiskIncrease(next)) {
+      setConfirmInput('');
+      setConfirmModal(next);
+      return;
+    }
+    void submitPut(true, next);
   }
 
   async function handleStop() {
@@ -242,18 +376,7 @@ export default function LiveAutoCard({
       setNotice({ kind: 'err', text: '运行中至少保留一个方向，或点击停止自动交易' });
       return;
     }
-    const addingSide = (side === 'long' && nextLong) || (side === 'short' && nextShort);
-    if (addingSide) {
-      setConfirmInput('');
-      setConfirmModal({
-        allowLong: nextLong,
-        allowShort: nextShort,
-        orderSource: draftSource,
-        autoLeverage: draftLeverage,
-      });
-      return;
-    }
-    void submitPut(true, nextLong, nextShort, draftSource, draftLeverage);
+    applyArmedChange(currentDraft({ allowLong: nextLong, allowShort: nextShort }));
   }
 
   function handleSourceChange(nextSource: AutoOrderSource) {
@@ -262,39 +385,36 @@ export default function LiveAutoCard({
       setDraftSource(nextSource);
       return;
     }
-    setConfirmInput('');
-    setConfirmModal({
-      allowLong: draftLong,
-      allowShort: draftShort,
-      orderSource: nextSource,
-      autoLeverage: draftLeverage,
-    });
+    applyArmedChange(currentDraft({ orderSource: nextSource }));
   }
 
-  function handleLeverageInput(rawValue: string) {
-    const nextLeverage = clampLeverage(Number(rawValue), maxLeverage);
-    setDraftLeverage(nextLeverage);
+  function handleMaxPositionsChange(raw: number, commitIfArmed: boolean) {
+    const next = clampInt(raw, MIN_POSITIONS, MAX_POSITIONS, draftMaxPositions);
+    setDraftMaxPositions(next);
+    if (commitIfArmed && bot?.armed) {
+      applyArmedChange(currentDraft({ maxPositions: next }));
+    }
   }
 
-  function commitArmedLeverage(targetLeverage = draftLeverage) {
-    if (!bot?.armed || targetLeverage === savedLeverage || confirmModal) return;
-    setConfirmInput('');
-    setConfirmModal({
-      allowLong: draftLong,
-      allowShort: draftShort,
-      orderSource: draftSource,
-      autoLeverage: targetLeverage,
-    });
+  function handleDailyLossChange(raw: number, commitIfArmed: boolean) {
+    const next = clampInt(raw, MIN_DAILY_LOSS_PCT, MAX_DAILY_LOSS_PCT, draftDailyLossPctInt);
+    setDraftDailyLossPctInt(next);
+    if (commitIfArmed && bot?.armed) {
+      applyArmedChange(currentDraft({ dailyLossPctInt: next }));
+    }
+  }
+
+  function handleCooldownChange(raw: number, commitIfArmed: boolean) {
+    const next = clampInt(raw, MIN_COOLDOWN_HOURS, MAX_COOLDOWN_HOURS, draftCooldownHours);
+    setDraftCooldownHours(next);
+    if (commitIfArmed && bot?.armed) {
+      applyArmedChange(currentDraft({ cooldownHours: next }));
+    }
   }
 
   function openArmDialog() {
     setConfirmInput('');
-    setConfirmModal({
-      allowLong: draftLong,
-      allowShort: draftShort,
-      orderSource: draftSource,
-      autoLeverage: draftLeverage,
-    });
+    setConfirmModal(currentDraft());
   }
 
   const positions = bot?.positions ?? [];
@@ -341,16 +461,19 @@ export default function LiveAutoCard({
         )}
       </div>
 
-      <p className="live-auto-rules">{rulesText(maxPositions, draftLeverage)}</p>
+      <p className="live-auto-rules">
+        {rulesText(
+          draftMaxPositions,
+          draftLongLev,
+          draftShortLev,
+          draftDailyLossPctInt,
+          draftCooldownHours,
+        )}
+      </p>
       {equity != null && (
         <p className="live-auto-example">
           按当前权益 {usdtFormat.format(equity)} USDT：每仓保证金约{' '}
-          {usdtFormat.format(equity / maxPositions)} USDT
-        </p>
-      )}
-      {levWarning && (
-        <p className="live-auto-lev-warn" role="alert">
-          {levWarning}
+          {usdtFormat.format(equity / draftMaxPositions)} USDT
         </p>
       )}
 
@@ -391,58 +514,6 @@ export default function LiveAutoCard({
               </button>
             </div>
 
-            <div className="live-auto-group live-auto-lev-group">
-              <div className="live-auto-lev-head">
-                <label className="live-auto-label" htmlFor="live-auto-lev-slider">
-                  杠杆
-                </label>
-                <span className={`live-auto-lev-badge${levWarning ? ' is-warn' : ''}`}>
-                  {draftLeverage}x
-                </span>
-                <span className="live-auto-lev-cap-note">{OKX_CAP_NOTE}</span>
-              </div>
-              <div className="live-auto-slider-wrap">
-                <input
-                  id="live-auto-lev-slider"
-                  type="range"
-                  className={`live-auto-slider${levWarning ? ' is-warn' : ''}`}
-                  min={1}
-                  max={maxLeverage}
-                  step={1}
-                  value={draftLeverage}
-                  aria-label="杠杆倍数"
-                  aria-valuetext={`${draftLeverage} 倍`}
-                  disabled={busy}
-                  onChange={e => handleLeverageInput(e.target.value)}
-                  onPointerUp={() => commitArmedLeverage()}
-                  onMouseUp={() => commitArmedLeverage()}
-                  onTouchEnd={() => commitArmedLeverage()}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      commitArmedLeverage();
-                    }
-                  }}
-                />
-                <div className="live-auto-ticks" aria-hidden="true">
-                  {ticks.map((tick, idx) => {
-                    const ratio = maxLeverage > 1 ? ((tick - 1) / (maxLeverage - 1)) * 100 : 0;
-                    const alignClass =
-                      idx === 0 ? ' is-first' : idx === ticks.length - 1 ? ' is-last' : '';
-                    return (
-                      <span
-                        key={tick}
-                        className={`live-auto-tick${alignClass}${draftLeverage === tick ? ' is-active' : ''}`}
-                        style={{ left: `${ratio}%` }}
-                      >
-                        {tick}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
             <div className="live-auto-group" role="radiogroup" aria-label="实盘下单来源">
               <span className="live-auto-label">下单来源</span>
               <button
@@ -468,9 +539,269 @@ export default function LiveAutoCard({
             </div>
           </div>
 
+          <div className="live-auto-lev-row">
+            <div className="live-auto-group live-auto-lev-group">
+              <div className="live-auto-lev-head">
+                <label className="live-auto-label" htmlFor="live-auto-long-lev-slider">
+                  做多杠杆
+                </label>
+                <span className={`live-auto-lev-badge is-long${longLevWarn ? ' is-warn' : ''}`}>
+                  {draftLongLev}x
+                </span>
+                <span className="live-auto-lev-cap-note">安全 ≤ {safeLeverage.long}x</span>
+              </div>
+              <div className="live-auto-slider-wrap">
+                <input
+                  id="live-auto-long-lev-slider"
+                  type="range"
+                  className={`live-auto-slider${longLevWarn ? ' is-warn' : ''}`}
+                  min={1}
+                  max={maxLeverage}
+                  step={1}
+                  value={draftLongLev}
+                  aria-label="做多杠杆"
+                  aria-valuetext={`${draftLongLev} 倍`}
+                  disabled={busy}
+                  onChange={e => setDraftLongLev(clampLeverage(Number(e.target.value), maxLeverage))}
+                  onPointerUp={() => applyArmedChange(currentDraft())}
+                  onMouseUp={() => applyArmedChange(currentDraft())}
+                  onTouchEnd={() => applyArmedChange(currentDraft())}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyArmedChange(currentDraft());
+                    }
+                  }}
+                />
+                <div className="live-auto-ticks" aria-hidden="true">
+                  {ticks.map((tick, idx) => {
+                    const ratio = maxLeverage > 1 ? ((tick - 1) / (maxLeverage - 1)) * 100 : 0;
+                    const alignClass =
+                      idx === 0 ? ' is-first' : idx === ticks.length - 1 ? ' is-last' : '';
+                    return (
+                      <span
+                        key={tick}
+                        className={`live-auto-tick${alignClass}${draftLongLev === tick ? ' is-active' : ''}`}
+                        style={{ left: `${ratio}%` }}
+                      >
+                        {tick}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+              {longLevWarn && (
+                <p className="live-auto-lev-warn" role="alert">
+                  {longLevWarn}
+                </p>
+              )}
+            </div>
+
+            <div className="live-auto-group live-auto-lev-group">
+              <div className="live-auto-lev-head">
+                <label className="live-auto-label" htmlFor="live-auto-short-lev-slider">
+                  做空杠杆
+                </label>
+                <span className={`live-auto-lev-badge is-short${shortLevWarn ? ' is-warn' : ''}`}>
+                  {draftShortLev}x
+                </span>
+                <span className="live-auto-lev-cap-note">安全 ≤ {safeLeverage.short}x</span>
+              </div>
+              <div className="live-auto-slider-wrap">
+                <input
+                  id="live-auto-short-lev-slider"
+                  type="range"
+                  className={`live-auto-slider${shortLevWarn ? ' is-warn' : ''}`}
+                  min={1}
+                  max={maxLeverage}
+                  step={1}
+                  value={draftShortLev}
+                  aria-label="做空杠杆"
+                  aria-valuetext={`${draftShortLev} 倍`}
+                  disabled={busy}
+                  onChange={e =>
+                    setDraftShortLev(clampLeverage(Number(e.target.value), maxLeverage))
+                  }
+                  onPointerUp={() => applyArmedChange(currentDraft())}
+                  onMouseUp={() => applyArmedChange(currentDraft())}
+                  onTouchEnd={() => applyArmedChange(currentDraft())}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyArmedChange(currentDraft());
+                    }
+                  }}
+                />
+                <div className="live-auto-ticks" aria-hidden="true">
+                  {ticks.map((tick, idx) => {
+                    const ratio = maxLeverage > 1 ? ((tick - 1) / (maxLeverage - 1)) * 100 : 0;
+                    const alignClass =
+                      idx === 0 ? ' is-first' : idx === ticks.length - 1 ? ' is-last' : '';
+                    return (
+                      <span
+                        key={tick}
+                        className={`live-auto-tick${alignClass}${draftShortLev === tick ? ' is-active' : ''}`}
+                        style={{ left: `${ratio}%` }}
+                      >
+                        {tick}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+              {shortLevWarn && (
+                <p className="live-auto-lev-warn" role="alert">
+                  {shortLevWarn}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <p className="live-auto-lev-cap-note">{OKX_CAP_NOTE}</p>
+
+          <div className="live-auto-steppers" aria-label="风控参数">
+            <div className="live-auto-stepper">
+              <label className="live-auto-label" htmlFor="live-auto-max-pos">
+                最多持仓
+              </label>
+              <div className="live-auto-stepper-box">
+                <button
+                  type="button"
+                  className="live-auto-step-btn"
+                  aria-label="减少最多持仓"
+                  disabled={busy || draftMaxPositions <= MIN_POSITIONS}
+                  onClick={() => handleMaxPositionsChange(draftMaxPositions - 1, true)}
+                >
+                  −
+                </button>
+                <input
+                  id="live-auto-max-pos"
+                  type="number"
+                  className="live-auto-step-input"
+                  aria-label="最多持仓"
+                  min={MIN_POSITIONS}
+                  max={MAX_POSITIONS}
+                  step={1}
+                  value={draftMaxPositions}
+                  disabled={busy}
+                  onChange={e => handleMaxPositionsChange(Number(e.target.value), false)}
+                  onBlur={() => applyArmedChange(currentDraft())}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyArmedChange(currentDraft());
+                    }
+                  }}
+                />
+                <span className="live-auto-step-unit">仓</span>
+                <button
+                  type="button"
+                  className="live-auto-step-btn"
+                  aria-label="增加最多持仓"
+                  disabled={busy || draftMaxPositions >= MAX_POSITIONS}
+                  onClick={() => handleMaxPositionsChange(draftMaxPositions + 1, true)}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div className="live-auto-stepper">
+              <label className="live-auto-label" htmlFor="live-auto-daily-loss">
+                日亏停机
+              </label>
+              <div className="live-auto-stepper-box">
+                <button
+                  type="button"
+                  className="live-auto-step-btn"
+                  aria-label="减少日亏停机"
+                  disabled={busy || draftDailyLossPctInt <= MIN_DAILY_LOSS_PCT}
+                  onClick={() => handleDailyLossChange(draftDailyLossPctInt - 1, true)}
+                >
+                  −
+                </button>
+                <input
+                  id="live-auto-daily-loss"
+                  type="number"
+                  className="live-auto-step-input"
+                  aria-label="日亏停机"
+                  min={MIN_DAILY_LOSS_PCT}
+                  max={MAX_DAILY_LOSS_PCT}
+                  step={1}
+                  value={draftDailyLossPctInt}
+                  disabled={busy}
+                  onChange={e => handleDailyLossChange(Number(e.target.value), false)}
+                  onBlur={() => applyArmedChange(currentDraft())}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyArmedChange(currentDraft());
+                    }
+                  }}
+                />
+                <span className="live-auto-step-unit">%</span>
+                <button
+                  type="button"
+                  className="live-auto-step-btn"
+                  aria-label="增加日亏停机"
+                  disabled={busy || draftDailyLossPctInt >= MAX_DAILY_LOSS_PCT}
+                  onClick={() => handleDailyLossChange(draftDailyLossPctInt + 1, true)}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div className="live-auto-stepper">
+              <label className="live-auto-label" htmlFor="live-auto-cooldown">
+                冷却
+              </label>
+              <div className="live-auto-stepper-box">
+                <button
+                  type="button"
+                  className="live-auto-step-btn"
+                  aria-label="减少冷却"
+                  disabled={busy || draftCooldownHours <= MIN_COOLDOWN_HOURS}
+                  onClick={() => handleCooldownChange(draftCooldownHours - 1, true)}
+                >
+                  −
+                </button>
+                <input
+                  id="live-auto-cooldown"
+                  type="number"
+                  className="live-auto-step-input is-wide"
+                  aria-label="冷却"
+                  min={MIN_COOLDOWN_HOURS}
+                  max={MAX_COOLDOWN_HOURS}
+                  step={1}
+                  value={draftCooldownHours}
+                  disabled={busy}
+                  onChange={e => handleCooldownChange(Number(e.target.value), false)}
+                  onBlur={() => applyArmedChange(currentDraft())}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyArmedChange(currentDraft());
+                    }
+                  }}
+                />
+                <span className="live-auto-step-unit">h</span>
+                <button
+                  type="button"
+                  className="live-auto-step-btn"
+                  aria-label="增加冷却"
+                  disabled={busy || draftCooldownHours >= MAX_COOLDOWN_HOURS}
+                  onClick={() => handleCooldownChange(draftCooldownHours + 1, true)}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div className="live-auto-meta">
             <span>
-              当前自动持仓 {bot.open_count}/{maxPositions}
+              当前自动持仓 {bot.open_count}/{savedMaxPositions}
             </span>
             <span>今日已实现 {formatUsdtSigned(bot.today_realized)}</span>
             <span>
@@ -633,7 +964,9 @@ export default function LiveAutoCard({
                 .filter(Boolean)
                 .join(' / ')}
               {' · '}来源：{confirmModal.orderSource === 'jev' ? 'Jev' : '规则前 2'}
-              {' · '}每仓 = 总权益 ÷ {maxPositions}（余额不足按可用） · {confirmModal.autoLeverage} 倍逐仓
+              {' · '}每仓 = 总权益 ÷ {confirmModal.maxPositions}（余额不足按可用） · 做多{' '}
+              {confirmModal.longLeverage} 倍 / 做空 {confirmModal.shortLeverage} 倍逐仓 · 日亏{' '}
+              {confirmModal.dailyLossPctInt}% · 冷却 {confirmModal.cooldownHours}h
             </p>
             <label htmlFor="live-auto-confirm-input">
               请输入「{LIVE_ARM_CONFIRM_PHRASE}」确认
@@ -654,7 +987,7 @@ export default function LiveAutoCard({
                 onClick={() => {
                   setConfirmModal(null);
                   setConfirmInput('');
-                  if (bot?.armed) setDraftLeverage(savedLeverage);
+                  if (bot?.armed) resetDraftToSaved();
                 }}
               >
                 取消
@@ -663,16 +996,7 @@ export default function LiveAutoCard({
                 type="button"
                 className="sg-button live-auto-arm-btn"
                 disabled={busy || confirmInput.trim() !== LIVE_ARM_CONFIRM_PHRASE}
-                onClick={() =>
-                  void submitPut(
-                    true,
-                    confirmModal.allowLong,
-                    confirmModal.allowShort,
-                    confirmModal.orderSource,
-                    confirmModal.autoLeverage,
-                    confirmInput.trim(),
-                  )
-                }
+                onClick={() => void submitPut(true, confirmModal, confirmInput.trim())}
               >
                 确认开启
               </button>
