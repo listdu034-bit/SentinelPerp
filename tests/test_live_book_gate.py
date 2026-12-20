@@ -440,9 +440,7 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
     open_107 = [
         u
         for u in updates
-        if u["id"] == 107
-        and u.get("status") == "open"
-        and "entry_impact_bps" in u
+        if u["id"] == 107 and u.get("status") == "open" and "entry_impact_bps" in u
     ]
     assert len(open_107) == 1
     assert open_107[0]["entry_spread_bps"] == Decimal("10.00")

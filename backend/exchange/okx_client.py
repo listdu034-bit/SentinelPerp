@@ -170,9 +170,7 @@ class OkxClient:
                     data = payload.get("data")
                     if code != "0":
                         msg = payload.get("msg")
-                        safe_msg = (
-                            self._redact(msg, "") if isinstance(msg, str) else ""
-                        )
+                        safe_msg = self._redact(msg, "") if isinstance(msg, str) else ""
                         safe_code = (
                             code if code in _AUTH_CODES else self._redact(code, "")
                         )
