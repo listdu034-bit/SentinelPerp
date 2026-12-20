@@ -628,6 +628,20 @@ export const deskLiveAutoFixture = {
   open_count: 3,
   today_realized: 24.5,
   unrealized_pnl: 39.1,
+  performance: {
+    total_realized: 24.5,
+    closed_count: 4,
+    wins: 3,
+    losses: 1,
+    win_rate: 0.75,
+    unrealized: 39.1,
+    total: 63.6,
+    today_realized: 24.5,
+    fees_funding: -0.42,
+    since: "2026-12-18T08:00:00Z",
+    equity: 606.6,
+    total_pct: 63.6 / (606.6 - 63.6),
+  },
   positions: [
     {
       id: 1901,

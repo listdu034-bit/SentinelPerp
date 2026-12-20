@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
 import type {
+  LiveAutoPerformance,
   LiveAutoStatusResponse,
   PickSlotItem,
   PickSlotsResponse,
@@ -24,8 +25,9 @@ import {
   slotSourceKey, slotSourceLabel, slotTooltip, usePickSlots,
 } from './slotsData';
 import {
-  buildPositionProgress, disarmReasonLabel, liveSubLabel,
-  normalizeLiveClosed, normalizeLivePosition, resolveMaxPositions,
+  buildPositionProgress, disarmReasonLabel, formatPerfMetaLine, formatPerfPct,
+  formatPerfUsdt, formatPerfWinRate, liveSubLabel, normalizeLiveClosed,
+  normalizeLivePosition, perfSignedTone, resolveMaxPositions,
   useLiveAutoBotStatus, useOpenCyclesForPositions,
   type NormalizedOrderPosition,
 } from './orderProgress';
@@ -361,6 +363,52 @@ function RuleProgressBar({
   );
 }
 
+function LivePerformanceStrip({ perf }: { perf: LiveAutoPerformance }) {
+  const totalPct = formatPerfPct(perf.total_pct);
+  const totalTone = perfSignedTone(perf.total);
+  const todayTone = perfSignedTone(perf.today_realized);
+  const uplTone = perfSignedTone(perf.unrealized);
+  return (
+    <div className="dn-perf-strip" data-desk-perf="strip" aria-label="实盘实时收益">
+      <div className="dn-perf-grid">
+        <div className="dn-perf-cell" data-perf-metric="total">
+          <span className="dn-perf-label">总收益</span>
+          <div className="dn-perf-val-row">
+            <span className={`dn-perf-num${totalTone ? ` ${totalTone}` : ''}`}>
+              {formatPerfUsdt(perf.total)}
+            </span>
+            {totalPct && <span className="dn-perf-sub">{totalPct}</span>}
+          </div>
+        </div>
+        <div className="dn-perf-cell" data-perf-metric="win-rate">
+          <span className="dn-perf-label">胜率</span>
+          <div className="dn-perf-val-row">
+            <span className="dn-perf-num">{formatPerfWinRate(perf.win_rate)}</span>
+            <span className="dn-perf-sub">{perf.wins}/{perf.closed_count}</span>
+          </div>
+        </div>
+        <div className="dn-perf-cell" data-perf-metric="today">
+          <span className="dn-perf-label">今日</span>
+          <div className="dn-perf-val-row">
+            <span className={`dn-perf-num${todayTone ? ` ${todayTone}` : ''}`}>
+              {formatPerfUsdt(perf.today_realized)}
+            </span>
+          </div>
+        </div>
+        <div className="dn-perf-cell" data-perf-metric="unrealized">
+          <span className="dn-perf-label">浮盈</span>
+          <div className="dn-perf-val-row">
+            <span className={`dn-perf-num${uplTone ? ` ${uplTone}` : ''}`}>
+              {formatPerfUsdt(perf.unrealized)}
+            </span>
+          </div>
+        </div>
+      </div>
+      <p className="dn-perf-meta">{formatPerfMetaLine(perf)}</p>
+    </div>
+  );
+}
+
 function OrdersPanel({
   live,
   liveError,
@@ -420,6 +468,7 @@ function OrdersPanel({
     ) : !live ? (
       <p className="dn-empty" role="status">加载自动下单状态…</p>
     ) : <>
+      {live.performance && <LivePerformanceStrip perf={live.performance} />}
       {positions.length === 0 ? (
         <div
           className="dn-order-empty"

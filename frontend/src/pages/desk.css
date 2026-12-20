@@ -681,6 +681,92 @@
   background: rgba(255, 59, 107, .12);
 }
 
+/* Live real-time performance strip (top of OrdersPanel) */
+.dn-perf-strip {
+  container-type: inline-size;
+  border-top: 1px solid var(--dn-line);
+  border-bottom: 1px solid var(--dn-line);
+  padding: 8px 0 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.dn-perf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+.dn-perf-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 8px 3px 0;
+  min-width: 0;
+}
+.dn-perf-cell:nth-child(2n) {
+  padding-left: 10px;
+  padding-right: 0;
+  border-left: 1px solid var(--dn-line);
+}
+.dn-perf-cell:nth-child(n + 3) {
+  margin-top: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--dn-line);
+}
+@container (min-width: 480px) {
+  .dn-perf-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .dn-perf-cell,
+  .dn-perf-cell:nth-child(2n),
+  .dn-perf-cell:nth-child(n + 3) {
+    margin-top: 0;
+    padding: 2px 10px;
+    border-top: 0;
+    border-left: 1px solid var(--dn-line);
+  }
+  .dn-perf-cell:first-child {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .dn-perf-cell:last-child {
+    padding-right: 0;
+  }
+}
+.dn-perf-label {
+  font: 400 11px/1.2 var(--dn-sans);
+  color: var(--dn-muted);
+  letter-spacing: .02em;
+}
+.dn-perf-val-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.dn-perf-num {
+  font: 600 18px/1.15 var(--dn-mono);
+  color: var(--dn-strong);
+  white-space: nowrap;
+}
+.dn-perf-num.dn-up { color: var(--dn-green); }
+.dn-perf-num.dn-down { color: var(--dn-red); }
+.dn-perf-sub {
+  font: 400 11px/1.2 var(--dn-mono);
+  color: var(--dn-muted);
+  white-space: nowrap;
+}
+.dn-perf-meta {
+  font: 400 11px/1.35 var(--dn-mono);
+  color: var(--dn-muted);
+  padding-top: 5px;
+  border-top: 1px solid rgba(20, 33, 48, .65);
+  min-width: 0;
+  word-break: break-word;
+}
+
 /* Position rule progress bar (cold-neon tokens only) */
 .dn-prog-wrap {
   margin-top: 4px;
