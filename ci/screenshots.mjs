@@ -591,10 +591,10 @@ try {
         if (await slotsRegion.locator('.dn-pick-tag').filter({ hasText: /负资金费|持仓 \+|资金费 |上涨模型/ }).count() !== 0) {
           throw new Error('Candidate chips must show joint-rule names only (S1/S4/T4), not standalone metrics or up-model labels');
         }
-        const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
-        await ordersRegion.getByText('◆ 下单 · Jev 5 仓', { exact: true }).waitFor();
-        await ordersRegion.getByText('实盘', { exact: true }).waitFor();
-        const perfStrip = ordersRegion.locator('[data-desk-perf="strip"]');
+        const heroRegion = desk.getByRole('region', { name: '实盘绩效', exact: true });
+        await heroRegion.getByText('◆ 实盘 · Jev 5 仓', { exact: true }).waitFor();
+        await heroRegion.getByText('实盘', { exact: true }).waitFor();
+        const perfStrip = heroRegion.locator('[data-desk-perf="strip"]');
         await perfStrip.waitFor();
         await perfStrip.getByText('总收益', { exact: true }).waitFor();
         await perfStrip.getByText('+63.60 U', { exact: true }).waitFor();
@@ -604,23 +604,25 @@ try {
         await perfStrip.getByText('+24.50 U', { exact: true }).waitFor();
         await perfStrip.getByText('+39.10 U', { exact: true }).waitFor();
         await perfStrip.getByText('自 12-18 起 · 已平 4 笔 · 手续费+资金费 −0.42 U · 样本少', { exact: true }).waitFor();
-        if (width === 390) {
-          const perfLayout = await perfStrip.evaluate(strip => {
-            const cells = [...strip.querySelectorAll('.dn-perf-cell')].map(el => el.getBoundingClientRect());
-            if (cells.length !== 4) return { ok: false, reason: `expected 4 cells, got ${cells.length}` };
-            const [c0, c1, c2, c3] = cells;
-            const row1Aligned = Math.abs(c0.top - c1.top) <= 2 && c1.left >= c0.right - 2;
-            const row2Aligned = Math.abs(c2.top - c3.top) <= 2 && c3.left >= c2.right - 2;
-            const twoRows = c2.top >= c0.bottom - 2 && c3.top >= c1.bottom - 2;
-            return {
-              ok: row1Aligned && row2Aligned && twoRows,
-              reason: `c0=(${c0.left.toFixed(0)},${c0.top.toFixed(0)}) c1=(${c1.left.toFixed(0)},${c1.top.toFixed(0)}) c2=(${c2.left.toFixed(0)},${c2.top.toFixed(0)}) c3=(${c3.left.toFixed(0)},${c3.top.toFixed(0)})`,
-            };
-          });
-          if (!perfLayout.ok) {
-            throw new Error(`Desk performance strip must be a 2x2 grid at 390px (${perfLayout.reason})`);
-          }
+        const perfLayout = await perfStrip.evaluate(strip => {
+          const hero = strip.querySelector('[data-perf-metric="total"]')?.getBoundingClientRect();
+          const cells = [...strip.querySelectorAll('.dn-hero-cell')].map(el => el.getBoundingClientRect());
+          if (!hero || cells.length !== 3) return { ok: false, reason: `expected hero + 3 cells, got ${cells.length}` };
+          const [c0, c1, c2] = cells;
+          const rowAligned = Math.abs(c0.top - c1.top) <= 2 && Math.abs(c1.top - c2.top) <= 2
+            && c1.left >= c0.right - 2 && c2.left >= c1.right - 2;
+          const belowHero = c0.top >= hero.bottom - 2;
+          return {
+            ok: rowAligned && belowHero,
+            reason: `heroBottom=${hero.bottom.toFixed(0)} c0=(${c0.left.toFixed(0)},${c0.top.toFixed(0)}) c1=(${c1.left.toFixed(0)},${c1.top.toFixed(0)}) c2=(${c2.left.toFixed(0)},${c2.top.toFixed(0)})`,
+          };
+        });
+        if (!perfLayout.ok) {
+          throw new Error(`Desk hero panel must show total above 3-cell metrics row at ${width}px (${perfLayout.reason})`);
         }
+        const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
+        await ordersRegion.getByText('◆ 持仓 · Jev 5 仓', { exact: true }).waitFor();
+        await ordersRegion.getByText('3/5 持仓', { exact: true }).waitFor();
         await ordersRegion.getByText('BTW', { exact: true }).waitFor();
         await ordersRegion.getByText('EDEN', { exact: true }).waitFor();
         await ordersRegion.getByText('MEME', { exact: true }).waitFor();
@@ -654,12 +656,12 @@ try {
           return {
             renderer: el.getAttribute('data-renderer'),
             holeX: Number(el.dataset.holeX ?? r.width * 0.5),
-            holeY: Number(el.dataset.holeY ?? r.height * 0.44),
-            torusCy: Number(el.dataset.torusCy ?? r.height * 0.44),
+            holeY: Number(el.dataset.holeY ?? r.height * 0.5),
+            torusCy: Number(el.dataset.torusCy ?? r.height * 0.5),
             discTopY: Number(el.dataset.discTopY ?? 0),
             topTipY: Number(el.dataset.topTipY ?? 12),
+            bottomTipY: Number(el.dataset.bottomTipY ?? r.height - 12),
             aligned: el.dataset.aligned ?? 'false',
-            alignedSlotTopY: el.dataset.alignedSlotTopY != null ? Number(el.dataset.alignedSlotTopY) : null,
             stageTop: r.top,
             cssW: r.width || 1,
             cssH: r.height || 1,
@@ -1066,30 +1068,17 @@ try {
         if (width === 1440 && (measuredHoleWidthPx < 16 || measuredHoleWidthPx > 34)) {
           throw new Error(`Desk horn torus hole width out of range at 1440px (measuredHoleWidthPx=${measuredHoleWidthPx}, expected 16..34px, renderer=${starmapRenderer})`);
         }
-        if (width >= 1100) {
-          const expectedDiscTopY = await desk.evaluate(() => {
-            const stage = document.querySelector('.dn-torus-stage');
-            const slot2 = document.querySelector('.dn-orders [data-order-slot-index="1"]');
-            if (!stage || !slot2) return null;
-            return Math.round(slot2.getBoundingClientRect().top - stage.getBoundingClientRect().top);
-          });
-          if (expectedDiscTopY == null) throw new Error(`Missing 2nd order slot card for torus top alignment at ${width}px`);
-          if (stageMeta.aligned !== 'true' || Math.abs(stageMeta.discTopY - expectedDiscTopY) > 3) {
-            throw new Error(`Desk horn torus silhouette top must align with 2nd order slot card at ${width}px (discTopY=${stageMeta.discTopY}, slot2Top=${expectedDiscTopY}, aligned=${stageMeta.aligned})`);
-          }
-          if (stageMeta.topTipY < 7) {
-            throw new Error(`Desk horn torus top tentacle clips near panel top at ${width}px (topTipY=${stageMeta.topTipY} < 8)`);
-          }
-        } else {
-          if (stageMeta.aligned !== 'false') {
-            throw new Error(`Desk horn torus must keep narrow centring below 1100px (width=${width}, aligned=${stageMeta.aligned})`);
-          }
-          if (stageMeta.torusCy > stageMeta.cssH * 0.48 + 1) {
-            throw new Error(`Desk horn torus should sit slightly above vertical centre at ${width}px (torusCy=${stageMeta.torusCy}, cssH=${stageMeta.cssH})`);
-          }
-          if (stageMeta.topTipY < 11) {
-            throw new Error(`Desk horn torus top tentacle clips near panel top at ${width}px (topTipY=${stageMeta.topTipY} < 12)`);
-          }
+        if (stageMeta.aligned !== 'false') {
+          throw new Error(`Desk horn torus must centre in its panel without slot-2 alignment at ${width}px (aligned=${stageMeta.aligned})`);
+        }
+        if (Math.abs(stageMeta.torusCy - stageMeta.cssH * 0.5) > stageMeta.cssH * 0.1 + 2) {
+          throw new Error(`Desk horn torus must sit centred vertically in its stage at ${width}px (torusCy=${stageMeta.torusCy}, cssH=${stageMeta.cssH})`);
+        }
+        if (stageMeta.topTipY < 7) {
+          throw new Error(`Desk horn torus top tentacle clips near panel top at ${width}px (topTipY=${stageMeta.topTipY} < 8)`);
+        }
+        if (stageMeta.bottomTipY > stageMeta.cssH - 7) {
+          throw new Error(`Desk horn torus bottom tentacle clips near panel bottom at ${width}px (bottomTipY=${stageMeta.bottomTipY}, cssH=${stageMeta.cssH})`);
         }
         const srBox = await starSrList.evaluate(el => {
           const r = el.getBoundingClientRect();
@@ -1117,15 +1106,56 @@ try {
           throw new Error(`Desk order conduits must draw zero pixels under reduced-motion/CI freeze at ${width}px (lit=${conduitLitPixels})`);
         }
         if (width === 1440) {
-          const poolBox = await slotsRegion.boundingBox();
-          const starBox = await desk.getByRole('region', { name: '全市场星图', exact: true }).boundingBox();
+          const heroBox = await heroRegion.boundingBox();
+          const chartBox = await desk.getByRole('region', { name: '选中币图', exact: true }).boundingBox();
+          const phaseBox = await desk.getByRole('region', { name: '周期相位', exact: true }).boundingBox();
+          const starBox = await starmapRegion.boundingBox();
           const ordersBox = await ordersRegion.boundingBox();
-          if (!poolBox || !starBox || !ordersBox) throw new Error('Missing Desk panel bounding boxes at 1440');
-          if (poolBox.x + poolBox.width > starBox.x + 2) {
-            throw new Error(`Desk candidate pool must be left of StarMap at 1440 (pool right=${poolBox.x + poolBox.width}, star left=${starBox.x})`);
+          const poolBox = await slotsRegion.boundingBox();
+          const heatBox = await desk.getByRole('region', { name: '爆仓热力', exact: true }).boundingBox();
+          const feedBox = await desk.getByRole('region', { name: '信号流', exact: true }).boundingBox();
+          if (!heroBox || !chartBox || !phaseBox || !starBox || !ordersBox || !poolBox || !heatBox || !feedBox) {
+            throw new Error('Missing Desk panel bounding boxes at 1440');
           }
-          if (starBox.x + starBox.width > ordersBox.x + 2) {
-            throw new Error(`Desk StarMap must be left of OrdersPanel at 1440 (star right=${starBox.x + starBox.width}, orders left=${ordersBox.x})`);
+          // Row 1: A | B | C share equal height (~300px) and top edge
+          if (Math.abs(heroBox.height - chartBox.height) > 2 || Math.abs(chartBox.height - phaseBox.height) > 2) {
+            throw new Error(`Desk Row 1 panels must share equal height at 1440 (A=${heroBox.height}, B=${chartBox.height}, C=${phaseBox.height})`);
+          }
+          if (Math.abs(heroBox.y - chartBox.y) > 2 || Math.abs(chartBox.y - phaseBox.y) > 2) {
+            throw new Error(`Desk Row 1 panels must align on row 1 at 1440 (y: A=${heroBox.y}, B=${chartBox.y}, C=${phaseBox.y})`);
+          }
+          if (heroBox.x + heroBox.width > chartBox.x + 2 || chartBox.x + chartBox.width > phaseBox.x + 2) {
+            throw new Error('Desk Row 1 horizontal order must be A | B | C at 1440');
+          }
+          // Row 2: D | E | F share equal height (~620px) and top edge
+          if (Math.abs(starBox.height - ordersBox.height) > 2 || Math.abs(ordersBox.height - poolBox.height) > 2) {
+            throw new Error(`Desk Row 2 panels must share equal height at 1440 (D=${starBox.height}, E=${ordersBox.height}, F=${poolBox.height})`);
+          }
+          if (Math.abs(starBox.y - ordersBox.y) > 2 || Math.abs(ordersBox.y - poolBox.y) > 2) {
+            throw new Error(`Desk Row 2 panels must align on row 2 at 1440 (y: D=${starBox.y}, E=${ordersBox.y}, F=${poolBox.y})`);
+          }
+          if (starBox.x + starBox.width > ordersBox.x + 2 || ordersBox.x + ordersBox.width > poolBox.x + 2) {
+            throw new Error('Desk Row 2 horizontal order must be D | E | F at 1440');
+          }
+          // Row 3: G | H share equal height (~280px) and top edge
+          if (Math.abs(heatBox.height - feedBox.height) > 2 || Math.abs(heatBox.y - feedBox.y) > 2) {
+            throw new Error(`Desk Row 3 panels must share equal height and row at 1440 (G=${heatBox.height}@${heatBox.y}, H=${feedBox.height}@${feedBox.y})`);
+          }
+          if (heatBox.x + heatBox.width > feedBox.x + 2) {
+            throw new Error('Desk Row 3 horizontal order must be G | H at 1440');
+          }
+        }
+        if (width === 1024) {
+          const heroBox = await heroRegion.boundingBox();
+          const chartBox = await desk.getByRole('region', { name: '选中币图', exact: true }).boundingBox();
+          const starBox = await starmapRegion.boundingBox();
+          const ordersBox = await ordersRegion.boundingBox();
+          if (!heroBox || !chartBox || !starBox || !ordersBox) throw new Error('Missing Desk panel boxes at 1024');
+          if (Math.abs(heroBox.height - chartBox.height) > 2 || heroBox.x + heroBox.width > chartBox.x + 2) {
+            throw new Error(`Desk 1024 Row 1 must place A | B side by side with equal height (A=${heroBox.height}, B=${chartBox.height})`);
+          }
+          if (Math.abs(starBox.height - ordersBox.height) > 2 || starBox.x + starBox.width > ordersBox.x + 2) {
+            throw new Error(`Desk 1024 Row 2 must place D | E side by side with equal height (D=${starBox.height}, E=${ordersBox.height})`);
           }
         }
         const poolRowCheck = await slotsRegion.locator('.dn-slot-row').evaluateAll(rows => {
@@ -1173,11 +1203,15 @@ try {
           throw new Error(`Desk LIVE ticker must be a single line (< 40px), got ${tickerBox?.height}`);
         }
         if (width === 390) {
-          const order = await desk.locator('section').evaluateAll(elements =>
+          const order = await desk.locator('.dn-grid > section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '下单|选币|全市场星图|信号流|选中币图|爆仓热力|周期相位') {
+          if (order.join('|') !== '实盘绩效|下单|全市场星图|选币|选中币图|周期相位|爆仓热力|信号流') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
+          }
+          const starBox390 = await starmapRegion.boundingBox();
+          if (!starBox390 || Math.abs(starBox390.height - 360) > 8) {
+            throw new Error(`Desk phone torus panel height must be ~360px at 390px (got ${starBox390?.height})`);
           }
           if (await desk.locator('button').evaluateAll(elements =>
             elements.some(element => element.offsetHeight < 44 || element.offsetWidth < 44))) {

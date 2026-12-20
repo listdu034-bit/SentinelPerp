@@ -151,100 +151,107 @@ function CandidatePoolPanel({
 
   return <section className="dn-panel dn-picks" aria-label="选币">
     <div className="dn-panel-head">
-      <h2>◆ 候选池 · {totalCount} 个 · Jev 看前 {jevCap}</h2>
+      <h2>◆ 候选池 <span className="dn-panel-head-sub">· {totalCount} 个 · Jev 看前 {jevCap}</span></h2>
       <span className="dn-panel-sub">多 {longCount} · 空 {shortCount}</span>
     </div>
-    {isError ? (
-      <p className="dn-empty" role="alert">候选池加载失败</p>
-    ) : !data ? (
-      <p className="dn-empty" role="status">加载候选池…</p>
-    ) : slots.length === 0 ? (
-      <p className="dn-empty">暂无符合规则的币</p>
-    ) : (
-      <div className="dn-slots-list">
-        {slots.map((slot, index) => {
-          const rank = slot.slot_index || index + 1;
-          const isShort = slot.direction === 'short';
-          const jevVisible = isCandidateJevVisible(slot, index, jevCap);
-          const srcKey = slotSourceKey(slot.source);
-          const caseChip = slotCaseChip(slot);
-          const jevProb = slot.jev_tp_prob ?? slot.jev_prob;
-          const tip = slotTooltip(slot);
-          const held = formatHeldMinutes(elapsedMinutesSince(slot.entered_at, nowMs));
-          return (
-            <button
-              type="button"
-              key={`${rank}-${slot.symbol}-${slot.direction}`}
-              className={`dn-slot-row ${isShort ? 'is-short-slot' : 'is-long-slot'}${slot.jev_chosen ? ' is-jev' : ''}${!jevVisible ? ' is-beyond-jev' : ''}`}
-              aria-pressed={slot.symbol === symbol}
-              title={tip || undefined}
-              onClick={() => pick(slot.symbol)}
-            >
-              <div className="dn-pick-top">
-                <span className="dn-pick-id">
-                  <span className="dn-slot-num">#{rank}</span>
-                  <span className={`dn-pick-dir ${isShort ? 'is-short' : 'is-long'}`}>
-                    {isShort ? '空' : '多'}
-                  </span>
-                  <span className="dn-pick-sym">{coin(slot.symbol)}</span>
-                  {slot.jev_chosen && (
-                    <span
-                      className="dn-jev-star"
-                      title={`Jev 选中 · 净正概率 ${formatProbPct(slot.jev_tp_prob)}`}
-                    >
-                      ★ {formatProbPct(jevProb)}
+    <div className="dn-panel-body dn-picks-body">
+      {isError ? (
+        <p className="dn-empty" role="alert">候选池加载失败</p>
+      ) : !data ? (
+        <p className="dn-empty" role="status">加载候选池…</p>
+      ) : slots.length === 0 ? (
+        <p className="dn-empty">暂无符合规则的币</p>
+      ) : (
+        <div className="dn-slots-list">
+          {slots.map((slot, index) => {
+            const rank = slot.slot_index || index + 1;
+            const isShort = slot.direction === 'short';
+            const jevVisible = isCandidateJevVisible(slot, index, jevCap);
+            const srcKey = slotSourceKey(slot.source);
+            const caseChip = slotCaseChip(slot);
+            const jevProb = slot.jev_tp_prob ?? slot.jev_prob;
+            const tip = slotTooltip(slot);
+            const held = formatHeldMinutes(elapsedMinutesSince(slot.entered_at, nowMs));
+            return (
+              <button
+                type="button"
+                key={`${rank}-${slot.symbol}-${slot.direction}`}
+                className={`dn-slot-row ${isShort ? 'is-short-slot' : 'is-long-slot'}${slot.jev_chosen ? ' is-jev' : ''}${!jevVisible ? ' is-beyond-jev' : ''}`}
+                aria-pressed={slot.symbol === symbol}
+                title={tip || undefined}
+                onClick={() => pick(slot.symbol)}
+              >
+                <span
+                  className={`dn-ladder-badge ${isShort ? 'is-short' : 'is-long'}`}
+                  aria-label={`${isShort ? '空' : '多'} #${rank}`}
+                >
+                  <span className="dn-sr-only">#</span>
+                  {rank}
+                </span>
+                <span className="dn-ladder-main">
+                  <span className="dn-pick-top">
+                    <span className="dn-pick-id">
+                      <span className="dn-pick-sym">{coin(slot.symbol)}</span>
+                      {slot.jev_chosen && (
+                        <span
+                          className="dn-jev-star"
+                          title={`Jev 选中 · 净正概率 ${formatProbPct(slot.jev_tp_prob)}`}
+                        >
+                          ★ {formatProbPct(jevProb)}
+                        </span>
+                      )}
+                      {slot.held ? (
+                        <span className="dn-jev-unseen">已持仓</span>
+                      ) : slot.thin_book ? (
+                        <span className="dn-jev-unseen">盘口太薄</span>
+                      ) : slot.not_listed ? (
+                        <span className="dn-jev-unseen">账户无此合约</span>
+                      ) : !jevVisible ? (
+                        <span className="dn-jev-unseen">Jev 未看</span>
+                      ) : null}
                     </span>
-                  )}
-                  {slot.held ? (
-                    <span className="dn-jev-unseen">已持仓</span>
-                  ) : slot.thin_book ? (
-                    <span className="dn-jev-unseen">盘口太薄</span>
-                  ) : slot.not_listed ? (
-                    <span className="dn-jev-unseen">账户无此合约</span>
-                  ) : !jevVisible ? (
-                    <span className="dn-jev-unseen">Jev 未看</span>
-                  ) : null}
-                </span>
-                <span className="dn-pick-meta">
-                  <span className="dn-pool-px">{price(slot.current_price)}</span>
-                  <span className={`dn-pick-ret ${retTone(slot.ret_since_entry)}`}>
-                    {signedPercent(slot.ret_since_entry)}
+                    <span className="dn-pick-meta">
+                      <span className="dn-pool-px">{price(slot.current_price)}</span>
+                      <span className={`dn-pick-ret ${retTone(slot.ret_since_entry)}`}>
+                        {signedPercent(slot.ret_since_entry)}
+                      </span>
+                      <span className="dn-pick-age">{held}</span>
+                    </span>
                   </span>
-                  <span className="dn-pick-age">{held}</span>
-                </span>
-              </div>
-              <div className="dn-pick-tags">
-                {slot.rule_tags.map(tag => (
-                  <span
-                    key={tag}
-                    className={`dn-pick-tag${isShort ? ' is-short-tag' : ' is-long-tag'}`}
-                  >
-                    {tag}
+                  <span className="dn-pick-tags">
+                    {slot.rule_tags.map(tag => (
+                      <span
+                        key={tag}
+                        className={`dn-pick-tag${isShort ? ' is-short-tag' : ' is-long-tag'}`}
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                    <span className={`dn-slot-source is-source-${srcKey}`}>
+                      {slotSourceLabel(srcKey)}
+                    </span>
+                    {caseChip && (
+                      <span className={`dn-slot-case-chip ${caseChip.tone}`}>
+                        {caseChip.label}
+                      </span>
+                    )}
+                    {isShort && slot.stop_price != null && (
+                      <span className="dn-pool-stop">止损 {price(slot.stop_price)}</span>
+                    )}
+                    {slot.badge && (
+                      <span className="dn-slot-badge">{slot.badge}</span>
+                    )}
                   </span>
-                ))}
-                <span className={`dn-slot-source is-source-${srcKey}`}>
-                  {slotSourceLabel(srcKey)}
                 </span>
-                {caseChip && (
-                  <span className={`dn-slot-case-chip ${caseChip.tone}`}>
-                    {caseChip.label}
-                  </span>
-                )}
-                {isShort && slot.stop_price != null && (
-                  <span className="dn-pool-stop">止损 {price(slot.stop_price)}</span>
-                )}
-                {slot.badge && (
-                  <span className="dn-slot-badge">{slot.badge}</span>
-                )}
-              </div>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="dn-picks-foot">
+        <span className="dn-panel-sub">Jev 从全部候选中选 ≤{maxPositions} 个下单</span>
+        <Link className="dn-picks-more" to="/picks">候选池与计分板 →</Link>
       </div>
-    )}
-    <div className="dn-picks-foot">
-      <span className="dn-panel-sub">Jev 从全部候选中选 ≤{maxPositions} 个下单</span>
-      <Link className="dn-picks-more" to="/picks">候选池与计分板 →</Link>
     </div>
   </section>;
 }
@@ -363,50 +370,99 @@ function RuleProgressBar({
   );
 }
 
-function LivePerformanceStrip({ perf }: { perf: LiveAutoPerformance }) {
+function LiveHeroPerfBody({
+  perf,
+  live,
+}: {
+  perf: LiveAutoPerformance;
+  live: LiveAutoStatusResponse;
+}) {
   const totalPct = formatPerfPct(perf.total_pct);
   const totalTone = perfSignedTone(perf.total);
   const todayTone = perfSignedTone(perf.today_realized);
   const uplTone = perfSignedTone(perf.unrealized);
   return (
-    <div className="dn-perf-strip" data-desk-perf="strip" aria-label="实盘实时收益">
-      <div className="dn-perf-grid">
-        <div className="dn-perf-cell" data-perf-metric="total">
-          <span className="dn-perf-label">总收益</span>
-          <div className="dn-perf-val-row">
-            <span className={`dn-perf-num${totalTone ? ` ${totalTone}` : ''}`}>
-              {formatPerfUsdt(perf.total)}
-            </span>
-            {totalPct && <span className="dn-perf-sub">{totalPct}</span>}
-          </div>
+    <div className="dn-hero-perf" data-desk-perf="strip" aria-label="实盘实时收益">
+      <div className="dn-hero-top" data-perf-metric="total">
+        <span className="dn-perf-label">总收益</span>
+        <div className="dn-hero-val-row">
+          <span className={`dn-hero-num${totalTone ? ` ${totalTone}` : ''}`}>
+            {formatPerfUsdt(perf.total)}
+          </span>
+          {totalPct && <span className="dn-hero-pct">{totalPct}</span>}
         </div>
-        <div className="dn-perf-cell" data-perf-metric="win-rate">
+      </div>
+      <div className="dn-hero-metrics">
+        <div className="dn-hero-cell" data-perf-metric="win-rate">
           <span className="dn-perf-label">胜率</span>
           <div className="dn-perf-val-row">
-            <span className="dn-perf-num">{formatPerfWinRate(perf.win_rate)}</span>
+            <span className="dn-hero-metric-num">{formatPerfWinRate(perf.win_rate)}</span>
             <span className="dn-perf-sub">{perf.wins}/{perf.closed_count}</span>
           </div>
         </div>
-        <div className="dn-perf-cell" data-perf-metric="today">
+        <div className="dn-hero-cell" data-perf-metric="today">
           <span className="dn-perf-label">今日</span>
           <div className="dn-perf-val-row">
-            <span className={`dn-perf-num${todayTone ? ` ${todayTone}` : ''}`}>
+            <span className={`dn-hero-metric-num${todayTone ? ` ${todayTone}` : ''}`}>
               {formatPerfUsdt(perf.today_realized)}
             </span>
           </div>
         </div>
-        <div className="dn-perf-cell" data-perf-metric="unrealized">
+        <div className="dn-hero-cell" data-perf-metric="unrealized">
           <span className="dn-perf-label">浮盈</span>
           <div className="dn-perf-val-row">
-            <span className={`dn-perf-num${uplTone ? ` ${uplTone}` : ''}`}>
+            <span className={`dn-hero-metric-num${uplTone ? ` ${uplTone}` : ''}`}>
               {formatPerfUsdt(perf.unrealized)}
             </span>
           </div>
         </div>
       </div>
-      <p className="dn-perf-meta">{formatPerfMetaLine(perf)}</p>
+      <div className="dn-hero-foot">
+        <p className="dn-hero-settings">{liveSubLabel(live)}</p>
+        <p className="dn-perf-meta">{formatPerfMetaLine(perf)}</p>
+      </div>
     </div>
   );
+}
+
+function LiveHeroPanel({
+  live,
+  liveError,
+}: {
+  live?: LiveAutoStatusResponse;
+  liveError: boolean;
+}) {
+  const maxSlots = resolveMaxPositions(live);
+  return <section className="dn-panel dn-hero" aria-label="实盘绩效">
+    <div className="dn-panel-head">
+      <h2>◆ 实盘 <span className="dn-panel-head-sub">· Jev {maxSlots} 仓</span></h2>
+      <span className="dn-acct-chip is-live">实盘</span>
+    </div>
+    <div className="dn-panel-body dn-hero-body">
+      {liveError ? (
+        <p className="dn-empty" role="status">实盘绩效加载失败</p>
+      ) : !live ? (
+        <p className="dn-empty" role="status">加载实盘绩效…</p>
+      ) : live.performance ? (
+        <LiveHeroPerfBody perf={live.performance} live={live} />
+      ) : (
+        <div className="dn-hero-perf dn-hero-no-perf">
+          <div className="dn-hero-top">
+            <span className="dn-perf-label">总收益</span>
+            <div className="dn-hero-val-row">
+              <span className="dn-hero-num">—</span>
+            </div>
+          </div>
+          <div className="dn-hero-foot">
+            <p className="dn-hero-settings">{liveSubLabel(live)}</p>
+            <p className="dn-perf-meta">
+              {live.armed ? '已开启 · 暂无实盘收益记录' : '实盘自动交易未开启'}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  </section>;
 }
 
 function OrdersPanel({
@@ -455,137 +511,135 @@ function OrdersPanel({
 
   return <section className="dn-panel dn-orders" aria-label="下单">
     <div className="dn-panel-head">
-      <div className="dn-orders-title">
-        <h2>◆ 下单 · Jev {maxSlots} 仓</h2>
-        <span className="dn-acct-chip is-live">实盘</span>
-      </div>
+      <h2>◆ 持仓 <span className="dn-panel-head-sub">· Jev {maxSlots} 仓</span></h2>
       <span className="dn-panel-sub">
-        {live ? liveSubLabel(live) : '实盘自动交易'}
+        {live ? `${positions.length}/${maxSlots} 持仓` : '实盘自动交易'}
       </span>
     </div>
-    {liveError ? (
-      <p className="dn-empty" role="alert">自动下单状态加载失败</p>
-    ) : !live ? (
-      <p className="dn-empty" role="status">加载自动下单状态…</p>
-    ) : <>
-      {live.performance && <LivePerformanceStrip perf={live.performance} />}
-      {positions.length === 0 ? (
-        <div
-          className="dn-order-empty"
-          data-order-card="empty-box"
-          data-order-armed={String(Boolean(live.armed))}
-        >
-          <strong>
-            {live.armed
-              ? '空仓观望 · 等待信号'
-              : live.disarm_reason && live.disarm_reason !== 'user_stop'
-                ? `已自动停：${disarmReasonLabel(live.disarm_reason, live.daily_loss_pct)}`
-                : '实盘自动交易未开启 · 在账户页开启'}
-          </strong>
-          <span className="dn-empty-sub">
-            Jev 从候选池前 12 中选 ≤{maxSlots} 个下单 · 实盘
-          </span>
-        </div>
-      ) : (
-        <div className="dn-order-slots">
-          {Array.from({ length: slotCount }, (_, idx) => {
-            const pos = positions[idx];
-            if (!pos) {
-              return (
-                <div
-                  key={`open-empty-${idx}`}
-                  className="dn-slot-empty"
-                  data-order-card="slot-empty"
-                  data-order-slot-index={idx}
-                >
-                  <span className="dn-slot-num">仓{idx + 1}</span>
-                  <span>空余仓位</span>
-                </div>
-              );
-            }
-            const exitBadge = formatPositionExitStatus(
-              pos.exitStatus,
-              pos.exitSignalLabel,
-              pos.exitSignal,
-            );
-            return (
-              <button
-                type="button"
-                key={pos.id}
-                className="dn-order-card"
-                data-order-card="position"
-                data-order-slot-index={idx}
-                data-order-symbol={pos.symbol}
-                data-order-side={pos.side}
-                data-order-exit={pos.exitStatus ?? 'none'}
-                aria-pressed={pos.symbol === symbol}
-                onClick={() => pick(pos.symbol)}
-                onMouseEnter={() => onHoverOrder?.(pos.symbol)}
-                onMouseLeave={() => onHoverOrder?.(null)}
-                onFocus={() => onHoverOrder?.(pos.symbol)}
-                onBlur={() => onHoverOrder?.(null)}
-              >
-                <div className="dn-pick-top">
-                  <span className="dn-pick-id">
-                    <span className={`dn-pick-dir ${pos.side === 'long' ? 'is-long' : 'is-short'}`}>
-                      {pos.side === 'long' ? '多' : '空'}
-                    </span>
-                    <span className="dn-pick-sym">{coin(pos.symbol)}</span>
-                    <span className="dn-order-status">{pos.status === 'open' ? '持仓中' : '挂单中'}</span>
-                  </span>
-                  <span className="dn-pick-meta">
-                    <span className={`dn-exit-pill ${exitBadge.tone}`}>{exitBadge.text}</span>
-                    <span>{formatHeldMinutes(pos.heldMinutes)}</span>
-                  </span>
-                </div>
-                <div className="dn-order-line">
-                  <span>入场 {price(pos.entryPx)}</span>
-                  <span>
-                    浮盈 <strong className={retTone(pos.pnlUsdt)}>{formatUsdtSigned(pos.pnlUsdt)}</strong>
-                    {' '}
-                    <strong className={retTone(pos.returnPct)}>{signedPercent(pos.returnPct)}</strong>
-                  </span>
-                  <span className="dn-muted">SL {price(pos.slPx)}</span>
-                </div>
-                <RuleProgressBar
-                  pos={pos}
-                  cycle={cycleBySymbol.get(pos.symbol)}
-                  poolSlot={slotByKey.get(`${pos.symbol}:${pos.side}`)}
-                  loading={openCyclesLoading}
-                  isError={openCyclesError}
-                />
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {closed.length > 0 && (
-        <div className="dn-closed-box">
-          <div className="dn-closed-head">近 5 笔平仓</div>
-          <div className="dn-closed-list">
-            {closed.slice(0, 5).map(tr => (
-              <button
-                type="button"
-                key={tr.id}
-                className="dn-closed-row"
-                aria-pressed={tr.symbol === symbol}
-                onClick={() => pick(tr.symbol)}
-              >
-                <span className={`dn-pick-dir ${tr.side === 'long' ? 'is-long' : 'is-short'}`}>
-                  {tr.side === 'long' ? '多' : '空'}
-                </span>
-                <span className="dn-feed-sym">{coin(tr.symbol)}</span>
-                <span className="dn-muted">
-                  {formatClosedReason(tr.exitReason, tr.exitSignalLabel, tr.exitSignal)}
-                </span>
-                <span className={retTone(tr.pnlUsdt)}>{formatUsdtSigned(tr.pnlUsdt)}</span>
-                <span className={retTone(tr.returnPct)}>{signedPercent(tr.returnPct)}</span>
-              </button>
-            ))}
+    <div className="dn-panel-body dn-orders-body">
+      {liveError ? (
+        <p className="dn-empty" role="alert">自动下单状态加载失败</p>
+      ) : !live ? (
+        <p className="dn-empty" role="status">加载自动下单状态…</p>
+      ) : <>
+        {positions.length === 0 ? (
+          <div
+            className="dn-order-empty"
+            data-order-card="empty-box"
+            data-order-armed={String(Boolean(live.armed))}
+          >
+            <strong>
+              {live.armed
+                ? '空仓观望 · 等待信号'
+                : live.disarm_reason && live.disarm_reason !== 'user_stop'
+                  ? `已自动停：${disarmReasonLabel(live.disarm_reason, live.daily_loss_pct)}`
+                  : '实盘自动交易未开启 · 在账户页开启'}
+            </strong>
+            <span className="dn-empty-sub">
+              Jev 从候选池前 12 中选 ≤{maxSlots} 个下单 · 实盘
+            </span>
           </div>
-        </div>
-      )}
-    </>}
+        ) : (
+          <div className="dn-order-slots">
+            {Array.from({ length: slotCount }, (_, idx) => {
+              const pos = positions[idx];
+              if (!pos) {
+                return (
+                  <div
+                    key={`open-empty-${idx}`}
+                    className="dn-slot-empty"
+                    data-order-card="slot-empty"
+                    data-order-slot-index={idx}
+                  >
+                    <span className="dn-slot-num">仓{idx + 1}</span>
+                    <span>空仓位</span>
+                  </div>
+                );
+              }
+              const exitBadge = formatPositionExitStatus(
+                pos.exitStatus,
+                pos.exitSignalLabel,
+                pos.exitSignal,
+              );
+              return (
+                <button
+                  type="button"
+                  key={pos.id}
+                  className="dn-order-card"
+                  data-order-card="position"
+                  data-order-slot-index={idx}
+                  data-order-symbol={pos.symbol}
+                  data-order-side={pos.side}
+                  data-order-exit={pos.exitStatus ?? 'none'}
+                  aria-pressed={pos.symbol === symbol}
+                  onClick={() => pick(pos.symbol)}
+                  onMouseEnter={() => onHoverOrder?.(pos.symbol)}
+                  onMouseLeave={() => onHoverOrder?.(null)}
+                  onFocus={() => onHoverOrder?.(pos.symbol)}
+                  onBlur={() => onHoverOrder?.(null)}
+                >
+                  <div className="dn-pick-top">
+                    <span className="dn-pick-id">
+                      <span className={`dn-pick-dir ${pos.side === 'long' ? 'is-long' : 'is-short'}`}>
+                        {pos.side === 'long' ? '多' : '空'}
+                      </span>
+                      <span className="dn-pick-sym">{coin(pos.symbol)}</span>
+                      <span className="dn-order-status">{pos.status === 'open' ? '持仓中' : '挂单中'}</span>
+                    </span>
+                    <span className="dn-pick-meta">
+                      <span className={`dn-exit-pill ${exitBadge.tone}`}>{exitBadge.text}</span>
+                      <span>{formatHeldMinutes(pos.heldMinutes)}</span>
+                    </span>
+                  </div>
+                  <div className="dn-order-line">
+                    <span>入场 {price(pos.entryPx)}</span>
+                    <span>
+                      浮盈 <strong className={retTone(pos.pnlUsdt)}>{formatUsdtSigned(pos.pnlUsdt)}</strong>
+                      {' '}
+                      <strong className={retTone(pos.returnPct)}>{signedPercent(pos.returnPct)}</strong>
+                    </span>
+                    <span className="dn-muted">SL {price(pos.slPx)}</span>
+                  </div>
+                  <RuleProgressBar
+                    pos={pos}
+                    cycle={cycleBySymbol.get(pos.symbol)}
+                    poolSlot={slotByKey.get(`${pos.symbol}:${pos.side}`)}
+                    loading={openCyclesLoading}
+                    isError={openCyclesError}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {closed.length > 0 && (
+          <div className="dn-closed-box">
+            <div className="dn-closed-head">近 5 笔平仓</div>
+            <div className="dn-closed-list">
+              {closed.slice(0, 5).map(tr => (
+                <button
+                  type="button"
+                  key={tr.id}
+                  className="dn-closed-row"
+                  aria-pressed={tr.symbol === symbol}
+                  onClick={() => pick(tr.symbol)}
+                >
+                  <span className={`dn-pick-dir ${tr.side === 'long' ? 'is-long' : 'is-short'}`}>
+                    {tr.side === 'long' ? '多' : '空'}
+                  </span>
+                  <span className="dn-feed-sym">{coin(tr.symbol)}</span>
+                  <span className="dn-muted">
+                    {formatClosedReason(tr.exitReason, tr.exitSignalLabel, tr.exitSignal)}
+                  </span>
+                  <span className={retTone(tr.pnlUsdt)}>{formatUsdtSigned(tr.pnlUsdt)}</span>
+                  <span className={retTone(tr.returnPct)}>{signedPercent(tr.returnPct)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </>}
+    </div>
   </section>;
 }
 
@@ -603,31 +657,33 @@ function FeedPanel({
       <h2>◆ 信号流</h2>
       <span className="dn-live-dot dn-down">● LIVE</span>
     </div>
-    {status ? (
-      <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
-    ) : !feed.length ? (
-      <p className="dn-empty">近 7 天暂无信号记录</p>
-    ) : (
-      <div className="dn-feed-list">
-        {feed.map(item => {
-          const meta = feedKindMeta[item.kind];
-          return (
-            <button
-              type="button"
-              key={item.id}
-              className="dn-feed-row"
-              aria-pressed={item.symbol === symbol}
-              onClick={() => pick(item.symbol)}
-            >
-              <span className="dn-feed-time">{feedTime(item.time, nowMs)}</span>
-              <span className="dn-feed-sym">{coin(item.symbol)}</span>
-              <span className="dn-feed-kind" style={{ color: meta.color }}>{meta.label}</span>
-              <span className="dn-feed-fact" title={item.fact}>{item.fact}</span>
-            </button>
-          );
-        })}
-      </div>
-    )}
+    <div className="dn-panel-body dn-feed-body">
+      {status ? (
+        <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
+      ) : !feed.length ? (
+        <p className="dn-empty">近 7 天暂无信号记录</p>
+      ) : (
+        <div className="dn-feed-list">
+          {feed.map(item => {
+            const meta = feedKindMeta[item.kind];
+            return (
+              <button
+                type="button"
+                key={item.id}
+                className="dn-feed-row"
+                aria-pressed={item.symbol === symbol}
+                onClick={() => pick(item.symbol)}
+              >
+                <span className="dn-feed-time">{feedTime(item.time, nowMs)}</span>
+                <span className="dn-feed-sym">{coin(item.symbol)}</span>
+                <span className="dn-feed-kind" style={{ color: meta.color }}>{meta.label}</span>
+                <span className="dn-feed-fact" title={item.fact}>{item.fact}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   </section>;
 }
 
@@ -644,43 +700,45 @@ function HeatPanel({
   const sub = mode === 'squeeze' ? '逼空中的币' : '30 分钟爆仓前 16';
   return <section className="dn-panel dn-heat" aria-label="爆仓热力">
     <div className="dn-panel-head">
-      <h2>◆ 爆仓热力 · {sub} · 30 分钟</h2>
+      <h2>◆ 爆仓热力 <span className="dn-panel-head-sub">· {sub} · 30 分钟</span></h2>
       <span className="dn-panel-sub">每格 1 分钟</span>
     </div>
-    {status ? (
-      <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
-    ) : !heat.length ? (
-      <p className="dn-empty">近 30 分钟全市场无爆仓记录</p>
-    ) : <>
-      <div className="dn-heat-list">
-        {heat.map(row => (
-          <button
-            type="button"
-            key={row.symbol}
-            className="dn-heat-row"
-            aria-pressed={row.symbol === symbol}
-            onClick={() => pick(row.symbol)}
-          >
-            <span className="dn-heat-sym">{coin(row.symbol)}</span>
-            <span className="dn-heat-cells" aria-hidden="true">
-              {row.cells.map((usd, index) => (
-                <i
-                  key={index}
-                  className="dn-heat-cell"
-                  style={{ background: heatCellColor(usd) }}
-                  title={usd > 0 ? `$${Math.round(usd)}` : '无爆仓'}
-                />
-              ))}
-            </span>
-          </button>
-        ))}
-      </div>
-      <div className="dn-heat-axis">
-        <span>−30m</span>
-        <span>灰 = 无爆仓 · 越亮 = 爆仓额越大</span>
-        <span>{heatEnd ? beijing(heatEnd) : '最新 1m'}</span>
-      </div>
-    </>}
+    <div className="dn-panel-body dn-heat-body">
+      {status ? (
+        <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
+      ) : !heat.length ? (
+        <p className="dn-empty">近 30 分钟全市场无爆仓记录</p>
+      ) : <>
+        <div className="dn-heat-list">
+          {heat.map(row => (
+            <button
+              type="button"
+              key={row.symbol}
+              className="dn-heat-row"
+              aria-pressed={row.symbol === symbol}
+              onClick={() => pick(row.symbol)}
+            >
+              <span className="dn-heat-sym">{coin(row.symbol)}</span>
+              <span className="dn-heat-cells" aria-hidden="true">
+                {row.cells.map((usd, index) => (
+                  <i
+                    key={index}
+                    className="dn-heat-cell"
+                    style={{ background: heatCellColor(usd) }}
+                    title={usd > 0 ? `$${Math.round(usd)}` : '无爆仓'}
+                  />
+                ))}
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="dn-heat-axis">
+          <span>−30m</span>
+          <span>灰 = 无爆仓 · 越亮 = 爆仓额越大</span>
+          <span>{heatEnd ? beijing(heatEnd) : '最新 1m'}</span>
+        </div>
+      </>}
+    </div>
   </section>;
 }
 
@@ -727,14 +785,12 @@ export default function Desk() {
     <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div ref={gridRef} className="dn-grid">
-      <CandidatePoolPanel
-        data={slotsQuery.data}
-        isError={slotsQuery.isError}
-        symbol={symbol}
-        pick={setSelection}
-        nowMs={nowMs}
-        maxPositions={maxPositions}
+      <LiveHeroPanel
+        live={liveAutoQuery.data}
+        liveError={liveAutoQuery.isError}
       />
+      <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
+      <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} />
       <StarMapTorus
         data={data}
         slotsData={slotsQuery.data}
@@ -758,6 +814,14 @@ export default function Desk() {
         nowMs={nowMs}
         onHoverOrder={setHoveredOrderSymbol}
       />
+      <CandidatePoolPanel
+        data={slotsQuery.data}
+        isError={slotsQuery.isError}
+        symbol={symbol}
+        pick={setSelection}
+        nowMs={nowMs}
+        maxPositions={maxPositions}
+      />
       <DeskOrderPulses
         gridRef={gridRef}
         torusAnchorRef={torusAnchorRef}
@@ -766,10 +830,8 @@ export default function Desk() {
         reducedMotion={reducedMotion}
         ordersKey={ordersKey}
       />
-      <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
-      <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
       <HeatPanel heat={data?.heat ?? []} mode={data?.heat_mode} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
-      <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} />
+      <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
     </div>
   </div>;
 }
