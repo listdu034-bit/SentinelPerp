@@ -69,7 +69,7 @@ bootstrap() {
     migrate_pick_slots migrate_slot_x2 migrate_jev_v3
     migrate_fall_labels migrate_st_labels migrate_case_anchors migrate_live_auto
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
-    migrate_live_risk_settings
+    migrate_live_risk_settings migrate_live_book_gate
   )
   local -A applied=()
   for script in "${ordered[@]}"; do

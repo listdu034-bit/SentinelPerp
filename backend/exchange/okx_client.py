@@ -8,6 +8,7 @@ import logging
 import re
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 import httpx
@@ -75,6 +76,24 @@ def _order_number(value):
     return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
 
 
+def _parse_book_levels(raw_levels, *, reverse: bool) -> list[tuple[Decimal, Decimal]]:
+    levels: list[tuple[Decimal, Decimal]] = []
+    if not isinstance(raw_levels, list):
+        return levels
+    for entry in raw_levels:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            continue
+        try:
+            px = Decimal(str(entry[0]))
+            sz = Decimal(str(entry[1]))
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+        if px > 0 and sz > 0:
+            levels.append((px, sz))
+    levels.sort(key=lambda item: item[0], reverse=reverse)
+    return levels
+
+
 class OkxClient:
     def __init__(
         self,
@@ -112,37 +131,58 @@ class OkxClient:
 
     def _redact(self, value: str, signature: str) -> str:
         secrets = [
-            self._keys.api_key.get_secret_value(),
-            self._keys.passphrase.get_secret_value(),
-            self._keys.secret_key.get_secret_value(),
-            signature,
+            secret
+            for secret in (
+                self._keys.api_key.get_secret_value(),
+                self._keys.passphrase.get_secret_value(),
+                self._keys.secret_key.get_secret_value(),
+                signature,
+            )
+            if secret
         ]
+        if not secrets:
+            return value
         pattern = "|".join(map(re.escape, sorted(secrets, key=len, reverse=True)))
         return re.sub(pattern, "••••", value)
 
-    async def _get(self, path: str) -> list[dict]:
-        return await self._request("GET", path)
+    async def _get(
+        self, path: str, *, timeout: float = 10, auth: bool = True
+    ) -> list[dict]:
+        return await self._request("GET", path, timeout=timeout, auth=auth)
 
     async def _post(self, path: str, body: dict | list[dict]) -> list[dict]:
         return await self._request(
             "POST", path, json.dumps(body, separators=(",", ":"))
         )
 
-    async def _request(self, method: str, path: str, body="") -> list[dict]:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        body="",
+        *,
+        timeout: float = 10,
+        auth: bool = True,
+    ) -> list[dict]:
         if method != "GET" and (method != "POST" or path not in self._write_endpoints):
             raise ValueError(
                 "OKX write is restricted to approved endpoints for this client"
             )
-        timestamp = (
-            datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        )
-        headers = self._headers(path, timestamp, method, body)
+        if auth:
+            timestamp = (
+                datetime.now(UTC)
+                .isoformat(timespec="milliseconds")
+                .replace("+00:00", "Z")
+            )
+            headers = self._headers(path, timestamp, method, body)
+        else:
+            headers = {}
         if method == "POST":
             headers["Content-Type"] = "application/json"
-        token = _signed_request.set(True)
+        token = _signed_request.set(auth)
         try:
             async with httpx.AsyncClient(
-                base_url=self._base_url, timeout=10, transport=self._transport
+                base_url=self._base_url, timeout=timeout, transport=self._transport
             ) as client:
                 response = await client.request(
                     method, path, headers=headers, content=body or None
@@ -154,7 +194,7 @@ class OkxClient:
             if isinstance(payload, dict):
                 code = payload.get("code")
                 if isinstance(code, str):
-                    signature = headers["OK-ACCESS-SIGN"]
+                    signature = headers.get("OK-ACCESS-SIGN", "")
                     data = payload.get("data")
                     if method == "POST":
                         self._check_post_availability(
@@ -239,6 +279,27 @@ class OkxClient:
         if not rows:
             raise OkxUnavailable("OKX 未返回最新价格")
         return rows[0]
+
+    async def books(self, inst_id: str, sz: int = 50) -> dict:
+        """Fetch public L2 order book (read-only, no auth, 2s timeout)."""
+        rows = await self._get(
+            "/api/v5/market/books?" + urlencode({"instId": inst_id, "sz": str(sz)}),
+            timeout=2.0,
+            auth=False,
+        )
+        if not rows:
+            raise OkxUnavailable("OKX 未返回盘口深度")
+        row = rows[0]
+        bids = _parse_book_levels(row.get("bids"), reverse=True)
+        asks = _parse_book_levels(row.get("asks"), reverse=False)
+        return {
+            "inst_id": inst_id,
+            "best_bid": bids[0][0] if bids else None,
+            "best_ask": asks[0][0] if asks else None,
+            "bids": bids,
+            "asks": asks,
+            "ts": row.get("ts"),
+        }
 
     async def order(self, inst_id, cl_ord_id=None, *, ord_id=None):
         reference = {"ordId": ord_id} if ord_id is not None else {"clOrdId": cl_ord_id}
