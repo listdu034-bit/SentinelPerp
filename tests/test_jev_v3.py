@@ -662,6 +662,7 @@ async def test_executor_order_source_routing_short_above_ref_high_and_signal_exi
         *,
         ref_high=None,
         error_state=None,
+        retry_cl_ord_id=None,
     ):
         submitted_meta.append((sym, side, cl_ord_id, ref_high))
         return True

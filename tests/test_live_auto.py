@@ -583,7 +583,7 @@ async def test_live_consecutive_errors_disarm_breaks_loop_and_success_resets(
 
         async def place_order(self, sym, *args):
             submitted_syms.append(sym)
-            raise OkxError("51008", "Insufficient balance")
+            raise OkxError("51000", "Parameter error")
 
     # P1 hits 3rd consecutive error -> disarms & breaks BEFORE submitting P2!
     await trader.open_jev_candidates(
@@ -1552,9 +1552,9 @@ async def test_live_auto_leverage_migration_roundtrip_and_check_constraint():
         # eq=92, 5 slots -> margin=18.4 (pct ignored)
         (92.0, 92.0, Decimal("0.01"), 1, Decimal("18.4")),
         (92.0, 92.0, Decimal("0.25"), 1, Decimal("18.4")),
-        # 5th slot: available (18.0) < share (18.4) -> 18 / (1 + 20 * 0.002) = 17.3076..
-        # notional = 17.3076923 * 20 = 346.1538.. -> floored to lot 0.1 = 346.1
-        (92.0, 18.0, Decimal("0.05"), 20, Decimal("346.1")),
+        # 5th slot: avail (18.0) < share (18.4) -> 18*0.97/(1+20*0.002) = 16.78846153
+        # notional = 16.78846153 * 20 = 335.7692.. -> floored to lot 0.1 = 335.7
+        (92.0, 18.0, Decimal("0.05"), 20, Decimal("335.7")),
     ],
 )
 async def test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot(

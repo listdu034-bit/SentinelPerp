@@ -1091,6 +1091,7 @@ async def test_auto_trader_live_long_and_short_max_two_and_cooldown():
         *,
         ref_high=None,
         error_state=None,
+        retry_cl_ord_id=None,
     ):
         submitted.append(f"{sym}:{side}")
         return True
