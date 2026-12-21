@@ -5,6 +5,7 @@ from bisect import bisect_left, bisect_right
 from math import isfinite, log, sqrt
 from statistics import median
 
+from backend.binance.features import is_pre_live_cycle
 from backend.library.cycle_types import CYCLE_TYPE_SQL
 
 RISE_BUCKETS = (("<50", None, 50), ("50–100", 50, 100), (">=100", 100, None))
@@ -110,17 +111,27 @@ def midpoint(cycles, field):
     return median(values) if values else None
 
 
-async def record_matches(db, cycle_ids, hour):
+async def record_matches(db, cycle_ids, hour, *, venue: str = "okx"):
     if not cycle_ids:
         return
-    complete = await db.fetch(
-        f"""SELECT {COLUMNS} FROM library_cycles c
-            WHERE c.direction='up' AND c.status='complete'"""
-    )
-    current = await db.fetch(
-        f"SELECT {COLUMNS} FROM library_cycles c WHERE c.id=ANY($1::bigint[])",
-        cycle_ids,
-    )
+    complete = [
+        row
+        for row in await db.fetch(
+            f"""SELECT {COLUMNS} FROM library_cycles c
+                WHERE c.direction='up' AND c.status='complete'"""
+        )
+        if not is_pre_live_cycle(row["start_at"], venue=venue)
+    ]
+    current = [
+        row
+        for row in await db.fetch(
+            f"SELECT {COLUMNS} FROM library_cycles c WHERE c.id=ANY($1::bigint[])",
+            cycle_ids,
+        )
+        if not is_pre_live_cycle(row["start_at"], venue=venue)
+    ]
+    if not current:
+        return
     candidates, distributions = prepare(complete)
     by_id = {cycle["id"]: cycle for cycle in complete}
     buckets = {label: [] for label, _, _ in RISE_BUCKETS}

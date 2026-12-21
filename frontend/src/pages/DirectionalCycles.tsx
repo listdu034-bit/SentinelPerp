@@ -47,6 +47,13 @@ const openDuration = (hours: number | null) =>
 function OpenSTStrip({ row }: { row: OpenCycle }) {
   const riseLabel = formatRiseTypeLabel(row.rise_type);
   const topLabel = formatTopTypeLabel(row.top_type, row.top_clear_reason);
+  if (row.type_insufficient && !riseLabel && !topLabel) {
+    return (
+      <span className="cycle-st-inline">
+        <span className="cycle-st-val is-empty">数据不足</span>
+      </span>
+    );
+  }
   return (
     <span className="cycle-st-inline">
       <span className={riseLabel ? 'cycle-st-val' : 'cycle-st-val is-empty'}>{riseLabel ?? '—'}</span>
@@ -70,7 +77,16 @@ function ExitSignalChip({ row }: { row: OpenCycle }) {
   return <span className="cycle-fall-empty">—</span>;
 }
 
-export function CycleTypeTag({ type }: { type: CycleType }) {
+export function CycleTypeTag({
+  type,
+  insufficient,
+}: {
+  type: CycleType | null | undefined;
+  insufficient?: boolean;
+}) {
+  if (!type || !Object.hasOwn(cycleTypes, type)) {
+    return <span className="cycle-fall-empty">{insufficient ? '数据不足' : '—'}</span>;
+  }
   const { label, rule } = cycleTypes[type];
   return <span className="cycle-type-tag" title={rule}>{label}</span>;
 }
@@ -78,12 +94,14 @@ export function CycleTypeTag({ type }: { type: CycleType }) {
 export function FallTypeTag({
   fallType,
   basis,
+  insufficient,
 }: {
   fallType: FallType | null | undefined;
   basis?: FallTypeBasis | null;
+  insufficient?: boolean;
 }) {
   if (!fallType || !Object.hasOwn(fallTypes, fallType)) {
-    return <span className="cycle-fall-empty">—</span>;
+    return <span className="cycle-fall-empty">{insufficient ? '数据不足' : '—'}</span>;
   }
   const { label, rule, tone } = fallTypes[fallType];
   const priceOnly = basis === 'price_only';
@@ -510,8 +528,8 @@ export default function DirectionalCycles() {
             <thead><tr>{headers.map(label => <th key={label}>{label}</th>)}</tr></thead>
             <tbody>{rows.map(row => <tr key={row.id}>
               <th scope="row"><Link to={cyclePath(row.id)}>{coin(row.symbol)}</Link></th>
-              <td><CycleTypeTag type={row.type} /></td>
-              <td><FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} /></td>
+              <td><CycleTypeTag type={row.type} insufficient={row.type_insufficient} /></td>
+              <td><FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} insufficient={row.type_insufficient} /></td>
               <td className="cycle-gain">{percent(row.rise_pct)}</td>
               <td className="cycle-loss">{percent(row.fall_pct)}</td>
               <td>{duration(row.hours_up)}</td><td>{duration(row.hours_down)}</td>
@@ -521,11 +539,13 @@ export default function DirectionalCycles() {
         </div>
         <div className="cycle-cards">{rows.map(row =>
           <Link className="sg-panel cycle-card" key={row.id} to={cyclePath(row.id)}>
-            <span><strong>{coin(row.symbol)}</strong><CycleTypeTag type={row.type} /><span className="cycle-gain">涨 {percent(row.rise_pct)}</span>
+            <span><strong>{coin(row.symbol)}</strong><CycleTypeTag type={row.type} insufficient={row.type_insufficient} /><span className="cycle-gain">涨 {percent(row.rise_pct)}</span>
               <span className="cycle-loss">跌 {percent(row.fall_pct)}</span><span>AI {analysis(row)}</span></span>
             <span><time dateTime={row.top_at}>{localMinute(row.top_at)}</time>
               <span>{duration(row.hours_up)} ↑ · {duration(row.hours_down)} ↓</span>
-              {row.fall_type && <FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} />}</span>
+              {(row.fall_type || row.type_insufficient) && (
+                <FallTypeTag fallType={row.fall_type} basis={row.fall_type_basis} insufficient={row.type_insufficient} />
+              )}</span>
           </Link>
         )}</div>
       </>}

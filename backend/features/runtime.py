@@ -840,11 +840,19 @@ class M2Runtime:
         async def write(db):
             nonlocal tick_info, last_decided_at, open_live_count, live_armed
             nonlocal live_max_positions, held_syms, thin_book_keys
-            tick_info = await run_slots_db_tick(
-                db,
-                now,
-                state=self._pick_slots_state,
-            )
+            if self._is_binance_venue:
+                tick_info = await run_slots_db_tick(
+                    db,
+                    now,
+                    state=self._pick_slots_state,
+                    venue=self._venue,
+                )
+            else:
+                tick_info = await run_slots_db_tick(
+                    db,
+                    now,
+                    state=self._pick_slots_state,
+                )
             open_auto_rows = []
             if not self._is_binance_venue:
                 trade_rows = await db.fetch(
@@ -1046,7 +1054,9 @@ class M2Runtime:
 
     async def cycle_library_tick(self):
         async def write(db):
-            summary = await run_cycle_library(db, datetime.now(timezone.utc))
+            summary = await run_cycle_library(
+                db, datetime.now(timezone.utc), venue=self._venue
+            )
             log.info(
                 "cycle_library symbols=%(symbols)d cycles=%(cycles)d "
                 "open_profiles=%(open_profiles)d match_seconds=%(match_seconds).3f "
@@ -1061,7 +1071,12 @@ class M2Runtime:
 
     async def case_anchors_tick(self):
         async def write(db):
-            summary = await run_case_anchors_hourly(db, datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            summary = await (
+                run_case_anchors_hourly(db, now, venue=self._venue)
+                if self._is_binance_venue
+                else run_case_anchors_hourly(db, now)
+            )
             log.info(
                 "case_anchors created=%(created)d labeled=%(labeled)d "
                 "scored=%(scored)d",

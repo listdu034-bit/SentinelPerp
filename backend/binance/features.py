@@ -22,6 +22,13 @@ from backend.storage.collection_modes import (
 MINUTE = timedelta(minutes=1)
 LIVE_MINUTE_START = datetime(2026, 12, 21, 8, 42, tzinfo=timezone.utc)
 LIVE_HOURLY_START = datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc)
+
+
+def is_pre_live_cycle(start_at: datetime | None, *, venue: str = "okx") -> bool:
+    """True when a Binance cycle started before live liquidation collection."""
+    return venue == "binance" and start_at is not None and start_at < LIVE_HOURLY_START
+
+
 BN_FEATURES_LOCK = 420301
 BN_HOURLY_LOCK = 420302
 FAST_LS_MAX_AGE = ACCOUNT_LS_MAX_AGE_SECONDS

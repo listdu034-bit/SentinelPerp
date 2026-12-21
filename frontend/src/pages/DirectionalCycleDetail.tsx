@@ -79,6 +79,7 @@ export default function DirectionalCycleDetail() {
   const busy = cycle?.analysis_status === 'pending' || cycle?.analysis_status === 'running';
   const riseLabel = formatRiseTypeLabel(cycle?.rise_type);
   const topLabel = formatTopTypeLabel(cycle?.top_type, cycle?.top_clear_reason);
+  const emptyTypeText = cycle?.type_insufficient ? '数据不足' : '—';
   const fallMetrics = cycle?.fall_metrics ?? null;
   return <div className="sg lib-page directional-cycles">
     <Link className="cycle-back" to="/library">← 特征库</Link>
@@ -86,13 +87,13 @@ export default function DirectionalCycleDetail() {
       <p role="alert">周期详情暂时无法读取。</p> : <>
         <header className="cycle-document-heading">
           <div className="cycle-document-title"><h1>{coin(cycle.symbol)}：涨 {percent(cycle.rise_pct, 0)} → 跌 {percent(cycle.fall_pct, 0)}，{duration(cycle.hours_up + cycle.hours_down)}</h1>
-            <CycleTypeTag type={cycle.type} />
+            <CycleTypeTag type={cycle.type} insufficient={cycle.type_insufficient} />
           </div>
           <section className="sg-panel cycle-stf-strip" aria-label="周期链路">
             <div className="cycle-stf-chain">
               <span className="cycle-stf-node">
                 <span className="cycle-stf-label">涨法</span>
-                <strong className={riseLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{riseLabel ?? '—'}</strong>
+                <strong className={riseLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{riseLabel ?? emptyTypeText}</strong>
                 {riseLabel && cycle.rise_type_source && (
                   <span
                     className={`cycle-st-source is-${cycle.rise_type_source}`}
@@ -109,7 +110,7 @@ export default function DirectionalCycleDetail() {
               <span className="cycle-stf-arrow" aria-hidden="true">→</span>
               <span className="cycle-stf-node">
                 <span className="cycle-stf-label">见顶</span>
-                <strong className={topLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{topLabel ?? '—'}</strong>
+                <strong className={topLabel ? 'cycle-stf-value' : 'cycle-stf-value is-empty'}>{topLabel ?? emptyTypeText}</strong>
                 {topLabel && cycle.top_type_source && (
                   <span
                     className={`cycle-st-source is-${cycle.top_type_source}`}
@@ -129,7 +130,7 @@ export default function DirectionalCycleDetail() {
                 {cycle.fall_type ? (
                   <FallTypeTag fallType={cycle.fall_type} basis={cycle.fall_type_basis} />
                 ) : (
-                  <strong className="cycle-stf-value is-empty">—</strong>
+                  <strong className="cycle-stf-value is-empty">{emptyTypeText}</strong>
                 )}
               </span>
             </div>

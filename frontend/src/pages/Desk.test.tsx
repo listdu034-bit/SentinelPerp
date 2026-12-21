@@ -2065,6 +2065,71 @@ it('keeps venue pill until 720h and phase text until 600h while short panels end
   expect(await screen.findByText('近 7 天暂无上涨周期相位数据')).toBeTruthy();
 });
 
+it('renders archive-history Binance notice without accumulating pill after publish', async () => {
+  const publishedDesk: DeskData = {
+    generated_at: '2026-12-21T16:00:00Z',
+    market_minute_at: '2026-12-21T15:59:00Z',
+    header: {
+      venue: 'binance',
+      data_since: '2026-11-05T00:00:00Z',
+      history_hours: 1120,
+      trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+      contracts: 512,
+      latest_final_minute: '2026-12-21T15:53:00Z',
+      open_up_cycles: 0,
+      squeeze_count: 0,
+      fall_squeeze_count: 0,
+      avoid_count: 0,
+      lit_count: 0,
+      top_watch_24h_count: 0,
+      bot_enabled: false,
+      bot_paused: true,
+      bot_state: 'paused',
+      pipeline: { time: '2026-12-21T16:00:00Z', latest_final_minute: '2026-12-21T15:53:00Z' },
+    },
+    default_symbol: '1000PEPE-USDT-SWAP',
+    stars: [
+      {
+        symbol: '1000PEPE-USDT-SWAP', live_phase: 'range', color_band: 'other', vol_x: null, rank: null,
+        price: 0.00001182, change_24h: null, cycle_rise: null, oi_coins_multiple: null,
+        ls: 1.02, tp: 0.98, funding: 0.0001, oi: 2_500_000, oi_coins: 211_505_922_165,
+        squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+      },
+    ],
+    feed: [],
+    heat_mode: 'top_liq',
+    heat_end: '2026-12-21T15:58:00Z',
+    heat: [],
+    paper: {
+      top_watch: { window_days: 30, n: 0, settled: 0, win: 0, lose: 0, neither: 0, mean_short_return_24h: null },
+      rocket: {
+        window_days: 60, n: 0, settled: 0, blocked_n: 0,
+        mean_x1: null, mean_x2: null, mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
+      },
+    },
+  };
+  mock.resetHandlers();
+  mock.onGet('/api/desk').reply(200, publishedDesk);
+  mock.onGet(/\/api\/desk\/chart\/.+/).reply(200, {
+    symbol: '1000PEPE-USDT-SWAP', bar: '1H', watch_line: null, buckets: [], phase_portrait: null,
+  });
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...makeSlotsFixture(), total_candidates: 0, slots: [], venue: 'binance', trading_disabled: true,
+  });
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    venue: 'binance', trading_disabled: true, trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+    positions: [], closed_trades: [],
+  }));
+
+  renderDesk();
+  const venueBar = await screen.findByRole('note');
+  expect(within(venueBar).getByText('币安')).toBeTruthy();
+  expect(within(venueBar).getByText('数据自 11-05 起 · 12-21 前无爆仓和盘口数据')).toBeTruthy();
+  expect(within(venueBar).queryByText('积累中')).toBeNull();
+  expect(await screen.findByText('近 7 天暂无上涨周期相位数据')).toBeTruthy();
+  expect(await screen.findByText('暂无符合规则的币')).toBeTruthy();
+});
+
 it('clears OKX positions, closed trades, star map held count, and left hero performance on Binance but keeps them on OKX', async () => {
   const now = Date.now();
   const okxPositions: LiveAutoPosition[] = [

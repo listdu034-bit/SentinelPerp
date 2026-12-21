@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from backend.binance.features import is_pre_live_cycle
+
 FALL_TYPES = (
     "f1_waterfall",
     "f2_stairstep",
@@ -339,10 +341,13 @@ async def compute_and_store_fall_label(
     cycle: Mapping[str, Any],
     *,
     force: bool = False,
+    venue: str = "okx",
 ) -> FallClassification | None:
     """Compute and persist fall_type/basis/metrics for one completed cycle."""
     row = dict(cycle)
     if row.get("status") != "complete":
+        return None
+    if is_pre_live_cycle(row.get("start_at"), venue=venue):
         return None
     if not force and row.get("fall_type") is not None:
         return None

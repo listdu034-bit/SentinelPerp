@@ -81,9 +81,29 @@ _EXPRESSIONS = (
 )
 
 
-def _aggregate_sql():
+_BN_LIQ_EXPRESSIONS = {
+    "long_liq_usd": (
+        "CASE WHEN bool_or(liq_status = 'NOT_COLLECTED') "
+        "THEN NULL::double precision "
+        "ELSE coalesce(sum(long_liq_usd ORDER BY time), 0) END"
+    ),
+    "short_liq_usd": (
+        "CASE WHEN bool_or(liq_status = 'NOT_COLLECTED') "
+        "THEN NULL::double precision "
+        "ELSE coalesce(sum(short_liq_usd ORDER BY time), 0) END"
+    ),
+    "liq_count": (
+        "CASE WHEN bool_or(liq_status = 'NOT_COLLECTED') "
+        "THEN NULL::bigint "
+        "ELSE sum(liq_count) END"
+    ),
+}
+
+
+def _aggregate_sql(*, null_uncollected_liq=False):
     selected = ",\n    ".join(
-        f"{expr} AS {name}"
+        f"{(_BN_LIQ_EXPRESSIONS.get(name, expr) if null_uncollected_liq else expr)}"
+        f" AS {name}"
         for name, expr in zip(VALUE_COLUMNS, _EXPRESSIONS, strict=True)
     )
     return (
@@ -112,7 +132,8 @@ def _distinct(left, right):
     )
 
 
-def _upsert_sql():
+def _upsert_sql(aggregate_sql=None):
+    agg_sql = AGGREGATE_SQL if aggregate_sql is None else aggregate_sql
     columns = ", ".join(("hour", "symbol", *VALUE_COLUMNS, "computed_at"))
     selected = ", ".join(("hour", "symbol", *VALUE_COLUMNS, "now()"))
     assignments = ",\n        ".join(
@@ -121,7 +142,7 @@ def _upsert_sql():
     )
     return (
         "WITH agg AS (\n"
-        + AGGREGATE_SQL
+        + agg_sql
         + "\n), written AS (\n"
         + f"    INSERT INTO feature_hourly ({columns})\n"
         + f"    SELECT {selected}\n"
@@ -138,10 +159,11 @@ def _upsert_sql():
     )
 
 
-def _plan_sql():
+def _plan_sql(aggregate_sql=None):
+    agg_sql = AGGREGATE_SQL if aggregate_sql is None else aggregate_sql
     return (
         "WITH agg AS (\n"
-        + AGGREGATE_SQL
+        + agg_sql
         + "\n)\n"
         + "SELECT count(*)::integer AS rows,\n"
         + "       (count(*) FILTER (\n"
@@ -157,6 +179,9 @@ def _plan_sql():
 AGGREGATE_SQL = _aggregate_sql()
 UPSERT_SQL = _upsert_sql()
 PLAN_SQL = _plan_sql()
+BN_AGGREGATE_SQL = _aggregate_sql(null_uncollected_liq=True)
+BN_UPSERT_SQL = _upsert_sql(BN_AGGREGATE_SQL)
+BN_PLAN_SQL = _plan_sql(BN_AGGREGATE_SQL)
 
 
 # Fill only missing history so surviving permanent bars keep their original data.
@@ -235,17 +260,20 @@ def _span(start, end):
     return int((end - start) / HOUR)
 
 
-async def upsert_hours(pool, start, end):
+async def upsert_hours(pool, start, end, *, null_uncollected_liq=False):
     """Insert or update feature_hourly for ``[start, end)``.
 
     ``pool`` is an asyncpg pool or a connection. Returns hours in the window
     (including hours with no minute rows), rows aggregated, rows written, and
-    rows left untouched.
+    rows left untouched. When ``null_uncollected_liq`` is True (schema ``bn``),
+    any hour containing ``liq_status = 'NOT_COLLECTED'`` stores NULL for
+    liquidation columns instead of 0.
     """
     start, end = _bounds(start, end)
+    sql = BN_UPSERT_SQL if null_uncollected_liq else UPSERT_SQL
     async with _session(pool) as db:
         await _prepare(db)
-        record = await db.fetchrow(UPSERT_SQL, start, end)
+        record = await db.fetchrow(sql, start, end)
     rows = int(record["rows"])
     written = int(record["written"])
     return {
@@ -256,12 +284,13 @@ async def upsert_hours(pool, start, end):
     }
 
 
-async def plan_hours(pool, start, end):
+async def plan_hours(pool, start, end, *, null_uncollected_liq=False):
     """Count rows the upsert would write. Does not insert or update."""
     start, end = _bounds(start, end)
+    sql = BN_PLAN_SQL if null_uncollected_liq else PLAN_SQL
     async with _session(pool, readonly=True) as db:
         await _prepare(db)
-        record = await db.fetchrow(PLAN_SQL, start, end)
+        record = await db.fetchrow(sql, start, end)
     return {
         "hours": _span(start, end),
         "rows": int(record["rows"]),
