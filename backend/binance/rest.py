@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from math import isfinite
@@ -27,7 +27,10 @@ DEFAULT_NETWORK_RETRIES = 2
 DEFAULT_RETRY_BACKOFF_SECONDS = 0.5
 RATE_LIMIT_STATUSES = frozenset({403, 418, 429})
 WEIGHT_HEADER = "X-MBX-USED-WEIGHT-1M"
-_HTTP_STATUS_RE = re.compile(r"\b([45]\d{2})\b")
+
+_call_http_status: ContextVar[list[int | None] | None] = ContextVar(
+    "binance_rest_call_http_status", default=None
+)
 
 
 class BinanceRestError(RuntimeError):
@@ -120,8 +123,7 @@ class WeightBudget:
     def can_spend(self, weight: int, used_weight_1m: int | None = None) -> bool:
         if used_weight_1m is not None and used_weight_1m > self.pause_used_weight:
             return False
-        now = self._clock()
-        self._evict(now)
+        self._evict(self._clock())
         return self._spent + weight <= self.max_weight_per_minute
 
     def record(self, weight: int) -> None:
@@ -172,51 +174,52 @@ def parse_retry_after(
         return default
 
 
-def _extract_http_status(exc: Exception, exchange: Any) -> int | None:
-    raw_status = getattr(exc, "status", None)
-    if isinstance(raw_status, int):
-        return raw_status
-    match = _HTTP_STATUS_RE.search(str(exc))
-    if match:
-        return int(match.group(1))
-    last_status = getattr(exchange, "last_response_status", None)
-    if isinstance(last_status, int) and last_status >= 400:
-        return last_status
-    return None
-
-
-def _is_retryable_network_error(exc: Exception, status: int | None) -> bool:
-    if isinstance(
-        exc,
-        (
-            RateLimited,
-            BinanceRestError,
-            ccxt.RateLimitExceeded,
-            ccxt.DDoSProtection,
-            ccxt.BadResponse,
-            ccxt.InvalidNonce,
-        ),
-    ):
-        return False
-    if status is not None and 400 <= status < 500:
-        return False
-    return isinstance(
-        exc, (ccxt.RequestTimeout, ccxt.NetworkError, OSError, TimeoutError)
-    )
-
-
 def _rewrite_base_url(exchange: Any, base_url: str) -> None:
     normalized = base_url.rstrip("/")
     if normalized == DEFAULT_BASE_URL:
         return
-    urls = getattr(exchange, "urls", None)
-    if not isinstance(urls, dict):
-        return
-    api = urls.get("api")
+    api = (getattr(exchange, "urls", None) or {}).get("api")
     if isinstance(api, dict):
         for key, value in list(api.items()):
             if isinstance(value, str) and value.startswith(DEFAULT_BASE_URL):
                 api[key] = normalized + value[len(DEFAULT_BASE_URL) :]
+
+
+class _BinanceUsdm(ccxt.binanceusdm):
+    """ccxt binanceusdm subclass hooking on_rest_response per response."""
+
+    def __init__(self, config: dict[str, Any], owner: BinanceRestClient):
+        self._owner = owner
+        super().__init__(config)
+
+    def on_rest_response(
+        self,
+        code: int,
+        reason: str,
+        url: str,
+        method: str,
+        response_headers: Mapping[str, str] | None,
+        response_body: Any,
+        request_headers: Any,
+        request_body: Any,
+    ) -> Any:
+        status = int(code)
+        slot = _call_http_status.get()
+        if slot is not None:
+            slot[0] = status
+        self._owner._record_weight(response_headers)
+        if status in RATE_LIMIT_STATUSES:
+            raise self._owner._latch(status, url, response_headers)
+        return super().on_rest_response(
+            code,
+            reason,
+            url,
+            method,
+            response_headers,
+            response_body,
+            request_headers,
+            request_body,
+        )
 
 
 class BinanceRestClient:
@@ -227,8 +230,7 @@ class BinanceRestClient:
         base_url: str = DEFAULT_BASE_URL,
         *,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        exchange: Any = None,
-        fetch_transport: Callable[..., Awaitable[Any]] | None = None,
+        session: Any = None,
         budget: WeightBudget | None = None,
         network_retries: int = DEFAULT_NETWORK_RETRIES,
         retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
@@ -250,19 +252,14 @@ class BinanceRestClient:
         self.latched_until: float = 0.0
         self.latched_status: int | None = None
 
-        self._owns_exchange = exchange is None
-        if exchange is None:
-            exchange = ccxt.binanceusdm(
-                {
-                    "enableRateLimit": False,
-                    "timeout": int(self.timeout * 1000),
-                }
-            )
-            _rewrite_base_url(exchange, self.base_url)
-        self.exchange = exchange
-        if fetch_transport is not None:
-            self.exchange.fetch = fetch_transport
-        self._wrap_fetch(self.exchange)
+        config: dict[str, Any] = {
+            "enableRateLimit": False,
+            "timeout": int(self.timeout * 1000),
+        }
+        if session is not None:
+            config["session"] = session
+        self.exchange = _BinanceUsdm(config, self)
+        _rewrite_base_url(self.exchange, self.base_url)
 
     async def __aenter__(self) -> BinanceRestClient:
         return self
@@ -271,10 +268,7 @@ class BinanceRestClient:
         await self.close()
 
     async def close(self) -> None:
-        if self._owns_exchange and self.exchange is not None:
-            close_fn = getattr(self.exchange, "close", None)
-            if callable(close_fn):
-                await close_fn()
+        await self.exchange.close()
 
     def _record_weight(self, headers: Mapping[str, str] | None) -> None:
         raw = _header(headers, WEIGHT_HEADER)
@@ -321,69 +315,6 @@ class BinanceRestClient:
             latched=False,
         )
 
-    def _map_exception(
-        self,
-        endpoint: str,
-        exc: Exception,
-        headers: Mapping[str, str] | None,
-    ) -> Exception:
-        if isinstance(exc, (RateLimited, BinanceRestError)):
-            return exc
-        status = _extract_http_status(exc, self.exchange)
-        if isinstance(exc, (ccxt.RateLimitExceeded, ccxt.DDoSProtection)) or (
-            status in RATE_LIMIT_STATUSES
-        ):
-            effective_status = (
-                status
-                if status in RATE_LIMIT_STATUSES
-                else 418
-                if "418" in str(exc)
-                else 403
-                if "403" in str(exc)
-                else 429
-            )
-            return self._latch(effective_status, endpoint, headers)
-        if isinstance(exc, (ccxt.BadResponse, json.JSONDecodeError, ValueError)):
-            log.warning(
-                "binance_rest_invalid_json",
-                endpoint=endpoint,
-                status=status,
-                used_weight_1m=self.used_weight_1m,
-            )
-            return BinanceRestError(status, endpoint, message="invalid JSON response")
-        if _is_retryable_network_error(exc, status):
-            return exc
-        msg = str(exc)[:120] if str(exc) else None
-        log.warning(
-            "binance_rest_error",
-            endpoint=endpoint,
-            status=status,
-            used_weight_1m=self.used_weight_1m,
-        )
-        return BinanceRestError(status, endpoint, message=msg)
-
-    def _wrap_fetch(self, exchange: Any) -> None:
-        original_fetch = getattr(exchange, "fetch", None)
-        if not callable(original_fetch):
-            return
-
-        async def wrapped_fetch(url, method="GET", headers=None, body=None):
-            try:
-                result = await original_fetch(url, method, headers, body)
-            except Exception as exc:
-                # Read shared last_response_headers synchronously before any await.
-                resp_headers = getattr(exchange, "last_response_headers", None)
-                self._record_weight(resp_headers)
-                mapped = self._map_exception(str(url), exc, resp_headers)
-                if mapped is exc:
-                    raise
-                raise mapped from exc
-            resp_headers = getattr(exchange, "last_response_headers", None)
-            self._record_weight(resp_headers)
-            return result
-
-        exchange.fetch = wrapped_fetch
-
     def _check_latch(self, endpoint: str) -> None:
         now = self._clock()
         if now < self.latched_until:
@@ -417,38 +348,81 @@ class BinanceRestClient:
         clean_params = (
             {str(k): v for k, v in params.items() if v is not None} if params else {}
         )
-
+        slot: list[int | None] = [None]
+        token = _call_http_status.set(slot)
         attempts = self.network_retries + 1
-        for attempt in range(attempts):
-            self._check_latch(method_name)
-            try:
-                if enforce_budget and self.budget is not None:
-                    self.budget.record(weight)
-                return await method(clean_params)
-            except (RateLimited, BinanceRestError):
-                raise
-            except Exception as exc:
-                resp_headers = getattr(self.exchange, "last_response_headers", None)
-                mapped = self._map_exception(method_name, exc, resp_headers)
-                status = _extract_http_status(exc, self.exchange)
-                if mapped is not exc:
-                    raise mapped from exc
-                if _is_retryable_network_error(exc, status) and attempt + 1 < attempts:
-                    delay = self.retry_backoff_seconds * (2**attempt)
+        try:
+            for attempt in range(attempts):
+                self._check_latch(method_name)
+                slot[0] = None
+                try:
+                    if enforce_budget and self.budget is not None:
+                        self.budget.record(weight)
+                    result = await method(clean_params)
+                except (RateLimited, BinanceRestError):
+                    raise
+                except (ccxt.BadResponse, json.JSONDecodeError, ValueError) as exc:
                     log.warning(
-                        "binance_rest_network_retry",
+                        "binance_rest_invalid_json",
                         endpoint=method_name,
-                        attempt=attempt + 1,
-                        delay_seconds=delay,
-                        error_type=type(exc).__name__,
+                        status=slot[0],
+                        used_weight_1m=self.used_weight_1m,
                     )
-                    await self._sleep(delay)
-                    continue
-                raise BinanceRestError(
-                    status,
-                    method_name,
-                    message=str(exc)[:120] if str(exc) else type(exc).__name__,
-                ) from exc
+                    raise BinanceRestError(
+                        slot[0], method_name, message="invalid JSON response"
+                    ) from exc
+                except (ccxt.NetworkError, OSError, TimeoutError) as exc:
+                    status = slot[0]
+                    if status is not None and 400 <= status < 500:
+                        log.warning(
+                            "binance_rest_error",
+                            endpoint=method_name,
+                            status=status,
+                            used_weight_1m=self.used_weight_1m,
+                        )
+                        raise BinanceRestError(
+                            status, method_name, message=str(exc)[:120] or None
+                        ) from exc
+                    if attempt + 1 < attempts:
+                        delay = self.retry_backoff_seconds * (2**attempt)
+                        log.warning(
+                            "binance_rest_network_retry",
+                            endpoint=method_name,
+                            attempt=attempt + 1,
+                            delay_seconds=delay,
+                            error_type=type(exc).__name__,
+                        )
+                        await self._sleep(delay)
+                        continue
+                    raise BinanceRestError(
+                        status,
+                        method_name,
+                        message=str(exc)[:120] or type(exc).__name__,
+                    ) from exc
+                except Exception as exc:
+                    log.warning(
+                        "binance_rest_error",
+                        endpoint=method_name,
+                        status=slot[0],
+                        used_weight_1m=self.used_weight_1m,
+                    )
+                    raise BinanceRestError(
+                        slot[0], method_name, message=str(exc)[:120] or None
+                    ) from exc
+
+                if not isinstance(result, (dict, list)):
+                    log.warning(
+                        "binance_rest_invalid_json",
+                        endpoint=method_name,
+                        status=slot[0],
+                        used_weight_1m=self.used_weight_1m,
+                    )
+                    raise BinanceRestError(
+                        slot[0], method_name, message="invalid JSON response"
+                    )
+                return result
+        finally:
+            _call_http_status.reset(token)
 
     async def exchange_info(self) -> Any:
         return await self.call("fapiPublicGetExchangeInfo", weight=1)
