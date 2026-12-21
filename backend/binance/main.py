@@ -1,0 +1,613 @@
+"""Binance streams collector process (Step S2): wiring only."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import signal
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, suppress
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+from typing import Any
+
+import asyncpg
+import structlog
+from cryptofeed.backends.backend import finish_writers
+
+from backend.binance.discovery import OkxPublicSource, refresh
+from backend.binance.feeds import BinanceFeedManager
+from backend.binance.ingest import (
+    BnFundingWriter,
+    BnKlineWriter,
+    BnLiquidationWriter,
+    BnMarkWriter,
+    MarkMinuteAggregator,
+    parse_kline_event,
+    parse_liquidation_event,
+    parse_mark_event,
+)
+from backend.binance.refill import (
+    KlineRefiller,
+    SettledFundingCollector,
+    SymbolWindow,
+    floor_minute,
+    load_collector_state,
+    save_collector_state,
+)
+from backend.binance.rest import BinanceRestClient, make_rest_clients
+from backend.config.settings import Settings, get_settings
+from backend.storage.lease import OWNER_TTL, CollectorLease
+from backend.storage.redis_client import RedisClient
+from backend.utils.logger import StatusLogThrottle, configure_logging
+from backend.utils.retry import io_retry
+
+log = structlog.get_logger(__name__)
+
+OWNER_KEY = "collector:binance:owner"
+STATUS_KEY = "collector:binance:status"
+STATUS_TTL = 60
+HEARTBEAT_SECONDS = 5.0
+MARK_FLUSH_POLL_SECONDS = 0.5
+GAP_SCAN_INTERVAL_SECONDS = 3600.0
+DAILY_STATE_KEY = "daily_discovery"
+MINUTE = timedelta(minutes=1)
+HOUR = timedelta(hours=1)
+
+
+def should_run_daily(now: datetime, last_daily_date: str | None) -> bool:
+    """True once per UTC day at or after 00:05 UTC if not yet persisted."""
+    utc = now.astimezone(timezone.utc)
+    due = datetime(utc.year, utc.month, utc.day, 0, 5, tzinfo=timezone.utc)
+    return utc >= due and last_daily_date != utc.date().isoformat()
+
+
+def seconds_until_minute_offset(now: datetime, offset_seconds: float) -> float:
+    utc = now.astimezone(timezone.utc)
+    target = utc.replace(second=0, microsecond=0) + timedelta(seconds=offset_seconds)
+    return max(
+        0.0, ((target + MINUTE if target <= utc else target) - utc).total_seconds()
+    )
+
+
+def seconds_until_hour_offset(now: datetime, offset_minutes: int) -> float:
+    utc = now.astimezone(timezone.utc)
+    target = utc.replace(minute=0, second=0, microsecond=0) + timedelta(
+        minutes=offset_minutes
+    )
+    return max(
+        0.0, ((target + HOUR if target <= utc else target) - utc).total_seconds()
+    )
+
+
+def _as_datetime(val: Any) -> datetime | None:
+    if isinstance(val, datetime):
+        return val
+    if isinstance(val, str):
+        with suppress(ValueError):
+            return datetime.fromisoformat(val)
+    return None
+
+
+class BinanceOwner(CollectorLease):
+    """Single-instance Binance collector lease reusing CollectorLease."""
+
+    def __init__(
+        self,
+        redis: Any,
+        *,
+        clock: Callable[[], float] = monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ):
+        super().__init__(redis, "binance", OWNER_KEY)
+        self._clock, self._sleep, self.valid_until = clock, sleep, 0.0
+
+    def holds_lease(self) -> bool:
+        return self.owner and self._clock() < self.valid_until
+
+    async def acquire_or_wait(
+        self, stop_event: asyncio.Event | None = None, *, poll_seconds: float = 5.0
+    ) -> bool:
+        while not (stop_event and stop_event.is_set()):
+            started = self._clock()
+            await self.refresh(reacquire=True)
+            if self.owner:
+                self.valid_until = started + OWNER_TTL
+                return True
+            log.info("binance_lease_waiting", key=self.key, holder=self.holder)
+            if stop_event is not None and self._sleep is asyncio.sleep:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(stop_event.wait(), poll_seconds)
+            else:
+                await self._sleep(poll_seconds)
+        return False
+
+    async def run(self, *, renew_seconds: float = 10.0) -> None:
+        while True:
+            if self.owner and not self.holds_lease():
+                raise RuntimeError("Binance collector lease expired")
+            await self._sleep(
+                min(renew_seconds, max(0.1, self.valid_until - self._clock()))
+            )
+            started, owned = self._clock(), self.owner
+            try:
+                await self.refresh(reacquire=False)
+            except Exception as exc:
+                if owned and not self.holds_lease():
+                    raise RuntimeError("Binance collector lease expired") from exc
+                log.warning(
+                    "binance_lease_refresh_failed", error_type=type(exc).__name__
+                )
+                continue
+            if owned and not self.owner:
+                raise RuntimeError("Binance collector lease lost")
+            if self.owner:
+                self.valid_until = started + OWNER_TTL
+
+
+class BinanceCollector:
+    """Wire S2 discovery, cryptofeed streams, PostgresCallback writers, and refill."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        pool: Any,
+        redis: Any,
+        live_client: BinanceRestClient,
+        backfill_client: BinanceRestClient,
+        okx_source: Any,
+        *,
+        lease: BinanceOwner | None = None,
+        writers: dict[str, Any] | None = None,
+        feed_manager: BinanceFeedManager | None = None,
+        refiller: KlineRefiller | None = None,
+        funding_collector: SettledFundingCollector | None = None,
+        discovery_fn: Callable[..., Awaitable[Any]] = refresh,
+        clock: Callable[[], float] = monotonic,
+        wall_clock: Callable[[], datetime] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ):
+        self.settings, self.pool, self.redis = settings, pool, redis
+        self.live_client, self.backfill_client, self.okx_source = (
+            live_client,
+            backfill_client,
+            okx_source,
+        )
+        self._discovery_fn, self._clock, self._sleep = discovery_fn, clock, sleep
+        self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
+        self.lease = lease or BinanceOwner(redis, clock=clock, sleep=sleep)
+        self.parse_stats: Counter[str] = Counter()
+        self.mark_agg = MarkMinuteAggregator(flush_delay_seconds=3.0)
+        qmax = settings.binance_writer_queue_size
+        self.writers: dict[str, Any] = writers or {
+            "kline_1m": BnKlineWriter(pool, max_depth=qmax),
+            "mark_1m": BnMarkWriter(pool, max_depth=qmax),
+            "liquidations": BnLiquidationWriter(pool, max_depth=qmax),
+            "funding": BnFundingWriter(pool, max_depth=qmax),
+        }
+        self._symbol_map: dict[str, str] = {}
+        self._symbol_windows: list[SymbolWindow] = []
+        self.last_error: str | None = None
+        self.last_error_at: datetime | None = None
+        self._status_throttle = StatusLogThrottle(60.0)
+        self.feed_manager = feed_manager or BinanceFeedManager(
+            on_kline=self.on_kline,
+            on_mark=self.on_mark,
+            on_liquidation=self.on_liquidation,
+            per_connection_limit=settings.binance_per_connection_limit,
+            wall_clock=self._wall_clock,
+        )
+        self.refiller = refiller or KlineRefiller(
+            pool,
+            live_client,
+            backfill_client,
+            self.writers["kline_1m"],
+            lambda: self._symbol_windows,
+            clock=clock,
+            wall_clock=self._wall_clock,
+            sleep=sleep,
+        )
+        self.funding_collector = funding_collector or SettledFundingCollector(
+            pool,
+            live_client,
+            self.writers["funding"],
+            lambda: self._symbol_map,
+            clock=clock,
+            wall_clock=self._wall_clock,
+            sleep=sleep,
+        )
+
+    def _record_error(self, message: str) -> None:
+        self.last_error = message
+        self.last_error_at = self._wall_clock().astimezone(timezone.utc)
+
+    async def on_kline(self, obj: Any, receipt_ts: float) -> None:
+        receipt = datetime.fromtimestamp(float(receipt_ts), tz=timezone.utc)
+        row = parse_kline_event(obj, self._symbol_map, receipt, stats=self.parse_stats)
+        if row is not None:
+            await self.writers["kline_1m"].write(row)
+
+    async def on_mark(self, obj: Any, receipt_ts: float) -> None:
+        receipt = datetime.fromtimestamp(float(receipt_ts), tz=timezone.utc)
+        for sample in parse_mark_event(
+            obj, self._symbol_map, receipt, stats=self.parse_stats
+        ):
+            self.mark_agg.observe(sample)
+
+    async def on_liquidation(self, obj: Any, receipt_ts: float) -> None:
+        receipt = datetime.fromtimestamp(float(receipt_ts), tz=timezone.utc)
+        row = parse_liquidation_event(
+            obj, self._symbol_map, receipt, stats=self.parse_stats
+        )
+        if row is not None:
+            await self.writers["liquidations"].write(row)
+
+    async def _load_active_symbols(self) -> list[SymbolWindow]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT symbol, binance_symbol, onboard_at, first_seen_at "
+                "FROM bn_symbols WHERE status = 'active' ORDER BY symbol"
+            )
+        return [
+            SymbolWindow(
+                str(r["symbol"]),
+                str(r["binance_symbol"]),
+                r["onboard_at"],
+                r["first_seen_at"],
+            )
+            for r in rows
+        ]
+
+    async def run_discovery_once(self, *, now: datetime | None = None) -> bool:
+        now_utc = (now or self._wall_clock()).astimezone(timezone.utc)
+        daily = False
+        try:
+            state = await load_collector_state(self.pool, DAILY_STATE_KEY)
+            last_daily = state.get("date") if isinstance(state, dict) else None
+            daily = should_run_daily(
+                now_utc, last_daily if isinstance(last_daily, str) else None
+            )
+            await self._discovery_fn(
+                self.pool,
+                self.live_client,
+                self.okx_source,
+                now=now_utc,
+                daily=daily,
+                dry_run=False,
+                fast_limit=self.settings.binance_ratio_fast_limit,
+                hard_cap=self.settings.binance_ratio_fast_hard_cap,
+            )
+            if daily:
+                await save_collector_state(
+                    self.pool,
+                    DAILY_STATE_KEY,
+                    {"date": now_utc.date().isoformat(), "ran_at": now_utc.isoformat()},
+                    now_utc,
+                )
+            windows = await self._load_active_symbols()
+        except Exception as exc:
+            self._record_error(f"discovery: {type(exc).__name__}: {str(exc)[:120]}")
+            log.warning(
+                "binance_discovery_tick_failed",
+                daily=daily,
+                error_type=type(exc).__name__,
+            )
+            return False
+        if not windows:
+            return False
+        self._symbol_windows = windows
+        self._symbol_map = {w.binance_symbol: w.symbol for w in windows}
+        return True
+
+    async def sync_universe(self, *, start: bool = False) -> None:
+        bn_symbols = [w.binance_symbol for w in self._symbol_windows]
+        if bn_symbols:
+            await (
+                self.feed_manager.start(bn_symbols)
+                if start
+                else self.feed_manager.replace_universe(bn_symbols)
+            )
+
+    async def flush_due_marks(self, *, now: datetime | None = None) -> int:
+        rows = self.mark_agg.flush_due(
+            (now or self._wall_clock()).astimezone(timezone.utc)
+        )
+        for row in rows:
+            await self.writers["mark_1m"].write(row)
+        return len(rows)
+
+    def _latest_error(
+        self, feed_status: dict[str, Any]
+    ) -> tuple[str | None, datetime | None]:
+        candidates = [
+            (_as_datetime(ts), str(err))
+            for err, ts in (
+                (self.last_error, self.last_error_at),
+                (
+                    self.refiller.last_error,
+                    getattr(self.refiller, "last_error_at", None),
+                ),
+                (
+                    self.funding_collector.last_error,
+                    getattr(self.funding_collector, "last_error_at", None),
+                ),
+                (feed_status.get("last_error"), feed_status.get("last_error_at")),
+            )
+            if err
+        ]
+        for name, writer in self.writers.items():
+            st, ts = writer.stats, _as_datetime(getattr(writer, "last_error_at", None))
+            if st.dropped_failed > 0:
+                extra = f" ({st.last_error})" if st.last_error else ""
+                candidates.append(
+                    (ts, f"{name}: dropped_failed={st.dropped_failed}{extra}")
+                )
+            elif st.last_error:
+                candidates.append((ts, f"{name}: {st.last_error}"))
+        if not candidates:
+            return None, None
+        epoch = datetime.fromtimestamp(0, tz=timezone.utc)
+        err_at, err_msg = max(candidates, key=lambda p: p[0] or epoch)
+        return err_msg, err_at
+
+    def build_status(self) -> dict[str, Any]:
+        feed_status = self.feed_manager.status()
+        active_count = len(self._symbol_windows)
+        mark_missing = (
+            max(0, active_count - self.mark_agg.last_flushed_count)
+            if self.mark_agg.last_flushed_minute is not None
+            else 0
+        )
+
+        def _ds(name: str, **extra: Any) -> dict[str, Any]:
+            w, st = self.writers[name], self.writers[name].stats
+            last_min = getattr(w, "last_minute", None)
+            return {
+                "last_closed_minute": last_min.isoformat() if last_min else None,
+                "rows": st.written,
+                "dropped": st.dropped_overflow,
+                "dropped_failed": st.dropped_failed,
+                **extra,
+            }
+
+        last_err, last_err_at = self._latest_error(feed_status)
+        return {
+            "owner": self.lease.owner,
+            "owner_holder": self.lease.holder,
+            "started_at": self.lease.identity["started_at"],
+            "active_symbols": active_count,
+            "connections": feed_status.get("connections", {}),
+            "liquidation_silence_warning": bool(
+                feed_status.get("liquidation_silence_warning", False)
+            ),
+            "datasets": {
+                "kline_1m": _ds(
+                    "kline_1m",
+                    conflicts=self.writers["kline_1m"].stats.conflicts,
+                    missing_last_minute=self.refiller.last_minute_missing,
+                    refill_requests=self.refiller.stats["requests"],
+                    refill_rows=self.refiller.stats["rows"],
+                    clamped=self.parse_stats["clamped"],
+                ),
+                "mark_1m": _ds(
+                    "mark_1m",
+                    missing_last_minute=mark_missing,
+                    late_dropped=self.mark_agg.late_dropped,
+                ),
+                "liquidations": _ds("liquidations"),
+                "funding": _ds(
+                    "funding", refill_requests=self.funding_collector.stats["requests"]
+                ),
+            },
+            "ignored_unknown": (
+                self.parse_stats["ignored_unknown"]
+                + self.funding_collector.stats["ignored_unknown"]
+            ),
+            "used_weight_1m": self.live_client.used_weight_1m,
+            "last_error": last_err,
+            "last_error_at": last_err_at.isoformat() if last_err_at else None,
+        }
+
+    async def publish_status_once(self) -> dict[str, Any]:
+        status = self.build_status()
+        try:
+            async with asyncio.timeout(2):
+                await self.redis.connection().set(
+                    STATUS_KEY, json.dumps(status), ex=STATUS_TTL
+                )
+        except Exception:
+            log.warning("binance_status_cache_failed", exc_info=True)
+        if self._status_throttle.should_log(status, now=self._clock()):
+            log.info("binance_status", **status)
+        return status
+
+    async def _discovery_loop(self) -> None:
+        while True:
+            await self._sleep(self.settings.binance_discovery_interval_seconds)
+            if await self.run_discovery_once():
+                await self.sync_universe(start=False)
+
+    async def _mark_flush_loop(self) -> None:
+        while True:
+            await self._sleep(MARK_FLUSH_POLL_SECONDS)
+            await self.flush_due_marks()
+
+    async def _refill_minute_loop(self) -> None:
+        while True:
+            await self._sleep(seconds_until_minute_offset(self._wall_clock(), 10.0))
+            now_utc = self._wall_clock().astimezone(timezone.utc)
+            try:
+                await self.refiller.refill_minute(
+                    floor_minute(now_utc) - MINUTE, now=now_utc
+                )
+            except Exception as exc:
+                self._record_error(f"refill_minute: {type(exc).__name__}")
+                log.warning("binance_refill_minute_failed", exc_info=True)
+
+    async def _refill_gap_loop(self) -> None:
+        while True:
+            try:
+                await self.refiller.scan_and_refill_24h()
+            except Exception as exc:
+                self._record_error(f"refill_24h: {type(exc).__name__}")
+                log.warning("binance_refill_24h_failed", exc_info=True)
+            await self._sleep(GAP_SCAN_INTERVAL_SECONDS)
+
+    async def _funding_loop(self) -> None:
+        while True:
+            try:
+                await self.funding_collector.sync()
+            except Exception as exc:
+                self._record_error(f"funding: {type(exc).__name__}")
+                log.warning("binance_funding_sync_failed", exc_info=True)
+            await self._sleep(seconds_until_hour_offset(self._wall_clock(), 2))
+
+    async def _heartbeat_loop(self) -> None:
+        while True:
+            feed_task = getattr(self.feed_manager, "task", None)
+            if (
+                feed_task
+                and feed_task.done()
+                and not feed_task.cancelled()
+                and feed_task.exception()
+            ):
+                raise feed_task.exception()
+            await self.publish_status_once()
+            await self._sleep(HEARTBEAT_SECONDS)
+
+    async def _startup_sequence(self) -> None:
+        if not await self.run_discovery_once():
+            windows = await self._load_active_symbols()
+            if not windows:
+                raise RuntimeError("No active symbols available in bn_symbols")
+            self._symbol_windows = windows
+            self._symbol_map = {w.binance_symbol: w.symbol for w in windows}
+        await self.sync_universe(start=True)
+
+    async def run(self, stop_event: asyncio.Event) -> None:
+        if not await self.lease.acquire_or_wait(stop_event):
+            log.info("binance_collector_stopped_before_lease")
+            return
+        writer_list = list(self.writers.values())
+        async with asyncio.TaskGroup() as writer_tg:
+            writer_tasks = [
+                t
+                for name, w in self.writers.items()
+                if (
+                    t := w.start_writer(
+                        writer_tg,
+                        name=f"binance-writer-{name}",
+                        owner=self,
+                        shared=True,
+                    )
+                )
+                is not None
+            ]
+            lease_task = asyncio.create_task(self.lease.run(), name="binance-lease")
+            stop_task = asyncio.create_task(stop_event.wait(), name="binance-shutdown")
+            startup_task = asyncio.create_task(
+                self._startup_sequence(), name="binance-startup"
+            )
+            tasks: list[asyncio.Task[Any]] = [lease_task, stop_task, startup_task]
+            try:
+                done, _ = await asyncio.wait(
+                    [*tasks, *writer_tasks], return_when=asyncio.FIRST_COMPLETED
+                )
+                if stop_task in done:
+                    log.info("binance_collector_stopped_during_startup")
+                    return
+                if startup_task not in done:
+                    for task in done:
+                        await task
+                    raise RuntimeError("Binance startup aborted by lease or writer")
+                await startup_task
+                tasks = [
+                    lease_task,
+                    stop_task,
+                    asyncio.create_task(
+                        self._discovery_loop(), name="binance-discovery"
+                    ),
+                    asyncio.create_task(
+                        self._mark_flush_loop(), name="binance-mark-flush"
+                    ),
+                    asyncio.create_task(
+                        self._refill_minute_loop(), name="binance-refill-minute"
+                    ),
+                    asyncio.create_task(
+                        self._refill_gap_loop(), name="binance-refill-24h"
+                    ),
+                    asyncio.create_task(self._funding_loop(), name="binance-funding"),
+                    asyncio.create_task(
+                        self._heartbeat_loop(), name="binance-heartbeat"
+                    ),
+                ]
+                done, _ = await asyncio.wait(
+                    [*tasks, *writer_tasks], return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in done:
+                    await task
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await self.feed_manager.stop()
+                await finish_writers(
+                    [w for w in writer_list if w.release_owner()], deadline=10.0
+                )
+                log.info("binance_collector_stopped")
+
+
+async def run() -> None:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    stop, loop = asyncio.Event(), asyncio.get_running_loop()
+    signals = (signal.SIGINT, signal.SIGTERM)
+    for sig in signals:
+        loop.add_signal_handler(sig, stop.set)
+    try:
+        async with AsyncExitStack() as stack:
+            pool = None
+            async for attempt in io_retry(settings):
+                with attempt:
+                    pool = await asyncpg.create_pool(
+                        settings.database_url.get_secret_value(),
+                        min_size=settings.db_pool_min_size,
+                        max_size=settings.db_pool_size,
+                        command_timeout=settings.db_command_timeout,
+                    )
+            assert pool is not None
+            stack.push_async_callback(pool.close)
+            redis = RedisClient(settings)
+            stack.push_async_callback(redis.close)
+            await redis.connect()
+            live_client, backfill_client = make_rest_clients(
+                settings.binance_rest_url,
+                backfill_rate_limit_ms=settings.binance_backfill_rate_limit_ms,
+            )
+            stack.push_async_callback(live_client.close)
+            stack.push_async_callback(backfill_client.close)
+            okx_source = OkxPublicSource(settings.okx_rest_url)
+            stack.push_async_callback(okx_source.close)
+            collector = BinanceCollector(
+                settings, pool, redis, live_client, backfill_client, okx_source
+            )
+            stack.push_async_callback(collector.lease.close)
+            await collector.run(stop)
+    finally:
+        for sig in signals:
+            loop.remove_signal_handler(sig)
+
+
+def main() -> None:
+    try:
+        import uvloop
+
+        asyncio.run(run(), loop_factory=uvloop.new_event_loop)
+    except ImportError:
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()
