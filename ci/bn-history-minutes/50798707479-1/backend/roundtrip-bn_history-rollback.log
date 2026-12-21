@@ -1,0 +1,9 @@
+BEGIN
+SET
+DROP TABLE
+psql:/task-scripts/rollback_bn_history.sql:59: ERROR:  column "start_at" does not exist
+LINE 2:         WHERE start_at < TIMESTAMPTZ '2026-12-21 09:00:00+00...
+                      ^
+QUERY:  DELETE FROM bn.phase_cycles
+        WHERE start_at < TIMESTAMPTZ '2026-12-21 09:00:00+00'
+CONTEXT:  PL/pgSQL function inline_code_block line 43 at SQL statement
