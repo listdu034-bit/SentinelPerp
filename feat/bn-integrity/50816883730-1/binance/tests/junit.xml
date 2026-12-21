@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="2.329" timestamp="2026-12-21T14:01:19.178389+00:00" hostname="runnervmdxvd2"><testcase classname="" name="tests.test_bn_integrity" time="0.000"><error message="collection failure">ImportError while importing test module '/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_integrity.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_bn_integrity.py:18: in &lt;module&gt;
+    from backend.binance import integrity as bn_integrity
+backend/binance/integrity.py:18: in &lt;module&gt;
+    from backend.binance.features import (
+backend/binance/features.py:11: in &lt;module&gt;
+    from backend.features.calculator import ACCOUNT_LS_MAX_AGE_SECONDS, calculate_features
+backend/features/calculator.py:8: in &lt;module&gt;
+    import numpy as np
+E   ModuleNotFoundError: No module named 'numpy'</error></testcase></testsuite></testsuites>
