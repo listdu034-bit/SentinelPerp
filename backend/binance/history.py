@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import multiprocessing
 import os
 import shutil
+import signal
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -71,6 +73,31 @@ FUNDING_STOP_EXIT_CODE = 3
 FUNDING_RATE_LIMIT_STATUSES = frozenset({403, 418, 429})
 _MONTHLY_CUTOFF = date(2026, 12, 1)
 _KLINE_DS = ("klines", "markPriceKlines", "indexPriceKlines", "premiumIndexKlines")
+_WORKER_NICE_TARGET = 10
+_WORKER_BLAS_ENV_VARS = (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+)
+
+
+def _set_worker_blas_env() -> None:
+    for key in _WORKER_BLAS_ENV_VARS:
+        os.environ[key] = "1"
+
+
+def _set_nice_at_least(target: int = _WORKER_NICE_TARGET) -> None:
+    with suppress(OSError, AttributeError):
+        cur = os.nice(0)
+        if cur < target:
+            os.nice(target - cur)
+
+
+def _init_worker() -> None:
+    """Spawned ProcessPoolExecutor worker initializer (top-level & picklable)."""
+    _set_worker_blas_env()
+    _set_nice_at_least(_WORKER_NICE_TARGET)
+
 
 _CREATE_STAGE_SQL = (
     "CREATE TEMP TABLE IF NOT EXISTS _bn_hist_stage "
@@ -568,6 +595,7 @@ async def run_funding_phase(
     path = _funding_rest_path(work_dir)
     by_symbol: dict[str, dict[int, str]] = {}
     fetched_from_dt = default_from
+    existing_from_dt: datetime | None = None
     existing_fetched_to_dt: datetime | None = None
     existing_complete = False
     existing_cursor_ms: int | None = None
@@ -575,9 +603,9 @@ async def run_funding_phase(
     if path.exists():
         raw_existing = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(raw_existing, Mapping):
-            parsed_from = _parse_iso_utc(raw_existing.get("fetched_from"))
-            if parsed_from is not None and parsed_from < fetched_from_dt:
-                fetched_from_dt = parsed_from
+            existing_from_dt = _parse_iso_utc(raw_existing.get("fetched_from"))
+            if existing_from_dt is not None and existing_from_dt < fetched_from_dt:
+                fetched_from_dt = existing_from_dt
             existing_fetched_to_dt = _parse_iso_utc(raw_existing.get("fetched_to"))
             existing_complete = raw_existing.get("complete") is True
             raw_cursor = raw_existing.get("cursor_ms")
@@ -609,7 +637,13 @@ async def run_funding_phase(
             if max_stored_ms is None or sym_max > max_stored_ms:
                 max_stored_ms = sym_max
 
-    if not existing_complete and existing_cursor_ms is not None:
+    preserve_complete = (
+        existing_complete
+        and existing_fetched_to_dt is not None
+        and (existing_from_dt is None or existing_from_dt <= fetched_from_dt)
+    )
+
+    if existing_cursor_ms is not None:
         cursor_ms = existing_cursor_ms
     elif max_stored_ms is not None:
         cursor_ms = max_stored_ms
@@ -627,6 +661,11 @@ async def run_funding_phase(
         if max_stored_ms is not None:
             return datetime.fromtimestamp(max_stored_ms / 1000.0, tz=timezone.utc)
         return existing_fetched_to_dt or fetched_from_dt
+
+    def _partial_state() -> tuple[bool, datetime]:
+        if preserve_complete and existing_fetched_to_dt is not None:
+            return True, existing_fetched_to_dt
+        return False, _current_fetched_to()
 
     def _save(*, complete: bool, cursor: int, fetched_to_dt: datetime) -> None:
         serialized = {
@@ -646,12 +685,15 @@ async def run_funding_phase(
         )
 
     def _stop(reason: str, *, status: int | None = None) -> None:
-        _save(complete=False, cursor=cursor_ms, fetched_to_dt=_current_fetched_to())
+        stop_complete, stop_fetched_to = _partial_state()
+        _save(complete=stop_complete, cursor=cursor_ms, fetched_to_dt=stop_fetched_to)
         total_rows, coins = _counts()
         summary = {
             "phase": "funding",
             "path": str(path),
-            "complete": False,
+            "fetched_from": fetched_from_dt.isoformat(),
+            "fetched_to": stop_fetched_to.isoformat(),
+            "complete": stop_complete,
             "stopped": True,
             "reason": reason,
             "status": status,
@@ -739,23 +781,33 @@ async def run_funding_phase(
             if cursor_ms > end_ms:
                 break
             if checkpoint_pages > 0 and pages % checkpoint_pages == 0:
+                cp_complete, cp_fetched_to = _partial_state()
                 _save(
-                    complete=False,
+                    complete=cp_complete,
                     cursor=cursor_ms,
-                    fetched_to_dt=_current_fetched_to(),
+                    fetched_to_dt=cp_fetched_to,
                 )
     finally:
         if own_client:
             await client.close()
 
-    final_cursor = max_stored_ms if max_stored_ms is not None else start_ms
-    _save(complete=True, cursor=final_cursor, fetched_to_dt=now_utc)
+    final_fetched_to = (
+        max(now_utc, existing_fetched_to_dt)
+        if preserve_complete and existing_fetched_to_dt is not None
+        else now_utc
+    )
+    final_cursor = (
+        max_stored_ms
+        if max_stored_ms is not None
+        else (src._dt_to_ms_ceil(final_fetched_to) or start_ms)
+    )
+    _save(complete=True, cursor=final_cursor, fetched_to_dt=final_fetched_to)
     total_rows, coins = _counts()
     summary = {
         "phase": "funding",
         "path": str(path),
         "fetched_from": fetched_from_dt.isoformat(),
-        "fetched_to": now_utc.isoformat(),
+        "fetched_to": final_fetched_to.isoformat(),
         "complete": True,
         "pages": pages,
         "rows": total_rows,
@@ -925,9 +977,9 @@ async def _run_coin_day(
                     sym,
                     day,
                     onboard,
-                    paths,
+                    {k: list(v) for k, v in paths.items()},
                     end_excl,
-                    list(co_modes),
+                    [dict(m) for m in co_modes],
                     list(rest_settlements) if use_rest else [],
                 )
                 rows = (
@@ -1021,18 +1073,22 @@ async def run_history(
     work_dir.mkdir(parents=True, exist_ok=True)
     co_modes_by_sym = await load_candles_only_modes(pool)
     await ensure_compression_enabled(pool)
-    job_id = await pause_compression_job(pool)
     slow_streak, stopped_reason = 0, None
     days_done: list[str] = []
     rows_written, errors = 0, 0
     file_cache: dict[str, Path | None] = {}
     own_dl, dl = downloader is None, downloader or src.ArchiveDownloader(work_dir)
-    pool_exec = (
-        ProcessPoolExecutor(max_workers=workers)
-        if workers > 1 and process_coin_day is None
-        else None
-    )
+    job_id: int | None = None
+    pool_exec: ProcessPoolExecutor | None = None
     try:
+        job_id = await pause_compression_job(pool)
+        if workers > 1 and process_coin_day is None:
+            _set_worker_blas_env()
+            pool_exec = ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_init_worker,
+            )
         sem = asyncio.Semaphore(max(1, workers))
         for day in days:
             ok, slow_streak, reason = check_operational_guards(
@@ -1052,14 +1108,24 @@ async def run_history(
                 if day < LIVE_MINUTE_START.date():
                     await decompress_day_chunks(pool, day)
                 end_excl = min(_day_utc(day) + timedelta(days=1), LIVE_MINUTE_START)
-                res = await asyncio.gather(
-                    *(
-                        _run_coin_day(
+                pending_iter = iter(pending)
+                stop_day = False
+
+                async def _day_worker(
+                    _day: date = day,
+                    _end_excl: datetime = end_excl,
+                    _pending_iter: Any = pending_iter,
+                ) -> tuple[int, int]:
+                    w_rows, w_errs = 0, 0
+                    for m in _pending_iter:
+                        if stop_day:
+                            break
+                        written, failed = await _run_coin_day(
                             pool,
                             sem,
                             m,
-                            day,
-                            end_excl,
+                            _day,
+                            _end_excl,
                             dl=dl,
                             file_cache=file_cache,
                             pool_exec=pool_exec,
@@ -1068,16 +1134,28 @@ async def run_history(
                                 rest_funding.get(
                                     str(m["binance_symbol"]).strip().upper(), ()
                                 )
-                                if rest_funding is not None and day >= _MONTHLY_CUTOFF
+                                if rest_funding is not None and _day >= _MONTHLY_CUTOFF
                                 else None
                             ),
                             process_coin_day=process_coin_day,
                         )
-                        for m in pending
-                    )
-                )
+                        w_rows += written
+                        if failed:
+                            w_errs += 1
+                    return w_rows, w_errs
+
+                n_tasks = min(max(1, workers), len(pending))
+                tasks = [asyncio.create_task(_day_worker()) for _ in range(n_tasks)]
+                try:
+                    res = await asyncio.gather(*tasks)
+                except BaseException:
+                    stop_day = True
+                    for t in tasks:
+                        t.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    raise
                 rows_written += sum(w for w, _ in res)
-                day_errors = sum(1 for _, failed in res if failed)
+                day_errors = sum(e for _, e in res)
                 errors += day_errors
                 for u in [k for k in file_cache if f"{day:%Y-%m-%d}" in k]:
                     dl.cleanup(file_cache.pop(u))
@@ -1086,12 +1164,45 @@ async def run_history(
             days_done.append(day.isoformat())
     finally:
         if pool_exec is not None:
-            pool_exec.shutdown(wait=True)
-        for p in file_cache.values():
-            dl.cleanup(p)
+            try:
+                pool_exec.shutdown(wait=True, cancel_futures=True)
+            except Exception:
+                log.warning("bn_history_pool_shutdown_failed", exc_info=True)
+        cancelled_during_resume = False
+        if job_id is not None:
+            resume_task = asyncio.ensure_future(resume_compression_job(pool, job_id))
+            while not resume_task.done():
+                try:
+                    await asyncio.shield(resume_task)
+                except asyncio.CancelledError:
+                    cancelled_during_resume = True
+                    log.warning(
+                        "bn_history_resume_compression_shielded",
+                        job_id=job_id,
+                    )
+                except Exception:
+                    log.warning(
+                        "bn_history_resume_compression_cleanup_failed",
+                        job_id=job_id,
+                        exc_info=True,
+                    )
+                    break
+        for p in list(file_cache.values()):
+            try:
+                dl.cleanup(p)
+            except Exception:
+                log.warning(
+                    "bn_history_file_cleanup_failed",
+                    path=str(p) if p is not None else None,
+                    exc_info=True,
+                )
         if own_dl:
-            await dl.aclose()
-        await resume_compression_job(pool, job_id)
+            try:
+                await dl.aclose()
+            except Exception:
+                log.warning("bn_history_downloader_close_failed", exc_info=True)
+        if cancelled_during_resume:
+            raise asyncio.CancelledError
     return {
         "phase": "minutes",
         "dry_run": False,
@@ -1180,7 +1291,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-async def _run_cli(args: argparse.Namespace) -> int:
+async def _run_cli_body(args: argparse.Namespace) -> int:
     settings = get_settings()
     configure_logging(settings.log_level)
     if args.phase == "funding":
@@ -1260,8 +1371,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
             return 0
         redis = None
         if not args.dry_run and args.phase == "minutes":
-            with suppress(OSError):
-                os.nice(10)
+            _set_nice_at_least(_WORKER_NICE_TARGET)
             redis = RedisClient(settings)
             stack.push_async_callback(redis.close)
             await redis.connect()
@@ -1284,6 +1394,45 @@ async def _run_cli(args: argparse.Namespace) -> int:
         if args.phase == "publish" and args.dry_run and not summary.get("ready", True):
             return 1
         return 0 if summary.get("errors", 0) == 0 else 1
+
+
+async def _run_cli(args: argparse.Namespace) -> int:
+    loop = asyncio.get_running_loop()
+    received_sig: int | None = None
+    installed: list[signal.Signals] = []
+    cli_task = asyncio.create_task(_run_cli_body(args))
+
+    def _handle_signal(sig: signal.Signals) -> None:
+        nonlocal received_sig
+        if received_sig is not None:
+            return
+        received_sig = int(sig)
+        log.warning(
+            "bn_history_signal_received",
+            signal=sig.name,
+            exit_code=128 + received_sig,
+        )
+        if not cli_task.done():
+            cli_task.cancel()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with suppress(NotImplementedError, RuntimeError):
+            loop.add_signal_handler(sig, _handle_signal, sig)
+            installed.append(sig)
+    try:
+        return await cli_task
+    except asyncio.CancelledError:
+        if not cli_task.done():
+            cli_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await cli_task
+        if received_sig is not None:
+            return 128 + received_sig
+        raise
+    finally:
+        for sig in installed:
+            with suppress(NotImplementedError, RuntimeError):
+                loop.remove_signal_handler(sig)
 
 
 def main(argv: list[str] | None = None) -> None:
