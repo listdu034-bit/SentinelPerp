@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -10,11 +11,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import aiohttp
+import asyncpg
 import pytest
 from pydantic import ValidationError
 from yarl import URL
 
-from backend.binance.discovery import PartialCatalogError, refresh
+from backend.binance import symbols_cli
+from backend.binance.discovery import BN_SYMBOLS_LOCK, PartialCatalogError, refresh
 from backend.binance.http import BinanceHttpClient, BinanceHttpError, RateLimited
 from backend.binance.symbols import (
     REVIEWED_NON_ASCII_BASES,
@@ -561,7 +564,16 @@ async def test_http_client_weight_429_418_latch_no_retry_and_chinese_param():
     with pytest.raises(BinanceHttpError, match="invalid JSON"):
         await client.get("/fapi/v1/exchangeInfo")
 
+    # 5b) Non-finite Retry-After (inf, -inf, nan) falls back to default, never inf
+    for bad_ra in ("inf", "-inf", "nan"):
+        now[0] += 130.0
+        responses.append(_resp(429, {"code": -1003}, headers={"Retry-After": bad_ra}))
+        with pytest.raises(RateLimited) as exc_bad_ra:
+            await client.get("/fapi/v1/exchangeInfo")
+        assert exc_bad_ra.value.retry_after == 60.0
+
     # 6) HTTP 451 / 400 raises BinanceHttpError immediately with zero retries
+    now[0] += 65.0
     responses.append(_resp(451, {"code": 0, "msg": "Service unavailable from US"}))
     before_451 = len(calls)
     with pytest.raises(BinanceHttpError) as exc451:
@@ -641,12 +653,16 @@ async def test_discovery_partial_response_guard_and_okx_failure():
         def __init__(self, existing_rows):
             self.existing_rows = existing_rows
             self.writes = 0
+            self.ops: list[tuple[str, tuple]] = []
 
         async def fetch(self, sql, *args):
+            self.ops.append(("fetch", (sql, *args)))
             return list(self.existing_rows)
 
         async def execute(self, sql, *args):
-            self.writes += 1
+            self.ops.append(("execute", (sql, *args)))
+            if "pg_advisory_xact_lock" not in sql:
+                self.writes += 1
 
         def transaction(self):
             class _Tx:
@@ -727,20 +743,17 @@ async def test_discovery_partial_response_guard_and_okx_failure():
         )
     assert conn_drop.writes == 0
 
-    # 3) Short fundingInfo (<90% covered) or non-list -> PartialCatalogError, 0 writes
+    # 3) Empty or non-list fundingInfo -> PartialCatalogError, 0 writes
     all_400 = [_bn_info(f"C{i:03d}USDT") for i in range(400)]
-    short_funding = [
-        {"symbol": f"C{i:03d}USDT", "fundingIntervalHours": 8} for i in range(359)
-    ]
-    conn_short_f = _GuardConn(stored_400)
+    conn_empty_f = _GuardConn(stored_400)
     with pytest.raises(PartialCatalogError, match="fundingInfo"):
         await refresh(
-            _GuardPool(conn_short_f),
-            _make_mock_client(all_400, funding=short_funding),
+            _GuardPool(conn_empty_f),
+            _make_mock_client(all_400, funding=[]),
             None,
             now=T0,
         )
-    assert conn_short_f.writes == 0
+    assert conn_empty_f.writes == 0
 
     conn_bad_f = _GuardConn(stored_400)
     with pytest.raises(PartialCatalogError, match="fundingInfo"):
@@ -751,6 +764,58 @@ async def test_discovery_partial_response_guard_and_okx_failure():
             now=T0,
         )
     assert conn_bad_f.writes == 0
+
+    # 3b) Low-coverage fundingInfo (<90%): NEVER aborts; new missing coins get NULL
+    low_funding = [
+        {"symbol": f"C{i:03d}USDT", "fundingIntervalHours": 4} for i in range(50)
+    ]
+    conn_low_f = _GuardConn(stored_400)
+    all_401 = [*all_400, _bn_info("NEW999USDT")]
+    report_low_f = await refresh(
+        _GuardPool(conn_low_f),
+        _make_mock_client(all_401, funding=low_funding),
+        None,
+        now=T0,
+    )
+    assert report_low_f.active_count == 401
+    assert report_low_f.added == 1
+    # Verify advisory lock taken BEFORE SELECT on non-dry run
+    assert conn_low_f.ops[0][0] == "execute"
+    assert "pg_advisory_xact_lock" in conn_low_f.ops[0][1][0]
+    assert conn_low_f.ops[0][1][1] == BN_SYMBOLS_LOCK
+    assert conn_low_f.ops[1][0] == "fetch"
+    # Verify NEW999USDT INSERT passed funding_interval_hours=None (arg index 14)
+    insert_ops = [
+        args
+        for op, args in conn_low_f.ops
+        if op == "execute" and "INSERT INTO bn_symbols (" in args[0]
+    ]
+    assert len(insert_ops) == 1
+    assert insert_ops[0][1] == "NEW999-USDT-SWAP"
+    assert insert_ops[0][14] is None
+
+    # 3c) Duplicate symbol in exchangeInfo: first wins, count not doubled
+    dup_first = _bn_info("C000USDT")
+    dup_second = {
+        **_bn_info("C000USDT"),
+        "filters": [{"filterType": "PRICE_FILTER", "tickSize": "99.99"}],
+    }
+    conn_dup = _GuardConn([])
+    report_dup = await refresh(
+        _GuardPool(conn_dup),
+        _make_mock_client([dup_first, dup_second, *all_400[1:]]),
+        None,
+        now=T0,
+    )
+    assert report_dup.active_count == 400
+    c000_insert = next(
+        args
+        for op, args in conn_dup.ops
+        if op == "execute"
+        and "INSERT INTO bn_symbols (" in args[0]
+        and args[1] == "C000-USDT-SWAP"
+    )
+    assert c000_insert[10] == Decimal("0.01")  # first entry's tickSize won
 
     # 4) Short ticker/24hr (<90% covered) or non-list -> PartialCatalogError, 0 writes
     short_tickers = [
@@ -776,7 +841,7 @@ async def test_discovery_partial_response_guard_and_okx_failure():
         )
     assert conn_bad_t.writes == 0
 
-    # 5) OKX failure or empty OKX list preserves existing okx_* values
+    # 5) OKX guards: failure, empty, <100 eligible, >20% drop, <90% ticker coverage
     async def broken_okx():
         raise RuntimeError("OKX 503 unavailable")
 
@@ -786,7 +851,23 @@ async def test_discovery_partial_response_guard_and_okx_failure():
     async def empty_okx_tickers():
         return [_okx_inst("C000")], []
 
-    for okx_src in (broken_okx, empty_okx_insts, empty_okx_tickers):
+    async def too_few_okx():
+        insts = [_okx_inst(f"C{i:03d}") for i in range(99)]
+        ticks = [{"instId": f"C{i:03d}-USDT-SWAP", "last": "10.0"} for i in range(99)]
+        return insts, ticks
+
+    async def short_okx_tickers():
+        insts = [_okx_inst(f"C{i:03d}") for i in range(120)]
+        ticks = [{"instId": f"C{i:03d}-USDT-SWAP", "last": "10.0"} for i in range(107)]
+        return insts, ticks
+
+    for okx_src in (
+        broken_okx,
+        empty_okx_insts,
+        empty_okx_tickers,
+        too_few_okx,
+        short_okx_tickers,
+    ):
         conn_okx_fail = _GuardConn(stored_400)
         report = await refresh(
             _GuardPool(conn_okx_fail),
@@ -799,10 +880,42 @@ async def test_discovery_partial_response_guard_and_okx_failure():
         assert report.active_count == 400
         assert report.okx_matched_count == 1  # C000 kept its existing OKX match
         assert conn_okx_fail.writes == 0
+        # Dry run must NEVER acquire the advisory lock
+        assert not any("pg_advisory_xact_lock" in a[0] for _, a in conn_okx_fail.ops)
+
+    # OKX >20% drop vs stored active mappings (200 stored -> 159 live => unavailable)
+    stored_200_okx = [
+        {
+            **row,
+            "okx_symbol": row["symbol"] if i < 200 else None,
+            "okx_price_mult": 1 if i < 200 else None,
+            "okx_checked_at": T0 if i < 200 else None,
+            "okx_price_diff_bps": 1.0 if i < 200 else None,
+        }
+        for i, row in enumerate(stored_400)
+    ]
+
+    async def dropped_okx():
+        insts = [_okx_inst(f"C{i:03d}") for i in range(159)]
+        ticks = [{"instId": f"C{i:03d}-USDT-SWAP", "last": "10.0"} for i in range(159)]
+        return insts, ticks
+
+    conn_okx_drop = _GuardConn(stored_200_okx)
+    report_drop = await refresh(
+        _GuardPool(conn_okx_drop),
+        _make_mock_client(all_400),
+        dropped_okx,
+        now=T0,
+        dry_run=True,
+    )
+    assert report_drop.okx_available is False
+    assert report_drop.okx_matched_count == 200  # all 200 stored mappings preserved
 
     # 6) Empty premiumIndex preserves existing okx_* values
     async def okx_ok():
-        return [_okx_inst("C000")], [{"instId": "C000-USDT-SWAP", "last": "10.0"}]
+        insts = [_okx_inst(f"C{i:03d}") for i in range(120)]
+        ticks = [{"instId": f"C{i:03d}-USDT-SWAP", "last": "10.0"} for i in range(120)]
+        return insts, ticks
 
     conn_empty_prem = _GuardConn(stored_400)
     report_prem = await refresh(
@@ -814,6 +927,73 @@ async def test_discovery_partial_response_guard_and_okx_failure():
     )
     assert report_prem.okx_matched_count == 1
     assert conn_empty_prem.writes == 0
+
+
+async def test_cli_dry_run_env_db_read_only_and_unreachable_or_missing_table(
+    monkeypatch,
+):
+    all_305 = [_bn_info(f"C{i:03d}USDT") for i in range(305)]
+    seen_create_kwargs: list[dict] = []
+
+    async def fake_create_pool_unreachable(dsn, **kwargs):
+        seen_create_kwargs.append({"dsn": dsn, **kwargs})
+        raise OSError("connection refused")
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/db")
+    monkeypatch.setattr(
+        symbols_cli.asyncpg, "create_pool", fake_create_pool_unreachable
+    )
+    buf = io.StringIO()
+    report = await symbols_cli.run_cli(
+        [],
+        client=_make_mock_client(all_305),
+        okx_source=None,
+        now=T0,
+        stdout=buf,
+    )
+    assert report.dry_run is True
+    assert report.active_count == 305
+    assert "database unreachable" in buf.getvalue()
+    assert seen_create_kwargs[0]["server_settings"] == {
+        "default_transaction_read_only": "on"
+    }
+
+    # Table missing -> clear notice, closes pool, continues without DB
+    closed = [False]
+
+    class _MissingTablePool:
+        def acquire(self):
+            class _Acq:
+                async def __aenter__(self):
+                    class _C:
+                        async def execute(self, sql, *args):
+                            raise asyncpg.UndefinedTableError("bn_symbols missing")
+
+                    return _C()
+
+                async def __aexit__(self, *args):
+                    return None
+
+            return _Acq()
+
+        async def close(self):
+            closed[0] = True
+
+    async def fake_create_pool_missing(dsn, **kwargs):
+        return _MissingTablePool()
+
+    monkeypatch.setattr(symbols_cli.asyncpg, "create_pool", fake_create_pool_missing)
+    buf2 = io.StringIO()
+    report2 = await symbols_cli.run_cli(
+        [],
+        client=_make_mock_client(all_305),
+        okx_source=None,
+        now=T0,
+        stdout=buf2,
+    )
+    assert report2.active_count == 305
+    assert "table bn_symbols does not exist" in buf2.getvalue()
+    assert closed[0] is True
 
 
 def test_bn_symbols_migration_verbatim_in_init_db_and_ci():

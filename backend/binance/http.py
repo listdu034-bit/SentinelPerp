@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from math import isfinite
 from time import monotonic
 from typing import Any
 
@@ -88,7 +89,7 @@ def parse_retry_after(
         return default
     try:
         seconds = float(raw)
-        if seconds >= 0:
+        if isfinite(seconds) and seconds >= 0:
             return seconds
         return default
     except ValueError:

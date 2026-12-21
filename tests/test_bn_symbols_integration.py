@@ -105,35 +105,16 @@ def _fixture(count: int = 305):
             price = "3.00"
         marks.append({"symbol": sym, "markPrice": price})
 
+    # >= 100 live OKX instruments (BTC, PEPE, RAY, OKB + COIN000..COIN100 = 105)
     okx_insts = [
         {
-            "instId": "BTC-USDT-SWAP",
+            "instId": f"{base}-USDT-SWAP",
             "state": "live",
             "ctType": "linear",
             "settleCcy": "USDT",
             "instCategory": "1",
-        },
-        {
-            "instId": "PEPE-USDT-SWAP",
-            "state": "live",
-            "ctType": "linear",
-            "settleCcy": "USDT",
-            "instCategory": "1",
-        },
-        {
-            "instId": "RAY-USDT-SWAP",
-            "state": "live",
-            "ctType": "linear",
-            "settleCcy": "USDT",
-            "instCategory": "1",
-        },
-        {
-            "instId": "OKB-USDT-SWAP",
-            "state": "live",
-            "ctType": "linear",
-            "settleCcy": "USDT",
-            "instCategory": "1",
-        },
+        }
+        for base in ("BTC", "PEPE", "RAY", "OKB")
     ]
     okx_tickers = [
         {"instId": "BTC-USDT-SWAP", "last": "100000.0"},
@@ -141,6 +122,17 @@ def _fixture(count: int = 305):
         {"instId": "RAY-USDT-SWAP", "last": "3.00"},
         {"instId": "OKB-USDT-SWAP", "last": "50.00"},
     ]
+    for i in range(101):
+        okx_insts.append(
+            {
+                "instId": f"COIN{i:03d}-USDT-SWAP",
+                "state": "live",
+                "ctType": "linear",
+                "settleCcy": "USDT",
+                "instCategory": "1",
+            }
+        )
+        okx_tickers.append({"instId": f"COIN{i:03d}-USDT-SWAP", "last": "3.00"})
     return symbols, funding, tickers, marks, okx_insts, okx_tickers
 
 
@@ -163,26 +155,54 @@ def _mock_client(symbols, funding, tickers, marks) -> BinanceHttpClient:
     return BinanceHttpClient("https://fapi.binance.com", transport=transport)
 
 
+async def _public_bn_symbols_snapshot(conn):
+    """Snapshot public.bn_symbols existence and rows to prove isolation."""
+    exists = await conn.fetchval("SELECT to_regclass('public.bn_symbols')")
+    if exists is None:
+        return (False, 0, None)
+    row = await conn.fetchrow(
+        "SELECT count(*) AS n, "
+        "md5(coalesce(string_agg(symbol || ':' || updated_at::text, ',' "
+        "ORDER BY symbol), '')) AS digest "
+        "FROM public.bn_symbols"
+    )
+    return (True, row["n"], row["digest"])
+
+
+async def _resolved_schema(conn, table: str = "bn_symbols") -> str:
+    return await conn.fetchval(
+        "SELECT n.nspname FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE c.oid = $1::regclass",
+        table,
+    )
+
+
 @asynccontextmanager
 async def _isolated_pool():
     dsn = os.environ["TEST_DATABASE_URL"]
     admin = await asyncpg.connect(dsn)
     schema = "bn_sym_" + uuid4().hex
     pool = None
+    public_before = await _public_bn_symbols_snapshot(admin)
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
-        await admin.execute(f"SET search_path TO {schema},public")
+        await admin.execute(f"SET search_path TO {schema}")
         await admin.execute((SCRIPTS / "migrate_bn_symbols.sql").read_text())
         pool = await asyncpg.create_pool(
             dsn,
             min_size=1,
             max_size=3,
-            server_settings={"search_path": f"{schema},public"},
+            server_settings={"search_path": schema},
         )
+        async with pool.acquire() as conn:
+            assert await _resolved_schema(conn, "bn_symbols") == schema
         yield pool, schema
+        assert await _public_bn_symbols_snapshot(admin) == public_before
     finally:
         if pool is not None:
             await pool.close()
+        await admin.execute("SET search_path TO public")
         await admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await admin.close()
 
@@ -193,11 +213,13 @@ async def test_bn_symbols_migration_roundtrip():
     schema = "bn_mig_" + uuid4().hex
     mig_sql = (SCRIPTS / "migrate_bn_symbols.sql").read_text()
     rb_sql = (SCRIPTS / "rollback_bn_symbols.sql").read_text()
+    public_before = await _public_bn_symbols_snapshot(conn)
     try:
         await conn.execute(f"CREATE SCHEMA {schema}")
-        await conn.execute(f"SET search_path TO {schema},public")
+        await conn.execute(f"SET search_path TO {schema}")
         await conn.execute(mig_sql)
         await conn.execute(mig_sql)  # idempotent
+        assert await _resolved_schema(conn, "bn_symbols") == schema
 
         # CHECK constraint rejects invalid symbol IDs
         with pytest.raises(asyncpg.CheckViolationError):
@@ -220,11 +242,10 @@ async def test_bn_symbols_migration_roundtrip():
         assert reg_sym is None
         assert reg_tier is None
         await conn.execute(mig_sql)
-        reg_after = await conn.fetchval(
-            "SELECT to_regclass($1)", f"{schema}.bn_symbols"
-        )
-        assert reg_after is not None
+        assert await _resolved_schema(conn, "bn_symbols") == schema
+        assert await _public_bn_symbols_snapshot(conn) == public_before
     finally:
+        await conn.execute("SET search_path TO public")
         await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await conn.close()
 
@@ -250,7 +271,7 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
         assert r1.added == 305
         assert r1.fast_count == 10
         assert r1.slow_count == 295
-        assert r1.okx_matched_count == 3
+        assert r1.okx_matched_count == 104
         assert r1.okx_unmatched == ["OKB-USDT-SWAP"]
 
         async with pool.acquire() as conn:
@@ -381,14 +402,78 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
         assert pepe_keep["okx_price_mult"] == 1000
         assert pepe_keep["okx_checked_at"] == t1a
 
-        # 3b) Short fundingInfo / ticker/24hr aborts without modifying stored rows
-        short_f = funding[:10]
+        # 3b) Low-coverage fundingInfo (<90%): succeeds, keeps stored, new -> NULL;
+        # short ticker/24hr still aborts without modifying stored rows.
+        low_f = funding[:10]
+        t1d = t1c + timedelta(minutes=1)
+        with_new_coin = [*symbols, _bn_info("NEWUNKUSDT")]
+        with_new_tickers = [*tickers, {"symbol": "NEWUNKUSDT", "quoteVolume": "500"}]
+        with_new_marks = [*moved_marks, {"symbol": "NEWUNKUSDT", "markPrice": "1.0"}]
+        r_low_f = await refresh(
+            pool,
+            _mock_client(with_new_coin, low_f, with_new_tickers, with_new_marks),
+            okx_ok,
+            now=t1d,
+            fast_limit=10,
+            hard_cap=12,
+        )
+        assert r_low_f.added == 1
+        async with pool.acquire() as conn:
+            new_unk = await conn.fetchrow(
+                "SELECT funding_interval_hours, funding_cap, funding_floor "
+                "FROM bn_symbols WHERE symbol='NEWUNK-USDT-SWAP'"
+            )
+            btc_kept = await conn.fetchrow(
+                "SELECT funding_interval_hours, funding_cap "
+                "FROM bn_symbols WHERE symbol='BTC-USDT-SWAP'"
+            )
+        assert new_unk["funding_interval_hours"] is None
+        assert new_unk["funding_cap"] is None
+        assert new_unk["funding_floor"] is None
+        assert btc_kept["funding_interval_hours"] == 4
+        assert btc_kept["funding_cap"] == Decimal("0.02")
+
+        # Later run fills NEWUNKUSDT funding when present in fundingInfo
+        t1e = t1d + timedelta(minutes=1)
+        filled_f = [
+            *funding,
+            {
+                "symbol": "NEWUNKUSDT",
+                "fundingIntervalHours": 4,
+                "adjustedFundingRateCap": "0.01",
+                "adjustedFundingRateFloor": "-0.01",
+            },
+        ]
+        await refresh(
+            pool,
+            _mock_client(with_new_coin, filled_f, with_new_tickers, with_new_marks),
+            okx_ok,
+            now=t1e,
+            fast_limit=10,
+            hard_cap=12,
+        )
+        async with pool.acquire() as conn:
+            new_filled = await conn.fetchrow(
+                "SELECT funding_interval_hours, funding_cap "
+                "FROM bn_symbols WHERE symbol='NEWUNK-USDT-SWAP'"
+            )
+        assert new_filled["funding_interval_hours"] == 4
+        assert new_filled["funding_cap"] == Decimal("0.01")
+        # Remove NEWUNKUSDT from subsequent steps' baseline
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM bn_symbol_tier_changes WHERE symbol='NEWUNK-USDT-SWAP'"
+            )
+            await conn.execute("DELETE FROM bn_symbols WHERE symbol='NEWUNK-USDT-SWAP'")
+
+        # Short ticker/24hr aborts without modifying stored rows
+        short_t = tickers[:10]
         with pytest.raises(PartialCatalogError):
             await refresh(
                 pool,
-                _mock_client(symbols, short_f, tickers, moved_marks),
+                _mock_client(symbols, funding, short_t, moved_marks),
                 okx_ok,
-                now=t1c + timedelta(minutes=1),
+                now=t1e + timedelta(minutes=1),
                 fast_limit=10,
                 hard_cap=12,
             )
@@ -396,7 +481,7 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
             btc_after_abort = await conn.fetchrow(
                 "SELECT last_seen_at FROM bn_symbols WHERE symbol='BTC-USDT-SWAP'"
             )
-        assert btc_after_abort["last_seen_at"] == t1c
+        assert btc_after_abort["last_seen_at"] == t1e
 
         # 4) Intraday promotion + daily demotion recorded in bn_symbol_tier_changes
         t2 = T0 + timedelta(minutes=15)
@@ -614,7 +699,7 @@ async def test_cli_dry_run_writes_nothing_and_apply_writes():
         assert "DRY RUN (no writes)" in output
         assert "Active: 305 | Excluded: 1" in output
         assert "BIANRENSHENG-USDT-SWAP" in output
-        assert "OKX matched: 3" in output
+        assert "OKX matched: 104" in output
         assert "OKB-USDT-SWAP" in output
 
         async with pool.acquire() as conn:
@@ -644,3 +729,38 @@ async def test_cli_dry_run_writes_nothing_and_apply_writes():
             )
             assert sym_cnt == 305
             assert tier_cnt == 305
+
+    # CLI dry run against an empty schema without bn_symbols prints notice & succeeds
+    dsn = os.environ["TEST_DATABASE_URL"]
+    admin = await asyncpg.connect(dsn)
+    empty_schema = "bn_empty_" + uuid4().hex
+    empty_pool = None
+    public_before = await _public_bn_symbols_snapshot(admin)
+    try:
+        await admin.execute(f"CREATE SCHEMA {empty_schema}")
+        empty_pool = await asyncpg.create_pool(
+            dsn,
+            min_size=1,
+            max_size=2,
+            server_settings={
+                "search_path": empty_schema,
+                "default_transaction_read_only": "on",
+            },
+        )
+        buf_missing = io.StringIO()
+        rep_missing = await run_cli(
+            [],
+            pool=empty_pool,
+            client=_mock_client(symbols, funding, tickers, marks),
+            okx_source=okx_ok,
+            now=T0,
+            stdout=buf_missing,
+        )
+        assert rep_missing.active_count == 305
+        assert "table bn_symbols does not exist" in buf_missing.getvalue()
+        assert await _public_bn_symbols_snapshot(admin) == public_before
+    finally:
+        if empty_pool is not None:
+            await empty_pool.close()
+        await admin.execute(f"DROP SCHEMA IF EXISTS {empty_schema} CASCADE")
+        await admin.close()

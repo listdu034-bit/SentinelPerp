@@ -33,8 +33,14 @@ log = structlog.get_logger(__name__)
 MIN_ACTIVE_SYMBOLS = 300
 MAX_ACTIVE_DROP_RATIO = Decimal("0.20")
 MIN_SIDE_COVERAGE_RATIO = Decimal("0.90")
+MIN_OKX_ELIGIBLE_INSTRUMENTS = 100
+MAX_OKX_DROP_RATIO = Decimal("0.20")
+MIN_OKX_TICKER_COVERAGE_RATIO = Decimal("0.90")
 DEFAULT_FUNDING_INTERVAL_HOURS = 8
 DEFAULT_OKX_TIMEOUT_SECONDS = 15.0
+# Transaction advisory lock serializing non-dry bn_symbols refreshes.
+# Reserved in the 4202xx namespace (next unused after trading LIVE_LOCK=420229).
+BN_SYMBOLS_LOCK = 420230
 
 
 class PartialCatalogError(RuntimeError):
@@ -329,6 +335,20 @@ ON CONFLICT (symbol, changed_at) DO UPDATE SET
 """
 
 
+def _parse_okx_positive_tickers(rows: Any) -> dict[str, Decimal]:
+    result: dict[str, Decimal] = {}
+    if not isinstance(rows, list):
+        return result
+    for item in rows:
+        if not isinstance(item, Mapping):
+            continue
+        inst_id = item.get("instId")
+        last = parse_decimal(item.get("last"))
+        if isinstance(inst_id, str) and last is not None and last > 0:
+            result[inst_id] = last
+    return result
+
+
 async def refresh(
     db_pool: Any,
     client: BinanceHttpClient,
@@ -341,6 +361,7 @@ async def refresh(
     hard_cap: int = 400,
     min_active: int = MIN_ACTIVE_SYMBOLS,
     max_drop_ratio: Decimal = MAX_ACTIVE_DROP_RATIO,
+    min_okx_instruments: int = MIN_OKX_ELIGIBLE_INSTRUMENTS,
 ) -> RefreshReport:
     """Fetch Binance/OKX public data, validate, and upsert bn_symbols atomically."""
     if now is None:
@@ -370,12 +391,14 @@ async def refresh(
     )
     if not isinstance(raw_symbols, list):
         raise PartialCatalogError("exchangeInfo missing symbols list")
-    if not isinstance(funding_info_raw, list):
-        raise PartialCatalogError("fundingInfo payload is not a list")
+    if not isinstance(funding_info_raw, list) or not funding_info_raw:
+        raise PartialCatalogError("fundingInfo payload is empty or not a list")
     if not isinstance(ticker_24h_raw, list):
         raise PartialCatalogError("ticker/24hr payload is not a list")
 
     funding_map = _parse_funding_info(funding_info_raw)
+    if not funding_map:
+        raise PartialCatalogError("fundingInfo payload contained no valid rows")
     volume_map = _parse_volumes(ticker_24h_raw)
     mark_map = _parse_marks(premium_index_raw)
     if not mark_map:
@@ -385,11 +408,20 @@ async def refresh(
 
     raw_status_by_bn: dict[str, str] = {}
     eligible_infos: list[Mapping[str, Any]] = []
+    seen_bn_symbols: set[str] = set()
     excluded_count = 0
     for item in raw_symbols:
         if not isinstance(item, Mapping) or not isinstance(item.get("symbol"), str):
             continue
-        raw_status_by_bn[item["symbol"]] = str(item.get("status") or "UNKNOWN")
+        bn_sym = item["symbol"]
+        if bn_sym in seen_bn_symbols:
+            log.warning(
+                "binance_discovery_duplicate_exchange_symbol",
+                binance_symbol=bn_sym,
+            )
+            continue
+        seen_bn_symbols.add(bn_sym)
+        raw_status_by_bn[bn_sym] = str(item.get("status") or "UNKNOWN")
         if is_excluded(item):
             excluded_count += 1
         elif eligible(item):
@@ -398,6 +430,8 @@ async def refresh(
     async def _execute_with_conn(conn: Any | None) -> RefreshReport:
         existing_rows: list[Mapping[str, Any]] = []
         if conn is not None:
+            if not dry_run:
+                await conn.execute("SELECT pg_advisory_xact_lock($1)", BN_SYMBOLS_LOCK)
             sql = "SELECT * FROM bn_symbols"
             if not dry_run:
                 sql += " FOR UPDATE"
@@ -444,16 +478,9 @@ async def refresh(
         funding_covered = sum(
             1 for info in active_infos if str(info["symbol"]) in funding_map
         )
-        if Decimal(funding_covered) < Decimal(active_count) * MIN_SIDE_COVERAGE_RATIO:
-            log.error(
-                "binance_discovery_aborted_short_funding_info",
-                covered=funding_covered,
-                active_count=active_count,
-            )
-            raise PartialCatalogError(
-                f"fundingInfo covered {funding_covered}/{active_count} active "
-                "symbols (minimum 90%)"
-            )
+        funding_high_coverage = (
+            Decimal(funding_covered) >= Decimal(active_count) * MIN_SIDE_COVERAGE_RATIO
+        )
 
         volume_covered = sum(
             1 for info in active_infos if str(info["symbol"]) in volume_map
@@ -479,11 +506,56 @@ async def refresh(
             for bn, r in existing_by_bn.items()
             if r["okx_symbol"] is not None
         }
+        stored_active_okx_count = sum(
+            1
+            for r in existing_rows
+            if r["status"] == "active" and r["okx_symbol"] is not None
+        )
+
+        okx_usable = okx_available
+        eligible_okx: dict[str, Mapping[str, Any]] = {}
+        if okx_usable:
+            eligible_okx = eligible_okx_instruments(okx_instruments)
+            okx_count = len(eligible_okx)
+            okx_ticker_prices = _parse_okx_positive_tickers(okx_tickers)
+            okx_ticker_covered = sum(
+                1
+                for inst in eligible_okx.values()
+                if str(inst["instId"]) in okx_ticker_prices
+            )
+            if okx_count < min_okx_instruments:
+                log.warning(
+                    "binance_discovery_okx_too_few",
+                    eligible_okx=okx_count,
+                    min_okx=min_okx_instruments,
+                )
+                okx_usable = False
+            elif (
+                stored_active_okx_count > 0
+                and Decimal(stored_active_okx_count - okx_count)
+                > Decimal(stored_active_okx_count) * MAX_OKX_DROP_RATIO
+            ):
+                log.warning(
+                    "binance_discovery_okx_dropped",
+                    eligible_okx=okx_count,
+                    stored_active_okx=stored_active_okx_count,
+                )
+                okx_usable = False
+            elif (
+                Decimal(okx_ticker_covered)
+                < Decimal(okx_count) * MIN_OKX_TICKER_COVERAGE_RATIO
+            ):
+                log.warning(
+                    "binance_discovery_okx_short_tickers",
+                    covered=okx_ticker_covered,
+                    eligible_okx=okx_count,
+                )
+                okx_usable = False
 
         okx_matches: dict[str, OkxMatch] = {}
         okx_price_failures: list[OkxPriceFailure] = []
         okx_unmatched: list[str] = []
-        if okx_available and mark_map:
+        if okx_usable and mark_map:
             okx_matches, okx_price_failures = okx_match(
                 active_infos,
                 okx_instruments,
@@ -491,7 +563,6 @@ async def refresh(
                 mark_map,
                 stored_mappings=stored_okx,
             )
-            eligible_okx = eligible_okx_instruments(okx_instruments)
             matched_okx_ids = {
                 m.okx_symbol for m in okx_matches.values() if m.okx_symbol is not None
             }
@@ -540,12 +611,13 @@ async def refresh(
             excluded_count=excluded_count,
             fast_count=sum(1 for t in tiers.values() if t == "fast"),
             slow_count=sum(1 for t in tiers.values() if t == "slow"),
-            okx_available=okx_available,
+            okx_available=okx_usable,
             okx_unmatched=okx_unmatched,
             okx_price_failures=okx_price_failures,
             collisions=collisions,
         )
 
+        new_unknown_funding = 0
         active_bn_set = set(resolved_ids)
         for info in sorted(active_infos, key=lambda x: resolved_ids[str(x["symbol"])]):
             bn_symbol = str(info["symbol"])
@@ -562,17 +634,20 @@ async def refresh(
                 f_interval = prev["funding_interval_hours"]
                 f_cap = prev["funding_cap"]
                 f_floor = prev["funding_floor"]
-            else:
+            elif funding_high_coverage:
                 f_interval, f_cap, f_floor = (
                     DEFAULT_FUNDING_INTERVAL_HOURS,
                     None,
                     None,
                 )
+            else:
+                f_interval, f_cap, f_floor = None, None, None
+                new_unknown_funding += 1
             vol = effective_volumes[bn_symbol]
             tier = tiers[symbol]
             rank = ranks[symbol]
 
-            if okx_available and mark_map:
+            if okx_usable and mark_map:
                 match = okx_matches.get(bn_symbol, OkxMatch())
                 okx_sym = match.okx_symbol
                 okx_mult = match.okx_price_mult
@@ -740,6 +815,14 @@ async def refresh(
                         raw_status,
                         now,
                     )
+
+        if not funding_high_coverage:
+            log.warning(
+                "binance_discovery_low_funding_info_coverage",
+                covered=funding_covered,
+                active_count=active_count,
+                new_unknown_funding=new_unknown_funding,
+            )
 
         return report
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 from datetime import datetime
 from typing import Any, TextIO
@@ -92,11 +93,28 @@ async def run_cli(
 
     owns_pool = False
     db_pool = pool
+    db_note: str | None = None
     if db_pool is None:
-        dsn = args.database_url or settings.database_url.get_secret_value()
-        if args.apply or args.database_url:
-            db_pool = await asyncpg.create_pool(dsn, min_size=1, max_size=2)
+        dsn = args.database_url or os.environ.get("DATABASE_URL")
+        if args.apply:
+            target_dsn = dsn or settings.database_url.get_secret_value()
+            db_pool = await asyncpg.create_pool(target_dsn, min_size=1, max_size=2)
             owns_pool = True
+        elif dsn:
+            try:
+                db_pool = await asyncpg.create_pool(
+                    dsn,
+                    min_size=1,
+                    max_size=2,
+                    server_settings={"default_transaction_read_only": "on"},
+                )
+                owns_pool = True
+            except (OSError, TimeoutError, asyncpg.PostgresError) as exc:
+                db_note = (
+                    f"Note: database unreachable ({type(exc).__name__}); "
+                    "continuing dry run without stored bn_symbols."
+                )
+                db_pool = None
 
     owns_client = client is None
     bn_client = client or BinanceHttpClient(settings.binance_rest_url)
@@ -107,6 +125,31 @@ async def run_cli(
         okx = OkxPublicSource(settings.okx_rest_url)
 
     try:
+        if db_pool is not None and not args.apply:
+            try:
+                async with db_pool.acquire() as conn:
+                    await conn.execute("SELECT 1 FROM bn_symbols LIMIT 0")
+            except asyncpg.UndefinedTableError:
+                db_note = (
+                    "Note: table bn_symbols does not exist; "
+                    "continuing dry run without stored bn_symbols."
+                )
+                if owns_pool:
+                    await db_pool.close()
+                    owns_pool = False
+                db_pool = None
+            except (OSError, TimeoutError, asyncpg.PostgresError) as exc:
+                db_note = (
+                    f"Note: database unreadable ({type(exc).__name__}); "
+                    "continuing dry run without stored bn_symbols."
+                )
+                if owns_pool:
+                    await db_pool.close()
+                    owns_pool = False
+                db_pool = None
+
+        if db_note:
+            out.write(db_note + "\n")
         report = await refresh(
             db_pool,
             bn_client,
