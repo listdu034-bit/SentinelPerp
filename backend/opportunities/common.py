@@ -38,6 +38,7 @@ SELECT symbol, time, price_close
 FROM market_features_1m
 WHERE symbol = ANY($1::text[])
   AND time = ANY($2::timestamptz[])
+  AND time >= $3 AND time <= $4
   AND is_final
   AND price_close > 0 AND price_close < 'Infinity'
 """

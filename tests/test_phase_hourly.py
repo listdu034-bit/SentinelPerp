@@ -53,7 +53,9 @@ async def db():
             "(time timestamptz, symbol text, price_close double precision, "
             "is_final bool)"
         )
-        await db.execute("CREATE TABLE candles (symbol text, exchange text)")
+        await db.execute(
+            "CREATE TABLE candles (time timestamptz, symbol text, exchange text)"
+        )
         yield db
     finally:
         await db.execute(f'DROP SCHEMA "{schema}" CASCADE')
@@ -217,6 +219,10 @@ def test_funding_uses_hourly_rate_and_time_bounded_mean():
     assert rows[336].fund_14d is None
 
 
+def test_prune_deleted_hours_sql_bounds_feature_hourly():
+    assert "AND f.hour >= $1 AND f.hour < $2" in job.PRUNE_DELETED_HOURS_SQL
+
+
 async def fill(db, symbols, *, start=START, hours=1440, outage=(0, 0), scattered=False):
     await db.execute(
         """
@@ -281,7 +287,7 @@ async def test_hourly_writer_live_history_and_cycles_http(db, monkeypatch):
         NOW.replace(second=0) - timedelta(minutes=1),
         SYMBOL,
     )
-    await db.execute("INSERT INTO candles VALUES ('YOUNG-USDT-SWAP', 'OKX')")
+    await db.execute("INSERT INTO candles VALUES (now(), 'YOUNG-USDT-SWAP', 'OKX')")
     app = FastAPI()
     app.include_router(
         opportunity_model.router,

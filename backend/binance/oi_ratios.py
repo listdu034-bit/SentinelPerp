@@ -48,7 +48,7 @@ _RATIO_LATEST_SQL = (
     "CROSS JOIN unnest($2::text[]) m(metric) "
     "LEFT JOIN LATERAL ("
     "SELECT time FROM bn_ratios_5m "
-    "WHERE symbol = s.symbol AND metric = m.metric "
+    "WHERE symbol = s.symbol AND metric = m.metric AND time >= $3 "
     "ORDER BY time DESC LIMIT 1"
     ") r ON true"
 )
@@ -241,13 +241,21 @@ class Ratio5mCollector:
         self.left_out_last_round = left_out
         self.missing_current_mark_last_round = missing_mark
 
-    async def _load_latest(self, symbols: Sequence[str]) -> None:
+    async def _load_latest(
+        self, symbols: Sequence[str], *, since: datetime | None = None
+    ) -> None:
         new = sorted(set(symbols) - self._latest_loaded)
         if not new:
             return
+        cutoff = (
+            since.astimezone(timezone.utc)
+            if since is not None
+            else self._wall_clock().astimezone(timezone.utc)
+            - timedelta(minutes=5 * RATIO_MAX_LIMIT)
+        )
         rows = await _with_conn(
             self.pool,
-            lambda c: c.fetch(_RATIO_LATEST_SQL, new, list(RATIO_METRICS)),
+            lambda c: c.fetch(_RATIO_LATEST_SQL, new, list(RATIO_METRICS), cutoff),
             sleep=self._sleep,
         )
         for row in rows:
@@ -318,7 +326,10 @@ class Ratio5mCollector:
             return 0
 
         try:
-            await self._load_latest([w.symbol for w in selected])
+            await self._load_latest(
+                [w.symbol for w in selected],
+                since=mark - timedelta(minutes=5 * RATIO_MAX_LIMIT),
+            )
         except Exception:
             self._set_round_result(
                 requests=0, failed=0, left_out=eligible_count, missing_mark=0

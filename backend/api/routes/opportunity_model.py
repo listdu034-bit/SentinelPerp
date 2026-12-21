@@ -1,6 +1,7 @@
 """Per-symbol phase history endpoint."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -12,6 +13,13 @@ from backend.opportunities.phase_read import PhaseHistory, read_history
 
 router = APIRouter(prefix="/opportunity-model")
 DB = Annotated[object, Depends(get_db)]
+KNOWN_PHASE_SYMBOL_SQL = """
+SELECT EXISTS (
+    SELECT 1 FROM candles WHERE symbol=$1 AND exchange=$2 AND time >= $3
+) OR EXISTS (
+    SELECT 1 FROM feature_hourly WHERE symbol = $1
+)
+"""
 
 
 def _request_venue(request: Request) -> str:
@@ -53,9 +61,10 @@ async def _known_phase_symbol(request, db, redis, symbol):
     except (RedisError, TimeoutError, AttributeError, ValueError, KeyError, TypeError):
         pass
     return await db.fetchval(
-        "SELECT EXISTS (SELECT 1 FROM candles WHERE symbol=$1 AND exchange=$2)",
+        KNOWN_PHASE_SYMBOL_SQL,
         symbol,
         venue_exchange(venue),
+        datetime.now(timezone.utc) - timedelta(days=7),
         timeout=4,
     )
 

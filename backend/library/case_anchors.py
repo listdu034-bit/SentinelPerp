@@ -798,7 +798,9 @@ async def _label_anchor_1m_live(
     side: AnchorSide = anchor["side"]
     excluded = list(EXCLUDED_SYMBOLS)
 
-    entry_rows = await db.fetch(ENTRY_PRICES_SQL, [symbol], [entry_bar])
+    entry_rows = await db.fetch(
+        ENTRY_PRICES_SQL, [symbol], [entry_bar], entry_bar, entry_bar
+    )
     entry_price = (
         float(entry_rows[0]["price_close"])
         if entry_rows and positive(entry_rows[0]["price_close"])

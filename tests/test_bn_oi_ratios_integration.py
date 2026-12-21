@@ -197,7 +197,9 @@ async def test_bn_oi_ratios_writers_conflicts_and_lateral_probe():
         )
         try:
             rc = Ratio5mCollector(pool, client, r_w, lambda: [])
-            await rc._load_latest(["BTC-USDT-SWAP", "ETH-USDT-SWAP"])
+            await rc._load_latest(
+                ["BTC-USDT-SWAP", "ETH-USDT-SWAP"], since=T0 - timedelta(hours=1)
+            )
             assert rc._db_latest == {("BTC-USDT-SWAP", "global_account"): T0}
         finally:
             await client.close()

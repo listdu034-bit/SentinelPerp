@@ -87,6 +87,14 @@ INSERT INTO phase_hour_run (hour, started_at, finished_at) VALUES ($1,$2,$3)
 ON CONFLICT (singleton) DO UPDATE SET hour=EXCLUDED.hour,
     started_at=EXCLUDED.started_at, finished_at=EXCLUDED.finished_at
 """
+PRUNE_DELETED_HOURS_SQL = """
+DELETE FROM phase_hours p WHERE p.hour >= $1 AND p.hour < $2
+AND NOT EXISTS (
+    SELECT 1 FROM feature_hourly f
+    WHERE f.hour=p.hour AND f.symbol=p.symbol
+      AND f.hour >= $1 AND f.hour < $2
+)
+"""
 
 
 def evaluate(
@@ -307,13 +315,7 @@ async def run(db, now, *, full=False):
         cycles_written += len(cycles)
 
     # Remove retained rows for deleted features only in the rewritten span.
-    await db.execute(
-        """DELETE FROM phase_hours p WHERE p.hour >= $1 AND p.hour < $2
-           AND NOT EXISTS (SELECT 1 FROM feature_hourly f
-                           WHERE f.hour=p.hour AND f.symbol=p.symbol)""",
-        write_from,
-        end,
-    )
+    await db.execute(PRUNE_DELETED_HOURS_SQL, write_from, end)
     await db.execute("DELETE FROM phase_hours WHERE hour < $1", start)
     await db.execute(RUN_SQL, end - HOUR, now, datetime.now(timezone.utc))
     return {

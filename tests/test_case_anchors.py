@@ -1324,3 +1324,38 @@ async def test_backfill_apply_parses_json_string_features_from_asyncpg():
     assert summary["signals_scored"]["short"] == 1
     assert summary["signals_fired"]["short"] == 1
     assert len(db.inserted_signals) == 1
+
+
+async def test_label_anchor_1m_live_passes_entry_price_time_bounds():
+    from backend.opportunities.common import ENTRY_PRICES_SQL
+
+    assert "AND time >= $3 AND time <= $4" in ENTRY_PRICES_SQL
+    entry_calls: list[tuple] = []
+
+    class FakeDB:
+        async def fetch(self, sql, *args):
+            if sql == ENTRY_PRICES_SQL:
+                entry_calls.append(args)
+            return []
+
+        async def execute(self, sql, *args):
+            return None
+
+    anchor = {
+        "id": 77,
+        "symbol": "TEST-USDT-SWAP",
+        "side": "long",
+        "anchor_hour": T0,
+    }
+    labeled = await ca._label_anchor_1m_live(
+        FakeDB(),
+        anchor,
+        hourly_cache={},
+        long_alt_cache={},
+        short_alt_cache={},
+    )
+    assert labeled is False
+    expected_entry = T0 + HOUR
+    assert entry_calls == [
+        (["TEST-USDT-SWAP"], [expected_entry], expected_entry, expected_entry)
+    ]

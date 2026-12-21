@@ -286,7 +286,9 @@ SELECT EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM trades WHERE symbol = $1 AND time >= $3
 ) OR EXISTS (
-    SELECT 1 FROM candles WHERE symbol = $1 AND exchange = $4
+    SELECT 1 FROM candles WHERE symbol = $1 AND exchange = $4 AND time >= $2
+) OR EXISTS (
+    SELECT 1 FROM feature_hourly WHERE symbol = $1
 )
 """
 

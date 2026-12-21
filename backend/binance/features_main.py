@@ -294,10 +294,15 @@ class BinanceFeaturesRunner:
                     fresh_rows.append((key[0], key[1]))
             plan = late_kline_recompute_plan(fresh_rows, max_minute=max_minute)
             if plan:
+                plan_times = [m for m, _ in plan]
                 final_rows = await conn.fetch(
                     "SELECT DISTINCT time FROM bn.market_features_1m "
-                    "WHERE time = ANY($1::timestamptz[]) AND is_final IS TRUE",
-                    [m for m, _ in plan],
+                    "WHERE time = ANY($1::timestamptz[]) "
+                    "AND time >= $2 AND time <= $3 "
+                    "AND is_final IS TRUE",
+                    plan_times,
+                    min(plan_times),
+                    max(plan_times),
                 )
                 final_times = {floor_minute(r["time"]) for r in final_rows}
                 plan = [(m, syms) for m, syms in plan if m in final_times]

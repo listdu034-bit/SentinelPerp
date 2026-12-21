@@ -57,6 +57,11 @@ INSERT INTO top_watch_signals (
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 ON CONFLICT (symbol, signal_at) DO NOTHING
 """
+SCORE_BOUNDS_SQL = """
+SELECT min(signal_at) AS min_sig, max(signal_at) AS max_sig
+FROM top_watch_signals
+WHERE resolved_at IS NULL AND signal_at <= $1::timestamptz - interval '24 hours'
+"""
 SCORE_SQL = """
 WITH outcomes AS (
     SELECT s.id, finish.price_close / s.price - 1 AS ret,
@@ -70,6 +75,8 @@ WITH outcomes AS (
         SELECT price_close
         FROM market_features_1m
         WHERE symbol = s.symbol
+            AND time >= $2::timestamptz + interval '23 hours 55 minutes'
+            AND time <= $3::timestamptz + interval '24 hours'
             AND time BETWEEN s.signal_at + interval '23 hours 55 minutes'
                          AND s.signal_at + interval '24 hours'
             AND price_close > 0 AND price_close < 'Infinity'
@@ -87,7 +94,10 @@ WITH outcomes AS (
                 CASE WHEN price_low > 0 AND price_low < 'Infinity'
                      THEN price_low END AS low
             FROM market_features_1m
-            WHERE symbol = s.symbol AND time > s.signal_at
+            WHERE symbol = s.symbol
+                AND time > $2::timestamptz
+                AND time <= $3::timestamptz + interval '24 hours'
+                AND time > s.signal_at
                 AND time <= s.signal_at + interval '24 hours'
         ) minutes
         HAVING count(*) >= 1380 AND count(high) > 0 AND count(low) > 0
@@ -220,6 +230,7 @@ def evaluate(rows, history, episode, last_signal):
 async def run(db, now):
     """Run inside the scheduler's advisory-locked transaction."""
     await db.execute("SET LOCAL statement_timeout = '8s'")
+    await db.execute("SET LOCAL plan_cache_mode = force_custom_plan")
     minute_args, hourly_args = query_bounds(now)
     rows_by_symbol = defaultdict(list)
     for row in await db.fetch(MINUTES_SQL, *minute_args):
@@ -261,4 +272,6 @@ async def run(db, now):
     if signals:
         await db.executemany(SIGNAL_SQL, signals)
     await db.execute("DELETE FROM top_watch_state WHERE climax_at <= $1", now - DAY)
-    await db.execute(SCORE_SQL, now)
+    bounds = await db.fetchrow(SCORE_BOUNDS_SQL, now)
+    if bounds is not None and bounds["min_sig"] is not None:
+        await db.execute(SCORE_SQL, now, bounds["min_sig"], bounds["max_sig"])

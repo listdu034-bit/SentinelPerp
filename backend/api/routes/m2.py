@@ -78,17 +78,23 @@ async def features(
     only_final: bool = False,
 ):
     """Latest minute features; inclusive start / exclusive end, UTC aware."""
+    clauses = ["symbol=$1"]
+    params: list[object] = [symbol]
+    if bounds.start is not None:
+        params.append(bounds.start)
+        clauses.append(f"time >= ${len(params)}")
+    if bounds.end is not None:
+        params.append(bounds.end)
+        clauses.append(f"time < ${len(params)}")
+    params.append(min_quality)
+    clauses.append(f"quality >= ${len(params)}")
+    if only_final:
+        clauses.append("is_final")
+    params.append(limit)
     rows = await db.fetch(
-        "SELECT * FROM market_features_1m WHERE symbol=$1 "
-        "AND ($2::timestamptz IS NULL OR time >= $2) "
-        "AND ($3::timestamptz IS NULL OR time < $3) AND quality >= $4 "
-        "AND (NOT $5::boolean OR is_final) ORDER BY time DESC LIMIT $6",
-        symbol,
-        bounds.start,
-        bounds.end,
-        min_quality,
-        only_final,
-        limit,
+        f"SELECT * FROM market_features_1m WHERE {' AND '.join(clauses)} "
+        f"ORDER BY time DESC LIMIT ${len(params)}",
+        *params,
     )
     return [
         {k: v for k, v in dict(row).items() if k in MarketFeature1Min.model_fields}

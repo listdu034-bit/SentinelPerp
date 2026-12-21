@@ -76,12 +76,17 @@ class _RatioPool:
         class _Conn:
             async def fetch(self, sql: str, *args: Any):
                 pool.queries.append((sql, args))
-                symbols, metrics = args[0], args[1]
+                symbols, metrics, since = args
                 return [
                     {
                         "symbol": sym,
                         "metric": metric,
-                        "time": pool.latest.get((sym, metric)),
+                        "time": (
+                            ts
+                            if (ts := pool.latest.get((sym, metric))) is not None
+                            and ts >= since
+                            else None
+                        ),
                     }
                     for sym in symbols
                     for metric in metrics
@@ -963,3 +968,67 @@ async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblin
         await backfill.close()
         await data.close()
         await book.close()
+
+
+async def test_ratio_load_latest_bounds_lateral_query_and_preserves_limit():
+    mark0 = T0
+    expected_since = mark0 - timedelta(minutes=5 * RATIO_MAX_LIMIT)
+    pool = _RatioPool(
+        latest={
+            ("RECENT-USDT-SWAP", "global_account"): mark0 - timedelta(minutes=20),
+            # Strictly older than mark - 5m * 500 -> excluded by time >= $3,
+            # which produces the exact same RATIO_MAX_LIMIT (500) cap as NULL.
+            ("STALE-USDT-SWAP", "global_account"): expected_since
+            - timedelta(minutes=5),
+        }
+    )
+    wins = [
+        _win("RECENT-USDT-SWAP", tier="fast"),
+        _win("STALE-USDT-SWAP", tier="fast"),
+    ]
+    seen_limits: dict[tuple[str, str], int] = {}
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        metric = (
+            "global_account" if "globalLongShortAccountRatio" in url else "top_position"
+        )
+        seen_limits[(qs["symbol"], metric)] = int(qs["limit"])
+        return json_response(200, [])
+
+    ratio_now = mark0 + timedelta(seconds=185)
+    data = BinanceRestClient(
+        "https://fapi.binance.com",
+        rate_limit_ms=100,
+        max_retries_on_failure=0,
+        session=FakeHttpSession(handler),
+    )
+    data.exchange.enableRateLimit = False
+    rc = Ratio5mCollector(
+        pool,
+        data,
+        _MemWriter(),
+        lambda: wins,
+        wall_clock=lambda: ratio_now,
+        concurrency=1,
+    )
+    try:
+        await rc.poll_round(now=ratio_now)
+        assert len(pool.queries) == 1
+        sql, args = pool.queries[0]
+        assert "AND time >= $3" in sql
+        assert args[0] == ["RECENT-USDT-SWAP", "STALE-USDT-SWAP"]
+        assert args[2] == expected_since
+        assert seen_limits[("RECENTUSDT", "global_account")] == 6
+        assert seen_limits[("STALEUSDT", "global_account")] == RATIO_MAX_LIMIT
+        assert seen_limits[("STALEUSDT", "top_position")] == RATIO_MAX_LIMIT
+
+        # Direct _load_latest caller without `since` still passes a bounded cutoff
+        await rc._load_latest(["EXTRA-USDT-SWAP"])
+        assert len(pool.queries) == 2
+        direct_sql, direct_args = pool.queries[1]
+        assert "AND time >= $3" in direct_sql
+        assert direct_args[0] == ["EXTRA-USDT-SWAP"]
+        assert direct_args[2] == ratio_now - timedelta(minutes=5 * RATIO_MAX_LIMIT)
+    finally:
+        await data.close()

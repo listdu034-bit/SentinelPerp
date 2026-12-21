@@ -177,6 +177,8 @@ SELECT t.cycle_id,
 FROM targets t
 LEFT JOIN feature_hourly f
   ON f.symbol = t.symbol
+ AND f.hour >= $4
+ AND f.hour < $5
  AND f.hour >= t.start_at - interval '7 days'
  AND f.hour < t.start_at
 GROUP BY t.cycle_id
@@ -202,6 +204,8 @@ SELECT t.cycle_id,
 FROM targets t
 LEFT JOIN feature_hourly f
   ON f.symbol = t.symbol
+ AND f.hour >= $4
+ AND f.hour < $5
  AND f.hour >= t.start_at - interval '7 days'
  AND f.hour < t.start_at
 GROUP BY t.cycle_id
@@ -337,6 +341,7 @@ SELECT symbol, time, price_close
 FROM market_features_1m
 WHERE symbol = ANY($1::text[])
   AND time = ANY($2::timestamptz[])
+  AND time >= $3 AND time <= $4
   AND is_final
   AND price_close > 0 AND price_close < 'Infinity'
 """
@@ -1671,11 +1676,14 @@ async def _load_vol_p0(db, open_cycles, state=None, *, venue: str = "okx"):
     ]
     if missing:
         sql = VOL_P0_BINANCE_BATCH_SQL if venue == "binance" else VOL_P0_BATCH_SQL
+        starts = [row["start_at"] for row in missing]
         rows = await db.fetch(
             sql,
             [row["id"] for row in missing],
             [row["symbol"] for row in missing],
-            [row["start_at"] for row in missing],
+            starts,
+            min(starts) - TOP_VOL_P0_LOOKBACK,
+            max(starts),
         )
         fetched = {row["cycle_id"]: row["vol_p0"] for row in rows}
         for row in missing:
@@ -1995,6 +2003,7 @@ async def _score_matured(db, now):
 
 async def _fill_cycle_type_outcomes(db, now):
     """Fill causal final-minute outcomes for cycle_type_events (LIMIT 5 / tick)."""
+    await db.execute(FORCE_CUSTOM_PLAN_SQL)
     pending = await db.fetch(UNFILLED_TYPE_EVENTS_SQL, now, TYPE_OUTCOME_MAX_PER_TICK)
     if not pending:
         return
@@ -2002,10 +2011,13 @@ async def _fill_cycle_type_outcomes(db, now):
     need_entry = [row for row in pending if row["entry_price"] is None]
     entry_map: dict[tuple[str, datetime], float] = {}
     if need_entry:
+        entry_times = sorted({row["entry_bar_time"] for row in need_entry})
         entry_rows = await db.fetch(
             TYPE_EVENT_ENTRY_SQL,
             sorted({row["symbol"] for row in need_entry}),
-            sorted({row["entry_bar_time"] for row in need_entry}),
+            entry_times,
+            entry_times[0],
+            entry_times[-1],
         )
         for item in entry_rows:
             entry_map[(item["symbol"], item["time"])] = float(item["price_close"])
@@ -2103,10 +2115,13 @@ async def _fill_paper_short_outcomes(db, now):
     need_entry = [row for row in pending if not positive(row["entry_price"])]
     entry_map: dict[tuple[str, datetime], float] = {}
     if need_entry:
+        entry_times = sorted({row["entry_bar_time"] for row in need_entry})
         entry_rows = await db.fetch(
             TYPE_EVENT_ENTRY_SQL,
             sorted({row["symbol"] for row in need_entry}),
-            sorted({row["entry_bar_time"] for row in need_entry}),
+            entry_times,
+            entry_times[0],
+            entry_times[-1],
         )
         for item in entry_rows:
             entry_map[(item["symbol"], item["time"])] = float(item["price_close"])
