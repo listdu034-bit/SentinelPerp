@@ -1,0 +1,682 @@
+"""Binance archive history backfill runner, hourly rollup, and CLI (Step S6)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import shutil
+import sys
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import structlog
+
+from backend.binance import history_proof as proof
+from backend.binance import history_sources as src
+from backend.binance.features import (
+    ALL_COLUMNS,
+    BN_HOURLY_LOCK,
+    LIVE_HOURLY_START,
+    LIVE_MINUTE_START,
+    VALUE_COLUMNS,
+    verify_bn_schema,
+)
+from backend.binance.features_main import STATUS_KEY as FEATURES_STATUS_KEY
+from backend.binance.features_main import _make_pool
+from backend.config.settings import get_settings
+from backend.features import hourly as hourly_mod
+from backend.features.hourly import (
+    AGGREGATE_SQL,
+    LOCK_TIMEOUT_SQL,
+    STATEMENT_TIMEOUT_SQL,
+    _is_pool,
+    _session,
+)
+from backend.storage.redis_client import RedisClient
+from backend.utils.logger import configure_logging
+
+log = structlog.get_logger(__name__)
+
+HOURLY_VALUE_COLUMNS = hourly_mod.VALUE_COLUMNS
+DEFAULT_WORK_DIR = Path("/var/lib/sentinel/bn-history")
+DEFAULT_WORKERS = 3
+MIN_FREE_DISK_BYTES = 60 * 1024**3
+MAX_FEATURE_TICK_SECONDS = 30.0
+MAX_SLOW_STREAK = 2
+_MONTHLY_CUTOFF = date(2026, 12, 1)
+_KLINE_DS = ("klines", "markPriceKlines", "indexPriceKlines", "premiumIndexKlines")
+
+_CREATE_STAGE_SQL = (
+    "CREATE TEMP TABLE IF NOT EXISTS _bn_hist_stage "
+    "(LIKE bn.market_features_1m) ON COMMIT DROP"
+)
+_COLS_CSV = ", ".join(ALL_COLUMNS)
+_SET_CSV = ", ".join(f"{c} = EXCLUDED.{c}" for c in VALUE_COLUMNS)
+_DIST_SQL = " OR ".join(
+    f"bn.market_features_1m.{c} IS DISTINCT FROM EXCLUDED.{c}" for c in VALUE_COLUMNS
+)
+_ARCHIVE_COPY_UPSERT_SQL = (
+    f"WITH written AS (INSERT INTO bn.market_features_1m ({_COLS_CSV}) "
+    f"SELECT {_COLS_CSV} FROM _bn_hist_stage "
+    "WHERE time < $1 AND data_source = 'archive' "
+    f"ON CONFLICT (time, symbol) DO UPDATE SET {_SET_CSV}, "
+    "revision_count = coalesce(bn.market_features_1m.revision_count, 0) + 1 "
+    "WHERE bn.market_features_1m.time < $1 "
+    "AND bn.market_features_1m.data_source = 'archive' "
+    f"AND ({_DIST_SQL}) RETURNING 1) SELECT count(*)::integer FROM written"
+)
+_COMP_JOB_SQL = (
+    "SELECT job_id, scheduled FROM timescaledb_information.jobs "
+    "WHERE hypertable_schema = 'bn' AND hypertable_name = 'market_features_1m' "
+    "AND proc_name = 'policy_compression' LIMIT 1"
+)
+_CHUNK_SQL = (
+    "SELECT public.{fn}(c, {flag} => true) "
+    "FROM public.show_chunks('bn.market_features_1m', "
+    "older_than => $1, newer_than => $2) AS c"
+)
+
+
+def _build_archive_hourly_upsert_sql() -> str:
+    """Derive atomic archive hourly upsert from hourly.AGGREGATE_SQL with NULL liq."""
+    agg = AGGREGATE_SQL
+    for old, new in (
+        (
+            "coalesce(sum(long_liq_usd ORDER BY time), 0) AS long_liq_usd",
+            "NULL::double precision AS long_liq_usd",
+        ),
+        (
+            "coalesce(sum(short_liq_usd ORDER BY time), 0) AS short_liq_usd",
+            "NULL::double precision AS short_liq_usd",
+        ),
+        ("sum(liq_count) AS liq_count", "NULL::bigint AS liq_count"),
+    ):
+        if old not in agg:
+            raise RuntimeError(f"Missing expected AGGREGATE_SQL expression: {old}")
+        agg = agg.replace(old, new, 1)
+    cols = ", ".join(("hour", "symbol", *HOURLY_VALUE_COLUMNS, "computed_at"))
+    sel = ", ".join(("hour", "symbol", *HOURLY_VALUE_COLUMNS, "now()"))
+    sets = ",\n        ".join(f"{c} = EXCLUDED.{c}" for c in HOURLY_VALUE_COLUMNS)
+    dist = "\n        OR ".join(
+        f"feature_hourly.{c} IS DISTINCT FROM EXCLUDED.{c}"
+        for c in HOURLY_VALUE_COLUMNS
+    )
+    return (
+        f"WITH agg AS (\n{agg}\n), written AS (\n"
+        f"    INSERT INTO feature_hourly ({cols})\n    SELECT {sel}\n    FROM agg\n"
+        f"    ON CONFLICT (hour, symbol) DO UPDATE SET\n        {sets},\n"
+        f"        computed_at = now()\n    WHERE {dist}\n    RETURNING 1\n)\n"
+        "SELECT (SELECT count(*)::integer FROM agg) AS rows,\n"
+        "       (SELECT count(*)::integer FROM written) AS written"
+    )
+
+
+_ARCHIVE_HOURLY_UPSERT_SQL = _build_archive_hourly_upsert_sql()
+
+
+def _day_utc(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+
+
+@asynccontextmanager
+async def _conn_ctx(db: Any):
+    if _is_pool(db):
+        async with db.acquire() as conn:
+            yield conn
+    else:
+        yield db
+
+
+def iter_days_newest_first(since: date, until: date) -> list[date]:
+    return (
+        []
+        if since > until
+        else [until - timedelta(days=i) for i in range((until - since).days + 1)]
+    )
+
+
+async def copy_archive_rows(conn: Any, rows: Sequence[Mapping[str, Any]]) -> int:
+    """Bulk COPY archive rows into temp staging + guarded ON CONFLICT upsert."""
+    if not rows:
+        return 0
+    tuples = [tuple(row[c] for c in ALL_COLUMNS) for row in rows]
+    async with _session(conn) as db:
+        await db.execute(_CREATE_STAGE_SQL)
+        await db.execute("TRUNCATE _bn_hist_stage")
+        await db.copy_records_to_table(
+            "_bn_hist_stage", records=tuples, columns=ALL_COLUMNS
+        )
+        return int(await db.fetchval(_ARCHIVE_COPY_UPSERT_SQL, LIVE_MINUTE_START) or 0)
+
+
+async def _set_compression_job(conn: Any, *, scheduled: bool) -> int | None:
+    async with _conn_ctx(conn) as db:
+        row = await db.fetchrow(_COMP_JOB_SQL)
+        if row is None:
+            return None
+        job_id = int(row["job_id"])
+        if bool(row["scheduled"]) != scheduled:
+            if scheduled:
+                log.warning("bn_history_compression_job_was_paused", job_id=job_id)
+            flag = "true" if scheduled else "false"
+            await db.execute(
+                f"SELECT public.alter_job($1, scheduled => {flag})", job_id
+            )
+        return job_id
+
+
+async def ensure_compression_enabled(conn: Any) -> int | None:
+    return await _set_compression_job(conn, scheduled=True)
+
+
+async def pause_compression_job(conn: Any) -> int | None:
+    return await _set_compression_job(conn, scheduled=False)
+
+
+async def resume_compression_job(conn: Any, job_id: int | None) -> None:
+    if job_id is not None:
+        async with _conn_ctx(conn) as db:
+            await db.execute("SELECT public.alter_job($1, scheduled => true)", job_id)
+
+
+async def _day_chunks(conn: Any, day: date, fn: str, flag: str) -> int:
+    start = _day_utc(day)
+    sql = _CHUNK_SQL.format(fn=fn, flag=flag)
+    async with _conn_ctx(conn) as db:
+        rows = await db.fetch(
+            sql,
+            start + timedelta(days=1, microseconds=1),
+            start - timedelta(microseconds=1),
+        )
+    return len(rows)
+
+
+async def decompress_day_chunks(conn: Any, day: date) -> int:
+    return await _day_chunks(conn, day, "decompress_chunk", "if_compressed")
+
+
+async def compress_day_chunks(conn: Any, day: date) -> int:
+    return await _day_chunks(conn, day, "compress_chunk", "if_not_compressed")
+
+
+async def upsert_archive_day_hours(pool: Any, day: date) -> dict[str, int]:
+    """Single-txn archive hourly rollup capped at LIVE_HOURLY_START."""
+    start = _day_utc(day)
+    end = min(start + timedelta(days=1), LIVE_HOURLY_START)
+    if start >= end:
+        return {"hours": 0, "rows": 0, "rows_written": 0, "rows_unchanged": 0}
+    async with _session(pool) as conn:
+        if not await conn.fetchval(
+            "SELECT pg_try_advisory_xact_lock($1)", BN_HOURLY_LOCK
+        ):
+            raise RuntimeError("BN_HOURLY_LOCK busy")
+        await verify_bn_schema(conn)
+        await conn.execute("SET LOCAL search_path TO bn, public")
+        await conn.execute(LOCK_TIMEOUT_SQL)
+        await conn.execute(STATEMENT_TIMEOUT_SQL)
+        rec = await conn.fetchrow(_ARCHIVE_HOURLY_UPSERT_SQL, start, end)
+    rows, written = int(rec["rows"]), int(rec["written"])
+    return {
+        "hours": int((end - start).total_seconds() // 3600),
+        "rows": rows,
+        "rows_written": written,
+        "rows_unchanged": rows - written,
+    }
+
+
+async def load_active_symbols(
+    db: Any, *, symbols: Sequence[str] | None = None
+) -> list[dict[str, Any]]:
+    async with _conn_ctx(db) as conn:
+        rows = await conn.fetch(
+            "SELECT symbol, binance_symbol, onboard_at FROM public.bn_symbols "
+            "WHERE status = 'active' "
+            "AND ($1::text[] IS NULL OR symbol = ANY($1::text[])) ORDER BY symbol",
+            list(symbols) if symbols else None,
+        )
+    return [dict(r) for r in rows]
+
+
+async def load_done_pairs(
+    db: Any, since: date, until: date, *, symbols: Sequence[str] | None = None
+) -> set[tuple[str, date]]:
+    async with _conn_ctx(db) as conn:
+        rows = await conn.fetch(
+            "SELECT symbol, day FROM bn.history_progress "
+            "WHERE state = 'done' AND day >= $1 AND day <= $2 "
+            "AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))",
+            since,
+            until,
+            list(symbols) if symbols else None,
+        )
+    return {(str(r["symbol"]), r["day"]) for r in rows}
+
+
+async def record_progress(
+    db: Any,
+    symbol: str,
+    day: date,
+    state: str,
+    *,
+    rows: int = 0,
+    source_files: Mapping[str, Any] | None = None,
+    error: str | None = None,
+) -> None:
+    payload = json.dumps(source_files) if source_files is not None else None
+    async with _conn_ctx(db) as conn:
+        await conn.execute(
+            "INSERT INTO bn.history_progress "
+            "(symbol, day, state, rows, source_files, error, updated_at) "
+            "VALUES ($1, $2, $3, $4, $5::jsonb, $6, now()) "
+            "ON CONFLICT (symbol, day) DO UPDATE SET state = EXCLUDED.state, "
+            "rows = EXCLUDED.rows, source_files = EXCLUDED.source_files, "
+            "error = EXCLUDED.error, updated_at = now()",
+            symbol,
+            day,
+            state,
+            rows,
+            payload,
+            error,
+        )
+
+
+def check_operational_guards(
+    work_dir: Path, redis_status: Mapping[str, Any] | None, slow_streak: int
+) -> tuple[bool, int, str | None]:
+    """Stop if free disk < 60 GB or bn-features tick > 30s twice in a row."""
+    free_bytes = shutil.disk_usage(work_dir).free
+    if free_bytes < MIN_FREE_DISK_BYTES:
+        return False, slow_streak, f"low_disk:{free_bytes // (1024**3)}GB<60GB"
+    tick_s = float(redis_status.get("seconds_per_tick") or 0.0) if redis_status else 0.0
+    if tick_s > MAX_FEATURE_TICK_SECONDS:
+        streak = slow_streak + 1
+        return (
+            (False, streak, f"slow_bn_features_tick:{tick_s:.1f}s_x{streak}")
+            if streak >= MAX_SLOW_STREAK
+            else (True, streak, None)
+        )
+    return True, 0, None
+
+
+def _parse_and_build_day(
+    symbol: str,
+    day: date,
+    onboard_at: datetime | None,
+    paths: Mapping[str, list[Path]],
+    end_exclusive: datetime,
+) -> list[dict[str, Any]]:
+    def _merge(ds: str, fn: Callable[[Path], Mapping[Any, Any]]) -> dict[Any, Any]:
+        return {k: v for p in paths[ds] for k, v in fn(p).items()}
+
+    return src.build_archive_day_rows(
+        symbol,
+        day,
+        klines=_merge("klines", src.parse_kline_zip),
+        mark_ohlc=_merge("markPriceKlines", src.parse_price_kline_zip),
+        index_ohlc=_merge("indexPriceKlines", src.parse_price_kline_zip),
+        prem_ohlc=_merge("premiumIndexKlines", src.parse_price_kline_zip),
+        settlements=[
+            s for p in paths["fundingRate"] for s in src.parse_funding_rate_zip(p)
+        ],
+        metrics=[m for p in paths["metrics"] for m in src.parse_metrics_zip(p)],
+        onboard_at=onboard_at,
+        end_exclusive=end_exclusive,
+    )
+
+
+async def _download_coin_day(
+    dl: src.ArchiveDownloader, bsym: str, day: date, cache: dict[str, Path | None]
+) -> tuple[dict[str, list[Path]], dict[str, str | None]]:
+    prev = day - timedelta(days=1)
+    k_pers = list(
+        dict.fromkeys(
+            (f"{d:%Y-%m}", True) if d < _MONTHLY_CUTOFF else (f"{d:%Y-%m-%d}", False)
+            for d in (prev, day)
+        )
+    )
+    prev_m = f"{day.replace(day=1) - timedelta(days=1):%Y-%m}"
+    reqs: dict[str, list[tuple[str, bool]]] = {
+        ds: [(src.archive_url(ds, bsym, per, monthly=m), True) for per, m in k_pers]
+        for ds in _KLINE_DS
+    }
+    reqs["fundingRate"] = [
+        (src.archive_url("fundingRate", bsym, per, monthly=True), True)
+        for per in (prev_m, f"{day:%Y-%m}")
+    ]
+    reqs["metrics"] = [
+        (src.archive_url("metrics", bsym, f"{d:%Y-%m-%d}", monthly=False), False)
+        for d in (prev, day)
+    ]
+
+    async def _get(url: str, verify: bool) -> Path | None:
+        if url not in cache:
+            cache[url] = await dl.download(url, verify_checksum=verify)
+        return cache[url]
+
+    paths, src_files = {}, {}
+    for ds, items in reqs.items():
+        got = await asyncio.gather(*(_get(u, v) for u, v in items))
+        paths[ds] = [p for p in got if p is not None]
+        src_files[ds] = got[-1].name if got[-1] is not None else None
+    return paths, src_files
+
+
+async def _read_features_status(redis: Any) -> dict[str, Any] | None:
+    if redis is None:
+        return None
+    try:
+        async with asyncio.timeout(2):
+            raw = await redis.connection().get(FEATURES_STATUS_KEY)
+        return json.loads(raw) if raw else None
+    except Exception:
+        log.warning("bn_history_redis_status_read_failed", exc_info=True)
+        return None
+
+
+async def _run_coin_day(
+    pool: Any,
+    sem: asyncio.Semaphore,
+    meta: Mapping[str, Any],
+    day: date,
+    end_excl: datetime,
+    *,
+    dl: src.ArchiveDownloader,
+    file_cache: dict[str, Path | None],
+    pool_exec: ProcessPoolExecutor | None,
+    process_coin_day: Callable[
+        [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, str | None]]]
+    ]
+    | None,
+) -> tuple[int, bool]:
+    sym, onboard = str(meta["symbol"]), meta.get("onboard_at")
+    async with sem:
+        await record_progress(pool, sym, day, "pending")
+        try:
+            if process_coin_day is not None:
+                written, sf = await process_coin_day(meta, day)
+            elif onboard is not None and end_excl <= onboard.astimezone(timezone.utc):
+                written, sf = 0, {}
+            else:
+                paths, sf = await _download_coin_day(
+                    dl, str(meta["binance_symbol"]), day, file_cache
+                )
+                args = (sym, day, onboard, paths, end_excl)
+                rows = (
+                    await asyncio.get_running_loop().run_in_executor(
+                        pool_exec, _parse_and_build_day, *args
+                    )
+                    if pool_exec is not None
+                    else _parse_and_build_day(*args)
+                )
+                written = await copy_archive_rows(pool, rows)
+            await record_progress(pool, sym, day, "done", rows=written, source_files=sf)
+            return written, False
+        except Exception as exc:
+            err = f"{type(exc).__name__}: {str(exc)[:200]}"
+            await record_progress(pool, sym, day, "error", error=err)
+            log.warning(
+                "bn_history_coin_day_failed",
+                symbol=sym,
+                day=day.isoformat(),
+                exc_info=True,
+            )
+            return 0, True
+
+
+async def run_history(
+    pool: Any,
+    *,
+    since: date = src.ARCHIVE_START,
+    until: date | None = None,
+    work_dir: Path = DEFAULT_WORK_DIR,
+    symbols: Sequence[str] | None = None,
+    workers: int = DEFAULT_WORKERS,
+    dry_run: bool = False,
+    redis: Any = None,
+    downloader: src.ArchiveDownloader | None = None,
+    process_coin_day: Callable[
+        [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, str | None]]]
+    ]
+    | None = None,
+) -> dict[str, Any]:
+    """Run resumable newest-day-first backfill with compression & guard safety."""
+    until_day = until or (LIVE_MINUTE_START.date() - timedelta(days=1))
+    days = iter_days_newest_first(since, until_day)
+    await verify_bn_schema(pool)
+    active = await load_active_symbols(pool, symbols=symbols)
+    done = await load_done_pairs(
+        pool, since, until_day, symbols=[s["symbol"] for s in active]
+    )
+    pending_by_day = {
+        d: [s for s in active if (s["symbol"], d) not in done] for d in days
+    }
+    if dry_run:
+        return {
+            "dry_run": True,
+            "days": [d.isoformat() for d in days],
+            "total_symbols": len(active),
+            "pending_pairs": sum(len(v) for v in pending_by_day.values()),
+            "done_pairs": len(done),
+            "stopped_reason": None,
+        }
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    await ensure_compression_enabled(pool)
+    job_id = await pause_compression_job(pool)
+    slow_streak, stopped_reason = 0, None
+    days_done: list[str] = []
+    rows_written, hours_written, errors = 0, 0, 0
+    file_cache: dict[str, Path | None] = {}
+    own_dl, dl = downloader is None, downloader or src.ArchiveDownloader(work_dir)
+    pool_exec = (
+        ProcessPoolExecutor(max_workers=workers)
+        if workers > 1 and process_coin_day is None
+        else None
+    )
+    try:
+        sem = asyncio.Semaphore(max(1, workers))
+        for day in days:
+            ok, slow_streak, reason = check_operational_guards(
+                work_dir, await _read_features_status(redis), slow_streak
+            )
+            if not ok:
+                stopped_reason = reason
+                log.warning(
+                    "bn_history_guard_stopped", day=day.isoformat(), reason=reason
+                )
+                break
+            pending, day_errors = pending_by_day[day], 0
+            if pending:
+                await decompress_day_chunks(pool, day)
+                end_excl = min(_day_utc(day) + timedelta(days=1), LIVE_MINUTE_START)
+                res = await asyncio.gather(
+                    *(
+                        _run_coin_day(
+                            pool,
+                            sem,
+                            m,
+                            day,
+                            end_excl,
+                            dl=dl,
+                            file_cache=file_cache,
+                            pool_exec=pool_exec,
+                            process_coin_day=process_coin_day,
+                        )
+                        for m in pending
+                    )
+                )
+                rows_written += sum(w for w, _ in res)
+                day_errors = sum(1 for _, failed in res if failed)
+                errors += day_errors
+                for u in [k for k in file_cache if f"{day:%Y-%m-%d}" in k]:
+                    dl.cleanup(file_cache.pop(u))
+            hours_written += (await upsert_archive_day_hours(pool, day))["rows_written"]
+            if pending and day < LIVE_MINUTE_START.date() and day_errors == 0:
+                await compress_day_chunks(pool, day)
+            days_done.append(day.isoformat())
+    finally:
+        if pool_exec is not None:
+            pool_exec.shutdown(wait=True)
+        for p in file_cache.values():
+            dl.cleanup(p)
+        if own_dl:
+            await dl.aclose()
+        await resume_compression_job(pool, job_id)
+    return {
+        "dry_run": False,
+        "days_processed": days_done,
+        "rows_written": rows_written,
+        "hours_written": hours_written,
+        "errors": errors,
+        "stopped_reason": stopped_reason,
+    }
+
+
+async def _recompute_for_proof(
+    pool: Any,
+    dl: src.ArchiveDownloader,
+    symbols: Sequence[str] | None,
+    file_cache: dict[str, Path | None],
+) -> Callable[[str, datetime], Awaitable[Mapping[str, Any] | None]]:
+    meta_by_sym = {
+        m["symbol"]: m for m in await load_active_symbols(pool, symbols=symbols)
+    }
+    day_cache: dict[tuple[str, date], dict[datetime, dict[str, Any]]] = {}
+
+    async def _recompute(symbol: str, minute: datetime) -> Mapping[str, Any] | None:
+        day = minute.astimezone(timezone.utc).date()
+        if (symbol, day) not in day_cache:
+            meta = meta_by_sym.get(symbol)
+            if meta is None:
+                return None
+            paths, _ = await _download_coin_day(
+                dl, str(meta["binance_symbol"]), day, file_cache
+            )
+            rows = _parse_and_build_day(
+                symbol,
+                day,
+                meta.get("onboard_at"),
+                paths,
+                _day_utc(day) + timedelta(days=1),
+            )
+            day_cache[(symbol, day)] = {r["time"]: r for r in rows}
+        return day_cache[(symbol, day)].get(minute.astimezone(timezone.utc))
+
+    return _recompute
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Binance archive history backfill (S6)")
+    p.add_argument("--since", type=date.fromisoformat, default=src.ARCHIVE_START)
+    p.add_argument(
+        "--until",
+        type=date.fromisoformat,
+        default=LIVE_MINUTE_START.date() - timedelta(days=1),
+    )
+    p.add_argument("--symbols", type=str, default=None)
+    p.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR)
+    p.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--coverage", action="store_true")
+    p.add_argument("--spot-audit", type=int, default=None)
+    p.add_argument("--overlap", action="store_true")
+    p.add_argument("--seed", type=int, default=None)
+    return p
+
+
+async def _run_cli(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    syms = (
+        [s.strip() for s in args.symbols.split(",") if s.strip()]
+        if args.symbols
+        else None
+    )
+    async with AsyncExitStack() as stack:
+        pool = await _make_pool(settings)
+        stack.push_async_callback(pool.close)
+        if args.coverage:
+            rep = await proof.coverage_report(pool, args.since, args.until)
+            print(json.dumps(rep, indent=2))
+            return 0
+        if args.spot_audit is not None or args.overlap:
+            dl = await stack.enter_async_context(src.ArchiveDownloader(args.work_dir))
+            fcache: dict[str, Path | None] = {}
+            stack.callback(lambda: [dl.cleanup(p) for p in fcache.values()])
+            recompute = await _recompute_for_proof(pool, dl, syms, fcache)
+            if args.spot_audit is not None:
+                rep = await proof.spot_audit_archive(
+                    pool, args.spot_audit, recompute_fn=recompute, seed=args.seed
+                )
+                print(json.dumps(rep, indent=2))
+                return 0 if not rep["differences"] else 1
+            async with pool.acquire() as conn:
+                live = [
+                    dict(r)
+                    for r in await conn.fetch(
+                        "SELECT * FROM bn.market_features_1m "
+                        "WHERE data_source = 'live' AND time >= $1 AND time < $2 "
+                        "AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))",
+                        _day_utc(args.since),
+                        _day_utc(args.until) + timedelta(days=1),
+                        syms,
+                    )
+                ]
+            arch = [
+                r
+                for lr in live
+                if (r := await recompute(str(lr["symbol"]), lr["time"])) is not None
+            ]
+            print(json.dumps(proof.compare_overlap_rows(live, arch), indent=2))
+            return 0
+        redis = None
+        if not args.dry_run:
+            with suppress(OSError):
+                os.nice(10)
+            redis = RedisClient(settings)
+            stack.push_async_callback(redis.close)
+            await redis.connect()
+        summary = await run_history(
+            pool,
+            since=args.since,
+            until=args.until,
+            work_dir=args.work_dir,
+            symbols=syms,
+            workers=args.workers,
+            dry_run=args.dry_run,
+            redis=redis,
+        )
+        print(json.dumps(summary, indent=2))
+        return 0 if summary.get("errors", 0) == 0 else 1
+
+
+def main(argv: list[str] | None = None) -> None:
+    sys.exit(asyncio.run(_run_cli(build_parser().parse_args(argv))))
+
+
+__all__ = [
+    "build_parser",
+    "check_operational_guards",
+    "compress_day_chunks",
+    "copy_archive_rows",
+    "decompress_day_chunks",
+    "ensure_compression_enabled",
+    "iter_days_newest_first",
+    "load_active_symbols",
+    "load_done_pairs",
+    "main",
+    "pause_compression_job",
+    "record_progress",
+    "resume_compression_job",
+    "run_history",
+    "upsert_archive_day_hours",
+]
+
+if __name__ == "__main__":
+    main()

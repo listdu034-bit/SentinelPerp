@@ -194,6 +194,9 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
 
         # Full rollback drops schema bn when empty (and is idempotent)
         await conn.execute("DROP TABLE bn.keep_me")
+        hist_rb = SCRIPTS / "rollback_bn_history.sql"
+        if hist_rb.exists():
+            await conn.execute(hist_rb.read_text())
         await conn.execute(rb)
         await conn.execute(rb)
         assert (
@@ -224,4 +227,7 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
     finally:
         await conn.execute("DROP TABLE IF EXISTS bn.keep_me")
         await conn.execute(mig)
+        hist_mig = SCRIPTS / "migrate_bn_history.sql"
+        if hist_mig.exists():
+            await conn.execute(hist_mig.read_text())
         await conn.close()

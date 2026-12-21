@@ -71,6 +71,7 @@ bootstrap() {
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
     migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book migrate_bn_features
+    migrate_bn_history
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
@@ -148,7 +149,7 @@ suite() {
     shopt -s nullglob
     selectors=()
     for item in tests/test_bn_*.py; do
-      [[ $item == tests/test_bn_features_*.py ]] && continue
+      [[ $item == tests/test_bn_features_*.py || $item == tests/test_bn_history_*.py ]] && continue
       selectors+=("$item")
     done
     shopt -u nullglob

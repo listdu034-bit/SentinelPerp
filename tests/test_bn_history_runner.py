@@ -1,0 +1,635 @@
+"""Pure unit tests for Step S6 Binance archive history runner & hourly rollup."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import sys
+import zipfile
+from collections import namedtuple
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from backend.binance import history as hist
+from backend.binance.features import (
+    ALL_COLUMNS,
+    BN_HOURLY_LOCK,
+    LIVE_HOURLY_START,
+    LIVE_MINUTE_START,
+    VALUE_COLUMNS,
+)
+from backend.binance.history import (
+    _ARCHIVE_COPY_UPSERT_SQL,
+    _ARCHIVE_HOURLY_UPSERT_SQL,
+    MIN_FREE_DISK_BYTES,
+    build_parser,
+    check_operational_guards,
+    compress_day_chunks,
+    copy_archive_rows,
+    decompress_day_chunks,
+    ensure_compression_enabled,
+    iter_days_newest_first,
+    pause_compression_job,
+    resume_compression_job,
+    run_history,
+    upsert_archive_day_hours,
+)
+from backend.binance.history_sources import ArchiveDownloader
+from backend.features.hourly import (
+    LOCK_TIMEOUT_SQL,
+    STATEMENT_TIMEOUT_SQL,
+    TOP_POSITION_START,
+)
+from backend.features.hourly import VALUE_COLUMNS as HOURLY_VALUE_COLUMNS
+
+_DiskUsage = namedtuple("_DiskUsage", ["total", "used", "free"])
+
+
+class _FakeConn:
+    def __init__(
+        self,
+        *,
+        comp_job: dict[str, Any] | None = None,
+        lock_ok: bool = True,
+        active_symbols: list[dict[str, Any]] | None = None,
+        done_pairs: list[dict[str, Any]] | None = None,
+        hourly_counts: tuple[int, int] = (24, 24),
+        chunk_count: int = 1,
+        fail_on_substr: str | None = None,
+    ) -> None:
+        self.comp_job = (
+            comp_job if comp_job is not None else {"job_id": 77, "scheduled": True}
+        )
+        self.lock_ok = lock_ok
+        self.active_symbols = active_symbols or [
+            {"symbol": "BTC-USDT-SWAP", "binance_symbol": "BTCUSDT", "onboard_at": None}
+        ]
+        self.done_pairs = done_pairs or []
+        self.hourly_counts = hourly_counts
+        self.chunk_count = chunk_count
+        self.fail_on_substr = fail_on_substr
+        self._in_txn = False
+        self.executed: list[tuple[str, tuple[Any, ...]]] = []
+        self.copied: list[tuple[str, list[tuple[Any, ...]], tuple[str, ...]]] = []
+        self.progress: list[tuple[Any, ...]] = []
+
+    def is_in_transaction(self) -> bool:
+        return self._in_txn
+
+    @asynccontextmanager
+    async def transaction(self, readonly: bool = False):
+        self._in_txn = True
+        try:
+            yield self
+        finally:
+            self._in_txn = False
+
+    def _maybe_fail(self, sql: str) -> None:
+        if self.fail_on_substr and self.fail_on_substr in sql:
+            raise RuntimeError(f"injected failure on {self.fail_on_substr}")
+
+    async def execute(self, sql: str, *args: Any) -> str:
+        self._maybe_fail(sql)
+        self.executed.append((sql, args))
+        if "alter_job($1, scheduled => false)" in sql and self.comp_job is not None:
+            self.comp_job["scheduled"] = False
+        elif "alter_job($1, scheduled => true)" in sql and self.comp_job is not None:
+            self.comp_job["scheduled"] = True
+        elif "INSERT INTO bn.history_progress" in sql:
+            self.progress.append(args)
+        return "OK"
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        self._maybe_fail(sql)
+        self.executed.append((sql, args))
+        if "to_regclass(" in sql:
+            return "bn.ok"
+        if "pg_try_advisory_xact_lock" in sql:
+            return self.lock_ok
+        if "INSERT INTO bn.market_features_1m" in sql:
+            return len(self.copied[-1][1]) if self.copied else 0
+        return None
+
+    async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
+        self._maybe_fail(sql)
+        self.executed.append((sql, args))
+        if "timescaledb_information.jobs" in sql:
+            return dict(self.comp_job) if self.comp_job is not None else None
+        if "INSERT INTO feature_hourly" in sql:
+            return {"rows": self.hourly_counts[0], "written": self.hourly_counts[1]}
+        return None
+
+    async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        self._maybe_fail(sql)
+        self.executed.append((sql, args))
+        if "FROM public.bn_symbols" in sql:
+            return list(self.active_symbols)
+        if "FROM bn.history_progress" in sql:
+            return list(self.done_pairs)
+        if "show_chunks(" in sql:
+            return [{"chunk": f"_hyper_1_{i}"} for i in range(self.chunk_count)]
+        return []
+
+    async def copy_records_to_table(
+        self,
+        table_name: str,
+        *,
+        records: list[tuple[Any, ...]],
+        columns: tuple[str, ...],
+    ) -> None:
+        self.copied.append((table_name, list(records), tuple(columns)))
+
+
+class _FakePool:
+    def __init__(self, conn: _FakeConn) -> None:
+        self.conn = conn
+
+    @asynccontextmanager
+    async def acquire(self):
+        yield self.conn
+
+
+class _FakeRedis:
+    def __init__(self, statuses: list[dict[str, Any] | None]) -> None:
+        self._statuses = list(statuses)
+        self._idx = 0
+
+    def connection(self):
+        parent = self
+
+        class _C:
+            async def get(self, key: str) -> str | None:
+                val = (
+                    parent._statuses[parent._idx]
+                    if parent._idx < len(parent._statuses)
+                    else parent._statuses[-1]
+                )
+                parent._idx += 1
+                return json.dumps(val) if val is not None else None
+
+        return _C()
+
+
+def _zip_csv(filename: str, csv_text: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(filename, csv_text)
+    return buf.getvalue()
+
+
+def test_no_binance_image_only_imports_and_no_okx_sql():
+    forbidden = {
+        "backend.binance.main",
+        "backend.binance.refill",
+        "backend.binance.ingest",
+        "backend.binance.rest",
+        "backend.binance.feeds",
+    }
+    assert forbidden.isdisjoint(sys.modules)
+    assert "okx" not in _ARCHIVE_HOURLY_UPSERT_SQL.lower()
+    assert "okx" not in _ARCHIVE_COPY_UPSERT_SQL.lower()
+
+
+def test_iter_days_newest_first_ordering():
+    days = iter_days_newest_first(date(2026, 11, 5), date(2026, 12, 20))
+    assert days[0] == date(2026, 12, 20)
+    assert days[-1] == date(2026, 11, 5)
+    assert len(days) == 46
+    assert all(days[i] - days[i + 1] == timedelta(days=1) for i in range(len(days) - 1))
+    assert iter_days_newest_first(date(2026, 12, 20), date(2026, 12, 20)) == [
+        date(2026, 12, 20)
+    ]
+    assert iter_days_newest_first(date(2026, 12, 21), date(2026, 12, 20)) == []
+
+
+def test_cli_parser_flags():
+    args = build_parser().parse_args(
+        [
+            "--since",
+            "2026-11-05",
+            "--until",
+            "2026-12-20",
+            "--symbols",
+            "BTC-USDT-SWAP,ETH-USDT-SWAP",
+            "--work-dir",
+            "/data/hist",
+            "--workers",
+            "3",
+            "--dry-run",
+            "--coverage",
+            "--spot-audit",
+            "200",
+            "--overlap",
+        ]
+    )
+    assert args.since == date(2026, 11, 5)
+    assert args.until == date(2026, 12, 20)
+    assert args.symbols == "BTC-USDT-SWAP,ETH-USDT-SWAP"
+    assert args.work_dir == Path("/data/hist")
+    assert args.workers == 3
+    assert args.dry_run is True
+    assert args.coverage is True
+    assert args.spot_audit == 200
+    assert args.overlap is True
+
+
+def test_check_operational_guards_disk_and_slow_streak(monkeypatch, tmp_path):
+    # 1) Disk < 60 GB stops immediately regardless of fast tick
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 141 * 1024**3, MIN_FREE_DISK_BYTES - 1),
+    )
+    ok, streak, reason = check_operational_guards(
+        tmp_path, {"seconds_per_tick": 5.0}, 0
+    )
+    assert ok is False
+    assert streak == 0
+    assert reason is not None and "low_disk" in reason
+
+    # 2) Disk >= 60 GB: slow tick > 30s once continues (streak=1), twice stops
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    ok1, s1, r1 = check_operational_guards(tmp_path, {"seconds_per_tick": 31.5}, 0)
+    assert (ok1, s1, r1) == (True, 1, None)
+
+    ok2, s2, r2 = check_operational_guards(tmp_path, {"seconds_per_tick": 32.0}, s1)
+    assert ok2 is False
+    assert s2 == 2
+    assert r2 is not None and "slow_bn_features_tick" in r2
+
+    # 3) Fast tick (<= 30.0s) or missing status resets streak to 0
+    ok3, s3, r3 = check_operational_guards(tmp_path, {"seconds_per_tick": 30.0}, s1)
+    assert (ok3, s3, r3) == (True, 0, None)
+
+    ok4, s4, r4 = check_operational_guards(tmp_path, None, 1)
+    assert (ok4, s4, r4) == (True, 0, None)
+
+
+def test_archive_hourly_upsert_sql_derived_single_pass_null_liq_no_okx():
+    sql = _ARCHIVE_HOURLY_UPSERT_SQL
+    assert "NULL::double precision AS long_liq_usd" in sql
+    assert "NULL::double precision AS short_liq_usd" in sql
+    assert "NULL::bigint AS liq_count" in sql
+    assert "coalesce(sum(long_liq_usd" not in sql
+    assert "coalesce(sum(short_liq_usd" not in sql
+    assert TOP_POSITION_START.isoformat() not in sql
+    assert "2026-12-13" not in sql
+    assert "coalesce(EXCLUDED.top_position_ls_last" not in sql
+    assert "ON CONFLICT (hour, symbol) DO UPDATE SET" in sql
+    for col in HOURLY_VALUE_COLUMNS:
+        assert f"feature_hourly.{col} IS DISTINCT FROM EXCLUDED.{col}" in sql
+
+
+async def test_upsert_archive_day_hours_bounds_and_lock():
+    # 1) 2026-12-20: full 24h window [2026-12-20 00:00, 2026-12-21 00:00)
+    conn = _FakeConn(hourly_counts=(48, 48))
+    pool = _FakePool(conn)
+    res = await upsert_archive_day_hours(pool, date(2026, 12, 20))
+    assert res == {"hours": 24, "rows": 48, "rows_written": 48, "rows_unchanged": 0}
+    sqls = [s for s, _ in conn.executed]
+    assert any(
+        "pg_try_advisory_xact_lock($1)" in s and a == (BN_HOURLY_LOCK,)
+        for s, a in conn.executed
+    )
+    assert "SET LOCAL search_path TO bn, public" in sqls
+    assert LOCK_TIMEOUT_SQL in sqls
+    assert STATEMENT_TIMEOUT_SQL in sqls
+    upsert_args = next(a for s, a in conn.executed if "INSERT INTO feature_hourly" in s)
+    assert upsert_args == (
+        datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc),
+    )
+
+    # 2) 2026-12-21: capped at LIVE_HOURLY_START (09:00 UTC) -> 9h (incl. 08:00 split)
+    conn21 = _FakeConn(hourly_counts=(18, 9))
+    res21 = await upsert_archive_day_hours(_FakePool(conn21), date(2026, 12, 21))
+    assert res21 == {"hours": 9, "rows": 18, "rows_written": 9, "rows_unchanged": 9}
+    args21 = next(a for s, a in conn21.executed if "INSERT INTO feature_hourly" in s)
+    assert args21 == (
+        datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc),
+        LIVE_HOURLY_START,
+    )
+
+    # 3) >= 2026-12-22: pure no-op without touching DB
+    conn22 = _FakeConn()
+    res22 = await upsert_archive_day_hours(_FakePool(conn22), date(2026, 12, 22))
+    assert res22 == {"hours": 0, "rows": 0, "rows_written": 0, "rows_unchanged": 0}
+    assert conn22.executed == []
+
+    # 4) Lock busy raises RuntimeError
+    with pytest.raises(RuntimeError, match="BN_HOURLY_LOCK"):
+        await upsert_archive_day_hours(
+            _FakePool(_FakeConn(lock_ok=False)), date(2026, 12, 20)
+        )
+
+
+def test_copy_archive_rows_sql_guards():
+    sql = _ARCHIVE_COPY_UPSERT_SQL
+    assert "WHERE time < $1 AND data_source = 'archive'" in sql
+    assert "WHERE bn.market_features_1m.time < $1" in sql
+    assert "AND bn.market_features_1m.data_source = 'archive'" in sql
+    assert (
+        "revision_count = coalesce(bn.market_features_1m.revision_count, 0) + 1" in sql
+    )
+    for col in VALUE_COLUMNS:
+        assert f"bn.market_features_1m.{col} IS DISTINCT FROM EXCLUDED.{col}" in sql
+
+
+async def test_copy_archive_rows_uses_temp_table_and_live_minute_start():
+    conn = _FakeConn()
+    assert await copy_archive_rows(conn, []) == 0
+    assert conn.executed == []
+
+    sample = {c: None for c in ALL_COLUMNS}
+    sample["time"] = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    sample["symbol"] = "BTC-USDT-SWAP"
+    sample["data_source"] = "archive"
+    sample["coverage"] = 1.0
+    sample["quality"] = 1.0
+    sample["age_seconds"] = 0
+    sample["source_flags"] = 1
+    sample["is_final"] = True
+    sample["revision_count"] = 0
+
+    written = await copy_archive_rows(conn, [sample])
+    assert written == 1
+    assert len(conn.copied) == 1
+    tbl, recs, cols = conn.copied[0]
+    assert tbl == "_bn_hist_stage"
+    assert cols == ALL_COLUMNS
+    assert len(recs) == 1
+    assert any(
+        "CREATE TEMP TABLE" in s and "ON COMMIT DROP" in s for s, _ in conn.executed
+    )
+    upsert_args = next(
+        a for s, a in conn.executed if "INSERT INTO bn.market_features_1m" in s
+    )
+    assert upsert_args == (LIVE_MINUTE_START,)
+
+
+async def test_dry_run_plans_newest_first_without_writing(tmp_path):
+    conn = _FakeConn(
+        active_symbols=[
+            {
+                "symbol": "BTC-USDT-SWAP",
+                "binance_symbol": "BTCUSDT",
+                "onboard_at": None,
+            },
+            {
+                "symbol": "ETH-USDT-SWAP",
+                "binance_symbol": "ETHUSDT",
+                "onboard_at": None,
+            },
+        ],
+        done_pairs=[{"symbol": "BTC-USDT-SWAP", "day": date(2026, 12, 20)}],
+    )
+    res = await run_history(
+        _FakePool(conn),
+        since=date(2026, 12, 19),
+        until=date(2026, 12, 20),
+        work_dir=tmp_path,
+        dry_run=True,
+    )
+    assert res == {
+        "dry_run": True,
+        "days": ["2026-12-20", "2026-12-19"],
+        "total_symbols": 2,
+        "pending_pairs": 3,
+        "done_pairs": 1,
+        "stopped_reason": None,
+    }
+    assert conn.copied == []
+    assert conn.progress == []
+    assert not any(
+        any(tok in s for tok in ("alter_job", "show_chunks", "INSERT", "UPDATE"))
+        for s, _ in conn.executed
+    )
+
+
+async def test_compression_pause_resume_guaranteed_on_exception(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    # Startup recovers a previously crashed/paused job, pauses it, then fails mid-day,
+    # and STILL resumes scheduled => true in finally!
+    conn = _FakeConn(
+        comp_job={"job_id": 99, "scheduled": False},
+        fail_on_substr="INSERT INTO feature_hourly",
+    )
+
+    async def _noop_coin(meta, day):
+        return 10, {"klines": "x.zip"}
+
+    with pytest.raises(RuntimeError, match="injected failure"):
+        await run_history(
+            _FakePool(conn),
+            since=date(2026, 12, 20),
+            until=date(2026, 12, 20),
+            work_dir=tmp_path,
+            workers=1,
+            process_coin_day=_noop_coin,
+        )
+
+    alter_calls = [(s, a) for s, a in conn.executed if "public.alter_job(" in s]
+    assert alter_calls == [
+        ("SELECT public.alter_job($1, scheduled => true)", (99,)),  # startup recovery
+        ("SELECT public.alter_job($1, scheduled => false)", (99,)),  # pause
+        ("SELECT public.alter_job($1, scheduled => true)", (99,)),  # finally resume!
+    ]
+    assert conn.comp_job["scheduled"] is True
+
+
+async def test_compression_helpers_and_no_compress_on_live_day(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    conn = _FakeConn(comp_job={"job_id": 55, "scheduled": True})
+    assert await ensure_compression_enabled(conn) == 55
+    assert await pause_compression_job(conn) == 55
+    assert conn.comp_job["scheduled"] is False
+    assert await decompress_day_chunks(conn, date(2026, 12, 19)) == 1
+    assert await compress_day_chunks(conn, date(2026, 12, 19)) == 1
+    await resume_compression_job(conn, 55)
+    assert conn.comp_job["scheduled"] is True
+
+    # Live day 2026-12-21 must NOT be compressed by run_history, while 2026-12-20 IS.
+    conn2 = _FakeConn(comp_job={"job_id": 55, "scheduled": True})
+    seen_days: list[date] = []
+
+    async def _coin(meta, day):
+        seen_days.append(day)
+        return 5, {"klines": f"{day}.zip"}
+
+    res = await run_history(
+        _FakePool(conn2),
+        since=date(2026, 12, 20),
+        until=date(2026, 12, 21),
+        work_dir=tmp_path,
+        workers=1,
+        process_coin_day=_coin,
+    )
+    assert seen_days == [date(2026, 12, 21), date(2026, 12, 20)]
+    assert res["days_processed"] == ["2026-12-21", "2026-12-20"]
+    decompress_calls = [a for s, a in conn2.executed if "public.decompress_chunk(" in s]
+    compress_calls = [a for s, a in conn2.executed if "public.compress_chunk(" in s]
+    assert len(decompress_calls) == 2
+    assert len(compress_calls) == 1
+    assert compress_calls[0][0].date() == date(2026, 12, 21)  # end of 2026-12-20
+
+
+async def test_run_history_stops_on_two_slow_ticks_and_resumes_compression(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    conn = _FakeConn(comp_job={"job_id": 42, "scheduled": True})
+    redis = _FakeRedis([{"seconds_per_tick": 35.0}, {"seconds_per_tick": 36.0}])
+    processed: list[date] = []
+
+    async def _coin(meta, day):
+        processed.append(day)
+        return 1, {"klines": "k.zip"}
+
+    res = await run_history(
+        _FakePool(conn),
+        since=date(2026, 12, 18),
+        until=date(2026, 12, 20),
+        work_dir=tmp_path,
+        workers=1,
+        redis=redis,
+        process_coin_day=_coin,
+    )
+    # 1st slow tick on 12-20 continues (streak=1), 2nd slow tick on 12-19 stops!
+    assert processed == [date(2026, 12, 20)]
+    assert res["stopped_reason"] is not None
+    assert "slow_bn_features_tick" in res["stopped_reason"]
+    assert conn.comp_job["scheduled"] is True
+
+
+async def test_run_history_synthetic_zips_no_network_and_cleanup(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    day = date(2026, 12, 20)
+    t0 = datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc)
+    ms0 = int(t0.timestamp() * 1000)
+    kline_zip = _zip_csv(
+        "BTCUSDT-1m-2026-12-20.csv",
+        f"{ms0},100,101,99,100.5,10,{ms0 + 59999},1005,25,6,603,0\n",
+    )
+    price_zip = _zip_csv(
+        "BTCUSDT-1m-2026-12-20.csv",
+        f"{ms0},100.1,100.2,100.0,100.15,{ms0 + 59999},0,0,0,0,0,0\n",
+    )
+    blobs: dict[str, bytes] = {}
+    for suffix, data in (
+        ("daily/klines/BTCUSDT/1m/BTCUSDT-1m-2026-12-20.zip", kline_zip),
+        ("daily/markPriceKlines/BTCUSDT/1m/BTCUSDT-1m-2026-12-20.zip", price_zip),
+        ("daily/indexPriceKlines/BTCUSDT/1m/BTCUSDT-1m-2026-12-20.zip", price_zip),
+    ):
+        url = f"https://data.binance.vision/data/futures/um/{suffix}"
+        blobs[url] = data
+        blobs[f"{url}.CHECKSUM"] = (
+            f"{hashlib.sha256(data).hexdigest()}  f.zip\n".encode()
+        )
+
+    async def _fetcher(url: str) -> tuple[int, bytes]:
+        return (200, blobs[url]) if url in blobs else (404, b"")
+
+    conn = _FakeConn()
+    async with ArchiveDownloader(tmp_path, fetcher=_fetcher) as dl:
+        res = await run_history(
+            _FakePool(conn),
+            since=day,
+            until=day,
+            work_dir=tmp_path,
+            workers=1,
+            downloader=dl,
+        )
+    assert res["errors"] == 0
+    assert res["rows_written"] == 1
+    assert len(conn.copied) == 1
+    assert list(tmp_path.glob("*.zip")) == []  # cleaned up after day completes
+    done_rec = conn.progress[-1]
+    assert done_rec[2] == "done"
+    src_map = json.loads(done_rec[4])
+    assert src_map["klines"] is not None
+    assert src_map["metrics"] is None  # 404 recorded as None for coverage_report
+
+
+async def test_run_history_skips_pre_onboard_and_handles_coin_error(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    # 1) Pre-onboard day makes 0 fetches and records done with {} source_files
+    fetches: list[str] = []
+
+    async def _fetcher(url: str) -> tuple[int, bytes]:
+        fetches.append(url)
+        return 404, b""
+
+    conn = _FakeConn(
+        active_symbols=[
+            {
+                "symbol": "NEW-USDT-SWAP",
+                "binance_symbol": "NEWUSDT",
+                "onboard_at": datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc),
+            }
+        ]
+    )
+    async with ArchiveDownloader(tmp_path, fetcher=_fetcher) as dl:
+        res = await run_history(
+            _FakePool(conn),
+            since=date(2026, 12, 10),
+            until=date(2026, 12, 10),
+            work_dir=tmp_path,
+            workers=1,
+            downloader=dl,
+        )
+    assert fetches == []
+    assert res["errors"] == 0
+    assert res["rows_written"] == 0
+    assert conn.progress[-1][2] == "done"
+    assert json.loads(conn.progress[-1][4]) == {}
+
+    # 2) Coin error records state='error', skips compress_chunk, resumes compression job
+    conn_err = _FakeConn(comp_job={"job_id": 88, "scheduled": True})
+
+    async def _boom(meta, day):
+        raise ValueError("corrupt zip")
+
+    res_err = await run_history(
+        _FakePool(conn_err),
+        since=date(2026, 12, 20),
+        until=date(2026, 12, 20),
+        work_dir=tmp_path,
+        workers=1,
+        process_coin_day=_boom,
+    )
+    assert res_err["errors"] == 1
+    assert conn_err.progress[-1][2] == "error"
+    assert "corrupt zip" in (conn_err.progress[-1][5] or "")
+    assert not any("public.compress_chunk(" in s for s, _ in conn_err.executed)
+    assert conn_err.comp_job["scheduled"] is True

@@ -6,7 +6,6 @@ from decimal import Decimal, localcontext
 from time import monotonic
 
 import numpy as np
-import pandas as pd
 
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.features.models import MarketFeature1Min
@@ -138,8 +137,49 @@ async def read_book_source(db, symbol, minute):
     return dict(rows[0]) if rows else None
 
 
+_ONE_MINUTE = timedelta(minutes=1)
+
+
+def _candle_volatility(candles):
+    """Bit-identical NumPy equivalent of the pandas 1m log-return std * 100."""
+    n = len(candles)
+    if n < 3:
+        return None
+    prev_time = candles[0]["time"]
+    ordered = candles
+    for i in range(1, n):
+        t = candles[i]["time"]
+        if t - prev_time != _ONE_MINUTE:
+            ordered = sorted(candles, key=lambda c: c["time"])
+            prev_time = ordered[0]["time"]
+            for j in range(1, n):
+                tj = ordered[j]["time"]
+                if tj - prev_time != _ONE_MINUTE:
+                    return None
+                prev_time = tj
+            break
+        prev_time = t
+    closes = np.fromiter(
+        (float(c["close"]) for c in ordered), dtype=np.float64, count=n
+    )
+    returns = np.diff(np.log(closes))
+    if np.isnan(returns).any():
+        returns = returns[~np.isnan(returns)]
+        if len(returns) < 2:
+            return None
+    count = np.float64(len(returns))
+    avg = returns.sum(dtype=np.float64) / count
+    var = ((avg - returns) ** 2).sum(dtype=np.float64) / count
+    return float(np.sqrt(var)) * 100
+
+
 def calculate_features(
-    symbol, minute, sources, contract_size, ls_max_age=ACCOUNT_LS_MAX_AGE_SECONDS
+    symbol,
+    minute,
+    sources,
+    contract_size,
+    ls_max_age=ACCOUNT_LS_MAX_AGE_SECONDS,
+    oi_max_age=OI_MAX_AGE_SECONDS,
 ):
     """Pure formulas with explicit reliability; observations are not proof of health."""
     end = minute + timedelta(minutes=1)
@@ -158,7 +198,7 @@ def calculate_features(
     trade_status = (
         "NOT_COLLECTED" if reference_minute else trade_source_status(candle, trade)
     )
-    oi_status, oi_time = source_status(oi, end, OI_MAX_AGE_SECONDS)
+    oi_status, oi_time = source_status(oi, end, oi_max_age)
     funding_status, funding_time = source_status(funding, end, FUNDING_MAX_AGE_SECONDS)
     book_status, book_time = source_status(
         book, end, BOOK_MAX_AGE_SECONDS, "book_timestamp"
@@ -204,10 +244,6 @@ def calculate_features(
     price = float(candle["close"]) if candle else None
     if candle:
         opening, high, low = (float(candle[k]) for k in ("open", "high", "low"))
-        frame = pd.DataFrame(candles).sort_values("time")
-        closes = frame["close"].astype(float)
-        contiguous = frame["time"].diff().iloc[1:] == timedelta(minutes=1)
-        returns = np.log(closes).diff().dropna()
         values.update(
             price_open=opening,
             price_high=high,
@@ -216,9 +252,7 @@ def calculate_features(
             volume=float(candle["volume"]),
             price_change_pct=(price / opening - 1) * 100,
             amplitude_pct=(high - low) / opening * 100,
-            volatility=float(returns.std(ddof=0)) * 100
-            if len(returns) >= 2 and contiguous.all()
-            else None,
+            volatility=_candle_volatility(candles),
         )
     if trade and trade["trade_count"]:
         buy, sell = (
