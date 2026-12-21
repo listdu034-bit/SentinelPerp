@@ -42,6 +42,8 @@ class BinanceHttpError(RuntimeError):
         detail = f"Binance HTTP {status} on {path}"
         if code is not None:
             detail += f" (code={code})"
+        if message:
+            detail += f": {message}"
         super().__init__(detail)
 
 
