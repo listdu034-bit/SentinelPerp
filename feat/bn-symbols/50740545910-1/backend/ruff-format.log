@@ -1,0 +1,22 @@
+unformatted: File would be reformatted
+   --> backend/binance/discovery.py:604:21
+    |
+603 |         ranks = {
+    -             sym: idx
+    -             for idx, sym in enumerate(rank_by_volume(volumes_by_id), start=1)
+604 +             sym: idx for idx, sym in enumerate(rank_by_volume(volumes_by_id), start=1)
+605 |         }
+    |
+
+unformatted: File would be reformatted
+   --> backend/binance/symbols.py:406:14
+    |
+405 |             candidate = (str(okx_by_base[base]["instId"]), 1, 0)
+    -         elif (
+    -             base in REVIEWED_OKX_ALIASES and REVIEWED_OKX_ALIASES[base] in okx_by_base
+    -         ):
+406 +         elif base in REVIEWED_OKX_ALIASES and REVIEWED_OKX_ALIASES[base] in okx_by_base:
+407 |             okx_base = REVIEWED_OKX_ALIASES[base]
+    |
+
+2 files would be reformatted, 321 files already formatted
