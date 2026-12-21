@@ -1,0 +1,638 @@
+"""Unit tests for Step S1 Binance symbol discovery (all transports mocked)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import aiohttp
+import pytest
+from pydantic import ValidationError
+from yarl import URL
+
+from backend.binance.discovery import PartialCatalogError, refresh
+from backend.binance.http import BinanceHttpClient, BinanceHttpError, RateLimited
+from backend.binance.symbols import (
+    REVIEWED_NON_ASCII_BASES,
+    REVIEWED_OKX_ALIASES,
+    assign_tiers,
+    canonical_id,
+    eligible,
+    is_excluded,
+    okx_match,
+    resolve_canonical_ids,
+)
+from backend.config.settings import Settings
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+T0 = datetime(2026, 12, 21, 5, 0, tzinfo=timezone.utc)
+
+
+def _bn_info(
+    symbol: str,
+    base: str | None = None,
+    *,
+    contract_type: str = "PERPETUAL",
+    quote: str = "USDT",
+    margin: str = "USDT",
+    underlying: str = "COIN",
+    status: str = "TRADING",
+    onboard: int = 1700000000000,
+) -> dict:
+    if base is None:
+        base = symbol.removesuffix(quote)
+    return {
+        "symbol": symbol,
+        "baseAsset": base,
+        "quoteAsset": quote,
+        "marginAsset": margin,
+        "contractType": contract_type,
+        "underlyingType": underlying,
+        "status": status,
+        "onboardDate": onboard,
+        "filters": [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+            {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001"},
+            {"filterType": "MIN_NOTIONAL", "notional": "5"},
+        ],
+    }
+
+
+def _okx_inst(
+    base: str,
+    *,
+    state: str = "live",
+    ct_type: str = "linear",
+    settle: str = "USDT",
+    category: str = "1",
+) -> dict:
+    return {
+        "instId": f"{base}-USDT-SWAP",
+        "state": state,
+        "ctType": ct_type,
+        "settleCcy": settle,
+        "instCategory": category,
+    }
+
+
+def test_settings_binance_defaults_and_tier_validation():
+    cfg = Settings(_env_file=None)
+    assert cfg.binance_rest_url == "https://fapi.binance.com"
+    assert cfg.binance_ratio_fast_limit == 350
+    assert cfg.binance_ratio_fast_hard_cap == 400
+
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            binance_ratio_fast_limit=400,
+            binance_ratio_fast_hard_cap=350,
+        )
+
+
+def test_eligibility_filters_and_exclusions():
+    assert eligible(_bn_info("BTCUSDT")) is True
+    assert eligible(_bn_info("1000PEPEUSDT")) is True
+    assert eligible(_bn_info("币安人生USDT", "币安人生")) is True
+
+    # Non-PERPETUAL / TRADIFI / quarterly
+    assert eligible(_bn_info("TSLAUSDT", contract_type="TRADIFI_PERPETUAL")) is False
+    assert (
+        eligible(_bn_info("BTCUSDT_260626", contract_type="CURRENT_QUARTER")) is False
+    )
+    assert eligible(_bn_info("BTCUSDT_260925", contract_type="NEXT_QUARTER")) is False
+
+    # USDC-quoted or non-USDT margin
+    assert eligible(_bn_info("BTCUSDC", "BTC", quote="USDC", margin="USDC")) is False
+    assert eligible(_bn_info("BTCUSDT", "BTC", quote="USDT", margin="USDC")) is False
+
+    # INDEX underlying
+    assert eligible(_bn_info("BTCDOMUSDT", underlying="INDEX")) is False
+
+    # Non-TRADING statuses
+    assert eligible(_bn_info("RAYUSDT", status="SETTLING")) is False
+    assert eligible(_bn_info("NEWUSDT", status="PENDING_TRADING")) is False
+    assert eligible(_bn_info("OLDUSDT", status="CLOSE")) is False
+
+    # Excluded stablecoin and gold symbols
+    for sym in ("USDCUSDT", "XAUTUSDT", "PAXGUSDT"):
+        info = _bn_info(sym)
+        assert eligible(info) is False
+        assert is_excluded(info) is True
+    assert is_excluded(_bn_info("BTCUSDT")) is False
+
+
+def test_canonical_ids_ascii_chinese_unknown_stability_and_collision():
+    assert canonical_id("BTC") == "BTC-USDT-SWAP"
+    assert canonical_id("1000PEPE") == "1000PEPE-USDT-SWAP"
+    assert canonical_id("1INCH") == "1INCH-USDT-SWAP"
+    assert canonical_id("1MBABYDOGE") == "1MBABYDOGE-USDT-SWAP"
+
+    expected_chinese = {
+        "币安人生": "BIANRENSHENG-USDT-SWAP",
+        "我踏马来了": "WOTAMALAILE-USDT-SWAP",
+        "龙虾": "LONGXIA-USDT-SWAP",
+        "牛来": "NIULAI-USDT-SWAP",
+        "哈基米": "HAJIMI-USDT-SWAP",
+    }
+    assert set(REVIEWED_NON_ASCII_BASES) == set(expected_chinese)
+    for base, expected in expected_chinese.items():
+        assert canonical_id(base) == expected
+
+    # Unknown Chinese base -> deterministic U + uppercase hex of code points
+    unknown = canonical_id("测试币")
+    assert unknown == "U6D4B8BD55E01-USDT-SWAP"
+    assert canonical_id("测试币") == unknown
+
+    # Stored ID never changes even if reviewed mapping were different
+    stored = {"币安人生USDT": "CUSTOMOLD-USDT-SWAP"}
+    resolved, collisions = resolve_canonical_ids(
+        [_bn_info("币安人生USDT", "币安人生"), _bn_info("BTCUSDT")],
+        existing_by_binance=stored,
+    )
+    assert resolved["币安人生USDT"] == "CUSTOMOLD-USDT-SWAP"
+    assert resolved["BTCUSDT"] == "BTC-USDT-SWAP"
+    assert collisions == []
+
+    # Collision: two Binance symbols resolving to the same ID -> refuse newer one
+    older = _bn_info("LONGXIAUSDT", "LONGXIA", onboard=1700000000000)
+    newer = _bn_info("龙虾USDT", "龙虾", onboard=1750000000000)
+    other = _bn_info("ETHUSDT", "ETH", onboard=1760000000000)
+    resolved, collisions = resolve_canonical_ids([newer, older, other])
+    assert resolved == {
+        "LONGXIAUSDT": "LONGXIA-USDT-SWAP",
+        "ETHUSDT": "ETH-USDT-SWAP",
+    }
+    assert "龙虾USDT" not in resolved
+    assert len(collisions) == 1
+    assert collisions[0]["owner"] == "LONGXIAUSDT"
+    assert collisions[0]["refused"] == "龙虾USDT"
+
+    # Stored inactive symbol also blocks a new colliding Binance symbol
+    resolved2, collisions2 = resolve_canonical_ids(
+        [_bn_info("NEWLONGXIAUSDT", "LONGXIA", onboard=1600000000000)],
+        existing_by_binance={"OLDLONGXIAUSDT": "LONGXIA-USDT-SWAP"},
+    )
+    assert resolved2 == {}
+    assert len(collisions2) == 1
+    assert collisions2[0]["owner"] == "OLDLONGXIAUSDT"
+
+
+def test_okx_match_multipliers_aliases_price_gate_and_exact_priority():
+    bn_entries = [
+        _bn_info("BTCUSDT"),
+        _bn_info("1000PEPEUSDT"),
+        _bn_info("1000000MOGUSDT"),
+        _bn_info("1MBABYDOGEUSDT"),
+        _bn_info("1INCHUSDT"),
+        _bn_info("10000COQUSDT"),
+        # All 6 reviewed aliases (Binance base -> OKX base)
+        _bn_info("AIGENSYNUSDT"),
+        _bn_info("DATAIPUSDT"),
+        _bn_info("LUNA2USDT"),
+        _bn_info("PHAROSUSDT"),
+        _bn_info("QNTUSDT"),
+        _bn_info("RAYSOLUSDT"),
+        # Price-mismatch candidate (>3%) and exact-3% boundary candidate
+        _bn_info("BADPXUSDT"),
+        _bn_info("EDGE3USDT"),
+        # Exact vs multiplier competition on OKX DOGE-USDT-SWAP
+        _bn_info("DOGEUSDT"),
+        _bn_info("1000DOGEUSDT"),
+    ]
+    okx_insts = [
+        _okx_inst("BTC"),
+        _okx_inst("PEPE"),
+        _okx_inst("MOG"),
+        _okx_inst("BABYDOGE"),
+        _okx_inst("INCH"),  # Must NOT match 1INCHUSDT
+        _okx_inst("0COQ"),  # Must NOT match 10000COQUSDT
+        _okx_inst("AI"),
+        _okx_inst("DATA"),
+        _okx_inst("LUNA"),
+        _okx_inst("PROS"),
+        _okx_inst("QUANT"),
+        _okx_inst("RAY"),
+        _okx_inst("BADPX"),
+        _okx_inst("EDGE3"),
+        _okx_inst("DOGE"),
+        # Ineligible OKX contracts must be ignored
+        _okx_inst("SUSP", state="suspend"),
+        _okx_inst("INV", ct_type="inverse"),
+        _okx_inst("USDCSET", settle="USDC"),
+        _okx_inst("NONCRYPTO", category="2"),
+    ]
+    bn_entries.extend(
+        [
+            _bn_info("SUSPUSDT"),
+            _bn_info("INVUSDT"),
+            _bn_info("USDCSETUSDT"),
+            _bn_info("NONCRYPTOUSDT"),
+        ]
+    )
+    okx_tickers = [
+        {"instId": "BTC-USDT-SWAP", "last": "100000"},
+        {"instId": "PEPE-USDT-SWAP", "last": "0.000010"},
+        {"instId": "MOG-USDT-SWAP", "last": "0.000002"},
+        {"instId": "BABYDOGE-USDT-SWAP", "last": "0.000003"},
+        {"instId": "INCH-USDT-SWAP", "last": "0.50"},
+        {"instId": "0COQ-USDT-SWAP", "last": "0.01"},
+        {"instId": "AI-USDT-SWAP", "last": "1.00"},
+        {"instId": "DATA-USDT-SWAP", "last": "2.00"},
+        {"instId": "LUNA-USDT-SWAP", "last": "0.50"},
+        {"instId": "PROS-USDT-SWAP", "last": "0.40"},
+        {"instId": "QUANT-USDT-SWAP", "last": "80.00"},
+        {"instId": "RAY-USDT-SWAP", "last": "3.00"},
+        {"instId": "BADPX-USDT-SWAP", "last": "10.00"},
+        {"instId": "EDGE3-USDT-SWAP", "last": "100.00"},
+        {"instId": "DOGE-USDT-SWAP", "last": "0.20"},
+        {"instId": "SUSP-USDT-SWAP", "last": "1.00"},
+        {"instId": "INV-USDT-SWAP", "last": "1.00"},
+        {"instId": "USDCSET-USDT-SWAP", "last": "1.00"},
+        {"instId": "NONCRYPTO-USDT-SWAP", "last": "1.00"},
+    ]
+    bn_marks = {
+        "BTCUSDT": Decimal("100050"),
+        "1000PEPEUSDT": Decimal("0.01001"),
+        "1000000MOGUSDT": Decimal("2.00"),
+        "1MBABYDOGEUSDT": Decimal("3.01"),
+        "1INCHUSDT": Decimal("0.50"),
+        "10000COQUSDT": Decimal("10.00"),
+        "AIGENSYNUSDT": Decimal("1.005"),
+        "DATAIPUSDT": Decimal("1.99"),
+        "LUNA2USDT": Decimal("0.505"),
+        "PHAROSUSDT": Decimal("0.40"),
+        "QNTUSDT": Decimal("80.10"),
+        "RAYSOLUSDT": Decimal("2.99"),
+        "BADPXUSDT": Decimal("10.31"),  # +3.1% -> rejected
+        "EDGE3USDT": Decimal("103.00"),  # exact +3.0% -> accepted
+        "DOGEUSDT": Decimal("0.201"),  # exact match (+50bps)
+        "1000DOGEUSDT": Decimal("200.00"),  # multiplier match (0bps), must lose
+        "SUSPUSDT": Decimal("1.00"),
+        "INVUSDT": Decimal("1.00"),
+        "USDCSETUSDT": Decimal("1.00"),
+        "NONCRYPTOUSDT": Decimal("1.00"),
+    }
+
+    matches, failures = okx_match(bn_entries, okx_insts, okx_tickers, bn_marks)
+
+    assert matches["BTCUSDT"].okx_symbol == "BTC-USDT-SWAP"
+    assert matches["BTCUSDT"].okx_price_mult == 1
+    assert matches["BTCUSDT"].okx_price_diff_bps == pytest.approx(5.0)
+
+    assert matches["1000PEPEUSDT"].okx_symbol == "PEPE-USDT-SWAP"
+    assert matches["1000PEPEUSDT"].okx_price_mult == 1000
+    assert matches["1000000MOGUSDT"].okx_symbol == "MOG-USDT-SWAP"
+    assert matches["1000000MOGUSDT"].okx_price_mult == 1_000_000
+    assert matches["1MBABYDOGEUSDT"].okx_symbol == "BABYDOGE-USDT-SWAP"
+    assert matches["1MBABYDOGEUSDT"].okx_price_mult == 1_000_000
+
+    # 1INCH and 10000COQ must NOT strip prefixes
+    assert matches["1INCHUSDT"].okx_symbol is None
+    assert matches["10000COQUSDT"].okx_symbol is None
+
+    # All 6 reviewed aliases matched
+    assert len(REVIEWED_OKX_ALIASES) == 6
+    for bn_base, okx_base in REVIEWED_OKX_ALIASES.items():
+        m = matches[f"{bn_base}USDT"]
+        assert m.okx_symbol == f"{okx_base}-USDT-SWAP"
+        assert m.okx_price_mult == 1
+
+    # >3% rejected, exact 3% accepted
+    assert matches["BADPXUSDT"].okx_symbol is None
+    assert matches["EDGE3USDT"].okx_symbol == "EDGE3-USDT-SWAP"
+    assert matches["EDGE3USDT"].okx_price_diff_bps == pytest.approx(300.0)
+    assert len(failures) == 1
+    assert failures[0].binance_symbol == "BADPXUSDT"
+    assert failures[0].okx_symbol == "BADPX-USDT-SWAP"
+
+    # Exact wins over multiplier even when multiplier has closer price
+    assert matches["DOGEUSDT"].okx_symbol == "DOGE-USDT-SWAP"
+    assert matches["DOGEUSDT"].okx_price_mult == 1
+    assert matches["1000DOGEUSDT"].okx_symbol is None
+
+    # Ineligible OKX instruments ignored
+    for sym in ("SUSPUSDT", "INVUSDT", "USDCSETUSDT", "NONCRYPTOUSDT"):
+        assert matches[sym].okx_symbol is None
+
+    # Every matched OKX symbol is unique (1-to-1)
+    used_okx = [m.okx_symbol for m in matches.values() if m.okx_symbol is not None]
+    assert len(used_okx) == len(set(used_okx))
+
+
+def test_assign_tiers_daily_promotion_hard_cap_and_ties():
+    # Ties broken by symbol ascending
+    vols = {
+        "C-USDT-SWAP": Decimal("100"),
+        "A-USDT-SWAP": Decimal("100"),
+        "B-USDT-SWAP": Decimal("100"),
+        "D-USDT-SWAP": Decimal("50"),
+    }
+    daily = assign_tiers(vols, {}, daily=True, limit=2, hard_cap=3)
+    assert daily == {
+        "A-USDT-SWAP": "fast",
+        "B-USDT-SWAP": "fast",
+        "C-USDT-SWAP": "slow",
+        "D-USDT-SWAP": "slow",
+    }
+
+    # Intraday: promote slow coin entering top limit, never demote existing fast
+    vols_up = {
+        "A-USDT-SWAP": Decimal("10"),
+        "B-USDT-SWAP": Decimal("20"),
+        "C-USDT-SWAP": Decimal("500"),
+        "D-USDT-SWAP": Decimal("400"),
+        "E-USDT-SWAP": Decimal("300"),
+    }
+    intraday = assign_tiers(vols_up, daily, daily=False, limit=3, hard_cap=4)
+    # A and B stay fast (never demoted); C (500) and D (400) promoted up to cap=4;
+    # E (300) cannot be promoted because hard_cap=4 is reached.
+    assert intraday == {
+        "A-USDT-SWAP": "fast",
+        "B-USDT-SWAP": "fast",
+        "C-USDT-SWAP": "fast",
+        "D-USDT-SWAP": "fast",
+        "E-USDT-SWAP": "slow",
+    }
+
+    # Next daily run resets back to exact top limit=3 (demoting A and B)
+    daily2 = assign_tiers(vols_up, intraday, daily=True, limit=3, hard_cap=4)
+    assert daily2 == {
+        "C-USDT-SWAP": "fast",
+        "D-USDT-SWAP": "fast",
+        "E-USDT-SWAP": "fast",
+        "A-USDT-SWAP": "slow",
+        "B-USDT-SWAP": "slow",
+    }
+
+    # Deterministic regardless of input order and handles None volumes
+    rev = dict(reversed(list(vols_up.items())))
+    rev["Z-USDT-SWAP"] = None
+    expected_det = assign_tiers(
+        {**vols_up, "Z-USDT-SWAP": None}, intraday, daily=False, limit=3, hard_cap=4
+    )
+    assert assign_tiers(rev, intraday, daily=False, limit=3, hard_cap=4) == expected_det
+
+
+async def test_http_client_weight_429_418_latch_no_retry_and_chinese_param():
+    now = [1000.0]
+    calls: list[tuple[str, dict | None, float]] = []
+    responses: list[SimpleNamespace] = []
+
+    async def transport(url, params=None, timeout=15.0):
+        calls.append((url, params, timeout))
+        return responses.pop(0)
+
+    def _resp(status: int, body=None, headers=None):
+        return SimpleNamespace(
+            status=status,
+            headers=headers or {},
+            json=AsyncMock(return_value=body),
+        )
+
+    client = BinanceHttpClient(
+        "https://fapi.binance.com",
+        transport=transport,
+        clock=lambda: now[0],
+    )
+
+    # 1) Normal 200 reads X-MBX-USED-WEIGHT-1M and keeps params separate from URL
+    responses.append(_resp(200, {"ok": True}, headers={"x-mbx-used-weight-1m": "42"}))
+    data = await client.get("/fapi/v1/ticker/24hr", params={"symbol": "币安人生USDT"})
+    assert data == {"ok": True}
+    assert client.used_weight_1m == 42
+    assert calls[-1][0] == "https://fapi.binance.com/fapi/v1/ticker/24hr"
+    assert calls[-1][1] == {"symbol": "币安人生USDT"}
+
+    # 2) HTTP 429 with Retry-After latches and short-circuits later calls
+    responses.append(
+        _resp(
+            429,
+            {"code": -1003, "msg": "Too many requests"},
+            headers={"Retry-After": "30", "X-MBX-USED-WEIGHT-1M": "2401"},
+        )
+    )
+    with pytest.raises(RateLimited) as exc429:
+        await client.get("/fapi/v1/exchangeInfo")
+    assert exc429.value.status == 429
+    assert exc429.value.retry_after == 30.0
+    assert exc429.value.latched is False
+    assert client.used_weight_1m == 2401
+
+    call_count_before = len(calls)
+    now[0] += 10.0
+    with pytest.raises(RateLimited) as latched:
+        await client.get("/fapi/v1/fundingInfo")
+    assert latched.value.latched is True
+    assert latched.value.retry_after == pytest.approx(20.0)
+    assert len(calls) == call_count_before  # transport NOT invoked
+
+    # After latch expires, calls resume
+    now[0] += 25.0
+    responses.append(_resp(200, []))
+    assert await client.get("/fapi/v1/fundingInfo") == []
+
+    # 3) HTTP 418 without Retry-After latches for at least 120s
+    responses.append(_resp(418, {"code": -1003, "msg": "IP banned"}))
+    with pytest.raises(RateLimited) as exc418:
+        await client.get("/fapi/v1/premiumIndex")
+    assert exc418.value.status == 418
+    assert exc418.value.retry_after >= 120.0
+    assert exc418.value.latched is False
+
+    now[0] += 119.0
+    with pytest.raises(RateLimited) as still_latched:
+        await client.get("/fapi/v1/exchangeInfo")
+    assert still_latched.value.latched is True
+
+    # 4) HTTP 451 / 400 raises BinanceHttpError immediately with zero retries
+    now[0] += 5.0
+    responses.append(_resp(451, {"code": 0, "msg": "Service unavailable from US"}))
+    before_451 = len(calls)
+    with pytest.raises(BinanceHttpError) as exc451:
+        await client.get("/fapi/v1/exchangeInfo")
+    assert exc451.value.status == 451
+    assert len(calls) == before_451 + 1
+
+    # 5) Real aiohttp.ClientSession encodes non-ASCII params into percent-encoded UTF-8
+    captured_urls: list[str] = []
+
+    class _FakeRespCM:
+        async def __aenter__(self):
+            return _resp(200, {"symbol": "币安人生USDT"})
+
+        async def __aexit__(self, *args):
+            return None
+
+    async with aiohttp.ClientSession() as real_session:
+
+        def _capture_get(url, *, params=None, **kwargs):
+            captured_urls.append(str(URL(url).update_query(params)))
+            return _FakeRespCM()
+
+        real_session.get = _capture_get
+        session_client = BinanceHttpClient(
+            "https://fapi.binance.com", session=real_session
+        )
+        res = await session_client.get(
+            "/fapi/v1/ticker/24hr", params={"symbol": "币安人生USDT"}
+        )
+        assert res["symbol"] == "币安人生USDT"
+    assert len(captured_urls) == 1
+    assert "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT" in captured_urls[0]
+
+
+def _make_mock_client(
+    symbols: list[dict],
+    *,
+    funding: list[dict] | None = None,
+    tickers: list[dict] | None = None,
+    marks: list[dict] | None = None,
+) -> BinanceHttpClient:
+    payloads = {
+        "/fapi/v1/exchangeInfo": {"symbols": symbols},
+        "/fapi/v1/fundingInfo": funding or [],
+        "/fapi/v1/ticker/24hr": tickers
+        or [
+            {"symbol": s["symbol"], "quoteVolume": str(10000 - i)}
+            for i, s in enumerate(symbols)
+        ],
+        "/fapi/v1/premiumIndex": marks
+        or [{"symbol": s["symbol"], "markPrice": "10.0"} for s in symbols],
+    }
+
+    async def transport(url, params=None, timeout=15.0):
+        for path, body in payloads.items():
+            if url.endswith(path):
+                return SimpleNamespace(
+                    status=200, headers={}, json=AsyncMock(return_value=body)
+                )
+        raise AssertionError(f"Unexpected URL {url}")
+
+    return BinanceHttpClient("https://fapi.binance.com", transport=transport)
+
+
+async def test_discovery_partial_response_guard_and_okx_failure():
+    class _GuardConn:
+        def __init__(self, existing_rows):
+            self.existing_rows = existing_rows
+            self.writes = 0
+
+        async def fetch(self, sql, *args):
+            return list(self.existing_rows)
+
+        async def execute(self, sql, *args):
+            self.writes += 1
+
+        def transaction(self):
+            class _Tx:
+                async def __aenter__(self):
+                    return None
+
+                async def __aexit__(self, *args):
+                    return None
+
+            return _Tx()
+
+    class _GuardPool:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def acquire(self):
+            conn = self.conn
+
+            class _Acq:
+                async def __aenter__(self):
+                    return conn
+
+                async def __aexit__(self, *args):
+                    return None
+
+            return _Acq()
+
+    # 1) Fewer than 300 active symbols -> abort, zero writes
+    conn_few = _GuardConn([])
+    few_symbols = [_bn_info(f"C{i:03d}USDT") for i in range(299)]
+    with pytest.raises(PartialCatalogError):
+        await refresh(
+            _GuardPool(conn_few),
+            _make_mock_client(few_symbols),
+            None,
+            now=T0,
+        )
+    assert conn_few.writes == 0
+
+    # 2) Drop > 20% from stored active count (400 -> 319) -> abort, zero writes
+    stored_400 = [
+        {
+            "symbol": f"C{i:03d}-USDT-SWAP",
+            "binance_symbol": f"C{i:03d}USDT",
+            "display_name": f"C{i:03d}",
+            "status": "active",
+            "exchange_status": "TRADING",
+            "onboard_at": T0,
+            "first_seen_at": T0,
+            "last_seen_at": T0,
+            "inactive_at": None,
+            "tick_size": Decimal("0.01"),
+            "step_size": Decimal("0.001"),
+            "min_qty": Decimal("0.001"),
+            "min_notional": Decimal("5"),
+            "funding_interval_hours": 8,
+            "funding_cap": None,
+            "funding_floor": None,
+            "quote_volume_24h": Decimal("100"),
+            "ratio_tier": "fast" if i < 350 else "slow",
+            "tier_since": T0,
+            "okx_symbol": f"C{i:03d}-USDT-SWAP" if i == 0 else None,
+            "okx_price_mult": 1 if i == 0 else None,
+            "okx_checked_at": T0 if i == 0 else None,
+            "okx_price_diff_bps": 2.5 if i == 0 else None,
+            "updated_at": T0,
+        }
+        for i in range(400)
+    ]
+    conn_drop = _GuardConn(stored_400)
+    dropped_319 = [_bn_info(f"C{i:03d}USDT") for i in range(319)]
+    with pytest.raises(PartialCatalogError):
+        await refresh(
+            _GuardPool(conn_drop),
+            _make_mock_client(dropped_319),
+            None,
+            now=T0,
+        )
+    assert conn_drop.writes == 0
+
+    # 3) OKX failure must not block Binance refresh; preserves existing okx_* values
+    async def broken_okx():
+        raise RuntimeError("OKX 503 unavailable")
+
+    conn_okx_fail = _GuardConn(stored_400)
+    all_400 = [_bn_info(f"C{i:03d}USDT") for i in range(400)]
+    report = await refresh(
+        _GuardPool(conn_okx_fail),
+        _make_mock_client(all_400),
+        broken_okx,
+        now=T0,
+        dry_run=True,
+    )
+    assert report.okx_available is False
+    assert report.active_count == 400
+    assert report.okx_matched_count == 1  # C000 kept its existing OKX match
+    assert conn_okx_fail.writes == 0
+
+
+def test_bn_symbols_migration_verbatim_in_init_db_and_ci():
+    init_db = (SCRIPTS / "init_db.sql").read_text()
+    migration = (SCRIPTS / "migrate_bn_symbols.sql").read_text().strip()
+    rollback = (SCRIPTS / "rollback_bn_symbols.sql").read_text().strip()
+    ci_backend = (SCRIPTS.parent / "ci" / "backend.sh").read_text()
+
+    assert migration in init_db
+    assert "CREATE TABLE IF NOT EXISTS bn_symbols" in migration
+    assert "CREATE TABLE IF NOT EXISTS bn_symbol_tier_changes" in migration
+    assert "DROP TABLE IF EXISTS bn_symbol_tier_changes" in rollback
+    assert "DROP TABLE IF EXISTS bn_symbols" in rollback
+    assert "migrate_bn_symbols" in ci_backend
