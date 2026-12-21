@@ -780,26 +780,25 @@ class _FakePool:
 
 
 async def test_writers_taskgroup_shared_close_conflicts_and_overflow():
-    seen_pks: set[tuple[str, ...]] = set()
+    seen_pks: set[tuple[str, tuple[str, ...]]] = set()
     recorded: dict[str, list[tuple[str, ...]]] = {}
 
     async def dedup_execute(sql: str, *arrays):
         if "bn_kline_1m" in sql:
-            keys = list(zip(arrays[0], arrays[1]))
-            recorded.setdefault("bn_kline_1m", []).extend(keys)
+            table, keys = "bn_kline_1m", list(zip(arrays[0], arrays[1]))
         elif "bn_mark_1m" in sql:
-            keys = list(zip(arrays[0], arrays[1]))
-            recorded.setdefault("bn_mark_1m", []).extend(keys)
+            table, keys = "bn_mark_1m", list(zip(arrays[0], arrays[1]))
         elif "bn_liquidations" in sql:
+            table = "bn_liquidations"
             keys = list(zip(arrays[0], arrays[1], arrays[2], arrays[3], arrays[4]))
-            recorded.setdefault("bn_liquidations", []).extend(keys)
         else:
-            keys = list(zip(arrays[0], arrays[1], arrays[4]))
-            recorded.setdefault("bn_funding", []).extend(keys)
+            table, keys = "bn_funding", list(zip(arrays[0], arrays[1], arrays[4]))
+        recorded.setdefault(table, []).extend(keys)
         inserted = 0
         for key in keys:
-            if key not in seen_pks:
-                seen_pks.add(key)
+            pk = (table, key)
+            if pk not in seen_pks:
+                seen_pks.add(pk)
                 inserted += 1
         return f"INSERT 0 {inserted}"
 

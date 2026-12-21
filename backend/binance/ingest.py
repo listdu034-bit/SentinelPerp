@@ -278,7 +278,7 @@ def parse_kline_event(
         return None
     if isinstance(raw.get("data"), Mapping) and "k" not in raw:
         raw = raw["data"]
-    k = raw.get("k") if isinstance(raw.get("k"), Mapping) else raw
+    k = raw["k"] if "k" in raw else raw
     if not isinstance(k, Mapping):
         if stats is not None:
             stats["parse_errors"] += 1
@@ -453,7 +453,7 @@ def parse_liquidation_event(
         return None
     if isinstance(raw.get("data"), Mapping) and "o" not in raw and "s" not in raw:
         raw = raw["data"]
-    order = raw.get("o") if isinstance(raw.get("o"), Mapping) else raw
+    order = raw["o"] if "o" in raw else raw
     if not isinstance(order, Mapping):
         if stats is not None:
             stats["parse_errors"] += 1

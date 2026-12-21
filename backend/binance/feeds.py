@@ -139,6 +139,7 @@ class BinanceFeedManager:
         await asyncio.sleep(0)
         if task.done():
             task.result()
+            raise RuntimeError("Binance FeedHandler exited during startup")
 
         self.handler, self.feeds, self.task = handler, feeds, task
         self._symbols = set(ordered)

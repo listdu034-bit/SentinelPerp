@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -18,6 +17,7 @@ from backend.binance import discovery as bn_discovery
 from backend.binance.discovery import PartialCatalogError, refresh
 from backend.binance.rest import BinanceRestClient
 from backend.binance.symbols_cli import run_cli
+from tests.bn_http_fake import route_session
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
@@ -135,44 +135,6 @@ def _fixture(count: int = 305):
     return symbols, funding, tickers, marks, okx_insts, okx_tickers
 
 
-class _FakeResp:
-    def __init__(self, status: int, body: str):
-        self.status = status
-        self._body = body
-        self.headers: dict[str, str] = {}
-        self.reason = "OK"
-
-    async def text(self, encoding=None, errors="strict"):
-        return self._body
-
-    async def read(self):
-        return self._body.encode("utf-8")
-
-
-class _FakeSession:
-    def __init__(self, payloads: dict[str, object]):
-        self._payloads = payloads
-
-    def request(self, method, url, **kwargs):
-        payloads = self._payloads
-
-        class _CM:
-            async def __aenter__(self):
-                text = str(url)
-                for path, body_val in payloads.items():
-                    if text.endswith(path):
-                        return _FakeResp(200, json.dumps(body_val))
-                raise AssertionError(f"Unexpected URL {url}")
-
-            async def __aexit__(self, *args):
-                return None
-
-        return _CM()
-
-    async def close(self):
-        return None
-
-
 def _mock_client(symbols, funding, tickers, marks) -> BinanceRestClient:
     payloads = {
         "/exchangeInfo": {"symbols": symbols},
@@ -180,7 +142,9 @@ def _mock_client(symbols, funding, tickers, marks) -> BinanceRestClient:
         "/ticker/24hr": tickers,
         "/premiumIndex": marks,
     }
-    return BinanceRestClient("https://fapi.binance.com", session=_FakeSession(payloads))
+    return BinanceRestClient(
+        "https://fapi.binance.com", session=route_session(payloads)
+    )
 
 
 async def _public_bn_symbols_snapshot(conn):

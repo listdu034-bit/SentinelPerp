@@ -26,7 +26,7 @@ GAP_LOOKBACK = timedelta(hours=24)
 MINUTE_REFILL_LOOKBACK_MINUTES = 10
 FUNDING_PAGE_LIMIT = 1000
 MAX_KLINE_RANGE_LIMIT = 1000
-FUNDING_STATE_KEY = "funding_last_time"
+QUEUE_BACKPRESSURE_POLL_SECONDS = 0.5
 
 _DEFAULT_RETRY = SimpleNamespace(write_retry_attempts=3, retry_max_seconds=2.0)
 
@@ -279,7 +279,16 @@ class KlineRefiller:
         limit: int,
         now_ms: int,
         receipt: datetime | None,
+        *,
+        backpressure: bool = False,
     ) -> int:
+        if backpressure:
+            max_depth = getattr(self.kline_writer, "max_depth", 0)
+            if max_depth > 0:
+                half = max_depth // 2
+                while self.kline_writer.stats.qsize > half:
+                    self.stats["queue_waits"] += 1
+                    await self._sleep(QUEUE_BACKPRESSURE_POLL_SECONDS)
         rows = await client.klines(
             window.binance_symbol,
             interval="1m",
@@ -356,7 +365,14 @@ class KlineRefiller:
                     )
                     try:
                         filled += await self._fetch_range(
-                            self.backfill_client, window, s, e, limit, now_ms, receipt
+                            self.backfill_client,
+                            window,
+                            s,
+                            e,
+                            limit,
+                            now_ms,
+                            receipt,
+                            backpressure=True,
                         )
                         break
                     except RateLimited as exc:
@@ -384,7 +400,7 @@ class KlineRefiller:
 
 
 class SettledFundingCollector:
-    """Paginated global /fapi/v1/fundingRate poller persisted via bn_collector_state."""
+    """Paginated global /fapi/v1/fundingRate poller anchored on bn_funding max time."""
 
     def __init__(
         self,
@@ -413,24 +429,21 @@ class SettledFundingCollector:
         self.last_error_at = (when or self._wall_clock()).astimezone(timezone.utc)
 
     async def _initial_start_ms(self, now: datetime) -> int:
-        state = await load_collector_state(
-            self.pool, FUNDING_STATE_KEY, sleep=self._sleep
-        )
-        if state:
-            last_ms = _parse_pos_int(state.get("last_funding_ms"))
-            if last_ms is not None:
-                return last_ms
+        lookback = now - GAP_LOOKBACK
         stored_max = await _with_conn(
             self.pool,
             lambda c: c.fetchval("SELECT max(time) FROM bn_funding"),
             sleep=self._sleep,
         )
-        if stored_max is not None:
-            return int(stored_max.astimezone(timezone.utc).timestamp() * 1000)
-        return int((now - GAP_LOOKBACK).timestamp() * 1000)
+        start = (
+            min(stored_max.astimezone(timezone.utc), lookback)
+            if stored_max is not None
+            else lookback
+        )
+        return int(start.timestamp() * 1000)
 
     async def sync(self, *, now: datetime | None = None) -> int:
-        """Page forward from last stored funding time until a partial page (<1000)."""
+        """Page forward from min(max(bn_funding.time), now - 24h) until partial page."""
         now_utc = (now or self._wall_clock()).astimezone(timezone.utc)
         receipt_override = now_utc if now is not None else None
         cursor_ms = await self._initial_start_ms(now_utc)
@@ -490,13 +503,6 @@ class SettledFundingCollector:
             else:
                 next_cursor_ms = max_ms
 
-            await save_collector_state(
-                self.pool,
-                FUNDING_STATE_KEY,
-                {"last_funding_ms": next_cursor_ms},
-                receipt,
-                sleep=self._sleep,
-            )
             if partial:
                 break
             cursor_ms = next_cursor_ms

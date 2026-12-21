@@ -417,6 +417,15 @@ async def test_replace_universe_stops_restarts_and_fails_loudly(monkeypatch):
         with pytest.raises(RuntimeError, match="cannot start feed"):
             await mgr.replace_universe(["BTCUSDT", "ETHUSDT", "SOLUSDT"])
         assert handlers[1].stopped is True
+
+        # FeedHandler returning normally during start() also raises loudly
+        class _EarlyExitHandler(_FakeFeedHandler):
+            async def run_async(self, install_signal_handlers: bool = True) -> None:
+                return None
+
+        monkeypatch.setattr(feeds_mod, "FeedHandler", _EarlyExitHandler)
+        with pytest.raises(RuntimeError, match="exited during startup"):
+            await mgr.start(["BTCUSDT"])
     finally:
         await mgr.stop()
 

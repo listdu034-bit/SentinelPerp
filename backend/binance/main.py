@@ -40,7 +40,7 @@ from backend.binance.rest import BinanceRestClient, make_rest_clients
 from backend.config.settings import Settings, get_settings
 from backend.storage.lease import OWNER_TTL, CollectorLease
 from backend.storage.redis_client import RedisClient
-from backend.utils.logger import StatusLogThrottle, configure_logging
+from backend.utils.logger import configure_logging
 from backend.utils.retry import io_retry
 
 log = structlog.get_logger(__name__)
@@ -48,6 +48,7 @@ log = structlog.get_logger(__name__)
 OWNER_KEY = "collector:binance:owner"
 STATUS_KEY = "collector:binance:status"
 STATUS_TTL = 60
+STATUS_LOG_INTERVAL_SECONDS = 60.0
 HEARTBEAT_SECONDS = 5.0
 MARK_FLUSH_POLL_SECONDS = 0.5
 GAP_SCAN_INTERVAL_SECONDS = 3600.0
@@ -123,6 +124,7 @@ class BinanceOwner(CollectorLease):
                 await self._sleep(poll_seconds)
         return False
 
+    # Repeats TradeOwner.run; to be merged when the OKX side moves to cryptofeed 3.
     async def run(self, *, renew_seconds: float = 10.0) -> None:
         while True:
             if self.owner and not self.holds_lease():
@@ -190,7 +192,7 @@ class BinanceCollector:
         self._symbol_windows: list[SymbolWindow] = []
         self.last_error: str | None = None
         self.last_error_at: datetime | None = None
-        self._status_throttle = StatusLogThrottle(60.0)
+        self._last_status_log: float | None = None
         self.feed_manager = feed_manager or BinanceFeedManager(
             on_kline=self.on_kline,
             on_mark=self.on_mark,
@@ -409,6 +411,33 @@ class BinanceCollector:
             "last_error_at": last_err_at.isoformat() if last_err_at else None,
         }
 
+    @staticmethod
+    def build_status_summary(status: dict[str, Any]) -> dict[str, Any]:
+        """Compact per-minute log summary without volatile per-connection counters."""
+        conns = status.get("connections") or {}
+        open_conns = sum(1 for c in conns.values() if c.get("open"))
+        datasets_in = status.get("datasets") or {}
+        datasets_out: dict[str, dict[str, Any]] = {}
+        for name, ds in datasets_in.items():
+            entry: dict[str, Any] = {
+                "last_minute": ds.get("last_closed_minute"),
+                "dropped": ds.get("dropped", 0),
+                "dropped_failed": ds.get("dropped_failed", 0),
+            }
+            if "missing_last_minute" in ds:
+                entry["missing"] = ds["missing_last_minute"]
+            if "refill_requests" in ds:
+                entry["refill_requests"] = ds["refill_requests"]
+            if "refill_rows" in ds:
+                entry["refill_rows"] = ds["refill_rows"]
+            datasets_out[name] = entry
+        return {
+            "connections": f"{open_conns}/{len(conns)}",
+            "datasets": datasets_out,
+            "used_weight_1m": status.get("used_weight_1m"),
+            "last_error": status.get("last_error"),
+        }
+
     async def publish_status_once(self) -> dict[str, Any]:
         status = self.build_status()
         try:
@@ -418,8 +447,13 @@ class BinanceCollector:
                 )
         except Exception:
             log.warning("binance_status_cache_failed", exc_info=True)
-        if self._status_throttle.should_log(status, now=self._clock()):
-            log.info("binance_status", **status)
+        now = self._clock()
+        if (
+            self._last_status_log is None
+            or (now - self._last_status_log) >= STATUS_LOG_INTERVAL_SECONDS
+        ):
+            self._last_status_log = now
+            log.info("binance_status", **self.build_status_summary(status))
         return status
 
     async def _discovery_loop(self) -> None:
@@ -466,13 +500,10 @@ class BinanceCollector:
     async def _heartbeat_loop(self) -> None:
         while True:
             feed_task = getattr(self.feed_manager, "task", None)
-            if (
-                feed_task
-                and feed_task.done()
-                and not feed_task.cancelled()
-                and feed_task.exception()
-            ):
-                raise feed_task.exception()
+            if feed_task is not None and feed_task.done():
+                if not feed_task.cancelled() and feed_task.exception() is not None:
+                    raise feed_task.exception()
+                raise RuntimeError("Binance FeedHandler task exited unexpectedly")
             await self.publish_status_once()
             await self._sleep(HEARTBEAT_SECONDS)
 
@@ -490,73 +521,82 @@ class BinanceCollector:
             log.info("binance_collector_stopped_before_lease")
             return
         writer_list = list(self.writers.values())
-        async with asyncio.TaskGroup() as writer_tg:
-            writer_tasks = [
-                t
-                for name, w in self.writers.items()
-                if (
-                    t := w.start_writer(
-                        writer_tg,
-                        name=f"binance-writer-{name}",
-                        owner=self,
-                        shared=True,
+        try:
+            async with asyncio.TaskGroup() as writer_tg:
+                writer_tasks = [
+                    t
+                    for name, w in self.writers.items()
+                    if (
+                        t := w.start_writer(
+                            writer_tg,
+                            name=f"binance-writer-{name}",
+                            owner=self,
+                            shared=True,
+                        )
                     )
+                    is not None
+                ]
+                lease_task = asyncio.create_task(self.lease.run(), name="binance-lease")
+                stop_task = asyncio.create_task(
+                    stop_event.wait(), name="binance-shutdown"
                 )
-                is not None
-            ]
-            lease_task = asyncio.create_task(self.lease.run(), name="binance-lease")
-            stop_task = asyncio.create_task(stop_event.wait(), name="binance-shutdown")
-            startup_task = asyncio.create_task(
-                self._startup_sequence(), name="binance-startup"
-            )
-            tasks: list[asyncio.Task[Any]] = [lease_task, stop_task, startup_task]
-            try:
-                done, _ = await asyncio.wait(
-                    [*tasks, *writer_tasks], return_when=asyncio.FIRST_COMPLETED
+                startup_task = asyncio.create_task(
+                    self._startup_sequence(), name="binance-startup"
                 )
-                if stop_task in done:
-                    log.info("binance_collector_stopped_during_startup")
-                    return
-                if startup_task not in done:
+                tasks: list[asyncio.Task[Any]] = [lease_task, stop_task, startup_task]
+                try:
+                    done, _ = await asyncio.wait(
+                        [*tasks, *writer_tasks], return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if stop_task in done:
+                        log.info("binance_collector_stopped_during_startup")
+                        return
+                    if startup_task not in done:
+                        for task in done:
+                            await task
+                        raise RuntimeError("Binance startup aborted by lease or writer")
+                    await startup_task
+                    tasks = [
+                        lease_task,
+                        stop_task,
+                        asyncio.create_task(
+                            self._discovery_loop(), name="binance-discovery"
+                        ),
+                        asyncio.create_task(
+                            self._mark_flush_loop(), name="binance-mark-flush"
+                        ),
+                        asyncio.create_task(
+                            self._refill_minute_loop(), name="binance-refill-minute"
+                        ),
+                        asyncio.create_task(
+                            self._refill_gap_loop(), name="binance-refill-24h"
+                        ),
+                        asyncio.create_task(
+                            self._funding_loop(), name="binance-funding"
+                        ),
+                        asyncio.create_task(
+                            self._heartbeat_loop(), name="binance-heartbeat"
+                        ),
+                    ]
+                    done, _ = await asyncio.wait(
+                        [*tasks, *writer_tasks], return_when=asyncio.FIRST_COMPLETED
+                    )
                     for task in done:
                         await task
-                    raise RuntimeError("Binance startup aborted by lease or writer")
-                await startup_task
-                tasks = [
-                    lease_task,
-                    stop_task,
-                    asyncio.create_task(
-                        self._discovery_loop(), name="binance-discovery"
-                    ),
-                    asyncio.create_task(
-                        self._mark_flush_loop(), name="binance-mark-flush"
-                    ),
-                    asyncio.create_task(
-                        self._refill_minute_loop(), name="binance-refill-minute"
-                    ),
-                    asyncio.create_task(
-                        self._refill_gap_loop(), name="binance-refill-24h"
-                    ),
-                    asyncio.create_task(self._funding_loop(), name="binance-funding"),
-                    asyncio.create_task(
-                        self._heartbeat_loop(), name="binance-heartbeat"
-                    ),
-                ]
-                done, _ = await asyncio.wait(
-                    [*tasks, *writer_tasks], return_when=asyncio.FIRST_COMPLETED
-                )
-                for task in done:
-                    await task
-            finally:
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                await self.feed_manager.stop()
-                await finish_writers(
-                    [w for w in writer_list if w.release_owner()], deadline=10.0
-                )
-                log.info("binance_collector_stopped")
+                finally:
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    await self.feed_manager.stop()
+                    await finish_writers(
+                        [w for w in writer_list if w.release_owner()], deadline=10.0
+                    )
+                    log.info("binance_collector_stopped")
+        except ExceptionGroup as eg:
+            if len(eg.exceptions) == 1:
+                raise eg.exceptions[0] from None
+            raise
 
 
 async def run() -> None:

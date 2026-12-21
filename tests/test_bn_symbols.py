@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -33,6 +32,12 @@ from backend.binance.symbols import (
     resolve_canonical_ids,
 )
 from backend.config.settings import Settings
+from tests.bn_http_fake import (
+    FakeHttpResponse,
+    FakeHttpSession,
+    json_response,
+    route_session,
+)
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 T0 = datetime(2026, 12, 21, 5, 0, tzinfo=timezone.utc)
@@ -466,64 +471,6 @@ def test_assign_tiers_daily_promotion_hard_cap_and_ties():
     assert assign_tiers(rev, intraday, daily=False, limit=3, hard_cap=4) == expected_det
 
 
-class _FakeAiohttpResponse:
-    def __init__(
-        self,
-        status: int,
-        body: str,
-        *,
-        headers: dict[str, str] | None = None,
-        reason: str = "OK",
-    ):
-        self.status = status
-        self._body = body
-        self.headers = headers or {}
-        self.reason = reason
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return None
-
-    async def text(self, encoding=None, errors="strict"):
-        return self._body
-
-    async def read(self):
-        return self._body.encode("utf-8")
-
-
-class _FakeAiohttpSession:
-    def __init__(self, handler):
-        self._handler = handler
-        self.closed = False
-
-    def request(self, method, url, **kwargs):
-        return _FakeRequestCM(self._handler, method, str(url), kwargs)
-
-    async def close(self):
-        self.closed = True
-
-
-class _FakeRequestCM:
-    def __init__(self, handler, method, url, kwargs):
-        self._handler = handler
-        self._method = method
-        self._url = url
-        self._kwargs = kwargs
-        self._resp = None
-
-    async def __aenter__(self):
-        res = self._handler(self._method, self._url, self._kwargs)
-        if asyncio.iscoroutine(res):
-            res = await res
-        self._resp = res
-        return res
-
-    async def __aexit__(self, *args):
-        return None
-
-
 async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
     now = [1000.0]
     calls: list[str] = []
@@ -536,14 +483,9 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
             raise nxt
         return nxt
 
-    def _json_resp(status: int, payload, headers=None, reason="OK"):
-        return _FakeAiohttpResponse(
-            status, json.dumps(payload), headers=headers, reason=reason
-        )
-
     client = BinanceRestClient(
         "https://fapi.binance.com",
-        session=_FakeAiohttpSession(handler),
+        session=FakeHttpSession(handler),
         rate_limit_ms=1,
         max_retries_on_failure=2,
         retry_delay_ms=1,
@@ -556,7 +498,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
     try:
         # 1) Normal 200 reads X-MBX-USED-WEIGHT-1M & encodes Chinese param via ccxt
         outcomes.append(
-            _json_resp(
+            json_response(
                 200,
                 {"symbol": "币安人生USDT"},
                 headers={"x-mbx-used-weight-1m": "42"},
@@ -569,14 +511,14 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
 
         # 2) Timeout with limit=418 and limit=403 in URL => ccxt retries, NO latch!
         outcomes.append(asyncio.TimeoutError())
-        outcomes.append(_json_resp(200, [], headers={"X-MBX-USED-WEIGHT-1M": "45"}))
+        outcomes.append(json_response(200, [], headers={"X-MBX-USED-WEIGHT-1M": "45"}))
         res_418 = await client.klines("BTCUSDT", limit=418)
         assert res_418 == []
         assert "limit=418" in calls[-1]
         assert client.latched_until == 0.0
 
         outcomes.append(asyncio.TimeoutError())
-        outcomes.append(_json_resp(200, [], headers={"X-MBX-USED-WEIGHT-1M": "47"}))
+        outcomes.append(json_response(200, [], headers={"X-MBX-USED-WEIGHT-1M": "47"}))
         res_403 = await client.klines("BTCUSDT", limit=403)
         assert res_403 == []
         assert "limit=403" in calls[-1]
@@ -585,7 +527,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
         # 3) 429 with and without Retry-After (ccxt must NOT retry RateLimited)
         before_429 = len(calls)
         outcomes.append(
-            _json_resp(
+            json_response(
                 429,
                 {"code": -1003, "msg": "Too many requests"},
                 headers={"Retry-After": "30", "X-MBX-USED-WEIGHT-1M": "2401"},
@@ -610,7 +552,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
 
         # 429 without Retry-After defaults to 60s
         now[0] += 25.0
-        outcomes.append(_json_resp(429, {"code": -1003}, reason="Too Many Requests"))
+        outcomes.append(json_response(429, {"code": -1003}, reason="Too Many Requests"))
         with pytest.raises(RateLimited) as exc429_default:
             await client.funding_info()
         assert exc429_default.value.status == 429
@@ -618,7 +560,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
 
         # 4) 418 without Retry-After (>=120s) and with Retry-After
         now[0] += 65.0
-        outcomes.append(_json_resp(418, {"code": -1003}, reason="I'm a teapot"))
+        outcomes.append(json_response(418, {"code": -1003}, reason="I'm a teapot"))
         with pytest.raises(RateLimited) as exc418:
             await client.premium_index()
         assert exc418.value.status == 418
@@ -632,7 +574,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
 
         now[0] += 5.0
         outcomes.append(
-            _json_resp(
+            json_response(
                 418,
                 {"code": -1003},
                 headers={"Retry-After": "180"},
@@ -646,7 +588,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
 
         # 5) 403 without Retry-After (60s) and with Retry-After
         now[0] += 185.0
-        outcomes.append(_json_resp(403, {"code": 0}, reason="Forbidden"))
+        outcomes.append(json_response(403, {"code": 0}, reason="Forbidden"))
         with pytest.raises(RateLimited) as exc403:
             await client.exchange_info()
         assert exc403.value.status == 403
@@ -655,7 +597,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
 
         now[0] += 65.0
         outcomes.append(
-            _json_resp(
+            json_response(
                 403, {"code": 0}, headers={"Retry-After": "90"}, reason="Forbidden"
             )
         )
@@ -668,7 +610,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
         for bad_ra in ("inf", "-inf", "nan"):
             now[0] += 100.0
             outcomes.append(
-                _json_resp(
+                json_response(
                     429,
                     {"code": -1003},
                     headers={"Retry-After": bad_ra},
@@ -682,25 +624,27 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
         # 7) HTTP 200 with HTML body becomes ccxt.BadResponse (invalid JSON)
         now[0] += 65.0
         outcomes.append(
-            _FakeAiohttpResponse(200, "<html><body>WAF</body></html>", reason="OK")
+            FakeHttpResponse(200, "<html><body>WAF</body></html>", reason="OK")
         )
         with pytest.raises(ccxt.BadResponse, match="invalid JSON"):
             await client.exchange_info()
 
-        # 8) HTTP 451 raises ccxt.BaseError directly
-        outcomes.append(
-            _json_resp(
-                451,
-                {"code": 0, "msg": "Service unavailable from US"},
-                reason="Unavailable For Legal Reasons",
+        # 8) HTTP 451 raises ccxt.BaseError directly (after maxRetriesOnFailure=2)
+        for _ in range(3):
+            outcomes.append(
+                json_response(
+                    451,
+                    {"code": 0, "msg": "Service unavailable from US"},
+                    reason="Unavailable For Legal Reasons",
+                )
             )
-        )
         with pytest.raises(ccxt.BaseError):
             await client.exchange_info()
+        assert outcomes == []
 
         # 9) Shared latch across live + backfill clients (backfill rateLimit=250ms)
         shared_outcomes = [
-            _json_resp(
+            json_response(
                 429,
                 {"code": -1003},
                 headers={"Retry-After": "40", "X-MBX-USED-WEIGHT-1M": "2402"},
@@ -714,7 +658,7 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
         live, backfill = make_rest_clients(
             "https://fapi.binance.com",
             backfill_rate_limit_ms=250,
-            session=_FakeAiohttpSession(shared_handler),
+            session=FakeHttpSession(shared_handler),
             clock=lambda: now[0],
         )
         try:
@@ -738,19 +682,19 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
         async def concurrent_handler(method, url, kwargs):
             if "fundingInfo" in url:
                 await gate.wait()
-                return _json_resp(
+                return json_response(
                     429,
                     {"code": -1003},
                     headers={"Retry-After": "45", "X-MBX-USED-WEIGHT-1M": "2405"},
                     reason="Too Many Requests",
                 )
             gate.set()
-            return _json_resp(
+            return json_response(
                 200, {"symbols": []}, headers={"X-MBX-USED-WEIGHT-1M": "123"}
             )
 
         c_client = BinanceRestClient(
-            session=_FakeAiohttpSession(concurrent_handler),
+            session=FakeHttpSession(concurrent_handler),
             rate_limit_ms=1,
             clock=lambda: now[0],
         )
@@ -800,14 +744,8 @@ def _make_mock_client(
         "/premiumIndex": default_marks if marks is None else marks,
     }
 
-    async def handler(method, url, kwargs):
-        for path, body_val in payloads.items():
-            if url.endswith(path):
-                return _FakeAiohttpResponse(200, json.dumps(body_val))
-        raise AssertionError(f"Unexpected URL {url}")
-
     return BinanceRestClient(
-        "https://fapi.binance.com", session=_FakeAiohttpSession(handler)
+        "https://fapi.binance.com", session=route_session(payloads)
     )
 
 

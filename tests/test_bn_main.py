@@ -560,3 +560,119 @@ async def test_collector_sigterm_startup_lease_loss_and_hourly_gap_scan():
         await c5._refill_gap_loop()
     assert scans[0] == 2
     assert 3600.0 in sleeps_seen
+
+    # 6) FeedHandler task ending normally without stop() raises in _heartbeat_loop
+    feeds6 = _FakeFeedManager()
+
+    async def _normal_exit():
+        return None
+
+    feeds6.task = asyncio.create_task(_normal_exit())
+    await feeds6.task
+    c6 = BinanceCollector(
+        settings,
+        pool,
+        redis,
+        client,
+        client,
+        None,
+        writers=_fake_writers(),
+        feed_manager=feeds6,
+    )
+    with pytest.raises(RuntimeError, match="exited unexpectedly"):
+        await c6._heartbeat_loop()
+
+    # FeedHandler task ending with an exception propagates that exception
+    async def _boom():
+        raise OSError("feed died")
+
+    feeds6.task = asyncio.create_task(_boom())
+    with pytest.raises(OSError):
+        await feeds6.task
+    with pytest.raises(OSError, match="feed died"):
+        await c6._heartbeat_loop()
+
+
+async def test_status_logs_short_summary_once_per_minute_while_redis_updates_every_5s(
+    monkeypatch,
+):
+    from unittest.mock import MagicMock
+
+    from backend.binance import main as main_mod
+
+    redis = _FakeRedisClient()
+    pool = _FakePool([])
+    settings = Settings(_env_file=None)
+    client = SimpleNamespace(used_weight_1m=42, latched_until=0.0)
+    now_mono = [1000.0]
+    tick = [0]
+
+    class _VolatileFeeds(_FakeFeedManager):
+        def status(self):
+            return {
+                "connections": {
+                    "klines-0": {
+                        "group": "klines",
+                        "open": True,
+                        "received": tick[0] * 100,
+                        "last_message": 1700000000.0 + tick[0],
+                    },
+                    "mark-0": {
+                        "group": "mark",
+                        "open": False,
+                        "received": tick[0] * 50,
+                        "last_message": 1700000000.0 + tick[0],
+                    },
+                },
+                "liquidation_silence_warning": False,
+                "last_error": None,
+                "last_error_at": None,
+            }
+
+    fake_log = MagicMock()
+    monkeypatch.setattr(main_mod, "log", fake_log)
+    collector = BinanceCollector(
+        settings,
+        pool,
+        redis,
+        client,
+        client,
+        None,
+        writers=_fake_writers(),
+        feed_manager=_VolatileFeeds(),
+        clock=lambda: now_mono[0],
+    )
+
+    # Every 5s for 55s: Redis gets updated full status every time, log only fires once
+    for i in range(12):
+        tick[0] = i
+        await collector.publish_status_once()
+        stored = json.loads(redis.conn.store[STATUS_KEY])
+        assert stored["connections"]["klines-0"]["received"] == i * 100
+        now_mono[0] += 5.0
+
+    assert fake_log.info.call_count == 1
+    assert fake_log.info.call_args.args == ("binance_status",)
+    summary = fake_log.info.call_args.kwargs
+    assert summary["connections"] == "1/2"
+    assert summary["used_weight_1m"] == 42
+    assert summary["last_error"] is None
+    assert set(summary["datasets"]) == {
+        "kline_1m",
+        "mark_1m",
+        "liquidations",
+        "funding",
+    }
+    assert set(summary["datasets"]["kline_1m"]) == {
+        "last_minute",
+        "missing",
+        "dropped",
+        "dropped_failed",
+        "refill_requests",
+        "refill_rows",
+    }
+
+    # At +60s, a second summary line is logged
+    tick[0] = 12
+    await collector.publish_status_once()
+    assert fake_log.info.call_count == 2

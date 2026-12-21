@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -16,7 +15,6 @@ import pytest
 from backend.binance import refill as refill_mod
 from backend.binance.refill import (
     FUNDING_PAGE_LIMIT,
-    FUNDING_STATE_KEY,
     GAP_LOOKBACK,
     MINUTE,
     KlineRefiller,
@@ -30,77 +28,12 @@ from backend.binance.refill import (
     symbol_floor,
 )
 from backend.binance.rest import BinanceRestClient, RateLimitLatch, make_rest_clients
+from tests.bn_http_fake import FakeHttpSession, json_response
 
 T0 = datetime(2026, 12, 21, 6, 0, 10, tzinfo=timezone.utc)
 END_MIN = floor_minute(T0)  # 2026-12-21 06:00:00Z
 
-
-class _FakeAiohttpResponse:
-    def __init__(
-        self,
-        status: int,
-        body: str,
-        *,
-        headers: dict[str, str] | None = None,
-        reason: str = "OK",
-    ):
-        self.status = status
-        self._body = body
-        self.headers = headers or {}
-        self.reason = reason
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return None
-
-    async def text(self, encoding=None, errors="strict"):
-        return self._body
-
-    async def read(self):
-        return self._body.encode("utf-8")
-
-
-class _FakeRequestCM:
-    def __init__(self, handler, method: str, url: str, kwargs: dict[str, Any]):
-        self._handler = handler
-        self._method = method
-        self._url = url
-        self._kwargs = kwargs
-
-    async def __aenter__(self):
-        res = self._handler(self._method, self._url, self._kwargs)
-        if asyncio.iscoroutine(res):
-            res = await res
-        return res
-
-    async def __aexit__(self, *args):
-        return None
-
-
-class _FakeAiohttpSession:
-    def __init__(self, handler):
-        self._handler = handler
-        self.closed = False
-
-    def request(self, method: str, url: str, **kwargs):
-        return _FakeRequestCM(self._handler, method, str(url), kwargs)
-
-    async def close(self):
-        self.closed = True
-
-
-def _json_resp(
-    status: int,
-    payload: Any,
-    *,
-    headers: dict[str, str] | None = None,
-    reason: str = "OK",
-) -> _FakeAiohttpResponse:
-    return _FakeAiohttpResponse(
-        status, json.dumps(payload), headers=headers, reason=reason
-    )
+_json_resp = json_response
 
 
 def _rest_kline(minute: datetime, *, close_ms: int | None = None) -> list[Any]:
@@ -271,7 +204,7 @@ def _make_test_clients(
     live = BinanceRestClient(
         "https://fapi.binance.com",
         latch=latch,
-        session=_FakeAiohttpSession(live_handler),
+        session=FakeHttpSession(live_handler),
         max_retries_on_failure=0,
         retry_delay_ms=1,
         clock=lambda: clock[0],
@@ -281,7 +214,7 @@ def _make_test_clients(
         "https://fapi.binance.com",
         rate_limit_ms=250,
         latch=latch,
-        session=_FakeAiohttpSession(backfill_handler),
+        session=FakeHttpSession(backfill_handler),
         max_retries_on_failure=0,
         retry_delay_ms=1,
         clock=lambda: clock[0],
@@ -385,20 +318,20 @@ async def test_collector_state_round_trip_and_transient_io_retry():
     # Transient DB error is retried via io_retry
     pool.state_fail_once = asyncpg.PostgresConnectionError("transient drop")
     await save_collector_state(
-        pool, FUNDING_STATE_KEY, {"last_funding_ms": 12345}, T0, sleep=fake_sleep
+        pool, "daily_discovery", {"date": "2026-12-21"}, T0, sleep=fake_sleep
     )
     assert len(sleeps) == 1
 
     pool.state_fail_once = OSError("temporary reset")
-    loaded = await load_collector_state(pool, FUNDING_STATE_KEY, sleep=fake_sleep)
-    assert loaded == {"last_funding_ms": 12345}
+    loaded = await load_collector_state(pool, "daily_discovery", sleep=fake_sleep)
+    assert loaded == {"date": "2026-12-21"}
     assert len(sleeps) == 2
 
     # Non-transient error fails immediately without sleeping
     pool.state_fail_once = RuntimeError("bad sql")
     sleeps_before = len(sleeps)
     with pytest.raises(RuntimeError, match="bad sql"):
-        await load_collector_state(pool, FUNDING_STATE_KEY, sleep=fake_sleep)
+        await load_collector_state(pool, "daily_discovery", sleep=fake_sleep)
     assert len(sleeps) == sleeps_before
 
     # Supports pre-decoded dict values (e.g. custom asyncpg jsonb codec)
@@ -845,31 +778,27 @@ async def test_settled_funding_initial_cursor_precedence():
         assert len(seen) == 1
         return seen[0]
 
-    # 1) Empty state and empty bn_funding -> starts at now - 24h, no symbol param
+    # 1) Empty bn_funding -> starts at now - 24h, no symbol param
     p1 = _FakePool()
     q1 = await _run_once(p1)
     assert "symbol" not in q1
     assert q1["limit"] == str(FUNDING_PAGE_LIMIT)
     assert int(q1["startTime"]) == int((now - GAP_LOOKBACK).timestamp() * 1000)
 
-    # 2) Empty state, existing row in bn_funding -> starts at max(bn_funding.time)
+    # 2) Recent row in bn_funding (< 24h old) -> min(max, now - 24h) == now - 24h
     p2 = _FakePool()
-    db_max = datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc)
-    p2.seed_funding(db_max, "BTC-USDT-SWAP")
+    db_recent = datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc)
+    p2.seed_funding(db_recent, "BTC-USDT-SWAP")
     q2 = await _run_once(p2)
-    assert int(q2["startTime"]) == int(db_max.timestamp() * 1000)
+    assert int(q2["startTime"]) == int((now - GAP_LOOKBACK).timestamp() * 1000)
 
-    # 3) bn_collector_state present -> takes precedence over bn_funding max
+    # 3) Stale row in bn_funding (> 24h old) -> min(max, now - 24h) == max(time)
     p3 = _FakePool()
-    p3.seed_funding(db_max, "BTC-USDT-SWAP")
-    state_ms = int(
-        datetime(2026, 12, 21, 8, 0, 0, 12_000, tzinfo=timezone.utc).timestamp() * 1000
-    )
-    await save_collector_state(
-        p3, FUNDING_STATE_KEY, {"last_funding_ms": state_ms}, now
-    )
+    db_old = now - timedelta(hours=72)
+    p3.seed_funding(db_old, "BTC-USDT-SWAP")
     q3 = await _run_once(p3)
-    assert int(q3["startTime"]) == state_ms
+    assert int(q3["startTime"]) == int(db_old.timestamp() * 1000)
+    assert p3.state == {}
 
 
 async def test_settled_funding_multipage_equal_boundary_rounding_unknown_and_order():
@@ -993,11 +922,9 @@ async def test_settled_funding_multipage_equal_boundary_rounding_unknown_and_ord
             pool.funding[(t3_min, "SYM000-USDT-SWAP", "Regular")]["mark_price"] is None
         )
 
-        # State saved AFTER each page's writes
-        state_indices = [i for i, ev in enumerate(pool.events) if ev[0] == "state_save"]
-        assert state_indices == [8, 17]
-        assert pool.events[8][2] == {"last_funding_ms": t2_ms}
-        assert pool.events[17][2] == {"last_funding_ms": t3_ms}
+        # Funding collector does NOT write cursor state to bn_collector_state
+        assert pool.state == {}
+        assert not any(ev[0] == "state_save" for ev in pool.events)
     finally:
         await live.close()
         await backfill.close()
@@ -1054,9 +981,7 @@ async def test_settled_funding_single_timestamp_full_page_steps_plus_1ms_and_log
         assert len(req_starts) == 2
         assert req_starts[1] == same_ms + 1
         assert collector.stats["single_ts_steps"] == 1
-        assert await load_collector_state(pool, FUNDING_STATE_KEY) == {
-            "last_funding_ms": same_ms + 1
-        }
+        assert pool.state == {}
         fake_log.error.assert_called_once_with(
             "binance_funding_single_timestamp_page",
             funding_time_ms=same_ms,
@@ -1084,9 +1009,7 @@ async def test_settled_funding_single_timestamp_full_page_steps_plus_1ms_and_log
         )
         assert await collector.sync(now=now + timedelta(hours=8)) == 2
         fake_log.error.assert_not_called()
-        assert await load_collector_state(pool, FUNDING_STATE_KEY) == {
-            "last_funding_ms": next_ms
-        }
+        assert pool.state == {}
     finally:
         await live.close()
         await backfill.close()
@@ -1131,7 +1054,7 @@ async def test_settled_funding_waits_on_rate_limit_and_no_state_on_write_error()
     try:
         with pytest.raises(RuntimeError, match="writer failed"):
             await collector_err.sync(now=now)
-        assert await load_collector_state(pool_err, FUNDING_STATE_KEY) is None
+        assert pool_err.state == {}
     finally:
         await live_e.close()
         await bf_e.close()
@@ -1183,9 +1106,80 @@ async def test_settled_funding_waits_on_rate_limit_and_no_state_on_write_error()
         assert collector_rl.stats["latch_stops"] == 1
         assert collector_rl.last_error is not None
         assert collector_rl.last_error_at == now
-        assert await load_collector_state(pool_rl, FUNDING_STATE_KEY) == {
-            "last_funding_ms": t_ms
-        }
+        assert pool_rl.state == {}
     finally:
         await live_rl.close()
         await bf_rl.close()
+
+
+async def test_scan_and_refill_24h_waits_when_kline_queue_above_half_max_depth():
+    from types import SimpleNamespace
+
+    pool = _FakePool()
+    win = SymbolWindow(
+        symbol="BTC-USDT-SWAP",
+        binance_symbol="BTCUSDT",
+        onboard_at=END_MIN - timedelta(minutes=2),
+        first_seen_at=END_MIN - timedelta(days=2),
+    )
+
+    class _BackpressureWriter(_FakeWriter):
+        def __init__(self, pool, qsize: int, max_depth: int = 100):
+            super().__init__(pool, "kline_1m")
+            self.max_depth = max_depth
+            self._qsize = qsize
+
+        @property
+        def stats(self):
+            return SimpleNamespace(qsize=self._qsize)
+
+    writer = _BackpressureWriter(pool, qsize=51, max_depth=100)
+    clock = [100.0]
+    sleeps: list[float] = []
+    qsize_at_request: list[int] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock[0] += seconds
+        # First poll: still above half (51); second poll: drains to exact half (50)
+        if len(sleeps) >= 2:
+            writer._qsize = 50
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        qsize_at_request.append(writer._qsize)
+        return _json_resp(
+            200,
+            [
+                _rest_kline(END_MIN - timedelta(minutes=2)),
+                _rest_kline(END_MIN - MINUTE),
+            ],
+        )
+
+    live, backfill = _make_test_clients(handler, handler, clock=clock, wall=T0)
+    refiller = KlineRefiller(
+        pool,
+        live,
+        backfill,
+        writer,
+        lambda: [win],
+        clock=lambda: clock[0],
+        wall_clock=lambda: T0,
+        sleep=fake_sleep,
+    )
+    try:
+        filled = await refiller.scan_and_refill_24h(now=T0)
+        assert filled == 2
+        assert sleeps == [0.5, 0.5]
+        assert refiller.stats["queue_waits"] == 2
+        assert qsize_at_request == [50]
+
+        # refill_minute does NOT pause on 24h backpressure
+        pool.klines.clear()
+        writer._qsize = 90
+        sleeps.clear()
+        filled_min = await refiller.refill_minute(END_MIN - MINUTE, now=T0)
+        assert filled_min == 2
+        assert sleeps == []
+    finally:
+        await live.close()
+        await backfill.close()
