@@ -138,7 +138,9 @@ async def read_book_source(db, symbol, minute):
     return dict(rows[0]) if rows else None
 
 
-def calculate_features(symbol, minute, sources, contract_size):
+def calculate_features(
+    symbol, minute, sources, contract_size, ls_max_age=ACCOUNT_LS_MAX_AGE_SECONDS
+):
     """Pure formulas with explicit reliability; observations are not proof of health."""
     end = minute + timedelta(minutes=1)
     candles = sources["candles"]
@@ -298,7 +300,7 @@ def calculate_features(symbol, minute, sources, contract_size):
         ("top_positions", "top_position_ls"),
     ):
         observation = sources.get("long_short", {}).get(metric)
-        status, stamp = source_status(observation, end, ACCOUNT_LS_MAX_AGE_SECONDS)
+        status, stamp = source_status(observation, end, ls_max_age)
         values[prefix + "_status"] = status
         values[prefix + "_time"] = stamp
         values[prefix + "_ratio"] = (
