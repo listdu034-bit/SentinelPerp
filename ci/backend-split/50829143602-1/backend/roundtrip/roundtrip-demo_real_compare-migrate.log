@@ -1,0 +1,12 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_kind" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_px" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "funding_usdt" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_checked_at" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_kind" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_px" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_at" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_ret" of relation "trade_bot_trades" already exists, skipping
+COMMIT
