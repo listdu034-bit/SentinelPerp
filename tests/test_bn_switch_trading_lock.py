@@ -273,7 +273,11 @@ async def test_layer2_runtime_pick_slots_skips_trader_on_binance(monkeypatch):
                 input_hash="h",
             )
 
-    async def fake_run_slots(db, now, *, state=None):
+    seen_venues: list[str] = []
+
+    async def fake_run_slots(db, now, *, state=None, venue="okx"):
+        seen_venues.append(venue)
+        assert venue == "binance"
         return {
             "slots": [
                 slots.ActiveSlot(
@@ -343,6 +347,7 @@ async def test_layer2_runtime_pick_slots_skips_trader_on_binance(monkeypatch):
     monkeypatch.setattr(rt, "record_jev_decision", fake_record)
 
     await runtime.pick_slots_tick()
+    assert seen_venues == ["binance"]
     assert trader_calls == []
     assert f"binance:{slots.PICK_SLOTS_REDIS_KEY}" in redis_store
     assert slots.PICK_SLOTS_REDIS_KEY not in redis_store

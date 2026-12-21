@@ -381,6 +381,7 @@ async def test_publish_history_and_bn_hourly_null_uncollected_liq():
     all_syms = [sym, sym_new, sym_co, sym_live, sym_zero, sym_mix]
     day1 = date(2026, 11, 18)
     day2 = date(2026, 11, 19)
+    seeded_other_progress: list[tuple[str, date]] = []
 
     try:
         async with pool.acquire() as conn:
@@ -422,6 +423,40 @@ async def test_publish_history_and_bn_hourly_null_uncollected_liq():
                     now_ts,
                 )
 
+            # Prepare any pre-existing active symbols in the shared test DB so
+            # full-universe publish_history (without symbols=...) only sees sym@day2
+            # as unready.
+            other_active = [
+                str(r["symbol"])
+                for r in await conn.fetch(
+                    "SELECT symbol FROM public.bn_symbols "
+                    "WHERE status = 'active' AND symbol <> ALL($1::text[])",
+                    [sym, sym_new],
+                )
+            ]
+            if other_active:
+                existing_prog = {
+                    (str(r["symbol"]), r["day"])
+                    for r in await conn.fetch(
+                        "SELECT symbol, day FROM bn.history_progress "
+                        "WHERE symbol = ANY($1::text[]) AND day = ANY($2::date[])",
+                        other_active,
+                        [day1, day2],
+                    )
+                }
+                for other_sym in other_active:
+                    for d in (day1, day2):
+                        if (other_sym, d) not in existing_prog:
+                            await record_progress(
+                                conn,
+                                other_sym,
+                                d,
+                                "done",
+                                rows=0,
+                                source_files={"klines": "k.zip"},
+                            )
+                            seeded_other_progress.append((other_sym, d))
+
         # 1) Seed archive minutes for sym across day1 and day2
         t1 = datetime(2026, 11, 18, 5, 0, tzinfo=timezone.utc)
         t2 = datetime(2026, 11, 19, 6, 0, tzinfo=timezone.utc)
@@ -457,11 +492,17 @@ async def test_publish_history_and_bn_hourly_null_uncollected_liq():
         assert readiness["missing_binance_files_count"] == 1
         assert readiness["missing_binance_files"][0]["dataset"] == "metrics"
 
-        # Refuse publish on missing day2 -> RuntimeError, 0 hourly rows written
-        with pytest.raises(RuntimeError, match="1 unready coin-days"):
+        # symbols=... without dry_run is refused
+        with pytest.raises(
+            RuntimeError, match="--symbols is only allowed with --dry-run"
+        ):
             await publish_history(
                 pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
             )
+
+        # Refuse publish on missing day2 -> RuntimeError, 0 hourly rows written
+        with pytest.raises(RuntimeError, match="1 unready coin-days"):
+            await publish_history(pool, since=day1, until=day2, dry_run=False)
         assert (
             await pool.fetchval(
                 "SELECT count(*) FROM bn.feature_hourly WHERE symbol = $1", sym
@@ -472,17 +513,13 @@ async def test_publish_history_and_bn_hourly_null_uncollected_liq():
         # Still refuses on error state
         await record_progress(pool, sym, day2, "error", error="bad zip")
         with pytest.raises(RuntimeError, match="error"):
-            await publish_history(
-                pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
-            )
+            await publish_history(pool, since=day1, until=day2, dry_run=False)
 
         # Mark day2 done -> full atomic publish + cagg refresh + ANALYZE succeeds!
         await record_progress(
             pool, sym, day2, "done", rows=1, source_files={"klines": "k2.zip"}
         )
-        pub1 = await publish_history(
-            pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
-        )
+        pub1 = await publish_history(pool, since=day1, until=day2, dry_run=False)
         assert pub1["phase"] == "publish"
         assert pub1["ready"] is True
         assert pub1["hours"] == 48
@@ -522,9 +559,7 @@ async def test_publish_history_and_bn_hourly_null_uncollected_liq():
         assert last_analyze is not None
 
         # Idempotent rerun writes 0 rows
-        pub2 = await publish_history(
-            pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
-        )
+        pub2 = await publish_history(pool, since=day1, until=day2, dry_run=False)
         assert pub2["rows_written"] == 0
         assert pub2["rows_unchanged"] == pub2["rows"]
 
@@ -635,5 +670,11 @@ async def test_publish_history_and_bn_hourly_null_uncollected_liq():
             ):
                 await conn.execute(
                     f"DELETE FROM {tbl} WHERE symbol = ANY($1::text[])", all_syms
+                )
+            for other_sym, d in seeded_other_progress:
+                await conn.execute(
+                    "DELETE FROM bn.history_progress WHERE symbol = $1 AND day = $2",
+                    other_sym,
+                    d,
                 )
         await pool.close()
