@@ -10,7 +10,7 @@ from redis.exceptions import RedisError
 
 from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import request_venue
-from backend.binance.features import is_pre_live_cycle
+from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.config.settings import venue_cache_key
 from backend.library.cycle_detector import DAY
 from backend.library.cycle_matches import RISE_BUCKETS, latest_match
@@ -138,10 +138,13 @@ BUCKET_VALUES = ", ".join(
     f"{hi if hi is not None else 'NULL'}::float8)"
     for rank, (label, lo, hi) in enumerate(RISE_BUCKETS)
 )
-STATS = f"""
+
+
+def _build_stats_sql(type_expr: str) -> str:
+    return f"""
 WITH completed AS (
     SELECT rise_pct, fall_pct, hours_up, hours_down, end_reason,
-           {CYCLE_TYPE_SQL} AS type
+           {type_expr} AS type
     FROM library_cycles c WHERE {COMPLETE}
 ), overall AS (
     SELECT count(*) AS total,
@@ -196,6 +199,12 @@ FROM overall CROSS JOIN tracking
 """
 
 
+STATS = _build_stats_sql(CYCLE_TYPE_SQL)
+BINANCE_STATS = _build_stats_sql(
+    f"CASE WHEN c.start_at < $1::timestamptz THEN NULL ELSE {CYCLE_TYPE_SQL} END"
+)
+
+
 def decode(value):
     return json.loads(value) if isinstance(value, str) else value
 
@@ -205,6 +214,7 @@ def _apply_pre_live_type_guard(item: dict, *, venue: str) -> dict:
     item["type_insufficient"] = pre_live
     if pre_live:
         for key in (
+            "type",
             "rise_type",
             "rise_type_source",
             "top_type",
@@ -234,9 +244,15 @@ async def list_cycles(
     request: Request = None,  # type: ignore[assignment]
 ):
     venue = request_venue(request) if request is not None else "okx"
+    pre_live_cutoff = LIVE_HOURLY_START if venue == "binance" else None
     rows = await db.fetch(
         f"""WITH classified AS (
-                SELECT c.*, {CYCLE_TYPE_SQL} AS type
+                SELECT c.*,
+                       CASE
+                           WHEN $8::timestamptz IS NOT NULL
+                            AND c.start_at < $8::timestamptz THEN NULL
+                           ELSE {CYCLE_TYPE_SQL}
+                       END AS type
                 FROM library_cycles c WHERE {COMPLETE}
                 AND ($1::text IS NULL OR position(upper($1) in upper(c.symbol)) > 0)
             ), filtered AS (
@@ -266,6 +282,7 @@ async def list_cycles(
         fall_type,
         rise_type,
         top_type,
+        pre_live_cutoff,
     )
     cycles = []
     for row in rows:
@@ -284,9 +301,15 @@ async def list_cycles(
 
 
 @router.get("/stats")
-async def cycle_stats(db: DB):
+async def cycle_stats(
+    db: DB,
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
     async with db.transaction(readonly=True):
         await db.execute("SET LOCAL statement_timeout = '5s'")
+        if venue == "binance":
+            return decode(await db.fetchval(BINANCE_STATS, LIVE_HOURLY_START))
         return decode(await db.fetchval(STATS))
 
 

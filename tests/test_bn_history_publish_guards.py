@@ -17,7 +17,14 @@ from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.config.settings import Settings
 from backend.features import runtime as runtime_mod
 from backend.features.hourly import HOUR
-from backend.library import case_anchors, cycles, fall_labels, open_cycles, st_labels
+from backend.library import (
+    case_anchors,
+    cycle_matches,
+    cycles,
+    fall_labels,
+    open_cycles,
+    st_labels,
+)
 from backend.opportunities import (
     chooser,
     cycle_watch,
@@ -878,7 +885,8 @@ def _home_real_hours() -> list[dict]:
 async def test_home_real_hours_kept_on_trigger_cutoff_with_null_types_and_zero_events(
     monkeypatch,
 ):
-    monkeypatch.setattr(cycles, "record_matches", AsyncMock())
+    matches_spy = AsyncMock()
+    monkeypatch.setattr(cycles, "record_matches", matches_spy)
     fall_spy = AsyncMock()
     st_spy = AsyncMock()
     monkeypatch.setattr(cycles, "compute_and_store_fall_label", fall_spy)
@@ -913,6 +921,10 @@ async def test_home_real_hours_kept_on_trigger_cutoff_with_null_types_and_zero_e
     assert is_pre_live_cycle(home["start_at"], venue="binance") is True
     assert home["fall_type"] is None
     assert home["st_type_basis"] is None
+    # Pre-live HOME cycle is NOT fed into record_matches (open_ids is empty).
+    assert matches_spy.await_count == 1
+    assert matches_spy.await_args.args[1] == []
+    assert matches_spy.await_args.kwargs == {"venue": "binance"}
 
     # Pre-live cycle creates ZERO downstream events/signals/decisions.
     await cycle_watch.run(db, now, venue="binance")
@@ -984,7 +996,8 @@ async def test_home_real_hours_kept_on_trigger_cutoff_with_null_types_and_zero_e
 
 
 async def test_post_live_dec22_pump_gets_normal_types_events_and_anchors(monkeypatch):
-    monkeypatch.setattr(cycles, "record_matches", AsyncMock())
+    matches_spy = AsyncMock()
+    monkeypatch.setattr(cycles, "record_matches", matches_spy)
     fall_spy = AsyncMock()
     st_spy = AsyncMock()
     monkeypatch.setattr(cycles, "compute_and_store_fall_label", fall_spy)
@@ -1047,6 +1060,10 @@ async def test_post_live_dec22_pump_gets_normal_types_events_and_anchors(monkeyp
     assert saved["symbol"] == "DEC22EV-USDT-SWAP"
     assert saved["start_at"] == datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
     assert is_pre_live_cycle(saved["start_at"], venue="binance") is False
+    # Post-live cycle IS fed into record_matches.
+    assert matches_spy.await_count == 1
+    assert matches_spy.await_args.args[1] == [saved["id"]]
+    assert matches_spy.await_args.kwargs == {"venue": "binance"}
 
     # Downstream jobs fire normally on post-live cycles.
     await cycle_watch.run(db, now, venue="binance")
@@ -1222,6 +1239,7 @@ async def test_library_cycle_routes_flag_pre_live_type_insufficient_on_binance(
         assert open_resp.status_code == 200
         by_sym = {c["symbol"]: c for c in open_resp.json()["cycles"]}
         assert by_sym["HOME-USDT-SWAP"]["type_insufficient"] is True
+        assert by_sym["HOME-USDT-SWAP"]["type"] is None
         assert by_sym["HOME-USDT-SWAP"]["rise_type"] is None
         assert by_sym["HOME-USDT-SWAP"]["top_type"] is None
         assert by_sym["DEC22-USDT-SWAP"]["type_insufficient"] is False
@@ -1230,6 +1248,7 @@ async def test_library_cycle_routes_flag_pre_live_type_insufficient_on_binance(
         assert list_resp.status_code == 200
         item = list_resp.json()["cycles"][0]
         assert item["type_insufficient"] is True
+        assert item["type"] is None
         assert item["rise_type"] is None
         assert item["top_type"] is None
         assert item["fall_type"] is None
@@ -1238,6 +1257,7 @@ async def test_library_cycle_routes_flag_pre_live_type_insufficient_on_binance(
         assert detail_resp.status_code == 200
         det = detail_resp.json()
         assert det["type_insufficient"] is True
+        assert det["type"] is None
         assert det["rise_type"] is None
         assert det["top_type"] is None
         assert det["fall_type"] is None
@@ -1245,4 +1265,54 @@ async def test_library_cycle_routes_flag_pre_live_type_insufficient_on_binance(
     # Direct Python call without request keeps OKX default (type_insufficient=False).
     direct = await route_mod.list_cycles(RouteFakeDB(), limit=50)
     assert direct["cycles"][0]["type_insufficient"] is False
+    assert direct["cycles"][0]["type"] == "other"
     _ = now
+
+
+async def test_record_matches_skips_pre_live_current_and_complete_cycles_on_binance():
+    pre_start = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
+    inserted: list[tuple] = []
+
+    class MatchFakeDB:
+        async def fetch(self, sql: str, *args):
+            if "c.status='complete'" in sql:
+                return [
+                    {
+                        "id": 10,
+                        "symbol": "PRECOMP-USDT-SWAP",
+                        "start_at": pre_start,
+                        "top_at": pre_start + 3 * HOUR,
+                        "end_at": pre_start + 24 * HOUR,
+                        "evaluated_at": pre_start + 24 * HOUR,
+                        "rise_pct": 90.0,
+                        "fall_pct": 50.0,
+                        "hours_up": 3.0,
+                        "hours_down": 21.0,
+                        "profile": {"pump": {}},
+                        "type": "other",
+                    }
+                ]
+            return [
+                {
+                    "id": 11,
+                    "symbol": "HOME-USDT-SWAP",
+                    "start_at": pre_start,
+                    "top_at": pre_start + 3 * HOUR,
+                    "end_at": None,
+                    "evaluated_at": pre_start + 3 * HOUR,
+                    "rise_pct": 99.0,
+                    "fall_pct": 0.0,
+                    "hours_up": 3.0,
+                    "hours_down": None,
+                    "profile": {"pump": {}},
+                    "type": "other",
+                }
+            ]
+
+        async def executemany(self, sql: str, records):
+            inserted.extend(records)
+
+    await cycle_matches.record_matches(
+        MatchFakeDB(), [11], LIVE_HOURLY_START + 2 * HOUR, venue="binance"
+    )
+    assert inserted == []

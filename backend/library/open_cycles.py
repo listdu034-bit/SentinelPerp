@@ -244,6 +244,7 @@ async def read_open_cycles(
                 "rise_now_pct": rise_now_pct,
                 "drawdown_from_high_pct": drawdown_from_high_pct,
                 "hours_since_trigger": hours_since_trigger,
+                "type": None if type_insufficient else row.get("type"),
                 "rise_type": rise_type,
                 "top_type": top_type,
                 "top_clear_reason": top_clear_reason,

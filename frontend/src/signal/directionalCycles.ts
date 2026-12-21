@@ -114,7 +114,7 @@ export interface Cycle {
   id: number;
   symbol: string;
   status: 'complete';
-  type: CycleType;
+  type: CycleType | null;
   start_at: string;
   top_at: string;
   low_at: string;
@@ -270,6 +270,7 @@ export interface OpenCycle {
   rise_type: RiseType | string | null;
   top_type: TopType | string | null;
   top_clear_reason: string | null;
+  type?: CycleType | null;
   type_insufficient?: boolean;
   exit_signal: string | null;
   exit_signal_label: string | null;

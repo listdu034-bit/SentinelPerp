@@ -272,6 +272,11 @@ async def publish_history(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Atomically publish archive hours, then refresh cagg & ANALYZE outside txn."""
+    if symbols is not None and not dry_run:
+        raise RuntimeError(
+            "Publish refused: --symbols is only allowed with --dry-run "
+            "(publish writes hourly aggregates for all active symbols atomically)"
+        )
     readiness = await verify_publish_readiness(
         pool, since=since, until=until, symbols=symbols
     )

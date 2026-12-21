@@ -383,10 +383,14 @@ async def run(db, now, *, venue: str = "okx"):
             db, cycle, through, open_profile=open_profile, venue=venue
         )
         if open_profile:
-            open_ids.append(cycle["id"])
+            if not is_pre_live_cycle(cycle["start_at"], venue=venue):
+                open_ids.append(cycle["id"])
             open_profile_seconds += seconds
     matching_began = perf_counter()
-    await record_matches(db, open_ids, end - HOUR)
+    if venue == "binance":
+        await record_matches(db, open_ids, end - HOUR, venue=venue)
+    else:
+        await record_matches(db, open_ids, end - HOUR)
     return {
         "symbols": len(names),
         "cycles": len(pending),

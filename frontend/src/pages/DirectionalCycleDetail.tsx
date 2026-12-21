@@ -87,7 +87,7 @@ export default function DirectionalCycleDetail() {
       <p role="alert">周期详情暂时无法读取。</p> : <>
         <header className="cycle-document-heading">
           <div className="cycle-document-title"><h1>{coin(cycle.symbol)}：涨 {percent(cycle.rise_pct, 0)} → 跌 {percent(cycle.fall_pct, 0)}，{duration(cycle.hours_up + cycle.hours_down)}</h1>
-            <CycleTypeTag type={cycle.type} />
+            <CycleTypeTag type={cycle.type} insufficient={cycle.type_insufficient} />
           </div>
           <section className="sg-panel cycle-stf-strip" aria-label="周期链路">
             <div className="cycle-stf-chain">

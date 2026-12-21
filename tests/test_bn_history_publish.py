@@ -580,3 +580,48 @@ async def test_publish_history_enables_paused_compression_job_first():
     )
     assert alter_idx < lock_idx
     assert conn.calls[alter_idx][1] == (91,)
+
+
+async def test_publish_history_refuses_symbols_unless_dry_run():
+    symbols = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "binance_symbol": "BTCUSDT",
+            "onboard_at": datetime(2025, 1, 1, tzinfo=timezone.utc),
+        }
+    ]
+    progress = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "day": date(2026, 12, 20),
+            "state": "done",
+            "source_files": {"klines": "k.zip"},
+            "error": None,
+        }
+    ]
+    conn = _PublishFakeConn(active_symbols=symbols, progress_rows=progress)
+    pool = _PublishFakePool(conn)
+
+    # Real publish with symbols subset is refused immediately with zero DB calls.
+    with pytest.raises(RuntimeError, match="--symbols is only allowed with --dry-run"):
+        await publish_history(
+            pool,
+            since=date(2026, 12, 20),
+            until=date(2026, 12, 20),
+            symbols=["BTC-USDT-SWAP"],
+            dry_run=False,
+        )
+    assert conn.calls == []
+    assert conn.txn_count == 0
+
+    # Dry-run with symbols subset is still allowed for readiness checks.
+    dry = await publish_history(
+        pool,
+        since=date(2026, 12, 20),
+        until=date(2026, 12, 20),
+        symbols=["BTC-USDT-SWAP"],
+        dry_run=True,
+    )
+    assert dry["ready"] is True
+    assert dry["dry_run"] is True
+    assert conn.txn_count == 0

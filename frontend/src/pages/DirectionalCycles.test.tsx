@@ -629,11 +629,12 @@ it('renders empty fresh-start library cleanly with accumulating notice', async (
   expect(screen.getByRole('region', { name: '全部已完成周期' })).toBeTruthy();
 });
 
-it('shows 数据不足 for pre-live Binance cycles with NULL S/T/fall types', async () => {
+it('shows 数据不足 for pre-live Binance cycles with NULL type and S/T/fall types', async () => {
   const preLiveCompleted: Cycle = {
     ...cycle,
     id: 301,
     symbol: 'HOME-USDT-SWAP',
+    type: null,
     start_at: '2026-12-21T08:00:00Z',
     rise_type: null,
     top_type: null,
@@ -657,6 +658,7 @@ it('shows 数据不足 for pre-live Binance cycles with NULL S/T/fall types', as
     rise_now_pct: 94.87,
     drawdown_from_high_pct: -2.11,
     hours_since_trigger: 3.0,
+    type: null,
     rise_type: null,
     top_type: null,
     top_clear_reason: null,
@@ -674,7 +676,7 @@ it('shows 数据不足 for pre-live Binance cycles with NULL S/T/fall types', as
   });
   mount('/library', <DirectionalCycles />);
   const completeTable = await screen.findByRole('table', { name: '已完成周期' });
-  expect(within(completeTable).getByText('数据不足')).toBeTruthy();
+  expect(within(completeTable).getAllByText('数据不足')).toHaveLength(2);
 
   fireEvent.click(screen.getByRole('tab', { name: '进行中' }));
   const openTable = await screen.findByRole('table', { name: '进行中周期' });
@@ -685,6 +687,7 @@ it('shows 数据不足 for pre-live Binance cycles with NULL S/T/fall types', as
   mock.onGet('/library/cycles/1').reply(200, {
     ...detail,
     symbol: 'HOME-USDT-SWAP',
+    type: null,
     rise_type: null,
     top_type: null,
     top_clear_reason: null,
@@ -696,4 +699,5 @@ it('shows 数据不足 for pre-live Binance cycles with NULL S/T/fall types', as
   mountDetail();
   const strip = await screen.findByRole('region', { name: '周期链路' });
   expect(within(strip).getAllByText('数据不足')).toHaveLength(3);
+  expect(screen.getAllByText('数据不足')).toHaveLength(4);
 });
