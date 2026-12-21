@@ -1,0 +1,38 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.18.1, asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 619 items / 6 deselected / 613 selected
+
+tests/test_analysis_rules.py ....................................        [  5%]
+tests/test_analysis_rules_api.py ........                                [  7%]
+tests/test_api.py .................................                      [ 12%]
+tests/test_backfill_basis_obi.py ......                                  [ 13%]
+tests/test_basis_feature_integration.py ......                           [ 14%]
+tests/test_basis_migration.py .                                          [ 14%]
+tests/test_bn_features_main.py .................                         [ 17%]
+tests/test_bn_switch_runtime.py ...................                      [ 20%]
+tests/test_bn_switch_status_desk.py ........                             [ 21%]
+tests/test_bn_symbols.py ..........                                      [ 23%]
+tests/test_book_pacer_drift.py ................                          [ 26%]
+tests/test_book_process.py ...............                               [ 28%]
+tests/test_candidate_pool.py ..........                                  [ 30%]
+tests/test_case_anchors.py .............                                 [ 32%]
+tests/test_collector_main.py ....                                        [ 32%]
+tests/test_completeness.py ...........                                   [ 34%]
+tests/test_completeness_integration.py .......                           [ 35%]
+tests/test_consensus_bracket.py .............                            [ 38%]
+tests/test_cross_section_integration.py .                                [ 38%]
+tests/test_cross_section_status_1h.py ........                           [ 39%]
+tests/test_deepseek_provider.py .............                            [ 41%]
+tests/test_desk.py .........                                             [ 43%]
+tests/test_discovery_watchdog.py ............                            [ 45%]
+tests/test_drop_feature_aggregates_integration.py F                      [ 45%]
+tests/test_env_instruments.py .......                                    [ 46%]
+tests/test_feed_episodes.py ..........                                   [ 47%]
+tests/test_final_row_audit.py ........                                   [ 49%]
+tests/test_jev_skip_held.py ...                                          [ 49%]
+tests/test_latency_liquidation.py .................                      [ 52%]
+tests/test_liquidation_row_queue_integration.py 

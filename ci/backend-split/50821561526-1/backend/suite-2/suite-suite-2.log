@@ -1,0 +1,39 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.18.1, asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 575 items / 3 deselected / 572 selected
+
+tests/test_analysis_snapshot.py .......                                  [  1%]
+tests/test_api_integration.py ..                                         [  1%]
+tests/test_api_logging.py .                                              [  1%]
+tests/test_api_slow_request.py ...                                       [  2%]
+tests/test_auth.py ..........................................            [  9%]
+tests/test_backfill_basis_obi_integration.py .....                       [ 10%]
+tests/test_backfill_feature_hourly.py .....                              [ 11%]
+tests/test_bn_features_loader.py ..........                              [ 13%]
+tests/test_bn_features_proof.py ................                         [ 15%]
+tests/test_bn_switch_load_integration.py .                               [ 16%]
+tests/test_bn_switch_trading_lock.py ....                                [ 16%]
+tests/test_book_band_migration.py .                                      [ 16%]
+tests/test_book_diagnostics.py .........                                 [ 18%]
+tests/test_book_hedge.py .................                               [ 21%]
+tests/test_book_write_lane.py .........                                  [ 23%]
+tests/test_candle_live_writer.py ...................                     [ 26%]
+tests/test_candle_live_writer_integration.py ...                         [ 26%]
+tests/test_case_tags.py ...                                              [ 27%]
+tests/test_consensus_migration.py ...                                    [ 27%]
+tests/test_cycle_trade.py .........................                      [ 32%]
+tests/test_cycle_watch.py .........................                      [ 36%]
+tests/test_demo_trading.py ........                                      [ 38%]
+tests/test_drop_feature_aggregates.py ...                                [ 38%]
+tests/test_fall_labels.py ...........                                    [ 40%]
+tests/test_feature_hourly_integration.py .......................         [ 44%]
+tests/test_feed_episodes_integration.py .                                [ 44%]
+tests/test_integration.py ..                                             [ 45%]
+tests/test_integrity_integration.py ...FEEEEEEEEEEEEE                    [ 47%]
+tests/test_jev_v3.py ..........F......                                   [ 50%]
+tests/test_liquidation_replay.py .......                                 [ 52%]
+tests/test_live_auto.py ...........
