@@ -8,8 +8,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import asyncpg
@@ -17,8 +15,9 @@ import pytest
 
 from backend.binance import discovery as bn_discovery
 from backend.binance.discovery import PartialCatalogError, refresh
-from backend.binance.http import BinanceHttpClient
+from backend.binance.rest import BinanceRestClient
 from backend.binance.symbols_cli import run_cli
+from tests.bn_http_fake import route_session
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
@@ -136,23 +135,16 @@ def _fixture(count: int = 305):
     return symbols, funding, tickers, marks, okx_insts, okx_tickers
 
 
-def _mock_client(symbols, funding, tickers, marks) -> BinanceHttpClient:
+def _mock_client(symbols, funding, tickers, marks) -> BinanceRestClient:
     payloads = {
-        "/fapi/v1/exchangeInfo": {"symbols": symbols},
-        "/fapi/v1/fundingInfo": funding,
-        "/fapi/v1/ticker/24hr": tickers,
-        "/fapi/v1/premiumIndex": marks,
+        "/exchangeInfo": {"symbols": symbols},
+        "/fundingInfo": funding,
+        "/ticker/24hr": tickers,
+        "/premiumIndex": marks,
     }
-
-    async def transport(url, params=None, timeout=15.0):
-        for path, body in payloads.items():
-            if url.endswith(path):
-                return SimpleNamespace(
-                    status=200, headers={}, json=AsyncMock(return_value=body)
-                )
-        raise AssertionError(f"Unexpected URL {url}")
-
-    return BinanceHttpClient("https://fapi.binance.com", transport=transport)
+    return BinanceRestClient(
+        "https://fapi.binance.com", session=route_session(payloads)
+    )
 
 
 async def _public_bn_symbols_snapshot(conn):

@@ -98,7 +98,7 @@ def main():
         f"Run: {status['run_url']}",
         "",
     ]
-    for job in ("backend", "frontend"):
+    for job in ("backend", "binance", "frontend"):
         value = needs.get(job, {})
         encoded = value.get("outputs", {}).get("steps_json")
         steps = json.loads(encoded) if encoded else {}

@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     binance_rest_url: str = "https://fapi.binance.com"
     binance_ratio_fast_limit: int = Field(350, ge=1)
     binance_ratio_fast_hard_cap: int = Field(400, ge=1)
+    binance_per_connection_limit: int = Field(180, ge=1, le=200)
+    binance_backfill_rate_limit_ms: int = Field(250, ge=50)
+    binance_writer_queue_size: int = Field(10000, ge=100)
+    binance_discovery_interval_seconds: float = Field(300.0, gt=0)
     instrument_refresh_seconds: float = Field(300, gt=0)
     instrument_refresh_timeout_seconds: float = Field(60, gt=0)
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
