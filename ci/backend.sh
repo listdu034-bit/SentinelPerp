@@ -70,7 +70,7 @@ bootstrap() {
     migrate_fall_labels migrate_st_labels migrate_case_anchors migrate_live_auto
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
-    migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book
+    migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book migrate_bn_features
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
@@ -146,8 +146,21 @@ suite() {
   local selectors=(tests) deselections=() heavy=() item
   if [[ $phase == binance ]]; then
     shopt -s nullglob
-    selectors=(tests/test_bn_*.py)
+    selectors=()
+    for item in tests/test_bn_*.py; do
+      [[ $item == tests/test_bn_features_*.py ]] && continue
+      selectors+=("$item")
+    done
     shopt -u nullglob
+    # Exclude bn-features tests that import pandas (via backend.features.calculator);
+    # requirements-binance.txt omits pandas and they run in the `full` backend job.
+    deselections+=(
+      "--ignore=tests/test_bn_features_schema_integration.py"
+      "--ignore=tests/test_bn_features_loader.py"
+      "--ignore=tests/test_bn_features_loader_integration.py"
+      "--ignore=tests/test_bn_features_main.py"
+      "--ignore=tests/test_bn_features_proof.py"
+    )
     if (( ${#selectors[@]} == 0 )); then
       echo 'No Binance tests found (tests/test_bn_*.py).' >&2
       return 1

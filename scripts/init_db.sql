@@ -2368,3 +2368,51 @@ SELECT public.add_retention_policy(
 );
 
 COMMIT;
+
+-- Mirror migrate_bn_features.sql (decision 52 step S5). Skip when M2 is not installed yet.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+CREATE INDEX IF NOT EXISTS idx_bn_kline_1m_rest_receipt
+    ON public.bn_kline_1m (receipt_timestamp)
+    WHERE source = 'rest';
+DO $bn_features$
+BEGIN
+    IF to_regclass('public.market_features_1m') IS NOT NULL
+       AND to_regclass('public.feature_hourly') IS NOT NULL THEN
+        CREATE SCHEMA IF NOT EXISTS bn;
+        CREATE TABLE IF NOT EXISTS bn.market_features_1m (
+            LIKE public.market_features_1m
+            INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES
+        );
+        ALTER TABLE bn.market_features_1m
+            ADD COLUMN IF NOT EXISTS data_source TEXT DEFAULT 'live',
+            ADD COLUMN IF NOT EXISTS funding_interval_hours INTEGER;
+        PERFORM public.create_hypertable(
+            'bn.market_features_1m',
+            'time',
+            chunk_time_interval => INTERVAL '1 day',
+            if_not_exists => TRUE
+        );
+        ALTER TABLE bn.market_features_1m SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'symbol',
+            timescaledb.compress_orderby = 'time DESC'
+        );
+        PERFORM public.add_compression_policy(
+            'bn.market_features_1m',
+            INTERVAL '7 days',
+            if_not_exists => TRUE
+        );
+        PERFORM public.add_retention_policy(
+            'bn.market_features_1m',
+            INTERVAL '180 days',
+            if_not_exists => TRUE
+        );
+        CREATE TABLE IF NOT EXISTS bn.feature_hourly (
+            LIKE public.feature_hourly
+            INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES
+        );
+    END IF;
+END
+$bn_features$;
+COMMIT;
