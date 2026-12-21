@@ -83,20 +83,25 @@ def _kline_dict(
 
 
 def test_constants_and_import_isolation():
+    import subprocess
+
     assert ARCHIVE_START == date(2026, 11, 5)
     assert ARCHIVE_BASE_URL == "https://data.binance.vision/data/futures/um"
     assert MAX_FILE_BYTES == 200 * 1024 * 1024
     assert MAX_CONCURRENCY == 8
     assert (ARCHIVE_OI_MAX_AGE, ARCHIVE_OI_DELAY_S) == (360, 60)
     assert (ARCHIVE_RATIO_DELAY_S, ARCHIVE_RATIO_MAX_AGE) == (280, 600)
-    for forbidden in (
-        "backend.binance.refill",
-        "backend.binance.ingest",
-        "backend.binance.rest",
-        "backend.binance.feeds",
-        "backend.binance.main",
-    ):
-        assert forbidden not in sys.modules
+    code = (
+        "import sys, backend.binance.history_sources; "
+        "bad = {'backend.binance.refill', 'backend.binance.ingest', "
+        "'backend.binance.rest', 'backend.binance.feeds', "
+        "'backend.binance.main', 'cryptofeed'} & set(sys.modules); "
+        "assert not bad, f'unexpected imports: {sorted(bad)}'"
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
 
 
 def test_archive_url_all_six_datasets():

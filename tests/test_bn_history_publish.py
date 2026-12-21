@@ -102,14 +102,19 @@ class _PublishFakePool:
 
 
 def test_no_binance_image_only_imports_and_no_okx_sql():
-    forbidden = {
-        "backend.binance.main",
-        "backend.binance.refill",
-        "backend.binance.ingest",
-        "backend.binance.rest",
-        "backend.binance.feeds",
-    }
-    assert forbidden.isdisjoint(sys.modules)
+    import subprocess
+
+    code = (
+        "import sys, backend.binance.history_publish; "
+        "bad = {'backend.binance.main', 'backend.binance.refill', "
+        "'backend.binance.ingest', 'backend.binance.rest', "
+        "'backend.binance.feeds', 'cryptofeed'} & set(sys.modules); "
+        "assert not bad, f'unexpected imports: {sorted(bad)}'"
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
     assert "okx" not in _ARCHIVE_HOURLY_UPSERT_SQL.lower()
     assert "okx" not in BN_UPSERT_SQL.lower()
 
@@ -463,3 +468,56 @@ async def test_hourly_null_uncollected_liq_for_bn_and_okx_bit_identical():
         s for s, _, _ in conn_fm.calls if "INSERT INTO feature_hourly" in s
     ]
     assert executed_upserts == [BN_UPSERT_SQL]
+
+
+async def test_verify_publish_readiness_ignores_december_rest_funding_none():
+    symbols = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "binance_symbol": "BTCUSDT",
+            "onboard_at": datetime(2025, 1, 1, tzinfo=timezone.utc),
+        },
+        {
+            "symbol": "ETH-USDT-SWAP",
+            "binance_symbol": "ETHUSDT",
+            "onboard_at": datetime(2025, 1, 1, tzinfo=timezone.utc),
+        },
+    ]
+    progress = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "day": date(2026, 12, 15),
+            "state": "done",
+            "source_files": {
+                "klines": "BTCUSDT-1m-2026-12-15.zip",
+                "metrics": "BTCUSDT-metrics-2026-12-15.zip",
+                "fundingRate": None,
+                "fundingRate_rest": True,
+            },
+            "error": None,
+        },
+        {
+            "symbol": "ETH-USDT-SWAP",
+            "day": date(2026, 12, 15),
+            "state": "done",
+            "source_files": {
+                "klines": "ETHUSDT-1m-2026-12-15.zip",
+                "metrics": "ETHUSDT-metrics-2026-12-15.zip",
+                "fundingRate": None,
+            },
+            "error": None,
+        },
+    ]
+    conn = _PublishFakeConn(active_symbols=symbols, progress_rows=progress)
+    res = await verify_publish_readiness(
+        conn, since=date(2026, 12, 15), until=date(2026, 12, 15)
+    )
+    assert res["ready"] is True
+    assert res["missing_binance_files"] == [
+        {
+            "symbol": "ETH-USDT-SWAP",
+            "day": "2026-12-15",
+            "dataset": "fundingRate",
+            "file": "ETHUSDT-fundingRate-2026-12.zip",
+        }
+    ]

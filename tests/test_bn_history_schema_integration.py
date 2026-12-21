@@ -237,17 +237,24 @@ async def test_bn_history_schema_migrate_constraints_and_rollback():
         }
         assert nullable_remig == {"long_liq_usd": "YES", "short_liq_usd": "YES"}
     finally:
-        await conn.execute(mig_features)
-        await conn.execute(mig_history)
-        await conn.execute(
-            "SELECT public.decompress_chunk(chunks.chunk, if_compressed => TRUE) "
-            "FROM public.show_chunks("
-            "    'bn.market_features_1m',"
-            "    older_than => TIMESTAMPTZ '2026-12-22 00:00:00+00',"
-            "    newer_than => TIMESTAMPTZ '2026-12-19 23:59:59+00'"
-            ") AS chunks(chunk)"
-        )
-        await conn.execute("DELETE FROM bn.market_features_1m WHERE symbol = $1", sym)
-        await conn.execute("DELETE FROM bn.feature_hourly WHERE symbol = $1", sym)
-        await conn.execute("DELETE FROM bn.history_progress WHERE symbol = $1", sym)
-        await conn.close()
+        # Clear any aborted transaction left by a mid-test SQL error so cleanup runs.
+        if conn.is_in_transaction():
+            await conn.execute("ROLLBACK")
+        try:
+            await conn.execute(mig_features)
+            await conn.execute(mig_history)
+            await conn.execute(
+                "SELECT public.decompress_chunk(chunks.chunk, if_compressed => TRUE) "
+                "FROM public.show_chunks("
+                "    'bn.market_features_1m',"
+                "    older_than => TIMESTAMPTZ '2026-12-22 00:00:00+00',"
+                "    newer_than => TIMESTAMPTZ '2026-12-19 23:59:59+00'"
+                ") AS chunks(chunk)"
+            )
+            await conn.execute(
+                "DELETE FROM bn.market_features_1m WHERE symbol = $1", sym
+            )
+            await conn.execute("DELETE FROM bn.feature_hourly WHERE symbol = $1", sym)
+            await conn.execute("DELETE FROM bn.history_progress WHERE symbol = $1", sym)
+        finally:
+            await conn.close()

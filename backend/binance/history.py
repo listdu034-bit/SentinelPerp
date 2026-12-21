@@ -87,7 +87,7 @@ _COMP_JOB_SQL = (
 _CHUNK_SQL = (
     "SELECT public.{fn}(c, {flag} => true) "
     "FROM public.show_chunks('bn.market_features_1m', "
-    "older_than => $1, newer_than => $2) AS c"
+    "older_than => $1::timestamptz, newer_than => $2::timestamptz) AS c"
 )
 
 

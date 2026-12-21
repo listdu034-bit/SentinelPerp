@@ -192,7 +192,12 @@ async def verify_publish_readiness(
                 if (isinstance(sf, Mapping) and sf.get("not_listed_yet")) or not_listed:
                     not_listed_yet_count += 1
                 elif isinstance(sf, Mapping):
+                    funding_from_rest = bool(sf.get("fundingRate_rest"))
                     for ds, val in sorted(sf.items()):
+                        if ds == "fundingRate_rest":
+                            continue
+                        if ds == "fundingRate" and funding_from_rest:
+                            continue
                         if val is None or (
                             isinstance(val, str) and val.strip().lower() == "missing"
                         ):

@@ -201,16 +201,23 @@ def _zip_csv(filename: str, csv_text: str) -> bytes:
 
 
 def test_no_binance_image_only_imports_and_no_okx_sql():
-    forbidden = {
-        "backend.binance.main",
-        "backend.binance.refill",
-        "backend.binance.ingest",
-        "backend.binance.rest",
-        "backend.binance.feeds",
-    }
-    assert forbidden.isdisjoint(sys.modules)
+    import subprocess
+
+    code = (
+        "import sys, backend.binance.history; "
+        "bad = {'backend.binance.main', 'backend.binance.refill', "
+        "'backend.binance.ingest', 'backend.binance.rest', "
+        "'backend.binance.feeds', 'cryptofeed'} & set(sys.modules); "
+        "assert not bad, f'unexpected imports: {sorted(bad)}'"
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
     assert "okx" not in _ARCHIVE_HOURLY_UPSERT_SQL.lower()
     assert "okx" not in _ARCHIVE_COPY_UPSERT_SQL.lower()
+    assert "$1::timestamptz" in hist._CHUNK_SQL
+    assert "$2::timestamptz" in hist._CHUNK_SQL
 
 
 def test_iter_days_newest_first_ordering():
