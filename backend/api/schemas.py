@@ -240,6 +240,8 @@ class IntegrityRun(BaseModel):
     durations_ms: dict[str, float]
     checks: list[str]
     queue: RecomputeQueue | None
+    recompute_minute: datetime | None = None
+    recompute_rows: int | None = None
 
 
 class IntegrityHistory(BaseModel):

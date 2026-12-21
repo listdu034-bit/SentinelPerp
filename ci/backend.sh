@@ -150,6 +150,7 @@ suite() {
     selectors=()
     for item in tests/test_bn_*.py; do
       [[ $item == tests/test_bn_features_*.py || $item == tests/test_bn_history_*.py ]] && continue
+      [[ $item == tests/test_bn_integrity.py ]] && continue
       [[ $item == tests/test_bn_switch_*.py && $item != tests/test_bn_switch_quotes.py ]] && continue
       selectors+=("$item")
     done

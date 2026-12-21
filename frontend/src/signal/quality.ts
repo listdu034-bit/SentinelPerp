@@ -2,6 +2,12 @@ import type { QualityLogResponse } from '../types';
 import { clockTime, shortTime } from '../format';
 import { finiteNumber, type HealthLevel, type PipelineStatus, type SourceKey } from './pipeline';
 
+export interface CheckSpec {
+  readonly key: string;
+  readonly title: string;
+  readonly meaning: string;
+}
+
 export const checks = [
   {key:'missing_candles',title:'缺失 1m K 线',meaning:'最近 2 小时，每个在架合约每分钟都应有已确认 K 线'},
   {key:'trade_gap_unrepaired',title:'成交缺口未修复',meaning:'2 小时前的分钟，逐笔成交量仍少于 K 线量'},
@@ -12,14 +18,161 @@ export const checks = [
   {key:'duplicate_liquidations',title:'重复清算',meaning:'同一清算事件写入多次'},
   {key:'outside_crypto_scope',title:'范围外合约',meaning:'采集表出现不在加密合约范围内的合约'},
 ] as const;
+
+export const binanceChecks = [
+  {key:'missing_candles',title:'缺失 1m K 线',meaning:'最近 2 小时，每个在架合约每分钟都应有已确认 K 线'},
+  {key:'missing_features',title:'缺少特征行',meaning:'有 K 线的分钟却没有币安 market_features_1m 行'},
+  {key:'bad_ohlc',title:'K 线数值异常',meaning:'开高低收或成交量不合法'},
+  {key:'late_final',title:'定稿过晚',meaning:'超过 10 分钟前的数据仍未定稿'},
+  {key:'missing_book',title:'缺盘口',meaning:'最近 2 小时，采集盘口的合约每分钟都应有盘口快照'},
+  {key:'missing_oi',title:'缺持仓量',meaning:'最近 2 小时，采集持仓量的合约每分钟都应有持仓量数据'},
+  {key:'missing_ratio',title:'缺多空比',meaning:'20 分钟前、最近 2 小时内，采集多空比的合约每 5 分钟都应有多空比数据'},
+  {key:'recompute',title:'重算不一致',meaning:'抽查已定稿分钟重算结果与存库值不一致'},
+] as const;
+
+export const BINANCE_INTEGRITY_STALE_MS = 35 * 60_000;
+export const BINANCE_SOFT_GAP_CHECKS: ReadonlySet<string> = new Set([
+  'missing_book',
+  'missing_oi',
+  'missing_ratio',
+]);
+export const BINANCE_SOFT_GAP_MAX_MINUTES = 2;
+export const BINANCE_SOFT_GAP_MAX_ROWS = 20;
+
+export const checksForVenue = (venue?: string | null): readonly CheckSpec[] =>
+  venue === 'binance' ? binanceChecks : checks;
+
+export const checkTitle = (key: string, venue?: string | null): string =>
+  checksForVenue(venue).find(check => check.key === key)?.title
+  ?? checks.find(check => check.key === key)?.title
+  ?? key;
 export interface RecomputeQueue {
   feature:{symbols:number;minutes:number;oldest_minute:string|null;oldest_pending_since:string|null;recent?:{symbols:number;minutes:number;oldest_minute:string|null}|null};
   basis:{rows:number;oldest:string|null};cvd:{rows:number;oldest_day:string|null};
   liquidation?:{rows:number;oldest_pending_since:string|null};
 }
+export interface IntegrityFailure {
+  count: number;
+  minute_count?: number;
+  symbols: string[];
+  minutes?: string[];
+  [key: string]: unknown;
+}
 export interface IntegrityRun {
-  time:string;finished:string;failures:Record<string,{count:number;symbols:string[];[key:string]:unknown}>;
+  time:string;finished:string;failures:Record<string,IntegrityFailure>;
   errors:Record<string,string>;durations_ms:Record<string,number>;checks:string[];queue:RecomputeQueue|null;
+  recompute_minute?:string|null;recompute_rows?:number|null;
+}
+export type BinanceIntegrityRowLevel = HealthLevel | 'unknown';
+export interface BinanceIntegritySummary {
+  chipLevel: HealthLevel;
+  rowLevel: BinanceIntegrityRowLevel;
+  value: string;
+  sub?: string;
+  chipReason: string | null;
+}
+
+function localHm(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const full = clockTime(iso);
+  return full === '—' ? '—' : full.slice(0, 5);
+}
+
+export function failureMinuteCount(failure: IntegrityFailure | undefined): number | null {
+  if (!failure) return null;
+  if (typeof failure.minute_count === 'number' && Number.isFinite(failure.minute_count)) {
+    return failure.minute_count;
+  }
+  if (Array.isArray(failure.minutes)) {
+    return failure.minutes.length;
+  }
+  return null;
+}
+
+export function binanceFailureSeverity(
+  key: string,
+  failure: IntegrityFailure | undefined,
+): 'warn' | 'bad' {
+  if (!BINANCE_SOFT_GAP_CHECKS.has(key) || !failure) return 'bad';
+  const minutes = failureMinuteCount(failure);
+  if (minutes !== null && minutes <= BINANCE_SOFT_GAP_MAX_MINUTES) return 'warn';
+  if (Number.isFinite(failure.count) && failure.count <= BINANCE_SOFT_GAP_MAX_ROWS) return 'warn';
+  return 'bad';
+}
+
+function formatSoftGapItem(key: string, failure: IntegrityFailure | undefined): string {
+  const title = checkTitle(key, 'binance');
+  const minutes = failureMinuteCount(failure);
+  if (minutes !== null && minutes > 0) return `${title} ${minutes} 分钟`;
+  if (failure && Number.isFinite(failure.count)) return `${title} ${failure.count} 行`;
+  return title;
+}
+
+export function summarizeBinanceIntegrity(
+  latest: IntegrityRun | null | undefined,
+  nowMs: number,
+): BinanceIntegritySummary {
+  if (!latest) {
+    return {
+      chipLevel: 'ok',
+      rowLevel: 'unknown',
+      value: '等待首次检查',
+      chipReason: null,
+    };
+  }
+  const hm = localHm(latest.time);
+  if (nowMs - Date.parse(latest.time) > BINANCE_INTEGRITY_STALE_MS) {
+    return {
+      chipLevel: 'bad',
+      rowLevel: 'bad',
+      value: '体检已停',
+      sub: `最近一次 ${hm}`,
+      chipReason: '体检已停',
+    };
+  }
+  const failKeys = Object.keys(latest.failures);
+  const errKeys = Object.keys(latest.errors);
+  if (failKeys.length > 0) {
+    const hasRed = failKeys.some(k => binanceFailureSeverity(k, latest.failures[k]) === 'bad');
+    if (hasRed) {
+      const names = failKeys.map(k => checkTitle(k, 'binance')).join('、');
+      return {
+        chipLevel: 'bad',
+        rowLevel: 'bad',
+        value: `${hm} · ${failKeys.length} 项异常`,
+        sub: names,
+        chipReason: names,
+      };
+    }
+    const gapText = failKeys.map(k => formatSoftGapItem(k, latest.failures[k])).join('、');
+    const errText = errKeys.length > 0
+      ? `${errKeys.map(k => checkTitle(k, 'binance')).join('、')}检查超时`
+      : '';
+    const sub = errText ? `${gapText}；${errText}` : gapText;
+    return {
+      chipLevel: 'warn',
+      rowLevel: 'warn',
+      value: `${hm} · 小缺口`,
+      sub,
+      chipReason: sub,
+    };
+  }
+  if (errKeys.length > 0) {
+    const names = errKeys.map(k => checkTitle(k, 'binance')).join('、');
+    return {
+      chipLevel: 'warn',
+      rowLevel: 'warn',
+      value: `${hm} · ${errKeys.length} 项超时`,
+      sub: names,
+      chipReason: `${names}检查超时`,
+    };
+  }
+  return {
+    chipLevel: 'ok',
+    rowLevel: 'ok',
+    value: `${hm} · 通过`,
+    chipReason: null,
+  };
 }
 export interface EventGroup {
   data_type:string;issue_type:string;kind:'silence'|'late'|null;severity:string;
@@ -50,7 +203,7 @@ const meanings:Record<string,[string,string,'info'|'warn']>={
 };
 export const issueWords:Record<string,string>={latency:'延迟',staleness:'迟到',out_of_order:'乱序',large_basis:'基差过大',gap:'ID 不连续',trade_gap_unrepaired:'缺口修复失败'};
 export const sourceName=(source:string)=>source==='integrity'?'完整性':sourceMap[source]?.label??source;
-export const logIssueName=(issue:string)=>issueWords[issue]??checks.find(check=>'integrity_'+check.key===issue)?.title??issue;
+export const logIssueName=(issue:string)=>issueWords[issue]??checks.find(check=>'integrity_'+check.key===issue)?.title??binanceChecks.find(check=>'integrity_'+check.key===issue)?.title??issue;
 export const isSilence=(group:Pick<EventGroup,'data_type'|'issue_type'|'kind'>)=>group.data_type==='trade'&&group.issue_type==='staleness'&&group.kind==='silence';
 export const eventKey=(group:Pick<EventGroup,'data_type'|'issue_type'|'kind'|'severity'>)=>[group.data_type,group.issue_type,group.kind??'',group.severity].join('/');
 export function eventMeaning(group:EventGroup){
@@ -137,7 +290,7 @@ export function general(value:number){
   return Number(mantissa)+'e'+(Number(exp)>=0?'+':'-')+Math.abs(Number(exp)).toString().padStart(2,'0');
 }
 export type DetailRow=Pick<QualityLogResponse,'details'>&Partial<Pick<QualityLogResponse,'data_type'|'issue_type'|'time'>>;
-const units:Record<string,string>={missing_candles:'缺 {n} 行 K 线',trade_gap_unrepaired:'{n} 根 K 线成交不足',missing_features:'缺 {n} 行特征',trade_volume_over:'{n} 根 K 线成交超量',bad_ohlc:'{n} 根 K 线异常',duplicate_liquidations:'{n} 组重复清算',outside_crypto_scope:'{n} 处（表 × 合约）'};
+const units:Record<string,string>={missing_candles:'缺 {n} 行 K 线',trade_gap_unrepaired:'{n} 根 K 线成交不足',missing_features:'缺 {n} 行特征',trade_volume_over:'{n} 根 K 线成交超量',bad_ohlc:'{n} 根 K 线异常',duplicate_liquidations:'{n} 组重复清算',outside_crypto_scope:'{n} 处（表 × 合约）',late_final:'{n} 行未定稿',missing_book:'缺 {n} 行盘口',missing_oi:'缺 {n} 行持仓量',missing_ratio:'缺 {n} 行多空比',recompute:'{n} 处重算不一致'};
 export const integrityKey=(row:DetailRow)=>(row.issue_type??'').replace(/^integrity_/, '');
 export const detailSymbols=(d:Record<string,unknown>)=>Array.isArray(d.symbols)?d.symbols.filter((value):value is string=>typeof value==='string'):[];
 export function symbolSummary(symbols:string[]){

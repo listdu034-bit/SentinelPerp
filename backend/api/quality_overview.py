@@ -111,18 +111,15 @@ async def quality_overview(
             cached = await cache_read(redis, cache_key, result)
             if cached:
                 return QualityOverview.model_validate_json(cached)
-            if venue == "binance":
-                result.integrity.runs = []
-                result.integrity.latest = None
-            else:
-                try:
-                    records = await redis.lrange("integrity:runs", 0, 95)
-                    result.integrity.runs = [
-                        IntegrityRun.model_validate_json(record) for record in records
-                    ]
-                    result.integrity.latest = next(iter(result.integrity.runs), None)
-                except (RedisError, TimeoutError, ValueError):
-                    result.degraded = True
+            integrity_key = venue_cache_key("integrity:runs", venue)
+            try:
+                records = await redis.lrange(integrity_key, 0, 95)
+                result.integrity.runs = [
+                    IntegrityRun.model_validate_json(record) for record in records
+                ]
+                result.integrity.latest = next(iter(result.integrity.runs), None)
+            except (RedisError, TimeoutError, ValueError):
+                result.degraded = True
             try:
                 result.queue = RecomputeQueue.model_validate(await queue_snapshot(db))
             except TimeoutError:
