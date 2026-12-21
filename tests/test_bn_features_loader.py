@@ -13,12 +13,14 @@ from backend.binance.features import (
     ALL_COLUMNS,
     EXTRA_COLUMNS,
     FAST_LS_MAX_AGE,
+    FAST_TIER_GRACE,
     MODEL_COLUMNS,
     SLOW_LS_MAX_AGE,
     UPSERT_SQL,
     VALUE_COLUMNS,
     build_feature_row,
     ceil_minute,
+    compute_and_store_minute,
     floor_minute,
     load_minute,
     upsert_minute,
@@ -29,17 +31,23 @@ from backend.features.calculator import ACCOUNT_LS_MAX_AGE_SECONDS, calculate_fe
 T0 = datetime(2026, 12, 21, 5, 0, 0, tzinfo=timezone.utc)
 
 
+_UNSET: Any = object()
+
+
 def _sample_sources(
     minute: datetime,
     *,
     ratio_age_seconds: int = 120,
     ratio_tier: str = "fast",
+    tier_since: Any = _UNSET,
     long_notional: Decimal = Decimal("0"),
     short_notional: Decimal = Decimal("0"),
     liq_count: int = 0,
     oi_event_age_seconds: int = 10,
     funding_interval_hours: int | None = 8,
 ) -> dict[str, Any]:
+    if tier_since is _UNSET:
+        tier_since = minute - timedelta(hours=1)
     end = minute + timedelta(minutes=1)
     candles = [
         {
@@ -102,6 +110,7 @@ def _sample_sources(
         "reference": False,
         "has_anomalies": False,
         "ratio_tier": ratio_tier,
+        "tier_since": tier_since,
         "funding_interval_hours": funding_interval_hours,
     }
 
@@ -149,6 +158,153 @@ def test_okx_default_calculate_features_bit_identical_and_ls_max_age():
     src_601_fast = _sample_sources(T0, ratio_age_seconds=601, ratio_tier="fast")
     row_601_fast = build_feature_row("BTC-USDT-SWAP", T0, src_601_fast, is_final=True)
     assert row_601_fast["account_ls_status"] == "STALE"
+
+
+def test_ratio_tier_since_grace_window_and_null_fallback():
+    assert FAST_TIER_GRACE == timedelta(minutes=15)
+    promo = T0
+
+    # 1) Minute before promotion with a value 700s old -> VALID (slow limit)
+    m_before = promo - timedelta(minutes=5)
+    row_before = build_feature_row(
+        "XNY-USDT-SWAP",
+        m_before,
+        _sample_sources(
+            m_before, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+        ),
+        is_final=True,
+    )
+    assert row_before["account_ls_status"] == "VALID"
+    assert row_before["top_position_ls_status"] == "VALID"
+    assert row_before["account_ls_ratio"] == pytest.approx(1.25)
+    assert row_before["top_position_ls_ratio"] == pytest.approx(1.40)
+
+    # 2) 5 minutes after promotion, 700s old -> VALID (still in 15m grace)
+    m_after_5 = promo + timedelta(minutes=5)
+    row_after_5 = build_feature_row(
+        "XNY-USDT-SWAP",
+        m_after_5,
+        _sample_sources(
+            m_after_5, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+        ),
+        is_final=True,
+    )
+    assert row_after_5["account_ls_status"] == "VALID"
+    assert row_after_5["top_position_ls_status"] == "VALID"
+
+    # Exact grace boundary: 14m after -> VALID; 15m after -> STALE
+    m_after_14 = promo + timedelta(minutes=14)
+    row_after_14 = build_feature_row(
+        "XNY-USDT-SWAP",
+        m_after_14,
+        _sample_sources(
+            m_after_14, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+        ),
+        is_final=True,
+    )
+    assert row_after_14["account_ls_status"] == "VALID"
+
+    m_after_15 = promo + timedelta(minutes=15)
+    row_after_15 = build_feature_row(
+        "XNY-USDT-SWAP",
+        m_after_15,
+        _sample_sources(
+            m_after_15, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+        ),
+        is_final=True,
+    )
+    assert row_after_15["account_ls_status"] == "STALE"
+
+    # 3) 20 minutes after promotion, 700s old -> STALE (fast limit applies)
+    m_after_20 = promo + timedelta(minutes=20)
+    row_after_20 = build_feature_row(
+        "XNY-USDT-SWAP",
+        m_after_20,
+        _sample_sources(
+            m_after_20, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+        ),
+        is_final=True,
+    )
+    assert row_after_20["account_ls_status"] == "STALE"
+    assert row_after_20["top_position_ls_status"] == "STALE"
+    assert row_after_20["account_ls_ratio"] is None
+    assert row_after_20["top_position_ls_ratio"] is None
+
+    # 4) Slow coin, 1,100s old -> STALE (exceeds SLOW_LS_MAX_AGE=1020s)
+    row_slow_1100 = build_feature_row(
+        "SLOW-USDT-SWAP",
+        m_after_20,
+        _sample_sources(
+            m_after_20, ratio_age_seconds=1100, ratio_tier="slow", tier_since=promo
+        ),
+        is_final=True,
+    )
+    assert row_slow_1100["account_ls_status"] == "STALE"
+    assert row_slow_1100["top_position_ls_status"] == "STALE"
+
+    # 5) tier_since is None with ratio_tier='fast', 700s old -> VALID (slow limit)
+    row_null_tier_since = build_feature_row(
+        "NULL-USDT-SWAP",
+        m_after_20,
+        _sample_sources(
+            m_after_20, ratio_age_seconds=700, ratio_tier="fast", tier_since=None
+        ),
+        is_final=True,
+    )
+    assert row_null_tier_since["account_ls_status"] == "VALID"
+    assert row_null_tier_since["top_position_ls_status"] == "VALID"
+
+
+async def test_load_minute_selects_and_returns_tier_since():
+    promo = T0 - timedelta(minutes=5)
+
+    class _Conn:
+        def is_in_transaction(self) -> bool:
+            return True
+
+        async def fetch(self, sql: str, *args: Any):
+            if "FROM public.bn_symbols" in sql:
+                assert "tier_since" in sql
+                return [
+                    {
+                        "symbol": "XNY-USDT-SWAP",
+                        "onboard_at": None,
+                        "ratio_tier": "fast",
+                        "tier_since": promo,
+                        "funding_interval_hours": 8,
+                    }
+                ]
+            return []
+
+    loaded = await load_minute(_Conn(), T0)
+    assert loaded["XNY-USDT-SWAP"]["ratio_tier"] == "fast"
+    assert loaded["XNY-USDT-SWAP"]["tier_since"] == promo
+
+
+async def test_compute_and_store_minute_explicit_final_flag(monkeypatch):
+    from backend.binance import features as features_mod
+
+    written: list[dict[str, Any]] = []
+
+    async def fake_load(pool, minute, *, symbols=None):
+        return {"BTC-USDT-SWAP": _sample_sources(minute)}
+
+    async def fake_upsert(pool, rows):
+        written.extend(rows)
+        return len(rows)
+
+    monkeypatch.setattr(features_mod, "load_minute", fake_load)
+    monkeypatch.setattr(features_mod, "upsert_minute", fake_upsert)
+
+    rows, _ = await compute_and_store_minute(None, T0, final=True)
+    assert len(rows) == 1
+    assert rows[0]["is_final"] is True
+    assert len(written) == 1 and written[0]["is_final"] is True
+
+    with pytest.raises(
+        ValueError, match="compute_and_store_minute requires now or final"
+    ):
+        await compute_and_store_minute(None, T0)
 
 
 def test_top_account_ls_not_collected_preserves_flags_coverage_quality():

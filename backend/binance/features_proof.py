@@ -50,12 +50,8 @@ def _audit_floor(raw_min: datetime, *, retention_truncated: bool) -> datetime:
     return max(raw_utc + _CANDLE_LOOKBACK, full_day)
 
 
-async def audit_final_minutes(
-    pool: Any, n: int, *, seed: int | None = None
-) -> dict[str, Any]:
-    """Recompute N random final minutes without writing and compare every column."""
-    if n <= 0:
-        return {"minutes_checked": 0, "rows_checked": 0, "differences": {}}
+async def list_final_minutes(pool: Any) -> list[datetime]:
+    """Return all final minutes with intact raw lookback, ordered ascending."""
     async with pool.acquire() as conn:
         async with conn.transaction(isolation="repeatable_read", readonly=True):
             bounds = await conn.fetchrow(
@@ -65,7 +61,7 @@ async def audit_final_minutes(
             )
             raw_min = bounds["raw_min"] if bounds else None
             if raw_min is None:
-                return {"minutes_checked": 0, "rows_checked": 0, "differences": {}}
+                return []
             feat_min = bounds["feat_min"]
             floor = _audit_floor(
                 raw_min,
@@ -76,7 +72,29 @@ async def audit_final_minutes(
                 "WHERE is_final IS TRUE AND time >= $1 ORDER BY time",
                 floor,
             )
-    candidates = [r["time"].astimezone(timezone.utc) for r in minute_rows]
+    return [r["time"].astimezone(timezone.utc) for r in minute_rows]
+
+
+async def load_stored_final_minute(
+    conn: Any, minute: datetime
+) -> dict[str, dict[str, Any]]:
+    """Fetch stored final rows for one minute keyed by symbol."""
+    stored_rows = await conn.fetch(
+        "SELECT * FROM bn.market_features_1m WHERE time = $1 AND is_final IS TRUE",
+        minute,
+    )
+    return {str(r["symbol"]): dict(r) for r in stored_rows}
+
+
+async def audit_final_minutes(
+    pool: Any, n: int, *, seed: int | None = None
+) -> dict[str, Any]:
+    """Recompute N random final minutes without writing and compare every column."""
+    if n <= 0:
+        return {"minutes_checked": 0, "rows_checked": 0, "differences": {}}
+    candidates = await list_final_minutes(pool)
+    if not candidates:
+        return {"minutes_checked": 0, "rows_checked": 0, "differences": {}}
     sampled = sorted(random.Random(seed).sample(candidates, min(n, len(candidates))))
     diff_counts: Counter[str] = Counter()
     minutes_checked = 0
@@ -84,12 +102,7 @@ async def audit_final_minutes(
     for minute in sampled:
         async with pool.acquire() as conn:
             async with conn.transaction(isolation="repeatable_read", readonly=True):
-                stored_rows = await conn.fetch(
-                    "SELECT * FROM bn.market_features_1m "
-                    "WHERE time = $1 AND is_final IS TRUE",
-                    minute,
-                )
-                stored = {str(r["symbol"]): dict(r) for r in stored_rows}
+                stored = await load_stored_final_minute(conn, minute)
                 if not stored:
                     continue
                 sources = await load_minute(conn, minute, symbols=list(stored))
